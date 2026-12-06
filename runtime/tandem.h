@@ -100,9 +100,17 @@ typedef struct {
 typedef struct {
     Obj h;        // 0
     uint32_t len; // 8
-    uint32_t pad; // 12
+    uint32_t cap; // 12: buffer capacity in bytes; see STR_OWNED
     char data[];  // 16, NUL terminated
 } Str;
+
+// A string buffer that tandem_str_append allocated and may still grow in
+// place. The flag means "exactly one reference to this buffer exists, and it
+// is the variable slot tandem_str_append was given". Generated code clears it
+// (tandem_str_freeze) before any other use of that variable, so an owned
+// buffer can never be observed changing through a second reference.
+#define STR_OWNED 0x80000000u
+#define STR_CAP(cap) ((cap) & ~STR_OWNED)
 
 typedef struct {
     Obj h;         // 0
@@ -298,6 +306,8 @@ typedef Value (*TandemFnMem)(Value self, int argc, Value *argv);
 void *tandem_alloc(size_t size);
 Value tandem_str_new(const char *data, size_t len);
 Value tandem_str_concat(Value a, Value b);
+Value tandem_str_append(Value *slot, Value add);
+void tandem_str_freeze(Value v);
 Value tandem_str_from_double(double d);
 Value tandem_str_from_value(Value v);
 bool tandem_str_eq(Value a, Value b);

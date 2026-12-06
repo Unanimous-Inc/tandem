@@ -18,6 +18,13 @@
 #define TAG_IMM 0x7FF9000000000000ULL
 #define TAG_PTR 0x7FFA000000000000ULL
 
+// Add this to a value's top 16 bits (v >> 48) and compare unsigned against 1:
+// the result is 0 for TAG_IMM, 1 for TAG_PTR and larger for anything else, so
+// `ugt 1` is exactly "this is a number". The bias is the negation of the
+// *shifted-down* tag, because what is being added to is the 16-bit field, not
+// the whole word.
+#define TAG_BIAS (0 - (TAG_IMM >> 48))
+
 #define V_FALSE (TAG_IMM | 0ULL)
 #define V_TRUE (TAG_IMM | 1ULL)
 #define V_NULL (TAG_IMM | 2ULL)
@@ -33,6 +40,9 @@
 #define OFF_CELL_VALUE 8
 #define OFF_FN_CELLS 40
 #define OFF_INST_FIELDS 16
+
+// Must match STR_OWNED in runtime/tandem.h.
+#define STR_OWNED 0x80000000u
 
 enum { REP_I64, REP_DOUBLE };
 
@@ -341,6 +351,183 @@ static char *cell_ptr(FnEmitter *f, Storage *st) {
     return as_ptr(f, boxed);
 }
 
+// ---- amortised string appending ------------------------------------------
+//
+// `s = s + e` and `s += e` on a local string variable become a call to
+// tandem_str_append, which grows the buffer in place when nothing else refers
+// to it. That is only sound because the owned flag means "this variable is the
+// only reference", so every other read of such a variable clears the flag
+// first: after a freeze, an append has to allocate a fresh buffer.
+//
+// Clearing the flag is three instructions on the string header, so it is
+// emitted inline rather than called.
+
+static bool is_string_expr(Node *n) { return n && n->t && n->t->k == TY_STRING; }
+
+// A symbol may be appended to in place when it provably holds a string at
+// every point it is appended to. That holds when it is declared with a string
+// initialiser and every other write to it is either another self-append or a
+// string-typed expression: a self-append on a string concatenates, because
+// tandem_add concatenates as soon as one operand is a string, so the invariant
+// is preserved. Any other write leaves it unproven and disables the
+// optimisation for that symbol.
+//
+// The `s` in a loop that builds a string is exactly this shape. Note that the
+// analyser's own type for such a variable is usually not `string`, because it
+// cannot decide what `string + number` produces; that is why this pass exists.
+
+static void mark_string_appends(Node *n);
+
+static void mark_string_appends_vec(NodeVec *v) {
+    for (int i = 0; i < v->len; i++) mark_string_appends(v->data[i]);
+}
+
+// True for `target = target + value`, which is also how the analyser has
+// already rewritten `target += value`.
+static bool is_self_append(Node *assign) {
+    if (assign->kind != N_ASSIGN) return false;
+    Node *target = assign->as.assign.target;
+    Node *value = assign->as.assign.value;
+    if (target->kind != N_NAME || !target->as.name.sym) return false;
+    if (value->kind != N_BINARY || value->as.binary.op != OP_ADD) return false;
+    Node *left = value->as.binary.left;
+    return left->kind == N_NAME && left->as.name.sym == target->as.name.sym;
+}
+
+static void mark_string_appends(Node *n) {
+    if (!n) return;
+    if (n->kind == N_DECL && n->as.decl.sym && is_string_expr(n->as.decl.init))
+        n->as.decl.sym->strAppendInit = true;
+    if (n->kind == N_ASSIGN && n->as.assign.target->kind == N_NAME &&
+        n->as.assign.target->as.name.sym) {
+        Sym *sym = n->as.assign.target->as.name.sym;
+        if (is_self_append(n)) {
+            sym->strAppendSeen = true;
+        } else if (!is_string_expr(n->as.assign.value)) {
+            sym->strAppendOk = false;
+        }
+    }
+    switch (n->kind) {
+        case N_BLOCK:
+        case N_ARRAY:
+            mark_string_appends_vec(&n->as.block.items);
+            break;
+        case N_EXPR_STMT: mark_string_appends(n->as.exprStmt.expr); break;
+        case N_DECL: mark_string_appends(n->as.decl.init); break;
+        case N_IF:
+            mark_string_appends(n->as.ifs.cond);
+            mark_string_appends(n->as.ifs.then);
+            mark_string_appends(n->as.ifs.els);
+            break;
+        case N_WHILE:
+            mark_string_appends(n->as.whileLoop.cond);
+            mark_string_appends(n->as.whileLoop.body);
+            break;
+        case N_DO_WHILE:
+            mark_string_appends(n->as.doWhile.body);
+            mark_string_appends(n->as.doWhile.cond);
+            break;
+        case N_FOR:
+            mark_string_appends(n->as.forLoop.init);
+            mark_string_appends(n->as.forLoop.cond);
+            mark_string_appends(n->as.forLoop.update);
+            mark_string_appends(n->as.forLoop.body);
+            break;
+        case N_FOR_OF:
+            mark_string_appends(n->as.forOf.iter);
+            mark_string_appends(n->as.forOf.body);
+            break;
+        case N_RETURN: mark_string_appends(n->as.ret.arg); break;
+        case N_BINARY:
+            mark_string_appends(n->as.binary.left);
+            mark_string_appends(n->as.binary.right);
+            break;
+        case N_LOGICAL:
+            mark_string_appends(n->as.logical.left);
+            mark_string_appends(n->as.logical.right);
+            break;
+        case N_UNARY: mark_string_appends(n->as.unary.arg); break;
+        case N_POSTFIX: mark_string_appends(n->as.postfix.arg); break;
+        case N_TERNARY:
+            mark_string_appends(n->as.ternary.cond);
+            mark_string_appends(n->as.ternary.then);
+            mark_string_appends(n->as.ternary.els);
+            break;
+        case N_ASSIGN:
+            mark_string_appends(n->as.assign.target);
+            mark_string_appends(n->as.assign.value);
+            break;
+        case N_CALL:
+            mark_string_appends(n->as.call.callee);
+            mark_string_appends_vec(&n->as.call.args);
+            break;
+        case N_MEMBER: mark_string_appends(n->as.member.object); break;
+        case N_INDEX:
+            mark_string_appends(n->as.index.object);
+            mark_string_appends(n->as.index.index);
+            break;
+        case N_SPREAD: mark_string_appends(n->as.spread.arg); break;
+        case N_NEW: mark_string_appends_vec(&n->as.newExpr.args); break;
+        case N_SUPER_CALL: mark_string_appends_vec(&n->as.superCall.args); break;
+        case N_AWAIT: mark_string_appends(n->as.awaitExpr.arg); break;
+        case N_YIELD: mark_string_appends(n->as.yieldExpr.arg); break;
+        case N_CHECK: mark_string_appends(n->as.check.expr); break;
+        case N_INSTANCEOF:
+            mark_string_appends(n->as.instanceOf.value);
+            mark_string_appends(n->as.instanceOf.clsExpr);
+            break;
+        case N_FN: mark_string_appends(n->as.fnExpr.fn->body); break;
+        case N_FN_DECL: mark_string_appends(n->as.fnDecl.fn->body); break;
+        case N_CLASS_DECL: {
+            ClassDecl *cls = n->as.classDecl.cls;
+            for (int i = 0; i < cls->fields.len; i++)
+                mark_string_appends(cls->fields.data[i]->init);
+            for (int i = 0; i < cls->statics.len; i++)
+                mark_string_appends(cls->statics.data[i]->init);
+            for (int i = 0; i < cls->methods.len; i++)
+                mark_string_appends(cls->methods.data[i]->body);
+            if (cls->ctor) mark_string_appends(cls->ctor->body);
+            break;
+        }
+        default: break;
+    }
+}
+
+// Marks every symbol in the program that some `s = s + e` assigns to, so that
+// reads of it freeze the buffer first. Runs before any code is emitted.
+static void mark_program_string_appends(Analyzed *a) {
+    Program *prog = a->prog;
+    for (int i = 0; i < a->syms.len; i++) {
+        Sym *s = a->syms.data[i];
+        s->strAppendSeen = false;
+        s->strAppendOk = true;
+        s->strAppendInit = false;
+    }
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->body.len; j++) mark_string_appends(m->body.data[j]);
+    }
+    for (int i = 0; i < a->syms.len; i++) {
+        Sym *s = a->syms.data[i];
+        // Only a variable that lives in a stack slot of one function can be
+        // proven unshared: a captured variable is reachable from a closure and
+        // a global cell from every module.
+        s->strAppend = s->strAppendSeen && s->strAppendOk && s->strAppendInit &&
+                       !s->captured && !s->needsGlobal;
+    }
+}
+
+static void freeze_owned_string(FnEmitter *f, const char *boxed) {
+    char *p = as_ptr(f, boxed);
+    char *capPtr = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 12", capPtr, p);
+    char *cap = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", cap, capPtr);
+    char *frozen = tmp(f);
+    emit(f, "%s = and i32 %s, %d", frozen, cap, (int)~STR_OWNED);
+    emit(f, "store i32 %s, ptr %s, align 4", frozen, capPtr);
+}
+
 static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
     Storage *st = (Storage *)imap_get(&f->storages, sym->id);
     if (!st) {
@@ -351,6 +538,7 @@ static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
         char *v = tmp(f);
         emit(f, "%s = load %s, ptr %s, align 8", v,
              st->ty == REP_DOUBLE ? "double" : "i64", st->ptr);
+        if (sym->strAppend) freeze_owned_string(f, v);
         Val out = {v, st->ty};
         return out;
     }
@@ -412,7 +600,7 @@ static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
         char *hi = tmp(f);
         emit(f, "%s = lshr i64 %s, 48", hi, boxed);
         char *sub = tmp(f);
-        emit(f, "%s = add i64 %s, %s", sub, hi, u64s(0 - TAG_IMM));
+        emit(f, "%s = add i64 %s, %s", sub, hi, u64s(TAG_BIAS));
         char *is_num = tmp(f);
         emit(f, "%s = icmp ugt i64 %s, 1", is_num, sub);
         cond_br(f, is_num, ok, bad);
@@ -1016,7 +1204,7 @@ static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
         char *hi = tmp(f);
         emit(f, "%s = lshr i64 %s, 48", hi, boxed);
         char *sub = tmp(f);
-        emit(f, "%s = add i64 %s, %s", sub, hi, u64s(0 - TAG_IMM));
+        emit(f, "%s = add i64 %s, %s", sub, hi, u64s(TAG_BIAS));
         char *is_num = tmp(f);
         emit(f, "%s = icmp ugt i64 %s, 1", is_num, sub);
         cond_br(f, is_num, ok, bad);
@@ -1659,7 +1847,7 @@ static char *is_number(FnEmitter *f, const char *boxed) {
     char *hi = tmp(f);
     emit(f, "%s = lshr i64 %s, 48", hi, boxed);
     char *sub = tmp(f);
-    emit(f, "%s = add i64 %s, %s", sub, hi, u64s(0 - TAG_IMM));
+    emit(f, "%s = add i64 %s, %s", sub, hi, u64s(TAG_BIAS));
     char *out = tmp(f);
     emit(f, "%s = icmp ugt i64 %s, 1", out, sub);
     return out;
@@ -1961,6 +2149,23 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         case N_ASSIGN: {
             // The analyser has already rewritten compound assignments so that
             // `value` is `target op value`.
+            if (is_self_append(e)) {
+                Sym *sym = e->as.assign.target->as.name.sym;
+                if (sym && sym->strAppend) {
+                    Storage *st = (Storage *)imap_get(&f->storages, sym->id);
+                    if (!st) {
+                        declare_storage(g, f, sym);
+                        st = (Storage *)imap_get(&f->storages, sym->id);
+                    }
+                    Val rhs = emit_expr(g, f, e->as.assign.value->as.binary.right);
+                    declare(g, "tandem_str_append", "i64 (ptr, i64)");
+                    char *v = tmp(f);
+                    emit(f, "%s = call i64 @tandem_str_append(ptr %s, i64 %s)", v,
+                         st->ptr, box(f, rhs));
+                    Val out = {v, REP_I64};
+                    return out;
+                }
+            }
             Val value = emit_expr(g, f, e->as.assign.value);
             emit_store(g, f, e->as.assign.target, value, e->line, e->col);
             return value;
@@ -2136,6 +2341,7 @@ void generate_ir(Analyzed *a, Buf *out) {
     buf_init(&g.globals);
     Program *prog = a->prog;
     module_init_order(prog);
+    mark_program_string_appends(a);
 
     for (int i = 0; i < prog->initOrder.len; i++) {
         Module *m = prog->initOrder.data[i];

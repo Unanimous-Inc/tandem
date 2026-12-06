@@ -229,6 +229,14 @@ struct Sym {
     char *hostName;
     ConstValue *constValue;
     bool dynamicCall;
+    // Amortised string appending. `strAppend` is the final decision: this
+    // symbol may hold a buffer tandem_str_append owns, so every other read of
+    // it has to freeze that buffer first. The other three record the evidence,
+    // collected by mark_program_string_appends in irgen.c.
+    bool strAppend;
+    bool strAppendSeen; // some `s = s + e` writes to it
+    bool strAppendOk;   // every write is that pattern or a string
+    bool strAppendInit; // declared with a string initialiser
     TyVec writes;
     bool inProgress;
     bool analyzed;

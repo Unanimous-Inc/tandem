@@ -15,6 +15,33 @@
 #include <string.h>
 
 // ---- lookup --------------------------------------------------------------
+//
+// A class is immutable once it has been built, and generated code passes one
+// constant string per member name, so a (name, class) pair resolves to the
+// same answer forever. Every dynamic member access is therefore answered from
+// a small direct-mapped cache instead of walking the class chain comparing
+// names. The cache is cleared whenever a method is added, which only happens
+// while classes are being set up.
+
+#define RES_CACHE_SIZE 256u
+
+typedef struct {
+    const char *name;  // the generated name constant, or NULL when empty
+    Value cls;         // the class the lookup started from
+    Value method;      // METHOD_INSTANCE, or V_UNDEF
+    Value getter;      // METHOD_GETTER, or V_UNDEF
+    Value setter;      // METHOD_SETTER, or V_UNDEF
+    Value staticFn;    // METHOD_STATIC, or V_UNDEF
+    Value staticOwner; // the class holding the static slot, or V_UNDEF
+    int32_t field;     // field index, or -1
+    int32_t staticIdx; // static slot index, or -1
+} ResEntry;
+
+static ResEntry res_cache[RES_CACHE_SIZE];
+
+static void res_cache_clear(void) {
+    for (uint32_t i = 0; i < RES_CACHE_SIZE; i++) res_cache[i].name = NULL;
+}
 
 static Value find_method(Value cls, const char *name, int kind) {
     for (Value c = cls; is_class(c); c = as_class(c)->parent) {
@@ -46,6 +73,27 @@ static Class *find_static(Value cls, const char *name, int *index) {
         }
     }
     return NULL;
+}
+
+// Everything a (name, class) pair can resolve to, resolved once and reused.
+static const ResEntry *resolve(Value cls, const char *name) {
+    uint64_t h = (uint64_t)(uintptr_t)name * 0x9E3779B97F4A7C15ULL;
+    h ^= (uint64_t)cls * 0xC2B2AE3D27D4EB4FULL;
+    ResEntry *e = &res_cache[(h ^ (h >> 29)) & (RES_CACHE_SIZE - 1)];
+    if (e->name == name && e->cls == cls) return e;
+
+    e->name = name;
+    e->cls = cls;
+    e->method = find_method(cls, name, METHOD_INSTANCE);
+    e->getter = find_method(cls, name, METHOD_GETTER);
+    e->setter = find_method(cls, name, METHOD_SETTER);
+    e->staticFn = find_method(cls, name, METHOD_STATIC);
+    e->field = is_class(cls) ? find_field(cls, name) : -1;
+    int index = -1;
+    Class *owner = is_class(cls) ? find_static(cls, name, &index) : NULL;
+    e->staticOwner = owner ? ptr_value(owner) : V_UNDEF;
+    e->staticIdx = index;
+    return e;
 }
 
 const char *tandem_class_name_of(Value v) {
@@ -120,6 +168,7 @@ void tandem_class_add_method(Value cls, const char *name, Value fn, int kind) {
     m->fn = fn;
     m->kind = kind;
     m->pad = 0;
+    res_cache_clear();
 }
 
 void tandem_class_set_ctor(Value cls, Value fn) { as_class(cls)->ctor = fn; }
@@ -169,7 +218,26 @@ Value tandem_inst_new(Value cls) {
     return ptr_value(inst);
 }
 
+// The overwhelmingly common case is a plain Tandem function reached with six
+// or fewer arguments; everything else falls back to the general dispatch.
+static inline Value call_plain(Value self, Fn *f, int argc, Value *argv) {
+    return ((TandemFn)f->code)(
+        self, argc, argc > 0 ? argv[0] : V_UNDEF, argc > 1 ? argv[1] : V_UNDEF,
+        argc > 2 ? argv[2] : V_UNDEF, argc > 3 ? argv[3] : V_UNDEF,
+        argc > 4 ? argv[4] : V_UNDEF, argc > 5 ? argv[5] : V_UNDEF);
+}
+
+static inline bool is_plain_fn(Value fn, Fn **out) {
+    if (!is_ptr(fn)) return false;
+    Fn *f = (Fn *)to_ptr(fn);
+    if (f->h.tag != T_FN || f->flags != 0) return false;
+    *out = f;
+    return true;
+}
+
 Value tandem_invoke(Value self, Value fn, int argc, Value *argv, int line, int col) {
+    Fn *f;
+    if (is_plain_fn(fn, &f)) return call_plain(self, f, argc, argv);
     if (!is_ptr(fn))
         tandem_panic_value("Type error: ", fn, " is not a function", line, col);
     Obj *o = (Obj *)to_ptr(fn);
@@ -181,13 +249,11 @@ Value tandem_invoke(Value self, Value fn, int argc, Value *argv, int line, int c
                              col);
     if (o->tag != T_FN)
         tandem_panic_value("Type error: ", fn, " is not a function", line, col);
-    Fn *f = (Fn *)o;
+    f = (Fn *)o;
     if (f->flags & FN_GEN) return tandem_coro_newv_self(self, fn, argc, argv);
     if (f->flags & FN_ASYNC) return tandem_async_newv_self(self, fn, argc, argv);
     if (f->flags & FN_MEM) return ((TandemFnMem)f->code)(self, argc, argv);
-    Value a[6];
-    for (int i = 0; i < 6; i++) a[i] = i < argc ? argv[i] : V_UNDEF;
-    return ((TandemFn)f->code)(self, argc, a[0], a[1], a[2], a[3], a[4], a[5]);
+    return call_plain(self, f, argc, argv);
 }
 
 static void run_field_init(Value self, Class *c, int line, int col) {
@@ -242,24 +308,21 @@ static Value mbound_new(Value recv, Value fn) {
 Value tandem_obj_get(Value obj, const char *name, int line, int col) {
     if (is_inst(obj)) {
         Inst *inst = as_inst(obj);
-        Value getter = find_method(inst->klass, name, METHOD_GETTER);
-        if (getter != V_UNDEF) {
+        const ResEntry *r = resolve(inst->klass, name);
+        if (r->getter != V_UNDEF) {
             Value argv[1] = {V_UNDEF};
-            return tandem_invoke(obj, getter, 0, argv, line, col);
+            return tandem_invoke(obj, r->getter, 0, argv, line, col);
         }
-        int index = find_field(inst->klass, name);
-        if (index >= 0) return inst->fields[index];
-        Value method = find_method(inst->klass, name, METHOD_INSTANCE);
-        if (method != V_UNDEF) return mbound_new(obj, method);
+        if (r->field >= 0) return inst->fields[r->field];
+        if (r->method != V_UNDEF) return mbound_new(obj, r->method);
         fail_member("property", name, obj, line, col);
         return V_UNDEF;
     }
     if (is_class(obj)) {
-        int index = 0;
-        Class *owner = find_static(obj, name, &index);
-        if (owner) return owner->staticValues[index];
-        Value method = find_method(obj, name, METHOD_STATIC);
-        if (method != V_UNDEF) return mbound_new(obj, method);
+        const ResEntry *r = resolve(obj, name);
+        if (r->staticOwner != V_UNDEF)
+            return as_class(r->staticOwner)->staticValues[r->staticIdx];
+        if (r->staticFn != V_UNDEF) return mbound_new(obj, r->staticFn);
         fail_member("static member", name, obj, line, col);
         return V_UNDEF;
     }
@@ -269,25 +332,23 @@ Value tandem_obj_get(Value obj, const char *name, int line, int col) {
 void tandem_obj_set(Value obj, const char *name, Value v, int line, int col) {
     if (is_inst(obj)) {
         Inst *inst = as_inst(obj);
-        Value setter = find_method(inst->klass, name, METHOD_SETTER);
-        if (setter != V_UNDEF) {
+        const ResEntry *r = resolve(inst->klass, name);
+        if (r->setter != V_UNDEF) {
             Value argv[1] = {v};
-            tandem_invoke(obj, setter, 1, argv, line, col);
+            tandem_invoke(obj, r->setter, 1, argv, line, col);
             return;
         }
-        int index = find_field(inst->klass, name);
-        if (index >= 0) {
-            inst->fields[index] = v;
+        if (r->field >= 0) {
+            inst->fields[r->field] = v;
             return;
         }
         fail_member("writable property", name, obj, line, col);
         return;
     }
     if (is_class(obj)) {
-        int index = 0;
-        Class *owner = find_static(obj, name, &index);
-        if (owner) {
-            owner->staticValues[index] = v;
+        const ResEntry *r = resolve(obj, name);
+        if (r->staticOwner != V_UNDEF) {
+            as_class(r->staticOwner)->staticValues[r->staticIdx] = v;
             return;
         }
         fail_member("static member", name, obj, line, col);
@@ -298,21 +359,24 @@ void tandem_obj_set(Value obj, const char *name, Value v, int line, int col) {
 
 Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int line,
                       int col) {
-    if (is_inst(obj)) {
+    if (is_ptr(obj) && ((Obj *)to_ptr(obj))->tag == T_INST) {
         Inst *inst = as_inst(obj);
-        Value method = find_method(inst->klass, name, METHOD_INSTANCE);
-        if (method != V_UNDEF) return tandem_invoke(obj, method, argc, argv, line, col);
-        int index = find_field(inst->klass, name);
-        if (index >= 0) return tandem_call(inst->fields[index], argc, argv, line, col);
+        const ResEntry *r = resolve(inst->klass, name);
+        Fn *f;
+        if (is_plain_fn(r->method, &f)) return call_plain(obj, f, argc, argv);
+        if (r->method != V_UNDEF)
+            return tandem_invoke(obj, r->method, argc, argv, line, col);
+        if (r->field >= 0) return tandem_call(inst->fields[r->field], argc, argv, line, col);
         fail_member("method", name, obj, line, col);
         return V_UNDEF;
     }
     if (is_class(obj)) {
-        Value method = find_method(obj, name, METHOD_STATIC);
-        if (method != V_UNDEF) return tandem_invoke(obj, method, argc, argv, line, col);
-        int index = 0;
-        Class *owner = find_static(obj, name, &index);
-        if (owner) return tandem_call(owner->staticValues[index], argc, argv, line, col);
+        const ResEntry *r = resolve(obj, name);
+        if (r->staticFn != V_UNDEF)
+            return tandem_invoke(obj, r->staticFn, argc, argv, line, col);
+        if (r->staticOwner != V_UNDEF)
+            return tandem_call(as_class(r->staticOwner)->staticValues[r->staticIdx],
+                               argc, argv, line, col);
         fail_member("static method", name, obj, line, col);
         return V_UNDEF;
     }
@@ -326,8 +390,8 @@ Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int li
 }
 
 Value tandem_obj_bound(Value obj, const char *name) {
-    Value method = is_inst(obj) ? find_method(as_inst(obj)->klass, name, METHOD_INSTANCE)
-                                : find_method(obj, name, METHOD_STATIC);
+    Value method = is_inst(obj) ? resolve(as_inst(obj)->klass, name)->method
+                                : resolve(obj, name)->staticFn;
     if (method == V_UNDEF) {
         fail_member("method", name, obj, 0, 0);
         return V_UNDEF;
@@ -336,8 +400,8 @@ Value tandem_obj_bound(Value obj, const char *name) {
 }
 
 Value tandem_obj_method(Value obj, const char *name) {
-    Value method = is_inst(obj) ? find_method(as_inst(obj)->klass, name, METHOD_INSTANCE)
-                                : find_method(obj, name, METHOD_STATIC);
+    Value method = is_inst(obj) ? resolve(as_inst(obj)->klass, name)->method
+                                : resolve(obj, name)->staticFn;
     if (method == V_UNDEF) {
         fail_member("method", name, obj, 0, 0);
         return V_UNDEF;
@@ -372,7 +436,7 @@ void tandem_format_class(Value v, char **out, size_t *len, size_t *cap) {
 Value tandem_str_from_instance(Value v) {
     static bool busy = false;
     Inst *inst = as_inst(v);
-    Value method = find_method(inst->klass, "toString", METHOD_INSTANCE);
+    Value method = resolve(inst->klass, "toString")->method;
     if (method != V_UNDEF && !busy) {
         busy = true;
         Value argv[1] = {V_UNDEF};
