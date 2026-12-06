@@ -100,9 +100,17 @@ typedef struct {
 typedef struct {
     Obj h;        // 0
     uint32_t len; // 8
-    uint32_t pad; // 12
+    uint32_t cap; // 12: buffer capacity in bytes; see STR_OWNED
     char data[];  // 16, NUL terminated
 } Str;
+
+// A string buffer that tandem_str_append allocated and may still grow in
+// place. The flag means "exactly one reference to this buffer exists, and it
+// is the variable slot tandem_str_append was given". Generated code clears it
+// (tandem_str_freeze) before any other use of that variable, so an owned
+// buffer can never be observed changing through a second reference.
+#define STR_OWNED 0x80000000u
+#define STR_CAP(cap) ((cap) & ~STR_OWNED)
 
 typedef struct {
     Obj h;         // 0
@@ -161,6 +169,7 @@ typedef struct {
     int32_t done; // 12
     double index; // 16
     Value src;    // 24
+    Value value;  // 32: the item the last step produced
 } Iter;
 
 // Method kinds in a class's method table.
@@ -298,6 +307,8 @@ typedef Value (*TandemFnMem)(Value self, int argc, Value *argv);
 void *tandem_alloc(size_t size);
 Value tandem_str_new(const char *data, size_t len);
 Value tandem_str_concat(Value a, Value b);
+Value tandem_str_append(Value *slot, Value add);
+void tandem_str_freeze(Value v);
 Value tandem_str_from_double(double d);
 Value tandem_str_from_value(Value v);
 bool tandem_str_eq(Value a, Value b);
@@ -373,6 +384,11 @@ Value tandem_obj_get(Value obj, const char *name, int line, int col);
 void tandem_obj_set(Value obj, const char *name, Value v, int line, int col);
 Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int line,
                       int col);
+// As tandem_obj_call, and records the class and method it resolved in a
+// call-site cache so the next call from the same site can skip the lookup.
+// Generated code reads the cache inline and only calls this on a miss.
+Value tandem_obj_call_cached(Value obj, const char *name, int argc, Value *argv,
+                             int line, int col, Value *cache_cls, Value *cache_fn);
 Value tandem_obj_bound(Value obj, const char *name);
 Value tandem_obj_method(Value obj, const char *name);
 const char *tandem_class_name_of(Value v);
@@ -394,6 +410,10 @@ Value tandem_coro_newv_self(Value self, Value fn, int argc, Value *argv);
 Value tandem_coro_next(Value coro, Value v);
 Value tandem_coro_return(Value coro, Value v);
 bool tandem_coro_done(Value coro);
+// Resumes a coroutine and reports the outcome without allocating a Result
+// object: returns true when the coroutine has finished, and stores what it
+// produced in *out. Used by `for ... of`, which steps once per iteration.
+bool tandem_coro_resume_raw(Value coro, Value sent, Value *out);
 Value tandem_yield(Value v);
 Value tandem_yield_star(Value inner, int line, int col);
 

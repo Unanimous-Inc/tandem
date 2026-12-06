@@ -37,6 +37,7 @@ Nothing else: no Bun, no Node, no package manager.
 
 ```sh
 make            # builds bin/tandem
+make -j         # the same, with the ten translation units built in parallel
 ```
 
 ## Use it
@@ -49,7 +50,7 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
-make test        # 112 checks: what must work and what must fail
+make test        # 117 checks: what must work and what must fail
 make examples    # all ten example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -58,9 +59,12 @@ bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 `-O0` … `-O3` selects the optimisation level (default `-O3`); `--keep` leaves
 the generated `.ll` next to the binary. The runtime is compiled once and
 cached under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`) by a hash of its
-sources. `TANDEM_CC` names the compiler used for generated code, and
+sources. `TANDEM_CC` names the compiler used for generated code,
 `TANDEM_RUNTIME` the directory holding the runtime sources if they are not
-next to the binary.
+next to the binary, and `TANDEM_JOBS` how many backend processes to use.
+
+`benchmarks/bench-fast.sh` repeats each benchmark and reports the fastest run,
+which is steadier than `make bench` when the machine is busy.
 
 ## Demos
 
@@ -341,7 +345,10 @@ another module lives in a global cell, so every module sees the same variable.
 **What the compiler optimises**
 
 - *Unboxed numbers.* A value whose static type is `number` stays a raw `double`
-  in registers and is only boxed when it meets something dynamic.
+  in registers and is only boxed when it meets something dynamic. The analysis
+  starts each variable from its declaration initialiser and re-analyses every
+  function body on each pass, so a variable written by an expression that reads
+  itself (`total = total + i`) still gets a useful type.
 - *Check elimination.* A type check is dropped when the value's type provably
   satisfies the annotation, and turned into a compile error when it provably
   cannot. Operands of arithmetic and comparisons are checked the same way, with
@@ -351,13 +358,28 @@ another module lives in a global cell, so every module sees the same variable.
   runtime trampoline.
 - *Devirtualisation.* A method call is direct unless some class in the program
   overrides the method.
+- *Inline caches.* A method call that cannot be devirtualised caches the class
+  it last saw and the method that resolved to, per call site, and calls the
+  method's code pointer directly on a match.
 - *Constant folding and propagation* through `const` bindings, and *dead-code
   removal* for unreachable statements, constant conditions and unused
   declarations.
 - *Closures* capture only what they use; a captured variable lives in a heap
   cell, everything else in a stack slot that LLVM promotes to a register.
+- *Amortised string building.* `s = s + e` and `s += e` on a local variable
+  that provably always holds a string append in place when nothing else refers
+  to the buffer, so building a string in a loop is linear rather than
+  quadratic. Every other read of that variable marks the buffer shared first.
+- *In-place array append.* `arr.push(v)` on an array the compiler can see
+  stores into spare capacity inline and only calls out to grow.
 - *Coroutines and async* run on their own stacks, so `yield` and `await` are
-  single calls into the runtime rather than a state machine.
+  single calls into the runtime rather than a state machine. A `for … of` over
+  a generator the compiler can see resumes it directly, without an iterator
+  object or a result allocation per step.
+- *Parallel backend.* A program with enough functions is split into modules
+  that `clang` compiles concurrently and the results are linked. Code
+  generation is most of the cost of compiling a large program; the front end is
+  a few percent of it.
 
 **What is still dynamic**: calls through values the compiler cannot see,
 arithmetic on values of unknown type, indexing, member access on `any` or

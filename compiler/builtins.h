@@ -43,6 +43,12 @@ enum {
 
 // ---- methods -------------------------------------------------------------
 
+// Array method ids the code generator special-cases; must match the enum in
+// runtime/tandem.h.
+enum {
+    CG_M_ARR_PUSH = 24,
+};
+
 typedef enum {
     FAM_STR,
     FAM_ARR,

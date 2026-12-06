@@ -229,6 +229,17 @@ struct Sym {
     char *hostName;
     ConstValue *constValue;
     bool dynamicCall;
+    // Amortised string appending. `strAppend` is the final decision: this
+    // symbol may hold a buffer tandem_str_append owns, so every other read of
+    // it has to freeze that buffer first. The other three record the evidence,
+    // collected by mark_program_string_appends in irgen.c.
+    bool strAppend;
+    bool strAppendSeen; // some `s = s + e` writes to it
+    bool strAppendOk;   // every write is that pattern or a string
+    bool strAppendInit; // declared with a string initialiser
+    // The type of a symbol's declaration initialiser, kept so the first
+    // analysis pass can start from it. See seed_symbol_types in analyze.c.
+    Ty *seedTy;
     TyVec writes;
     bool inProgress;
     bool analyzed;
@@ -285,6 +296,7 @@ typedef struct {
     bool arityCheck;
     bool hasReturn;
     bool emitted; // set by the code generator once the function has been emitted
+    int analyzedPass; // the analysis round this body was last analysed in, -1 if none
     ParamVec entryChecks;
 } FnInfo;
 
@@ -738,5 +750,10 @@ typedef struct {
 
 void analyze(Program *prog, Analyzed *out);
 void generate_ir(Analyzed *a, Buf *out);
+// Splits the program into up to `max_parts` modules that can be compiled in
+// parallel and linked together. `outs` must have room for `max_parts` Bufs,
+// each initialised. Returns how many were written. Emits the program once, so
+// call this at most once per analysis.
+int generate_ir_partitions(Analyzed *a, Buf **outs, int max_parts);
 
 #endif

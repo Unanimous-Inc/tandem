@@ -1097,6 +1097,7 @@ typedef struct {
     AnnTable anns;
     FnVec functions;
     int nextFnId;
+    int pass; // which analysis round this is; see analyze_fn
     FnVec fnStack;
     FnCtx *ctx;
     int nctx;
@@ -1379,7 +1380,15 @@ static void ctx_push(Analyzer *A) {
 static StmtsResult analyze_stmts(Analyzer *A, NodeVec *body);
 
 static void analyze_fn(Analyzer *A, FnNode *fn) {
-    if (fn->info) return;
+    // A body is re-analysed on every pass, because a variable's type depends on
+    // every write to it and those writes are collected while walking the body.
+    // Analysing a body only once left every function-local with no recorded
+    // writes, so each one ended up typed `unknown`: boxed, and dynamically
+    // dispatched on every arithmetic operation.
+    //
+    // Within one pass a body is still analysed at most once, however many
+    // places reach it, or its writes would be recorded more than once.
+    if (fn->info && fn->info->analyzedPass == A->pass) return;
     bool has_rest = false;
     int min_args = 0;
     for (int i = 0; i < fn->params.len; i++) {
@@ -1389,16 +1398,21 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
     }
     int max_args = has_rest ? INT_MAX : fn->params.len;
 
-    FnInfo *info = (FnInfo *)arena_alloc(sizeof(FnInfo));
-    memset(info, 0, sizeof *info);
-    info->id = 0;
-    info->retTy = T_unknown;
-    info->minArgs = min_args;
-    info->maxArgs = max_args;
-    info->isMem = has_rest || fn->params.len > 6;
-    info->escapes = true;
-    info->arityCheck = true;
-    fn->info = info;
+    FnInfo *info = fn->info;
+    if (!info) {
+        info = (FnInfo *)arena_alloc(sizeof(FnInfo));
+        memset(info, 0, sizeof *info);
+        info->id = 0;
+        info->retTy = T_unknown;
+        info->minArgs = min_args;
+        info->maxArgs = max_args;
+        info->isMem = has_rest || fn->params.len > 6;
+        info->escapes = true;
+        info->arityCheck = true;
+        info->analyzedPass = -1;
+        fn->info = info;
+    }
+    info->analyzedPass = A->pass;
 
     if (fn->isAbstract) {
         info->retTy = fn->ret ? ann_to_ty(fn->ret) : T_unknown;
@@ -1411,7 +1425,9 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
     info->escapes = escapes;
     info->arityCheck = escapes;
     info->captures = fn->captures;
-    info->id = A->nextFnId++;
+    // The id has to stay the same across passes: generated code names
+    // functions by it.
+    if (info->id == 0) info->id = A->nextFnId++;
     vec_push(A->functions, fn);
 
     const char *saved_file = g_err_file;
@@ -1683,6 +1699,7 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
         init = check(A, init, st->as.decl.ann, what, st->line, st->col);
         st->as.decl.init = init;
         vec_push(sym->writes, init->t ? init->t : T_unknown);
+        if (!sym->seedTy && init->t) sym->seedTy = init->t;
         if (sym->kind == SYM_CONST) {
             ConstValue *value = const_of(init);
             if (value) sym->constValue = value;
@@ -2705,7 +2722,9 @@ void analyze(Program *prog, Analyzed *out) {
     // analysed in the first pass, but if one is first reached in a later pass
     // it must not reuse an id from an earlier one.
     A.nextFnId = 1;
-    for (int pass = 0; pass < 4; pass++) {
+    A.pass = 0;
+    for (int pass = 0; pass < 8; pass++) {
+        A.pass = pass;
         ann_table_init(&A.anns);
         A.functions.len = 0;
         for (int i = 0; i < R.syms.len; i++) {
@@ -2730,6 +2749,32 @@ void analyze(Program *prog, Analyzed *out) {
             if (!ty_same(next, s->ty)) {
                 s->ty = next;
                 changed = true;
+            }
+        }
+        // A variable whose writes include an expression that reads the
+        // variable itself, such as `total = total + i`, never escapes
+        // `unknown`: the first pass sees `unknown + number`, which is
+        // `unknown`, and every later pass starts from the same place. Seed the
+        // type from the declaration initialiser so the fixpoint can climb.
+        //
+        // Only the first pass is seeded. Later passes start from the type the
+        // previous round converged to, and the loop keeps going until nothing
+        // changes, so the answer is a real fixpoint and a use that the seed
+        // made look narrower than it is gets re-analysed with the converged
+        // type.
+        if (pass == 0) {
+            for (int i = 0; i < R.syms.len; i++) {
+                Sym *s = R.syms.data[i];
+                if (!s->seedTy || s->ann) continue;
+                if (s->kind == SYM_FN || s->kind == SYM_BUILTIN ||
+                    s->kind == SYM_HOST || s->kind == SYM_PARAM ||
+                    s->kind == SYM_CLASS || s->kind == SYM_INTERFACE ||
+                    s->kind == SYM_MODULE || s->kind == SYM_THIS)
+                    continue;
+                if (!ty_same(s->seedTy, s->ty)) {
+                    s->ty = s->seedTy;
+                    changed = true;
+                }
             }
         }
         if (!changed && pass > 0) break;

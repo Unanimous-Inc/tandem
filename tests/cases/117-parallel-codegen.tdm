@@ -1,0 +1,474 @@
+// A program with enough functions that the code generator splits it into
+// several modules and compiles them in parallel. Every function, class,
+// field and module-level variable has to behave the same whether it lands
+// in the same partition as its caller or not.
+
+class Base {
+  id: number = 0;
+  tag: string = "base";
+  constructor(id: number) { this.id = id; }
+  value(): number { return this.id; }
+  describe(): string { return this.tag + ":" + this.value(); }
+  get label(): string { return "<" + this.tag + ">"; }
+  static made: number = 0;
+  static bump(): number { Base.made = Base.made + 1; return Base.made; }
+}
+class K0 extends Base {
+  constructor() { super(0); this.tag = "k0"; }
+  value(): number { return this.id * 2; }
+}
+class K1 extends Base {
+  constructor() { super(1); this.tag = "k1"; }
+  value(): number { return this.id * 3; }
+}
+class K2 extends Base {
+  constructor() { super(2); this.tag = "k2"; }
+  value(): number { return this.id * 4; }
+}
+class K3 extends Base {
+  constructor() { super(3); this.tag = "k3"; }
+  value(): number { return this.id * 5; }
+}
+class K4 extends Base {
+  constructor() { super(4); this.tag = "k4"; }
+  value(): number { return this.id * 6; }
+}
+class K5 extends Base {
+  constructor() { super(5); this.tag = "k5"; }
+  value(): number { return this.id * 7; }
+}
+class K6 extends Base {
+  constructor() { super(6); this.tag = "k6"; }
+  value(): number { return this.id * 8; }
+}
+class K7 extends Base {
+  constructor() { super(7); this.tag = "k7"; }
+  value(): number { return this.id * 9; }
+}
+class K8 extends Base {
+  constructor() { super(8); this.tag = "k8"; }
+  value(): number { return this.id * 10; }
+}
+class K9 extends Base {
+  constructor() { super(9); this.tag = "k9"; }
+  value(): number { return this.id * 11; }
+}
+class K10 extends Base {
+  constructor() { super(10); this.tag = "k10"; }
+  value(): number { return this.id * 12; }
+}
+class K11 extends Base {
+  constructor() { super(11); this.tag = "k11"; }
+  value(): number { return this.id * 13; }
+}
+class K12 extends Base {
+  constructor() { super(12); this.tag = "k12"; }
+  value(): number { return this.id * 14; }
+}
+class K13 extends Base {
+  constructor() { super(13); this.tag = "k13"; }
+  value(): number { return this.id * 15; }
+}
+class K14 extends Base {
+  constructor() { super(14); this.tag = "k14"; }
+  value(): number { return this.id * 16; }
+}
+class K15 extends Base {
+  constructor() { super(15); this.tag = "k15"; }
+  value(): number { return this.id * 17; }
+}
+class K16 extends Base {
+  constructor() { super(16); this.tag = "k16"; }
+  value(): number { return this.id * 18; }
+}
+class K17 extends Base {
+  constructor() { super(17); this.tag = "k17"; }
+  value(): number { return this.id * 19; }
+}
+class K18 extends Base {
+  constructor() { super(18); this.tag = "k18"; }
+  value(): number { return this.id * 20; }
+}
+class K19 extends Base {
+  constructor() { super(19); this.tag = "k19"; }
+  value(): number { return this.id * 21; }
+}
+class K20 extends Base {
+  constructor() { super(20); this.tag = "k20"; }
+  value(): number { return this.id * 22; }
+}
+class K21 extends Base {
+  constructor() { super(21); this.tag = "k21"; }
+  value(): number { return this.id * 23; }
+}
+class K22 extends Base {
+  constructor() { super(22); this.tag = "k22"; }
+  value(): number { return this.id * 24; }
+}
+class K23 extends Base {
+  constructor() { super(23); this.tag = "k23"; }
+  value(): number { return this.id * 25; }
+}
+class K24 extends Base {
+  constructor() { super(24); this.tag = "k24"; }
+  value(): number { return this.id * 26; }
+}
+class K25 extends Base {
+  constructor() { super(25); this.tag = "k25"; }
+  value(): number { return this.id * 27; }
+}
+class K26 extends Base {
+  constructor() { super(26); this.tag = "k26"; }
+  value(): number { return this.id * 28; }
+}
+class K27 extends Base {
+  constructor() { super(27); this.tag = "k27"; }
+  value(): number { return this.id * 29; }
+}
+class K28 extends Base {
+  constructor() { super(28); this.tag = "k28"; }
+  value(): number { return this.id * 30; }
+}
+class K29 extends Base {
+  constructor() { super(29); this.tag = "k29"; }
+  value(): number { return this.id * 31; }
+}
+class K30 extends Base {
+  constructor() { super(30); this.tag = "k30"; }
+  value(): number { return this.id * 32; }
+}
+class K31 extends Base {
+  constructor() { super(31); this.tag = "k31"; }
+  value(): number { return this.id * 33; }
+}
+class K32 extends Base {
+  constructor() { super(32); this.tag = "k32"; }
+  value(): number { return this.id * 34; }
+}
+class K33 extends Base {
+  constructor() { super(33); this.tag = "k33"; }
+  value(): number { return this.id * 35; }
+}
+class K34 extends Base {
+  constructor() { super(34); this.tag = "k34"; }
+  value(): number { return this.id * 36; }
+}
+class K35 extends Base {
+  constructor() { super(35); this.tag = "k35"; }
+  value(): number { return this.id * 37; }
+}
+class K36 extends Base {
+  constructor() { super(36); this.tag = "k36"; }
+  value(): number { return this.id * 38; }
+}
+class K37 extends Base {
+  constructor() { super(37); this.tag = "k37"; }
+  value(): number { return this.id * 39; }
+}
+class K38 extends Base {
+  constructor() { super(38); this.tag = "k38"; }
+  value(): number { return this.id * 40; }
+}
+class K39 extends Base {
+  constructor() { super(39); this.tag = "k39"; }
+  value(): number { return this.id * 41; }
+}
+fn f0(n: number): number {
+  if (n <= 0) { return 0; }
+  return f0(n - 1) + 1;
+}
+fn f1(n: number): number {
+  if (n <= 0) { return 1; }
+  return f1(n - 1) + 2;
+}
+fn f2(n: number): number {
+  if (n <= 0) { return 2; }
+  return f2(n - 1) + 3;
+}
+fn f3(n: number): number {
+  if (n <= 0) { return 3; }
+  return f3(n - 1) + 4;
+}
+fn f4(n: number): number {
+  if (n <= 0) { return 4; }
+  return f4(n - 1) + 5;
+}
+fn f5(n: number): number {
+  if (n <= 0) { return 5; }
+  return f5(n - 1) + 6;
+}
+fn f6(n: number): number {
+  if (n <= 0) { return 6; }
+  return f6(n - 1) + 7;
+}
+fn f7(n: number): number {
+  if (n <= 0) { return 7; }
+  return f7(n - 1) + 8;
+}
+fn f8(n: number): number {
+  if (n <= 0) { return 8; }
+  return f8(n - 1) + 9;
+}
+fn f9(n: number): number {
+  if (n <= 0) { return 9; }
+  return f9(n - 1) + 10;
+}
+fn f10(n: number): number {
+  if (n <= 0) { return 10; }
+  return f10(n - 1) + 11;
+}
+fn f11(n: number): number {
+  if (n <= 0) { return 11; }
+  return f11(n - 1) + 12;
+}
+fn f12(n: number): number {
+  if (n <= 0) { return 12; }
+  return f12(n - 1) + 13;
+}
+fn f13(n: number): number {
+  if (n <= 0) { return 13; }
+  return f13(n - 1) + 14;
+}
+fn f14(n: number): number {
+  if (n <= 0) { return 14; }
+  return f14(n - 1) + 15;
+}
+fn f15(n: number): number {
+  if (n <= 0) { return 15; }
+  return f15(n - 1) + 16;
+}
+fn f16(n: number): number {
+  if (n <= 0) { return 16; }
+  return f16(n - 1) + 17;
+}
+fn f17(n: number): number {
+  if (n <= 0) { return 17; }
+  return f17(n - 1) + 18;
+}
+fn f18(n: number): number {
+  if (n <= 0) { return 18; }
+  return f18(n - 1) + 19;
+}
+fn f19(n: number): number {
+  if (n <= 0) { return 19; }
+  return f19(n - 1) + 20;
+}
+fn f20(n: number): number {
+  if (n <= 0) { return 20; }
+  return f20(n - 1) + 21;
+}
+fn f21(n: number): number {
+  if (n <= 0) { return 21; }
+  return f21(n - 1) + 22;
+}
+fn f22(n: number): number {
+  if (n <= 0) { return 22; }
+  return f22(n - 1) + 23;
+}
+fn f23(n: number): number {
+  if (n <= 0) { return 23; }
+  return f23(n - 1) + 24;
+}
+fn f24(n: number): number {
+  if (n <= 0) { return 24; }
+  return f24(n - 1) + 25;
+}
+fn f25(n: number): number {
+  if (n <= 0) { return 25; }
+  return f25(n - 1) + 26;
+}
+fn f26(n: number): number {
+  if (n <= 0) { return 26; }
+  return f26(n - 1) + 27;
+}
+fn f27(n: number): number {
+  if (n <= 0) { return 27; }
+  return f27(n - 1) + 28;
+}
+fn f28(n: number): number {
+  if (n <= 0) { return 28; }
+  return f28(n - 1) + 29;
+}
+fn f29(n: number): number {
+  if (n <= 0) { return 29; }
+  return f29(n - 1) + 30;
+}
+fn f30(n: number): number {
+  if (n <= 0) { return 30; }
+  return f30(n - 1) + 31;
+}
+fn f31(n: number): number {
+  if (n <= 0) { return 31; }
+  return f31(n - 1) + 32;
+}
+fn f32(n: number): number {
+  if (n <= 0) { return 32; }
+  return f32(n - 1) + 33;
+}
+fn f33(n: number): number {
+  if (n <= 0) { return 33; }
+  return f33(n - 1) + 34;
+}
+fn f34(n: number): number {
+  if (n <= 0) { return 34; }
+  return f34(n - 1) + 35;
+}
+fn f35(n: number): number {
+  if (n <= 0) { return 35; }
+  return f35(n - 1) + 36;
+}
+fn f36(n: number): number {
+  if (n <= 0) { return 36; }
+  return f36(n - 1) + 37;
+}
+fn f37(n: number): number {
+  if (n <= 0) { return 37; }
+  return f37(n - 1) + 38;
+}
+fn f38(n: number): number {
+  if (n <= 0) { return 38; }
+  return f38(n - 1) + 39;
+}
+fn f39(n: number): number {
+  if (n <= 0) { return 39; }
+  return f39(n - 1) + 40;
+}
+fn isEven(n: number): boolean { return n === 0 ? true : isOdd(n - 1); }
+fn isOdd(n: number): boolean { return n === 0 ? false : isEven(n - 1); }
+
+let total = 0;
+let text = "";
+const k0 = new K0();
+total += f0(3) + k0.value() + k0.label.length;
+text += k0.describe() + "|";
+const k1 = new K1();
+total += f1(3) + k1.value() + k1.label.length;
+text += k1.describe() + "|";
+const k2 = new K2();
+total += f2(3) + k2.value() + k2.label.length;
+text += k2.describe() + "|";
+const k3 = new K3();
+total += f3(3) + k3.value() + k3.label.length;
+text += k3.describe() + "|";
+const k4 = new K4();
+total += f4(3) + k4.value() + k4.label.length;
+text += k4.describe() + "|";
+const k5 = new K5();
+total += f5(3) + k5.value() + k5.label.length;
+text += k5.describe() + "|";
+const k6 = new K6();
+total += f6(3) + k6.value() + k6.label.length;
+text += k6.describe() + "|";
+const k7 = new K7();
+total += f7(3) + k7.value() + k7.label.length;
+text += k7.describe() + "|";
+const k8 = new K8();
+total += f8(3) + k8.value() + k8.label.length;
+text += k8.describe() + "|";
+const k9 = new K9();
+total += f9(3) + k9.value() + k9.label.length;
+text += k9.describe() + "|";
+const k10 = new K10();
+total += f10(3) + k10.value() + k10.label.length;
+text += k10.describe() + "|";
+const k11 = new K11();
+total += f11(3) + k11.value() + k11.label.length;
+text += k11.describe() + "|";
+const k12 = new K12();
+total += f12(3) + k12.value() + k12.label.length;
+text += k12.describe() + "|";
+const k13 = new K13();
+total += f13(3) + k13.value() + k13.label.length;
+text += k13.describe() + "|";
+const k14 = new K14();
+total += f14(3) + k14.value() + k14.label.length;
+text += k14.describe() + "|";
+const k15 = new K15();
+total += f15(3) + k15.value() + k15.label.length;
+text += k15.describe() + "|";
+const k16 = new K16();
+total += f16(3) + k16.value() + k16.label.length;
+text += k16.describe() + "|";
+const k17 = new K17();
+total += f17(3) + k17.value() + k17.label.length;
+text += k17.describe() + "|";
+const k18 = new K18();
+total += f18(3) + k18.value() + k18.label.length;
+text += k18.describe() + "|";
+const k19 = new K19();
+total += f19(3) + k19.value() + k19.label.length;
+text += k19.describe() + "|";
+const k20 = new K20();
+total += f20(3) + k20.value() + k20.label.length;
+text += k20.describe() + "|";
+const k21 = new K21();
+total += f21(3) + k21.value() + k21.label.length;
+text += k21.describe() + "|";
+const k22 = new K22();
+total += f22(3) + k22.value() + k22.label.length;
+text += k22.describe() + "|";
+const k23 = new K23();
+total += f23(3) + k23.value() + k23.label.length;
+text += k23.describe() + "|";
+const k24 = new K24();
+total += f24(3) + k24.value() + k24.label.length;
+text += k24.describe() + "|";
+const k25 = new K25();
+total += f25(3) + k25.value() + k25.label.length;
+text += k25.describe() + "|";
+const k26 = new K26();
+total += f26(3) + k26.value() + k26.label.length;
+text += k26.describe() + "|";
+const k27 = new K27();
+total += f27(3) + k27.value() + k27.label.length;
+text += k27.describe() + "|";
+const k28 = new K28();
+total += f28(3) + k28.value() + k28.label.length;
+text += k28.describe() + "|";
+const k29 = new K29();
+total += f29(3) + k29.value() + k29.label.length;
+text += k29.describe() + "|";
+const k30 = new K30();
+total += f30(3) + k30.value() + k30.label.length;
+text += k30.describe() + "|";
+const k31 = new K31();
+total += f31(3) + k31.value() + k31.label.length;
+text += k31.describe() + "|";
+const k32 = new K32();
+total += f32(3) + k32.value() + k32.label.length;
+text += k32.describe() + "|";
+const k33 = new K33();
+total += f33(3) + k33.value() + k33.label.length;
+text += k33.describe() + "|";
+const k34 = new K34();
+total += f34(3) + k34.value() + k34.label.length;
+text += k34.describe() + "|";
+const k35 = new K35();
+total += f35(3) + k35.value() + k35.label.length;
+text += k35.describe() + "|";
+const k36 = new K36();
+total += f36(3) + k36.value() + k36.label.length;
+text += k36.describe() + "|";
+const k37 = new K37();
+total += f37(3) + k37.value() + k37.label.length;
+text += k37.describe() + "|";
+const k38 = new K38();
+total += f38(3) + k38.value() + k38.label.length;
+text += k38.describe() + "|";
+const k39 = new K39();
+total += f39(3) + k39.value() + k39.label.length;
+text += k39.describe() + "|";
+for (let i = 0; i < 5; i++) { total += Base.bump(); }
+assert(Base.made === 5, "static counter");
+assert(isEven(10) && isOdd(7) && !isEven(3), "mutual recursion");
+let expected = "";
+for (let i = 0; i < 40; i++) { expected += "k" + i + ":" + (i * (i + 2)) + "|"; }
+assert(text === expected, "every class produced its own value");
+// Dynamic dispatch through a Base-typed array.
+const all: Base[] = [k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20, k21, k22, k23, k24, k25, k26, k27, k28, k29, k30, k31, k32, k33, k34, k35, k36, k37, k38, k39];
+let dyn = 0;
+for (const b of all) { dyn += b.value(); }
+let dynExpected = 0;
+for (let i = 0; i < 40; i++) { dynExpected += i * (i + 2); }
+assert(dyn === dynExpected, "dynamic dispatch");
+println("ok " + total);

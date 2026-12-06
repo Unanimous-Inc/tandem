@@ -1,0 +1,8 @@
+// A variable written by an expression that reads itself, such as
+// `total = total + i`, must still get a useful type: the analyser starts from
+// the declaration initialiser rather than from `unknown`.
+//! stdout: ^4500001500000$
+
+let total = 0;
+for (let i = 1; i <= 3000000; i++) { total += i; }
+println(total);

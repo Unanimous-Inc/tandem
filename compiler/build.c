@@ -184,6 +184,42 @@ void compile_to_ir(const char *path, Buf *out) {
     generate_ir(&analyzed, out);
 }
 
+// Starts `argv` and returns its pid, or -1.
+static pid_t spawn(char *const argv[]) {
+    pid_t pid = fork();
+    if (pid < 0) fatal_error("cannot fork: %s", strerror(errno));
+    if (pid == 0) {
+        execvp(argv[0], argv);
+        fprintf(stderr, "tandem: cannot run %s: %s\n", argv[0], strerror(errno));
+        _exit(127);
+    }
+    return pid;
+}
+
+static int reap(pid_t pid) {
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) fatal_error("cannot wait for %s", strerror(errno));
+    }
+    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+// How many backend processes to use. One per core, but a program with a
+// handful of functions is not worth splitting: a second clang start-up costs
+// more than it saves.
+static int backend_jobs(void) {
+    const char *env = getenv("TANDEM_JOBS");
+    if (env && *env) {
+        long n = strtol(env, NULL, 10);
+        if (n >= 1 && n <= 64) return (int)n;
+    }
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    if (n < 1) return 1;
+    if (n > 16) n = 16;
+    return (int)n;
+}
+
 static void write_file(const char *path, const char *data, size_t len) {
     FILE *f = fopen(path, "wb");
     if (!f) fatal_error("cannot write %s: %s", path, strerror(errno));
@@ -196,33 +232,71 @@ static void write_file(const char *path, const char *data, size_t len) {
 
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep) {
-    Buf ir;
-    buf_init(&ir);
-    compile_to_ir(path, &ir);
-    char *ir_path = str_fmt("%s.ll", out_path);
-    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    Program prog;
+    memset(&prog, 0, sizeof prog);
+    g_err_file = path;
+    Module *main_module = module_load(&prog, path, NULL, 0, 0);
+    prog.mainModule = main_module;
+    Analyzed analyzed;
+    memset(&analyzed, 0, sizeof analyzed);
+    analyze(&prog, &analyzed);
+
+    int max_parts = backend_jobs();
+    Buf *irs = (Buf *)calloc((size_t)max_parts, sizeof(Buf));
+    Buf **irs_ptr = (Buf **)malloc((size_t)max_parts * sizeof(Buf *));
+    for (int i = 0; i < max_parts; i++) {
+        buf_init(&irs[i]);
+        irs_ptr[i] = &irs[i];
+    }
+    int parts = generate_ir_partitions(&analyzed, irs_ptr, max_parts);
+    if (parts < 1) parts = 1;
 
     char *objects = arena_strdup(runtime_objects());
     char *objs[16];
     split_paths(objects, objs, 15);
-    char *argv[40];
-    int n = 0;
-    argv[n++] = (char *)cc_name();
-    argv[n++] = (char *)opt;
-    argv[n++] = ir_path;
-    for (int i = 0; objs[i]; i++) argv[n++] = objs[i];
-    argv[n++] = (char *)"-o";
-    argv[n++] = (char *)out_path;
-    argv[n++] = (char *)"-lm";
-    argv[n] = NULL;
 
-    int status = run(argv);
-    if (status != 0) {
-        unlink(ir_path);
-        return status;
+    // One object per partition, compiled concurrently.
+    char **obj_paths = (char **)calloc((size_t)parts, sizeof(char *));
+    pid_t *pids = (pid_t *)calloc((size_t)parts, sizeof(pid_t));
+    char **ir_paths = (char **)calloc((size_t)parts, sizeof(char *));
+    for (int i = 0; i < parts; i++) {
+        ir_paths[i] = str_fmt(parts == 1 ? "%s.ll" : "%s.%d.ll", out_path, i);
+        obj_paths[i] = str_fmt(parts == 1 ? "%s.o" : "%s.%d.o", out_path, i);
+        write_file(ir_paths[i], irs[i].data ? irs[i].data : "", irs[i].len);
+        char *argv[] = {(char *)cc_name(), (char *)opt, (char *)"-c",
+                        ir_paths[i], (char *)"-o", obj_paths[i], NULL};
+        pids[i] = spawn(argv);
     }
-    if (!keep) unlink(ir_path);
-    return 0;
+    int status = 0;
+    for (int i = 0; i < parts; i++) {
+        int rc = reap(pids[i]);
+        if (rc != 0 && status == 0) status = rc;
+    }
+
+    if (status == 0) {
+        char *argv[64];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        for (int i = 0; i < parts && n < 60; i++) argv[n++] = obj_paths[i];
+        for (int i = 0; objs[i] && n < 62; i++) argv[n++] = objs[i];
+        argv[n++] = (char *)"-o";
+        argv[n++] = (char *)out_path;
+        argv[n++] = (char *)"-lm";
+        argv[n] = NULL;
+        status = run(argv);
+    }
+
+    for (int i = 0; i < parts; i++) {
+        if (!keep) unlink(ir_paths[i]);
+        unlink(obj_paths[i]);
+        free(irs[i].data);
+    }
+    free(irs);
+    free(irs_ptr);
+    free(obj_paths);
+    free(ir_paths);
+    free(pids);
+    return status;
 }
 
 // Print the assembly clang would produce for `path`.
