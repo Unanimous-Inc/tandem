@@ -169,6 +169,7 @@ typedef struct {
     int32_t done; // 12
     double index; // 16
     Value src;    // 24
+    Value value;  // 32: the item the last step produced
 } Iter;
 
 // Method kinds in a class's method table.
@@ -404,6 +405,10 @@ Value tandem_coro_newv_self(Value self, Value fn, int argc, Value *argv);
 Value tandem_coro_next(Value coro, Value v);
 Value tandem_coro_return(Value coro, Value v);
 bool tandem_coro_done(Value coro);
+// Resumes a coroutine and reports the outcome without allocating a Result
+// object: returns true when the coroutine has finished, and stores what it
+// produced in *out. Used by `for ... of`, which steps once per iteration.
+bool tandem_coro_resume_raw(Value coro, Value sent, Value *out);
 Value tandem_yield(Value v);
 Value tandem_yield_star(Value inner, int line, int col);
 

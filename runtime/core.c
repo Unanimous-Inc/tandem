@@ -982,12 +982,16 @@ Value tandem_iter_step(Value iter) {
             return tandem_str_char(it->src, it->index++);
         }
         case 2: {
-            Result *r = as_result(tandem_coro_next(it->src, V_UNDEF));
-            if (r->done) {
+            // Stepping a coroutine used to allocate a Result object per
+            // iteration; the raw resume reports the outcome in place instead.
+            Value v;
+            if (tandem_coro_resume_raw(it->src, V_UNDEF, &v)) {
                 it->done = 1;
+                it->value = V_UNDEF;
                 return V_UNDEF;
             }
-            return r->value;
+            it->value = v;
+            return v;
         }
         default:
             it->done = 1;

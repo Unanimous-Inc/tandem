@@ -46,14 +46,28 @@ static Value substr(Str *s, long start, long end) {
     return tandem_str_new(s->data + start, (size_t)(end - start));
 }
 
-static Value call2(Value fn, Value a, Value b) {
-    Value argv[2] = {a, b};
-    return tandem_call(fn, 2, argv, 0, 0);
-}
-
-static Value call3(Value fn, Value a, Value b, Value c) {
+// Calls a callback, skipping the general dispatch when it is an ordinary
+// Tandem function. The higher-order array methods call back once per element,
+// so this is the difference between three tag checks and a direct call.
+static inline Value call3(Value fn, Value a, Value b, Value c) {
+    if (is_ptr(fn)) {
+        Fn *f = (Fn *)to_ptr(fn);
+        if (f->h.tag == T_FN && f->flags == 0)
+            return ((TandemFn)f->code)(fn, 3, a, b, c, V_UNDEF, V_UNDEF, V_UNDEF);
+    }
     Value argv[3] = {a, b, c};
     return tandem_call(fn, 3, argv, 0, 0);
+}
+
+static Value call2(Value fn, Value a, Value b) {
+    if (is_ptr(fn)) {
+        Fn *f = (Fn *)to_ptr(fn);
+        if (f->h.tag == T_FN && f->flags == 0)
+            return ((TandemFn)f->code)(fn, 2, a, b, V_UNDEF, V_UNDEF, V_UNDEF,
+                                      V_UNDEF);
+    }
+    Value argv[2] = {a, b};
+    return tandem_call(fn, 2, argv, 0, 0);
 }
 
 // ---- core builtins ------------------------------------------------------
@@ -522,21 +536,26 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return first;
         }
         case M_ARR_MAP: {
+            // The result has exactly `len` elements, so write them straight
+            // into the pre-sized buffer instead of pushing one at a time.
             Value out = tandem_array_new((size_t)len);
+            Arr *o = as_arr(out);
             for (long i = 0; i < len; i++) {
-                Value item = arr->data[i];
-                tandem_array_push(out,
-                                  call3(a0, item, from_double((double)i), self));
+                o->data[i] = call3(a0, arr->data[i], from_double((double)i), self);
             }
+            o->len = (uint32_t)len;
             return out;
         }
         case M_ARR_FILTER: {
             Value out = tandem_array_new((size_t)len);
+            Arr *o = as_arr(out);
+            uint32_t kept = 0;
             for (long i = 0; i < len; i++) {
                 Value item = arr->data[i];
                 Value keep = call3(a0, item, from_double((double)i), self);
-                if (tandem_truthy(keep)) tandem_array_push(out, item);
+                if (tandem_truthy(keep)) o->data[kept++] = item;
             }
+            o->len = kept;
             return out;
         }
         case M_ARR_FOREACH: {

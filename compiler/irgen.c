@@ -35,6 +35,7 @@
 #define FN_MEM 8
 
 #define OFF_ARR_LEN 8
+#define OFF_ARR_CAP 12
 #define OFF_ARR_DATA 16
 #define OFF_STR_LEN 8
 #define OFF_CELL_VALUE 8
@@ -349,6 +350,19 @@ static char *cell_ptr(FnEmitter *f, Storage *st) {
     char *boxed = tmp(f);
     emit(f, "%s = load i64, ptr %s, align 8", boxed, st->ptr);
     return as_ptr(f, boxed);
+}
+
+// tandem_iter_done reads one field of the iterator, so emit the load inline
+// rather than calling out for it on every iteration.
+static char *emit_iter_done(FnEmitter *f, const char *state) {
+    char *p = as_ptr(f, state);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 12", slot, p);
+    char *v = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", v, slot);
+    char *out = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", out, v);
+    return out;
 }
 
 // ---- amortised string appending ------------------------------------------
@@ -997,10 +1011,52 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
         return;
     }
 
+    // A coroutine known statically needs no iterator object: resume it
+    // directly and test the flag the resume returns. This is the shape of
+    // `for (const v of someGenerator())`, and it is the hot loop of any
+    // generator-driven program.
+    if (ity->k == TY_COROUTINE) {
+        declare_storage(g, f, sym);
+        char *coro = box(f, iter);
+        char *itemSlot = alloca_(f, "i64", str_fmt("ofv%d", sym->id));
+        br(f, cond);
+        label_line(f, cond);
+        declare(g, "tandem_coro_resume_raw", "i1 (i64, i64, ptr)");
+        char *finished = tmp(f);
+        emit(f, "%s = call i1 @tandem_coro_resume_raw(i64 %s, i64 %s, ptr %s)",
+             finished, coro, u64s(V_UNDEF), itemSlot);
+        cond_br(f, finished, exit, body);
+        label_line(f, body);
+        char *item = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", item, itemSlot);
+
+        Val value = {item, REP_I64};
+        if (st->as.forOf.ann) {
+            Node chk;
+            memset(&chk, 0, sizeof chk);
+            chk.kind = N_CHECK;
+            chk.line = st->line;
+            chk.col = st->col;
+            chk.as.check.ann = st->as.forOf.ann;
+            chk.as.check.what = str_fmt("'%s'", st->as.forOf.name);
+            value.reg = emit_check(g, f, &chk, item);
+        }
+        if (sym->captured) new_cell(g, f, sym, value);
+        else store_sym(g, f, sym, value, st->line, st->col);
+
+        vec_push(f->breakLabels, exit);
+        vec_push(f->continueLabels, cond);
+        emit_stmt(g, f, st->as.forOf.body);
+        f->breakLabels.len--;
+        f->continueLabels.len--;
+        br(f, cond);
+        label_line(f, exit);
+        return;
+    }
+
     // Generic iterator: arrays, strings and coroutines. The runtime sets the
     // done flag when a step finds nothing, so step first and test after.
     declare(g, "tandem_iter_begin", "i64 (i64, i32, i32)");
-    declare(g, "tandem_iter_done", "i1 (i64)");
     declare(g, "tandem_iter_step", "i64 (i64)");
     char *state = tmp(f);
     emit(f, "%s = call i64 @tandem_iter_begin(i64 %s, i32 %d, i32 %d)", state,
@@ -1010,8 +1066,7 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
     label_line(f, cond);
     char *item = tmp(f);
     emit(f, "%s = call i64 @tandem_iter_step(i64 %s)", item, state);
-    char *done = tmp(f);
-    emit(f, "%s = call i1 @tandem_iter_done(i64 %s)", done, state);
+    char *done = emit_iter_done(f, state);
     cond_br(f, done, exit, body);
     label_line(f, body);
 
@@ -1243,7 +1298,6 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     if (has_spread) {
         declare(g, "tandem_array_push", "void (i64, i64)");
         declare(g, "tandem_iter_begin", "i64 (i64, i32, i32)");
-        declare(g, "tandem_iter_done", "i1 (i64)");
         declare(g, "tandem_iter_step", "i64 (i64)");
         for (int i = 0; i < elements->len; i++) {
             Node *el = elements->data[i];
@@ -1263,8 +1317,7 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
             label_line(f, loop);
             char *item = tmp(f);
             emit(f, "%s = call i64 @tandem_iter_step(i64 %s)", item, state);
-            char *d = tmp(f);
-            emit(f, "%s = call i1 @tandem_iter_done(i64 %s)", d, state);
+            char *d = emit_iter_done(f, state);
             cond_br(f, d, done, body);
             label_line(f, body);
             emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", arr, item);
@@ -1322,7 +1375,6 @@ static Argv emit_argv(IRGen *g, FnEmitter *f, NodeVec *args) {
     declare(g, "tandem_array_new", "i64 (i64)");
     declare(g, "tandem_array_push", "void (i64, i64)");
     declare(g, "tandem_iter_begin", "i64 (i64, i32, i32)");
-    declare(g, "tandem_iter_done", "i1 (i64)");
     declare(g, "tandem_iter_step", "i64 (i64)");
     int cap = args->len * 2 > 8 ? args->len * 2 : 8;
     char *arr = tmp(f);
@@ -1345,8 +1397,7 @@ static Argv emit_argv(IRGen *g, FnEmitter *f, NodeVec *args) {
         label_line(f, loop);
         char *item = tmp(f);
         emit(f, "%s = call i64 @tandem_iter_step(i64 %s)", item, state);
-        char *d = tmp(f);
-        emit(f, "%s = call i1 @tandem_iter_done(i64 %s)", d, state);
+        char *d = emit_iter_done(f, state);
         cond_br(f, d, done, body);
         label_line(f, body);
         emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", arr, item);
@@ -1451,6 +1502,62 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         char *recv = box(f, recv_val);
         const MethodInfo *info = method_by_id(e->as.call.methodId);
         MethodFamily family = info ? info->family : FAM_HOST;
+
+        // `arr.push(v)` on an array the compiler knows is an array: store
+        // straight into the spare capacity and only call out to grow. This is
+        // the inner loop of any program that fills an array.
+        if (e->as.call.methodId == CG_M_ARR_PUSH && !has_spread && args->len == 1 &&
+            callee->as.member.object->t &&
+            callee->as.member.object->t->k == TY_ARRAY) {
+            Val pushed = emit_expr(g, f, args->data[0]);
+            char *value = box(f, pushed);
+            char *arr = as_ptr(f, recv);
+            char *len_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr,
+                 OFF_ARR_LEN);
+            char *cap_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, arr,
+                 OFF_ARR_CAP);
+            char *len = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+            char *cap = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
+            char *full = tmp(f);
+            emit(f, "%s = icmp uge i32 %s, %s", full, len, cap);
+            char *grow = label(f, "pushgrow");
+            char *store = label(f, "pushstore");
+            char *done = label(f, "pushdone");
+            cond_br(f, full, grow, store);
+
+            label_line(f, grow);
+            declare(g, "tandem_array_push", "void (i64, i64)");
+            emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", recv, value);
+            br(f, done);
+
+            label_line(f, store);
+            char *data_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
+                 OFF_ARR_DATA);
+            char *data = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i64, ptr %s, i32 %s", slot, data, len);
+            emit(f, "store i64 %s, ptr %s, align 8", value, slot);
+            char *len1 = tmp(f);
+            emit(f, "%s = add i32 %s, 1", len1, len);
+            emit(f, "store i32 %s, ptr %s, align 4", len1, len_slot);
+            br(f, done);
+
+            // push returns the new length; reading it back covers both paths.
+            label_line(f, done);
+            char *result = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", result, len_slot);
+            char *asdouble = tmp(f);
+            emit(f, "%s = uitofp i32 %s to double", asdouble, result);
+            Val out = {asdouble, REP_DOUBLE};
+            return out;
+        }
+
         if (family != FAM_PROMISE && !has_spread && args->len <= 6) {
             // Direct call into the method family: no argv array, no dispatch.
             char *vals[6];

@@ -479,8 +479,12 @@ Value tandem_coro_newm(Value self, Value fn, int argc, Value a0, Value a1,
     return tandem_coro_newv_self(self, fn, n, argv);
 }
 
-static Value coro_resume(Coro *c, Value sent) {
-    if (c->state == 2) return tandem_make_result(V_UNDEF, true);
+bool tandem_coro_resume_raw(Value coro, Value sent, Value *out) {
+    Coro *c = (Coro *)to_ptr(coro);
+    if (c->state == 2) {
+        *out = V_UNDEF;
+        return true;
+    }
     Coro *prev = tandem_current_coro;
     c->sent = sent;
     c->resumer = prev;
@@ -491,9 +495,17 @@ static Value coro_resume(Coro *c, Value sent) {
     if (c->state == 2) {
         Value result = c->result;
         coro_free(c);
-        return tandem_make_result(result, true);
+        *out = result;
+        return true;
     }
-    return tandem_make_result(c->resume_value, false);
+    *out = c->resume_value;
+    return false;
+}
+
+static Value coro_resume(Coro *c, Value sent) {
+    Value v;
+    bool done = tandem_coro_resume_raw(ptr_value(c), sent, &v);
+    return tandem_make_result(v, done);
 }
 
 Value tandem_coro_next(Value coro, Value v) {
