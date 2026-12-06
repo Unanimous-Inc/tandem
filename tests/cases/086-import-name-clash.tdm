@@ -1,0 +1,3 @@
+//! expect: 'double' is already declared in this scope
+import { double } from "./lib/geometry.tdm";
+const double = 1;

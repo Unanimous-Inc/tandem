@@ -1,0 +1,9 @@
+import { fromA, A_NAME } from "./lib/cycle-a.tdm";
+import { bSeesA, fromB } from "./lib/cycle-b.tdm";
+
+// The two modules import each other. Each is initialised once, before this
+// module runs, and every function is available by the time it is called.
+assert(fromA() === "A->B");
+assert(fromB() === "B");
+assert(bSeesA() === "aA->B");
+assert(A_NAME === "a");

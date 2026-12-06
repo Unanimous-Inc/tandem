@@ -1,0 +1,5 @@
+const value = await delay(1).then(() => 42);
+assert(value === 42);
+assert(Math.floor(1.7) === 1 && Math.max(1, 2) === 2);
+assert(JSON.stringify([1, 2]) === "[1,2]");
+assert(String(12) === "12" && Number("3") === 3 && Boolean(0) === false);

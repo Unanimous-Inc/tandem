@@ -1,0 +1,3 @@
+//! expect: 'x' is declared more than once in class 'C'
+class C { x: number = 0; x: number = 1; }
+new C();

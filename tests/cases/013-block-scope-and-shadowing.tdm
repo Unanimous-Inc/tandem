@@ -1,0 +1,9 @@
+let x = 1;
+{ let x = 2; assert(x === 2); }
+assert(x === 1);
+let y = 1;
+{ y = 2; }
+assert(y === 2);
+const fns = [];
+for (const v of [1, 2]) { fns.push(() => v); }
+assert(fns[0]() === 1 && fns[1]() === 2);

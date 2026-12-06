@@ -1,0 +1,25 @@
+let out = "";
+if (1 > 2) { out = "a"; } else if (2 > 1) { out = "b"; } else { out = "c"; }
+assert(out === "b");
+
+assert((1 > 2 ? "a" : "b") === "b");
+
+let total = 0;
+for (let i = 1; i <= 5; i++) { total += i; }
+assert(total === 15);
+
+let n = 3;
+while (n > 0) { n--; }
+assert(n === 0);
+
+let k = 0;
+do { k++; } while (k < 3);
+assert(k === 3);
+
+let seen = "";
+for (const ch of "abc") { if (ch === "b") continue; seen += ch; }
+assert(seen === "ac");
+
+let found = -1;
+for (let i = 0; i < 10; i++) { if (i * i > 20) { found = i; break; } }
+assert(found === 5);

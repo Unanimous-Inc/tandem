@@ -1,0 +1,45 @@
+// Published test vectors.
+assert(crypto.md5("") === "d41d8cd98f00b204e9800998ecf8427e");
+assert(crypto.md5("abc") === "900150983cd24fb0d6963f7d28e17f72");
+assert(crypto.sha1("abc") === "a9993e364706816aba3e25717850c26c9cd0d89d");
+assert(crypto.sha256("") === "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+assert(crypto.sha256("abc") === "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+assert(crypto.sha512("abc") ===
+       "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+assert(crypto.hash("sha256", "abc") === crypto.sha256("abc"));
+assert(crypto.hash("SHA256", "abc") === crypto.sha256("abc"));
+
+// RFC 4231, test case 2.
+assert(crypto.hmac("sha256", "Jefe", "what do ya want for nothing?")
+       === "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+assert(crypto.hmac("sha512", "Jefe", "what do ya want for nothing?").length === 128);
+
+assert(crypto.pbkdf2("sha256", "passwd", "salt", 1, 32)
+       === "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
+assert(crypto.pbkdf2("sha256", "passwd", "salt", 4096, 32)
+       === "21943fd5b7a10905c38fad60157ff498e1e81df1e03254325682a74dca3b2be8");
+
+assert(crypto.equal("abc", "abc"));
+assert(!crypto.equal("abc", "abd"));
+assert(!crypto.equal("a", "abc"));
+
+// Randomness.
+const bytes = crypto.randomBytes(32);
+assert(bytes.length === 32);
+for (const b of bytes) { assert(b >= 0 && b <= 255 && b === Math.floor(b)); }
+assert(crypto.randomHex(16).length === 32);
+for (let i = 0; i < 100; i++) {
+  const n = crypto.randomInt(5, 9);
+  assert(n >= 5 && n < 9);
+}
+const id = crypto.uuid();
+assert(id.length === 36 && id[8] === "-" && id[13] === "-" && id[14] === "4" && id[23] === "-");
+
+// AES-256-GCM: the key is 32 bytes, the ciphertext carries its tag.
+const key = "0123456789abcdef0123456789abcdef";
+const iv = "0123456789ab";
+const sealed = crypto.aesEncrypt(key, iv, "attack at dawn", "header");
+assert(sealed !== "attack at dawn");
+assert(crypto.aesDecrypt(key, iv, sealed, "header") === "attack at dawn");
+assert(crypto.aesEncrypt(key, iv, "") !== "");
+assert(crypto.aesDecrypt(key, iv, crypto.aesEncrypt(key, iv, "")) === "");

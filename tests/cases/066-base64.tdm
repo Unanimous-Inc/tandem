@@ -1,0 +1,19 @@
+assert(base64.encode("") === "");
+assert(base64.encode("f") === "Zg==");
+assert(base64.encode("fo") === "Zm8=");
+assert(base64.encode("foo") === "Zm9v");
+assert(base64.encode("foob") === "Zm9vYg==");
+assert(base64.encode("fooba") === "Zm9vYmE=");
+assert(base64.encode("foobar") === "Zm9vYmFy");
+assert(base64.decode("Zm9vYmFy") === "foobar");
+assert(base64.decode("Zg==") === "f");
+assert(base64.decode("Zm9v YmFy") === "foobar");
+
+// Bytes that are not printable text survive a round trip.
+const binary = "a\0b\ec";
+assert(base64.encode(binary) === "YQBiG2M=");
+assert(base64.decode("YQBiG2M=") === binary);
+
+assert(base64.encodeUrl("??>>") === "Pz8-Pg==");
+assert(base64.decodeUrl("Pz8-Pg==") === "??>>");
+assert(base64.decodeUrl(base64.encodeUrl("a+b/c")) === "a+b/c");

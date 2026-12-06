@@ -1,0 +1,2 @@
+//! expect: number is not iterable
+for (const x of 5) { }

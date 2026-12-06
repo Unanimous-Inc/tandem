@@ -1,0 +1,10 @@
+fn makeCounter(): fn {
+    let count = 0;
+    return () => { count++; return count; };
+}
+const next = makeCounter();
+assert(next() === 1 && next() === 2);
+
+const fns = [];
+for (let i = 0; i < 3; i++) { fns.push(() => i); }
+assert(fns[0]() === 0 && fns[2]() === 2);

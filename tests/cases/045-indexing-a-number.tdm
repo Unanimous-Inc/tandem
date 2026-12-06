@@ -1,0 +1,2 @@
+//! expect: cannot index number
+let n = 1; n[0];

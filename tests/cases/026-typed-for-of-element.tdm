@@ -1,0 +1,2 @@
+//! expect: 's' expects string but got number
+for (const s: string of [1]) { }

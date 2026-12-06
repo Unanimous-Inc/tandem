@@ -1,0 +1,2 @@
+//! expect: 'v' expects number \| string but got boolean
+let v: number | string = 1; v = true;

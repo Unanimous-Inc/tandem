@@ -1,0 +1,2 @@
+//! expect: Invalid assignment target
+1 = 2;

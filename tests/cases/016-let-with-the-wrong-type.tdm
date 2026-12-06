@@ -1,0 +1,2 @@
+//! expect: 'x' expects number but got string
+let x: number = "a";

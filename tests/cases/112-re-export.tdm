@@ -1,0 +1,9 @@
+import { hello, N, K, touched, greet } from "./lib/reexport-b.tdm";
+
+// The module these come from is never imported directly: it is reached only
+// through a re-export, and must still be initialised.
+assert(hello() === "hello");
+assert(greet() === "hello");
+assert(N === 5);
+assert(new K().v === 1);
+assert(touched === 1);

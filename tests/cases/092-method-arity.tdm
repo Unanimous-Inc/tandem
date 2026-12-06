@@ -1,0 +1,4 @@
+//! expect: 'C.m' expects at most 0 arguments but got 1
+class C { m(): number { return 1; } }
+const c = new C();
+c.m(1);

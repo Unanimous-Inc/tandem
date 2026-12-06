@@ -1,0 +1,15 @@
+import { Vec } from "./geometry.tdm";
+
+export interface Named { name: string; }
+
+export class Unit implements Named {
+  name: string;
+  factor: number;
+  constructor(name: string, factor: number) {
+    this.name = name;
+    this.factor = factor;
+  }
+  convert(v: Vec): Vec { return new Vec(v.x * this.factor, v.y * this.factor); }
+}
+
+export { Vec };

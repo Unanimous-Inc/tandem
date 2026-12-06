@@ -1,0 +1,41 @@
+// An async function returns a promise. await waits for a promise to settle
+// before the function carries on.
+
+async fn fetchValue(id: number, ms: number): string {
+  await delay(ms);
+  return "value-" + id + " (" + ms + "ms)";
+}
+
+// Sequential: each await finishes before the next call starts.
+const a = await fetchValue(1, 30);
+const b = await fetchValue(2, 30);
+println("sequential:", a, b);
+
+// Parallel: start both first, then await the results together.
+const pending = [fetchValue(3, 30), fetchValue(4, 30)];
+println("parallel:", await Promise.all(pending));
+
+// Async arrow functions
+const slowDouble = async (n: number): number => {
+  await delay(5);
+  return n * 2;
+};
+println("slowDouble(21) =", await slowDouble(21));
+
+// await inside a loop
+const labels = [];
+for (const id of [1, 2, 3]) {
+  labels.push(await fetchValue(id, 5));
+}
+println("in a loop:", labels);
+
+// Async functions compose with promise helpers
+async fn twice(n: number): number {
+  return await slowDouble(await slowDouble(n));
+}
+println("twice(5) =", await twice(5));
+
+// Top-level await is allowed, so a script can simply wait.
+const started = Date.now();
+await delay(20);
+println("waited 20ms or more:", Date.now() - started >= 20);

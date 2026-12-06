@@ -1,0 +1,2 @@
+//! expect: Property 'width' does not exist on 'terminal'
+terminal.width;

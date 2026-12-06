@@ -1,0 +1,3 @@
+//! expect: Cannot use an interface as a value
+interface I { }
+I;

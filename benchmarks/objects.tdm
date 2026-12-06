@@ -1,0 +1,18 @@
+const __t0 = Date.now();
+
+class Particle {
+  x: number;
+  y: number;
+  constructor(x: number, y: number) { this.x = x; this.y = y; }
+  step(): void { this.x += this.y; this.y *= 0.99; }
+}
+
+const ps = [];
+for (let i = 0; i < 200000; i++) { ps.push(new Particle(i, 1)); }
+for (let k = 0; k < 10; k++) {
+  for (const p of ps) { p.step(); }
+}
+let total = 0;
+for (const p of ps) { total += p.x; }
+println(total);
+println("elapsed: " + (Date.now() - __t0) + " ms");

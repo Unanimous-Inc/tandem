@@ -1,0 +1,27 @@
+import version from "./lib/geometry.tdm";
+import { double, Vec, make, made, ORIGIN_X } from "./lib/geometry.tdm";
+import * as units from "./lib/units.tdm";
+import "./lib/geometry.tdm";
+
+assert(version() === "1.0");
+assert(double(21) === 42);
+assert(ORIGIN_X === 0);
+
+const v = new Vec(1, 2).add(new Vec(3, 4));
+assert(v.x === 4 && v.y === 6);
+assert(String(v) === "<4,6>");
+
+// Imported variables are shared, not copied.
+assert(made === 0);
+make(0, 0);
+make(1, 1);
+assert(made === 2);
+
+// A module can import another module, and re-export what it imported.
+const u = new units.Unit("km", 1000);
+assert(u.name === "km");
+assert(u.convert(new Vec(1, 2)).x === 1000);
+assert(new units.Vec(0, 0) instanceof Vec);
+
+const named: units.Named = u;
+assert(named.name === "km");

@@ -1,0 +1,2 @@
+//! expect: Expected ';' after let declaration but found end of input
+let x = 1

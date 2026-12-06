@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Compiles every example to a native binary and runs it:
+#   ./examples/run-all.sh
+
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+tandem=$root/bin/tandem
+
+if [ ! -x "$tandem" ]; then
+    echo "examples: build the compiler first (make)" >&2
+    exit 2
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+status=0
+
+for file in "$here"/*.tdm; do
+    name=$(basename "$file" .tdm)
+    printf '\n=== %s ===\n' "$name"
+    if "$tandem" build "$file" -o "$tmp/$name"; then
+        if ! "$tmp/$name"; then
+            status=1
+        fi
+    else
+        status=1
+    fi
+done
+exit $status

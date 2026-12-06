@@ -1,0 +1,2 @@
+//! expect: return value of 'f' expects number but got undefined
+fn f(): number { const x = 1; } f();

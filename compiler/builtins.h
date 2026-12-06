@@ -1,0 +1,83 @@
+// Builtin functions, host objects and methods: their ids (which must match
+// the enums in runtime/tandem.h), their arity and their result types.
+
+#ifndef TANDEM_BUILTINS_H
+#define TANDEM_BUILTINS_H
+
+#include "ast.h"
+
+// ---- builtin functions (tandem_builtin ids) -----------------------------
+
+enum {
+    B_PRINT = 1,
+    B_PRINTLN,
+    B_DELAY,
+    B_ASSERT,
+    B_NUMBER,
+    B_STRING,
+    B_BOOLEAN,
+};
+
+typedef struct {
+    const char *name;
+    int id;
+    int min;
+    int max; // INT_MAX when variadic
+    Ty *(*ret)(void);
+} BuiltinInfo;
+
+extern const BuiltinInfo BUILTINS[];
+extern const int N_BUILTINS;
+
+// ---- host objects --------------------------------------------------------
+
+enum {
+    HOST_MATH = 16,
+    HOST_JSON = 17,
+    HOST_PROMISE = 18,
+    HOST_DATE = 19,
+    HOST_TERMINAL = 20,
+    HOST_BASE64 = 21,
+    HOST_CRYPTO = 22,
+};
+
+// ---- methods -------------------------------------------------------------
+
+typedef enum {
+    FAM_STR,
+    FAM_ARR,
+    FAM_HOST,
+    FAM_CORO,
+    FAM_PROMISE,
+    FAM_NUM,
+    FAM_BOOL,
+} MethodFamily;
+
+typedef struct {
+    const char *name;
+    int id;
+    MethodFamily family;
+    Ty *(*ret)(Ty *self, Ty **args, int nargs);
+    bool usesCallback;
+} MethodInfo;
+
+typedef struct {
+    const char *name;
+    Ty *(*ty)(void);
+} PropInfo;
+
+typedef struct {
+    const char *name;
+    int id; // the host immediate
+    const MethodInfo *methods; // NULL-terminated
+    const PropInfo *props;     // NULL-terminated, may be NULL
+} HostInfo;
+
+const MethodInfo *method_for_type(Ty *t, const char *name);
+const MethodInfo *method_by_id(int id);
+const HostInfo *host_info(const char *name);
+const HostInfo *host_by_id(int id);
+const MethodInfo *host_method(const HostInfo *h, const char *name);
+const PropInfo *host_prop(const HostInfo *h, const char *name);
+
+#endif

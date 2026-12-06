@@ -1,0 +1,3 @@
+//! expect: 'g' expects \(string\) => number but got function
+fn add(a: number, b: number): number { return a + b; }
+const g: (a: string) => number = add;

@@ -1,0 +1,1575 @@
+// Parser: tokens in, AST out. Recursive descent.
+//
+// Statements end with ';'. Expression precedence, loosest first:
+//   assignment (right) < ternary < || < && < equality < relational
+//   < additive < multiplicative < unary < postfix < primary
+
+#include "ast.h"
+
+typedef struct {
+    const Token *toks;
+    int ntoks;
+    int i;
+    Module *mod;
+} Parser;
+
+static Node *parse_statement(Parser *p);
+static Node *parse_expression(Parser *p);
+static Node *parse_assign(Parser *p);
+static Node *parse_ternary(Parser *p);
+static Node *parse_binary(Parser *p, int min_prec);
+static Node *parse_unary(Parser *p);
+static Node *parse_postfix(Parser *p);
+static Node *parse_primary(Parser *p);
+static TypeAnn *parse_type(Parser *p);
+static Node *parse_block(Parser *p);
+static FnNode *parse_fn_expr(Parser *p, bool is_async);
+static Node *parse_class_decl(Parser *p, bool exported, bool is_default);
+
+static const char *const PRIMITIVE_TYPES[] = {
+    "number", "string", "boolean", "bool", "any", "void", "null", "undefined",
+    "unknown", NULL,
+};
+
+// ---- token helpers -------------------------------------------------------
+
+static const Token *cur(Parser *p, int k) {
+    int at = p->i + k;
+    if (at >= p->ntoks) at = p->ntoks - 1;
+    return &p->toks[at];
+}
+
+static bool tok_is(const Token *t, TokType type, const char *text) {
+    return t->type == type && (text == NULL || strcmp(t->text, text) == 0);
+}
+
+static bool is_at(Parser *p, int k, TokType type, const char *text) {
+    return tok_is(cur(p, k), type, text);
+}
+
+static bool at(Parser *p, TokType type, const char *text) {
+    return is_at(p, 0, type, text);
+}
+static bool at_kw(Parser *p, const char *kw) { return at(p, TOK_KW, kw); }
+static bool at_punc(Parser *p, const char *ch) { return at(p, TOK_PUNC, ch); }
+static bool at_op(Parser *p, const char *op) { return at(p, TOK_OP, op); }
+static bool at_name(Parser *p, const char *name) { return at(p, TOK_NAME, name); }
+
+static void parse_error(const Token *t, const char *fmt, ...)
+    __attribute__((noreturn, format(printf, 2, 3)));
+
+static void parse_error(const Token *t, const char *fmt, ...) {
+    char msg[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    compile_error(t->line, t->col, "%s", msg);
+}
+
+static char *tok_desc(const Token *t) {
+    if (t->type == TOK_EOF) return arena_strdup("end of input");
+    if (t->type == TOK_STR) return str_fmt("string \"%.*s\"", (int)t->len, t->text);
+    if (t->type == TOK_NUM) return str_fmt("number %s", t->text);
+    return str_fmt("'%s'", t->text);
+}
+
+static const Token *expect(Parser *p, TokType type, const char *text,
+                           const char *what) {
+    const Token *t = cur(p, 0);
+    if (!tok_is(t, type, text))
+        parse_error(t, "Expected %s but found %s", what, tok_desc(t));
+    p->i++;
+    return t;
+}
+
+static const Token *accept(Parser *p, TokType type, const char *text) {
+    if (!at(p, type, text)) return NULL;
+    return &p->toks[p->i++];
+}
+
+static void expect_semi(Parser *p, const char *what) {
+    const Token *t = cur(p, 0);
+    if (!tok_is(t, TOK_PUNC, ";"))
+        parse_error(t, "Expected ';' after %s but found %s", what, tok_desc(t));
+    p->i++;
+}
+
+static Node *node(Parser *p, NodeKind kind, const Token *t) {
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->kind = kind;
+    n->line = t->line;
+    n->col = t->col;
+    n->mod = p->mod;
+    return n;
+}
+
+static FnNode *fn_node(Parser *p, const Token *t, const char *name, bool is_async,
+                       bool is_gen, bool is_decl, bool is_arrow) {
+    FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
+    memset(fn, 0, sizeof *fn);
+    fn->name = name ? arena_strdup(name) : NULL;
+    fn->isAsync = is_async;
+    fn->isGenerator = is_gen;
+    fn->isDecl = is_decl;
+    fn->isArrow = is_arrow;
+    fn->line = t->line;
+    fn->col = t->col;
+    fn->mod = p->mod;
+    return fn;
+}
+
+// ---- statements ----------------------------------------------------------
+
+static bool is_fn_decl_start(Parser *p) {
+    if (at_kw(p, "fn")) return cur(p, 1)->type == TOK_NAME || is_at(p, 1, TOK_OP, "*");
+    if (at_kw(p, "async") && is_at(p, 1, TOK_KW, "fn"))
+        return cur(p, 2)->type == TOK_NAME || is_at(p, 2, TOK_OP, "*");
+    return false;
+}
+
+static bool is_class_decl_start(Parser *p) {
+    if (at_kw(p, "class")) return true;
+    return at_name(p, "abstract") && is_at(p, 1, TOK_KW, "class");
+}
+
+static bool is_iface_decl_start(Parser *p) {
+    return at_name(p, "interface") && cur(p, 1)->type == TOK_NAME &&
+           is_at(p, 2, TOK_PUNC, "{");
+}
+
+static Node *parse_block(Parser *p) {
+    const Token *t = expect(p, TOK_PUNC, "{", "'{'");
+    Node *n = node(p, N_BLOCK, t);
+    while (!at_punc(p, "}")) {
+        if (cur(p, 0)->type == TOK_EOF)
+            parse_error(t, "Expected '}' to close this block");
+        vec_push(n->as.block.items, parse_statement(p));
+    }
+    expect(p, TOK_PUNC, "}", "'}'");
+    return n;
+}
+
+static Node *parse_decl(Parser *p, bool with_semi) {
+    const Token *t = cur(p, 0);
+    bool is_const = strcmp(t->text, "const") == 0;
+    p->i++;
+    const Token *name_tok = expect(p, TOK_NAME, NULL, "a variable name");
+    TypeAnn *ann = NULL;
+    if (at_punc(p, ":")) {
+        p->i++;
+        ann = parse_type(p);
+    }
+    Node *init = NULL;
+    if (accept(p, TOK_OP, "=")) init = parse_assign(p);
+    if (with_semi) expect_semi(p, is_const ? "const declaration" : "let declaration");
+    Node *n = node(p, N_DECL, t);
+    n->as.decl.isConst = is_const;
+    n->as.decl.name = arena_strdup(name_tok->text);
+    n->as.decl.ann = ann;
+    n->as.decl.init = init;
+    return n;
+}
+
+static Node *parse_if(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "if", "'if'");
+    expect(p, TOK_PUNC, "(", "'(' after 'if'");
+    Node *cond = parse_expression(p);
+    expect(p, TOK_PUNC, ")", "')' after the if condition");
+    Node *then = parse_statement(p);
+    Node *els = NULL;
+    if (at_kw(p, "else")) {
+        p->i++;
+        els = parse_statement(p);
+    }
+    Node *n = node(p, N_IF, t);
+    n->as.ifs.cond = cond;
+    n->as.ifs.then = then;
+    n->as.ifs.els = els;
+    return n;
+}
+
+static Node *parse_while(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "while", "'while'");
+    expect(p, TOK_PUNC, "(", "'(' after 'while'");
+    Node *cond = parse_expression(p);
+    expect(p, TOK_PUNC, ")", "')' after the while condition");
+    Node *body = parse_statement(p);
+    Node *n = node(p, N_WHILE, t);
+    n->as.whileLoop.cond = cond;
+    n->as.whileLoop.body = body;
+    return n;
+}
+
+static Node *parse_do_while(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "do", "'do'");
+    Node *body = parse_statement(p);
+    expect(p, TOK_KW, "while", "'while' after the do body");
+    expect(p, TOK_PUNC, "(", "'(' after 'while'");
+    Node *cond = parse_expression(p);
+    expect(p, TOK_PUNC, ")", "')' after the while condition");
+    expect_semi(p, "do-while");
+    Node *n = node(p, N_DO_WHILE, t);
+    n->as.doWhile.body = body;
+    n->as.doWhile.cond = cond;
+    return n;
+}
+
+static Node *parse_for(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "for", "'for'");
+    expect(p, TOK_PUNC, "(", "'(' after 'for'");
+
+    if (at_kw(p, "let") || at_kw(p, "const")) {
+        int save = p->i;
+        bool is_const = strcmp(cur(p, 0)->text, "const") == 0;
+        p->i++;
+        const Token *name_tok = expect(p, TOK_NAME, NULL, "a variable name");
+        TypeAnn *ann = NULL;
+        if (at_punc(p, ":")) {
+            p->i++;
+            ann = parse_type(p);
+        }
+        if (at_kw(p, "of")) {
+            p->i++;
+            Node *iter = parse_expression(p);
+            expect(p, TOK_PUNC, ")", "')' after the for-of iterable");
+            Node *body = parse_statement(p);
+            Node *n = node(p, N_FOR_OF, t);
+            n->as.forOf.isConst = is_const;
+            n->as.forOf.name = arena_strdup(name_tok->text);
+            n->as.forOf.ann = ann;
+            n->as.forOf.iter = iter;
+            n->as.forOf.body = body;
+            return n;
+        }
+        p->i = save;
+    }
+
+    Node *init = NULL;
+    if (at_punc(p, ";")) {
+        p->i++;
+    } else if (at_kw(p, "let") || at_kw(p, "const")) {
+        init = parse_decl(p, false);
+        expect(p, TOK_PUNC, ";", "';' after the for initializer");
+    } else {
+        const Token *start = cur(p, 0);
+        Node *expr = parse_expression(p);
+        expect(p, TOK_PUNC, ";", "';' after the for initializer");
+        init = node(p, N_EXPR_STMT, start);
+        init->as.exprStmt.expr = expr;
+    }
+
+    Node *cond = at_punc(p, ";") ? NULL : parse_expression(p);
+    expect(p, TOK_PUNC, ";", "';' after the for condition");
+    Node *update = at_punc(p, ")") ? NULL : parse_expression(p);
+    expect(p, TOK_PUNC, ")", "')' after the for update");
+    Node *body = parse_statement(p);
+    Node *n = node(p, N_FOR, t);
+    n->as.forLoop.init = init;
+    n->as.forLoop.cond = cond;
+    n->as.forLoop.update = update;
+    n->as.forLoop.body = body;
+    return n;
+}
+
+static Node *parse_return(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "return", "'return'");
+    Node *arg = at_punc(p, ";") ? NULL : parse_expression(p);
+    expect_semi(p, "'return'");
+    Node *n = node(p, N_RETURN, t);
+    n->as.ret.arg = arg;
+    return n;
+}
+
+static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
+    const Token *t = cur(p, 0);
+    bool is_async = accept(p, TOK_KW, "async") != NULL;
+    expect(p, TOK_KW, "fn", "'fn'");
+    bool is_gen = accept(p, TOK_OP, "*") != NULL;
+    char *name = NULL;
+    if (cur(p, 0)->type == TOK_NAME) {
+        name = arena_strdup(cur(p, 0)->text);
+        p->i++;
+    } else if (!is_default) {
+        parse_error(cur(p, 0), "Expected a function name but found %s",
+                    tok_desc(cur(p, 0)));
+    }
+    FnNode *fn = fn_node(p, t, name, is_async, is_gen, true, false);
+    expect(p, TOK_PUNC, "(", "'('");
+    while (!at_punc(p, ")")) {
+        const Token *pt = cur(p, 0);
+        Param *param = (Param *)arena_alloc(sizeof(Param));
+        memset(param, 0, sizeof *param);
+        param->rest = accept(p, TOK_OP, "...") != NULL;
+        param->name = arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
+        param->optional = accept(p, TOK_PUNC, "?") != NULL;
+        if (at_punc(p, ":")) {
+            p->i++;
+            param->ann = parse_type(p);
+        }
+        if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
+        param->line = pt->line;
+        param->col = pt->col;
+        vec_push(fn->params, param);
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_PUNC, ")", "')'");
+    if (at_punc(p, ":")) {
+        p->i++;
+        fn->ret = parse_type(p);
+    }
+    fn->body = parse_block(p);
+    Node *n = node(p, N_FN_DECL, t);
+    n->as.fnDecl.fn = fn;
+    n->as.fnDecl.exported = exported;
+    n->as.fnDecl.isDefault = is_default;
+    return n;
+}
+
+// ---- classes and interfaces ----------------------------------------------
+
+static char *parse_qualified_name(Parser *p) {
+    const Token *first = expect(p, TOK_NAME, NULL, "a name");
+    if (!at_punc(p, ".")) return arena_strdup(first->text);
+    Buf b;
+    buf_init(&b);
+    buf_str(&b, first->text);
+    while (at_punc(p, ".")) {
+        p->i++;
+        buf_char(&b, '.');
+        buf_str(&b, expect(p, TOK_NAME, NULL, "a name")->text);
+    }
+    char *out = arena_strdup(b.data);
+    free(b.data);
+    return out;
+}
+
+static bool name_is(const char *name, const char *word) {
+    return name && strcmp(name, word) == 0;
+}
+
+static void parse_class_member(Parser *p, ClassDecl *cls) {
+    const Token *t = cur(p, 0);
+    bool is_static = false, is_abstract = false, is_async = false, is_gen = false;
+    int kind = 0; // 0 method, 1 getter, 2 setter
+
+    // `static`, `abstract`, `get` and `set` are contextual: they only act as
+    // modifiers when a member name follows.
+    if (at_name(p, "static") && cur(p, 1)->type == TOK_NAME) {
+        is_static = true;
+        p->i++;
+    }
+    if (at_name(p, "abstract") && cur(p, 1)->type == TOK_NAME) {
+        is_abstract = true;
+        p->i++;
+    }
+    if (at_kw(p, "async") && cur(p, 1)->type == TOK_NAME) {
+        is_async = true;
+        p->i++;
+    }
+    if (at_op(p, "*") && cur(p, 1)->type == TOK_NAME) {
+        is_gen = true;
+        p->i++;
+    }
+    // `get name()` is a getter and `set name(v)` a setter; `get(k)` and
+    // `set(k)` are ordinary methods with that name.
+    if ((at_name(p, "get") || at_name(p, "set")) && cur(p, 1)->type == TOK_NAME &&
+        is_at(p, 2, TOK_PUNC, "(")) {
+        bool is_get = at_name(p, "get");
+        bool no_params = is_at(p, 3, TOK_PUNC, ")");
+        if (is_get == no_params) {
+            kind = is_get ? 1 : 2;
+            p->i++;
+        }
+    }
+
+    const Token *name_tok = expect(p, TOK_NAME, NULL, "a member name");
+    char *name = arena_strdup(name_tok->text);
+
+    if (at_punc(p, "(")) {
+        bool is_ctor = name_is(name, "constructor") && !is_static && kind == 0;
+        if (is_ctor && (is_abstract || is_gen))
+            parse_error(name_tok, "A constructor cannot be %s",
+                        is_abstract ? "abstract" : "a generator");
+        FnNode *fn = fn_node(p, t, name, is_async, is_gen, false, false);
+        fn->owner = cls;
+        fn->isStatic = is_static;
+        fn->isAbstract = is_abstract;
+        fn->isCtor = is_ctor;
+        fn->isGetter = kind == 1;
+        fn->isSetter = kind == 2;
+        if (kind == 1 || kind == 2) {
+            // Accessors take no arguments (a setter takes exactly one).
+            expect(p, TOK_PUNC, "(", "'('");
+            if (kind == 2) {
+                const Token *pt = cur(p, 0);
+                Param *param = (Param *)arena_alloc(sizeof(Param));
+                memset(param, 0, sizeof *param);
+                param->name =
+                    arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
+                if (at_punc(p, ":")) {
+                    p->i++;
+                    param->ann = parse_type(p);
+                }
+                param->line = pt->line;
+                param->col = pt->col;
+                vec_push(fn->params, param);
+            }
+            expect(p, TOK_PUNC, ")", "')'");
+        } else {
+            expect(p, TOK_PUNC, "(", "'('");
+            while (!at_punc(p, ")")) {
+                const Token *pt = cur(p, 0);
+                Param *param = (Param *)arena_alloc(sizeof(Param));
+                memset(param, 0, sizeof *param);
+                param->rest = accept(p, TOK_OP, "...") != NULL;
+                param->name =
+                    arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
+                param->optional = accept(p, TOK_PUNC, "?") != NULL;
+                if (at_punc(p, ":")) {
+                    p->i++;
+                    param->ann = parse_type(p);
+                }
+                if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
+                param->line = pt->line;
+                param->col = pt->col;
+                vec_push(fn->params, param);
+                if (at_punc(p, ",")) {
+                    p->i++;
+                    continue;
+                }
+                break;
+            }
+            expect(p, TOK_PUNC, ")", "')'");
+        }
+        if (at_punc(p, ":")) {
+            p->i++;
+            fn->ret = parse_type(p);
+        }
+        if (is_abstract) {
+            if (at_punc(p, "{")) parse_error(cur(p, 0), "An abstract method has no body");
+            expect_semi(p, "an abstract method");
+            fn->body = NULL;
+        } else {
+            fn->body = parse_block(p);
+        }
+        if (is_ctor) {
+            if (cls->ctor) parse_error(name_tok, "Class '%s' has more than one constructor", cls->name);
+            cls->ctor = fn;
+        }
+        vec_push(cls->methods, fn);
+        return;
+    }
+
+    if (kind != 0) parse_error(name_tok, "'%s' must be a method", name);
+    if (is_abstract) parse_error(name_tok, "A field cannot be abstract");
+    if (is_async || is_gen) parse_error(name_tok, "A field cannot be async or a generator");
+
+    ClassField *field = (ClassField *)arena_alloc(sizeof(ClassField));
+    memset(field, 0, sizeof *field);
+    field->name = name;
+    field->isStatic = is_static;
+    field->line = t->line;
+    field->col = t->col;
+    if (at_punc(p, ":")) {
+        p->i++;
+        field->ann = parse_type(p);
+    }
+    if (accept(p, TOK_OP, "=")) field->init = parse_assign(p);
+    expect_semi(p, "a field declaration");
+    if (is_static)
+        vec_push(cls->statics, field);
+    else
+        vec_push(cls->fields, field);
+}
+
+static Node *parse_class_decl(Parser *p, bool exported, bool is_default) {
+    const Token *t = cur(p, 0);
+    bool is_abstract = at_name(p, "abstract");
+    if (is_abstract) p->i++;
+    expect(p, TOK_KW, "class", "'class'");
+
+    ClassDecl *cls = (ClassDecl *)arena_alloc(sizeof(ClassDecl));
+    memset(cls, 0, sizeof *cls);
+    cls->line = t->line;
+    cls->col = t->col;
+    cls->mod = p->mod;
+    cls->isAbstract = is_abstract;
+    cls->name = cur(p, 0)->type == TOK_NAME ? arena_strdup(cur(p, 0)->text)
+                                             : arena_strdup("<default>");
+    if (cur(p, 0)->type == TOK_NAME || is_default) {
+        if (cur(p, 0)->type == TOK_NAME) p->i++;
+    } else {
+        parse_error(cur(p, 0), "Expected a class name but found %s",
+                    tok_desc(cur(p, 0)));
+    }
+
+    if (at_name(p, "extends")) {
+        p->i++;
+        cls->parentName = parse_qualified_name(p);
+    }
+    if (at_name(p, "implements")) {
+        p->i++;
+        for (;;) {
+            vec_push(cls->ifaceNames, parse_qualified_name(p));
+            if (at_punc(p, ",")) {
+                p->i++;
+                continue;
+            }
+            break;
+        }
+    }
+
+    const Token *open = expect(p, TOK_PUNC, "{", "'{' to open the class body");
+    while (!at_punc(p, "}")) {
+        if (cur(p, 0)->type == TOK_EOF)
+            parse_error(open, "Expected '}' to close this class");
+        parse_class_member(p, cls);
+    }
+    expect(p, TOK_PUNC, "}", "'}'");
+
+    Node *n = node(p, N_CLASS_DECL, t);
+    n->as.classDecl.cls = cls;
+    n->as.classDecl.exported = exported;
+    n->as.classDecl.isDefault = is_default;
+    return n;
+}
+
+static Node *parse_iface_decl(Parser *p, bool exported) {
+    const Token *t = cur(p, 0);
+    p->i++; // `interface`
+    IfaceDecl *iface = (IfaceDecl *)arena_alloc(sizeof(IfaceDecl));
+    memset(iface, 0, sizeof *iface);
+    iface->line = t->line;
+    iface->col = t->col;
+    iface->mod = p->mod;
+    iface->name = arena_strdup(expect(p, TOK_NAME, NULL, "an interface name")->text);
+
+    const Token *open = expect(p, TOK_PUNC, "{", "'{' to open the interface body");
+    while (!at_punc(p, "}")) {
+        if (cur(p, 0)->type == TOK_EOF)
+            parse_error(open, "Expected '}' to close this interface");
+        const Token *mt = cur(p, 0);
+        IfaceMember *member = (IfaceMember *)arena_alloc(sizeof(IfaceMember));
+        memset(member, 0, sizeof *member);
+        member->line = mt->line;
+        member->col = mt->col;
+        member->name = arena_strdup(expect(p, TOK_NAME, NULL, "a member name")->text);
+        if (at_punc(p, "(")) {
+            member->isMethod = true;
+            p->i++;
+            while (!at_punc(p, ")")) {
+                const Token *pt = cur(p, 0);
+                Param *param = (Param *)arena_alloc(sizeof(Param));
+                memset(param, 0, sizeof *param);
+                param->rest = accept(p, TOK_OP, "...") != NULL;
+                param->optional = accept(p, TOK_PUNC, "?") != NULL;
+                if (cur(p, 0)->type == TOK_NAME && is_at(p, 1, TOK_PUNC, ":")) {
+                    param->name = arena_strdup(cur(p, 0)->text);
+                    p->i += 2;
+                } else {
+                    param->name = arena_strdup("");
+                }
+                param->ann = parse_type(p);
+                param->line = pt->line;
+                param->col = pt->col;
+                vec_push(member->params, param);
+                if (at_punc(p, ",")) {
+                    p->i++;
+                    continue;
+                }
+                break;
+            }
+            expect(p, TOK_PUNC, ")", "')'");
+            if (at_punc(p, ":")) {
+                p->i++;
+                member->ret = parse_type(p);
+            }
+        } else {
+            member->isMethod = false;
+            if (at_punc(p, ":")) {
+                p->i++;
+                member->ann = parse_type(p);
+            }
+        }
+        expect_semi(p, "an interface member");
+        vec_push(iface->members, member);
+    }
+    expect(p, TOK_PUNC, "}", "'}'");
+
+    Node *n = node(p, N_IFACE_DECL, t);
+    n->as.ifaceDecl.iface = iface;
+    n->as.ifaceDecl.exported = exported;
+    return n;
+}
+
+// ---- types ---------------------------------------------------------------
+
+static TypeAnn *ann_node(Parser *p, AnnKind kind, const Token *t) {
+    TypeAnn *ann = (TypeAnn *)arena_alloc(sizeof(TypeAnn));
+    memset(ann, 0, sizeof *ann);
+    ann->kind = kind;
+    ann->line = t->line;
+    ann->col = t->col;
+    (void)p;
+    return ann;
+}
+
+static bool parse_type_params(Parser *p, TypeAnn ***out_params, int *out_n) {
+    // Speculative: a parenthesised list is a function type only when "=>"
+    // follows it. On any failure the caller rewinds and parses a
+    // parenthesised type instead.
+    int save = p->i;
+    ErrFrame frame;
+    if (ERR_TRY(frame)) {
+        ERR_END(frame);
+        p->i = save;
+        return false;
+    }
+    expect(p, TOK_PUNC, "(", "'('");
+    TypeAnn **params = NULL;
+    int n = 0, cap = 0;
+    bool ok = true;
+    while (!at_punc(p, ")")) {
+        TypeAnn *param = NULL;
+        if (cur(p, 0)->type == TOK_NAME && is_at(p, 1, TOK_PUNC, ":")) {
+            p->i += 2;
+            param = parse_type(p);
+        } else {
+            param = parse_type(p);
+        }
+        if (n == cap) {
+            cap = cap ? cap * 2 : 4;
+            params = (TypeAnn **)arena_realloc(params, (size_t)n * sizeof(TypeAnn *),
+                                               (size_t)cap * sizeof(TypeAnn *));
+        }
+        params[n++] = param;
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    if (!at_punc(p, ")")) ok = false;
+    if (ok) {
+        p->i++;
+        ok = at_op(p, "=>");
+    }
+    ERR_END(frame);
+    if (!ok) {
+        p->i = save;
+        return false;
+    }
+    *out_params = params;
+    *out_n = n;
+    return true;
+}
+
+static TypeAnn *parse_fn_type(Parser *p, const Token *t) {
+    TypeAnn *ann = ann_node(p, ANN_FN, t);
+    TypeAnn **params = NULL;
+    int n = 0;
+    if (at_punc(p, "(")) {
+        expect(p, TOK_PUNC, "(", "'('");
+        while (!at_punc(p, ")")) {
+            TypeAnn *param = NULL;
+            if (cur(p, 0)->type == TOK_NAME && is_at(p, 1, TOK_PUNC, ":")) {
+                p->i += 2;
+                param = parse_type(p);
+            } else {
+                param = parse_type(p);
+            }
+            if (n == 0) params = (TypeAnn **)arena_alloc(sizeof(TypeAnn *));
+            else
+                params = (TypeAnn **)arena_realloc(params, (size_t)n * sizeof(TypeAnn *),
+                                                   (size_t)(n + 1) * sizeof(TypeAnn *));
+            params[n++] = param;
+            if (at_punc(p, ",")) {
+                p->i++;
+                continue;
+            }
+            break;
+        }
+        expect(p, TOK_PUNC, ")", "')'");
+    }
+    ann->as.fn.params = params;
+    ann->as.fn.nparams = n;
+    if (at_punc(p, ":")) {
+        p->i++;
+        ann->as.fn.ret = parse_type(p);
+    }
+    return ann;
+}
+
+static TypeAnn *parse_base_type(Parser *p) {
+    const Token *t = cur(p, 0);
+    if (t->type == TOK_NAME || t->type == TOK_KW) {
+        const char *word = t->text;
+        if (strcmp(word, "fn") == 0) {
+            p->i++;
+            return parse_fn_type(p, t);
+        }
+        for (int i = 0; PRIMITIVE_TYPES[i]; i++) {
+            if (strcmp(word, PRIMITIVE_TYPES[i]) == 0) {
+                p->i++;
+                TypeAnn *ann = ann_node(p, ANN_PRIM, t);
+                if (strcmp(word, "number") == 0) ann->as.prim = PRIM_NUMBER;
+                else if (strcmp(word, "string") == 0) ann->as.prim = PRIM_STRING;
+                else if (strcmp(word, "boolean") == 0 || strcmp(word, "bool") == 0)
+                    ann->as.prim = PRIM_BOOLEAN;
+                else if (strcmp(word, "any") == 0) ann->as.prim = PRIM_ANY;
+                else if (strcmp(word, "void") == 0) ann->as.prim = PRIM_VOID;
+                else if (strcmp(word, "null") == 0) ann->as.prim = PRIM_NULL;
+                else if (strcmp(word, "undefined") == 0) ann->as.prim = PRIM_UNDEFINED;
+                else ann->as.prim = PRIM_UNKNOWN;
+                return ann;
+            }
+        }
+        if (t->type == TOK_NAME) {
+            // A class or interface name, possibly through a namespace.
+            char *name = parse_qualified_name(p);
+            TypeAnn *ann = ann_node(p, ANN_NAMED, t);
+            ann->as.named.name = name;
+            return ann;
+        }
+    }
+    if (at_punc(p, "(")) {
+        TypeAnn **params = NULL;
+        int n = 0;
+        int save = p->i;
+        if (parse_type_params(p, &params, &n)) {
+            p->i++; // "=>"
+            TypeAnn *ann = ann_node(p, ANN_FN, t);
+            ann->as.fn.params = params;
+            ann->as.fn.nparams = n;
+            ann->as.fn.ret = parse_type(p);
+            return ann;
+        }
+        p->i = save + 1;
+        TypeAnn *inner = parse_type(p);
+        expect(p, TOK_PUNC, ")", "')'");
+        return inner;
+    }
+    parse_error(t, "Expected a type but found %s", tok_desc(t));
+}
+
+static TypeAnn *parse_array_type(Parser *p) {
+    const Token *t = cur(p, 0);
+    TypeAnn *base = parse_base_type(p);
+    while (at_punc(p, "[") && is_at(p, 1, TOK_PUNC, "]")) {
+        p->i += 2;
+        TypeAnn *ann = ann_node(p, ANN_ARRAY, t);
+        ann->as.array.of = base;
+        base = ann;
+    }
+    return base;
+}
+
+static TypeAnn *parse_type_inner(Parser *p) {
+    const Token *t = cur(p, 0);
+    TypeAnn **options = NULL;
+    int n = 0, cap = 0;
+    for (;;) {
+        TypeAnn *option = parse_array_type(p);
+        if (n == cap) {
+            cap = cap ? cap * 2 : 4;
+            options = (TypeAnn **)arena_realloc(options, (size_t)n * sizeof(TypeAnn *),
+                                               (size_t)cap * sizeof(TypeAnn *));
+        }
+        options[n++] = option;
+        if (at_op(p, "|")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    if (n == 1) return options[0];
+    TypeAnn *ann = ann_node(p, ANN_UNION, t);
+    ann->as.uni.options = options;
+    ann->as.uni.n = n;
+    return ann;
+}
+
+static TypeAnn *parse_type(Parser *p) {
+    const Token *t = cur(p, 0);
+    DEPTH_GUARD(t->line, t->col);
+    TypeAnn *ann = parse_type_inner(p);
+    DEPTH_LEAVE();
+    return ann;
+}
+
+// ---- expressions ---------------------------------------------------------
+
+static void check_target(Parser *p, Node *n) {
+    if (n->kind == N_NAME || n->kind == N_INDEX || n->kind == N_MEMBER) return;
+    compile_error(n->line, n->col, "Invalid assignment target");
+}
+
+static bool at_assign_op(Parser *p) {
+    const Token *t = cur(p, 0);
+    if (t->type != TOK_OP) return false;
+    return strcmp(t->text, "=") == 0 || strcmp(t->text, "+=") == 0 ||
+           strcmp(t->text, "-=") == 0 || strcmp(t->text, "*=") == 0 ||
+           strcmp(t->text, "/=") == 0 || strcmp(t->text, "%=") == 0;
+}
+
+static BinOp assign_op(const char *text) {
+    if (strcmp(text, "+=") == 0) return OP_ADD;
+    if (strcmp(text, "-=") == 0) return OP_SUB;
+    if (strcmp(text, "*=") == 0) return OP_MUL;
+    if (strcmp(text, "/=") == 0) return OP_DIV;
+    if (strcmp(text, "%=") == 0) return OP_MOD;
+    return OP_ASSIGN;
+}
+
+static Node *parse_expression(Parser *p) { return parse_assign(p); }
+
+static Node *parse_assign_inner(Parser *p) {
+    Node *left = parse_ternary(p);
+    const Token *t = cur(p, 0);
+    if (at_assign_op(p)) {
+        p->i++;
+        Node *value = parse_assign(p);
+        check_target(p, left);
+        Node *n = node(p, N_ASSIGN, t);
+        n->as.assign.op = assign_op(t->text);
+        n->as.assign.target = left;
+        n->as.assign.value = value;
+        return n;
+    }
+    return left;
+}
+
+static Node *parse_assign(Parser *p) {
+    const Token *t = cur(p, 0);
+    DEPTH_GUARD(t->line, t->col);
+    Node *n = parse_assign_inner(p);
+    DEPTH_LEAVE();
+    return n;
+}
+
+static int binary_precedence(const Token *t, BinOp *op) {
+    if (t->type == TOK_KW) {
+        if (strcmp(t->text, "instanceof") == 0) {
+            *op = OP_ASSIGN; // unused; instanceof builds its own node
+            return 4;
+        }
+        return 0;
+    }
+    if (t->type != TOK_OP) return 0;
+    const char *s = t->text;
+    if (strcmp(s, "||") == 0) { *op = OP_OR; return 1; }
+    if (strcmp(s, "&&") == 0) { *op = OP_AND; return 2; }
+    if (strcmp(s, "==") == 0) { *op = OP_EQ; return 3; }
+    if (strcmp(s, "!=") == 0) { *op = OP_NE; return 3; }
+    if (strcmp(s, "===") == 0) { *op = OP_SEQ; return 3; }
+    if (strcmp(s, "!==") == 0) { *op = OP_SNE; return 3; }
+    if (strcmp(s, "<") == 0) { *op = OP_LT; return 4; }
+    if (strcmp(s, ">") == 0) { *op = OP_GT; return 4; }
+    if (strcmp(s, "<=") == 0) { *op = OP_LE; return 4; }
+    if (strcmp(s, ">=") == 0) { *op = OP_GE; return 4; }
+    if (strcmp(s, "+") == 0) { *op = OP_ADD; return 5; }
+    if (strcmp(s, "-") == 0) { *op = OP_SUB; return 5; }
+    if (strcmp(s, "*") == 0) { *op = OP_MUL; return 6; }
+    if (strcmp(s, "/") == 0) { *op = OP_DIV; return 6; }
+    if (strcmp(s, "%") == 0) { *op = OP_MOD; return 6; }
+    return 0;
+}
+
+static Node *parse_binary(Parser *p, int min_prec) {
+    const Token *start = cur(p, 0);
+    Node *left = parse_unary(p);
+    for (;;) {
+        const Token *t = cur(p, 0);
+        BinOp op = OP_ASSIGN;
+        int prec = binary_precedence(t, &op);
+        if (!prec || prec <= min_prec) break;
+        p->i++;
+        Node *right = parse_binary(p, prec);
+        Node *n;
+        if (t->type == TOK_KW) {
+            n = node(p, N_INSTANCEOF, start);
+            n->as.instanceOf.value = left;
+            n->as.instanceOf.clsExpr = right;
+        } else if (op == OP_AND || op == OP_OR) {
+            n = node(p, N_LOGICAL, start);
+            n->as.logical.op = op;
+            n->as.logical.left = left;
+            n->as.logical.right = right;
+        } else {
+            n = node(p, N_BINARY, start);
+            n->as.binary.op = op;
+            n->as.binary.left = left;
+            n->as.binary.right = right;
+        }
+        left = n;
+    }
+    return left;
+}
+
+static Node *parse_ternary(Parser *p) {
+    Node *cond = parse_binary(p, 0);
+    if (at_punc(p, "?")) {
+        const Token *t = &p->toks[p->i++];
+        Node *then = parse_assign(p);
+        expect(p, TOK_PUNC, ":", "':' in the ternary operator");
+        Node *els = parse_assign(p);
+        Node *n = node(p, N_TERNARY, t);
+        n->as.ternary.cond = cond;
+        n->as.ternary.then = then;
+        n->as.ternary.els = els;
+        return n;
+    }
+    return cond;
+}
+
+static bool is_yield_stop(const Token *t) {
+    if (t->type == TOK_EOF) return true;
+    if (t->type != TOK_PUNC) return false;
+    return strcmp(t->text, ";") == 0 || strcmp(t->text, ")") == 0 ||
+           strcmp(t->text, "}") == 0 || strcmp(t->text, "]") == 0 ||
+           strcmp(t->text, ",") == 0 || strcmp(t->text, ":") == 0;
+}
+
+static Node *parse_unary_inner(Parser *p) {
+    const Token *t = cur(p, 0);
+    if (at_op(p, "!") || at_op(p, "-") || at_op(p, "++") || at_op(p, "--") ||
+        at_kw(p, "typeof")) {
+        p->i++;
+        Node *arg = parse_unary(p);
+        UnOp op = OP_NOT;
+        if (strcmp(t->text, "-") == 0) op = OP_NEG;
+        else if (strcmp(t->text, "typeof") == 0) op = OP_TYPEOF;
+        else if (strcmp(t->text, "++") == 0) op = OP_INC;
+        else if (strcmp(t->text, "--") == 0) op = OP_DEC;
+        if (op == OP_INC || op == OP_DEC) check_target(p, arg);
+        Node *n = node(p, N_UNARY, t);
+        n->as.unary.op = op;
+        n->as.unary.arg = arg;
+        return n;
+    }
+    if (at_kw(p, "await")) {
+        p->i++;
+        Node *arg = parse_unary(p);
+        Node *n = node(p, N_AWAIT, t);
+        n->as.awaitExpr.arg = arg;
+        return n;
+    }
+    if (at_kw(p, "yield")) {
+        p->i++;
+        bool delegate = accept(p, TOK_OP, "*") != NULL;
+        const Token *stop = cur(p, 0);
+        Node *arg = is_yield_stop(stop) ? NULL : parse_assign(p);
+        Node *n = node(p, N_YIELD, t);
+        n->as.yieldExpr.arg = arg;
+        n->as.yieldExpr.delegate = delegate;
+        return n;
+    }
+    return parse_postfix(p);
+}
+
+static NodeVec parse_args(Parser *p) {
+    expect(p, TOK_PUNC, "(", "'('");
+    NodeVec args = {NULL, 0, 0};
+    while (!at_punc(p, ")")) {
+        if (at_op(p, "...")) {
+            const Token *t = &p->toks[p->i++];
+            Node *n = node(p, N_SPREAD, t);
+            n->as.spread.arg = parse_assign(p);
+            vec_push(args, n);
+        } else {
+            vec_push(args, parse_assign(p));
+        }
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_PUNC, ")", "')'");
+    return args;
+}
+
+static Node *parse_array_literal(Parser *p) {
+    const Token *t = expect(p, TOK_PUNC, "[", "'['");
+    Node *n = node(p, N_ARRAY, t);
+    while (!at_punc(p, "]")) {
+        if (at_op(p, "...")) {
+            const Token *s = &p->toks[p->i++];
+            Node *spread = node(p, N_SPREAD, s);
+            spread->as.spread.arg = parse_assign(p);
+            vec_push(n->as.block.items, spread);
+        } else {
+            vec_push(n->as.block.items, parse_assign(p));
+        }
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_PUNC, "]", "']'");
+    return n;
+}
+
+static Node *parse_new(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "new", "'new'");
+    if (cur(p, 0)->type != TOK_NAME)
+        parse_error(cur(p, 0), "Expected a class name after 'new' but found %s",
+                    tok_desc(cur(p, 0)));
+    const Token *name_tok = &p->toks[p->i++];
+    Node *callee = node(p, N_NAME, name_tok);
+    callee->as.name.value = arena_strdup(name_tok->text);
+    for (;;) {
+        if (at_punc(p, ".")) {
+            p->i++;
+            const Token *prop = expect(p, TOK_NAME, NULL, "a property name");
+            Node *member = node(p, N_MEMBER, name_tok);
+            member->as.member.object = callee;
+            member->as.member.prop = arena_strdup(prop->text);
+            callee = member;
+            continue;
+        }
+        if (at_punc(p, "[")) {
+            p->i++;
+            Node *index = parse_expression(p);
+            expect(p, TOK_PUNC, "]", "']'");
+            Node *n = node(p, N_INDEX, name_tok);
+            n->as.index.object = callee;
+            n->as.index.index = index;
+            callee = n;
+            continue;
+        }
+        break;
+    }
+    Node *n = node(p, N_NEW, t);
+    n->as.newExpr.callee = callee;
+    if (at_punc(p, "(")) n->as.newExpr.args = parse_args(p);
+    return n;
+}
+
+static Node *parse_postfix(Parser *p) {
+    const Token *start = cur(p, 0);
+    Node *expr = parse_primary(p);
+    for (;;) {
+        if (at_punc(p, "(")) {
+            Node *n = node(p, N_CALL, start);
+            n->as.call.callee = expr;
+            n->as.call.args = parse_args(p);
+            expr = n;
+        } else if (at_punc(p, "[")) {
+            p->i++;
+            Node *index = parse_expression(p);
+            expect(p, TOK_PUNC, "]", "']'");
+            Node *n = node(p, N_INDEX, start);
+            n->as.index.object = expr;
+            n->as.index.index = index;
+            expr = n;
+        } else if (at_punc(p, ".")) {
+            p->i++;
+            const Token *prop = expect(p, TOK_NAME, NULL, "a property name");
+            Node *n = node(p, N_MEMBER, start);
+            n->as.member.object = expr;
+            n->as.member.prop = arena_strdup(prop->text);
+            expr = n;
+        } else if (at_op(p, "++") || at_op(p, "--")) {
+            const Token *t = &p->toks[p->i++];
+            check_target(p, expr);
+            Node *n = node(p, N_POSTFIX, start);
+            n->as.postfix.op = strcmp(t->text, "++") == 0 ? OP_INC : OP_DEC;
+            n->as.postfix.arg = expr;
+            expr = n;
+        } else {
+            break;
+        }
+    }
+    return expr;
+}
+
+static Node *parse_unary(Parser *p) {
+    const Token *t = cur(p, 0);
+    DEPTH_GUARD(t->line, t->col);
+    Node *n = parse_unary_inner(p);
+    DEPTH_LEAVE();
+    return n;
+}
+
+// Speculative: is this "(" an arrow function's parameter list?
+static bool try_parse_paren_params(Parser *p, ParamVec *params, TypeAnn **ret) {
+    if (!at_punc(p, "(")) return false;
+    int save = p->i;
+    ErrFrame frame;
+    if (ERR_TRY(frame)) {
+        ERR_END(frame);
+        p->i = save;
+        params->len = 0;
+        return false;
+    }
+    p->i++;
+    while (!at_punc(p, ")")) {
+        const Token *pt = cur(p, 0);
+        Param *param = (Param *)arena_alloc(sizeof(Param));
+        memset(param, 0, sizeof *param);
+        param->rest = accept(p, TOK_OP, "...") != NULL;
+        param->name = arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
+        param->optional = accept(p, TOK_PUNC, "?") != NULL;
+        if (at_punc(p, ":")) {
+            p->i++;
+            param->ann = parse_type(p);
+        }
+        if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
+        param->line = pt->line;
+        param->col = pt->col;
+        vec_push(*params, param);
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    bool ok = at_punc(p, ")");
+    TypeAnn *ret_ann = NULL;
+    if (ok) {
+        p->i++;
+        if (at_punc(p, ":")) {
+            p->i++;
+            ret_ann = parse_type(p);
+        }
+    }
+    ERR_END(frame);
+    if (!ok) {
+        p->i = save;
+        params->len = 0;
+        return false;
+    }
+    *ret = ret_ann;
+    return true;
+}
+
+static Node *parse_arrow_body(Parser *p) {
+    if (at_punc(p, "{")) return parse_block(p);
+    const Token *t = cur(p, 0);
+    Node *arg = parse_assign(p);
+    Node *block = node(p, N_BLOCK, t);
+    Node *ret = node(p, N_RETURN, t);
+    ret->as.ret.arg = arg;
+    vec_push(block->as.block.items, ret);
+    return block;
+}
+
+static FnNode *parse_fn_expr(Parser *p, bool is_async) {
+    const Token *t = expect(p, TOK_KW, "fn", "'fn'");
+    bool is_gen = accept(p, TOK_OP, "*") != NULL;
+    char *name = NULL;
+    if (cur(p, 0)->type == TOK_NAME) {
+        name = arena_strdup(cur(p, 0)->text);
+        p->i++;
+    }
+    FnNode *fn = fn_node(p, t, name, is_async, is_gen, false, false);
+    expect(p, TOK_PUNC, "(", "'('");
+    while (!at_punc(p, ")")) {
+        const Token *pt = cur(p, 0);
+        Param *param = (Param *)arena_alloc(sizeof(Param));
+        memset(param, 0, sizeof *param);
+        param->rest = accept(p, TOK_OP, "...") != NULL;
+        param->name = arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
+        param->optional = accept(p, TOK_PUNC, "?") != NULL;
+        if (at_punc(p, ":")) {
+            p->i++;
+            param->ann = parse_type(p);
+        }
+        if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
+        param->line = pt->line;
+        param->col = pt->col;
+        vec_push(fn->params, param);
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_PUNC, ")", "')'");
+    if (at_punc(p, ":")) {
+        p->i++;
+        fn->ret = parse_type(p);
+    }
+    fn->body = parse_block(p);
+    return fn;
+}
+
+static Node *parse_primary(Parser *p) {
+    const Token *t = cur(p, 0);
+
+    if (t->type == TOK_NUM) {
+        p->i++;
+        Node *n = node(p, N_NUM, t);
+        n->as.num.value = t->num;
+        return n;
+    }
+    if (t->type == TOK_STR) {
+        p->i++;
+        Node *n = node(p, N_STR, t);
+        n->as.str.value = t->text;
+        n->as.str.len = t->len;
+        return n;
+    }
+    if (at_kw(p, "true") || at_kw(p, "false")) {
+        p->i++;
+        Node *n = node(p, N_BOOL, t);
+        n->as.boolean.value = strcmp(t->text, "true") == 0;
+        return n;
+    }
+    if (at_kw(p, "null")) {
+        p->i++;
+        return node(p, N_NULL, t);
+    }
+    if (at_kw(p, "undefined")) {
+        p->i++;
+        return node(p, N_UNDEF, t);
+    }
+    if (at_kw(p, "this")) {
+        p->i++;
+        return node(p, N_THIS, t);
+    }
+    if (at_kw(p, "new")) return parse_new(p);
+
+    if (at_kw(p, "super")) {
+        p->i++;
+        if (at_punc(p, "(")) {
+            Node *n = node(p, N_SUPER_CALL, t);
+            n->as.superCall.args = parse_args(p);
+            return n;
+        }
+        if (at_punc(p, ".")) {
+            p->i++;
+            const Token *prop = expect(p, TOK_NAME, NULL, "a property name");
+            Node *base = node(p, N_THIS, t);
+            base->as.thisExpr.isSuper = true;
+            Node *member = node(p, N_MEMBER, t);
+            member->as.member.object = base;
+            member->as.member.prop = arena_strdup(prop->text);
+            return member;
+        }
+        parse_error(t, "Expected '(' or '.' after 'super'");
+    }
+
+    if (at_kw(p, "fn")) {
+        Node *n = node(p, N_FN, t);
+        n->as.fnExpr.fn = parse_fn_expr(p, false);
+        return n;
+    }
+
+    if (at_kw(p, "async")) {
+        if (is_at(p, 1, TOK_KW, "fn")) {
+            p->i++;
+            Node *n = node(p, N_FN, t);
+            n->as.fnExpr.fn = parse_fn_expr(p, true);
+            return n;
+        }
+        if (cur(p, 1)->type == TOK_NAME && is_at(p, 2, TOK_OP, "=>")) {
+            const Token *pt = cur(p, 1);
+            p->i += 3;
+            FnNode *fn = fn_node(p, t, NULL, true, false, false, true);
+            Param *param = (Param *)arena_alloc(sizeof(Param));
+            memset(param, 0, sizeof *param);
+            param->name = arena_strdup(pt->text);
+            param->line = pt->line;
+            param->col = pt->col;
+            vec_push(fn->params, param);
+            fn->body = parse_arrow_body(p);
+            Node *n = node(p, N_FN, t);
+            n->as.fnExpr.fn = fn;
+            return n;
+        }
+        int save = p->i;
+        p->i++;
+        ParamVec params = {NULL, 0, 0};
+        TypeAnn *ret = NULL;
+        if (try_parse_paren_params(p, &params, &ret) && at_op(p, "=>")) {
+            p->i++;
+            FnNode *fn = fn_node(p, t, NULL, true, false, false, true);
+            fn->params = params;
+            fn->ret = ret;
+            fn->body = parse_arrow_body(p);
+            Node *n = node(p, N_FN, t);
+            n->as.fnExpr.fn = fn;
+            return n;
+        }
+        p->i = save;
+        parse_error(t, "'async' must be followed by 'fn' or an arrow function");
+    }
+
+    if (at_punc(p, "(")) {
+        int save = p->i;
+        ParamVec params = {NULL, 0, 0};
+        TypeAnn *ret = NULL;
+        if (try_parse_paren_params(p, &params, &ret) && at_op(p, "=>")) {
+            p->i++;
+            FnNode *fn = fn_node(p, t, NULL, false, false, false, true);
+            fn->params = params;
+            fn->ret = ret;
+            fn->body = parse_arrow_body(p);
+            Node *n = node(p, N_FN, t);
+            n->as.fnExpr.fn = fn;
+            return n;
+        }
+        p->i = save + 1;
+        Node *expr = parse_expression(p);
+        expect(p, TOK_PUNC, ")", "')'");
+        return expr;
+    }
+
+    if (t->type == TOK_NAME) {
+        if (is_at(p, 1, TOK_OP, "=>")) {
+            p->i += 2;
+            FnNode *fn = fn_node(p, t, NULL, false, false, false, true);
+            Param *param = (Param *)arena_alloc(sizeof(Param));
+            memset(param, 0, sizeof *param);
+            param->name = arena_strdup(t->text);
+            param->line = t->line;
+            param->col = t->col;
+            vec_push(fn->params, param);
+            fn->body = parse_arrow_body(p);
+            Node *n = node(p, N_FN, t);
+            n->as.fnExpr.fn = fn;
+            return n;
+        }
+        p->i++;
+        Node *n = node(p, N_NAME, t);
+        n->as.name.value = arena_strdup(t->text);
+        return n;
+    }
+
+    if (at_punc(p, "[")) return parse_array_literal(p);
+
+    parse_error(t, "Unexpected %s", tok_desc(t));
+}
+
+static Node *parse_statement_inner(Parser *p) {
+    const Token *t = cur(p, 0);
+    if (at_punc(p, "{")) return parse_block(p);
+    if (at_punc(p, ";")) {
+        p->i++;
+        return node(p, N_EMPTY, t);
+    }
+    if (at_kw(p, "let") || at_kw(p, "const")) return parse_decl(p, true);
+    if (at_kw(p, "if")) return parse_if(p);
+    if (at_kw(p, "while")) return parse_while(p);
+    if (at_kw(p, "do")) return parse_do_while(p);
+    if (at_kw(p, "for")) return parse_for(p);
+    if (at_kw(p, "return")) return parse_return(p);
+    if (at_kw(p, "break")) {
+        p->i++;
+        expect_semi(p, "'break'");
+        return node(p, N_BREAK, t);
+    }
+    if (at_kw(p, "continue")) {
+        p->i++;
+        expect_semi(p, "'continue'");
+        return node(p, N_CONTINUE, t);
+    }
+    if (is_fn_decl_start(p)) return parse_fn_decl(p, false, false);
+    if (is_class_decl_start(p)) return parse_class_decl(p, false, false);
+    if (is_iface_decl_start(p)) return parse_iface_decl(p, false);
+    Node *expr = parse_expression(p);
+    expect_semi(p, "expression");
+    Node *n = node(p, N_EXPR_STMT, t);
+    n->as.exprStmt.expr = expr;
+    return n;
+}
+
+static Node *parse_statement(Parser *p) {
+    const Token *t = cur(p, 0);
+    DEPTH_GUARD(t->line, t->col);
+    Node *n = parse_statement_inner(p);
+    DEPTH_LEAVE();
+    return n;
+}
+
+// ---- imports and exports -------------------------------------------------
+
+static const char *expect_from(Parser *p) {
+    const Token *t = cur(p, 0);
+    if (!at_name(p, "from"))
+        parse_error(t, "Expected 'from' but found %s", tok_desc(t));
+    p->i++;
+    return expect(p, TOK_STR, NULL, "a module path string")->text;
+}
+
+static void parse_import(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "import", "'import'");
+    ImportSpec *spec = (ImportSpec *)arena_alloc(sizeof(ImportSpec));
+    memset(spec, 0, sizeof *spec);
+    spec->line = t->line;
+    spec->col = t->col;
+
+    if (at_punc(p, "{")) {
+        spec->kind = IMPORT_NAMED;
+        p->i++;
+        while (!at_punc(p, "}")) {
+            const Token *name_tok = cur(p, 0);
+            if (name_tok->type != TOK_NAME && !(name_tok->type == TOK_KW &&
+                                                strcmp(name_tok->text, "default") == 0))
+                parse_error(name_tok, "Expected an imported name but found %s",
+                            tok_desc(name_tok));
+            p->i++;
+            ImportName entry = {arena_strdup(name_tok->text), NULL, NULL};
+            if (at_name(p, "as")) {
+                p->i++;
+                entry.alias =
+                    arena_strdup(expect(p, TOK_NAME, NULL, "a name")->text);
+            }
+            vec_push(spec->names, entry);
+            if (at_punc(p, ",")) {
+                p->i++;
+                continue;
+            }
+            break;
+        }
+        expect(p, TOK_PUNC, "}", "'}'");
+        spec->path = arena_strdup(expect_from(p));
+    } else if (at_op(p, "*")) {
+        spec->kind = IMPORT_NAMESPACE;
+        p->i++;
+        if (!at_name(p, "as"))
+            parse_error(cur(p, 0), "Expected 'as' after '*' but found %s",
+                        tok_desc(cur(p, 0)));
+        p->i++;
+        spec->nsName = arena_strdup(expect(p, TOK_NAME, NULL, "a name")->text);
+        spec->path = arena_strdup(expect_from(p));
+    } else if (cur(p, 0)->type == TOK_NAME) {
+        spec->kind = IMPORT_DEFAULT;
+        spec->nsName = arena_strdup(cur(p, 0)->text);
+        p->i++;
+        spec->path = arena_strdup(expect_from(p));
+    } else if (cur(p, 0)->type == TOK_STR) {
+        spec->kind = IMPORT_SIDE_EFFECT;
+        spec->path = arena_strdup(cur(p, 0)->text);
+        p->i++;
+    } else {
+        parse_error(cur(p, 0), "Expected an import clause but found %s",
+                    tok_desc(cur(p, 0)));
+    }
+    expect_semi(p, "an import");
+    // Load the target now so that the whole import graph is parsed before
+    // any name is resolved.
+    spec->target = module_load(p->mod->prog, spec->path, p->mod->path, t->line, t->col);
+    vec_push(p->mod->imports, spec);
+}
+
+static void add_export(Module *mod, const char *name, const char *local,
+                       Module *from, const Token *t) {
+    ExportSpec *spec = (ExportSpec *)arena_alloc(sizeof(ExportSpec));
+    memset(spec, 0, sizeof *spec);
+    spec->name = arena_strdup(name);
+    spec->local = arena_strdup(local);
+    spec->from = from;
+    spec->line = t->line;
+    spec->col = t->col;
+    vec_push(mod->exports, spec);
+}
+
+static void parse_export(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "export", "'export'");
+
+    if (at_name(p, "default")) {
+        p->i++;
+        Node *st = NULL;
+        if (at_kw(p, "fn") || (at_kw(p, "async") && is_at(p, 1, TOK_KW, "fn"))) {
+            st = parse_fn_decl(p, true, true);
+        } else if (is_class_decl_start(p)) {
+            st = parse_class_decl(p, true, true);
+        } else if (is_iface_decl_start(p)) {
+            st = parse_iface_decl(p, true);
+        } else {
+            Node *expr = parse_expression(p);
+            expect_semi(p, "an export default value");
+            st = node(p, N_DECL, t);
+            st->as.decl.isConst = true;
+            st->as.decl.exported = true;
+            st->as.decl.isDefault = true;
+            st->as.decl.name = arena_strdup("<default>");
+            st->as.decl.init = expr;
+        }
+        vec_push(p->mod->body, st);
+        return;
+    }
+
+    if (at_punc(p, "{")) {
+        p->i++;
+        StrVec names = {NULL, 0, 0};
+        StrVec aliases = {NULL, 0, 0};
+        while (!at_punc(p, "}")) {
+            const Token *name_tok = expect(p, TOK_NAME, NULL, "an exported name");
+            const char *alias = name_tok->text;
+            if (at_name(p, "as")) {
+                p->i++;
+                alias = expect(p, TOK_NAME, NULL, "a name")->text;
+            }
+            vec_push(names, arena_strdup(name_tok->text));
+            vec_push(aliases, arena_strdup(alias));
+            if (at_punc(p, ",")) {
+                p->i++;
+                continue;
+            }
+            break;
+        }
+        expect(p, TOK_PUNC, "}", "'}'");
+        Module *from = NULL;
+        if (at_name(p, "from")) {
+            const char *path = expect_from(p);
+            from = module_load(p->mod->prog, path, p->mod->path, t->line, t->col);
+        }
+        expect_semi(p, "an export");
+        for (int i = 0; i < names.len; i++)
+            add_export(p->mod, aliases.data[i], names.data[i], from, t);
+        if (from) {
+            // A re-export makes the source module part of this module's
+            // graph, so it has to be initialised even if nothing imports it
+            // directly.
+            ImportSpec *spec = (ImportSpec *)arena_alloc(sizeof(ImportSpec));
+            memset(spec, 0, sizeof *spec);
+            spec->kind = IMPORT_SIDE_EFFECT;
+            spec->path = arena_strdup("re-export");
+            spec->target = from;
+            spec->line = t->line;
+            spec->col = t->col;
+            vec_push(p->mod->imports, spec);
+        }
+        return;
+    }
+
+    Node *st = parse_statement(p);
+    switch (st->kind) {
+        case N_FN_DECL: st->as.fnDecl.exported = true; break;
+        case N_CLASS_DECL: st->as.classDecl.exported = true; break;
+        case N_IFACE_DECL: st->as.ifaceDecl.exported = true; break;
+        case N_DECL: st->as.decl.exported = true; break;
+        default:
+            parse_error(t, "Only declarations can be exported");
+    }
+    vec_push(p->mod->body, st);
+}
+
+// ---- entry point ---------------------------------------------------------
+
+void parse_module(Module *mod, const TokenVec *tokens) {
+    Parser p = {tokens->data, tokens->len, 0, mod};
+    g_err_file = mod->path;
+    while (cur(&p, 0)->type != TOK_EOF) {
+        if (at_kw(&p, "import")) {
+            parse_import(&p);
+            continue;
+        }
+        if (at_kw(&p, "export")) {
+            parse_export(&p);
+            continue;
+        }
+        vec_push(mod->body, parse_statement(&p));
+    }
+}

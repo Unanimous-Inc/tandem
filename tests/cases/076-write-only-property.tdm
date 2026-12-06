@@ -1,0 +1,4 @@
+//! expect: Cannot read property 'x': it only has a setter
+class C { set x(v: number) { } }
+const c = new C();
+c.x;

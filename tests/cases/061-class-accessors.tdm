@@ -1,0 +1,36 @@
+class Temp {
+  celsius: number = 0;
+
+  get fahrenheit(): number { return this.celsius * 9 / 5 + 32; }
+  set fahrenheit(f: number) { this.celsius = (f - 32) * 5 / 9; }
+
+  get kelvin(): number { return this.celsius + 273.15; }
+}
+
+const t = new Temp();
+t.celsius = 100;
+assert(t.fahrenheit === 212);
+assert(t.kelvin === 373.15);
+t.fahrenheit = 32;
+assert(t.celsius === 0);
+
+// A getter with no setter is read-only; a property with only a setter is
+// write-only.
+class Half {
+  private: number = 0;
+  get value(): number { return this.private * 2; }
+  set writeOnly(v: number) { this.private = v; }
+}
+const h = new Half();
+h.writeOnly = 21;
+assert(h.value === 42);
+
+// Accessors participate in compound assignment.
+t.celsius = 10;
+t.fahrenheit += 18;
+assert(t.fahrenheit === 68);
+
+// Accessors work through `any` too.
+const dyn: any = t;
+dyn.fahrenheit = 212;
+assert(dyn.celsius === 100);

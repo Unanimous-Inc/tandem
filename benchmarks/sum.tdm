@@ -1,0 +1,5 @@
+const __t0 = Date.now();
+let total = 0;
+for (let i = 1; i <= 3000000; i++) { total += i; }
+println(total);
+println("elapsed: " + (Date.now() - __t0) + " ms");

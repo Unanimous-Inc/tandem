@@ -1,0 +1,13 @@
+assert(1 == "1");
+assert(1 !== "1");
+assert(true && "yes" === "yes");
+assert(false || "fallback" === "fallback");
+assert(0 || "zero is falsy" === "zero is falsy");
+assert(!0 === true);
+assert(typeof 42 === "number" && typeof "x" === "string" && typeof (() => 1) === "function");
+let acc = 1;
+acc *= 5; acc -= 2; acc /= 3;
+assert(acc === 1);
+let i = 0;
+assert(i++ === 0 && i === 1);
+assert(++i === 2 && i === 2);

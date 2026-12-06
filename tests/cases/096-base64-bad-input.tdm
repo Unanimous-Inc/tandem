@@ -1,0 +1,2 @@
+//! expect: base64.decode got invalid input
+base64.decode("!!!");

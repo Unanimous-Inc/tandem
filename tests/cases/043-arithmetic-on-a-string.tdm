@@ -1,0 +1,2 @@
+//! expect: expected a number for '-' but got string
+"a" - 1;

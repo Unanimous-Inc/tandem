@@ -1,0 +1,2 @@
+//! expect: return value of 'f' expects number but got string
+fn f(): number { return "x"; } f();

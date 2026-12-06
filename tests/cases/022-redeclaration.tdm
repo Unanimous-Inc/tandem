@@ -1,0 +1,2 @@
+//! expect: 'x' is already declared in this scope
+let x = 1; let x = 2;

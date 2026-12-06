@@ -1,0 +1,8 @@
+assert(later(2) === 20);
+fn later(n: number): number { return n * 10; }
+
+const fact = fn self(n: number): number { return n < 2 ? 1 : n * self(n - 1); };
+assert(fact(5) === 120);
+
+fn fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+assert(fib(10) === 55);

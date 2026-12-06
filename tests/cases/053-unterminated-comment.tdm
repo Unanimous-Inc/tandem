@@ -1,0 +1,2 @@
+//! expect: Unterminated block comment
+/* never closed

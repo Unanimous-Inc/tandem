@@ -1,0 +1,4 @@
+//! expect: argument 1 of 'f' expects number but got string
+fn add(a: number, b: number): number { return a + b; }
+const f: (a: number, b: number) => number = add;
+f("x", 2);

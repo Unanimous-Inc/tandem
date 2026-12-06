@@ -1,0 +1,1204 @@
+// Tandem runtime core: values, memory, strings, arrays, closures, calls,
+// run-time type checks, errors and formatting.
+
+#define _GNU_SOURCE
+#include "tandem.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <math.h>
+#include <unistd.h>
+#include <sys/mman.h>
+
+// ---- arena allocator ----------------------------------------------------
+//
+// A bump allocator over large mmap'd chunks. Objects are never freed; a
+// program that allocates in a long loop will grow, and the memory is
+// reclaimed when the process exits.
+
+typedef struct Chunk {
+    struct Chunk *next;
+    char *base;
+    size_t size;
+    size_t used;
+} Chunk;
+
+static Chunk *chunks = NULL;
+static char *arena_ptr = NULL;
+static char *arena_end = NULL;
+
+static void arena_new_chunk(size_t want) {
+    size_t size = 64u << 20;
+    while (size < want) size *= 2;
+    void *mem = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (mem == MAP_FAILED) {
+        mem = malloc(size);
+        if (!mem) {
+            fprintf(stderr, "Tandem: out of memory\n");
+            exit(1);
+        }
+    }
+    Chunk *c = (Chunk *)malloc(sizeof(Chunk));
+    c->next = chunks;
+    c->base = (char *)mem;
+    c->size = size;
+    c->used = 0;
+    chunks = c;
+    arena_ptr = c->base;
+    arena_end = c->base + size;
+}
+
+void *tandem_alloc(size_t size) {
+    size = (size + 7u) & ~(size_t)7u;
+    if ((size_t)(arena_end - arena_ptr) < size) {
+        Chunk *cur = chunks;
+        arena_new_chunk(size);
+        if (cur) cur->used = (size_t)(arena_ptr - cur->base);
+    }
+    void *p = arena_ptr;
+    arena_ptr += size;
+    return p;
+}
+
+// ---- object helpers -----------------------------------------------------
+
+Value tandem_cell_new(Value v) {
+    Cell *c = (Cell *)tandem_alloc(sizeof(Cell));
+    c->h.tag = T_CELL;
+    c->h.size = sizeof(Cell);
+    c->v = v;
+    return ptr_value(c);
+}
+
+Value tandem_closure_new(void *code, uint32_t nparams, uint32_t flags,
+                         uint32_t ncells, uint32_t min_args,
+                         uint32_t max_args) {
+    size_t size = sizeof(Fn) + (size_t)ncells * sizeof(Value);
+    Fn *f = (Fn *)tandem_alloc(size);
+    f->h.tag = T_FN;
+    f->h.size = (uint32_t)size;
+    f->nparams = nparams;
+    f->flags = flags;
+    f->code = code;
+    f->ncells = ncells;
+    f->min_args = min_args;
+    f->max_args = max_args;
+    f->pad = 0;
+    for (uint32_t i = 0; i < ncells; i++) f->cells[i] = V_UNDEF;
+    return ptr_value(f);
+}
+
+Value tandem_bound_new(Value recv, uint32_t method) {
+    Bound *b = (Bound *)tandem_alloc(sizeof(Bound));
+    b->h.tag = T_BOUND;
+    b->h.size = sizeof(Bound);
+    b->recv = recv;
+    b->method = method;
+    b->pad = 0;
+    return ptr_value(b);
+}
+
+Value tandem_make_result(Value value, bool done) {
+    Result *r = (Result *)tandem_alloc(sizeof(Result));
+    r->h.tag = T_RESULT;
+    r->h.size = sizeof(Result);
+    r->value = value;
+    r->done = done ? 1 : 0;
+    r->pad = 0;
+    return ptr_value(r);
+}
+
+// ---- strings ------------------------------------------------------------
+
+static Value char_cache[128];
+static bool char_cache_ready = false;
+
+Value tandem_str_new(const char *data, size_t len) {
+    size_t size = sizeof(Str) + len + 1;
+    size = (size + 7u) & ~(size_t)7u;
+    Str *s = (Str *)tandem_alloc(size);
+    s->h.tag = T_STR;
+    s->h.size = (uint32_t)size;
+    s->len = (uint32_t)len;
+    s->pad = 0;
+    memcpy(s->data, data, len);
+    s->data[len] = 0;
+    return ptr_value(s);
+}
+
+void tandem_format_double(double d, char *buf, size_t cap) {
+    if (d != d) {
+        snprintf(buf, cap, "NaN");
+        return;
+    }
+    if (d == 0.0) {
+        snprintf(buf, cap, "0");
+        return;
+    }
+    if (d == (double)INFINITY) {
+        snprintf(buf, cap, "Infinity");
+        return;
+    }
+    if (d == -(double)INFINITY) {
+        snprintf(buf, cap, "-Infinity");
+        return;
+    }
+    if (d == floor(d) && fabs(d) < 1e21) {
+        snprintf(buf, cap, "%.0f", d);
+        return;
+    }
+    for (int prec = 15; prec <= 17; prec++) {
+        snprintf(buf, cap, "%.*g", prec, d);
+        if (strtod(buf, NULL) == d) return;
+    }
+}
+
+Value tandem_str_from_double(double d) {
+    char buf[64];
+    tandem_format_double(d, buf, sizeof buf);
+    return tandem_str_new(buf, strlen(buf));
+}
+
+Value tandem_str_from_value(Value v) {
+    if (is_str(v)) return v;
+    if (is_num(v)) return tandem_str_from_double(to_double(v));
+    if (is_imm(v)) {
+        switch (imm_code(v)) {
+            case 0: return tandem_str_new("false", 5);
+            case 1: return tandem_str_new("true", 4);
+            case 2: return tandem_str_new("null", 4);
+            case 3: return tandem_str_new("undefined", 9);
+            case 16: return tandem_str_new("Math", 4);
+            case 17: return tandem_str_new("JSON", 4);
+            case 18: return tandem_str_new("Promise", 7);
+            case 19: return tandem_str_new("Date", 4);
+            default: break;
+        }
+    }
+    if (is_ptr(v)) {
+        Obj *o = (Obj *)to_ptr(v);
+        switch (o->tag) {
+            case T_ARR: {
+                Arr *a = (Arr *)o;
+                size_t total = 0;
+                for (uint32_t i = 0; i < a->len; i++) {
+                    Value e = a->data[i];
+                    total += is_str(e) ? ((Str *)to_ptr(e))->len : 24;
+                    total += 1;
+                }
+                char *buf = (char *)tandem_alloc(total + 1);
+                size_t at = 0;
+                for (uint32_t i = 0; i < a->len; i++) {
+                    if (i) buf[at++] = ',';
+                    Value e = a->data[i];
+                    if (is_str(e)) {
+                        Str *s = (Str *)to_ptr(e);
+                        memcpy(buf + at, s->data, s->len);
+                        at += s->len;
+                    } else {
+                        char tmp[64];
+                        Value sv = tandem_str_from_value(e);
+                        Str *s = (Str *)to_ptr(sv);
+                        (void)tmp;
+                        memcpy(buf + at, s->data, s->len);
+                        at += s->len;
+                    }
+                }
+                buf[at] = 0;
+                return tandem_str_new(buf, at);
+            }
+            case T_FN:
+            case T_BOUND:
+            case T_MBOUND:
+                return tandem_str_new("function", 8);
+            case T_CORO:
+                return tandem_str_new("coroutine", 9);
+            case T_PROMISE:
+                return tandem_str_new("promise", 7);
+            case T_CLASS: {
+                char name[128];
+                snprintf(name, sizeof name, "[class %s]", tandem_class_name_of(v));
+                return tandem_str_new(name, strlen(name));
+            }
+            case T_INST:
+                return tandem_str_from_instance(v);
+            default:
+                return tandem_str_new("[object Object]", 15);
+        }
+    }
+    return tandem_str_new("undefined", 9);
+}
+
+Value tandem_str_concat(Value a, Value b) {
+    Value sa = tandem_str_from_value(a);
+    Value sb = tandem_str_from_value(b);
+    Str *x = as_str(sa);
+    Str *y = as_str(sb);
+    size_t len = (size_t)x->len + (size_t)y->len;
+    size_t size = sizeof(Str) + len + 1;
+    size = (size + 7u) & ~(size_t)7u;
+    Str *s = (Str *)tandem_alloc(size);
+    s->h.tag = T_STR;
+    s->h.size = (uint32_t)size;
+    s->len = (uint32_t)len;
+    s->pad = 0;
+    memcpy(s->data, x->data, x->len);
+    memcpy(s->data + x->len, y->data, y->len);
+    s->data[len] = 0;
+    return ptr_value(s);
+}
+
+bool tandem_str_eq(Value a, Value b) {
+    Str *x = as_str(a);
+    Str *y = as_str(b);
+    if (x == y) return true;
+    if (x->len != y->len) return false;
+    return memcmp(x->data, y->data, x->len) == 0;
+}
+
+int tandem_str_cmp(Value a, Value b) {
+    Str *x = as_str(a);
+    Str *y = as_str(b);
+    uint32_t n = x->len < y->len ? x->len : y->len;
+    int c = memcmp(x->data, y->data, n);
+    if (c != 0) return c < 0 ? -1 : 1;
+    if (x->len == y->len) return 0;
+    return x->len < y->len ? -1 : 1;
+}
+
+Value tandem_str_char(Value s, double index) {
+    Str *str = as_str(s);
+    if (index < 0 || index >= (double)str->len) return V_UNDEF;
+    size_t i = (size_t)index;
+    unsigned char ch = (unsigned char)str->data[i];
+    if (ch < 128) {
+        if (!char_cache_ready) {
+            for (int k = 0; k < 128; k++) {
+                char buf[2] = {(char)k, 0};
+                char_cache[k] = tandem_str_new(buf, 1);
+            }
+            char_cache_ready = true;
+        }
+        return char_cache[ch];
+    }
+    return tandem_str_new(str->data + i, 1);
+}
+
+// ---- arrays -------------------------------------------------------------
+
+Value tandem_array_new(size_t cap) {
+    if (cap < 4) cap = 4;
+    Arr *a = (Arr *)tandem_alloc(sizeof(Arr));
+    a->h.tag = T_ARR;
+    a->h.size = sizeof(Arr);
+    a->len = 0;
+    a->cap = (uint32_t)cap;
+    a->data = (Value *)tandem_alloc(cap * sizeof(Value));
+    return ptr_value(a);
+}
+
+static void array_reserve(Arr *a, size_t want) {
+    if (want <= a->cap) return;
+    size_t cap = a->cap ? a->cap : 4;
+    while (cap < want) cap *= 2;
+    Value *data = (Value *)tandem_alloc(cap * sizeof(Value));
+    memcpy(data, a->data, (size_t)a->len * sizeof(Value));
+    a->data = data;
+    a->cap = (uint32_t)cap;
+}
+
+void tandem_array_push(Value arr, Value v) {
+    Arr *a = as_arr(arr);
+    array_reserve(a, (size_t)a->len + 1);
+    a->data[a->len++] = v;
+}
+
+double tandem_array_length(Value arr) {
+    return (double)as_arr(arr)->len;
+}
+
+Value tandem_array_get(Value arr, double index) {
+    Arr *a = as_arr(arr);
+    if (index < 0 || index >= (double)a->len) return V_UNDEF;
+    return a->data[(size_t)index];
+}
+
+void tandem_array_set(Value arr, double index, Value v) {
+    Arr *a = as_arr(arr);
+    if (index < 0) return;
+    size_t i = (size_t)index;
+    array_reserve(a, i + 1);
+    for (size_t k = a->len; k < i; k++) a->data[k] = V_UNDEF;
+    a->data[i] = v;
+    if (i >= a->len) a->len = (uint32_t)(i + 1);
+}
+
+// ---- errors -------------------------------------------------------------
+
+const char *tandem_value_type_name(Value v) {
+    if (is_num(v)) return "number";
+    if (is_imm(v)) {
+        switch (imm_code(v)) {
+            case 0:
+            case 1: return "boolean";
+            case 2: return "null";
+            case 3: return "undefined";
+            default: return "object";
+        }
+    }
+    switch (((Obj *)to_ptr(v))->tag) {
+        case T_STR: return "string";
+        case T_ARR: return "array";
+        case T_FN:
+        case T_BOUND:
+        case T_MBOUND: return "function";
+        case T_CORO: return "coroutine";
+        case T_PROMISE: return "promise";
+        case T_CLASS: return "class";
+        case T_INST: return tandem_class_name_of(v);
+        case T_RESULT: return "object";
+        case T_CELL: return "object";
+        default: return "object";
+    }
+}
+
+static void fail_here(const char *message, int line, int col) {
+    if (tandem_current_coro && tandem_current_coro->promise) {
+        char buf[512];
+        if (line > 0)
+            snprintf(buf, sizeof buf, "%s (%d:%d)", message, line, col);
+        else
+            snprintf(buf, sizeof buf, "%s", message);
+        tandem_fail_in_coro(buf);
+        return;
+    }
+    if (line > 0)
+        fprintf(stderr, "%s (%d:%d)\n", message, line, col);
+    else
+        fprintf(stderr, "%s\n", message);
+    fflush(stderr);
+    exit(1);
+}
+
+void tandem_panic(const char *msg, int line, int col) {
+    fail_here(msg, line, col);
+}
+
+void tandem_panic_value(const char *prefix, Value v, const char *suffix, int line,
+                        int col) {
+    char buf[512];
+    snprintf(buf, sizeof buf, "%s%s%s", prefix, tandem_value_type_name(v),
+             suffix);
+    fail_here(buf, line, col);
+}
+
+void tandem_arity_error(const char *name, int min, int max, int got, int line,
+                        int col) {
+    char buf[256];
+    if (got < min) {
+        snprintf(buf, sizeof buf,
+                 "'%s' expects at least %d argument%s but got %d", name, min,
+                 min == 1 ? "" : "s", got);
+    } else {
+        snprintf(buf, sizeof buf,
+                 "'%s' expects at most %d argument%s but got %d", name, max,
+                 max == 1 ? "" : "s", got);
+    }
+    fail_here(buf, line, col);
+}
+
+// ---- type annotations ---------------------------------------------------
+
+static void type_to_string(int32_t index, char *buf, size_t cap) {
+    if (index < 0) {
+        snprintf(buf, cap, "any");
+        return;
+    }
+    const AnnNode *n = &tandem_anns[index];
+    switch (n->kind) {
+        case A_NUMBER: snprintf(buf, cap, "number"); break;
+        case A_STRING: snprintf(buf, cap, "string"); break;
+        case A_BOOLEAN: snprintf(buf, cap, "boolean"); break;
+        case A_VOID: snprintf(buf, cap, "void"); break;
+        case A_NULL: snprintf(buf, cap, "null"); break;
+        case A_UNDEFINED: snprintf(buf, cap, "undefined"); break;
+        case A_ANY: snprintf(buf, cap, "any"); break;
+        case A_ARRAY: {
+            char inner[256];
+            type_to_string(n->a, inner, sizeof inner);
+            snprintf(buf, cap, "%s[]", inner);
+            break;
+        }
+        case A_UNION: {
+            size_t at = 0;
+            buf[0] = 0;
+            for (int32_t i = 0; i < n->b; i++) {
+                char inner[256];
+                type_to_string(tandem_anns[n->a + i].a, inner, sizeof inner);
+                at += (size_t)snprintf(buf + at, cap - at, "%s%s",
+                                       i ? " | " : "", inner);
+                if (at >= cap) break;
+            }
+            break;
+        }
+        case A_FN: {
+            if (n->b == 0 && n->pad < 0) {
+                snprintf(buf, cap, "fn");
+                break;
+            }
+            size_t at = 0;
+            at += (size_t)snprintf(buf + at, cap - at, "(");
+            for (int32_t i = 0; i < n->b && at < cap; i++) {
+                char inner[256];
+                type_to_string(tandem_annparams[n->a + i], inner, sizeof inner);
+                at += (size_t)snprintf(buf + at, cap - at, "%s%s", i ? ", " : "",
+                                       inner);
+            }
+            char ret[256];
+            type_to_string(n->pad, ret, sizeof ret);
+            snprintf(buf + at, cap - at, ") => %s", ret);
+            break;
+        }
+        case A_CLASS: {
+            void *ref = tandem_classrefs[n->a];
+            uint64_t cls = ref ? *(uint64_t *)ref : 0;
+            snprintf(buf, cap, "%s", is_class(cls) ? tandem_class_name_of(cls) : "class");
+            break;
+        }
+        case A_INTERFACE:
+            snprintf(buf, cap, "%s",
+                     tandem_ifacenames[n->a] ? tandem_ifacenames[n->a] : "interface");
+            break;
+        default: snprintf(buf, cap, "?"); break;
+    }
+}
+
+static bool is_callable(Value v) {
+    if (!is_ptr(v)) return false;
+    uint32_t tag = ((Obj *)to_ptr(v))->tag;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
+}
+
+static bool matches_fn(Value v, const AnnNode *n) {
+    if (!is_callable(v)) return false;
+    if (n->b == 0) return true; // bare `fn`
+    if (!is_ptr(v) || ((Obj *)to_ptr(v))->tag != T_FN) return false;
+    Fn *f = as_fn(v);
+    if (f->max_args == 0xFFFFFFFFu) return n->b >= (int32_t)f->min_args;
+    return (int32_t)f->nparams == n->b;
+}
+
+bool tandem_is(Value v, int32_t index) {
+    if (index < 0) return true;
+    const AnnNode *n = &tandem_anns[index];
+    switch (n->kind) {
+        case A_ANY:
+            return true;
+        case A_NUMBER:
+            return is_num(v);
+        case A_STRING:
+            return is_str(v);
+        case A_BOOLEAN:
+            return v == V_TRUE || v == V_FALSE;
+        case A_VOID:
+        case A_UNDEFINED:
+            return v == V_UNDEF;
+        case A_NULL:
+            return v == V_NULL;
+        case A_ARRAY: {
+            if (!is_arr(v)) return false;
+            Arr *a = as_arr(v);
+            for (uint32_t i = 0; i < a->len; i++) {
+                if (!tandem_is(a->data[i], n->a)) return false;
+            }
+            return true;
+        }
+        case A_UNION: {
+            for (int32_t i = 0; i < n->b; i++) {
+                if (tandem_is(v, tandem_anns[n->a + i].a)) return true;
+            }
+            return false;
+        }
+        case A_FN:
+            return matches_fn(v, n);
+        case A_CLASS: {
+            void *ref = tandem_classrefs[n->a];
+            if (!ref) return false;
+            return tandem_instanceof(v, *(uint64_t *)ref);
+        }
+        case A_INTERFACE: {
+            if (!is_inst(v)) return false;
+            for (Value c = as_inst(v)->klass; is_class(c); c = as_class(c)->parent) {
+                Class *k = as_class(c);
+                for (uint32_t i = 0; i < k->nifaces; i++) {
+                    if (k->ifaces[i] == n->a) return true;
+                }
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+void tandem_type_error(const char *what, Value v, int32_t ann, int line,
+                       int col) {
+    char type[512];
+    type_to_string(ann, type, sizeof type);
+    char buf[1024];
+    snprintf(buf, sizeof buf, "Type error: %s expects %s but got %s", what, type,
+             tandem_value_type_name(v));
+    fail_here(buf, line, col);
+}
+
+// ---- truthiness and arithmetic -----------------------------------------
+
+bool tandem_truthy(Value v) {
+    if (is_num(v)) {
+        double d = to_double(v);
+        return d != 0.0 && d == d;
+    }
+    if (is_imm(v)) {
+        uint64_t c = imm_code(v);
+        return c == 1 || c >= 16;
+    }
+    Obj *o = (Obj *)to_ptr(v);
+    if (o->tag == T_STR) return ((Str *)o)->len != 0;
+    return true;
+}
+
+double tandem_to_number(Value v, const char *what, int line, int col) {
+    if (is_num(v)) return to_double(v);
+    char buf[256];
+    snprintf(buf, sizeof buf, "Type error: expected a number for %s but got ",
+             what);
+    tandem_panic_value(buf, v, "", line, col);
+    return 0;
+}
+
+#define NEED_NUM(op, a, b)                                                    \
+    if (!is_num(a)) {                                                         \
+        char m[128];                                                          \
+        snprintf(m, sizeof m,                                                 \
+                 "Type error: expected a number for '%s' but got ", op);      \
+        tandem_panic_value(m, a, "", line, col);                              \
+    }                                                                         \
+    if (!is_num(b)) {                                                         \
+        char m[128];                                                          \
+        snprintf(m, sizeof m,                                                 \
+                 "Type error: expected a number for '%s' but got ", op);      \
+        tandem_panic_value(m, b, "", line, col);                              \
+    }
+
+Value tandem_add(Value a, Value b, int line, int col) {
+    if (is_num(a) && is_num(b)) return from_double(to_double(a) + to_double(b));
+    if (is_str(a) || is_str(b)) return tandem_str_concat(a, b);
+    NEED_NUM("+", a, b)
+    return from_double(to_double(a) + to_double(b));
+}
+
+Value tandem_sub(Value a, Value b, int line, int col) {
+    NEED_NUM("-", a, b)
+    return from_double(to_double(a) - to_double(b));
+}
+
+Value tandem_mul(Value a, Value b, int line, int col) {
+    NEED_NUM("*", a, b)
+    return from_double(to_double(a) * to_double(b));
+}
+
+Value tandem_div(Value a, Value b, int line, int col) {
+    NEED_NUM("/", a, b)
+    return from_double(to_double(a) / to_double(b));
+}
+
+Value tandem_mod(Value a, Value b, int line, int col) {
+    NEED_NUM("%", a, b)
+    return from_double(fmod(to_double(a), to_double(b)));
+}
+
+static Value compare(const char *op, Value a, Value b, int line, int col,
+                     double (*fn)(double, double)) {
+    if (is_num(a) && is_num(b)) return fn(to_double(a), to_double(b)) ? V_TRUE : V_FALSE;
+    if (is_str(a) && is_str(b)) {
+        int c = tandem_str_cmp(a, b);
+        if (op[0] == '<') {
+            if (op[1] == '=') return c <= 0 ? V_TRUE : V_FALSE;
+            return c < 0 ? V_TRUE : V_FALSE;
+        }
+        if (op[1] == '=') return c >= 0 ? V_TRUE : V_FALSE;
+        return c > 0 ? V_TRUE : V_FALSE;
+    }
+    char buf[256];
+    snprintf(buf, sizeof buf, "Type error: cannot compare %s with %s",
+             tandem_value_type_name(a), tandem_value_type_name(b));
+    fail_here(buf, line, col);
+    return V_FALSE;
+}
+
+static double lt(double a, double b) { return a < b; }
+static double gt(double a, double b) { return a > b; }
+static double le(double a, double b) { return a <= b; }
+static double ge(double a, double b) { return a >= b; }
+
+Value tandem_lt(Value a, Value b, int line, int col) {
+    return compare("<", a, b, line, col, lt);
+}
+Value tandem_gt(Value a, Value b, int line, int col) {
+    return compare(">", a, b, line, col, gt);
+}
+Value tandem_le(Value a, Value b, int line, int col) {
+    return compare("<=", a, b, line, col, le);
+}
+Value tandem_ge(Value a, Value b, int line, int col) {
+    return compare(">=", a, b, line, col, ge);
+}
+
+// ---- indexing, members, iteration --------------------------------------
+
+Value tandem_index_get(Value obj, Value index, int line, int col) {
+    if (obj == V_NULL || obj == V_UNDEF) {
+        char buf[128];
+        snprintf(buf, sizeof buf, "Cannot index %s",
+                 obj == V_NULL ? "null" : "undefined");
+        fail_here(buf, line, col);
+    }
+    if (!is_num(index))
+        tandem_panic_value("Type error: expected a number for an index but got ",
+                           index, "", line, col);
+    if (is_arr(obj)) return tandem_array_get(obj, to_double(index));
+    if (is_str(obj)) return tandem_str_char(obj, to_double(index));
+    tandem_panic_value("Type error: cannot index ", obj, "", line, col);
+    return V_UNDEF;
+}
+
+void tandem_index_set(Value obj, Value index, Value v, int line, int col) {
+    if (is_str(obj)) fail_here("Cannot assign to a character of a string", line, col);
+    if (!is_arr(obj)) {
+        char buf[128];
+        snprintf(buf, sizeof buf, "Type error: cannot assign to an index of %s",
+                 tandem_value_type_name(obj));
+        fail_here(buf, line, col);
+    }
+    if (!is_num(index))
+        tandem_panic_value("Type error: expected a number for an index but got ",
+                           index, "", line, col);
+    tandem_array_set(obj, to_double(index), v);
+}
+
+typedef struct {
+    const char *name;
+    int id;
+} MethodName;
+
+static const MethodName str_methods[] = {
+    {"toUpperCase", M_STR_UPPER}, {"toLowerCase", M_STR_LOWER},
+    {"trim", M_STR_TRIM}, {"slice", M_STR_SLICE}, {"includes", M_STR_INCLUDES},
+    {"startsWith", M_STR_STARTS}, {"endsWith", M_STR_ENDS},
+    {"indexOf", M_STR_INDEXOF}, {"split", M_STR_SPLIT}, {"charAt", M_STR_CHARAT},
+    {"charCodeAt", M_STR_CHARCODE}, {"replace", M_STR_REPLACE},
+    {"repeat", M_STR_REPEAT}, {"concat", M_STR_CONCAT}, {"at", M_STR_AT},
+    {"substr", M_STR_SUBSTR}, {"substring", M_STR_SUBSTR},
+    {"padStart", M_STR_PADSTART}, {"padEnd", M_STR_PADEND},
+    {"trimStart", M_STR_TRIMSTART}, {"trimEnd", M_STR_TRIMEND},
+    {"lastIndexOf", M_STR_LASTINDEXOF}, {"toString", M_STR_TOSTRING},
+    {"replaceAll", M_STR_REPLACEALL}, {NULL, 0},
+};
+
+static const MethodName num_methods[] = {
+    {"toFixed", M_NUM_TOFIXED}, {"toString", M_NUM_TOSTRING},
+    {"toPrecision", M_NUM_TOPRECISION}, {"toExponential", M_NUM_TOEXPONENTIAL},
+    {NULL, 0},
+};
+
+static const MethodName bool_methods[] = {
+    {"toString", M_BOOL_TOSTRING}, {NULL, 0},
+};
+
+static const MethodName arr_methods[] = {
+    {"push", M_ARR_PUSH}, {"pop", M_ARR_POP}, {"shift", M_ARR_SHIFT},
+    {"unshift", M_ARR_UNSHIFT}, {"map", M_ARR_MAP}, {"filter", M_ARR_FILTER},
+    {"reduce", M_ARR_REDUCE}, {"forEach", M_ARR_FOREACH}, {"join", M_ARR_JOIN},
+    {"includes", M_ARR_INCLUDES}, {"indexOf", M_ARR_INDEXOF},
+    {"slice", M_ARR_SLICE}, {"concat", M_ARR_CONCAT}, {"sort", M_ARR_SORT},
+    {"reverse", M_ARR_REVERSE}, {"find", M_ARR_FIND}, {"some", M_ARR_SOME},
+    {"every", M_ARR_EVERY}, {"at", M_ARR_AT}, {"flat", M_ARR_FLAT},
+    {"fill", M_ARR_FILL}, {NULL, 0},
+};
+
+static const MethodName math_methods[] = {
+    {"floor", M_MATH_FLOOR}, {"ceil", M_MATH_CEIL}, {"round", M_MATH_ROUND},
+    {"trunc", M_MATH_TRUNC}, {"abs", M_MATH_ABS}, {"sqrt", M_MATH_SQRT},
+    {"pow", M_MATH_POW}, {"max", M_MATH_MAX}, {"min", M_MATH_MIN},
+    {"random", M_MATH_RANDOM}, {"sign", M_MATH_SIGN}, {"log", M_MATH_LOG},
+    {"exp", M_MATH_EXP}, {"sin", M_MATH_SIN}, {"cos", M_MATH_COS},
+    {"tan", M_MATH_TAN}, {NULL, 0},
+};
+
+static const MethodName json_methods[] = {
+    {"stringify", M_JSON_STRINGIFY}, {"parse", M_JSON_PARSE}, {NULL, 0},
+};
+
+static const MethodName date_methods[] = {
+    {"now", M_DATE_NOW}, {NULL, 0},
+};
+
+static const MethodName promise_methods[] = {
+    {"all", M_PROMISE_ALL}, {"resolve", M_PROMISE_RESOLVE},
+    {"reject", M_PROMISE_REJECT}, {NULL, 0},
+};
+
+static const MethodName coro_methods[] = {
+    {"next", M_CORO_NEXT}, {"send", M_CORO_SEND}, {"return", M_CORO_RETURN},
+    {NULL, 0},
+};
+
+static const MethodName promise_instance_methods[] = {
+    {"then", M_PROMISE_THEN}, {"catch", M_PROMISE_CATCH}, {NULL, 0},
+};
+
+static const MethodName base64_methods[] = {
+    {"encode", M_BASE64_ENCODE}, {"decode", M_BASE64_DECODE},
+    {"encodeUrl", M_BASE64_ENCODE_URL}, {"decodeUrl", M_BASE64_DECODE_URL},
+    {NULL, 0},
+};
+
+static const MethodName crypto_methods[] = {
+    {"md5", M_CRYPTO_MD5}, {"sha1", M_CRYPTO_SHA1}, {"sha256", M_CRYPTO_SHA256},
+    {"sha512", M_CRYPTO_SHA512}, {"hash", M_CRYPTO_HASH}, {"hmac", M_CRYPTO_HMAC},
+    {"pbkdf2", M_CRYPTO_PBKDF2}, {"randomBytes", M_CRYPTO_RANDOM_BYTES},
+    {"randomHex", M_CRYPTO_RANDOM_HEX}, {"randomInt", M_CRYPTO_RANDOM_INT},
+    {"uuid", M_CRYPTO_UUID}, {"aesEncrypt", M_CRYPTO_AES_ENCRYPT},
+    {"aesDecrypt", M_CRYPTO_AES_DECRYPT}, {"equal", M_CRYPTO_EQUAL}, {NULL, 0},
+};
+
+static int lookup(const MethodName *table, const char *name) {
+    for (const MethodName *m = table; m->name; m++) {
+        if (strcmp(m->name, name) == 0) return m->id;
+    }
+    return 0;
+}
+
+int tandem_method_id(Value recv, const char *name) {
+    if (is_ptr(recv)) {
+        switch (((Obj *)to_ptr(recv))->tag) {
+            case T_STR: return lookup(str_methods, name);
+            case T_ARR: return lookup(arr_methods, name);
+            case T_CORO: return lookup(coro_methods, name);
+            case T_PROMISE: return lookup(promise_instance_methods, name);
+            default: return 0;
+        }
+    }
+    if (is_num(recv)) return lookup(num_methods, name);
+    if (recv == V_TRUE || recv == V_FALSE) return lookup(bool_methods, name);
+    if (recv == HOST_MATH) return lookup(math_methods, name);
+    if (recv == HOST_JSON) return lookup(json_methods, name);
+    if (recv == HOST_DATE) return lookup(date_methods, name);
+    if (recv == HOST_PROMISE) return lookup(promise_methods, name);
+    if (recv == HOST_BASE64) return lookup(base64_methods, name);
+    if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
+    return 0;
+}
+
+Value tandem_member_get(Value obj, const char *name, int line, int col) {
+    if (obj == V_NULL || obj == V_UNDEF) {
+        char buf[160];
+        snprintf(buf, sizeof buf, "Cannot read '%s' of %s", name,
+                 obj == V_NULL ? "null" : "undefined");
+        fail_here(buf, line, col);
+    }
+    if (is_inst(obj) || is_class(obj)) return tandem_obj_get(obj, name, line, col);
+    if (obj == HOST_TERMINAL) return tandem_terminal_prop(name, line, col);
+    if (is_ptr(obj)) {
+        Obj *o = (Obj *)to_ptr(obj);
+        if (o->tag == T_STR && strcmp(name, "length") == 0)
+            return from_double((double)((Str *)o)->len);
+        if (o->tag == T_ARR && strcmp(name, "length") == 0)
+            return from_double((double)((Arr *)o)->len);
+        if (o->tag == T_CORO && strcmp(name, "done") == 0)
+            return tandem_coro_done(obj) ? V_TRUE : V_FALSE;
+        if (o->tag == T_RESULT) {
+            if (strcmp(name, "value") == 0) return ((Result *)o)->value;
+            if (strcmp(name, "done") == 0)
+                return ((Result *)o)->done ? V_TRUE : V_FALSE;
+        }
+    }
+    int id = tandem_method_id(obj, name);
+    if (id) return tandem_bound_new(obj, (uint32_t)id);
+    tandem_panic_value("Type error: cannot read property of ", obj, "", line, col);
+    return V_UNDEF;
+}
+
+void tandem_member_set(Value obj, const char *name, Value v, int line, int col) {
+    if (obj == V_NULL || obj == V_UNDEF) {
+        char buf[160];
+        snprintf(buf, sizeof buf, "Cannot set '%s' of %s", name,
+                 obj == V_NULL ? "null" : "undefined");
+        fail_here(buf, line, col);
+    }
+    if (is_inst(obj) || is_class(obj)) {
+        tandem_obj_set(obj, name, v, line, col);
+        return;
+    }
+    char buf[200];
+    snprintf(buf, sizeof buf, "Type error: cannot set property '%s' on %s", name,
+             tandem_value_type_name(obj));
+    fail_here(buf, line, col);
+    (void)v;
+}
+
+Value tandem_iter_begin(Value v, int line, int col) {
+    int kind;
+    if (is_arr(v)) kind = 0;
+    else if (is_str(v)) kind = 1;
+    else if (is_coro(v)) kind = 2;
+    else {
+        tandem_panic_value("Type error: ", v, " is not iterable", line, col);
+        return V_UNDEF;
+    }
+    Iter *it = (Iter *)tandem_alloc(sizeof(Iter));
+    it->h.tag = T_ITER;
+    it->h.size = sizeof(Iter);
+    it->kind = kind;
+    it->done = 0;
+    it->index = 0;
+    it->src = v;
+    return ptr_value(it);
+}
+
+Value tandem_iter_step(Value iter) {
+    Iter *it = as_iter(iter);
+    switch (it->kind) {
+        case 0: {
+            Arr *a = as_arr(it->src);
+            if (it->index >= (double)a->len) {
+                it->done = 1;
+                return V_UNDEF;
+            }
+            return a->data[(size_t)(it->index++)];
+        }
+        case 1: {
+            Str *s = as_str(it->src);
+            if (it->index >= (double)s->len) {
+                it->done = 1;
+                return V_UNDEF;
+            }
+            return tandem_str_char(it->src, it->index++);
+        }
+        case 2: {
+            Result *r = as_result(tandem_coro_next(it->src, V_UNDEF));
+            if (r->done) {
+                it->done = 1;
+                return V_UNDEF;
+            }
+            return r->value;
+        }
+        default:
+            it->done = 1;
+            return V_UNDEF;
+    }
+}
+
+bool tandem_iter_done(Value iter) {
+    return as_iter(iter)->done != 0;
+}
+
+Value tandem_spread(Value v, int line, int col) {
+    Value iter = tandem_iter_begin(v, line, col);
+    Value out = tandem_array_new(8);
+    while (!tandem_iter_done(iter)) {
+        Value item = tandem_iter_step(iter);
+        if (tandem_iter_done(iter)) break;
+        tandem_array_push(out, item);
+    }
+    return out;
+}
+
+// ---- calls --------------------------------------------------------------
+
+Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
+                         int line, int col) {
+    Value a[6];
+    for (int i = 0; i < 6; i++) a[i] = i < argc ? argv[i] : V_UNDEF;
+    if (method_is_str(method))
+        return tandem_str_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
+                                 a[5]);
+    if (method_is_arr(method))
+        return tandem_arr_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
+                                 a[5]);
+    if (method_is_host(method))
+        return tandem_host_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
+                                  a[5]);
+    if (method_is_coro(method))
+        return tandem_coro_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
+                                  a[5]);
+    if (method_is_num(method))
+        return tandem_num_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
+                                 a[5]);
+    if (method_is_bool(method))
+        return tandem_bool_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
+                                  a[5]);
+    if (method_is_promise(method))
+        return tandem_promise_then(recv, a[0], method == M_PROMISE_CATCH);
+    fail_here("Type error: unknown method", line, col);
+    return V_UNDEF;
+}
+
+Value tandem_bound_call(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5) {
+    Bound *b = as_bound(self);
+    Value argv[6] = {a0, a1, a2, a3, a4, a5};
+    return tandem_method_call(b->method, b->recv, argc, argv, 0, 0);
+}
+
+Value tandem_call(Value fn, int argc, Value *argv, int line, int col) {
+    if (is_ptr(fn)) {
+        uint32_t tag = ((Obj *)to_ptr(fn))->tag;
+        if (tag == T_FN || tag == T_BOUND || tag == T_MBOUND)
+            return tandem_invoke(fn, fn, argc, argv, line, col);
+    }
+    tandem_panic_value("Type error: ", fn, " is not a function", line, col);
+    return V_UNDEF;
+}
+
+// ---- builtin function values -------------------------------------------
+
+static Value builtin_cache[16];
+
+Value tandem_builtin(int id) {
+    if (id <= 0 || id >= 16) return V_UNDEF;
+    if (builtin_cache[id] != 0) return builtin_cache[id];
+    void *code = NULL;
+    uint32_t min_args = 0, max_args = 6;
+    switch (id) {
+        case B_PRINT: code = (void *)tandem_b_print; break;
+        case B_PRINTLN: code = (void *)tandem_b_println; break;
+        case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
+        case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;
+        case B_NUMBER: code = (void *)tandem_b_number; min_args = 1; max_args = 1; break;
+        case B_STRING: code = (void *)tandem_b_string; min_args = 1; max_args = 1; break;
+        case B_BOOLEAN: code = (void *)tandem_b_boolean; min_args = 1; max_args = 1; break;
+        default: return V_UNDEF;
+    }
+    Value v = tandem_closure_new(code, max_args, FN_BUILTIN, 0, min_args, max_args);
+    builtin_cache[id] = v;
+    return v;
+}
+
+// ---- formatting ---------------------------------------------------------
+
+void tandem_buf_add(char **out, size_t *len, size_t *cap, const char *s,
+                    size_t n) {
+    if (*len + n + 1 > *cap) {
+        size_t want = *cap ? *cap * 2 : 64;
+        while (want < *len + n + 1) want *= 2;
+        *out = (char *)realloc(*out, want);
+        *cap = want;
+    }
+    memcpy(*out + *len, s, n);
+    *len += n;
+    (*out)[*len] = 0;
+}
+
+void tandem_buf_str(char **out, size_t *len, size_t *cap, const char *s) {
+    tandem_buf_add(out, len, cap, s, strlen(s));
+}
+
+void tandem_format(Value v, char **out, size_t *len, size_t *cap,
+                   bool quoted_strings) {
+    if (is_num(v)) {
+        char buf[64];
+        tandem_format_double(to_double(v), buf, sizeof buf);
+        tandem_buf_str(out, len, cap, buf);
+        return;
+    }
+    if (is_imm(v)) {
+        switch (imm_code(v)) {
+            case 0: tandem_buf_str(out, len, cap, "false"); return;
+            case 1: tandem_buf_str(out, len, cap, "true"); return;
+            case 2: tandem_buf_str(out, len, cap, "null"); return;
+            case 3: tandem_buf_str(out, len, cap, "undefined"); return;
+            case 16: tandem_buf_str(out, len, cap, "Math {}"); return;
+            case 17: tandem_buf_str(out, len, cap, "JSON {}"); return;
+            case 18: tandem_buf_str(out, len, cap, "Promise {}"); return;
+            case 19: tandem_buf_str(out, len, cap, "Date {}"); return;
+            default: tandem_buf_str(out, len, cap, "object"); return;
+        }
+    }
+    Obj *o = (Obj *)to_ptr(v);
+    switch (o->tag) {
+        case T_STR: {
+            Str *s = (Str *)o;
+            if (quoted_strings) {
+                tandem_buf_str(out, len, cap, "'");
+                for (uint32_t i = 0; i < s->len; i++) {
+                    char c = s->data[i];
+                    if (c == '\'' || c == '\\') tandem_buf_add(out, len, cap, "\\", 1);
+                    if (c == '\n') { tandem_buf_str(out, len, cap, "\\n"); continue; }
+                    if (c == '\t') { tandem_buf_str(out, len, cap, "\\t"); continue; }
+                    tandem_buf_add(out, len, cap, &c, 1);
+                }
+                tandem_buf_str(out, len, cap, "'");
+            } else {
+                tandem_buf_add(out, len, cap, s->data, s->len);
+            }
+            return;
+        }
+        case T_ARR: {
+            Arr *a = (Arr *)o;
+            if (a->len == 0) {
+                tandem_buf_str(out, len, cap, "[]");
+                return;
+            }
+            tandem_buf_str(out, len, cap, "[ ");
+            for (uint32_t i = 0; i < a->len; i++) {
+                if (i) tandem_buf_str(out, len, cap, ", ");
+                tandem_format(a->data[i], out, len, cap, true);
+            }
+            tandem_buf_str(out, len, cap, " ]");
+            return;
+        }
+        case T_RESULT: {
+            Result *r = (Result *)o;
+            tandem_buf_str(out, len, cap, "{ value: ");
+            tandem_format(r->value, out, len, cap, true);
+            tandem_buf_str(out, len, cap, ", done: ");
+            tandem_buf_str(out, len, cap, r->done ? "true" : "false");
+            tandem_buf_str(out, len, cap, " }");
+            return;
+        }
+        case T_FN:
+        case T_BOUND:
+        case T_MBOUND:
+            tandem_buf_str(out, len, cap, "[Function]");
+            return;
+        case T_CLASS:
+            tandem_format_class(v, out, len, cap);
+            return;
+        case T_INST:
+            tandem_format_instance(v, out, len, cap, quoted_strings);
+            return;
+        case T_CORO:
+            tandem_buf_str(out, len, cap, "Coroutine {}");
+            return;
+        case T_PROMISE:
+            tandem_buf_str(out, len, cap, "Promise { <pending> }");
+            return;
+        default:
+            tandem_buf_str(out, len, cap, "object");
+            return;
+    }
+}
+
+Value tandem_typeof(Value v) {
+    static Value cache[8];
+    if (is_num(v)) {
+        if (!cache[0]) cache[0] = tandem_str_new("number", 6);
+        return cache[0];
+    }
+    if (is_imm(v)) {
+        uint64_t c = imm_code(v);
+        if (c <= 1) {
+            if (!cache[1]) cache[1] = tandem_str_new("boolean", 7);
+            return cache[1];
+        }
+        if (c == 3) {
+            if (!cache[2]) cache[2] = tandem_str_new("undefined", 9);
+            return cache[2];
+        }
+        if (!cache[3]) cache[3] = tandem_str_new("object", 6);
+        return cache[3];
+    }
+    Obj *o = (Obj *)to_ptr(v);
+    if (o->tag == T_STR) {
+        if (!cache[4]) cache[4] = tandem_str_new("string", 6);
+        return cache[4];
+    }
+    if (o->tag == T_FN || o->tag == T_BOUND || o->tag == T_MBOUND ||
+        o->tag == T_CLASS) {
+        if (!cache[5]) cache[5] = tandem_str_new("function", 8);
+        return cache[5];
+    }
+    if (!cache[3]) cache[3] = tandem_str_new("object", 6);
+    return cache[3];
+}
+
+Value tandem_array_from_range(Value *argv, int from, int argc) {
+    int n = argc - from;
+    if (n < 0) n = 0;
+    Value arr = tandem_array_new((size_t)n + 1);
+    Arr *a = as_arr(arr);
+    for (int i = 0; i < n; i++) a->data[a->len++] = argv[from + i];
+    return arr;
+}
+
+// ---- equality -----------------------------------------------------------
+bool tandem_strict_eq(Value a, Value b) {
+    if (is_num(a) && is_num(b)) {
+        double x = to_double(a), y = to_double(b);
+        return x == y;
+    }
+    if (is_str(a) && is_str(b)) return tandem_str_eq(a, b);
+    return a == b;
+}
+
+static double number_of(Value v) {
+    if (is_num(v)) return to_double(v);
+    if (v == V_TRUE) return 1.0;
+    if (v == V_FALSE || v == V_NULL) return 0.0;
+    if (v == V_UNDEF) return NAN;
+    if (is_str(v)) {
+        Str *s = as_str(v);
+        char buf[64];
+        uint32_t n = s->len < 63 ? s->len : 63;
+        memcpy(buf, s->data, n);
+        buf[n] = 0;
+        char *end = NULL;
+        double d = strtod(buf, &end);
+        while (end && (*end == ' ' || *end == '\t' || *end == '\n')) end++;
+        if (end == buf || (end && *end)) return NAN;
+        return d;
+    }
+    return NAN;
+}
+
+bool tandem_loose_eq(Value a, Value b) {
+    if (a == b) return true;
+    if (is_num(a) && is_num(b)) return to_double(a) == to_double(b);
+    if (is_str(a) && is_str(b)) return tandem_str_eq(a, b);
+    if (a == V_NULL || a == V_UNDEF) return b == V_NULL || b == V_UNDEF;
+    if (b == V_NULL || b == V_UNDEF) return false;
+    if (is_imm(a) && imm_code(a) <= 1) return number_of(a) == number_of(b);
+    if (is_imm(b) && imm_code(b) <= 1) return number_of(a) == number_of(b);
+    if (is_num(a) && is_str(b)) return to_double(a) == number_of(b);
+    if (is_str(a) && is_num(b)) return number_of(a) == to_double(b);
+    return false;
+}
+
+// ---- start-up -----------------------------------------------------------
+
+void tandem_coro_init(void);
+
+static void check_layout(void) {
+    if (offsetof(Str, len) != OFF_STR_LEN || offsetof(Str, data) != OFF_STR_DATA ||
+        offsetof(Arr, len) != OFF_ARR_LEN || offsetof(Arr, data) != OFF_ARR_DATA ||
+        offsetof(Cell, v) != OFF_CELL_VALUE ||
+        offsetof(Fn, cells) != OFF_FN_CELLS ||
+        offsetof(Result, value) != OFF_RESULT_VALUE ||
+        offsetof(Result, done) != OFF_RESULT_DONE ||
+        offsetof(Inst, klass) != OFF_INST_KLASS ||
+        offsetof(Inst, fields) != OFF_INST_FIELDS) {
+        fprintf(stderr, "Tandem: runtime layout mismatch with the compiler\n");
+        exit(1);
+    }
+}
+
+void tandem_init(void) {
+    static char out_buffer[1 << 20];
+    // A terminal gets line buffering so animations appear frame by frame;
+    // pipes and files stay fully buffered.
+    setvbuf(stdout, out_buffer, isatty(1) ? _IOLBF : _IOFBF, sizeof out_buffer);
+    check_layout();
+    tandem_coro_init();
+}

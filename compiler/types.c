@@ -1,0 +1,545 @@
+// Static types used by the analyser and the code generator.
+//
+// These describe what the compiler can prove about an expression. `unknown`
+// means "could be anything", `never` means "no value at all".
+
+#include "ast.h"
+
+static Ty ty_unknown_v = {.k = TY_UNKNOWN};
+static Ty ty_never_v = {.k = TY_NEVER};
+static Ty ty_number_v = {.k = TY_NUMBER};
+static Ty ty_string_v = {.k = TY_STRING};
+static Ty ty_boolean_v = {.k = TY_BOOLEAN};
+static Ty ty_null_v = {.k = TY_NULL};
+static Ty ty_undefined_v = {.k = TY_UNDEFINED};
+static Ty ty_coroutine_v = {.k = TY_COROUTINE};
+static Ty ty_object_v = {.k = TY_OBJECT};
+
+Ty *T_unknown = &ty_unknown_v;
+Ty *T_never = &ty_never_v;
+Ty *T_number = &ty_number_v;
+Ty *T_string = &ty_string_v;
+Ty *T_boolean = &ty_boolean_v;
+Ty *T_null = &ty_null_v;
+Ty *T_undefined = &ty_undefined_v;
+Ty *T_coroutine = &ty_coroutine_v;
+Ty *T_object = &ty_object_v;
+
+void types_init(void) {}
+
+const char *op_text(BinOp op) {
+    switch (op) {
+        case OP_ADD: return "+";
+        case OP_SUB: return "-";
+        case OP_MUL: return "*";
+        case OP_DIV: return "/";
+        case OP_MOD: return "%";
+        case OP_LT: return "<";
+        case OP_GT: return ">";
+        case OP_LE: return "<=";
+        case OP_GE: return ">=";
+        case OP_EQ: return "==";
+        case OP_NE: return "!=";
+        case OP_SEQ: return "===";
+        case OP_SNE: return "!==";
+        case OP_AND: return "&&";
+        case OP_OR: return "||";
+        case OP_ASSIGN: return "=";
+    }
+    return "?";
+}
+
+static Ty *ty_new(TyKind k) {
+    Ty *t = (Ty *)arena_alloc(sizeof(Ty));
+    memset(t, 0, sizeof *t);
+    t->k = k;
+    return t;
+}
+
+Ty *ty_array(Ty *elem) {
+    Ty *t = ty_new(TY_ARRAY);
+    t->elem = elem;
+    return t;
+}
+
+Ty *ty_promise(Ty *of) {
+    Ty *t = ty_new(TY_PROMISE);
+    t->elem = of;
+    return t;
+}
+
+Ty *ty_fn(Ty **params, int nparams, Ty *ret, bool gen, bool async) {
+    Ty *t = ty_new(TY_FN);
+    t->params = params;
+    t->nparams = nparams;
+    t->ret = ret;
+    t->gen = gen;
+    t->async = async;
+    return t;
+}
+
+Ty *ty_class(ClassDecl *cls) {
+    if (!cls->ty) {
+        cls->ty = ty_new(TY_CLASS);
+        cls->ty->cls = cls;
+    }
+    return cls->ty;
+}
+
+Ty *ty_interface(IfaceDecl *iface) {
+    if (!iface->ty) {
+        iface->ty = ty_new(TY_INTERFACE);
+        iface->ty->iface = iface;
+    }
+    return iface->ty;
+}
+
+bool ty_same(Ty *a, Ty *b) {
+    if (a->k != b->k) return false;
+    switch (a->k) {
+        case TY_ARRAY:
+            return ty_same(a->elem, b->elem);
+        case TY_PROMISE:
+            return ty_same(a->elem, b->elem);
+        case TY_UNION: {
+            if (a->noptions != b->noptions) return false;
+            for (int i = 0; i < a->noptions; i++) {
+                bool found = false;
+                for (int j = 0; j < b->noptions; j++) {
+                    if (ty_same(a->options[i], b->options[j])) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) return false;
+            }
+            return true;
+        }
+        case TY_FN: {
+            if (a->nparams != b->nparams) return false;
+            for (int i = 0; i < a->nparams; i++) {
+                Ty *p = a->params[i];
+                Ty *q = b->params[i];
+                if (p == NULL || q == NULL) {
+                    if (p != q) return false;
+                } else if (!ty_same(p, q)) {
+                    return false;
+                }
+            }
+            return ty_same(a->ret, b->ret) && a->gen == b->gen &&
+                   a->async == b->async;
+        }
+        case TY_CLASS:
+            return a->cls == b->cls;
+        case TY_INTERFACE:
+            return a->iface == b->iface;
+        default:
+            return true;
+    }
+}
+
+Ty *ty_union(Ty **options, int n) {
+    Ty **flat = NULL;
+    int count = 0, cap = 0;
+    for (int i = 0; i < n; i++) {
+        Ty *o = options[i];
+        if (o->k == TY_UNKNOWN) return T_unknown;
+        if (o->k == TY_NEVER) continue;
+        Ty **inner = o->k == TY_UNION ? o->options : &o;
+        int inner_n = o->k == TY_UNION ? o->noptions : 1;
+        for (int j = 0; j < inner_n; j++) {
+            Ty *cand = inner[j];
+            bool dup = false;
+            for (int k = 0; k < count; k++) {
+                if (ty_same(flat[k], cand)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) continue;
+            if (count == cap) {
+                cap = cap ? cap * 2 : 4;
+                flat = (Ty **)arena_realloc(flat, (size_t)count * sizeof(Ty *),
+                                            (size_t)cap * sizeof(Ty *));
+            }
+            flat[count++] = cand;
+        }
+    }
+    if (count == 0) return T_never;
+    if (count == 1) return flat[0];
+    Ty *t = ty_new(TY_UNION);
+    t->options = flat;
+    t->noptions = count;
+    return t;
+}
+
+Ty *ty_join(Ty *a, Ty *b) {
+    if (a->k == TY_UNKNOWN || b->k == TY_UNKNOWN) return T_unknown;
+    if (a->k == TY_NEVER) return b;
+    if (b->k == TY_NEVER) return a;
+    Ty *options[2] = {a, b};
+    return ty_union(options, 2);
+}
+
+const char *ty_name(Ty *t) {
+    switch (t->k) {
+        case TY_UNKNOWN: return "unknown";
+        case TY_NEVER: return "undefined";
+        case TY_NUMBER: return "number";
+        case TY_STRING: return "string";
+        case TY_BOOLEAN: return "boolean";
+        case TY_NULL: return "null";
+        case TY_UNDEFINED: return "undefined";
+        case TY_ARRAY: return "array";
+        case TY_FN: return "function";
+        case TY_COROUTINE: return "coroutine";
+        case TY_PROMISE: return "promise";
+        case TY_OBJECT: return "object";
+        case TY_CLASS: return t->cls->name;
+        case TY_INTERFACE: return t->iface->name;
+        case TY_UNION: {
+            Buf b;
+            buf_init(&b);
+            for (int i = 0; i < t->noptions; i++) {
+                if (i) buf_str(&b, " | ");
+                buf_str(&b, ty_name(t->options[i]));
+            }
+            char *out = arena_strdup(b.data ? b.data : "");
+            free(b.data);
+            return out;
+        }
+    }
+    return "unknown";
+}
+
+// ---- class relationships -------------------------------------------------
+
+bool class_is_subclass(ClassDecl *c, ClassDecl *base) {
+    for (; c; c = c->parent) {
+        if (c == base) return true;
+    }
+    return false;
+}
+
+bool class_implements(ClassDecl *c, IfaceDecl *iface) {
+    for (; c; c = c->parent) {
+        for (int i = 0; i < c->ifaces.len; i++) {
+            if (c->ifaces.data[i] == iface) return true;
+        }
+    }
+    return false;
+}
+
+// ---- annotations ---------------------------------------------------------
+
+TypeAnn *ann_prim(PrimName name) {
+    TypeAnn *ann = (TypeAnn *)arena_alloc(sizeof(TypeAnn));
+    memset(ann, 0, sizeof *ann);
+    ann->kind = ANN_PRIM;
+    ann->as.prim = name;
+    return ann;
+}
+
+Ty *ann_to_ty(TypeAnn *ann) {
+    if (!ann) return T_unknown;
+    switch (ann->kind) {
+        case ANN_PRIM:
+            switch (ann->as.prim) {
+                case PRIM_NUMBER: return T_number;
+                case PRIM_STRING: return T_string;
+                case PRIM_BOOLEAN: return T_boolean;
+                case PRIM_VOID:
+                case PRIM_UNDEFINED: return T_undefined;
+                case PRIM_NULL: return T_null;
+                default: return T_unknown;
+            }
+        case ANN_ARRAY:
+            return ty_array(ann_to_ty(ann->as.array.of));
+        case ANN_UNION: {
+            Ty **options = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)ann->as.uni.n);
+            for (int i = 0; i < ann->as.uni.n; i++)
+                options[i] = ann_to_ty(ann->as.uni.options[i]);
+            return ty_union(options, ann->as.uni.n);
+        }
+        case ANN_FN: {
+            int n = ann->as.fn.nparams;
+            Ty **params = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
+            for (int i = 0; i < n; i++) {
+                TypeAnn *p = ann->as.fn.params[i];
+                params[i] = p ? ann_to_ty(p) : NULL;
+            }
+            return ty_fn(params, n, ann_to_ty(ann->as.fn.ret), false, false);
+        }
+        case ANN_NAMED:
+            if (ann->as.named.cls) return ty_class(ann->as.named.cls);
+            if (ann->as.named.iface) return ty_interface(ann->as.named.iface);
+            return T_unknown;
+    }
+    return T_unknown;
+}
+
+static const char *prim_name(PrimName name) {
+    switch (name) {
+        case PRIM_NUMBER: return "number";
+        case PRIM_STRING: return "string";
+        case PRIM_BOOLEAN: return "boolean";
+        case PRIM_ANY: return "any";
+        case PRIM_VOID: return "void";
+        case PRIM_NULL: return "null";
+        case PRIM_UNDEFINED: return "undefined";
+        case PRIM_UNKNOWN: return "unknown";
+    }
+    return "unknown";
+}
+
+char *ann_to_string(TypeAnn *ann) {
+    if (!ann) return arena_strdup("any");
+    switch (ann->kind) {
+        case ANN_PRIM:
+            return arena_strdup(prim_name(ann->as.prim));
+        case ANN_ARRAY:
+            return str_fmt("%s[]", ann_to_string(ann->as.array.of));
+        case ANN_UNION: {
+            Buf b;
+            buf_init(&b);
+            for (int i = 0; i < ann->as.uni.n; i++) {
+                if (i) buf_str(&b, " | ");
+                buf_str(&b, ann_to_string(ann->as.uni.options[i]));
+            }
+            char *out = arena_strdup(b.data ? b.data : "");
+            free(b.data);
+            return out;
+        }
+        case ANN_FN: {
+            if (ann->as.fn.nparams == 0 && !ann->as.fn.ret)
+                return arena_strdup("fn");
+            Buf b;
+            buf_init(&b);
+            buf_char(&b, '(');
+            for (int i = 0; i < ann->as.fn.nparams; i++) {
+                if (i) buf_str(&b, ", ");
+                buf_str(&b, ann_to_string(ann->as.fn.params[i]));
+            }
+            buf_str(&b, ") => ");
+            buf_str(&b, ann_to_string(ann->as.fn.ret));
+            char *out = arena_strdup(b.data);
+            free(b.data);
+            return out;
+        }
+        case ANN_NAMED:
+            return arena_strdup(ann->as.named.name);
+    }
+    return arena_strdup("any");
+}
+
+bool ann_is_voidish(TypeAnn *ann) {
+    return ann->kind == ANN_PRIM &&
+           (ann->as.prim == PRIM_ANY || ann->as.prim == PRIM_UNKNOWN ||
+            ann->as.prim == PRIM_VOID || ann->as.prim == PRIM_UNDEFINED);
+}
+
+enum { MATCH_YES, MATCH_NO, MATCH_MAYBE };
+
+static int prim_matches(Ty *ty, PrimName name) {
+    if (name == PRIM_ANY || name == PRIM_UNKNOWN) return MATCH_YES;
+    if (ty->k == TY_UNKNOWN) return MATCH_MAYBE;
+    if (ty->k == TY_NEVER) return MATCH_YES;
+    if (ty->k == TY_UNION) {
+        bool any_no = false, all_yes = true;
+        for (int i = 0; i < ty->noptions; i++) {
+            int r = prim_matches(ty->options[i], name);
+            if (r == MATCH_NO) any_no = true;
+            if (r != MATCH_YES) all_yes = false;
+        }
+        if (!any_no) return MATCH_MAYBE;
+        return all_yes ? MATCH_NO : MATCH_MAYBE;
+    }
+    TyKind want;
+    switch (name) {
+        case PRIM_NUMBER: want = TY_NUMBER; break;
+        case PRIM_STRING: want = TY_STRING; break;
+        case PRIM_BOOLEAN: want = TY_BOOLEAN; break;
+        case PRIM_NULL: want = TY_NULL; break;
+        case PRIM_VOID:
+        case PRIM_UNDEFINED: want = TY_UNDEFINED; break;
+        default: return MATCH_YES;
+    }
+    return ty->k == want ? MATCH_YES : MATCH_NO;
+}
+
+// Can every value of static type `ty` satisfy the annotation?
+bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
+    if (!ann) return true;
+    if (ann->kind == ANN_PRIM) return prim_matches(ty, ann->as.prim) == MATCH_YES;
+    if (ty->k == TY_UNKNOWN) return false;
+    if (ty->k == TY_NEVER) return true;
+    if (ty->k == TY_UNION) {
+        for (int i = 0; i < ty->noptions; i++) {
+            if (!ann_is_subtype(ty->options[i], ann)) return false;
+        }
+        return true;
+    }
+    if (ann->kind == ANN_UNION) {
+        for (int i = 0; i < ann->as.uni.n; i++) {
+            if (ann_is_subtype(ty, ann->as.uni.options[i])) return true;
+        }
+        return false;
+    }
+    if (ann->kind == ANN_ARRAY) {
+        return ty->k == TY_ARRAY && ann_is_subtype(ty->elem, ann->as.array.of);
+    }
+    if (ann->kind == ANN_NAMED) {
+        if (ann->as.named.cls) {
+            return ty->k == TY_CLASS &&
+                   class_is_subclass(ty->cls, ann->as.named.cls);
+        }
+        if (ann->as.named.iface) {
+            if (ty->k == TY_CLASS) return class_implements(ty->cls, ann->as.named.iface);
+            if (ty->k == TY_INTERFACE) return ty->iface == ann->as.named.iface;
+            return false;
+        }
+        return false;
+    }
+    // function annotation
+    if (ty->k != TY_FN) return false;
+    if (ann->as.fn.nparams == 0 && !ann->as.fn.ret) return true;
+    if (ann->as.fn.nparams != ty->nparams) return false;
+    for (int i = 0; i < ann->as.fn.nparams; i++) {
+        TypeAnn *want = ann->as.fn.params[i];
+        Ty *have = ty->params[i];
+        if (want && have && !ann_is_subtype(have, want)) return false;
+        if (want && !have) return false;
+    }
+    if (ann->as.fn.ret && !ann_is_subtype(ty->ret, ann->as.fn.ret)) return false;
+    return true;
+}
+
+// Is it provable that no value of static type `ty` can satisfy the annotation?
+bool ann_is_disjoint(Ty *ty, TypeAnn *ann) {
+    if (!ann) return false;
+    if (ty->k == TY_UNKNOWN || ty->k == TY_NEVER) return false;
+    if (ty->k == TY_UNION) {
+        for (int i = 0; i < ty->noptions; i++) {
+            if (!ann_is_disjoint(ty->options[i], ann)) return false;
+        }
+        return true;
+    }
+    if (ann->kind == ANN_UNION) {
+        for (int i = 0; i < ann->as.uni.n; i++) {
+            if (!ann_is_disjoint(ty, ann->as.uni.options[i])) return false;
+        }
+        return true;
+    }
+    if (ann->kind == ANN_PRIM) return prim_matches(ty, ann->as.prim) == MATCH_NO;
+    if (ann->kind == ANN_ARRAY) {
+        if (ty->k != TY_ARRAY) return true;
+        return ann_is_disjoint(ty->elem, ann->as.array.of);
+    }
+    if (ann->kind == ANN_NAMED) {
+        if (ann->as.named.cls) {
+            if (ty->k == TY_CLASS) {
+                ClassDecl *want = ann->as.named.cls;
+                return !class_is_subclass(ty->cls, want) &&
+                       !class_is_subclass(want, ty->cls);
+            }
+            // An interface-typed value might still be an instance of the class.
+            if (ty->k == TY_INTERFACE) return false;
+            return true;
+        }
+        if (ann->as.named.iface) {
+            // A subclass may implement the interface, so this is never provable.
+            if (ty->k == TY_CLASS || ty->k == TY_INTERFACE) return false;
+            return true;
+        }
+        return false;
+    }
+    // function annotation
+    if (ty->k != TY_FN) return true;
+    if (ann->as.fn.nparams == 0 && !ann->as.fn.ret) return false;
+    if (ann->as.fn.nparams != ty->nparams) return true;
+    for (int i = 0; i < ann->as.fn.nparams; i++) {
+        TypeAnn *want = ann->as.fn.params[i];
+        Ty *have = ty->params[i];
+        if (want && have && ann_is_disjoint(have, want)) return true;
+    }
+    if (ann->as.fn.ret && ann_is_disjoint(ty->ret, ann->as.fn.ret)) return true;
+    return false;
+}
+
+// ---- annotation table for the runtime ------------------------------------
+
+void ann_table_init(AnnTable *t) {
+    t->nodes.len = 0;
+    t->params.len = 0;
+    strmap_init(&t->index);
+}
+
+static int prim_code(PrimName name) {
+    switch (name) {
+        case PRIM_NUMBER: return A_NUMBER;
+        case PRIM_STRING: return A_STRING;
+        case PRIM_BOOLEAN: return A_BOOLEAN;
+        case PRIM_VOID: return A_VOID;
+        case PRIM_NULL: return A_NULL;
+        case PRIM_UNDEFINED: return A_UNDEFINED;
+        default: return A_ANY;
+    }
+}
+
+// Index into tandem_anns; -1 means "anything".
+int ann_table_intern(AnnTable *t, TypeAnn *ann) {
+    if (!ann) return -1;
+    if (ann->kind == ANN_PRIM &&
+        (ann->as.prim == PRIM_ANY || ann->as.prim == PRIM_UNKNOWN))
+        return -1;
+    char *key = ann_to_string(ann);
+    int hit = strmap_get(&t->index, key);
+    if (hit >= 0) return hit;
+    AnnNode node = {0, 0, 0, 0};
+    switch (ann->kind) {
+        case ANN_PRIM:
+            node.kind = prim_code(ann->as.prim);
+            break;
+        case ANN_ARRAY:
+            node.kind = A_ARRAY;
+            node.a = ann_table_intern(t, ann->as.array.of);
+            break;
+        case ANN_UNION: {
+            // Options are stored as a contiguous block of index references.
+            int first = t->nodes.len;
+            for (int i = 0; i < ann->as.uni.n; i++) {
+                AnnNode ref = {0, ann_table_intern(t, ann->as.uni.options[i]), 0, 0};
+                vec_push(t->nodes, ref);
+            }
+            node.kind = A_UNION;
+            node.a = first;
+            node.b = ann->as.uni.n;
+            break;
+        }
+        case ANN_FN: {
+            int offset = t->params.len;
+            for (int i = 0; i < ann->as.fn.nparams; i++)
+                vec_push(t->params, ann_table_intern(t, ann->as.fn.params[i]));
+            node.kind = A_FN;
+            node.a = offset;
+            node.b = ann->as.fn.nparams;
+            node.pad = ann->as.fn.ret ? ann_table_intern(t, ann->as.fn.ret) : -1;
+            break;
+        }
+        case ANN_NAMED:
+            if (ann->as.named.cls) {
+                node.kind = A_CLASS;
+                node.a = ann->as.named.cls->classId;
+            } else if (ann->as.named.iface) {
+                node.kind = A_INTERFACE;
+                node.a = ann->as.named.iface->id;
+            } else {
+                return -1;
+            }
+            break;
+    }
+    int at = t->nodes.len;
+    vec_push(t->nodes, node);
+    strmap_put(&t->index, key, at);
+    return at;
+}

@@ -1,0 +1,127 @@
+// Tandem compiler driver.
+//
+//   tandem run   <file.tdm>          compile and run
+//   tandem build <file.tdm> -o out   compile to a native binary
+//   tandem ir    <file.tdm>          print the LLVM IR
+//   tandem asm   <file.tdm>          print the generated assembly
+
+#include "ast.h"
+
+void compile_to_ir(const char *path, Buf *out);
+int build(const char *path, const char *out_path, const char *opt, bool keep);
+int emit_assembly(const char *path, const char *opt, Buf *out);
+int run_source(const char *path, const char *opt, bool keep);
+
+static const char *USAGE =
+    "Usage: tandem <command> [options] <file.tdm>\n"
+    "\n"
+    "Commands\n"
+    "  run      compile to a native binary and run it\n"
+    "  build    compile to a native binary\n"
+    "  ir       print the LLVM IR\n"
+    "  asm      print the assembly clang would produce\n"
+    "\n"
+    "Options\n"
+    "  -o <path>     output path for build (default: the input name without .tdm)\n"
+    "  -O0 .. -O3    optimisation level (default: -O3)\n"
+    "  --keep        keep the generated .ll next to the binary\n"
+    "  -h, --help    show this message\n";
+
+static char *strip_extension(const char *file) {
+    const char *base = strrchr(file, '/');
+    base = base ? base + 1 : file;
+    const char *dot = strrchr(base, '.');
+    size_t len = dot && dot != base ? (size_t)(dot - file) : strlen(file);
+    return arena_strndup(file, len);
+}
+
+// Kept at file scope: the error handler unwinds with longjmp, which may
+// clobber automatic variables.
+static struct {
+    const char *command;
+    const char *file;
+    const char *out;
+    const char *opt;
+    bool keep;
+} opts = {NULL, NULL, NULL, "-O3", false};
+
+// Returns an exit status, or -1 to continue.
+static int parse_args(int argc, char **argv) {
+    opts.command = argc > 1 ? argv[1] : NULL;
+    for (int i = 2; i < argc; i++) {
+        const char *arg = argv[i];
+        if (strcmp(arg, "-o") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tandem: -o needs a path\n\n%s", USAGE);
+                return 2;
+            }
+            opts.out = argv[++i];
+        } else if (strlen(arg) == 3 && arg[0] == '-' && arg[1] == 'O' &&
+                   (arg[2] == '0' || arg[2] == '1' || arg[2] == '2' || arg[2] == '3' ||
+                    arg[2] == 's')) {
+            opts.opt = arg;
+        } else if (strcmp(arg, "--keep") == 0) {
+            opts.keep = true;
+        } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
+            fputs(USAGE, stdout);
+            return 0;
+        } else if (arg[0] == '-') {
+            fprintf(stderr, "Unknown option %s\n\n%s", arg, USAGE);
+            return 2;
+        } else {
+            opts.file = arg;
+        }
+    }
+    if (!opts.command || !opts.file) {
+        fputs(USAGE, stdout);
+        return opts.command ? 2 : 0;
+    }
+    return -1;
+}
+
+int main(int argc, char **argv) {
+    int early = parse_args(argc, argv);
+    if (early >= 0) return early;
+    const char *command = opts.command;
+    const char *file = opts.file;
+    const char *out = opts.out;
+    const char *opt = opts.opt;
+    bool keep = opts.keep;
+
+    ErrFrame top;
+    if (ERR_TRY(top)) {
+        ERR_END(top);
+        if (g_err_line > 0)
+            fprintf(stderr, "%s:%d:%d: %s\n", g_err_file ? g_err_file : "tandem",
+                    g_err_line, g_err_col, g_err_msg);
+        else
+            fprintf(stderr, "%s: %s\n", g_err_file ? g_err_file : "tandem", g_err_msg);
+        return 1;
+    }
+
+    int status = 0;
+    if (strcmp(command, "ir") == 0) {
+        Buf ir;
+        buf_init(&ir);
+        compile_to_ir(file, &ir);
+        fwrite(ir.data ? ir.data : "", 1, ir.len, stdout);
+    } else if (strcmp(command, "asm") == 0) {
+        Buf asm_text;
+        buf_init(&asm_text);
+        status = emit_assembly(file, opt, &asm_text);
+        fwrite(asm_text.data ? asm_text.data : "", 1, asm_text.len, stdout);
+        if (status != 0) fprintf(stderr, "tandem: llc failed\n");
+    } else if (strcmp(command, "build") == 0) {
+        char *target = out ? arena_strdup(out) : strip_extension(file);
+        status = build(file, target, opt, keep);
+        if (status != 0) fprintf(stderr, "tandem: clang failed\n");
+    } else if (strcmp(command, "run") == 0) {
+        status = run_source(file, opt, keep);
+    } else {
+        ERR_END(top);
+        fprintf(stderr, "Unknown command '%s'\n\n%s", command, USAGE);
+        return 2;
+    }
+    ERR_END(top);
+    return status;
+}

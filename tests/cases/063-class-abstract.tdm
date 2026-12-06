@@ -1,0 +1,39 @@
+abstract class Animal {
+  name: string;
+  constructor(name: string) { this.name = name; }
+  abstract speak(): string;
+  abstract legs(): number;
+  describe(): string { return this.name + " says " + this.speak(); }
+}
+
+class Dog extends Animal {
+  constructor() { super("dog"); }
+  speak(): string { return "woof"; }
+  legs(): number { return 4; }
+}
+
+class Bird extends Animal {
+  constructor() { super("bird"); }
+  speak(): string { return "tweet"; }
+  legs(): number { return 2; }
+  describe(): string { return "a " + super.describe(); }
+}
+
+const d = new Dog();
+assert(d.describe() === "dog says woof" && d.legs() === 4);
+const b = new Bird();
+assert(b.describe() === "a bird says tweet" && b.legs() === 2);
+
+// Abstract classes can be used as types.
+const pets: Animal[] = [d, b];
+assert(pets[0].speak() === "woof" && pets[1].speak() === "tweet");
+
+// An abstract class may leave some methods abstract for a later subclass.
+abstract class Partial extends Animal {
+  speak(): string { return "..."; }
+}
+class Final extends Partial {
+  constructor() { super("final"); }
+  legs(): number { return 0; }
+}
+assert(new Final().describe() === "final says ...");

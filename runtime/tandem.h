@@ -1,0 +1,604 @@
+// Tandem runtime: shared definitions.
+//
+// Values are 64-bit NaN-boxed words:
+//
+//   double    any bit pattern whose top 16 bits are not 0x7FF9 or 0x7FFA
+//   immediate top 16 bits 0x7FF9, low 48 bits: 0 false, 1 true, 2 null,
+//             3 undefined, 16 Math, 17 JSON, 18 Promise, 19 Date,
+//             20 terminal, 21 base64, 22 crypto
+//   pointer   top 16 bits 0x7FFA, low 48 bits: heap address
+//
+// Tandem functions use one calling convention:
+//
+//   Value f(Value self, int argc, Value a0, Value a1, Value a2, Value a3,
+//           Value a4, Value a5)
+//
+// `self` is the closure object for Tandem functions and the receiver for
+// method calls. Functions with more than six parameters, or with a rest
+// parameter, use the memory form instead:
+//
+//   Value f(Value self, int argc, Value* argv)
+//
+// Object layouts below are part of the ABI: the compiler writes into these
+// structs directly (array elements, closure cells, instance fields), so
+// tandem_layout_check verifies the offsets it relies on at start-up.
+
+#ifndef TANDEM_H
+#define TANDEM_H
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <string.h>
+
+typedef uint64_t Value;
+
+#define TAG_IMM ((uint64_t)0x7FF9ULL << 48)
+#define TAG_PTR ((uint64_t)0x7FFAULL << 48)
+#define MASK48  0x0000FFFFFFFFFFFFULL
+
+#define V_FALSE (TAG_IMM | 0ULL)
+#define V_TRUE  (TAG_IMM | 1ULL)
+#define V_NULL  (TAG_IMM | 2ULL)
+#define V_UNDEF (TAG_IMM | 3ULL)
+
+#define HOST_MATH     (TAG_IMM | 16ULL)
+#define HOST_JSON     (TAG_IMM | 17ULL)
+#define HOST_PROMISE  (TAG_IMM | 18ULL)
+#define HOST_DATE     (TAG_IMM | 19ULL)
+#define HOST_TERMINAL (TAG_IMM | 20ULL)
+#define HOST_BASE64   (TAG_IMM | 21ULL)
+#define HOST_CRYPTO   (TAG_IMM | 22ULL)
+
+static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
+static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
+static inline bool is_num(Value v) {
+    uint64_t t = v >> 48;
+    return t != 0x7FF9 && t != 0x7FFA;
+}
+static inline Value from_double(double d) {
+    Value v;
+    memcpy(&v, &d, 8);
+    return v;
+}
+static inline double to_double(Value v) {
+    double d;
+    memcpy(&d, &v, 8);
+    return d;
+}
+static inline Value ptr_value(const void *p) {
+    return TAG_PTR | ((uint64_t)(uintptr_t)p & MASK48);
+}
+static inline void *to_ptr(Value v) {
+    return (void *)(uintptr_t)(v & MASK48);
+}
+static inline uint64_t imm_code(Value v) { return v & MASK48; }
+
+// ---- heap objects -------------------------------------------------------
+
+enum {
+    T_STR = 1,
+    T_ARR = 2,
+    T_CELL = 3,
+    T_FN = 4,
+    T_CORO = 5,
+    T_PROMISE = 6,
+    T_BOUND = 7,
+    T_RESULT = 8,
+    T_ITER = 9,
+    T_FREE = 10,
+    T_CLASS = 11,
+    T_INST = 12,
+    T_MBOUND = 13,
+};
+
+typedef struct {
+    uint32_t tag;
+    uint32_t size; // bytes, multiple of 8
+} Obj;
+
+typedef struct {
+    Obj h;        // 0
+    uint32_t len; // 8
+    uint32_t pad; // 12
+    char data[];  // 16, NUL terminated
+} Str;
+
+typedef struct {
+    Obj h;         // 0
+    uint32_t len;  // 8
+    uint32_t cap;  // 12
+    Value *data;   // 16, separately allocated so the array can grow in place
+} Arr;
+
+typedef struct {
+    Obj h;   // 0
+    Value v; // 8
+} Cell;
+
+// Closure flags
+#define FN_GEN     1u
+#define FN_ASYNC   2u
+#define FN_BUILTIN 4u
+#define FN_MEM     8u // uses the argv calling convention
+
+typedef struct {
+    Obj h;             // 0
+    uint32_t nparams;  // 8
+    uint32_t flags;    // 12
+    void *code;        // 16
+    uint32_t ncells;   // 24
+    uint32_t min_args; // 28
+    uint32_t max_args; // 32, 0xFFFFFFFF when variadic
+    uint32_t pad;      // 36
+    Value cells[];     // 40
+} Fn;
+
+typedef struct {
+    Obj h;         // 0
+    Value recv;    // 8
+    uint32_t method; // 16
+    uint32_t pad;  // 20
+} Bound;
+
+// A class method used as a value: the receiver plus the method's closure.
+typedef struct {
+    Obj h;    // 0
+    Value recv; // 8
+    Value fn;  // 16
+} MBound;
+
+typedef struct {
+    Obj h;      // 0
+    Value value; // 8
+    int32_t done; // 16
+    int32_t pad;  // 20
+} Result;
+
+typedef struct {
+    Obj h;       // 0
+    int32_t kind; // 8
+    int32_t done; // 12
+    double index; // 16
+    Value src;    // 24
+} Iter;
+
+// Method kinds in a class's method table.
+enum {
+    METHOD_INSTANCE = 0,
+    METHOD_STATIC = 1,
+    METHOD_GETTER = 2,
+    METHOD_SETTER = 3,
+};
+
+typedef struct {
+    const char *name;
+    Value fn;
+    int32_t kind;
+    int32_t pad;
+} MethodEntry;
+
+typedef struct Class {
+    Obj h;
+    Value name;           // string
+    Value parent;         // boxed class, or V_UNDEF
+    uint32_t nfields;     // instance slots, inherited ones included
+    uint32_t nstatics;    // own static slots
+    const char **fields;  // field names, base class first
+    const char **statics; // own static field names
+    Value *staticValues;
+    MethodEntry *methods;
+    uint32_t nmethods;
+    uint32_t capMethods;
+    Value ctor;
+    Value fieldInit;
+    int32_t *ifaces;
+    uint32_t nifaces;
+    uint32_t capIfaces;
+} Class;
+
+typedef struct {
+    Obj h;       // 0
+    Value klass; // 8
+    Value fields[]; // 16
+} Inst;
+
+// Offsets the compiler relies on.
+#define OFF_STR_LEN 8
+#define OFF_STR_DATA 16
+#define OFF_ARR_LEN 8
+#define OFF_ARR_CAP 12
+#define OFF_ARR_DATA 16
+#define OFF_CELL_VALUE 8
+#define OFF_FN_CELLS 40
+#define OFF_RESULT_VALUE 8
+#define OFF_RESULT_DONE 16
+#define OFF_INST_KLASS 8
+#define OFF_INST_FIELDS 16
+
+static inline Str *as_str(Value v) { return (Str *)to_ptr(v); }
+static inline Arr *as_arr(Value v) { return (Arr *)to_ptr(v); }
+static inline Cell *as_cell(Value v) { return (Cell *)to_ptr(v); }
+static inline Fn *as_fn(Value v) { return (Fn *)to_ptr(v); }
+static inline Bound *as_bound(Value v) { return (Bound *)to_ptr(v); }
+static inline MBound *as_mbound(Value v) { return (MBound *)to_ptr(v); }
+static inline Result *as_result(Value v) { return (Result *)to_ptr(v); }
+static inline Iter *as_iter(Value v) { return (Iter *)to_ptr(v); }
+static inline Class *as_class(Value v) { return (Class *)to_ptr(v); }
+static inline Inst *as_inst(Value v) { return (Inst *)to_ptr(v); }
+
+static inline bool is_str(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_STR;
+}
+static inline bool is_arr(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_ARR;
+}
+static inline bool is_coro(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_CORO;
+}
+static inline bool is_class(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_CLASS;
+}
+static inline bool is_inst(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_INST;
+}
+
+// ---- type annotations ---------------------------------------------------
+//
+// The compiler emits two constant tables:
+//
+//   tandem_anns[]      AnnNode entries, referenced by index
+//   tandem_annparams[] runs of annotation indices, referenced by offset
+//
+// kind 1..7   primitives
+// kind 8      array;     a = element annotation index
+// kind 9      union;     a = first option index, b = option count
+// kind 10     function;  a = offset into tandem_annparams, b = parameter
+//             count, pad = return annotation index (-1 for none)
+// kind 11     class;     a = index into tandem_classrefs
+// kind 12     interface; a = interface id
+
+enum {
+    A_NUMBER = 1,
+    A_STRING = 2,
+    A_BOOLEAN = 3,
+    A_VOID = 4,
+    A_NULL = 5,
+    A_UNDEFINED = 6,
+    A_ANY = 7,
+    A_ARRAY = 8,
+    A_UNION = 9,
+    A_FN = 10,
+    A_CLASS = 11,
+    A_INTERFACE = 12,
+};
+
+typedef struct {
+    int32_t kind;
+    int32_t a;
+    int32_t b;
+    int32_t pad;
+} AnnNode;
+
+extern const AnnNode tandem_anns[];
+extern const int32_t tandem_annparams[];
+// Each entry points at an i64 global that holds a class value once the class
+// has been created; null means "no class".
+extern void *const tandem_classrefs[];
+extern const char *const tandem_ifacenames[];
+
+// ---- calling convention -------------------------------------------------
+
+typedef Value (*TandemFn)(Value self, int argc, Value a0, Value a1, Value a2,
+                          Value a3, Value a4, Value a5);
+typedef Value (*TandemFnMem)(Value self, int argc, Value *argv);
+
+// ---- runtime API used by generated code --------------------------------
+
+void *tandem_alloc(size_t size);
+Value tandem_str_new(const char *data, size_t len);
+Value tandem_str_concat(Value a, Value b);
+Value tandem_str_from_double(double d);
+Value tandem_str_from_value(Value v);
+bool tandem_str_eq(Value a, Value b);
+int tandem_str_cmp(Value a, Value b);
+Value tandem_str_char(Value s, double index);
+Value tandem_typeof(Value v);
+Value tandem_array_from_range(Value *argv, int from, int argc);
+
+Value tandem_array_new(size_t cap);
+void tandem_array_push(Value arr, Value v);
+Value tandem_array_get(Value arr, double index);
+void tandem_array_set(Value arr, double index, Value v);
+double tandem_array_length(Value arr);
+
+Value tandem_cell_new(Value v);
+Value tandem_closure_new(void *code, uint32_t nparams, uint32_t flags,
+                         uint32_t ncells, uint32_t min_args,
+                         uint32_t max_args);
+
+Value tandem_call(Value fn, int argc, Value *argv, int line, int col);
+// Call `fn` with an explicit receiver: the closure for plain functions, the
+// instance or class for methods.
+Value tandem_invoke(Value self, Value fn, int argc, Value *argv, int line, int col);
+
+bool tandem_is(Value v, int32_t ann);
+void tandem_type_error(const char *what, Value v, int32_t ann, int line,
+                       int col);
+void tandem_panic(const char *msg, int line, int col);
+void tandem_panic_value(const char *prefix, Value v, const char *suffix, int line,
+                        int col);
+void tandem_arity_error(const char *name, int min, int max, int got, int line,
+                        int col);
+bool tandem_truthy(Value v);
+
+Value tandem_add(Value a, Value b, int line, int col);
+Value tandem_sub(Value a, Value b, int line, int col);
+Value tandem_mul(Value a, Value b, int line, int col);
+Value tandem_div(Value a, Value b, int line, int col);
+Value tandem_mod(Value a, Value b, int line, int col);
+Value tandem_lt(Value a, Value b, int line, int col);
+Value tandem_gt(Value a, Value b, int line, int col);
+Value tandem_le(Value a, Value b, int line, int col);
+Value tandem_ge(Value a, Value b, int line, int col);
+double tandem_to_number(Value v, const char *what, int line, int col);
+
+Value tandem_index_get(Value obj, Value index, int line, int col);
+void tandem_index_set(Value obj, Value index, Value v, int line, int col);
+Value tandem_member_get(Value obj, const char *name, int line, int col);
+void tandem_member_set(Value obj, const char *name, Value v, int line, int col);
+
+Value tandem_iter_begin(Value v, int line, int col);
+Value tandem_iter_step(Value iter);
+bool tandem_iter_done(Value iter);
+Value tandem_spread(Value v, int line, int col);
+
+Value tandem_make_result(Value value, bool done);
+
+// classes and instances
+Value tandem_class_new(const char *name, Value parent, int nfields,
+                       const char **fields, int nstatics, const char **statics);
+void tandem_class_add_method(Value cls, const char *name, Value fn, int kind);
+void tandem_class_set_ctor(Value cls, Value fn);
+void tandem_class_set_field_init(Value cls, Value fn);
+void tandem_class_add_interface(Value cls, int id);
+Value tandem_inst_new(Value cls);
+Value tandem_new(Value cls, int argc, Value *argv, int line, int col);
+void tandem_super_call(Value self, Value parent, Value cls, int argc, Value *argv,
+                       int line, int col);
+bool tandem_instanceof(Value v, Value cls);
+Value tandem_class_static_get(Value cls, int index);
+void tandem_class_static_set(Value cls, int index, Value v);
+Value tandem_obj_get(Value obj, const char *name, int line, int col);
+void tandem_obj_set(Value obj, const char *name, Value v, int line, int col);
+Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int line,
+                      int col);
+Value tandem_obj_bound(Value obj, const char *name);
+Value tandem_obj_method(Value obj, const char *name);
+const char *tandem_class_name_of(Value v);
+Value tandem_str_from_instance(Value v);
+Value tandem_terminal_prop(const char *name, int line, int col);
+void tandem_buf_add(char **out, size_t *len, size_t *cap, const char *s, size_t n);
+void tandem_buf_str(char **out, size_t *len, size_t *cap, const char *s);
+void tandem_format_instance(Value v, char **out, size_t *len, size_t *cap,
+                            bool quoted_strings);
+void tandem_format_class(Value v, char **out, size_t *len, size_t *cap);
+
+// coroutines
+Value tandem_coro_new(Value fn, int argc, Value a0, Value a1, Value a2,
+                      Value a3, Value a4, Value a5);
+Value tandem_coro_newm(Value self, Value fn, int argc, Value a0, Value a1,
+                       Value a2, Value a3, Value a4, Value a5);
+Value tandem_coro_newv(Value fn, int argc, Value *argv);
+Value tandem_coro_newv_self(Value self, Value fn, int argc, Value *argv);
+Value tandem_coro_next(Value coro, Value v);
+Value tandem_coro_return(Value coro, Value v);
+bool tandem_coro_done(Value coro);
+Value tandem_yield(Value v);
+Value tandem_yield_star(Value inner, int line, int col);
+
+// async
+Value tandem_async_new(Value fn, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5);
+Value tandem_async_newm(Value self, Value fn, int argc, Value a0, Value a1,
+                        Value a2, Value a3, Value a4, Value a5);
+Value tandem_async_newv(Value fn, int argc, Value *argv);
+Value tandem_async_newv_self(Value self, Value fn, int argc, Value *argv);
+Value tandem_await(Value v, int line, int col);
+Value tandem_promise_new(void);
+void tandem_promise_resolve(Value p, Value v);
+void tandem_promise_reject(Value p, Value v);
+Value tandem_promise_then(Value p, Value fn, bool is_catch);
+
+// builtin function ids, for tandem_builtin()
+enum {
+    B_PRINT = 1,
+    B_PRINTLN,
+    B_DELAY,
+    B_ASSERT,
+    B_NUMBER,
+    B_STRING,
+    B_BOOLEAN,
+};
+
+// method ids shared with the compiler; each family is a contiguous range
+enum {
+    // string methods 1..23
+    M_STR_UPPER = 1, M_STR_LOWER, M_STR_TRIM, M_STR_SLICE, M_STR_INCLUDES,
+    M_STR_STARTS, M_STR_ENDS, M_STR_INDEXOF, M_STR_SPLIT, M_STR_CHARAT,
+    M_STR_CHARCODE, M_STR_REPLACE, M_STR_REPEAT, M_STR_CONCAT, M_STR_AT,
+    M_STR_SUBSTR, M_STR_PADSTART, M_STR_PADEND, M_STR_TRIMSTART, M_STR_TRIMEND,
+    M_STR_LASTINDEXOF, M_STR_TOSTRING, M_STR_REPLACEALL,
+
+    // array methods 24..44
+    M_ARR_PUSH, M_ARR_POP, M_ARR_SHIFT, M_ARR_UNSHIFT, M_ARR_MAP, M_ARR_FILTER,
+    M_ARR_REDUCE, M_ARR_FOREACH, M_ARR_JOIN, M_ARR_INCLUDES, M_ARR_INDEXOF,
+    M_ARR_SLICE, M_ARR_CONCAT, M_ARR_SORT, M_ARR_REVERSE, M_ARR_FIND,
+    M_ARR_SOME, M_ARR_EVERY, M_ARR_AT, M_ARR_FLAT, M_ARR_FILL,
+
+    // host: Math 45..60
+    M_MATH_FLOOR, M_MATH_CEIL, M_MATH_ROUND, M_MATH_TRUNC, M_MATH_ABS,
+    M_MATH_SQRT, M_MATH_POW, M_MATH_MAX, M_MATH_MIN, M_MATH_RANDOM,
+    M_MATH_SIGN, M_MATH_LOG, M_MATH_EXP, M_MATH_SIN, M_MATH_COS, M_MATH_TAN,
+
+    // host: JSON, Date, Promise 61..66
+    M_JSON_STRINGIFY, M_JSON_PARSE, M_DATE_NOW, M_PROMISE_ALL,
+    M_PROMISE_RESOLVE, M_PROMISE_REJECT,
+
+    // coroutine methods 67..69
+    M_CORO_NEXT, M_CORO_SEND, M_CORO_RETURN,
+
+    // promise instance methods 70..71
+    M_PROMISE_THEN, M_PROMISE_CATCH,
+
+    // number methods 72..75
+    M_NUM_TOFIXED, M_NUM_TOSTRING, M_NUM_TOPRECISION, M_NUM_TOEXPONENTIAL,
+
+    // boolean methods 76
+    M_BOOL_TOSTRING,
+
+    // host: base64 77..80
+    M_BASE64_ENCODE, M_BASE64_DECODE, M_BASE64_ENCODE_URL, M_BASE64_DECODE_URL,
+
+    // host: crypto 81..94
+    M_CRYPTO_MD5, M_CRYPTO_SHA1, M_CRYPTO_SHA256, M_CRYPTO_SHA512, M_CRYPTO_HASH,
+    M_CRYPTO_HMAC, M_CRYPTO_PBKDF2, M_CRYPTO_RANDOM_BYTES, M_CRYPTO_RANDOM_HEX,
+    M_CRYPTO_RANDOM_INT, M_CRYPTO_UUID, M_CRYPTO_AES_ENCRYPT, M_CRYPTO_AES_DECRYPT,
+    M_CRYPTO_EQUAL,
+};
+
+#define M_STR_MIN 1
+#define M_STR_MAX 23
+#define M_ARR_MIN 24
+#define M_ARR_MAX 44
+#define M_HOST_MIN 45
+#define M_HOST_MAX 66
+#define M_CORO_MIN 67
+#define M_CORO_MAX 69
+#define M_PROMISE_MIN 70
+#define M_PROMISE_MAX 71
+#define M_NUM_MIN 72
+#define M_NUM_MAX 75
+#define M_BOOL_MIN 76
+#define M_BOOL_MAX 76
+#define M_HOST2_MIN 77
+#define M_HOST2_MAX 94
+
+static inline bool method_is_str(int id) {
+    return id >= M_STR_MIN && id <= M_STR_MAX;
+}
+static inline bool method_is_arr(int id) {
+    return id >= M_ARR_MIN && id <= M_ARR_MAX;
+}
+static inline bool method_is_host(int id) {
+    return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
+           (id >= M_HOST2_MIN && id <= M_HOST2_MAX);
+}
+static inline bool method_is_coro(int id) {
+    return id >= M_CORO_MIN && id <= M_CORO_MAX;
+}
+static inline bool method_is_promise(int id) {
+    return id >= M_PROMISE_MIN && id <= M_PROMISE_MAX;
+}
+static inline bool method_is_num(int id) {
+    return id >= M_NUM_MIN && id <= M_NUM_MAX;
+}
+static inline bool method_is_bool(int id) {
+    return id >= M_BOOL_MIN && id <= M_BOOL_MAX;
+}
+
+Value tandem_builtin(int id);
+Value tandem_bound_new(Value recv, uint32_t method);
+Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
+                         int line, int col);
+int tandem_method_id(Value recv, const char *name);
+
+// method families, called with the receiver in `self`
+Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                        Value a2, Value a3, Value a4, Value a5);
+Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                        Value a2, Value a3, Value a4, Value a5);
+Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                         Value a2, Value a3, Value a4, Value a5);
+Value tandem_coro_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                         Value a2, Value a3, Value a4, Value a5);
+Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                        Value a2, Value a3, Value a4, Value a5);
+Value tandem_bool_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                         Value a2, Value a3, Value a4, Value a5);
+
+// equality
+bool tandem_strict_eq(Value a, Value b);
+bool tandem_loose_eq(Value a, Value b);
+
+// promises (implemented in coro.c)
+Value tandem_promise_delay(double ms);
+Value tandem_promise_all(Value arr);
+Value tandem_promise_resolved(Value v);
+Value tandem_promise_rejected(Value v);
+
+void tandem_format_double(double d, char *buf, size_t cap);
+
+// builtins, all with the Tandem calling convention
+Value tandem_b_print(Value self, int argc, Value a0, Value a1, Value a2,
+                     Value a3, Value a4, Value a5);
+Value tandem_b_println(Value self, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5);
+Value tandem_b_delay(Value self, int argc, Value a0, Value a1, Value a2,
+                     Value a3, Value a4, Value a5);
+Value tandem_b_assert(Value self, int argc, Value a0, Value a1, Value a2,
+                      Value a3, Value a4, Value a5);
+Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
+                      Value a3, Value a4, Value a5);
+Value tandem_b_string(Value self, int argc, Value a0, Value a1, Value a2,
+                      Value a3, Value a4, Value a5);
+Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5);
+Value tandem_bound_call(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
+
+// the terminal's size, as [columns, rows]
+Value tandem_terminal_size(void);
+
+// formatting
+const char *tandem_value_type_name(Value v);
+void tandem_format(Value v, char **out, size_t *len, size_t *cap,
+                   bool quoted_strings);
+
+// ---- coroutines ---------------------------------------------------------
+
+typedef struct Coro Coro;
+typedef struct Promise Promise;
+
+struct Coro {
+    Obj h;
+    int state; // 0 not started, 1 suspended, 2 finished
+    Value fn;
+    Value self; // the receiver, which is the closure for plain functions
+    int argc;
+    Value args[6];
+    Value *argv;
+    void *sp;
+    void *stack;
+    size_t stack_size;
+    Value sent;
+    Value resume_value;
+    int resume_error;
+    Value result;
+    Promise *promise;
+    Coro *resumer;
+    Coro *next;
+};
+
+extern Coro *tandem_current_coro;
+extern void *tandem_scheduler_sp;
+
+Value tandem_entry(Value self, int argc, Value a0, Value a1, Value a2,
+                   Value a3, Value a4, Value a5);
+void tandem_coro_switch(void **save_sp, void *new_sp);
+void *tandem_get_sp(void);
+void tandem_init(void);
+void tandem_run(void);
+void tandem_fail_in_coro(const char *message);
+
+#endif

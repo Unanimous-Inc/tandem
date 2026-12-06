@@ -1,0 +1,4 @@
+const __t0 = Date.now();
+fn fib(n: number): number { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+println(fib(27));
+println("elapsed: " + (Date.now() - __t0) + " ms");

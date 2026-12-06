@@ -1,0 +1,44 @@
+class Counter {
+  static count: number = 0;
+  static label: string = "counter";
+  id: number;
+
+  constructor() {
+    Counter.count++;
+    this.id = Counter.count;
+  }
+
+  static make(n: number): Counter[] {
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(new Counter());
+    return out;
+  }
+
+  static reset(): void { Counter.count = 0; }
+  static get current(): number { return Counter.count; }
+}
+
+const a = new Counter();
+const b = new Counter();
+assert(a.id === 1 && b.id === 2);
+assert(Counter.count === 2);
+assert(Counter.current === 2);
+assert(Counter.label === "counter");
+assert(Counter.make(3).length === 3);
+assert(Counter.count === 5);
+Counter.reset();
+assert(Counter.count === 0);
+
+// Static members are inherited and live on the class that declares them.
+class Sub extends Counter {
+  static label: string = "sub";
+}
+assert(Sub.count === 0);
+assert(Sub.label === "sub" && Counter.label === "counter");
+
+// `this` in a static method is the class.
+class WithThis {
+  static v: number = 1;
+  static bump(): number { this.v++; return this.v; }
+}
+assert(WithThis.bump() === 2 && WithThis.v === 2);

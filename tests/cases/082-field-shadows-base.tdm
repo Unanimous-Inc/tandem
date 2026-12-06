@@ -1,0 +1,4 @@
+//! expect: Field 'x' is already declared in base class 'A'
+class A { x: number = 0; }
+class B extends A { x: number = 1; }
+new B();

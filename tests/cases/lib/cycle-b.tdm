@@ -1,0 +1,4 @@
+import { fromA, A_NAME } from "./cycle-a.tdm";
+
+export fn fromB(): string { return "B"; }
+export fn bSeesA(): string { return A_NAME + fromA(); }

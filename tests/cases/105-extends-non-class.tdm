@@ -1,0 +1,4 @@
+//! expect: 'A' is not a class
+const A = 1;
+class B extends A { }
+new B();

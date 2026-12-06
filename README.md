@@ -1,0 +1,391 @@
+# Tandem
+
+A small, TypeScript-flavoured language that compiles to **native code**.
+The compiler and the runtime are both written in C: the compiler emits LLVM
+IR, which `clang -O3` turns into an executable, and the runtime — values,
+strings, arrays, closures, classes, coroutines, promises and the event loop —
+is linked into every program.
+
+```tandem
+class Order {
+  items: string[] = [];
+  total: number = 0;
+
+  add(name: string, price: number): void {
+    this.items.push(name);
+    this.total += price;
+  }
+
+  get count(): number { return this.items.length; }
+}
+
+const order = new Order();
+order.add("book", 30);
+order.add("lamp", 62);
+println(order.count + " items, total " + order.total);   // 2 items, total 92
+```
+
+## Requirements
+
+- A C compiler and `make` to build the compiler (`cc`, `gcc` or `clang`).
+- `clang` (LLVM) to turn generated IR into a binary — on Arch:
+  `sudo pacman -S --needed llvm clang`.
+
+Nothing else: no Bun, no Node, no package manager.
+
+## Build
+
+```sh
+make            # builds bin/tandem
+```
+
+## Use it
+
+```sh
+bin/tandem run   examples/01-hello.tdm            # compile and run
+bin/tandem build examples/01-hello.tdm -o hello   # native binary
+./hello
+
+bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
+bin/tandem asm   examples/01-hello.tdm            # print the assembly
+
+make test        # 112 checks: what must work and what must fail
+make examples    # all ten example programs
+make bench       # native against hand-written C
+bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
+```
+
+`-O0` … `-O3` selects the optimisation level (default `-O3`); `--keep` leaves
+the generated `.ll` next to the binary. The runtime is compiled once and
+cached under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`) by a hash of its
+sources. `TANDEM_CC` names the compiler used for generated code, and
+`TANDEM_RUNTIME` the directory holding the runtime sources if they are not
+next to the binary.
+
+## Demos
+
+`demos/spinning-car.tdm` renders a spinning 2026 F1 car in colour: a low-poly
+model rasterised into a z-buffered character grid with per-part colours,
+ambient + diffuse + specular lighting, ordered dithering, contour lines where
+the surface breaks, a turntable with a grid and a shadow, and wheels that spin.
+It sizes itself to the terminal, so make the window as big as you like.
+
+The livery follows the real 2026 RB22: glossy racing blue and black with
+crisp white accents (a throwback to Red Bull's 2005 debut look), the
+sun-and-bulls logo on the engine cover, and Verstappen's number 3 on the nose.
+The wordmarks are painted on the turntable around the car rather than on the
+bodywork: at terminal resolution a sidepod is about three rows tall, which is
+too small for legible text. They are text labels, not the sponsors' real logo
+artwork — edit `SPONSORS`, `TEAM` and `NUMBER` at the top of the file.
+
+```sh
+bin/tandem run demos/spinning-car.tdm
+```
+
+## The language
+
+### Values and declarations
+
+```tandem
+let count: number = 0;        // annotations are optional
+const label: string = "items";
+let id: number | string = 7;  // unions
+let xs: number[] = [1, 2, 3]; // arrays
+let f: (a: number) => number = n => n + 1;
+let g: fn = n => n;           // any function
+let nothing: any = null;      // opt out of checking
+```
+
+Types: `number`, `string`, `boolean` (or `bool`), `void`, `null`, `undefined`,
+`any`, `unknown`, `T[]`, unions with `|`, function types (`fn`, or
+`(a: number) => string`), and the name of a class or interface.
+
+Annotations are checked. The compiler proves what it can and reports those
+errors at compile time; whatever it cannot prove is checked at run time, at the
+point where a value is bound: `let`/`const`, parameters, returns, assignment to
+a typed variable, assignment to a typed array element, assignment to a typed
+field, and calls through a function-typed variable.
+
+### Functions
+
+```tandem
+fn add(a: number, b: number): number { return a + b; }
+fn double(n: number): number { return n * 2; }        // single line
+const mul = (a: number, b: number): number => a * b;  // arrow, expression body
+const describe = (n: number): string => {             // arrow, block body
+  if (n < 0) { return "negative"; }
+  return "not negative";
+};
+const square = n => n * n;                            // one parameter, no parens
+
+fn greet(name: string, greeting: string = "Hello"): string { … }  // default
+fn tag(label: string, suffix?: string): string { … }              // optional
+fn total(...values: number[]): number { … }                       // rest
+total(...[1, 2, 3]);                                              // spread
+```
+
+Function declarations are hoisted within their block, so mutual recursion
+works. A named function expression (`fn self(n) { … }`) can call itself.
+Every statement ends with `;`.
+
+### Control flow
+
+```tandem
+if (x > 0) { … } else if (x < 0) { … } else { … }
+const sign = x > 0 ? "pos" : "neg";
+
+while (cond) { … }
+do { … } while (cond);
+for (let i = 0; i < 10; i++) { … }
+for (const item of items) { … }      // arrays, strings and coroutines
+break; continue;
+```
+
+### Coroutines
+
+`fn*` declares a generator. It suspends at `yield`, and the caller resumes it:
+
+```tandem
+fn* counter(limit: number) {
+  let i = 0;
+  while (i < limit) { yield i; i++; }
+}
+
+const c = counter(3);
+c.next();            // { value: 0, done: false }
+c.send("anything");  // resumes; the value becomes the result of `yield`
+c.done;              // false until it returns
+for (const v of counter(3)) { … }   // drives it to completion
+[...counter(3)];                    // collects the values
+yield* other();                     // delegates to another coroutine or array
+```
+
+### Async
+
+`async` functions return a promise; `await` waits for one. Top-level `await`
+is allowed, in the entry file and in imported modules.
+
+```tandem
+async fn fetchValue(id: number): string {
+  await delay(10);
+  return "value-" + id;
+}
+
+const both = await Promise.all([fetchValue(1), fetchValue(2)]);
+const tick = async (ms: number) => { await delay(ms); return "done"; };
+```
+
+### Classes
+
+```tandem
+abstract class Shape {
+  name: string = "shape";
+  constructor(name: string) { this.name = name; }
+
+  abstract area(): number;                        // no body
+  describe(): string { return this.name + ": " + this.area(); }
+
+  get label(): string { return "[" + this.name + "]"; }   // getter
+  set label(v: string) { this.name = v; }                 // setter
+
+  static count: number = 0;                       // static field
+  static of(name: string): Shape { … }            // static method
+}
+
+class Rect extends Shape implements Sized {
+  w: number;
+  h: number;
+  constructor(w: number, h: number) {
+    super("rect");          // must be the first statement
+    this.w = w;
+    this.h = h;
+  }
+  area(): number { return this.w * this.h; }
+  describe(): string { return super.describe() + "!"; }
+}
+
+const r = new Rect(2, 3);
+r instanceof Shape;         // true
+```
+
+- Fields have an optional type and an optional initialiser. Initialisers run
+  in declaration order, before the constructor body (for a derived class,
+  after `super(...)` returns).
+- A class without a constructor gets an empty one; a derived class without one
+  forwards all of its arguments to its parent.
+- A method call is a direct call when no class in the program overrides the
+  method; otherwise it is dispatched on the instance's real class. The
+  compiler sees the whole program, so it knows the difference.
+- `abstract` classes cannot be instantiated, and a concrete class must
+  implement every abstract method it inherits.
+- Classes are declared at the top level of a file. There are no access
+  modifiers, and a field may not shadow one of a base class.
+- `String(instance)` calls a user-defined `toString()` when there is one, and
+  `JSON.stringify` writes the fields as an object.
+- Methods may be `async`, generators (`*name()`), or take a method as a value
+  (`const f = r.area;`), and closures inside methods keep `this`.
+
+### Interfaces
+
+```tandem
+interface Sized {
+  size(): number;
+  name: string;
+}
+
+class Team implements Sized { … }
+
+const s: Sized = new Team();   // any class that implements it
+s.size();
+```
+
+An interface is a compile-time contract: `implements` checks that the class
+provides every member with a compatible type, and an interface-typed value is
+checked at run time to be an instance of a class that implements it.
+
+### Modules
+
+Every file is a module. Anything declared at the top level can be exported,
+and imports name what they want:
+
+```tandem
+// lib/geometry.tdm
+export const PI: number = 3.14159;
+export fn area(r: number): number { return PI * r * r; }
+export class Vec { … }
+export let made = 0;
+export default fn version(): string { return "1.0"; }
+```
+
+```tandem
+// main.tdm
+import version from "./lib/geometry.tdm";          // default export
+import { area, Vec } from "./lib/geometry.tdm";    // named exports
+import { area as circleArea } from "./lib/geometry.tdm";
+import * as geo from "./lib/geometry.tdm";         // namespace: geo.area(…)
+import "./lib/geometry.tdm";                       // run it for its effects
+
+export { Vec };                                    // re-export an import
+export { area } from "./lib/geometry.tdm";         // re-export from elsewhere
+export default class App { … }
+```
+
+- Paths are resolved against the importing file's directory; `.tdm` is added
+  when the path has no extension.
+- Each module is compiled once and initialised once, in dependency order,
+  before the importing module's code runs. Imports may form cycles.
+- An imported binding is the exporting module's variable, not a copy: if a
+  module increments an exported `let`, every importer sees the new value.
+- A module's top-level code may use `await`.
+
+### Built-ins
+
+`print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
+`Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
+`Promise`, `terminal`, `base64` and `crypto`.
+
+```tandem
+terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
+base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
+crypto.sha256("abc")     // hex digest; also md5, sha1, sha512, hash(algo, data)
+crypto.hmac("sha256", key, data)                   // hex
+crypto.pbkdf2("sha256", password, salt, iterations, keyLength)   // hex
+crypto.randomBytes(16)   // number[]; also randomHex(n), randomInt(min, max), uuid()
+crypto.aesEncrypt(key, iv, plaintext, aad?)        // base64 of ciphertext + tag
+crypto.aesDecrypt(key, iv, data, aad?)             // plaintext; fails if tampered
+crypto.equal(a, b)      // constant-time comparison
+```
+
+The hashes, HMAC, PBKDF2 and AES-256-GCM are implemented in the runtime
+(`runtime/crypto.c`), with no external library; `runtime/crypto.c` also
+builds on its own as a self-test against the published vectors.
+
+Strings, arrays, numbers and booleans have the usual methods and accept
+Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,
+`replaceAll`, `map`, `filter`, `reduce`, `sort`, `join`, `toFixed`,
+`toString(radix)` and the rest.
+
+## How it works
+
+```
+source → tokens → AST → analysis → LLVM IR → clang -O3 → executable
+         lexer.c  parser.c  analyze.c   irgen.c    build.c
+```
+
+- `compiler/lexer.c`, `compiler/parser.c` — front end.
+- `compiler/types.c` — the static type lattice, subtyping, and the annotation
+  tables the runtime uses.
+- `compiler/analyze.c` — modules, scopes and symbols, name resolution, class
+  hierarchies, static types, constant folding, dead-code removal, and check
+  elimination. It runs to a fixpoint, because a variable's type depends on
+  every write to it.
+- `compiler/irgen.c` — LLVM IR.
+- `compiler/build.c`, `compiler/main.c` — the driver: runtime caching, clang,
+  and the command line.
+- `runtime/*.c` — the runtime, compiled once and cached by a hash of its
+  sources.
+
+**Values** are 64-bit NaN-boxed words: a double, an immediate (`false`, `true`,
+`null`, `undefined`, the host objects), or a heap pointer.
+
+**Calling convention.** Every Tandem function is
+`Value f(Value self, int argc, Value a0 … a5)`; functions with more than six
+parameters or a rest parameter take an `argv` pointer instead. `self` is the
+closure for Tandem functions and the receiver for method calls.
+
+**Modules.** Each module's top-level code becomes one function; `tandem_entry`
+calls the imported modules' initialisers in dependency order and then runs the
+entry file. A module-level variable that is used from another function or
+another module lives in a global cell, so every module sees the same variable.
+
+**What the compiler optimises**
+
+- *Unboxed numbers.* A value whose static type is `number` stays a raw `double`
+  in registers and is only boxed when it meets something dynamic.
+- *Check elimination.* A type check is dropped when the value's type provably
+  satisfies the annotation, and turned into a compile error when it provably
+  cannot. Operands of arithmetic and comparisons are checked the same way, with
+  an inline fast path for the dynamic case.
+- *Direct calls.* A call to a function the compiler can see is a direct call
+  with arguments in registers; only genuinely dynamic calls go through the
+  runtime trampoline.
+- *Devirtualisation.* A method call is direct unless some class in the program
+  overrides the method.
+- *Constant folding and propagation* through `const` bindings, and *dead-code
+  removal* for unreachable statements, constant conditions and unused
+  declarations.
+- *Closures* capture only what they use; a captured variable lives in a heap
+  cell, everything else in a stack slot that LLVM promotes to a register.
+- *Coroutines and async* run on their own stacks, so `yield` and `await` are
+  single calls into the runtime rather than a state machine.
+
+**What is still dynamic**: calls through values the compiler cannot see,
+arithmetic on values of unknown type, indexing, member access on `any` or
+interface-typed values, and method calls that a subclass overrides.
+
+## Limits
+
+- Undefined variables, redeclarations, use before declaration, assignment to
+  `const`, `yield`/`await`/`break`/`continue`/`return` out of context, wrong
+  argument counts and provably wrong types are **compile errors**.
+- Array element types are never trusted (an array can be mutated through
+  `push`), so reads from arrays are typed as unknown and checked where needed.
+- Setting a property on a value that is not an instance (`obj.x = 1`) is an
+  error: Tandem has no object literals.
+- Strings are UTF-8; `length` and indexing count bytes.
+- Memory is allocated from an arena and never freed, so a program that
+  allocates in a long loop grows.
+- Expressions and blocks may nest 1000 levels deep.
+
+Not included: `throw` / `try` / `catch`, template literals, `async`
+generators, generics, static type inference, access modifiers, and classes
+declared inside functions.
+
+## Where it came from
+
+Tandem started as the λanguage from Mihai Bazon's tutorial
+[How to implement a programming language in JavaScript](http://lisperator.net/pltut/).
+The first Tandem implementation was a tree-walk interpreter in JavaScript; it
+was replaced by a compiler written in TypeScript that ran on Bun, and that in
+turn by the C compiler described here. The earlier implementations have been
+removed.

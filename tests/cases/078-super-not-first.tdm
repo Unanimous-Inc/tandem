@@ -1,0 +1,4 @@
+//! expect: 'super\(\.\.\.\)' must be the first statement of a constructor
+class A { }
+class B extends A { constructor() { const x = 1; super(); } }
+new B();

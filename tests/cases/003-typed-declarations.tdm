@@ -1,0 +1,12 @@
+let n: number = 1;
+n = 2;
+const s: string = "hi";
+let u: number | string = 1;
+u = "now a string";
+let a: any = 1;
+a = "anything";
+let xs: number[] = [1, 2, 3];
+xs[0] = 10;
+assert(xs[0] === 10 && xs.length === 3);
+let untyped = 5;
+untyped = "no annotation, no check";

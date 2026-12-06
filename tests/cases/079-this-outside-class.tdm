@@ -1,0 +1,3 @@
+//! expect: 'this' is only allowed inside a class
+fn f() { return this; }
+f();

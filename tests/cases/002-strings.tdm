@@ -1,0 +1,7 @@
+const s: string = "Tandem";
+assert(s.length === 6);
+assert(s[0] === "T");
+assert(s.toUpperCase() === "TANDEM");
+assert("a" + 1 === "a1");
+assert("a" < "b");
+assert("x\ty" === "x\ty");

@@ -1,0 +1,42 @@
+class Point {
+  x: number = 0;
+  y: number = 0;
+
+  constructor(x: number, y: number) {
+    this.x = x;
+    this.y = y;
+  }
+
+  length(): number { return Math.sqrt(this.x * this.x + this.y * this.y); }
+  scaled(k: number): Point { return new Point(this.x * k, this.y * k); }
+  toString(): string { return "(" + this.x + ", " + this.y + ")"; }
+}
+
+const p = new Point(3, 4);
+assert(p.x === 3 && p.y === 4);
+assert(p.length() === 5);
+assert(p.scaled(2).x === 6);
+assert(String(p) === "(3, 4)");
+assert(p.toString() === "(3, 4)");
+assert(JSON.stringify(p) === "{\"x\":3,\"y\":4}");
+assert(typeof p === "object");
+
+// Fields are initialised in declaration order, before the constructor body.
+class Defaults {
+  a: number = 1;
+  b: number = this.a + 1;
+  c: string;
+  constructor() { this.c = "c" + this.b; }
+}
+const d = new Defaults();
+assert(d.a === 1 && d.b === 2 && d.c === "c2");
+
+// A class without a constructor takes no arguments.
+class Empty { v: number = 7; }
+const e = new Empty();
+assert(e.v === 7);
+
+// Class values can be stored and passed around.
+const C = Point;
+const q = new C(1, 1);
+assert(q instanceof Point);

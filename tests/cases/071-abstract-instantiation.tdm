@@ -1,0 +1,3 @@
+//! expect: Cannot instantiate abstract class 'A'
+abstract class A { abstract m(): number; }
+new A();

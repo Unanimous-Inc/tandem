@@ -1,0 +1,2 @@
+//! expect: Cannot export 'nope': it is not declared in this module
+export { nope };

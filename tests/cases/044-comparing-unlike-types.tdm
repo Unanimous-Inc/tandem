@@ -1,0 +1,2 @@
+//! expect: cannot compare number with string
+1 < "a";

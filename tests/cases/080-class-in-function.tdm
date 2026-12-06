@@ -1,0 +1,3 @@
+//! expect: Class declarations must be at the top level of a file
+fn f() { class C { } }
+f();

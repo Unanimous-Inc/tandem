@@ -1,0 +1,2 @@
+//! expect: Undefined variable 'y'
+y = 5;

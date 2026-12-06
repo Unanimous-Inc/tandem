@@ -1,0 +1,2 @@
+//! expect: Cannot find module './lib/nothing.tdm'
+import { x } from "./lib/nothing.tdm";

@@ -1,0 +1,77 @@
+// A small end-to-end program: typed functions, arrays, closures, a coroutine
+// that hands out order ids, and async order processing.
+
+// Coroutine: an endless stream of ids
+fn* idGenerator(prefix: string) {
+  let n = 1;
+  while (true) { yield prefix + "-" + n; n++; }
+}
+
+// Catalogue rows are [name, price]
+const catalogue: any[] = [
+  ["book", 12],
+  ["pen", 2],
+  ["lamp", 30],
+];
+
+fn findItem(name: string): any {
+  for (const item of catalogue) {
+    if (item[0] === name) return item;
+  }
+  return undefined;
+}
+
+fn orderTotal(items: string[]): number {
+  let total = 0;
+  for (const name of items) {
+    const item = findItem(name);
+    if (item === undefined) {
+      println("  unknown item:", name);
+      continue;
+    }
+    total += item[1];
+  }
+  return total;
+}
+
+async fn processOrder(id: string, items: string[]): string {
+  await delay(10);
+  const total = orderTotal(items);
+  return id + ": " + items.length + " item(s), total " + total;
+}
+
+const ids = idGenerator("order");
+const orders = [
+  ["book", "pen"],
+  ["lamp", "lamp", "pen"],
+  ["pen", "mug"],
+];
+
+const receipts = [];
+for (const items of orders) {
+  receipts.push(await processOrder(ids.next().value, items));
+}
+
+println("receipts");
+for (const receipt of receipts) { println("  " + receipt); }
+
+// Array pipeline over the same data
+const prices = catalogue.map(item => item[1]);
+println("priciest item costs", Math.max(...prices));
+println("by price:", catalogue.slice().sort((a, b) => a[1] - b[1]).map(item => item[0]).join(", "));
+
+// A closure remembers the orders it has seen
+fn makeTally(): fn {
+  let count = 0;
+  let spent = 0;
+  return (amount: number): number => {
+    count++;
+    spent += amount;
+    return spent;
+  };
+}
+const running = makeTally();
+for (const receipt of receipts) {
+  const amount = Number(receipt.split("total ")[1]);
+  println("  running total after order", running(amount));
+}

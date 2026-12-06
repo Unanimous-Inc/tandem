@@ -1,0 +1,742 @@
+// Abstract syntax tree, static types, symbols, classes, interfaces, modules.
+//
+// The parser fills in the syntactic fields; the analyser adds `t` (the static
+// type it could prove), `sym` (the symbol a name resolves to), member and
+// call targets, and inserts `check` nodes wherever a run-time type check is
+// still needed. The code generator reads what the analyser left behind.
+
+#ifndef TANDEM_AST_H
+#define TANDEM_AST_H
+
+#include "tandemc.h"
+
+typedef struct Node Node;
+typedef struct FnNode FnNode;
+typedef struct ClassDecl ClassDecl;
+typedef struct ClassField ClassField;
+typedef struct IfaceDecl IfaceDecl;
+typedef struct IfaceMember IfaceMember;
+typedef struct Sym Sym;
+typedef struct Scope Scope;
+typedef struct Module Module;
+typedef struct Ty Ty;
+typedef struct TypeAnn TypeAnn;
+typedef struct Param Param;
+typedef struct ImportSpec ImportSpec;
+typedef struct ExportSpec ExportSpec;
+typedef struct Program Program;
+
+VEC_DECL(NodeVec, Node *);
+VEC_DECL(SymVec, Sym *);
+VEC_DECL(ParamVec, Param *);
+VEC_DECL(TyVec, Ty *);
+VEC_DECL(StrVec, char *);
+VEC_DECL(FnVec, FnNode *);
+VEC_DECL(ClassFieldVec, ClassField *);
+VEC_DECL(IfaceMemberVec, IfaceMember *);
+VEC_DECL(IfaceVec, IfaceDecl *);
+VEC_DECL(ModuleVec, Module *);
+VEC_DECL(ImportVec, ImportSpec *);
+VEC_DECL(ExportVec, ExportSpec *);
+VEC_DECL(IntVec, int);
+
+// ---- static types --------------------------------------------------------
+
+typedef enum {
+    TY_UNKNOWN,
+    TY_NEVER,
+    TY_NUMBER,
+    TY_STRING,
+    TY_BOOLEAN,
+    TY_NULL,
+    TY_UNDEFINED,
+    TY_ARRAY,
+    TY_FN,
+    TY_COROUTINE,
+    TY_PROMISE,
+    TY_UNION,
+    TY_OBJECT,
+    TY_CLASS,
+    TY_INTERFACE,
+} TyKind;
+
+struct Ty {
+    TyKind k;
+    Ty *elem;                    // array element type, promise value type
+    Ty **options;                // union members
+    int noptions;
+    Ty **params;                 // function parameter types (NULL entries: unknown)
+    int nparams;
+    Ty *ret;
+    bool gen;
+    bool async;
+    ClassDecl *cls;
+    IfaceDecl *iface;
+};
+
+extern Ty *T_unknown;
+extern Ty *T_never;
+extern Ty *T_number;
+extern Ty *T_string;
+extern Ty *T_boolean;
+extern Ty *T_null;
+extern Ty *T_undefined;
+extern Ty *T_coroutine;
+extern Ty *T_object;
+
+void types_init(void);
+Ty *ty_array(Ty *elem);
+Ty *ty_promise(Ty *of);
+Ty *ty_fn(Ty **params, int nparams, Ty *ret, bool gen, bool async);
+Ty *ty_union(Ty **options, int n);
+Ty *ty_class(ClassDecl *cls);
+Ty *ty_interface(IfaceDecl *iface);
+Ty *ty_join(Ty *a, Ty *b);
+bool ty_same(Ty *a, Ty *b);
+const char *ty_name(Ty *t);
+
+// ---- type annotations ----------------------------------------------------
+
+typedef enum { ANN_PRIM, ANN_ARRAY, ANN_UNION, ANN_FN, ANN_NAMED } AnnKind;
+
+typedef enum {
+    PRIM_NUMBER,
+    PRIM_STRING,
+    PRIM_BOOLEAN,
+    PRIM_ANY,
+    PRIM_VOID,
+    PRIM_NULL,
+    PRIM_UNDEFINED,
+    PRIM_UNKNOWN,
+} PrimName;
+
+struct TypeAnn {
+    AnnKind kind;
+    int line;
+    int col;
+    union {
+        PrimName prim;
+        struct {
+            TypeAnn *of;
+        } array;
+        struct {
+            TypeAnn **options;
+            int n;
+        } uni;
+        struct {
+            TypeAnn **params;
+            int nparams;
+            TypeAnn *ret;
+        } fn;
+        struct {
+            char *name; // possibly qualified: "ns.Name"
+            ClassDecl *cls;
+            IfaceDecl *iface;
+        } named;
+    } as;
+};
+
+TypeAnn *ann_prim(PrimName name);
+Ty *ann_to_ty(TypeAnn *ann);
+char *ann_to_string(TypeAnn *ann);
+bool ann_is_subtype(Ty *ty, TypeAnn *ann);
+bool ann_is_disjoint(Ty *ty, TypeAnn *ann);
+bool ann_is_voidish(TypeAnn *ann);
+
+// The annotation table the runtime checks against. Indices into `nodes` are
+// what generated code passes to tandem_is; -1 means "anything".
+typedef struct {
+    int kind;
+    int a;
+    int b;
+    int pad;
+} AnnNode;
+
+VEC_DECL(AnnNodeVec, AnnNode);
+
+typedef struct {
+    AnnNodeVec nodes;
+    IntVec params;
+    StrMap index; // annotation text -> node index
+} AnnTable;
+
+void ann_table_init(AnnTable *t);
+int ann_table_intern(AnnTable *t, TypeAnn *ann);
+
+// Runtime annotation kinds (must match runtime/tandem.h).
+enum {
+    A_NUMBER = 1,
+    A_STRING = 2,
+    A_BOOLEAN = 3,
+    A_VOID = 4,
+    A_NULL = 5,
+    A_UNDEFINED = 6,
+    A_ANY = 7,
+    A_ARRAY = 8,
+    A_UNION = 9,
+    A_FN = 10,
+    A_CLASS = 11,
+    A_INTERFACE = 12,
+};
+
+// ---- constants -----------------------------------------------------------
+
+typedef enum { CV_NUM, CV_STR, CV_BOOL, CV_NULL, CV_UNDEF } ConstKind;
+
+typedef struct {
+    ConstKind k;
+    double num;
+    char *str;
+    size_t len;
+    bool boolean;
+} ConstValue;
+
+// ---- symbols and scopes --------------------------------------------------
+
+typedef enum {
+    SYM_LET,
+    SYM_CONST,
+    SYM_FN,
+    SYM_PARAM,
+    SYM_FOR_VAR,
+    SYM_FOR_OF_VAR,
+    SYM_BUILTIN,
+    SYM_HOST,
+    SYM_CLASS,
+    SYM_INTERFACE,
+    SYM_MODULE,
+    SYM_THIS, // the receiver of a class member function, when a closure captures it
+} SymKind;
+
+struct Sym {
+    int id;
+    char *name;
+    SymKind kind;
+    TypeAnn *ann;
+    Ty *ty;
+    bool isConst;
+    bool mutable_; // assigned somewhere after its declaration
+    int refs;
+    bool captured;     // referenced from inside a nested function: lives in a heap cell
+    bool needsGlobal;  // module-level symbol that has to live in a global cell
+    bool escapes;      // a function used as a value, not only called by name
+    int callSites;
+    FnNode *fn;
+    Scope *scope;
+    int declIdx;
+    TypeAnn *checkedArray;
+    int builtinId;
+    char *hostName;
+    ConstValue *constValue;
+    bool dynamicCall;
+    TyVec writes;
+    bool inProgress;
+    bool analyzed;
+    Ty *retTy;
+    ClassDecl *cls;
+    IfaceDecl *iface;
+    Module *module; // for SYM_MODULE: the namespace it names
+};
+
+typedef enum { SCOPE_GLOBAL, SCOPE_MODULE, SCOPE_FUNCTION, SCOPE_BLOCK, SCOPE_FOR } ScopeKind;
+
+// A name in a scope. It is not always the symbol's own name: an import can
+// bind an exported symbol under a different name.
+typedef struct {
+    const char *name;
+    Sym *sym;
+} Binding;
+
+VEC_DECL(BindingVec, Binding);
+
+struct Scope {
+    Scope *parent;
+    BindingVec syms;
+    FnNode *fn;
+    ScopeKind kind;
+    Module *module;
+};
+
+Scope *scope_new(Scope *parent, FnNode *fn, ScopeKind kind);
+Sym *scope_lookup(Scope *scope, const char *name);
+Sym *scope_lookup_local(Scope *scope, const char *name);
+
+// ---- functions -----------------------------------------------------------
+
+struct Param {
+    char *name;
+    TypeAnn *ann;
+    bool optional;
+    bool rest;
+    Node *def;
+    int line;
+    int col;
+    Sym *sym;
+};
+
+typedef struct {
+    int id;
+    SymVec captures;
+    Ty *retTy;
+    int minArgs;
+    int maxArgs; // INT_MAX when there is a rest parameter
+    bool isMem;  // more than six parameters, or a rest parameter
+    bool escapes;
+    bool arityCheck;
+    bool hasReturn;
+    bool emitted; // set by the code generator once the function has been emitted
+    ParamVec entryChecks;
+} FnInfo;
+
+struct FnNode {
+    char *name;
+    ParamVec params;
+    TypeAnn *ret;
+    Node *body; // always a block
+    bool isAsync;
+    bool isGenerator;
+    bool isDecl;
+    bool isArrow;
+    int line;
+    int col;
+    Sym *sym;
+    FnInfo *info;
+    SymVec captures; // outer symbols this closure captures, filled by the resolver
+    Sym *boundSym;   // the symbol a function expression is bound to, when assigned once
+    Ty *t;
+    Module *mod;
+    // class members
+    ClassDecl *owner;
+    bool isStatic;
+    bool isAbstract;
+    bool isCtor;
+    bool isGetter;
+    bool isSetter;
+    bool isFieldInit;
+    bool isStaticInit;
+    bool overridden; // a subclass declares a member with the same name
+    Sym *thisSym;   // set when a nested closure captures `this`
+};
+
+// ---- classes and interfaces ----------------------------------------------
+
+struct ClassField {
+    char *name;
+    TypeAnn *ann;
+    Node *init;
+    int line;
+    int col;
+    int index;      // slot in the instance (or in the class's static block)
+    bool isStatic;
+    bool overridden; // a subclass declares a member with the same name
+};
+
+struct ClassDecl {
+    char *name;
+    char *parentName; // possibly qualified
+    ClassDecl *parent;
+    StrVec ifaceNames;
+    IfaceVec ifaces;
+    ClassFieldVec fields;  // own instance fields
+    ClassFieldVec statics; // own static fields
+    FnVec methods;        // own methods, accessors and the explicit constructor
+    FnNode *ctor;         // the explicit constructor, if any
+    int line;
+    int col;
+    Sym *sym;
+    Ty *ty;
+    Module *mod;
+    bool isAbstract;
+    int classId;
+    int totalFields; // instance slots, inherited ones included
+    FnNode *ctorFn;       // the constructor to call: explicit or synthesised
+    FnNode *fieldInitFn;  // runs this class's instance field initialisers
+    FnNode *staticInitFn; // runs this class's static field initialisers
+    bool analyzed;
+    bool emitted; // the class object has been created by generated code
+};
+
+struct IfaceMember {
+    char *name;
+    bool isMethod;
+    ParamVec params;
+    TypeAnn *ret; // method return type
+    TypeAnn *ann; // property type
+    int line;
+    int col;
+};
+
+struct IfaceDecl {
+    char *name;
+    IfaceMemberVec members;
+    int line;
+    int col;
+    Sym *sym;
+    Ty *ty;
+    Module *mod;
+    int id;
+};
+
+// ---- nodes ---------------------------------------------------------------
+
+typedef enum {
+    // statements
+    N_BLOCK,
+    N_EXPR_STMT,
+    N_DECL,
+    N_FN_DECL,
+    N_CLASS_DECL,
+    N_IFACE_DECL,
+    N_IF,
+    N_WHILE,
+    N_DO_WHILE,
+    N_FOR,
+    N_FOR_OF,
+    N_RETURN,
+    N_BREAK,
+    N_CONTINUE,
+    N_EMPTY,
+    // expressions
+    N_NUM,
+    N_STR,
+    N_BOOL,
+    N_NULL,
+    N_UNDEF,
+    N_NAME,
+    N_ARRAY,
+    N_SPREAD,
+    N_CALL,
+    N_MEMBER,
+    N_INDEX,
+    N_UNARY,
+    N_POSTFIX,
+    N_BINARY,
+    N_LOGICAL,
+    N_TERNARY,
+    N_ASSIGN,
+    N_AWAIT,
+    N_YIELD,
+    N_CHECK,
+    N_FN,
+    N_NEW,
+    N_THIS,
+    N_SUPER_CALL,
+    N_INSTANCEOF,
+} NodeKind;
+
+typedef enum { OP_NOT, OP_NEG, OP_TYPEOF, OP_INC, OP_DEC } UnOp;
+
+typedef enum {
+    OP_ADD,
+    OP_SUB,
+    OP_MUL,
+    OP_DIV,
+    OP_MOD,
+    OP_LT,
+    OP_GT,
+    OP_LE,
+    OP_GE,
+    OP_EQ,
+    OP_NE,
+    OP_SEQ,
+    OP_SNE,
+    OP_AND,
+    OP_OR,
+    OP_ASSIGN,
+} BinOp;
+
+const char *op_text(BinOp op);
+
+// How a member access was resolved.
+typedef enum {
+    MK_DYNAMIC = 0,   // looked up by name at run time
+    MK_BUILTIN,       // builtin method on a string, array, number, ...
+    MK_LENGTH,        // `.length` on a string or array, read inline
+    MK_CORO_DONE,     // `.done` on a coroutine
+    MK_HOST_PROP,     // property of a host object, e.g. terminal.size
+    MK_FIELD,         // instance field, read inline
+    MK_STATIC_FIELD,  // static field of a class
+    MK_METHOD,        // instance method, called directly
+    MK_STATIC_METHOD, // static method, called directly
+    MK_GETTER,        // property with a getter
+    MK_SETTER,        // property with a setter
+    MK_ABSTRACT,      // abstract method: dispatched at run time
+} MemberKind;
+
+struct Node {
+    NodeKind kind;
+    int line;
+    int col;
+    Ty *t;
+    Module *mod;
+    union {
+        struct {
+            NodeVec items;
+        } block; // N_BLOCK, N_ARRAY
+        struct {
+            Node *expr;
+        } exprStmt;
+        struct {
+            bool isConst;
+            bool exported;
+            bool isDefault;
+            char *name;
+            TypeAnn *ann;
+            Node *init;
+            Sym *sym;
+        } decl;
+        struct {
+            FnNode *fn;
+            bool exported;
+            bool isDefault;
+        } fnDecl;
+        struct {
+            ClassDecl *cls;
+            bool exported;
+            bool isDefault;
+        } classDecl;
+        struct {
+            IfaceDecl *iface;
+            bool exported;
+        } ifaceDecl;
+        struct {
+            Node *cond;
+            Node *then;
+            Node *els;
+        } ifs;
+        struct {
+            Node *cond;
+            Node *body;
+        } whileLoop;
+        struct {
+            Node *body;
+            Node *cond;
+        } doWhile;
+        struct {
+            Node *init;
+            Node *cond;
+            Node *update;
+            Node *body;
+        } forLoop;
+        struct {
+            bool isConst;
+            char *name;
+            TypeAnn *ann;
+            Node *iter;
+            Node *body;
+            Sym *sym;
+        } forOf;
+        struct {
+            Node *arg;
+        } ret;
+        struct {
+            double value;
+        } num;
+        struct {
+            char *value;
+            size_t len;
+        } str;
+        struct {
+            bool value;
+        } boolean;
+        struct {
+            char *value;
+            Sym *sym;
+        } name;
+        struct {
+            Node *arg;
+        } spread;
+        struct {
+            Node *callee;
+            NodeVec args;
+            FnNode *target;   // the function to call directly, when known
+            int methodId;     // builtin method id, 0 when none
+            int builtinId;    // builtin function id, 0 when none
+            bool methodSelf;  // `target` is a class method: its receiver is callee->object
+        } call;
+        struct {
+            Node *object;
+            char *prop;
+            MemberKind memberKind;
+            int methodId;    // MK_BUILTIN
+            int lengthOf;    // MK_LENGTH: 1 string, 2 array
+            int fieldIndex;  // MK_FIELD, MK_STATIC_FIELD
+            FnNode *fn;      // MK_METHOD, MK_STATIC_METHOD, MK_GETTER, MK_SETTER
+            ClassDecl *owner;
+        } member;
+        struct {
+            Node *object;
+            Node *index;
+        } index;
+        struct {
+            UnOp op;
+            Node *arg;
+        } unary;
+        struct {
+            UnOp op;
+            Node *arg;
+        } postfix;
+        struct {
+            BinOp op;
+            Node *left;
+            Node *right;
+        } binary;
+        struct {
+            BinOp op;
+            Node *left;
+            Node *right;
+        } logical;
+        struct {
+            Node *cond;
+            Node *then;
+            Node *els;
+        } ternary;
+        struct {
+            BinOp op; // OP_ASSIGN, or the operator of a compound assignment
+            Node *target;
+            Node *value;
+            bool compound; // the analyser already rewrote `value` into `target op value`
+        } assign;
+        struct {
+            Node *arg;
+        } awaitExpr;
+        struct {
+            Node *arg;
+            bool delegate;
+        } yieldExpr;
+        struct {
+            Node *expr;
+            TypeAnn *ann;
+            char *what;
+        } check;
+        struct {
+            FnNode *fn;
+        } fnExpr;
+        struct {
+            Node *callee;
+            NodeVec args;
+            ClassDecl *cls; // the class to instantiate, when known
+            bool dynamic;
+        } newExpr;
+        struct {
+            ClassDecl *cls;
+            Sym *sym; // the captured `this` cell, for closures inside methods
+            bool isStatic;
+            bool isSuper;
+        } thisExpr;
+        struct {
+            NodeVec args;
+            FnNode *target; // the parent constructor
+            ClassDecl *cls; // the class whose constructor is running
+        } superCall;
+        struct {
+            Node *value;
+            Node *clsExpr;
+            ClassDecl *cls; // the class to test against, when known
+        } instanceOf;
+    } as;
+};
+
+// ---- modules -------------------------------------------------------------
+
+typedef enum {
+    IMPORT_NAMED,
+    IMPORT_NAMESPACE,
+    IMPORT_DEFAULT,
+    IMPORT_SIDE_EFFECT,
+} ImportKind;
+
+typedef struct {
+    char *name;
+    char *alias;
+    Sym *sym;
+} ImportName;
+
+VEC_DECL(ImportNameVec, ImportName);
+
+struct ImportSpec {
+    ImportKind kind;
+    char *path; // as written
+    Module *target;
+    ImportNameVec names;
+    char *nsName;
+    int line;
+    int col;
+};
+
+struct ExportSpec {
+    char *name;  // the name exported
+    char *local; // the local name it is bound to
+    Sym *sym;
+    Module *from; // for `export { x } from "./m.tdm"`
+    bool resolving; // guards against a cycle of re-exports
+    int line;
+    int col;
+};
+
+struct Module {
+    char *path; // canonical path
+    char *source;
+    Program *prog;
+    NodeVec body;
+    ImportVec imports;
+    ExportVec exports;
+    Sym *defaultSym;
+    Scope *scope;
+    int id;
+    bool loading;
+    bool visited;
+    Module *next;
+};
+
+struct Program {
+    ModuleVec modules;  // every module, in load order (the entry file first)
+    ModuleVec initOrder; // dependency order, entry file last
+    Module *mainModule;
+    Scope *root;
+    SymVec syms;
+    int nextClassId;
+    int nextIfaceId;
+};
+
+const char *module_basename(const Module *m);
+void module_init_order(Program *prog);
+
+bool class_is_subclass(ClassDecl *c, ClassDecl *base);
+bool class_implements(ClassDecl *c, IfaceDecl *iface);
+
+// ---- front end -----------------------------------------------------------
+
+typedef enum { TOK_NUM, TOK_STR, TOK_NAME, TOK_KW, TOK_PUNC, TOK_OP, TOK_EOF } TokType;
+
+typedef struct {
+    TokType type;
+    double num;
+    char *text;
+    size_t len;
+    int line;
+    int col;
+} Token;
+
+VEC_DECL(TokenVec, Token);
+
+void lex(const char *source, const char *file, TokenVec *out);
+void parse_module(Module *mod, const TokenVec *tokens);
+
+Module *module_load(Program *prog, const char *path, const char *importedFrom,
+                    int line, int col);
+Module *module_find(Program *prog, const char *canonical_path);
+
+typedef struct {
+    Program *prog;
+    AnnTable anns;
+    FnVec functions;
+    SymVec syms;
+    IntVec classIds;
+    IntVec ifaceIds;
+} Analyzed;
+
+void analyze(Program *prog, Analyzed *out);
+void generate_ir(Analyzed *a, Buf *out);
+
+#endif

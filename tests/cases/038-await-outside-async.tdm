@@ -1,0 +1,2 @@
+//! expect: 'await' is only allowed inside an async function
+fn f() { await delay(1); } f();

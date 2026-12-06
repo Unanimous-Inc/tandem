@@ -1,0 +1,2 @@
+//! expect: does not export 'nope'
+import { nope } from "./lib/geometry.tdm";

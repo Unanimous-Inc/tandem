@@ -1,0 +1,2 @@
+//! expect: Cannot assign to a character of a string
+let s = "abc"; s[0] = "x";

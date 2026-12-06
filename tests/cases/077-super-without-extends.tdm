@@ -1,0 +1,3 @@
+//! expect: 'super\(\.\.\.\)' is only allowed in a class that extends another
+class C { constructor() { super(); } }
+new C();

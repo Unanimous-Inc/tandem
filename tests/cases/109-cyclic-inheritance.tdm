@@ -1,0 +1,4 @@
+//! expect: Cyclic inheritance involving
+class A extends B { }
+class B extends A { }
+new A();

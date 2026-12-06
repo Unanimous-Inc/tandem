@@ -1,0 +1,3 @@
+//! expect: Cannot use a module namespace as a value
+import * as g from "./lib/geometry.tdm";
+g;

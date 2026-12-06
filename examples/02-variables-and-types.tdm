@@ -1,0 +1,30 @@
+// let and const, with optional type annotations.
+
+let count: number = 0;
+const label: string = "items";
+let untyped = "annotations are optional";
+
+count = count + 1;
+println(count, label, untyped);
+
+// A union accepts any of its members.
+let id: number | string = 7;
+id = "seven";
+println("id is now", id);
+
+// Typed arrays check their elements on assignment.
+const scores: number[] = [10, 20, 30];
+scores[0] = 15;
+println(scores, "length", scores.length);
+
+// `any` opts out of checking.
+let anything: any = 1;
+anything = "now a string";
+println(anything);
+
+// const bindings cannot be reassigned, and must have a value.
+// Type errors are reported with a line and column, for example:
+//
+//   let n: number = "text";   -> Type error: 'n' expects number but got string (3:18)
+//   scores[1] = "oops";       -> Type error: array element expects number but got string (4:12)
+println("typed values stay in their lane");

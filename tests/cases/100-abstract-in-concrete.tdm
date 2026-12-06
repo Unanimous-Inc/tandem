@@ -1,0 +1,3 @@
+//! expect: is not abstract but declares abstract method 'm'
+class C { abstract m(): number; }
+new C();

@@ -1,0 +1,2 @@
+//! expect: 'return' is only allowed inside a function
+return 1;

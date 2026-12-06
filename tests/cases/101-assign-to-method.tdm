@@ -1,0 +1,4 @@
+//! expect: Cannot assign to method 'm' of class 'C'
+class C { m(): void { } }
+const c = new C();
+c.m = 1;

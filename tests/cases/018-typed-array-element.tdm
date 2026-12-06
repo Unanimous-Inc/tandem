@@ -1,0 +1,2 @@
+//! expect: array element expects number but got string
+let xs: number[] = [1]; xs[0] = "a";

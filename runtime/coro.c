@@ -1,0 +1,709 @@
+// Tandem runtime: stackful coroutines, promises, timers and the scheduler.
+//
+// Every coroutine owns a stack. Switching between coroutines saves the six
+// callee-saved registers and the stack pointer, which is all a cooperative
+// switch needs on x86-64. Generators (fn*), async functions and the main
+// program all run on coroutine stacks, which is what makes `yield` and
+// `await` cheap to implement in generated code: they are just calls into
+// tandem_yield and tandem_await.
+
+#define _GNU_SOURCE
+#include "tandem.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <sys/mman.h>
+
+// ---- stack switching ----------------------------------------------------
+
+__asm__(
+    ".text\n"
+    ".globl tandem_coro_switch\n"
+    ".type tandem_coro_switch,@function\n"
+    "tandem_coro_switch:\n"
+    "  pushq %rbp\n"
+    "  pushq %rbx\n"
+    "  pushq %r12\n"
+    "  pushq %r13\n"
+    "  pushq %r14\n"
+    "  pushq %r15\n"
+    "  movq %rsp, (%rdi)\n"
+    "  movq %rsi, %rsp\n"
+    "  popq %r15\n"
+    "  popq %r14\n"
+    "  popq %r13\n"
+    "  popq %r12\n"
+    "  popq %rbx\n"
+    "  popq %rbp\n"
+    "  ret\n");
+
+void *tandem_get_sp(void) {
+    void *sp;
+    __asm__ volatile("movq %%rsp, %0" : "=r"(sp));
+    return sp;
+}
+
+Coro *tandem_current_coro = NULL;
+void *tandem_scheduler_sp = NULL;
+
+// ---- coroutine stacks ---------------------------------------------------
+
+typedef struct StackNode {
+    struct StackNode *next;
+    void *base;
+    size_t size;
+} StackNode;
+
+static StackNode *stack_pool = NULL;
+static size_t default_stack_size = 256u << 10;
+
+static void *stack_alloc(size_t size) {
+    for (StackNode **n = &stack_pool; *n; n = &(*n)->next) {
+        if ((*n)->size == size) {
+            StackNode *hit = *n;
+            *n = hit->next;
+            void *base = hit->base;
+            free(hit);
+            return base;
+        }
+    }
+    void *mem = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (mem == MAP_FAILED) {
+        fprintf(stderr, "Tandem: cannot allocate a coroutine stack\n");
+        exit(1);
+    }
+    return mem;
+}
+
+static void stack_release(void *base, size_t size) {
+    StackNode *n = (StackNode *)malloc(sizeof(StackNode));
+    n->base = base;
+    n->size = size;
+    n->next = stack_pool;
+    stack_pool = n;
+}
+
+// ---- promises -----------------------------------------------------------
+
+enum { CONT_AWAIT = 0, CONT_CALLBACK = 1, CONT_ALL = 2 };
+
+typedef struct Cont {
+    int kind;
+    Coro *coro;
+    Value fn;
+    struct Promise *next;
+    struct AllState *all;
+    int index;
+    bool is_catch;
+    struct Cont *link;
+} Cont;
+
+typedef struct AllState {
+    struct Promise *promise;
+    Arr *results;
+    int remaining;
+} AllState;
+
+struct Promise {
+    Obj h;
+    int state; // 0 pending, 1 fulfilled, 2 rejected
+    Value value;
+    Cont *conts;
+    int handled;
+    struct Promise *unhandled_next;
+};
+
+static Promise *unhandled = NULL;
+
+static Value promise_value(Promise *p) { return ptr_value(p); }
+
+static bool is_promise(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_PROMISE;
+}
+
+Value tandem_promise_new(void) {
+    Promise *p = (Promise *)tandem_alloc(sizeof(Promise));
+    p->h.tag = T_PROMISE;
+    p->h.size = sizeof(Promise);
+    p->state = 0;
+    p->value = V_UNDEF;
+    p->conts = NULL;
+    p->handled = 0;
+    p->unhandled_next = NULL;
+    return promise_value(p);
+}
+
+static void runnable_push(Coro *c);
+
+static void settle(Promise *p, int state, Value value) {
+    if (p->state != 0) return;
+    p->state = state;
+    p->value = value;
+    Cont *conts = p->conts;
+    p->conts = NULL;
+    if (!conts && state == 2) {
+        p->unhandled_next = unhandled;
+        unhandled = p;
+    }
+    while (conts) {
+        Cont *k = conts;
+        conts = k->link;
+        switch (k->kind) {
+            case CONT_AWAIT: {
+                Coro *c = k->coro;
+                c->resume_value = value;
+                c->resume_error = state == 2;
+                runnable_push(c);
+                break;
+            }
+            case CONT_CALLBACK: {
+                if (state == 2 && !k->is_catch) {
+                    tandem_promise_reject(promise_value(k->next), value);
+                } else {
+                    Value argv[1] = {value};
+                    Value r = tandem_call(k->fn, 1, argv, 0, 0);
+                    tandem_promise_resolve(promise_value(k->next), r);
+                }
+                break;
+            }
+            case CONT_ALL: {
+                AllState *st = k->all;
+                if (state == 2) {
+                    tandem_promise_reject(promise_value(st->promise), value);
+                } else {
+                    st->results->data[k->index] = value;
+                    if (--st->remaining == 0)
+                        tandem_promise_resolve(promise_value(st->promise),
+                                               ptr_value(st->results));
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+}
+
+void tandem_promise_resolve(Value pv, Value v) {
+    Promise *p = (Promise *)to_ptr(pv);
+    if (p->state != 0) return;
+    if (is_promise(v)) {
+        // Adopt the inner promise: settle when it settles.
+        Promise *inner = (Promise *)to_ptr(v);
+        if (inner->state == 1) {
+            settle(p, 1, inner->value);
+            return;
+        }
+        if (inner->state == 2) {
+            settle(p, 2, inner->value);
+            return;
+        }
+        Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
+        k->kind = CONT_CALLBACK;
+        k->fn = V_UNDEF;
+        k->next = p;
+        k->is_catch = true; // pass rejections through
+        k->link = inner->conts;
+        inner->conts = k;
+        inner->handled = 1;
+        return;
+    }
+    settle(p, 1, v);
+}
+
+void tandem_promise_reject(Value pv, Value v) {
+    Promise *p = (Promise *)to_ptr(pv);
+    settle(p, 2, v);
+}
+
+Value tandem_promise_then(Value pv, Value fn, bool is_catch) {
+    Promise *p = (Promise *)to_ptr(pv);
+    Value out = tandem_promise_new();
+    Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
+    k->kind = CONT_CALLBACK;
+    k->coro = NULL;
+    k->fn = fn;
+    k->next = (Promise *)to_ptr(out);
+    k->all = NULL;
+    k->index = 0;
+    k->is_catch = is_catch;
+    k->link = p->conts;
+    p->conts = k;
+    p->handled = 1;
+    if (p->state != 0) {
+        // Already settled: run the callback now.
+        int state = p->state;
+        Value value = p->value;
+        p->state = 0;
+        p->conts = NULL;
+        p->state = state;
+        p->value = value;
+        Cont *only = k;
+        only->link = NULL;
+        if (state == 2 && !is_catch) {
+            tandem_promise_reject(out, value);
+        } else {
+            Value argv[1] = {value};
+            Value r = tandem_call(fn, 1, argv, 0, 0);
+            tandem_promise_resolve(out, r);
+        }
+    }
+    return out;
+}
+
+Value tandem_promise_resolved(Value v) {
+    Value p = tandem_promise_new();
+    tandem_promise_resolve(p, v);
+    return p;
+}
+
+Value tandem_promise_rejected(Value v) {
+    Value p = tandem_promise_new();
+    tandem_promise_reject(p, v);
+    return p;
+}
+
+Value tandem_promise_all(Value arr) {
+    if (!is_ptr(arr) || ((Obj *)to_ptr(arr))->tag != T_ARR)
+        tandem_panic_value("Type error: Promise.all expects an array but got ",
+                           arr, "", 0, 0);
+    Arr *a = as_arr(arr);
+    Value out = tandem_promise_new();
+    AllState *st = (AllState *)tandem_alloc(sizeof(AllState));
+    st->promise = (Promise *)to_ptr(out);
+    st->results = as_arr(tandem_array_new(a->len ? a->len : 1));
+    st->results->len = a->len;
+    st->remaining = 0;
+    for (uint32_t i = 0; i < a->len; i++) {
+        Value item = a->data[i];
+        st->results->data[i] = V_UNDEF;
+        if (is_promise(item)) {
+            Promise *inner = (Promise *)to_ptr(item);
+            if (inner->state == 1) {
+                st->results->data[i] = inner->value;
+                continue;
+            }
+            if (inner->state == 2) {
+                tandem_promise_reject(out, inner->value);
+                return out;
+            }
+            Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
+            k->kind = CONT_ALL;
+            k->coro = NULL;
+            k->fn = V_UNDEF;
+            k->next = NULL;
+            k->all = st;
+            k->index = (int)i;
+            k->is_catch = false;
+            k->link = inner->conts;
+            inner->conts = k;
+            inner->handled = 1;
+            st->remaining++;
+        } else {
+            st->results->data[i] = item;
+        }
+    }
+    if (st->remaining == 0)
+        tandem_promise_resolve(out, ptr_value(st->results));
+    return out;
+}
+
+// ---- timers -------------------------------------------------------------
+
+typedef struct {
+    double deadline;
+    Promise *promise;
+} Timer;
+
+static Timer *timers = NULL;
+static size_t timer_count = 0, timer_cap = 0;
+
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
+static void timer_push(double deadline, Promise *p) {
+    if (timer_count == timer_cap) {
+        timer_cap = timer_cap ? timer_cap * 2 : 16;
+        timers = (Timer *)realloc(timers, timer_cap * sizeof(Timer));
+    }
+    size_t i = timer_count++;
+    timers[i].deadline = deadline;
+    timers[i].promise = p;
+    while (i > 0) {
+        size_t parent = (i - 1) / 2;
+        if (timers[parent].deadline <= timers[i].deadline) break;
+        Timer t = timers[parent];
+        timers[parent] = timers[i];
+        timers[i] = t;
+        i = parent;
+    }
+}
+
+static Timer timer_pop(void) {
+    Timer top = timers[0];
+    timers[0] = timers[--timer_count];
+    size_t i = 0;
+    for (;;) {
+        size_t l = 2 * i + 1, r = l + 1, m = i;
+        if (l < timer_count && timers[l].deadline < timers[m].deadline) m = l;
+        if (r < timer_count && timers[r].deadline < timers[m].deadline) m = r;
+        if (m == i) break;
+        Timer t = timers[m];
+        timers[m] = timers[i];
+        timers[i] = t;
+        i = m;
+    }
+    return top;
+}
+
+Value tandem_promise_delay(double ms) {
+    Value pv = tandem_promise_new();
+    timer_push(now_ms() + (ms < 0 ? 0 : ms), (Promise *)to_ptr(pv));
+    return pv;
+}
+
+// ---- coroutines ---------------------------------------------------------
+
+static Coro *runnable_head = NULL, *runnable_tail = NULL;
+
+static void runnable_push(Coro *c) {
+    c->next = NULL;
+    if (runnable_tail) runnable_tail->next = c;
+    else runnable_head = c;
+    runnable_tail = c;
+}
+
+static Coro *runnable_pop(void) {
+    Coro *c = runnable_head;
+    if (!c) return NULL;
+    runnable_head = c->next;
+    if (!runnable_head) runnable_tail = NULL;
+    c->next = NULL;
+    return c;
+}
+
+static void coro_entry(void);
+
+static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
+                        Value self) {
+    Coro *c = (Coro *)tandem_alloc(sizeof(Coro));
+    c->h.tag = T_CORO;
+    c->h.size = sizeof(Coro);
+    c->state = 0;
+    c->fn = fn;
+    c->self = self;
+    c->argc = argc;
+    c->argv = NULL;
+    c->sent = V_UNDEF;
+    c->resume_value = V_UNDEF;
+    c->resume_error = 0;
+    c->result = V_UNDEF;
+    c->promise = NULL;
+    c->resumer = NULL;
+    c->next = NULL;
+
+    Fn *f = as_fn(fn);
+    if (f->flags & FN_MEM) {
+        if (argc > 0) {
+            c->argv = (Value *)tandem_alloc((size_t)argc * sizeof(Value));
+            memcpy(c->argv, argv, (size_t)argc * sizeof(Value));
+        }
+    } else {
+        for (int i = 0; i < 6; i++) c->args[i] = i < argc ? argv[i] : V_UNDEF;
+    }
+
+    c->stack = stack_alloc(stack_size);
+    c->stack_size = stack_size;
+
+    // Initial frame: six saved registers and a return address that lands in
+    // coro_entry. The top is placed at 8 mod 16 so the entry sees the same
+    // alignment a normal call would give it.
+    uintptr_t top = ((uintptr_t)c->stack + stack_size) & ~(uintptr_t)15;
+    top -= 8;
+    uint64_t *frame = (uint64_t *)(top - 56);
+    for (int i = 0; i < 6; i++) frame[i] = 0;
+    *(uint64_t *)(top - 8) = (uint64_t)(uintptr_t)&coro_entry;
+    c->sp = (void *)frame;
+    return c;
+}
+
+static void coro_free(Coro *c) {
+    if (c->stack) {
+        stack_release(c->stack, c->stack_size);
+        c->stack = NULL;
+    }
+}
+
+static void coro_entry(void) {
+    Coro *c = tandem_current_coro;
+    Fn *f = as_fn(c->fn);
+    Value r;
+    if (f->flags & FN_MEM) {
+        r = ((TandemFnMem)f->code)(c->self, c->argc, c->argv);
+    } else {
+        r = ((TandemFn)f->code)(c->self, c->argc, c->args[0], c->args[1],
+                                c->args[2], c->args[3], c->args[4], c->args[5]);
+    }
+    c->result = r;
+    c->state = 2;
+    if (c->promise) tandem_promise_resolve(ptr_value(c->promise), r);
+    tandem_coro_switch(&c->sp,
+                       c->resumer ? c->resumer->sp : tandem_scheduler_sp);
+}
+
+Value tandem_coro_newv_self(Value self, Value fn, int argc, Value *argv) {
+    return ptr_value(coro_alloc(fn, argc, argv, default_stack_size, self));
+}
+
+Value tandem_coro_newv(Value fn, int argc, Value *argv) {
+    return tandem_coro_newv_self(fn, fn, argc, argv);
+}
+
+Value tandem_coro_new(Value fn, int argc, Value a0, Value a1, Value a2,
+                      Value a3, Value a4, Value a5) {
+    Value argv[6] = {a0, a1, a2, a3, a4, a5};
+    int n = argc < 6 ? argc : 6;
+    return tandem_coro_newv_self(fn, fn, n, argv);
+}
+
+Value tandem_coro_newm(Value self, Value fn, int argc, Value a0, Value a1,
+                       Value a2, Value a3, Value a4, Value a5) {
+    Value argv[6] = {a0, a1, a2, a3, a4, a5};
+    int n = argc < 6 ? argc : 6;
+    return tandem_coro_newv_self(self, fn, n, argv);
+}
+
+static Value coro_resume(Coro *c, Value sent) {
+    if (c->state == 2) return tandem_make_result(V_UNDEF, true);
+    Coro *prev = tandem_current_coro;
+    c->sent = sent;
+    c->resumer = prev;
+    tandem_current_coro = c;
+    if (c->state == 0) c->state = 1;
+    tandem_coro_switch(prev ? &prev->sp : &tandem_scheduler_sp, c->sp);
+    tandem_current_coro = prev;
+    if (c->state == 2) {
+        Value result = c->result;
+        coro_free(c);
+        return tandem_make_result(result, true);
+    }
+    return tandem_make_result(c->resume_value, false);
+}
+
+Value tandem_coro_next(Value coro, Value v) {
+    return coro_resume((Coro *)to_ptr(coro), v);
+}
+
+Value tandem_coro_return(Value coro, Value v) {
+    Coro *c = (Coro *)to_ptr(coro);
+    c->state = 2;
+    c->result = v;
+    coro_free(c);
+    return tandem_make_result(v, true);
+}
+
+bool tandem_coro_done(Value coro) {
+    return ((Coro *)to_ptr(coro))->state == 2;
+}
+
+Value tandem_coro_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                         Value a2, Value a3, Value a4, Value a5) {
+    switch (id) {
+        case M_CORO_NEXT:
+        case M_CORO_SEND:
+            return tandem_coro_next(self, argc >= 1 ? a0 : V_UNDEF);
+        case M_CORO_RETURN:
+            return tandem_coro_return(self, argc >= 1 ? a0 : V_UNDEF);
+        default:
+            tandem_panic("Type error: unknown coroutine method", 0, 0);
+            return V_UNDEF;
+    }
+}
+
+Value tandem_yield(Value v) {
+    Coro *c = tandem_current_coro;
+    if (!c) tandem_panic("'yield' outside a coroutine", 0, 0);
+    c->resume_value = v;
+    tandem_coro_switch(&c->sp,
+                       c->resumer ? c->resumer->sp : tandem_scheduler_sp);
+    return c->sent;
+}
+
+Value tandem_yield_star(Value inner, int line, int col) {
+    if (is_ptr(inner) && ((Obj *)to_ptr(inner))->tag == T_CORO) {
+        for (;;) {
+            Result *r = as_result(tandem_coro_next(inner, V_UNDEF));
+            if (r->done) return r->value;
+            tandem_yield(r->value);
+        }
+    }
+    if (is_ptr(inner) && ((Obj *)to_ptr(inner))->tag == T_ARR) {
+        Arr *a = as_arr(inner);
+        for (uint32_t i = 0; i < a->len; i++) tandem_yield(a->data[i]);
+        return V_UNDEF;
+    }
+    tandem_panic_value(
+        "Type error: 'yield*' expects a coroutine or an array but got ", inner,
+        "", line, col);
+    return V_UNDEF;
+}
+
+// ---- async --------------------------------------------------------------
+
+Value tandem_async_newv_self(Value self, Value fn, int argc, Value *argv) {
+    Coro *c = coro_alloc(fn, argc, argv, default_stack_size, self);
+    Promise *p = (Promise *)to_ptr(tandem_promise_new());
+    c->promise = p;
+    runnable_push(c);
+    return ptr_value(p);
+}
+
+Value tandem_async_newv(Value fn, int argc, Value *argv) {
+    return tandem_async_newv_self(fn, fn, argc, argv);
+}
+
+Value tandem_async_new(Value fn, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5) {
+    Value argv[6] = {a0, a1, a2, a3, a4, a5};
+    int n = argc < 6 ? argc : 6;
+    return tandem_async_newv(fn, n, argv);
+}
+
+Value tandem_async_newm(Value self, Value fn, int argc, Value a0, Value a1,
+                        Value a2, Value a3, Value a4, Value a5) {
+    Value argv[6] = {a0, a1, a2, a3, a4, a5};
+    int n = argc < 6 ? argc : 6;
+    return tandem_async_newv_self(self, fn, n, argv);
+}
+
+Value tandem_await(Value v, int line, int col) {
+    if (!is_promise(v)) return v;
+    Promise *p = (Promise *)to_ptr(v);
+    if (p->state == 1) return p->value;
+    if (p->state == 2) {
+        char buf[128];
+        snprintf(buf, sizeof buf, "Uncaught rejection: %s",
+                 as_str(tandem_str_from_value(p->value))->data);
+        tandem_panic(buf, line, col);
+    }
+    Coro *c = tandem_current_coro;
+    if (!c) tandem_panic("'await' outside a coroutine", line, col);
+    Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
+    k->kind = CONT_AWAIT;
+    k->coro = c;
+    k->fn = V_UNDEF;
+    k->next = NULL;
+    k->all = NULL;
+    k->index = 0;
+    k->is_catch = false;
+    k->link = p->conts;
+    p->conts = k;
+    p->handled = 1;
+
+    c->resumer = NULL;
+    tandem_coro_switch(&c->sp, tandem_scheduler_sp);
+
+    if (c->resume_error) {
+        char buf[128];
+        snprintf(buf, sizeof buf, "Uncaught rejection: %s",
+                 as_str(tandem_str_from_value(c->resume_value))->data);
+        tandem_panic(buf, line, col);
+    }
+    return c->resume_value;
+}
+
+void tandem_fail_in_coro(const char *message) {
+    Coro *c = tandem_current_coro;
+    Value err = tandem_str_new(message, strlen(message));
+    if (!c || !c->promise) {
+        fprintf(stderr, "%s\n", message);
+        fflush(stderr);
+        exit(1);
+    }
+    c->state = 2;
+    c->result = err;
+    tandem_promise_reject(ptr_value(c->promise), err);
+    tandem_coro_switch(&c->sp,
+                       c->resumer ? c->resumer->sp : tandem_scheduler_sp);
+}
+
+// ---- scheduler ----------------------------------------------------------
+
+static void resume_from_scheduler(Coro *c) {
+    c->resumer = NULL;
+    c->sent = V_UNDEF;
+    tandem_current_coro = c;
+    if (c->state == 0) c->state = 1;
+    tandem_coro_switch(&tandem_scheduler_sp, c->sp);
+    tandem_current_coro = NULL;
+    if (c->state == 2) coro_free(c);
+}
+
+static void fire_timers(void) {
+    double now = now_ms();
+    while (timer_count > 0 && timers[0].deadline <= now) {
+        Timer t = timer_pop();
+        tandem_promise_resolve(ptr_value(t.promise), V_UNDEF);
+    }
+}
+
+void tandem_run(void) {
+    tandem_scheduler_sp = tandem_get_sp();
+    for (;;) {
+        Coro *c = runnable_pop();
+        if (c) {
+            resume_from_scheduler(c);
+            continue;
+        }
+        if (timer_count > 0) {
+            double wait = timers[0].deadline - now_ms();
+            if (wait > 0) {
+                struct timespec ts;
+                ts.tv_sec = (time_t)(wait / 1000.0);
+                ts.tv_nsec = (long)((wait - (double)ts.tv_sec * 1000.0) * 1e6);
+                nanosleep(&ts, NULL);
+            }
+            fire_timers();
+            continue;
+        }
+        break;
+    }
+}
+
+void tandem_coro_init(void) {
+    const char *env = getenv("TANDEM_CORO_STACK");
+    if (env) {
+        long kb = strtol(env, NULL, 10);
+        if (kb >= 16) default_stack_size = (size_t)kb * 1024u;
+    }
+    srand((unsigned)time(NULL));
+}
+
+int main(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    tandem_init();
+
+    Value entry = tandem_closure_new((void *)tandem_entry, 0, 0, 0, 0, 0);
+    Value argv0[1] = {V_UNDEF};
+    Coro *main_coro = coro_alloc(entry, 0, argv0, 8u << 20, entry);
+    runnable_push(main_coro);
+    tandem_run();
+
+    for (Promise *p = unhandled; p; p = p->unhandled_next) {
+        if (!p->handled) {
+            Value msg = tandem_str_from_value(p->value);
+            fprintf(stderr, "Unhandled rejection: %s\n", as_str(msg)->data);
+            fflush(stdout);
+            return 1;
+        }
+    }
+    fflush(stdout);
+    return 0;
+}

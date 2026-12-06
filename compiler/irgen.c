@@ -1,0 +1,2285 @@
+// LLVM IR code generator.
+//
+// The analysed tree is lowered to LLVM IR, which clang -O3 turns into machine
+// code. Locals become allocas in the entry block so LLVM's mem2reg promotes
+// them to registers; values whose static type is `number` are kept as raw
+// doubles and only boxed when they meet something dynamic; every call to a
+// function the compiler can see is a direct call with arguments in registers.
+//
+// A program is a set of modules. Each module's top-level code becomes one
+// function; `tandem_entry` calls the imported modules' initialisers in
+// dependency order and then runs the entry module itself. Module-level
+// symbols that are shared across functions or modules live in global cells.
+
+#include "ast.h"
+#include "builtins.h"
+
+#define MASK48 0x0000FFFFFFFFFFFFULL
+#define TAG_IMM 0x7FF9000000000000ULL
+#define TAG_PTR 0x7FFA000000000000ULL
+
+#define V_FALSE (TAG_IMM | 0ULL)
+#define V_TRUE (TAG_IMM | 1ULL)
+#define V_NULL (TAG_IMM | 2ULL)
+#define V_UNDEF (TAG_IMM | 3ULL)
+
+#define FN_GEN 1
+#define FN_ASYNC 2
+#define FN_MEM 8
+
+#define OFF_ARR_LEN 8
+#define OFF_ARR_DATA 16
+#define OFF_STR_LEN 8
+#define OFF_CELL_VALUE 8
+#define OFF_FN_CELLS 40
+#define OFF_INST_FIELDS 16
+
+enum { REP_I64, REP_DOUBLE };
+
+typedef struct {
+    char *reg;
+    int rep;
+} Val;
+
+enum { ST_ALLOCA, ST_CELL, ST_GLOBAL };
+
+typedef struct {
+    int kind;
+    char *ptr; // alloca holding the value, or the holder of a boxed cell
+    int ty;    // representation of the value in an alloca
+} Storage;
+
+typedef struct {
+    Buf lines;
+    Buf allocas;
+    int n;
+    int labelCount;
+    int scratchCount;
+    bool terminated;
+    char *current; // label of the block being emitted, for phi nodes
+    char *entryBlock;
+    StrVec breakLabels;
+    StrVec continueLabels;
+    IntMap storages;
+    FnNode *fn;
+    char *name;
+} FnEmitter;
+
+typedef struct {
+    char *text;
+    size_t len;
+    char *name;
+} StrConst;
+
+typedef struct {
+    char *text;
+    char *name;
+} MsgConst;
+
+typedef struct {
+    char *name;
+    char *sig;
+} Declare;
+
+typedef struct {
+    Analyzed *a;
+    StrConst *strings;
+    int nstrings;
+    int capStrings;
+    int *stringBuckets;
+    int stringBucketCap;
+    MsgConst *messages;
+    int nmessages;
+    int capMessages;
+    StrMap messageIndex;
+    Declare *declares;
+    int ndeclares;
+    int capDeclares;
+    FnEmitter **fns;
+    int nfns;
+    int capFns;
+    Buf globals; // field-name tables and other module-level constants
+} IRGen;
+
+// ---- small helpers -------------------------------------------------------
+
+static char *u64s(uint64_t v) { return str_fmt("%" PRIu64, v); }
+
+static char *double_lit(double n) {
+    uint64_t bits;
+    memcpy(&bits, &n, 8);
+    return str_fmt("0x%016" PRIX64, bits);
+}
+
+// LLVM string constants only understand `\\` and `\xx`; a double quote has
+// to be written as \22 or the constant ends early.
+static void escape_bytes(Buf *b, const char *s, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '"' || c == '\\' || c < 32 || c >= 127)
+            buf_printf(b, "\\%02x", c);
+        else
+            buf_char(b, (char)c);
+    }
+}
+
+static char *tmp(FnEmitter *f) { return str_fmt("%%t%d", f->n++); }
+
+static char *label(FnEmitter *f, const char *prefix) {
+    return str_fmt("%s%d", prefix, f->labelCount++);
+}
+
+static void emit(FnEmitter *f, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
+
+static void emit(FnEmitter *f, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    buf_str(&f->lines, "  ");
+    buf_vprintf(&f->lines, fmt, ap);
+    buf_char(&f->lines, '\n');
+    va_end(ap);
+}
+
+static void label_line(FnEmitter *f, const char *name) {
+    buf_printf(&f->lines, "%s:\n", name);
+    f->terminated = false;
+    f->current = arena_strdup(name);
+}
+
+static char *alloca_(FnEmitter *f, const char *ty, const char *name) {
+    buf_printf(&f->allocas, "  %%%s = alloca %s, align 8\n", name, ty);
+    return str_fmt("%%%s", name);
+}
+
+static char *scratch(FnEmitter *f, int slots) {
+    if (slots < 1) slots = 1;
+    return alloca_(f, str_fmt("[%d x i64]", slots),
+                   str_fmt("scratch%d", f->scratchCount++));
+}
+
+static void br(FnEmitter *f, const char *target) {
+    if (f->terminated) return;
+    emit(f, "br label %%%s", target);
+    f->terminated = true;
+}
+
+static void cond_br(FnEmitter *f, const char *cond, const char *then,
+                    const char *els) {
+    if (f->terminated) return;
+    emit(f, "br i1 %s, label %%%s, label %%%s", cond, then, els);
+    f->terminated = true;
+}
+
+static void ret(FnEmitter *f, const char *value) {
+    if (f->terminated) return;
+    emit(f, "ret i64 %s", value);
+    f->terminated = true;
+}
+
+static void unreachable_(FnEmitter *f) {
+    if (f->terminated) return;
+    emit(f, "unreachable");
+    f->terminated = true;
+}
+
+static char *undef6(void) {
+    return str_fmt("i64 %s, i64 %s, i64 %s, i64 %s, i64 %s, i64 %s", u64s(V_UNDEF),
+                   u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF),
+                   u64s(V_UNDEF));
+}
+
+// ---- module-level constants ----------------------------------------------
+
+static uint32_t hash_bytes(const char *s, size_t len) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (unsigned char)s[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static int str_const(IRGen *g, const char *text, size_t len) {
+    if (!g->stringBucketCap) {
+        g->stringBucketCap = 64;
+        g->stringBuckets = (int *)calloc((size_t)g->stringBucketCap, sizeof(int));
+    }
+    if ((g->nstrings + 1) * 2 > g->stringBucketCap) {
+        int old_cap = g->stringBucketCap;
+        int *old = g->stringBuckets;
+        g->stringBucketCap = old_cap * 2;
+        g->stringBuckets = (int *)calloc((size_t)g->stringBucketCap, sizeof(int));
+        for (int i = 0; i < old_cap; i++) {
+            int idx = old[i];
+            if (!idx) continue;
+            uint32_t h = hash_bytes(g->strings[idx - 1].text, g->strings[idx - 1].len);
+            int at = (int)(h & (uint32_t)(g->stringBucketCap - 1));
+            while (g->stringBuckets[at]) at = (at + 1) & (g->stringBucketCap - 1);
+            g->stringBuckets[at] = idx;
+        }
+        free(old);
+    }
+    uint32_t h = hash_bytes(text, len);
+    int mask = g->stringBucketCap - 1;
+    for (int at = (int)(h & (uint32_t)mask);; at = (at + 1) & mask) {
+        int idx = g->stringBuckets[at];
+        if (!idx) break;
+        StrConst *s = &g->strings[idx - 1];
+        if (s->len == len && memcmp(s->text, text, len) == 0) return idx - 1;
+    }
+    if (g->nstrings == g->capStrings) {
+        g->capStrings = g->capStrings ? g->capStrings * 2 : 32;
+        g->strings = (StrConst *)realloc(g->strings,
+                                         (size_t)g->capStrings * sizeof(StrConst));
+    }
+    StrConst *s = &g->strings[g->nstrings];
+    s->text = arena_strndup(text, len);
+    s->len = len;
+    s->name = str_fmt(".s%d", g->nstrings);
+    g->nstrings++;
+    int at = (int)(h & (uint32_t)mask);
+    while (g->stringBuckets[at]) at = (at + 1) & mask;
+    g->stringBuckets[at] = g->nstrings;
+    return g->nstrings - 1;
+}
+
+static char *msg_const(IRGen *g, const char *text) {
+    int hit = strmap_get(&g->messageIndex, text);
+    if (hit >= 0) return g->messages[hit].name;
+    if (g->nmessages == g->capMessages) {
+        g->capMessages = g->capMessages ? g->capMessages * 2 : 32;
+        g->messages = (MsgConst *)realloc(g->messages,
+                                          (size_t)g->capMessages * sizeof(MsgConst));
+    }
+    g->messages[g->nmessages].text = arena_strdup(text);
+    g->messages[g->nmessages].name = str_fmt(".m%d", g->nmessages);
+    strmap_put(&g->messageIndex, text, g->nmessages);
+    return g->messages[g->nmessages++].name;
+}
+
+// `sig` reads "ret (params)"; declarations come out as "declare ret @name(params)".
+static void declare(IRGen *g, const char *name, const char *sig) {
+    for (int i = 0; i < g->ndeclares; i++) {
+        if (strcmp(g->declares[i].name, name) == 0) return;
+    }
+    if (g->ndeclares == g->capDeclares) {
+        g->capDeclares = g->capDeclares ? g->capDeclares * 2 : 32;
+        g->declares = (Declare *)realloc(g->declares,
+                                         (size_t)g->capDeclares * sizeof(Declare));
+    }
+    g->declares[g->ndeclares].name = arena_strdup(name);
+    g->declares[g->ndeclares].sig = arena_strdup(sig);
+    g->ndeclares++;
+}
+
+static char *string_value(IRGen *g, FnEmitter *f, const char *text, size_t len) {
+    // str_const may move the table, so index it only after it has run.
+    int index = str_const(g, text, len);
+    char *name = g->strings[index].name;
+    char *p = tmp(f);
+    emit(f, "%s = ptrtoint ptr @%s to i64", p, name);
+    char *v = tmp(f);
+    emit(f, "%s = or i64 %s, %s", v, p, u64s(TAG_PTR));
+    return v;
+}
+
+// ---- forward declarations ------------------------------------------------
+
+static void emit_function(IRGen *g, FnNode *fn, const char *name);
+static Val emit_expr(IRGen *g, FnEmitter *f, Node *e);
+static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
+static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
+static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
+static char *emit_cond(IRGen *g, FnEmitter *f, Node *e);
+static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v);
+static Val emit_update(IRGen *g, FnEmitter *f, Node *target, UnOp op, bool postfix,
+                       int line, int col);
+
+// ---- storage -------------------------------------------------------------
+
+static char *ptr_of(FnEmitter *f, const char *boxed) {
+    char *masked = tmp(f);
+    emit(f, "%s = and i64 %s, %s", masked, boxed, u64s(MASK48));
+    return masked;
+}
+
+static char *as_ptr(FnEmitter *f, const char *boxed) {
+    char *p = tmp(f);
+    emit(f, "%s = inttoptr i64 %s to ptr", p, ptr_of(f, boxed));
+    return p;
+}
+
+static void declare_storage(IRGen *g, FnEmitter *f, Sym *sym) {
+    if (imap_get(&f->storages, sym->id)) return;
+    Storage *st = (Storage *)arena_alloc(sizeof(Storage));
+    if (sym->scope->kind == SCOPE_MODULE && sym->needsGlobal) {
+        st->kind = ST_GLOBAL;
+        st->ptr = str_fmt("@cell_%d", sym->id);
+        st->ty = REP_I64;
+    } else if (sym->captured) {
+        char *holder = alloca_(f, "i64", str_fmt("cell%d", sym->id));
+        declare(g, "tandem_cell_new", "i64 (i64)");
+        char *cell = tmp(f);
+        emit(f, "%s = call i64 @tandem_cell_new(i64 %s)", cell, u64s(V_UNDEF));
+        emit(f, "store i64 %s, ptr %s, align 8", cell, holder);
+        st->kind = ST_CELL;
+        st->ptr = holder;
+        st->ty = REP_I64;
+    } else {
+        st->kind = ST_ALLOCA;
+        st->ty = sym->ty && sym->ty->k == TY_NUMBER ? REP_DOUBLE : REP_I64;
+        st->ptr = alloca_(f, st->ty == REP_DOUBLE ? "double" : "i64",
+                          str_fmt("v%d", sym->id));
+    }
+    imap_put(&f->storages, sym->id, st);
+}
+
+static char *cell_ptr(FnEmitter *f, Storage *st) {
+    char *boxed = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", boxed, st->ptr);
+    return as_ptr(f, boxed);
+}
+
+static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
+    Storage *st = (Storage *)imap_get(&f->storages, sym->id);
+    if (!st) {
+        declare_storage(g, f, sym);
+        st = (Storage *)imap_get(&f->storages, sym->id);
+    }
+    if (st->kind == ST_ALLOCA) {
+        char *v = tmp(f);
+        emit(f, "%s = load %s, ptr %s, align 8", v,
+             st->ty == REP_DOUBLE ? "double" : "i64", st->ptr);
+        Val out = {v, st->ty};
+        return out;
+    }
+    char *cp = cell_ptr(f, st);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, cp, OFF_CELL_VALUE);
+    char *v = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", v, slot);
+    Val out = {v, REP_I64};
+    return out;
+}
+
+static char *box(FnEmitter *f, Val v);
+static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col);
+
+static void store_sym(IRGen *g, FnEmitter *f, Sym *sym, Val value, int line, int col) {
+    Storage *st = (Storage *)imap_get(&f->storages, sym->id);
+    if (!st) {
+        declare_storage(g, f, sym);
+        st = (Storage *)imap_get(&f->storages, sym->id);
+    }
+    if (st->kind == ST_ALLOCA) {
+        char *v = st->ty == REP_DOUBLE ? unbox(g, f, value, sym->ty, line, col)
+                                       : box(f, value);
+        emit(f, "store %s %s, ptr %s, align 8",
+             st->ty == REP_DOUBLE ? "double" : "i64", v, st->ptr);
+        return;
+    }
+    char *cp = cell_ptr(f, st);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, cp, OFF_CELL_VALUE);
+    emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+}
+
+static void new_cell(IRGen *g, FnEmitter *f, Sym *sym, Val value) {
+    Storage *st = (Storage *)imap_get(&f->storages, sym->id);
+    declare(g, "tandem_cell_new", "i64 (i64)");
+    char *cell = tmp(f);
+    emit(f, "%s = call i64 @tandem_cell_new(i64 %s)", cell, box(f, value));
+    emit(f, "store i64 %s, ptr %s, align 8", cell, st->ptr);
+}
+
+// ---- boxing --------------------------------------------------------------
+
+static char *box(FnEmitter *f, Val v) {
+    if (v.rep == REP_I64) return v.reg;
+    char *out = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", out, v.reg);
+    return out;
+}
+
+static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
+    if (v.rep == REP_DOUBLE) return v.reg;
+    bool trusted = ty && ty->k == TY_NUMBER;
+    char *boxed = v.reg;
+    if (!trusted) {
+        char *bad = label(f, "notnum");
+        char *ok = label(f, "isnum");
+        char *hi = tmp(f);
+        emit(f, "%s = lshr i64 %s, 48", hi, boxed);
+        char *sub = tmp(f);
+        emit(f, "%s = add i64 %s, %s", sub, hi, u64s(0 - TAG_IMM));
+        char *is_num = tmp(f);
+        emit(f, "%s = icmp ugt i64 %s, 1", is_num, sub);
+        cond_br(f, is_num, ok, bad);
+        label_line(f, bad);
+        declare(g, "tandem_panic_value", "void (ptr, i64, ptr, i32, i32)");
+        emit(f,
+             "call void @tandem_panic_value(ptr @%s, i64 %s, ptr @%s, i32 %d, i32 %d)",
+             msg_const(g, "Type error: expected a number but got "), boxed,
+             msg_const(g, ""), line, col);
+        unreachable_(f);
+        label_line(f, ok);
+    }
+    char *out = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", out, boxed);
+    return out;
+}
+
+// ---- functions -----------------------------------------------------------
+
+static Val make_closure(IRGen *g, FnEmitter *f, FnNode *fn) {
+    FnInfo *info = fn->info;
+    if (!info->emitted) {
+        info->emitted = true;
+        emit_function(g, fn, str_fmt("t_fn_%d", info->id));
+    }
+    int flags = (fn->isGenerator ? FN_GEN : 0) | (fn->isAsync ? FN_ASYNC : 0) |
+                (info->isMem ? FN_MEM : 0);
+    int min = info->minArgs;
+    uint32_t max = info->maxArgs == INT_MAX ? 0xffffffffu : (uint32_t)info->maxArgs;
+    declare(g, "tandem_closure_new", "i64 (ptr, i32, i32, i32, i32, i32)");
+    char *v = tmp(f);
+    emit(f,
+         "%s = call i64 @tandem_closure_new(ptr @t_fn_%d, i32 %d, i32 %d, i32 %d, i32 %d, i32 %u)",
+         v, info->id, fn->params.len, flags, info->captures.len, min, max);
+    if (info->captures.len) {
+        char *obj = tmp(f);
+        emit(f, "%s = inttoptr i64 %s to ptr", obj, ptr_of(f, v));
+        for (int i = 0; i < info->captures.len; i++) {
+            Sym *sym = info->captures.data[i];
+            Storage *st = (Storage *)imap_get(&f->storages, sym->id);
+            if (!st) {
+                declare_storage(g, f, sym);
+                st = (Storage *)imap_get(&f->storages, sym->id);
+            }
+            char *cell = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", cell, st->ptr);
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, obj,
+                 OFF_FN_CELLS + 8 * i);
+            emit(f, "store i64 %s, ptr %s, align 8", cell, slot);
+        }
+    }
+    Val out = {v, REP_I64};
+    return out;
+}
+
+static void bind_params(IRGen *g, FnEmitter *f, FnNode *fn) {
+    FnInfo *info = fn->info;
+    for (int index = 0; index < fn->params.len; index++) {
+        Param *p = fn->params.data[index];
+        Sym *sym = p->sym;
+        char *arg;
+        if (info->isMem) {
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %%argv, i64 %d", slot, 8 * index);
+            arg = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", arg, slot);
+        } else {
+            arg = str_fmt("%%a%d", index);
+        }
+
+        if (p->rest) {
+            declare(g, "tandem_array_from_range", "i64 (ptr, i32, i32)");
+            char *rest = tmp(f);
+            emit(f, "%s = call i64 @tandem_array_from_range(ptr %%argv, i32 %d, i32 %%argc)",
+                 rest, index);
+            arg = rest;
+        } else if (p->def) {
+            char *def_label = label(f, "def");
+            char *join = label(f, "join");
+            char *is_undef = tmp(f);
+            emit(f, "%s = icmp eq i64 %s, %s", is_undef, arg, u64s(V_UNDEF));
+            cond_br(f, is_undef, def_label, join);
+            label_line(f, def_label);
+            Val dv = emit_expr(g, f, p->def);
+            char *boxed = box(f, dv);
+            br(f, join);
+            label_line(f, join);
+            char *phi = tmp(f);
+            emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, arg, f->entryBlock,
+                 boxed, def_label);
+            arg = phi;
+        }
+
+        for (int i = 0; i < info->entryChecks.len; i++) {
+            if (info->entryChecks.data[i] != p) continue;
+            Node chk;
+            memset(&chk, 0, sizeof chk);
+            chk.kind = N_CHECK;
+            chk.line = p->line;
+            chk.col = p->col;
+            chk.as.check.ann = p->ann;
+            chk.as.check.what = str_fmt("parameter '%s' of %s", p->name,
+                                        fn->name ? str_fmt("'%s'", fn->name)
+                                                 : "anonymous function");
+            arg = emit_check(g, f, &chk, arg);
+            break;
+        }
+
+        declare_storage(g, f, sym);
+        Val v = {arg, REP_I64};
+        store_sym(g, f, sym, v, p->line, p->col);
+    }
+}
+
+static void emit_class(IRGen *g, FnEmitter *f, ClassDecl *cls);
+
+static void emit_function(IRGen *g, FnNode *fn, const char *name) {
+    FnEmitter *f = (FnEmitter *)arena_alloc(sizeof(FnEmitter));
+    memset(f, 0, sizeof *f);
+    buf_init(&f->lines);
+    buf_init(&f->allocas);
+    f->fn = fn;
+    f->name = arena_strdup(name);
+    f->current = arena_strdup("entry");
+    f->entryBlock = arena_strdup("entry");
+    if (g->nfns == g->capFns) {
+        g->capFns = g->capFns ? g->capFns * 2 : 32;
+        g->fns = (FnEmitter **)realloc(g->fns, (size_t)g->capFns * sizeof(FnEmitter *));
+    }
+    g->fns[g->nfns++] = f;
+
+    FnInfo *info = fn->info;
+
+    if (info->captures.len) {
+        char *self_ptr = tmp(f);
+        emit(f, "%s = inttoptr i64 %s to ptr", self_ptr, ptr_of(f, "%self"));
+        for (int i = 0; i < info->captures.len; i++) {
+            Sym *sym = info->captures.data[i];
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, self_ptr,
+                 OFF_FN_CELLS + 8 * i);
+            char *cell = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", cell, slot);
+            char *holder = alloca_(f, "i64", str_fmt("cell%d", sym->id));
+            emit(f, "store i64 %s, ptr %s, align 8", cell, holder);
+            Storage *st = (Storage *)arena_alloc(sizeof(Storage));
+            st->kind = ST_CELL;
+            st->ptr = holder;
+            st->ty = REP_I64;
+            imap_put(&f->storages, sym->id, st);
+        }
+    }
+
+    bind_params(g, f, fn);
+
+    if (fn->thisSym) {
+        // A closure inside this member function captures `this`.
+        char *holder = alloca_(f, "i64", "cellthis");
+        declare(g, "tandem_cell_new", "i64 (i64)");
+        char *cell = tmp(f);
+        emit(f, "%s = call i64 @tandem_cell_new(i64 %%self)", cell);
+        emit(f, "store i64 %s, ptr %s, align 8", cell, holder);
+        Storage *st = (Storage *)arena_alloc(sizeof(Storage));
+        st->kind = ST_CELL;
+        st->ptr = holder;
+        st->ty = REP_I64;
+        imap_put(&f->storages, fn->thisSym->id, st);
+    }
+
+    // A named function expression can call itself through its own name.
+    if (!fn->isDecl && fn->name && fn->sym && !fn->owner) {
+        declare_storage(g, f, fn->sym);
+        Val self = {arena_strdup("%self"), REP_I64};
+        store_sym(g, f, fn->sym, self, fn->line, fn->col);
+    }
+
+    if (info->arityCheck) {
+        int min = info->minArgs;
+        int max = info->maxArgs;
+        char *ok = label(f, "arity");
+        char *bad = label(f, "aritybad");
+        char *low = tmp(f);
+        emit(f, "%s = icmp slt i32 %%argc, %d", low, min);
+        cond_br(f, low, bad, ok);
+        label_line(f, bad);
+        declare(g, "tandem_arity_error", "void (ptr, i32, i32, i32, i32, i32)");
+        emit(f,
+             "call void @tandem_arity_error(ptr @%s, i32 %d, i32 %d, i32 %%argc, i32 %d, i32 %d)",
+             msg_const(g, fn->name ? fn->name : ""), min,
+             max == INT_MAX ? 0x7fffffff : max, fn->line, fn->col);
+        unreachable_(f);
+        label_line(f, ok);
+    }
+
+    if (strcmp(name, "tandem_entry") == 0) {
+        // Module-level cells are created here, before anything can read
+        // them: no Tandem code runs before tandem_entry.
+        declare(g, "tandem_cell_new", "i64 (i64)");
+        for (int i = 0; i < g->a->syms.len; i++) {
+            Sym *s = g->a->syms.data[i];
+            if (!s->needsGlobal) continue;
+            char *cell = tmp(f);
+            emit(f, "%s = call i64 @tandem_cell_new(i64 %s)", cell, u64s(V_UNDEF));
+            emit(f, "store i64 %s, ptr @cell_%d, align 8", cell, s->id);
+        }
+        // Imported modules initialise first, deepest dependency first.
+        Program *prog = g->a->prog;
+        for (int i = 0; i < prog->initOrder.len; i++) {
+            Module *m = prog->initOrder.data[i];
+            if (m == prog->mainModule) continue;
+            emit(f, "call i64 @t_mod_%d(i64 %s, i32 0, %s)", m->id, u64s(V_UNDEF),
+                 undef6());
+        }
+    }
+
+    emit_stmts(g, f, &fn->body->as.block.items);
+
+    if (!f->terminated) ret(f, u64s(V_UNDEF));
+}
+
+// ---- classes -------------------------------------------------------------
+
+static char *name_table(IRGen *g, const char *prefix, ClassDecl *cls,
+                        ClassFieldVec *fields) {
+    if (fields->len == 0) return NULL;
+    char *global = str_fmt("@%s_%d", prefix, cls->classId);
+    buf_printf(&g->globals, "%s = private constant [%d x ptr] [", global, fields->len);
+    for (int i = 0; i < fields->len; i++) {
+        if (i) buf_str(&g->globals, ", ");
+        buf_printf(&g->globals, "ptr @%s", msg_const(g, fields->data[i]->name));
+    }
+    buf_str(&g->globals, "]\n");
+    return global;
+}
+
+static void emit_class(IRGen *g, FnEmitter *f, ClassDecl *cls) {
+    if (cls->emitted) return;
+    cls->emitted = true;
+    if (cls->parent) emit_class(g, f, cls->parent);
+
+    char *field_names = name_table(g, "fn", cls, &cls->fields);
+    char *static_names = name_table(g, "sn", cls, &cls->statics);
+
+    char *parent_val = u64s(V_UNDEF);
+    if (cls->parent) {
+        Val pv = read_sym(g, f, cls->parent->sym);
+        parent_val = box(f, pv);
+    }
+    declare(g, "tandem_class_new", "i64 (ptr, i64, i32, ptr, i32, ptr)");
+    char *c = tmp(f);
+    emit(f,
+         "%s = call i64 @tandem_class_new(ptr @%s, i64 %s, i32 %d, ptr %s, i32 %d, ptr %s)",
+         c, msg_const(g, cls->name), parent_val, cls->fields.len,
+         field_names ? field_names : "null", cls->statics.len,
+         static_names ? static_names : "null");
+
+    declare(g, "tandem_class_add_method", "void (i64, ptr, i64, i32)");
+    for (int i = 0; i < cls->methods.len; i++) {
+        FnNode *fn = cls->methods.data[i];
+        if (fn->isAbstract) continue;
+        Val m = make_closure(g, f, fn);
+        int kind = fn->isStatic ? 1 : fn->isGetter ? 2 : fn->isSetter ? 3 : 0;
+        emit(f, "call void @tandem_class_add_method(i64 %s, ptr @%s, i64 %s, i32 %d)", c,
+             msg_const(g, fn->name), m.reg, kind);
+    }
+
+    Val ctor = make_closure(g, f, cls->ctorFn);
+    declare(g, "tandem_class_set_ctor", "void (i64, i64)");
+    emit(f, "call void @tandem_class_set_ctor(i64 %s, i64 %s)", c, ctor.reg);
+
+    Val field_init = make_closure(g, f, cls->fieldInitFn);
+    declare(g, "tandem_class_set_field_init", "void (i64, i64)");
+    emit(f, "call void @tandem_class_set_field_init(i64 %s, i64 %s)", c, field_init.reg);
+
+    declare(g, "tandem_class_add_interface", "void (i64, i32)");
+    for (int i = 0; i < cls->ifaces.len; i++)
+        emit(f, "call void @tandem_class_add_interface(i64 %s, i32 %d)", c,
+             cls->ifaces.data[i]->id);
+
+    declare_storage(g, f, cls->sym);
+    Val cv = {c, REP_I64};
+    store_sym(g, f, cls->sym, cv, cls->line, cls->col);
+    emit(f, "store i64 %s, ptr @cls_%d, align 8", c, cls->classId);
+
+    if (cls->statics.len) {
+        make_closure(g, f, cls->staticInitFn);
+        char *r = tmp(f);
+        emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 0, %s)", r,
+             cls->staticInitFn->info->id, c, undef6());
+    }
+}
+
+// ---- statements ----------------------------------------------------------
+
+static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body) {
+    // Storage for declarations, then hoisted closures and classes, then the
+    // statements.
+    for (int i = 0; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind == N_DECL && st->as.decl.sym) declare_storage(g, f, st->as.decl.sym);
+        if (st->kind == N_FN_DECL && st->as.fnDecl.fn->sym)
+            declare_storage(g, f, st->as.fnDecl.fn->sym);
+        if (st->kind == N_CLASS_DECL && st->as.classDecl.cls->sym)
+            declare_storage(g, f, st->as.classDecl.cls->sym);
+    }
+    for (int i = 0; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind != N_FN_DECL) continue;
+        Sym *sym = st->as.fnDecl.fn->sym;
+        declare_storage(g, f, sym);
+        Val value = make_closure(g, f, st->as.fnDecl.fn);
+        store_sym(g, f, sym, value, st->line, st->col);
+    }
+    for (int i = 0; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind == N_CLASS_DECL) emit_class(g, f, st->as.classDecl.cls);
+    }
+    for (int i = 0; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind == N_FN_DECL || st->kind == N_CLASS_DECL ||
+            st->kind == N_IFACE_DECL)
+            continue;
+        emit_stmt(g, f, st);
+    }
+}
+
+static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
+    Sym *sym = st->as.forOf.sym;
+    Val iter = emit_expr(g, f, st->as.forOf.iter);
+    Ty *ity = st->as.forOf.iter->t ? st->as.forOf.iter->t : T_unknown;
+    char *cond = label(f, "ofcond");
+    char *body = label(f, "ofbody");
+    char *step = label(f, "ofstep");
+    char *exit = label(f, "ofexit");
+
+    if (ity->k == TY_ARRAY) {
+        declare_storage(g, f, sym);
+        char *arr = as_ptr(f, box(f, iter));
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+        char *len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        char *data_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+        char *data = tmp(f);
+        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+        char *idx = alloca_(f, "i64", str_fmt("of%d", sym->id));
+        emit(f, "store i64 0, ptr %s, align 8", idx);
+        br(f, cond);
+        label_line(f, cond);
+        char *i = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", i, idx);
+        char *len64 = tmp(f);
+        emit(f, "%s = zext i32 %s to i64", len64, len);
+        char *more = tmp(f);
+        emit(f, "%s = icmp ult i64 %s, %s", more, i, len64);
+        cond_br(f, more, body, exit);
+        label_line(f, body);
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+        char *item = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+        Val item_val = {item, REP_I64};
+
+        // bind the loop variable
+        Val value = item_val;
+        if (st->as.forOf.ann) {
+            Node chk;
+            memset(&chk, 0, sizeof chk);
+            chk.kind = N_CHECK;
+            chk.line = st->line;
+            chk.col = st->col;
+            chk.as.check.ann = st->as.forOf.ann;
+            chk.as.check.what = str_fmt("'%s'", st->as.forOf.name);
+            char *checked = emit_check(g, f, &chk, item);
+            value.reg = checked;
+        }
+        if (sym->captured) new_cell(g, f, sym, value);
+        else store_sym(g, f, sym, value, st->line, st->col);
+
+        vec_push(f->breakLabels, exit);
+        vec_push(f->continueLabels, step);
+        emit_stmt(g, f, st->as.forOf.body);
+        f->breakLabels.len--;
+        f->continueLabels.len--;
+        br(f, step);
+        label_line(f, step);
+        char *next = tmp(f);
+        emit(f, "%s = add i64 %s, 1", next, i);
+        emit(f, "store i64 %s, ptr %s, align 8", next, idx);
+        br(f, cond);
+        label_line(f, exit);
+        return;
+    }
+
+    // Generic iterator: arrays, strings and coroutines. The runtime sets the
+    // done flag when a step finds nothing, so step first and test after.
+    declare(g, "tandem_iter_begin", "i64 (i64, i32, i32)");
+    declare(g, "tandem_iter_done", "i1 (i64)");
+    declare(g, "tandem_iter_step", "i64 (i64)");
+    char *state = tmp(f);
+    emit(f, "%s = call i64 @tandem_iter_begin(i64 %s, i32 %d, i32 %d)", state,
+         box(f, iter), st->line, st->col);
+    declare_storage(g, f, sym);
+    br(f, cond);
+    label_line(f, cond);
+    char *item = tmp(f);
+    emit(f, "%s = call i64 @tandem_iter_step(i64 %s)", item, state);
+    char *done = tmp(f);
+    emit(f, "%s = call i1 @tandem_iter_done(i64 %s)", done, state);
+    cond_br(f, done, exit, body);
+    label_line(f, body);
+
+    Val value = {item, REP_I64};
+    if (st->as.forOf.ann) {
+        Node chk;
+        memset(&chk, 0, sizeof chk);
+        chk.kind = N_CHECK;
+        chk.line = st->line;
+        chk.col = st->col;
+        chk.as.check.ann = st->as.forOf.ann;
+        chk.as.check.what = str_fmt("'%s'", st->as.forOf.name);
+        value.reg = emit_check(g, f, &chk, item);
+    }
+    if (sym->captured) new_cell(g, f, sym, value);
+    else store_sym(g, f, sym, value, st->line, st->col);
+
+    vec_push(f->breakLabels, exit);
+    vec_push(f->continueLabels, cond);
+    emit_stmt(g, f, st->as.forOf.body);
+    f->breakLabels.len--;
+    f->continueLabels.len--;
+    br(f, cond);
+    label_line(f, exit);
+}
+
+static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
+    if (f->terminated) return;
+    switch (st->kind) {
+        case N_EMPTY:
+            return;
+        case N_EXPR_STMT:
+            emit_expr(g, f, st->as.exprStmt.expr);
+            return;
+        case N_DECL: {
+            Sym *sym = st->as.decl.sym;
+            declare_storage(g, f, sym);
+            if (st->as.decl.init) {
+                Val value = emit_expr(g, f, st->as.decl.init);
+                // Captured variables keep the cell created up front, so
+                // closures that captured it before this point see the
+                // initialised value.
+                store_sym(g, f, sym, value, st->line, st->col);
+            }
+            return;
+        }
+        case N_FN_DECL:
+        case N_CLASS_DECL:
+        case N_IFACE_DECL:
+            return;
+        case N_BLOCK:
+            emit_stmts(g, f, &st->as.block.items);
+            return;
+        case N_IF: {
+            char *then = label(f, "then");
+            char *els = label(f, "else");
+            char *end = label(f, "endif");
+            char *cond = emit_cond(g, f, st->as.ifs.cond);
+            cond_br(f, cond, then, st->as.ifs.els ? els : end);
+            label_line(f, then);
+            emit_stmt(g, f, st->as.ifs.then);
+            br(f, end);
+            if (st->as.ifs.els) {
+                label_line(f, els);
+                emit_stmt(g, f, st->as.ifs.els);
+                br(f, end);
+            }
+            label_line(f, end);
+            return;
+        }
+        case N_WHILE: {
+            char *loop = label(f, "loop");
+            char *body = label(f, "body");
+            char *exit = label(f, "exit");
+            br(f, loop);
+            label_line(f, loop);
+            char *cond = emit_cond(g, f, st->as.whileLoop.cond);
+            cond_br(f, cond, body, exit);
+            label_line(f, body);
+            vec_push(f->breakLabels, exit);
+            vec_push(f->continueLabels, loop);
+            emit_stmt(g, f, st->as.whileLoop.body);
+            f->breakLabels.len--;
+            f->continueLabels.len--;
+            br(f, loop);
+            label_line(f, exit);
+            return;
+        }
+        case N_DO_WHILE: {
+            char *body = label(f, "dobody");
+            char *test = label(f, "dotest");
+            char *exit = label(f, "doexit");
+            br(f, body);
+            label_line(f, body);
+            vec_push(f->breakLabels, exit);
+            vec_push(f->continueLabels, test);
+            emit_stmt(g, f, st->as.doWhile.body);
+            f->breakLabels.len--;
+            f->continueLabels.len--;
+            br(f, test);
+            label_line(f, test);
+            char *cond = emit_cond(g, f, st->as.doWhile.cond);
+            cond_br(f, cond, body, exit);
+            label_line(f, exit);
+            return;
+        }
+        case N_FOR: {
+            char *cond = label(f, "forcond");
+            char *body = label(f, "forbody");
+            char *step = label(f, "forstep");
+            char *exit = label(f, "forexit");
+            Sym *loop_sym = NULL;
+            if (st->as.forLoop.init) {
+                Node *init = st->as.forLoop.init;
+                if (init->kind == N_DECL && init->as.decl.sym) {
+                    loop_sym = init->as.decl.sym;
+                    declare_storage(g, f, loop_sym);
+                }
+                emit_stmt(g, f, init);
+            }
+            br(f, cond);
+            label_line(f, cond);
+            if (st->as.forLoop.cond) {
+                char *c = emit_cond(g, f, st->as.forLoop.cond);
+                cond_br(f, c, body, exit);
+            } else {
+                br(f, body);
+            }
+            label_line(f, body);
+            vec_push(f->breakLabels, exit);
+            vec_push(f->continueLabels, step);
+            emit_stmt(g, f, st->as.forLoop.body);
+            f->breakLabels.len--;
+            f->continueLabels.len--;
+            br(f, step);
+            label_line(f, step);
+            // A fresh binding for the update, so closures created in the body
+            // keep the value their iteration started with.
+            if (loop_sym && loop_sym->captured) {
+                Val current = read_sym(g, f, loop_sym);
+                new_cell(g, f, loop_sym, current);
+            }
+            if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
+            br(f, cond);
+            label_line(f, exit);
+            return;
+        }
+        case N_FOR_OF:
+            emit_for_of(g, f, st);
+            return;
+        case N_RETURN:
+            if (st->as.ret.arg) {
+                Val v = emit_expr(g, f, st->as.ret.arg);
+                ret(f, box(f, v));
+            } else {
+                ret(f, u64s(V_UNDEF));
+            }
+            return;
+        case N_BREAK:
+            br(f, f->breakLabels.data[f->breakLabels.len - 1]);
+            return;
+        case N_CONTINUE:
+            br(f, f->continueLabels.data[f->continueLabels.len - 1]);
+            return;
+        default:
+            return;
+    }
+}
+
+static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
+    DEPTH_GUARD(st->line, st->col);
+    emit_stmt_inner(g, f, st);
+    DEPTH_LEAVE();
+}
+
+// ---- expressions ---------------------------------------------------------
+
+static void type_error(IRGen *g, FnEmitter *f, Node *e, const char *boxed) {
+    int index = ann_table_intern(&g->a->anns, e->as.check.ann);
+    declare(g, "tandem_type_error", "void (ptr, i64, i32, i32, i32)");
+    emit(f, "call void @tandem_type_error(ptr @%s, i64 %s, i32 %d, i32 %d, i32 %d)",
+         msg_const(g, e->as.check.what), boxed, index, e->line, e->col);
+}
+
+static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
+    TypeAnn *ann = e->as.check.ann;
+    if (ann->kind == ANN_PRIM && ann->as.prim == PRIM_NUMBER) {
+        char *ok = label(f, "numok");
+        char *bad = label(f, "numbad");
+        char *hi = tmp(f);
+        emit(f, "%s = lshr i64 %s, 48", hi, boxed);
+        char *sub = tmp(f);
+        emit(f, "%s = add i64 %s, %s", sub, hi, u64s(0 - TAG_IMM));
+        char *is_num = tmp(f);
+        emit(f, "%s = icmp ugt i64 %s, 1", is_num, sub);
+        cond_br(f, is_num, ok, bad);
+        label_line(f, bad);
+        type_error(g, f, e, boxed);
+        unreachable_(f);
+        label_line(f, ok);
+        return boxed;
+    }
+
+    int index = ann_table_intern(&g->a->anns, ann);
+    char *ok = label(f, "chkok");
+    char *bad = label(f, "chkbad");
+    declare(g, "tandem_is", "i1 (i64, i32)");
+    char *pass = tmp(f);
+    emit(f, "%s = call i1 @tandem_is(i64 %s, i32 %d)", pass, boxed, index);
+    cond_br(f, pass, ok, bad);
+    label_line(f, bad);
+    type_error(g, f, e, boxed);
+    unreachable_(f);
+    label_line(f, ok);
+    return boxed;
+}
+
+static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
+    NodeVec *elements = &e->as.block.items;
+    declare(g, "tandem_array_new", "i64 (i64)");
+    bool has_spread = false;
+    for (int i = 0; i < elements->len; i++) {
+        if (elements->data[i]->kind == N_SPREAD) has_spread = true;
+    }
+    char *arr = tmp(f);
+    int cap = elements->len > 4 ? elements->len : 4;
+    emit(f, "%s = call i64 @tandem_array_new(i64 %d)", arr, cap);
+
+    if (has_spread) {
+        declare(g, "tandem_array_push", "void (i64, i64)");
+        declare(g, "tandem_iter_begin", "i64 (i64, i32, i32)");
+        declare(g, "tandem_iter_done", "i1 (i64)");
+        declare(g, "tandem_iter_step", "i64 (i64)");
+        for (int i = 0; i < elements->len; i++) {
+            Node *el = elements->data[i];
+            if (el->kind != N_SPREAD) {
+                Val v = emit_expr(g, f, el);
+                emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", arr, box(f, v));
+                continue;
+            }
+            Val src = emit_expr(g, f, el->as.spread.arg);
+            char *state = tmp(f);
+            emit(f, "%s = call i64 @tandem_iter_begin(i64 %s, i32 %d, i32 %d)", state,
+                 box(f, src), el->line, el->col);
+            char *loop = label(f, "spread");
+            char *body = label(f, "spreadbody");
+            char *done = label(f, "spreaddone");
+            br(f, loop);
+            label_line(f, loop);
+            char *item = tmp(f);
+            emit(f, "%s = call i64 @tandem_iter_step(i64 %s)", item, state);
+            char *d = tmp(f);
+            emit(f, "%s = call i1 @tandem_iter_done(i64 %s)", d, state);
+            cond_br(f, d, done, body);
+            label_line(f, body);
+            emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", arr, item);
+            br(f, loop);
+            label_line(f, done);
+        }
+        Val out = {arr, REP_I64};
+        return out;
+    }
+
+    char *obj = tmp(f);
+    emit(f, "%s = inttoptr i64 %s to ptr", obj, ptr_of(f, arr));
+    char *data_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, obj, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    for (int i = 0; i < elements->len; i++) {
+        Val value = emit_expr(g, f, elements->data[i]);
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %d", slot, data, i);
+        emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+    }
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, obj, OFF_ARR_LEN);
+    emit(f, "store i32 %d, ptr %s, align 4", elements->len, len_slot);
+    Val out = {arr, REP_I64};
+    return out;
+}
+
+typedef struct {
+    char *ptr;
+    char *argc;
+} Argv;
+
+static Argv emit_argv(IRGen *g, FnEmitter *f, NodeVec *args) {
+    bool has_spread = false;
+    for (int i = 0; i < args->len; i++) {
+        if (args->data[i]->kind == N_SPREAD) has_spread = true;
+    }
+    Argv out;
+    if (!has_spread) {
+        char *scr = scratch(f, args->len);
+        for (int i = 0; i < args->len; i++) {
+            Val v = emit_expr(g, f, args->data[i]);
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i64, ptr %s, i64 %d", slot, scr, i);
+            emit(f, "store i64 %s, ptr %s, align 8", box(f, v), slot);
+        }
+        out.ptr = scr;
+        out.argc = str_fmt("%d", args->len);
+        return out;
+    }
+
+    // Dynamic argument list: build a temporary array, then use its storage.
+    declare(g, "tandem_array_new", "i64 (i64)");
+    declare(g, "tandem_array_push", "void (i64, i64)");
+    declare(g, "tandem_iter_begin", "i64 (i64, i32, i32)");
+    declare(g, "tandem_iter_done", "i1 (i64)");
+    declare(g, "tandem_iter_step", "i64 (i64)");
+    int cap = args->len * 2 > 8 ? args->len * 2 : 8;
+    char *arr = tmp(f);
+    emit(f, "%s = call i64 @tandem_array_new(i64 %d)", arr, cap);
+    for (int i = 0; i < args->len; i++) {
+        Node *arg = args->data[i];
+        if (arg->kind != N_SPREAD) {
+            Val v = emit_expr(g, f, arg);
+            emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", arr, box(f, v));
+            continue;
+        }
+        Val src = emit_expr(g, f, arg->as.spread.arg);
+        char *state = tmp(f);
+        emit(f, "%s = call i64 @tandem_iter_begin(i64 %s, i32 %d, i32 %d)", state,
+             box(f, src), arg->line, arg->col);
+        char *loop = label(f, "spread");
+        char *body = label(f, "spreadbody");
+        char *done = label(f, "spreaddone");
+        br(f, loop);
+        label_line(f, loop);
+        char *item = tmp(f);
+        emit(f, "%s = call i64 @tandem_iter_step(i64 %s)", item, state);
+        char *d = tmp(f);
+        emit(f, "%s = call i1 @tandem_iter_done(i64 %s)", d, state);
+        cond_br(f, d, done, body);
+        label_line(f, body);
+        emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", arr, item);
+        br(f, loop);
+        label_line(f, done);
+    }
+    char *obj = tmp(f);
+    emit(f, "%s = inttoptr i64 %s to ptr", obj, ptr_of(f, arr));
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, obj, OFF_ARR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+    char *data_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, obj, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    out.ptr = data;
+    out.argc = len;
+    return out;
+}
+
+// A direct call to a function the compiler can see. `self` is the closure for
+// plain functions and the receiver for class methods; `argvals` are boxed.
+static char *emit_call_values(IRGen *g, FnEmitter *f, FnNode *fn, const char *self,
+                              char **argvals, int argc, bool method_self) {
+    FnInfo *info = fn->info;
+    char *v = tmp(f);
+    if (info->isMem) {
+        int slots = argc > 0 ? argc : 1;
+        char *scr = scratch(f, slots);
+        for (int i = 0; i < argc; i++) {
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i64, ptr %s, i64 %d", slot, scr, i);
+            emit(f, "store i64 %s, ptr %s, align 8", argvals[i], slot);
+        }
+        emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 %d, ptr %s)", v, info->id, self,
+             argc, scr);
+        return v;
+    }
+    char *vals[6];
+    for (int i = 0; i < 6; i++) vals[i] = i < argc ? argvals[i] : u64s(V_UNDEF);
+    Buf joined;
+    buf_init(&joined);
+    for (int i = 0; i < 6; i++) {
+        if (i) buf_str(&joined, ", ");
+        buf_printf(&joined, "i64 %s", vals[i]);
+    }
+    if (fn->isGenerator || fn->isAsync) {
+        // Generators and async functions run on their own stack. A method's
+        // closure lives in its class's method table, so look it up there.
+        const char *plain = fn->isGenerator ? "tandem_coro_new" : "tandem_async_new";
+        const char *method = fn->isGenerator ? "tandem_coro_newm" : "tandem_async_newm";
+        if (method_self) {
+            declare(g, "tandem_obj_method", "i64 (i64, ptr)");
+            char *fnv = tmp(f);
+            emit(f, "%s = call i64 @tandem_obj_method(i64 %s, ptr @%s)", fnv, self,
+                 msg_const(g, fn->name ? fn->name : ""));
+            declare(g, method, "i64 (i64, i64, i32, i64, i64, i64, i64, i64, i64)");
+            emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, %s)", v, method, self, fnv,
+                 argc, joined.data);
+        } else {
+            declare(g, plain, "i64 (i64, i32, i64, i64, i64, i64, i64, i64)");
+            emit(f, "%s = call i64 @%s(i64 %s, i32 %d, %s)", v, plain, self, argc,
+                 joined.data);
+        }
+    } else {
+        emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 %d, %s)", v, info->id, self, argc,
+             joined.data);
+    }
+    free(joined.data);
+    return v;
+}
+
+static char *emit_direct_call(IRGen *g, FnEmitter *f, FnNode *fn, const char *self,
+                              NodeVec *args, bool method_self) {
+    if (fn->info->isMem) {
+        Argv argv = emit_argv(g, f, args);
+        char *v = tmp(f);
+        emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 %s, ptr %s)", v, fn->info->id, self,
+             argv.argc, argv.ptr);
+        return v;
+    }
+    int argc = args->len > 6 ? 6 : args->len;
+    char *vals[6];
+    for (int i = 0; i < argc; i++) {
+        Val v = emit_expr(g, f, args->data[i]);
+        vals[i] = box(f, v);
+    }
+    return emit_call_values(g, f, fn, self, vals, argc, method_self);
+}
+
+static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
+    NodeVec *args = &e->as.call.args;
+    bool has_spread = false;
+    for (int i = 0; i < args->len; i++) {
+        if (args->data[i]->kind == N_SPREAD) has_spread = true;
+    }
+
+    if (e->as.call.methodId) {
+        Node *callee = e->as.call.callee;
+        Val recv_val = emit_expr(g, f, callee->as.member.object);
+        char *recv = box(f, recv_val);
+        const MethodInfo *info = method_by_id(e->as.call.methodId);
+        MethodFamily family = info ? info->family : FAM_HOST;
+        if (family != FAM_PROMISE && !has_spread && args->len <= 6) {
+            // Direct call into the method family: no argv array, no dispatch.
+            char *vals[6];
+            for (int i = 0; i < args->len; i++) {
+                Val v = emit_expr(g, f, args->data[i]);
+                vals[i] = box(f, v);
+            }
+            for (int i = args->len; i < 6; i++) vals[i] = u64s(V_UNDEF);
+            const char *name = family == FAM_STR    ? "tandem_str_method"
+                               : family == FAM_ARR  ? "tandem_arr_method"
+                               : family == FAM_HOST ? "tandem_host_method"
+                               : family == FAM_CORO ? "tandem_coro_method"
+                               : family == FAM_NUM  ? "tandem_num_method"
+                                                    : "tandem_bool_method";
+            declare(g, name, "i64 (i32, i64, i32, i64, i64, i64, i64, i64, i64)");
+            Buf joined;
+            buf_init(&joined);
+            for (int i = 0; i < 6; i++) {
+                if (i) buf_str(&joined, ", ");
+                buf_printf(&joined, "i64 %s", vals[i]);
+            }
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @%s(i32 %d, i64 %s, i32 %d, %s)", v, name,
+                 e->as.call.methodId, recv, args->len, joined.data);
+            free(joined.data);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        Argv argv = emit_argv(g, f, args);
+        declare(g, "tandem_method_call", "i64 (i32, i64, i32, ptr, i32, i32)");
+        char *v = tmp(f);
+        emit(f, "%s = call i64 @tandem_method_call(i32 %d, i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)",
+             v, e->as.call.methodId, recv, argv.argc, argv.ptr, e->line, e->col);
+        Val out = {v, REP_I64};
+        return out;
+    }
+
+    if (e->as.call.builtinId && !has_spread && args->len <= 6) {
+        static const char *const NAMES[] = {"print", "println", "delay", "assert",
+                                            "number", "string", "boolean"};
+        const char *fn_name = str_fmt("tandem_b_%s", NAMES[e->as.call.builtinId - 1]);
+        declare(g, fn_name, "i64 (i64, i32, i64, i64, i64, i64, i64, i64)");
+        char *vals[6];
+        for (int i = 0; i < args->len; i++) {
+            Val v = emit_expr(g, f, args->data[i]);
+            vals[i] = box(f, v);
+        }
+        for (int i = args->len; i < 6; i++) vals[i] = u64s(V_UNDEF);
+        Buf joined;
+        buf_init(&joined);
+        for (int i = 0; i < 6; i++) {
+            if (i) buf_str(&joined, ", ");
+            buf_printf(&joined, "i64 %s", vals[i]);
+        }
+        char *v = tmp(f);
+        emit(f, "%s = call i64 @%s(i64 %s, i32 %d, %s)", v, fn_name, u64s(V_UNDEF),
+             args->len, joined.data);
+        free(joined.data);
+        Val out = {v, REP_I64};
+        return out;
+    }
+
+    bool virtual_call = false;
+    if (e->as.call.target && e->as.call.methodSelf &&
+        e->as.call.callee->kind == N_MEMBER) {
+        Node *recv_node = e->as.call.callee->as.member.object;
+        MemberKind mk = e->as.call.callee->as.member.memberKind;
+        bool through_super = recv_node->kind == N_THIS && recv_node->as.thisExpr.isSuper;
+        if (!through_super && mk != MK_STATIC_METHOD &&
+            (mk == MK_ABSTRACT || e->as.call.target->overridden))
+            virtual_call = true;
+    }
+    if (virtual_call) {
+        // The receiver's real class decides which implementation runs.
+        Val recv = emit_expr(g, f, e->as.call.callee->as.member.object);
+        Argv argv = emit_argv(g, f, args);
+        declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
+        char *v = tmp(f);
+        emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
+             v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop), argv.argc,
+             argv.ptr, e->line, e->col);
+        Val out = {v, REP_I64};
+        return out;
+    }
+
+    if (e->as.call.target && !has_spread) {
+        FnNode *fn = e->as.call.target;
+        char *self;
+        if (e->as.call.methodSelf) {
+            Val recv = emit_expr(g, f, e->as.call.callee->as.member.object);
+            self = box(f, recv);
+        } else {
+            Val callee_val = emit_expr(g, f, e->as.call.callee);
+            self = box(f, callee_val);
+        }
+        char *v = emit_direct_call(g, f, fn, self, args, e->as.call.methodSelf);
+        Val out = {v, REP_I64};
+        return out;
+    }
+
+    if (e->as.call.callee->kind == N_MEMBER) {
+        // A method call the compiler could not resolve: ask the receiver.
+        Val recv = emit_expr(g, f, e->as.call.callee->as.member.object);
+        Argv argv = emit_argv(g, f, args);
+        declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
+        char *v = tmp(f);
+        emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
+             v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop), argv.argc,
+             argv.ptr, e->line, e->col);
+        Val out = {v, REP_I64};
+        return out;
+    }
+
+    Val callee_val = emit_expr(g, f, e->as.call.callee);
+    char *callee = box(f, callee_val);
+    Argv argv = emit_argv(g, f, args);
+    declare(g, "tandem_call", "i64 (i64, i32, ptr, i32, i32)");
+    char *v = tmp(f);
+    emit(f, "%s = call i64 @tandem_call(i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)", v,
+         callee, argv.argc, argv.ptr, e->line, e->col);
+    Val out = {v, REP_I64};
+    return out;
+}
+
+// Bounds-checked array read, inlined for arrays the compiler can see.
+static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
+    char *arr = as_ptr(f, boxed);
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+    char *data_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+
+    Val index_val = emit_expr(g, f, e->as.index.index);
+    char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
+    char *entry_block = f->current;
+    char *i = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", i, index);
+    char *len64 = tmp(f);
+    emit(f, "%s = zext i32 %s to i64", len64, len);
+    char *in_range = tmp(f);
+    emit(f, "%s = icmp ult i64 %s, %s", in_range, i, len64);
+    char *as_double = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", as_double, i);
+    char *exact = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
+    char *non_negative = tmp(f);
+    emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
+    char *ok1 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok1, in_range, exact);
+    char *ok = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok, ok1, non_negative);
+
+    char *inside = label(f, "inbounds");
+    char *outside = label(f, "outofbounds");
+    cond_br(f, ok, inside, outside);
+    label_line(f, inside);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+    char *value = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", value, slot);
+    br(f, outside);
+    label_line(f, outside);
+    char *phi = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, value, inside,
+         u64s(V_UNDEF), entry_block);
+    Val out = {phi, REP_I64};
+    return out;
+}
+
+static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
+    Val obj_val = emit_expr(g, f, e->as.member.object);
+    char *obj = box(f, obj_val);
+    switch (e->as.member.memberKind) {
+        case MK_LENGTH: {
+            char *ptr = tmp(f);
+            emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, obj));
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr, OFF_STR_LEN);
+            char *len = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", len, slot);
+            char *out = tmp(f);
+            emit(f, "%s = uitofp i32 %s to double", out, len);
+            Val v = {out, REP_DOUBLE};
+            return v;
+        }
+        case MK_FIELD: {
+            char *ptr = tmp(f);
+            emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, obj));
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr,
+                 OFF_INST_FIELDS + 8 * e->as.member.fieldIndex);
+            char *v = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", v, slot);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        case MK_STATIC_FIELD: {
+            // The slot belongs to the class that declares the field, which is
+            // not necessarily the class it was read through.
+            Val owner = read_sym(g, f, e->as.member.owner->sym);
+            declare(g, "tandem_class_static_get", "i64 (i64, i32)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_class_static_get(i64 %s, i32 %d)", v,
+                 box(f, owner), e->as.member.fieldIndex);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        case MK_GETTER: {
+            Node *recv_node = e->as.member.object;
+            bool through_super =
+                recv_node->kind == N_THIS && recv_node->as.thisExpr.isSuper;
+            if (e->as.member.fn->overridden && !through_super) {
+                declare(g, "tandem_obj_get", "i64 (i64, ptr, i32, i32)");
+                char *v = tmp(f);
+                emit(f, "%s = call i64 @tandem_obj_get(i64 %s, ptr @%s, i32 %d, i32 %d)",
+                     v, obj, msg_const(g, e->as.member.prop), e->line, e->col);
+                Val out = {v, REP_I64};
+                return out;
+            }
+            FnNode *fn = e->as.member.fn;
+            char *v = emit_call_values(g, f, fn, obj, NULL, 0, true);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        case MK_METHOD:
+        case MK_STATIC_METHOD:
+        case MK_ABSTRACT: {
+            // A method used as a value: a bound method.
+            declare(g, "tandem_obj_bound", "i64 (i64, ptr)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_obj_bound(i64 %s, ptr @%s)", v, obj,
+                 msg_const(g, e->as.member.prop));
+            Val out = {v, REP_I64};
+            return out;
+        }
+        default:
+            break;
+    }
+    declare(g, "tandem_member_get", "i64 (i64, ptr, i32, i32)");
+    char *v = tmp(f);
+    emit(f, "%s = call i64 @tandem_member_get(i64 %s, ptr @%s, i32 %d, i32 %d)", v, obj,
+         msg_const(g, e->as.member.prop), e->line, e->col);
+    Val out = {v, REP_I64};
+    return out;
+}
+
+static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line,
+                       int col) {
+    if (target->kind == N_NAME) {
+        store_sym(g, f, target->as.name.sym, value, line, col);
+        return;
+    }
+    if (target->kind == N_INDEX) {
+        Val obj_val = emit_expr(g, f, target->as.index.object);
+        Val idx_val = emit_expr(g, f, target->as.index.index);
+        declare(g, "tandem_index_set", "void (i64, i64, i64, i32, i32)");
+        emit(f, "call void @tandem_index_set(i64 %s, i64 %s, i64 %s, i32 %d, i32 %d)",
+             box(f, obj_val), box(f, idx_val), box(f, value), line, col);
+        return;
+    }
+    Val obj_val = emit_expr(g, f, target->as.member.object);
+    char *obj = box(f, obj_val);
+    switch (target->as.member.memberKind) {
+        case MK_FIELD: {
+            char *ptr = tmp(f);
+            emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, obj));
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr,
+                 OFF_INST_FIELDS + 8 * target->as.member.fieldIndex);
+            emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+            return;
+        }
+        case MK_STATIC_FIELD: {
+            Val owner = read_sym(g, f, target->as.member.owner->sym);
+            declare(g, "tandem_class_static_set", "void (i64, i32, i64)");
+            emit(f, "call void @tandem_class_static_set(i64 %s, i32 %d, i64 %s)",
+                 box(f, owner), target->as.member.fieldIndex, box(f, value));
+            return;
+        }
+        case MK_SETTER: {
+            Node *recv_node = target->as.member.object;
+            bool through_super =
+                recv_node->kind == N_THIS && recv_node->as.thisExpr.isSuper;
+            if (target->as.member.fn->overridden && !through_super) {
+                declare(g, "tandem_obj_set", "void (i64, ptr, i64, i32, i32)");
+                emit(f, "call void @tandem_obj_set(i64 %s, ptr @%s, i64 %s, i32 %d, i32 %d)",
+                     obj, msg_const(g, target->as.member.prop), box(f, value), line,
+                     col);
+                return;
+            }
+            char *v = box(f, value);
+            emit_call_values(g, f, target->as.member.fn, obj, &v, 1, true);
+            return;
+        }
+        default:
+            break;
+    }
+    declare(g, "tandem_obj_set", "void (i64, ptr, i64, i32, i32)");
+    emit(f, "call void @tandem_obj_set(i64 %s, ptr @%s, i64 %s, i32 %d, i32 %d)", obj,
+         msg_const(g, target->as.member.prop), box(f, value), line, col);
+}
+
+static Val emit_unary(IRGen *g, FnEmitter *f, Node *e) {
+    if (e->as.unary.op == OP_INC || e->as.unary.op == OP_DEC)
+        return emit_update(g, f, e->as.unary.arg, e->as.unary.op, false, e->line, e->col);
+    if (e->as.unary.op == OP_NOT) {
+        char *c = emit_cond(g, f, e->as.unary.arg);
+        char *out = tmp(f);
+        emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, c, u64s(V_FALSE),
+             u64s(V_TRUE));
+        Val v = {out, REP_I64};
+        return v;
+    }
+    if (e->as.unary.op == OP_TYPEOF) {
+        Val arg = emit_expr(g, f, e->as.unary.arg);
+        declare(g, "tandem_typeof", "i64 (i64)");
+        char *out = tmp(f);
+        emit(f, "%s = call i64 @tandem_typeof(i64 %s)", out, box(f, arg));
+        Val v = {out, REP_I64};
+        return v;
+    }
+    Val arg = emit_expr(g, f, e->as.unary.arg);
+    char *d = unbox(g, f, arg, e->as.unary.arg->t, e->line, e->col);
+    char *out = tmp(f);
+    emit(f, "%s = fneg double %s", out, d);
+    Val v = {out, REP_DOUBLE};
+    return v;
+}
+
+static Val emit_update(IRGen *g, FnEmitter *f, Node *target, UnOp op, bool postfix,
+                       int line, int col) {
+    Val current = emit_expr(g, f, target);
+    char *d = unbox(g, f, current, target->t, line, col);
+    char *next = tmp(f);
+    emit(f, "%s = %s double %s, %s", next, op == OP_INC ? "fadd" : "fsub", d,
+         double_lit(1));
+    Val next_val = {next, REP_DOUBLE};
+    emit_store(g, f, target, next_val, line, col);
+    Val out = {postfix ? d : next, REP_DOUBLE};
+    return out;
+}
+
+static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {
+    Val left = emit_expr(g, f, e->as.logical.left);
+    char *left_block = f->current;
+    char *av = box(f, left);
+    char *rhs = label(f, "logicrhs");
+    char *end = label(f, "logicend");
+    char *cond = to_cond(g, f, e->as.logical.left, left);
+    if (e->as.logical.op == OP_AND) cond_br(f, cond, rhs, end);
+    else cond_br(f, cond, end, rhs);
+    label_line(f, rhs);
+    Val right = emit_expr(g, f, e->as.logical.right);
+    char *bv = box(f, right);
+    char *right_block = f->current;
+    br(f, end);
+    label_line(f, end);
+    char *phi = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, av, left_block, bv,
+         right_block);
+    Val out = {phi, REP_I64};
+    return out;
+}
+
+static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
+    char *cond = emit_cond(g, f, e->as.ternary.cond);
+    char *then = label(f, "ternthen");
+    char *els = label(f, "ternelse");
+    char *end = label(f, "ternend");
+    cond_br(f, cond, then, els);
+    label_line(f, then);
+    Val a = emit_expr(g, f, e->as.ternary.then);
+    char *av = box(f, a);
+    char *then_block = f->current;
+    br(f, end);
+    label_line(f, els);
+    Val b = emit_expr(g, f, e->as.ternary.els);
+    char *bv = box(f, b);
+    char *else_block = f->current;
+    br(f, end);
+    label_line(f, end);
+    char *phi = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, av, then_block, bv,
+         else_block);
+    Val out = {phi, REP_I64};
+    return out;
+}
+
+static char *is_number(FnEmitter *f, const char *boxed) {
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, boxed);
+    char *sub = tmp(f);
+    emit(f, "%s = add i64 %s, %s", sub, hi, u64s(0 - TAG_IMM));
+    char *out = tmp(f);
+    emit(f, "%s = icmp ugt i64 %s, 1", out, sub);
+    return out;
+}
+
+static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right,
+                       int line, int col) {
+    Val lv = emit_expr(g, f, left);
+    Val rv = emit_expr(g, f, right);
+    Ty *lt = left->t ? left->t : T_unknown;
+    Ty *rt = right->t ? right->t : T_unknown;
+
+    if (op == OP_ADD && (lt->k == TY_STRING || rt->k == TY_STRING)) {
+        declare(g, "tandem_str_concat", "i64 (i64, i64)");
+        char *out = tmp(f);
+        emit(f, "%s = call i64 @tandem_str_concat(i64 %s, i64 %s)", out, box(f, lv),
+             box(f, rv));
+        Val v = {out, REP_I64};
+        return v;
+    }
+
+    if (op == OP_EQ || op == OP_NE || op == OP_SEQ || op == OP_SNE) {
+        bool strict = op == OP_SEQ || op == OP_SNE;
+        char *eq;
+        if (lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
+            char *a = unbox(g, f, lv, lt, line, col);
+            char *b = unbox(g, f, rv, rt, line, col);
+            eq = tmp(f);
+            emit(f, "%s = fcmp oeq double %s, %s", eq, a, b);
+        } else if (lt->k == TY_STRING && rt->k == TY_STRING) {
+            declare(g, "tandem_str_eq", "i1 (i64, i64)");
+            eq = tmp(f);
+            emit(f, "%s = call i1 @tandem_str_eq(i64 %s, i64 %s)", eq, box(f, lv),
+                 box(f, rv));
+        } else if (strict && (lt->k == TY_BOOLEAN || lt->k == TY_NULL ||
+                              lt->k == TY_UNDEFINED) &&
+                   lt->k == rt->k) {
+            eq = tmp(f);
+            emit(f, "%s = icmp eq i64 %s, %s", eq, box(f, lv), box(f, rv));
+        } else {
+            const char *name = strict ? "tandem_strict_eq" : "tandem_loose_eq";
+            declare(g, name, "i1 (i64, i64)");
+            eq = tmp(f);
+            emit(f, "%s = call i1 @%s(i64 %s, i64 %s)", eq, name, box(f, lv),
+                 box(f, rv));
+        }
+        bool neg = op == OP_NE || op == OP_SNE;
+        char *out = tmp(f);
+        emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, eq,
+             u64s(neg ? V_FALSE : V_TRUE), u64s(neg ? V_TRUE : V_FALSE));
+        Val v = {out, REP_I64};
+        return v;
+    }
+
+    bool arithmetic = op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV ||
+                      op == OP_MOD;
+    bool comparison = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE;
+
+    if ((arithmetic || comparison) && lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
+        char *a = unbox(g, f, lv, lt, line, col);
+        char *b = unbox(g, f, rv, rt, line, col);
+        if (arithmetic) {
+            char *out = tmp(f);
+            const char *inst = op == OP_ADD   ? "fadd"
+                               : op == OP_SUB ? "fsub"
+                               : op == OP_MUL ? "fmul"
+                               : op == OP_DIV ? "fdiv"
+                                              : "frem";
+            emit(f, "%s = %s double %s, %s", out, inst, a, b);
+            Val v = {out, REP_DOUBLE};
+            return v;
+        }
+        char *out = tmp(f);
+        const char *pred = op == OP_LT   ? "olt"
+                           : op == OP_GT ? "ogt"
+                           : op == OP_LE ? "ole"
+                                         : "oge";
+        emit(f, "%s = fcmp %s double %s, %s", out, pred, a, b);
+        char *boxed = tmp(f);
+        emit(f, "%s = select i1 %s, i64 %s, i64 %s", boxed, out, u64s(V_TRUE),
+             u64s(V_FALSE));
+        Val v = {boxed, REP_I64};
+        return v;
+    }
+
+    if (comparison && lt->k == TY_STRING && rt->k == TY_STRING) {
+        const char *name = op == OP_LT   ? "tandem_lt"
+                           : op == OP_GT ? "tandem_gt"
+                           : op == OP_LE ? "tandem_le"
+                                         : "tandem_ge";
+        declare(g, name, "i64 (i64, i64, i32, i32)");
+        char *out = tmp(f);
+        emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, i32 %d)", out, name,
+             box(f, lv), box(f, rv), line, col);
+        Val v = {out, REP_I64};
+        return v;
+    }
+
+    // Unknown operand types: check inline, fall back to the runtime.
+    const char *slow = op == OP_ADD   ? "tandem_add"
+                       : op == OP_SUB ? "tandem_sub"
+                       : op == OP_MUL ? "tandem_mul"
+                       : op == OP_DIV ? "tandem_div"
+                       : op == OP_MOD ? "tandem_mod"
+                       : op == OP_LT  ? "tandem_lt"
+                       : op == OP_GT  ? "tandem_gt"
+                       : op == OP_LE  ? "tandem_le"
+                                      : "tandem_ge";
+    declare(g, slow, "i64 (i64, i64, i32, i32)");
+    char *a = box(f, lv);
+    char *b = box(f, rv);
+    char *fast = label(f, "fast");
+    char *slow_label = label(f, "slow");
+    char *end = label(f, "binend");
+    char *a_num = is_number(f, a);
+    char *b_num = is_number(f, b);
+    char *both = tmp(f);
+    emit(f, "%s = and i1 %s, %s", both, a_num, b_num);
+    cond_br(f, both, fast, slow_label);
+
+    label_line(f, fast);
+    char *ad = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", ad, a);
+    char *bd = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", bd, b);
+    char *fast_boxed;
+    if (arithmetic) {
+        const char *inst = op == OP_ADD   ? "fadd"
+                           : op == OP_SUB ? "fsub"
+                           : op == OP_MUL ? "fmul"
+                           : op == OP_DIV ? "fdiv"
+                                          : "frem";
+        char *out = tmp(f);
+        emit(f, "%s = %s double %s, %s", out, inst, ad, bd);
+        fast_boxed = tmp(f);
+        emit(f, "%s = bitcast double %s to i64", fast_boxed, out);
+    } else {
+        const char *pred = op == OP_LT   ? "olt"
+                           : op == OP_GT ? "ogt"
+                           : op == OP_LE ? "ole"
+                                         : "oge";
+        char *cmp = tmp(f);
+        emit(f, "%s = fcmp %s double %s, %s", cmp, pred, ad, bd);
+        fast_boxed = tmp(f);
+        emit(f, "%s = select i1 %s, i64 %s, i64 %s", fast_boxed, cmp, u64s(V_TRUE),
+             u64s(V_FALSE));
+    }
+    br(f, end);
+
+    label_line(f, slow_label);
+    char *slow_val = tmp(f);
+    emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, i32 %d)", slow_val, slow, a, b,
+         line, col);
+    br(f, end);
+
+    label_line(f, end);
+    char *phi = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, fast_boxed, fast, slow_val,
+         slow_label);
+    Val v = {phi, REP_I64};
+    return v;
+}
+
+// ---- conditions ----------------------------------------------------------
+
+static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v) {
+    Ty *t = e->t ? e->t : T_unknown;
+    switch (t->k) {
+        case TY_BOOLEAN: {
+            char *out = tmp(f);
+            emit(f, "%s = icmp eq i64 %s, %s", out, box(f, v), u64s(V_TRUE));
+            return out;
+        }
+        case TY_NUMBER: {
+            char *d = unbox(g, f, v, t, e->line, e->col);
+            char *out = tmp(f);
+            emit(f, "%s = fcmp une double %s, %s", out, d, double_lit(0));
+            return out;
+        }
+        case TY_STRING: {
+            char *ptr = tmp(f);
+            emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, box(f, v)));
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr, OFF_STR_LEN);
+            char *len = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", len, slot);
+            char *out = tmp(f);
+            emit(f, "%s = icmp ne i32 %s, 0", out, len);
+            return out;
+        }
+        case TY_ARRAY:
+        case TY_COROUTINE:
+        case TY_PROMISE:
+        case TY_FN:
+        case TY_OBJECT:
+        case TY_CLASS:
+        case TY_INTERFACE:
+            return arena_strdup("true");
+        default: {
+            declare(g, "tandem_truthy", "i1 (i64)");
+            char *out = tmp(f);
+            emit(f, "%s = call i1 @tandem_truthy(i64 %s)", out, box(f, v));
+            return out;
+        }
+    }
+}
+
+static char *emit_cond(IRGen *g, FnEmitter *f, Node *e) {
+    Val v = emit_expr(g, f, e);
+    return to_cond(g, f, e, v);
+}
+
+// ---- expressions ---------------------------------------------------------
+
+static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
+    switch (e->kind) {
+        case N_NUM: {
+            Val v = {double_lit(e->as.num.value), REP_DOUBLE};
+            return v;
+        }
+        case N_STR: {
+            Val v = {string_value(g, f, e->as.str.value, e->as.str.len), REP_I64};
+            return v;
+        }
+        case N_BOOL: {
+            Val v = {u64s(e->as.boolean.value ? V_TRUE : V_FALSE), REP_I64};
+            return v;
+        }
+        case N_NULL: {
+            Val v = {u64s(V_NULL), REP_I64};
+            return v;
+        }
+        case N_UNDEF: {
+            Val v = {u64s(V_UNDEF), REP_I64};
+            return v;
+        }
+        case N_NAME: {
+            Sym *sym = e->as.name.sym;
+            if (sym->kind == SYM_BUILTIN) {
+                declare(g, "tandem_builtin", "i64 (i32)");
+                char *v = tmp(f);
+                emit(f, "%s = call i64 @tandem_builtin(i32 %d)", v, sym->builtinId);
+                Val out = {v, REP_I64};
+                return out;
+            }
+            if (sym->kind == SYM_HOST) {
+                const HostInfo *h = host_info(sym->hostName);
+                Val out = {u64s(TAG_IMM | (uint64_t)(h ? h->id : 0)), REP_I64};
+                return out;
+            }
+            return read_sym(g, f, sym);
+        }
+        case N_FN:
+            return make_closure(g, f, e->as.fnExpr.fn);
+        case N_ARRAY:
+            return emit_array(g, f, e);
+        case N_CALL:
+            return emit_call(g, f, e);
+        case N_MEMBER:
+            return emit_member(g, f, e);
+        case N_INDEX: {
+            Val obj_val = emit_expr(g, f, e->as.index.object);
+            Ty *obj_ty = e->as.index.object->t ? e->as.index.object->t : T_unknown;
+            Ty *idx_ty = e->as.index.index->t ? e->as.index.index->t : T_unknown;
+            if (obj_ty->k == TY_STRING && idx_ty->k == TY_NUMBER) {
+                Val idx_val = emit_expr(g, f, e->as.index.index);
+                char *idx = unbox(g, f, idx_val, idx_ty, e->line, e->col);
+                declare(g, "tandem_str_char", "i64 (i64, double)");
+                char *v = tmp(f);
+                emit(f, "%s = call i64 @tandem_str_char(i64 %s, double %s)", v,
+                     box(f, obj_val), idx);
+                Val out = {v, REP_I64};
+                return out;
+            }
+            if (obj_ty->k == TY_ARRAY && idx_ty->k == TY_NUMBER)
+                return emit_array_read(g, f, box(f, obj_val), e);
+            char *obj = box(f, obj_val);
+            Val idx_val = emit_expr(g, f, e->as.index.index);
+            char *idx = box(f, idx_val);
+            declare(g, "tandem_index_get", "i64 (i64, i64, i32, i32)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_index_get(i64 %s, i64 %s, i32 %d, i32 %d)", v,
+                 obj, idx, e->line, e->col);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        case N_UNARY:
+            return emit_unary(g, f, e);
+        case N_POSTFIX:
+            return emit_update(g, f, e->as.postfix.arg, e->as.postfix.op, true, e->line,
+                               e->col);
+        case N_BINARY:
+            return emit_binary(g, f, e->as.binary.op, e->as.binary.left,
+                               e->as.binary.right, e->line, e->col);
+        case N_LOGICAL:
+            return emit_logical(g, f, e);
+        case N_TERNARY:
+            return emit_ternary(g, f, e);
+        case N_ASSIGN: {
+            // The analyser has already rewritten compound assignments so that
+            // `value` is `target op value`.
+            Val value = emit_expr(g, f, e->as.assign.value);
+            emit_store(g, f, e->as.assign.target, value, e->line, e->col);
+            return value;
+        }
+        case N_AWAIT: {
+            Val arg = emit_expr(g, f, e->as.awaitExpr.arg);
+            declare(g, "tandem_await", "i64 (i64, i32, i32)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_await(i64 %s, i32 %d, i32 %d)", v,
+                 box(f, arg), e->line, e->col);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        case N_YIELD: {
+            if (e->as.yieldExpr.delegate) {
+                Val inner = emit_expr(g, f, e->as.yieldExpr.arg);
+                declare(g, "tandem_yield_star", "i64 (i64, i32, i32)");
+                char *v = tmp(f);
+                emit(f, "%s = call i64 @tandem_yield_star(i64 %s, i32 %d, i32 %d)", v,
+                     box(f, inner), e->line, e->col);
+                Val out = {v, REP_I64};
+                return out;
+            }
+            char *value = u64s(V_UNDEF);
+            if (e->as.yieldExpr.arg) {
+                Val arg = emit_expr(g, f, e->as.yieldExpr.arg);
+                value = box(f, arg);
+            }
+            declare(g, "tandem_yield", "i64 (i64)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_yield(i64 %s)", v, value);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        case N_CHECK: {
+            Val inner = emit_expr(g, f, e->as.check.expr);
+            char *checked = emit_check(g, f, e, box(f, inner));
+            Val out = {checked, REP_I64};
+            return out;
+        }
+        case N_SPREAD:
+            return emit_expr(g, f, e->as.spread.arg);
+        case N_THIS: {
+            if (e->as.thisExpr.sym) return read_sym(g, f, e->as.thisExpr.sym);
+            Val out = {arena_strdup("%self"), REP_I64};
+            return out;
+        }
+        case N_NEW: {
+            bool has_spread = false;
+            for (int i = 0; i < e->as.newExpr.args.len; i++) {
+                if (e->as.newExpr.args.data[i]->kind == N_SPREAD) has_spread = true;
+            }
+            if (e->as.newExpr.cls && !e->as.newExpr.dynamic && !has_spread) {
+                ClassDecl *cls = e->as.newExpr.cls;
+                Val cv = read_sym(g, f, cls->sym);
+                char *c = box(f, cv);
+                declare(g, "tandem_inst_new", "i64 (i64)");
+                char *inst = tmp(f);
+                emit(f, "%s = call i64 @tandem_inst_new(i64 %s)", inst, c);
+                if (!cls->parent) {
+                    char *r = tmp(f);
+                    emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 0, %s)", r,
+                         cls->fieldInitFn->info->id, inst, undef6());
+                }
+                emit_direct_call(g, f, cls->ctorFn, inst, &e->as.newExpr.args, true);
+                Val out = {inst, REP_I64};
+                return out;
+            }
+            char *callee;
+            if (e->as.newExpr.cls) {
+                Val cv = read_sym(g, f, e->as.newExpr.cls->sym);
+                callee = box(f, cv);
+            } else {
+                Val cv = emit_expr(g, f, e->as.newExpr.callee);
+                callee = box(f, cv);
+            }
+            Argv argv = emit_argv(g, f, &e->as.newExpr.args);
+            declare(g, "tandem_new", "i64 (i64, i32, ptr, i32, i32)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_new(i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)", v,
+                 callee, argv.argc, argv.ptr, e->line, e->col);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        case N_SUPER_CALL: {
+            ClassDecl *cls = e->as.superCall.cls;
+            bool has_spread = false;
+            for (int i = 0; i < e->as.superCall.args.len; i++) {
+                if (e->as.superCall.args.data[i]->kind == N_SPREAD) has_spread = true;
+            }
+            if (has_spread) {
+                Val pv = read_sym(g, f, cls->parent->sym);
+                Val cv = read_sym(g, f, cls->sym);
+                Argv argv = emit_argv(g, f, &e->as.superCall.args);
+                declare(g, "tandem_super_call",
+                        "void (i64, i64, i64, i32, ptr, i32, i32)");
+                emit(f,
+                     "call void @tandem_super_call(i64 %%self, i64 %s, i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)",
+                     box(f, pv), box(f, cv), argv.argc, argv.ptr, e->line, e->col);
+                Val out = {u64s(V_UNDEF), REP_I64};
+                return out;
+            }
+            emit_direct_call(g, f, e->as.superCall.target, "%self",
+                             &e->as.superCall.args, true);
+            // The parent constructor has run: this class's fields follow.
+            char *r = tmp(f);
+            emit(f, "%s = call i64 @t_fn_%d(i64 %%self, i32 0, %s)", r,
+                 cls->fieldInitFn->info->id, undef6());
+            Val out = {u64s(V_UNDEF), REP_I64};
+            return out;
+        }
+        case N_INSTANCEOF: {
+            Val v = emit_expr(g, f, e->as.instanceOf.value);
+            Val c = emit_expr(g, f, e->as.instanceOf.clsExpr);
+            declare(g, "tandem_instanceof", "i1 (i64, i64)");
+            char *r = tmp(f);
+            emit(f, "%s = call i1 @tandem_instanceof(i64 %s, i64 %s)", r, box(f, v),
+                 box(f, c));
+            char *out = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, r, u64s(V_TRUE),
+                 u64s(V_FALSE));
+            Val res = {out, REP_I64};
+            return res;
+        }
+        default: {
+            Val out = {u64s(V_UNDEF), REP_I64};
+            return out;
+        }
+    }
+}
+
+static Val emit_expr(IRGen *g, FnEmitter *f, Node *e) {
+    DEPTH_GUARD(e->line, e->col);
+    Val v = emit_expr_inner(g, f, e);
+    DEPTH_LEAVE();
+    return v;
+}
+
+// ---- module --------------------------------------------------------------
+
+static FnNode *init_function(Module *m) {
+    FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
+    memset(fn, 0, sizeof *fn);
+    fn->name = arena_strdup("tandem_init");
+    fn->line = 1;
+    fn->col = 1;
+    fn->mod = m;
+    Node *body = (Node *)arena_alloc(sizeof(Node));
+    memset(body, 0, sizeof *body);
+    body->kind = N_BLOCK;
+    body->line = 1;
+    body->col = 1;
+    body->mod = m;
+    body->as.block.items = m->body;
+    fn->body = body;
+    FnInfo *info = (FnInfo *)arena_alloc(sizeof(FnInfo));
+    memset(info, 0, sizeof *info);
+    info->retTy = T_unknown;
+    fn->info = info;
+    return fn;
+}
+
+static const char *signature(FnNode *fn) {
+    if (fn->info->isMem) return "i64 %self, i32 %argc, ptr %argv";
+    return "i64 %self, i32 %argc, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5";
+}
+
+void generate_ir(Analyzed *a, Buf *out) {
+    IRGen g;
+    memset(&g, 0, sizeof g);
+    g.a = a;
+    strmap_init(&g.messageIndex);
+    buf_init(&g.globals);
+    Program *prog = a->prog;
+    module_init_order(prog);
+
+    for (int i = 0; i < prog->initOrder.len; i++) {
+        Module *m = prog->initOrder.data[i];
+        FnNode *init = init_function(m);
+        emit_function(&g, init,
+                      m == prog->mainModule ? "tandem_entry" : str_fmt("t_mod_%d", m->id));
+    }
+
+    buf_str(out, "target triple = \"x86_64-pc-linux-gnu\"\n\n");
+
+    // Built first: interning the interface names may add message constants.
+    Buf iface_names;
+    buf_init(&iface_names);
+    int nifaces = prog->nextIfaceId;
+    if (nifaces == 0) {
+        buf_str(&iface_names, "@tandem_ifacenames = constant [1 x ptr] [ptr null]\n");
+    } else {
+        IfaceDecl **by_id = (IfaceDecl **)calloc((size_t)nifaces, sizeof(IfaceDecl *));
+        for (int i = 0; i < prog->modules.len; i++) {
+            Module *m = prog->modules.data[i];
+            for (int j = 0; j < m->body.len; j++) {
+                Node *st = m->body.data[j];
+                if (st->kind == N_IFACE_DECL) {
+                    IfaceDecl *iface = st->as.ifaceDecl.iface;
+                    by_id[iface->id] = iface;
+                }
+            }
+        }
+        buf_printf(&iface_names, "@tandem_ifacenames = constant [%d x ptr] [", nifaces);
+        for (int i = 0; i < nifaces; i++) {
+            if (i) buf_str(&iface_names, ", ");
+            buf_printf(&iface_names, "ptr @%s",
+                       msg_const(&g, by_id[i] ? by_id[i]->name : "?"));
+        }
+        buf_str(&iface_names, "]\n");
+        free(by_id);
+    }
+
+    for (int i = 0; i < g.nstrings; i++) {
+        StrConst *s = &g.strings[i];
+        size_t size = (16 + s->len + 1 + 7) & ~(size_t)7;
+        buf_printf(out,
+                   "@%s = private unnamed_addr constant { i32, i32, i32, i32, [%zu x i8] } "
+                   "{ i32 1, i32 %zu, i32 %zu, i32 0, [%zu x i8] c\"",
+                   s->name, s->len + 1, size, s->len, s->len + 1);
+        escape_bytes(out, s->text, s->len);
+        buf_str(out, "\\00\" }\n");
+    }
+    for (int i = 0; i < g.nmessages; i++) {
+        MsgConst *m = &g.messages[i];
+        size_t len = strlen(m->text) + 1;
+        buf_printf(out, "@%s = private unnamed_addr constant [%zu x i8] c\"", m->name, len);
+        escape_bytes(out, m->text, len - 1);
+        buf_str(out, "\\00\"\n");
+    }
+    buf_add(out, g.globals.data ? g.globals.data : "", g.globals.len);
+
+    // Holders for module-level symbols shared across functions or modules;
+    // tandem_entry fills each one with a fresh cell before anything runs.
+    for (int i = 0; i < a->syms.len; i++) {
+        Sym *s = a->syms.data[i];
+        if (s->needsGlobal)
+            buf_printf(out, "@cell_%d = private global i64 0\n", s->id);
+    }
+
+    int nclasses = prog->nextClassId;
+    if (nclasses == 0) {
+        buf_str(out, "@tandem_classrefs = constant [1 x ptr] [ptr null]\n");
+    } else {
+        for (int i = 0; i < nclasses; i++)
+            buf_printf(out, "@cls_%d = private global i64 0\n", i);
+        buf_printf(out, "@tandem_classrefs = constant [%d x ptr] [", nclasses);
+        for (int i = 0; i < nclasses; i++) {
+            if (i) buf_str(out, ", ");
+            buf_printf(out, "ptr @cls_%d", i);
+        }
+        buf_str(out, "]\n");
+    }
+
+    buf_add(out, iface_names.data ? iface_names.data : "", iface_names.len);
+    free(iface_names.data);
+
+    AnnNodeVec *anns = &a->anns.nodes;
+    if (anns->len == 0) {
+        buf_str(out, "@tandem_anns = constant [1 x { i32, i32, i32, i32 }] "
+                    "[{ i32, i32, i32, i32 } { i32 7, i32 0, i32 0, i32 0 }]\n");
+    } else {
+        buf_printf(out, "@tandem_anns = constant [%d x { i32, i32, i32, i32 }] [",
+                   anns->len);
+        for (int i = 0; i < anns->len; i++) {
+            if (i) buf_str(out, ", ");
+            buf_printf(out, "{ i32, i32, i32, i32 } { i32 %d, i32 %d, i32 %d, i32 %d }",
+                       anns->data[i].kind, anns->data[i].a, anns->data[i].b,
+                       anns->data[i].pad);
+        }
+        buf_str(out, "]\n");
+    }
+    if (a->anns.params.len == 0) {
+        buf_str(out, "@tandem_annparams = constant [1 x i32] [i32 -1]\n");
+    } else {
+        buf_printf(out, "@tandem_annparams = constant [%d x i32] [", a->anns.params.len);
+        for (int i = 0; i < a->anns.params.len; i++) {
+            if (i) buf_str(out, ", ");
+            buf_printf(out, "i32 %d", a->anns.params.data[i]);
+        }
+        buf_str(out, "]\n");
+    }
+    buf_str(out, "\n");
+
+    for (int i = 0; i < g.ndeclares; i++) {
+        const char *sig = g.declares[i].sig;
+        const char *space = strchr(sig, ' ');
+        size_t ret_len = space ? (size_t)(space - sig) : strlen(sig);
+        buf_printf(out, "declare %.*s @%s%s\n", (int)ret_len, sig, g.declares[i].name,
+                   space ? space + 1 : "()");
+    }
+    buf_str(out, "\n");
+
+    // Every t_fn_N that is called has to be defined here; LLVM would only
+    // report the name, so say which function is missing.
+    IntMap defined;
+    memset(&defined, 0, sizeof defined);
+    for (int i = 0; i < g.nfns; i++) {
+        const char *name = g.fns[i]->name;
+        if (strncmp(name, "t_fn_", 5) == 0)
+            imap_put(&defined, atoi(name + 5), g.fns[i]->fn);
+    }
+    for (int i = 0; i < g.nfns; i++) {
+        FnEmitter *f = g.fns[i];
+        for (const char *at = f->lines.data ? f->lines.data : ""; (at = strstr(at, "@t_fn_")); at += 6) {
+            int id = atoi(at + 6);
+            if (!imap_get(&defined, id))
+                fatal_error("internal error: %s calls t_fn_%d, which was never emitted",
+                            f->name, id);
+        }
+    }
+
+    for (int i = 0; i < g.nfns; i++) {
+        FnEmitter *f = g.fns[i];
+        buf_printf(out, "define i64 @%s(%s) {\n", f->name, signature(f->fn));
+        buf_str(out, "entry:\n");
+        buf_add(out, f->allocas.data ? f->allocas.data : "", f->allocas.len);
+        buf_add(out, f->lines.data ? f->lines.data : "", f->lines.len);
+        if (!f->terminated) buf_printf(out, "  ret i64 %s\n", u64s(V_UNDEF));
+        buf_str(out, "}\n\n");
+    }
+}

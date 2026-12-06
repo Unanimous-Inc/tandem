@@ -1,0 +1,4 @@
+//! expect: 'a' is exported more than once
+const a = 1;
+export { a };
+export { a };

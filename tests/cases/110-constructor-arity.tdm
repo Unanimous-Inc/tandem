@@ -1,0 +1,3 @@
+//! expect: 'C.constructor' expects at least 1 argument but got 0
+class C { constructor(x: number) { } }
+new C();

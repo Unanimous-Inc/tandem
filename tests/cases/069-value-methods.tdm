@@ -1,0 +1,29 @@
+assert("  pad ".trimStart() === "pad ");
+assert("  pad ".trimEnd() === "  pad");
+assert("5".padStart(3, "0") === "005");
+assert("5".padStart(3) === "  5");
+assert("5".padEnd(3, "-") === "5--");
+assert("abc".padStart(2) === "abc");
+assert("a-b-c".lastIndexOf("-") === 3);
+assert("a-b-c".lastIndexOf("z") === -1);
+assert("a-b-c".replaceAll("-", "+") === "a+b+c");
+assert("aaa".replaceAll("a", "b") === "bbb");
+assert("x".toString() === "x");
+
+assert((255).toString(16) === "ff");
+assert((255).toString(2) === "11111111");
+assert((-255).toString(16) === "-ff");
+assert((3.14159).toFixed(2) === "3.14");
+assert((2).toFixed(3) === "2.000");
+assert((1234.5678).toPrecision(6) === "1234.57");
+assert((0.000001234).toExponential(2) === "1.23e-06");
+assert((42).toString() === "42");
+
+assert(true.toString() === "true");
+assert(false.toString() === "false");
+
+// Methods on values whose type is only known at run time.
+let u: number | string = "hi";
+assert(u.toUpperCase() === "HI");
+u = 16;
+assert(u.toString(16) === "10");

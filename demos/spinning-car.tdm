@@ -1,0 +1,660 @@
+// A spinning 2026 F1 car in full-colour ASCII — Max Verstappen's ride.
+//
+// The classic spinning donut samples a torus into a character grid. This does
+// the same for a low-poly car: it spins the model, projects it, rasterises
+// every quad as two triangles into a z-buffer, lights each face, and adds
+// contour lines where parts meet.
+//
+//   bin/tandem run demos/spinning-car.tdm
+//
+// The frame size follows the terminal, so make the window as big as you like.
+
+const size = terminal.size;
+let W = Math.floor(size[0]) - 1;
+let H = Math.floor(size[1]) - 3;
+if (W > 180) { W = 180; }
+if (H > 64) { H = 64; }
+if (W < 60) { W = 60; }
+if (H < 16) { H = 16; }
+
+const CAMERA = 6.2;
+const TILT = 0.72;
+const LX = 0.35;
+const LY = 0.80;
+const LZ = 0.48;
+const SCALE_X = W * 1.0;
+const SCALE_Y = H * 1.3;
+
+// One font pixel should be exactly one character cell: these are the model
+// steps that make that true, across the screen and along the floor.
+const U = CAMERA / SCALE_X;
+const V = CAMERA / (Math.sin(TILT) * SCALE_Y);
+
+const FRAMES = 2000;
+const FRAME_MS = 40;
+const START_ANGLE = 0.7;
+const SPIN = 0.085;          // turntable radians per frame
+const WHEEL_SPIN = 0.6;      // wheel radians per frame
+const RAMP = " .:-=+*#%@";
+const RAMP_N = RAMP.length;
+const RESET = "\e[0m";
+const TEAM = "RB22";
+const NUMBER = "3";
+// Wordmarks shown on the turntable. They are text labels, not the sponsors'
+// real logo artwork; edit this list freely.
+const SPONSORS = ["ORACLE", "FORD", "MOBIL 1", "ESSO", "PIRELLI"];
+
+// ---- colours ------------------------------------------------------------
+// The 2026 RB22 wears a glossy racing blue and black scheme with crisp white
+// accents, a throwback to Red Bull's first F1 livery in 2005. Each part has a
+// light and a dark 256-colour code; contours use the dark one.
+
+const GROUND = 0;
+const SHADOW = 1;
+const GRID = 2;
+const BODY = 3;
+const ACCENT = 4;
+const TYRE = 5;
+const RIM = 6;
+const HELMET = 7;
+const DARK = 8;
+const METAL = 9;
+const RAINLIGHT = 10;
+const RIM2 = 11;
+const BODY2 = 12;
+const WHITE = 13;
+const SUN = 14;
+const BULL = 15;
+
+const PART_LIGHT = [234, 232, 237, 32, 231, 240, 251, 214, 239, 247, 196, 244, 233, 231, 220, 196];
+const PART_DARK = [233, 231, 236, 24, 252, 236, 244, 166, 235, 240, 124, 238, 232, 252, 178, 124];
+const PARTS = PART_LIGHT.length;
+
+const cellLight = [];
+const cellDark = [];
+for (let p = 0; p < PARTS; p++) {
+  for (let s = 0; s < RAMP_N; s++) {
+    cellLight.push("\e[38;5;" + PART_LIGHT[p] + "m" + RAMP[s]);
+    cellDark.push("\e[38;5;" + PART_DARK[p] + "m" + RAMP[s]);
+  }
+}
+
+// ordered dither, so gradients do not band
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+// ---- the model: points and quads in parallel arrays ---------------------
+
+const px = [];
+const py = [];
+const pz = [];
+const wheelOf = [];
+const qa = [];
+const qb = [];
+const qc = [];
+const qd = [];
+const qpart = [];
+const wcx = [];
+const wcy = [];
+const wcz = [];
+
+fn point(x: number, y: number, z: number): number {
+  px.push(x);
+  py.push(y);
+  pz.push(z);
+  wheelOf.push(-1);
+  return px.length - 1;
+}
+
+fn wpoint(w: number, x: number, y: number, z: number): number {
+  px.push(x);
+  py.push(y);
+  pz.push(z);
+  wheelOf.push(w);
+  return px.length - 1;
+}
+
+fn quad(a: number, b: number, c: number, d: number, part: number): void {
+  qa.push(a);
+  qb.push(b);
+  qc.push(c);
+  qd.push(d);
+  qpart.push(part);
+}
+
+// A box whose front and back may differ in width and height.
+fn taper(cx: number, cy: number, cz: number, wf: number, wb: number,
+         hf: number, hb: number, len: number, part: number): void {
+  const zf = cz + len;
+  const zb = cz - len;
+  const f0 = point(cx - wf, cy - hf, zf);
+  const f1 = point(cx + wf, cy - hf, zf);
+  const f2 = point(cx + wf, cy + hf, zf);
+  const f3 = point(cx - wf, cy + hf, zf);
+  const b0 = point(cx - wb, cy - hb, zb);
+  const b1 = point(cx + wb, cy - hb, zb);
+  const b2 = point(cx + wb, cy + hb, zb);
+  const b3 = point(cx - wb, cy + hb, zb);
+  quad(f0, f1, f2, f3, part);
+  quad(b1, b0, b3, b2, part);
+  quad(f1, b1, b2, f2, part);
+  quad(b0, f0, f3, b3, part);
+  quad(f3, f2, b2, b3, part);
+  quad(b0, b1, f1, f0, part);
+}
+
+fn box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number,
+       part: number): void {
+  taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
+}
+
+// A wheel: tread, sidewalls, and a spoked rim so the spin is visible.
+fn wheel(cx: number, cy: number, cz: number, r: number, halfW: number): void {
+  const w = wcx.length;
+  wcx.push(cx);
+  wcy.push(cy);
+  wcz.push(cz);
+  const N = 12;
+  const RIM_R = r * 0.62;
+  const centre = wpoint(w, cx + halfW, cy, cz);
+  const hub = wpoint(w, cx - halfW, cy, cz);
+  for (let i = 0; i < N; i++) {
+    const a0 = (i / N) * 6.283185307179586;
+    const a1 = ((i + 1) / N) * 6.283185307179586;
+    const c0 = Math.cos(a0);
+    const s0 = Math.sin(a0);
+    const c1 = Math.cos(a1);
+    const s1 = Math.sin(a1);
+
+    const o0 = wpoint(w, cx - halfW, cy + r * c0, cz + r * s0);
+    const o1 = wpoint(w, cx + halfW, cy + r * c0, cz + r * s0);
+    const o2 = wpoint(w, cx + halfW, cy + r * c1, cz + r * s1);
+    const o3 = wpoint(w, cx - halfW, cy + r * c1, cz + r * s1);
+    quad(o0, o1, o2, o3, TYRE);                       // tread
+
+    const i0 = wpoint(w, cx + halfW, cy + RIM_R * c0, cz + RIM_R * s0);
+    const i1 = wpoint(w, cx + halfW, cy + RIM_R * c1, cz + RIM_R * s1);
+    quad(i0, o1, o2, i1, TYRE);                       // outer sidewall
+    quad(centre, i0, i1, centre, i % 2 === 0 ? RIM : RIM2);  // rim spoke
+
+    const j0 = wpoint(w, cx - halfW, cy + RIM_R * c0, cz + RIM_R * s0);
+    const j1 = wpoint(w, cx - halfW, cy + RIM_R * c1, cz + RIM_R * s1);
+    quad(j0, o0, o3, j1, TYRE);                       // inner sidewall
+    quad(hub, j0, j1, hub, DARK);                     // inner face
+  }
+}
+
+// ---- livery: a 3x5 font painted onto the bodywork ------------------------
+
+const FONT_CH = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -";
+const FONT_ROWS = [
+  ".#.#.#####.##.#", "##.#.###.#.###.", ".###..#..#...##", "##.#.##.##.###.",
+  "####..##.#..###", "####..##.#..#..", ".###..#.##.#.##", "#.##.#####.##.#",
+  "###.#..#..#.###", "..#..#..##.#.#.", "#.##.###.#.##.#", "#..#..#..#..###",
+  "#.########.##.#", "##.#.##.##.##.#", ".#.#.##.##.#.#.", "##.#.###.#..#..",
+  ".#.#.##.####.##", "##.#.###.#.##.#", ".###...#...###.", "###.#..#..#..#.",
+  "#.##.##.##.####", "#.##.##.##.#.#.", "#.##.########.#", "#.##.#.#.#.##.#",
+  "#.##.#.#..#..#.", "###..#.#.#..###", "####.##.##.####", ".#.##..#..#.###",
+  "##...#.#.#..###", "##...#.#...###.", "#.##.####..#..#", "####..##...###.",
+  ".###..####.####", "###..#.#..#..#.", "####.#####.####", "####.####..###.",
+  "...............", "......###......",
+];
+
+fn glyph(ch: string): number {
+  for (let i = 0; i < FONT_CH.length; i++) {
+    if (FONT_CH[i] === ch) { return i; }
+  }
+  return -1;
+}
+
+// A wordmark: origin, a step per font column, a step per font row.
+const dText = [];
+const dX = [];
+const dY = [];
+const dZ = [];
+const dUx = [];
+const dUy = [];
+const dUz = [];
+const dVx = [];
+const dVy = [];
+const dVz = [];
+const dPart = [];
+
+fn decal(text: string, x: number, y: number, z: number,
+         ux: number, uy: number, uz: number,
+         vx: number, vy: number, vz: number, part: number): void {
+  dText.push(text);
+  dX.push(x);
+  dY.push(y);
+  dZ.push(z);
+  dUx.push(ux);
+  dUy.push(uy);
+  dUz.push(uz);
+  dVx.push(vx);
+  dVy.push(vy);
+  dVz.push(vz);
+  dPart.push(part);
+}
+
+// A round motif, painted the same way.
+const sX = [];
+const sY = [];
+const sZ = [];
+const sUx = [];
+const sUy = [];
+const sUz = [];
+const sVx = [];
+const sVy = [];
+const sVz = [];
+const sR = [];
+const sPart = [];
+
+fn sun(x: number, y: number, z: number, ux: number, uy: number, uz: number,
+       vx: number, vy: number, vz: number, r: number, part: number): void {
+  sX.push(x);
+  sY.push(y);
+  sZ.push(z);
+  sUx.push(ux);
+  sUy.push(uy);
+  sUz.push(uz);
+  sVx.push(vx);
+  sVy.push(vy);
+  sVz.push(vz);
+  sR.push(r);
+  sPart.push(part);
+}
+
+// ---- the turntable ------------------------------------------------------
+
+const DISC_R = 4.2;
+const DISC_N = 44;
+const discCentre = point(0, 0, 0);
+const discRing = [];
+for (let i = 0; i < DISC_N; i++) {
+  const a = (i / DISC_N) * 6.283185307179586;
+  discRing.push(point(DISC_R * Math.cos(a), 0, DISC_R * Math.sin(a)));
+}
+for (let i = 0; i < DISC_N; i++) {
+  const j = (i + 1) % DISC_N;
+  quad(discCentre, discRing[i], discRing[j], discCentre, GROUND);
+}
+
+// ---- the car ------------------------------------------------------------
+// z runs from the rear wing to the nose, y is up, x is across.
+
+box(0, 0.045, -0.15, 0.78, 0.02, 1.95, DARK);          // floor
+box(-0.78, 0.10, 0.20, 0.015, 0.06, 1.20, DARK);       // floor fences
+box(0.78, 0.10, 0.20, 0.015, 0.06, 1.20, DARK);
+taper(0, 0.30, 0.15, 0.20, 0.44, 0.12, 0.22, 1.75, BODY);      // chassis
+taper(0, 0.16, -0.10, 0.26, 0.48, 0.06, 0.09, 1.50, BODY2);    // lower body
+taper(0, 0.20, 2.10, 0.07, 0.18, 0.05, 0.11, 0.45, BODY);      // nose
+box(0, 0.17, 2.58, 0.06, 0.035, 0.05, ACCENT);         // nose tip
+box(-0.14, 0.26, 2.00, 0.02, 0.02, 0.09, DARK);        // camera pods
+box(0.14, 0.26, 2.00, 0.02, 0.02, 0.09, DARK);
+box(0, 0.06, 2.45, 0.88, 0.022, 0.22, BODY);           // front wing
+box(0, 0.13, 2.36, 0.82, 0.018, 0.11, ACCENT);         // front wing flap
+box(-0.88, 0.15, 2.42, 0.018, 0.11, 0.22, ACCENT);     // front endplates
+box(0.88, 0.15, 2.42, 0.018, 0.11, 0.22, ACCENT);
+box(-0.56, 0.29, -0.25, 0.22, 0.17, 0.78, BODY);       // sidepods
+box(0.56, 0.29, -0.25, 0.22, 0.17, 0.78, BODY);
+box(-0.56, 0.30, 0.55, 0.17, 0.11, 0.03, DARK);        // sidepod inlets
+box(0.56, 0.30, 0.55, 0.17, 0.11, 0.03, DARK);
+taper(0, 0.54, -0.95, 0.20, 0.10, 0.28, 0.16, 0.75, BODY);     // engine cover
+box(0, 0.70, -0.28, 0.09, 0.06, 0.06, DARK);           // airbox
+box(0, 0.60, 0.42, 0.20, 0.03, 0.30, DARK);            // halo
+box(0, 0.56, 0.72, 0.03, 0.06, 0.03, DARK);            // halo pillar
+box(0, 0.52, 0.12, 0.11, 0.11, 0.13, HELMET);          // helmet
+box(-0.44, 0.52, 0.60, 0.07, 0.03, 0.04, ACCENT);      // mirrors
+box(0.44, 0.52, 0.60, 0.07, 0.03, 0.04, ACCENT);
+box(0, 0.80, -2.22, 0.52, 0.03, 0.15, BODY);           // rear wing
+box(0, 0.90, -2.30, 0.50, 0.02, 0.09, ACCENT);         // rear wing flap
+box(-0.52, 0.58, -2.22, 0.018, 0.26, 0.16, BODY);      // rear endplates
+box(0.52, 0.58, -2.22, 0.018, 0.26, 0.16, BODY);
+box(0, 0.50, -2.10, 0.03, 0.20, 0.05, DARK);           // wing pylon
+box(0, 0.10, -2.05, 0.45, 0.06, 0.18, DARK);           // diffuser
+box(0, 0.38, -2.05, 0.05, 0.05, 0.10, METAL);          // exhaust
+box(0, 0.30, -2.28, 0.04, 0.05, 0.02, RAINLIGHT);      // rain light
+box(-0.42, 0.30, 1.50, 0.30, 0.015, 0.03, METAL);      // front suspension
+box(0.42, 0.30, 1.50, 0.30, 0.015, 0.03, METAL);
+box(-0.42, 0.18, 1.50, 0.30, 0.015, 0.03, METAL);
+box(0.42, 0.18, 1.50, 0.30, 0.015, 0.03, METAL);
+box(-0.42, 0.32, -1.60, 0.28, 0.015, 0.03, METAL);     // rear suspension
+box(0.42, 0.32, -1.60, 0.28, 0.015, 0.03, METAL);
+box(-0.42, 0.18, -1.60, 0.28, 0.015, 0.03, METAL);
+box(0.42, 0.18, -1.60, 0.28, 0.015, 0.03, METAL);
+wheel(-0.76, 0.33, 1.50, 0.33, 0.15);                  // wheels
+wheel(0.76, 0.33, 1.50, 0.33, 0.15);
+wheel(-0.74, 0.36, -1.60, 0.36, 0.19);
+wheel(0.74, 0.36, -1.60, 0.36, 0.19);
+
+// ---- paint and wordmarks ------------------------------------------------
+
+taper(0, 0.30, 0.15, 0.207, 0.447, 0.018, 0.018, 1.75, ACCENT);    // white band
+taper(0, 0.60, -0.95, 0.207, 0.107, 0.018, 0.018, 0.75, ACCENT);   // cover band
+
+// the logo on the engine cover: a white-outlined sun between two bulls
+sun(0, 0.786, -0.64, 0.16, 0, 0, 0, 0.008, 0.075, 1.0, WHITE);
+sun(0, 0.790, -0.62, 0.06, 0, 0, 0, 0.007, 0.06, 1.0, SUN);
+sun(-0.09, 0.784, -0.66, 0.055, 0, 0, 0, 0.004, 0.038, 1.0, BULL);
+sun(0.09, 0.784, -0.66, 0.055, 0, 0, 0, 0.004, 0.038, 1.0, BULL);
+// race number on the nose
+decal(NUMBER, -1.5 * U, 0.288, 1.95, U, 0, 0, 0, -0.012, V, WHITE);
+
+// Wordmarks on the turntable. The bodywork panels are only a few rows tall
+// at terminal resolution, so the readable logos go on the floor around the
+// car; each one reads from the side it sits on.
+decal("RED BULL", -16 * U, 0.004, 2.9, U, 0, 0, 0, 0, V, WHITE);
+decal(SPONSORS[0], 12 * U, 0.004, -2.9, -U, 0, 0, 0, 0, -V, WHITE);
+decal(SPONSORS[1], -2.9, 0.004, -8 * U, 0, 0, U, -V, 0, 0, WHITE);
+decal(SPONSORS[2], 2.9, 0.004, 14 * U, 0, 0, -U, V, 0, 0, WHITE);
+decal(SPONSORS[3], -18 * U, 0.004, 1.7, U, 0, 0, 0, 0, V, WHITE);
+decal(SPONSORS[4], 2.9, 0.004, -1.7, -U, 0, 0, 0, 0, -V, WHITE);
+
+// ---- frame buffers ------------------------------------------------------
+
+const depth = [];
+const part = [];
+const shade = [];
+for (let i = 0; i < W * H; i++) {
+  depth.push(1000000000);
+  part.push(-1);
+  shade.push(0);
+}
+
+const line = [];
+for (let x = 0; x < W; x++) { line.push(" "); }
+
+const rx = [];
+const ry = [];
+const rz = [];
+const sx = [];
+const sy = [];
+const sd = [];
+for (let i = 0; i < px.length; i++) {
+  rx.push(0);
+  ry.push(0);
+  rz.push(0);
+  sx.push(0);
+  sy.push(0);
+  sd.push(0);
+}
+
+// ---- rendering ----------------------------------------------------------
+
+fn transform(angle: number, spin: number): void {
+  const ca = Math.cos(angle);
+  const sa = Math.sin(angle);
+  const ct = Math.cos(TILT);
+  const st = Math.sin(TILT);
+  const cs = Math.cos(spin);
+  const sn = Math.sin(spin);
+  for (let i = 0; i < px.length; i++) {
+    const x = px[i];
+    let y = py[i];
+    let z = pz[i];
+    const w = wheelOf[i];
+    if (w >= 0) {
+      const dy = y - wcy[w];
+      const dz = z - wcz[w];
+      y = wcy[w] + dy * cs - dz * sn;
+      z = wcz[w] + dy * sn + dz * cs;
+    }
+    const xr = x * ca + z * sa;
+    const zr = z * ca - x * sa;
+    const yr = y * ct - zr * st;
+    const zz = y * st + zr * ct;
+    const dist = CAMERA - zz;
+    const w2 = 1 / dist;
+    rx[i] = xr;
+    ry[i] = yr;
+    rz[i] = zz;
+    sx[i] = W / 2 + xr * w2 * SCALE_X;
+    sy[i] = H / 2 - yr * w2 * SCALE_Y + 1;
+    sd[i] = dist;
+  }
+}
+
+fn plot3d(x: number, y: number, z: number, p: number, s: number, bias: number,
+          ca: number, sa: number, ct: number, st: number): void {
+  const xr = x * ca + z * sa;
+  const zr = z * ca - x * sa;
+  const yr = y * ct - zr * st;
+  const zz = y * st + zr * ct;
+  const dist = CAMERA - zz - bias;
+  const w = 1 / dist;
+  const ix = Math.floor(W / 2 + xr * w * SCALE_X);
+  const iy = Math.floor(H / 2 - yr * w * SCALE_Y + 1);
+  if (ix < 0 || ix >= W || iy < 0 || iy >= H) { return; }
+  const k = iy * W + ix;
+  if (dist < depth[k]) {
+    depth[k] = dist;
+    part[k] = p;
+    shade[k] = s;
+  }
+}
+
+// Rasterise one triangle, dithering the brightness per cell.
+fn tri(a: number, b: number, c: number, p: number, lum: number): void {
+  const ax = sx[a];
+  const ay = sy[a];
+  const bx = sx[b];
+  const by = sy[b];
+  const cx = sx[c];
+  const cy = sy[c];
+
+  let minX = Math.floor(Math.min(ax, Math.min(bx, cx)));
+  let maxX = Math.floor(Math.max(ax, Math.max(bx, cx)));
+  let minY = Math.floor(Math.min(ay, Math.min(by, cy)));
+  let maxY = Math.floor(Math.max(ay, Math.max(by, cy)));
+  if (minX < 0) { minX = 0; }
+  if (maxX > W - 1) { maxX = W - 1; }
+  if (minY < 0) { minY = 0; }
+  if (maxY > H - 1) { maxY = H - 1; }
+
+  const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  if (Math.abs(area) < 0.000001) { return; }
+  const inv = 1 / area;
+  // the turntable stays flat; only the car is dithered
+  const dither = p === GROUND || p === SHADOW || p === GRID ? 0 : 0.85;
+
+  for (let iy = minY; iy <= maxY; iy++) {
+    const py = iy + 0.5;
+    const row = iy % 4;
+    for (let ix = minX; ix <= maxX; ix++) {
+      const qx = ix + 0.5;
+      const w0 = ((bx - qx) * (cy - py) - (by - py) * (cx - qx)) * inv;
+      const w1 = ((cx - qx) * (ay - py) - (cy - py) * (ax - qx)) * inv;
+      const w2 = 1 - w0 - w1;
+      if (w0 < 0 || w1 < 0 || w2 < 0) { continue; }
+      const d = w0 * sd[a] + w1 * sd[b] + w2 * sd[c];
+      const k = iy * W + ix;
+      if (d < depth[k]) {
+        depth[k] = d;
+        part[k] = p;
+        // the bodywork carries a subtle woven texture
+        const weave = (p === BODY || p === BODY2) && (ix + iy) % 2 === 0 ? 0.05 : 0;
+        const v = (lum + weave) * (RAMP_N - 1) + (BAYER[row * 4 + (ix % 4)] / 16 - 0.5) * dither;
+        let s = Math.floor(v + 0.5);
+        if (s < 0) { s = 0; }
+        if (s > RAMP_N - 1) { s = RAMP_N - 1; }
+        shade[k] = s;
+      }
+    }
+  }
+}
+
+// Paint the wordmarks and motifs onto the bodywork.
+fn drawDecals(ca: number, sa: number, ct: number, st: number): void {
+  for (let i = 0; i < dText.length; i++) {
+    const text = dText[i];
+    let col = 0;
+    for (let c = 0; c < text.length; c++) {
+      const g = glyph(text[c]);
+      if (g >= 0) {
+        const rows = FONT_ROWS[g];
+        for (let r = 0; r < 5; r++) {
+          for (let k = 0; k < 3; k++) {
+            if (rows[r * 3 + k] !== "#") { continue; }
+            const fu = col + k + 0.5;
+            const fv = r + 0.5;
+            plot3d(dX[i] + dUx[i] * fu + dVx[i] * fv,
+                   dY[i] + dUy[i] * fu + dVy[i] * fv,
+                   dZ[i] + dUz[i] * fu + dVz[i] * fv,
+                   dPart[i], 9, 0.05, ca, sa, ct, st);
+          }
+        }
+      }
+      col += 4;
+    }
+  }
+
+  for (let i = 0; i < sX.length; i++) {
+    const r = sR[i];
+    for (let a = -r; a <= r; a += 0.02) {
+      for (let b = -r; b <= r; b += 0.02) {
+        if (a * a + b * b > r * r) { continue; }
+        plot3d(sX[i] + sUx[i] * a + sVx[i] * b,
+               sY[i] + sUy[i] * a + sVy[i] * b,
+               sZ[i] + sUz[i] * a + sVz[i] * b,
+               sPart[i], 8, 0.05, ca, sa, ct, st);
+      }
+    }
+  }
+}
+
+fn draw(frame: number): void {
+  for (let i = 0; i < W * H; i++) {
+    depth[i] = 1000000000;
+    part[i] = -1;
+    shade[i] = 0;
+  }
+
+  const angle = START_ANGLE + frame * SPIN;
+  transform(angle, frame * WHEEL_SPIN);
+  const ca = Math.cos(angle);
+  const sa = Math.sin(angle);
+  const ct = Math.cos(TILT);
+  const st = Math.sin(TILT);
+
+  for (let q = 0; q < qa.length; q++) {
+    const a = qa[q];
+    const b = qb[q];
+    const c = qc[q];
+    const d = qd[q];
+    const p = qpart[q];
+
+    // face normal from two edges, turned towards the camera
+    const ux = rx[b] - rx[a];
+    const uy = ry[b] - ry[a];
+    const uz = rz[b] - rz[a];
+    const vx = rx[d] - rx[a];
+    const vy = ry[d] - ry[a];
+    const vz = rz[d] - rz[a];
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (len > 0.000000001) {
+      nx = nx / len;
+      ny = ny / len;
+      nz = nz / len;
+    }
+    if (nz < 0) {
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+
+    // ambient + diffuse + a tight specular highlight
+    const diff = nx * LX + ny * LY + nz * LZ;
+    const hx = LX;
+    const hy = LY;
+    const hz = LZ + 1;
+    const hl = Math.sqrt(hx * hx + hy * hy + hz * hz);
+    const sp = (nx * hx + ny * hy + nz * hz) / hl;
+    let lum = 0.16 + 0.60 * (diff > 0 ? diff : 0) + (sp > 0 ? 0.5 * Math.pow(sp, 20) : 0);
+    if (p === GROUND) { lum = 0; }
+    if (lum > 1) { lum = 1; }
+
+    tri(a, b, c, p, lum);
+    tri(a, c, d, p, lum);
+  }
+
+  drawDecals(ca, sa, ct, st);
+
+  // the car's shadow on the turntable
+  for (let x = -1.25; x <= 1.25; x += 0.05) {
+    for (let z = -2.85; z <= 2.85; z += 0.05) {
+      if ((x * x) / 1.5625 + (z * z) / 8.1225 > 1) { continue; }
+      plot3d(x, 0.001, z, SHADOW, 1, 0.02, ca, sa, ct, st);
+    }
+  }
+
+  // grid lines on the turntable
+  for (let g = -4; g <= 4; g++) {
+    for (let t = -4.2; t <= 4.2; t += 0.04) {
+      if (g * g + t * t > DISC_R * DISC_R) { continue; }
+      plot3d(g, 0.002, t, GRID, 2, 0.03, ca, sa, ct, st);
+      plot3d(t, 0.002, g, GRID, 2, 0.03, ca, sa, ct, st);
+    }
+  }
+}
+
+// ---- output -------------------------------------------------------------
+
+fn pad(n: number, width: number): string {
+  let s = "" + n;
+  while (s.length < width) { s = "0" + s; }
+  return s;
+}
+
+fn hud(frame: number): string {
+  const speed = Math.floor(312 + 46 * Math.sin(frame * 0.13) + 12 * Math.sin(frame * 0.31));
+  const gear = speed > 340 ? 8 : speed > 300 ? 7 : 6;
+  const filled = Math.floor((speed - 240) / 12);
+  let bar = "";
+  for (let i = 0; i < 14; i++) { bar = bar + (i < filled ? "#" : "-"); }
+  const t = frame * FRAME_MS;
+  const lap = Math.floor(t / 60000) + ":" + pad(Math.floor((t % 60000) / 1000), 2) +
+              "." + pad(t % 1000, 3);
+  const text = "  MAX VERSTAPPEN  #" + NUMBER + "  " + TEAM + "  2026   [" + bar + "] " + speed +
+               " km/h  G" + gear + "  LAP " + lap;
+  if (text.length > W) { return text.slice(0, W); }
+  return text;
+}
+
+fn present(): void {
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const k = y * W + x;
+      const p = part[k];
+      if (p < 0) {
+        line[x] = " ";
+        continue;
+      }
+      const s = shade[k];
+      // contours where the surface actually breaks: silhouettes and depth steps,
+      // not paint or decals lying on the same surface
+      let edge = false;
+      if (x + 1 < W && (part[k + 1] < 0 || Math.abs(depth[k] - depth[k + 1]) > 0.3)) { edge = true; }
+      else if (y + 1 < H && (part[k + W] < 0 || Math.abs(depth[k] - depth[k + W]) > 0.3)) { edge = true; }
+      else if (x > 0 && (part[k - 1] < 0 || Math.abs(depth[k] - depth[k - 1]) > 0.3)) { edge = true; }
+      else if (y > 0 && (part[k - W] < 0 || Math.abs(depth[k] - depth[k - W]) > 0.3)) { edge = true; }
+      line[x] = edge ? cellDark[p * RAMP_N + (s > 3 ? 3 : s)] : cellLight[p * RAMP_N + s];
+    }
+    println(line.join("") + RESET);
+  }
+}
+
+// ---- animate ------------------------------------------------------------
+
+print("\e[?25l");
+print("\e[2J");
+for (let frame = 0; frame < FRAMES; frame++) {
+  draw(frame);
+  print("\e[H");
+  println(hud(frame) + RESET);
+  present();
+  await delay(FRAME_MS);
+}
+print("\e[?25h");
+println("");

@@ -1,0 +1,3 @@
+//! expect: Class 'C' has no static member 'nope'
+class C { }
+C.nope;

@@ -1,0 +1,2 @@
+//! expect: Cannot access 'y' before its declaration
+let x = y; let y = 1;

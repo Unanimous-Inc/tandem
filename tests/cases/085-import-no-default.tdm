@@ -1,0 +1,2 @@
+//! expect: has no default export
+import x from "./lib/units.tdm";

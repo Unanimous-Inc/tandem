@@ -1,0 +1,41 @@
+class Counter {
+  n: number = 0;
+  bump(): fn { return () => { this.n++; return this.n; }; }
+  adder(k: number): fn { return (x: number) => x + this.n + k; }
+}
+
+const c = new Counter();
+const inc = c.bump();
+assert(inc() === 1 && inc() === 2 && c.n === 2);
+const add = c.adder(10);
+assert(add(1) === 13);
+
+// Method values keep their receiver.
+class Math2 {
+  factor: number = 3;
+  scale(n: number): number { return n * this.factor; }
+  async slow(n: number): number { await delay(1); return this.scale(n); }
+  *count(to: number) { for (let i = 0; i < to; i++) yield i * this.factor; }
+}
+const m = new Math2();
+const f = m.scale;
+assert(f(4) === 12);
+const arr = [1, 2, 3].map(m.scale);
+assert(arr.join(",") === "3,6,9");
+assert(await m.slow(2) === 6);
+assert([...m.count(3)].join(",") === "0,3,6");
+
+// Dynamic access through `any`, `unknown` and unions.
+const dyn: any = new Math2();
+assert(dyn.scale(2) === 6);
+dyn.factor = 5;
+assert(dyn.scale(2) === 10);
+
+// A method with more than six parameters uses the argv convention.
+class Many {
+  sum(a: number, b: number, c: number, d: number, e: number, f: number, g: number): number {
+    return a + b + c + d + e + f + g;
+  }
+}
+assert(new Many().sum(1, 2, 3, 4, 5, 6, 7) === 28);
+assert(new Many().sum(...[1, 2, 3, 4, 5, 6, 7]) === 28);

@@ -1,0 +1,5 @@
+//! expect: crypto.aesDecrypt: authentication failed
+const key = "0123456789abcdef0123456789abcdef";
+const iv = "0123456789ab";
+const sealed = crypto.aesEncrypt(key, iv, "secret");
+crypto.aesDecrypt(key, iv, sealed, "different header");

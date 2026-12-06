@@ -1,0 +1,44 @@
+interface Named {
+  name: string;
+  greet(): string;
+}
+
+interface Sized {
+  size(): number;
+}
+
+class Person implements Named, Sized {
+  name: string;
+  constructor(name: string) { this.name = name; }
+  greet(): string { return "hi, " + this.name; }
+  size(): number { return this.name.length; }
+}
+
+class Team implements Named {
+  name: string = "team";
+  members: number = 0;
+  greet(): string { return this.name + " of " + this.members; }
+}
+
+// An interface-typed value holds any class that implements it.
+const n: Named = new Person("ada");
+assert(n.name === "ada");
+assert(n.greet() === "hi, ada");
+
+const list: Named[] = [new Person("bob"), new Team()];
+assert(list[0].greet() === "hi, bob");
+assert(list[1].greet() === "team of 0");
+
+// A union of interfaces.
+const either: Named | Sized = new Person("cy");
+assert(either.greet() === "hi, cy");
+
+// Assignment is checked against the interface.
+let slot: Named = new Team();
+slot = new Person("dee");
+assert(slot.name === "dee");
+
+// Implementing a base class's interface is inherited.
+class Captain extends Person {}
+const c: Named = new Captain("eve");
+assert(c.greet() === "hi, eve");

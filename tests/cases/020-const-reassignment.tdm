@@ -1,0 +1,2 @@
+//! expect: Cannot assign to const 'c'
+const c = 1; c = 2;

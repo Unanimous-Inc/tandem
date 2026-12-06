@@ -1,0 +1,39 @@
+fn factorial(n: number): number {
+  return n < 2 ? 1 : n * factorial(n - 1);
+}
+println("10! =", factorial(10));
+
+fn fib(n: number): number {
+  return n < 2 ? n : fib(n - 1) + fib(n - 2);
+}
+println("fib(20) =", fib(20));
+
+fn gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+println("gcd(1071, 462) =", gcd(1071, 462));
+
+fn isPrime(n: number): boolean {
+  if (n < 2) return false;
+  for (let i = 2; i * i <= n; i++) {
+    if (n % i === 0) return false;
+  }
+  return true;
+}
+
+const primes = [];
+for (let n = 2; n < 60; n++) {
+  if (isPrime(n)) primes.push(n);
+}
+println("primes under 60:", primes.join(", "));
+
+fn hanoi(n: number, from: string, to: string, via: string): number {
+  if (n === 0) return 0;
+  return 1 + hanoi(n - 1, from, via, to) + hanoi(n - 1, via, to, from);
+}
+println("moves for 10 discs:", hanoi(10, "A", "C", "B"));
+
+// Mutual recursion works because function declarations are hoisted.
+fn isEven(n: number): boolean { return n === 0 ? true : isOdd(n - 1); }
+fn isOdd(n: number): boolean { return n === 0 ? false : isEven(n - 1); }
+println("isEven(10):", isEven(10), "isOdd(7):", isOdd(7));

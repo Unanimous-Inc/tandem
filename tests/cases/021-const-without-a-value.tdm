@@ -1,0 +1,2 @@
+//! expect: Expected ';' after const declaration|const 'c' must be initialized
+const c;

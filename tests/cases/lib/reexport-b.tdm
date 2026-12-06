@@ -1,0 +1,2 @@
+export { hello, N, K, touched } from "./reexport-a.tdm";
+export { hello as greet } from "./reexport-a.tdm";

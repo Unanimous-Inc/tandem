@@ -1,0 +1,4 @@
+//! expect: class 'C' has no property 'nope'
+class C { }
+const c: any = new C();
+c.nope;

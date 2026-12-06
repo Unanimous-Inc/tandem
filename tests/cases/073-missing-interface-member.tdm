@@ -1,0 +1,4 @@
+//! expect: Class 'C' does not implement method 'm' of interface 'I'
+interface I { m(): number; }
+class C implements I { }
+new C();

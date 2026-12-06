@@ -1,0 +1,46 @@
+class Shape {
+  name: string = "shape";
+  area(): number { return 0; }
+  describe(): string { return this.name + " with area " + this.area(); }
+}
+
+class Rect extends Shape {
+  w: number;
+  h: number;
+  constructor(w: number, h: number) {
+    super();
+    this.name = "rect";
+    this.w = w;
+    this.h = h;
+  }
+  area(): number { return this.w * this.h; }
+}
+
+class Square extends Rect {
+  constructor(side: number) { super(side, side); }
+  describe(): string { return "square: " + super.describe(); }
+}
+
+const r = new Rect(2, 3);
+assert(r.area() === 6);
+assert(r.describe() === "rect with area 6");
+
+const s = new Square(4);
+assert(s.area() === 16);
+assert(s.describe() === "square: rect with area 16");
+assert(s.w === 4 && s.h === 4);
+
+// A derived class without a constructor forwards its arguments.
+class Wide extends Rect {}
+const w = new Wide(5, 6);
+assert(w.area() === 30);
+
+assert(s instanceof Square && s instanceof Rect && s instanceof Shape);
+assert(!(r instanceof Square));
+
+// Base fields come first, so a derived class can add its own.
+class P3 extends Rect {
+  depth: number = 1;
+}
+const p = new P3(2, 2);
+assert(p.depth === 1 && p.w === 2);

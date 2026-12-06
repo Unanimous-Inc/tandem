@@ -1,0 +1,4 @@
+//! expect: Cannot assign to read-only property 'x' of class 'C'
+class C { get x(): number { return 1; } }
+const c = new C();
+c.x = 2;

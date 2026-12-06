@@ -1,0 +1,4 @@
+import { fromB } from "./cycle-b.tdm";
+
+export const A_NAME: string = "a";
+export fn fromA(): string { return "A->" + fromB(); }

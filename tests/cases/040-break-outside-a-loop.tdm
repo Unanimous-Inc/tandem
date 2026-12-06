@@ -1,0 +1,2 @@
+//! expect: 'break' is only allowed inside a loop
+break;

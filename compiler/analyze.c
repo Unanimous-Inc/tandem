@@ -1,0 +1,2742 @@
+// Analyser: resolves names, infers what it can about types, and rewrites the
+// tree for the code generator.
+//
+// Pass 1 (Resolver) builds scopes and symbols and rejects what can be rejected
+// without types: undefined names, redeclarations, use before declaration,
+// assignment to const, and yield/await/break/continue/return out of context.
+// It runs over every module: declarations are hoisted first, then imports are
+// bound to the exporting module's symbols, then class hierarchies are
+// linked, and only then are bodies resolved.
+//
+// Pass 2 (Analyzer) runs to a fixpoint, because a symbol's type depends on
+// every write to it and those writes depend on other symbols. Each round it
+// computes static types, folds constants, deletes dead code, and wraps values
+// in `check` nodes wherever a run-time type check is still needed. A check is
+// dropped when the value's type provably satisfies the annotation, and turned
+// into a compile error when it provably cannot.
+//
+// Array element types are deliberately treated as unknown: an array can be
+// mutated through `push`, so the compiler never trusts an element's type for
+// unboxing or for skipping a check.
+
+#include "ast.h"
+#include "builtins.h"
+
+// ---- scopes --------------------------------------------------------------
+
+Scope *scope_new(Scope *parent, FnNode *fn, ScopeKind kind) {
+    Scope *s = (Scope *)arena_alloc(sizeof(Scope));
+    memset(s, 0, sizeof *s);
+    s->parent = parent;
+    s->fn = fn;
+    s->kind = kind;
+    s->module = parent ? parent->module : NULL;
+    return s;
+}
+
+Sym *scope_lookup_local(Scope *scope, const char *name) {
+    for (int i = 0; i < scope->syms.len; i++) {
+        if (strcmp(scope->syms.data[i].name, name) == 0) return scope->syms.data[i].sym;
+    }
+    return NULL;
+}
+
+Sym *scope_lookup(Scope *scope, const char *name) {
+    for (Scope *s = scope; s; s = s->parent) {
+        Sym *sym = scope_lookup_local(s, name);
+        if (sym) return sym;
+    }
+    return NULL;
+}
+
+// ---- pass 1: scopes and symbols ------------------------------------------
+
+typedef struct {
+    Program *prog;
+    SymVec syms;
+    int nextId;
+    FnVec fnStack;
+    int loopDepth;
+    int stmtIdx;
+    Module *mod;
+    ClassDecl *cls; // the class whose member is being resolved, if any
+} Resolver;
+
+static void resolve_stmts(Resolver *R, NodeVec *body, Scope *scope, bool declared);
+static void resolve_stmt(Resolver *R, Node *st, Scope *scope, bool block_item);
+static void resolve_expr(Resolver *R, Node *e, Scope *scope, bool is_callee);
+static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope);
+static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope);
+static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope);
+
+static Sym *sym_new(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
+                    int declIdx, Scope *scope) {
+    Sym *s = (Sym *)arena_alloc(sizeof(Sym));
+    memset(s, 0, sizeof *s);
+    s->id = R->nextId++;
+    s->name = arena_strdup(name);
+    s->kind = kind;
+    s->ann = ann;
+    s->ty = ann ? ann_to_ty(ann) : T_unknown;
+    s->isConst = kind == SYM_CONST;
+    s->scope = scope;
+    s->declIdx = declIdx;
+    s->checkedArray =
+        ann && ann->kind == ANN_ARRAY ? ann->as.array.of : NULL;
+    vec_push(R->syms, s);
+    return s;
+}
+
+static Sym *sym_add(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
+                    int declIdx, Scope *scope, int line, int col) {
+    if (scope_lookup_local(scope, name))
+        compile_error(line, col, "'%s' is already declared in this scope", name);
+    Sym *s = sym_new(R, name, kind, ann, declIdx, scope);
+    Binding binding = {s->name, s};
+    vec_push(scope->syms, binding);
+    return s;
+}
+
+static void declare_builtins(Resolver *R, Scope *root) {
+    for (int i = 0; i < N_BUILTINS; i++) {
+        const BuiltinInfo *info = &BUILTINS[i];
+        Sym *s = sym_add(R, info->name, SYM_BUILTIN, NULL, -1, root, 0, 0);
+        s->builtinId = info->id;
+        s->ty = ty_fn(NULL, 0, info->ret(), false, false);
+        s->isConst = true;
+    }
+    static const char *const HOST_NAMES[] = {"Math", "JSON", "Date", "Promise",
+                                             "terminal", "base64", "crypto", NULL};
+    for (int i = 0; HOST_NAMES[i]; i++) {
+        Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
+        s->hostName = arena_strdup(HOST_NAMES[i]);
+        s->ty = T_object;
+        s->isConst = true;
+    }
+}
+
+// ---- exports and imports -------------------------------------------------
+
+// The symbol a module exports under `name`, resolving re-exports on demand.
+// `export { x }` may name something the module imported, so a spec that is
+// not declared locally falls back to the module's own imports.
+static Sym *export_sym(Resolver *R, Module *m, const char *name) {
+    ExportSpec *spec = NULL;
+    for (int i = 0; i < m->exports.len; i++) {
+        if (strcmp(m->exports.data[i]->name, name) == 0) {
+            spec = m->exports.data[i];
+            break;
+        }
+    }
+    if (!spec) return NULL;
+    if (spec->sym) return spec->sym;
+    if (spec->resolving) return NULL;
+    spec->resolving = true;
+    Sym *s = NULL;
+    if (spec->from) {
+        s = export_sym(R, spec->from, spec->local);
+    } else {
+        s = scope_lookup_local(m->scope, spec->local);
+        if (!s) {
+            for (int i = 0; i < m->imports.len && !s; i++) {
+                ImportSpec *imp = m->imports.data[i];
+                if (!imp->target) continue;
+                if (imp->kind == IMPORT_NAMED) {
+                    for (int j = 0; j < imp->names.len; j++) {
+                        if (strcmp(imp->names.data[j].name, spec->local) == 0) {
+                            s = export_sym(R, imp->target, imp->names.data[j].name);
+                            break;
+                        }
+                    }
+                } else if (imp->kind == IMPORT_DEFAULT &&
+                           strcmp(imp->nsName, spec->local) == 0) {
+                    s = export_sym(R, imp->target, "default");
+                }
+            }
+        }
+    }
+    spec->resolving = false;
+    if (s) spec->sym = s;
+    return s;
+}
+
+static void add_export(Module *m, const char *name, const char *local,
+                       Module *from, int line, int col) {
+    ExportSpec *spec = (ExportSpec *)arena_alloc(sizeof(ExportSpec));
+    memset(spec, 0, sizeof *spec);
+    spec->name = arena_strdup(name);
+    spec->local = arena_strdup(local);
+    spec->from = from;
+    spec->line = line;
+    spec->col = col;
+    vec_push(m->exports, spec);
+}
+
+static void bind_import(Scope *scope, const char *name, Sym *sym, int line, int col) {
+    if (scope_lookup_local(scope, name))
+        compile_error(line, col, "'%s' is already declared in this scope", name);
+    Binding binding = {arena_strdup(name), sym};
+    vec_push(scope->syms, binding);
+}
+
+static void declare_module(Resolver *R, Module *m) {
+    Scope *scope = scope_new(R->prog->root, NULL, SCOPE_MODULE);
+    scope->module = m;
+    m->scope = scope;
+    for (int idx = 0; idx < m->body.len; idx++) {
+        Node *st = m->body.data[idx];
+        switch (st->kind) {
+            case N_FN_DECL: {
+                FnNode *fn = st->as.fnDecl.fn;
+                const char *name = fn->name ? fn->name : "<default>";
+                Sym *s = sym_add(R, name, SYM_FN, NULL, idx, scope, st->line, st->col);
+                s->fn = fn;
+                fn->sym = s;
+                if (st->as.fnDecl.exported) {
+                    if (st->as.fnDecl.isDefault)
+                        add_export(m, "default", name, NULL, st->line, st->col);
+                    else
+                        add_export(m, name, name, NULL, st->line, st->col);
+                }
+                break;
+            }
+            case N_CLASS_DECL: {
+                ClassDecl *cls = st->as.classDecl.cls;
+                const char *name = cls->name;
+                Sym *s = sym_add(R, name, SYM_CLASS, NULL, idx, scope, st->line, st->col);
+                s->cls = cls;
+                s->ty = T_object;
+                s->isConst = true;
+                // A class object is created once and read from anywhere
+                // (constructors, `new`, `instanceof`, `super`), so it always
+                // lives in a module-level cell.
+                s->needsGlobal = true;
+                cls->sym = s;
+                if (st->as.classDecl.exported) {
+                    if (st->as.classDecl.isDefault)
+                        add_export(m, "default", name, NULL, st->line, st->col);
+                    else
+                        add_export(m, name, name, NULL, st->line, st->col);
+                }
+                break;
+            }
+            case N_IFACE_DECL: {
+                IfaceDecl *iface = st->as.ifaceDecl.iface;
+                Sym *s =
+                    sym_add(R, iface->name, SYM_INTERFACE, NULL, idx, scope, st->line, st->col);
+                s->iface = iface;
+                s->ty = T_object;
+                s->isConst = true;
+                iface->sym = s;
+                if (st->as.ifaceDecl.exported)
+                    add_export(m, iface->name, iface->name, NULL, st->line, st->col);
+                break;
+            }
+            case N_DECL: {
+                Sym *s = sym_add(R, st->as.decl.name,
+                                 st->as.decl.isConst ? SYM_CONST : SYM_LET,
+                                 st->as.decl.ann, idx, scope, st->line, st->col);
+                st->as.decl.sym = s;
+                if (st->as.decl.exported) {
+                    if (st->as.decl.isDefault)
+                        add_export(m, "default", st->as.decl.name, NULL, st->line, st->col);
+                    else
+                        add_export(m, st->as.decl.name, st->as.decl.name, NULL, st->line,
+                                   st->col);
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+}
+
+// Bind a module's imports, then resolve its exports. Order does not matter
+// between modules: export_sym resolves what it needs on demand, so import
+// cycles are fine.
+static void link_module(Resolver *R, Module *m) {
+    for (int i = 0; i < m->exports.len; i++) {
+        ExportSpec *spec = m->exports.data[i];
+        for (int j = 0; j < i; j++) {
+            if (strcmp(m->exports.data[j]->name, spec->name) == 0)
+                compile_error(spec->line, spec->col, "'%s' is exported more than once",
+                              spec->name);
+        }
+    }
+    for (int i = 0; i < m->imports.len; i++) {
+        ImportSpec *spec = m->imports.data[i];
+        Module *target = spec->target;
+        if (!target)
+            compile_error(spec->line, spec->col, "Cannot find module '%s'", spec->path);
+        switch (spec->kind) {
+            case IMPORT_NAMED:
+                for (int j = 0; j < spec->names.len; j++) {
+                    ImportName *n = &spec->names.data[j];
+                    Sym *s = export_sym(R, target, n->name);
+                    if (!s)
+                        compile_error(spec->line, spec->col,
+                                      "Module '%s' does not export '%s'", spec->path,
+                                      n->name);
+                    n->sym = s;
+                    bind_import(m->scope, n->alias ? n->alias : n->name, s, spec->line,
+                                spec->col);
+                }
+                break;
+            case IMPORT_DEFAULT: {
+                Sym *s = export_sym(R, target, "default");
+                if (!s)
+                    compile_error(spec->line, spec->col,
+                                  "Module '%s' has no default export", spec->path);
+                bind_import(m->scope, spec->nsName, s, spec->line, spec->col);
+                break;
+            }
+            case IMPORT_NAMESPACE: {
+                Sym *s = sym_add(R, spec->nsName, SYM_MODULE, NULL, -1, m->scope,
+                                 spec->line, spec->col);
+                s->module = target;
+                s->ty = T_object;
+                s->isConst = true;
+                break;
+            }
+            case IMPORT_SIDE_EFFECT:
+                break;
+        }
+    }
+    for (int i = 0; i < m->exports.len; i++) {
+        ExportSpec *spec = m->exports.data[i];
+        Sym *s = export_sym(R, m, spec->name);
+        if (!s) {
+            if (spec->from)
+                compile_error(spec->line, spec->col, "Module '%s' does not export '%s'",
+                              module_basename(spec->from), spec->local);
+            compile_error(spec->line, spec->col,
+                          "Cannot export '%s': it is not declared in this module",
+                          spec->local);
+        }
+        spec->sym = s;
+        if (strcmp(spec->name, "default") == 0) m->defaultSym = s;
+    }
+}
+
+// ---- class hierarchies ---------------------------------------------------
+
+static Sym *lookup_type_name(Resolver *R, Scope *scope, const char *qname, int line, int col) {
+    const char *dot = strrchr(qname, '.');
+    Sym *s = NULL;
+    if (dot) {
+        char *ns = arena_strndup(qname, (size_t)(dot - qname));
+        Sym *n = scope_lookup(scope, ns);
+        if (n && n->kind == SYM_MODULE) s = export_sym(R, n->module, dot + 1);
+    } else {
+        s = scope_lookup(scope, qname);
+    }
+    if (!s) compile_error(line, col, "Unknown type '%s'", qname);
+    return s;
+}
+
+static void resolve_hierarchy(Resolver *R) {
+    Program *prog = R->prog;
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->body.len; j++) {
+            Node *st = m->body.data[j];
+            if (st->kind != N_CLASS_DECL) continue;
+            ClassDecl *cls = st->as.classDecl.cls;
+            if (cls->parentName) {
+                Sym *s = lookup_type_name(R, m->scope, cls->parentName, cls->line, cls->col);
+                if (s->kind != SYM_CLASS)
+                    compile_error(cls->line, cls->col, "'%s' is not a class",
+                                  cls->parentName);
+                cls->parent = s->cls;
+            }
+        }
+    }
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->body.len; j++) {
+            Node *st = m->body.data[j];
+            if (st->kind != N_CLASS_DECL) continue;
+            ClassDecl *cls = st->as.classDecl.cls;
+            for (ClassDecl *k = cls->parent; k; k = k->parent) {
+                if (k == cls)
+                    compile_error(cls->line, cls->col,
+                                  "Cyclic inheritance involving '%s'", cls->name);
+            }
+        }
+    }
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->body.len; j++) {
+            Node *st = m->body.data[j];
+            if (st->kind == N_CLASS_DECL) {
+                ClassDecl *cls = st->as.classDecl.cls;
+                cls->classId = prog->nextClassId++;
+                for (int k = 0; k < cls->ifaceNames.len; k++) {
+                    Sym *s = lookup_type_name(R, m->scope, cls->ifaceNames.data[k],
+                                              cls->line, cls->col);
+                    if (s->kind != SYM_INTERFACE)
+                        compile_error(cls->line, cls->col, "'%s' is not an interface",
+                                      cls->ifaceNames.data[k]);
+                    vec_push(cls->ifaces, s->iface);
+                }
+            } else if (st->kind == N_IFACE_DECL) {
+                st->as.ifaceDecl.iface->id = prog->nextIfaceId++;
+            }
+        }
+    }
+
+    // The program is closed, so the compiler can see every override. A member
+    // that a subclass redeclares has to be dispatched at run time; one that
+    // nothing redeclares can be called directly.
+    for (int i = 0; i < prog->modules.len; i++) {
+        for (int j = 0; j < prog->modules.data[i]->body.len; j++) {
+            Node *st = prog->modules.data[i]->body.data[j];
+            if (st->kind != N_CLASS_DECL) continue;
+            ClassDecl *c = st->as.classDecl.cls;
+            for (int k = 0; k < prog->modules.len; k++) {
+                for (int l = 0; l < prog->modules.data[k]->body.len; l++) {
+                    Node *other = prog->modules.data[k]->body.data[l];
+                    if (other->kind != N_CLASS_DECL) continue;
+                    ClassDecl *d = other->as.classDecl.cls;
+                    if (d == c || !class_is_subclass(d, c)) continue;
+                    for (int x = 0; x < c->methods.len; x++) {
+                        FnNode *base = c->methods.data[x];
+                        if (base->isStatic || base->isCtor) continue;
+                        for (int y = 0; y < d->methods.len; y++) {
+                            FnNode *derived = d->methods.data[y];
+                            if (derived->isStatic || derived->isCtor) continue;
+                            if (strcmp(base->name, derived->name) == 0)
+                                base->overridden = true;
+                        }
+                    }
+                    for (int x = 0; x < c->fields.len; x++) {
+                        ClassField *base = c->fields.data[x];
+                        if (base->isStatic) continue;
+                        for (int y = 0; y < d->fields.len; y++) {
+                            if (strcmp(base->name, d->fields.data[y]->name) == 0)
+                                base->overridden = true;
+                        }
+                        for (int y = 0; y < d->methods.len; y++) {
+                            FnNode *derived = d->methods.data[y];
+                            if (derived->isStatic || derived->isCtor) continue;
+                            if (strcmp(base->name, derived->name) == 0)
+                                base->overridden = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- names ---------------------------------------------------------------
+
+static void add_capture(FnNode *fn, Sym *sym) {
+    for (int i = 0; i < fn->captures.len; i++) {
+        if (fn->captures.data[i] == sym) return;
+    }
+    vec_push(fn->captures, sym);
+}
+
+// Record that `sym`, owned by `owner` (NULL for a module-level symbol), is
+// used by the function currently being resolved. Every function between the
+// current one and the owner captures it, so the cell is handed down the
+// chain of closures. A class member reaches module-level symbols directly
+// through their global cells, so the chain stops there.
+static void capture_chain(Resolver *R, Sym *sym, FnNode *owner) {
+    for (int i = R->fnStack.len - 1; i >= 0; i--) {
+        FnNode *f = R->fnStack.data[i];
+        if (f == owner) break;
+        if (!owner && f->owner) break;
+        sym->captured = true;
+        add_capture(f, sym);
+    }
+}
+
+static void resolve_name_ref(Resolver *R, Sym *sym, Scope *scope, bool is_callee) {
+    sym->refs++;
+    if (is_callee) sym->callSites++;
+    else sym->escapes = true;
+
+    if (sym->scope->kind == SCOPE_MODULE) {
+        if (R->cls) {
+            sym->needsGlobal = true;
+            return;
+        }
+        if (R->fnStack.len > 0 || sym->scope->module != R->mod)
+            sym->needsGlobal = true;
+        capture_chain(R, sym, NULL);
+        return;
+    }
+    if (sym->kind == SYM_BUILTIN || sym->kind == SYM_HOST) return;
+    FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
+    if (sym->scope->fn != fn) capture_chain(R, sym, sym->scope->fn);
+}
+
+static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
+    if (!ann) return;
+    switch (ann->kind) {
+        case ANN_PRIM:
+            return;
+        case ANN_ARRAY:
+            resolve_ann(R, ann->as.array.of, scope);
+            return;
+        case ANN_UNION:
+            for (int i = 0; i < ann->as.uni.n; i++)
+                resolve_ann(R, ann->as.uni.options[i], scope);
+            return;
+        case ANN_FN:
+            for (int i = 0; i < ann->as.fn.nparams; i++)
+                resolve_ann(R, ann->as.fn.params[i], scope);
+            resolve_ann(R, ann->as.fn.ret, scope);
+            return;
+        case ANN_NAMED: {
+            if (ann->as.named.cls || ann->as.named.iface) return;
+            Sym *s = lookup_type_name(R, scope, ann->as.named.name, ann->line, ann->col);
+            if (s->kind == SYM_CLASS) ann->as.named.cls = s->cls;
+            else if (s->kind == SYM_INTERFACE) ann->as.named.iface = s->iface;
+            else
+                compile_error(ann->line, ann->col, "Unknown type '%s'",
+                              ann->as.named.name);
+            return;
+        }
+    }
+}
+
+// ---- statements ----------------------------------------------------------
+
+static void resolve_stmts(Resolver *R, NodeVec *body, Scope *scope, bool declared) {
+    int outer_idx = R->stmtIdx;
+    if (!declared) {
+        for (int idx = 0; idx < body->len; idx++) {
+            Node *st = body->data[idx];
+            if (st->kind == N_FN_DECL) {
+                FnNode *fn = st->as.fnDecl.fn;
+                Sym *sym = sym_add(R, fn->name, SYM_FN, NULL, idx, scope, st->line, st->col);
+                sym->fn = fn;
+                fn->sym = sym;
+            } else if (st->kind == N_DECL) {
+                st->as.decl.sym =
+                    sym_add(R, st->as.decl.name,
+                            st->as.decl.isConst ? SYM_CONST : SYM_LET, st->as.decl.ann,
+                            idx, scope, st->line, st->col);
+            } else if (st->kind == N_CLASS_DECL) {
+                compile_error(st->line, st->col,
+                              "Class declarations must be at the top level of a file");
+            } else if (st->kind == N_IFACE_DECL) {
+                compile_error(st->line, st->col,
+                              "Interface declarations must be at the top level of a file");
+            }
+        }
+    }
+    for (int idx = 0; idx < body->len; idx++) {
+        R->stmtIdx = idx;
+        resolve_stmt(R, body->data[idx], scope, true);
+    }
+    R->stmtIdx = outer_idx;
+}
+
+static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_item) {
+    switch (st->kind) {
+        case N_EMPTY:
+            return;
+        case N_FN_DECL:
+            if (!block_item)
+                compile_error(st->line, st->col,
+                              "Function declarations must be inside a block");
+            resolve_fn(R, st->as.fnDecl.fn, scope);
+            return;
+        case N_CLASS_DECL:
+            if (!block_item)
+                compile_error(st->line, st->col,
+                              "Class declarations must be at the top level of a file");
+            resolve_class(R, st->as.classDecl.cls, scope);
+            return;
+        case N_IFACE_DECL: {
+            if (!block_item)
+                compile_error(st->line, st->col,
+                              "Interface declarations must be at the top level of a file");
+            IfaceDecl *iface = st->as.ifaceDecl.iface;
+            for (int i = 0; i < iface->members.len; i++) {
+                IfaceMember *member = iface->members.data[i];
+                for (int j = 0; j < member->params.len; j++)
+                    resolve_ann(R, member->params.data[j]->ann, scope);
+                resolve_ann(R, member->ret, scope);
+                resolve_ann(R, member->ann, scope);
+            }
+            return;
+        }
+        case N_BLOCK: {
+            Scope *inner = scope_new(scope, scope->fn, SCOPE_BLOCK);
+            resolve_stmts(R, &st->as.block.items, inner, false);
+            return;
+        }
+        case N_EXPR_STMT:
+            resolve_expr(R, st->as.exprStmt.expr, scope, false);
+            return;
+        case N_DECL:
+            resolve_ann(R, st->as.decl.ann, scope);
+            if (st->as.decl.init) resolve_expr(R, st->as.decl.init, scope, false);
+            return;
+        case N_IF:
+            resolve_expr(R, st->as.ifs.cond, scope, false);
+            resolve_stmt(R, st->as.ifs.then, scope, false);
+            if (st->as.ifs.els) resolve_stmt(R, st->as.ifs.els, scope, false);
+            return;
+        case N_WHILE:
+            R->loopDepth++;
+            resolve_expr(R, st->as.whileLoop.cond, scope, false);
+            resolve_stmt(R, st->as.whileLoop.body, scope, false);
+            R->loopDepth--;
+            return;
+        case N_DO_WHILE:
+            R->loopDepth++;
+            resolve_stmt(R, st->as.doWhile.body, scope, false);
+            resolve_expr(R, st->as.doWhile.cond, scope, false);
+            R->loopDepth--;
+            return;
+        case N_FOR: {
+            Scope *inner = scope_new(scope, scope->fn, SCOPE_FOR);
+            if (st->as.forLoop.init) {
+                Node *init = st->as.forLoop.init;
+                if (init->kind == N_DECL) {
+                    init->as.decl.sym =
+                        sym_add(R, init->as.decl.name,
+                                init->as.decl.isConst ? SYM_CONST : SYM_LET,
+                                init->as.decl.ann, 0, inner, init->line, init->col);
+                }
+                resolve_stmt(R, init, inner, false);
+            }
+            if (st->as.forLoop.cond) resolve_expr(R, st->as.forLoop.cond, inner, false);
+            if (st->as.forLoop.update)
+                resolve_expr(R, st->as.forLoop.update, inner, false);
+            R->loopDepth++;
+            resolve_stmt(R, st->as.forLoop.body, inner, false);
+            R->loopDepth--;
+            return;
+        }
+        case N_FOR_OF: {
+            Scope *inner = scope_new(scope, scope->fn, SCOPE_FOR);
+            resolve_expr(R, st->as.forOf.iter, scope, false);
+            resolve_ann(R, st->as.forOf.ann, scope);
+            Sym *sym = sym_add(R, st->as.forOf.name, SYM_FOR_OF_VAR, st->as.forOf.ann, 0,
+                               inner, st->line, st->col);
+            sym->isConst = st->as.forOf.isConst;
+            st->as.forOf.sym = sym;
+            R->loopDepth++;
+            resolve_stmt(R, st->as.forOf.body, inner, false);
+            R->loopDepth--;
+            return;
+        }
+        case N_RETURN:
+            if (R->fnStack.len == 0)
+                compile_error(st->line, st->col,
+                              "'return' is only allowed inside a function");
+            if (st->as.ret.arg) resolve_expr(R, st->as.ret.arg, scope, false);
+            return;
+        case N_BREAK:
+            if (R->loopDepth == 0)
+                compile_error(st->line, st->col, "'break' is only allowed inside a loop");
+            return;
+        case N_CONTINUE:
+            if (R->loopDepth == 0)
+                compile_error(st->line, st->col,
+                              "'continue' is only allowed inside a loop");
+            return;
+        default:
+            return;
+    }
+}
+
+static void resolve_stmt(Resolver *R, Node *st, Scope *scope, bool block_item) {
+    DEPTH_GUARD(st->line, st->col);
+    resolve_stmt_inner(R, st, scope, block_item);
+    DEPTH_LEAVE();
+}
+
+// ---- classes -------------------------------------------------------------
+
+static FnNode *member_fn(Resolver *R, ClassDecl *cls, const char *name, bool is_static,
+                         bool is_ctor, bool is_field_init, bool is_static_init,
+                         int line, int col) {
+    FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
+    memset(fn, 0, sizeof *fn);
+    fn->name = arena_strdup(name);
+    fn->owner = cls;
+    fn->isStatic = is_static;
+    fn->isCtor = is_ctor;
+    fn->isFieldInit = is_field_init;
+    fn->isStaticInit = is_static_init;
+    fn->line = line;
+    fn->col = col;
+    fn->mod = R->mod;
+    Node *body = (Node *)arena_alloc(sizeof(Node));
+    memset(body, 0, sizeof *body);
+    body->kind = N_BLOCK;
+    body->line = line;
+    body->col = col;
+    body->mod = R->mod;
+    fn->body = body;
+    return fn;
+}
+
+static Node *make_node(Resolver *R, NodeKind kind, int line, int col) {
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->kind = kind;
+    n->line = line;
+    n->col = col;
+    n->mod = R->mod;
+    return n;
+}
+
+static void check_duplicate_members(ClassDecl *cls) {
+    // Instance and static members live in separate namespaces. Within one
+    // namespace a name may be a field, a method, or a getter/setter pair.
+    for (int pass = 0; pass < 2; pass++) {
+        bool want_static = pass == 1;
+        StrVec names = {NULL, 0, 0};
+        IntVec kinds = {NULL, 0, 0};
+        IntVec lines = {NULL, 0, 0};
+        IntVec cols = {NULL, 0, 0};
+        for (int i = 0; i < cls->fields.len; i++) {
+            ClassField *f = cls->fields.data[i];
+            if (f->isStatic != want_static) continue;
+            vec_push(names, f->name);
+            vec_push(kinds, 0);
+            vec_push(lines, f->line);
+            vec_push(cols, f->col);
+        }
+        for (int i = 0; i < cls->methods.len; i++) {
+            FnNode *fn = cls->methods.data[i];
+            if (fn->isStatic != want_static || fn->isCtor) continue;
+            vec_push(names, fn->name);
+            vec_push(kinds, fn->isGetter ? 2 : fn->isSetter ? 3 : 1);
+            vec_push(lines, fn->line);
+            vec_push(cols, fn->col);
+        }
+        for (int i = 0; i < names.len; i++) {
+            for (int j = 0; j < i; j++) {
+                if (strcmp(names.data[i], names.data[j]) != 0) continue;
+                int a = kinds.data[i], b = kinds.data[j];
+                if ((a == 2 && b == 3) || (a == 3 && b == 2)) continue; // accessor pair
+                compile_error(lines.data[i], cols.data[i],
+                              "'%s' is declared more than once in class '%s'",
+                              names.data[i], cls->name);
+            }
+        }
+    }
+}
+
+static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
+    R->cls = cls;
+    check_duplicate_members(cls);
+    for (ClassDecl *k = cls->parent; k; k = k->parent) {
+        for (int i = 0; i < cls->fields.len; i++) {
+            for (int j = 0; j < k->fields.len; j++) {
+                if (strcmp(cls->fields.data[i]->name, k->fields.data[j]->name) == 0)
+                    compile_error(cls->fields.data[i]->line, cls->fields.data[i]->col,
+                                  "Field '%s' is already declared in base class '%s'",
+                                  cls->fields.data[i]->name, k->name);
+            }
+        }
+    }
+
+    // Synthesised members first, so that `this` inside field initialisers
+    // resolves against a real function context.
+    FnNode *field_init =
+        member_fn(R, cls, "__fieldinit", false, false, true, false, cls->line, cls->col);
+    for (int i = 0; i < cls->fields.len; i++) {
+        ClassField *f = cls->fields.data[i];
+        if (!f->init) continue;
+        Node *this_node = make_node(R, N_THIS, f->line, f->col);
+        Node *target = make_node(R, N_MEMBER, f->line, f->col);
+        target->as.member.object = this_node;
+        target->as.member.prop = f->name;
+        Node *assign = make_node(R, N_ASSIGN, f->line, f->col);
+        assign->as.assign.op = OP_ASSIGN;
+        assign->as.assign.target = target;
+        assign->as.assign.value = f->init;
+        Node *stmt = make_node(R, N_EXPR_STMT, f->line, f->col);
+        stmt->as.exprStmt.expr = assign;
+        vec_push(field_init->body->as.block.items, stmt);
+    }
+    cls->fieldInitFn = field_init;
+
+    FnNode *static_init =
+        member_fn(R, cls, "__staticinit", true, false, false, true, cls->line, cls->col);
+    for (int i = 0; i < cls->statics.len; i++) {
+        ClassField *f = cls->statics.data[i];
+        if (!f->init) continue;
+        Node *this_node = make_node(R, N_THIS, f->line, f->col);
+        Node *target = make_node(R, N_MEMBER, f->line, f->col);
+        target->as.member.object = this_node;
+        target->as.member.prop = f->name;
+        Node *assign = make_node(R, N_ASSIGN, f->line, f->col);
+        assign->as.assign.op = OP_ASSIGN;
+        assign->as.assign.target = target;
+        assign->as.assign.value = f->init;
+        Node *stmt = make_node(R, N_EXPR_STMT, f->line, f->col);
+        stmt->as.exprStmt.expr = assign;
+        vec_push(static_init->body->as.block.items, stmt);
+    }
+    cls->staticInitFn = static_init;
+
+    if (cls->ctor) {
+        cls->ctorFn = cls->ctor;
+    } else {
+        // No constructor: a base class gets an empty one, a derived class
+        // gets one that forwards every argument to its parent.
+        FnNode *ctor = member_fn(R, cls, "constructor", false, true, false, false,
+                                 cls->line, cls->col);
+        if (cls->parentName) {
+            Param *param = (Param *)arena_alloc(sizeof(Param));
+            memset(param, 0, sizeof *param);
+            param->name = arena_strdup("args");
+            param->rest = true;
+            param->line = cls->line;
+            param->col = cls->col;
+            vec_push(ctor->params, param);
+            Node *name = make_node(R, N_NAME, cls->line, cls->col);
+            name->as.name.value = param->name;
+            Node *spread = make_node(R, N_SPREAD, cls->line, cls->col);
+            spread->as.spread.arg = name;
+            Node *call = make_node(R, N_SUPER_CALL, cls->line, cls->col);
+            call->as.superCall.cls = cls;
+            vec_push(call->as.superCall.args, spread);
+            Node *stmt = make_node(R, N_EXPR_STMT, cls->line, cls->col);
+            stmt->as.exprStmt.expr = call;
+            vec_push(ctor->body->as.block.items, stmt);
+        }
+        cls->ctorFn = ctor;
+    }
+
+    for (int i = 0; i < cls->fields.len; i++) resolve_ann(R, cls->fields.data[i]->ann, scope);
+    for (int i = 0; i < cls->statics.len; i++) resolve_ann(R, cls->statics.data[i]->ann, scope);
+    resolve_fn(R, field_init, scope);
+    resolve_fn(R, static_init, scope);
+    resolve_fn(R, cls->ctorFn, scope);
+
+    for (int i = 0; i < cls->methods.len; i++) {
+        FnNode *fn = cls->methods.data[i];
+        if (fn->isAbstract) {
+            for (int j = 0; j < fn->params.len; j++)
+                resolve_ann(R, fn->params.data[j]->ann, scope);
+            resolve_ann(R, fn->ret, scope);
+            continue;
+        }
+        resolve_fn(R, fn, scope);
+    }
+    R->cls = NULL;
+}
+
+static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope) {
+    if (fn->isAsync && fn->isGenerator)
+        compile_error(fn->line, fn->col, "async generators are not supported");
+    Scope *fn_scope = scope_new(scope, fn, SCOPE_FUNCTION);
+    ClassDecl *saved_cls = R->cls;
+    if (!fn->owner) R->cls = NULL;
+    vec_push(R->fnStack, fn);
+    if (!fn->isDecl && fn->name && !fn->owner) {
+        Sym *self = sym_add(R, fn->name, SYM_FN, NULL, -1, fn_scope, fn->line, fn->col);
+        self->fn = fn;
+        fn->sym = self;
+    }
+    for (int i = 0; i < fn->params.len; i++) {
+        Param *p = fn->params.data[i];
+        p->sym = sym_add(R, p->name, SYM_PARAM, p->ann, -1, fn_scope, p->line, p->col);
+        resolve_ann(R, p->ann, fn_scope);
+        if (p->def) resolve_expr(R, p->def, fn_scope, false);
+    }
+    resolve_ann(R, fn->ret, fn_scope);
+    resolve_stmts(R, &fn->body->as.block.items, fn_scope, false);
+    R->fnStack.len--;
+    R->cls = saved_cls;
+}
+
+// ---- expressions ---------------------------------------------------------
+
+static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_callee) {
+    switch (e->kind) {
+        case N_NUM:
+        case N_STR:
+        case N_BOOL:
+        case N_NULL:
+        case N_UNDEF:
+            return;
+        case N_NAME: {
+            Sym *sym = scope_lookup(scope, e->as.name.value);
+            if (!sym)
+                compile_error(e->line, e->col, "Undefined variable '%s'",
+                              e->as.name.value);
+            if (sym->scope == scope && sym->declIdx > R->stmtIdx &&
+                sym->kind != SYM_FN && sym->kind != SYM_BUILTIN &&
+                sym->kind != SYM_HOST && sym->kind != SYM_CLASS &&
+                sym->kind != SYM_INTERFACE && sym->kind != SYM_MODULE)
+                compile_error(e->line, e->col, "Cannot access '%s' before its declaration",
+                              e->as.name.value);
+            e->as.name.sym = sym;
+            resolve_name_ref(R, sym, scope, is_callee);
+            return;
+        }
+        case N_ARRAY:
+            for (int i = 0; i < e->as.block.items.len; i++)
+                resolve_expr(R, e->as.block.items.data[i], scope, false);
+            return;
+        case N_SPREAD:
+            resolve_expr(R, e->as.spread.arg, scope, false);
+            return;
+        case N_FN:
+            resolve_fn(R, e->as.fnExpr.fn, scope);
+            return;
+        case N_CALL: {
+            resolve_expr(R, e->as.call.callee, scope, true);
+            bool spread = false;
+            for (int i = 0; i < e->as.call.args.len; i++) {
+                resolve_expr(R, e->as.call.args.data[i], scope, false);
+                if (e->as.call.args.data[i]->kind == N_SPREAD) spread = true;
+            }
+            if (spread && e->as.call.callee->kind == N_NAME)
+                e->as.call.callee->as.name.sym->dynamicCall = true;
+            return;
+        }
+        case N_MEMBER: {
+            Node *object = e->as.member.object;
+            if (object->kind == N_NAME) {
+                Sym *ns = scope_lookup(scope, object->as.name.value);
+                if (ns && ns->kind == SYM_MODULE) {
+                    Sym *target = export_sym(R, ns->module, e->as.member.prop);
+                    if (!target)
+                        compile_error(e->line, e->col, "Module '%s' does not export '%s'",
+                                      module_basename(ns->module), e->as.member.prop);
+                    char *prop = e->as.member.prop;
+                    memset(&e->as, 0, sizeof e->as);
+                    e->kind = N_NAME;
+                    e->as.name.value = prop;
+                    e->as.name.sym = target;
+                    resolve_name_ref(R, target, scope, is_callee);
+                    return;
+                }
+            }
+            resolve_expr(R, object, scope, false);
+            return;
+        }
+        case N_INDEX:
+            resolve_expr(R, e->as.index.object, scope, false);
+            resolve_expr(R, e->as.index.index, scope, false);
+            return;
+        case N_UNARY:
+            resolve_expr(R, e->as.unary.arg, scope, false);
+            return;
+        case N_POSTFIX:
+            resolve_expr(R, e->as.postfix.arg, scope, false);
+            return;
+        case N_BINARY:
+            resolve_expr(R, e->as.binary.left, scope, false);
+            resolve_expr(R, e->as.binary.right, scope, false);
+            return;
+        case N_LOGICAL:
+            resolve_expr(R, e->as.logical.left, scope, false);
+            resolve_expr(R, e->as.logical.right, scope, false);
+            return;
+        case N_TERNARY:
+            resolve_expr(R, e->as.ternary.cond, scope, false);
+            resolve_expr(R, e->as.ternary.then, scope, false);
+            resolve_expr(R, e->as.ternary.els, scope, false);
+            return;
+        case N_ASSIGN: {
+            Node *target = e->as.assign.target;
+            resolve_expr(R, target, scope, false);
+            if (target->kind == N_NAME) {
+                Sym *sym = target->as.name.sym;
+                if (sym->isConst)
+                    compile_error(e->line, e->col, "Cannot assign to const '%s'",
+                                  sym->name);
+                sym->mutable_ = true;
+                sym->escapes = true;
+            }
+            resolve_expr(R, e->as.assign.value, scope, false);
+            return;
+        }
+        case N_AWAIT: {
+            FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
+            if (fn && !fn->isAsync)
+                compile_error(e->line, e->col,
+                              "'await' is only allowed inside an async function");
+            resolve_expr(R, e->as.awaitExpr.arg, scope, false);
+            return;
+        }
+        case N_YIELD: {
+            FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
+            if (!fn || !fn->isGenerator)
+                compile_error(e->line, e->col,
+                              "'yield' is only allowed inside a generator function");
+            if (e->as.yieldExpr.arg) resolve_expr(R, e->as.yieldExpr.arg, scope, false);
+            return;
+        }
+        case N_CHECK:
+            resolve_expr(R, e->as.check.expr, scope, false);
+            return;
+        case N_NEW: {
+            resolve_expr(R, e->as.newExpr.callee, scope, false);
+            for (int i = 0; i < e->as.newExpr.args.len; i++)
+                resolve_expr(R, e->as.newExpr.args.data[i], scope, false);
+            return;
+        }
+        case N_THIS: {
+            if (R->cls) {
+                FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
+                if (e->as.thisExpr.isSuper) {
+                    if (!R->cls->parent)
+                        compile_error(e->line, e->col,
+                                      "'super' is only allowed in a class that extends another");
+                    e->as.thisExpr.cls = R->cls->parent;
+                } else {
+                    e->as.thisExpr.cls = R->cls;
+                }
+                e->as.thisExpr.isStatic = fn ? fn->isStatic : false;
+                return;
+            }
+            // A closure inside a method keeps the method's `this`.
+            FnNode *member = NULL;
+            for (int i = R->fnStack.len - 1; i >= 0; i--) {
+                if (R->fnStack.data[i]->owner) {
+                    member = R->fnStack.data[i];
+                    break;
+                }
+            }
+            if (!member || e->as.thisExpr.isSuper)
+                compile_error(e->line, e->col,
+                              e->as.thisExpr.isSuper
+                                  ? "'super' is only allowed inside a method"
+                                  : "'this' is only allowed inside a class");
+            if (!member->thisSym) {
+                Sym *sym = sym_new(R, "this", SYM_THIS, NULL, -1, member->body->mod->scope);
+                sym->isConst = true;
+                sym->ty = member->isStatic ? T_object : ty_class(member->owner);
+                member->thisSym = sym;
+            }
+            e->as.thisExpr.cls = member->owner;
+            e->as.thisExpr.isStatic = member->isStatic;
+            e->as.thisExpr.sym = member->thisSym;
+            capture_chain(R, member->thisSym, member);
+            return;
+        }
+        case N_SUPER_CALL: {
+            if (!R->cls || !R->cls->parent)
+                compile_error(e->line, e->col,
+                              "'super(...)' is only allowed in a class that extends another");
+            FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
+            if (!fn || !fn->isCtor)
+                compile_error(e->line, e->col,
+                              "'super(...)' is only allowed in a constructor");
+            if (R->stmtIdx != 0)
+                compile_error(e->line, e->col,
+                              "'super(...)' must be the first statement of a constructor");
+            e->as.superCall.cls = R->cls;
+            for (int i = 0; i < e->as.superCall.args.len; i++)
+                resolve_expr(R, e->as.superCall.args.data[i], scope, false);
+            return;
+        }
+        case N_INSTANCEOF:
+            resolve_expr(R, e->as.instanceOf.value, scope, false);
+            resolve_expr(R, e->as.instanceOf.clsExpr, scope, false);
+            return;
+        default:
+            return;
+    }
+}
+
+static void resolve_expr(Resolver *R, Node *e, Scope *scope, bool is_callee) {
+    DEPTH_GUARD(e->line, e->col);
+    resolve_expr_inner(R, e, scope, is_callee);
+    DEPTH_LEAVE();
+}
+
+static void resolve_all(Resolver *R) {
+    Program *prog = R->prog;
+    prog->root = scope_new(NULL, NULL, SCOPE_GLOBAL);
+    declare_builtins(R, prog->root);
+    for (int i = 0; i < prog->modules.len; i++) declare_module(R, prog->modules.data[i]);
+    for (int i = 0; i < prog->modules.len; i++) link_module(R, prog->modules.data[i]);
+    resolve_hierarchy(R);
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        R->mod = m;
+        g_err_file = m->path;
+        resolve_stmts(R, &m->body, m->scope, true);
+    }
+    // A named annotation is only known once every module has been walked, so
+    // the symbols that carry one get their type now.
+    for (int i = 0; i < R->syms.len; i++) {
+        Sym *s = R->syms.data[i];
+        if (s->ann) s->ty = ann_to_ty(s->ann);
+    }
+}
+
+// ---- pass 2: types, folding, checks --------------------------------------
+
+typedef struct {
+    Node *node; // NULL when the statement was removed
+    bool completes;
+} StmtResult;
+
+typedef struct {
+    NodeVec body;
+    bool completes;
+} StmtsResult;
+
+typedef struct {
+    TyVec tys;
+    bool hasReturn;
+} FnCtx;
+
+typedef struct {
+    Program *prog;
+    AnnTable anns;
+    FnVec functions;
+    int nextFnId;
+    FnVec fnStack;
+    FnCtx *ctx;
+    int nctx;
+    int ctxCap;
+    Module *mod;
+} Analyzer;
+
+static Node *analyze_expr(Analyzer *A, Node *e);
+static StmtResult analyze_stmt(Analyzer *A, Node *st);
+static void analyze_fn(Analyzer *A, FnNode *fn);
+static void analyze_class(Analyzer *A, ClassDecl *c);
+static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int line,
+                   int col);
+static ConstValue *const_of(Node *e);
+static bool truthy_const(ConstValue *c);
+
+static char *arity_message(const char *label, int min, int max, int got) {
+    if (got < min)
+        return str_fmt("%s expects at least %d argument%s but got %d", label, min,
+                       min == 1 ? "" : "s", got);
+    return str_fmt("%s expects at most %d argument%s but got %d", label, max,
+                   max == 1 ? "" : "s", got);
+}
+
+static char *fn_label(FnNode *fn) {
+    if (!fn->name) return arena_strdup("anonymous function");
+    if (fn->owner) return str_fmt("'%s.%s'", fn->owner->name, fn->name);
+    return str_fmt("'%s'", fn->name);
+}
+
+static Ty *fn_type(FnNode *fn) {
+    int n = fn->params.len;
+    Ty **params = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
+    for (int i = 0; i < n; i++) {
+        TypeAnn *ann = fn->params.data[i]->ann;
+        params[i] = ann ? ann_to_ty(ann) : NULL;
+    }
+    return ty_fn(params, n, fn->info->retTy, fn->isGenerator, fn->isAsync);
+}
+
+static Ty *ret_ty_of(Analyzer *A, FnNode *fn) {
+    if (!fn->info) analyze_fn(A, fn);
+    return fn->info->retTy;
+}
+
+// ---- class members -------------------------------------------------------
+
+typedef enum {
+    MEM_NONE,
+    MEM_FIELD,
+    MEM_METHOD,
+    MEM_GETTER,
+    MEM_SETTER,
+    MEM_ABSTRACT,
+} MemKind;
+
+typedef struct {
+    MemKind kind;
+    ClassDecl *owner;
+    int index;
+    FnNode *fn;
+    ClassField *field;
+    TypeAnn *ann;
+} Member;
+
+static Member member_of(MemKind kind, ClassDecl *owner, int index, FnNode *fn,
+                        TypeAnn *ann) {
+    Member m = {kind, owner, index, fn, NULL, ann};
+    return m;
+}
+
+// Find a member of `c` or one of its bases. A read prefers a getter, a write
+// a setter; a property with only the other accessor reports that accessor so
+// the caller can explain the problem.
+static Member class_find_member(ClassDecl *c, const char *name, bool want_static,
+                                bool for_write) {
+    bool saw_getter = false, saw_setter = false;
+    for (ClassDecl *k = c; k; k = k->parent) {
+        if (want_static) {
+            for (int i = 0; i < k->statics.len; i++) {
+                ClassField *f = k->statics.data[i];
+                if (strcmp(f->name, name) == 0) {
+                    Member m = member_of(MEM_FIELD, k, f->index, NULL, f->ann);
+                    m.field = f;
+                    return m;
+                }
+            }
+            for (int i = 0; i < k->methods.len; i++) {
+                FnNode *fn = k->methods.data[i];
+                if (!fn->isStatic || fn->isCtor || strcmp(fn->name, name) != 0)
+                    continue;
+                if (fn->isGetter) {
+                    if (!for_write) return member_of(MEM_GETTER, k, 0, fn, NULL);
+                    saw_getter = true;
+                    continue;
+                }
+                if (fn->isSetter) {
+                    if (for_write) return member_of(MEM_SETTER, k, 0, fn, NULL);
+                    saw_setter = true;
+                    continue;
+                }
+                if (fn->isAbstract) {
+                    if (!for_write) return member_of(MEM_ABSTRACT, k, 0, fn, NULL);
+                    continue;
+                }
+                return member_of(MEM_METHOD, k, 0, fn, NULL);
+            }
+            continue;
+        }
+        for (int i = 0; i < k->methods.len; i++) {
+            FnNode *fn = k->methods.data[i];
+            if (fn->isStatic || fn->isCtor || strcmp(fn->name, name) != 0) continue;
+            if (fn->isGetter) {
+                saw_getter = true;
+                if (!for_write) return member_of(MEM_GETTER, k, 0, fn, NULL);
+            }
+            if (fn->isSetter) {
+                saw_setter = true;
+                if (for_write) return member_of(MEM_SETTER, k, 0, fn, NULL);
+            }
+        }
+        for (int i = 0; i < k->fields.len; i++) {
+            ClassField *f = k->fields.data[i];
+            if (strcmp(f->name, name) == 0) {
+                Member m = member_of(MEM_FIELD, k, f->index, NULL, f->ann);
+                m.field = f;
+                return m;
+            }
+        }
+        for (int i = 0; i < k->methods.len; i++) {
+            FnNode *fn = k->methods.data[i];
+            if (fn->isStatic || fn->isCtor || fn->isGetter || fn->isSetter ||
+                strcmp(fn->name, name) != 0)
+                continue;
+            if (fn->isAbstract) {
+                if (!for_write) return member_of(MEM_ABSTRACT, k, 0, fn, NULL);
+            } else {
+                return member_of(MEM_METHOD, k, 0, fn, NULL);
+            }
+        }
+    }
+    if (saw_setter) return member_of(MEM_SETTER, NULL, 0, NULL, NULL);
+    if (saw_getter) return member_of(MEM_GETTER, NULL, 0, NULL, NULL);
+    return member_of(MEM_NONE, NULL, 0, NULL, NULL);
+}
+
+static IfaceMember *iface_find_member(IfaceDecl *iface, const char *name) {
+    for (int i = 0; i < iface->members.len; i++) {
+        if (strcmp(iface->members.data[i]->name, name) == 0)
+            return iface->members.data[i];
+    }
+    return NULL;
+}
+
+// Parameter and property types are compared bivariantly, the way TypeScript
+// does: either direction being a subtype is enough.
+static bool types_compatible(TypeAnn *have, TypeAnn *want) {
+    if (!want || !have) return true;
+    return ann_is_subtype(ann_to_ty(have), want) ||
+           ann_is_subtype(ann_to_ty(want), have);
+}
+
+static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface) {
+    for (int i = 0; i < iface->members.len; i++) {
+        IfaceMember *want = iface->members.data[i];
+        Member m = class_find_member(c, want->name, false, false);
+        if (want->isMethod) {
+            if (m.kind != MEM_METHOD)
+                compile_error(c->line, c->col,
+                              "Class '%s' does not implement method '%s' of interface '%s'",
+                              c->name, want->name, iface->name);
+            FnNode *fn = m.fn;
+            if (fn->params.len != want->params.len)
+                compile_error(c->line, c->col,
+                              "Method '%s' of class '%s' takes %d argument%s but interface '%s' expects %d",
+                              want->name, c->name, fn->params.len,
+                              fn->params.len == 1 ? "" : "s", iface->name,
+                              want->params.len);
+            for (int j = 0; j < fn->params.len; j++) {
+                TypeAnn *have = fn->params.data[j]->ann;
+                TypeAnn *need = want->params.data[j]->ann;
+                if (have && need && !types_compatible(have, need))
+                    compile_error(c->line, c->col,
+                                  "Parameter %d of method '%s' in class '%s' has type %s, which does not match interface '%s' (%s)",
+                                  j + 1, want->name, c->name, ann_to_string(have),
+                                  iface->name, ann_to_string(need));
+            }
+            Ty *ret = ret_ty_of(A, fn);
+            if (want->ret && !ann_is_subtype(ret, want->ret))
+                compile_error(c->line, c->col,
+                              "Method '%s' of class '%s' returns %s but interface '%s' expects %s",
+                              want->name, c->name, ty_name(ret), iface->name,
+                              ann_to_string(want->ret));
+        } else {
+            TypeAnn *have = NULL;
+            if (m.kind == MEM_FIELD) {
+                have = m.ann;
+            } else if (m.kind == MEM_GETTER) {
+                have = m.fn->ret;
+            } else {
+                compile_error(c->line, c->col,
+                              "Class '%s' does not implement property '%s' of interface '%s'",
+                              c->name, want->name, iface->name);
+            }
+            if (want->ann && have && !types_compatible(have, want->ann))
+                compile_error(c->line, c->col,
+                              "Property '%s' of class '%s' has type %s but interface '%s' expects %s",
+                              want->name, c->name, ann_to_string(have), iface->name,
+                              ann_to_string(want->ann));
+        }
+    }
+}
+
+static void analyze_class(Analyzer *A, ClassDecl *c) {
+    if (c->analyzed) return;
+    c->analyzed = true;
+    const char *saved_file = g_err_file;
+    g_err_file = c->mod->path;
+    if (c->parent) analyze_class(A, c->parent);
+
+    int base = c->parent ? c->parent->totalFields : 0;
+    c->totalFields = base + c->fields.len;
+    for (int i = 0; i < c->fields.len; i++) c->fields.data[i]->index = base + i;
+    for (int i = 0; i < c->statics.len; i++) c->statics.data[i]->index = i;
+    c->ty = ty_class(c);
+
+    for (int i = 0; i < c->methods.len; i++) analyze_fn(A, c->methods.data[i]);
+    analyze_fn(A, c->ctorFn);
+    analyze_fn(A, c->fieldInitFn);
+    if (c->statics.len) analyze_fn(A, c->staticInitFn);
+
+    if (!c->isAbstract) {
+        for (ClassDecl *k = c; k; k = k->parent) {
+            for (int i = 0; i < k->methods.len; i++) {
+                FnNode *m = k->methods.data[i];
+                if (!m->isAbstract) continue;
+                if (k == c)
+                    compile_error(c->line, c->col,
+                                  "Class '%s' is not abstract but declares abstract method '%s'",
+                                  c->name, m->name);
+                bool implemented = false;
+                for (ClassDecl *j = c; j && j != k; j = j->parent) {
+                    for (int x = 0; x < j->methods.len; x++) {
+                        FnNode *impl = j->methods.data[x];
+                        if (!impl->isStatic && !impl->isCtor && !impl->isAbstract &&
+                            !impl->isGetter && !impl->isSetter &&
+                            strcmp(impl->name, m->name) == 0) {
+                            implemented = true;
+                            break;
+                        }
+                    }
+                    if (implemented) break;
+                }
+                if (!implemented)
+                    compile_error(c->line, c->col,
+                                  "Class '%s' does not implement abstract method '%s' from '%s'",
+                                  c->name, m->name, k->name);
+            }
+        }
+    }
+    for (int i = 0; i < c->ifaces.len; i++) check_iface(A, c, c->ifaces.data[i]);
+    g_err_file = saved_file;
+}
+
+// ---- functions -----------------------------------------------------------
+
+static void ctx_push(Analyzer *A) {
+    if (A->nctx == A->ctxCap) {
+        A->ctxCap = A->ctxCap ? A->ctxCap * 2 : 8;
+        A->ctx = (FnCtx *)arena_realloc(A->ctx, (size_t)A->nctx * sizeof(FnCtx),
+                                        (size_t)A->ctxCap * sizeof(FnCtx));
+    }
+    A->ctx[A->nctx].tys.data = NULL;
+    A->ctx[A->nctx].tys.len = 0;
+    A->ctx[A->nctx].tys.cap = 0;
+    A->ctx[A->nctx].hasReturn = false;
+    A->nctx++;
+}
+
+static StmtsResult analyze_stmts(Analyzer *A, NodeVec *body);
+
+static void analyze_fn(Analyzer *A, FnNode *fn) {
+    if (fn->info) return;
+    bool has_rest = false;
+    int min_args = 0;
+    for (int i = 0; i < fn->params.len; i++) {
+        Param *p = fn->params.data[i];
+        if (p->rest) has_rest = true;
+        else if (!p->optional && !p->def) min_args++;
+    }
+    int max_args = has_rest ? INT_MAX : fn->params.len;
+
+    FnInfo *info = (FnInfo *)arena_alloc(sizeof(FnInfo));
+    memset(info, 0, sizeof *info);
+    info->id = 0;
+    info->retTy = T_unknown;
+    info->minArgs = min_args;
+    info->maxArgs = max_args;
+    info->isMem = has_rest || fn->params.len > 6;
+    info->escapes = true;
+    info->arityCheck = true;
+    fn->info = info;
+
+    if (fn->isAbstract) {
+        info->retTy = fn->ret ? ann_to_ty(fn->ret) : T_unknown;
+        fn->t = fn_type(fn);
+        return;
+    }
+
+    Sym *bound = fn->isDecl ? fn->sym : fn->boundSym;
+    bool escapes = bound ? (bound->escapes || bound->dynamicCall) : true;
+    info->escapes = escapes;
+    info->arityCheck = escapes;
+    info->captures = fn->captures;
+    info->id = A->nextFnId++;
+    vec_push(A->functions, fn);
+
+    const char *saved_file = g_err_file;
+    g_err_file = fn->mod->path;
+
+    for (int i = 0; i < fn->params.len; i++) {
+        Param *p = fn->params.data[i];
+        if (!p->def) continue;
+        p->def = analyze_expr(A, p->def);
+        char *what = str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
+        p->def = check(A, p->def, p->ann, what, p->line, p->col);
+    }
+    if (escapes) {
+        for (int i = 0; i < fn->params.len; i++) {
+            if (fn->params.data[i]->ann) vec_push(info->entryChecks, fn->params.data[i]);
+        }
+    }
+
+    vec_push(A->fnStack, fn);
+    ctx_push(A);
+    StmtsResult result = analyze_stmts(A, &fn->body->as.block.items);
+    FnCtx ctx = A->ctx[--A->nctx];
+    A->fnStack.len--;
+
+    info->hasReturn = ctx.hasReturn;
+    if (fn->isGenerator) {
+        info->retTy = T_unknown;
+    } else if (fn->ret) {
+        info->retTy = ann_to_ty(fn->ret);
+    } else if (!result.completes && ctx.tys.len) {
+        info->retTy = ty_union(ctx.tys.data, ctx.tys.len);
+    } else {
+        Ty **options = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)(ctx.tys.len + 1));
+        for (int i = 0; i < ctx.tys.len; i++) options[i] = ctx.tys.data[i];
+        options[ctx.tys.len] = T_undefined;
+        info->retTy = ty_union(options, ctx.tys.len + 1);
+    }
+
+    NodeVec body = result.body;
+    if (fn->ret && !fn->isGenerator && !ann_is_voidish(fn->ret)) {
+        char *label = str_fmt("return value of %s", fn_label(fn));
+        if (result.completes) {
+            if (!ctx.hasReturn)
+                compile_error(fn->line, fn->col,
+                              "Type error: %s expects %s but got undefined", label,
+                              ann_to_string(fn->ret));
+            Node *undef = (Node *)arena_alloc(sizeof(Node));
+            memset(undef, 0, sizeof *undef);
+            undef->kind = N_UNDEF;
+            undef->line = fn->line;
+            undef->col = fn->col;
+            undef->mod = fn->mod;
+            undef->t = T_undefined;
+            Node *ret = (Node *)arena_alloc(sizeof(Node));
+            memset(ret, 0, sizeof *ret);
+            ret->kind = N_RETURN;
+            ret->line = fn->line;
+            ret->col = fn->col;
+            ret->mod = fn->mod;
+            ret->as.ret.arg = check(A, undef, fn->ret, label, fn->line, fn->col);
+            vec_push(body, ret);
+        }
+    }
+    Node *block = (Node *)arena_alloc(sizeof(Node));
+    memset(block, 0, sizeof *block);
+    block->kind = N_BLOCK;
+    block->line = fn->body->line;
+    block->col = fn->body->col;
+    block->mod = fn->mod;
+    block->as.block.items = body;
+    fn->body = block;
+    fn->t = fn_type(fn);
+    g_err_file = saved_file;
+}
+
+// ---- statements ----------------------------------------------------------
+
+static StmtResult stmt_result(Node *node, bool completes) {
+    StmtResult r = {node, completes};
+    return r;
+}
+
+static Node *new_block(Analyzer *A, NodeVec items, int line, int col) {
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->kind = N_BLOCK;
+    n->line = line;
+    n->col = col;
+    n->mod = A->mod;
+    n->as.block.items = items;
+    return n;
+}
+
+static Node *empty_stmt(Analyzer *A, int line, int col) {
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->kind = N_EMPTY;
+    n->line = line;
+    n->col = col;
+    n->mod = A->mod;
+    return n;
+}
+
+static Node *analyze_decl(Analyzer *A, Node *st);
+
+static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
+    switch (st->kind) {
+        case N_EMPTY:
+        case N_BREAK:
+        case N_CONTINUE:
+            return stmt_result(st, st->kind == N_EMPTY);
+
+        case N_BLOCK: {
+            StmtsResult inner = analyze_stmts(A, &st->as.block.items);
+            st->as.block.items = inner.body;
+            return stmt_result(st, inner.completes);
+        }
+
+        case N_EXPR_STMT:
+            st->as.exprStmt.expr = analyze_expr(A, st->as.exprStmt.expr);
+            return stmt_result(st, true);
+
+        case N_DECL:
+            return stmt_result(analyze_decl(A, st), true);
+
+        case N_FN_DECL:
+        case N_CLASS_DECL:
+        case N_IFACE_DECL:
+            return stmt_result(st, true);
+
+        case N_IF: {
+            Node *cond = analyze_expr(A, st->as.ifs.cond);
+            st->as.ifs.cond = cond;
+            ConstValue *known = const_of(cond);
+            if (known) {
+                bool taken = known->k == CV_BOOL ? known->boolean : truthy_const(known);
+                Node *branch = taken ? st->as.ifs.then : st->as.ifs.els;
+                if (!branch) return stmt_result(NULL, true);
+                StmtResult res = analyze_stmt(A, branch);
+                if (!res.node) return stmt_result(NULL, res.completes);
+                NodeVec items = {NULL, 0, 0};
+                vec_push(items, res.node);
+                return stmt_result(new_block(A, items, st->line, st->col), res.completes);
+            }
+            StmtResult then = analyze_stmt(A, st->as.ifs.then);
+            StmtResult els = {NULL, true};
+            if (st->as.ifs.els) els = analyze_stmt(A, st->as.ifs.els);
+            st->as.ifs.then = then.node ? then.node : empty_stmt(A, st->line, st->col);
+            st->as.ifs.els = els.node;
+            return stmt_result(st, then.completes || els.completes);
+        }
+
+        case N_WHILE: {
+            Node *cond = analyze_expr(A, st->as.whileLoop.cond);
+            st->as.whileLoop.cond = cond;
+            ConstValue *known = const_of(cond);
+            if (known && !truthy_const(known)) return stmt_result(NULL, true);
+            StmtResult body = analyze_stmt(A, st->as.whileLoop.body);
+            st->as.whileLoop.body =
+                body.node ? body.node : empty_stmt(A, st->line, st->col);
+            return stmt_result(st, true);
+        }
+
+        case N_DO_WHILE: {
+            StmtResult body = analyze_stmt(A, st->as.doWhile.body);
+            st->as.doWhile.body = body.node ? body.node : empty_stmt(A, st->line, st->col);
+            st->as.doWhile.cond = analyze_expr(A, st->as.doWhile.cond);
+            return stmt_result(st, true);
+        }
+
+        case N_FOR: {
+            Node *init = NULL;
+            if (st->as.forLoop.init) {
+                Node *raw = st->as.forLoop.init;
+                if (raw->kind == N_DECL) {
+                    init = analyze_decl(A, raw);
+                } else {
+                    StmtResult res = analyze_stmt(A, raw);
+                    init = res.node;
+                }
+            }
+            Node *cond = st->as.forLoop.cond ? analyze_expr(A, st->as.forLoop.cond) : NULL;
+            ConstValue *known = cond ? const_of(cond) : NULL;
+            if (known && !truthy_const(known)) return stmt_result(init, true);
+            Node *update =
+                st->as.forLoop.update ? analyze_expr(A, st->as.forLoop.update) : NULL;
+            StmtResult body = analyze_stmt(A, st->as.forLoop.body);
+            st->as.forLoop.init = init;
+            st->as.forLoop.cond = cond;
+            st->as.forLoop.update = update;
+            st->as.forLoop.body = body.node ? body.node : empty_stmt(A, st->line, st->col);
+            return stmt_result(st, true);
+        }
+
+        case N_FOR_OF: {
+            Node *iter = analyze_expr(A, st->as.forOf.iter);
+            st->as.forOf.iter = iter;
+            Sym *sym = st->as.forOf.sym;
+            Ty *item_ty = iter->t && iter->t->k == TY_STRING ? T_string : T_unknown;
+            vec_push(sym->writes, item_ty);
+            StmtResult body = analyze_stmt(A, st->as.forOf.body);
+            st->as.forOf.body = body.node ? body.node : empty_stmt(A, st->line, st->col);
+            return stmt_result(st, true);
+        }
+
+        case N_RETURN: {
+            FnNode *fn = A->fnStack.len ? A->fnStack.data[A->fnStack.len - 1] : NULL;
+            if (st->as.ret.arg) {
+                Node *arg = analyze_expr(A, st->as.ret.arg);
+                if (fn && fn->ret) {
+                    char *what = str_fmt("return value of %s", fn_label(fn));
+                    arg = check(A, arg, fn->ret, what, st->line, st->col);
+                }
+                st->as.ret.arg = arg;
+                vec_push(A->ctx[A->nctx - 1].tys, arg->t ? arg->t : T_unknown);
+            } else {
+                vec_push(A->ctx[A->nctx - 1].tys, T_undefined);
+            }
+            A->ctx[A->nctx - 1].hasReturn = true;
+            return stmt_result(st, false);
+        }
+
+        default:
+            return stmt_result(st, true);
+    }
+}
+
+static StmtResult analyze_stmt(Analyzer *A, Node *st) {
+    DEPTH_GUARD(st->line, st->col);
+    StmtResult r = analyze_stmt_inner(A, st);
+    DEPTH_LEAVE();
+    return r;
+}
+
+static StmtsResult analyze_stmts(Analyzer *A, NodeVec *body) {
+    for (int i = 0; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind == N_FN_DECL) analyze_fn(A, st->as.fnDecl.fn);
+        else if (st->kind == N_CLASS_DECL) analyze_class(A, st->as.classDecl.cls);
+    }
+    NodeVec out = {NULL, 0, 0};
+    bool reachable = true, completes = true;
+    for (int i = 0; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind == N_FN_DECL || st->kind == N_CLASS_DECL ||
+            st->kind == N_IFACE_DECL) {
+            vec_push(out, st); // kept even when unreachable: declarations are hoisted
+            continue;
+        }
+        if (!reachable) continue;
+        StmtResult res = analyze_stmt(A, st);
+        if (!res.node) continue;
+        vec_push(out, res.node);
+        if (!res.completes) {
+            reachable = false;
+            completes = false;
+        }
+    }
+    StmtsResult r = {out, completes};
+    return r;
+}
+
+static Node *analyze_decl(Analyzer *A, Node *st) {
+    Sym *sym = st->as.decl.sym;
+    if (st->as.decl.init) {
+        Node *init = analyze_expr(A, st->as.decl.init);
+        if (init->kind == N_FN) init->as.fnExpr.fn->boundSym = sym;
+        char *what = str_fmt("'%s'", sym->name);
+        init = check(A, init, st->as.decl.ann, what, st->line, st->col);
+        st->as.decl.init = init;
+        vec_push(sym->writes, init->t ? init->t : T_unknown);
+        if (sym->kind == SYM_CONST) {
+            ConstValue *value = const_of(init);
+            if (value) sym->constValue = value;
+        }
+    } else {
+        if (st->as.decl.isConst)
+            compile_error(st->line, st->col, "const '%s' must be initialized", sym->name);
+        vec_push(sym->writes, T_undefined);
+    }
+    return st;
+}
+
+// ---- constants -----------------------------------------------------------
+
+static Node *literal_node(Analyzer *A, ConstValue *c, int line, int col) {
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->line = line;
+    n->col = col;
+    n->mod = A->mod;
+    switch (c->k) {
+        case CV_NUM:
+            n->kind = N_NUM;
+            n->as.num.value = c->num;
+            n->t = T_number;
+            break;
+        case CV_STR:
+            n->kind = N_STR;
+            n->as.str.value = c->str;
+            n->as.str.len = c->len;
+            n->t = T_string;
+            break;
+        case CV_BOOL:
+            n->kind = N_BOOL;
+            n->as.boolean.value = c->boolean;
+            n->t = T_boolean;
+            break;
+        case CV_NULL:
+            n->kind = N_NULL;
+            n->t = T_null;
+            break;
+        case CV_UNDEF:
+            n->kind = N_UNDEF;
+            n->t = T_undefined;
+            break;
+    }
+    return n;
+}
+
+static ConstValue *const_value(ConstKind k) {
+    ConstValue *c = (ConstValue *)arena_alloc(sizeof(ConstValue));
+    memset(c, 0, sizeof *c);
+    c->k = k;
+    return c;
+}
+
+static ConstValue *const_of(Node *e) {
+    switch (e->kind) {
+        case N_NUM: {
+            ConstValue *c = const_value(CV_NUM);
+            c->num = e->as.num.value;
+            return c;
+        }
+        case N_STR: {
+            ConstValue *c = const_value(CV_STR);
+            c->str = e->as.str.value;
+            c->len = e->as.str.len;
+            return c;
+        }
+        case N_BOOL: {
+            ConstValue *c = const_value(CV_BOOL);
+            c->boolean = e->as.boolean.value;
+            return c;
+        }
+        case N_NULL:
+            return const_value(CV_NULL);
+        case N_UNDEF:
+            return const_value(CV_UNDEF);
+        default:
+            return NULL;
+    }
+}
+
+static bool truthy_const(ConstValue *c) {
+    switch (c->k) {
+        case CV_NUM: return c->num != 0 && c->num == c->num;
+        case CV_STR: return c->len > 0;
+        case CV_BOOL: return c->boolean;
+        default: return false;
+    }
+}
+
+static double num_of(ConstValue *c) {
+    switch (c->k) {
+        case CV_NUM: return c->num;
+        case CV_BOOL: return c->boolean ? 1 : 0;
+        case CV_NULL: return 0;
+        case CV_STR: {
+            if (c->len == 0) return 0;
+            char *buf = arena_strndup(c->str, c->len);
+            return strtod(buf, NULL);
+        }
+        default: return NAN;
+    }
+}
+
+static char *const_text(ConstValue *c) {
+    switch (c->k) {
+        case CV_STR: return c->str;
+        case CV_NUM: {
+            char buf[64];
+            tandem_format_number(c->num, buf, sizeof buf);
+            return arena_strdup(buf);
+        }
+        case CV_BOOL: return arena_strdup(c->boolean ? "true" : "false");
+        case CV_NULL: return arena_strdup("null");
+        default: return arena_strdup("undefined");
+    }
+}
+
+static bool const_same(ConstValue *a, ConstValue *b) {
+    if (a->k != b->k) return false;
+    switch (a->k) {
+        case CV_NULL:
+        case CV_UNDEF:
+            return true;
+        case CV_NUM:
+            return a->num == b->num;
+        case CV_BOOL:
+            return a->boolean == b->boolean;
+        case CV_STR:
+            return a->len == b->len && memcmp(a->str, b->str, a->len) == 0;
+    }
+    return false;
+}
+
+static Node *fold_binary(Analyzer *A, BinOp op, Node *left, Node *right, int line,
+                         int col) {
+    ConstValue *l = const_of(left);
+    ConstValue *r = const_of(right);
+    if (!l || !r) return NULL;
+
+    // Only fold what the language would actually allow at run time; anything
+    // else has to reach the runtime so it can report the type error.
+    bool both_num = l->k == CV_NUM && r->k == CV_NUM;
+    bool both_str = l->k == CV_STR && r->k == CV_STR;
+    bool any_str = l->k == CV_STR || r->k == CV_STR;
+
+    ConstValue *value = NULL;
+    switch (op) {
+        case OP_ADD:
+            if (!both_num && !any_str) return NULL;
+            if (any_str) {
+                value = const_value(CV_STR);
+                char *a = const_text(l);
+                char *b = const_text(r);
+                size_t la = strlen(a), lb = strlen(b);
+                char *joined = (char *)arena_alloc(la + lb + 1);
+                memcpy(joined, a, la);
+                memcpy(joined + la, b, lb + 1);
+                value->str = joined;
+                value->len = la + lb;
+            } else {
+                value = const_value(CV_NUM);
+                value->num = num_of(l) + num_of(r);
+            }
+            break;
+        case OP_SUB:
+        case OP_MUL:
+        case OP_DIV:
+        case OP_MOD:
+            if (!both_num) return NULL;
+            value = const_value(CV_NUM);
+            value->num = op == OP_SUB   ? l->num - r->num
+                         : op == OP_MUL ? l->num * r->num
+                         : op == OP_DIV ? l->num / r->num
+                                        : fmod(l->num, r->num);
+            break;
+        case OP_LT:
+        case OP_GT:
+        case OP_LE:
+        case OP_GE: {
+            if (!both_num && !both_str) return NULL;
+            bool result;
+            if (both_str) {
+                size_t n = l->len < r->len ? l->len : r->len;
+                int c = memcmp(l->str, r->str, n);
+                if (c == 0) c = l->len < r->len ? -1 : (l->len > r->len ? 1 : 0);
+                result = op == OP_LT   ? c < 0
+                         : op == OP_GT ? c > 0
+                         : op == OP_LE ? c <= 0
+                                       : c >= 0;
+            } else {
+                result = op == OP_LT   ? l->num < r->num
+                         : op == OP_GT ? l->num > r->num
+                         : op == OP_LE ? l->num <= r->num
+                                       : l->num >= r->num;
+            }
+            value = const_value(CV_BOOL);
+            value->boolean = result;
+            break;
+        }
+        case OP_SEQ:
+        case OP_SNE: {
+            bool same = const_same(l, r);
+            value = const_value(CV_BOOL);
+            value->boolean = op == OP_SEQ ? same : !same;
+            break;
+        }
+        case OP_EQ:
+        case OP_NE: {
+            bool same;
+            if (l->k == r->k) {
+                same = const_same(l, r);
+            } else if ((l->k == CV_NULL && r->k == CV_UNDEF) ||
+                       (l->k == CV_UNDEF && r->k == CV_NULL)) {
+                same = true;
+            } else if (l->k == CV_STR || r->k == CV_STR || l->k == CV_NUM ||
+                       r->k == CV_NUM || l->k == CV_BOOL || r->k == CV_BOOL) {
+                same = num_of(l) == num_of(r);
+            } else {
+                same = false;
+            }
+            value = const_value(CV_BOOL);
+            value->boolean = op == OP_EQ ? same : !same;
+            break;
+        }
+        default:
+            return NULL;
+    }
+    return literal_node(A, value, line, col);
+}
+
+static Node *fold_unary(Analyzer *A, UnOp op, Node *arg, int line, int col) {
+    ConstValue *c = const_of(arg);
+    if (!c) return NULL;
+    switch (op) {
+        case OP_NOT: {
+            ConstValue *value = const_value(CV_BOOL);
+            value->boolean = !truthy_const(c);
+            return literal_node(A, value, line, col);
+        }
+        case OP_NEG: {
+            if (c->k != CV_NUM) return NULL;
+            ConstValue *value = const_value(CV_NUM);
+            value->num = -c->num;
+            return literal_node(A, value, line, col);
+        }
+        case OP_TYPEOF: {
+            ConstValue *value = const_value(CV_STR);
+            const char *name = c->k == CV_NUM     ? "number"
+                               : c->k == CV_STR   ? "string"
+                               : c->k == CV_BOOL  ? "boolean"
+                               : c->k == CV_NULL  ? "object"
+                                                  : "undefined";
+            value->str = arena_strdup(name);
+            value->len = strlen(name);
+            return literal_node(A, value, line, col);
+        }
+        default:
+            return NULL;
+    }
+}
+
+static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
+    switch (op) {
+        case OP_ADD:
+            if (l->k == TY_STRING || r->k == TY_STRING) return T_string;
+            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return T_number;
+            return T_unknown;
+        case OP_SUB:
+        case OP_MUL:
+        case OP_DIV:
+        case OP_MOD:
+            return T_number;
+        default:
+            return T_boolean;
+    }
+}
+
+// ---- expressions ---------------------------------------------------------
+
+static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int line,
+                   int col) {
+    if (!ann) return value;
+    Ty *t = value->t ? value->t : T_unknown;
+    if (ann_is_subtype(t, ann)) return value;
+    if (ann_is_disjoint(t, ann))
+        compile_error(line, col, "Type error: %s expects %s but got %s", what,
+                      ann_to_string(ann), ty_name(t));
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->kind = N_CHECK;
+    n->line = line;
+    n->col = col;
+    n->mod = A->mod;
+    n->as.check.expr = value;
+    n->as.check.ann = ann;
+    n->as.check.what = arena_strdup(what);
+    n->t = ann_to_ty(ann);
+    ann_table_intern(&A->anns, ann);
+    return n;
+}
+
+static void check_operands(BinOp op, Node *left, Node *right, int line, int col) {
+    Ty *lt = left->t ? left->t : T_unknown;
+    Ty *rt = right->t ? right->t : T_unknown;
+    TypeAnn *number_ann = ann_prim(PRIM_NUMBER);
+    TypeAnn *string_ann = ann_prim(PRIM_STRING);
+    if (op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD) {
+        Node *nodes[2] = {left, right};
+        Ty *types[2] = {lt, rt};
+        for (int i = 0; i < 2; i++) {
+            if (ann_is_disjoint(types[i], number_ann))
+                compile_error(nodes[i]->line, nodes[i]->col,
+                              "Type error: expected a number for '%s' but got %s",
+                              op_text(op), ty_name(types[i]));
+        }
+        return;
+    }
+    if (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE) {
+        bool numbers = !ann_is_disjoint(lt, number_ann) && !ann_is_disjoint(rt, number_ann);
+        bool strings = !ann_is_disjoint(lt, string_ann) && !ann_is_disjoint(rt, string_ann);
+        if (!numbers && !strings)
+            compile_error(line, col, "Type error: cannot compare %s with %s",
+                          ty_name(lt), ty_name(rt));
+    }
+}
+
+// The class a member access is resolved against, or NULL.
+static ClassDecl *member_class(Node *object, bool *is_static) {
+    *is_static = false;
+    if (object->kind == N_THIS) {
+        *is_static = object->as.thisExpr.isStatic;
+        return object->as.thisExpr.cls;
+    }
+    if (object->kind == N_NAME && object->as.name.sym &&
+        object->as.name.sym->kind == SYM_CLASS) {
+        *is_static = true;
+        return object->as.name.sym->cls;
+    }
+    if (object->t && object->t->k == TY_CLASS) return object->t->cls;
+    return NULL;
+}
+
+static Node *analyze_member(Analyzer *A, Node *e) {
+    Node *object = analyze_expr(A, e->as.member.object);
+    e->as.member.object = object;
+    Ty *ot = object->t ? object->t : T_unknown;
+    const char *prop = e->as.member.prop;
+
+    if (strcmp(prop, "length") == 0 && (ot->k == TY_STRING || ot->k == TY_ARRAY)) {
+        e->as.member.memberKind = MK_LENGTH;
+        e->as.member.lengthOf = ot->k == TY_STRING ? 1 : 2;
+        e->t = T_number;
+        return e;
+    }
+    if (ot->k == TY_COROUTINE && strcmp(prop, "done") == 0) {
+        e->as.member.memberKind = MK_CORO_DONE;
+        e->t = T_boolean;
+        return e;
+    }
+
+    bool is_static = false;
+    ClassDecl *cls = member_class(object, &is_static);
+    if (cls) {
+        Member m = class_find_member(cls, prop, is_static, false);
+        switch (m.kind) {
+            case MEM_FIELD:
+                if (!is_static && m.field && m.field->overridden) {
+                    e->as.member.memberKind = MK_DYNAMIC;
+                    e->t = m.ann ? ann_to_ty(m.ann) : T_unknown;
+                    return e;
+                }
+                e->as.member.memberKind = is_static ? MK_STATIC_FIELD : MK_FIELD;
+                e->as.member.fieldIndex = m.index;
+                e->as.member.owner = m.owner;
+                e->t = m.ann ? ann_to_ty(m.ann) : T_unknown;
+                return e;
+            case MEM_METHOD:
+                analyze_fn(A, m.fn);
+                e->as.member.memberKind = is_static ? MK_STATIC_METHOD : MK_METHOD;
+                e->as.member.fn = m.fn;
+                e->as.member.owner = m.owner;
+                e->t = fn_type(m.fn);
+                return e;
+            case MEM_GETTER:
+                analyze_fn(A, m.fn);
+                e->as.member.memberKind = MK_GETTER;
+                e->as.member.fn = m.fn;
+                e->as.member.owner = m.owner;
+                e->t = m.fn->info->retTy;
+                return e;
+            case MEM_SETTER:
+                compile_error(e->line, e->col,
+                              "Cannot read property '%s': it only has a setter", prop);
+                break;
+            case MEM_ABSTRACT:
+                // An abstract method has no body of its own: a call through
+                // `this` is dispatched to whatever the instance really is.
+                if (object->kind == N_THIS && object->as.thisExpr.isSuper)
+                    compile_error(e->line, e->col,
+                                  "Cannot call abstract method '%s' of class '%s' through super",
+                                  prop, m.owner->name);
+                analyze_fn(A, m.fn);
+                e->as.member.memberKind = MK_ABSTRACT;
+                e->as.member.fn = m.fn;
+                e->as.member.owner = m.owner;
+                e->t = fn_type(m.fn);
+                return e;
+            case MEM_NONE:
+                compile_error(e->line, e->col,
+                              is_static ? "Class '%s' has no static member '%s'"
+                                        : "Property '%s' does not exist on class '%s'",
+                              is_static ? cls->name : prop,
+                              is_static ? prop : cls->name);
+                break;
+        }
+    }
+
+    if (ot->k == TY_INTERFACE) {
+        IfaceMember *im = iface_find_member(ot->iface, prop);
+        if (!im)
+            compile_error(e->line, e->col,
+                          "Property '%s' does not exist on interface '%s'", prop,
+                          ot->iface->name);
+        e->as.member.memberKind = MK_DYNAMIC;
+        if (im->isMethod) {
+            int n = im->params.len;
+            Ty **params = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
+            for (int i = 0; i < n; i++) params[i] = ann_to_ty(im->params.data[i]->ann);
+            e->t = ty_fn(params, n, ann_to_ty(im->ret), false, false);
+        } else {
+            e->t = ann_to_ty(im->ann);
+        }
+        return e;
+    }
+
+    if (object->kind == N_NAME && object->as.name.sym &&
+        object->as.name.sym->kind == SYM_HOST) {
+        const HostInfo *h = host_info(object->as.name.sym->hostName);
+        const PropInfo *prop_info = host_prop(h, prop);
+        if (prop_info) {
+            e->as.member.memberKind = MK_HOST_PROP;
+            e->t = prop_info->ty();
+            return e;
+        }
+        const MethodInfo *method = host_method(h, prop);
+        if (method) {
+            e->as.member.memberKind = MK_BUILTIN;
+            e->as.member.methodId = method->id;
+            e->t = T_unknown;
+            return e;
+        }
+        compile_error(e->line, e->col, "Property '%s' does not exist on '%s'", prop,
+                      object->as.name.sym->hostName);
+    }
+
+    const MethodInfo *method = method_for_type(ot, prop);
+    if (method) {
+        e->as.member.memberKind = MK_BUILTIN;
+        e->as.member.methodId = method->id;
+        e->t = T_unknown;
+        return e;
+    }
+    e->as.member.memberKind = MK_DYNAMIC;
+    e->t = T_unknown;
+    return e;
+}
+
+static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spread,
+                            int line, int col) {
+    FnInfo *info = fn->info;
+    if (has_spread) return;
+    if (args->len < info->minArgs || args->len > info->maxArgs)
+        compile_error(line, col, "%s", arity_message(fn_label(fn), info->minArgs,
+                                                     info->maxArgs, args->len));
+    for (int i = 0; i < fn->params.len && i < args->len; i++) {
+        Param *p = fn->params.data[i];
+        if (p->ann && !p->rest) {
+            char *what = str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
+            args->data[i] = check(A, args->data[i], p->ann, what, line, col);
+        }
+    }
+}
+
+static Node *analyze_call(Analyzer *A, Node *e) {
+    NodeVec *args = &e->as.call.args;
+    bool has_spread = false;
+    for (int i = 0; i < args->len; i++) {
+        args->data[i] = analyze_expr(A, args->data[i]);
+        if (args->data[i]->kind == N_SPREAD) has_spread = true;
+    }
+    Ty **arg_tys = args->len ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)args->len) : NULL;
+    for (int i = 0; i < args->len; i++) {
+        Node *a = args->data[i];
+        arg_tys[i] = a->kind == N_SPREAD ? T_unknown : (a->t ? a->t : T_unknown);
+    }
+
+    if (e->as.call.callee->kind == N_MEMBER) {
+        Node *callee = analyze_member(A, e->as.call.callee);
+        e->as.call.callee = callee;
+        MemberKind mk = callee->as.member.memberKind;
+        if (mk == MK_BUILTIN) {
+            const MethodInfo *info = method_by_id(callee->as.member.methodId);
+            e->as.call.methodId = callee->as.member.methodId;
+            Node *object = callee->as.member.object;
+            e->t = info ? info->ret(object->t ? object->t : T_unknown, arg_tys, args->len)
+                        : T_unknown;
+            return e;
+        }
+        if (mk == MK_METHOD || mk == MK_STATIC_METHOD || mk == MK_ABSTRACT) {
+            FnNode *fn = callee->as.member.fn;
+            analyze_fn(A, fn);
+            check_call_args(A, fn, args, has_spread, e->line, e->col);
+            e->as.call.target = fn;
+            e->as.call.methodSelf = true;
+            e->t = fn->isGenerator  ? T_coroutine
+                   : fn->isAsync    ? ty_promise(fn->info->retTy)
+                                    : fn->info->retTy;
+            return e;
+        }
+        Ty *ct = callee->t ? callee->t : T_unknown;
+        if (ct->k == TY_FN) {
+            e->t = ct->gen ? T_coroutine : ct->async ? ty_promise(ct->ret) : ct->ret;
+        } else {
+            e->t = T_unknown;
+        }
+        return e;
+    }
+
+    Node *callee = analyze_expr(A, e->as.call.callee);
+    e->as.call.callee = callee;
+
+    if (callee->kind == N_NAME) {
+        Sym *sym = callee->as.name.sym;
+        if (sym->kind == SYM_BUILTIN) {
+            const BuiltinInfo *info = NULL;
+            for (int i = 0; i < N_BUILTINS; i++) {
+                if (BUILTINS[i].id == sym->builtinId) info = &BUILTINS[i];
+            }
+            if (!has_spread && args->len < info->min)
+                compile_error(e->line, e->col, "%s",
+                              arity_message(str_fmt("'%s'", sym->name), info->min,
+                                            info->max, args->len));
+            e->as.call.builtinId = info->id;
+            e->t = info->ret();
+            return e;
+        }
+        if (sym->kind == SYM_FN && sym->fn && !has_spread) {
+            FnNode *fn = sym->fn;
+            analyze_fn(A, fn);
+            check_call_args(A, fn, args, has_spread, e->line, e->col);
+            e->as.call.target = fn;
+            e->t = fn->isGenerator  ? T_coroutine
+                   : fn->isAsync    ? ty_promise(fn->info->retTy)
+                                    : fn->info->retTy;
+            return e;
+        }
+        if (sym->ann && sym->ann->kind == ANN_FN && !has_spread) {
+            TypeAnn *ann = sym->ann;
+            for (int i = 0; i < ann->as.fn.nparams && i < args->len; i++) {
+                TypeAnn *want = ann->as.fn.params[i];
+                if (want) {
+                    char *what = str_fmt("argument %d of '%s'", i + 1, sym->name);
+                    args->data[i] = check(A, args->data[i], want, what, e->line, e->col);
+                }
+            }
+            e->t = ann->as.fn.ret ? ann_to_ty(ann->as.fn.ret) : T_unknown;
+            return e;
+        }
+    }
+
+    Ty *ct = callee->t ? callee->t : T_unknown;
+    if (ct->k != TY_UNKNOWN && ct->k != TY_FN && ct->k != TY_OBJECT)
+        compile_error(e->line, e->col, "Type error: %s is not a function", ty_name(ct));
+    if (ct->k == TY_FN && ct->gen) e->t = T_coroutine;
+    else if (ct->k == TY_FN && ct->async) e->t = ty_promise(ct->ret);
+    else if (ct->k == TY_FN) e->t = ct->ret;
+    else e->t = T_unknown;
+    return e;
+}
+
+static Node *analyze_new(Analyzer *A, Node *e) {
+    Node *callee = analyze_expr(A, e->as.newExpr.callee);
+    e->as.newExpr.callee = callee;
+    bool has_spread = false;
+    for (int i = 0; i < e->as.newExpr.args.len; i++) {
+        e->as.newExpr.args.data[i] = analyze_expr(A, e->as.newExpr.args.data[i]);
+        if (e->as.newExpr.args.data[i]->kind == N_SPREAD) has_spread = true;
+    }
+    if (callee->kind == N_NAME && callee->as.name.sym &&
+        callee->as.name.sym->kind == SYM_CLASS) {
+        ClassDecl *cls = callee->as.name.sym->cls;
+        analyze_class(A, cls);
+        if (cls->isAbstract)
+            compile_error(e->line, e->col, "Cannot instantiate abstract class '%s'",
+                          cls->name);
+        check_call_args(A, cls->ctorFn, &e->as.newExpr.args, has_spread, e->line, e->col);
+        e->as.newExpr.cls = cls;
+        e->t = ty_class(cls);
+        return e;
+    }
+    e->as.newExpr.dynamic = true;
+    e->t = T_unknown;
+    return e;
+}
+
+static Node *analyze_assign(Analyzer *A, Node *e) {
+    Node *target = e->as.assign.target;
+
+    if (target->kind == N_NAME) {
+        Sym *sym = target->as.name.sym;
+        target->t = sym->ty;
+        Node *stored;
+        if (e->as.assign.op == OP_ASSIGN) {
+            stored = analyze_expr(A, e->as.assign.value);
+        } else if (e->as.assign.compound) {
+            // Already rewritten by an earlier pass; do not wrap it again.
+            stored = analyze_expr(A, e->as.assign.value);
+        } else {
+            Node *value = analyze_expr(A, e->as.assign.value);
+            BinOp op = e->as.assign.op;
+            Node *folded = fold_binary(A, op, target, value, e->line, e->col);
+            if (folded) {
+                stored = folded;
+            } else {
+                Node *bin = (Node *)arena_alloc(sizeof(Node));
+                memset(bin, 0, sizeof *bin);
+                bin->kind = N_BINARY;
+                bin->line = e->line;
+                bin->col = e->col;
+                bin->mod = A->mod;
+                bin->as.binary.op = op;
+                bin->as.binary.left = target;
+                bin->as.binary.right = value;
+                bin->t = binary_type(op, target->t ? target->t : T_unknown,
+                                     value->t ? value->t : T_unknown);
+                stored = bin;
+            }
+            e->as.assign.compound = true;
+        }
+        char *what = str_fmt("'%s'", sym->name);
+        Node *checked = check(A, stored, sym->ann, what, e->line, e->col);
+        vec_push(sym->writes, checked->t ? checked->t : T_unknown);
+        e->as.assign.value = checked;
+        e->t = checked->t ? checked->t : T_unknown;
+        return e;
+    }
+
+    if (target->kind == N_INDEX) {
+        Node *object = analyze_expr(A, target->as.index.object);
+        Node *index = analyze_expr(A, target->as.index.index);
+        target->as.index.object = object;
+        target->as.index.index = index;
+        target->t = object->t && object->t->k == TY_STRING ? T_string : T_unknown;
+        Node *stored;
+        if (e->as.assign.op == OP_ASSIGN || e->as.assign.compound) {
+            stored = analyze_expr(A, e->as.assign.value);
+        } else {
+            Node *value = analyze_expr(A, e->as.assign.value);
+            BinOp op = e->as.assign.op;
+            Node *bin = (Node *)arena_alloc(sizeof(Node));
+            memset(bin, 0, sizeof *bin);
+            bin->kind = N_BINARY;
+            bin->line = e->line;
+            bin->col = e->col;
+            bin->mod = A->mod;
+            bin->as.binary.op = op;
+            bin->as.binary.left = target;
+            bin->as.binary.right = value;
+            bin->t = binary_type(op, target->t ? target->t : T_unknown,
+                                 value->t ? value->t : T_unknown);
+            stored = bin;
+            e->as.assign.compound = true;
+        }
+        TypeAnn *elem_ann =
+            object->kind == N_NAME ? object->as.name.sym->checkedArray : NULL;
+        Node *checked = check(A, stored, elem_ann, "array element", e->line, e->col);
+        e->as.assign.value = checked;
+        e->t = checked->t ? checked->t : T_unknown;
+        return e;
+    }
+
+    // member target
+    Node *object = analyze_expr(A, target->as.member.object);
+    target->as.member.object = object;
+    Ty *ot = object->t ? object->t : T_unknown;
+    const char *prop = target->as.member.prop;
+    bool is_static = false;
+    ClassDecl *cls = member_class(object, &is_static);
+    TypeAnn *ann = NULL;
+    char *what = NULL;
+    Node *read = NULL;
+
+    if (cls) {
+        Member m = class_find_member(cls, prop, is_static, true);
+        switch (m.kind) {
+            case MEM_FIELD:
+                if (!is_static && m.field && m.field->overridden) {
+                    target->as.member.memberKind = MK_DYNAMIC;
+                    target->t = m.ann ? ann_to_ty(m.ann) : T_unknown;
+                    ann = m.ann;
+                    break;
+                }
+                target->as.member.memberKind = is_static ? MK_STATIC_FIELD : MK_FIELD;
+                target->as.member.fieldIndex = m.index;
+                target->as.member.owner = m.owner;
+                target->t = m.ann ? ann_to_ty(m.ann) : T_unknown;
+                ann = m.ann;
+                what = str_fmt("field '%s' of class '%s'", prop, m.owner->name);
+                break;
+            case MEM_SETTER:
+                analyze_fn(A, m.fn);
+                target->as.member.memberKind = MK_SETTER;
+                target->as.member.fn = m.fn;
+                target->as.member.owner = m.owner;
+                target->t = T_unknown;
+                if (m.fn->params.len)
+                    ann = m.fn->params.data[0]->ann;
+                what = str_fmt("property '%s' of class '%s'", prop, m.owner->name);
+                break;
+            case MEM_GETTER:
+                compile_error(e->line, e->col,
+                              "Cannot assign to read-only property '%s' of class '%s'",
+                              prop, cls->name);
+                break;
+            case MEM_METHOD:
+            case MEM_ABSTRACT:
+                compile_error(e->line, e->col, "Cannot assign to method '%s' of class '%s'",
+                              prop, cls->name);
+                break;
+            case MEM_NONE:
+                compile_error(e->line, e->col,
+                              is_static ? "Class '%s' has no static member '%s'"
+                                        : "Property '%s' does not exist on class '%s'",
+                              is_static ? cls->name : prop,
+                              is_static ? prop : cls->name);
+                break;
+        }
+    } else if (ot->k == TY_INTERFACE) {
+        IfaceMember *im = iface_find_member(ot->iface, prop);
+        if (!im)
+            compile_error(e->line, e->col,
+                          "Property '%s' does not exist on interface '%s'", prop,
+                          ot->iface->name);
+        if (im->isMethod)
+            compile_error(e->line, e->col, "Cannot assign to method '%s' of interface '%s'",
+                          prop, ot->iface->name);
+        target->as.member.memberKind = MK_DYNAMIC;
+        target->t = ann_to_ty(im->ann);
+    } else {
+        target->as.member.memberKind = MK_DYNAMIC;
+        target->t = T_unknown;
+    }
+
+    Node *stored;
+    if (e->as.assign.op == OP_ASSIGN) {
+        stored = analyze_expr(A, e->as.assign.value);
+    } else if (e->as.assign.compound) {
+        stored = analyze_expr(A, e->as.assign.value);
+    } else {
+        Node *value = analyze_expr(A, e->as.assign.value);
+        BinOp op = e->as.assign.op;
+        if (cls) {
+            // Read through the getter or field, write through the setter.
+            read = (Node *)arena_alloc(sizeof(Node));
+            memcpy(read, target, sizeof *read);
+            read = analyze_member(A, read);
+        }
+        Node *bin = (Node *)arena_alloc(sizeof(Node));
+        memset(bin, 0, sizeof *bin);
+        bin->kind = N_BINARY;
+        bin->line = e->line;
+        bin->col = e->col;
+        bin->mod = A->mod;
+        bin->as.binary.op = op;
+        bin->as.binary.left = read ? read : target;
+        bin->as.binary.right = value;
+        bin->t = binary_type(op, bin->as.binary.left->t ? bin->as.binary.left->t : T_unknown,
+                             value->t ? value->t : T_unknown);
+        stored = bin;
+        e->as.assign.compound = true;
+    }
+    Node *checked = check(A, stored, ann, what ? what : prop, e->line, e->col);
+    e->as.assign.value = checked;
+    e->t = checked->t ? checked->t : T_unknown;
+    return e;
+}
+
+static Node *analyze_expr_inner(Analyzer *A, Node *e) {
+    switch (e->kind) {
+        case N_NUM:
+            e->t = T_number;
+            return e;
+        case N_STR:
+            e->t = T_string;
+            return e;
+        case N_BOOL:
+            e->t = T_boolean;
+            return e;
+        case N_NULL:
+            e->t = T_null;
+            return e;
+        case N_UNDEF:
+            e->t = T_undefined;
+            return e;
+
+        case N_NAME: {
+            Sym *sym = e->as.name.sym;
+            if (sym->kind == SYM_MODULE)
+                compile_error(e->line, e->col,
+                              "Cannot use a module namespace as a value");
+            if (sym->kind == SYM_INTERFACE)
+                compile_error(e->line, e->col, "Cannot use an interface as a value");
+            if (sym->constValue) return literal_node(A, sym->constValue, e->line, e->col);
+            if (sym->kind == SYM_FN && sym->fn) {
+                analyze_fn(A, sym->fn);
+                e->t = fn_type(sym->fn);
+            } else {
+                e->t = sym->ty;
+            }
+            return e;
+        }
+
+        case N_ARRAY: {
+            Ty **types = e->as.block.items.len
+                             ? (Ty **)arena_alloc(sizeof(Ty *) *
+                                                  (size_t)e->as.block.items.len)
+                             : NULL;
+            for (int i = 0; i < e->as.block.items.len; i++) {
+                Node *el = analyze_expr(A, e->as.block.items.data[i]);
+                e->as.block.items.data[i] = el;
+                types[i] = el->kind == N_SPREAD ? T_unknown : (el->t ? el->t : T_unknown);
+            }
+            e->t = ty_array(ty_union(types, e->as.block.items.len));
+            return e;
+        }
+
+        case N_SPREAD:
+            e->as.spread.arg = analyze_expr(A, e->as.spread.arg);
+            e->t = T_unknown;
+            return e;
+
+        case N_FN:
+            analyze_fn(A, e->as.fnExpr.fn);
+            e->t = fn_type(e->as.fnExpr.fn);
+            return e;
+
+        case N_CALL:
+            return analyze_call(A, e);
+
+        case N_MEMBER:
+            return analyze_member(A, e);
+
+        case N_INDEX: {
+            Node *object = analyze_expr(A, e->as.index.object);
+            Node *index = analyze_expr(A, e->as.index.index);
+            e->as.index.object = object;
+            e->as.index.index = index;
+            e->t = object->t && object->t->k == TY_STRING ? T_string : T_unknown;
+            return e;
+        }
+
+        case N_UNARY: {
+            Node *arg = analyze_expr(A, e->as.unary.arg);
+            Node *folded = fold_unary(A, e->as.unary.op, arg, e->line, e->col);
+            if (folded) return folded;
+            e->as.unary.arg = arg;
+            e->t = e->as.unary.op == OP_NOT      ? T_boolean
+                   : e->as.unary.op == OP_TYPEOF ? T_string
+                                                 : T_number;
+            return e;
+        }
+
+        case N_POSTFIX:
+            e->as.postfix.arg = analyze_expr(A, e->as.postfix.arg);
+            e->t = T_number;
+            return e;
+
+        case N_BINARY: {
+            Node *left = analyze_expr(A, e->as.binary.left);
+            Node *right = analyze_expr(A, e->as.binary.right);
+            Node *folded = fold_binary(A, e->as.binary.op, left, right, e->line, e->col);
+            if (folded) return folded;
+            check_operands(e->as.binary.op, left, right, e->line, e->col);
+            e->as.binary.left = left;
+            e->as.binary.right = right;
+            e->t = binary_type(e->as.binary.op, left->t ? left->t : T_unknown,
+                               right->t ? right->t : T_unknown);
+            return e;
+        }
+
+        case N_LOGICAL: {
+            Node *left = analyze_expr(A, e->as.logical.left);
+            ConstValue *known = const_of(left);
+            if (known) {
+                bool truthy = truthy_const(known);
+                if (e->as.logical.op == OP_AND && !truthy) return left;
+                if (e->as.logical.op == OP_OR && truthy) return left;
+                Node *right = analyze_expr(A, e->as.logical.right);
+                e->as.logical.left = left;
+                e->as.logical.right = right;
+                e->t = right->t ? right->t : T_unknown;
+                return e;
+            }
+            Node *right = analyze_expr(A, e->as.logical.right);
+            e->as.logical.left = left;
+            e->as.logical.right = right;
+            e->t = ty_join(left->t ? left->t : T_unknown, right->t ? right->t : T_unknown);
+            return e;
+        }
+
+        case N_TERNARY: {
+            Node *cond = analyze_expr(A, e->as.ternary.cond);
+            ConstValue *known = const_of(cond);
+            if (known) return analyze_expr(A, truthy_const(known) ? e->as.ternary.then
+                                                                  : e->as.ternary.els);
+            Node *then = analyze_expr(A, e->as.ternary.then);
+            Node *els = analyze_expr(A, e->as.ternary.els);
+            e->as.ternary.cond = cond;
+            e->as.ternary.then = then;
+            e->as.ternary.els = els;
+            e->t = ty_join(then->t ? then->t : T_unknown, els->t ? els->t : T_unknown);
+            return e;
+        }
+
+        case N_ASSIGN:
+            return analyze_assign(A, e);
+
+        case N_AWAIT: {
+            e->as.awaitExpr.arg = analyze_expr(A, e->as.awaitExpr.arg);
+            Ty *at = e->as.awaitExpr.arg->t;
+            e->t = at && at->k == TY_PROMISE ? at->elem : T_unknown;
+            return e;
+        }
+
+        case N_YIELD:
+            if (e->as.yieldExpr.arg)
+                e->as.yieldExpr.arg = analyze_expr(A, e->as.yieldExpr.arg);
+            e->t = T_unknown;
+            return e;
+
+        case N_CHECK:
+            e->as.check.expr = analyze_expr(A, e->as.check.expr);
+            e->t = ann_to_ty(e->as.check.ann);
+            ann_table_intern(&A->anns, e->as.check.ann);
+            return e;
+
+        case N_NEW:
+            return analyze_new(A, e);
+
+        case N_THIS: {
+            ClassDecl *cls = e->as.thisExpr.cls;
+            if (e->as.thisExpr.isSuper) {
+                e->t = T_object;
+            } else if (e->as.thisExpr.isStatic || !cls) {
+                e->t = T_object;
+            } else {
+                e->t = ty_class(cls);
+            }
+            return e;
+        }
+
+        case N_SUPER_CALL: {
+            ClassDecl *cls = e->as.superCall.cls;
+            analyze_class(A, cls->parent);
+            bool has_spread = false;
+            for (int i = 0; i < e->as.superCall.args.len; i++) {
+                e->as.superCall.args.data[i] = analyze_expr(A, e->as.superCall.args.data[i]);
+                if (e->as.superCall.args.data[i]->kind == N_SPREAD) has_spread = true;
+            }
+            check_call_args(A, cls->parent->ctorFn, &e->as.superCall.args, has_spread,
+                            e->line, e->col);
+            e->as.superCall.target = cls->parent->ctorFn;
+            e->t = T_undefined;
+            return e;
+        }
+
+        case N_INSTANCEOF: {
+            e->as.instanceOf.value = analyze_expr(A, e->as.instanceOf.value);
+            Node *cls_expr = analyze_expr(A, e->as.instanceOf.clsExpr);
+            e->as.instanceOf.clsExpr = cls_expr;
+            if (cls_expr->kind != N_NAME || !cls_expr->as.name.sym ||
+                cls_expr->as.name.sym->kind != SYM_CLASS)
+                compile_error(e->line, e->col,
+                              "'instanceof' expects a class on the right-hand side");
+            e->as.instanceOf.cls = cls_expr->as.name.sym->cls;
+            e->t = T_boolean;
+            return e;
+        }
+
+        default:
+            return e;
+    }
+}
+
+static Node *analyze_expr(Analyzer *A, Node *e) {
+    DEPTH_GUARD(e->line, e->col);
+    Node *n = analyze_expr_inner(A, e);
+    DEPTH_LEAVE();
+    return n;
+}
+
+// ---- entry point ---------------------------------------------------------
+
+void analyze(Program *prog, Analyzed *out) {
+    types_init();
+
+    Resolver R;
+    memset(&R, 0, sizeof R);
+    R.prog = prog;
+    R.nextId = 1;
+    resolve_all(&R);
+
+    Analyzer A;
+    memset(&A, 0, sizeof A);
+    A.prog = prog;
+    // Function ids are unique for the whole analysis. A function is normally
+    // analysed in the first pass, but if one is first reached in a later pass
+    // it must not reuse an id from an earlier one.
+    A.nextFnId = 1;
+    for (int pass = 0; pass < 4; pass++) {
+        ann_table_init(&A.anns);
+        A.functions.len = 0;
+        for (int i = 0; i < R.syms.len; i++) {
+            R.syms.data[i]->writes.len = 0;
+            R.syms.data[i]->constValue = NULL;
+        }
+        for (int i = 0; i < prog->modules.len; i++) {
+            Module *m = prog->modules.data[i];
+            A.mod = m;
+            g_err_file = m->path;
+            StmtsResult result = analyze_stmts(&A, &m->body);
+            m->body = result.body;
+        }
+        bool changed = false;
+        for (int i = 0; i < R.syms.len; i++) {
+            Sym *s = R.syms.data[i];
+            if (s->ann || s->kind == SYM_FN || s->kind == SYM_BUILTIN ||
+                s->kind == SYM_HOST || s->kind == SYM_PARAM || s->kind == SYM_CLASS ||
+                s->kind == SYM_INTERFACE || s->kind == SYM_MODULE || s->kind == SYM_THIS)
+                continue;
+            Ty *next = s->writes.len ? ty_union(s->writes.data, s->writes.len) : T_unknown;
+            if (!ty_same(next, s->ty)) {
+                s->ty = next;
+                changed = true;
+            }
+        }
+        if (!changed && pass > 0) break;
+    }
+
+    out->prog = prog;
+    out->anns = A.anns;
+    out->functions = A.functions;
+    out->syms = R.syms;
+}

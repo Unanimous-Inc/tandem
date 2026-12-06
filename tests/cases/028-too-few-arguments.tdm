@@ -1,0 +1,2 @@
+//! expect: 'f' expects at least 1 argument but got 0
+fn f(a: number) { return a; } f();

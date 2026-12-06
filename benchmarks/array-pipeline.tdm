@@ -1,0 +1,6 @@
+const __t0 = Date.now();
+const xs = [];
+for (let i = 0; i < 300000; i++) { xs.push(i); }
+const total = xs.map(x => x * 2).filter(x => x % 3 === 0).reduce((a, b) => a + b, 0);
+println(total);
+println("elapsed: " + (Date.now() - __t0) + " ms");

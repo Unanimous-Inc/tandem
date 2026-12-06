@@ -1,0 +1,2 @@
+//! expect: 'await' is only allowed inside an async function
+fn* g() { await delay(1); } g().next();

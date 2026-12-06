@@ -1,0 +1,3 @@
+//! expect: 'super' is only allowed inside a method
+fn f() { super.x; }
+f();

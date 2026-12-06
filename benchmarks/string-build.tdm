@@ -1,0 +1,5 @@
+const __t0 = Date.now();
+let s = "";
+for (let i = 0; i < 20000; i++) { s += i % 10; }
+println(s.length);
+println("elapsed: " + (Date.now() - __t0) + " ms");

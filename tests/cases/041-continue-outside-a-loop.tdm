@@ -1,0 +1,2 @@
+//! expect: 'continue' is only allowed inside a loop
+continue;

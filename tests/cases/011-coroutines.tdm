@@ -1,0 +1,29 @@
+fn* counter(limit: number) {
+    let i = 0;
+    while (i < limit) { yield i; i++; }
+}
+const c = counter(3);
+assert(c.next().value === 0);
+assert(c.next().value === 1);
+assert(c.done === false);
+
+const seen = [];
+for (const v of counter(3)) { seen.push(v); }
+assert(seen.join("") === "012");
+
+fn* echo() {
+    const received = yield "ready";
+    yield "got:" + received;
+    return "finished";
+}
+const e = echo();
+assert(e.next().value === "ready");
+assert(e.send("ping").value === "got:ping");
+const last = e.next();
+assert(last.done === true && last.value === "finished");
+assert(e.done === true);
+
+fn* inner() { yield 1; yield 2; return "inner-done"; }
+fn* outer() { yield 0; const r = yield* inner(); yield r; }
+const all = [...outer()];
+assert(all.join(",") === "0,1,2,inner-done");
