@@ -750,5 +750,10 @@ typedef struct {
 
 void analyze(Program *prog, Analyzed *out);
 void generate_ir(Analyzed *a, Buf *out);
+// Splits the program into up to `max_parts` modules that can be compiled in
+// parallel and linked together. `outs` must have room for `max_parts` Bufs,
+// each initialised. Returns how many were written. Emits the program once, so
+// call this at most once per analysis.
+int generate_ir_partitions(Analyzed *a, Buf **outs, int max_parts);
 
 #endif

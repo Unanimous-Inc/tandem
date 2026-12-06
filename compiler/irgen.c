@@ -98,6 +98,13 @@ typedef struct {
 } Declare;
 
 typedef struct {
+    char *name;
+    char *type; // the LLVM type, for the `external` declaration form
+    char *linkage; // "constant" or "global"
+    char *body; // the initialiser, without the "= <linkage> <type>" prefix
+} GlobalDef;
+
+typedef struct {
     Analyzed *a;
     StrConst *strings;
     int nstrings;
@@ -116,6 +123,9 @@ typedef struct {
     int capFns;
     int ncallSites; // inline-cache slots handed out so far
     Buf globals;    // field-name tables and other module-level constants
+    GlobalDef *gdefs;
+    int ngdefs;
+    int capGdefs;
 } IRGen;
 
 // ---- small helpers -------------------------------------------------------
@@ -844,16 +854,36 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
 
 // ---- classes -------------------------------------------------------------
 
+// Records a module-level global so that it can be defined once and declared
+// `external` in the other partitions. See write_module.
+static void add_global(IRGen *g, const char *name, const char *type,
+                       const char *linkage, const char *body) {
+    if (g->ngdefs == g->capGdefs) {
+        g->capGdefs = g->capGdefs ? g->capGdefs * 2 : 64;
+        g->gdefs = (GlobalDef *)realloc(g->gdefs,
+                                        (size_t)g->capGdefs * sizeof(GlobalDef));
+    }
+    GlobalDef *d = &g->gdefs[g->ngdefs++];
+    d->name = arena_strdup(name);
+    d->type = arena_strdup(type);
+    d->linkage = arena_strdup(linkage);
+    d->body = arena_strdup(body);
+}
+
 static char *name_table(IRGen *g, const char *prefix, ClassDecl *cls,
                         ClassFieldVec *fields) {
     if (fields->len == 0) return NULL;
     char *global = str_fmt("@%s_%d", prefix, cls->classId);
-    buf_printf(&g->globals, "%s = private constant [%d x ptr] [", global, fields->len);
+    Buf body;
+    buf_init(&body);
+    buf_str(&body, "[");
     for (int i = 0; i < fields->len; i++) {
-        if (i) buf_str(&g->globals, ", ");
-        buf_printf(&g->globals, "ptr @%s", msg_const(g, fields->data[i]->name));
+        if (i) buf_str(&body, ", ");
+        buf_printf(&body, "ptr @%s", msg_const(g, fields->data[i]->name));
     }
-    buf_str(&g->globals, "]\n");
+    buf_str(&body, "]");
+    add_global(g, global, str_fmt("[%d x ptr]", fields->len), "constant", body.data);
+    free(body.data);
     return global;
 }
 
@@ -1277,8 +1307,8 @@ static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char
     int argc = args->len < 6 ? args->len : 6;
 
     int site = g->ncallSites++;
-    buf_printf(&g->globals, "@ic%d_cls = private global i64 0\n", site);
-    buf_printf(&g->globals, "@ic%d_fn = private global i64 0\n", site);
+    add_global(g, str_fmt("@ic%d_cls", site), "i64", "global", "0");
+    add_global(g, str_fmt("@ic%d_fn", site), "i64", "global", "0");
 
     char *check = label(f, "iccheck");
     char *fast = label(f, "icfast");
@@ -2572,12 +2602,18 @@ static const char *signature(FnNode *fn) {
     return "i64 %self, i32 %argc, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5";
 }
 
-void generate_ir(Analyzed *a, Buf *out) {
-    IRGen g;
-    memset(&g, 0, sizeof g);
-    g.a = a;
-    strmap_init(&g.messageIndex);
-    buf_init(&g.globals);
+// The same signature with names dropped, for declaring a function that another
+// partition defines.
+static const char *signature_types(FnNode *fn) {
+    if (fn->info->isMem) return "i64, i32, ptr";
+    return "i64, i32, i64, i64, i64, i64, i64, i64, i64";
+}
+
+// Emits every function and records every global. Nothing is written yet.
+static void build_module(IRGen *g, Analyzed *a) {
+    g->a = a;
+    strmap_init(&g->messageIndex);
+    buf_init(&g->globals);
     Program *prog = a->prog;
     module_init_order(prog);
     mark_program_string_appends(a);
@@ -2585,141 +2621,177 @@ void generate_ir(Analyzed *a, Buf *out) {
     for (int i = 0; i < prog->initOrder.len; i++) {
         Module *m = prog->initOrder.data[i];
         FnNode *init = init_function(m);
-        emit_function(&g, init,
+        emit_function(g, init,
                       m == prog->mainModule ? "tandem_entry" : str_fmt("t_mod_%d", m->id));
     }
 
-    buf_str(out, "target triple = \"x86_64-pc-linux-gnu\"\n\n");
-
-    // Built first: interning the interface names may add message constants.
-    Buf iface_names;
-    buf_init(&iface_names);
+    // Interface names are interned first: doing so may add message constants.
     int nifaces = prog->nextIfaceId;
-    if (nifaces == 0) {
-        buf_str(&iface_names, "@tandem_ifacenames = constant [1 x ptr] [ptr null]\n");
-    } else {
-        IfaceDecl **by_id = (IfaceDecl **)calloc((size_t)nifaces, sizeof(IfaceDecl *));
-        for (int i = 0; i < prog->modules.len; i++) {
-            Module *m = prog->modules.data[i];
-            for (int j = 0; j < m->body.len; j++) {
-                Node *st = m->body.data[j];
-                if (st->kind == N_IFACE_DECL) {
-                    IfaceDecl *iface = st->as.ifaceDecl.iface;
-                    by_id[iface->id] = iface;
+    {
+        Buf body;
+        buf_init(&body);
+        buf_str(&body, "[");
+        if (nifaces > 0) {
+            IfaceDecl **by_id =
+                (IfaceDecl **)calloc((size_t)nifaces, sizeof(IfaceDecl *));
+            for (int i = 0; i < prog->modules.len; i++) {
+                Module *m = prog->modules.data[i];
+                for (int j = 0; j < m->body.len; j++) {
+                    Node *st = m->body.data[j];
+                    if (st->kind == N_IFACE_DECL) {
+                        IfaceDecl *iface = st->as.ifaceDecl.iface;
+                        by_id[iface->id] = iface;
+                    }
                 }
             }
+            for (int i = 0; i < nifaces; i++) {
+                if (i) buf_str(&body, ", ");
+                buf_printf(&body, "ptr @%s",
+                           msg_const(g, by_id[i] ? by_id[i]->name : "?"));
+            }
+            free(by_id);
+        } else {
+            buf_str(&body, "ptr null");
         }
-        buf_printf(&iface_names, "@tandem_ifacenames = constant [%d x ptr] [", nifaces);
-        for (int i = 0; i < nifaces; i++) {
-            if (i) buf_str(&iface_names, ", ");
-            buf_printf(&iface_names, "ptr @%s",
-                       msg_const(&g, by_id[i] ? by_id[i]->name : "?"));
-        }
-        buf_str(&iface_names, "]\n");
-        free(by_id);
+        buf_str(&body, "]");
+        add_global(g, "@tandem_ifacenames",
+                   str_fmt("[%d x ptr]", nifaces > 0 ? nifaces : 1), "constant",
+                   body.data);
+        free(body.data);
     }
 
-    for (int i = 0; i < g.nstrings; i++) {
-        StrConst *s = &g.strings[i];
+    for (int i = 0; i < g->nstrings; i++) {
+        StrConst *s = &g->strings[i];
         size_t size = (16 + s->len + 1 + 7) & ~(size_t)7;
-        buf_printf(out,
-                   "@%s = private unnamed_addr constant { i32, i32, i32, i32, [%zu x i8] } "
-                   "{ i32 1, i32 %zu, i32 %zu, i32 0, [%zu x i8] c\"",
-                   s->name, s->len + 1, size, s->len, s->len + 1);
-        escape_bytes(out, s->text, s->len);
-        buf_str(out, "\\00\" }\n");
+        Buf body;
+        buf_init(&body);
+        buf_printf(&body, "{ i32 1, i32 %zu, i32 %zu, i32 0, [%zu x i8] c\"", size,
+                   s->len, s->len + 1);
+        escape_bytes(&body, s->text, s->len);
+        buf_str(&body, "\\00\" }");
+        add_global(g, str_fmt("@%s", s->name),
+                   str_fmt("{ i32, i32, i32, i32, [%zu x i8] }", s->len + 1), "constant",
+                   body.data);
+        free(body.data);
     }
-    for (int i = 0; i < g.nmessages; i++) {
-        MsgConst *m = &g.messages[i];
+    for (int i = 0; i < g->nmessages; i++) {
+        MsgConst *m = &g->messages[i];
         size_t len = strlen(m->text) + 1;
-        buf_printf(out, "@%s = private unnamed_addr constant [%zu x i8] c\"", m->name, len);
-        escape_bytes(out, m->text, len - 1);
-        buf_str(out, "\\00\"\n");
+        Buf body;
+        buf_init(&body);
+        buf_str(&body, "c\"");
+        escape_bytes(&body, m->text, len - 1);
+        buf_str(&body, "\\00\"");
+        add_global(g, str_fmt("@%s", m->name), str_fmt("[%zu x i8]", len), "constant",
+                   body.data);
+        free(body.data);
     }
-    buf_add(out, g.globals.data ? g.globals.data : "", g.globals.len);
 
     // Holders for module-level symbols shared across functions or modules;
     // tandem_entry fills each one with a fresh cell before anything runs.
     for (int i = 0; i < a->syms.len; i++) {
         Sym *s = a->syms.data[i];
         if (s->needsGlobal)
-            buf_printf(out, "@cell_%d = private global i64 0\n", s->id);
+            add_global(g, str_fmt("@cell_%d", s->id), "i64", "global", "0");
     }
 
     int nclasses = prog->nextClassId;
+    Buf refs;
+    buf_init(&refs);
+    buf_str(&refs, "[");
     if (nclasses == 0) {
-        buf_str(out, "@tandem_classrefs = constant [1 x ptr] [ptr null]\n");
+        buf_str(&refs, "ptr null");
     } else {
-        for (int i = 0; i < nclasses; i++)
-            buf_printf(out, "@cls_%d = private global i64 0\n", i);
-        buf_printf(out, "@tandem_classrefs = constant [%d x ptr] [", nclasses);
         for (int i = 0; i < nclasses; i++) {
-            if (i) buf_str(out, ", ");
-            buf_printf(out, "ptr @cls_%d", i);
+            add_global(g, str_fmt("@cls_%d", i), "i64", "global", "0");
+            if (i) buf_str(&refs, ", ");
+            buf_printf(&refs, "ptr @cls_%d", i);
         }
-        buf_str(out, "]\n");
     }
-
-    buf_add(out, iface_names.data ? iface_names.data : "", iface_names.len);
-    free(iface_names.data);
+    buf_str(&refs, "]");
+    add_global(g, "@tandem_classrefs", str_fmt("[%d x ptr]", nclasses > 0 ? nclasses : 1),
+               "constant", refs.data);
+    free(refs.data);
 
     AnnNodeVec *anns = &a->anns.nodes;
-    if (anns->len == 0) {
-        buf_str(out, "@tandem_anns = constant [1 x { i32, i32, i32, i32 }] "
-                    "[{ i32, i32, i32, i32 } { i32 7, i32 0, i32 0, i32 0 }]\n");
-    } else {
-        buf_printf(out, "@tandem_anns = constant [%d x { i32, i32, i32, i32 }] [",
-                   anns->len);
-        for (int i = 0; i < anns->len; i++) {
-            if (i) buf_str(out, ", ");
-            buf_printf(out, "{ i32, i32, i32, i32 } { i32 %d, i32 %d, i32 %d, i32 %d }",
-                       anns->data[i].kind, anns->data[i].a, anns->data[i].b,
-                       anns->data[i].pad);
+    {
+        Buf body;
+        buf_init(&body);
+        buf_str(&body, "[");
+        if (anns->len == 0) {
+            buf_str(&body, "{ i32, i32, i32, i32 } { i32 7, i32 0, i32 0, i32 0 }");
+        } else {
+            for (int i = 0; i < anns->len; i++) {
+                if (i) buf_str(&body, ", ");
+                buf_printf(&body, "{ i32, i32, i32, i32 } { i32 %d, i32 %d, i32 %d, i32 %d }",
+                           anns->data[i].kind, anns->data[i].a, anns->data[i].b,
+                           anns->data[i].pad);
+            }
         }
-        buf_str(out, "]\n");
+        buf_str(&body, "]");
+        add_global(g, "@tandem_anns",
+                   str_fmt("[%d x { i32, i32, i32, i32 }]",
+                           anns->len > 0 ? anns->len : 1),
+                   "constant", body.data);
+        free(body.data);
     }
-    if (a->anns.params.len == 0) {
-        buf_str(out, "@tandem_annparams = constant [1 x i32] [i32 -1]\n");
-    } else {
-        buf_printf(out, "@tandem_annparams = constant [%d x i32] [", a->anns.params.len);
-        for (int i = 0; i < a->anns.params.len; i++) {
-            if (i) buf_str(out, ", ");
-            buf_printf(out, "i32 %d", a->anns.params.data[i]);
+    {
+        Buf body;
+        buf_init(&body);
+        buf_str(&body, "[");
+        if (a->anns.params.len == 0) {
+            buf_str(&body, "i32 -1");
+        } else {
+            for (int i = 0; i < a->anns.params.len; i++) {
+                if (i) buf_str(&body, ", ");
+                buf_printf(&body, "i32 %d", a->anns.params.data[i]);
+            }
         }
-        buf_str(out, "]\n");
+        buf_str(&body, "]");
+        add_global(g, "@tandem_annparams",
+                   str_fmt("[%d x i32]", a->anns.params.len > 0 ? a->anns.params.len : 1),
+                   "constant", body.data);
+        free(body.data);
+    }
+}
+
+// Writes one partition of the module: partition 0 defines every global and the
+// others declare them, and each partition defines only its own functions.
+//
+// Splitting lets the backend run in parallel, which is most of the cost of
+// compiling a large program: the front end is a few percent of it and code
+// generation for a thousand small functions is the rest.
+static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
+    buf_str(out, "target triple = \"x86_64-pc-linux-gnu\"\n\n");
+
+    for (int i = 0; i < g->ngdefs; i++) {
+        GlobalDef *d = &g->gdefs[i];
+        if (partition == 0) {
+            buf_printf(out, "%s = %s %s %s\n", d->name, d->linkage, d->type, d->body);
+        } else {
+            buf_printf(out, "%s = external %s %s\n", d->name, d->linkage, d->type);
+        }
     }
     buf_str(out, "\n");
 
-    for (int i = 0; i < g.ndeclares; i++) {
-        const char *sig = g.declares[i].sig;
+    for (int i = 0; i < g->ndeclares; i++) {
+        const char *sig = g->declares[i].sig;
         const char *space = strchr(sig, ' ');
         size_t ret_len = space ? (size_t)(space - sig) : strlen(sig);
-        buf_printf(out, "declare %.*s @%s%s\n", (int)ret_len, sig, g.declares[i].name,
+        buf_printf(out, "declare %.*s @%s%s\n", (int)ret_len, sig, g->declares[i].name,
                    space ? space + 1 : "()");
+    }
+    // A function in another partition is only referenced, never defined here.
+    for (int i = 0; i < g->nfns; i++) {
+        if (assign[i] == partition) continue;
+        buf_printf(out, "declare i64 @%s(%s)\n", g->fns[i]->name,
+                   signature_types(g->fns[i]->fn));
     }
     buf_str(out, "\n");
 
-    // Every t_fn_N that is called has to be defined here; LLVM would only
-    // report the name, so say which function is missing.
-    IntMap defined;
-    memset(&defined, 0, sizeof defined);
-    for (int i = 0; i < g.nfns; i++) {
-        const char *name = g.fns[i]->name;
-        if (strncmp(name, "t_fn_", 5) == 0)
-            imap_put(&defined, atoi(name + 5), g.fns[i]->fn);
-    }
-    for (int i = 0; i < g.nfns; i++) {
-        FnEmitter *f = g.fns[i];
-        for (const char *at = f->lines.data ? f->lines.data : ""; (at = strstr(at, "@t_fn_")); at += 6) {
-            int id = atoi(at + 6);
-            if (!imap_get(&defined, id))
-                fatal_error("internal error: %s calls t_fn_%d, which was never emitted",
-                            f->name, id);
-        }
-    }
-
-    for (int i = 0; i < g.nfns; i++) {
-        FnEmitter *f = g.fns[i];
+    for (int i = 0; i < g->nfns; i++) {
+        if (assign[i] != partition) continue;
+        FnEmitter *f = g->fns[i];
         buf_printf(out, "define i64 @%s(%s) {\n", f->name, signature(f->fn));
         buf_str(out, "entry:\n");
         buf_add(out, f->allocas.data ? f->allocas.data : "", f->allocas.len);
@@ -2728,3 +2800,99 @@ void generate_ir(Analyzed *a, Buf *out) {
         buf_str(out, "}\n\n");
     }
 }
+
+static int compare_by_size_desc(const void *pa, const void *pb) {
+    const FnEmitter *a = *(const FnEmitter *const *)pa;
+    const FnEmitter *b = *(const FnEmitter *const *)pb;
+    size_t sa = a->lines.len + a->allocas.len;
+    size_t sb = b->lines.len + b->allocas.len;
+    if (sa != sb) return sa > sb ? -1 : 1;
+    return 0;
+}
+
+// Assigns each function to a partition, largest first, always to whichever
+// partition has the least work so far.
+static void assign_partitions(IRGen *g, int n, int *assign) {
+    FnEmitter **sorted =
+        (FnEmitter **)malloc((size_t)(g->nfns > 0 ? g->nfns : 1) * sizeof(FnEmitter *));
+    for (int i = 0; i < g->nfns; i++) sorted[i] = g->fns[i];
+    qsort(sorted, (size_t)g->nfns, sizeof(FnEmitter *), compare_by_size_desc);
+
+    size_t *load = (size_t *)calloc((size_t)n, sizeof(size_t));
+    for (int i = 0; i < g->nfns; i++) {
+        int best = 0;
+        for (int p = 1; p < n; p++) {
+            if (load[p] < load[best]) best = p;
+        }
+        for (int j = 0; j < g->nfns; j++) {
+            if (g->fns[j] == sorted[i]) {
+                assign[j] = best;
+                break;
+            }
+        }
+        load[best] += sorted[i]->lines.len + sorted[i]->allocas.len + 1;
+    }
+    free(load);
+    free(sorted);
+}
+
+static void check_all_functions_emitted(IRGen *g) {
+    // Every t_fn_N that is called has to be defined somewhere; LLVM would only
+    // report the name, so say which function is missing.
+    IntMap defined;
+    memset(&defined, 0, sizeof defined);
+    for (int i = 0; i < g->nfns; i++) {
+        const char *name = g->fns[i]->name;
+        if (strncmp(name, "t_fn_", 5) == 0)
+            imap_put(&defined, atoi(name + 5), g->fns[i]->fn);
+    }
+    for (int i = 0; i < g->nfns; i++) {
+        FnEmitter *f = g->fns[i];
+        for (const char *at = f->lines.data ? f->lines.data : ""; (at = strstr(at, "@t_fn_")); at += 6) {
+            int id = atoi(at + 6);
+            if (!imap_get(&defined, id))
+                fatal_error("internal error: %s calls t_fn_%d, which was never emitted",
+                            f->name, id);
+        }
+    }
+}
+
+void generate_ir(Analyzed *a, Buf *out) {
+    IRGen g;
+    memset(&g, 0, sizeof g);
+    build_module(&g, a);
+    check_all_functions_emitted(&g);
+    int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));
+    write_module(&g, out, assign, 0);
+    free(assign);
+}
+
+// How many partitions a program is worth splitting into. Below a few dozen
+// functions a single module is faster, because a second clang start-up costs
+// more than it saves.
+static int choose_partition_count(int nfns, int max_parts) {
+    if (nfns < 64) return 1;
+    int n = nfns / 64;
+    if (n > max_parts) n = max_parts;
+    return n < 1 ? 1 : n;
+}
+
+// Writes the program as up to `max_parts` modules that can be compiled in
+// parallel and linked together. Returns how many were written; `outs` must
+// have room for `max_parts` Bufs, each already initialised.
+//
+// The whole program is emitted once and then split, so calling this twice for
+// the same analysis would produce nothing the second time.
+int generate_ir_partitions(Analyzed *a, Buf **outs, int max_parts) {
+    IRGen g;
+    memset(&g, 0, sizeof g);
+    build_module(&g, a);
+    check_all_functions_emitted(&g);
+    int n = choose_partition_count(g.nfns, max_parts);
+    int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));
+    if (n > 1) assign_partitions(&g, n, assign);
+    for (int p = 0; p < n; p++) write_module(&g, outs[p], assign, p);
+    free(assign);
+    return n;
+}
+
