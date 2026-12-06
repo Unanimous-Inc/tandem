@@ -1,0 +1,55 @@
+// A dynamic method call site caches the class it last saw. A site that
+// alternates between classes must still dispatch on the receiver's real class
+// every time, and a site that sees one class must reach the right method.
+
+class Animal {
+  name: string = "animal";
+  constructor(name: string) { this.name = name; }
+  speak(): string { return "..."; }
+  describe(): string { return this.name + " says " + this.speak(); }
+}
+
+class Dog extends Animal {
+  constructor() { super("dog"); }
+  speak(): string { return "woof"; }
+}
+
+class Cat extends Animal {
+  constructor() { super("cat"); }
+  speak(): string { return "meow"; }
+}
+
+class Bird extends Animal {
+  constructor() { super("bird"); }
+  speak(): string { return "tweet"; }
+  describe(): string { return "a " + this.name + ": " + this.speak(); }
+}
+
+// One call site, three classes, alternating: every call must take the
+// receiver's own implementation.
+const animals: Animal[] = [new Dog(), new Cat(), new Bird()];
+let line = "";
+for (let round = 0; round < 3; round++) {
+  for (const a of animals) { line += a.speak() + " "; }
+}
+assert(line === "woof meow tweet woof meow tweet woof meow tweet ", "mixed site");
+
+// The same site also has to run `describe`, which is overridden in one class.
+let described = "";
+for (const a of animals) { described += a.describe() + "|"; }
+assert(described === "dog says woof|cat says meow|a bird: tweet|", "overridden describe");
+
+// A site that only ever sees one class.
+const onlyCats: Animal[] = [new Cat(), new Cat(), new Cat()];
+let meows = 0;
+for (const c of onlyCats) { if (c.speak() === "meow") meows++; }
+assert(meows === 3, "single-class site");
+
+// A method reached through an `any` value, so nothing is known statically.
+let dyn: any = new Bird();
+assert(dyn.speak() === "tweet", "through any");
+dyn = new Cat();
+assert(dyn.speak() === "meow", "through any, other class");
+
+// A method that is not defined on the receiver must still be reported; that
+// case is covered by 103-dynamic-unknown-method.

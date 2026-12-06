@@ -384,6 +384,11 @@ Value tandem_obj_get(Value obj, const char *name, int line, int col);
 void tandem_obj_set(Value obj, const char *name, Value v, int line, int col);
 Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int line,
                       int col);
+// As tandem_obj_call, and records the class and method it resolved in a
+// call-site cache so the next call from the same site can skip the lookup.
+// Generated code reads the cache inline and only calls this on a miss.
+Value tandem_obj_call_cached(Value obj, const char *name, int argc, Value *argv,
+                             int line, int col, Value *cache_cls, Value *cache_fn);
 Value tandem_obj_bound(Value obj, const char *name);
 Value tandem_obj_method(Value obj, const char *name);
 const char *tandem_class_name_of(Value v);

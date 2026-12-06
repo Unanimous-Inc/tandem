@@ -389,6 +389,20 @@ Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int li
     return V_UNDEF;
 }
 
+Value tandem_obj_call_cached(Value obj, const char *name, int argc, Value *argv,
+                             int line, int col, Value *cache_cls, Value *cache_fn) {
+    if (is_ptr(obj) && ((Obj *)to_ptr(obj))->tag == T_INST) {
+        Inst *inst = as_inst(obj);
+        const ResEntry *r = resolve(inst->klass, name);
+        if (r->method != V_UNDEF) {
+            *cache_cls = inst->klass;
+            *cache_fn = r->method;
+            return tandem_invoke(obj, r->method, argc, argv, line, col);
+        }
+    }
+    return tandem_obj_call(obj, name, argc, argv, line, col);
+}
+
 Value tandem_obj_bound(Value obj, const char *name) {
     Value method = is_inst(obj) ? resolve(as_inst(obj)->klass, name)->method
                                 : resolve(obj, name)->staticFn;

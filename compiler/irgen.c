@@ -42,8 +42,13 @@
 #define OFF_FN_CELLS 40
 #define OFF_INST_FIELDS 16
 
-// Must match STR_OWNED in runtime/tandem.h.
+// Must match the runtime's object tags and layouts in runtime/tandem.h.
 #define STR_OWNED 0x80000000u
+#define TAG_FN 4
+#define TAG_INST 12
+#define OFF_FN_FLAGS 12
+#define OFF_FN_CODE 16
+#define OFF_INST_KLASS 8
 
 enum { REP_I64, REP_DOUBLE };
 
@@ -109,7 +114,8 @@ typedef struct {
     FnEmitter **fns;
     int nfns;
     int capFns;
-    Buf globals; // field-name tables and other module-level constants
+    int ncallSites; // inline-cache slots handed out so far
+    Buf globals;    // field-name tables and other module-level constants
 } IRGen;
 
 // ---- small helpers -------------------------------------------------------
@@ -1236,6 +1242,124 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
     }
 }
 
+// ---- inline cache for dynamic method calls --------------------------------
+//
+// `obj.name(...)` where the receiver's class is not known at compile time goes
+// through the runtime, which resolves the name against the receiver's class.
+// That resolution is a hash and a couple of compares on every call, so each
+// call site remembers the class it last saw and the method it resolved to: if
+// the receiver's class is the same, the call goes straight to the method.
+//
+// The cache is per call site and holds one entry. A site that alternates
+// between two classes misses every time and costs one extra compare, which is
+// what it cost before; a site that sees one class, which is the common case,
+// skips the lookup entirely.
+//
+// The fast path also checks that the cached method is an ordinary function and
+// calls its code pointer directly, so a cached call costs a load, a compare
+// and an indirect call.
+static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char *name,
+                                NodeVec *args, int line, int col) {
+    char *recv = box(f, recv_val);
+
+    // Arguments are needed twice: as values for the direct call, and as an
+    // array for the runtime path.
+    char *vals[6];
+    for (int i = 0; i < 6; i++) vals[i] = u64s(V_UNDEF);
+    char *scr = scratch(f, args->len);
+    for (int i = 0; i < args->len && i < 6; i++) {
+        Val v = emit_expr(g, f, args->data[i]);
+        vals[i] = box(f, v);
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %d", slot, scr, i);
+        emit(f, "store i64 %s, ptr %s, align 8", vals[i], slot);
+    }
+    int argc = args->len < 6 ? args->len : 6;
+
+    int site = g->ncallSites++;
+    buf_printf(&g->globals, "@ic%d_cls = private global i64 0\n", site);
+    buf_printf(&g->globals, "@ic%d_fn = private global i64 0\n", site);
+
+    char *check = label(f, "iccheck");
+    char *fast = label(f, "icfast");
+    char *direct = label(f, "icdirect");
+    char *viaInvoke = label(f, "icinvoke");
+    char *slow = label(f, "icslow");
+    char *done = label(f, "icdone");
+
+    char *p = as_ptr(f, recv);
+    char *tag = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", tag, p);
+    char *isinst = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", isinst, tag, TAG_INST);
+    cond_br(f, isinst, check, slow);
+
+    label_line(f, check);
+    char *klass_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", klass_slot, p, OFF_INST_KLASS);
+    char *klass = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", klass, klass_slot);
+    char *cached = tmp(f);
+    emit(f, "%s = load i64, ptr @ic%d_cls, align 8", cached, site);
+    char *hit = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", hit, klass, cached);
+    cond_br(f, hit, fast, slow);
+
+    label_line(f, fast);
+    char *fnv = tmp(f);
+    emit(f, "%s = load i64, ptr @ic%d_fn, align 8", fnv, site);
+    char *fp = as_ptr(f, fnv);
+    char *ftag = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", ftag, fp);
+    char *flags_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", flags_slot, fp, OFF_FN_FLAGS);
+    char *flags = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", flags, flags_slot);
+    char *isFn = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", isFn, ftag, TAG_FN);
+    char *noFlags = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, 0", noFlags, flags);
+    char *plain = tmp(f);
+    emit(f, "%s = and i1 %s, %s", plain, isFn, noFlags);
+    cond_br(f, plain, direct, viaInvoke);
+
+    label_line(f, direct);
+    char *code_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", code_slot, fp, OFF_FN_CODE);
+    char *code = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", code, code_slot);
+    char *rdirect = tmp(f);
+    emit(f,
+         "%s = call i64 %s(i64 %s, i32 %d, i64 %s, i64 %s, i64 %s, i64 %s, i64 %s, i64 %s)",
+         rdirect, code, recv, argc, vals[0], vals[1], vals[2], vals[3], vals[4],
+         vals[5]);
+    br(f, done);
+
+    label_line(f, viaInvoke);
+    declare(g, "tandem_invoke", "i64 (i64, i64, i32, ptr, i32, i32)");
+    char *rinvoke = tmp(f);
+    emit(f, "%s = call i64 @tandem_invoke(i64 %s, i64 %s, i32 %d, ptr %s, i32 %d, i32 %d)",
+         rinvoke, recv, fnv, argc, scr, line, col);
+    br(f, done);
+
+    label_line(f, slow);
+    declare(g, "tandem_obj_call_cached",
+            "i64 (i64, ptr, i32, ptr, i32, i32, ptr, ptr)");
+    char *rslow = tmp(f);
+    emit(f,
+         "%s = call i64 @tandem_obj_call_cached(i64 %s, ptr @%s, i32 %d, ptr %s, "
+         "i32 %d, i32 %d, ptr @ic%d_cls, ptr @ic%d_fn)",
+         rslow, recv, msg_const(g, name), argc, scr, line, col, site, site);
+    br(f, done);
+
+    label_line(f, done);
+    char *phi = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ], [ %s, %%%s ]", phi, rdirect,
+         direct, rinvoke, viaInvoke, rslow, slow);
+    Val out = {phi, REP_I64};
+    return out;
+}
+
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
     DEPTH_GUARD(st->line, st->col);
     emit_stmt_inner(g, f, st);
@@ -1633,14 +1757,18 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     if (virtual_call) {
         // The receiver's real class decides which implementation runs.
         Val recv = emit_expr(g, f, e->as.call.callee->as.member.object);
-        Argv argv = emit_argv(g, f, args);
-        declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
-        char *v = tmp(f);
-        emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
-             v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop), argv.argc,
-             argv.ptr, e->line, e->col);
-        Val out = {v, REP_I64};
-        return out;
+        if (has_spread) {
+            Argv argv = emit_argv(g, f, args);
+            declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
+                 v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop),
+                 argv.argc, argv.ptr, e->line, e->col);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        return emit_cached_obj_call(g, f, recv, e->as.call.callee->as.member.prop,
+                                    args, e->line, e->col);
     }
 
     if (e->as.call.target && !has_spread) {
@@ -1661,14 +1789,18 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     if (e->as.call.callee->kind == N_MEMBER) {
         // A method call the compiler could not resolve: ask the receiver.
         Val recv = emit_expr(g, f, e->as.call.callee->as.member.object);
-        Argv argv = emit_argv(g, f, args);
-        declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
-        char *v = tmp(f);
-        emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
-             v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop), argv.argc,
-             argv.ptr, e->line, e->col);
-        Val out = {v, REP_I64};
-        return out;
+        if (has_spread) {
+            Argv argv = emit_argv(g, f, args);
+            declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
+                 v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop),
+                 argv.argc, argv.ptr, e->line, e->col);
+            Val out = {v, REP_I64};
+            return out;
+        }
+        return emit_cached_obj_call(g, f, recv, e->as.call.callee->as.member.prop,
+                                    args, e->line, e->col);
     }
 
     Val callee_val = emit_expr(g, f, e->as.call.callee);
