@@ -237,6 +237,9 @@ struct Sym {
     bool strAppendSeen; // some `s = s + e` writes to it
     bool strAppendOk;   // every write is that pattern or a string
     bool strAppendInit; // declared with a string initialiser
+    // The type of a symbol's declaration initialiser, kept so the first
+    // analysis pass can start from it. See seed_symbol_types in analyze.c.
+    Ty *seedTy;
     TyVec writes;
     bool inProgress;
     bool analyzed;
@@ -293,6 +296,7 @@ typedef struct {
     bool arityCheck;
     bool hasReturn;
     bool emitted; // set by the code generator once the function has been emitted
+    int analyzedPass; // the analysis round this body was last analysed in, -1 if none
     ParamVec entryChecks;
 } FnInfo;
 

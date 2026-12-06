@@ -1,0 +1,29 @@
+// Starting the type analysis from the declaration initialiser must not make a
+// genuinely mixed variable look narrower than it is: a use that runs after a
+// write of a different type still has to be checked at run time.
+
+let a = 1;
+let n = 0;
+while (n < 2) {
+  // The first time round `a` is a number; the second time it is a string.
+  assert((a + 1) === (n === 0 ? 2 : "s1"), "a + 1 follows a's real type");
+  a = "s";
+  n++;
+}
+assert(a === "s", "a ends up a string");
+
+// A self-referential write followed by a write of another type.
+let b = 1;
+n = 0;
+while (n < 2) { b = b + 1; b = "t"; n++; }
+assert(b === "t", "b ends up a string");
+
+// A write of another type straight after the declaration.
+let c = 1;
+c = "u";
+assert((c + 1) === "u1", "c + 1 concatenates");
+
+// A self-referential write that stays numeric.
+let d = 0;
+for (let i = 0; i < 10; i++) { d = d + i; }
+assert(d === 45, "d accumulates numbers");

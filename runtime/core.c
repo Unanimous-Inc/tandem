@@ -125,6 +125,8 @@ static Str *str_alloc(size_t len, size_t cap) {
     return s;
 }
 
+static size_t format_double_len(double d, char *buf, size_t cap);
+
 Value tandem_str_new(const char *data, size_t len) {
     Str *s = str_alloc(len, len);
     memcpy(s->data, data, len);
@@ -166,9 +168,7 @@ Value tandem_str_append(Value *slot, Value add) {
         ydata = as_str(add)->data;
         ylen = as_str(add)->len;
     } else if (is_num(add)) {
-        ylen = strlen(numbuf);
-        tandem_format_double(to_double(add), numbuf, sizeof numbuf);
-        ylen = strlen(numbuf);
+        ylen = format_double_len(to_double(add), numbuf, sizeof numbuf);
         ydata = numbuf;
     } else {
         Value sv = tandem_str_from_value(add);
@@ -200,7 +200,8 @@ Value tandem_str_append(Value *slot, Value add) {
 // Writes the decimal form of an integral double without going through
 // snprintf, which costs more than the rest of a small number-to-string
 // conversion put together. Only used below 2^53, where the double is exactly
-// an integer and the digits below are the ones `%.0f` would print.
+// an integer and the digits below are the ones `%.0f` would print. Returns the
+// length written.
 static size_t format_small_integer(double d, char *buf) {
     bool negative = d < 0;
     uint64_t u = (uint64_t)(negative ? -d : d);
@@ -217,35 +218,41 @@ static size_t format_small_integer(double d, char *buf) {
     return at;
 }
 
-void tandem_format_double(double d, char *buf, size_t cap) {
+// Returns the length written, so callers that only need the digits do not have
+// to scan for the terminator.
+static size_t format_double_len(double d, char *buf, size_t cap) {
     if (d != d) {
         snprintf(buf, cap, "NaN");
-        return;
+        return strlen(buf);
     }
     if (d == 0.0) {
-        snprintf(buf, cap, "0");
-        return;
+        buf[0] = '0';
+        buf[1] = 0;
+        return 1;
     }
     if (d == (double)INFINITY) {
         snprintf(buf, cap, "Infinity");
-        return;
+        return strlen(buf);
     }
     if (d == -(double)INFINITY) {
         snprintf(buf, cap, "-Infinity");
-        return;
+        return strlen(buf);
     }
     if (d == floor(d) && fabs(d) < 1e21) {
-        if (fabs(d) < 9007199254740992.0 && cap >= 32) {
-            format_small_integer(d, buf);
-            return;
-        }
+        if (fabs(d) < 9007199254740992.0 && cap >= 32)
+            return format_small_integer(d, buf);
         snprintf(buf, cap, "%.0f", d);
-        return;
+        return strlen(buf);
     }
     for (int prec = 15; prec <= 17; prec++) {
         snprintf(buf, cap, "%.*g", prec, d);
-        if (strtod(buf, NULL) == d) return;
+        if (strtod(buf, NULL) == d) return strlen(buf);
     }
+    return strlen(buf);
+}
+
+void tandem_format_double(double d, char *buf, size_t cap) {
+    format_double_len(d, buf, cap);
 }
 
 Value tandem_str_from_double(double d) {

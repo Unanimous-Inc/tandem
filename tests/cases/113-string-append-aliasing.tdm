@@ -1,0 +1,43 @@
+// Appending to a string in place must not disturb another reference to it.
+// Every read of the variable other than the append itself has to stop the
+// buffer being grown in place.
+
+let s = "";
+s += "a";
+let t = s;
+s += "b";
+assert(t === "a", "an alias kept the old value");
+assert(s === "ab", "the variable has both parts");
+
+let s2 = "";
+s2 += "x";
+const held = [s2];
+s2 += "y";
+assert(held[0] === "x", "an array element kept the old value");
+assert(s2 === "xy", "the variable has both parts");
+
+// A captured variable is shared with the closure, so it is never appended to
+// in place; both sides see the final value.
+let s3 = "";
+s3 += "p";
+const read = () => s3;
+s3 += "q";
+assert(read() === "pq", "the closure sees the final value");
+assert(s3 === "pq", "the variable has both parts");
+
+// Reading the length freezes the buffer, so the next append starts a new one.
+let s4 = "";
+s4 += "1";
+assert(s4.length === 1, "length after one append");
+s4 += "2";
+assert(s4 === "12" && s4.length === 2, "both appends survived the read");
+
+// Numbers, and a long run of appends.
+let s5 = "";
+for (let i = 0; i < 5; i++) { s5 += i; }
+assert(s5 === "01234", "append with a number operand");
+
+let s6 = "";
+for (let i = 0; i < 2000; i++) { s6 += "ab"; }
+assert(s6.length === 4000, "a long run of appends");
+assert(s6.slice(0, 6) === "ababab" && s6.slice(3994) === "ababab", "both ends intact");
