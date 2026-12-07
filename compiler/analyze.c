@@ -59,6 +59,7 @@ typedef struct {
     int stmtIdx;
     Module *mod;
     ClassDecl *cls; // the class whose member is being resolved, if any
+    TypeParamVec tpStack; // generic type parameters in scope, innermost last
 } Resolver;
 
 static void resolve_stmts(Resolver *R, NodeVec *body, Scope *scope, bool declared);
@@ -495,13 +496,28 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
             resolve_ann(R, ann->as.fn.ret, scope);
             return;
         case ANN_NAMED: {
-            if (ann->as.named.cls || ann->as.named.iface) return;
+            if (ann->as.named.tparam) return;
+            if (ann->as.named.cls || ann->as.named.iface) {
+                for (int i = 0; i < ann->as.named.targs.len; i++)
+                    resolve_ann(R, ann->as.named.targs.data[i], scope);
+                return;
+            }
+            for (int i = R->tpStack.len - 1; i >= 0; i--) {
+                if (strcmp(R->tpStack.data[i]->name, ann->as.named.name) == 0) {
+                    ann->as.named.tparam = R->tpStack.data[i];
+                    for (int k = 0; k < ann->as.named.targs.len; k++)
+                        resolve_ann(R, ann->as.named.targs.data[k], scope);
+                    return;
+                }
+            }
             Sym *s = lookup_type_name(R, scope, ann->as.named.name, ann->line, ann->col);
             if (s->kind == SYM_CLASS) ann->as.named.cls = s->cls;
             else if (s->kind == SYM_INTERFACE) ann->as.named.iface = s->iface;
             else
                 compile_error(ann->line, ann->col, "Unknown type '%s'",
                               ann->as.named.name);
+            for (int i = 0; i < ann->as.named.targs.len; i++)
+                resolve_ann(R, ann->as.named.targs.data[i], scope);
             return;
         }
     }
@@ -576,6 +592,8 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
                 compile_error(st->line, st->col,
                               "Interface declarations must be at the top level of a file");
             IfaceDecl *iface = st->as.ifaceDecl.iface;
+            for (int i = 0; i < iface->tparams.len; i++)
+                vec_push(R->tpStack, iface->tparams.data[i]);
             for (int i = 0; i < iface->members.len; i++) {
                 IfaceMember *member = iface->members.data[i];
                 for (int j = 0; j < member->params.len; j++)
@@ -583,6 +601,7 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
                 resolve_ann(R, member->ret, scope);
                 resolve_ann(R, member->ann, scope);
             }
+            R->tpStack.len -= iface->tparams.len;
             return;
         }
         case N_BLOCK: {
@@ -773,6 +792,7 @@ static void check_duplicate_members(ClassDecl *cls) {
 
 static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
     R->cls = cls;
+    for (int i = 0; i < cls->tparams.len; i++) vec_push(R->tpStack, cls->tparams.data[i]);
     // Top-level classes were linked up front (so cross-module references
     // work); a class declared inside a block is linked here, where its
     // lexical scope is known.
@@ -893,6 +913,7 @@ static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
         }
         resolve_fn(R, fn, scope);
     }
+    R->tpStack.len -= cls->tparams.len;
     R->cls = NULL;
 }
 
@@ -901,6 +922,8 @@ static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope) {
     ClassDecl *saved_cls = R->cls;
     if (!fn->owner) R->cls = NULL;
     vec_push(R->fnStack, fn);
+    for (int i = 0; i < fn->tparams.len; i++)
+        vec_push(R->tpStack, fn->tparams.data[i]);
     if (!fn->isDecl && fn->name && !fn->owner) {
         Sym *self = sym_add(R, fn->name, SYM_FN, NULL, -1, fn_scope, fn->line, fn->col);
         self->fn = fn;
@@ -910,10 +933,13 @@ static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope) {
         Param *p = fn->params.data[i];
         p->sym = sym_add(R, p->name, SYM_PARAM, p->ann, -1, fn_scope, p->line, p->col);
         resolve_ann(R, p->ann, fn_scope);
+        // The annotation may name a type parameter, which is only known now.
+        if (p->ann) p->sym->ty = ann_to_ty(p->ann);
         if (p->def) resolve_expr(R, p->def, fn_scope, false);
     }
     resolve_ann(R, fn->ret, fn_scope);
     resolve_stmts(R, &fn->body->as.block.items, fn_scope, false);
+    R->tpStack.len -= fn->tparams.len;
     R->fnStack.len--;
     R->cls = saved_cls;
 }
@@ -1521,7 +1547,10 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
     }
     if (escapes) {
         for (int i = 0; i < fn->params.len; i++) {
-            if (fn->params.data[i]->ann) vec_push(info->entryChecks, fn->params.data[i]);
+            Param *p = fn->params.data[i];
+            // A bare type parameter has no runtime check at all.
+            if (p->ann && !(p->ann->kind == ANN_NAMED && p->ann->as.named.tparam))
+                vec_push(info->entryChecks, p);
         }
     }
 
@@ -2188,6 +2217,19 @@ static void check_access(Analyzer *A, ClassDecl *owner, Access access,
     compile_error(line, col, "'%s' is protected in class '%s'", name, owner->name);
 }
 
+// Substitutes a generic receiver's type arguments into a member's type:
+// Box<number>.value is number, not T. A bare Box has no arguments to apply.
+static Ty *subst_receiver(Ty *recv, Ty *member) {
+    if (!recv || !member) return member;
+    if (recv->k == TY_CLASS && recv->ntargs > 0 &&
+        recv->cls->tparams.len == recv->ntargs)
+        return ty_subst(member, &recv->cls->tparams, recv->targs);
+    if (recv->k == TY_INTERFACE && recv->ntargs > 0 &&
+        recv->iface->tparams.len == recv->ntargs)
+        return ty_subst(member, &recv->iface->tparams, recv->targs);
+    return member;
+}
+
 static Node *analyze_member(Analyzer *A, Node *e) {
     Node *object = analyze_expr(A, e->as.member.object);
     e->as.member.object = object;
@@ -2218,27 +2260,27 @@ static Node *analyze_member(Analyzer *A, Node *e) {
             case MEM_FIELD:
                 if (!is_static && m.field && m.field->overridden) {
                     e->as.member.memberKind = MK_DYNAMIC;
-                    e->t = m.ann ? ann_to_ty(m.ann) : T_unknown;
+                    e->t = subst_receiver(ot, m.ann ? ann_to_ty(m.ann) : T_unknown);
                     return e;
                 }
                 e->as.member.memberKind = is_static ? MK_STATIC_FIELD : MK_FIELD;
                 e->as.member.fieldIndex = m.index;
                 e->as.member.owner = m.owner;
-                e->t = m.ann ? ann_to_ty(m.ann) : T_unknown;
+                e->t = subst_receiver(ot, m.ann ? ann_to_ty(m.ann) : T_unknown);
                 return e;
             case MEM_METHOD:
                 analyze_fn(A, m.fn);
                 e->as.member.memberKind = is_static ? MK_STATIC_METHOD : MK_METHOD;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
-                e->t = fn_type(m.fn);
+                e->t = subst_receiver(ot, fn_type(m.fn));
                 return e;
             case MEM_GETTER:
                 analyze_fn(A, m.fn);
                 e->as.member.memberKind = MK_GETTER;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
-                e->t = m.fn->info->retTy;
+                e->t = subst_receiver(ot, m.fn->info->retTy);
                 return e;
             case MEM_SETTER:
                 compile_error(e->line, e->col,
@@ -2255,7 +2297,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
                 e->as.member.memberKind = MK_ABSTRACT;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
-                e->t = fn_type(m.fn);
+                e->t = subst_receiver(ot, fn_type(m.fn));
                 return e;
             case MEM_NONE:
                 compile_error(e->line, e->col,
@@ -2291,9 +2333,9 @@ static Node *analyze_member(Analyzer *A, Node *e) {
             int n = im->params.len;
             Ty **params = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
             for (int i = 0; i < n; i++) params[i] = ann_to_ty(im->params.data[i]->ann);
-            e->t = ty_fn(params, n, ann_to_ty(im->ret), false, false);
+            e->t = subst_receiver(ot, ty_fn(params, n, ann_to_ty(im->ret), false, false));
         } else {
-            e->t = ann_to_ty(im->ann);
+            e->t = subst_receiver(ot, ann_to_ty(im->ann));
         }
         return e;
     }
@@ -2346,6 +2388,39 @@ static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spr
     }
 }
 
+// A generic function call: solve the callee's type parameters from the
+// argument types, check their constraints, and instantiate the return type.
+static Ty *solve_generic_call(FnNode *fn, NodeVec *args, int line, int col) {
+    int n = fn->tparams.len;
+    Ty **solved = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n);
+    for (int i = 0; i < n; i++) solved[i] = NULL;
+
+    for (int i = 0; i < fn->params.len && i < args->len; i++) {
+        Param *p = fn->params.data[i];
+        if (!p->ann || args->data[i]->kind == N_SPREAD) continue;
+        Ty *argt = args->data[i]->t ? args->data[i]->t : T_unknown;
+        ty_unify(ann_to_ty(p->ann), argt, &fn->tparams, solved);
+    }
+    // Unconstrained or undetermined parameters fall back to their constraint.
+    for (int i = 0; i < n; i++) {
+        if (solved[i]) continue;
+        TypeParam *tp = fn->tparams.data[i];
+        solved[i] = tp->constraint
+                        ? ty_subst(ann_to_ty(tp->constraint), &fn->tparams, solved)
+                        : T_unknown;
+    }
+    for (int i = 0; i < n; i++) {
+        TypeParam *tp = fn->tparams.data[i];
+        if (!tp->constraint) continue;
+        Ty *want = ty_subst(ann_to_ty(tp->constraint), &fn->tparams, solved);
+        if (!ty_is_subtype(solved[i], want))
+            compile_error(line, col,
+                          "Type '%s' does not satisfy constraint '%s' of type parameter '%s'",
+                          ty_name(solved[i]), ty_name(want), tp->name);
+    }
+    return ty_subst(fn->info->retTy, &fn->tparams, solved);
+}
+
 static Node *analyze_call(Analyzer *A, Node *e) {
     NodeVec *args = &e->as.call.args;
     bool has_spread = false;
@@ -2395,9 +2470,13 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             check_call_args(A, fn, args, has_spread, e->line, e->col);
             e->as.call.target = fn;
             e->as.call.methodSelf = true;
-            e->t = fn->isGenerator  ? T_coroutine
-                   : fn->isAsync    ? ty_promise(fn->info->retTy)
-                                    : fn->info->retTy;
+            Ty *ret = fn->tparams.len
+                          ? solve_generic_call(fn, args, e->line, e->col)
+                          : fn->info->retTy;
+            ret = subst_receiver(callee->as.member.object->t, ret);
+            e->t = fn->isGenerator ? T_coroutine
+                   : fn->isAsync   ? ty_promise(ret)
+                                   : ret;
             return e;
         }
         Ty *ct = callee->t ? callee->t : T_unknown;
@@ -2447,9 +2526,12 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                 }
             }
             e->as.call.target = fn;
+            Ty *ret = fn->tparams.len
+                          ? solve_generic_call(fn, args, e->line, e->col)
+                          : fn->info->retTy;
             e->t = fn->isGenerator  ? T_coroutine
-                   : fn->isAsync    ? ty_promise(fn->info->retTy)
-                                    : fn->info->retTy;
+                   : fn->isAsync    ? ty_promise(ret)
+                                    : ret;
             return e;
         }
         if (sym->ann && sym->ann->kind == ANN_FN && !has_spread) {
@@ -2498,7 +2580,41 @@ static Node *analyze_new(Analyzer *A, Node *e) {
                          e->col);
         check_call_args(A, cls->ctorFn, &e->as.newExpr.args, has_spread, e->line, e->col);
         e->as.newExpr.cls = cls;
-        e->t = ty_class(cls);
+        int n = cls->tparams.len;
+        if (n == 0) {
+            e->t = ty_class(cls);
+            return e;
+        }
+        // Box<number>(1): explicit type arguments, and inference from the
+        // constructor arguments for whatever is left.
+        Ty **solved = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n);
+        for (int i = 0; i < n; i++) solved[i] = NULL;
+        for (int i = 0; i < e->as.newExpr.targs.len && i < n; i++)
+            solved[i] = ann_to_ty(e->as.newExpr.targs.data[i]);
+        for (int i = 0; i < cls->ctorFn->params.len && i < e->as.newExpr.args.len; i++) {
+            Param *p = cls->ctorFn->params.data[i];
+            Node *arg = e->as.newExpr.args.data[i];
+            if (!p->ann || p->rest || arg->kind == N_SPREAD) continue;
+            ty_unify(ann_to_ty(p->ann), arg->t ? arg->t : T_unknown, &cls->tparams,
+                     solved);
+        }
+        for (int i = 0; i < n; i++) {
+            if (solved[i]) continue;
+            TypeParam *tp = cls->tparams.data[i];
+            solved[i] = tp->constraint
+                            ? ty_subst(ann_to_ty(tp->constraint), &cls->tparams, solved)
+                            : T_unknown;
+        }
+        for (int i = 0; i < n; i++) {
+            TypeParam *tp = cls->tparams.data[i];
+            if (!tp->constraint) continue;
+            Ty *want = ty_subst(ann_to_ty(tp->constraint), &cls->tparams, solved);
+            if (!ty_is_subtype(solved[i], want))
+                compile_error(e->line, e->col,
+                              "Type '%s' does not satisfy constraint '%s' of type parameter '%s'",
+                              ty_name(solved[i]), ty_name(want), tp->name);
+        }
+        e->t = ty_class_args(cls, solved, n);
         return e;
     }
     e->as.newExpr.dynamic = true;
@@ -2643,14 +2759,14 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
             case MEM_FIELD:
                 if (!is_static && m.field && m.field->overridden) {
                     target->as.member.memberKind = MK_DYNAMIC;
-                    target->t = m.ann ? ann_to_ty(m.ann) : T_unknown;
+                    target->t = subst_receiver(ot, m.ann ? ann_to_ty(m.ann) : T_unknown);
                     ann = m.ann;
                     break;
                 }
                 target->as.member.memberKind = is_static ? MK_STATIC_FIELD : MK_FIELD;
                 target->as.member.fieldIndex = m.index;
                 target->as.member.owner = m.owner;
-                target->t = m.ann ? ann_to_ty(m.ann) : T_unknown;
+                target->t = subst_receiver(ot, m.ann ? ann_to_ty(m.ann) : T_unknown);
                 ann = m.ann;
                 what = str_fmt("field '%s' of class '%s'", prop, m.owner->name);
                 break;

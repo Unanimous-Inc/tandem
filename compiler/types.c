@@ -132,6 +132,83 @@ Ty *ty_interface(IfaceDecl *iface) {
     return iface->ty;
 }
 
+Ty *ty_param(TypeParam *tp) {
+    if (!tp->ty) {
+        Ty *t = ty_new(TY_PARAM);
+        t->tp = tp;
+        tp->ty = t;
+    }
+    return tp->ty;
+}
+
+// A generic class or interface type with its arguments, e.g. Box<number>.
+Ty *ty_class_args(ClassDecl *cls, Ty **targs, int ntargs) {
+    if (ntargs == 0) return ty_class(cls);
+    Ty *t = ty_new(TY_CLASS);
+    t->cls = cls;
+    t->targs = targs;
+    t->ntargs = ntargs;
+    return t;
+}
+
+static Ty *ty_interface_args(IfaceDecl *iface, Ty **targs, int ntargs) {
+    if (ntargs == 0) return ty_interface(iface);
+    Ty *t = ty_new(TY_INTERFACE);
+    t->iface = iface;
+    t->targs = targs;
+    t->ntargs = ntargs;
+    return t;
+}
+
+// Replaces the type parameters `tps` by `args` throughout `t`. Used when a
+// member or a call is seen through a generic instantiation.
+Ty *ty_subst(Ty *t, TypeParamVec *tps, Ty **args) {
+    if (!t || tps->len == 0) return t;
+    if (t->k == TY_PARAM) {
+        for (int i = 0; i < tps->len; i++) {
+            if (tps->data[i] == t->tp) return args[i] ? args[i] : T_unknown;
+        }
+        return t;
+    }
+    switch (t->k) {
+        case TY_ARRAY:
+            return ty_array(ty_subst(t->elem, tps, args));
+        case TY_PROMISE:
+            return ty_promise(ty_subst(t->elem, tps, args));
+        case TY_UNION: {
+            Ty **options = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)t->noptions);
+            for (int i = 0; i < t->noptions; i++)
+                options[i] = ty_subst(t->options[i], tps, args);
+            return ty_union(options, t->noptions);
+        }
+        case TY_FN: {
+            Ty **params = t->nparams
+                              ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)t->nparams)
+                              : NULL;
+            for (int i = 0; i < t->nparams; i++)
+                params[i] = t->params[i] ? ty_subst(t->params[i], tps, args) : NULL;
+            return ty_fn(params, t->nparams, ty_subst(t->ret, tps, args), t->gen,
+                         t->async);
+        }
+        case TY_OBJECT: {
+            Ty **vals = t->nobj ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)t->nobj) : NULL;
+            for (int i = 0; i < t->nobj; i++) vals[i] = ty_subst(t->objVals[i], tps, args);
+            return ty_object(t->objKeys, vals, t->nobj);
+        }
+        case TY_CLASS:
+        case TY_INTERFACE: {
+            if (t->ntargs == 0) return t;
+            Ty **targs = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)t->ntargs);
+            for (int i = 0; i < t->ntargs; i++) targs[i] = ty_subst(t->targs[i], tps, args);
+            if (t->k == TY_CLASS)
+                return ty_class_args(t->cls, targs, t->ntargs);
+            return ty_interface_args(t->iface, targs, t->ntargs);
+        }
+        default:
+            return t;
+    }
+}
+
 bool ty_same(Ty *a, Ty *b) {
     if (a->k != b->k) return false;
     switch (a->k) {
@@ -168,9 +245,17 @@ bool ty_same(Ty *a, Ty *b) {
                    a->async == b->async;
         }
         case TY_CLASS:
-            return a->cls == b->cls;
-        case TY_INTERFACE:
-            return a->iface == b->iface;
+        case TY_INTERFACE: {
+            bool same_entity = a->k == TY_CLASS ? a->cls == b->cls : a->iface == b->iface;
+            if (!same_entity) return false;
+            if (a->ntargs != b->ntargs) return false;
+            for (int i = 0; i < a->ntargs; i++) {
+                if (!ty_same(a->targs[i], b->targs[i])) return false;
+            }
+            return true;
+        }
+        case TY_PARAM:
+            return a->tp == b->tp;
         case TY_OBJECT: {
             if (a->nobj != b->nobj) return false;
             for (int i = 0; i < a->nobj; i++) {
@@ -239,6 +324,63 @@ Ty *ty_join(Ty *a, Ty *b) {
     return ty_union(options, 2);
 }
 
+// Solves type parameters by structural unification: `want` may contain
+// TY_PARAM nodes, `have` is the argument's type. Solved entries are joined
+// when a parameter appears more than once.
+void ty_unify(Ty *want, Ty *have, TypeParamVec *tps, Ty **solved) {
+    if (!want || !have) return;
+    if (want->k == TY_PARAM) {
+        for (int i = 0; i < tps->len; i++) {
+            if (tps->data[i] != want->tp) continue;
+            if (!solved[i])
+                solved[i] = have;
+            else if (!ty_same(solved[i], have))
+                solved[i] = ty_join(solved[i], have);
+            return;
+        }
+        return;
+    }
+    if (have->k == TY_UNKNOWN) return;
+    switch (want->k) {
+        case TY_ARRAY:
+            if (have->k == TY_ARRAY) ty_unify(want->elem, have->elem, tps, solved);
+            return;
+        case TY_PROMISE:
+            if (have->k == TY_PROMISE) ty_unify(want->elem, have->elem, tps, solved);
+            return;
+        case TY_FN:
+            if (have->k == TY_FN) {
+                for (int i = 0; i < want->nparams && i < have->nparams; i++)
+                    ty_unify(want->params[i], have->params[i], tps, solved);
+                ty_unify(want->ret, have->ret, tps, solved);
+            }
+            return;
+        case TY_UNION:
+            for (int i = 0; i < want->noptions; i++)
+                ty_unify(want->options[i], have, tps, solved);
+            return;
+        case TY_OBJECT:
+            if (have->k == TY_OBJECT) {
+                for (int i = 0; i < want->nobj; i++) {
+                    Ty *h = obj_field(have, want->objKeys[i]);
+                    if (h) ty_unify(want->objVals[i], h, tps, solved);
+                }
+            }
+            return;
+        case TY_CLASS:
+        case TY_INTERFACE:
+            if (have->k == want->k && have->ntargs == want->ntargs &&
+                (want->k == TY_CLASS ? have->cls == want->cls
+                                     : have->iface == want->iface)) {
+                for (int i = 0; i < want->ntargs; i++)
+                    ty_unify(want->targs[i], have->targs[i], tps, solved);
+            }
+            return;
+        default:
+            return;
+    }
+}
+
 // Is every value of type `a` usable where `b` is expected? A permissive check:
 // unknown on either side is accepted, since neither proves anything.
 bool ty_is_subtype(Ty *a, Ty *b) {
@@ -259,6 +401,7 @@ bool ty_is_subtype(Ty *a, Ty *b) {
     }
     if (a->k == TY_CLASS && b->k == TY_INTERFACE)
         return class_implements(a->cls, b->iface);
+    if (a->k == TY_PARAM || b->k == TY_PARAM) return true; // unresolvable, accept
     if (a->k != b->k) return false;
     switch (a->k) {
         case TY_ARRAY:
@@ -273,9 +416,17 @@ bool ty_is_subtype(Ty *a, Ty *b) {
             }
             return ty_is_subtype(a->ret, b->ret);
         case TY_CLASS:
-            return class_is_subclass(a->cls, b->cls);
+            if (!class_is_subclass(a->cls, b->cls)) return false;
+            if (a->ntargs && b->ntargs) {
+                if (a->ntargs != b->ntargs) return false;
+                for (int i = 0; i < a->ntargs; i++) {
+                    if (!ty_same(a->targs[i], b->targs[i])) return false;
+                }
+            }
+            return true;
         case TY_INTERFACE:
-            return a->iface == b->iface;
+            return a->iface == b->iface &&
+                   ((a->ntargs == 0 || b->ntargs == 0) || ty_same(a, b));
         case TY_OBJECT:
             for (int i = 0; i < b->nobj; i++) {
                 Ty *have = obj_field(a, b->objKeys[i]);
@@ -316,8 +467,25 @@ const char *ty_name(Ty *t) {
             free(b.data);
             return out;
         }
-        case TY_CLASS: return t->cls->name;
-        case TY_INTERFACE: return t->iface->name;
+        case TY_PARAM:
+            return t->tp->name;
+        case TY_CLASS:
+        case TY_INTERFACE: {
+            const char *base = t->k == TY_CLASS ? t->cls->name : t->iface->name;
+            if (t->ntargs == 0) return base;
+            Buf b;
+            buf_init(&b);
+            buf_str(&b, base);
+            buf_char(&b, '<');
+            for (int i = 0; i < t->ntargs; i++) {
+                if (i) buf_str(&b, ", ");
+                buf_str(&b, ty_name(t->targs[i]));
+            }
+            buf_char(&b, '>');
+            char *out = arena_strdup(b.data);
+            free(b.data);
+            return out;
+        }
         case TY_UNION: {
             Buf b;
             buf_init(&b);
@@ -392,8 +560,27 @@ Ty *ann_to_ty(TypeAnn *ann) {
             return ty_fn(params, n, ann_to_ty(ann->as.fn.ret), false, false);
         }
         case ANN_NAMED:
-            if (ann->as.named.cls) return ty_class(ann->as.named.cls);
-            if (ann->as.named.iface) return ty_interface(ann->as.named.iface);
+            if (ann->as.named.tparam) return ty_param(ann->as.named.tparam);
+            if (ann->as.named.cls) {
+                int n = ann->as.named.targs.len;
+                if (n) {
+                    Ty **targs = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n);
+                    for (int i = 0; i < n; i++)
+                        targs[i] = ann_to_ty(ann->as.named.targs.data[i]);
+                    return ty_class_args(ann->as.named.cls, targs, n);
+                }
+                return ty_class(ann->as.named.cls);
+            }
+            if (ann->as.named.iface) {
+                int n = ann->as.named.targs.len;
+                if (n) {
+                    Ty **targs = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n);
+                    for (int i = 0; i < n; i++)
+                        targs[i] = ann_to_ty(ann->as.named.targs.data[i]);
+                    return ty_interface_args(ann->as.named.iface, targs, n);
+                }
+                return ty_interface(ann->as.named.iface);
+            }
             return T_unknown;
     }
     return T_unknown;
@@ -447,8 +634,22 @@ char *ann_to_string(TypeAnn *ann) {
             free(b.data);
             return out;
         }
-        case ANN_NAMED:
-            return arena_strdup(ann->as.named.name);
+        case ANN_NAMED: {
+            if (ann->as.named.targs.len == 0)
+                return arena_strdup(ann->as.named.name);
+            Buf b;
+            buf_init(&b);
+            buf_str(&b, ann->as.named.name);
+            buf_char(&b, '<');
+            for (int i = 0; i < ann->as.named.targs.len; i++) {
+                if (i) buf_str(&b, ", ");
+                buf_str(&b, ann_to_string(ann->as.named.targs.data[i]));
+            }
+            buf_char(&b, '>');
+            char *out = arena_strdup(b.data);
+            free(b.data);
+            return out;
+        }
     }
     return arena_strdup("any");
 }
@@ -463,7 +664,7 @@ enum { MATCH_YES, MATCH_NO, MATCH_MAYBE };
 
 static int prim_matches(Ty *ty, PrimName name) {
     if (name == PRIM_ANY || name == PRIM_UNKNOWN) return MATCH_YES;
-    if (ty->k == TY_UNKNOWN) return MATCH_MAYBE;
+    if (ty->k == TY_UNKNOWN || ty->k == TY_PARAM) return MATCH_MAYBE;
     if (ty->k == TY_NEVER) return MATCH_YES;
     if (ty->k == TY_UNION) {
         bool any_no = false, all_yes = true;
@@ -492,6 +693,8 @@ static int prim_matches(Ty *ty, PrimName name) {
 bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
     if (!ann) return true;
     if (ann->kind == ANN_PRIM) return prim_matches(ty, ann->as.prim) == MATCH_YES;
+    // A type parameter has no runtime representation: nothing to check.
+    if (ann->kind == ANN_NAMED && ann->as.named.tparam) return true;
     if (ty->k == TY_UNKNOWN) return false;
     if (ty->k == TY_NEVER) return true;
     if (ty->k == TY_UNION) {
@@ -538,6 +741,7 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
 // Is it provable that no value of static type `ty` can satisfy the annotation?
 bool ann_is_disjoint(Ty *ty, TypeAnn *ann) {
     if (!ann) return false;
+    if (ann->kind == ANN_NAMED && ann->as.named.tparam) return false;
     if (ty->k == TY_UNKNOWN || ty->k == TY_NEVER) return false;
     if (ty->k == TY_UNION) {
         for (int i = 0; i < ty->noptions; i++) {
@@ -613,6 +817,8 @@ int ann_table_intern(AnnTable *t, TypeAnn *ann) {
     if (ann->kind == ANN_PRIM &&
         (ann->as.prim == PRIM_ANY || ann->as.prim == PRIM_UNKNOWN))
         return -1;
+    // Type parameters are erased: there is nothing to check at run time.
+    if (ann->kind == ANN_NAMED && ann->as.named.tparam) return -1;
     char *key = ann_to_string(ann);
     int hit = strmap_get(&t->index, key);
     if (hit >= 0) return hit;

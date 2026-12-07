@@ -21,6 +21,7 @@ typedef struct Scope Scope;
 typedef struct Module Module;
 typedef struct Ty Ty;
 typedef struct TypeAnn TypeAnn;
+typedef struct TypeParam TypeParam;
 typedef struct Param Param;
 typedef struct ImportSpec ImportSpec;
 typedef struct ExportSpec ExportSpec;
@@ -40,6 +41,8 @@ VEC_DECL(ModuleVec, Module *);
 VEC_DECL(ImportVec, ImportSpec *);
 VEC_DECL(ExportVec, ExportSpec *);
 VEC_DECL(IntVec, int);
+VEC_DECL(TypeParamVec, TypeParam *);
+VEC_DECL(TypeAnnVec, TypeAnn *);
 
 // ---- static types --------------------------------------------------------
 
@@ -62,6 +65,7 @@ typedef enum {
     TY_OBJECT,
     TY_CLASS,
     TY_INTERFACE,
+    TY_PARAM,
 } TyKind;
 
 struct Ty {
@@ -81,6 +85,11 @@ struct Ty {
     char **objKeys;
     Ty **objVals;
     int nobj;
+    // TY_PARAM: a generic type parameter. TY_CLASS / TY_INTERFACE: the type
+    // arguments of a generic instantiation, e.g. Box<number>.
+    TypeParam *tp;
+    Ty **targs;
+    int ntargs;
 };
 
 extern Ty *T_unknown;
@@ -101,10 +110,14 @@ Ty *ty_union(Ty **options, int n);
 Ty *ty_class(ClassDecl *cls);
 Ty *ty_interface(IfaceDecl *iface);
 Ty *ty_object(char **keys, Ty **vals, int n);
+Ty *ty_param(TypeParam *tp);
+Ty *ty_class_args(ClassDecl *cls, Ty **targs, int ntargs);
+Ty *ty_subst(Ty *t, TypeParamVec *tps, Ty **args);
 Ty *obj_field(Ty *obj, const char *key);
 Ty *ty_join(Ty *a, Ty *b);
 bool ty_same(Ty *a, Ty *b);
 bool ty_is_subtype(Ty *a, Ty *b);
+void ty_unify(Ty *want, Ty *have, TypeParamVec *tps, Ty **solved);
 const char *ty_name(Ty *t);
 
 // ---- type annotations ----------------------------------------------------
@@ -144,8 +157,18 @@ struct TypeAnn {
             char *name; // possibly qualified: "ns.Name"
             ClassDecl *cls;
             IfaceDecl *iface;
+            TypeParam *tparam; // a generic type parameter, when it names one
+            TypeAnnVec targs;  // type arguments of a generic class/interface
         } named;
     } as;
+};
+
+struct TypeParam {
+    char *name;
+    TypeAnn *constraint;
+    Ty *ty; // cached TY_PARAM
+    int line;
+    int col;
 };
 
 TypeAnn *ann_prim(PrimName name);
@@ -319,6 +342,7 @@ typedef struct {
 struct FnNode {
     char *name;
     ParamVec params;
+    TypeParamVec tparams; // generic type parameters
     TypeAnn *ret;
     Node *body; // always a block
     bool isAsync;
@@ -363,6 +387,7 @@ struct ClassField {
 
 struct ClassDecl {
     char *name;
+    TypeParamVec tparams; // generic type parameters
     char *parentName; // possibly qualified
     ClassDecl *parent;
     StrVec ifaceNames;
@@ -400,6 +425,7 @@ struct IfaceMember {
 
 struct IfaceDecl {
     char *name;
+    TypeParamVec tparams; // generic type parameters
     IfaceMemberVec members;
     int line;
     int col;
@@ -676,6 +702,7 @@ struct Node {
             NodeVec args;
             ClassDecl *cls; // the class to instantiate, when known
             bool dynamic;
+            TypeAnnVec targs; // explicit type arguments: new Box<number>()
         } newExpr;
         struct {
             ClassDecl *cls;

@@ -25,6 +25,8 @@ static TypeAnn *parse_type(Parser *p);
 static Node *parse_block(Parser *p);
 static FnNode *parse_fn_expr(Parser *p, bool is_async);
 static Node *parse_class_decl(Parser *p, bool exported, bool is_default);
+static void parse_generic_params(Parser *p, TypeParamVec *out);
+static void parse_type_args(Parser *p, TypeAnnVec *out);
 
 static const char *const PRIMITIVE_TYPES[] = {
     "number", "string", "boolean", "bool", "any", "void", "null", "undefined",
@@ -136,7 +138,7 @@ static bool is_class_decl_start(Parser *p) {
 
 static bool is_iface_decl_start(Parser *p) {
     return at_name(p, "interface") && cur(p, 1)->type == TOK_NAME &&
-           is_at(p, 2, TOK_PUNC, "{");
+           (is_at(p, 2, TOK_PUNC, "{") || is_at(p, 2, TOK_OP, "<"));
 }
 
 static Node *parse_block(Parser *p) {
@@ -334,6 +336,7 @@ static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
                     tok_desc(cur(p, 0)));
     }
     FnNode *fn = fn_node(p, t, name, is_async, is_gen, true, false);
+    parse_generic_params(p, &fn->tparams);
     expect(p, TOK_PUNC, "(", "'('");
     while (!at_punc(p, ")")) {
         const Token *pt = cur(p, 0);
@@ -385,6 +388,47 @@ static char *parse_qualified_name(Parser *p) {
     char *out = arena_strdup(b.data);
     free(b.data);
     return out;
+}
+
+// `<T, U extends V>`: generic type parameters, after a function, class or
+// interface name.
+static void parse_generic_params(Parser *p, TypeParamVec *out) {
+    if (!at_op(p, "<")) return;
+    p->i++;
+    for (;;) {
+        const Token *t = expect(p, TOK_NAME, NULL, "a type parameter name");
+        TypeParam *tp = (TypeParam *)arena_alloc(sizeof(TypeParam));
+        memset(tp, 0, sizeof *tp);
+        tp->name = arena_strdup(t->text);
+        tp->line = t->line;
+        tp->col = t->col;
+        if (at_name(p, "extends")) {
+            p->i++;
+            tp->constraint = parse_type(p);
+        }
+        vec_push(*out, tp);
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_OP, ">", "'>'");
+}
+
+// `<number, string>`: type arguments of a generic class or interface.
+static void parse_type_args(Parser *p, TypeAnnVec *out) {
+    if (!at_op(p, "<")) return;
+    p->i++;
+    for (;;) {
+        vec_push(*out, parse_type(p));
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_OP, ">", "'>'");
 }
 
 static bool name_is(const char *name, const char *word) {
@@ -454,12 +498,13 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
     const Token *name_tok = expect(p, TOK_NAME, NULL, "a member name");
     char *name = arena_strdup(name_tok->text);
 
-    if (at_punc(p, "(")) {
+    if (at_punc(p, "(") || at_op(p, "<")) {
         bool is_ctor = name_is(name, "constructor") && !is_static && kind == 0;
         if (is_ctor && (is_abstract || is_gen))
             parse_error(name_tok, "A constructor cannot be %s",
                         is_abstract ? "abstract" : "a generator");
         FnNode *fn = fn_node(p, t, name, is_async, is_gen, false, false);
+        parse_generic_params(p, &fn->tparams);
         fn->owner = cls;
         fn->isStatic = is_static;
         fn->isAbstract = is_abstract;
@@ -573,15 +618,25 @@ static Node *parse_class_decl(Parser *p, bool exported, bool is_default) {
         parse_error(cur(p, 0), "Expected a class name but found %s",
                     tok_desc(cur(p, 0)));
     }
+    parse_generic_params(p, &cls->tparams);
 
     if (at_name(p, "extends")) {
         p->i++;
         cls->parentName = parse_qualified_name(p);
+        if (at_op(p, "<"))
+            parse_error(cur(p, 0),
+                        "Generic base classes are not supported: use 'extends %s'",
+                        cls->parentName);
     }
     if (at_name(p, "implements")) {
         p->i++;
         for (;;) {
-            vec_push(cls->ifaceNames, parse_qualified_name(p));
+            char *name = parse_qualified_name(p);
+            if (at_op(p, "<"))
+                parse_error(cur(p, 0),
+                            "Generic interfaces are not supported here: use 'implements %s'",
+                            name);
+            vec_push(cls->ifaceNames, name);
             if (at_punc(p, ",")) {
                 p->i++;
                 continue;
@@ -614,6 +669,7 @@ static Node *parse_iface_decl(Parser *p, bool exported) {
     iface->col = t->col;
     iface->mod = p->mod;
     iface->name = arena_strdup(expect(p, TOK_NAME, NULL, "an interface name")->text);
+    parse_generic_params(p, &iface->tparams);
 
     const Token *open = expect(p, TOK_PUNC, "{", "'{' to open the interface body");
     while (!at_punc(p, "}")) {
@@ -796,10 +852,12 @@ static TypeAnn *parse_base_type(Parser *p) {
             }
         }
         if (t->type == TOK_NAME) {
-            // A class or interface name, possibly through a namespace.
+            // A class or interface name, possibly through a namespace, and
+            // possibly with type arguments: Box<number>.
             char *name = parse_qualified_name(p);
             TypeAnn *ann = ann_node(p, ANN_NAMED, t);
             ann->as.named.name = name;
+            parse_type_args(p, &ann->as.named.targs);
             return ann;
         }
     }
@@ -1090,6 +1148,33 @@ static Node *parse_new(Parser *p) {
     const Token *name_tok = &p->toks[p->i++];
     Node *callee = node(p, N_NAME, name_tok);
     callee->as.name.value = arena_strdup(name_tok->text);
+    // `new Box<number>(...)`: type arguments are only taken when the matching
+    // '>' is immediately followed by '(', so `new Foo < 3` still compares.
+    // Decided by scanning ahead, which keeps the parser free of speculative
+    // error handling here.
+    TypeAnnVec targs = {NULL, 0, 0};
+    if (at_op(p, "<")) {
+        int depth = 0;
+        bool looks_like_targs = false;
+        for (int j = p->i; j < p->ntoks; j++) {
+            const Token *tk = &p->toks[j];
+            if (tk->type == TOK_EOF) break;
+            if (tk->type == TOK_OP && strcmp(tk->text, "<") == 0) depth++;
+            else if (tk->type == TOK_OP && strcmp(tk->text, ">") == 0) {
+                if (--depth == 0) {
+                    looks_like_targs =
+                        j + 1 < p->ntoks && p->toks[j + 1].type == TOK_PUNC &&
+                        strcmp(p->toks[j + 1].text, "(") == 0;
+                    break;
+                }
+            } else if (tk->type == TOK_PUNC &&
+                       (strcmp(tk->text, ")") == 0 || strcmp(tk->text, "]") == 0 ||
+                        strcmp(tk->text, "}") == 0 || strcmp(tk->text, ";") == 0)) {
+                break;
+            }
+        }
+        if (looks_like_targs) parse_type_args(p, &targs);
+    }
     for (;;) {
         if (at_punc(p, ".")) {
             p->i++;
@@ -1114,6 +1199,7 @@ static Node *parse_new(Parser *p) {
     }
     Node *n = node(p, N_NEW, t);
     n->as.newExpr.callee = callee;
+    n->as.newExpr.targs = targs;
     if (at_punc(p, "(")) n->as.newExpr.args = parse_args(p);
     return n;
 }
@@ -1236,6 +1322,7 @@ static FnNode *parse_fn_expr(Parser *p, bool is_async) {
         p->i++;
     }
     FnNode *fn = fn_node(p, t, name, is_async, is_gen, false, false);
+    parse_generic_params(p, &fn->tparams);
     expect(p, TOK_PUNC, "(", "'('");
     while (!at_punc(p, ")")) {
         const Token *pt = cur(p, 0);

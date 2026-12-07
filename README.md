@@ -316,6 +316,37 @@ An interface is a compile-time contract: `implements` checks that the class
 provides every member with a compatible type, and an interface-typed value is
 checked at run time to be an instance of a class that implements it.
 
+### Generics
+
+Functions, methods, classes and interfaces take type parameters. They are
+erased at run time: a generic instantiation is a static view of the same
+dynamic value.
+
+```tandem
+fn id<T>(x: T): T { return x; }
+fn first<T>(xs: T[]): T { return xs[0]; }
+fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
+
+class Box<T> {
+  value: T;
+  constructor(v: T) { this.value = v; }
+  get(): T { return this.value; }
+  map<U>(f: (v: T) => U): Box<U> { return new Box<U>(f(this.value)); }
+}
+
+interface Pair<A, B> { first: A; second: B; }
+
+const b: Box<number> = new Box<number>(1);  // explicit type argument
+const c = new Box("hi");                    // inferred from the constructor
+const n: number = b.get();                  // members are instantiated
+```
+
+Type arguments are inferred from the arguments at call sites (and joined when
+a parameter appears more than once), checked against `extends` constraints,
+and members of a generic class are typed through the receiver's arguments.
+`extends` / `implements` with type arguments, generic arrow functions and
+explicit type arguments on calls are not supported.
+
 ### Object literals
 
 ```tandem
@@ -496,7 +527,8 @@ interface-typed values, and method calls that a subclass overrides.
   build time changes it); the front end is recursive, and the limit keeps a
   pathological input from overflowing the C stack.
 
-Not included: generics and full static type inference. (Parameter types are
+Not included: generic `extends` / `implements` type arguments, generic arrow
+functions, and explicit type arguments on calls. (Parameter types are
 inferred from call sites when every call is direct, local types through their
 writes, and return types from the returned expressions; annotations remain
 the contract.)
