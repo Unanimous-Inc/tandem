@@ -1,0 +1,50 @@
+//! exit: 0
+// Regression: a try block that ends terminated (throw/return as its last
+// statement) must still emit valid IR for the finally bookkeeping.
+fn lastThrow(): string {
+  try {
+    throw "boom";
+  } catch (e) {
+    return "caught " + e;
+  } finally {
+    println("finally after throw");
+  }
+  return "unreachable";
+}
+println(lastThrow());
+
+fn returnInTry(): string {
+  try {
+    return "early";
+  } finally {
+    println("finally after return");
+  }
+}
+println(returnInTry());
+
+fn conditional(n: number): string {
+  try {
+    if (n > 0) throw "positive";
+    return "non-positive";
+  } catch (e) {
+    return "caught " + e;
+  } finally {
+    println("finally conditional");
+  }
+}
+println(conditional(1));
+println(conditional(-1));
+
+// try/finally with no catch: the exception continues after the finally.
+fn rethrow(): void {
+  try {
+    throw "propagates";
+  } finally {
+    println("finally without catch");
+  }
+}
+try {
+  rethrow();
+} catch (e) {
+  println("outer caught " + e);
+}

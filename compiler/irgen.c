@@ -1347,11 +1347,13 @@ static void emit_try(IRGen *g, FnEmitter *f, Node *st) {
         vec_push(f->catchLabels, catch_label);
         emit_stmt(g, f, st->as.tryStmt.body);
         f->catchLabels.len--;
-        if (has_fin) {
-            emit(f, "store i32 0, ptr %s, align 4", ctx.reason);
-            br(f, ctx.label);
-        } else {
-            br(f, after);
+        if (!f->terminated) {
+            if (has_fin) {
+                emit(f, "store i32 0, ptr %s, align 4", ctx.reason);
+                br(f, ctx.label);
+            } else {
+                br(f, after);
+            }
         }
         label_line(f, catch_label);
         char *ex = tmp(f);
