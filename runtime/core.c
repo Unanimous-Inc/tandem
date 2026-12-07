@@ -673,8 +673,9 @@ int tandem_str_cmp(Value a, Value b) {
 // ---- UTF-8 ---------------------------------------------------------------
 // Strings are UTF-8 bytes. Length, indexing and the position-taking methods
 // count code points; an invalid byte counts as one code point of its own, so
-// every byte string has a well-defined length. Byte offsets stay available
-// through byteLength() and the byte-based matching methods.
+// every byte string has a well-defined length. Byte length stays available
+// through byteLength(), and the matching methods (includes, startsWith,
+// replace, ...) compare whole byte sequences, which is UTF-8-safe.
 
 // The length in bytes of the UTF-8 sequence starting at i (1 for a bad byte).
 static size_t utf8_len_at(const char *s, size_t len, size_t i) {
@@ -1947,10 +1948,11 @@ void tandem_uncaught(void) {
 // ---- manual memory -------------------------------------------------------
 //
 // The automatic side of the memory model is the arena (never freed, reclaimed
-// at exit). These functions are the manual side: blocks come from the system
-// allocator, are released on demand, and every access is checked against the
-// block's liveness and bounds. Freed headers are kept (32 bytes each) so that
-// a use after free or a double free is a clean error and not a corruption.
+// at exit, with the collector above reusing dead blocks). These functions are
+// the manual side: blocks come from the system allocator, are released on
+// demand, and every access is checked against the block's liveness and
+// bounds. Freed headers are kept (24 bytes each) so that a use after free or
+// a double free is a clean error and not a corruption.
 
 bool is_manual(Value v) {
     return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_MANUAL;

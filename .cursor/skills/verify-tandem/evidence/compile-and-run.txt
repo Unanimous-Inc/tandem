@@ -1,0 +1,8 @@
+$ bin/tandem run /tmp/verify-tandem-proof/01-hello.tdm
+Hello, Tandem!
+2 + 3 * 4 = 14
+7 / 2 = 3.5 and 7 % 2 = 1
+no newline here ... and here
+Hello, world!
+5 w WORLD
+exit=0

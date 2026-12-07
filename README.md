@@ -397,7 +397,7 @@ the block an out-of-bounds error. The compiler also proves what it can: a
 variable that has certainly been freed cannot be used or freed again on any
 path (flow-sensitive, branches join, loops are conservative, and
 re-assignment re-owns). The header of a freed block is kept so those
-diagnostics are possible (32 bytes per freed block). Managed values and manual
+diagnostics are possible (24 bytes per freed block). Managed values and manual
 buffers are ordinary Tandem values and mix freely; manual buffers are never
 collected by the GC.
 

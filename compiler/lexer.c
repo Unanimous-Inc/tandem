@@ -345,7 +345,7 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
 // TOK_TPL_EXPR_START and TOK_TPL_EXPR_END. Multiline text is allowed.
 static void lex_template(Lexer *lx, TokenVec *out) {
     int start_line = lx->line, start_col = lx->col;
-    advance(lx, 1); // the opening backtick
+    advance(lx, 1);
     push(out, TOK_TPL_START, (char *)"`", 1, 0, start_line, start_col);
     Buf b;
     buf_init(&b);

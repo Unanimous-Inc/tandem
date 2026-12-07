@@ -259,9 +259,8 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
     switch (id) {
         case M_STR_UPPER:
         case M_STR_LOWER: {
-            // Each code point maps to at most 4 bytes; the input is already
-            // that wide, so the output never exceeds twice the input.
-            char *buf = (char *)tandem_alloc((size_t)len * 2 + 1);
+            // At most four bytes per code point.
+            char *buf = (char *)tandem_alloc((size_t)len * 4 + 1);
             size_t at = 0, i = 0;
             while (i < s->len) {
                 uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
