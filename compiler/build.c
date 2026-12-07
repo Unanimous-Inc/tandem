@@ -43,6 +43,78 @@ static const char *cc_name(void) {
 }
 
 // Run a program and wait for it. Returns its exit status.
+static int run(char *const argv[]);
+
+// Run a program and wait for it, discarding its output. Used for the probes
+// below, whose chatter would otherwise land on the terminal.
+static int run_quiet(char *const argv[]) {
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, 1);
+            dup2(devnull, 2);
+            close(devnull);
+        }
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+// llvm-link joins the runtime's IR to the program's. It ships with LLVM but
+// is not always on the path next to clang, so look beside it too. Returns
+// NULL when it cannot be found, and the build then links the runtime's
+// objects as before.
+static const char *linker_name(void) {
+    static char *found = NULL;
+    static bool tried = false;
+    if (tried) return found;
+    tried = true;
+
+    const char *env = getenv("TANDEM_LINKER");
+    if (env && *env) {
+        char *argv[] = {(char *)env, (char *)"--version", NULL};
+        if (run_quiet(argv) == 0) return found = arena_strdup(env);
+    }
+    const char *candidates[] = {"llvm-link", "llvm-link-21", "llvm-link-20",
+                                 "llvm-link-19", "llvm-link-18", "llvm-link-17",
+                                 NULL};
+    for (int i = 0; candidates[i]; i++) {
+        char *argv[] = {(char *)candidates[i], (char *)"--version", NULL};
+        if (run_quiet(argv) == 0) return found = arena_strdup(candidates[i]);
+    }
+    // Next to the compiler: /usr/lib/llvm/21/bin/llvm-link and friends.
+    char exe[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n > 0) {
+        exe[n] = 0;
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            *slash = 0;
+            slash = strrchr(exe, '/');
+            if (slash) {
+                *slash = 0;
+                const char *rel[] = {"/bin/llvm-link", "/bin/llvm-link-21",
+                                     "/bin/llvm-link-20", "/bin/llvm-link-19",
+                                     "/bin/llvm-link-18", NULL};
+                for (int i = 0; rel[i]; i++) {
+                    char *cand = str_fmt("%s%s", exe, rel[i]);
+                    char *argv[] = {cand, (char *)"--version", NULL};
+                    if (run_quiet(argv) == 0) return found = cand;
+                }
+            }
+        }
+    }
+    return NULL;
+}
+
+// Run a program and wait for it. Returns its exit status.
 static int run(char *const argv[]) {
     pid_t pid = fork();
     if (pid < 0) fatal_error("cannot fork: %s", strerror(errno));
@@ -106,6 +178,12 @@ static char *cache_root(void) {
 
 // Compile the runtime once per source hash; returns the object paths joined
 // by spaces, ready to be spliced into a clang command line.
+//
+// The runtime is also compiled to LLVM IR and cached alongside the objects.
+// The IR lets the backend link it into the generated program as one module,
+// so clang can inline the runtime's hot paths into the user's code instead of
+// calling into a separate object. That is worth a lot for the coroutine
+// resume path, which is a call and a stack switch per iteration.
 static char *runtime_objects(void) {
     static char *joined = NULL;
     if (joined) return joined;
@@ -152,6 +230,67 @@ static char *runtime_objects(void) {
         if (rename(tmp, obj) != 0) {
             unlink(tmp);
             fatal_error("cannot cache runtime/%s: %s", name, strerror(errno));
+        }
+    }
+    joined = arena_strdup(paths.data ? paths.data : "");
+    free(paths.data);
+    return joined;
+}
+
+// The runtime in LLVM IR, one file per source, cached next to the objects.
+// Returns NULL when the runtime cannot be compiled to IR, in which case the
+// build falls back to linking the objects.
+static const char *runtime_ir(void) {
+    static char *joined = NULL;
+    static bool tried = false;
+    if (tried) return joined;
+    tried = true;
+
+    const char *dir = runtime_dir();
+    uint64_t h = 1469598103934665603ULL;
+    const char *files[16];
+    int nfiles = 0;
+    for (int i = 0; RUNTIME_SOURCES[i]; i++) files[nfiles++] = RUNTIME_SOURCES[i];
+    for (int i = 0; RUNTIME_HEADERS[i]; i++) files[nfiles++] = RUNTIME_HEADERS[i];
+    for (int i = 0; i < nfiles; i++) {
+        size_t len = 0;
+        char *text = read_whole(str_fmt("%s/%s", dir, files[i]), &len);
+        if (!text) return NULL;
+        hash_bytes(&h, files[i], strlen(files[i]));
+        hash_bytes(&h, text, len);
+        free(text);
+    }
+    hash_bytes(&h, "runtime-v2", 10);
+
+    char *root = cache_root();
+    mkdir_p(root);
+    char *out_dir = str_fmt("%s/runtime-%016" PRIx64, root, h);
+    mkdir(out_dir, 0755);
+
+    Buf paths;
+    buf_init(&paths);
+    for (int i = 0; RUNTIME_SOURCES[i]; i++) {
+        const char *name = RUNTIME_SOURCES[i];
+        char *ir = str_fmt("%s/%.*s.ll", out_dir, (int)(strlen(name) - 2), name);
+        if (i) buf_char(&paths, ' ');
+        buf_str(&paths, ir);
+        if (access(ir, F_OK) == 0) continue;
+        char *tmp = str_fmt("%s.%d", ir, (int)getpid());
+        char *src = str_fmt("%s/%s", dir, name);
+        // -O1 keeps the IR small enough to link quickly; the backend runs
+        // its own optimisation over the merged module anyway.
+        char *argv[] = {(char *)cc_name(), (char *)"-O1", (char *)"-S",
+                        (char *)"-emit-llvm", (char *)"-fno-strict-aliasing",
+                        (char *)"-I", (char *)dir, src, (char *)"-o", tmp, NULL};
+        if (run(argv) != 0) {
+            unlink(tmp);
+            free(paths.data);
+            return NULL;
+        }
+        if (rename(tmp, ir) != 0) {
+            unlink(tmp);
+            free(paths.data);
+            return NULL;
         }
     }
     joined = arena_strdup(paths.data ? paths.data : "");
@@ -255,6 +394,13 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
     char *objs[16];
     split_paths(objects, objs, 15);
 
+    // The runtime's IR is linked into the program as one module when the
+    // linker can do it, so clang inlines the runtime's hot paths into the
+    // user's code. The runtime objects are then not needed.
+    const char *rt_ir = runtime_ir();
+    char *irs_path[16];
+    split_paths(arena_strdup(rt_ir ? rt_ir : ""), irs_path, 15);
+
     // One object per partition, compiled concurrently.
     char **obj_paths = (char **)calloc((size_t)parts, sizeof(char *));
     pid_t *pids = (pid_t *)calloc((size_t)parts, sizeof(pid_t));
@@ -263,6 +409,36 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
         ir_paths[i] = str_fmt(parts == 1 ? "%s.ll" : "%s.%d.ll", out_path, i);
         obj_paths[i] = str_fmt(parts == 1 ? "%s.o" : "%s.%d.o", out_path, i);
         write_file(ir_paths[i], irs[i].data ? irs[i].data : "", irs[i].len);
+    }
+
+    // Merge the runtime into the first partition. Only one partition can hold
+    // it: the runtime has global state, so it must exist once in the program.
+    if (rt_ir && irs_path[0]) {
+        const char *linker = linker_name();
+        if (linker) {
+            char *merged = str_fmt("%s.merged.bc", out_path);
+            char *argv[32];
+            int n = 0;
+            argv[n++] = (char *)linker;
+            argv[n++] = ir_paths[0];
+            for (int i = 0; i < 5 && irs_path[i]; i++) argv[n++] = irs_path[i];
+            argv[n++] = (char *)"-o";
+            argv[n++] = merged;
+            argv[n] = NULL;
+            if (run(argv) == 0) {
+                // The merged bitcode replaces the partition's IR.
+                unlink(ir_paths[0]);
+                ir_paths[0] = merged;
+            } else {
+                unlink(merged);
+                rt_ir = NULL;
+            }
+        } else {
+            rt_ir = NULL;
+        }
+    }
+
+    for (int i = 0; i < parts; i++) {
         char *argv[] = {(char *)cc_name(), (char *)opt, (char *)"-c",
                         ir_paths[i], (char *)"-o", obj_paths[i], NULL};
         pids[i] = spawn(argv);
@@ -278,7 +454,10 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
         int n = 0;
         argv[n++] = (char *)cc_name();
         for (int i = 0; i < parts && n < 60; i++) argv[n++] = obj_paths[i];
-        for (int i = 0; objs[i] && n < 62; i++) argv[n++] = objs[i];
+        // The runtime is already inside the merged module, so its objects
+        // are only linked when the merge did not happen.
+        if (!rt_ir)
+            for (int i = 0; objs[i] && n < 62; i++) argv[n++] = objs[i];
         argv[n++] = (char *)"-o";
         argv[n++] = (char *)out_path;
         argv[n++] = (char *)"-lm";

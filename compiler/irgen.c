@@ -2122,6 +2122,93 @@ static char *is_number(FnEmitter *f, const char *boxed) {
     return out;
 }
 
+
+// A remainder of two doubles lowers to a call into libm's fmod, which costs
+// more than the rest of the operation put together. Almost every `%` in real
+// code has whole-number operands, and for those the integer remainder is
+// exactly the same value, so try that first and keep fmod for the rest.
+//
+// The fast path needs both operands to be whole numbers inside the range of
+// an integer. The range test has to come first: the conversion is undefined
+// outside that range. It also rejects NaN and the infinities, because every
+// comparison with them is false.
+//
+// Returns the remainder; *def_label is set to the block the value lives in,
+// so a caller that merges this with another path knows which block to name
+// as the predecessor.
+static char *emit_mod(IRGen *g, FnEmitter *f, char *a, char *b, char **def_label) {
+    char *whole = label(f, "modwhole");
+    char *fast = label(f, "modfast");
+    char *slow = label(f, "modslow");
+    char *end = label(f, "modend");
+
+    // The divisor must not be zero: fmod(x, 0) is NaN.
+    char *bZero = tmp(f);
+    emit(f, "%s = fcmp one double %s, %s", bZero, b, double_lit(0.0));
+    // Both operands must be within the range of an integer.
+    char *aBits = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", aBits, a);
+    char *aAbs = tmp(f);
+    emit(f, "%s = and i64 %s, %s", aAbs, aBits, u64s(0x7FFFFFFFFFFFFFFFULL));
+    char *aAbsD = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", aAbsD, aAbs);
+    char *aRange = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", aRange, aAbsD,
+         double_lit(9223372036854775808.0));
+    char *bBits = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", bBits, b);
+    char *bAbs = tmp(f);
+    emit(f, "%s = and i64 %s, %s", bAbs, bBits, u64s(0x7FFFFFFFFFFFFFFFULL));
+    char *bAbsD = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", bAbsD, bAbs);
+    char *bRange = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", bRange, bAbsD,
+         double_lit(9223372036854775808.0));
+    char *ok1 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok1, aRange, bRange);
+    char *ok = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok, ok1, bZero);
+    cond_br(f, ok, whole, slow);
+
+    // In range, so the conversion is defined. A whole number survives the
+    // round trip through an integer unchanged; anything else does not.
+    label_line(f, whole);
+    char *ai = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", ai, a);
+    char *bi = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", bi, b);
+    char *af = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", af, ai);
+    char *bf = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", bf, bi);
+    char *aWhole = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", aWhole, af, a);
+    char *bWhole = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", bWhole, bf, b);
+    char *ok2 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok2, aWhole, bWhole);
+    cond_br(f, ok2, fast, slow);
+
+    label_line(f, fast);
+    char *r = tmp(f);
+    emit(f, "%s = srem i64 %s, %s", r, ai, bi);
+    char *vfast = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", vfast, r);
+    br(f, end);
+
+    label_line(f, slow);
+    char *vslow = tmp(f);
+    emit(f, "%s = frem double %s, %s", vslow, a, b);
+    br(f, end);
+
+    label_line(f, end);
+    char *phi = tmp(f);
+    emit(f, "%s = phi double [ %s, %%%s ], [ %s, %%%s ]", phi, vfast, fast, vslow,
+         slow);
+    if (def_label) *def_label = end;
+    return phi;
+}
+
 static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right,
                        int line, int col) {
     Val lv = emit_expr(g, f, left);
@@ -2179,12 +2266,16 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         char *a = unbox(g, f, lv, lt, line, col);
         char *b = unbox(g, f, rv, rt, line, col);
         if (arithmetic) {
+            if (op == OP_MOD) {
+                char *out = emit_mod(g, f, a, b, NULL);
+                Val v = {out, REP_DOUBLE};
+                return v;
+            }
             char *out = tmp(f);
             const char *inst = op == OP_ADD   ? "fadd"
                                : op == OP_SUB ? "fsub"
                                : op == OP_MUL ? "fmul"
-                               : op == OP_DIV ? "fdiv"
-                                              : "frem";
+                                              : "fdiv";
             emit(f, "%s = %s double %s, %s", out, inst, a, b);
             Val v = {out, REP_DOUBLE};
             return v;
@@ -2235,6 +2326,39 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     char *b_num = is_number(f, b);
     char *both = tmp(f);
     emit(f, "%s = and i1 %s, %s", both, a_num, b_num);
+    if (arithmetic && op == OP_MOD) {
+        // The remainder needs its own blocks: the fast path branches inside,
+        // so it cannot be folded into the shared fast/slow pair.
+        char *mfast = label(f, "modfast");
+        char *mslow = label(f, "modslow");
+        char *mend = label(f, "modend");
+        cond_br(f, both, mfast, mslow);
+
+        label_line(f, mfast);
+        char *ad = tmp(f);
+        emit(f, "%s = bitcast i64 %s to double", ad, a);
+        char *bd = tmp(f);
+        emit(f, "%s = bitcast i64 %s to double", bd, b);
+        char *def_label = NULL;
+        char *vfast = emit_mod(g, f, ad, bd, &def_label);
+        char *fast_boxed = tmp(f);
+        emit(f, "%s = bitcast double %s to i64", fast_boxed, vfast);
+        br(f, mend);
+
+        // Not a number, or not whole numbers: the runtime handles both.
+        label_line(f, mslow);
+        char *slow_boxed = tmp(f);
+        emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, i32 %d)", slow_boxed, slow,
+             a, b, line, col);
+        br(f, mend);
+
+        label_line(f, mend);
+        char *phi = tmp(f);
+        emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, fast_boxed, def_label,
+             slow_boxed, mslow);
+        Val v = {phi, REP_I64};
+        return v;
+    }
     cond_br(f, both, fast, slow_label);
 
     label_line(f, fast);
@@ -2247,8 +2371,7 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         const char *inst = op == OP_ADD   ? "fadd"
                            : op == OP_SUB ? "fsub"
                            : op == OP_MUL ? "fmul"
-                           : op == OP_DIV ? "fdiv"
-                                          : "frem";
+                                          : "fdiv";
         char *out = tmp(f);
         emit(f, "%s = %s double %s, %s", out, inst, ad, bd);
         fast_boxed = tmp(f);
