@@ -38,6 +38,12 @@ assert(count === 5);
 assert("é".padStart(3, "ab") === "abé");
 assert("é".padEnd(2, "z") === "éz");
 
+// Case conversion is Unicode-aware for the common scripts.
+assert("héllo wörld".toUpperCase() === "HÉLLO WÖRLD");
+assert("HÉLLO WÖRLD".toLowerCase() === "héllo wörld");
+assert("привет".toUpperCase() === "ПРИВЕТ");
+assert("ΠΡΙΒΕΤ".toLowerCase() === "πριβετ");
+
 // Invalid UTF-8 bytes still have a defined length: each bad byte is one code
 // point. "\xff" is one such byte.
 const bad = "\xff";

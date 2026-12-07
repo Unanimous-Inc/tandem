@@ -50,6 +50,8 @@ enum {
     CG_M_ARR_PUSH = 24,
     CG_M_ARR_UNSHIFT = 27,
     CG_M_ARR_FILL = 44,
+    CG_M_MEM_ALLOC = 99,
+    CG_M_MEM_FREE = 100,
 };
 
 typedef enum {

@@ -317,6 +317,7 @@ void compile_to_ir(const char *path, Buf *out) {
     g_err_file = path;
     Module *main_module = module_load(&prog, path, NULL, 0, 0);
     prog.mainModule = main_module;
+    if (g_parse_errors > 0) exit(1); // syntax errors were reported and recovered from
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
@@ -376,6 +377,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
     g_err_file = path;
     Module *main_module = module_load(&prog, path, NULL, 0, 0);
     prog.mainModule = main_module;
+    if (g_parse_errors > 0) exit(1); // syntax errors were reported and recovered from
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);

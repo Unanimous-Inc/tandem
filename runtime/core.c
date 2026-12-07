@@ -403,7 +403,7 @@ static uint32_t utf8_decode_at(const char *s, size_t len, size_t i, size_t *n) {
 }
 
 // Encodes cp into out (at least 4 bytes); returns the byte length.
-static size_t utf8_encode(uint32_t cp, char *out) {
+size_t tandem_utf8_encode(uint32_t cp, char *out) {
     if (cp < 0x80) {
         out[0] = (char)cp;
         return 1;
@@ -467,7 +467,7 @@ static double byte_to_cp(const Str *s, size_t at) {
 
 static Value str_new_cp(uint32_t cp) {
     char buf[4];
-    size_t n = utf8_encode(cp, buf);
+    size_t n = tandem_utf8_encode(cp, buf);
     return tandem_str_new(buf, n);
 }
 

@@ -129,6 +129,7 @@ extern const char *g_err_file;
 #endif
 
 extern int g_depth;
+extern int g_parse_errors; // syntax errors recovered from; compilation stops after 1
 
 #define DEPTH_GUARD(line, col)                                                  \
     do {                                                                        \

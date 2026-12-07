@@ -1817,18 +1817,55 @@ static void parse_export(Parser *p) {
 
 // ---- entry point ---------------------------------------------------------
 
+// Skips to the end of a broken top-level statement: the next ';' or the '}'
+// that closes the enclosing block. Always makes progress.
+static void recover_to_statement_end(Parser *p) {
+    int start = p->i;
+    int depth = 0;
+    while (cur(p, 0)->type != TOK_EOF) {
+        const Token *t = cur(p, 0);
+        if (t->type == TOK_PUNC && strcmp(t->text, "{") == 0) {
+            depth++;
+        } else if (t->type == TOK_PUNC && strcmp(t->text, "}") == 0) {
+            if (depth == 0) break;
+            depth--;
+        } else if (t->type == TOK_PUNC && strcmp(t->text, ";") == 0 && depth == 0) {
+            p->i++;
+            break;
+        }
+        p->i++;
+    }
+    if (p->i == start && cur(p, 0)->type != TOK_EOF) p->i++;
+}
+
+// Each top-level statement is parsed inside an error frame: a broken one is
+// reported, skipped to the next statement boundary, and parsing continues, so
+// one file produces all of its syntax errors in one go. Compilation stops
+// after the module is parsed (see g_parse_errors).
 void parse_module(Module *mod, const TokenVec *tokens) {
     Parser p = {tokens->data, tokens->len, 0, mod};
     g_err_file = mod->path;
     while (cur(&p, 0)->type != TOK_EOF) {
+        ErrFrame frame;
+        if (ERR_TRY(frame)) {
+            ERR_END(frame);
+            fprintf(stderr, "%s:%d:%d: %s\n", g_err_file ? g_err_file : "tandem",
+                    g_err_line, g_err_col, g_err_msg);
+            g_parse_errors++;
+            recover_to_statement_end(&p);
+            continue;
+        }
         if (at_kw(&p, "import")) {
             parse_import(&p);
+            ERR_END(frame);
             continue;
         }
         if (at_kw(&p, "export")) {
             parse_export(&p);
+            ERR_END(frame);
             continue;
         }
         vec_push(mod->body, parse_statement(&p));
+        ERR_END(frame);
     }
 }

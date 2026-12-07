@@ -228,6 +228,46 @@ Value tandem_terminal_prop(const char *name, int line, int col) {
 
 // ---- string methods -----------------------------------------------------
 
+// Simple one-code-point case mapping for the scripts a small runtime can
+// cover honestly: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic.
+// Characters whose case mapping is not one-to-one (like ß) are left alone.
+static uint32_t cp_to_upper(uint32_t cp) {
+    if (cp >= 'a' && cp <= 'z') return cp - 32;
+    if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) return cp - 32;
+    if (cp == 0xFF) return 0x178;
+    if (cp >= 0x100 && cp <= 0x17F) {
+        if (cp == 0x131) return 'I';
+        if (cp == 0x17F) return 'S';
+        if (cp == 0x149) return 0x2BC;
+        if (cp == 0x153) return 0x152;
+        if (cp == 0x163) return 0x162;
+        if ((cp & 1) && cp != 0x138) return cp - 1;
+    }
+    if (cp >= 0x3B1 && cp <= 0x3C9) {
+        if (cp == 0x3C2) return 0x3A3; // final sigma
+        return cp - 32;
+    }
+    if (cp >= 0x430 && cp <= 0x44F) return cp - 32;
+    if (cp >= 0x450 && cp <= 0x45F) return cp - 80;
+    return cp;
+}
+
+static uint32_t cp_to_lower(uint32_t cp) {
+    if (cp >= 'A' && cp <= 'Z') return cp + 32;
+    if (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) return cp + 32;
+    if (cp == 0x178) return 0xFF;
+    if (cp >= 0x100 && cp <= 0x17F) {
+        if (cp == 0x130) return 'i';
+        if (cp == 0x152) return 0x153;
+        if (cp == 0x162) return 0x163;
+        if (!(cp & 1)) return cp + 1;
+    }
+    if (cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) return cp + 32;
+    if (cp >= 0x410 && cp <= 0x42F) return cp + 32;
+    if (cp >= 0x400 && cp <= 0x40F) return cp + 80;
+    return cp;
+}
+
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     Str *s = as_str(self);
@@ -237,12 +277,16 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
     switch (id) {
         case M_STR_UPPER:
         case M_STR_LOWER: {
-            char *buf = (char *)tandem_alloc((size_t)len + 1);
-            for (long i = 0; i < len; i++) {
-                unsigned char c = (unsigned char)s->data[i];
-                buf[i] = (char)(id == M_STR_UPPER ? toupper(c) : tolower(c));
+            // Each code point maps to at most 4 bytes; the input is already
+            // that wide, so the output never exceeds twice the input.
+            char *buf = (char *)tandem_alloc((size_t)len * 2 + 1);
+            size_t at = 0, i = 0;
+            while (i < s->len) {
+                uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+                cp = id == M_STR_UPPER ? cp_to_upper(cp) : cp_to_lower(cp);
+                at += tandem_utf8_encode(cp, buf + at);
             }
-            return tandem_str_new(buf, (size_t)len);
+            return tandem_str_new(buf, at);
         }
         case M_STR_TRIM: {
             long start = 0, end = len;

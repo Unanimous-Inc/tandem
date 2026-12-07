@@ -3206,6 +3206,272 @@ static Node *analyze_expr(Analyzer *A, Node *e) {
 
 // ---- entry point ---------------------------------------------------------
 
+// ---- ownership of manually managed buffers -------------------------------
+//
+// `memory.alloc` creates an owned buffer and `memory.free` consumes it. This
+// pass follows each variable through the analysed body and reports the two
+// mistakes that can be proven locally: a use after free and a double free.
+// It is flow-sensitive (branches join, loops are conservative) and tracks
+// variables, not objects: an alias made before a free is not followed.
+
+typedef struct {
+    int sym;
+    bool freed;
+} OwnEntry;
+
+typedef struct {
+    OwnEntry *items;
+    int len;
+    int cap;
+} OwnState;
+
+static bool own_freed(const OwnState *st, int sym) {
+    for (int i = 0; i < st->len; i++)
+        if (st->items[i].sym == sym) return st->items[i].freed;
+    return false;
+}
+
+static void own_set(OwnState *st, int sym, bool freed) {
+    for (int i = 0; i < st->len; i++) {
+        if (st->items[i].sym == sym) {
+            st->items[i].freed = freed;
+            return;
+        }
+    }
+    if (st->len == st->cap) {
+        int old = st->cap;
+        st->cap = old ? old * 2 : 8;
+        st->items = (OwnEntry *)arena_realloc(
+            st->items, sizeof(OwnEntry) * (size_t)old,
+            sizeof(OwnEntry) * (size_t)st->cap);
+    }
+    st->items[st->len].sym = sym;
+    st->items[st->len].freed = freed;
+    st->len++;
+}
+
+static OwnState own_copy(const OwnState *src) {
+    OwnState out = {NULL, 0, 0};
+    for (int i = 0; i < src->len; i++)
+        own_set(&out, src->items[i].sym, src->items[i].freed);
+    return out;
+}
+
+// After a branch: a variable counts as freed only when every path freed it.
+static OwnState own_join(const OwnState *a, const OwnState *b) {
+    OwnState out = {NULL, 0, 0};
+    for (int i = 0; i < a->len; i++)
+        own_set(&out, a->items[i].sym,
+                a->items[i].freed && own_freed(b, a->items[i].sym));
+    for (int i = 0; i < b->len; i++) {
+        if (own_freed(a, b->items[i].sym)) continue;
+        own_set(&out, b->items[i].sym, false);
+    }
+    return out;
+}
+
+static void own_check_fn(FnNode *fn);
+static void own_check_class(ClassDecl *cls);
+
+static void own_expr(OwnState *st, Node *e) {
+    if (!e) return;
+    switch (e->kind) {
+        case N_NAME:
+            if (e->as.name.sym && own_freed(st, e->as.name.sym->id))
+                compile_error(e->line, e->col,
+                              "Use after free: '%s' has already been freed",
+                              e->as.name.value);
+            return;
+        case N_CALL: {
+            if (e->as.call.methodId == CG_M_MEM_FREE && e->as.call.args.len == 1 &&
+                e->as.call.args.data[0]->kind == N_NAME) {
+                Node *arg = e->as.call.args.data[0];
+                Sym *sym = arg->as.name.sym;
+                if (sym) {
+                    if (own_freed(st, sym->id))
+                        compile_error(arg->line, arg->col,
+                                      "Double free: '%s' has already been freed",
+                                      arg->as.name.value);
+                    own_set(st, sym->id, true);
+                }
+                return;
+            }
+            own_expr(st, e->as.call.callee);
+            for (int i = 0; i < e->as.call.args.len; i++)
+                own_expr(st, e->as.call.args.data[i]);
+            return;
+        }
+        case N_ASSIGN: {
+            Node *target = e->as.assign.target;
+            if (e->as.assign.op != OP_ASSIGN) own_expr(st, target);
+            own_expr(st, e->as.assign.value);
+            if (target->kind == N_NAME && target->as.name.sym)
+                own_set(st, target->as.name.sym->id, false); // fresh value
+            else if (e->as.assign.op == OP_ASSIGN)
+                own_expr(st, target);
+            return;
+        }
+        case N_FN:
+            own_check_fn(e->as.fnExpr.fn);
+            return;
+        case N_ARRAY:
+            for (int i = 0; i < e->as.block.items.len; i++)
+                own_expr(st, e->as.block.items.data[i]);
+            return;
+        case N_OBJECT:
+            for (int i = 0; i < e->as.objectLit.values.len; i++)
+                own_expr(st, e->as.objectLit.values.data[i]);
+            return;
+        case N_TEMPLATE:
+            for (int i = 0; i < e->as.templateLit.parts.len; i++)
+                own_expr(st, e->as.templateLit.parts.data[i]);
+            return;
+        case N_SPREAD: own_expr(st, e->as.spread.arg); return;
+        case N_MEMBER: own_expr(st, e->as.member.object); return;
+        case N_INDEX:
+            own_expr(st, e->as.index.object);
+            own_expr(st, e->as.index.index);
+            return;
+        case N_UNARY: own_expr(st, e->as.unary.arg); return;
+        case N_POSTFIX: own_expr(st, e->as.postfix.arg); return;
+        case N_BINARY:
+            own_expr(st, e->as.binary.left);
+            own_expr(st, e->as.binary.right);
+            return;
+        case N_LOGICAL:
+            own_expr(st, e->as.logical.left);
+            own_expr(st, e->as.logical.right);
+            return;
+        case N_TERNARY:
+            own_expr(st, e->as.ternary.cond);
+            own_expr(st, e->as.ternary.then);
+            own_expr(st, e->as.ternary.els);
+            return;
+        case N_AWAIT: own_expr(st, e->as.awaitExpr.arg); return;
+        case N_YIELD: own_expr(st, e->as.yieldExpr.arg); return;
+        case N_CHECK: own_expr(st, e->as.check.expr); return;
+        case N_NEW:
+            own_expr(st, e->as.newExpr.callee);
+            for (int i = 0; i < e->as.newExpr.args.len; i++)
+                own_expr(st, e->as.newExpr.args.data[i]);
+            return;
+        case N_SUPER_CALL:
+            for (int i = 0; i < e->as.superCall.args.len; i++)
+                own_expr(st, e->as.superCall.args.data[i]);
+            return;
+        case N_INSTANCEOF:
+            own_expr(st, e->as.instanceOf.value);
+            own_expr(st, e->as.instanceOf.clsExpr);
+            return;
+        default:
+            return;
+    }
+}
+
+static void own_stmt(OwnState *st, Node *s) {
+    if (!s) return;
+    switch (s->kind) {
+        case N_BLOCK:
+            for (int i = 0; i < s->as.block.items.len; i++)
+                own_stmt(st, s->as.block.items.data[i]);
+            return;
+        case N_EXPR_STMT: own_expr(st, s->as.exprStmt.expr); return;
+        case N_DECL:
+            own_expr(st, s->as.decl.init);
+            if (s->as.decl.sym) own_set(st, s->as.decl.sym->id, false);
+            return;
+        case N_FN_DECL: own_check_fn(s->as.fnDecl.fn); return;
+        case N_CLASS_DECL: own_check_class(s->as.classDecl.cls); return;
+        case N_IF: {
+            own_expr(st, s->as.ifs.cond);
+            OwnState a = own_copy(st);
+            own_stmt(&a, s->as.ifs.then);
+            OwnState b = own_copy(st);
+            if (s->as.ifs.els) own_stmt(&b, s->as.ifs.els);
+            *st = own_join(&a, &b);
+            return;
+        }
+        case N_WHILE: {
+            own_expr(st, s->as.whileLoop.cond);
+            OwnState saved = own_copy(st);
+            OwnState body = own_copy(st);
+            own_stmt(&body, s->as.whileLoop.body);
+            *st = saved; // the body may run zero times
+            return;
+        }
+        case N_DO_WHILE: {
+            OwnState saved = own_copy(st);
+            own_stmt(st, s->as.doWhile.body);
+            own_expr(st, s->as.doWhile.cond);
+            *st = saved; // and may run again
+            return;
+        }
+        case N_FOR: {
+            own_stmt(st, s->as.forLoop.init);
+            own_expr(st, s->as.forLoop.cond);
+            OwnState saved = own_copy(st);
+            OwnState body = own_copy(st);
+            own_stmt(&body, s->as.forLoop.body);
+            own_expr(&body, s->as.forLoop.update);
+            *st = saved;
+            return;
+        }
+        case N_FOR_OF: {
+            own_expr(st, s->as.forOf.iter);
+            OwnState saved = own_copy(st);
+            OwnState body = own_copy(st);
+            if (s->as.forOf.sym) own_set(&body, s->as.forOf.sym->id, false);
+            own_stmt(&body, s->as.forOf.body);
+            *st = saved;
+            return;
+        }
+        case N_RETURN: own_expr(st, s->as.ret.arg); return;
+        case N_THROW: own_expr(st, s->as.throwStmt.arg); return;
+        case N_TRY: {
+            OwnState base = own_copy(st);
+            OwnState a = own_copy(&base);
+            own_stmt(&a, s->as.tryStmt.body);
+            OwnState b = own_copy(&base);
+            if (s->as.tryStmt.handler) own_stmt(&b, s->as.tryStmt.handler);
+            OwnState joined = own_join(&a, &b);
+            if (s->as.tryStmt.finalizer) own_stmt(&joined, s->as.tryStmt.finalizer);
+            *st = joined;
+            return;
+        }
+        default:
+            return;
+    }
+}
+
+static void own_check_fn(FnNode *fn) {
+    if (!fn || !fn->body || fn->isAbstract) return;
+    OwnState st = {NULL, 0, 0};
+    for (int i = 0; i < fn->params.len; i++) {
+        if (fn->params.data[i]->sym)
+            own_set(&st, fn->params.data[i]->sym->id, false);
+    }
+    for (int i = 0; i < fn->body->as.block.items.len; i++)
+        own_stmt(&st, fn->body->as.block.items.data[i]);
+}
+
+static void own_check_fn_once(FnNode *fn, IntMap *seen) {
+    if (!fn || !fn->info) return;
+    if (imap_get(seen, fn->info->id)) return;
+    imap_put(seen, fn->info->id, (void *)1);
+    own_check_fn(fn);
+}
+
+static void own_check_class(ClassDecl *cls) {
+    if (!cls) return;
+    IntMap seen;
+    memset(&seen, 0, sizeof seen);
+    own_check_fn_once(cls->ctorFn, &seen);
+    own_check_fn_once(cls->fieldInitFn, &seen);
+    own_check_fn_once(cls->staticInitFn, &seen);
+    for (int i = 0; i < cls->methods.len; i++)
+        own_check_fn_once(cls->methods.data[i], &seen);
+}
+
 void analyze(Program *prog, Analyzed *out) {
     types_init();
 
@@ -3278,6 +3544,15 @@ void analyze(Program *prog, Analyzed *out) {
             }
         }
         if (!changed && pass > 0) break;
+    }
+
+    // Ownership of manual buffers: a final flow-sensitive pass over the
+    // analysed tree, per module and per function.
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        g_err_file = m->path;
+        OwnState st = {NULL, 0, 0};
+        for (int j = 0; j < m->body.len; j++) own_stmt(&st, m->body.data[j]);
     }
 
     out->prog = prog;

@@ -462,9 +462,10 @@ methods (`slice`, `substr`, `charAt`, `at`, `indexOf`, `padStart`, …) count
 count, `codePoints()` and `codePointAt(i)` expose the code points, and
 `graphemes()` splits into simplified extended grapheme clusters (combining
 marks, variation selectors, emoji modifiers and ZWJ sequences attach to the
-base; regional indicators pair up). Case conversion is ASCII-only for now.
-Byte-level matching inside `includes`, `startsWith`, `replace` and friends is
-UTF-8-safe because it compares whole byte sequences.
+base; regional indicators pair up). Case conversion covers ASCII, Latin-1,
+Latin Extended-A, Greek and Cyrillic, one code point at a time. Byte-level
+matching inside `includes`, `startsWith`, `replace` and friends is UTF-8-safe
+because it compares whole byte sequences.
 
 ## How it works
 
