@@ -3,6 +3,7 @@
 
 #define _GNU_SOURCE
 #include "tandem.h"
+#include "unicode_tables.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -499,6 +500,141 @@ uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i) {
     uint32_t cp = utf8_decode_at(s, len, *i, &n);
     *i += n;
     return cp;
+}
+
+// ---- extended grapheme clusters (UAX #29) --------------------------------
+//
+// The GB1..GB13 rules over the Grapheme_Cluster_Break property. The large
+// property tables (Extend, SpacingMark, Control) are generated from the
+// Unicode database; the small fixed sets are written here.
+
+enum {
+    GB_OTHER,
+    GB_CR,
+    GB_LF,
+    GB_CONTROL,
+    GB_EXTEND,
+    GB_ZWJ,
+    GB_RI,
+    GB_PREPEND,
+    GB_SPACING,
+    GB_L,
+    GB_V,
+    GB_T,
+    GB_LV,
+    GB_LVT,
+    GB_EXTPICT,
+};
+
+#define RANGE_COUNT(t) (sizeof(t) / sizeof(t[0]))
+
+static bool range_has(const uint32_t (*table)[2], size_t n, uint32_t cp) {
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (cp < table[mid][0]) hi = mid;
+        else if (cp > table[mid][1]) lo = mid + 1;
+        else return true;
+    }
+    return false;
+}
+
+static const uint32_t prepend_ranges[][2] = {
+    {0x600, 0x605}, {0x6DD, 0x6DD}, {0x70F, 0x70F}, {0x890, 0x891},
+    {0x8E2, 0x8E2}, {0xD4E, 0xD4E}, {0x110BD, 0x110BD}, {0x110CD, 0x110CD},
+    {0x111C2, 0x111C3}, {0x1193F, 0x1193F}, {0x11941, 0x11941},
+    {0x11A3A, 0x11A3A}, {0x11A84, 0x11A89}, {0x11D46, 0x11D46},
+    {0x11F02, 0x11F02},
+};
+
+// Extended_Pictographic, the property GB11 needs: the emoji blocks plus the
+// pictographic symbols elsewhere. Broad at the block edges, exact for emoji.
+static const uint32_t extpict_bmp[][2] = {
+    {0xA9, 0xA9}, {0xAE, 0xAE}, {0x203C, 0x203C}, {0x2049, 0x2049},
+    {0x2122, 0x2122}, {0x2139, 0x2139}, {0x2194, 0x2199}, {0x21A9, 0x21AA},
+    {0x231A, 0x231B}, {0x2328, 0x2328}, {0x2388, 0x2388}, {0x23CF, 0x23CF},
+    {0x23E9, 0x23F3}, {0x23F8, 0x23FA}, {0x24C2, 0x24C2}, {0x25AA, 0x25AB},
+    {0x25B6, 0x25B6}, {0x25C0, 0x25C0}, {0x25FB, 0x25FE}, {0x2600, 0x2605},
+    {0x2607, 0x2612}, {0x2614, 0x2685}, {0x2690, 0x2705}, {0x2708, 0x2712},
+    {0x2714, 0x2714}, {0x2716, 0x2716}, {0x271D, 0x271D}, {0x2721, 0x2721},
+    {0x2728, 0x2728}, {0x2733, 0x2734}, {0x2744, 0x2744}, {0x2747, 0x2747},
+    {0x274C, 0x274C}, {0x274E, 0x274E}, {0x2753, 0x2755}, {0x2757, 0x2757},
+    {0x2763, 0x2767}, {0x2795, 0x2797}, {0x27A1, 0x27A1}, {0x27B0, 0x27B0},
+    {0x27BF, 0x27BF}, {0x2934, 0x2935}, {0x2B05, 0x2B07}, {0x2B1B, 0x2B1C},
+    {0x2B50, 0x2B50}, {0x2B55, 0x2B55}, {0x3030, 0x3030}, {0x303D, 0x303D},
+    {0x3297, 0x3297}, {0x3299, 0x3299},
+};
+
+static bool is_extended_pictographic(uint32_t cp) {
+    if (cp >= 0x1F000 && cp <= 0x1FAFF) return true;
+    if (cp >= 0x1FC00 && cp <= 0x1FFFD) return true;
+    return range_has(extpict_bmp, RANGE_COUNT(extpict_bmp), cp);
+}
+
+static int grapheme_prop(uint32_t cp) {
+    if (cp == 0x0D) return GB_CR;
+    if (cp == 0x0A) return GB_LF;
+    if (cp == 0x200D) return GB_ZWJ;
+    if (cp >= 0x1F1E6 && cp <= 0x1F1FF) return GB_RI;
+    if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0xA960 && cp <= 0xA97C))
+        return GB_L;
+    if ((cp >= 0x1160 && cp <= 0x11A7) || (cp >= 0xD7B0 && cp <= 0xD7C6))
+        return GB_V;
+    if ((cp >= 0x11A8 && cp <= 0x11FF) || (cp >= 0xD7CB && cp <= 0xD7FB))
+        return GB_T;
+    if (cp >= 0xAC00 && cp <= 0xD7A3)
+        return (cp - 0xAC00) % 28 == 0 ? GB_LV : GB_LVT;
+    if (range_has(prepend_ranges, RANGE_COUNT(prepend_ranges), cp)) return GB_PREPEND;
+    if (range_has(unicode_extend_ranges, RANGE_COUNT(unicode_extend_ranges), cp))
+        return GB_EXTEND;
+    if (range_has(unicode_control_ranges, RANGE_COUNT(unicode_control_ranges), cp))
+        return GB_CONTROL;
+    if (range_has(unicode_spacing_ranges, RANGE_COUNT(unicode_spacing_ranges), cp))
+        return GB_SPACING;
+    if (is_extended_pictographic(cp)) return GB_EXTPICT;
+    return GB_OTHER;
+}
+
+// The byte length of the extended grapheme cluster starting at `at`.
+size_t tandem_grapheme_next(const char *s, size_t len, size_t at) {
+    if (at >= len) return 0;
+    size_t i = at, n;
+    int prev = grapheme_prop(utf8_decode_at(s, len, i, &n));
+    i += n;
+    int ri = prev == GB_RI ? 1 : 0;
+    int pict = prev == GB_EXTPICT ? 1 : 0;
+    while (i < len) {
+        size_t start = i;
+        int next = grapheme_prop(utf8_decode_at(s, len, i, &n));
+        bool join;
+        if (prev == GB_CR && next == GB_LF) join = true;                          // GB3
+        else if (prev == GB_CONTROL || prev == GB_CR || prev == GB_LF) join = false; // GB4
+        else if (next == GB_CONTROL || next == GB_CR || next == GB_LF) join = false; // GB5
+        else if (prev == GB_L &&
+                 (next == GB_L || next == GB_V || next == GB_LV || next == GB_LVT))
+            join = true;                                                         // GB6
+        else if ((prev == GB_LV || prev == GB_V) && (next == GB_V || next == GB_T))
+            join = true;                                                         // GB7
+        else if ((prev == GB_LVT || prev == GB_T) && next == GB_T) join = true;   // GB8
+        else if (next == GB_EXTEND || next == GB_ZWJ) join = true;                // GB9
+        else if (next == GB_SPACING) join = true;                                 // GB9a
+        else if (prev == GB_PREPEND) join = true;                                 // GB9b
+        else if (pict == 3 && next == GB_EXTPICT) join = true;                    // GB11
+        else if (prev == GB_RI && next == GB_RI && (ri & 1)) join = true;         // GB12/13
+        else join = false;                                                       // GB999
+        if (!join) break;
+        // State for the rules that look further back.
+        if (next == GB_RI) ri++;
+        else if (next != GB_EXTEND && next != GB_ZWJ) ri = 0;
+        if (next == GB_EXTPICT) pict = 1;
+        else if (pict == 1 && next == GB_EXTEND) pict = 2;
+        else if (pict == 2 && next == GB_EXTEND) pict = 2;
+        else if ((pict == 1 || pict == 2) && next == GB_ZWJ) pict = 3;
+        else if (next != GB_EXTEND && next != GB_ZWJ) pict = 0;
+        prev = next;
+        i += n;
+    }
+    return i - at;
 }
 
 // ---- arrays -------------------------------------------------------------

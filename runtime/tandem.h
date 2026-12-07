@@ -366,6 +366,7 @@ double tandem_str_cp_length(Value v);
 double tandem_str_cp_at(Value v, double index);
 uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i);
 size_t tandem_utf8_encode(uint32_t cp, char *out);
+size_t tandem_grapheme_next(const char *s, size_t len, size_t at);
 Value tandem_typeof(Value v);
 Value tandem_array_from_range(Value *argv, int from, int argc);
 

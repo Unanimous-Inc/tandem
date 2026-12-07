@@ -72,24 +72,6 @@ static double cp_of_byte(Str *s, size_t at) {
     return n;
 }
 
-static bool is_regional_indicator(uint32_t cp) { return cp >= 0x1F1E6 && cp <= 0x1F1FF; }
-
-// Marks that attach to the preceding character: combining marks, variation
-// selectors, emoji modifiers and the like. A simplified extender set, enough
-// for the extended grapheme clusters graphemes() promises.
-static bool is_grapheme_extend(uint32_t cp) {
-    return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x0483 && cp <= 0x0489) ||
-           (cp >= 0x0591 && cp <= 0x05BD) || cp == 0x05BF ||
-           (cp >= 0x0610 && cp <= 0x061A) || (cp >= 0x064B && cp <= 0x065F) ||
-           (cp >= 0x06D6 && cp <= 0x06DC) || (cp >= 0x06DF && cp <= 0x06E4) ||
-           (cp >= 0x0900 && cp <= 0x0903) || (cp >= 0x093A && cp <= 0x094F) ||
-           (cp >= 0x0E31 && cp <= 0x0E3A) || (cp >= 0x0E47 && cp <= 0x0E4E) ||
-           (cp >= 0x1AB0 && cp <= 0x1AFF) || (cp >= 0x1DC0 && cp <= 0x1DFF) ||
-           (cp >= 0x20D0 && cp <= 0x20FF) || (cp >= 0xFE00 && cp <= 0xFE0F) ||
-           (cp >= 0xFE20 && cp <= 0xFE2F) || (cp >= 0x1F3FB && cp <= 0x1F3FF) ||
-           (cp >= 0xE0100 && cp <= 0xE01EF);
-}
-
 // Calls a callback, skipping the general dispatch when it is an ordinary
 // Tandem function. The higher-order array methods call back once per element,
 // so this is the difference between three tag checks and a direct call.
@@ -440,42 +422,13 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_STR_CODEPOINTAT:
             return from_double(tandem_str_cp_at(self, arg_number(a0, 0)));
         case M_STR_GRAPHEMES: {
-            // Simplified extended grapheme clusters: combining marks,
-            // variation selectors, emoji modifiers and ZWJ sequences attach to
-            // the base, regional indicators pair up, CR LF is one cluster.
+            // Extended grapheme clusters per UAX #29 (see core.c).
             Value out = tandem_array_new(8);
             size_t i = 0;
             while (i < s->len) {
-                size_t start = i;
-                size_t j = i;
-                uint32_t prev = 0;
-                bool first = true;
-                int ri_run = 0;
-                while (j < s->len) {
-                    size_t at = j;
-                    uint32_t cp = tandem_utf8_next(s->data, s->len, &j);
-                    if (first) {
-                        first = false;
-                        prev = cp;
-                        ri_run = is_regional_indicator(cp) ? 1 : 0;
-                        continue;
-                    }
-                    bool join = false;
-                    if (prev == 0x0D && cp == 0x0A) join = true;
-                    else if (is_grapheme_extend(cp) || prev == 0x200D) join = true;
-                    else if (is_regional_indicator(cp) && is_regional_indicator(prev) &&
-                             (ri_run % 2) == 1) {
-                        join = true;
-                        ri_run++;
-                    }
-                    if (!join) {
-                        j = at;
-                        break;
-                    }
-                    prev = cp;
-                }
-                tandem_array_push(out, tandem_str_new(s->data + start, j - start));
-                i = j;
+                size_t n = tandem_grapheme_next(s->data, s->len, i);
+                tandem_array_push(out, tandem_str_new(s->data + i, n));
+                i += n;
             }
             return out;
         }

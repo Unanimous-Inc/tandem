@@ -462,12 +462,13 @@ Strings are UTF-8. `length`, indexing, iteration and the position-taking
 methods (`slice`, `substr`, `charAt`, `at`, `indexOf`, `padStart`, …) count
 **code points**, so `"héllo".length` is 5. `byteLength()` gives the byte
 count, `codePoints()` and `codePointAt(i)` expose the code points, and
-`graphemes()` splits into simplified extended grapheme clusters (combining
-marks, variation selectors, emoji modifiers and ZWJ sequences attach to the
-base; regional indicators pair up). Case conversion covers ASCII, Latin-1,
-Latin Extended-A, Greek and Cyrillic, one code point at a time. Byte-level
-matching inside `includes`, `startsWith`, `replace` and friends is UTF-8-safe
-because it compares whole byte sequences.
+`graphemes()` splits into extended grapheme clusters following UAX #29
+(combining marks, emoji ZWJ sequences, flag pairs, Hangul jamo, CR LF), with
+the property tables generated from the Unicode database by
+`tools/gen_unicode.py`. Case conversion covers ASCII, Latin-1, Latin
+Extended-A, Greek and Cyrillic, one code point at a time. Byte-level matching
+inside `includes`, `startsWith`, `replace` and friends is UTF-8-safe because
+it compares whole byte sequences.
 
 ## How it works
 

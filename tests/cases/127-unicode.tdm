@@ -22,12 +22,17 @@ assert(e[1] === "👍");
 assert(e.codePointAt(1) === 0x1F44D);
 assert(e.codePoints()[0] === 97);
 
-// Grapheme clusters: emoji modifiers and combining marks stay with the base.
+// Grapheme clusters follow UAX #29: emoji modifiers and combining marks stay
+// with the base, ZWJ sequences and flag pairs are single clusters.
 assert("a👍🏽b".graphemes().length === 3);
 assert("e\u{301}x".length === 3); // e + combining acute + x
 const g = "e\u{301}x".graphemes();
 assert(g.length === 2);
 assert(g[0] === "e\u{301}");
+assert("👨‍👩‍👧‍👦".graphemes().length === 1);   // family: ZWJ sequence
+assert("🇺🇸🇫🇷".graphemes().length === 2);     // regional indicators pair up
+assert("\u{1112}\u{1161}\u{11AB}".graphemes().length === 1); // Hangul jamo
+assert("a\r\nb".graphemes().length === 3);     // CR LF is one cluster
 
 // Iteration is by code point.
 let count = 0;
