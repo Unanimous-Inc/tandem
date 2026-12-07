@@ -1,0 +1,35 @@
+//! exit: 0
+// Manual memory: explicit allocation and release, with checked accesses.
+const buf = memory.alloc(16);
+assert(memory.size(buf) === 16);
+
+memory.write(buf, 0, 65);
+memory.write(buf, 1, 66);
+assert(memory.read(buf, 0) === 65);
+assert(memory.read(buf, 1) === 66);
+
+memory.writeString(buf, 4, "hello");
+assert(memory.readString(buf, 4, 5) === "hello");
+
+// Fresh allocations are zeroed.
+const zeroed = memory.alloc(8);
+assert(memory.read(zeroed, 7) === 0);
+
+memory.free(buf);
+memory.free(zeroed);
+
+// Many allocate/release cycles stay flat instead of growing the arena.
+for (let i = 0; i < 1000; i++) {
+  const b = memory.alloc(4096);
+  memory.write(b, 4095, i % 256);
+  memory.free(b);
+}
+
+// Automatic (arena) and manual memory are used side by side.
+const managed = "a managed string";
+const manual = memory.alloc(managed.length);
+memory.writeString(manual, 0, managed);
+assert(memory.readString(manual, 0, managed.length) === managed);
+memory.free(manual);
+
+println("manual memory ok");

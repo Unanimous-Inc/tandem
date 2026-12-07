@@ -145,6 +145,9 @@ enum {
     M_CRYPTO_EQUAL,
 
     M_STR_BYTELENGTH, M_STR_CODEPOINTS, M_STR_CODEPOINTAT, M_STR_GRAPHEMES,
+
+    M_MEM_ALLOC, M_MEM_FREE, M_MEM_READ, M_MEM_WRITE, M_MEM_READ_STRING,
+    M_MEM_WRITE_STRING, M_MEM_SIZE,
 };
 
 static const MethodInfo STR_METHODS[] = {
@@ -306,6 +309,18 @@ static const MethodInfo CRYPTO_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// Manual memory: explicit allocation and release, checked at run time.
+static const MethodInfo MEMORY_METHODS[] = {
+    {"alloc", M_MEM_ALLOC, FAM_HOST, ret_object, false},
+    {"free", M_MEM_FREE, FAM_HOST, ret_undefined, false},
+    {"read", M_MEM_READ, FAM_HOST, ret_number, false},
+    {"write", M_MEM_WRITE, FAM_HOST, ret_undefined, false},
+    {"readString", M_MEM_READ_STRING, FAM_HOST, ret_string, false},
+    {"writeString", M_MEM_WRITE_STRING, FAM_HOST, ret_undefined, false},
+    {"size", M_MEM_SIZE, FAM_HOST, ret_number, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const HostInfo HOSTS[] = {
     {"Math", HOST_MATH, MATH_METHODS, NULL},
     {"JSON", HOST_JSON, JSON_METHODS, NULL},
@@ -314,13 +329,14 @@ static const HostInfo HOSTS[] = {
     {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS},
     {"base64", HOST_BASE64, BASE64_METHODS, NULL},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL},
+    {"memory", HOST_MEMORY, MEMORY_METHODS, NULL},
     {NULL, 0, NULL, NULL},
 };
 
 static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS, DATE_METHODS,
-    PROMISE_METHODS, BASE64_METHODS, CRYPTO_METHODS, NULL,
+    PROMISE_METHODS, BASE64_METHODS, CRYPTO_METHODS, MEMORY_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {

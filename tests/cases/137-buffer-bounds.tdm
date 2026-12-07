@@ -1,0 +1,3 @@
+//! expect: out of bounds
+const buf = memory.alloc(4);
+memory.write(buf, 4, 1);

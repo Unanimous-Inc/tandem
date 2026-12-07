@@ -573,6 +573,7 @@ const char *tandem_value_type_name(Value v) {
         case T_PROMISE: return "promise";
         case T_CLASS: return "class";
         case T_INST: return tandem_class_name_of(v);
+        case T_MANUAL: return "buffer";
         case T_RESULT: return "object";
         case T_CELL: return "object";
         default: return "object";
@@ -1000,6 +1001,12 @@ static const MethodName crypto_methods[] = {
     {"aesDecrypt", M_CRYPTO_AES_DECRYPT}, {"equal", M_CRYPTO_EQUAL}, {NULL, 0},
 };
 
+static const MethodName memory_methods[] = {
+    {"alloc", M_MEM_ALLOC}, {"free", M_MEM_FREE}, {"read", M_MEM_READ},
+    {"write", M_MEM_WRITE}, {"readString", M_MEM_READ_STRING},
+    {"writeString", M_MEM_WRITE_STRING}, {"size", M_MEM_SIZE}, {NULL, 0},
+};
+
 static int lookup(const MethodName *table, const char *name) {
     for (const MethodName *m = table; m->name; m++) {
         if (strcmp(m->name, name) == 0) return m->id;
@@ -1025,6 +1032,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_PROMISE) return lookup(promise_methods, name);
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
+    if (recv == HOST_MEMORY) return lookup(memory_methods, name);
     return 0;
 }
 
@@ -1336,6 +1344,12 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
             tandem_buf_str(out, len, cap, " }");
             return;
         }
+        case T_MANUAL: {
+            char buf[64];
+            snprintf(buf, sizeof buf, "<buffer %u>", ((Manual *)o)->size);
+            tandem_buf_str(out, len, cap, buf);
+            return;
+        }
         case T_CORO:
             tandem_buf_str(out, len, cap, "Coroutine {}");
             return;
@@ -1484,4 +1498,96 @@ void tandem_uncaught(void) {
     fflush(stderr);
     free(buf);
     exit(1);
+}
+
+// ---- manual memory -------------------------------------------------------
+//
+// The automatic side of the memory model is the arena (never freed, reclaimed
+// at exit). These functions are the manual side: blocks come from the system
+// allocator, are released on demand, and every access is checked against the
+// block's liveness and bounds. Freed headers are kept (32 bytes each) so that
+// a use after free or a double free is a clean error and not a corruption.
+
+bool is_manual(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_MANUAL;
+}
+
+static Manual *as_manual(Value v, int line, int col) {
+    if (!is_manual(v))
+        tandem_panic_value("Type error: expected a buffer but got ", v, "", line, col);
+    return (Manual *)to_ptr(v);
+}
+
+static Manual *manual_alive(Value v, int line, int col) {
+    Manual *m = as_manual(v, line, col);
+    if (m->state != MANUAL_ALIVE)
+        tandem_panic("Use after free: this buffer has already been freed", line, col);
+    return m;
+}
+
+Value tandem_manual_alloc(double size, int line, int col) {
+    if (!(size >= 0) || size > 1e9)
+        tandem_panic("Range error: invalid buffer size", line, col);
+    size_t n = (size_t)size;
+    Manual *m = (Manual *)malloc(sizeof(Manual));
+    if (!m) tandem_panic("Out of memory", line, col);
+    m->h.tag = T_MANUAL;
+    m->h.size = (uint32_t)sizeof(Manual);
+    m->size = (uint32_t)n;
+    m->state = MANUAL_ALIVE;
+    m->data = (uint8_t *)calloc(n ? n : 1, 1);
+    if (!m->data) tandem_panic("Out of memory", line, col);
+    return ptr_value(m);
+}
+
+void tandem_manual_free(Value buf, int line, int col) {
+    Manual *m = as_manual(buf, line, col);
+    if (m->state != MANUAL_ALIVE)
+        tandem_panic("Double free: this buffer has already been freed", line, col);
+    free(m->data);
+    m->data = NULL;
+    m->state = MANUAL_FREED;
+}
+
+double tandem_manual_size(Value buf, int line, int col) {
+    return (double)manual_alive(buf, line, col)->size;
+}
+
+static size_t manual_offset(Manual *m, double offset, size_t width, int line, int col) {
+    if (!(offset >= 0) || offset != offset || offset > 1e9)
+        tandem_panic("Range error: invalid buffer offset", line, col);
+    size_t at = (size_t)offset;
+    if (width > m->size || at > m->size - width)
+        tandem_panic("Range error: buffer access is out of bounds", line, col);
+    return at;
+}
+
+double tandem_manual_read(Value buf, double offset, int line, int col) {
+    Manual *m = manual_alive(buf, line, col);
+    size_t at = manual_offset(m, offset, 1, line, col);
+    return (double)m->data[at];
+}
+
+void tandem_manual_write(Value buf, double offset, double byte, int line, int col) {
+    Manual *m = manual_alive(buf, line, col);
+    size_t at = manual_offset(m, offset, 1, line, col);
+    if (!(byte >= 0) || byte > 255)
+        tandem_panic("Range error: a byte is between 0 and 255", line, col);
+    m->data[at] = (uint8_t)byte;
+}
+
+Value tandem_manual_read_string(Value buf, double offset, double len, int line,
+                                int col) {
+    Manual *m = manual_alive(buf, line, col);
+    size_t n = (len < 0 || len != len) ? 0 : (size_t)len;
+    size_t at = manual_offset(m, offset, n, line, col);
+    return tandem_str_new((const char *)m->data + at, n);
+}
+
+void tandem_manual_write_string(Value buf, double offset, Value text, int line,
+                                int col) {
+    Manual *m = manual_alive(buf, line, col);
+    Str *s = as_str(tandem_str_from_value(text));
+    size_t at = manual_offset(m, offset, s->len, line, col);
+    memcpy(m->data + at, s->data, s->len);
 }

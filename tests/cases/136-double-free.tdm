@@ -1,0 +1,4 @@
+//! expect: Double free
+const buf = memory.alloc(4);
+memory.free(buf);
+memory.free(buf);

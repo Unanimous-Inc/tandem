@@ -1356,6 +1356,31 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return diff == 0 ? V_TRUE : V_FALSE;
         }
 
+        // manual memory
+        case M_MEM_ALLOC:
+            return tandem_manual_alloc(
+                tandem_to_number(a0, "memory.alloc", 0, 0), 0, 0);
+        case M_MEM_FREE:
+            tandem_manual_free(a0, 0, 0);
+            return V_UNDEF;
+        case M_MEM_READ:
+            return from_double(tandem_manual_read(
+                a0, tandem_to_number(a1, "memory.read", 0, 0), 0, 0));
+        case M_MEM_WRITE:
+            tandem_manual_write(a0, tandem_to_number(a1, "memory.write", 0, 0),
+                                tandem_to_number(a2, "memory.write", 0, 0), 0, 0);
+            return V_UNDEF;
+        case M_MEM_READ_STRING:
+            return tandem_manual_read_string(
+                a0, tandem_to_number(a1, "memory.readString", 0, 0),
+                tandem_to_number(a2, "memory.readString", 0, 0), 0, 0);
+        case M_MEM_WRITE_STRING:
+            tandem_manual_write_string(
+                a0, tandem_to_number(a1, "memory.writeString", 0, 0), a2, 0, 0);
+            return V_UNDEF;
+        case M_MEM_SIZE:
+            return from_double(tandem_manual_size(a0, 0, 0));
+
         default:
             tandem_panic("Type error: unknown host method", 0, 0);
             return V_UNDEF;

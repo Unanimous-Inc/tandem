@@ -49,6 +49,7 @@ typedef uint64_t Value;
 #define HOST_TERMINAL (TAG_IMM | 20ULL)
 #define HOST_BASE64   (TAG_IMM | 21ULL)
 #define HOST_CRYPTO   (TAG_IMM | 22ULL)
+#define HOST_MEMORY   (TAG_IMM | 23ULL)
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
@@ -91,6 +92,7 @@ enum {
     T_INST = 12,
     T_MBOUND = 13,
     T_OBJMAP = 14,
+    T_MANUAL = 15,
 };
 
 typedef struct {
@@ -227,6 +229,33 @@ Value tandem_objmap_new(void);
 void tandem_objmap_set(Value obj, const char *key, Value v);
 Value tandem_objmap_get(Value obj, const char *key, int line, int col);
 bool tandem_objmap_has(Value obj, const char *key);
+
+// ---- manual memory -------------------------------------------------------
+//
+// Automatic memory is the arena: everything the runtime and compiler-created
+// values use is bump-allocated and reclaimed at exit. A manually managed
+// buffer is different: `memory.alloc` takes it from the system allocator and
+// `memory.free` gives it back, so a long-running loop can be kept flat. The
+// header is kept after the release so that a second free or a use after free
+// is reported instead of corrupting memory.
+typedef struct {
+    Obj h;         // 0
+    uint32_t size; // 8
+    uint32_t state; // 12: 1 alive, 0 freed
+    uint8_t *data; // 16
+} Manual;
+
+#define MANUAL_ALIVE 1u
+#define MANUAL_FREED 0u
+
+Value tandem_manual_alloc(double size, int line, int col);
+void tandem_manual_free(Value buf, int line, int col);
+double tandem_manual_size(Value buf, int line, int col);
+double tandem_manual_read(Value buf, double offset, int line, int col);
+void tandem_manual_write(Value buf, double offset, double byte, int line, int col);
+Value tandem_manual_read_string(Value buf, double offset, double len, int line, int col);
+void tandem_manual_write_string(Value buf, double offset, Value text, int line, int col);
+bool is_manual(Value v);
 
 // Offsets the compiler relies on.
 #define OFF_STR_LEN 8
@@ -515,6 +544,10 @@ enum {
 
     // extended string methods 95..98 (Unicode-aware surface)
     M_STR_BYTELENGTH, M_STR_CODEPOINTS, M_STR_CODEPOINTAT, M_STR_GRAPHEMES,
+
+    // host: memory 99..105
+    M_MEM_ALLOC, M_MEM_FREE, M_MEM_READ, M_MEM_WRITE, M_MEM_READ_STRING,
+    M_MEM_WRITE_STRING, M_MEM_SIZE,
 };
 
 #define M_STR_MIN 1
@@ -535,6 +568,8 @@ enum {
 #define M_HOST2_MAX 94
 #define M_STR2_MIN 95
 #define M_STR2_MAX 98
+#define M_HOST3_MIN 99
+#define M_HOST3_MAX 105
 
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
@@ -545,7 +580,8 @@ static inline bool method_is_arr(int id) {
 }
 static inline bool method_is_host(int id) {
     return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
-           (id >= M_HOST2_MIN && id <= M_HOST2_MAX);
+           (id >= M_HOST2_MIN && id <= M_HOST2_MAX) ||
+           (id >= M_HOST3_MIN && id <= M_HOST3_MAX);
 }
 static inline bool method_is_coro(int id) {
     return id >= M_CORO_MIN && id <= M_CORO_MAX;

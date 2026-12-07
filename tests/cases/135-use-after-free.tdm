@@ -1,0 +1,4 @@
+//! expect: Use after free
+const buf = memory.alloc(4);
+memory.free(buf);
+memory.read(buf, 0);

@@ -362,6 +362,36 @@ compile error. Adding a property to a typed object is rejected; use `any` for
 a dynamic bag. Objects are ordinary maps at run time: `JSON.stringify` writes
 them, `JSON.parse` produces them, and `println` shows them as `{ x: 1 }`.
 
+### Memory
+
+Automatic memory is the default: every value the runtime creates lives in an
+arena that is bump-allocated and reclaimed when the process exits. There is
+no per-object garbage collector, so a program that allocates in a long loop
+grows.
+
+When that matters, `memory` gives explicit control:
+
+```tandem
+const buf = memory.alloc(1024);   // from the system allocator
+memory.write(buf, 0, 65);
+memory.read(buf, 0);              // 65
+memory.writeString(buf, 4, "hello");
+memory.readString(buf, 4, 5);     // "hello"
+memory.size(buf);                // 1024
+memory.free(buf);                // returned to the allocator
+```
+
+Accesses are checked: reading or writing a freed buffer is a `Use after
+free` error, freeing twice a `Double free`, and an offset outside the block
+an out-of-bounds error. The header of a freed block is kept so those
+diagnostics are possible (32 bytes per freed block). Managed values and
+manual buffers are ordinary Tandem values and mix freely; a buffer is never
+collected by the arena.
+
+What is not here yet: compile-time ownership/lifetime analysis and a garbage
+collector. Ownership errors are detected at run time, not proven at compile
+time.
+
 ### Modules
 
 Every file is a module. Anything declared at the top level can be exported,
@@ -401,7 +431,7 @@ export default class App { … }
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
-`Promise`, `terminal`, `base64` and `crypto`.
+`Promise`, `terminal`, `base64`, `crypto` and `memory`.
 
 ```tandem
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
@@ -521,8 +551,11 @@ interface-typed values, and method calls that a subclass overrides.
   change what it holds, so annotated arrays keep their run-time checks.
 - Setting a property on a value that is not an instance or an object literal
   (`obj.x = 1` on a number) is an error.
-- Memory is allocated from an arena and never freed, so a program that
-  allocates in a long loop grows.
+- Memory: automatic values come from an arena that is never freed
+  individually (reclaimed at exit), so a program that allocates in a long
+  loop grows. `memory.alloc` / `memory.free` release manual buffers
+  explicitly, with run-time double-free and use-after-free detection; there is
+  no compile-time ownership analysis and no garbage collector yet.
 - Expressions and blocks may nest 32768 levels deep (`-DTANDEM_MAX_DEPTH` at
   build time changes it); the front end is recursive, and the limit keeps a
   pathological input from overflowing the C stack.
