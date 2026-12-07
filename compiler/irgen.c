@@ -41,6 +41,8 @@
 #define OFF_CELL_VALUE 8
 #define OFF_FN_CELLS 40
 #define OFF_INST_FIELDS 16
+#define OFF_RESULT_VALUE 8
+#define OFF_RESULT_DONE 16
 
 // Must match the runtime's object tags and layouts in runtime/tandem.h.
 #define STR_OWNED 0x80000000u
@@ -59,6 +61,20 @@ typedef struct {
 
 enum { ST_ALLOCA, ST_CELL, ST_GLOBAL };
 
+// One try/finally being emitted. Exits inside the try record why they are
+// leaving in `reason` (0 normal, 2 return, 3 break, 4 continue) and jump to
+// the finally block, which runs it and then resumes the exit.
+typedef struct {
+    char *label;
+    char *reason; // alloca i32
+    char *saved;  // alloca i64: the exception parked while the finalizer runs
+    char *had;    // alloca i32: whether an exception was parked
+    int breakDepth;
+    int continueDepth;
+    char *breakTarget;
+    char *continueTarget;
+} FnFinally;
+
 typedef struct {
     int kind;
     char *ptr; // alloca holding the value, or the holder of a boxed cell
@@ -76,6 +92,12 @@ typedef struct {
     char *entryBlock;
     StrVec breakLabels;
     StrVec continueLabels;
+    StrVec catchLabels; // innermost handler last
+    char *unwindLabel;  // lazily created: an exception leaves the function
+    FnFinally *finallies;
+    int nfinallies;
+    int capFinallies;
+    char *retvalSlot; // the return value in flight through try/finally
     IntMap storages;
     FnNode *fn;
     char *name;
@@ -126,6 +148,7 @@ typedef struct {
     GlobalDef *gdefs;
     int ngdefs;
     int capGdefs;
+    bool hasExceptions; // the program uses throw/try/await: emit call checks
 } IRGen;
 
 // ---- small helpers -------------------------------------------------------
@@ -214,6 +237,51 @@ static char *undef6(void) {
     return str_fmt("i64 %s, i64 %s, i64 %s, i64 %s, i64 %s, i64 %s", u64s(V_UNDEF),
                    u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF),
                    u64s(V_UNDEF));
+}
+
+// ---- exceptions ----------------------------------------------------------
+//
+// An exception is a pending flag plus a value, held in two globals that this
+// generated module defines and the runtime refers to. After any call that
+// could run Tandem code, the emitted check tests the flag: a pending
+// exception branches to the nearest enclosing catch in this function, or
+// returns early, so the caller's own check sees it and unwinds the same way.
+// Coroutines carry it across stacks; the runtime rejects an async function's
+// promise when the exception escapes it (see coro.c).
+
+static void add_global(IRGen *g, const char *name, const char *type,
+                       const char *linkage, const char *body);
+
+static void declare_exception_globals(IRGen *g) {
+    add_global(g, "@tandem_exception_flag", "i32", "global", "0");
+    add_global(g, "@tandem_exception_value", "i64", "global", u64s(V_UNDEF));
+}
+
+// Where a pending exception goes: the innermost catch in this function, or
+// the function's unwind block (a plain return).
+static const char *exception_target(FnEmitter *f) {
+    if (f->catchLabels.len) return f->catchLabels.data[f->catchLabels.len - 1];
+    if (!f->unwindLabel) f->unwindLabel = label(f, "unwind");
+    return f->unwindLabel;
+}
+
+// Branch out if an exception is pending. Leaves a fresh block open otherwise.
+static void emit_exception_check(IRGen *g, FnEmitter *f) {
+    if (!g->hasExceptions) return;
+    char *flag = tmp(f);
+    emit(f, "%s = load i32, ptr @tandem_exception_flag, align 4", flag);
+    char *pending = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", pending, flag);
+    char *cont = label(f, "nothrow");
+    cond_br(f, pending, exception_target(f), cont);
+    label_line(f, cont);
+}
+
+// Unconditionally leave through the exception path: used right after a
+// `throw`, where the flag is certainly set.
+static void emit_unwind(IRGen *g, FnEmitter *f) {
+    (void)g;
+    br(f, exception_target(f));
 }
 
 // ---- module-level constants ----------------------------------------------
@@ -340,7 +408,7 @@ static char *as_ptr(FnEmitter *f, const char *boxed) {
 static void declare_storage(IRGen *g, FnEmitter *f, Sym *sym) {
     if (imap_get(&f->storages, sym->id)) return;
     Storage *st = (Storage *)arena_alloc(sizeof(Storage));
-    if (sym->scope->kind == SCOPE_MODULE && sym->needsGlobal) {
+    if (sym->needsGlobal) {
         st->kind = ST_GLOBAL;
         st->ptr = str_fmt("@cell_%d", sym->id);
         st->ty = REP_I64;
@@ -468,6 +536,12 @@ static void mark_string_appends(Node *n) {
             mark_string_appends(n->as.forOf.body);
             break;
         case N_RETURN: mark_string_appends(n->as.ret.arg); break;
+        case N_THROW: mark_string_appends(n->as.throwStmt.arg); break;
+        case N_TRY:
+            mark_string_appends(n->as.tryStmt.body);
+            mark_string_appends(n->as.tryStmt.handler);
+            mark_string_appends(n->as.tryStmt.finalizer);
+            break;
         case N_BINARY:
             mark_string_appends(n->as.binary.left);
             mark_string_appends(n->as.binary.right);
@@ -497,6 +571,8 @@ static void mark_string_appends(Node *n) {
             mark_string_appends(n->as.index.index);
             break;
         case N_SPREAD: mark_string_appends(n->as.spread.arg); break;
+        case N_TEMPLATE: mark_string_appends_vec(&n->as.templateLit.parts); break;
+        case N_OBJECT: mark_string_appends_vec(&n->as.objectLit.values); break;
         case N_NEW: mark_string_appends_vec(&n->as.newExpr.args); break;
         case N_SUPER_CALL: mark_string_appends_vec(&n->as.superCall.args); break;
         case N_AWAIT: mark_string_appends(n->as.awaitExpr.arg); break;
@@ -766,8 +842,19 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
     FnInfo *info = fn->info;
 
     if (info->captures.len) {
+        // A method's `self` is its receiver, not its closure, so captured
+        // cells come from the method closure in the class's table. Ordinary
+        // closures hold their own cells.
+        char *env = arena_strdup("%self");
+        if (fn->owner) {
+            declare(g, "tandem_method_closure", "i64 (i64, ptr)");
+            char *cl = tmp(f);
+            emit(f, "%s = call i64 @tandem_method_closure(i64 %%self, ptr @%s)", cl,
+                 msg_const(g, fn->name ? fn->name : "constructor"));
+            env = cl;
+        }
         char *self_ptr = tmp(f);
-        emit(f, "%s = inttoptr i64 %s to ptr", self_ptr, ptr_of(f, "%self"));
+        emit(f, "%s = inttoptr i64 %s to ptr", self_ptr, ptr_of(f, env));
         for (int i = 0; i < info->captures.len; i++) {
             Sym *sym = info->captures.data[i];
             char *slot = tmp(f);
@@ -850,6 +937,11 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
     emit_stmts(g, f, &fn->body->as.block.items);
 
     if (!f->terminated) ret(f, u64s(V_UNDEF));
+    if (f->unwindLabel) {
+        // Reached from a call-site check when nothing in this function catches.
+        label_line(f, f->unwindLabel);
+        ret(f, u64s(V_UNDEF));
+    }
 }
 
 // ---- classes -------------------------------------------------------------
@@ -978,7 +1070,80 @@ static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body) {
     }
 }
 
+// `for await (const x of expr)`: every step is a promise, awaited. An async
+// generator yields its results through the same shape as an array does, see
+// tandem_async_iter_next.
+static void emit_for_await(IRGen *g, FnEmitter *f, Node *st) {
+    Sym *sym = st->as.forOf.sym;
+    Val iter = emit_expr(g, f, st->as.forOf.iter);
+    declare(g, "tandem_async_iter_begin", "i64 (i64, i32, i32)");
+    char *state = tmp(f);
+    emit(f, "%s = call i64 @tandem_async_iter_begin(i64 %s, i32 %d, i32 %d)", state,
+         box(f, iter), st->line, st->col);
+    emit_exception_check(g, f);
+
+    char *cond = label(f, "awaitcond");
+    char *body = label(f, "awaitbody");
+    char *exit = label(f, "awaitexit");
+    declare_storage(g, f, sym);
+    br(f, cond);
+    label_line(f, cond);
+
+    declare(g, "tandem_async_iter_next", "i64 (i64)");
+    char *promise = tmp(f);
+    emit(f, "%s = call i64 @tandem_async_iter_next(i64 %s)", promise, state);
+    emit_exception_check(g, f);
+
+    declare(g, "tandem_await", "i64 (i64, i32, i32)");
+    char *res = tmp(f);
+    emit(f, "%s = call i64 @tandem_await(i64 %s, i32 %d, i32 %d)", res, promise,
+         st->line, st->col);
+    emit_exception_check(g, f);
+
+    char *ptr = tmp(f);
+    emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, res));
+    char *done_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", done_slot, ptr, OFF_RESULT_DONE);
+    char *done = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", done, done_slot);
+    char *is_done = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", is_done, done);
+    cond_br(f, is_done, exit, body);
+
+    label_line(f, body);
+    char *value_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", value_slot, ptr, OFF_RESULT_VALUE);
+    char *item = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", item, value_slot);
+
+    Val value = {item, REP_I64};
+    if (st->as.forOf.ann) {
+        Node chk;
+        memset(&chk, 0, sizeof chk);
+        chk.kind = N_CHECK;
+        chk.line = st->line;
+        chk.col = st->col;
+        chk.as.check.ann = st->as.forOf.ann;
+        chk.as.check.what = str_fmt("'%s'", st->as.forOf.name);
+        value.reg = emit_check(g, f, &chk, item);
+    }
+    if (sym->captured) new_cell(g, f, sym, value);
+    else store_sym(g, f, sym, value, st->line, st->col);
+
+    vec_push(f->breakLabels, exit);
+    vec_push(f->continueLabels, cond);
+    emit_stmt(g, f, st->as.forOf.body);
+    f->breakLabels.len--;
+    f->continueLabels.len--;
+    br(f, cond);
+    label_line(f, exit);
+}
+
 static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
+    if (st->as.forOf.isAwait) {
+        emit_for_await(g, f, st);
+        return;
+    }
     Sym *sym = st->as.forOf.sym;
     Val iter = emit_expr(g, f, st->as.forOf.iter);
     Ty *ity = st->as.forOf.iter->t ? st->as.forOf.iter->t : T_unknown;
@@ -1061,6 +1226,7 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
         char *finished = tmp(f);
         emit(f, "%s = call i1 @tandem_coro_resume_raw(i64 %s, i64 %s, ptr %s)",
              finished, coro, u64s(V_UNDEF), itemSlot);
+        emit_exception_check(g, f);
         cond_br(f, finished, exit, body);
         label_line(f, body);
         char *item = tmp(f);
@@ -1102,6 +1268,7 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
     label_line(f, cond);
     char *item = tmp(f);
     emit(f, "%s = call i64 @tandem_iter_step(i64 %s)", item, state);
+    emit_exception_check(g, f);
     char *done = emit_iter_done(f, state);
     cond_br(f, done, exit, body);
     label_line(f, body);
@@ -1127,6 +1294,207 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
     f->continueLabels.len--;
     br(f, cond);
     label_line(f, exit);
+}
+
+// ---- try / catch / finally -----------------------------------------------
+
+static void fin_push(FnEmitter *f, FnFinally ctx) {
+    if (f->nfinallies == f->capFinallies) {
+        int old = f->capFinallies;
+        f->capFinallies = old ? old * 2 : 4;
+        f->finallies = (FnFinally *)arena_realloc(
+            f->finallies, sizeof(FnFinally) * (size_t)old,
+            sizeof(FnFinally) * (size_t)f->capFinallies);
+    }
+    f->finallies[f->nfinallies++] = ctx;
+}
+
+// If the exception target is the enclosing finally, make sure it dispatches as
+// a plain exception once its finalizer has run.
+static void reset_finally_reason(FnEmitter *f, const char *target) {
+    if (f->nfinallies > 0 &&
+        strcmp(target, f->finallies[f->nfinallies - 1].label) == 0)
+        emit(f, "store i32 0, ptr %s, align 4", f->finallies[f->nfinallies - 1].reason);
+}
+
+static void emit_try(IRGen *g, FnEmitter *f, Node *st) {
+    bool has_fin = st->as.tryStmt.finalizer != NULL;
+    char *after = label(f, "aftertry");
+    FnFinally ctx;
+    memset(&ctx, 0, sizeof ctx);
+
+    if (has_fin) {
+        ctx.label = label(f, "finally");
+        ctx.reason = alloca_(f, "i32", str_fmt("fin%d", f->n++));
+        emit(f, "store i32 0, ptr %s, align 4", ctx.reason);
+        ctx.saved = alloca_(f, "i64", str_fmt("finex%d", f->n++));
+        ctx.had = alloca_(f, "i32", str_fmt("finhad%d", f->n++));
+        ctx.breakDepth = f->breakLabels.len;
+        ctx.continueDepth = f->continueLabels.len;
+        ctx.breakTarget =
+            ctx.breakDepth ? f->breakLabels.data[ctx.breakDepth - 1] : NULL;
+        ctx.continueTarget =
+            ctx.continueDepth ? f->continueLabels.data[ctx.continueDepth - 1] : NULL;
+        if (!f->retvalSlot) f->retvalSlot = alloca_(f, "i64", "finret");
+        fin_push(f, ctx);
+        vec_push(f->catchLabels, ctx.label);
+    }
+
+    if (st->as.tryStmt.handler) {
+        char *catch_label = label(f, "catch");
+        vec_push(f->catchLabels, catch_label);
+        emit_stmt(g, f, st->as.tryStmt.body);
+        f->catchLabels.len--;
+        if (has_fin) {
+            emit(f, "store i32 0, ptr %s, align 4", ctx.reason);
+            br(f, ctx.label);
+        } else {
+            br(f, after);
+        }
+        label_line(f, catch_label);
+        char *ex = tmp(f);
+        emit(f, "%s = load i64, ptr @tandem_exception_value, align 8", ex);
+        emit(f, "store i32 0, ptr @tandem_exception_flag, align 4");
+        emit(f, "store i64 %s, ptr @tandem_exception_value, align 8", u64s(V_UNDEF));
+        if (st->as.tryStmt.sym) {
+            Sym *sym = st->as.tryStmt.sym;
+            declare_storage(g, f, sym);
+            store_sym(g, f, sym, (Val){ex, REP_I64}, st->line, st->col);
+        }
+        emit_stmt(g, f, st->as.tryStmt.handler);
+    } else {
+        emit_stmt(g, f, st->as.tryStmt.body);
+    }
+
+    if (!has_fin) {
+        br(f, after);
+        label_line(f, after);
+        return;
+    }
+
+    f->catchLabels.len--;
+    f->nfinallies--;
+
+    if (!f->terminated) {
+        emit(f, "store i32 0, ptr %s, align 4", ctx.reason);
+        br(f, ctx.label);
+    }
+
+    label_line(f, ctx.label);
+    // Park any exception in flight while the finalizer runs, so that a try
+    // inside the finalizer cannot mistake it for its own.
+    char *flag = tmp(f);
+    emit(f, "%s = load i32, ptr @tandem_exception_flag, align 4", flag);
+    char *pending = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", pending, flag);
+    emit(f, "store i32 0, ptr @tandem_exception_flag, align 4");
+    char *saved = tmp(f);
+    emit(f, "%s = load i64, ptr @tandem_exception_value, align 8", saved);
+    emit(f, "store i64 %s, ptr @tandem_exception_value, align 8", u64s(V_UNDEF));
+    emit(f, "store i64 %s, ptr %s, align 8", saved, ctx.saved);
+    char *had = tmp(f);
+    emit(f, "%s = zext i1 %s to i32", had, pending);
+    emit(f, "store i32 %s, ptr %s, align 4", had, ctx.had);
+
+    emit_stmt(g, f, st->as.tryStmt.finalizer);
+
+    if (!f->terminated) {
+        char *nf = tmp(f);
+        emit(f, "%s = load i32, ptr @tandem_exception_flag, align 4", nf);
+        char *np = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", np, nf);
+        char *prop = label(f, "finprop");
+        char *check_saved = label(f, "finchk");
+        cond_br(f, np, prop, check_saved);
+
+        // A new exception from the finalizer wins.
+        label_line(f, prop);
+        {
+            const char *target = exception_target(f);
+            reset_finally_reason(f, target);
+            br(f, target);
+        }
+
+        label_line(f, check_saved);
+        char *h = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", h, ctx.had);
+        char *hb = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", hb, h);
+        char *rethrow = label(f, "finrethrow");
+        char *dispatch = label(f, "findisp");
+        cond_br(f, hb, rethrow, dispatch);
+
+        // The exception the finally was entered with continues outward.
+        label_line(f, rethrow);
+        {
+            char *sv = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", sv, ctx.saved);
+            emit(f, "store i64 %s, ptr @tandem_exception_value, align 8", sv);
+            emit(f, "store i32 1, ptr @tandem_exception_flag, align 4");
+            const char *target = exception_target(f);
+            reset_finally_reason(f, target);
+            br(f, target);
+        }
+
+        // Otherwise resume whatever exit entered the finally.
+        label_line(f, dispatch);
+        char *r = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", r, ctx.reason);
+        char *is_ret = tmp(f);
+        emit(f, "%s = icmp eq i32 %s, 2", is_ret, r);
+        char *ret_blk = label(f, "finret");
+        char *not_ret = label(f, "finnret");
+        cond_br(f, is_ret, ret_blk, not_ret);
+
+        label_line(f, ret_blk);
+        if (f->nfinallies > 0) {
+            FnFinally *outer = &f->finallies[f->nfinallies - 1];
+            emit(f, "store i32 2, ptr %s, align 4", outer->reason);
+            br(f, outer->label);
+        } else {
+            char *rv = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", rv, f->retvalSlot);
+            ret(f, rv);
+        }
+
+        label_line(f, not_ret);
+        char *is_brk = tmp(f);
+        emit(f, "%s = icmp eq i32 %s, 3", is_brk, r);
+        char *brk_blk = label(f, "finbrk");
+        char *not_brk = label(f, "finnbrk");
+        cond_br(f, is_brk, brk_blk, not_brk);
+
+        label_line(f, brk_blk);
+        if (f->nfinallies > 0 &&
+            ctx.breakDepth - 1 < f->finallies[f->nfinallies - 1].breakDepth) {
+            FnFinally *outer = &f->finallies[f->nfinallies - 1];
+            emit(f, "store i32 3, ptr %s, align 4", outer->reason);
+            br(f, outer->label);
+        } else {
+            br(f, ctx.breakTarget ? ctx.breakTarget : after);
+        }
+
+        label_line(f, not_brk);
+        char *is_cnt = tmp(f);
+        emit(f, "%s = icmp eq i32 %s, 4", is_cnt, r);
+        char *cnt_blk = label(f, "fincnt");
+        char *norm_blk = label(f, "finnorm");
+        cond_br(f, is_cnt, cnt_blk, norm_blk);
+
+        label_line(f, cnt_blk);
+        if (f->nfinallies > 0 &&
+            ctx.continueDepth - 1 < f->finallies[f->nfinallies - 1].continueDepth) {
+            FnFinally *outer = &f->finallies[f->nfinallies - 1];
+            emit(f, "store i32 4, ptr %s, align 4", outer->reason);
+            br(f, outer->label);
+        } else {
+            br(f, ctx.continueTarget ? ctx.continueTarget : after);
+        }
+
+        label_line(f, norm_blk);
+    }
+    br(f, after);
+    label_line(f, after);
 }
 
 static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
@@ -1256,16 +1624,57 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
         case N_RETURN:
             if (st->as.ret.arg) {
                 Val v = emit_expr(g, f, st->as.ret.arg);
-                ret(f, box(f, v));
+                if (f->nfinallies > 0) {
+                    // A return inside try/finally: run the finally first, then
+                    // resume the return (see emit_try).
+                    FnFinally *fin = &f->finallies[f->nfinallies - 1];
+                    emit(f, "store i64 %s, ptr %s, align 8", box(f, v), f->retvalSlot);
+                    emit(f, "store i32 2, ptr %s, align 4", fin->reason);
+                    br(f, fin->label);
+                } else {
+                    ret(f, box(f, v));
+                }
             } else {
-                ret(f, u64s(V_UNDEF));
+                if (f->nfinallies > 0) {
+                    FnFinally *fin = &f->finallies[f->nfinallies - 1];
+                    emit(f, "store i64 %s, ptr %s, align 8", u64s(V_UNDEF),
+                         f->retvalSlot);
+                    emit(f, "store i32 2, ptr %s, align 4", fin->reason);
+                    br(f, fin->label);
+                } else {
+                    ret(f, u64s(V_UNDEF));
+                }
             }
             return;
-        case N_BREAK:
+        case N_BREAK: {
+            FnFinally *fin = f->nfinallies > 0 ? &f->finallies[f->nfinallies - 1] : NULL;
+            if (fin && f->breakLabels.len == fin->breakDepth) {
+                emit(f, "store i32 3, ptr %s, align 4", fin->reason);
+                br(f, fin->label);
+                return;
+            }
             br(f, f->breakLabels.data[f->breakLabels.len - 1]);
             return;
-        case N_CONTINUE:
+        }
+        case N_CONTINUE: {
+            FnFinally *fin = f->nfinallies > 0 ? &f->finallies[f->nfinallies - 1] : NULL;
+            if (fin && f->continueLabels.len == fin->continueDepth) {
+                emit(f, "store i32 4, ptr %s, align 4", fin->reason);
+                br(f, fin->label);
+                return;
+            }
             br(f, f->continueLabels.data[f->continueLabels.len - 1]);
+            return;
+        }
+        case N_THROW: {
+            Val v = emit_expr(g, f, st->as.throwStmt.arg);
+            emit(f, "store i64 %s, ptr @tandem_exception_value, align 8", box(f, v));
+            emit(f, "store i32 1, ptr @tandem_exception_flag, align 4");
+            emit_unwind(g, f);
+            return;
+        }
+        case N_TRY:
+            emit_try(g, f, st);
             return;
         default:
             return;
@@ -1898,6 +2307,14 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
     char *obj = box(f, obj_val);
     switch (e->as.member.memberKind) {
         case MK_LENGTH: {
+            if (e->as.member.lengthOf == 1) {
+                // Strings count code points, not bytes.
+                declare(g, "tandem_str_cp_length", "double (i64)");
+                char *out = tmp(f);
+                emit(f, "%s = call double @tandem_str_cp_length(i64 %s)", out, obj);
+                Val v = {out, REP_DOUBLE};
+                return v;
+            }
             char *ptr = tmp(f);
             emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, obj));
             char *slot = tmp(f);
@@ -1922,12 +2339,18 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
         }
         case MK_STATIC_FIELD: {
             // The slot belongs to the class that declares the field, which is
-            // not necessarily the class it was read through.
-            Val owner = read_sym(g, f, e->as.member.owner->sym);
+            // not necessarily the class it was read through. Inside the class
+            // itself `this` already is the class object; elsewhere the class
+            // symbol is read (a global cell at module level, a captured cell
+            // inside a function).
+            char *owner_val =
+                e->as.member.object->kind == N_THIS
+                    ? obj
+                    : box(f, read_sym(g, f, e->as.member.owner->sym));
             declare(g, "tandem_class_static_get", "i64 (i64, i32)");
             char *v = tmp(f);
             emit(f, "%s = call i64 @tandem_class_static_get(i64 %s, i32 %d)", v,
-                 box(f, owner), e->as.member.fieldIndex);
+                 owner_val, e->as.member.fieldIndex);
             Val out = {v, REP_I64};
             return out;
         }
@@ -1997,10 +2420,13 @@ static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line
             return;
         }
         case MK_STATIC_FIELD: {
-            Val owner = read_sym(g, f, target->as.member.owner->sym);
+            char *owner_val =
+                target->as.member.object->kind == N_THIS
+                    ? obj
+                    : box(f, read_sym(g, f, target->as.member.owner->sym));
             declare(g, "tandem_class_static_set", "void (i64, i32, i64)");
             emit(f, "call void @tandem_class_static_set(i64 %s, i32 %d, i64 %s)",
-                 box(f, owner), target->as.member.fieldIndex, box(f, value));
+                 owner_val, target->as.member.fieldIndex, box(f, value));
             return;
         }
         case MK_SETTER: {
@@ -2464,6 +2890,51 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             Val v = {string_value(g, f, e->as.str.value, e->as.str.len), REP_I64};
             return v;
         }
+        case N_TEMPLATE: {
+            // Concatenate the chunks, converting every interpolation with the
+            // same String() semantics a value would get from `"" + v`.
+            NodeVec *parts = &e->as.templateLit.parts;
+            Val acc = {NULL, REP_I64};
+            for (int i = 0; i < parts->len; i++) {
+                Node *part = parts->data[i];
+                Val pv;
+                if (part->kind == N_STR) {
+                    pv.reg = string_value(g, f, part->as.str.value, part->as.str.len);
+                    pv.rep = REP_I64;
+                } else {
+                    Val raw = emit_expr(g, f, part);
+                    declare(g, "tandem_str_from_value", "i64 (i64)");
+                    char *out = tmp(f);
+                    emit(f, "%s = call i64 @tandem_str_from_value(i64 %s)", out,
+                         box(f, raw));
+                    pv.reg = out;
+                    pv.rep = REP_I64;
+                }
+                if (!acc.reg) {
+                    acc = pv;
+                } else {
+                    declare(g, "tandem_str_concat", "i64 (i64, i64)");
+                    char *out = tmp(f);
+                    emit(f, "%s = call i64 @tandem_str_concat(i64 %s, i64 %s)", out,
+                         acc.reg, pv.reg);
+                    acc.reg = out;
+                }
+            }
+            return acc;
+        }
+        case N_OBJECT: {
+            declare(g, "tandem_objmap_new", "i64 ()");
+            char *obj = tmp(f);
+            emit(f, "%s = call i64 @tandem_objmap_new()", obj);
+            declare(g, "tandem_objmap_set", "void (i64, ptr, i64)");
+            for (int i = 0; i < e->as.objectLit.values.len; i++) {
+                Val v = emit_expr(g, f, e->as.objectLit.values.data[i]);
+                emit(f, "call void @tandem_objmap_set(i64 %s, ptr @%s, i64 %s)", obj,
+                     msg_const(g, e->as.objectLit.keys.data[i]), box(f, v));
+            }
+            Val out = {obj, REP_I64};
+            return out;
+        }
         case N_BOOL: {
             Val v = {u64s(e->as.boolean.value ? V_TRUE : V_FALSE), REP_I64};
             return v;
@@ -2496,8 +2967,11 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             return make_closure(g, f, e->as.fnExpr.fn);
         case N_ARRAY:
             return emit_array(g, f, e);
-        case N_CALL:
-            return emit_call(g, f, e);
+        case N_CALL: {
+            Val v = emit_call(g, f, e);
+            emit_exception_check(g, f);
+            return v;
+        }
         case N_MEMBER:
             return emit_member(g, f, e);
         case N_INDEX: {
@@ -2568,6 +3042,8 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             char *v = tmp(f);
             emit(f, "%s = call i64 @tandem_await(i64 %s, i32 %d, i32 %d)", v,
                  box(f, arg), e->line, e->col);
+            // A rejected promise resumes the coroutine as an exception.
+            emit_exception_check(g, f);
             Val out = {v, REP_I64};
             return out;
         }
@@ -2617,12 +3093,15 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
                 declare(g, "tandem_inst_new", "i64 (i64)");
                 char *inst = tmp(f);
                 emit(f, "%s = call i64 @tandem_inst_new(i64 %s)", inst, c);
-                if (!cls->parent) {
-                    char *r = tmp(f);
-                    emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 0, %s)", r,
-                         cls->fieldInitFn->info->id, inst, undef6());
-                }
+                // The root class's field initialisers run first; each `super()`
+                // then runs one more level's (see N_SUPER_CALL).
+                ClassDecl *root = cls;
+                while (root->parent) root = root->parent;
+                char *r = tmp(f);
+                emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 0, %s)", r,
+                     root->fieldInitFn->info->id, inst, undef6());
                 emit_direct_call(g, f, cls->ctorFn, inst, &e->as.newExpr.args, true);
+                emit_exception_check(g, f);
                 Val out = {inst, REP_I64};
                 return out;
             }
@@ -2639,6 +3118,7 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             char *v = tmp(f);
             emit(f, "%s = call i64 @tandem_new(i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)", v,
                  callee, argv.argc, argv.ptr, e->line, e->col);
+            emit_exception_check(g, f);
             Val out = {v, REP_I64};
             return out;
         }
@@ -2657,11 +3137,13 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
                 emit(f,
                      "call void @tandem_super_call(i64 %%self, i64 %s, i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)",
                      box(f, pv), box(f, cv), argv.argc, argv.ptr, e->line, e->col);
+                emit_exception_check(g, f);
                 Val out = {u64s(V_UNDEF), REP_I64};
                 return out;
             }
             emit_direct_call(g, f, e->as.superCall.target, "%self",
                              &e->as.superCall.args, true);
+            emit_exception_check(g, f);
             // The parent constructor has run: this class's fields follow.
             char *r = tmp(f);
             emit(f, "%s = call i64 @t_fn_%d(i64 %%self, i32 0, %s)", r,
@@ -2735,6 +3217,7 @@ static const char *signature_types(FnNode *fn) {
 // Emits every function and records every global. Nothing is written yet.
 static void build_module(IRGen *g, Analyzed *a) {
     g->a = a;
+    g->hasExceptions = a->hasThrow;
     strmap_init(&g->messageIndex);
     buf_init(&g->globals);
     Program *prog = a->prog;
@@ -2819,6 +3302,7 @@ static void build_module(IRGen *g, Analyzed *a) {
     }
 
     int nclasses = prog->nextClassId;
+    declare_exception_globals(g);
     Buf refs;
     buf_init(&refs);
     buf_str(&refs, "[");

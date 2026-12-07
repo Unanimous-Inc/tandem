@@ -121,7 +121,12 @@ extern const char *g_err_file;
 
 // The front end is recursive, so a pathologically nested input would
 // otherwise run out of C stack. Real code nests far less than this.
-#define TANDEM_MAX_DEPTH 1000
+#ifndef TANDEM_MAX_DEPTH
+// Overridable at build time (-DTANDEM_MAX_DEPTH=...). The default is far
+// beyond real code while staying inside an ordinary 8 MiB C stack: 30,000
+// levels of parenthesised expressions were verified to compile and run.
+#define TANDEM_MAX_DEPTH 32768
+#endif
 
 extern int g_depth;
 

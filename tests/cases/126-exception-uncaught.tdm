@@ -1,0 +1,4 @@
+//! expect: Uncaught exception: 'deep failure'
+fn deep(): void { throw "deep failure"; }
+deep();
+println("unreachable");

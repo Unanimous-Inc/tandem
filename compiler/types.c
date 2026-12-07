@@ -86,6 +86,44 @@ Ty *ty_class(ClassDecl *cls) {
     return cls->ty;
 }
 
+// An object literal's type: its exact shape. Keys are sorted so structural
+// equality is a linear comparison; a duplicate key keeps the last value, which
+// matches the literal's run-time behaviour (the later property wins).
+Ty *ty_object(char **keys, Ty **vals, int n) {
+    char **ks = n ? (char **)arena_alloc(sizeof(char *) * (size_t)n) : NULL;
+    Ty **vs = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
+    for (int i = 0; i < n; i++) {
+        int j = i;
+        while (j > 0 && strcmp(ks[j - 1], keys[i]) > 0) {
+            ks[j] = ks[j - 1];
+            vs[j] = vs[j - 1];
+            j--;
+        }
+        ks[j] = keys[i];
+        vs[j] = vals[i];
+    }
+    int out = 0;
+    for (int i = 0; i < n; i++) {
+        if (i + 1 < n && strcmp(ks[i], ks[i + 1]) == 0) continue; // keep the last
+        ks[out] = ks[i];
+        vs[out] = vs[i];
+        out++;
+    }
+    Ty *t = ty_new(TY_OBJECT);
+    t->objKeys = ks;
+    t->objVals = vs;
+    t->nobj = out;
+    return t;
+}
+
+Ty *obj_field(Ty *obj, const char *key) {
+    if (!obj || obj->k != TY_OBJECT) return NULL;
+    for (int i = 0; i < obj->nobj; i++) {
+        if (strcmp(obj->objKeys[i], key) == 0) return obj->objVals[i];
+    }
+    return NULL;
+}
+
 Ty *ty_interface(IfaceDecl *iface) {
     if (!iface->ty) {
         iface->ty = ty_new(TY_INTERFACE);
@@ -133,6 +171,14 @@ bool ty_same(Ty *a, Ty *b) {
             return a->cls == b->cls;
         case TY_INTERFACE:
             return a->iface == b->iface;
+        case TY_OBJECT: {
+            if (a->nobj != b->nobj) return false;
+            for (int i = 0; i < a->nobj; i++) {
+                if (strcmp(a->objKeys[i], b->objKeys[i]) != 0) return false;
+                if (!ty_same(a->objVals[i], b->objVals[i])) return false;
+            }
+            return true;
+        }
         default:
             return true;
     }
@@ -177,8 +223,68 @@ Ty *ty_join(Ty *a, Ty *b) {
     if (a->k == TY_UNKNOWN || b->k == TY_UNKNOWN) return T_unknown;
     if (a->k == TY_NEVER) return b;
     if (b->k == TY_NEVER) return a;
+    if (a->k == TY_OBJECT && b->k == TY_OBJECT) {
+        // The same shape joins field by field; different shapes only share
+        // "some object", the type every object satisfies.
+        if (a->nobj == 0 || b->nobj == 0) return T_object;
+        if (a->nobj != b->nobj) return T_object;
+        Ty **vals = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)a->nobj);
+        for (int i = 0; i < a->nobj; i++) {
+            if (strcmp(a->objKeys[i], b->objKeys[i]) != 0) return T_object;
+            vals[i] = ty_join(a->objVals[i], b->objVals[i]);
+        }
+        return ty_object(a->objKeys, vals, a->nobj);
+    }
     Ty *options[2] = {a, b};
     return ty_union(options, 2);
+}
+
+// Is every value of type `a` usable where `b` is expected? A permissive check:
+// unknown on either side is accepted, since neither proves anything.
+bool ty_is_subtype(Ty *a, Ty *b) {
+    if (!a || !b) return true;
+    if (a->k == TY_NEVER) return true;
+    if (a->k == TY_UNKNOWN || b->k == TY_UNKNOWN) return true;
+    if (a->k == TY_UNION) {
+        for (int i = 0; i < a->noptions; i++) {
+            if (!ty_is_subtype(a->options[i], b)) return false;
+        }
+        return true;
+    }
+    if (b->k == TY_UNION) {
+        for (int i = 0; i < b->noptions; i++) {
+            if (ty_is_subtype(a, b->options[i])) return true;
+        }
+        return false;
+    }
+    if (a->k == TY_CLASS && b->k == TY_INTERFACE)
+        return class_implements(a->cls, b->iface);
+    if (a->k != b->k) return false;
+    switch (a->k) {
+        case TY_ARRAY:
+        case TY_PROMISE:
+            return ty_is_subtype(a->elem, b->elem);
+        case TY_FN:
+            if (a->nparams != b->nparams) return false;
+            for (int i = 0; i < a->nparams; i++) {
+                if (a->params[i] && b->params[i] &&
+                    !ty_is_subtype(b->params[i], a->params[i]))
+                    return false;
+            }
+            return ty_is_subtype(a->ret, b->ret);
+        case TY_CLASS:
+            return class_is_subclass(a->cls, b->cls);
+        case TY_INTERFACE:
+            return a->iface == b->iface;
+        case TY_OBJECT:
+            for (int i = 0; i < b->nobj; i++) {
+                Ty *have = obj_field(a, b->objKeys[i]);
+                if (!have || !ty_is_subtype(have, b->objVals[i])) return false;
+            }
+            return true;
+        default:
+            return true;
+    }
 }
 
 const char *ty_name(Ty *t) {
@@ -194,7 +300,22 @@ const char *ty_name(Ty *t) {
         case TY_FN: return "function";
         case TY_COROUTINE: return "coroutine";
         case TY_PROMISE: return "promise";
-        case TY_OBJECT: return "object";
+        case TY_OBJECT: {
+            if (t->nobj == 0) return "object";
+            Buf b;
+            buf_init(&b);
+            buf_char(&b, '{');
+            for (int i = 0; i < t->nobj; i++) {
+                if (i) buf_str(&b, ", ");
+                buf_str(&b, t->objKeys[i]);
+                buf_str(&b, ": ");
+                buf_str(&b, ty_name(t->objVals[i]));
+            }
+            buf_char(&b, '}');
+            char *out = arena_strdup(b.data ? b.data : "");
+            free(b.data);
+            return out;
+        }
         case TY_CLASS: return t->cls->name;
         case TY_INTERFACE: return t->iface->name;
         case TY_UNION: {

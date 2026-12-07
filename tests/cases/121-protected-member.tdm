@@ -1,0 +1,4 @@
+//! expect: 'owner' is protected in class 'Account'
+class Account { protected owner: string = "x"; }
+const a = new Account();
+a.owner;

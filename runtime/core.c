@@ -324,6 +324,14 @@ Value tandem_str_from_value(Value v) {
             }
             case T_INST:
                 return tandem_str_from_instance(v);
+            case T_OBJMAP: {
+                char *buf = NULL;
+                size_t len = 0, cap = 0;
+                tandem_format(v, &buf, &len, &cap, false);
+                Value s = tandem_str_new(buf ? buf : "", len);
+                free(buf);
+                return s;
+            }
             default:
                 return tandem_str_new("[object Object]", 15);
         }
@@ -362,22 +370,135 @@ int tandem_str_cmp(Value a, Value b) {
     return x->len < y->len ? -1 : 1;
 }
 
+// ---- UTF-8 ---------------------------------------------------------------
+// Strings are UTF-8 bytes. Length, indexing and the position-taking methods
+// count code points; an invalid byte counts as one code point of its own, so
+// every byte string has a well-defined length. Byte offsets stay available
+// through byteLength() and the byte-based matching methods.
+
+// The length in bytes of the UTF-8 sequence starting at i (1 for a bad byte).
+static size_t utf8_len_at(const char *s, size_t len, size_t i) {
+    unsigned char c = (unsigned char)s[i];
+    size_t n = 1;
+    if (c >= 0xC2 && c <= 0xDF) n = 2;
+    else if (c >= 0xE0 && c <= 0xEF) n = 3;
+    else if (c >= 0xF0 && c <= 0xF4) n = 4;
+    if (i + n > len) return 1;
+    for (size_t k = 1; k < n; k++) {
+        if (((unsigned char)s[i + k] & 0xC0) != 0x80) return 1;
+    }
+    return n;
+}
+
+// Decodes the code point at byte i; *n gets the sequence's byte length.
+static uint32_t utf8_decode_at(const char *s, size_t len, size_t i, size_t *n) {
+    size_t l = utf8_len_at(s, len, i);
+    *n = l;
+    unsigned char c = (unsigned char)s[i];
+    if (l == 1) return c;
+    uint32_t cp = c & (l == 2 ? 0x1Fu : l == 3 ? 0x0Fu : 0x07u);
+    for (size_t k = 1; k < l; k++)
+        cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3Fu);
+    return cp;
+}
+
+// Encodes cp into out (at least 4 bytes); returns the byte length.
+static size_t utf8_encode(uint32_t cp, char *out) {
+    if (cp < 0x80) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | (cp >> 18));
+    out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+// The byte offset of code point `index`, or len when it is past the end.
+static size_t cp_to_byte(const Str *s, double index) {
+    if (index <= 0) return 0;
+    size_t want = (size_t)index, n = 0, i = 0;
+    while (i < s->len && n < want) {
+        i += utf8_len_at(s->data, s->len, i);
+        n++;
+    }
+    return i;
+}
+
+double tandem_str_cp_length(Value v) {
+    Str *s = as_str(v);
+    double n = 0;
+    for (size_t i = 0; i < s->len;) {
+        i += utf8_len_at(s->data, s->len, i);
+        n++;
+    }
+    return n;
+}
+
+// The code point at a code-point index, or NAN when out of range.
+double tandem_str_cp_at(Value v, double index) {
+    Str *s = as_str(v);
+    if (index < 0) return NAN;
+    size_t i = cp_to_byte(s, index);
+    if (i >= s->len) return NAN;
+    size_t n;
+    return (double)utf8_decode_at(s->data, s->len, i, &n);
+}
+
+// The number of code points before byte offset `at`.
+static double byte_to_cp(const Str *s, size_t at) {
+    double n = 0;
+    for (size_t i = 0; i < at && i < s->len; n++)
+        i += utf8_len_at(s->data, s->len, i);
+    return n;
+}
+
+static Value str_new_cp(uint32_t cp) {
+    char buf[4];
+    size_t n = utf8_encode(cp, buf);
+    return tandem_str_new(buf, n);
+}
+
+static Value ascii_char(unsigned char ch) {
+    if (!char_cache_ready) {
+        for (int k = 0; k < 128; k++) {
+            char buf[2] = {(char)k, 0};
+            char_cache[k] = tandem_str_new(buf, 1);
+        }
+        char_cache_ready = true;
+    }
+    return char_cache[ch];
+}
+
 Value tandem_str_char(Value s, double index) {
     Str *str = as_str(s);
-    if (index < 0 || index >= (double)str->len) return V_UNDEF;
-    size_t i = (size_t)index;
+    if (index < 0) return V_UNDEF;
+    size_t i = cp_to_byte(str, index);
+    if (i >= str->len) return V_UNDEF;
+    size_t n = utf8_len_at(str->data, str->len, i);
     unsigned char ch = (unsigned char)str->data[i];
-    if (ch < 128) {
-        if (!char_cache_ready) {
-            for (int k = 0; k < 128; k++) {
-                char buf[2] = {(char)k, 0};
-                char_cache[k] = tandem_str_new(buf, 1);
-            }
-            char_cache_ready = true;
-        }
-        return char_cache[ch];
-    }
-    return tandem_str_new(str->data + i, 1);
+    if (n == 1 && ch < 128) return ascii_char(ch);
+    return tandem_str_new(str->data + i, n);
+}
+
+// Decodes one code point at *i and advances *i past it.
+uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i) {
+    size_t n;
+    uint32_t cp = utf8_decode_at(s, len, *i, &n);
+    *i += n;
+    return cp;
 }
 
 // ---- arrays -------------------------------------------------------------
@@ -759,9 +880,13 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
                  obj == V_NULL ? "null" : "undefined");
         fail_here(buf, line, col);
     }
-    if (!is_num(index))
+    if (!is_num(index)) {
+        // Plain objects are keyed by strings.
+        if (is_objmap(obj) && is_str(index))
+            return tandem_objmap_get(obj, as_str(index)->data, line, col);
         tandem_panic_value("Type error: expected a number for an index but got ",
                            index, "", line, col);
+    }
     if (is_arr(obj)) return tandem_array_get(obj, to_double(index));
     if (is_str(obj)) return tandem_str_char(obj, to_double(index));
     tandem_panic_value("Type error: cannot index ", obj, "", line, col);
@@ -770,6 +895,10 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
 
 void tandem_index_set(Value obj, Value index, Value v, int line, int col) {
     if (is_str(obj)) fail_here("Cannot assign to a character of a string", line, col);
+    if (is_objmap(obj) && is_str(index)) {
+        tandem_objmap_set(obj, as_str(index)->data, v);
+        return;
+    }
     if (!is_arr(obj)) {
         char buf[128];
         snprintf(buf, sizeof buf, "Type error: cannot assign to an index of %s",
@@ -798,7 +927,10 @@ static const MethodName str_methods[] = {
     {"padStart", M_STR_PADSTART}, {"padEnd", M_STR_PADEND},
     {"trimStart", M_STR_TRIMSTART}, {"trimEnd", M_STR_TRIMEND},
     {"lastIndexOf", M_STR_LASTINDEXOF}, {"toString", M_STR_TOSTRING},
-    {"replaceAll", M_STR_REPLACEALL}, {NULL, 0},
+    {"replaceAll", M_STR_REPLACEALL},
+    {"byteLength", M_STR_BYTELENGTH}, {"codePoints", M_STR_CODEPOINTS},
+    {"codePointAt", M_STR_CODEPOINTAT}, {"graphemes", M_STR_GRAPHEMES},
+    {NULL, 0},
 };
 
 static const MethodName num_methods[] = {
@@ -904,6 +1036,7 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
         fail_here(buf, line, col);
     }
     if (is_inst(obj) || is_class(obj)) return tandem_obj_get(obj, name, line, col);
+    if (is_objmap(obj)) return tandem_objmap_get(obj, name, line, col);
     if (obj == HOST_TERMINAL) return tandem_terminal_prop(name, line, col);
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
@@ -934,6 +1067,10 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col) 
     }
     if (is_inst(obj) || is_class(obj)) {
         tandem_obj_set(obj, name, v, line, col);
+        return;
+    }
+    if (is_objmap(obj)) {
+        tandem_objmap_set(obj, name, v);
         return;
     }
     char buf[200];
@@ -975,11 +1112,16 @@ Value tandem_iter_step(Value iter) {
         }
         case 1: {
             Str *s = as_str(it->src);
-            if (it->index >= (double)s->len) {
+            size_t i = (size_t)it->index;
+            if (i >= s->len) {
                 it->done = 1;
                 return V_UNDEF;
             }
-            return tandem_str_char(it->src, it->index++);
+            size_t n = utf8_len_at(s->data, s->len, i);
+            it->index += (double)n;
+            unsigned char ch = (unsigned char)s->data[i];
+            if (n == 1 && ch < 128) return ascii_char(ch);
+            return tandem_str_new(s->data + i, n);
         }
         case 2: {
             // Stepping a coroutine used to allocate a Result object per
@@ -1178,6 +1320,22 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
         case T_INST:
             tandem_format_instance(v, out, len, cap, quoted_strings);
             return;
+        case T_OBJMAP: {
+            ObjMap *m = (ObjMap *)o;
+            if (m->len == 0) {
+                tandem_buf_str(out, len, cap, "{}");
+                return;
+            }
+            tandem_buf_str(out, len, cap, "{ ");
+            for (uint32_t i = 0; i < m->len; i++) {
+                if (i) tandem_buf_str(out, len, cap, ", ");
+                tandem_buf_str(out, len, cap, m->keys[i]);
+                tandem_buf_str(out, len, cap, ": ");
+                tandem_format(m->vals[i], out, len, cap, true);
+            }
+            tandem_buf_str(out, len, cap, " }");
+            return;
+        }
         case T_CORO:
             tandem_buf_str(out, len, cap, "Coroutine {}");
             return;
@@ -1300,4 +1458,30 @@ void tandem_init(void) {
     setvbuf(stdout, out_buffer, isatty(1) ? _IOLBF : _IOFBF, sizeof out_buffer);
     check_layout();
     tandem_coro_init();
+}
+
+// ---- exceptions ----------------------------------------------------------
+// The pending exception lives in two globals the compiler emits; these
+// helpers are for runtime code that raises, parks or clears it.
+
+void tandem_throw(Value v) {
+    tandem_exception_value = v;
+    tandem_exception_flag = 1;
+}
+
+Value tandem_exception_take(void) {
+    tandem_exception_flag = 0;
+    Value v = tandem_exception_value;
+    tandem_exception_value = V_UNDEF;
+    return v;
+}
+
+void tandem_uncaught(void) {
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    tandem_format(tandem_exception_value, &buf, &len, &cap, true);
+    fprintf(stderr, "Uncaught exception: %s\n", buf ? buf : "undefined");
+    fflush(stderr);
+    free(buf);
+    exit(1);
 }

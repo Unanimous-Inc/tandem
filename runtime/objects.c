@@ -56,7 +56,9 @@ static Value find_method(Value cls, const char *name, int kind) {
 
 static int find_field(Value cls, const char *name) {
     Class *k = as_class(cls);
-    for (uint32_t i = 0; i < k->nfields; i++) {
+    // Fields are stored base class first, so a shadowed name appears more than
+    // once: scan from the end to find the most derived one.
+    for (uint32_t i = k->nfields; i-- > 0;) {
         if (strcmp(k->fields[i], name) == 0) return (int)i;
     }
     return -1;
@@ -267,7 +269,11 @@ static void run_field_init(Value self, Class *c, int line, int col) {
 Value tandem_new(Value cls, int argc, Value *argv, int line, int col) {
     Value inst = tandem_inst_new(cls);
     Class *c = as_class(cls);
-    if (c->parent == V_UNDEF) run_field_init(inst, c, line, col);
+    // The root class's field initialisers run first; each parent constructor
+    // runs one more level's through tandem_super_call.
+    Class *root = c;
+    while (is_class(root->parent)) root = as_class(root->parent);
+    run_field_init(inst, root, line, col);
     if (c->ctor == V_UNDEF)
         tandem_panic("Type error: this class has no constructor", line, col);
     tandem_invoke(inst, c->ctor, argc, argv, line, col);
@@ -303,6 +309,29 @@ static Value mbound_new(Value recv, Value fn) {
     b->recv = recv;
     b->fn = fn;
     return ptr_value(b);
+}
+
+// The closure a method was defined as. A method's `self` is its receiver (the
+// instance, or the class for statics), so the captured cells cannot be read
+// from it; they live in the method closure stored in the class's table. This
+// is only called by the prologue of methods that actually capture something.
+Value tandem_method_closure(Value self, const char *name) {
+    Value cls = is_inst(self) ? as_inst(self)->klass : self;
+    if (!is_class(cls)) return V_UNDEF;
+    for (Value c = cls; is_class(c); c = as_class(c)->parent) {
+        Class *k = as_class(c);
+        for (uint32_t i = 0; i < k->nmethods; i++) {
+            if (strcmp(k->methods[i].name, name) == 0) return k->methods[i].fn;
+        }
+    }
+    // Constructors and field initialisers are not in the method table.
+    for (Value c = cls; is_class(c); c = as_class(c)->parent) {
+        Class *k = as_class(c);
+        if (strcmp(name, "constructor") == 0 && k->ctor != V_UNDEF) return k->ctor;
+        if (strcmp(name, "__fieldinit") == 0 && k->fieldInit != V_UNDEF)
+            return k->fieldInit;
+    }
+    return V_UNDEF;
 }
 
 Value tandem_obj_get(Value obj, const char *name, int line, int col) {
@@ -379,6 +408,10 @@ Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int li
                                argc, argv, line, col);
         fail_member("static method", name, obj, line, col);
         return V_UNDEF;
+    }
+    if (is_objmap(obj)) {
+        Value fn = tandem_objmap_get(obj, name, line, col);
+        return tandem_call(fn, argc, argv, line, col);
     }
     int id = tandem_method_id(obj, name);
     if (id) return tandem_method_call((uint32_t)id, obj, argc, argv, line, col);
@@ -465,4 +498,69 @@ Value tandem_str_from_instance(Value v) {
     Value out = tandem_str_new(buf ? buf : "", len);
     free(buf);
     return out;
+}
+
+// ---- plain object maps ---------------------------------------------------
+// Object literals and JSON.parse produce these: an insertion-ordered,
+// string-keyed map. Like everything else in the runtime they live in the
+// arena, so the storage is allocated, never freed.
+
+Value tandem_objmap_new(void) {
+    ObjMap *o = (ObjMap *)tandem_alloc(sizeof(ObjMap));
+    o->h.tag = T_OBJMAP;
+    o->h.size = sizeof(ObjMap);
+    o->len = 0;
+    o->cap = 0;
+    o->keys = NULL;
+    o->vals = NULL;
+    return ptr_value(o);
+}
+
+static int objmap_find(const ObjMap *o, const char *key) {
+    for (uint32_t i = 0; i < o->len; i++) {
+        if (strcmp(o->keys[i], key) == 0) return (int)i;
+    }
+    return -1;
+}
+
+bool tandem_objmap_has(Value obj, const char *key) {
+    return is_objmap(obj) && objmap_find((ObjMap *)to_ptr(obj), key) >= 0;
+}
+
+void tandem_objmap_set(Value obj, const char *key, Value v) {
+    ObjMap *o = (ObjMap *)to_ptr(obj);
+    int at = objmap_find(o, key);
+    if (at >= 0) {
+        o->vals[at] = v;
+        return;
+    }
+    if (o->len == o->cap) {
+        uint32_t cap = o->cap ? o->cap * 2 : 4;
+        char **keys = (char **)tandem_alloc(sizeof(char *) * cap);
+        Value *vals = (Value *)tandem_alloc(sizeof(Value) * cap);
+        for (uint32_t i = 0; i < o->len; i++) {
+            keys[i] = o->keys[i];
+            vals[i] = o->vals[i];
+        }
+        o->keys = keys;
+        o->vals = vals;
+        o->cap = cap;
+    }
+    size_t n = strlen(key) + 1;
+    char *copy = (char *)tandem_alloc(n);
+    memcpy(copy, key, n);
+    o->keys[o->len] = copy;
+    o->vals[o->len] = v;
+    o->len++;
+}
+
+Value tandem_objmap_get(Value obj, const char *key, int line, int col) {
+    ObjMap *o = (ObjMap *)to_ptr(obj);
+    int at = objmap_find(o, key);
+    if (at < 0) {
+        char buf[200];
+        snprintf(buf, sizeof buf, "Type error: object has no property '%s'", key);
+        tandem_panic(buf, line, col);
+    }
+    return o->vals[at];
 }

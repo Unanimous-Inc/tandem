@@ -47,6 +47,8 @@ enum {
 // runtime/tandem.h.
 enum {
     CG_M_ARR_PUSH = 24,
+    CG_M_ARR_UNSHIFT = 27,
+    CG_M_ARR_FILL = 44,
 };
 
 typedef enum {

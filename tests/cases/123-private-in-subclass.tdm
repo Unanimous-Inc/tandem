@@ -1,0 +1,4 @@
+//! expect: 'secret' is private to class 'Account'
+class Account { private secret(): number { return 1; } }
+class Sub extends Account { peek(): number { return this.secret(); } }
+new Sub().peek();

@@ -405,6 +405,7 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     c->resume_error = 0;
     c->result = V_UNDEF;
     c->promise = NULL;
+    c->next_promise = NULL;
     c->resumer = NULL;
     c->next = NULL;
 
@@ -452,7 +453,25 @@ static void coro_entry(void) {
     }
     c->result = r;
     c->state = 2;
-    if (c->promise) tandem_promise_resolve(ptr_value(c->promise), r);
+    if (tandem_exception_flag) {
+        // The function left through an exception. An async function rejects
+        // its promise; a plain generator hands it to whoever resumed it.
+        Value ex = tandem_exception_take();
+        if (c->next_promise) {
+            tandem_promise_reject(ptr_value(c->next_promise), ex);
+            c->next_promise = NULL;
+        } else if (c->promise) {
+            tandem_promise_reject(ptr_value(c->promise), ex);
+        } else {
+            tandem_throw(ex);
+        }
+    } else if (c->next_promise) {
+        tandem_promise_resolve(ptr_value(c->next_promise),
+                               tandem_make_result(r, true));
+        c->next_promise = NULL;
+    } else if (c->promise) {
+        tandem_promise_resolve(ptr_value(c->promise), r);
+    }
     tandem_coro_switch(&c->sp,
                        c->resumer ? c->resumer->sp : tandem_scheduler_sp);
 }
@@ -508,12 +527,42 @@ static Value coro_resume(Coro *c, Value sent) {
     return tandem_make_result(v, done);
 }
 
+static bool coro_is_async_gen(Coro *c) {
+    Fn *f = as_fn(c->fn);
+    return (f->flags & FN_GEN) && (f->flags & FN_ASYNC);
+}
+
+// An async generator's next() hands back a promise for the next result and
+// schedules the body; the body runs when the caller suspends on it (`await`).
 Value tandem_coro_next(Value coro, Value v) {
-    return coro_resume((Coro *)to_ptr(coro), v);
+    Coro *c = (Coro *)to_ptr(coro);
+    if (coro_is_async_gen(c)) {
+        if (c->state == 2)
+            return tandem_promise_resolved(tandem_make_result(V_UNDEF, true));
+        if (c->next_promise)
+            return tandem_promise_rejected(tandem_str_new(
+                "Type error: async generator is already running", 48));
+        Value pv = tandem_promise_new();
+        c->next_promise = (Promise *)to_ptr(pv);
+        c->sent = v;
+        runnable_push(c);
+        return pv;
+    }
+    return coro_resume(c, v);
 }
 
 Value tandem_coro_return(Value coro, Value v) {
     Coro *c = (Coro *)to_ptr(coro);
+    if (coro_is_async_gen(c)) {
+        if (c->next_promise)
+            return tandem_promise_rejected(tandem_str_new(
+                "Type error: cannot return an async generator while it is running",
+                59));
+        c->state = 2;
+        c->result = v;
+        coro_free(c);
+        return tandem_promise_resolved(tandem_make_result(v, true));
+    }
     c->state = 2;
     c->result = v;
     coro_free(c);
@@ -541,6 +590,12 @@ Value tandem_coro_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 Value tandem_yield(Value v) {
     Coro *c = tandem_current_coro;
     if (!c) tandem_panic("'yield' outside a coroutine", 0, 0);
+    if (c->next_promise) {
+        // An async generator yields to its awaiting caller.
+        Promise *p = c->next_promise;
+        c->next_promise = NULL;
+        tandem_promise_resolve(ptr_value(p), tandem_make_result(v, false));
+    }
     c->resume_value = v;
     tandem_coro_switch(&c->sp,
                        c->resumer ? c->resumer->sp : tandem_scheduler_sp);
@@ -622,10 +677,9 @@ Value tandem_await(Value v, int line, int col) {
     tandem_coro_switch(&c->sp, tandem_scheduler_sp);
 
     if (c->resume_error) {
-        char buf[128];
-        snprintf(buf, sizeof buf, "Uncaught rejection: %s",
-                 as_str(tandem_str_from_value(c->resume_value))->data);
-        tandem_panic(buf, line, col);
+        // A rejected await is a catchable exception.
+        tandem_throw(c->resume_value);
+        return V_UNDEF;
     }
     return c->resume_value;
 }
@@ -645,6 +699,26 @@ void tandem_fail_in_coro(const char *message) {
                        c->resumer ? c->resumer->sp : tandem_scheduler_sp);
 }
 
+// ---- async iteration ----------------------------------------------------
+//
+// `for await` needs a promise for every step. An async generator gives one
+// directly; a synchronous iterable (array or string) wraps each item in an
+// already-resolved promise, so the loop has one shape either way.
+
+Value tandem_async_iter_begin(Value v, int line, int col) {
+    if (is_coro(v) && coro_is_async_gen((Coro *)to_ptr(v))) return v;
+    if (is_arr(v) || is_str(v)) return tandem_iter_begin(v, line, col);
+    tandem_panic_value("Type error: ", v, " is not async-iterable", line, col);
+    return V_UNDEF;
+}
+
+Value tandem_async_iter_next(Value state) {
+    if (is_coro(state)) return tandem_coro_next(state, V_UNDEF);
+    Value item = tandem_iter_step(state);
+    bool done = tandem_iter_done(state);
+    return tandem_promise_resolved(tandem_make_result(item, done));
+}
+
 // ---- scheduler ----------------------------------------------------------
 
 static void resume_from_scheduler(Coro *c) {
@@ -654,6 +728,7 @@ static void resume_from_scheduler(Coro *c) {
     if (c->state == 0) c->state = 1;
     tandem_coro_switch(&tandem_scheduler_sp, c->sp);
     tandem_current_coro = NULL;
+    if (tandem_exception_flag) tandem_uncaught();
     if (c->state == 2) coro_free(c);
 }
 

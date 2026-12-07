@@ -1,0 +1,40 @@
+//! exit: 0
+class Account {
+  private balance: number = 0;
+  protected owner: string = "tandem";
+  private static count: number = 0;
+
+  private secret(): number { return this.balance; }
+  protected whisper(): string { return this.owner; }
+
+  public deposit(n: number): void {
+    this.balance += n;
+    Account.count++;
+  }
+  public getBalance(): number { return this.secret(); } // private from inside
+  public static getCount(): number { return Account.count; }
+  constructor(owner: string) { this.owner = owner; }
+}
+
+class Savings extends Account {
+  constructor(o: string) { super(o); }
+  // protected is reachable from a subclass ...
+  peek(): string { return this.whisper() + ":" + this.owner; }
+}
+
+const a = new Account("me");
+a.deposit(5);
+assert(a.getBalance() === 5);
+assert(Account.getCount() === 1);
+
+const s = new Savings("you");
+assert(s.peek() === "you:you");
+
+// private members are per class, not per instance: another instance of the
+// same class is fine.
+class Pair {
+  private v: number;
+  constructor(v: number) { this.v = v; }
+  sum(other: Pair): number { return this.v + other.v; }
+}
+assert(new Pair(2).sum(new Pair(3)) === 5);

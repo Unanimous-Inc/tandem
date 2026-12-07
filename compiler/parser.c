@@ -218,6 +218,11 @@ static Node *parse_do_while(Parser *p) {
 
 static Node *parse_for(Parser *p) {
     const Token *t = expect(p, TOK_KW, "for", "'for'");
+    bool is_await = false;
+    if (at_kw(p, "await")) {
+        is_await = true;
+        p->i++;
+    }
     expect(p, TOK_PUNC, "(", "'(' after 'for'");
 
     if (at_kw(p, "let") || at_kw(p, "const")) {
@@ -237,6 +242,7 @@ static Node *parse_for(Parser *p) {
             Node *body = parse_statement(p);
             Node *n = node(p, N_FOR_OF, t);
             n->as.forOf.isConst = is_const;
+            n->as.forOf.isAwait = is_await;
             n->as.forOf.name = arena_strdup(name_tok->text);
             n->as.forOf.ann = ann;
             n->as.forOf.iter = iter;
@@ -245,6 +251,7 @@ static Node *parse_for(Parser *p) {
         }
         p->i = save;
     }
+    if (is_await) parse_error(t, "'for await' requires the for-of form");
 
     Node *init = NULL;
     if (at_punc(p, ";")) {
@@ -279,6 +286,37 @@ static Node *parse_return(Parser *p) {
     expect_semi(p, "'return'");
     Node *n = node(p, N_RETURN, t);
     n->as.ret.arg = arg;
+    return n;
+}
+
+static Node *parse_throw(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "throw", "'throw'");
+    Node *n = node(p, N_THROW, t);
+    n->as.throwStmt.arg = parse_expression(p);
+    expect_semi(p, "'throw'");
+    return n;
+}
+
+static Node *parse_try(Parser *p) {
+    const Token *t = expect(p, TOK_KW, "try", "'try'");
+    Node *n = node(p, N_TRY, t);
+    n->as.tryStmt.body = parse_block(p);
+    if (at_kw(p, "catch")) {
+        p->i++;
+        if (at_punc(p, "(")) {
+            p->i++;
+            n->as.tryStmt.param =
+                arena_strdup(expect(p, TOK_NAME, NULL, "a catch parameter")->text);
+            expect(p, TOK_PUNC, ")", "')'");
+        }
+        n->as.tryStmt.handler = parse_block(p);
+    }
+    if (at_kw(p, "finally")) {
+        p->i++;
+        n->as.tryStmt.finalizer = parse_block(p);
+    }
+    if (!n->as.tryStmt.handler && !n->as.tryStmt.finalizer)
+        parse_error(cur(p, 0), "'try' must be followed by 'catch' or 'finally'");
     return n;
 }
 
@@ -357,35 +395,60 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
     const Token *t = cur(p, 0);
     bool is_static = false, is_abstract = false, is_async = false, is_gen = false;
     int kind = 0; // 0 method, 1 getter, 2 setter
+    Access access = ACCESS_PUBLIC;
 
-    // `static`, `abstract`, `get` and `set` are contextual: they only act as
-    // modifiers when a member name follows.
-    if (at_name(p, "static") && cur(p, 1)->type == TOK_NAME) {
-        is_static = true;
-        p->i++;
-    }
-    if (at_name(p, "abstract") && cur(p, 1)->type == TOK_NAME) {
-        is_abstract = true;
-        p->i++;
-    }
-    if (at_kw(p, "async") && cur(p, 1)->type == TOK_NAME) {
-        is_async = true;
-        p->i++;
-    }
-    if (at_op(p, "*") && cur(p, 1)->type == TOK_NAME) {
-        is_gen = true;
-        p->i++;
-    }
-    // `get name()` is a getter and `set name(v)` a setter; `get(k)` and
-    // `set(k)` are ordinary methods with that name.
-    if ((at_name(p, "get") || at_name(p, "set")) && cur(p, 1)->type == TOK_NAME &&
-        is_at(p, 2, TOK_PUNC, "(")) {
-        bool is_get = at_name(p, "get");
-        bool no_params = is_at(p, 3, TOK_PUNC, ")");
-        if (is_get == no_params) {
-            kind = is_get ? 1 : 2;
+    // `static`, `abstract`, `private`, `public`, `protected`, `get` and `set`
+    // are contextual: they only act as modifiers when a member name follows.
+    // They may appear in any order.
+    for (;;) {
+        if (at_name(p, "private") && cur(p, 1)->type == TOK_NAME) {
+            access = ACCESS_PRIVATE;
             p->i++;
+            continue;
         }
+        if (at_name(p, "public") && cur(p, 1)->type == TOK_NAME) {
+            access = ACCESS_PUBLIC;
+            p->i++;
+            continue;
+        }
+        if (at_name(p, "protected") && cur(p, 1)->type == TOK_NAME) {
+            access = ACCESS_PROTECTED;
+            p->i++;
+            continue;
+        }
+        if (at_name(p, "static") && cur(p, 1)->type == TOK_NAME) {
+            is_static = true;
+            p->i++;
+            continue;
+        }
+        if (at_name(p, "abstract") && cur(p, 1)->type == TOK_NAME) {
+            is_abstract = true;
+            p->i++;
+            continue;
+        }
+        if (at_kw(p, "async") && cur(p, 1)->type == TOK_NAME) {
+            is_async = true;
+            p->i++;
+            continue;
+        }
+        if (at_op(p, "*") && cur(p, 1)->type == TOK_NAME) {
+            is_gen = true;
+            p->i++;
+            continue;
+        }
+        // `get name()` is a getter and `set name(v)` a setter; `get(k)` and
+        // `set(k)` are ordinary methods with that name.
+        if (kind == 0 && !is_gen && (at_name(p, "get") || at_name(p, "set")) &&
+            cur(p, 1)->type == TOK_NAME && is_at(p, 2, TOK_PUNC, "(")) {
+            bool is_get = at_name(p, "get");
+            bool no_params = is_at(p, 3, TOK_PUNC, ")");
+            if (is_get == no_params) {
+                kind = is_get ? 1 : 2;
+                p->i++;
+                continue;
+            }
+        }
+        break;
     }
 
     const Token *name_tok = expect(p, TOK_NAME, NULL, "a member name");
@@ -403,6 +466,7 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
         fn->isCtor = is_ctor;
         fn->isGetter = kind == 1;
         fn->isSetter = kind == 2;
+        fn->access = access;
         if (kind == 1 || kind == 2) {
             // Accessors take no arguments (a setter takes exactly one).
             expect(p, TOK_PUNC, "(", "'('");
@@ -474,6 +538,7 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
     memset(field, 0, sizeof *field);
     field->name = name;
     field->isStatic = is_static;
+    field->access = access;
     field->line = t->line;
     field->col = t->col;
     if (at_punc(p, ":")) {
@@ -1202,6 +1267,39 @@ static FnNode *parse_fn_expr(Parser *p, bool is_async) {
     return fn;
 }
 
+static Node *parse_object_literal(Parser *p) {
+    const Token *t = expect(p, TOK_PUNC, "{", "'{'");
+    Node *n = node(p, N_OBJECT, t);
+    while (!at_punc(p, "}")) {
+        const Token *kt = cur(p, 0);
+        if (kt->type != TOK_NAME && kt->type != TOK_STR && kt->type != TOK_NUM)
+            parse_error(kt, "Expected a property name but found %s", tok_desc(kt));
+        char *key = kt->type == TOK_STR ? arena_strndup(kt->text, kt->len)
+                                      : arena_strdup(kt->text);
+        p->i++;
+        Node *value;
+        if (at_punc(p, ":")) {
+            p->i++;
+            value = parse_assign(p);
+        } else if (kt->type == TOK_NAME && (at_punc(p, ",") || at_punc(p, "}"))) {
+            // Shorthand: { x } means { x: x }.
+            value = node(p, N_NAME, kt);
+            value->as.name.value = key;
+        } else {
+            parse_error(cur(p, 0), "Expected ':' after property '%s'", key);
+        }
+        vec_push(n->as.objectLit.keys, key);
+        vec_push(n->as.objectLit.values, value);
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_PUNC, "}", "'}'");
+    return n;
+}
+
 static Node *parse_primary(Parser *p) {
     const Token *t = cur(p, 0);
 
@@ -1216,6 +1314,26 @@ static Node *parse_primary(Parser *p) {
         Node *n = node(p, N_STR, t);
         n->as.str.value = t->text;
         n->as.str.len = t->len;
+        return n;
+    }
+    if (t->type == TOK_TPL_START) {
+        p->i++;
+        Node *n = node(p, N_TEMPLATE, t);
+        for (;;) {
+            const Token *s = expect(p, TOK_STR, NULL, "template text");
+            Node *str = node(p, N_STR, s);
+            str->as.str.value = s->text;
+            str->as.str.len = s->len;
+            vec_push(n->as.templateLit.parts, str);
+            if (at(p, TOK_TPL_EXPR_START, NULL)) {
+                p->i++;
+                vec_push(n->as.templateLit.parts, parse_expression(p));
+                expect(p, TOK_TPL_EXPR_END, NULL, "'}' closing the interpolation");
+                continue;
+            }
+            expect(p, TOK_TPL_END, NULL, "'`' closing the template");
+            break;
+        }
         return n;
     }
     if (at_kw(p, "true") || at_kw(p, "false")) {
@@ -1346,6 +1464,7 @@ static Node *parse_primary(Parser *p) {
     }
 
     if (at_punc(p, "[")) return parse_array_literal(p);
+    if (at_punc(p, "{")) return parse_object_literal(p);
 
     parse_error(t, "Unexpected %s", tok_desc(t));
 }
@@ -1363,6 +1482,8 @@ static Node *parse_statement_inner(Parser *p) {
     if (at_kw(p, "do")) return parse_do_while(p);
     if (at_kw(p, "for")) return parse_for(p);
     if (at_kw(p, "return")) return parse_return(p);
+    if (at_kw(p, "throw")) return parse_throw(p);
+    if (at_kw(p, "try")) return parse_try(p);
     if (at_kw(p, "break")) {
         p->i++;
         expect_semi(p, "'break'");

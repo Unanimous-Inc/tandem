@@ -1,0 +1,142 @@
+//! exit: 0
+// ---- propagation across calls -------------------------------------------
+fn inner(n: number): number {
+  if (n > 2) { throw "too big: " + n; }
+  return n;
+}
+fn middle(n: number): number { return inner(n) * 10; }
+
+try {
+  middle(3);
+  println("unreachable");
+} catch (e) {
+  println("caught " + e);
+}
+println(middle(1));
+
+// ---- rethrow -------------------------------------------------------------
+try {
+  try {
+    throw "first";
+  } catch (e) {
+    throw e + " again";
+  }
+} catch (e2) {
+  println(e2);
+}
+
+// ---- finally -------------------------------------------------------------
+fn f1(): number {
+  try {
+    return 1;
+  } finally {
+    println("finally runs before the return");
+  }
+}
+println("f1=" + f1());
+
+try {
+  try {
+    throw "x";
+  } finally {
+    println("finally on throw");
+  }
+} catch (e) {
+  println("caught " + e);
+}
+
+for (let i = 0; i < 3; i++) {
+  try {
+    if (i === 1) { continue; }
+    if (i === 2) { break; }
+    println("body " + i);
+  } finally {
+    println("fin " + i);
+  }
+}
+
+fn f2(): string {
+  try {
+    try {
+      return "inner";
+    } finally {
+      println("f2 inner finally");
+    }
+  } finally {
+    println("f2 outer finally");
+  }
+}
+println(f2());
+
+// A return in finally overrides an exception; a throw in finally overrides a
+// return.
+fn overrideReturn(): string {
+  try {
+    throw "lost";
+  } finally {
+    return "finally wins";
+  }
+}
+println(overrideReturn());
+
+fn overrideThrow(): number {
+  try {
+    return 1;
+  } finally {
+    throw "throw wins";
+  }
+}
+try {
+  overrideThrow();
+} catch (e) {
+  println("caught " + e);
+}
+
+// ---- scoping -------------------------------------------------------------
+const e0 = "outer";
+try { throw "inner"; } catch (e0) { println("shadow " + e0); }
+println(e0);
+
+// catch without a parameter
+try { throw { code: 1 }; } catch { println("bare catch"); }
+
+// ---- exceptions and classes ---------------------------------------------
+class Box {
+  private value: number;
+  constructor(v: number) { this.value = v; }
+  checked(): number { return this.value; }
+}
+try {
+  const b = new Box(5);
+  println("box " + b.checked());
+} catch (e) {
+  println("never");
+}
+
+// ---- async ---------------------------------------------------------------
+async fn boom(): string {
+  await delay(1);
+  throw "async boom";
+}
+try {
+  await boom();
+  println("unreachable");
+} catch (e) {
+  println("caught async: " + e);
+}
+
+async fn outer(): string {
+  try { return await boom(); } catch (e) { return "handled " + e; }
+}
+println(await outer());
+
+// ---- generators ----------------------------------------------------------
+fn* gen() {
+  yield 1;
+  throw "gen boom";
+}
+try {
+  for (const v of gen()) { println("gen " + v); }
+} catch (e) {
+  println("caught gen: " + e);
+}

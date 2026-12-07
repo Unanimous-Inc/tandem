@@ -145,6 +145,52 @@ for (const item of items) { … }      // arrays, strings and coroutines
 break; continue;
 ```
 
+### Exceptions
+
+`throw` raises a value; `try` / `catch` catches it, `finally` always runs.
+An exception unwinds the call stack until a handler catches it; an async
+function that lets one escape rejects its promise, and awaiting that promise
+re-raises it.
+
+```tandem
+fn parse(text: string): number {
+  if (text.length === 0) { throw "empty input"; }
+  return Number(text);
+}
+
+try {
+  println(parse("12"));
+  parse("");
+} catch (e) {
+  println("failed: " + e);        // failed: empty input
+} finally {
+  println("always runs");
+}
+
+try { throw { code: 42 }; } catch (err) { println(err.code); }
+try { risky(); } catch { println("no parameter needed"); }
+```
+
+`finally` runs on every exit from the block, including `return`, `break`
+and `continue`; a `return` or `throw` inside `finally` overrides whatever
+was leaving. Runtime type errors (wrong operand types, bad indexes) are not
+catchable exceptions: they stop the program, as before.
+
+### Template literals
+
+```tandem
+const name = "world";
+println(`hello ${name}`);        // interpolation of any value
+println(`1 + 1 = ${1 + 1}`);
+println(`multi
+line`);
+```
+
+Backtick strings interpolate `${ … }` (any expression, nested templates
+included), keep newlines, and understand the same escapes as ordinary
+strings, plus `` \` `` and `\$`: `\n`, `\t`, `\r`, `\0`, `\e`, `\xNN`,
+`\uNNNN`, `\u{NNNNNN}` and `\\`.
+
 ### Coroutines
 
 `fn*` declares a generator. It suspends at `yield`, and the caller resumes it:
@@ -177,6 +223,17 @@ async fn fetchValue(id: number): string {
 
 const both = await Promise.all([fetchValue(1), fetchValue(2)]);
 const tick = async (ms: number) => { await delay(ms); return "done"; };
+```
+
+`async fn*` declares an async generator: its body may both `await` and
+`yield`, `next()` returns a promise, and `for await` drives it (an array or
+string works there too, each step awaited):
+
+```tandem
+async fn* ticker(n: number) {
+  for (let i = 0; i < n; i++) { await delay(1); yield i; }
+}
+for await (const v of ticker(3)) { println(v); }
 ```
 
 ### Classes
@@ -222,8 +279,20 @@ r instanceof Shape;         // true
   compiler sees the whole program, so it knows the difference.
 - `abstract` classes cannot be instantiated, and a concrete class must
   implement every abstract method it inherits.
-- Classes are declared at the top level of a file. There are no access
-  modifiers, and a field may not shadow one of a base class.
+- `private`, `protected` and `public` (the default) control visibility of
+  fields, methods, accessors and constructors. `private` is reachable only
+  from the class itself (nested closures included), `protected` also from
+  subclasses. A member that implements an interface must be public.
+  Visibility is checked at compile time and has no runtime cost.
+- A subclass may shadow an inherited field. Both slots exist: base-class
+  code keeps addressing the base slot, derived code the derived one, and a
+  dynamic lookup by name (through `any`) finds the most derived.
+- Classes may be declared inside functions and blocks. They are block-scoped,
+  created when the block runs, and their methods capture the enclosing
+  scope like any closure. A class value always lives in a global cell, so
+  methods of a nested class can reach their own class; two live invocations
+  of the same declaration share that cell (the latest class wins for
+  `instanceof`-style checks).
 - `String(instance)` calls a user-defined `toString()` when there is one, and
   `JSON.stringify` writes the fields as an object.
 - Methods may be `async`, generators (`*name()`), or take a method as a value
@@ -246,6 +315,21 @@ s.size();
 An interface is a compile-time contract: `implements` checks that the class
 provides every member with a compatible type, and an interface-typed value is
 checked at run time to be an instance of a class that implements it.
+
+### Object literals
+
+```tandem
+const point = { x: 1, y: 2 };
+point.x = 5;                 // existing properties stay typed
+const info = { name, nested: { ok: true } };  // shorthand and nesting
+point["x"];                  // string indexing
+```
+
+An object literal has an exact structural type (`{x: number, y: number}`), so
+property reads are typed and assigning a wrong type to a property is a
+compile error. Adding a property to a typed object is rejected; use `any` for
+a dynamic bag. Objects are ordinary maps at run time: `JSON.stringify` writes
+them, `JSON.parse` produces them, and `println` shows them as `{ x: 1 }`.
 
 ### Modules
 
@@ -308,6 +392,16 @@ Strings, arrays, numbers and booleans have the usual methods and accept
 Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,
 `replaceAll`, `map`, `filter`, `reduce`, `sort`, `join`, `toFixed`,
 `toString(radix)` and the rest.
+
+Strings are UTF-8. `length`, indexing, iteration and the position-taking
+methods (`slice`, `substr`, `charAt`, `at`, `indexOf`, `padStart`, …) count
+**code points**, so `"héllo".length` is 5. `byteLength()` gives the byte
+count, `codePoints()` and `codePointAt(i)` expose the code points, and
+`graphemes()` splits into simplified extended grapheme clusters (combining
+marks, variation selectors, emoji modifiers and ZWJ sequences attach to the
+base; regional indicators pair up). Case conversion is ASCII-only for now.
+Byte-level matching inside `includes`, `startsWith`, `replace` and friends is
+UTF-8-safe because it compares whole byte sequences.
 
 ## How it works
 
@@ -390,18 +484,22 @@ interface-typed values, and method calls that a subclass overrides.
 - Undefined variables, redeclarations, use before declaration, assignment to
   `const`, `yield`/`await`/`break`/`continue`/`return` out of context, wrong
   argument counts and provably wrong types are **compile errors**.
-- Array element types are never trusted (an array can be mutated through
-  `push`), so reads from arrays are typed as unknown and checked where needed.
-- Setting a property on a value that is not an instance (`obj.x = 1`) is an
-  error: Tandem has no object literals.
-- Strings are UTF-8; `length` and indexing count bytes.
+- Array element types are tracked: reads, iteration and the element-preserving
+  methods keep the element type, and `push`/`unshift`/`fill`/index assignment
+  are checked against it. A value that reaches an array as `any` can still
+  change what it holds, so annotated arrays keep their run-time checks.
+- Setting a property on a value that is not an instance or an object literal
+  (`obj.x = 1` on a number) is an error.
 - Memory is allocated from an arena and never freed, so a program that
   allocates in a long loop grows.
-- Expressions and blocks may nest 1000 levels deep.
+- Expressions and blocks may nest 32768 levels deep (`-DTANDEM_MAX_DEPTH` at
+  build time changes it); the front end is recursive, and the limit keeps a
+  pathological input from overflowing the C stack.
 
-Not included: `throw` / `try` / `catch`, template literals, `async`
-generators, generics, static type inference, access modifiers, and classes
-declared inside functions.
+Not included: generics and full static type inference. (Parameter types are
+inferred from call sites when every call is direct, local types through their
+writes, and return types from the returned expressions; annotations remain
+the contract.)
 
 ## Where it came from
 

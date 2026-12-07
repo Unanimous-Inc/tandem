@@ -143,6 +143,8 @@ enum {
     M_CRYPTO_HMAC, M_CRYPTO_PBKDF2, M_CRYPTO_RANDOM_BYTES, M_CRYPTO_RANDOM_HEX,
     M_CRYPTO_RANDOM_INT, M_CRYPTO_UUID, M_CRYPTO_AES_ENCRYPT, M_CRYPTO_AES_DECRYPT,
     M_CRYPTO_EQUAL,
+
+    M_STR_BYTELENGTH, M_STR_CODEPOINTS, M_STR_CODEPOINTAT, M_STR_GRAPHEMES,
 };
 
 static const MethodInfo STR_METHODS[] = {
@@ -170,6 +172,10 @@ static const MethodInfo STR_METHODS[] = {
     {"lastIndexOf", M_STR_LASTINDEXOF, FAM_STR, ret_number, false},
     {"toString", M_STR_TOSTRING, FAM_STR, ret_string, false},
     {"replaceAll", M_STR_REPLACEALL, FAM_STR, ret_string, false},
+    {"byteLength", M_STR_BYTELENGTH, FAM_STR, ret_number, false},
+    {"codePoints", M_STR_CODEPOINTS, FAM_STR, ret_number_array, false},
+    {"codePointAt", M_STR_CODEPOINTAT, FAM_STR, ret_number, false},
+    {"graphemes", M_STR_GRAPHEMES, FAM_STR, ret_string_array, false},
     {NULL, 0, FAM_STR, NULL, false},
 };
 

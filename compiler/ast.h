@@ -35,12 +35,16 @@ VEC_DECL(FnVec, FnNode *);
 VEC_DECL(ClassFieldVec, ClassField *);
 VEC_DECL(IfaceMemberVec, IfaceMember *);
 VEC_DECL(IfaceVec, IfaceDecl *);
+VEC_DECL(ClassVec, ClassDecl *);
 VEC_DECL(ModuleVec, Module *);
 VEC_DECL(ImportVec, ImportSpec *);
 VEC_DECL(ExportVec, ExportSpec *);
 VEC_DECL(IntVec, int);
 
 // ---- static types --------------------------------------------------------
+
+// Member visibility. Enforced by the analyser; it has no runtime effect.
+typedef enum { ACCESS_PUBLIC, ACCESS_PRIVATE, ACCESS_PROTECTED } Access;
 
 typedef enum {
     TY_UNKNOWN,
@@ -72,6 +76,11 @@ struct Ty {
     bool async;
     ClassDecl *cls;
     IfaceDecl *iface;
+    // TY_OBJECT: the exact shape an object literal produced, keys sorted.
+    // No fields means "some object": member accesses stay dynamic.
+    char **objKeys;
+    Ty **objVals;
+    int nobj;
 };
 
 extern Ty *T_unknown;
@@ -91,8 +100,11 @@ Ty *ty_fn(Ty **params, int nparams, Ty *ret, bool gen, bool async);
 Ty *ty_union(Ty **options, int n);
 Ty *ty_class(ClassDecl *cls);
 Ty *ty_interface(IfaceDecl *iface);
+Ty *ty_object(char **keys, Ty **vals, int n);
+Ty *obj_field(Ty *obj, const char *key);
 Ty *ty_join(Ty *a, Ty *b);
 bool ty_same(Ty *a, Ty *b);
+bool ty_is_subtype(Ty *a, Ty *b);
 const char *ty_name(Ty *t);
 
 // ---- type annotations ----------------------------------------------------
@@ -332,6 +344,7 @@ struct FnNode {
     bool isStaticInit;
     bool overridden; // a subclass declares a member with the same name
     Sym *thisSym;   // set when a nested closure captures `this`
+    Access access;  // member visibility, for class members
 };
 
 // ---- classes and interfaces ----------------------------------------------
@@ -345,6 +358,7 @@ struct ClassField {
     int index;      // slot in the instance (or in the class's static block)
     bool isStatic;
     bool overridden; // a subclass declares a member with the same name
+    Access access;
 };
 
 struct ClassDecl {
@@ -362,6 +376,8 @@ struct ClassDecl {
     Sym *sym;
     Ty *ty;
     Module *mod;
+    Scope *scope;   // where the class was declared (for parent/interface names)
+    bool idAssigned;
     bool isAbstract;
     int classId;
     int totalFields; // instance slots, inherited ones included
@@ -411,15 +427,19 @@ typedef enum {
     N_RETURN,
     N_BREAK,
     N_CONTINUE,
+    N_THROW,
+    N_TRY,
     N_EMPTY,
     // expressions
     N_NUM,
     N_STR,
+    N_TEMPLATE,
     N_BOOL,
     N_NULL,
     N_UNDEF,
     N_NAME,
     N_ARRAY,
+    N_OBJECT,
     N_SPREAD,
     N_CALL,
     N_MEMBER,
@@ -536,6 +556,7 @@ struct Node {
         } forLoop;
         struct {
             bool isConst;
+            bool isAwait;
             char *name;
             TypeAnn *ann;
             Node *iter;
@@ -546,12 +567,28 @@ struct Node {
             Node *arg;
         } ret;
         struct {
+            Node *arg;
+        } throwStmt;
+        struct {
+            Node *body;      // try block
+            Node *handler;   // catch block, or NULL
+            Node *finalizer; // finally block, or NULL
+            char *param;     // catch parameter name, or NULL
+            Sym *sym;
+        } tryStmt;
+        struct {
             double value;
         } num;
         struct {
             char *value;
             size_t len;
         } str;
+        // N_TEMPLATE: alternating N_STR chunks and interpolation expressions.
+        // A template with n interpolations has 2n + 1 parts, starting and
+        // ending with a (possibly empty) string chunk.
+        struct {
+            NodeVec parts;
+        } templateLit;
         struct {
             bool value;
         } boolean;
@@ -562,6 +599,12 @@ struct Node {
         struct {
             Node *arg;
         } spread;
+        // N_OBJECT: an object literal. keys[i] names values[i]; keys are
+        // unique after analysis (a later duplicate wins).
+        struct {
+            StrVec keys;
+            NodeVec values;
+        } objectLit;
         struct {
             Node *callee;
             NodeVec args;
@@ -711,6 +754,7 @@ struct Program {
     Module *mainModule;
     Scope *root;
     SymVec syms;
+    ClassVec classes; // every class declaration, nested ones included
     int nextClassId;
     int nextIfaceId;
 };
@@ -723,7 +767,22 @@ bool class_implements(ClassDecl *c, IfaceDecl *iface);
 
 // ---- front end -----------------------------------------------------------
 
-typedef enum { TOK_NUM, TOK_STR, TOK_NAME, TOK_KW, TOK_PUNC, TOK_OP, TOK_EOF } TokType;
+typedef enum {
+    TOK_NUM,
+    TOK_STR,
+    TOK_NAME,
+    TOK_KW,
+    TOK_PUNC,
+    TOK_OP,
+    // Template literals: ` text ${ expr } text ` lexes as
+    // TOK_TPL_START TOK_STR (TOK_TPL_EXPR_START ...tokens... TOK_TPL_EXPR_END
+    // TOK_STR)* TOK_TPL_END.
+    TOK_TPL_START,
+    TOK_TPL_EXPR_START,
+    TOK_TPL_EXPR_END,
+    TOK_TPL_END,
+    TOK_EOF,
+} TokType;
 
 typedef struct {
     TokType type;
@@ -750,6 +809,7 @@ typedef struct {
     SymVec syms;
     IntVec classIds;
     IntVec ifaceIds;
+    bool hasThrow;
 } Analyzed;
 
 void analyze(Program *prog, Analyzed *out);

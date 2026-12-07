@@ -90,6 +90,7 @@ enum {
     T_CLASS = 11,
     T_INST = 12,
     T_MBOUND = 13,
+    T_OBJMAP = 14,
 };
 
 typedef struct {
@@ -212,6 +213,21 @@ typedef struct {
     Value fields[]; // 16
 } Inst;
 
+// A plain object produced by an object literal or JSON.parse: an insertion-
+// ordered string-keyed map.
+typedef struct {
+    Obj h;        // 0
+    uint32_t len; // 8
+    uint32_t cap; // 12
+    char **keys;  // 16
+    Value *vals;  // 24
+} ObjMap;
+
+Value tandem_objmap_new(void);
+void tandem_objmap_set(Value obj, const char *key, Value v);
+Value tandem_objmap_get(Value obj, const char *key, int line, int col);
+bool tandem_objmap_has(Value obj, const char *key);
+
 // Offsets the compiler relies on.
 #define OFF_STR_LEN 8
 #define OFF_STR_DATA 16
@@ -250,6 +266,9 @@ static inline bool is_class(Value v) {
 }
 static inline bool is_inst(Value v) {
     return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_INST;
+}
+static inline bool is_objmap(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_OBJMAP;
 }
 
 // ---- type annotations ---------------------------------------------------
@@ -314,6 +333,9 @@ Value tandem_str_from_value(Value v);
 bool tandem_str_eq(Value a, Value b);
 int tandem_str_cmp(Value a, Value b);
 Value tandem_str_char(Value s, double index);
+double tandem_str_cp_length(Value v);
+double tandem_str_cp_at(Value v, double index);
+uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i);
 Value tandem_typeof(Value v);
 Value tandem_array_from_range(Value *argv, int from, int argc);
 
@@ -391,6 +413,7 @@ Value tandem_obj_call_cached(Value obj, const char *name, int argc, Value *argv,
                              int line, int col, Value *cache_cls, Value *cache_fn);
 Value tandem_obj_bound(Value obj, const char *name);
 Value tandem_obj_method(Value obj, const char *name);
+Value tandem_method_closure(Value self, const char *name);
 const char *tandem_class_name_of(Value v);
 Value tandem_str_from_instance(Value v);
 Value tandem_terminal_prop(const char *name, int line, int col);
@@ -416,6 +439,10 @@ bool tandem_coro_done(Value coro);
 bool tandem_coro_resume_raw(Value coro, Value sent, Value *out);
 Value tandem_yield(Value v);
 Value tandem_yield_star(Value inner, int line, int col);
+
+// async iteration (`for await`)
+Value tandem_async_iter_begin(Value v, int line, int col);
+Value tandem_async_iter_next(Value state);
 
 // async
 Value tandem_async_new(Value fn, int argc, Value a0, Value a1, Value a2,
@@ -485,6 +512,9 @@ enum {
     M_CRYPTO_HMAC, M_CRYPTO_PBKDF2, M_CRYPTO_RANDOM_BYTES, M_CRYPTO_RANDOM_HEX,
     M_CRYPTO_RANDOM_INT, M_CRYPTO_UUID, M_CRYPTO_AES_ENCRYPT, M_CRYPTO_AES_DECRYPT,
     M_CRYPTO_EQUAL,
+
+    // extended string methods 95..98 (Unicode-aware surface)
+    M_STR_BYTELENGTH, M_STR_CODEPOINTS, M_STR_CODEPOINTAT, M_STR_GRAPHEMES,
 };
 
 #define M_STR_MIN 1
@@ -503,9 +533,12 @@ enum {
 #define M_BOOL_MAX 76
 #define M_HOST2_MIN 77
 #define M_HOST2_MAX 94
+#define M_STR2_MIN 95
+#define M_STR2_MAX 98
 
 static inline bool method_is_str(int id) {
-    return id >= M_STR_MIN && id <= M_STR_MAX;
+    return (id >= M_STR_MIN && id <= M_STR_MAX) ||
+           (id >= M_STR2_MIN && id <= M_STR2_MAX);
 }
 static inline bool method_is_arr(int id) {
     return id >= M_ARR_MIN && id <= M_ARR_MAX;
@@ -585,6 +618,18 @@ const char *tandem_value_type_name(Value v);
 void tandem_format(Value v, char **out, size_t *len, size_t *cap,
                    bool quoted_strings);
 
+// ---- exceptions ----------------------------------------------------------
+//
+// Generated code defines these two globals (it is linked into every program)
+// and inlines the pending check after calls; the runtime shares the state so
+// that `await` and coroutine completion participate in the same mechanism.
+extern int tandem_exception_flag;
+extern Value tandem_exception_value;
+
+void tandem_throw(Value v);
+Value tandem_exception_take(void);
+void tandem_uncaught(void) __attribute__((noreturn));
+
 // ---- coroutines ---------------------------------------------------------
 
 typedef struct Coro Coro;
@@ -606,6 +651,7 @@ struct Coro {
     int resume_error;
     Value result;
     Promise *promise;
+    Promise *next_promise; // an async generator's pending next() promise
     Coro *resumer;
     Coro *next;
 };
