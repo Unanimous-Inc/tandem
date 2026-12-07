@@ -55,7 +55,7 @@ static bool gc_running = false;
 static bool gc_stress = false;
 static size_t gc_stress_threshold = 0;
 static size_t gc_allocated = 0; // bytes since the last collection
-static size_t gc_threshold = 8u << 20;
+static size_t gc_threshold = 32u << 20;
 static size_t gc_live = 0;
 static Block **mark_stack = NULL;
 static size_t mark_len = 0, mark_cap = 0;
@@ -248,7 +248,7 @@ static void gc_collect(void) {
     sweep();
 
     gc_allocated = 0;
-    gc_threshold = gc_live * 2 > (8u << 20) ? gc_live * 2 : (8u << 20);
+    gc_threshold = gc_live * 2 > (32u << 20) ? gc_live * 2 : (32u << 20);
     if (gc_stress) gc_threshold = gc_stress_threshold;
     gc_running = false;
 }
