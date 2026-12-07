@@ -266,6 +266,10 @@ struct Scope {
     FnNode *fn;
     ScopeKind kind;
     Module *module;
+    // Name -> index into `syms`. Looking a name up by scanning the bindings
+    // is quadratic in the size of a scope, and a module scope holds every
+    // top-level declaration in the file.
+    StrMap index;
 };
 
 Scope *scope_new(Scope *parent, FnNode *fn, ScopeKind kind);

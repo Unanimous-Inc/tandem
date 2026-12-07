@@ -35,10 +35,9 @@ Scope *scope_new(Scope *parent, FnNode *fn, ScopeKind kind) {
 }
 
 Sym *scope_lookup_local(Scope *scope, const char *name) {
-    for (int i = 0; i < scope->syms.len; i++) {
-        if (strcmp(scope->syms.data[i].name, name) == 0) return scope->syms.data[i].sym;
-    }
-    return NULL;
+    int at = strmap_get(&scope->index, name);
+    if (at < 0) return NULL;
+    return scope->syms.data[at].sym;
 }
 
 Sym *scope_lookup(Scope *scope, const char *name) {
@@ -93,6 +92,7 @@ static Sym *sym_add(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
         compile_error(line, col, "'%s' is already declared in this scope", name);
     Sym *s = sym_new(R, name, kind, ann, declIdx, scope);
     Binding binding = {s->name, s};
+    strmap_put(&scope->index, name, scope->syms.len);
     vec_push(scope->syms, binding);
     return s;
 }
@@ -176,6 +176,7 @@ static void bind_import(Scope *scope, const char *name, Sym *sym, int line, int 
     if (scope_lookup_local(scope, name))
         compile_error(line, col, "'%s' is already declared in this scope", name);
     Binding binding = {arena_strdup(name), sym};
+    strmap_put(&scope->index, name, scope->syms.len);
     vec_push(scope->syms, binding);
 }
 
