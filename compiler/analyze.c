@@ -3143,11 +3143,19 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             e->t = T_unknown;
             return e;
 
-        case N_CHECK:
-            e->as.check.expr = analyze_expr(A, e->as.check.expr);
+        case N_CHECK: {
+            Node *inner = analyze_expr(A, e->as.check.expr);
+            e->as.check.expr = inner;
+            // The first pass often inserts a check before a variable's type
+            // has converged (for example an object assigned to an interface).
+            // Once the type proves the annotation, the check is redundant:
+            // drop it, exactly like a check that was never needed.
+            Ty *t = inner->t ? inner->t : T_unknown;
+            if (ann_is_subtype(t, e->as.check.ann)) return inner;
             e->t = ann_to_ty(e->as.check.ann);
             ann_table_intern(&A->anns, e->as.check.ann);
             return e;
+        }
 
         case N_NEW:
             return analyze_new(A, e);
