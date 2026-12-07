@@ -689,6 +689,29 @@ static int prim_matches(Ty *ty, PrimName name) {
     return ty->k == want ? MATCH_YES : MATCH_NO;
 }
 
+// Does an object literal's shape satisfy every member of an interface?
+// Methods are compared as function types, properties by subtype.
+static bool obj_satisfies_iface(Ty *obj, IfaceDecl *iface) {
+    for (int i = 0; i < iface->members.len; i++) {
+        IfaceMember *want = iface->members.data[i];
+        Ty *have = obj_field(obj, want->name);
+        if (!have) return false;
+        if (want->isMethod) {
+            if (have->k != TY_FN || have->nparams != want->params.len) return false;
+            for (int j = 0; j < want->params.len; j++) {
+                Ty *need = ann_to_ty(want->params.data[j]->ann);
+                if (have->params[j] && !ty_is_subtype(need, have->params[j]))
+                    return false;
+            }
+            if (want->ret && !ty_is_subtype(have->ret, ann_to_ty(want->ret)))
+                return false;
+        } else if (!ty_is_subtype(have, ann_to_ty(want->ann))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Can every value of static type `ty` satisfy the annotation?
 bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
     if (!ann) return true;
@@ -720,6 +743,9 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
         if (ann->as.named.iface) {
             if (ty->k == TY_CLASS) return class_implements(ty->cls, ann->as.named.iface);
             if (ty->k == TY_INTERFACE) return ty->iface == ann->as.named.iface;
+            // An object literal satisfies an interface structurally; its
+            // members are looked up by name at run time, which a map supports.
+            if (ty->k == TY_OBJECT) return obj_satisfies_iface(ty, ann->as.named.iface);
             return false;
         }
         return false;

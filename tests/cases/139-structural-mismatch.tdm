@@ -1,0 +1,3 @@
+//! expect: 'b' expects Bad but got \{x: string\}
+interface Bad { x: number; }
+const b: Bad = { x: "not a number" };

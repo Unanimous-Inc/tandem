@@ -361,8 +361,10 @@ point["x"];                  // string indexing
 An object literal has an exact structural type (`{x: number, y: number}`), so
 property reads are typed and assigning a wrong type to a property is a
 compile error. Adding a property to a typed object is rejected; use `any` for
-a dynamic bag. Objects are ordinary maps at run time: `JSON.stringify` writes
-them, `JSON.parse` produces them, and `println` shows them as `{ x: 1 }`.
+a dynamic bag. An object literal also satisfies an interface structurally
+when it has every member with a compatible type. Objects are ordinary maps at
+run time: `JSON.stringify` writes them, `JSON.parse` produces them, and
+`println` shows them as `{ x: 1 }`.
 
 ### Memory
 
