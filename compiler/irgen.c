@@ -149,6 +149,7 @@ typedef struct {
     int ngdefs;
     int capGdefs;
     bool hasExceptions; // the program uses throw/try/await: emit call checks
+    FnEmitter *entry;   // the tandem_entry emitter, for late root registration
 } IRGen;
 
 // ---- small helpers -------------------------------------------------------
@@ -833,6 +834,7 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
     f->name = arena_strdup(name);
     f->current = arena_strdup("entry");
     f->entryBlock = arena_strdup("entry");
+    if (strcmp(name, "tandem_entry") == 0) g->entry = f;
     if (g->nfns == g->capFns) {
         g->capFns = g->capFns ? g->capFns * 2 : 32;
         g->fns = (FnEmitter **)realloc(g->fns, (size_t)g->capFns * sizeof(FnEmitter *));
@@ -3359,6 +3361,30 @@ static void build_module(IRGen *g, Analyzed *a) {
                    str_fmt("[%d x i32]", a->anns.params.len > 0 ? a->anns.params.len : 1),
                    "constant", body.data);
         free(body.data);
+    }
+
+    // The collector has to see every global slot that holds a Value: module
+    // cells, class objects, inline-cache entries and the exception state.
+    // They are exactly the i64 globals this module defines. The calls go at
+    // the top of tandem_entry, before any Tandem code runs.
+    if (g->entry) {
+        Buf roots;
+        buf_init(&roots);
+        declare(g, "tandem_gc_add_root", "void (ptr)");
+        for (int i = 0; i < g->ngdefs; i++) {
+            GlobalDef *d = &g->gdefs[i];
+            if (strcmp(d->linkage, "global") != 0 || strcmp(d->type, "i64") != 0)
+                continue;
+            buf_printf(&roots, "  call void @tandem_gc_add_root(ptr %s)\n", d->name);
+        }
+        if (roots.len) {
+            Buf merged;
+            buf_init(&merged);
+            buf_add(&merged, roots.data, roots.len);
+            buf_add(&merged, g->entry->lines.data, g->entry->lines.len);
+            g->entry->lines = merged;
+        }
+        free(roots.data);
     }
 }
 

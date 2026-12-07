@@ -9,13 +9,20 @@
 #include <stdlib.h>
 #include <math.h>
 #include <unistd.h>
+#include <setjmp.h>
 #include <sys/mman.h>
 
-// ---- arena allocator ----------------------------------------------------
+// ---- arena allocator and garbage collector ------------------------------
 //
-// A bump allocator over large mmap'd chunks. Objects are never freed; a
-// program that allocates in a long loop will grow, and the memory is
-// reclaimed when the process exits.
+// Allocation is a bump allocator over large mmap'd chunks, as before: each
+// allocation is preceded by a 16-byte block header. On top of that runs a
+// conservative mark-sweep collector: roots are the generated module's globals
+// (registered at start-up), the runtime's own static state, and the C stacks
+// of the program and of every coroutine, scanned word by word - a word that
+// looks like a heap pointer keeps its target alive. It never frees a live
+// object, though it may keep a dead one; that is the price of not requiring
+// the compiler to describe its stack maps. Freed blocks go on a free list and
+// are reused, so a program that allocates in a long loop stays flat.
 
 typedef struct Chunk {
     struct Chunk *next;
@@ -24,9 +31,237 @@ typedef struct Chunk {
     size_t used;
 } Chunk;
 
+// Every allocation starts with one of these; the payload follows.
+typedef struct Block {
+    uint32_t size;  // payload bytes, multiple of 8
+    uint32_t mark;  // 1 while marked
+    uint32_t magic; // BLOCK_MAGIC ^ size: validates a candidate pointer
+    uint32_t pad;
+} Block;
+
+#define BLOCK_MAGIC 0x7A11D0C5u
+
+typedef struct FreeBlock {
+    struct FreeBlock *next;
+} FreeBlock;
+
 static Chunk *chunks = NULL;
 static char *arena_ptr = NULL;
 static char *arena_end = NULL;
+static FreeBlock *free_list = NULL;
+
+static bool gc_enabled = false;
+static bool gc_running = false;
+static bool gc_stress = false;
+static size_t gc_stress_threshold = 0;
+static size_t gc_allocated = 0; // bytes since the last collection
+static size_t gc_threshold = 8u << 20;
+static size_t gc_live = 0;
+static Block **mark_stack = NULL;
+static size_t mark_len = 0, mark_cap = 0;
+
+// ---- roots ---------------------------------------------------------------
+
+typedef struct {
+    void *base;
+    size_t words;
+} RootRange;
+
+typedef struct {
+    void (*fn)(void);
+} RootFn;
+
+static RootRange *root_ranges = NULL;
+static int nroot_ranges = 0, cap_root_ranges = 0;
+static RootFn *root_fns = NULL;
+static int nroot_fns = 0, cap_root_fns = 0;
+static char *stack_high = NULL; // approximate top of the main C stack
+
+void tandem_gc_add_root_range(void *base, size_t words) {
+    if (nroot_ranges == cap_root_ranges) {
+        cap_root_ranges = cap_root_ranges ? cap_root_ranges * 2 : 8;
+        root_ranges = (RootRange *)realloc(
+            root_ranges, (size_t)cap_root_ranges * sizeof(RootRange));
+    }
+    root_ranges[nroot_ranges].base = base;
+    root_ranges[nroot_ranges].words = words;
+    nroot_ranges++;
+}
+
+void tandem_gc_add_root(void *slot) { tandem_gc_add_root_range(slot, 1); }
+
+void tandem_gc_add_root_fn(void (*fn)(void)) {
+    if (nroot_fns == cap_root_fns) {
+        cap_root_fns = cap_root_fns ? cap_root_fns * 2 : 8;
+        root_fns = (RootFn *)realloc(root_fns, (size_t)cap_root_fns * sizeof(RootFn));
+    }
+    root_fns[nroot_fns++].fn = fn;
+}
+
+// ---- marking -------------------------------------------------------------
+
+static size_t chunk_used(Chunk *c) {
+    return c == chunks ? (size_t)(arena_ptr - c->base) : c->used;
+}
+
+// The header of the block whose payload starts at `p`, or NULL when `p` is not
+// a payload address. The magic word makes a random stack value unlikely to
+// validate as one.
+static Block *block_of(uintptr_t p) {
+    for (Chunk *c = chunks; c; c = c->next) {
+        uintptr_t base = (uintptr_t)c->base;
+        uintptr_t end = base + chunk_used(c);
+        if (p < base + sizeof(Block) || p >= end) continue;
+        Block *b = (Block *)(p - sizeof(Block));
+        if (b->magic != (BLOCK_MAGIC ^ b->size)) return NULL;
+        if (b->size == 0 || (b->size & 7u) || p + b->size > end) return NULL;
+        return b;
+    }
+    return NULL;
+}
+
+static void mark_block(Block *b) {
+    if (b->mark) return;
+    b->mark = 1;
+    if (mark_len == mark_cap) {
+        mark_cap = mark_cap ? mark_cap * 2 : 1024;
+        mark_stack = (Block **)realloc(mark_stack, mark_cap * sizeof(Block *));
+    }
+    mark_stack[mark_len++] = b;
+}
+
+static void mark_raw(uintptr_t p) {
+    Block *b = block_of(p);
+    if (b) mark_block(b);
+}
+
+// A stack or heap word: a tagged Value (top 16 bits 0x7FFA) or a raw pointer
+// to a payload (C locals hold untagged pointers too).
+static void mark_word(uintptr_t w) {
+    if ((w >> 48) == 0x7FFA)
+        mark_raw(w & MASK48);
+    else
+        mark_raw(w);
+}
+
+void tandem_gc_mark(Value v) {
+    if (is_ptr(v)) mark_raw((uintptr_t)to_ptr(v));
+}
+
+static void scan_stack_range(char *low, char *high) {
+    if (!low || !high || low >= high) return;
+    uintptr_t lo = ((uintptr_t)low + 7u) & ~(uintptr_t)7u;
+    for (char *p = (char *)lo; p + 8 <= high; p += 8) {
+        uintptr_t w;
+        memcpy(&w, p, 8);
+        mark_word(w);
+    }
+}
+
+// Drains the mark stack: scans every marked block's words, and the saved
+// stack of every marked coroutine.
+static void drain_marks(void) {
+    while (mark_len > 0) {
+        Block *b = mark_stack[--mark_len];
+        char *payload = (char *)b + sizeof(Block);
+        if (b->size >= sizeof(Obj) && ((Obj *)payload)->tag == T_CORO) {
+            Coro *c = (Coro *)payload;
+            if (c->stack)
+                scan_stack_range((char *)c->sp, (char *)c->stack + c->stack_size);
+        }
+        for (size_t off = 0; off + 8 <= b->size; off += 8) {
+            uintptr_t w;
+            memcpy(&w, payload + off, 8);
+            mark_word(w);
+        }
+    }
+}
+
+// ---- collection ----------------------------------------------------------
+
+static void sweep(void) {
+    gc_live = 0;
+    for (Chunk *c = chunks; c; c = c->next) {
+        size_t used = chunk_used(c);
+        char *p = c->base;
+        while ((size_t)(p - c->base) < used) {
+            Block *b = (Block *)p;
+            if (b->magic != (BLOCK_MAGIC ^ b->size)) break; // corrupt: stop here
+            if (b->mark) {
+                b->mark = 0;
+                gc_live += b->size;
+            } else {
+                // Invalidate the magic so stale pointers cannot mark it later.
+                b->magic = 0;
+                FreeBlock *fb = (FreeBlock *)(p + sizeof(Block));
+                fb->next = free_list;
+                free_list = fb;
+            }
+            p += sizeof(Block) + b->size;
+        }
+    }
+}
+
+static void gc_collect(void) {
+    if (!gc_enabled || gc_running) return;
+    gc_running = true;
+    mark_len = 0;
+
+    // The register file: setjmp spills the callee-saved registers, which are
+    // exactly the ones that can hold a live pointer across a call.
+    {
+        jmp_buf regs;
+        setjmp(regs);
+        const char *raw = (const char *)&regs;
+        for (size_t i = 0; i + sizeof(uintptr_t) <= sizeof regs; i += sizeof(uintptr_t)) {
+            uintptr_t w;
+            memcpy(&w, raw + i, sizeof w);
+            mark_word(w);
+        }
+    }
+
+    // Caches may hold the only reference to an object: drop them.
+    tandem_gc_clear_caches();
+
+    // Registered globals (generated code and runtime state).
+    for (int i = 0; i < nroot_ranges; i++) {
+        uintptr_t *w = (uintptr_t *)root_ranges[i].base;
+        for (size_t k = 0; k < root_ranges[i].words; k++) mark_word(w[k]);
+    }
+    for (int i = 0; i < nroot_fns; i++) root_fns[i].fn();
+
+    // The C stack (or stacks: the scheduler's, plus the running coroutine's,
+    // plus every suspended coroutine reached through the heap).
+    {
+        char here;
+        Coro *cur = tandem_current_coro;
+        if (cur && cur->stack) {
+            scan_stack_range(&here, (char *)cur->stack + cur->stack_size);
+            if (tandem_scheduler_sp)
+                scan_stack_range((char *)tandem_scheduler_sp, stack_high);
+        } else {
+            scan_stack_range(&here, stack_high);
+        }
+    }
+
+    drain_marks();
+    sweep();
+
+    gc_allocated = 0;
+    gc_threshold = gc_live * 2 > (8u << 20) ? gc_live * 2 : (8u << 20);
+    if (gc_stress) gc_threshold = gc_stress_threshold;
+    gc_running = false;
+}
+
+static void maybe_collect(void) {
+    if (gc_allocated >= gc_threshold) gc_collect();
+}
+
+// The explicit entry points used by `memory.collect()` and `memory.liveBytes()`.
+void tandem_gc_collect(void) { gc_collect(); }
+double tandem_gc_live_bytes(void) { return (double)gc_live; }
+
+// ---- allocation ----------------------------------------------------------
 
 static void arena_new_chunk(size_t want) {
     size_t size = 64u << 20;
@@ -50,16 +285,80 @@ static void arena_new_chunk(size_t want) {
     arena_end = c->base + size;
 }
 
+// Reuses a freed block, splitting it when the remainder is worth keeping.
+static void *free_take(size_t want) {
+    FreeBlock **pp = &free_list;
+    while (*pp) {
+        FreeBlock *fb = *pp;
+        Block *b = (Block *)((char *)fb - sizeof(Block));
+        if (b->size >= want) {
+            *pp = fb->next;
+            size_t extra = b->size - want;
+            if (extra >= sizeof(Block) + 8) {
+                Block *rest = (Block *)((char *)fb + want);
+                rest->size = (uint32_t)(extra - sizeof(Block));
+                rest->mark = 0;
+                rest->magic = BLOCK_MAGIC ^ rest->size;
+                FreeBlock *rf = (FreeBlock *)((char *)rest + sizeof(Block));
+                rf->next = free_list;
+                free_list = rf;
+                b->size = (uint32_t)want;
+            }
+            b->mark = 0;
+            b->magic = BLOCK_MAGIC ^ b->size;
+            return fb;
+        }
+        pp = &fb->next;
+    }
+    return NULL;
+}
+
 void *tandem_alloc(size_t size) {
     size = (size + 7u) & ~(size_t)7u;
-    if ((size_t)(arena_end - arena_ptr) < size) {
+    if (size == 0) size = 8;
+    if (gc_enabled) {
+        maybe_collect();
+        if (free_list) {
+            void *reused = free_take(size);
+            if (reused) {
+                gc_allocated += size;
+                return reused;
+            }
+        }
+    }
+    size_t total = size + sizeof(Block);
+    if ((size_t)(arena_end - arena_ptr) < total) {
         Chunk *cur = chunks;
-        arena_new_chunk(size);
+        arena_new_chunk(total);
         if (cur) cur->used = (size_t)(arena_ptr - cur->base);
     }
-    void *p = arena_ptr;
-    arena_ptr += size;
-    return p;
+    Block *b = (Block *)arena_ptr;
+    b->size = (uint32_t)size;
+    b->mark = 0;
+    b->magic = BLOCK_MAGIC ^ b->size;
+    b->pad = 0;
+    void *payload = arena_ptr + sizeof(Block);
+    arena_ptr += total;
+    gc_allocated += size;
+    return payload;
+}
+
+// Called once at start-up with the top of the main C stack: from here on
+// allocations are collected.
+void tandem_gc_start(void *stack_top) {
+    stack_high = (char *)stack_top;
+    const char *off = getenv("TANDEM_GC_OFF");
+    if (off && *off) return; // escape hatch: keep the old never-free behaviour
+    gc_enabled = true;
+    const char *stress = getenv("TANDEM_GC_STRESS");
+    if (stress && *stress) {
+        // A number sets the collection threshold in bytes (default: every
+        // allocation, which is only practical for small programs).
+        gc_stress = true;
+        long v = strtol(stress, NULL, 10);
+        gc_stress_threshold = v > 0 ? (size_t)v : 0;
+        gc_threshold = gc_stress_threshold;
+    }
 }
 
 // ---- object helpers -----------------------------------------------------
@@ -1140,7 +1439,8 @@ static const MethodName crypto_methods[] = {
 static const MethodName memory_methods[] = {
     {"alloc", M_MEM_ALLOC}, {"free", M_MEM_FREE}, {"read", M_MEM_READ},
     {"write", M_MEM_WRITE}, {"readString", M_MEM_READ_STRING},
-    {"writeString", M_MEM_WRITE_STRING}, {"size", M_MEM_SIZE}, {NULL, 0},
+    {"writeString", M_MEM_WRITE_STRING}, {"size", M_MEM_SIZE},
+    {"collect", M_MEM_COLLECT}, {"liveBytes", M_MEM_LIVE}, {NULL, 0},
 };
 
 static int lookup(const MethodName *table, const char *name) {
@@ -1498,8 +1798,10 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
     }
 }
 
+static Value typeof_cache[8];
+
 Value tandem_typeof(Value v) {
-    static Value cache[8];
+    Value *cache = typeof_cache;
     if (is_num(v)) {
         if (!cache[0]) cache[0] = tandem_str_new("number", 6);
         return cache[0];
@@ -1608,6 +1910,12 @@ void tandem_init(void) {
     setvbuf(stdout, out_buffer, isatty(1) ? _IOLBF : _IOFBF, sizeof out_buffer);
     check_layout();
     tandem_coro_init();
+    // Roots the collector cannot discover from the stack: cached Values in
+    // static state. Generated module globals register themselves.
+    tandem_gc_add_root_range(char_cache, 128);
+    tandem_gc_add_root_range(builtin_cache, 16);
+    tandem_gc_add_root_range(typeof_cache, 8);
+    tandem_gc_add_root(&tandem_exception_value);
 }
 
 // ---- exceptions ----------------------------------------------------------

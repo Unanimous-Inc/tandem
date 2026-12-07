@@ -147,7 +147,7 @@ enum {
     M_STR_BYTELENGTH, M_STR_CODEPOINTS, M_STR_CODEPOINTAT, M_STR_GRAPHEMES,
 
     M_MEM_ALLOC, M_MEM_FREE, M_MEM_READ, M_MEM_WRITE, M_MEM_READ_STRING,
-    M_MEM_WRITE_STRING, M_MEM_SIZE,
+    M_MEM_WRITE_STRING, M_MEM_SIZE, M_MEM_COLLECT, M_MEM_LIVE,
 };
 
 static const MethodInfo STR_METHODS[] = {
@@ -318,6 +318,8 @@ static const MethodInfo MEMORY_METHODS[] = {
     {"readString", M_MEM_READ_STRING, FAM_HOST, ret_string, false},
     {"writeString", M_MEM_WRITE_STRING, FAM_HOST, ret_undefined, false},
     {"size", M_MEM_SIZE, FAM_HOST, ret_number, false},
+    {"collect", M_MEM_COLLECT, FAM_HOST, ret_undefined, false},
+    {"liveBytes", M_MEM_LIVE, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

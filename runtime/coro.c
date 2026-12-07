@@ -372,6 +372,8 @@ Value tandem_promise_delay(double ms) {
 
 static Coro *runnable_head = NULL, *runnable_tail = NULL;
 
+static void coro_gc_roots(void);
+
 static void runnable_push(Coro *c) {
     c->next = NULL;
     if (runnable_tail) runnable_tail->next = c;
@@ -395,6 +397,10 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     Coro *c = (Coro *)tandem_alloc(sizeof(Coro));
     c->h.tag = T_CORO;
     c->h.size = sizeof(Coro);
+    // The collector may scan this block before the rest is set: no stack yet.
+    c->stack = NULL;
+    c->stack_size = 0;
+    c->sp = NULL;
     c->state = 0;
     c->fn = fn;
     c->self = self;
@@ -740,6 +746,17 @@ static void fire_timers(void) {
     }
 }
 
+// Dynamic GC roots: everything in this file that may hold the only reference
+// to a coroutine, promise or timer.
+static void coro_gc_roots(void) {
+    for (Coro *c = runnable_head; c; c = c->next) tandem_gc_mark(ptr_value(c));
+    if (tandem_current_coro) tandem_gc_mark(ptr_value(tandem_current_coro));
+    for (size_t i = 0; i < timer_count; i++)
+        tandem_gc_mark(ptr_value(timers[i].promise));
+    for (Promise *p = unhandled; p; p = p->unhandled_next)
+        tandem_gc_mark(ptr_value(p));
+}
+
 void tandem_run(void) {
     tandem_scheduler_sp = tandem_get_sp();
     for (;;) {
@@ -770,6 +787,7 @@ void tandem_coro_init(void) {
         if (kb >= 16) default_stack_size = (size_t)kb * 1024u;
     }
     srand((unsigned)time(NULL));
+    tandem_gc_add_root_fn(coro_gc_roots);
 }
 
 int main(int argc, char **argv) {
@@ -781,6 +799,10 @@ int main(int argc, char **argv) {
     Value argv0[1] = {V_UNDEF};
     Coro *main_coro = coro_alloc(entry, 0, argv0, 8u << 20, entry);
     runnable_push(main_coro);
+    // Everything main still holds is reachable through the coroutine; the
+    // address of a local marks the top of the stack the collector scans.
+    char stack_top;
+    tandem_gc_start(&stack_top);
     tandem_run();
 
     for (Promise *p = unhandled; p; p = p->unhandled_next) {

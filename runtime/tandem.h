@@ -353,6 +353,19 @@ typedef Value (*TandemFnMem)(Value self, int argc, Value *argv);
 // ---- runtime API used by generated code --------------------------------
 
 void *tandem_alloc(size_t size);
+
+// ---- garbage collector ---------------------------------------------------
+// Roots the collector cannot discover on its own: global slots emitted by the
+// compiler, runtime static state, and dynamic state (coroutines, timers)
+// contributed through a callback.
+void tandem_gc_add_root(void *slot);
+void tandem_gc_add_root_range(void *base, size_t words);
+void tandem_gc_add_root_fn(void (*fn)(void));
+void tandem_gc_mark(Value v);
+void tandem_gc_start(void *stack_top);
+void tandem_gc_clear_caches(void);
+void tandem_gc_collect(void);
+double tandem_gc_live_bytes(void);
 Value tandem_str_new(const char *data, size_t len);
 Value tandem_str_concat(Value a, Value b);
 Value tandem_str_append(Value *slot, Value add);
@@ -547,9 +560,9 @@ enum {
     // extended string methods 95..98 (Unicode-aware surface)
     M_STR_BYTELENGTH, M_STR_CODEPOINTS, M_STR_CODEPOINTAT, M_STR_GRAPHEMES,
 
-    // host: memory 99..105
+    // host: memory 99..107
     M_MEM_ALLOC, M_MEM_FREE, M_MEM_READ, M_MEM_WRITE, M_MEM_READ_STRING,
-    M_MEM_WRITE_STRING, M_MEM_SIZE,
+    M_MEM_WRITE_STRING, M_MEM_SIZE, M_MEM_COLLECT, M_MEM_LIVE,
 };
 
 #define M_STR_MIN 1
@@ -571,7 +584,7 @@ enum {
 #define M_STR2_MIN 95
 #define M_STR2_MAX 98
 #define M_HOST3_MIN 99
-#define M_HOST3_MAX 105
+#define M_HOST3_MAX 107
 
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||

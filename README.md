@@ -368,12 +368,18 @@ run time: `JSON.stringify` writes them, `JSON.parse` produces them, and
 
 ### Memory
 
-Automatic memory is the default: every value the runtime creates lives in an
-arena that is bump-allocated and reclaimed when the process exits. There is
-no per-object garbage collector, so a program that allocates in a long loop
-grows.
+Memory is managed automatically by default. The runtime has a conservative
+mark-and-sweep garbage collector: allocations come from an arena, and a
+collection reclaims what is no longer reachable from the program's globals,
+the C stacks of the program and of every coroutine, and the runtime's own
+state. It never frees a live object (it may keep a dead one), and freed blocks
+are reused, so a program that allocates in a long loop stays flat instead of
+growing. `memory.collect()` forces a collection and `memory.liveBytes()`
+reports the live set after the last one; `TANDEM_GC_OFF=1` disables collection
+and `TANDEM_GC_STRESS=1` collects on every allocation (useful for shaking out
+root bugs).
 
-When that matters, `memory` gives explicit control:
+For explicit control there is a manual memory API:
 
 ```tandem
 const buf = memory.alloc(1024);   // from the system allocator
@@ -385,16 +391,15 @@ memory.size(buf);                // 1024
 memory.free(buf);                // returned to the allocator
 ```
 
-Accesses are checked: reading or writing a freed buffer is a `Use after
-free` error, freeing twice a `Double free`, and an offset outside the block
-an out-of-bounds error. The header of a freed block is kept so those
-diagnostics are possible (32 bytes per freed block). Managed values and
-manual buffers are ordinary Tandem values and mix freely; a buffer is never
-collected by the arena.
-
-What is not here yet: compile-time ownership/lifetime analysis and a garbage
-collector. Ownership errors are detected at run time, not proven at compile
-time.
+Manual buffer accesses are checked: reading or writing a freed buffer is a
+`Use after free` error, freeing twice a `Double free`, and an offset outside
+the block an out-of-bounds error. The compiler also proves what it can: a
+variable that has certainly been freed cannot be used or freed again on any
+path (flow-sensitive, branches join, loops are conservative, and
+re-assignment re-owns). The header of a freed block is kept so those
+diagnostics are possible (32 bytes per freed block). Managed values and manual
+buffers are ordinary Tandem values and mix freely; manual buffers are never
+collected by the GC.
 
 ### Modules
 
@@ -557,11 +562,11 @@ interface-typed values, and method calls that a subclass overrides.
   change what it holds, so annotated arrays keep their run-time checks.
 - Setting a property on a value that is not an instance or an object literal
   (`obj.x = 1` on a number) is an error.
-- Memory: automatic values come from an arena that is never freed
-  individually (reclaimed at exit), so a program that allocates in a long
-  loop grows. `memory.alloc` / `memory.free` release manual buffers
-  explicitly, with run-time double-free and use-after-free detection; there is
-  no compile-time ownership analysis and no garbage collector yet.
+- Memory: automatic values are reclaimed by the conservative garbage
+  collector; manual buffers (`memory.alloc` / `memory.free`) are released
+  explicitly, with run-time double-free and use-after-free detection and
+  compile-time ownership checks where provable. The collector may retain a
+  dead object that a stale word still points to; it never frees a live one.
 - Expressions and blocks may nest 32768 levels deep (`-DTANDEM_MAX_DEPTH` at
   build time changes it); the front end is recursive, and the limit keeps a
   pathological input from overflowing the C stack.

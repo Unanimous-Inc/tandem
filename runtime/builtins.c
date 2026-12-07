@@ -1377,6 +1377,11 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return V_UNDEF;
         case M_MEM_SIZE:
             return from_double(tandem_manual_size(a0, 0, 0));
+        case M_MEM_COLLECT:
+            tandem_gc_collect();
+            return V_UNDEF;
+        case M_MEM_LIVE:
+            return from_double(tandem_gc_live_bytes());
 
         default:
             tandem_panic("Type error: unknown host method", 0, 0);

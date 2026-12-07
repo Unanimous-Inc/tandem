@@ -564,3 +564,7 @@ Value tandem_objmap_get(Value obj, const char *key, int line, int col) {
     }
     return o->vals[at];
 }
+
+// The method-resolution cache holds Values but is only a cache: a collection
+// drops it rather than treating every entry as a root.
+void tandem_gc_clear_caches(void) { res_cache_clear(); }
