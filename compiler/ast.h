@@ -43,6 +43,8 @@ VEC_DECL(ExportVec, ExportSpec *);
 VEC_DECL(IntVec, int);
 VEC_DECL(TypeParamVec, TypeParam *);
 VEC_DECL(TypeAnnVec, TypeAnn *);
+VEC_DECL(TypeAnnVecVec, TypeAnnVec);
+VEC_DECL(TyVecVec, TyVec);
 
 // ---- static types --------------------------------------------------------
 
@@ -390,8 +392,12 @@ struct ClassDecl {
     TypeParamVec tparams; // generic type parameters
     char *parentName; // possibly qualified
     ClassDecl *parent;
+    TypeAnnVec parentTargs; // type arguments of `extends Base<...>`
     StrVec ifaceNames;
+    TypeAnnVecVec ifaceTargs; // per implements clause, parallel to ifaceNames
     IfaceVec ifaces;
+    TyVecVec ifaceInst; // per implements clause, after resolution
+    bool targsResolved;
     ClassFieldVec fields;  // own instance fields
     ClassFieldVec statics; // own static fields
     FnVec methods;        // own methods, accessors and the explicit constructor
@@ -634,6 +640,7 @@ struct Node {
         struct {
             Node *callee;
             NodeVec args;
+            TypeAnnVec targs; // explicit type arguments: id<number>(x)
             FnNode *target;   // the function to call directly, when known
             int methodId;     // builtin method id, 0 when none
             int builtinId;    // builtin function id, 0 when none

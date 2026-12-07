@@ -57,4 +57,15 @@ assert(p.first === 1 && p.second === "two");
 const anything: any = id({ nested: [1, 2] });
 assert(anything.nested[0] === 1);
 
+// ---- explicit type arguments on calls ------------------------------------
+const explicit: number = id<number>(3);
+assert(explicit === 3);
+
+// ---- generic arrow functions ---------------------------------------------
+const keep = <T>(x: T): T => x;
+const kept: string = keep("k");
+assert(kept === "k");
+const pairUp = <A, B>(a: A, b: B): A[] => [a];
+assert(pairUp(1, "x").length === 1);
+
 println("generics ok");

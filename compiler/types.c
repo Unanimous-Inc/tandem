@@ -163,7 +163,7 @@ static Ty *ty_interface_args(IfaceDecl *iface, Ty **targs, int ntargs) {
 // Replaces the type parameters `tps` by `args` throughout `t`. Used when a
 // member or a call is seen through a generic instantiation.
 Ty *ty_subst(Ty *t, TypeParamVec *tps, Ty **args) {
-    if (!t || tps->len == 0) return t;
+    if (!t || tps->len == 0 || !args) return t;
     if (t->k == TY_PARAM) {
         for (int i = 0; i < tps->len; i++) {
             if (tps->data[i] == t->tp) return args[i] ? args[i] : T_unknown;

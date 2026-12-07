@@ -27,6 +27,7 @@ static FnNode *parse_fn_expr(Parser *p, bool is_async);
 static Node *parse_class_decl(Parser *p, bool exported, bool is_default);
 static void parse_generic_params(Parser *p, TypeParamVec *out);
 static void parse_type_args(Parser *p, TypeAnnVec *out);
+static bool type_args_ahead(Parser *p);
 
 static const char *const PRIMITIVE_TYPES[] = {
     "number", "string", "boolean", "bool", "any", "void", "null", "undefined",
@@ -623,20 +624,15 @@ static Node *parse_class_decl(Parser *p, bool exported, bool is_default) {
     if (at_name(p, "extends")) {
         p->i++;
         cls->parentName = parse_qualified_name(p);
-        if (at_op(p, "<"))
-            parse_error(cur(p, 0),
-                        "Generic base classes are not supported: use 'extends %s'",
-                        cls->parentName);
+        parse_type_args(p, &cls->parentTargs);
     }
     if (at_name(p, "implements")) {
         p->i++;
         for (;;) {
-            char *name = parse_qualified_name(p);
-            if (at_op(p, "<"))
-                parse_error(cur(p, 0),
-                            "Generic interfaces are not supported here: use 'implements %s'",
-                            name);
-            vec_push(cls->ifaceNames, name);
+            vec_push(cls->ifaceNames, parse_qualified_name(p));
+            TypeAnnVec targs = {NULL, 0, 0};
+            parse_type_args(p, &targs);
+            vec_push(cls->ifaceTargs, targs);
             if (at_punc(p, ",")) {
                 p->i++;
                 continue;
@@ -1150,31 +1146,8 @@ static Node *parse_new(Parser *p) {
     callee->as.name.value = arena_strdup(name_tok->text);
     // `new Box<number>(...)`: type arguments are only taken when the matching
     // '>' is immediately followed by '(', so `new Foo < 3` still compares.
-    // Decided by scanning ahead, which keeps the parser free of speculative
-    // error handling here.
     TypeAnnVec targs = {NULL, 0, 0};
-    if (at_op(p, "<")) {
-        int depth = 0;
-        bool looks_like_targs = false;
-        for (int j = p->i; j < p->ntoks; j++) {
-            const Token *tk = &p->toks[j];
-            if (tk->type == TOK_EOF) break;
-            if (tk->type == TOK_OP && strcmp(tk->text, "<") == 0) depth++;
-            else if (tk->type == TOK_OP && strcmp(tk->text, ">") == 0) {
-                if (--depth == 0) {
-                    looks_like_targs =
-                        j + 1 < p->ntoks && p->toks[j + 1].type == TOK_PUNC &&
-                        strcmp(p->toks[j + 1].text, "(") == 0;
-                    break;
-                }
-            } else if (tk->type == TOK_PUNC &&
-                       (strcmp(tk->text, ")") == 0 || strcmp(tk->text, "]") == 0 ||
-                        strcmp(tk->text, "}") == 0 || strcmp(tk->text, ";") == 0)) {
-                break;
-            }
-        }
-        if (looks_like_targs) parse_type_args(p, &targs);
-    }
+    if (at_op(p, "<") && type_args_ahead(p)) parse_type_args(p, &targs);
     for (;;) {
         if (at_punc(p, ".")) {
             p->i++;
@@ -1204,11 +1177,43 @@ static Node *parse_new(Parser *p) {
     return n;
 }
 
+// Is the '<' at the cursor the start of type arguments that end in '>(' ?
+// Used to tell `id<number>(1)` from `a < b > (c)` without speculative parsing.
+static bool type_args_ahead(Parser *p) {
+    int depth = 0;
+    for (int j = p->i; j < p->ntoks; j++) {
+        const Token *tk = &p->toks[j];
+        if (tk->type == TOK_EOF) return false;
+        if (tk->type == TOK_OP && strcmp(tk->text, "<") == 0) depth++;
+        else if (tk->type == TOK_OP && strcmp(tk->text, ">") == 0) {
+            if (--depth == 0)
+                return j + 1 < p->ntoks && p->toks[j + 1].type == TOK_PUNC &&
+                       strcmp(p->toks[j + 1].text, "(") == 0;
+        } else if (tk->type == TOK_PUNC &&
+                   (strcmp(tk->text, ")") == 0 || strcmp(tk->text, "]") == 0 ||
+                    strcmp(tk->text, "}") == 0 || strcmp(tk->text, ";") == 0)) {
+            return false;
+        }
+    }
+    return false;
+}
+
 static Node *parse_postfix(Parser *p) {
     const Token *start = cur(p, 0);
     Node *expr = parse_primary(p);
     for (;;) {
-        if (at_punc(p, "(")) {
+        if (at_op(p, "<") && (expr->kind == N_NAME || expr->kind == N_MEMBER) &&
+            type_args_ahead(p)) {
+            TypeAnnVec targs = {NULL, 0, 0};
+            parse_type_args(p, &targs);
+            if (!at_punc(p, "("))
+                parse_error(cur(p, 0), "Expected '(' after type arguments");
+            Node *n = node(p, N_CALL, start);
+            n->as.call.callee = expr;
+            n->as.call.targs = targs;
+            n->as.call.args = parse_args(p);
+            expr = n;
+        } else if (at_punc(p, "(")) {
             Node *n = node(p, N_CALL, start);
             n->as.call.callee = expr;
             n->as.call.args = parse_args(p);
@@ -1507,6 +1512,52 @@ static Node *parse_primary(Parser *p) {
         }
         p->i = save;
         parse_error(t, "'async' must be followed by 'fn' or an arrow function");
+    }
+
+    if (at_op(p, "<")) {
+        // Generic arrow function: <T>(x: T): T => x. A '<' where an operand
+        // starts is never a comparison, so this is unambiguous.
+        TypeParamVec tparams = {NULL, 0, 0};
+        parse_generic_params(p, &tparams);
+        expect(p, TOK_PUNC, "(", "'('");
+        ParamVec params = {NULL, 0, 0};
+        while (!at_punc(p, ")")) {
+            const Token *pt = cur(p, 0);
+            Param *param = (Param *)arena_alloc(sizeof(Param));
+            memset(param, 0, sizeof *param);
+            param->rest = accept(p, TOK_OP, "...") != NULL;
+            param->name =
+                arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
+            param->optional = accept(p, TOK_PUNC, "?") != NULL;
+            if (at_punc(p, ":")) {
+                p->i++;
+                param->ann = parse_type(p);
+            }
+            if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
+            param->line = pt->line;
+            param->col = pt->col;
+            vec_push(params, param);
+            if (at_punc(p, ",")) {
+                p->i++;
+                continue;
+            }
+            break;
+        }
+        expect(p, TOK_PUNC, ")", "')'");
+        TypeAnn *ret = NULL;
+        if (at_punc(p, ":")) {
+            p->i++;
+            ret = parse_type(p);
+        }
+        expect(p, TOK_OP, "=>", "'=>'");
+        FnNode *fn = fn_node(p, t, NULL, false, false, false, true);
+        fn->tparams = tparams;
+        fn->params = params;
+        fn->ret = ret;
+        fn->body = parse_arrow_body(p);
+        Node *n = node(p, N_FN, t);
+        n->as.fnExpr.fn = fn;
+        return n;
     }
 
     if (at_punc(p, "(")) {

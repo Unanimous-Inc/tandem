@@ -822,6 +822,38 @@ static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
             vec_push(cls->ifaces, s->iface);
         }
     }
+    if (!cls->targsResolved) {
+        cls->targsResolved = true;
+        // Type arguments of the base clauses are resolved here, where the
+        // class's own type parameters are in scope.
+        if (cls->parentTargs.len) {
+            int want = cls->parent ? cls->parent->tparams.len : cls->parentTargs.len;
+            if ((int)cls->parentTargs.len != want)
+                compile_error(cls->line, cls->col,
+                              "Class '%s' expects %d type argument%s but got %d",
+                              cls->parentName, want, want == 1 ? "" : "s",
+                              (int)cls->parentTargs.len);
+            for (int i = 0; i < cls->parentTargs.len; i++)
+                resolve_ann(R, cls->parentTargs.data[i], scope);
+        }
+        for (int i = 0; i < cls->ifaceTargs.len; i++) {
+            TypeAnnVec *ta = &cls->ifaceTargs.data[i];
+            IfaceDecl *iface = i < cls->ifaces.len ? cls->ifaces.data[i] : NULL;
+            // No type arguments means the interface's parameters stay open
+            // (every member is permissive), which is the pre-generics rule.
+            if (iface && ta->len > 0 && (int)ta->len != iface->tparams.len)
+                compile_error(cls->line, cls->col,
+                              "Interface '%s' expects %d type argument%s but got %d",
+                              iface->name, iface->tparams.len,
+                              iface->tparams.len == 1 ? "" : "s", (int)ta->len);
+            TyVec inst = {NULL, 0, 0};
+            for (int j = 0; j < ta->len; j++) {
+                resolve_ann(R, ta->data[j], scope);
+                vec_push(inst, ann_to_ty(ta->data[j]));
+            }
+            vec_push(cls->ifaceInst, inst);
+        }
+    }
     check_duplicate_members(cls);
     // A subclass may shadow an inherited field: both slots exist, the base
     // one is reached from base-class code, the derived one from derived code,
@@ -990,6 +1022,8 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             return;
         case N_CALL: {
             resolve_expr(R, e->as.call.callee, scope, true);
+            for (int i = 0; i < e->as.call.targs.len; i++)
+                resolve_ann(R, e->as.call.targs.data[i], scope);
             bool spread = false;
             for (int i = 0; i < e->as.call.args.len; i++) {
                 resolve_expr(R, e->as.call.args.data[i], scope, false);
@@ -1360,7 +1394,13 @@ static bool types_compatible(TypeAnn *have, TypeAnn *want) {
            ann_is_subtype(ann_to_ty(want), have);
 }
 
-static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface) {
+// Substitutes an interface's type arguments into one of its member types.
+static Ty *iface_inst_ty(IfaceDecl *iface, TyVec *inst, Ty *t) {
+    if (!inst || inst->len == 0 || iface->tparams.len == 0) return t;
+    return ty_subst(t, &iface->tparams, inst->data);
+}
+
+static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst) {
     for (int i = 0; i < iface->members.len; i++) {
         IfaceMember *want = iface->members.data[i];
         Member m = class_find_member(c, want->name, false, false);
@@ -1383,20 +1423,27 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface) {
                               fn->params.len == 1 ? "" : "s", iface->name,
                               want->params.len);
             for (int j = 0; j < fn->params.len; j++) {
-                TypeAnn *have = fn->params.data[j]->ann;
-                TypeAnn *need = want->params.data[j]->ann;
-                if (have && need && !types_compatible(have, need))
+                Ty *have = fn->params.data[j]->ann
+                               ? ann_to_ty(fn->params.data[j]->ann)
+                               : NULL;
+                TypeAnn *need_ann = want->params.data[j]->ann;
+                Ty *need = need_ann
+                               ? iface_inst_ty(iface, inst, ann_to_ty(need_ann))
+                               : NULL;
+                if (have && need && !ty_is_subtype(have, need) &&
+                    !ty_is_subtype(need, have))
                     compile_error(c->line, c->col,
                                   "Parameter %d of method '%s' in class '%s' has type %s, which does not match interface '%s' (%s)",
-                                  j + 1, want->name, c->name, ann_to_string(have),
-                                  iface->name, ann_to_string(need));
+                                  j + 1, want->name, c->name, ty_name(have),
+                                  iface->name, ty_name(need));
             }
             Ty *ret = ret_ty_of(A, fn);
-            if (want->ret && !ann_is_subtype(ret, want->ret))
+            if (want->ret &&
+                !ty_is_subtype(ret, iface_inst_ty(iface, inst, ann_to_ty(want->ret))))
                 compile_error(c->line, c->col,
                               "Method '%s' of class '%s' returns %s but interface '%s' expects %s",
                               want->name, c->name, ty_name(ret), iface->name,
-                              ann_to_string(want->ret));
+                              ty_name(iface_inst_ty(iface, inst, ann_to_ty(want->ret))));
         } else {
             TypeAnn *have = NULL;
             if (m.kind == MEM_FIELD) {
@@ -1408,11 +1455,15 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface) {
                               "Class '%s' does not implement property '%s' of interface '%s'",
                               c->name, want->name, iface->name);
             }
-            if (want->ann && have && !types_compatible(have, want->ann))
-                compile_error(c->line, c->col,
-                              "Property '%s' of class '%s' has type %s but interface '%s' expects %s",
-                              want->name, c->name, ann_to_string(have), iface->name,
-                              ann_to_string(want->ann));
+            if (want->ann && have && !types_compatible(have, want->ann)) {
+                Ty *wantTy = iface_inst_ty(iface, inst, ann_to_ty(want->ann));
+                Ty *haveTy = ann_to_ty(have);
+                if (!ty_is_subtype(haveTy, wantTy) && !ty_is_subtype(wantTy, haveTy))
+                    compile_error(c->line, c->col,
+                                  "Property '%s' of class '%s' has type %s but interface '%s' expects %s",
+                                  want->name, c->name, ann_to_string(have),
+                                  iface->name, ty_name(wantTy));
+            }
         }
     }
 }
@@ -1464,7 +1515,9 @@ static void analyze_class(Analyzer *A, ClassDecl *c) {
             }
         }
     }
-    for (int i = 0; i < c->ifaces.len; i++) check_iface(A, c, c->ifaces.data[i]);
+    for (int i = 0; i < c->ifaces.len; i++)
+        check_iface(A, c, c->ifaces.data[i],
+                    i < c->ifaceInst.len ? &c->ifaceInst.data[i] : NULL);
     g_err_file = saved_file;
 }
 
@@ -2218,17 +2271,52 @@ static void check_access(Analyzer *A, ClassDecl *owner, Access access,
     compile_error(line, col, "'%s' is protected in class '%s'", name, owner->name);
 }
 
-// Substitutes a generic receiver's type arguments into a member's type:
-// Box<number>.value is number, not T. A bare Box has no arguments to apply.
-static Ty *subst_receiver(Ty *recv, Ty *member) {
-    if (!recv || !member) return member;
-    if (recv->k == TY_CLASS && recv->ntargs > 0 &&
-        recv->cls->tparams.len == recv->ntargs)
-        return ty_subst(member, &recv->cls->tparams, recv->targs);
-    if (recv->k == TY_INTERFACE && recv->ntargs > 0 &&
-        recv->iface->tparams.len == recv->ntargs)
-        return ty_subst(member, &recv->iface->tparams, recv->targs);
-    return member;
+// The type arguments `target` has when seen from a receiver of type `recv`.
+// Each class's `extends Base<...>` maps its own parameters onto the base's, so
+// the walk follows that mapping up the hierarchy.
+static Ty **class_args_from(Ty *recv, ClassDecl *target) {
+    if (!recv) return NULL;
+    if (recv->k == TY_INTERFACE)
+        return (void *)recv->iface == (void *)target ? recv->targs : NULL;
+    if (recv->k != TY_CLASS) return NULL;
+    ClassDecl *from = recv->cls;
+    Ty **cur = recv->targs;
+    if (recv->ntargs == 0) {
+        // A bare class type stands for its own parameters: Box is Box<T>.
+        int n = from->tparams.len;
+        cur = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
+        for (int i = 0; i < n; i++) cur[i] = ty_param(from->tparams.data[i]);
+    }
+    while (from && from != target) {
+        ClassDecl *parent = from->parent;
+        if (!parent) return NULL;
+        int pn = parent->tparams.len;
+        Ty **pargs = pn ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)pn) : NULL;
+        for (int i = 0; i < pn; i++) pargs[i] = T_unknown;
+        for (int i = 0; i < from->parentTargs.len && i < pn; i++)
+            pargs[i] =
+                ty_subst(ann_to_ty(from->parentTargs.data[i]), &from->tparams, cur);
+        from = parent;
+        cur = pargs;
+    }
+    return from == target ? cur : NULL;
+}
+
+// Substitutes a member's type parameters through a receiver:
+// Box<number>.value is number, and a subclass inherits its base's arguments.
+static Ty *subst_member(Ty *recv, ClassDecl *owner, Ty *member) {
+    if (!recv || !member || !owner || owner->tparams.len == 0) return member;
+    Ty **args = class_args_from(recv, owner);
+    if (!args) return member;
+    return ty_subst(member, &owner->tparams, args);
+}
+
+// The same for interface-typed receivers: Pair<number, string>.first is number.
+static Ty *subst_iface_member(Ty *recv, IfaceDecl *iface, Ty *member) {
+    if (!recv || !member || !iface || iface->tparams.len == 0) return member;
+    if (recv->k != TY_INTERFACE || recv->iface != iface || !recv->targs)
+        return member;
+    return ty_subst(member, &iface->tparams, recv->targs);
 }
 
 static Node *analyze_member(Analyzer *A, Node *e) {
@@ -2261,27 +2349,27 @@ static Node *analyze_member(Analyzer *A, Node *e) {
             case MEM_FIELD:
                 if (!is_static && m.field && m.field->overridden) {
                     e->as.member.memberKind = MK_DYNAMIC;
-                    e->t = subst_receiver(ot, m.ann ? ann_to_ty(m.ann) : T_unknown);
+                    e->t = subst_member(ot, m.owner, m.ann ? ann_to_ty(m.ann) : T_unknown);
                     return e;
                 }
                 e->as.member.memberKind = is_static ? MK_STATIC_FIELD : MK_FIELD;
                 e->as.member.fieldIndex = m.index;
                 e->as.member.owner = m.owner;
-                e->t = subst_receiver(ot, m.ann ? ann_to_ty(m.ann) : T_unknown);
+                e->t = subst_member(ot, m.owner, m.ann ? ann_to_ty(m.ann) : T_unknown);
                 return e;
             case MEM_METHOD:
                 analyze_fn(A, m.fn);
                 e->as.member.memberKind = is_static ? MK_STATIC_METHOD : MK_METHOD;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
-                e->t = subst_receiver(ot, fn_type(m.fn));
+                e->t = subst_member(ot, m.owner, fn_type(m.fn));
                 return e;
             case MEM_GETTER:
                 analyze_fn(A, m.fn);
                 e->as.member.memberKind = MK_GETTER;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
-                e->t = subst_receiver(ot, m.fn->info->retTy);
+                e->t = subst_member(ot, m.owner, m.fn->info->retTy);
                 return e;
             case MEM_SETTER:
                 compile_error(e->line, e->col,
@@ -2298,7 +2386,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
                 e->as.member.memberKind = MK_ABSTRACT;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
-                e->t = subst_receiver(ot, fn_type(m.fn));
+                e->t = subst_member(ot, m.owner, fn_type(m.fn));
                 return e;
             case MEM_NONE:
                 compile_error(e->line, e->col,
@@ -2334,9 +2422,9 @@ static Node *analyze_member(Analyzer *A, Node *e) {
             int n = im->params.len;
             Ty **params = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
             for (int i = 0; i < n; i++) params[i] = ann_to_ty(im->params.data[i]->ann);
-            e->t = subst_receiver(ot, ty_fn(params, n, ann_to_ty(im->ret), false, false));
+            e->t = subst_iface_member(ot, ot->iface, ty_fn(params, n, ann_to_ty(im->ret), false, false));
         } else {
-            e->t = subst_receiver(ot, ann_to_ty(im->ann));
+            e->t = subst_iface_member(ot, ot->iface, ann_to_ty(im->ann));
         }
         return e;
     }
@@ -2389,12 +2477,23 @@ static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spr
     }
 }
 
-// A generic function call: solve the callee's type parameters from the
-// argument types, check their constraints, and instantiate the return type.
-static Ty *solve_generic_call(FnNode *fn, NodeVec *args, int line, int col) {
+// A generic function call: explicit type arguments first, then solve the
+// rest from the argument types, check constraints, and instantiate the
+// return type.
+static Ty *solve_generic_call(FnNode *fn, NodeVec *args, TypeAnnVec *targs, int line,
+                              int col) {
     int n = fn->tparams.len;
     Ty **solved = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n);
     for (int i = 0; i < n; i++) solved[i] = NULL;
+
+    if (targs && targs->len) {
+        if (targs->len != n)
+            compile_error(line, col,
+                          "Function '%s' expects %d type argument%s but got %d",
+                          fn->name ? fn->name : "function", n, n == 1 ? "" : "s",
+                          targs->len);
+        for (int i = 0; i < n; i++) solved[i] = ann_to_ty(targs->data[i]);
+    }
 
     for (int i = 0; i < fn->params.len && i < args->len; i++) {
         Param *p = fn->params.data[i];
@@ -2472,9 +2571,9 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             e->as.call.target = fn;
             e->as.call.methodSelf = true;
             Ty *ret = fn->tparams.len
-                          ? solve_generic_call(fn, args, e->line, e->col)
+                          ? solve_generic_call(fn, args, &e->as.call.targs, e->line, e->col)
                           : fn->info->retTy;
-            ret = subst_receiver(callee->as.member.object->t, ret);
+            ret = subst_member(callee->as.member.object->t, callee->as.member.owner, ret);
             e->t = fn->isGenerator ? T_coroutine
                    : fn->isAsync   ? ty_promise(ret)
                                    : ret;
@@ -2528,7 +2627,7 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             }
             e->as.call.target = fn;
             Ty *ret = fn->tparams.len
-                          ? solve_generic_call(fn, args, e->line, e->col)
+                          ? solve_generic_call(fn, args, &e->as.call.targs, e->line, e->col)
                           : fn->info->retTy;
             e->t = fn->isGenerator  ? T_coroutine
                    : fn->isAsync    ? ty_promise(ret)
@@ -2760,14 +2859,14 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
             case MEM_FIELD:
                 if (!is_static && m.field && m.field->overridden) {
                     target->as.member.memberKind = MK_DYNAMIC;
-                    target->t = subst_receiver(ot, m.ann ? ann_to_ty(m.ann) : T_unknown);
+                    target->t = subst_member(ot, m.owner, m.ann ? ann_to_ty(m.ann) : T_unknown);
                     ann = m.ann;
                     break;
                 }
                 target->as.member.memberKind = is_static ? MK_STATIC_FIELD : MK_FIELD;
                 target->as.member.fieldIndex = m.index;
                 target->as.member.owner = m.owner;
-                target->t = subst_receiver(ot, m.ann ? ann_to_ty(m.ann) : T_unknown);
+                target->t = subst_member(ot, m.owner, m.ann ? ann_to_ty(m.ann) : T_unknown);
                 ann = m.ann;
                 what = str_fmt("field '%s' of class '%s'", prop, m.owner->name);
                 break;

@@ -342,10 +342,12 @@ const n: number = b.get();                  // members are instantiated
 ```
 
 Type arguments are inferred from the arguments at call sites (and joined when
-a parameter appears more than once), checked against `extends` constraints,
-and members of a generic class are typed through the receiver's arguments.
-`extends` / `implements` with type arguments, generic arrow functions and
-explicit type arguments on calls are not supported.
+a parameter appears more than once), or given explicitly (`id<number>(3)`,
+`new Box<number>(1)`); they are checked against `extends` constraints, and
+members of a generic class are typed through the receiver's arguments.
+Generic arrow functions work too: `<T>(x: T): T => x`. Base clauses carry
+type arguments as well: `class Sub extends Base<number>` and
+`implements Has<string>` are instantiated along the hierarchy.
 
 ### Object literals
 
@@ -560,11 +562,11 @@ interface-typed values, and method calls that a subclass overrides.
   build time changes it); the front end is recursive, and the limit keeps a
   pathological input from overflowing the C stack.
 
-Not included: generic `extends` / `implements` type arguments, generic arrow
-functions, and explicit type arguments on calls. (Parameter types are
-inferred from call sites when every call is direct, local types through their
-writes, and return types from the returned expressions; annotations remain
-the contract.)
+Not included: nothing on the generics surface that is documented above; the
+remaining limits are the ones listed in the Memory section. (Parameter types
+are inferred from call sites when every call is direct, local types through
+their writes, and return types from the returned expressions; annotations
+remain the contract.)
 
 ## Where it came from
 
