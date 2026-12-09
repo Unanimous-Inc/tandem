@@ -1,0 +1,39 @@
+//! exit: 0
+class Base<T> {
+  value: T;
+  constructor(v: T) { this.value = v; }
+  get(): T { return this.value; }
+}
+
+// extends with a concrete instantiation: inherited members are instantiated.
+class Sub extends Base<number> {
+  doubled(): number { return this.get() * 2; }
+}
+const s = new Sub(21);
+const n: number = s.get();
+assert(n === 21);
+assert(s.doubled() === 42);
+
+// extends with the subclass's own parameter, substituted through.
+class Wrapper<T> extends Base<T[]> {
+  firstItem(): T { return this.get()[0]; }
+}
+const w: Wrapper<string> = new Wrapper(["a", "b"]);
+const first: string = w.firstItem();
+assert(first === "a");
+
+// implements with type arguments: the interface contract is instantiated.
+interface Has<T> { item: T; }
+class Impl implements Has<number> {
+  item: number = 5;
+}
+const h: Has<number> = new Impl();
+const hn: number = h.item;
+assert(hn === 5);
+
+// the inherited field keeps its instantiated type
+const bs: Base<string> = new Base("text");
+const bt: string = bs.value;
+assert(bt === "text");
+
+println("generic inheritance ok");

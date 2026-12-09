@@ -1,0 +1,18 @@
+// A variable built with += starts as a read-only string literal; reading it
+// in the loop condition must not try to clear an ownership flag in .rodata.
+
+let s = "";
+while (s.length < 3) { s += "x"; }
+assert(s === "xxx");
+
+let t = "a";
+for (let i = 0; i < 4; i++) { t += i; }
+assert(t === "a0123");
+
+let alias = "start";
+const copy = alias;
+alias += "-more";
+assert(alias === "start-more");
+assert(copy === "start");
+
+println("append ok");

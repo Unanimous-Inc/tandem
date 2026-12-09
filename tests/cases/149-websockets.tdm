@@ -1,0 +1,32 @@
+// A WebSocket server and client in one program: handshake, text and binary
+// messages, ping/pong in the middle of the stream, and a close frame.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  const conn = net.accept(srv);
+  const sock = ws.accept(conn);
+  assert(ws.isOpen(sock));
+  assert(ws.recv(sock) === "hello");
+  assert(ws.recv(sock) === "after"); // the ping between them is answered and skipped
+  ws.send(sock, "echo:hello");
+  ws.sendBinary(sock, "bin");
+  ws.close(sock, 1000, "bye");
+}
+
+const task = serve();
+const c = ws.connect("ws://127.0.0.1:" + port + "/chat?room=1");
+assert(ws.isOpen(c));
+ws.send(c, "hello");
+ws.ping(c);
+ws.send(c, "after");
+assert(ws.recv(c) === "echo:hello"); // the pong is skipped on the way
+assert(ws.recv(c) === "bin");
+assert(ws.recv(c) === "");
+assert(ws.isOpen(c) === false);
+ws.close(c);
+
+await task;
+net.close(srv);
+println("websockets ok");

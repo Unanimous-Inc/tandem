@@ -1,0 +1,62 @@
+// Cookies: a jar object receives Set-Cookie entries and sends them back
+// according to domain, path, expiry and secure rules.
+//
+// The server returns JSON of the request headers, so an absent header is not
+// an indexing error, and the client asserts on substrings.
+
+const srv = http.listen(0);
+const port = net.localPort(srv);
+const base = "http://127.0.0.1:" + port;
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => ({
+    headers: { "set-cookie": "sid=abc; Path=/" },
+    body: "set",
+  }));
+  http.serveOnce(srv, (req) => ({
+    headers: { "set-cookie": "theme=dark; Path=/app" },
+    body: "set2",
+  }));
+  http.serveOnce(srv, (req) => JSON.stringify(req.headers));
+  http.serveOnce(srv, (req) => JSON.stringify(req.headers));
+  http.serveOnce(srv, (req) => ({
+    headers: { "set-cookie": "sid=gone; Max-Age=0; Path=/" },
+    body: "deleted",
+  }));
+  http.serveOnce(srv, (req) => JSON.stringify(req.headers));
+  http.serveOnce(srv, (req) => ({
+    headers: { "set-cookie": "evil=1; Domain=example.com; Path=/" },
+    body: "evil",
+  }));
+  http.serveOnce(srv, (req) => JSON.stringify(req.headers));
+}
+
+const task = serve();
+const jar = {};
+
+const first = http.get(base + "/set", undefined, { jar });
+assert(first.body === "set");
+assert(jar["sid@127.0.0.1/"] !== undefined);
+
+http.get(base + "/set2", undefined, { jar });
+
+const inApp = http.get(base + "/app/page", undefined, { jar }).body;
+assert(inApp.includes("sid=abc"));
+assert(inApp.includes("theme=dark"));
+
+const elsewhere = http.get(base + "/other", undefined, { jar }).body;
+assert(elsewhere.includes("sid=abc"));
+assert(!elsewhere.includes("theme=dark"));
+
+http.get(base + "/del", undefined, { jar });
+const after = http.get(base + "/after", undefined, { jar }).body;
+assert(!after.includes("cookie"));
+
+// A server cannot set a cookie for a domain it does not belong to.
+http.get(base + "/evil", undefined, { jar });
+assert(!JSON.stringify(jar).includes("evil"));
+assert(!http.get(base + "/clean", undefined, { jar }).body.includes("evil"));
+
+await task;
+net.close(srv);
+println("cookies ok");

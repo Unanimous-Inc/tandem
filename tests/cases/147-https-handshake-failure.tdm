@@ -1,0 +1,19 @@
+//! expect: https
+// An https:// request to a peer that speaks plain HTTP must fail in the TLS
+// handshake instead of hanging or reading the cleartext response.
+// (This also runs on a machine without OpenSSL: the error still says
+// "https".)
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+
+async fn fake(): void {
+  const conn = net.accept(srv);
+  net.recv(conn, 4096);
+  net.send(conn, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+  net.close(conn);
+}
+
+fake();
+http.get("https://127.0.0.1:" + port + "/");
+println("unreachable");

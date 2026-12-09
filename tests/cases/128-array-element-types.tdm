@@ -1,0 +1,43 @@
+//! exit: 0
+// The element type of an array is tracked through reads, iteration and
+// element-preserving mutations.
+const xs = [1, 2, 3];
+const first: number = xs[0];
+assert(first === 1);
+xs.push(4);
+assert(xs[3] === 4);
+
+const words = ["a", "b"];
+words.unshift("z");
+assert(words[0] === "z");
+
+const mixed = [1, "two"];
+assert(mixed[0] === 1 && mixed[1] === "two");
+
+// for-of binds the element type.
+let sum = 0;
+for (const v of xs) sum += v;
+assert(sum === 10);
+
+// pop/shift/at keep the element type (or undefined).
+const popped: number | undefined = xs.pop();
+assert(popped === 4);
+
+// A typed empty array accepts pushes of its element type.
+const nums: number[] = [];
+nums.push(1);
+nums[0] = 2;
+assert(nums[0] === 2);
+
+// An unannotated empty array starts as unknown[] and accepts anything.
+const anyArr = [];
+anyArr.push(1);
+anyArr.push("x");
+assert(anyArr.length === 2);
+
+// Nested arrays keep their shapes.
+const grid = [[1, 2], [3, 4]];
+const row: number[] = grid[0];
+assert(row[1] === 2);
+
+println("array element types ok");

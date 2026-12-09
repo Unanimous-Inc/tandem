@@ -1,0 +1,28 @@
+//! exit: 0
+const name = "world";
+const n = 41;
+println(`hello ${name}`);
+println(`1 + 1 = ${1 + 1}`);
+println(`${n + 1}`);
+println(`no interpolation`);
+println(``);
+println(`multiline
+second line`);
+
+// nested templates and braces inside the interpolation
+const who = "tandem";
+println(`outer ${`inner ${who}`} end`);
+println(`${(() => { const x = 2; return x * 3; })()}`);
+
+// escapes in template text
+println(`a\tb\`c\${not}`);
+
+// template results are ordinary strings
+const s = `x${n}y`;
+println(s.toUpperCase() + ":" + s.length);
+
+// interpolation accepts any value
+const arr = [1, 2, 3];
+println(`arr = ${arr}`);
+let u: string = `always a string`;
+assert(u === "always a string");

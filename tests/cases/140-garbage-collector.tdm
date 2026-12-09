@@ -1,0 +1,36 @@
+//! exit: 0
+// The collector reclaims garbage: after a loop that allocates a lot and keeps
+// almost nothing, the live set stays small.
+let keep = "";
+for (let i = 0; i < 200000; i++) {
+  const s = "garbage " + i;
+  if (i === 0) keep = s;
+}
+memory.collect();
+const live = memory.liveBytes();
+assert(live < 32 * 1024 * 1024);
+assert(keep === "garbage 0");
+
+// Objects that are still referenced survive collections.
+const boxes: any[] = [];
+for (let i = 0; i < 100; i++) boxes.push({ index: i });
+memory.collect();
+assert(boxes.length === 100 && boxes[99].index === 99);
+
+// Closures, coroutines and promises keep their captured values alive.
+fn makeCounter(start: number): fn {
+  let n = start;
+  return (): number => { n++; return n; };
+}
+const counters: fn[] = [];
+for (let i = 0; i < 50; i++) counters.push(makeCounter(i * 10));
+memory.collect();
+assert(counters[7]() === 71);
+
+fn* gen(): any { yield { big: "value" }; }
+const g = gen();
+const firstStep: any = g.next();
+memory.collect();
+assert(firstStep.value.big === "value");
+
+println("gc ok: " + live + " bytes live");

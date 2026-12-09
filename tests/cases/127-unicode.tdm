@@ -1,0 +1,57 @@
+//! exit: 0
+// Length, indexing and position-taking methods count code points; the bytes
+// stay available through byteLength().
+const s = "héllo wörld";
+assert(s.length === 11);
+assert(s.byteLength() === 13);
+assert(s[1] === "é");
+assert(s.charAt(1) === "é");
+assert(s.charCodeAt(1) === 233);
+assert(s.slice(0, 5) === "héllo");
+assert(s.indexOf("wörld") === 6);
+assert(s.lastIndexOf("l") === 9);
+assert(s.split("").length === 11);
+assert(s.at(-1) === "d");
+assert(s.at(1) === "é");
+assert(s.substr(1, 3) === "éll");
+
+// Emoji: a multi-byte code point is one index.
+const e = "a👍b";
+assert(e.length === 3);
+assert(e[1] === "👍");
+assert(e.codePointAt(1) === 0x1F44D);
+assert(e.codePoints()[0] === 97);
+
+// Grapheme clusters follow UAX #29: emoji modifiers and combining marks stay
+// with the base, ZWJ sequences and flag pairs are single clusters.
+assert("a👍🏽b".graphemes().length === 3);
+assert("e\u{301}x".length === 3); // e + combining acute + x
+const g = "e\u{301}x".graphemes();
+assert(g.length === 2);
+assert(g[0] === "e\u{301}");
+assert("👨‍👩‍👧‍👦".graphemes().length === 1);   // family: ZWJ sequence
+assert("🇺🇸🇫🇷".graphemes().length === 2);     // regional indicators pair up
+assert("\u{1112}\u{1161}\u{11AB}".graphemes().length === 1); // Hangul jamo
+assert("a\r\nb".graphemes().length === 3);     // CR LF is one cluster
+
+// Iteration is by code point.
+let count = 0;
+for (const ch of "héllo") count++;
+assert(count === 5);
+
+// Padding counts code points too.
+assert("é".padStart(3, "ab") === "abé");
+assert("é".padEnd(2, "z") === "éz");
+
+// Case conversion is Unicode-aware for the common scripts.
+assert("héllo wörld".toUpperCase() === "HÉLLO WÖRLD");
+assert("HÉLLO WÖRLD".toLowerCase() === "héllo wörld");
+assert("привет".toUpperCase() === "ПРИВЕТ");
+assert("ΠΡΙΒΕΤ".toLowerCase() === "πριβετ");
+
+// Invalid UTF-8 bytes still have a defined length: each bad byte is one code
+// point. "\xff" is one such byte.
+const bad = "\xff";
+assert(bad.length === 1);
+
+println("unicode ok");

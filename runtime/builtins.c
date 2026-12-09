@@ -46,6 +46,32 @@ static Value substr(Str *s, long start, long end) {
     return tandem_str_new(s->data + start, (size_t)(end - start));
 }
 
+// ---- code-point helpers for the string methods ---------------------------
+// Strings are UTF-8; positions in the string methods count code points.
+
+static double cp_length(Str *s) {
+    double n = 0;
+    for (size_t i = 0; i < s->len; n++) tandem_utf8_next(s->data, s->len, &i);
+    return n;
+}
+
+static size_t byte_of_cp(Str *s, double index) {
+    if (index <= 0) return 0;
+    size_t want = (size_t)index, n = 0, i = 0;
+    while (i < s->len && n < want) {
+        tandem_utf8_next(s->data, s->len, &i);
+        n++;
+    }
+    return i;
+}
+
+static double cp_of_byte(Str *s, size_t at) {
+    double n = 0;
+    for (size_t i = 0; i < at && i < s->len; n++)
+        tandem_utf8_next(s->data, s->len, &i);
+    return n;
+}
+
 // Calls a callback, skipping the general dispatch when it is an ordinary
 // Tandem function. The higher-order array methods call back once per element,
 // so this is the difference between three tag checks and a direct call.
@@ -184,6 +210,46 @@ Value tandem_terminal_prop(const char *name, int line, int col) {
 
 // ---- string methods -----------------------------------------------------
 
+// Simple one-code-point case mapping for the scripts a small runtime can
+// cover honestly: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic.
+// Characters whose case mapping is not one-to-one (like ß) are left alone.
+static uint32_t cp_to_upper(uint32_t cp) {
+    if (cp >= 'a' && cp <= 'z') return cp - 32;
+    if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) return cp - 32;
+    if (cp == 0xFF) return 0x178;
+    if (cp >= 0x100 && cp <= 0x17F) {
+        if (cp == 0x131) return 'I';
+        if (cp == 0x17F) return 'S';
+        if (cp == 0x149) return 0x2BC;
+        if (cp == 0x153) return 0x152;
+        if (cp == 0x163) return 0x162;
+        if ((cp & 1) && cp != 0x138) return cp - 1;
+    }
+    if (cp >= 0x3B1 && cp <= 0x3C9) {
+        if (cp == 0x3C2) return 0x3A3; // final sigma
+        return cp - 32;
+    }
+    if (cp >= 0x430 && cp <= 0x44F) return cp - 32;
+    if (cp >= 0x450 && cp <= 0x45F) return cp - 80;
+    return cp;
+}
+
+static uint32_t cp_to_lower(uint32_t cp) {
+    if (cp >= 'A' && cp <= 'Z') return cp + 32;
+    if (cp >= 0xC0 && cp <= 0xDE && cp != 0xD7) return cp + 32;
+    if (cp == 0x178) return 0xFF;
+    if (cp >= 0x100 && cp <= 0x17F) {
+        if (cp == 0x130) return 'i';
+        if (cp == 0x152) return 0x153;
+        if (cp == 0x162) return 0x163;
+        if (!(cp & 1)) return cp + 1;
+    }
+    if (cp >= 0x391 && cp <= 0x3A9 && cp != 0x3A2) return cp + 32;
+    if (cp >= 0x410 && cp <= 0x42F) return cp + 32;
+    if (cp >= 0x400 && cp <= 0x40F) return cp + 80;
+    return cp;
+}
+
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     Str *s = as_str(self);
@@ -193,12 +259,15 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
     switch (id) {
         case M_STR_UPPER:
         case M_STR_LOWER: {
-            char *buf = (char *)tandem_alloc((size_t)len + 1);
-            for (long i = 0; i < len; i++) {
-                unsigned char c = (unsigned char)s->data[i];
-                buf[i] = (char)(id == M_STR_UPPER ? toupper(c) : tolower(c));
+            // At most four bytes per code point.
+            char *buf = (char *)tandem_alloc((size_t)len * 4 + 1);
+            size_t at = 0, i = 0;
+            while (i < s->len) {
+                uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+                cp = id == M_STR_UPPER ? cp_to_upper(cp) : cp_to_lower(cp);
+                at += tandem_utf8_encode(cp, buf + at);
             }
-            return tandem_str_new(buf, (size_t)len);
+            return tandem_str_new(buf, at);
         }
         case M_STR_TRIM: {
             long start = 0, end = len;
@@ -207,19 +276,23 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return substr(s, start, end);
         }
         case M_STR_SLICE: {
-            long start = clamp_index(arg_number(a0, 0), len);
-            long end = argc >= 2 ? clamp_index(arg_number(a1, (double)len), len)
-                                 : len;
-            return substr(s, start, end);
+            long cplen = (long)cp_length(s);
+            long start = clamp_index(arg_number(a0, 0), cplen);
+            long end =
+                argc >= 2 ? clamp_index(arg_number(a1, (double)cplen), cplen) : cplen;
+            return substr(s, (long)byte_of_cp(s, (double)start),
+                          (long)byte_of_cp(s, (double)end));
         }
         case M_STR_SUBSTR: {
-            long start = clamp_index(arg_number(a0, 0), len);
-            long count = argc >= 2 ? (long)arg_number(a1, (double)(len - start))
-                                   : len - start;
+            long cplen = (long)cp_length(s);
+            long start = clamp_index(arg_number(a0, 0), cplen);
+            long count = argc >= 2 ? (long)arg_number(a1, (double)(cplen - start))
+                                   : cplen - start;
             if (count < 0) count = 0;
             long end = start + count;
-            if (end > len) end = len;
-            return substr(s, start, end);
+            if (end > cplen) end = cplen;
+            return substr(s, (long)byte_of_cp(s, (double)start),
+                          (long)byte_of_cp(s, (double)end));
         }
         case M_STR_INCLUDES:
         case M_STR_STARTS:
@@ -246,7 +319,7 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             long limit = (long)s->len - (long)n->len;
             for (long i = 0; i <= limit; i++) {
                 if (memcmp(s->data + i, n->data, n->len) == 0)
-                    return from_double((double)i);
+                    return from_double(cp_of_byte(s, (size_t)i));
             }
             return from_double(-1);
         }
@@ -259,8 +332,12 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Value sep = tandem_str_from_value(a0);
             Str *n = as_str(sep);
             if (n->len == 0) {
-                for (long i = 0; i < len; i++)
-                    tandem_array_push(out, tandem_str_char(self, (double)i));
+                size_t i = 0;
+                while (i < s->len) {
+                    size_t start = i;
+                    tandem_utf8_next(s->data, s->len, &i);
+                    tandem_array_push(out, tandem_str_new(s->data + start, i - start));
+                }
                 return out;
             }
             long start = 0;
@@ -278,13 +355,12 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_STR_CHARAT: {
             double i = arg_number(a0, 0);
-            if (i < 0 || i >= (double)len) return tandem_str_new("", 0);
+            if (i < 0 || i >= cp_length(s)) return tandem_str_new("", 0);
             return tandem_str_char(self, i);
         }
         case M_STR_CHARCODE: {
             double i = arg_number(a0, 0);
-            if (i < 0 || i >= (double)len) return from_double(NAN);
-            return from_double((double)(unsigned char)s->data[(size_t)i]);
+            return from_double(tandem_str_cp_at(self, i));
         }
         case M_STR_REPLACE: {
             Value from = tandem_str_from_value(a0);
@@ -327,29 +403,67 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_STR_AT: {
             double i = arg_number(a0, 0);
-            if (i < 0) i += (double)len;
-            if (i < 0 || i >= (double)len) return V_UNDEF;
+            double cplen = cp_length(s);
+            if (i < 0) i += cplen;
+            if (i < 0 || i >= cplen) return V_UNDEF;
             return tandem_str_char(self, i);
+        }
+        case M_STR_BYTELENGTH:
+            return from_double((double)s->len);
+        case M_STR_CODEPOINTS: {
+            Value out = tandem_array_new(8);
+            size_t i = 0;
+            while (i < s->len)
+                tandem_array_push(out,
+                                  from_double((double)tandem_utf8_next(s->data, s->len, &i)));
+            return out;
+        }
+        case M_STR_CODEPOINTAT:
+            return from_double(tandem_str_cp_at(self, arg_number(a0, 0)));
+        case M_STR_GRAPHEMES: {
+            // Extended grapheme clusters per UAX #29 (see core.c).
+            Value out = tandem_array_new(8);
+            size_t i = 0;
+            while (i < s->len) {
+                size_t n = tandem_grapheme_next(s->data, s->len, i);
+                tandem_array_push(out, tandem_str_new(s->data + i, n));
+                i += n;
+            }
+            return out;
         }
         case M_STR_PADSTART:
         case M_STR_PADEND: {
+            long cplen = (long)cp_length(s);
             long target = (long)arg_number(a0, 0);
-            if (target <= len) return self;
+            if (target <= cplen) return self;
             Value fill_value = (argc >= 2 && a1 != V_UNDEF) ? tandem_str_from_value(a1)
                                                             : tandem_str_new(" ", 1);
             Str *fill = as_str(fill_value);
             if (fill->len == 0) return self;
-            long pad = target - len;
-            char *buf = (char *)tandem_alloc((size_t)target + 1);
+            long pad = target - cplen;
+            char *padbuf = (char *)tandem_alloc((size_t)pad * 4 + 1);
+            size_t padlen = 0;
+            long made = 0;
+            while (made < pad) {
+                size_t fi = 0;
+                while (fi < fill->len && made < pad) {
+                    size_t start = fi;
+                    tandem_utf8_next(fill->data, fill->len, &fi);
+                    memcpy(padbuf + padlen, fill->data + start, fi - start);
+                    padlen += fi - start;
+                    made++;
+                }
+            }
+            size_t total = padlen + (size_t)len;
+            char *buf = (char *)tandem_alloc(total + 1);
             if (id == M_STR_PADSTART) {
-                for (long i = 0; i < pad; i++) buf[i] = fill->data[i % fill->len];
-                memcpy(buf + pad, s->data, (size_t)len);
+                memcpy(buf, padbuf, padlen);
+                memcpy(buf + padlen, s->data, (size_t)len);
             } else {
                 memcpy(buf, s->data, (size_t)len);
-                for (long i = 0; i < pad; i++)
-                    buf[len + i] = fill->data[i % fill->len];
+                memcpy(buf + len, padbuf, padlen);
             }
-            return tandem_str_new(buf, (size_t)target);
+            return tandem_str_new(buf, total);
         }
         case M_STR_TRIMSTART: {
             long start = 0;
@@ -368,7 +482,7 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             long limit = (long)s->len - (long)n->len;
             for (long i = limit; i >= 0; i--) {
                 if (memcmp(s->data + i, n->data, n->len) == 0)
-                    return from_double((double)i);
+                    return from_double(cp_of_byte(s, (size_t)i));
             }
             return from_double(-1);
         }
@@ -796,6 +910,23 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
         json_buf(out, len, cap, "]", 1);
         return;
     }
+    if (o->tag == T_OBJMAP) {
+        ObjMap *m = (ObjMap *)o;
+        json_buf(out, len, cap, "{", 1);
+        for (uint32_t i = 0; i < m->len; i++) {
+            if (i) json_buf(out, len, cap, ",", 1);
+            json_buf(out, len, cap, "\"", 1);
+            for (const char *k = m->keys[i]; *k; k++) {
+                if (*k == '"' || *k == '\\') json_buf(out, len, cap, "\\", 1);
+                json_buf(out, len, cap, k, 1);
+            }
+            json_buf(out, len, cap, "\":", 2);
+            json_write(m->vals[i], out, len, cap, ok);
+            if (!*ok) return;
+        }
+        json_buf(out, len, cap, "}", 1);
+        return;
+    }
     if (o->tag == T_INST) {
         Inst *inst = (Inst *)o;
         Class *c = as_class(inst->klass);
@@ -899,7 +1030,35 @@ static Value json_value(JsonParser *jp) {
         return V_NULL;
     }
     if (c == '{') {
-        tandem_panic("JSON.parse: objects are not supported in Tandem", 0, 0);
+        jp->p++;
+        Value obj = tandem_objmap_new();
+        json_skip(jp);
+        if (*jp->p == '}') {
+            jp->p++;
+            return obj;
+        }
+        for (;;) {
+            json_skip(jp);
+            if (*jp->p != '"')
+                tandem_panic("Syntax error: malformed JSON object", 0, 0);
+            Value key = json_string(jp);
+            json_skip(jp);
+            if (*jp->p != ':')
+                tandem_panic("Syntax error: malformed JSON object", 0, 0);
+            jp->p++;
+            Value v = json_value(jp);
+            tandem_objmap_set(obj, as_str(key)->data, v);
+            json_skip(jp);
+            if (*jp->p == ',') {
+                jp->p++;
+                continue;
+            }
+            if (*jp->p == '}') {
+                jp->p++;
+                return obj;
+            }
+            tandem_panic("Syntax error: malformed JSON object", 0, 0);
+        }
     }
     char *end = NULL;
     double d = strtod(jp->p, &end);
@@ -1193,7 +1352,45 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return diff == 0 ? V_TRUE : V_FALSE;
         }
 
+        // manual memory
+        case M_MEM_ALLOC:
+            return tandem_manual_alloc(
+                tandem_to_number(a0, "memory.alloc", 0, 0), 0, 0);
+        case M_MEM_FREE:
+            tandem_manual_free(a0, 0, 0);
+            return V_UNDEF;
+        case M_MEM_READ:
+            return from_double(tandem_manual_read(
+                a0, tandem_to_number(a1, "memory.read", 0, 0), 0, 0));
+        case M_MEM_WRITE:
+            tandem_manual_write(a0, tandem_to_number(a1, "memory.write", 0, 0),
+                                tandem_to_number(a2, "memory.write", 0, 0), 0, 0);
+            return V_UNDEF;
+        case M_MEM_READ_STRING:
+            return tandem_manual_read_string(
+                a0, tandem_to_number(a1, "memory.readString", 0, 0),
+                tandem_to_number(a2, "memory.readString", 0, 0), 0, 0);
+        case M_MEM_WRITE_STRING:
+            tandem_manual_write_string(
+                a0, tandem_to_number(a1, "memory.writeString", 0, 0), a2, 0, 0);
+            return V_UNDEF;
+        case M_MEM_SIZE:
+            return from_double(tandem_manual_size(a0, 0, 0));
+        case M_MEM_COLLECT:
+            tandem_gc_collect();
+            return V_UNDEF;
+        case M_MEM_LIVE:
+            return from_double(tandem_gc_live_bytes());
+
         default:
+            if (id >= M_NET_MIN && id <= M_NET_MAX)
+                return tandem_net_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_HTTP_MIN && id <= M_HTTP_MAX)
+                return tandem_http_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_WS_MIN && id <= M_WS_MAX)
+                return tandem_ws_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_H2_MIN && id <= M_H2_MAX)
+                return tandem_h2_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);
             return V_UNDEF;
     }

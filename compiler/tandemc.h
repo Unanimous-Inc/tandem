@@ -121,9 +121,16 @@ extern const char *g_err_file;
 
 // The front end is recursive, so a pathologically nested input would
 // otherwise run out of C stack. Real code nests far less than this.
-#define TANDEM_MAX_DEPTH 1000
+#ifndef TANDEM_MAX_DEPTH
+// Overridable at build time (-DTANDEM_MAX_DEPTH=...). One level of nesting
+// costs two or more units. The default is far beyond real code: 30,000 levels
+// of parenthesised expressions (60,000 units) were verified to compile and run
+// on an ordinary 8 MiB C stack, so 32768 stays well inside it.
+#define TANDEM_MAX_DEPTH 32768
+#endif
 
 extern int g_depth;
+extern int g_parse_errors; // syntax errors recovered from; compilation stops after 1
 
 #define DEPTH_GUARD(line, col)                                                  \
     do {                                                                        \

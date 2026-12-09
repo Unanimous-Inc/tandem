@@ -39,6 +39,11 @@ enum {
     HOST_TERMINAL = 20,
     HOST_BASE64 = 21,
     HOST_CRYPTO = 22,
+    HOST_MEMORY = 23,
+    HOST_NET = 24,
+    HOST_HTTP = 25,
+    HOST_WS = 26,
+    HOST_H2 = 27,
 };
 
 // ---- methods -------------------------------------------------------------
@@ -47,6 +52,10 @@ enum {
 // runtime/tandem.h.
 enum {
     CG_M_ARR_PUSH = 24,
+    CG_M_ARR_UNSHIFT = 27,
+    CG_M_ARR_FILL = 44,
+    CG_M_MEM_ALLOC = 99,
+    CG_M_MEM_FREE = 100,
 };
 
 typedef enum {

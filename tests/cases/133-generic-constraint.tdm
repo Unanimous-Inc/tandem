@@ -1,0 +1,3 @@
+//! expect: Type 'string' does not satisfy constraint 'number' of type parameter 'T'
+fn sum<T extends number>(x: T): T { return x; }
+sum("nope");

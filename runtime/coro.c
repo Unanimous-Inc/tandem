@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
+#include <poll.h>
 #include <sys/mman.h>
 
 // ---- stack switching ----------------------------------------------------
@@ -368,9 +370,80 @@ Value tandem_promise_delay(double ms) {
     return pv;
 }
 
+// ---- descriptor waits ---------------------------------------------------
+//
+// Network sockets are non-blocking: a host method that cannot make progress
+// parks its coroutine here and the scheduler polls. This is what lets a
+// server and a client run in the same program, and it keeps `delay` working
+// while a socket waits.
+
+typedef struct FdWaiter {
+    int fd;
+    short events; // poll(2) events
+    double deadline; // now_ms() value, or -1 for no timeout
+    bool timed_out;
+    Coro *coro;
+    struct FdWaiter *next;
+} FdWaiter;
+
+static FdWaiter *fd_waiters = NULL;
+
+static short poll_events(int events) {
+    return (short)((events & TANDEM_WAIT_READ ? POLLIN : 0) |
+                   (events & TANDEM_WAIT_WRITE ? POLLOUT : 0));
+}
+
+// poll(2) takes an int of milliseconds; a double can be much larger.
+static int poll_timeout(double wait) {
+    if (wait <= 0) return 0;
+    if (wait > 2147483647.0) return 2147483647;
+    return (int)(wait + 0.999);
+}
+
+bool tandem_wait_fd_ms(int fd, int events, double timeout_ms) {
+    short want = poll_events(events);
+    if (want == 0) return true;
+
+    // Already ready: no need to leave the coroutine.
+    struct pollfd ready = {fd, want, 0};
+    if (poll(&ready, 1, 0) > 0) return true;
+
+    Coro *c = tandem_current_coro;
+    if (!c) {
+        // Outside the coroutine scheduler (a host embedding the runtime):
+        // block the old way.
+        int wait = timeout_ms < 0 ? -1 : poll_timeout(timeout_ms);
+        int rc;
+        while ((rc = poll(&ready, 1, wait)) < 0 && errno == EINTR) {
+        }
+        return rc > 0;
+    }
+
+    FdWaiter *w = (FdWaiter *)malloc(sizeof *w);
+    if (!w) tandem_panic("out of memory", 0, 0);
+    w->fd = fd;
+    w->events = want;
+    w->deadline = timeout_ms < 0 ? -1 : now_ms() + timeout_ms;
+    w->timed_out = false;
+    w->coro = c;
+    w->next = fd_waiters;
+    fd_waiters = w;
+    c->resumer = NULL;
+    tandem_coro_switch(&c->sp, tandem_scheduler_sp);
+    bool ok = !w->timed_out;
+    free(w);
+    return ok;
+}
+
+bool tandem_wait_fd(int fd, int events) {
+    return tandem_wait_fd_ms(fd, events, -1);
+}
+
 // ---- coroutines ---------------------------------------------------------
 
 static Coro *runnable_head = NULL, *runnable_tail = NULL;
+
+static void coro_gc_roots(void);
 
 static void runnable_push(Coro *c) {
     c->next = NULL;
@@ -395,6 +468,10 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     Coro *c = (Coro *)tandem_alloc(sizeof(Coro));
     c->h.tag = T_CORO;
     c->h.size = sizeof(Coro);
+    // The collector may scan this block before the rest is set: no stack yet.
+    c->stack = NULL;
+    c->stack_size = 0;
+    c->sp = NULL;
     c->state = 0;
     c->fn = fn;
     c->self = self;
@@ -405,6 +482,7 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     c->resume_error = 0;
     c->result = V_UNDEF;
     c->promise = NULL;
+    c->next_promise = NULL;
     c->resumer = NULL;
     c->next = NULL;
 
@@ -452,7 +530,25 @@ static void coro_entry(void) {
     }
     c->result = r;
     c->state = 2;
-    if (c->promise) tandem_promise_resolve(ptr_value(c->promise), r);
+    if (tandem_exception_flag) {
+        // The function left through an exception. An async function rejects
+        // its promise; a plain generator hands it to whoever resumed it.
+        Value ex = tandem_exception_take();
+        if (c->next_promise) {
+            tandem_promise_reject(ptr_value(c->next_promise), ex);
+            c->next_promise = NULL;
+        } else if (c->promise) {
+            tandem_promise_reject(ptr_value(c->promise), ex);
+        } else {
+            tandem_throw(ex);
+        }
+    } else if (c->next_promise) {
+        tandem_promise_resolve(ptr_value(c->next_promise),
+                               tandem_make_result(r, true));
+        c->next_promise = NULL;
+    } else if (c->promise) {
+        tandem_promise_resolve(ptr_value(c->promise), r);
+    }
     tandem_coro_switch(&c->sp,
                        c->resumer ? c->resumer->sp : tandem_scheduler_sp);
 }
@@ -508,12 +604,42 @@ static Value coro_resume(Coro *c, Value sent) {
     return tandem_make_result(v, done);
 }
 
+static bool coro_is_async_gen(Coro *c) {
+    Fn *f = as_fn(c->fn);
+    return (f->flags & FN_GEN) && (f->flags & FN_ASYNC);
+}
+
+// An async generator's next() hands back a promise for the next result and
+// schedules the body; the body runs when the caller suspends on it (`await`).
 Value tandem_coro_next(Value coro, Value v) {
-    return coro_resume((Coro *)to_ptr(coro), v);
+    Coro *c = (Coro *)to_ptr(coro);
+    if (coro_is_async_gen(c)) {
+        if (c->state == 2)
+            return tandem_promise_resolved(tandem_make_result(V_UNDEF, true));
+        if (c->next_promise)
+            return tandem_promise_rejected(tandem_str_new(
+                "Type error: async generator is already running", 48));
+        Value pv = tandem_promise_new();
+        c->next_promise = (Promise *)to_ptr(pv);
+        c->sent = v;
+        runnable_push(c);
+        return pv;
+    }
+    return coro_resume(c, v);
 }
 
 Value tandem_coro_return(Value coro, Value v) {
     Coro *c = (Coro *)to_ptr(coro);
+    if (coro_is_async_gen(c)) {
+        if (c->next_promise)
+            return tandem_promise_rejected(tandem_str_new(
+                "Type error: cannot return an async generator while it is running",
+                59));
+        c->state = 2;
+        c->result = v;
+        coro_free(c);
+        return tandem_promise_resolved(tandem_make_result(v, true));
+    }
     c->state = 2;
     c->result = v;
     coro_free(c);
@@ -541,6 +667,12 @@ Value tandem_coro_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 Value tandem_yield(Value v) {
     Coro *c = tandem_current_coro;
     if (!c) tandem_panic("'yield' outside a coroutine", 0, 0);
+    if (c->next_promise) {
+        // An async generator yields to its awaiting caller.
+        Promise *p = c->next_promise;
+        c->next_promise = NULL;
+        tandem_promise_resolve(ptr_value(p), tandem_make_result(v, false));
+    }
     c->resume_value = v;
     tandem_coro_switch(&c->sp,
                        c->resumer ? c->resumer->sp : tandem_scheduler_sp);
@@ -622,10 +754,9 @@ Value tandem_await(Value v, int line, int col) {
     tandem_coro_switch(&c->sp, tandem_scheduler_sp);
 
     if (c->resume_error) {
-        char buf[128];
-        snprintf(buf, sizeof buf, "Uncaught rejection: %s",
-                 as_str(tandem_str_from_value(c->resume_value))->data);
-        tandem_panic(buf, line, col);
+        // A rejected await is a catchable exception.
+        tandem_throw(c->resume_value);
+        return V_UNDEF;
     }
     return c->resume_value;
 }
@@ -645,6 +776,26 @@ void tandem_fail_in_coro(const char *message) {
                        c->resumer ? c->resumer->sp : tandem_scheduler_sp);
 }
 
+// ---- async iteration ----------------------------------------------------
+//
+// `for await` needs a promise for every step. An async generator gives one
+// directly; a synchronous iterable (array or string) wraps each item in an
+// already-resolved promise, so the loop has one shape either way.
+
+Value tandem_async_iter_begin(Value v, int line, int col) {
+    if (is_coro(v) && coro_is_async_gen((Coro *)to_ptr(v))) return v;
+    if (is_arr(v) || is_str(v)) return tandem_iter_begin(v, line, col);
+    tandem_panic_value("Type error: ", v, " is not async-iterable", line, col);
+    return V_UNDEF;
+}
+
+Value tandem_async_iter_next(Value state) {
+    if (is_coro(state)) return tandem_coro_next(state, V_UNDEF);
+    Value item = tandem_iter_step(state);
+    bool done = tandem_iter_done(state);
+    return tandem_promise_resolved(tandem_make_result(item, done));
+}
+
 // ---- scheduler ----------------------------------------------------------
 
 static void resume_from_scheduler(Coro *c) {
@@ -654,6 +805,7 @@ static void resume_from_scheduler(Coro *c) {
     if (c->state == 0) c->state = 1;
     tandem_coro_switch(&tandem_scheduler_sp, c->sp);
     tandem_current_coro = NULL;
+    if (tandem_exception_flag) tandem_uncaught();
     if (c->state == 2) coro_free(c);
 }
 
@@ -665,6 +817,80 @@ static void fire_timers(void) {
     }
 }
 
+// Waits for whichever comes first: a ready descriptor, the next timer, or a
+// finished native job. The worker pool writes a byte to its wake pipe on
+// completion, so one poll set covers all three.
+static void poll_waiters(void) {
+    size_t n = 0;
+    for (FdWaiter *w = fd_waiters; w; w = w->next) n++;
+    int wake = tandem_pool_event_fd();
+    size_t total = n + (wake >= 0 ? 1 : 0);
+    struct pollfd *pfds = total ? (struct pollfd *)malloc(total * sizeof *pfds) : NULL;
+    FdWaiter **ws = n ? (FdWaiter **)malloc(n * sizeof *ws) : NULL;
+    if (total && (!pfds || (n && !ws))) {
+        free(pfds);
+        free(ws);
+        tandem_panic("out of memory", 0, 0);
+    }
+    size_t i = 0;
+    for (FdWaiter *w = fd_waiters; w; w = w->next) {
+        pfds[i].fd = w->fd;
+        pfds[i].events = w->events;
+        pfds[i].revents = 0;
+        ws[i] = w;
+        i++;
+    }
+    if (wake >= 0) {
+        pfds[n].fd = wake;
+        pfds[n].events = POLLIN;
+        pfds[n].revents = 0;
+    }
+
+    double now = now_ms();
+    int timeout = -1;
+    if (timer_count > 0) timeout = poll_timeout(timers[0].deadline - now);
+    for (i = 0; i < n; i++) {
+        FdWaiter *w = ws[i];
+        if (w->deadline < 0) continue;
+        int ms = poll_timeout(w->deadline - now);
+        if (timeout < 0 || ms < timeout) timeout = ms;
+    }
+    int rc = poll(pfds, (nfds_t)total, timeout);
+    now = now_ms();
+    // Completions may push coroutines; run their callbacks before looking at
+    // the fd waiters so a job finishing at the same moment is not delayed.
+    if (wake >= 0 && (pfds[n].revents & POLLIN)) tandem_pool_pump();
+    for (i = 0; i < n; i++) {
+        FdWaiter *w = ws[i];
+        bool ready = rc > 0 && pfds[i].revents != 0;
+        bool expired = w->deadline >= 0 && now >= w->deadline;
+        if (!ready && !expired) continue;
+        w->timed_out = !ready;
+        // Unlink from the waiter list, then make the coroutine runnable. The
+        // waiter itself is freed by the coroutine when it resumes.
+        FdWaiter **link = &fd_waiters;
+        while (*link && *link != w) link = &(*link)->next;
+        if (*link) *link = w->next;
+        runnable_push(w->coro);
+    }
+    free(pfds);
+    free(ws);
+    fire_timers();
+}
+
+// Dynamic GC roots: everything in this file that may hold the only reference
+// to a coroutine, promise or timer.
+static void coro_gc_roots(void) {
+    for (Coro *c = runnable_head; c; c = c->next) tandem_gc_mark(ptr_value(c));
+    if (tandem_current_coro) tandem_gc_mark(ptr_value(tandem_current_coro));
+    for (FdWaiter *w = fd_waiters; w; w = w->next)
+        tandem_gc_mark(ptr_value(w->coro));
+    for (size_t i = 0; i < timer_count; i++)
+        tandem_gc_mark(ptr_value(timers[i].promise));
+    for (Promise *p = unhandled; p; p = p->unhandled_next)
+        tandem_gc_mark(ptr_value(p));
+}
+
 void tandem_run(void) {
     tandem_scheduler_sp = tandem_get_sp();
     for (;;) {
@@ -673,15 +899,8 @@ void tandem_run(void) {
             resume_from_scheduler(c);
             continue;
         }
-        if (timer_count > 0) {
-            double wait = timers[0].deadline - now_ms();
-            if (wait > 0) {
-                struct timespec ts;
-                ts.tv_sec = (time_t)(wait / 1000.0);
-                ts.tv_nsec = (long)((wait - (double)ts.tv_sec * 1000.0) * 1e6);
-                nanosleep(&ts, NULL);
-            }
-            fire_timers();
+        if (timer_count > 0 || fd_waiters || tandem_pool_pending()) {
+            poll_waiters();
             continue;
         }
         break;
@@ -695,6 +914,7 @@ void tandem_coro_init(void) {
         if (kb >= 16) default_stack_size = (size_t)kb * 1024u;
     }
     srand((unsigned)time(NULL));
+    tandem_gc_add_root_fn(coro_gc_roots);
 }
 
 int main(int argc, char **argv) {
@@ -706,7 +926,12 @@ int main(int argc, char **argv) {
     Value argv0[1] = {V_UNDEF};
     Coro *main_coro = coro_alloc(entry, 0, argv0, 8u << 20, entry);
     runnable_push(main_coro);
+    // Everything main still holds is reachable through the coroutine; the
+    // address of a local marks the top of the stack the collector scans.
+    char stack_top;
+    tandem_gc_start(&stack_top);
     tandem_run();
+    tandem_pool_shutdown();
 
     for (Promise *p = unhandled; p; p = p->unhandled_next) {
         if (!p->handled) {

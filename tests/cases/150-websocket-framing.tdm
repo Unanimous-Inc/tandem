@@ -1,0 +1,30 @@
+// Hand-built WebSocket frames from a raw socket: a text message split over
+// three frames, then a ping followed by a second message. The client must
+// reassemble the fragments and answer the ping while reading.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  const conn = net.accept(srv);
+  const sock = ws.accept(conn);
+  net.send(sock, "\x01\x03Hel");   // text, FIN=0
+  net.send(sock, "\x00\x03lo ");   // continuation, FIN=0
+  net.send(sock, "\x80\x05world"); // continuation, FIN=1
+  net.send(sock, "\x89\x00");      // ping
+  net.send(sock, "\x81\x02ok");    // text
+  const pong = net.recv(sock, 100); // the client's masked pong frame
+  assert(pong.startsWith("\x8a"));
+  net.close(sock);
+}
+
+const task = serve();
+const c = ws.connect("ws://127.0.0.1:" + port + "/");
+assert(ws.recv(c) === "Hello world");
+assert(ws.recv(c) === "ok");
+assert(ws.recv(c) === "");
+ws.close(c);
+
+await task;
+net.close(srv);
+println("framing ok");

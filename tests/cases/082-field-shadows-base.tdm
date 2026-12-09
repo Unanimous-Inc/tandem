@@ -1,4 +1,31 @@
-//! expect: Field 'x' is already declared in base class 'A'
-class A { x: number = 0; }
-class B extends A { x: number = 1; }
-new B();
+//! exit: 0
+// A subclass may shadow an inherited field. Both slots exist: base-class code
+// reads the base slot, derived-class code the derived one, and a dynamic
+// lookup by name finds the most derived.
+class A {
+  x: number = 0;
+  getBaseX(): number { return this.x; }
+  setBaseX(v: number): void { this.x = v; }
+}
+class B extends A {
+  x: number = 1;
+  getDerivedX(): number { return this.x; }
+}
+
+const b = new B();
+assert(b.x === 1);          // static access through B: derived slot
+assert(b.getDerivedX() === 1);
+assert(b.getBaseX() === 0); // static access through A: base slot
+b.setBaseX(7);
+assert(b.getBaseX() === 7);
+assert(b.getDerivedX() === 1);
+b.x = 9;
+assert(b.getDerivedX() === 9);
+assert(b.getBaseX() === 7);
+
+// Dynamic access (through an any-typed value) finds the most derived.
+const dyn: any = b;
+assert(dyn.x === 9);
+
+const a: A = b;
+assert(a.x === 7);

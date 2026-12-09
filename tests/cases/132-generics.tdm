@@ -1,0 +1,75 @@
+//! exit: 0
+// ---- generic functions ---------------------------------------------------
+fn id<T>(x: T): T { return x; }
+const n: number = id(1);
+const s: string = id("a");
+assert(n === 1 && s === "a");
+
+fn first<T>(xs: T[]): T { return xs[0]; }
+const f: number = first([10, 20, 30]);
+assert(f === 10);
+
+// A parameter may appear more than once; the solutions are joined.
+fn both<T>(a: T, b: T): T[] { const out: T[] = []; out.push(a); out.push(b); return out; }
+const bs = both(1, 2);
+assert(bs.length === 2);
+
+// ---- constraints ---------------------------------------------------------
+fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
+assert(biggest(3, 7) === 7);
+
+// ---- generic classes -----------------------------------------------------
+class Box<T> {
+  value: T;
+  constructor(v: T) { this.value = v; }
+  get(): T { return this.value; }
+  set(v: T): void { this.value = v; }
+  map<U>(f: (v: T) => U): Box<U> { return new Box<U>(f(this.value)); }
+}
+
+const b: Box<number> = new Box<number>(5);
+const got: number = b.get();
+assert(got + 1 === 6);
+b.set(9);
+assert(b.get() === 9);
+
+// Type arguments are inferred when they are not written.
+const inferred = new Box("hi");
+const istr: string = inferred.get();
+assert(istr === "hi");
+
+const mapped: Box<string> = b.map((v: number): string => "n=" + v);
+assert(mapped.get() === "n=9");
+
+// ---- generic interfaces --------------------------------------------------
+interface Pair<A, B> {
+  first: A;
+  second: B;
+}
+// A class may implement it (nominal), and an object literal satisfies it
+// structurally.
+class NumStr implements Pair {
+  first: number = 1;
+  second: string = "two";
+}
+const p: Pair<number, string> = new NumStr();
+assert(p.first === 1 && p.second === "two");
+const q: Pair<number, string> = { first: 3, second: "four" };
+assert(q.first === 3 && q.second === "four");
+
+// ---- type parameters are erased at run time ------------------------------
+const anything: any = id({ nested: [1, 2] });
+assert(anything.nested[0] === 1);
+
+// ---- explicit type arguments on calls ------------------------------------
+const explicit: number = id<number>(3);
+assert(explicit === 3);
+
+// ---- generic arrow functions ---------------------------------------------
+const keep = <T>(x: T): T => x;
+const kept: string = keep("k");
+assert(kept === "k");
+const pairUp = <A, B>(a: A, b: B): A[] => [a];
+assert(pairUp(1, "x").length === 1);
+
+println("generics ok");

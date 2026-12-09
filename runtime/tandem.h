@@ -5,7 +5,8 @@
 //   double    any bit pattern whose top 16 bits are not 0x7FF9 or 0x7FFA
 //   immediate top 16 bits 0x7FF9, low 48 bits: 0 false, 1 true, 2 null,
 //             3 undefined, 16 Math, 17 JSON, 18 Promise, 19 Date,
-//             20 terminal, 21 base64, 22 crypto
+//             20 terminal, 21 base64, 22 crypto, 23 memory, 24 net, 25 http,
+//             26 ws, 27 h2
 //   pointer   top 16 bits 0x7FFA, low 48 bits: heap address
 //
 // Tandem functions use one calling convention:
@@ -49,6 +50,11 @@ typedef uint64_t Value;
 #define HOST_TERMINAL (TAG_IMM | 20ULL)
 #define HOST_BASE64   (TAG_IMM | 21ULL)
 #define HOST_CRYPTO   (TAG_IMM | 22ULL)
+#define HOST_MEMORY   (TAG_IMM | 23ULL)
+#define HOST_NET      (TAG_IMM | 24ULL)
+#define HOST_HTTP     (TAG_IMM | 25ULL)
+#define HOST_WS       (TAG_IMM | 26ULL)
+#define HOST_H2       (TAG_IMM | 27ULL)
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
@@ -90,6 +96,8 @@ enum {
     T_CLASS = 11,
     T_INST = 12,
     T_MBOUND = 13,
+    T_OBJMAP = 14,
+    T_MANUAL = 15,
 };
 
 typedef struct {
@@ -212,6 +220,48 @@ typedef struct {
     Value fields[]; // 16
 } Inst;
 
+// A plain object produced by an object literal or JSON.parse: an insertion-
+// ordered string-keyed map.
+typedef struct {
+    Obj h;        // 0
+    uint32_t len; // 8
+    uint32_t cap; // 12
+    char **keys;  // 16
+    Value *vals;  // 24
+} ObjMap;
+
+Value tandem_objmap_new(void);
+void tandem_objmap_set(Value obj, const char *key, Value v);
+Value tandem_objmap_get(Value obj, const char *key, int line, int col);
+bool tandem_objmap_has(Value obj, const char *key);
+
+// ---- manual memory -------------------------------------------------------
+//
+// Automatic memory is the arena: everything the runtime and compiler-created
+// values use is bump-allocated and reclaimed at exit. A manually managed
+// buffer is different: `memory.alloc` takes it from the system allocator and
+// `memory.free` gives it back, so a long-running loop can be kept flat. The
+// header is kept after the release so that a second free or a use after free
+// is reported instead of corrupting memory.
+typedef struct {
+    Obj h;         // 0
+    uint32_t size; // 8
+    uint32_t state; // 12: 1 alive, 0 freed
+    uint8_t *data; // 16
+} Manual;
+
+#define MANUAL_ALIVE 1u
+#define MANUAL_FREED 0u
+
+Value tandem_manual_alloc(double size, int line, int col);
+void tandem_manual_free(Value buf, int line, int col);
+double tandem_manual_size(Value buf, int line, int col);
+double tandem_manual_read(Value buf, double offset, int line, int col);
+void tandem_manual_write(Value buf, double offset, double byte, int line, int col);
+Value tandem_manual_read_string(Value buf, double offset, double len, int line, int col);
+void tandem_manual_write_string(Value buf, double offset, Value text, int line, int col);
+bool is_manual(Value v);
+
 // Offsets the compiler relies on.
 #define OFF_STR_LEN 8
 #define OFF_STR_DATA 16
@@ -250,6 +300,9 @@ static inline bool is_class(Value v) {
 }
 static inline bool is_inst(Value v) {
     return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_INST;
+}
+static inline bool is_objmap(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_OBJMAP;
 }
 
 // ---- type annotations ---------------------------------------------------
@@ -305,6 +358,19 @@ typedef Value (*TandemFnMem)(Value self, int argc, Value *argv);
 // ---- runtime API used by generated code --------------------------------
 
 void *tandem_alloc(size_t size);
+
+// ---- garbage collector ---------------------------------------------------
+// Roots the collector cannot discover on its own: global slots emitted by the
+// compiler, runtime static state, and dynamic state (coroutines, timers)
+// contributed through a callback.
+void tandem_gc_add_root(void *slot);
+void tandem_gc_add_root_range(void *base, size_t words);
+void tandem_gc_add_root_fn(void (*fn)(void));
+void tandem_gc_mark(Value v);
+void tandem_gc_start(void *stack_top);
+void tandem_gc_clear_caches(void);
+void tandem_gc_collect(void);
+double tandem_gc_live_bytes(void);
 Value tandem_str_new(const char *data, size_t len);
 Value tandem_str_concat(Value a, Value b);
 Value tandem_str_append(Value *slot, Value add);
@@ -314,8 +380,18 @@ Value tandem_str_from_value(Value v);
 bool tandem_str_eq(Value a, Value b);
 int tandem_str_cmp(Value a, Value b);
 Value tandem_str_char(Value s, double index);
+double tandem_str_cp_length(Value v);
+double tandem_str_cp_at(Value v, double index);
+uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i);
+size_t tandem_utf8_encode(uint32_t cp, char *out);
+size_t tandem_grapheme_next(const char *s, size_t len, size_t at);
 Value tandem_typeof(Value v);
 Value tandem_array_from_range(Value *argv, int from, int argc);
+
+// gzip / DEFLATE decompression (runtime/gzip.c). The output is malloc'd and
+// belongs to the caller; the gzip trailer's CRC and length are verified.
+bool tandem_gzip_inflate(const unsigned char *in, size_t len,
+                         unsigned char **out, size_t *out_len);
 
 Value tandem_array_new(size_t cap);
 void tandem_array_push(Value arr, Value v);
@@ -391,6 +467,7 @@ Value tandem_obj_call_cached(Value obj, const char *name, int argc, Value *argv,
                              int line, int col, Value *cache_cls, Value *cache_fn);
 Value tandem_obj_bound(Value obj, const char *name);
 Value tandem_obj_method(Value obj, const char *name);
+Value tandem_method_closure(Value self, const char *name);
 const char *tandem_class_name_of(Value v);
 Value tandem_str_from_instance(Value v);
 Value tandem_terminal_prop(const char *name, int line, int col);
@@ -417,6 +494,10 @@ bool tandem_coro_resume_raw(Value coro, Value sent, Value *out);
 Value tandem_yield(Value v);
 Value tandem_yield_star(Value inner, int line, int col);
 
+// async iteration (`for await`)
+Value tandem_async_iter_begin(Value v, int line, int col);
+Value tandem_async_iter_next(Value state);
+
 // async
 Value tandem_async_new(Value fn, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);
@@ -429,6 +510,45 @@ Value tandem_promise_new(void);
 void tandem_promise_resolve(Value p, Value v);
 void tandem_promise_reject(Value p, Value v);
 Value tandem_promise_then(Value p, Value fn, bool is_catch);
+
+// ---- native worker pool --------------------------------------------------
+//
+// Blocking or CPU-heavy native work runs on a small pool of pthreads while
+// the coroutine event loop stays free. Tandem code never runs on a pool
+// thread: a job takes plain C data and returns plain C data, and the `done`
+// callback (which may touch Values) runs on the event-loop thread. See
+// docs/worker-pool.md.
+typedef enum {
+    TANDEM_POOL_BLOCKING = 0, // DNS, fs, blocking crypto: cap 2*ncpu
+    TANDEM_POOL_CPU = 1,      // encoding/rendering: cap max(1, ncpu-1)
+    TANDEM_POOL_CLASSES = 2,
+} TandemPoolClass;
+
+typedef void (*TandemJobRun)(void *arg);  // worker thread: no heap, no Values
+typedef void (*TandemJobDone)(void *arg); // event-loop thread: Values are safe
+
+typedef struct {
+    TandemJobRun run;
+    TandemJobDone done; // optional
+    void *arg;
+    Value keep; // GC-rooted until done returns (often the completion promise)
+} TandemPoolJob;
+
+typedef struct {
+    unsigned long submitted, completed, rejected;
+    unsigned long peak_queue, peak_threads;
+    int threads, queued;
+} TandemPoolStats;
+
+void tandem_pool_init(void);
+void tandem_pool_shutdown(void);
+bool tandem_pool_submit(TandemPoolClass cls, const TandemPoolJob *job);
+void tandem_pool_submit_wait(TandemPoolClass cls, const TandemPoolJob *job);
+void tandem_pool_pump(void);
+bool tandem_pool_pending(void);
+int tandem_pool_event_fd(void);
+void tandem_pool_stats(TandemPoolClass cls, TandemPoolStats *out);
+void tandem_pool_set_idle_timeout_ms(int ms); // tests; default 30000
 
 // builtin function ids, for tandem_builtin()
 enum {
@@ -485,6 +605,32 @@ enum {
     M_CRYPTO_HMAC, M_CRYPTO_PBKDF2, M_CRYPTO_RANDOM_BYTES, M_CRYPTO_RANDOM_HEX,
     M_CRYPTO_RANDOM_INT, M_CRYPTO_UUID, M_CRYPTO_AES_ENCRYPT, M_CRYPTO_AES_DECRYPT,
     M_CRYPTO_EQUAL,
+
+    // extended string methods 95..98 (Unicode-aware surface)
+    M_STR_BYTELENGTH, M_STR_CODEPOINTS, M_STR_CODEPOINTAT, M_STR_GRAPHEMES,
+
+    // host: memory 99..107
+    M_MEM_ALLOC, M_MEM_FREE, M_MEM_READ, M_MEM_WRITE, M_MEM_READ_STRING,
+    M_MEM_WRITE_STRING, M_MEM_SIZE, M_MEM_COLLECT, M_MEM_LIVE,
+
+    // host: net 108..131 (room reserved for more)
+    M_NET_LISTEN, M_NET_ACCEPT, M_NET_CONNECT, M_NET_SEND, M_NET_RECV,
+    M_NET_CLOSE, M_NET_LOCAL_PORT, M_NET_SET_TIMEOUT, M_NET_UDP_BIND,
+    M_NET_UDP_CONNECT, M_NET_UDP_SEND, M_NET_UDP_RECV, M_NET_RESOLVE,
+    M_NET_SHUTDOWN, M_NET_PEER_ADDRESS, M_NET_LOCAL_ADDRESS,
+    M_NET_SET_BROADCAST, M_NET_RESOLVE_MX, M_NET_RESOLVE_TXT, M_NET_RESOLVE_SRV,
+
+    // host: http 132..147
+    M_HTTP_REQUEST = 132, M_HTTP_GET, M_HTTP_POST, M_HTTP_LISTEN, M_HTTP_SERVE,
+    M_HTTP_SERVE_ONCE, M_HTTP_URL_ENCODE, M_HTTP_URL_DECODE, M_HTTP_PUT,
+    M_HTTP_PATCH, M_HTTP_DELETE, M_HTTP_HEAD,
+
+    // host: ws 148..155
+    M_WS_CONNECT = 148, M_WS_ACCEPT, M_WS_SEND, M_WS_SEND_BINARY, M_WS_RECV,
+    M_WS_PING, M_WS_CLOSE, M_WS_IS_OPEN,
+
+    // host: h2 156..163
+    M_H2_CONNECT = 156, M_H2_REQUEST, M_H2_READ, M_H2_CLOSE,
 };
 
 #define M_STR_MIN 1
@@ -503,16 +649,34 @@ enum {
 #define M_BOOL_MAX 76
 #define M_HOST2_MIN 77
 #define M_HOST2_MAX 94
+#define M_STR2_MIN 95
+#define M_STR2_MAX 98
+#define M_HOST3_MIN 99
+#define M_HOST3_MAX 107
+#define M_NET_MIN 108
+#define M_NET_MAX 131
+#define M_HTTP_MIN 132
+#define M_HTTP_MAX 147
+#define M_WS_MIN 148
+#define M_WS_MAX 155
+#define M_H2_MIN 156
+#define M_H2_MAX 163
 
 static inline bool method_is_str(int id) {
-    return id >= M_STR_MIN && id <= M_STR_MAX;
+    return (id >= M_STR_MIN && id <= M_STR_MAX) ||
+           (id >= M_STR2_MIN && id <= M_STR2_MAX);
 }
 static inline bool method_is_arr(int id) {
     return id >= M_ARR_MIN && id <= M_ARR_MAX;
 }
 static inline bool method_is_host(int id) {
     return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
-           (id >= M_HOST2_MIN && id <= M_HOST2_MAX);
+           (id >= M_HOST2_MIN && id <= M_HOST2_MAX) ||
+           (id >= M_HOST3_MIN && id <= M_HOST3_MAX) ||
+           (id >= M_NET_MIN && id <= M_NET_MAX) ||
+           (id >= M_HTTP_MIN && id <= M_HTTP_MAX) ||
+           (id >= M_WS_MIN && id <= M_WS_MAX) ||
+           (id >= M_H2_MIN && id <= M_H2_MAX);
 }
 static inline bool method_is_coro(int id) {
     return id >= M_CORO_MIN && id <= M_CORO_MAX;
@@ -529,6 +693,31 @@ static inline bool method_is_bool(int id) {
 
 Value tandem_builtin(int id);
 Value tandem_bound_new(Value recv, uint32_t method);
+
+// ---- networking -----------------------------------------------------------
+//
+// `net` and `http` are host objects (runtime/net.c). Their sockets are
+// non-blocking; net_wait suspends the calling coroutine until the descriptor
+// is ready, letting a server and a client coexist in one program.
+enum {
+    TANDEM_WAIT_READ = 1,
+    TANDEM_WAIT_WRITE = 2,
+};
+
+// Suspends the current coroutine until `fd` is ready for the events (or
+// returns immediately when it already is). Returns false when the timeout
+// expires first; a negative timeout waits forever. With no coroutine it
+// blocks in poll(2).
+bool tandem_wait_fd(int fd, int events);
+bool tandem_wait_fd_ms(int fd, int events, double timeout_ms);
+Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
+Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5);
+Value tandem_ws_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5);
+Value tandem_h2_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5);
 Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
                          int line, int col);
 int tandem_method_id(Value recv, const char *name);
@@ -585,6 +774,18 @@ const char *tandem_value_type_name(Value v);
 void tandem_format(Value v, char **out, size_t *len, size_t *cap,
                    bool quoted_strings);
 
+// ---- exceptions ----------------------------------------------------------
+//
+// Generated code defines these two globals (it is linked into every program)
+// and inlines the pending check after calls; the runtime shares the state so
+// that `await` and coroutine completion participate in the same mechanism.
+extern int tandem_exception_flag;
+extern Value tandem_exception_value;
+
+void tandem_throw(Value v);
+Value tandem_exception_take(void);
+void tandem_uncaught(void) __attribute__((noreturn));
+
 // ---- coroutines ---------------------------------------------------------
 
 typedef struct Coro Coro;
@@ -606,6 +807,7 @@ struct Coro {
     int resume_error;
     Value result;
     Promise *promise;
+    Promise *next_promise; // an async generator's pending next() promise
     Coro *resumer;
     Coro *next;
 };

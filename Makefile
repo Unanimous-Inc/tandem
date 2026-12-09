@@ -25,6 +25,13 @@ compiler/%.o: compiler/%.c
 test: bin/tandem
 	./tests/run.sh
 
+# The worker-pool unit tests drive the pool directly from a C main thread.
+test-pool:
+	./tests/pool-tests.sh
+
+test-pool-tsan:
+	TSAN=1 ./tests/pool-tests.sh
+
 examples: bin/tandem
 	./examples/run-all.sh
 
@@ -36,4 +43,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test examples bench clean
+.PHONY: all test test-pool test-pool-tsan examples bench clean

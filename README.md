@@ -31,7 +31,9 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 - `clang` (LLVM) to turn generated IR into a binary — on Arch:
   `sudo pacman -S --needed llvm clang`.
 
-Nothing else: no Bun, no Node, no package manager.
+Nothing else: no Bun, no Node, no package manager. HTTPS requests use the
+system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP
+sockets need nothing.
 
 ## Build
 
@@ -50,8 +52,8 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
-make test        # 117 checks: what must work and what must fail
-make examples    # all ten example programs
+make test        # 161 checks: what must work and what must fail
+make examples    # all eleven example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 ```
@@ -62,6 +64,10 @@ cached under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`) by a hash of its
 sources. `TANDEM_CC` names the compiler used for generated code,
 `TANDEM_RUNTIME` the directory holding the runtime sources if they are not
 next to the binary, and `TANDEM_JOBS` how many backend processes to use.
+`TANDEM_WORKERS` sizes the runtime's native worker pool (`auto` by default, or
+a fixed `1`..`64`) and `TANDEM_WORKERS_MAX` caps the automatic size; see
+`docs/worker-pool.md`. `make test-pool` runs the pool's unit tests and
+`make test-pool-tsan` the same under ThreadSanitizer.
 
 `benchmarks/bench-fast.sh` repeats each benchmark and reports the fastest run,
 which is steadier than `make bench` when the machine is busy.
@@ -145,6 +151,52 @@ for (const item of items) { … }      // arrays, strings and coroutines
 break; continue;
 ```
 
+### Exceptions
+
+`throw` raises a value; `try` / `catch` catches it, `finally` always runs.
+An exception unwinds the call stack until a handler catches it; an async
+function that lets one escape rejects its promise, and awaiting that promise
+re-raises it.
+
+```tandem
+fn parse(text: string): number {
+  if (text.length === 0) { throw "empty input"; }
+  return Number(text);
+}
+
+try {
+  println(parse("12"));
+  parse("");
+} catch (e) {
+  println("failed: " + e);        // failed: empty input
+} finally {
+  println("always runs");
+}
+
+try { throw { code: 42 }; } catch (err) { println(err.code); }
+try { risky(); } catch { println("no parameter needed"); }
+```
+
+`finally` runs on every exit from the block, including `return`, `break`
+and `continue`; a `return` or `throw` inside `finally` overrides whatever
+was leaving. Runtime type errors (wrong operand types, bad indexes) are not
+catchable exceptions: they stop the program, as before.
+
+### Template literals
+
+```tandem
+const name = "world";
+println(`hello ${name}`);        // interpolation of any value
+println(`1 + 1 = ${1 + 1}`);
+println(`multi
+line`);
+```
+
+Backtick strings interpolate `${ … }` (any expression, nested templates
+included), keep newlines, and understand the same escapes as ordinary
+strings, plus `` \` `` and `\$`: `\n`, `\t`, `\r`, `\0`, `\e`, `\xNN`,
+`\uNNNN`, `\u{NNNNNN}` and `\\`.
+
 ### Coroutines
 
 `fn*` declares a generator. It suspends at `yield`, and the caller resumes it:
@@ -177,6 +229,17 @@ async fn fetchValue(id: number): string {
 
 const both = await Promise.all([fetchValue(1), fetchValue(2)]);
 const tick = async (ms: number) => { await delay(ms); return "done"; };
+```
+
+`async fn*` declares an async generator: its body may both `await` and
+`yield`, `next()` returns a promise, and `for await` drives it (an array or
+string works there too, each step awaited):
+
+```tandem
+async fn* ticker(n: number) {
+  for (let i = 0; i < n; i++) { await delay(1); yield i; }
+}
+for await (const v of ticker(3)) { println(v); }
 ```
 
 ### Classes
@@ -222,8 +285,20 @@ r instanceof Shape;         // true
   compiler sees the whole program, so it knows the difference.
 - `abstract` classes cannot be instantiated, and a concrete class must
   implement every abstract method it inherits.
-- Classes are declared at the top level of a file. There are no access
-  modifiers, and a field may not shadow one of a base class.
+- `private`, `protected` and `public` (the default) control visibility of
+  fields, methods, accessors and constructors. `private` is reachable only
+  from the class itself (nested closures included), `protected` also from
+  subclasses. A member that implements an interface must be public.
+  Visibility is checked at compile time and has no runtime cost.
+- A subclass may shadow an inherited field. Both slots exist: base-class
+  code keeps addressing the base slot, derived code the derived one, and a
+  dynamic lookup by name (through `any`) finds the most derived.
+- Classes may be declared inside functions and blocks. They are block-scoped,
+  created when the block runs, and their methods capture the enclosing
+  scope like any closure. A class value always lives in a global cell, so
+  methods of a nested class can reach their own class; two live invocations
+  of the same declaration share that cell (the latest class wins for
+  `instanceof`-style checks).
 - `String(instance)` calls a user-defined `toString()` when there is one, and
   `JSON.stringify` writes the fields as an object.
 - Methods may be `async`, generators (`*name()`), or take a method as a value
@@ -246,6 +321,223 @@ s.size();
 An interface is a compile-time contract: `implements` checks that the class
 provides every member with a compatible type, and an interface-typed value is
 checked at run time to be an instance of a class that implements it.
+
+### Generics
+
+Functions, methods, classes and interfaces take type parameters. They are
+erased at run time: a generic instantiation is a static view of the same
+dynamic value.
+
+```tandem
+fn id<T>(x: T): T { return x; }
+fn first<T>(xs: T[]): T { return xs[0]; }
+fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
+
+class Box<T> {
+  value: T;
+  constructor(v: T) { this.value = v; }
+  get(): T { return this.value; }
+  map<U>(f: (v: T) => U): Box<U> { return new Box<U>(f(this.value)); }
+}
+
+interface Pair<A, B> { first: A; second: B; }
+
+const b: Box<number> = new Box<number>(1);  // explicit type argument
+const c = new Box("hi");                    // inferred from the constructor
+const n: number = b.get();                  // members are instantiated
+```
+
+Type arguments are inferred from the arguments at call sites (and joined when
+a parameter appears more than once), or given explicitly (`id<number>(3)`,
+`new Box<number>(1)`); they are checked against `extends` constraints, and
+members of a generic class are typed through the receiver's arguments.
+Generic arrow functions work too: `<T>(x: T): T => x`. Base clauses carry
+type arguments as well: `class Sub extends Base<number>` and
+`implements Has<string>` are instantiated along the hierarchy.
+
+### Object literals
+
+```tandem
+const point = { x: 1, y: 2 };
+point.x = 5;                 // existing properties stay typed
+const info = { name, nested: { ok: true } };  // shorthand and nesting
+point["x"];                  // string indexing
+```
+
+An object literal has an exact structural type (`{x: number, y: number}`), so
+property reads are typed and assigning a wrong type to a property is a
+compile error. Adding a property to a typed object is rejected; use `any` for
+a dynamic bag. An object literal also satisfies an interface structurally
+when it has every member with a compatible type. Objects are ordinary maps at
+run time: `JSON.stringify` writes them, `JSON.parse` produces them, and
+`println` shows them as `{ x: 1 }`.
+
+### Memory
+
+Memory is managed automatically by default. The runtime has a conservative
+mark-and-sweep garbage collector: allocations come from an arena, and a
+collection reclaims what is no longer reachable from the program's globals,
+the C stacks of the program and of every coroutine, and the runtime's own
+state. It never frees a live object (it may keep a dead one), and freed blocks
+are reused, so a program that allocates in a long loop stays flat instead of
+growing. `memory.collect()` forces a collection and `memory.liveBytes()`
+reports the live set after the last one; `TANDEM_GC_OFF=1` disables collection
+and `TANDEM_GC_STRESS=1` collects on every allocation (useful for shaking out
+root bugs).
+
+For explicit control there is a manual memory API:
+
+```tandem
+const buf = memory.alloc(1024);   // from the system allocator
+memory.write(buf, 0, 65);
+memory.read(buf, 0);              // 65
+memory.writeString(buf, 4, "hello");
+memory.readString(buf, 4, 5);     // "hello"
+memory.size(buf);                // 1024
+memory.free(buf);                // returned to the allocator
+```
+
+Manual buffer accesses are checked: reading or writing a freed buffer is a
+`Use after free` error, freeing twice a `Double free`, and an offset outside
+the block an out-of-bounds error. The compiler also proves what it can: a
+variable that has certainly been freed cannot be used or freed again on any
+path (flow-sensitive, branches join, loops are conservative, and
+re-assignment re-owns). The header of a freed block is kept so those
+diagnostics are possible (24 bytes per freed block). Managed values and manual
+buffers are ordinary Tandem values and mix freely; manual buffers are never
+collected by the GC.
+
+### Networking
+
+TCP sockets and HTTP are built in. A socket is an ordinary number (a file
+descriptor): `net.listen(port, host?)` binds and listens, `net.connect(host,
+port)` opens a connection, `net.accept(fd)` takes one, and `net.send(fd, data)`
+/ `net.recv(fd, maxBytes?)` move bytes. `net.close(fd)` releases it,
+`net.localPort(fd)` reports the bound port (useful with port `0`), and
+`net.setTimeout(fd, ms)` bounds how long an operation waits (`0` waits
+forever). `net.resolve(host)` lists a name's addresses, `net.shutdown(fd,
+"read" | "write")` half-closes a connection, `net.localAddress(fd)` and
+`net.peerAddress(fd)` return `{ host, port }`, and `net.setBroadcast(fd, on?)`
+allows datagrams to a broadcast address. `net.resolveMx(host)`,
+`net.resolveTxt(host)` and `net.resolveSrv(name)` return the MX, TXT and SRV
+records as `{ priority, host }`, strings and `{ priority, weight, port,
+target }` respectively (an empty array when there is no answer).
+
+UDP uses the same descriptors: `net.udpBind(port, host?)` binds a datagram
+socket, `net.udpConnect(host, port)` connects one, `net.udpSend(fd, host,
+port, data)` sends to an address, and `net.udpRecv(fd, maxBytes?)` returns
+`{ data, host, port }` so a server can reply to whoever sent the datagram. A
+connected UDP socket uses plain `net.send` / `net.recv`.
+
+Sockets are non-blocking and integrated with the coroutine scheduler: an
+operation that cannot proceed yet parks its coroutine and the event loop
+polls, so a server and a client can run in the same program while `delay` and
+other timers keep working. `http` builds on them:
+
+```tandem
+// Serve two requests, in a coroutine, while the client runs below.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => ({ status: 200, body: "hello " + req.path }));
+  http.serveOnce(srv, (req) => "you sent: " + req.body);
+}
+
+const task = serve();
+const res = http.get("http://127.0.0.1:" + port + "/world", { "x-client": "tandem" });
+println(res.status, res.headers["content-type"], res.body);
+const echo = http.post("http://127.0.0.1:" + port + "/echo", "payload");
+println(echo.body);
+await task;
+```
+
+`http.get(url, headers?)`, `http.post(url, body, headers?)`,
+`http.put` / `http.patch` (same shape as post), `http.delete(url, headers?)`,
+`http.head(url, headers?)` and
+`http.request(method, url, headers?, body?)` return an object with `status`,
+`statusText`, `headers` (lower-cased names), `body`, `url` and, for TLS,
+`alpn`. `http.listen(port, host?)` is `net.listen` with an HTTP default, and
+`http.serve(fd, handler, cert?, key?)` / `http.serveOnce(fd, handler, cert?,
+key?)` read a request, call the handler and write the response. The handler
+receives `{ method, path, query, headers, body, version, alpn }` and returns
+a string (a `200` text body) or an object with `status`, `headers` and
+`body`. `http.urlEncode` and `http.urlDecode` handle query strings. Servers
+bind to `127.0.0.1` by default; pass `"0.0.0.0"` to accept connections from
+the network.
+
+The last argument of every request is an options object, and every field is
+optional:
+
+```tandem
+const jar = {};
+const page = http.get("https://example.com/", undefined, {
+  redirect: 10,             // follow up to N redirects (default 5, 0 disables)
+  jar,                      // cookies: Set-Cookie fills it, requests send from it
+  gzip: true,               // send Accept-Encoding and inflate gzip bodies
+  http2: true,              // use HTTP/2 when ALPN negotiates "h2"
+  alpn: ["h2", "http/1.1"],
+  cert: "client.pem", key: "client-key.pem",  // client certificate
+  ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256",    // TLS 1.2 and below
+  ciphersuites: "TLS_AES_256_GCM_SHA384",      // TLS 1.3
+});
+```
+
+The cookie jar is an ordinary object (entries are `name@domain/path` keys with
+`{ name, value, domain, path, expires, secure, httpOnly }` values), so it can
+be inspected or serialised with JSON. Redirects rewrite the method the way
+browsers do: `303` (and `301`/`302` for a non-GET) becomes a `GET` without a
+body, while `307`/`308` keep both, and credentials are dropped when the
+redirect leaves the origin. gzip is inflated by the runtime's own DEFLATE
+decoder.
+
+HTTP/2 is negotiated with ALPN `"h2"` and falls back to HTTP/1.1 when the
+server picks another protocol; the server speaks h2 when its ALPN list
+selects it and serves many streams over one connection. `http.get` uses one
+connection per request, and for explicit multiplexed sessions there is the
+`h2` host object:
+
+```tandem
+const session = h2.connect("https://example.com");
+const a = h2.request(session, "GET", "/");
+const b = h2.request(session, "GET", "/other");
+const first = h2.read(session, b);   // responses come back by stream id,
+const second = h2.read(session, a);  // in any order
+h2.close(session);
+```
+
+`h2.connect(url, options?)` performs the TLS handshake and requires ALPN
+`h2`; `h2.request(session, method, path, headers?, body?)` opens a stream and
+returns its id; `h2.read(session, streamId?)` returns the next finished
+response (as `{ stream, status, statusText, headers, body }`), waiting for a
+specific stream when an id is given; `h2.close(session)` sends GOAWAY.
+Sessions are used by one coroutine at a time. Server push is not
+implemented: it is deprecated in Node and was removed from browsers.
+
+`https://` URLs are supported by the client: the peer certificate is
+verified against the system trust store and checked against the host name.
+The server side is there too, given a certificate and its private key as PEM
+paths: passing them to `http.serve`, `http.serveOnce` or `ws.accept` serves
+HTTPS or WSS. TLS comes from the system OpenSSL, loaded on first use with
+`dlopen`, so a machine without it still builds and runs plain HTTP.
+
+WebSockets (RFC 6455) sit on the same descriptors, over `ws://` or `wss://`:
+
+```tandem
+const c = ws.connect("wss://example.com/socket", { "x-client": "tandem" });
+ws.send(c, "hello");
+const message = ws.recv(c);   // fragmented messages are reassembled,
+ws.close(c);                 // pings are answered while reading
+```
+
+`ws.connect(url, headers?)` performs the client handshake; on the server
+side, `ws.accept(fd, cert?, key?)` upgrades a connection taken with
+`net.accept`.
+`ws.send(fd, text)` and `ws.sendBinary(fd, data)` write a message,
+`ws.recv(fd, maxBytes?)` waits for the next complete message (returning `""`
+once the peer closes), and `ws.ping`, `ws.close(code?, reason?)` and
+`ws.isOpen(fd)` do what their names say. `wss://` uses the same OpenSSL path
+as HTTPS, with certificate verification against the system trust store.
 
 ### Modules
 
@@ -286,7 +578,7 @@ export default class App { … }
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
-`Promise`, `terminal`, `base64` and `crypto`.
+`Promise`, `terminal`, `base64`, `crypto`, `memory`, `net` and `http`.
 
 ```tandem
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
@@ -308,6 +600,18 @@ Strings, arrays, numbers and booleans have the usual methods and accept
 Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,
 `replaceAll`, `map`, `filter`, `reduce`, `sort`, `join`, `toFixed`,
 `toString(radix)` and the rest.
+
+Strings are UTF-8. `length`, indexing, iteration and the position-taking
+methods (`slice`, `substr`, `charAt`, `at`, `indexOf`, `padStart`, …) count
+**code points**, so `"héllo".length` is 5. `byteLength()` gives the byte
+count, `codePoints()` and `codePointAt(i)` expose the code points, and
+`graphemes()` splits into extended grapheme clusters following UAX #29
+(combining marks, emoji ZWJ sequences, flag pairs, Hangul jamo, CR LF), with
+the property tables generated from the Unicode database by
+`tools/gen_unicode.py`. Case conversion covers ASCII, Latin-1, Latin
+Extended-A, Greek and Cyrillic, one code point at a time. Byte-level matching
+inside `includes`, `startsWith`, `replace` and friends is UTF-8-safe because
+it compares whole byte sequences.
 
 ## How it works
 
@@ -381,6 +685,20 @@ another module lives in a global cell, so every module sees the same variable.
   generation is most of the cost of compiling a large program; the front end is
   a few percent of it.
 
+**Threads.** A running Tandem program has one event-loop thread and never runs
+Tandem code on another: the allocator and collector are not thread-safe, and
+coroutines are cooperative. Blocking native calls that would otherwise freeze
+every timer and socket -- today `getaddrinfo` behind name resolution -- run on
+a small adaptive pthread pool instead. The pool starts lazily with one worker,
+grows while the queue is non-empty and every worker is busy (up to `2*ncpu`
+for blocking work, `max(1, ncpu-1)` for CPU work), and idle workers retire
+after 30 seconds down to one. Its queue is bounded, so submission applies
+backpressure instead of growing without limit. Workers exchange only plain C
+data (byte buffers, fds, `addrinfo` results); their completion callbacks run
+back on the event-loop thread where `Value`s are safe. `TANDEM_WORKERS` and
+`TANDEM_WORKERS_MAX` override the sizing; the details are in
+`docs/worker-pool.md`.
+
 **What is still dynamic**: calls through values the compiler cannot see,
 arithmetic on values of unknown type, indexing, member access on `any` or
 interface-typed values, and method calls that a subclass overrides.
@@ -390,18 +708,26 @@ interface-typed values, and method calls that a subclass overrides.
 - Undefined variables, redeclarations, use before declaration, assignment to
   `const`, `yield`/`await`/`break`/`continue`/`return` out of context, wrong
   argument counts and provably wrong types are **compile errors**.
-- Array element types are never trusted (an array can be mutated through
-  `push`), so reads from arrays are typed as unknown and checked where needed.
-- Setting a property on a value that is not an instance (`obj.x = 1`) is an
-  error: Tandem has no object literals.
-- Strings are UTF-8; `length` and indexing count bytes.
-- Memory is allocated from an arena and never freed, so a program that
-  allocates in a long loop grows.
-- Expressions and blocks may nest 1000 levels deep.
+- Array element types are tracked: reads, iteration and the element-preserving
+  methods keep the element type, and `push`/`unshift`/`fill`/index assignment
+  are checked against it. A value that reaches an array as `any` can still
+  change what it holds, so annotated arrays keep their run-time checks.
+- Setting a property on a value that is not an instance or an object literal
+  (`obj.x = 1` on a number) is an error.
+- Memory: automatic values are reclaimed by the conservative garbage
+  collector; manual buffers (`memory.alloc` / `memory.free`) are released
+  explicitly, with run-time double-free and use-after-free detection and
+  compile-time ownership checks where provable. The collector may retain a
+  dead object that a stale word still points to; it never frees a live one.
+- Expressions and blocks may nest 32768 levels deep (`-DTANDEM_MAX_DEPTH` at
+  build time changes it); the front end is recursive, and the limit keeps a
+  pathological input from overflowing the C stack.
 
-Not included: `throw` / `try` / `catch`, template literals, `async`
-generators, generics, static type inference, access modifiers, and classes
-declared inside functions.
+Not included: nothing on the generics surface that is documented above; the
+remaining limits are the ones listed in the Memory section. (Parameter types
+are inferred from call sites when every call is direct, local types through
+their writes, and return types from the returned expressions; annotations
+remain the contract.)
 
 ## Where it came from
 

@@ -1,0 +1,3 @@
+//! expect: array element expects number but got string
+const xs = [1, 2];
+xs[0] = "one";

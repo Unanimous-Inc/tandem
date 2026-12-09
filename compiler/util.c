@@ -257,6 +257,7 @@ void strmap_put(StrMap *m, const char *key, int val) {
 // ---- errors --------------------------------------------------------------
 
 int g_depth = 0;
+int g_parse_errors = 0;
 ErrFrame *g_err_frame = NULL;
 char g_err_msg[2048];
 int g_err_line = 0;

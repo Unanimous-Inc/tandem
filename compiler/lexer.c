@@ -7,7 +7,7 @@ static const char *const KEYWORDS[] = {
     "let", "const", "fn", "return", "if", "else", "while", "do", "for", "of",
     "break", "continue", "true", "false", "null", "undefined", "async", "await",
     "yield", "typeof", "class", "new", "this", "super", "instanceof", "import",
-    "export", NULL,
+    "export", "throw", "try", "catch", "finally", NULL,
 };
 
 // Longest first, so "===" wins over "==" and "=>" over "=".
@@ -74,91 +74,226 @@ static void push(TokenVec *out, TokType type, char *text, size_t len, double num
     vec_push(*out, t);
 }
 
-void lex(const char *source, const char *file, TokenVec *out) {
-    Lexer lx = {source, strlen(source), 0, 1, 1};
-    g_err_file = file;
+static void lex_template(Lexer *lx, TokenVec *out);
 
+static int hex_digit(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static void buf_utf8(Buf *b, uint32_t cp) {
+    if (cp < 0x80) {
+        buf_char(b, (char)cp);
+    } else if (cp < 0x800) {
+        buf_char(b, (char)(0xC0 | (cp >> 6)));
+        buf_char(b, (char)(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        buf_char(b, (char)(0xE0 | (cp >> 12)));
+        buf_char(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
+        buf_char(b, (char)(0x80 | (cp & 0x3F)));
+    } else {
+        buf_char(b, (char)(0xF0 | (cp >> 18)));
+        buf_char(b, (char)(0x80 | ((cp >> 12) & 0x3F)));
+        buf_char(b, (char)(0x80 | ((cp >> 6) & 0x3F)));
+        buf_char(b, (char)(0x80 | (cp & 0x3F)));
+    }
+}
+
+// Reads four hex digits at the current position (without consuming them when
+// `consume` is false).
+static bool peek_hex4(Lexer *lx, int skip, uint32_t *out) {
+    uint32_t v = 0;
+    for (int k = 0; k < 4; k++) {
+        int d = hex_digit(peek(lx, (size_t)(skip + k)));
+        if (d < 0) return false;
+        v = v * 16 + (uint32_t)d;
+    }
+    *out = v;
+    return true;
+}
+
+// Lexes one escape sequence; lx is positioned just after the backslash.
+static void lex_escape(Lexer *lx, Buf *b) {
+    char esc = lx->src[lx->pos];
+    advance(lx, 1);
+    switch (esc) {
+        case 'n': buf_char(b, '\n'); return;
+        case 't': buf_char(b, '\t'); return;
+        case 'r': buf_char(b, '\r'); return;
+        case '0': buf_char(b, '\0'); return;
+        case 'e': buf_char(b, '\x1b'); return;
+        case 'x': {
+            int hi = hex_digit(peek(lx, 0)), lo = hex_digit(peek(lx, 1));
+            if (hi < 0 || lo < 0)
+                compile_error(lx->line, lx->col, "\\x needs two hex digits");
+            advance(lx, 2);
+            buf_char(b, (char)(hi * 16 + lo));
+            return;
+        }
+        case 'u': {
+            uint32_t cp = 0;
+            if (peek(lx, 0) == '{') {
+                advance(lx, 1);
+                int digits = 0;
+                while (hex_digit(peek(lx, 0)) >= 0) {
+                    cp = cp * 16 + (uint32_t)hex_digit(peek(lx, 0));
+                    advance(lx, 1);
+                    digits++;
+                }
+                if (digits == 0 || digits > 6 || peek(lx, 0) != '}')
+                    compile_error(lx->line, lx->col,
+                                  "\\u{...} needs one to six hex digits and a closing '}'");
+                advance(lx, 1);
+            } else {
+                if (!peek_hex4(lx, 0, &cp))
+                    compile_error(lx->line, lx->col, "\\u needs four hex digits");
+                advance(lx, 4);
+                // A UTF-16 surrogate pair written as two escapes.
+                if (cp >= 0xD800 && cp <= 0xDBFF && peek(lx, 0) == '\\' &&
+                    peek(lx, 1) == 'u') {
+                    uint32_t low;
+                    if (peek_hex4(lx, 2, &low) && low >= 0xDC00 && low <= 0xDFFF) {
+                        advance(lx, 6);
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                    }
+                }
+            }
+            if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+                compile_error(lx->line, lx->col, "Invalid code point in a \\u escape");
+            buf_utf8(b, cp);
+            return;
+        }
+        default: buf_char(b, esc); return;
+    }
+}
+
+
+// Lexes ordinary code. With brace_depth > 0 it stops, without consuming it,
+// at the '}' that closes a template interpolation, so a template can lex its
+// embedded expressions with the normal tokenizer (nested templates, strings,
+// comments and braces included). With brace_depth == 0 it runs to end of input.
+static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
     for (;;) {
         // whitespace and comments
         for (;;) {
-            while (lx.pos < lx.len && is_space((unsigned char)lx.src[lx.pos]))
-                advance(&lx, 1);
-            if (peek(&lx, 0) == '/' && peek(&lx, 1) == '/') {
-                while (lx.pos < lx.len && lx.src[lx.pos] != '\n') advance(&lx, 1);
+            while (lx->pos < lx->len && is_space((unsigned char)lx->src[lx->pos]))
+                advance(lx, 1);
+            if (peek(lx, 0) == '/' && peek(lx, 1) == '/') {
+                while (lx->pos < lx->len && lx->src[lx->pos] != '\n') advance(lx, 1);
                 continue;
             }
-            if (peek(&lx, 0) == '/' && peek(&lx, 1) == '*') {
-                int start_line = lx.line, start_col = lx.col;
-                advance(&lx, 2);
+            if (peek(lx, 0) == '/' && peek(lx, 1) == '*') {
+                int start_line = lx->line, start_col = lx->col;
+                advance(lx, 2);
                 for (;;) {
-                    if (lx.pos >= lx.len)
+                    if (lx->pos >= lx->len)
                         compile_error(start_line, start_col,
                                       "Unterminated block comment");
-                    if (peek(&lx, 0) == '*' && peek(&lx, 1) == '/') {
-                        advance(&lx, 2);
+                    if (peek(lx, 0) == '*' && peek(lx, 1) == '/') {
+                        advance(lx, 2);
                         break;
                     }
-                    advance(&lx, 1);
+                    advance(lx, 1);
                 }
                 continue;
             }
             break;
         }
 
-        if (lx.pos >= lx.len) break;
-        int start_line = lx.line, start_col = lx.col;
-        int c = (unsigned char)lx.src[lx.pos];
+        if (lx->pos >= lx->len) return;
+        int start_line = lx->line, start_col = lx->col;
+        int c = (unsigned char)lx->src[lx->pos];
+
+        // Inside an interpolation, braces balance: the closing '}' at depth 0
+        // belongs to the template, one at depth > 0 to a block or object.
+        if (brace_depth > 0 && c == '}') {
+            if (brace_depth == 1) return;
+            char *text = arena_strndup(lx->src + lx->pos, 1);
+            advance(lx, 1);
+            push(out, TOK_PUNC, text, 1, 0, start_line, start_col);
+            brace_depth--;
+            continue;
+        }
+        if (brace_depth > 0 && c == '{') {
+            char *text = arena_strndup(lx->src + lx->pos, 1);
+            advance(lx, 1);
+            push(out, TOK_PUNC, text, 1, 0, start_line, start_col);
+            brace_depth++;
+            continue;
+        }
+
+        if (c == '`') {
+            lex_template(lx, out);
+            continue;
+        }
 
         if (is_digit(c)) {
-            size_t start = lx.pos;
-            while (lx.pos < lx.len && is_digit((unsigned char)lx.src[lx.pos]))
-                advance(&lx, 1);
-            if (peek(&lx, 0) == '.' && is_digit(peek(&lx, 1))) {
-                advance(&lx, 1);
-                while (lx.pos < lx.len && is_digit((unsigned char)lx.src[lx.pos]))
-                    advance(&lx, 1);
+            size_t start = lx->pos;
+            // 0x / 0b / 0o prefixed integers.
+            if (c == '0' && (peek(lx, 1) == 'x' || peek(lx, 1) == 'X' ||
+                             peek(lx, 1) == 'b' || peek(lx, 1) == 'B' ||
+                             peek(lx, 1) == 'o' || peek(lx, 1) == 'O')) {
+                int kind = (char)tolower(peek(lx, 1));
+                int base = kind == 'x' ? 16 : kind == 'b' ? 2 : 8;
+                advance(lx, 2);
+                uint64_t v = 0;
+                int digits = 0;
+                for (;;) {
+                    int d = hex_digit(peek(lx, 0));
+                    if (d < 0 || d >= base) break;
+                    v = v * (uint64_t)base + (uint64_t)d;
+                    advance(lx, 1);
+                    digits++;
+                }
+                if (digits == 0)
+                    compile_error(start_line, start_col,
+                                  "Expected digits after the base prefix");
+                char *text = arena_strndup(lx->src + start, lx->pos - start);
+                push(out, TOK_NUM, text, lx->pos - start, (double)v, start_line,
+                     start_col);
+                continue;
             }
-            char *text = arena_strndup(lx.src + start, lx.pos - start);
-            push(out, TOK_NUM, text, lx.pos - start, strtod(text, NULL),
+            while (lx->pos < lx->len && is_digit((unsigned char)lx->src[lx->pos]))
+                advance(lx, 1);
+            if (peek(lx, 0) == '.' && is_digit(peek(lx, 1))) {
+                advance(lx, 1);
+                while (lx->pos < lx->len && is_digit((unsigned char)lx->src[lx->pos]))
+                    advance(lx, 1);
+            }
+            char *text = arena_strndup(lx->src + start, lx->pos - start);
+            push(out, TOK_NUM, text, lx->pos - start, strtod(text, NULL),
                  start_line, start_col);
             continue;
         }
 
         if (c == '"' || c == '\'') {
             int quote = c;
-            advance(&lx, 1);
+            advance(lx, 1);
             Buf b;
             buf_init(&b);
             for (;;) {
-                if (lx.pos >= lx.len) {
+                if (lx->pos >= lx->len) {
                     free(b.data);
                     compile_error(start_line, start_col, "Unterminated string");
                 }
-                int ch = (unsigned char)lx.src[lx.pos];
+                int ch = (unsigned char)lx->src[lx->pos];
                 if (ch == quote) {
-                    advance(&lx, 1);
+                    advance(lx, 1);
                     break;
                 }
                 if (ch == '\\') {
-                    advance(&lx, 1);
-                    if (lx.pos >= lx.len) {
+                    advance(lx, 1);
+                    if (lx->pos >= lx->len) {
                         free(b.data);
                         compile_error(start_line, start_col, "Unterminated string");
                     }
-                    char esc = lx.src[lx.pos];
-                    advance(&lx, 1);
-                    switch (esc) {
-                        case 'n': buf_char(&b, '\n'); break;
-                        case 't': buf_char(&b, '\t'); break;
-                        case 'r': buf_char(&b, '\r'); break;
-                        case '0': buf_char(&b, '\0'); break;
-                        case 'e': buf_char(&b, '\x1b'); break;
-                        default: buf_char(&b, esc); break;
-                    }
+                    lex_escape(lx, &b);
                     continue;
                 }
                 buf_char(&b, (char)ch);
-                advance(&lx, 1);
+                advance(lx, 1);
             }
             char *text = arena_strndup(b.data ? b.data : "", b.len);
             push(out, TOK_STR, text, b.len, 0, start_line, start_col);
@@ -167,11 +302,11 @@ void lex(const char *source, const char *file, TokenVec *out) {
         }
 
         if (is_ident_start(c)) {
-            size_t start = lx.pos;
-            while (lx.pos < lx.len && is_ident_part((unsigned char)lx.src[lx.pos]))
-                advance(&lx, 1);
-            size_t len = lx.pos - start;
-            char *text = arena_strndup(lx.src + start, len);
+            size_t start = lx->pos;
+            while (lx->pos < lx->len && is_ident_part((unsigned char)lx->src[lx->pos]))
+                advance(lx, 1);
+            size_t len = lx->pos - start;
+            char *text = arena_strndup(lx->src + start, len);
             push(out, is_keyword(text, len) ? TOK_KW : TOK_NAME, text, len, 0,
                  start_line, start_col);
             continue;
@@ -181,10 +316,10 @@ void lex(const char *source, const char *file, TokenVec *out) {
         bool matched = false;
         for (int i = 0; OPERATORS[i]; i++) {
             size_t oplen = strlen(OPERATORS[i]);
-            if (lx.pos + oplen <= lx.len &&
-                memcmp(lx.src + lx.pos, OPERATORS[i], oplen) == 0) {
+            if (lx->pos + oplen <= lx->len &&
+                memcmp(lx->src + lx->pos, OPERATORS[i], oplen) == 0) {
                 char *text = arena_strdup(OPERATORS[i]);
-                advance(&lx, (int)oplen);
+                advance(lx, (int)oplen);
                 push(out, TOK_OP, text, oplen, 0, start_line, start_col);
                 matched = true;
                 break;
@@ -193,8 +328,8 @@ void lex(const char *source, const char *file, TokenVec *out) {
         if (matched) continue;
 
         if (c && strchr(PUNCTUATION, c) && c != 0) {
-            char *text = arena_strndup(lx.src + lx.pos, 1);
-            advance(&lx, 1);
+            char *text = arena_strndup(lx->src + lx->pos, 1);
+            advance(lx, 1);
             push(out, TOK_PUNC, text, 1, 0, start_line, start_col);
             continue;
         }
@@ -203,6 +338,65 @@ void lex(const char *source, const char *file, TokenVec *out) {
             compile_error(start_line, start_col, "Unexpected character '%c'", c);
         compile_error(start_line, start_col, "Unexpected character 0x%02X", c);
     }
+}
 
+// Lexes a template literal, starting at the opening backtick. Literal text
+// becomes TOK_STR chunks; each `${ ... }` is lexed as ordinary code between
+// TOK_TPL_EXPR_START and TOK_TPL_EXPR_END. Multiline text is allowed.
+static void lex_template(Lexer *lx, TokenVec *out) {
+    int start_line = lx->line, start_col = lx->col;
+    advance(lx, 1);
+    push(out, TOK_TPL_START, (char *)"`", 1, 0, start_line, start_col);
+    Buf b;
+    buf_init(&b);
+    int chunk_line = lx->line, chunk_col = lx->col;
+    for (;;) {
+        if (lx->pos >= lx->len) {
+            free(b.data);
+            compile_error(start_line, start_col, "Unterminated template literal");
+        }
+        int ch = (unsigned char)lx->src[lx->pos];
+        if (ch == '`') {
+            char *text = arena_strndup(b.data ? b.data : "", b.len);
+            push(out, TOK_STR, text, b.len, 0, chunk_line, chunk_col);
+            advance(lx, 1);
+            push(out, TOK_TPL_END, (char *)"`", 1, 0, lx->line, lx->col);
+            free(b.data);
+            return;
+        }
+        if (ch == '$' && peek(lx, 1) == '{') {
+            char *text = arena_strndup(b.data ? b.data : "", b.len);
+            push(out, TOK_STR, text, b.len, 0, chunk_line, chunk_col);
+            b.len = 0;
+            int eline = lx->line, ecol = lx->col;
+            advance(lx, 2);
+            push(out, TOK_TPL_EXPR_START, (char *)"${", 2, 0, eline, ecol);
+            lex_code(lx, out, 1);
+            if (lx->pos >= lx->len || lx->src[lx->pos] != '}')
+                compile_error(start_line, start_col, "Unterminated template literal");
+            advance(lx, 1);
+            push(out, TOK_TPL_EXPR_END, (char *)"}", 1, 0, lx->line, lx->col);
+            chunk_line = lx->line;
+            chunk_col = lx->col;
+            continue;
+        }
+        if (ch == '\\') {
+            advance(lx, 1);
+            if (lx->pos >= lx->len) {
+                free(b.data);
+                compile_error(start_line, start_col, "Unterminated template literal");
+            }
+            lex_escape(lx, &b);
+            continue;
+        }
+        buf_char(&b, (char)ch);
+        advance(lx, 1);
+    }
+}
+
+void lex(const char *source, const char *file, TokenVec *out) {
+    Lexer lx = {source, strlen(source), 0, 1, 1};
+    g_err_file = file;
+    lex_code(&lx, out, 0);
     push(out, TOK_EOF, (char *)"", 0, 0, lx.line, lx.col);
 }

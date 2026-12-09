@@ -1,0 +1,3 @@
+//! expect: 'constructor' is private to class 'Account'
+class Account { private constructor() {} }
+new Account();

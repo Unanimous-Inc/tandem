@@ -1,0 +1,45 @@
+//! exit: 0
+const p = { x: 1, y: "two" };
+assert(p.x === 1);
+assert(p.y === "two");
+
+// mutation of an existing property keeps its type
+p.x = 5;
+assert(p.x === 5);
+
+// shorthand and computed-ish values
+const name = "tandem";
+const version = 3;
+const info = { name, version, nested: { ok: true } };
+assert(info.name === "tandem");
+assert(info.version === 3);
+assert(info.nested.ok === true);
+
+// structural subtyping: a wider object is usable where a narrower is wanted
+const wide = { a: 1, b: "b" };
+const narrow = { a: 2 };
+const alias = wide.a + narrow.a;
+assert(alias === 3);
+
+// indexing with a string key
+const dict = { one: 1, two: 2 };
+assert(dict["two"] === 2);
+dict["one"] = 10;
+assert(dict.one === 10);
+
+// formatting and JSON
+println(p);
+println(info);
+const json = JSON.stringify(p);
+println(json);
+const back: any = JSON.parse(json);
+assert(back.x === 5 && back.y === "two");
+
+// any-typed object access is dynamic
+const dyn: any = { anything: 42 };
+assert(dyn.anything === 42);
+dyn.added = "later";
+assert(dyn.added === "later");
+
+// template interpolation of objects
+println(`p is ${p}`);

@@ -3,18 +3,26 @@
 
 #define _GNU_SOURCE
 #include "tandem.h"
+#include "unicode_tables.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <unistd.h>
+#include <setjmp.h>
 #include <sys/mman.h>
 
-// ---- arena allocator ----------------------------------------------------
+// ---- arena allocator and garbage collector ------------------------------
 //
-// A bump allocator over large mmap'd chunks. Objects are never freed; a
-// program that allocates in a long loop will grow, and the memory is
-// reclaimed when the process exits.
+// Allocation is a bump allocator over large mmap'd chunks, as before: each
+// allocation is preceded by a 16-byte block header. On top of that runs a
+// conservative mark-sweep collector: roots are the generated module's globals
+// (registered at start-up), the runtime's own static state, and the C stacks
+// of the program and of every coroutine, scanned word by word - a word that
+// looks like a heap pointer keeps its target alive. It never frees a live
+// object, though it may keep a dead one; that is the price of not requiring
+// the compiler to describe its stack maps. Freed blocks go on a free list and
+// are reused, so a program that allocates in a long loop stays flat.
 
 typedef struct Chunk {
     struct Chunk *next;
@@ -23,9 +31,266 @@ typedef struct Chunk {
     size_t used;
 } Chunk;
 
+// Every allocation starts with one of these; the payload follows.
+typedef struct Block {
+    uint32_t size;  // payload bytes, multiple of 8
+    uint32_t mark;  // 1 while marked
+    uint32_t magic; // BLOCK_MAGIC ^ size: validates a candidate pointer
+    uint32_t pad;
+} Block;
+
+#define BLOCK_MAGIC 0x7A11D0C5u
+
+typedef struct FreeBlock {
+    struct FreeBlock *next;
+} FreeBlock;
+
+// Freed blocks are segregated by size class. A collection under
+// TANDEM_GC_STRESS frees a huge number of tiny blocks; one linear free list
+// made every following allocation walk all of them. With classes, a request
+// starts at the first class that can hold it.
+#define GC_SIZE_CLASSES 32
+static FreeBlock *free_lists[GC_SIZE_CLASSES];
+
+static int gc_size_class(size_t size) {
+    int c = 0;
+    size_t edge = 16;
+    while (edge < size && c < GC_SIZE_CLASSES - 1) {
+        edge <<= 1;
+        c++;
+    }
+    return c;
+}
+
 static Chunk *chunks = NULL;
 static char *arena_ptr = NULL;
 static char *arena_end = NULL;
+
+static bool gc_enabled = false;
+static bool gc_running = false;
+static bool gc_stress = false;
+static size_t gc_stress_threshold = 0;
+static size_t gc_allocated = 0; // bytes since the last collection
+static size_t gc_threshold = 32u << 20;
+static size_t gc_live = 0;
+static Block **mark_stack = NULL;
+static size_t mark_len = 0, mark_cap = 0;
+
+// ---- roots ---------------------------------------------------------------
+
+typedef struct {
+    void *base;
+    size_t words;
+} RootRange;
+
+typedef struct {
+    void (*fn)(void);
+} RootFn;
+
+static RootRange *root_ranges = NULL;
+static int nroot_ranges = 0, cap_root_ranges = 0;
+static RootFn *root_fns = NULL;
+static int nroot_fns = 0, cap_root_fns = 0;
+static char *stack_high = NULL; // approximate top of the main C stack
+
+void tandem_gc_add_root_range(void *base, size_t words) {
+    if (nroot_ranges == cap_root_ranges) {
+        cap_root_ranges = cap_root_ranges ? cap_root_ranges * 2 : 8;
+        root_ranges = (RootRange *)realloc(
+            root_ranges, (size_t)cap_root_ranges * sizeof(RootRange));
+    }
+    root_ranges[nroot_ranges].base = base;
+    root_ranges[nroot_ranges].words = words;
+    nroot_ranges++;
+}
+
+void tandem_gc_add_root(void *slot) { tandem_gc_add_root_range(slot, 1); }
+
+void tandem_gc_add_root_fn(void (*fn)(void)) {
+    if (nroot_fns == cap_root_fns) {
+        cap_root_fns = cap_root_fns ? cap_root_fns * 2 : 8;
+        root_fns = (RootFn *)realloc(root_fns, (size_t)cap_root_fns * sizeof(RootFn));
+    }
+    root_fns[nroot_fns++].fn = fn;
+}
+
+// ---- marking -------------------------------------------------------------
+
+static size_t chunk_used(Chunk *c) {
+    return c == chunks ? (size_t)(arena_ptr - c->base) : c->used;
+}
+
+// The header of the block whose payload starts at `p`, or NULL when `p` is not
+// a payload address. The magic word makes a random stack value unlikely to
+// validate as one.
+static Block *block_of(uintptr_t p) {
+    for (Chunk *c = chunks; c; c = c->next) {
+        uintptr_t base = (uintptr_t)c->base;
+        uintptr_t end = base + chunk_used(c);
+        if (p < base + sizeof(Block) || p >= end) continue;
+        Block *b = (Block *)(p - sizeof(Block));
+        if (b->magic != (BLOCK_MAGIC ^ b->size)) return NULL;
+        if (b->size == 0 || (b->size & 7u) || p + b->size > end) return NULL;
+        return b;
+    }
+    return NULL;
+}
+
+static void mark_block(Block *b) {
+    if (b->mark) return;
+    b->mark = 1;
+    if (mark_len == mark_cap) {
+        mark_cap = mark_cap ? mark_cap * 2 : 1024;
+        mark_stack = (Block **)realloc(mark_stack, mark_cap * sizeof(Block *));
+    }
+    mark_stack[mark_len++] = b;
+}
+
+static void mark_raw(uintptr_t p) {
+    Block *b = block_of(p);
+    if (b) mark_block(b);
+}
+
+// A stack or heap word: a tagged Value (top 16 bits 0x7FFA) or a raw pointer
+// to a payload (C locals hold untagged pointers too).
+static void mark_word(uintptr_t w) {
+    if ((w >> 48) == 0x7FFA)
+        mark_raw(w & MASK48);
+    else
+        mark_raw(w);
+}
+
+void tandem_gc_mark(Value v) {
+    if (is_ptr(v)) mark_raw((uintptr_t)to_ptr(v));
+}
+
+static void scan_stack_range(char *low, char *high) {
+    if (!low || !high || low >= high) return;
+    uintptr_t lo = ((uintptr_t)low + 7u) & ~(uintptr_t)7u;
+    for (char *p = (char *)lo; p + 8 <= high; p += 8) {
+        uintptr_t w;
+        memcpy(&w, p, 8);
+        mark_word(w);
+    }
+}
+
+// Drains the mark stack: scans every marked block's words, and the saved
+// stack of every marked coroutine.
+static void drain_marks(void) {
+    while (mark_len > 0) {
+        Block *b = mark_stack[--mark_len];
+        char *payload = (char *)b + sizeof(Block);
+        if (b->size >= sizeof(Obj) && ((Obj *)payload)->tag == T_CORO) {
+            Coro *c = (Coro *)payload;
+            if (c->stack)
+                scan_stack_range((char *)c->sp, (char *)c->stack + c->stack_size);
+        }
+        for (size_t off = 0; off + 8 <= b->size; off += 8) {
+            uintptr_t w;
+            memcpy(&w, payload + off, 8);
+            mark_word(w);
+        }
+    }
+}
+
+// ---- collection ----------------------------------------------------------
+
+static void sweep(void) {
+    gc_live = 0;
+    for (Chunk *c = chunks; c; c = c->next) {
+        size_t used = chunk_used(c);
+        char *p = c->base;
+        while ((size_t)(p - c->base) < used) {
+            Block *b = (Block *)p;
+            if (b->magic != (BLOCK_MAGIC ^ b->size)) {
+                // A block freed by an earlier collection: only its magic was
+                // cleared (so stale pointers cannot mark it), the header is
+                // still intact and it is already on a free list. Skip it and
+                // keep sweeping -- stopping here would leave every later
+                // block with stale mark bits and could free blocks twice.
+                size_t bsize = b->size;
+                if (bsize == 0 || (bsize & 7u) ||
+                    (size_t)(p + sizeof(Block) + bsize - c->base) > used)
+                    break; // genuinely corrupt: stop here
+                p += sizeof(Block) + bsize;
+                continue;
+            }
+            if (b->mark) {
+                b->mark = 0;
+                gc_live += b->size;
+            } else {
+                // Invalidate the magic so stale pointers cannot mark it later.
+                b->magic = 0;
+                FreeBlock *fb = (FreeBlock *)(p + sizeof(Block));
+                int c = gc_size_class(b->size);
+                fb->next = free_lists[c];
+                free_lists[c] = fb;
+            }
+            p += sizeof(Block) + b->size;
+        }
+    }
+}
+
+static void gc_collect(void) {
+    if (!gc_enabled || gc_running) return;
+    gc_running = true;
+    mark_len = 0;
+
+    // The register file: setjmp spills the callee-saved registers, which are
+    // exactly the ones that can hold a live pointer across a call.
+    {
+        jmp_buf regs;
+        setjmp(regs);
+        const char *raw = (const char *)&regs;
+        for (size_t i = 0; i + sizeof(uintptr_t) <= sizeof regs; i += sizeof(uintptr_t)) {
+            uintptr_t w;
+            memcpy(&w, raw + i, sizeof w);
+            mark_word(w);
+        }
+    }
+
+    // Caches may hold the only reference to an object: drop them.
+    tandem_gc_clear_caches();
+
+    // Registered globals (generated code and runtime state).
+    for (int i = 0; i < nroot_ranges; i++) {
+        uintptr_t *w = (uintptr_t *)root_ranges[i].base;
+        for (size_t k = 0; k < root_ranges[i].words; k++) mark_word(w[k]);
+    }
+    for (int i = 0; i < nroot_fns; i++) root_fns[i].fn();
+
+    // The C stack (or stacks: the scheduler's, plus the running coroutine's,
+    // plus every suspended coroutine reached through the heap).
+    {
+        char here;
+        Coro *cur = tandem_current_coro;
+        if (cur && cur->stack) {
+            scan_stack_range(&here, (char *)cur->stack + cur->stack_size);
+            if (tandem_scheduler_sp)
+                scan_stack_range((char *)tandem_scheduler_sp, stack_high);
+        } else {
+            scan_stack_range(&here, stack_high);
+        }
+    }
+
+    drain_marks();
+    sweep();
+
+    gc_allocated = 0;
+    gc_threshold = gc_live * 2 > (32u << 20) ? gc_live * 2 : (32u << 20);
+    if (gc_stress) gc_threshold = gc_stress_threshold;
+    gc_running = false;
+}
+
+static void maybe_collect(void) {
+    if (gc_allocated >= gc_threshold) gc_collect();
+}
+
+// The explicit entry points used by `memory.collect()` and `memory.liveBytes()`.
+void tandem_gc_collect(void) { gc_collect(); }
+double tandem_gc_live_bytes(void) { return (double)gc_live; }
+
+// ---- allocation ----------------------------------------------------------
 
 static void arena_new_chunk(size_t want) {
     size_t size = 64u << 20;
@@ -49,16 +314,83 @@ static void arena_new_chunk(size_t want) {
     arena_end = c->base + size;
 }
 
+// Reuses a freed block, splitting it when the remainder is worth keeping.
+static void *free_take(size_t want) {
+    for (int c = gc_size_class(want); c < GC_SIZE_CLASSES; c++) {
+        FreeBlock **pp = &free_lists[c];
+        while (*pp) {
+            FreeBlock *fb = *pp;
+            Block *b = (Block *)((char *)fb - sizeof(Block));
+            if (b->size >= want) {
+                *pp = fb->next;
+                size_t extra = b->size - want;
+                if (extra >= sizeof(Block) + 8) {
+                    Block *rest = (Block *)((char *)fb + want);
+                    rest->size = (uint32_t)(extra - sizeof(Block));
+                    rest->mark = 0;
+                    rest->magic = BLOCK_MAGIC ^ rest->size;
+                    FreeBlock *rf = (FreeBlock *)((char *)rest + sizeof(Block));
+                    int rc = gc_size_class(rest->size);
+                    rf->next = free_lists[rc];
+                    free_lists[rc] = rf;
+                    b->size = (uint32_t)want;
+                }
+                b->mark = 0;
+                b->magic = BLOCK_MAGIC ^ b->size;
+                return fb;
+            }
+            pp = &fb->next;
+        }
+    }
+    return NULL;
+}
+
 void *tandem_alloc(size_t size) {
     size = (size + 7u) & ~(size_t)7u;
-    if ((size_t)(arena_end - arena_ptr) < size) {
-        Chunk *cur = chunks;
-        arena_new_chunk(size);
-        if (cur) cur->used = (size_t)(arena_ptr - cur->base);
+    if (size == 0) size = 8;
+    if (gc_enabled) {
+        maybe_collect();
+        void *reused = free_take(size);
+        if (reused) {
+            gc_allocated += size;
+            return reused;
+        }
     }
-    void *p = arena_ptr;
-    arena_ptr += size;
-    return p;
+    size_t total = size + sizeof(Block);
+    if ((size_t)(arena_end - arena_ptr) < total) {
+        // Record the old chunk's usage before arena_ptr moves to the new one.
+        Chunk *cur = chunks;
+        size_t used = cur ? (size_t)(arena_ptr - cur->base) : 0;
+        arena_new_chunk(total);
+        if (cur) cur->used = used;
+    }
+    Block *b = (Block *)arena_ptr;
+    b->size = (uint32_t)size;
+    b->mark = 0;
+    b->magic = BLOCK_MAGIC ^ b->size;
+    b->pad = 0;
+    void *payload = arena_ptr + sizeof(Block);
+    arena_ptr += total;
+    gc_allocated += size;
+    return payload;
+}
+
+// Called once at start-up with the top of the main C stack: from here on
+// allocations are collected.
+void tandem_gc_start(void *stack_top) {
+    stack_high = (char *)stack_top;
+    const char *off = getenv("TANDEM_GC_OFF");
+    if (off && *off) return; // escape hatch: keep the old never-free behaviour
+    gc_enabled = true;
+    const char *stress = getenv("TANDEM_GC_STRESS");
+    if (stress && *stress) {
+        // A number sets the collection threshold in bytes (default: every
+        // allocation, which is only practical for small programs).
+        gc_stress = true;
+        long v = strtol(stress, NULL, 10);
+        gc_stress_threshold = v > 0 ? (size_t)v : 0;
+        gc_threshold = gc_stress_threshold;
+    }
 }
 
 // ---- object helpers -----------------------------------------------------
@@ -274,6 +606,10 @@ Value tandem_str_from_value(Value v) {
             case 17: return tandem_str_new("JSON", 4);
             case 18: return tandem_str_new("Promise", 7);
             case 19: return tandem_str_new("Date", 4);
+            case 24: return tandem_str_new("net", 3);
+            case 25: return tandem_str_new("http", 4);
+            case 26: return tandem_str_new("ws", 2);
+            case 27: return tandem_str_new("h2", 2);
             default: break;
         }
     }
@@ -324,6 +660,14 @@ Value tandem_str_from_value(Value v) {
             }
             case T_INST:
                 return tandem_str_from_instance(v);
+            case T_OBJMAP: {
+                char *buf = NULL;
+                size_t len = 0, cap = 0;
+                tandem_format(v, &buf, &len, &cap, false);
+                Value s = tandem_str_new(buf ? buf : "", len);
+                free(buf);
+                return s;
+            }
             default:
                 return tandem_str_new("[object Object]", 15);
         }
@@ -362,22 +706,271 @@ int tandem_str_cmp(Value a, Value b) {
     return x->len < y->len ? -1 : 1;
 }
 
+// ---- UTF-8 ---------------------------------------------------------------
+// Strings are UTF-8 bytes. Length, indexing and the position-taking methods
+// count code points; an invalid byte counts as one code point of its own, so
+// every byte string has a well-defined length. Byte length stays available
+// through byteLength(), and the matching methods (includes, startsWith,
+// replace, ...) compare whole byte sequences, which is UTF-8-safe.
+
+// The length in bytes of the UTF-8 sequence starting at i (1 for a bad byte).
+static size_t utf8_len_at(const char *s, size_t len, size_t i) {
+    unsigned char c = (unsigned char)s[i];
+    size_t n = 1;
+    if (c >= 0xC2 && c <= 0xDF) n = 2;
+    else if (c >= 0xE0 && c <= 0xEF) n = 3;
+    else if (c >= 0xF0 && c <= 0xF4) n = 4;
+    if (i + n > len) return 1;
+    for (size_t k = 1; k < n; k++) {
+        if (((unsigned char)s[i + k] & 0xC0) != 0x80) return 1;
+    }
+    return n;
+}
+
+// Decodes the code point at byte i; *n gets the sequence's byte length.
+static uint32_t utf8_decode_at(const char *s, size_t len, size_t i, size_t *n) {
+    size_t l = utf8_len_at(s, len, i);
+    *n = l;
+    unsigned char c = (unsigned char)s[i];
+    if (l == 1) return c;
+    uint32_t cp = c & (l == 2 ? 0x1Fu : l == 3 ? 0x0Fu : 0x07u);
+    for (size_t k = 1; k < l; k++)
+        cp = (cp << 6) | ((unsigned char)s[i + k] & 0x3Fu);
+    return cp;
+}
+
+// Encodes cp into out (at least 4 bytes); returns the byte length.
+size_t tandem_utf8_encode(uint32_t cp, char *out) {
+    if (cp < 0x80) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | (cp >> 18));
+    out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+// The byte offset of code point `index`, or len when it is past the end.
+static size_t cp_to_byte(const Str *s, double index) {
+    if (index <= 0) return 0;
+    size_t want = (size_t)index, n = 0, i = 0;
+    while (i < s->len && n < want) {
+        i += utf8_len_at(s->data, s->len, i);
+        n++;
+    }
+    return i;
+}
+
+double tandem_str_cp_length(Value v) {
+    Str *s = as_str(v);
+    double n = 0;
+    for (size_t i = 0; i < s->len;) {
+        i += utf8_len_at(s->data, s->len, i);
+        n++;
+    }
+    return n;
+}
+
+// The code point at a code-point index, or NAN when out of range.
+double tandem_str_cp_at(Value v, double index) {
+    Str *s = as_str(v);
+    if (index < 0) return NAN;
+    size_t i = cp_to_byte(s, index);
+    if (i >= s->len) return NAN;
+    size_t n;
+    return (double)utf8_decode_at(s->data, s->len, i, &n);
+}
+
+// The number of code points before byte offset `at`.
+static double byte_to_cp(const Str *s, size_t at) {
+    double n = 0;
+    for (size_t i = 0; i < at && i < s->len; n++)
+        i += utf8_len_at(s->data, s->len, i);
+    return n;
+}
+
+static Value str_new_cp(uint32_t cp) {
+    char buf[4];
+    size_t n = tandem_utf8_encode(cp, buf);
+    return tandem_str_new(buf, n);
+}
+
+static Value ascii_char(unsigned char ch) {
+    if (!char_cache_ready) {
+        for (int k = 0; k < 128; k++) {
+            char buf[2] = {(char)k, 0};
+            char_cache[k] = tandem_str_new(buf, 1);
+        }
+        char_cache_ready = true;
+    }
+    return char_cache[ch];
+}
+
 Value tandem_str_char(Value s, double index) {
     Str *str = as_str(s);
-    if (index < 0 || index >= (double)str->len) return V_UNDEF;
-    size_t i = (size_t)index;
+    if (index < 0) return V_UNDEF;
+    size_t i = cp_to_byte(str, index);
+    if (i >= str->len) return V_UNDEF;
+    size_t n = utf8_len_at(str->data, str->len, i);
     unsigned char ch = (unsigned char)str->data[i];
-    if (ch < 128) {
-        if (!char_cache_ready) {
-            for (int k = 0; k < 128; k++) {
-                char buf[2] = {(char)k, 0};
-                char_cache[k] = tandem_str_new(buf, 1);
-            }
-            char_cache_ready = true;
-        }
-        return char_cache[ch];
+    if (n == 1 && ch < 128) return ascii_char(ch);
+    return tandem_str_new(str->data + i, n);
+}
+
+// Decodes one code point at *i and advances *i past it.
+uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i) {
+    size_t n;
+    uint32_t cp = utf8_decode_at(s, len, *i, &n);
+    *i += n;
+    return cp;
+}
+
+// ---- extended grapheme clusters (UAX #29) --------------------------------
+//
+// The GB1..GB13 rules over the Grapheme_Cluster_Break property. The large
+// property tables (Extend, SpacingMark, Control) are generated from the
+// Unicode database; the small fixed sets are written here.
+
+enum {
+    GB_OTHER,
+    GB_CR,
+    GB_LF,
+    GB_CONTROL,
+    GB_EXTEND,
+    GB_ZWJ,
+    GB_RI,
+    GB_PREPEND,
+    GB_SPACING,
+    GB_L,
+    GB_V,
+    GB_T,
+    GB_LV,
+    GB_LVT,
+    GB_EXTPICT,
+};
+
+#define RANGE_COUNT(t) (sizeof(t) / sizeof(t[0]))
+
+static bool range_has(const uint32_t (*table)[2], size_t n, uint32_t cp) {
+    size_t lo = 0, hi = n;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        if (cp < table[mid][0]) hi = mid;
+        else if (cp > table[mid][1]) lo = mid + 1;
+        else return true;
     }
-    return tandem_str_new(str->data + i, 1);
+    return false;
+}
+
+static const uint32_t prepend_ranges[][2] = {
+    {0x600, 0x605}, {0x6DD, 0x6DD}, {0x70F, 0x70F}, {0x890, 0x891},
+    {0x8E2, 0x8E2}, {0xD4E, 0xD4E}, {0x110BD, 0x110BD}, {0x110CD, 0x110CD},
+    {0x111C2, 0x111C3}, {0x1193F, 0x1193F}, {0x11941, 0x11941},
+    {0x11A3A, 0x11A3A}, {0x11A84, 0x11A89}, {0x11D46, 0x11D46},
+    {0x11F02, 0x11F02},
+};
+
+// Extended_Pictographic, the property GB11 needs: the emoji blocks plus the
+// pictographic symbols elsewhere. Broad at the block edges, exact for emoji.
+static const uint32_t extpict_bmp[][2] = {
+    {0xA9, 0xA9}, {0xAE, 0xAE}, {0x203C, 0x203C}, {0x2049, 0x2049},
+    {0x2122, 0x2122}, {0x2139, 0x2139}, {0x2194, 0x2199}, {0x21A9, 0x21AA},
+    {0x231A, 0x231B}, {0x2328, 0x2328}, {0x2388, 0x2388}, {0x23CF, 0x23CF},
+    {0x23E9, 0x23F3}, {0x23F8, 0x23FA}, {0x24C2, 0x24C2}, {0x25AA, 0x25AB},
+    {0x25B6, 0x25B6}, {0x25C0, 0x25C0}, {0x25FB, 0x25FE}, {0x2600, 0x2605},
+    {0x2607, 0x2612}, {0x2614, 0x2685}, {0x2690, 0x2705}, {0x2708, 0x2712},
+    {0x2714, 0x2714}, {0x2716, 0x2716}, {0x271D, 0x271D}, {0x2721, 0x2721},
+    {0x2728, 0x2728}, {0x2733, 0x2734}, {0x2744, 0x2744}, {0x2747, 0x2747},
+    {0x274C, 0x274C}, {0x274E, 0x274E}, {0x2753, 0x2755}, {0x2757, 0x2757},
+    {0x2763, 0x2767}, {0x2795, 0x2797}, {0x27A1, 0x27A1}, {0x27B0, 0x27B0},
+    {0x27BF, 0x27BF}, {0x2934, 0x2935}, {0x2B05, 0x2B07}, {0x2B1B, 0x2B1C},
+    {0x2B50, 0x2B50}, {0x2B55, 0x2B55}, {0x3030, 0x3030}, {0x303D, 0x303D},
+    {0x3297, 0x3297}, {0x3299, 0x3299},
+};
+
+static bool is_extended_pictographic(uint32_t cp) {
+    if (cp >= 0x1F000 && cp <= 0x1FAFF) return true;
+    if (cp >= 0x1FC00 && cp <= 0x1FFFD) return true;
+    return range_has(extpict_bmp, RANGE_COUNT(extpict_bmp), cp);
+}
+
+static int grapheme_prop(uint32_t cp) {
+    if (cp == 0x0D) return GB_CR;
+    if (cp == 0x0A) return GB_LF;
+    if (cp == 0x200D) return GB_ZWJ;
+    if (cp >= 0x1F1E6 && cp <= 0x1F1FF) return GB_RI;
+    if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0xA960 && cp <= 0xA97C))
+        return GB_L;
+    if ((cp >= 0x1160 && cp <= 0x11A7) || (cp >= 0xD7B0 && cp <= 0xD7C6))
+        return GB_V;
+    if ((cp >= 0x11A8 && cp <= 0x11FF) || (cp >= 0xD7CB && cp <= 0xD7FB))
+        return GB_T;
+    if (cp >= 0xAC00 && cp <= 0xD7A3)
+        return (cp - 0xAC00) % 28 == 0 ? GB_LV : GB_LVT;
+    if (range_has(prepend_ranges, RANGE_COUNT(prepend_ranges), cp)) return GB_PREPEND;
+    if (range_has(unicode_extend_ranges, RANGE_COUNT(unicode_extend_ranges), cp))
+        return GB_EXTEND;
+    if (range_has(unicode_control_ranges, RANGE_COUNT(unicode_control_ranges), cp))
+        return GB_CONTROL;
+    if (range_has(unicode_spacing_ranges, RANGE_COUNT(unicode_spacing_ranges), cp))
+        return GB_SPACING;
+    if (is_extended_pictographic(cp)) return GB_EXTPICT;
+    return GB_OTHER;
+}
+
+// The byte length of the extended grapheme cluster starting at `at`.
+size_t tandem_grapheme_next(const char *s, size_t len, size_t at) {
+    if (at >= len) return 0;
+    size_t i = at, n;
+    int prev = grapheme_prop(utf8_decode_at(s, len, i, &n));
+    i += n;
+    int ri = prev == GB_RI ? 1 : 0;
+    int pict = prev == GB_EXTPICT ? 1 : 0;
+    while (i < len) {
+        size_t start = i;
+        int next = grapheme_prop(utf8_decode_at(s, len, i, &n));
+        bool join;
+        if (prev == GB_CR && next == GB_LF) join = true;                          // GB3
+        else if (prev == GB_CONTROL || prev == GB_CR || prev == GB_LF) join = false; // GB4
+        else if (next == GB_CONTROL || next == GB_CR || next == GB_LF) join = false; // GB5
+        else if (prev == GB_L &&
+                 (next == GB_L || next == GB_V || next == GB_LV || next == GB_LVT))
+            join = true;                                                         // GB6
+        else if ((prev == GB_LV || prev == GB_V) && (next == GB_V || next == GB_T))
+            join = true;                                                         // GB7
+        else if ((prev == GB_LVT || prev == GB_T) && next == GB_T) join = true;   // GB8
+        else if (next == GB_EXTEND || next == GB_ZWJ) join = true;                // GB9
+        else if (next == GB_SPACING) join = true;                                 // GB9a
+        else if (prev == GB_PREPEND) join = true;                                 // GB9b
+        else if (pict == 3 && next == GB_EXTPICT) join = true;                    // GB11
+        else if (prev == GB_RI && next == GB_RI && (ri & 1)) join = true;         // GB12/13
+        else join = false;                                                       // GB999
+        if (!join) break;
+        // State for the rules that look further back.
+        if (next == GB_RI) ri++;
+        else if (next != GB_EXTEND && next != GB_ZWJ) ri = 0;
+        if (next == GB_EXTPICT) pict = 1;
+        else if (pict == 1 && next == GB_EXTEND) pict = 2;
+        else if (pict == 2 && next == GB_EXTEND) pict = 2;
+        else if ((pict == 1 || pict == 2) && next == GB_ZWJ) pict = 3;
+        else if (next != GB_EXTEND && next != GB_ZWJ) pict = 0;
+        prev = next;
+        i += n;
+    }
+    return i - at;
 }
 
 // ---- arrays -------------------------------------------------------------
@@ -452,6 +1045,7 @@ const char *tandem_value_type_name(Value v) {
         case T_PROMISE: return "promise";
         case T_CLASS: return "class";
         case T_INST: return tandem_class_name_of(v);
+        case T_MANUAL: return "buffer";
         case T_RESULT: return "object";
         case T_CELL: return "object";
         default: return "object";
@@ -759,9 +1353,13 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
                  obj == V_NULL ? "null" : "undefined");
         fail_here(buf, line, col);
     }
-    if (!is_num(index))
+    if (!is_num(index)) {
+        // Plain objects are keyed by strings.
+        if (is_objmap(obj) && is_str(index))
+            return tandem_objmap_get(obj, as_str(index)->data, line, col);
         tandem_panic_value("Type error: expected a number for an index but got ",
                            index, "", line, col);
+    }
     if (is_arr(obj)) return tandem_array_get(obj, to_double(index));
     if (is_str(obj)) return tandem_str_char(obj, to_double(index));
     tandem_panic_value("Type error: cannot index ", obj, "", line, col);
@@ -770,6 +1368,10 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
 
 void tandem_index_set(Value obj, Value index, Value v, int line, int col) {
     if (is_str(obj)) fail_here("Cannot assign to a character of a string", line, col);
+    if (is_objmap(obj) && is_str(index)) {
+        tandem_objmap_set(obj, as_str(index)->data, v);
+        return;
+    }
     if (!is_arr(obj)) {
         char buf[128];
         snprintf(buf, sizeof buf, "Type error: cannot assign to an index of %s",
@@ -798,7 +1400,10 @@ static const MethodName str_methods[] = {
     {"padStart", M_STR_PADSTART}, {"padEnd", M_STR_PADEND},
     {"trimStart", M_STR_TRIMSTART}, {"trimEnd", M_STR_TRIMEND},
     {"lastIndexOf", M_STR_LASTINDEXOF}, {"toString", M_STR_TOSTRING},
-    {"replaceAll", M_STR_REPLACEALL}, {NULL, 0},
+    {"replaceAll", M_STR_REPLACEALL},
+    {"byteLength", M_STR_BYTELENGTH}, {"codePoints", M_STR_CODEPOINTS},
+    {"codePointAt", M_STR_CODEPOINTAT}, {"graphemes", M_STR_GRAPHEMES},
+    {NULL, 0},
 };
 
 static const MethodName num_methods[] = {
@@ -868,6 +1473,47 @@ static const MethodName crypto_methods[] = {
     {"aesDecrypt", M_CRYPTO_AES_DECRYPT}, {"equal", M_CRYPTO_EQUAL}, {NULL, 0},
 };
 
+static const MethodName memory_methods[] = {
+    {"alloc", M_MEM_ALLOC}, {"free", M_MEM_FREE}, {"read", M_MEM_READ},
+    {"write", M_MEM_WRITE}, {"readString", M_MEM_READ_STRING},
+    {"writeString", M_MEM_WRITE_STRING}, {"size", M_MEM_SIZE},
+    {"collect", M_MEM_COLLECT}, {"liveBytes", M_MEM_LIVE}, {NULL, 0},
+};
+
+static const MethodName net_methods[] = {
+    {"listen", M_NET_LISTEN}, {"accept", M_NET_ACCEPT},
+    {"connect", M_NET_CONNECT}, {"send", M_NET_SEND}, {"recv", M_NET_RECV},
+    {"close", M_NET_CLOSE}, {"localPort", M_NET_LOCAL_PORT},
+    {"setTimeout", M_NET_SET_TIMEOUT}, {"udpBind", M_NET_UDP_BIND},
+    {"udpConnect", M_NET_UDP_CONNECT}, {"udpSend", M_NET_UDP_SEND},
+    {"udpRecv", M_NET_UDP_RECV}, {"resolve", M_NET_RESOLVE},
+    {"shutdown", M_NET_SHUTDOWN}, {"peerAddress", M_NET_PEER_ADDRESS},
+    {"localAddress", M_NET_LOCAL_ADDRESS}, {"setBroadcast", M_NET_SET_BROADCAST},
+    {"resolveMx", M_NET_RESOLVE_MX}, {"resolveTxt", M_NET_RESOLVE_TXT},
+    {"resolveSrv", M_NET_RESOLVE_SRV}, {NULL, 0},
+};
+
+static const MethodName http_methods[] = {
+    {"request", M_HTTP_REQUEST}, {"get", M_HTTP_GET}, {"post", M_HTTP_POST},
+    {"listen", M_HTTP_LISTEN}, {"serve", M_HTTP_SERVE},
+    {"serveOnce", M_HTTP_SERVE_ONCE}, {"urlEncode", M_HTTP_URL_ENCODE},
+    {"urlDecode", M_HTTP_URL_DECODE}, {"put", M_HTTP_PUT},
+    {"patch", M_HTTP_PATCH}, {"delete", M_HTTP_DELETE}, {"head", M_HTTP_HEAD},
+    {NULL, 0},
+};
+
+static const MethodName ws_methods[] = {
+    {"connect", M_WS_CONNECT}, {"accept", M_WS_ACCEPT}, {"send", M_WS_SEND},
+    {"sendBinary", M_WS_SEND_BINARY}, {"recv", M_WS_RECV},
+    {"ping", M_WS_PING}, {"close", M_WS_CLOSE}, {"isOpen", M_WS_IS_OPEN},
+    {NULL, 0},
+};
+
+static const MethodName h2_methods[] = {
+    {"connect", M_H2_CONNECT}, {"request", M_H2_REQUEST}, {"read", M_H2_READ},
+    {"close", M_H2_CLOSE}, {NULL, 0},
+};
+
 static int lookup(const MethodName *table, const char *name) {
     for (const MethodName *m = table; m->name; m++) {
         if (strcmp(m->name, name) == 0) return m->id;
@@ -893,6 +1539,11 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_PROMISE) return lookup(promise_methods, name);
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
+    if (recv == HOST_MEMORY) return lookup(memory_methods, name);
+    if (recv == HOST_NET) return lookup(net_methods, name);
+    if (recv == HOST_HTTP) return lookup(http_methods, name);
+    if (recv == HOST_WS) return lookup(ws_methods, name);
+    if (recv == HOST_H2) return lookup(h2_methods, name);
     return 0;
 }
 
@@ -904,6 +1555,7 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
         fail_here(buf, line, col);
     }
     if (is_inst(obj) || is_class(obj)) return tandem_obj_get(obj, name, line, col);
+    if (is_objmap(obj)) return tandem_objmap_get(obj, name, line, col);
     if (obj == HOST_TERMINAL) return tandem_terminal_prop(name, line, col);
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
@@ -934,6 +1586,10 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col) 
     }
     if (is_inst(obj) || is_class(obj)) {
         tandem_obj_set(obj, name, v, line, col);
+        return;
+    }
+    if (is_objmap(obj)) {
+        tandem_objmap_set(obj, name, v);
         return;
     }
     char buf[200];
@@ -975,11 +1631,16 @@ Value tandem_iter_step(Value iter) {
         }
         case 1: {
             Str *s = as_str(it->src);
-            if (it->index >= (double)s->len) {
+            size_t i = (size_t)it->index;
+            if (i >= s->len) {
                 it->done = 1;
                 return V_UNDEF;
             }
-            return tandem_str_char(it->src, it->index++);
+            size_t n = utf8_len_at(s->data, s->len, i);
+            it->index += (double)n;
+            unsigned char ch = (unsigned char)s->data[i];
+            if (n == 1 && ch < 128) return ascii_char(ch);
+            return tandem_str_new(s->data + i, n);
         }
         case 2: {
             // Stepping a coroutine used to allocate a Result object per
@@ -1122,6 +1783,10 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
             case 17: tandem_buf_str(out, len, cap, "JSON {}"); return;
             case 18: tandem_buf_str(out, len, cap, "Promise {}"); return;
             case 19: tandem_buf_str(out, len, cap, "Date {}"); return;
+            case 24: tandem_buf_str(out, len, cap, "net {}"); return;
+            case 25: tandem_buf_str(out, len, cap, "http {}"); return;
+            case 26: tandem_buf_str(out, len, cap, "ws {}"); return;
+            case 27: tandem_buf_str(out, len, cap, "h2 {}"); return;
             default: tandem_buf_str(out, len, cap, "object"); return;
         }
     }
@@ -1178,6 +1843,28 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
         case T_INST:
             tandem_format_instance(v, out, len, cap, quoted_strings);
             return;
+        case T_OBJMAP: {
+            ObjMap *m = (ObjMap *)o;
+            if (m->len == 0) {
+                tandem_buf_str(out, len, cap, "{}");
+                return;
+            }
+            tandem_buf_str(out, len, cap, "{ ");
+            for (uint32_t i = 0; i < m->len; i++) {
+                if (i) tandem_buf_str(out, len, cap, ", ");
+                tandem_buf_str(out, len, cap, m->keys[i]);
+                tandem_buf_str(out, len, cap, ": ");
+                tandem_format(m->vals[i], out, len, cap, true);
+            }
+            tandem_buf_str(out, len, cap, " }");
+            return;
+        }
+        case T_MANUAL: {
+            char buf[64];
+            snprintf(buf, sizeof buf, "<buffer %u>", ((Manual *)o)->size);
+            tandem_buf_str(out, len, cap, buf);
+            return;
+        }
         case T_CORO:
             tandem_buf_str(out, len, cap, "Coroutine {}");
             return;
@@ -1190,8 +1877,10 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
     }
 }
 
+static Value typeof_cache[8];
+
 Value tandem_typeof(Value v) {
-    static Value cache[8];
+    Value *cache = typeof_cache;
     if (is_num(v)) {
         if (!cache[0]) cache[0] = tandem_str_new("number", 6);
         return cache[0];
@@ -1300,4 +1989,129 @@ void tandem_init(void) {
     setvbuf(stdout, out_buffer, isatty(1) ? _IOLBF : _IOFBF, sizeof out_buffer);
     check_layout();
     tandem_coro_init();
+    // Roots the collector cannot discover from the stack: cached Values in
+    // static state. Generated module globals register themselves.
+    tandem_gc_add_root_range(char_cache, 128);
+    tandem_gc_add_root_range(builtin_cache, 16);
+    tandem_gc_add_root_range(typeof_cache, 8);
+    tandem_gc_add_root(&tandem_exception_value);
+}
+
+// ---- exceptions ----------------------------------------------------------
+// The pending exception lives in two globals the compiler emits; these
+// helpers are for runtime code that raises, parks or clears it.
+
+void tandem_throw(Value v) {
+    tandem_exception_value = v;
+    tandem_exception_flag = 1;
+}
+
+Value tandem_exception_take(void) {
+    tandem_exception_flag = 0;
+    Value v = tandem_exception_value;
+    tandem_exception_value = V_UNDEF;
+    return v;
+}
+
+void tandem_uncaught(void) {
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    tandem_format(tandem_exception_value, &buf, &len, &cap, true);
+    fprintf(stderr, "Uncaught exception: %s\n", buf ? buf : "undefined");
+    fflush(stderr);
+    free(buf);
+    exit(1);
+}
+
+// ---- manual memory -------------------------------------------------------
+//
+// The automatic side of the memory model is the arena (never freed, reclaimed
+// at exit, with the collector above reusing dead blocks). These functions are
+// the manual side: blocks come from the system allocator, are released on
+// demand, and every access is checked against the block's liveness and
+// bounds. Freed headers are kept (24 bytes each) so that a use after free or
+// a double free is a clean error and not a corruption.
+
+bool is_manual(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_MANUAL;
+}
+
+static Manual *as_manual(Value v, int line, int col) {
+    if (!is_manual(v))
+        tandem_panic_value("Type error: expected a buffer but got ", v, "", line, col);
+    return (Manual *)to_ptr(v);
+}
+
+static Manual *manual_alive(Value v, int line, int col) {
+    Manual *m = as_manual(v, line, col);
+    if (m->state != MANUAL_ALIVE)
+        tandem_panic("Use after free: this buffer has already been freed", line, col);
+    return m;
+}
+
+Value tandem_manual_alloc(double size, int line, int col) {
+    if (!(size >= 0) || size > 1e9)
+        tandem_panic("Range error: invalid buffer size", line, col);
+    size_t n = (size_t)size;
+    Manual *m = (Manual *)malloc(sizeof(Manual));
+    if (!m) tandem_panic("Out of memory", line, col);
+    m->h.tag = T_MANUAL;
+    m->h.size = (uint32_t)sizeof(Manual);
+    m->size = (uint32_t)n;
+    m->state = MANUAL_ALIVE;
+    m->data = (uint8_t *)calloc(n ? n : 1, 1);
+    if (!m->data) tandem_panic("Out of memory", line, col);
+    return ptr_value(m);
+}
+
+void tandem_manual_free(Value buf, int line, int col) {
+    Manual *m = as_manual(buf, line, col);
+    if (m->state != MANUAL_ALIVE)
+        tandem_panic("Double free: this buffer has already been freed", line, col);
+    free(m->data);
+    m->data = NULL;
+    m->state = MANUAL_FREED;
+}
+
+double tandem_manual_size(Value buf, int line, int col) {
+    return (double)manual_alive(buf, line, col)->size;
+}
+
+static size_t manual_offset(Manual *m, double offset, size_t width, int line, int col) {
+    if (!(offset >= 0) || offset != offset || offset > 1e9)
+        tandem_panic("Range error: invalid buffer offset", line, col);
+    size_t at = (size_t)offset;
+    if (width > m->size || at > m->size - width)
+        tandem_panic("Range error: buffer access is out of bounds", line, col);
+    return at;
+}
+
+double tandem_manual_read(Value buf, double offset, int line, int col) {
+    Manual *m = manual_alive(buf, line, col);
+    size_t at = manual_offset(m, offset, 1, line, col);
+    return (double)m->data[at];
+}
+
+void tandem_manual_write(Value buf, double offset, double byte, int line, int col) {
+    Manual *m = manual_alive(buf, line, col);
+    size_t at = manual_offset(m, offset, 1, line, col);
+    if (!(byte >= 0) || byte > 255)
+        tandem_panic("Range error: a byte is between 0 and 255", line, col);
+    m->data[at] = (uint8_t)byte;
+}
+
+Value tandem_manual_read_string(Value buf, double offset, double len, int line,
+                                int col) {
+    Manual *m = manual_alive(buf, line, col);
+    size_t n = (len < 0 || len != len) ? 0 : (size_t)len;
+    size_t at = manual_offset(m, offset, n, line, col);
+    return tandem_str_new((const char *)m->data + at, n);
+}
+
+void tandem_manual_write_string(Value buf, double offset, Value text, int line,
+                                int col) {
+    Manual *m = manual_alive(buf, line, col);
+    Str *s = as_str(tandem_str_from_value(text));
+    size_t at = manual_offset(m, offset, s->len, line, col);
+    memcpy(m->data + at, s->data, s->len);
 }
