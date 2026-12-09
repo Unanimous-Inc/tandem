@@ -45,10 +45,26 @@ typedef struct FreeBlock {
     struct FreeBlock *next;
 } FreeBlock;
 
+// Freed blocks are segregated by size class. A collection under
+// TANDEM_GC_STRESS frees a huge number of tiny blocks; one linear free list
+// made every following allocation walk all of them. With classes, a request
+// starts at the first class that can hold it.
+#define GC_SIZE_CLASSES 32
+static FreeBlock *free_lists[GC_SIZE_CLASSES];
+
+static int gc_size_class(size_t size) {
+    int c = 0;
+    size_t edge = 16;
+    while (edge < size && c < GC_SIZE_CLASSES - 1) {
+        edge <<= 1;
+        c++;
+    }
+    return c;
+}
+
 static Chunk *chunks = NULL;
 static char *arena_ptr = NULL;
 static char *arena_end = NULL;
-static FreeBlock *free_list = NULL;
 
 static bool gc_enabled = false;
 static bool gc_running = false;
@@ -186,7 +202,19 @@ static void sweep(void) {
         char *p = c->base;
         while ((size_t)(p - c->base) < used) {
             Block *b = (Block *)p;
-            if (b->magic != (BLOCK_MAGIC ^ b->size)) break; // corrupt: stop here
+            if (b->magic != (BLOCK_MAGIC ^ b->size)) {
+                // A block freed by an earlier collection: only its magic was
+                // cleared (so stale pointers cannot mark it), the header is
+                // still intact and it is already on a free list. Skip it and
+                // keep sweeping -- stopping here would leave every later
+                // block with stale mark bits and could free blocks twice.
+                size_t bsize = b->size;
+                if (bsize == 0 || (bsize & 7u) ||
+                    (size_t)(p + sizeof(Block) + bsize - c->base) > used)
+                    break; // genuinely corrupt: stop here
+                p += sizeof(Block) + bsize;
+                continue;
+            }
             if (b->mark) {
                 b->mark = 0;
                 gc_live += b->size;
@@ -194,8 +222,9 @@ static void sweep(void) {
                 // Invalidate the magic so stale pointers cannot mark it later.
                 b->magic = 0;
                 FreeBlock *fb = (FreeBlock *)(p + sizeof(Block));
-                fb->next = free_list;
-                free_list = fb;
+                int c = gc_size_class(b->size);
+                fb->next = free_lists[c];
+                free_lists[c] = fb;
             }
             p += sizeof(Block) + b->size;
         }
@@ -287,28 +316,31 @@ static void arena_new_chunk(size_t want) {
 
 // Reuses a freed block, splitting it when the remainder is worth keeping.
 static void *free_take(size_t want) {
-    FreeBlock **pp = &free_list;
-    while (*pp) {
-        FreeBlock *fb = *pp;
-        Block *b = (Block *)((char *)fb - sizeof(Block));
-        if (b->size >= want) {
-            *pp = fb->next;
-            size_t extra = b->size - want;
-            if (extra >= sizeof(Block) + 8) {
-                Block *rest = (Block *)((char *)fb + want);
-                rest->size = (uint32_t)(extra - sizeof(Block));
-                rest->mark = 0;
-                rest->magic = BLOCK_MAGIC ^ rest->size;
-                FreeBlock *rf = (FreeBlock *)((char *)rest + sizeof(Block));
-                rf->next = free_list;
-                free_list = rf;
-                b->size = (uint32_t)want;
+    for (int c = gc_size_class(want); c < GC_SIZE_CLASSES; c++) {
+        FreeBlock **pp = &free_lists[c];
+        while (*pp) {
+            FreeBlock *fb = *pp;
+            Block *b = (Block *)((char *)fb - sizeof(Block));
+            if (b->size >= want) {
+                *pp = fb->next;
+                size_t extra = b->size - want;
+                if (extra >= sizeof(Block) + 8) {
+                    Block *rest = (Block *)((char *)fb + want);
+                    rest->size = (uint32_t)(extra - sizeof(Block));
+                    rest->mark = 0;
+                    rest->magic = BLOCK_MAGIC ^ rest->size;
+                    FreeBlock *rf = (FreeBlock *)((char *)rest + sizeof(Block));
+                    int rc = gc_size_class(rest->size);
+                    rf->next = free_lists[rc];
+                    free_lists[rc] = rf;
+                    b->size = (uint32_t)want;
+                }
+                b->mark = 0;
+                b->magic = BLOCK_MAGIC ^ b->size;
+                return fb;
             }
-            b->mark = 0;
-            b->magic = BLOCK_MAGIC ^ b->size;
-            return fb;
+            pp = &fb->next;
         }
-        pp = &fb->next;
     }
     return NULL;
 }
@@ -318,19 +350,19 @@ void *tandem_alloc(size_t size) {
     if (size == 0) size = 8;
     if (gc_enabled) {
         maybe_collect();
-        if (free_list) {
-            void *reused = free_take(size);
-            if (reused) {
-                gc_allocated += size;
-                return reused;
-            }
+        void *reused = free_take(size);
+        if (reused) {
+            gc_allocated += size;
+            return reused;
         }
     }
     size_t total = size + sizeof(Block);
     if ((size_t)(arena_end - arena_ptr) < total) {
+        // Record the old chunk's usage before arena_ptr moves to the new one.
         Chunk *cur = chunks;
+        size_t used = cur ? (size_t)(arena_ptr - cur->base) : 0;
         arena_new_chunk(total);
-        if (cur) cur->used = (size_t)(arena_ptr - cur->base);
+        if (cur) cur->used = used;
     }
     Block *b = (Block *)arena_ptr;
     b->size = (uint32_t)size;
@@ -574,6 +606,10 @@ Value tandem_str_from_value(Value v) {
             case 17: return tandem_str_new("JSON", 4);
             case 18: return tandem_str_new("Promise", 7);
             case 19: return tandem_str_new("Date", 4);
+            case 24: return tandem_str_new("net", 3);
+            case 25: return tandem_str_new("http", 4);
+            case 26: return tandem_str_new("ws", 2);
+            case 27: return tandem_str_new("h2", 2);
             default: break;
         }
     }
@@ -1444,6 +1480,40 @@ static const MethodName memory_methods[] = {
     {"collect", M_MEM_COLLECT}, {"liveBytes", M_MEM_LIVE}, {NULL, 0},
 };
 
+static const MethodName net_methods[] = {
+    {"listen", M_NET_LISTEN}, {"accept", M_NET_ACCEPT},
+    {"connect", M_NET_CONNECT}, {"send", M_NET_SEND}, {"recv", M_NET_RECV},
+    {"close", M_NET_CLOSE}, {"localPort", M_NET_LOCAL_PORT},
+    {"setTimeout", M_NET_SET_TIMEOUT}, {"udpBind", M_NET_UDP_BIND},
+    {"udpConnect", M_NET_UDP_CONNECT}, {"udpSend", M_NET_UDP_SEND},
+    {"udpRecv", M_NET_UDP_RECV}, {"resolve", M_NET_RESOLVE},
+    {"shutdown", M_NET_SHUTDOWN}, {"peerAddress", M_NET_PEER_ADDRESS},
+    {"localAddress", M_NET_LOCAL_ADDRESS}, {"setBroadcast", M_NET_SET_BROADCAST},
+    {"resolveMx", M_NET_RESOLVE_MX}, {"resolveTxt", M_NET_RESOLVE_TXT},
+    {"resolveSrv", M_NET_RESOLVE_SRV}, {NULL, 0},
+};
+
+static const MethodName http_methods[] = {
+    {"request", M_HTTP_REQUEST}, {"get", M_HTTP_GET}, {"post", M_HTTP_POST},
+    {"listen", M_HTTP_LISTEN}, {"serve", M_HTTP_SERVE},
+    {"serveOnce", M_HTTP_SERVE_ONCE}, {"urlEncode", M_HTTP_URL_ENCODE},
+    {"urlDecode", M_HTTP_URL_DECODE}, {"put", M_HTTP_PUT},
+    {"patch", M_HTTP_PATCH}, {"delete", M_HTTP_DELETE}, {"head", M_HTTP_HEAD},
+    {NULL, 0},
+};
+
+static const MethodName ws_methods[] = {
+    {"connect", M_WS_CONNECT}, {"accept", M_WS_ACCEPT}, {"send", M_WS_SEND},
+    {"sendBinary", M_WS_SEND_BINARY}, {"recv", M_WS_RECV},
+    {"ping", M_WS_PING}, {"close", M_WS_CLOSE}, {"isOpen", M_WS_IS_OPEN},
+    {NULL, 0},
+};
+
+static const MethodName h2_methods[] = {
+    {"connect", M_H2_CONNECT}, {"request", M_H2_REQUEST}, {"read", M_H2_READ},
+    {"close", M_H2_CLOSE}, {NULL, 0},
+};
+
 static int lookup(const MethodName *table, const char *name) {
     for (const MethodName *m = table; m->name; m++) {
         if (strcmp(m->name, name) == 0) return m->id;
@@ -1470,6 +1540,10 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
     if (recv == HOST_MEMORY) return lookup(memory_methods, name);
+    if (recv == HOST_NET) return lookup(net_methods, name);
+    if (recv == HOST_HTTP) return lookup(http_methods, name);
+    if (recv == HOST_WS) return lookup(ws_methods, name);
+    if (recv == HOST_H2) return lookup(h2_methods, name);
     return 0;
 }
 
@@ -1709,6 +1783,10 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
             case 17: tandem_buf_str(out, len, cap, "JSON {}"); return;
             case 18: tandem_buf_str(out, len, cap, "Promise {}"); return;
             case 19: tandem_buf_str(out, len, cap, "Date {}"); return;
+            case 24: tandem_buf_str(out, len, cap, "net {}"); return;
+            case 25: tandem_buf_str(out, len, cap, "http {}"); return;
+            case 26: tandem_buf_str(out, len, cap, "ws {}"); return;
+            case 27: tandem_buf_str(out, len, cap, "h2 {}"); return;
             default: tandem_buf_str(out, len, cap, "object"); return;
         }
     }

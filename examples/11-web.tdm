@@ -1,0 +1,48 @@
+// A web server and a web client in one program. The server runs in an async
+// function and the requests run on the main coroutine; the runtime's event
+// loop interleaves them while sockets wait, so no threads are involved.
+
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): string {
+  const hello = http.serveOnce(srv, (req) => {
+    return {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+      body: "hello " + req.path,
+    };
+  });
+  const echo = http.serveOnce(srv, (req) => "you sent: " + req.body);
+  return hello.statusText + " and " + echo.statusText;
+}
+
+const task = serve();
+
+const hello = http.get("http://127.0.0.1:" + port + "/world");
+println(hello.status, hello.headers["content-type"], hello.body);
+
+const echo = http.post("http://127.0.0.1:" + port + "/echo", "payload");
+println(echo.status, echo.body);
+
+println("server replied with", await task);
+net.close(srv);
+
+// A WebSocket round trip on the same event loop.
+const wsSrv = net.listen(0);
+const wsPort = net.localPort(wsSrv);
+
+async fn serveWs(): void {
+  const conn = net.accept(wsSrv);
+  const sock = ws.accept(conn);
+  ws.send(sock, "echo: " + ws.recv(sock));
+  ws.close(sock);
+}
+
+const wsTask = serveWs();
+const wsc = ws.connect("ws://127.0.0.1:" + wsPort + "/");
+ws.send(wsc, "hi");
+println("websocket replied:", ws.recv(wsc));
+ws.close(wsc);
+await wsTask;
+net.close(wsSrv);

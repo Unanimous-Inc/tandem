@@ -1,0 +1,48 @@
+// Redirect handling: relative Location values, the redirect limit, 303
+// turning a POST into a GET, and 307 keeping the method and body.
+
+const srv = http.listen(0);
+const port = net.localPort(srv);
+const base = "http://127.0.0.1:" + port;
+
+async fn serve(): void {
+  // a: two requests
+  http.serveOnce(srv, (req) => ({ status: 302, headers: { location: "/final" } }));
+  http.serveOnce(srv, (req) => "landed");
+  // b: one request, not followed
+  http.serveOnce(srv, (req) => ({ status: 302, headers: { location: "/final" } }));
+  // c: POST, 303, then GET
+  http.serveOnce(srv, (req) => ({ status: 303, headers: { location: "/done" } }));
+  http.serveOnce(srv, (req) => req.method);
+  // d: POST, 307, then POST with the body
+  http.serveOnce(srv, (req) => ({ status: 307, headers: { location: "/keep" } }));
+  http.serveOnce(srv, (req) => req.method + ":" + req.body);
+  // e: two redirects, but the client is allowed only one hop
+  http.serveOnce(srv, (req) => ({ status: 302, headers: { location: "/hop1" } }));
+  http.serveOnce(srv, (req) => ({ status: 302, headers: { location: "/hop2" } }));
+}
+
+const task = serve();
+
+const a = http.get(base + "/start");
+assert(a.status === 200);
+assert(a.body === "landed");
+assert(a.url === base + "/final");
+
+const b = http.get(base + "/start", undefined, { redirect: 0 });
+assert(b.status === 302);
+assert(b.headers["location"] === "/final");
+
+const c = http.post(base + "/post", "data");
+assert(c.body === "GET"); // 303 switches to GET without a body
+
+const d = http.post(base + "/keep", "data");
+assert(d.body === "POST:data"); // 307 preserves both
+
+const e = http.get(base + "/loop", undefined, { redirect: 1 });
+assert(e.status === 302); // the limit stops before /hop2
+assert(e.headers["location"] === "/hop2");
+
+await task;
+net.close(srv);
+println("redirects ok");

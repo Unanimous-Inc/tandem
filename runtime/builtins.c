@@ -1383,6 +1383,14 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return from_double(tandem_gc_live_bytes());
 
         default:
+            if (id >= M_NET_MIN && id <= M_NET_MAX)
+                return tandem_net_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_HTTP_MIN && id <= M_HTTP_MAX)
+                return tandem_http_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_WS_MIN && id <= M_WS_MAX)
+                return tandem_ws_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_H2_MIN && id <= M_H2_MAX)
+                return tandem_h2_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);
             return V_UNDEF;
     }

@@ -7,10 +7,12 @@
 #include "ast.h"
 
 static const char *const RUNTIME_SOURCES[] = {
-    "core.c", "builtins.c", "coro.c", "objects.c", "crypto.c", NULL,
+    "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
+    "net.c", "gzip.c", NULL,
 };
 static const char *const RUNTIME_HEADERS[] = {"tandem.h", "crypto.h",
-                                               "unicode_tables.h", NULL};
+                                               "unicode_tables.h",
+                                               "hpack_tables.h", NULL};
 
 static char *g_runtime_dir = NULL;
 
@@ -221,8 +223,8 @@ static char *runtime_objects(void) {
         char *tmp = str_fmt("%s.%d", obj, (int)getpid());
         char *src = str_fmt("%s/%s", dir, name);
         char *argv[] = {(char *)cc_name(), (char *)"-O2", (char *)"-c",
-                        (char *)"-fno-strict-aliasing", (char *)"-I", (char *)dir,
-                        src, (char *)"-o", tmp, NULL};
+                        (char *)"-fno-strict-aliasing", (char *)"-pthread",
+                        (char *)"-I", (char *)dir, src, (char *)"-o", tmp, NULL};
         if (run(argv) != 0) {
             unlink(tmp);
             fatal_error("failed to compile runtime/%s", name);
@@ -282,7 +284,8 @@ static const char *runtime_ir(void) {
         // its own optimisation over the merged module anyway.
         char *argv[] = {(char *)cc_name(), (char *)"-O1", (char *)"-S",
                         (char *)"-emit-llvm", (char *)"-fno-strict-aliasing",
-                        (char *)"-I", (char *)dir, src, (char *)"-o", tmp, NULL};
+                        (char *)"-pthread", (char *)"-I", (char *)dir, src,
+                        (char *)"-o", tmp, NULL};
         if (run(argv) != 0) {
             unlink(tmp);
             free(paths.data);
@@ -424,7 +427,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
             int n = 0;
             argv[n++] = (char *)linker;
             argv[n++] = ir_paths[0];
-            for (int i = 0; i < 5 && irs_path[i]; i++) argv[n++] = irs_path[i];
+            for (int i = 0; i < 8 && irs_path[i]; i++) argv[n++] = irs_path[i];
             argv[n++] = (char *)"-o";
             argv[n++] = merged;
             argv[n] = NULL;
@@ -463,7 +466,9 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
             for (int i = 0; objs[i] && n < 62; i++) argv[n++] = objs[i];
         argv[n++] = (char *)"-o";
         argv[n++] = (char *)out_path;
+        argv[n++] = (char *)"-pthread";
         argv[n++] = (char *)"-lm";
+        argv[n++] = (char *)"-ldl";
         argv[n] = NULL;
         status = run(argv);
     }

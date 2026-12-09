@@ -630,9 +630,21 @@ static void freeze_owned_string(FnEmitter *f, const char *boxed) {
     emit(f, "%s = getelementptr i8, ptr %s, i64 12", capPtr, p);
     char *cap = tmp(f);
     emit(f, "%s = load i32, ptr %s, align 4", cap, capPtr);
+    // String literals live in read-only memory and are never owned, so the
+    // store must happen only when the flag is set.
+    char *owned = tmp(f);
+    emit(f, "%s = and i32 %s, %u", owned, cap, STR_OWNED);
+    char *has = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", has, owned);
+    char *freeze = label(f, "freeze");
+    char *done = label(f, "nofreeze");
+    cond_br(f, has, freeze, done);
+    label_line(f, freeze);
     char *frozen = tmp(f);
     emit(f, "%s = and i32 %s, %d", frozen, cap, (int)~STR_OWNED);
     emit(f, "store i32 %s, ptr %s, align 4", frozen, capPtr);
+    br(f, done);
+    label_line(f, done);
 }
 
 static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {

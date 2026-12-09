@@ -1,0 +1,46 @@
+//! env: SSL_CERT_FILE=$ROOT/tests/cases/lib/localhost.pem
+// HTTP/2 over TLS with ALPN: request/response, bodies in both directions
+// across the flow-control windows, and a fallback to HTTP/1.1 when the
+// server does not select h2.
+
+const cert = "tests/cases/lib/localhost.pem";
+const key = "tests/cases/lib/localhost-key.pem";
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(
+    srv,
+    (req) => "h2:" + req.method + ":" + req.path + ":" + req.query + ":" + req.body,
+    cert, key, { alpn: ["h2", "http/1.1"] });
+  http.serveOnce(srv, (req) => "big:" + req.body.length, cert, key,
+                 { alpn: ["h2"] });
+  http.serveOnce(srv, (req) => "z".repeat(100000), cert, key, { alpn: ["h2"] });
+  // No ALPN option: the client's offer is ignored and HTTP/1.1 is used.
+  http.serveOnce(srv, (req) => "plain", cert, key);
+}
+
+const task = serve();
+
+const res = http.get("https://localhost:" + port + "/x?a=1", undefined,
+                     { http2: true, alpn: ["h2", "http/1.1"] });
+assert(res.alpn === "h2");
+assert(res.status === 200);
+assert(res.body === "h2:GET:/x:a=1:");
+
+const up = http.post("https://localhost:" + port + "/", "p".repeat(70000),
+                     undefined, { http2: true, alpn: ["h2"] });
+assert(up.body === "big:70000");
+
+const down = http.get("https://localhost:" + port + "/", undefined,
+                      { http2: true, alpn: ["h2"] });
+assert(down.body.length === 100000);
+
+const fallback = http.get("https://localhost:" + port + "/", undefined,
+                          { http2: true, alpn: ["h2"] });
+assert(fallback.alpn === "");
+assert(fallback.body === "plain");
+
+await task;
+net.close(srv);
+println("http2 ok");

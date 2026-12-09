@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <errno.h>
+#include <poll.h>
 #include <sys/mman.h>
 
 // ---- stack switching ----------------------------------------------------
@@ -366,6 +368,75 @@ Value tandem_promise_delay(double ms) {
     Value pv = tandem_promise_new();
     timer_push(now_ms() + (ms < 0 ? 0 : ms), (Promise *)to_ptr(pv));
     return pv;
+}
+
+// ---- descriptor waits ---------------------------------------------------
+//
+// Network sockets are non-blocking: a host method that cannot make progress
+// parks its coroutine here and the scheduler polls. This is what lets a
+// server and a client run in the same program, and it keeps `delay` working
+// while a socket waits.
+
+typedef struct FdWaiter {
+    int fd;
+    short events; // poll(2) events
+    double deadline; // now_ms() value, or -1 for no timeout
+    bool timed_out;
+    Coro *coro;
+    struct FdWaiter *next;
+} FdWaiter;
+
+static FdWaiter *fd_waiters = NULL;
+
+static short poll_events(int events) {
+    return (short)((events & TANDEM_WAIT_READ ? POLLIN : 0) |
+                   (events & TANDEM_WAIT_WRITE ? POLLOUT : 0));
+}
+
+// poll(2) takes an int of milliseconds; a double can be much larger.
+static int poll_timeout(double wait) {
+    if (wait <= 0) return 0;
+    if (wait > 2147483647.0) return 2147483647;
+    return (int)(wait + 0.999);
+}
+
+bool tandem_wait_fd_ms(int fd, int events, double timeout_ms) {
+    short want = poll_events(events);
+    if (want == 0) return true;
+
+    // Already ready: no need to leave the coroutine.
+    struct pollfd ready = {fd, want, 0};
+    if (poll(&ready, 1, 0) > 0) return true;
+
+    Coro *c = tandem_current_coro;
+    if (!c) {
+        // Outside the coroutine scheduler (a host embedding the runtime):
+        // block the old way.
+        int wait = timeout_ms < 0 ? -1 : poll_timeout(timeout_ms);
+        int rc;
+        while ((rc = poll(&ready, 1, wait)) < 0 && errno == EINTR) {
+        }
+        return rc > 0;
+    }
+
+    FdWaiter *w = (FdWaiter *)malloc(sizeof *w);
+    if (!w) tandem_panic("out of memory", 0, 0);
+    w->fd = fd;
+    w->events = want;
+    w->deadline = timeout_ms < 0 ? -1 : now_ms() + timeout_ms;
+    w->timed_out = false;
+    w->coro = c;
+    w->next = fd_waiters;
+    fd_waiters = w;
+    c->resumer = NULL;
+    tandem_coro_switch(&c->sp, tandem_scheduler_sp);
+    bool ok = !w->timed_out;
+    free(w);
+    return ok;
+}
+
+bool tandem_wait_fd(int fd, int events) {
+    return tandem_wait_fd_ms(fd, events, -1);
 }
 
 // ---- coroutines ---------------------------------------------------------
@@ -746,11 +817,74 @@ static void fire_timers(void) {
     }
 }
 
+// Waits for whichever comes first: a ready descriptor, the next timer, or a
+// finished native job. The worker pool writes a byte to its wake pipe on
+// completion, so one poll set covers all three.
+static void poll_waiters(void) {
+    size_t n = 0;
+    for (FdWaiter *w = fd_waiters; w; w = w->next) n++;
+    int wake = tandem_pool_event_fd();
+    size_t total = n + (wake >= 0 ? 1 : 0);
+    struct pollfd *pfds = total ? (struct pollfd *)malloc(total * sizeof *pfds) : NULL;
+    FdWaiter **ws = n ? (FdWaiter **)malloc(n * sizeof *ws) : NULL;
+    if (total && (!pfds || (n && !ws))) {
+        free(pfds);
+        free(ws);
+        tandem_panic("out of memory", 0, 0);
+    }
+    size_t i = 0;
+    for (FdWaiter *w = fd_waiters; w; w = w->next) {
+        pfds[i].fd = w->fd;
+        pfds[i].events = w->events;
+        pfds[i].revents = 0;
+        ws[i] = w;
+        i++;
+    }
+    if (wake >= 0) {
+        pfds[n].fd = wake;
+        pfds[n].events = POLLIN;
+        pfds[n].revents = 0;
+    }
+
+    double now = now_ms();
+    int timeout = -1;
+    if (timer_count > 0) timeout = poll_timeout(timers[0].deadline - now);
+    for (i = 0; i < n; i++) {
+        FdWaiter *w = ws[i];
+        if (w->deadline < 0) continue;
+        int ms = poll_timeout(w->deadline - now);
+        if (timeout < 0 || ms < timeout) timeout = ms;
+    }
+    int rc = poll(pfds, (nfds_t)total, timeout);
+    now = now_ms();
+    // Completions may push coroutines; run their callbacks before looking at
+    // the fd waiters so a job finishing at the same moment is not delayed.
+    if (wake >= 0 && (pfds[n].revents & POLLIN)) tandem_pool_pump();
+    for (i = 0; i < n; i++) {
+        FdWaiter *w = ws[i];
+        bool ready = rc > 0 && pfds[i].revents != 0;
+        bool expired = w->deadline >= 0 && now >= w->deadline;
+        if (!ready && !expired) continue;
+        w->timed_out = !ready;
+        // Unlink from the waiter list, then make the coroutine runnable. The
+        // waiter itself is freed by the coroutine when it resumes.
+        FdWaiter **link = &fd_waiters;
+        while (*link && *link != w) link = &(*link)->next;
+        if (*link) *link = w->next;
+        runnable_push(w->coro);
+    }
+    free(pfds);
+    free(ws);
+    fire_timers();
+}
+
 // Dynamic GC roots: everything in this file that may hold the only reference
 // to a coroutine, promise or timer.
 static void coro_gc_roots(void) {
     for (Coro *c = runnable_head; c; c = c->next) tandem_gc_mark(ptr_value(c));
     if (tandem_current_coro) tandem_gc_mark(ptr_value(tandem_current_coro));
+    for (FdWaiter *w = fd_waiters; w; w = w->next)
+        tandem_gc_mark(ptr_value(w->coro));
     for (size_t i = 0; i < timer_count; i++)
         tandem_gc_mark(ptr_value(timers[i].promise));
     for (Promise *p = unhandled; p; p = p->unhandled_next)
@@ -765,15 +899,8 @@ void tandem_run(void) {
             resume_from_scheduler(c);
             continue;
         }
-        if (timer_count > 0) {
-            double wait = timers[0].deadline - now_ms();
-            if (wait > 0) {
-                struct timespec ts;
-                ts.tv_sec = (time_t)(wait / 1000.0);
-                ts.tv_nsec = (long)((wait - (double)ts.tv_sec * 1000.0) * 1e6);
-                nanosleep(&ts, NULL);
-            }
-            fire_timers();
+        if (timer_count > 0 || fd_waiters || tandem_pool_pending()) {
+            poll_waiters();
             continue;
         }
         break;
@@ -804,6 +931,7 @@ int main(int argc, char **argv) {
     char stack_top;
     tandem_gc_start(&stack_top);
     tandem_run();
+    tandem_pool_shutdown();
 
     for (Promise *p = unhandled; p; p = p->unhandled_next) {
         if (!p->handled) {

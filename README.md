@@ -31,7 +31,9 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 - `clang` (LLVM) to turn generated IR into a binary — on Arch:
   `sudo pacman -S --needed llvm clang`.
 
-Nothing else: no Bun, no Node, no package manager.
+Nothing else: no Bun, no Node, no package manager. HTTPS requests use the
+system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP
+sockets need nothing.
 
 ## Build
 
@@ -50,8 +52,8 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
-make test        # 117 checks: what must work and what must fail
-make examples    # all ten example programs
+make test        # 161 checks: what must work and what must fail
+make examples    # all eleven example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 ```
@@ -62,6 +64,10 @@ cached under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`) by a hash of its
 sources. `TANDEM_CC` names the compiler used for generated code,
 `TANDEM_RUNTIME` the directory holding the runtime sources if they are not
 next to the binary, and `TANDEM_JOBS` how many backend processes to use.
+`TANDEM_WORKERS` sizes the runtime's native worker pool (`auto` by default, or
+a fixed `1`..`64`) and `TANDEM_WORKERS_MAX` caps the automatic size; see
+`docs/worker-pool.md`. `make test-pool` runs the pool's unit tests and
+`make test-pool-tsan` the same under ThreadSanitizer.
 
 `benchmarks/bench-fast.sh` repeats each benchmark and reports the fastest run,
 which is steadier than `make bench` when the machine is busy.
@@ -401,6 +407,138 @@ diagnostics are possible (24 bytes per freed block). Managed values and manual
 buffers are ordinary Tandem values and mix freely; manual buffers are never
 collected by the GC.
 
+### Networking
+
+TCP sockets and HTTP are built in. A socket is an ordinary number (a file
+descriptor): `net.listen(port, host?)` binds and listens, `net.connect(host,
+port)` opens a connection, `net.accept(fd)` takes one, and `net.send(fd, data)`
+/ `net.recv(fd, maxBytes?)` move bytes. `net.close(fd)` releases it,
+`net.localPort(fd)` reports the bound port (useful with port `0`), and
+`net.setTimeout(fd, ms)` bounds how long an operation waits (`0` waits
+forever). `net.resolve(host)` lists a name's addresses, `net.shutdown(fd,
+"read" | "write")` half-closes a connection, `net.localAddress(fd)` and
+`net.peerAddress(fd)` return `{ host, port }`, and `net.setBroadcast(fd, on?)`
+allows datagrams to a broadcast address. `net.resolveMx(host)`,
+`net.resolveTxt(host)` and `net.resolveSrv(name)` return the MX, TXT and SRV
+records as `{ priority, host }`, strings and `{ priority, weight, port,
+target }` respectively (an empty array when there is no answer).
+
+UDP uses the same descriptors: `net.udpBind(port, host?)` binds a datagram
+socket, `net.udpConnect(host, port)` connects one, `net.udpSend(fd, host,
+port, data)` sends to an address, and `net.udpRecv(fd, maxBytes?)` returns
+`{ data, host, port }` so a server can reply to whoever sent the datagram. A
+connected UDP socket uses plain `net.send` / `net.recv`.
+
+Sockets are non-blocking and integrated with the coroutine scheduler: an
+operation that cannot proceed yet parks its coroutine and the event loop
+polls, so a server and a client can run in the same program while `delay` and
+other timers keep working. `http` builds on them:
+
+```tandem
+// Serve two requests, in a coroutine, while the client runs below.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => ({ status: 200, body: "hello " + req.path }));
+  http.serveOnce(srv, (req) => "you sent: " + req.body);
+}
+
+const task = serve();
+const res = http.get("http://127.0.0.1:" + port + "/world", { "x-client": "tandem" });
+println(res.status, res.headers["content-type"], res.body);
+const echo = http.post("http://127.0.0.1:" + port + "/echo", "payload");
+println(echo.body);
+await task;
+```
+
+`http.get(url, headers?)`, `http.post(url, body, headers?)`,
+`http.put` / `http.patch` (same shape as post), `http.delete(url, headers?)`,
+`http.head(url, headers?)` and
+`http.request(method, url, headers?, body?)` return an object with `status`,
+`statusText`, `headers` (lower-cased names), `body`, `url` and, for TLS,
+`alpn`. `http.listen(port, host?)` is `net.listen` with an HTTP default, and
+`http.serve(fd, handler, cert?, key?)` / `http.serveOnce(fd, handler, cert?,
+key?)` read a request, call the handler and write the response. The handler
+receives `{ method, path, query, headers, body, version, alpn }` and returns
+a string (a `200` text body) or an object with `status`, `headers` and
+`body`. `http.urlEncode` and `http.urlDecode` handle query strings. Servers
+bind to `127.0.0.1` by default; pass `"0.0.0.0"` to accept connections from
+the network.
+
+The last argument of every request is an options object, and every field is
+optional:
+
+```tandem
+const jar = {};
+const page = http.get("https://example.com/", undefined, {
+  redirect: 10,             // follow up to N redirects (default 5, 0 disables)
+  jar,                      // cookies: Set-Cookie fills it, requests send from it
+  gzip: true,               // send Accept-Encoding and inflate gzip bodies
+  http2: true,              // use HTTP/2 when ALPN negotiates "h2"
+  alpn: ["h2", "http/1.1"],
+  cert: "client.pem", key: "client-key.pem",  // client certificate
+  ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256",    // TLS 1.2 and below
+  ciphersuites: "TLS_AES_256_GCM_SHA384",      // TLS 1.3
+});
+```
+
+The cookie jar is an ordinary object (entries are `name@domain/path` keys with
+`{ name, value, domain, path, expires, secure, httpOnly }` values), so it can
+be inspected or serialised with JSON. Redirects rewrite the method the way
+browsers do: `303` (and `301`/`302` for a non-GET) becomes a `GET` without a
+body, while `307`/`308` keep both, and credentials are dropped when the
+redirect leaves the origin. gzip is inflated by the runtime's own DEFLATE
+decoder.
+
+HTTP/2 is negotiated with ALPN `"h2"` and falls back to HTTP/1.1 when the
+server picks another protocol; the server speaks h2 when its ALPN list
+selects it and serves many streams over one connection. `http.get` uses one
+connection per request, and for explicit multiplexed sessions there is the
+`h2` host object:
+
+```tandem
+const session = h2.connect("https://example.com");
+const a = h2.request(session, "GET", "/");
+const b = h2.request(session, "GET", "/other");
+const first = h2.read(session, b);   // responses come back by stream id,
+const second = h2.read(session, a);  // in any order
+h2.close(session);
+```
+
+`h2.connect(url, options?)` performs the TLS handshake and requires ALPN
+`h2`; `h2.request(session, method, path, headers?, body?)` opens a stream and
+returns its id; `h2.read(session, streamId?)` returns the next finished
+response (as `{ stream, status, statusText, headers, body }`), waiting for a
+specific stream when an id is given; `h2.close(session)` sends GOAWAY.
+Sessions are used by one coroutine at a time. Server push is not
+implemented: it is deprecated in Node and was removed from browsers.
+
+`https://` URLs are supported by the client: the peer certificate is
+verified against the system trust store and checked against the host name.
+The server side is there too, given a certificate and its private key as PEM
+paths: passing them to `http.serve`, `http.serveOnce` or `ws.accept` serves
+HTTPS or WSS. TLS comes from the system OpenSSL, loaded on first use with
+`dlopen`, so a machine without it still builds and runs plain HTTP.
+
+WebSockets (RFC 6455) sit on the same descriptors, over `ws://` or `wss://`:
+
+```tandem
+const c = ws.connect("wss://example.com/socket", { "x-client": "tandem" });
+ws.send(c, "hello");
+const message = ws.recv(c);   // fragmented messages are reassembled,
+ws.close(c);                 // pings are answered while reading
+```
+
+`ws.connect(url, headers?)` performs the client handshake; on the server
+side, `ws.accept(fd, cert?, key?)` upgrades a connection taken with
+`net.accept`.
+`ws.send(fd, text)` and `ws.sendBinary(fd, data)` write a message,
+`ws.recv(fd, maxBytes?)` waits for the next complete message (returning `""`
+once the peer closes), and `ws.ping`, `ws.close(code?, reason?)` and
+`ws.isOpen(fd)` do what their names say. `wss://` uses the same OpenSSL path
+as HTTPS, with certificate verification against the system trust store.
+
 ### Modules
 
 Every file is a module. Anything declared at the top level can be exported,
@@ -440,7 +578,7 @@ export default class App { … }
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
-`Promise`, `terminal`, `base64`, `crypto` and `memory`.
+`Promise`, `terminal`, `base64`, `crypto`, `memory`, `net` and `http`.
 
 ```tandem
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
@@ -546,6 +684,20 @@ another module lives in a global cell, so every module sees the same variable.
   that `clang` compiles concurrently and the results are linked. Code
   generation is most of the cost of compiling a large program; the front end is
   a few percent of it.
+
+**Threads.** A running Tandem program has one event-loop thread and never runs
+Tandem code on another: the allocator and collector are not thread-safe, and
+coroutines are cooperative. Blocking native calls that would otherwise freeze
+every timer and socket -- today `getaddrinfo` behind name resolution -- run on
+a small adaptive pthread pool instead. The pool starts lazily with one worker,
+grows while the queue is non-empty and every worker is busy (up to `2*ncpu`
+for blocking work, `max(1, ncpu-1)` for CPU work), and idle workers retire
+after 30 seconds down to one. Its queue is bounded, so submission applies
+backpressure instead of growing without limit. Workers exchange only plain C
+data (byte buffers, fds, `addrinfo` results); their completion callbacks run
+back on the event-loop thread where `Value`s are safe. `TANDEM_WORKERS` and
+`TANDEM_WORKERS_MAX` override the sizing; the details are in
+`docs/worker-pool.md`.
 
 **What is still dynamic**: calls through values the compiler cannot see,
 arithmetic on values of unknown type, indexing, member access on `any` or

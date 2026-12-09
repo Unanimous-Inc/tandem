@@ -1,0 +1,32 @@
+// Name resolution, socket addresses, half-close and broadcast.
+
+const addrs = net.resolve("localhost");
+assert(addrs.length >= 1);
+assert(addrs.includes("127.0.0.1") || addrs.includes("::1"));
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const conn = net.accept(srv);
+
+const local = net.localAddress(cli);
+assert(local.host === "127.0.0.1");
+assert(local.port > 0);
+const peer = net.peerAddress(conn);
+assert(peer.host === "127.0.0.1");
+assert(peer.port === local.port);
+
+net.send(cli, "last words");
+net.shutdown(cli, "write");
+assert(net.recv(conn, 100) === "last words");
+assert(net.recv(conn, 100) === ""); // end of stream after the half close
+net.shutdown(conn, "write");
+
+net.close(cli);
+net.close(conn);
+net.close(srv);
+
+const dgram = net.udpBind(0);
+net.setBroadcast(dgram, true);
+net.close(dgram);
+println("net extras ok");

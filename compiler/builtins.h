@@ -40,6 +40,10 @@ enum {
     HOST_BASE64 = 21,
     HOST_CRYPTO = 22,
     HOST_MEMORY = 23,
+    HOST_NET = 24,
+    HOST_HTTP = 25,
+    HOST_WS = 26,
+    HOST_H2 = 27,
 };
 
 // ---- methods -------------------------------------------------------------

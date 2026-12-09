@@ -1,0 +1,11 @@
+//! expect: operation timed out
+// A receive with a timeout on a peer that never sends must fail instead of
+// waiting forever.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const conn = net.accept(srv);
+net.setTimeout(cli, 50);
+net.recv(cli, 10);
+println("unreachable");

@@ -148,6 +148,21 @@ enum {
 
     M_MEM_ALLOC, M_MEM_FREE, M_MEM_READ, M_MEM_WRITE, M_MEM_READ_STRING,
     M_MEM_WRITE_STRING, M_MEM_SIZE, M_MEM_COLLECT, M_MEM_LIVE,
+
+    M_NET_LISTEN, M_NET_ACCEPT, M_NET_CONNECT, M_NET_SEND, M_NET_RECV,
+    M_NET_CLOSE, M_NET_LOCAL_PORT, M_NET_SET_TIMEOUT, M_NET_UDP_BIND,
+    M_NET_UDP_CONNECT, M_NET_UDP_SEND, M_NET_UDP_RECV, M_NET_RESOLVE,
+    M_NET_SHUTDOWN, M_NET_PEER_ADDRESS, M_NET_LOCAL_ADDRESS,
+    M_NET_SET_BROADCAST, M_NET_RESOLVE_MX, M_NET_RESOLVE_TXT, M_NET_RESOLVE_SRV,
+
+    M_HTTP_REQUEST = 132, M_HTTP_GET, M_HTTP_POST, M_HTTP_LISTEN, M_HTTP_SERVE,
+    M_HTTP_SERVE_ONCE, M_HTTP_URL_ENCODE, M_HTTP_URL_DECODE, M_HTTP_PUT,
+    M_HTTP_PATCH, M_HTTP_DELETE, M_HTTP_HEAD,
+
+    M_WS_CONNECT = 148, M_WS_ACCEPT, M_WS_SEND, M_WS_SEND_BINARY, M_WS_RECV,
+    M_WS_PING, M_WS_CLOSE, M_WS_IS_OPEN,
+
+    M_H2_CONNECT = 156, M_H2_REQUEST, M_H2_READ, M_H2_CLOSE,
 };
 
 static const MethodInfo STR_METHODS[] = {
@@ -323,6 +338,71 @@ static const MethodInfo MEMORY_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// TCP sockets: descriptors are plain numbers, so they compose with the rest
+// of the language.
+static const MethodInfo NET_METHODS[] = {
+    {"listen", M_NET_LISTEN, FAM_HOST, ret_number, false},
+    {"accept", M_NET_ACCEPT, FAM_HOST, ret_number, false},
+    {"connect", M_NET_CONNECT, FAM_HOST, ret_number, false},
+    {"send", M_NET_SEND, FAM_HOST, ret_number, false},
+    {"recv", M_NET_RECV, FAM_HOST, ret_string, false},
+    {"close", M_NET_CLOSE, FAM_HOST, ret_undefined, false},
+    {"localPort", M_NET_LOCAL_PORT, FAM_HOST, ret_number, false},
+    {"setTimeout", M_NET_SET_TIMEOUT, FAM_HOST, ret_undefined, false},
+    {"udpBind", M_NET_UDP_BIND, FAM_HOST, ret_number, false},
+    {"udpConnect", M_NET_UDP_CONNECT, FAM_HOST, ret_number, false},
+    {"udpSend", M_NET_UDP_SEND, FAM_HOST, ret_number, false},
+    {"udpRecv", M_NET_UDP_RECV, FAM_HOST, ret_object, false},
+    {"resolve", M_NET_RESOLVE, FAM_HOST, ret_string_array, false},
+    {"shutdown", M_NET_SHUTDOWN, FAM_HOST, ret_undefined, false},
+    {"peerAddress", M_NET_PEER_ADDRESS, FAM_HOST, ret_object, false},
+    {"localAddress", M_NET_LOCAL_ADDRESS, FAM_HOST, ret_object, false},
+    {"setBroadcast", M_NET_SET_BROADCAST, FAM_HOST, ret_undefined, false},
+    {"resolveMx", M_NET_RESOLVE_MX, FAM_HOST, ret_unknown_array, false},
+    {"resolveTxt", M_NET_RESOLVE_TXT, FAM_HOST, ret_string_array, false},
+    {"resolveSrv", M_NET_RESOLVE_SRV, FAM_HOST, ret_unknown_array, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+static const MethodInfo HTTP_METHODS[] = {
+    {"request", M_HTTP_REQUEST, FAM_HOST, ret_object, false},
+    {"get", M_HTTP_GET, FAM_HOST, ret_object, false},
+    {"post", M_HTTP_POST, FAM_HOST, ret_object, false},
+    {"listen", M_HTTP_LISTEN, FAM_HOST, ret_number, false},
+    {"serve", M_HTTP_SERVE, FAM_HOST, ret_undefined, true},
+    {"serveOnce", M_HTTP_SERVE_ONCE, FAM_HOST, ret_object, true},
+    {"urlEncode", M_HTTP_URL_ENCODE, FAM_HOST, ret_string, false},
+    {"urlDecode", M_HTTP_URL_DECODE, FAM_HOST, ret_string, false},
+    {"put", M_HTTP_PUT, FAM_HOST, ret_object, false},
+    {"patch", M_HTTP_PATCH, FAM_HOST, ret_object, false},
+    {"delete", M_HTTP_DELETE, FAM_HOST, ret_object, false},
+    {"head", M_HTTP_HEAD, FAM_HOST, ret_object, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// WebSocket connections are addressed by their socket descriptor, like the
+// TCP ones they are built on.
+static const MethodInfo WS_METHODS[] = {
+    {"connect", M_WS_CONNECT, FAM_HOST, ret_number, false},
+    {"accept", M_WS_ACCEPT, FAM_HOST, ret_number, false},
+    {"send", M_WS_SEND, FAM_HOST, ret_number, false},
+    {"sendBinary", M_WS_SEND_BINARY, FAM_HOST, ret_number, false},
+    {"recv", M_WS_RECV, FAM_HOST, ret_string, false},
+    {"ping", M_WS_PING, FAM_HOST, ret_undefined, false},
+    {"close", M_WS_CLOSE, FAM_HOST, ret_undefined, false},
+    {"isOpen", M_WS_IS_OPEN, FAM_HOST, ret_boolean, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// Explicit HTTP/2 sessions: several streams share one connection.
+static const MethodInfo H2_METHODS[] = {
+    {"connect", M_H2_CONNECT, FAM_HOST, ret_number, false},
+    {"request", M_H2_REQUEST, FAM_HOST, ret_number, false},
+    {"read", M_H2_READ, FAM_HOST, ret_object, false},
+    {"close", M_H2_CLOSE, FAM_HOST, ret_undefined, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const HostInfo HOSTS[] = {
     {"Math", HOST_MATH, MATH_METHODS, NULL},
     {"JSON", HOST_JSON, JSON_METHODS, NULL},
@@ -332,13 +412,18 @@ static const HostInfo HOSTS[] = {
     {"base64", HOST_BASE64, BASE64_METHODS, NULL},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL},
+    {"net", HOST_NET, NET_METHODS, NULL},
+    {"http", HOST_HTTP, HTTP_METHODS, NULL},
+    {"ws", HOST_WS, WS_METHODS, NULL},
+    {"h2", HOST_H2, H2_METHODS, NULL},
     {NULL, 0, NULL, NULL},
 };
 
 static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS, DATE_METHODS,
-    PROMISE_METHODS, BASE64_METHODS, CRYPTO_METHODS, MEMORY_METHODS, NULL,
+    PROMISE_METHODS, BASE64_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
+    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {

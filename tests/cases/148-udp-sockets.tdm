@@ -1,0 +1,37 @@
+// UDP: bound and connected datagram sockets, with the sender's address
+// reported so a server can reply.
+
+const server = net.udpBind(0);
+const port = net.localPort(server);
+assert(port > 0);
+
+const client = net.udpConnect("127.0.0.1", port);
+net.send(client, "ping");
+
+const got = net.udpRecv(server, 100);
+assert(got.data === "ping");
+assert(got.host === "127.0.0.1");
+assert(got.port === net.localPort(client));
+
+net.udpSend(server, got.host, got.port, "pong");
+net.setTimeout(client, 5000);
+assert(net.recv(client, 100) === "pong");
+
+// Two bound sockets can talk directly through udpSend.
+const a = net.udpBind(0);
+const b = net.udpBind(0);
+net.udpSend(a, "127.0.0.1", net.localPort(b), "direct");
+const direct = net.udpRecv(b, 100);
+assert(direct.data === "direct");
+
+// Datagrams are atomic and keep their boundaries.
+net.send(client, "one");
+net.send(client, "two");
+assert(net.udpRecv(server, 100).data === "one");
+assert(net.udpRecv(server, 100).data === "two");
+
+net.close(client);
+net.close(server);
+net.close(a);
+net.close(b);
+println("udp ok");

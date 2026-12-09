@@ -1,0 +1,35 @@
+// TCP sockets: a listener, a client and an accepted connection in one
+// process. Descriptors are numbers, and every call that would block parks
+// the coroutine instead.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+assert(port > 0);
+
+const cli = net.connect("127.0.0.1", port);
+const conn = net.accept(srv);
+
+net.send(cli, "ping");
+assert(net.recv(conn, 100) === "ping");
+
+net.setTimeout(cli, 5000);
+net.send(conn, "pong");
+assert(net.recv(cli) === "pong");
+
+// A large payload crosses several kernel buffers, so both sides must make
+// progress a piece at a time.
+const big = "x".repeat(200000);
+const writer = net.send(conn, big);
+assert(writer === big.length);
+let got = "";
+while (got.length < big.length) {
+  const chunk = net.recv(cli, 65536);
+  if (chunk === "") { break; }
+  got += chunk;
+}
+assert(got === big);
+
+net.close(cli);
+net.close(conn);
+net.close(srv);
+println("sockets ok");

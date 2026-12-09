@@ -1,0 +1,33 @@
+// gzip response bodies are inflated (from scratch, no zlib) and the header is
+// rewritten to "identity"; with gzip disabled the bytes are left alone.
+//
+// The fixture is gzip of:
+// "Tandem gzip test: hello hello hello! " x3 + "0123456789 abcdefghijklmnopqrstuvwxyz"
+
+const gz = "\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\x0b\x49\xcc\x4b\x49\xcd\x55\x48\xaf\xca\x2c\x50\x28\x49\x2d\x2e\xb1\x52\xc8\x48\xcd\xc9\xc9\x47\x26\x15\x15\x42\xa8\xa6\xc8\xc0\xd0\xc8\xd8\xc4\xd4\xcc\xdc\xc2\x52\x21\x31\x29\x39\x25\x35\x2d\x3d\x23\x33\x2b\x3b\x27\x37\x2f\xbf\xa0\xb0\xa8\xb8\xa4\xb4\xac\xbc\xa2\xb2\x0a\x00\x4d\x3c\xf0\x0c\x94\x00\x00\x00";
+const want = "Tandem gzip test: hello hello hello! " +
+             "Tandem gzip test: hello hello hello! " +
+             "Tandem gzip test: hello hello hello! " +
+             "0123456789 abcdefghijklmnopqrstuvwxyz";
+
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => ({ headers: { "content-encoding": "gzip" }, body: gz }));
+  http.serveOnce(srv, (req) => ({ headers: { "content-encoding": "gzip" }, body: gz }));
+}
+
+const task = serve();
+
+const res = http.get("http://127.0.0.1:" + port + "/");
+assert(res.body === want);
+assert(res.headers["content-encoding"] === "identity");
+
+const raw = http.get("http://127.0.0.1:" + port + "/", undefined, { gzip: false });
+assert(raw.body === gz);
+assert(raw.headers["content-encoding"] === "gzip");
+
+await task;
+net.close(srv);
+println("gzip ok");

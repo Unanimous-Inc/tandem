@@ -1,0 +1,39 @@
+//! env: SSL_CERT_FILE=$ROOT/tests/cases/lib/localhost.pem
+// TLS on the server side: HTTPS and WSS served with a certificate and key.
+// The client trusts the test certificate through SSL_CERT_FILE.
+
+const cert = "tests/cases/lib/localhost.pem";
+const key = "tests/cases/lib/localhost-key.pem";
+
+const https = http.listen(0);
+const httpsPort = net.localPort(https);
+
+async fn serveHttps(): void {
+  http.serveOnce(https, (req) => "secure:" + req.path, cert, key);
+}
+
+const task = serveHttps();
+const res = http.get("https://localhost:" + httpsPort + "/tls");
+assert(res.status === 200);
+assert(res.body === "secure:/tls");
+await task;
+net.close(https);
+
+const wss = net.listen(0);
+const wssPort = net.localPort(wss);
+
+async fn serveWss(): void {
+  const conn = net.accept(wss);
+  const sock = ws.accept(conn, cert, key);
+  ws.send(sock, "secure ws:" + ws.recv(sock));
+  ws.close(sock);
+}
+
+const wsTask = serveWss();
+const c = ws.connect("wss://localhost:" + wssPort + "/");
+ws.send(c, "hi");
+assert(ws.recv(c) === "secure ws:hi");
+ws.close(c);
+await wsTask;
+net.close(wss);
+println("secure servers ok");

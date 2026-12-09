@@ -11,8 +11,21 @@
 #
 #   //! expect: <regex>    the program must fail and stderr must match
 #   //! stdout: <regex>    stdout must match
+#   //! env: NAME=value    extra environment for the program; $ROOT expands
+#                         to the repository root
 #
 # With no directive the program must compile and exit with status 0.
+
+# Runs a case's binary from the repository root (so relative paths in a case
+# resolve) with the environment its directive asks for.
+run_prog() {
+    local prog=$1 out=$2 err=$3
+    if [ -n "${PROG_ENVS:-}" ]; then
+        ( cd "$root" && env $PROG_ENVS "$prog" >"$out" 2>"$err" )
+    else
+        ( cd "$root" && "$prog" >"$out" 2>"$err" )
+    fi
+}
 
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +43,8 @@ run_case() {
     work=$(mktemp -d)
     expect=$(sed -n 's|^//! expect: ||p' "$file" | head -n 1)
     want_stdout=$(sed -n 's|^//! stdout: ||p' "$file" | head -n 1)
+    PROG_ENVS=$(sed -n 's|^//! env: ||p' "$file" | head -n 1)
+    PROG_ENVS=${PROG_ENVS//\$ROOT/$root}
     status=ok
     detail=""
     if "$tandem" build "$file" -o "$work/prog" -O1 >"$work/build.out" 2>"$work/build.err"; then
@@ -40,7 +55,7 @@ run_case() {
 
     if [ -n "$expect" ]; then
         if [ "$built" = 1 ]; then
-            if "$work/prog" >"$work/out" 2>"$work/err"; then
+            if run_prog "$work/prog" "$work/out" "$work/err"; then
                 status=fail
                 detail="expected an error, but the program ran"
             elif grep -Eq -- "$expect" "$work/err"; then
@@ -59,7 +74,7 @@ run_case() {
         status=fail
         detail="compile error: $(tr '\n' ' ' <"$work/build.err")"
     else
-        if "$work/prog" >"$work/out" 2>"$work/err"; then
+        if run_prog "$work/prog" "$work/out" "$work/err"; then
             rc=0
         else
             rc=$?

@@ -1,0 +1,17 @@
+//! expect: cannot decode the gzip response body
+// A body labelled gzip that is not valid gzip must fail, not come back as
+// garbage (the CRC and length trailer are checked too).
+
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => ({
+    headers: { "content-encoding": "gzip" },
+    body: "this is certainly not gzip data",
+  }));
+}
+
+const task = serve();
+http.get("http://127.0.0.1:" + port + "/");
+await task;

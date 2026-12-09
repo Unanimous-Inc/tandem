@@ -1,0 +1,32 @@
+// A raw socket server sends a chunked response; the HTTP client decodes it.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+
+async fn serveRaw(): void {
+  const conn = net.accept(srv);
+  let head = "";
+  while (!head.includes("\r\n\r\n")) {
+    const part = net.recv(conn, 1024);
+    if (part === "") { break; }
+    head += part;
+  }
+  assert(head.startsWith("GET /chunks HTTP/1.1"));
+  net.send(conn,
+    "HTTP/1.1 200 OK\r\n" +
+    "Transfer-Encoding: chunked\r\n" +
+    "Content-Type: text/plain\r\n\r\n" +
+    "5\r\nhello\r\n" +
+    "6\r\n world\r\n" +
+    "0\r\nX-Trailer: yes\r\n\r\n");
+  net.close(conn);
+}
+
+const task = serveRaw();
+const res = http.get("http://127.0.0.1:" + port + "/chunks");
+assert(res.status === 200);
+assert(res.body === "hello world");
+
+await task;
+net.close(srv);
+println("chunked ok");

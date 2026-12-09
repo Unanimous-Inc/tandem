@@ -1,0 +1,39 @@
+// HTTP client and server in one program: the server runs in a coroutine
+// while the client waits on the same event loop.
+
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): string {
+  const a = http.serveOnce(srv, (req) => {
+    assert(req.method === "GET");
+    assert(req.path === "/hello");
+    assert(req.query === "name=tandem");
+    return {
+      status: 201,
+      headers: { "x-answer": "42" },
+      body: "hi " + req.headers["x-client"],
+    };
+  });
+  const b = http.serveOnce(srv, (req) => "echo:" + req.body);
+  return a.status + "," + b.status;
+}
+
+const task = serve();
+const res = http.get("http://127.0.0.1:" + port + "/hello?name=tandem",
+                    { "x-client": "tandem" });
+assert(res.status === 201);
+assert(res.statusText === "Created");
+assert(res.headers["x-answer"] === "42");
+assert(res.body === "hi tandem");
+
+const echo = http.post("http://127.0.0.1:" + port + "/echo", "payload");
+assert(echo.status === 200);
+assert(echo.body === "echo:payload");
+
+assert((await task) === "201,200");
+
+assert(http.urlEncode("a b&c/d") === "a%20b%26c%2Fd");
+assert(http.urlDecode("a%20b%26c%2Fd") === "a b&c/d");
+assert(http.urlDecode("a+b") === "a b");
+println("http ok");

@@ -108,7 +108,8 @@ static void declare_builtins(Resolver *R, Scope *root) {
     }
     static const char *const HOST_NAMES[] = {"Math", "JSON", "Date", "Promise",
                                              "terminal", "base64", "crypto",
-                                             "memory", NULL};
+                                             "memory", "net", "http", "ws",
+                                             "h2", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
         Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
         s->hostName = arena_strdup(HOST_NAMES[i]);

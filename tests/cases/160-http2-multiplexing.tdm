@@ -1,0 +1,36 @@
+//! env: SSL_CERT_FILE=$ROOT/tests/cases/lib/localhost.pem
+// Several HTTP/2 streams share one connection: the session API opens three
+// requests, the server answers them all on the same socket, and responses
+// are read by stream id (in any order).
+
+const cert = "tests/cases/lib/localhost.pem";
+const key = "tests/cases/lib/localhost-key.pem";
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  // One connection: h2 keeps serving streams until the client closes.
+  http.serveOnce(srv, (req) => "reply:" + req.path, cert, key, { alpn: ["h2"] });
+}
+
+const task = serve();
+const session = h2.connect("https://localhost:" + port);
+const a = h2.request(session, "GET", "/a");
+const b = h2.request(session, "GET", "/b");
+const c = h2.request(session, "POST", "/c", undefined, "body");
+assert(a !== b && b !== c);
+
+const rb = h2.read(session, b);
+assert(rb.stream === b);
+assert(rb.status === 200);
+assert(rb.body === "reply:/b");
+
+assert(h2.read(session, a).body === "reply:/a");
+const rc = h2.read(session, c);
+assert(rc.stream === c);
+assert(rc.body === "reply:/c");
+
+h2.close(session);
+await task;
+net.close(srv);
+println("h2 multiplexing ok");

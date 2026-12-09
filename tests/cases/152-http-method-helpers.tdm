@@ -1,0 +1,30 @@
+// http.put / patch / delete / head against a local server.
+
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => ({ status: 200, body: req.method + ":" + req.body }));
+  http.serveOnce(srv, (req) => ({ status: 200, body: req.method + ":" + req.body }));
+  http.serveOnce(srv, (req) => ({ status: 200, body: req.method }));
+  http.serveOnce(srv, (req) => ({
+    status: 200,
+    headers: { "x-head": "yes" },
+    body: "not read for HEAD",
+  }));
+}
+
+const task = serve();
+const base = "http://127.0.0.1:" + port + "/x";
+
+assert(http.put(base, "p1").body === "PUT:p1");
+assert(http.patch(base, "p2").body === "PATCH:p2");
+assert(http.delete(base).body === "DELETE");
+const head = http.head(base);
+assert(head.status === 200);
+assert(head.body === "");
+assert(head.headers["x-head"] === "yes");
+
+await task;
+net.close(srv);
+println("http verbs ok");

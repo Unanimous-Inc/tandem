@@ -1,0 +1,22 @@
+// A slow name lookup runs on a worker thread, so a delay() timer must still
+// fire while the lookup is in flight. TANDEM_TEST_DNS_DELAY_MS makes the
+// lookup slow deterministically; it is a test-only hook (runtime/net.c).
+//! env: TANDEM_TEST_DNS_DELAY_MS=150
+
+let fired = false;
+const tick = async () => {
+  await delay(30);
+  fired = true;
+};
+const t = tick();
+
+const start = Date.now();
+const addrs = net.resolve("localhost");
+const elapsed = Date.now() - start;
+
+assert(fired);
+assert(elapsed >= 100);
+assert(addrs.length >= 1);
+
+await t;
+println("dns off the loop");
