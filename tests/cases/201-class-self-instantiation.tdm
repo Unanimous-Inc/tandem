@@ -1,0 +1,43 @@
+// A class can be instantiated from inside its own methods: the constructor
+// is analyzed before the method bodies (regression test for a segfault in
+// check_call_args when ctorFn->info was still NULL).
+class C {
+  value: number = 7;
+  make(): C {
+    return new C();
+  }
+}
+
+class G<T> {
+  item: T;
+  constructor(item: T) {
+    this.item = item;
+  }
+  clone(): G<T> {
+    return new G<T>(this.item);
+  }
+}
+
+fn indirect(): C {
+  return new C();
+}
+
+class D {
+  viaFunction(): C {
+    return indirect();
+  }
+}
+
+class SelfCtor {
+  n: number;
+  constructor() {
+    this.n = 1;
+    new SelfCtor(); // never called, but must analyze
+  }
+}
+
+const c = new C();
+assert(c.make().value === 7);
+assert(new G<string>("x").clone().item === "x");
+assert(new D().viaFunction().value === 7);
+println("class self-instantiation ok");
