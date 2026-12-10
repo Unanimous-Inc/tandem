@@ -1,0 +1,7 @@
+//! expect: Use after move
+// The buffer is moved out by the return, then the defer tries to free it.
+fn f(): any {
+  const a = memory.alloc(8);
+  defer memory.free(a);
+  return a;
+}

@@ -90,7 +90,7 @@ static void stack_release(void *base, size_t size) {
 
 // ---- promises -----------------------------------------------------------
 
-enum { CONT_AWAIT = 0, CONT_CALLBACK = 1, CONT_ALL = 2 };
+enum { CONT_AWAIT = 0, CONT_CALLBACK = 1, CONT_ALL = 2, CONT_RACE = 3 };
 
 typedef struct Cont {
     int kind;
@@ -98,6 +98,7 @@ typedef struct Cont {
     Value fn;
     struct Promise *next;
     struct AllState *all;
+    struct RaceState *race;
     int index;
     bool is_catch;
     struct Cont *link;
@@ -108,6 +109,11 @@ typedef struct AllState {
     Arr *results;
     int remaining;
 } AllState;
+
+typedef struct RaceState {
+    struct Promise *promise;
+    int done;
+} RaceState;
 
 struct Promise {
     Obj h;
@@ -181,6 +187,16 @@ static void settle(Promise *p, int state, Value value) {
                         tandem_promise_resolve(promise_value(st->promise),
                                                ptr_value(st->results));
                 }
+                break;
+            }
+            case CONT_RACE: {
+                RaceState *rs = k->race;
+                if (rs->done) break;
+                rs->done = 1;
+                if (state == 2)
+                    tandem_promise_reject(promise_value(rs->promise), value);
+                else
+                    tandem_promise_resolve(promise_value(rs->promise), value);
                 break;
             }
             default:
@@ -313,6 +329,50 @@ Value tandem_promise_all(Value arr) {
     return out;
 }
 
+static void race_attach(RaceState *rs, Value v) {
+    if (rs->done) return;
+    if (!is_promise(v)) {
+        rs->done = 1;
+        tandem_promise_resolve(promise_value(rs->promise), v);
+        return;
+    }
+    Promise *p = (Promise *)to_ptr(v);
+    if (p->state == 1) {
+        rs->done = 1;
+        tandem_promise_resolve(promise_value(rs->promise), p->value);
+        return;
+    }
+    if (p->state == 2) {
+        rs->done = 1;
+        tandem_promise_reject(promise_value(rs->promise), p->value);
+        return;
+    }
+    Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
+    k->kind = CONT_RACE;
+    k->coro = NULL;
+    k->fn = V_UNDEF;
+    k->next = NULL;
+    k->all = NULL;
+    k->race = rs;
+    k->index = 0;
+    k->is_catch = false;
+    k->link = p->conts;
+    p->conts = k;
+    p->handled = 1;
+}
+
+// Settles with whichever input settles first (its value), like Promise.race
+// of two values.
+Value tandem_promise_race(Value a, Value b) {
+    Value out = tandem_promise_new();
+    RaceState *rs = (RaceState *)tandem_alloc(sizeof(RaceState));
+    rs->promise = (Promise *)to_ptr(out);
+    rs->done = 0;
+    race_attach(rs, a);
+    race_attach(rs, b);
+    return out;
+}
+
 // ---- timers -------------------------------------------------------------
 
 typedef struct {
@@ -383,7 +443,7 @@ typedef struct FdWaiter {
     double deadline; // now_ms() value, or -1 for no timeout
     bool timed_out;
     Coro *coro;
-    struct FdWaiter *next;
+    struct FdWaiter *prev, *next; // intrusive, so unlinking is O(1)
 } FdWaiter;
 
 static FdWaiter *fd_waiters = NULL;
@@ -426,7 +486,9 @@ bool tandem_wait_fd_ms(int fd, int events, double timeout_ms) {
     w->deadline = timeout_ms < 0 ? -1 : now_ms() + timeout_ms;
     w->timed_out = false;
     w->coro = c;
+    w->prev = NULL;
     w->next = fd_waiters;
+    if (fd_waiters) fd_waiters->prev = w;
     fd_waiters = w;
     c->resumer = NULL;
     tandem_coro_switch(&c->sp, tandem_scheduler_sp);
@@ -866,11 +928,13 @@ static void poll_waiters(void) {
         bool expired = w->deadline >= 0 && now >= w->deadline;
         if (!ready && !expired) continue;
         w->timed_out = !ready;
-        // Unlink from the waiter list, then make the coroutine runnable. The
-        // waiter itself is freed by the coroutine when it resumes.
-        FdWaiter **link = &fd_waiters;
-        while (*link && *link != w) link = &(*link)->next;
-        if (*link) *link = w->next;
+        // Unlink from the waiter list in O(1), then make the coroutine
+        // runnable. The waiter itself is freed by the coroutine when it
+        // resumes.
+        if (w->prev) w->prev->next = w->next;
+        else fd_waiters = w->next;
+        if (w->next) w->next->prev = w->prev;
+        w->prev = w->next = NULL;
         runnable_push(w->coro);
     }
     free(pfds);

@@ -1,0 +1,7 @@
+// SRV answer parsing, driven by a canned response (no network).
+//! env: TANDEM_TEST_DNS_ANSWER=123481800001000100000000076578616d706c6503636f6d0000210001c00c002100010000003c0017000100021f9003737276076578616d706c6503636f6d00
+const srv = net.resolveSrv("example.com");
+assert(srv.length === 1);
+assert(srv[0].priority === 1 && srv[0].weight === 2 && srv[0].port === 8080);
+assert(srv[0].target === "srv.example.com");
+println("srv ok");

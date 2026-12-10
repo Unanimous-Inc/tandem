@@ -66,7 +66,7 @@ process):
 
 | class    | auto cap              | used for today          |
 |----------|-----------------------|-------------------------|
-| BLOCKING | `2 * ncpu`            | `getaddrinfo()`         |
+| BLOCKING | `2 * ncpu`            | `getaddrinfo()`, `res_query()` |
 | CPU      | `max(1, ncpu - 1)`     | available, not wired in |
 
 `ncpu` is `sysconf(_SC_NPROCESSORS_ONLN)` clamped to 1..64, so the event loop
@@ -113,8 +113,12 @@ needed.
 
 - Queue full: `submit` returns false; `submit_wait` parks (backpressure).
 - Cap reached: the queue grows up to its bound, then backpressure applies.
-- A stalled `getaddrinfo` keeps one BLOCKING worker busy; the loop and its
-  timers keep running. There is no lookup timeout of its own (same as before).
+- A stalled `getaddrinfo`/`res_query` keeps one BLOCKING worker busy; the loop
+  and its timers keep running. The waiting coroutine gives up after 30 s
+  (`TANDEM_TEST_POOL_TIMEOUT_MS` overrides that for tests), so the program is
+  not parked forever. The in-flight libc call itself cannot be cancelled: the
+  worker stays busy until the resolver returns, and the pool cap bounds how
+  many can be stuck at once.
 - `pthread_create` failure: the pool keeps running with the threads it has.
 - Shutdown with jobs still queued: the queued jobs are dropped; callers are
   expected to shut down only after the scheduler has drained (`tandem_run`).

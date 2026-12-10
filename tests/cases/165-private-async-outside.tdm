@@ -1,0 +1,6 @@
+//! expect: is private
+class T {
+  private async m(): number { return 1; }
+}
+const t = new T();
+await t.m();

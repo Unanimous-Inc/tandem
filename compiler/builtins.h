@@ -56,6 +56,11 @@ enum {
     CG_M_ARR_FILL = 44,
     CG_M_MEM_ALLOC = 99,
     CG_M_MEM_FREE = 100,
+    CG_M_MEM_READ = 101,
+    CG_M_MEM_WRITE = 102,
+    CG_M_MEM_READ_STRING = 103,
+    CG_M_MEM_WRITE_STRING = 104,
+    CG_M_MEM_SIZE = 105,
 };
 
 typedef enum {

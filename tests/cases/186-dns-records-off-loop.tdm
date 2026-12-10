@@ -1,0 +1,22 @@
+// MX/TXT/SRV lookups run on the worker pool, so a delay() timer still fires
+// while one is in flight. TANDEM_TEST_DNS_DELAY_MS makes it slow
+// deterministically; it is a test-only hook (runtime/net.c).
+//! env: TANDEM_TEST_DNS_DELAY_MS=150
+
+let fired = false;
+const tick = async () => {
+  await delay(30);
+  fired = true;
+};
+const t = tick();
+
+const start = Date.now();
+const mx = net.resolveMx("");
+const elapsed = Date.now() - start;
+
+assert(fired);
+assert(elapsed >= 100);
+assert(mx.length === 0);
+
+await t;
+println("dns records off the loop");

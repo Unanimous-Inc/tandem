@@ -1,0 +1,12 @@
+// A method parameter with a default: the parameter's entry check splits the
+// entry block, so the default-value PHI must name the split block.
+class T {
+  m(a: string, b: string | null = null): string {
+    if (b === null) { return a; }
+    return b;
+  }
+}
+const t = new T();
+assert(t.m("x") === "x");
+assert(t.m("a", "b") === "b");
+println(t.m("x"));

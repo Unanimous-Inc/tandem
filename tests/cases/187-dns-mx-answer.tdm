@@ -1,0 +1,7 @@
+// MX answer parsing, driven by a canned response (no network).
+//! env: TANDEM_TEST_DNS_ANSWER=123481800001000100000000076578616d706c6503636f6d00000f0001c00c000f00010000003c0014000a046d61696c076578616d706c6503636f6d00
+const mx = net.resolveMx("example.com");
+assert(mx.length === 1);
+assert(mx[0].priority === 10);
+assert(mx[0].host === "mail.example.com");
+println("mx ok");

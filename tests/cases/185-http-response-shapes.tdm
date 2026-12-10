@@ -1,0 +1,28 @@
+// An async handler is awaited, and HEAD / 204 responses carry no body.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, async (req) => {
+    await delay(1);
+    return "async body";
+  });
+  http.serveOnce(srv, (req) => ({ status: 204, body: "ignored" }));
+  http.serveOnce(srv, (req) => "head body");
+}
+const task = serve();
+const base = "http://127.0.0.1:" + port + "/";
+
+const r1 = http.get(base);
+assert(r1.body === "async body");
+
+const r2 = http.get(base);
+assert(r2.status === 204 && r2.body === "");
+
+const r3 = http.head(base);
+assert(r3.status === 200 && r3.body === "");
+assert(r3.headers["content-length"] === "9");
+
+await task;
+net.close(srv);
+println("response shapes ok");

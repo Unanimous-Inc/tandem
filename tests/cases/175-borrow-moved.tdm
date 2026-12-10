@@ -1,0 +1,5 @@
+//! expect: Use after move
+fn inspect(buf: any): number { return memory.read(buf, 0); }
+const a = memory.alloc(8);
+const b = a;
+inspect(&a);

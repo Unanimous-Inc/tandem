@@ -1,0 +1,33 @@
+// The HTTP/1 client reuses a pooled keep-alive connection: the raw server
+// accepts one socket and must see both requests on it.
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const base = "http://127.0.0.1:" + port;
+
+fn readHead(fd: number): string {
+  let out = "";
+  while (!out.includes("\r\n\r\n")) {
+    const chunk = net.recv(fd);
+    if (chunk === "") { return out; }
+    out += chunk;
+  }
+  return out;
+}
+
+async fn serve(): void {
+  const c = net.accept(srv);
+  const r1 = readHead(c);
+  assert(r1.startsWith("GET /a"));
+  net.send(c, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok");
+  const r2 = readHead(c); // the same socket: the client reused it
+  assert(r2.startsWith("GET /b"));
+  net.send(c, "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbye");
+  net.close(c);
+}
+
+const task = serve();
+assert(http.get(base + "/a").body === "ok");
+assert(http.get(base + "/b").body === "bye");
+await task;
+net.close(srv);
+println("keep-alive ok");

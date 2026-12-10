@@ -1,0 +1,5 @@
+//! expect: Use after move
+fn take(buf: any): void { memory.free(buf); }
+const a = memory.alloc(8);
+take(a);
+memory.free(a);

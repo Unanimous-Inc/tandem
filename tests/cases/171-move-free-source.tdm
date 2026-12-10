@@ -1,0 +1,4 @@
+//! expect: Use after move
+const a = memory.alloc(8);
+const b = a;
+memory.free(a);

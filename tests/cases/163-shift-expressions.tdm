@@ -1,0 +1,15 @@
+// The lexer has no shift token: two adjacent '<' or '>' tokens are a shift
+// in expression position, not generic arguments.
+const flags = { a: 1 << 0, b: 1 << 4, c: 8 >> 1, d: -5 >> 1 };
+assert(flags.a === 1 && flags.b === 16 && flags.c === 4 && flags.d === -3);
+
+// Shift binds tighter than comparison and looser than addition.
+assert((1 << 2) + 1 === 5);
+assert(1 + 2 << 2 === 12);
+assert(1 << 2 + 1 === 8);
+assert(1 << 0 < 2);
+
+let x = 3;
+x = x << 1 >> 1;
+assert(x === 3);
+println("shifts ok");
