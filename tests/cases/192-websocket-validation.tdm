@@ -1,0 +1,22 @@
+// A text message that is not valid UTF-8 closes the WebSocket with 1007;
+// the close handshake is echoed and the reader reports the close.
+const srv = net.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  const sock = ws.accept(net.accept(srv));
+  assert(ws.recv(sock) === "ok");
+  assert(ws.recv(sock) === ""); // invalid text closed the connection
+  ws.close(sock);
+}
+
+const task = serve();
+const c = ws.connect("ws://127.0.0.1:" + port + "/");
+ws.send(c, "ok");
+ws.send(c, "\xFF"); // a lone 0xFF byte is not valid UTF-8
+assert(ws.recv(c) === "");
+ws.close(c);
+
+await task;
+net.close(srv);
+println("websocket validation ok");

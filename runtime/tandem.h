@@ -743,6 +743,7 @@ bool tandem_loose_eq(Value a, Value b);
 // promises (implemented in coro.c)
 Value tandem_promise_delay(double ms);
 Value tandem_promise_all(Value arr);
+Value tandem_promise_race(Value a, Value b);
 Value tandem_promise_resolved(Value v);
 Value tandem_promise_rejected(Value v);
 

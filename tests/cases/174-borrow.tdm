@@ -1,0 +1,13 @@
+// `&x` borrows: the callee sees the buffer but ownership stays with x.
+fn inspect(buf: any): number { return memory.read(buf, 0); }
+
+const a = memory.alloc(8);
+memory.write(a, 0, 5);
+assert(inspect(&a) === 5);
+
+// Still owned here, so it can be used and freed.
+memory.write(a, 0, 6);
+assert(inspect(&a) === 6);
+memory.free(a);
+
+println("borrow ok");

@@ -461,6 +461,7 @@ typedef enum {
     N_CONTINUE,
     N_THROW,
     N_TRY,
+    N_DEFER,
     N_EMPTY,
     // expressions
     N_NUM,
@@ -490,6 +491,7 @@ typedef enum {
     N_THIS,
     N_SUPER_CALL,
     N_INSTANCEOF,
+    N_BORROW,
 } NodeKind;
 
 typedef enum { OP_NOT, OP_NEG, OP_TYPEOF, OP_INC, OP_DEC } UnOp;
@@ -609,6 +611,9 @@ struct Node {
             Sym *sym;
         } tryStmt;
         struct {
+            Node *body; // a block or an expression statement
+        } deferStmt;
+        struct {
             double value;
         } num;
         struct {
@@ -727,6 +732,10 @@ struct Node {
             Node *clsExpr;
             ClassDecl *cls; // the class to test against, when known
         } instanceOf;
+        struct {
+            Node *expr;
+            bool mutable;
+        } borrow;
     } as;
 };
 

@@ -1,0 +1,23 @@
+// &mut is an exclusive borrow; borrows end with their block.
+fn readAt(buf: any, at: number): number { return memory.read(buf, at); }
+
+const a = memory.alloc(8);
+memory.write(&mut a, 0, 3);
+assert(readAt(&a, 0) === 3);
+{
+  const b = &a;
+  // Shared borrows may coexist, and a plain read of the owner is shared.
+  assert(memory.read(&a, 0) === 3);
+  assert(memory.read(b, 0) === 3);
+}
+memory.free(a);
+
+const c = memory.alloc(4);
+{
+  const m = &mut c;
+  memory.write(m, 0, 7);
+}
+assert(memory.read(c, 0) === 7);
+memory.free(c);
+
+println("borrow exclusivity ok");

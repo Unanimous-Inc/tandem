@@ -1,0 +1,6 @@
+// TXT answer parsing, driven by a canned response (no network).
+//! env: TANDEM_TEST_DNS_ANSWER=123481800001000100000000076578616d706c6503636f6d0000100001c00c001000010000003c00060568656c6c6f
+const txt = net.resolveTxt("example.com");
+assert(txt.length === 1);
+assert(txt[0] === "hello");
+println("txt ok");

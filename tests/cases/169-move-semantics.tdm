@@ -1,0 +1,38 @@
+// A manual buffer has one owner: storing, passing or returning it moves it.
+fn consume(buf: any): void { memory.free(buf); }
+fn make(): any { return memory.alloc(4); }
+
+// Assignment moves: the new variable owns, the old one is dead.
+const a = memory.alloc(8);
+const b = a;
+memory.write(b, 0, 7);
+assert(memory.read(b, 0) === 7);
+memory.free(b);
+
+// Re-assignment re-owns a moved variable.
+let c = memory.alloc(4);
+const d = c;
+c = memory.alloc(4);
+memory.free(c);
+memory.free(d);
+
+// A returned buffer is owned by the caller.
+const e = make();
+memory.free(e);
+
+// Passing to a Tandem function moves it; the callee frees it.
+const g = memory.alloc(4);
+consume(g);
+
+// A conditional move is joined conservatively: not certainly moved after.
+fn conditional(flag: boolean): void {
+  const h = memory.alloc(4);
+  if (flag) {
+    const i = h;
+    memory.free(i);
+  }
+  memory.free(h);
+}
+conditional(false);
+
+println("move ok");

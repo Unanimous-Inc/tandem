@@ -1,0 +1,87 @@
+// defer runs on every exit of its block, in reverse registration order.
+
+// Normal exit: last registered first.
+fn normal(): string {
+  let out = "";
+  {
+    defer out = out + "1";
+    defer out = out + "2";
+    out = out + "a";
+  }
+  return out;
+}
+assert(normal() === "a21");
+
+// return.
+fn withReturn(): string {
+  let out = "";
+  defer out = out + "!";
+  return out + "r";
+}
+assert(withReturn() === "r");
+
+// break and continue.
+fn loops(): string {
+  let out = "";
+  for (let i = 0; i < 3; i++) {
+    defer out = out + "d" + i;
+    if (i === 1) { continue; }
+    if (i === 2) { break; }
+    out = out + "b" + i;
+  }
+  return out;
+}
+assert(loops() === "b0d0d1d2");
+
+// Exception unwinding, before catch and finally.
+let t = "";
+try {
+  defer t = t + "d";
+  t = t + "t";
+  throw "e";
+} catch (e) {
+  t = t + "c";
+} finally {
+  t = t + "f";
+}
+assert(t === "tdcf");
+
+// A defer may free a manual buffer; uses before the block ends are fine.
+fn useBuffer(): number {
+  const buf = memory.alloc(8);
+  defer memory.free(buf);
+  memory.write(buf, 0, 42);
+  return memory.read(buf, 0);
+}
+assert(useBuffer() === 42);
+
+// A conditional defer only counts as freed where every path freed it.
+fn conditional(c: boolean): void {
+  const buf = memory.alloc(4);
+  if (c) { defer memory.free(buf); }
+  memory.free(buf);
+}
+conditional(false);
+
+// One registration per iteration.
+fn loopBuffers(): void {
+  for (let i = 0; i < 3; i++) {
+    const buf = memory.alloc(4);
+    defer memory.free(buf);
+    memory.write(buf, 0, i);
+  }
+}
+loopBuffers();
+
+// Block form, nested.
+let text = "";
+{
+  defer { text = text + "o"; }
+  {
+    defer { text = text + "i"; }
+    text = text + "-";
+  }
+}
+assert(text === "-io");
+
+println("defer ok");

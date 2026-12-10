@@ -1,0 +1,4 @@
+//! expect: Cannot free 'a': it is borrowed
+const a = memory.alloc(8);
+const b = &a;
+memory.free(a);

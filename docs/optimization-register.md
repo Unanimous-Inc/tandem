@@ -1,0 +1,45 @@
+# Optimization register: status
+
+The register is a review, not a measurement. Each line below records what was
+verified and what happened. "Done" means code + test + docs in this tree.
+
+## Priority order
+
+| # | Item | Status |
+|---|------|--------|
+| 1 | Cap and validate HTTP/2 + HPACK input (E2) | **Done.** HPACK table clamped to the advertised 4 KiB, header block/list and field-count caps, received frame size, stream count, stream body, HTTP/1 line/head/body caps. Tests 182-183. |
+| 2 | Default timeouts and per-connection error isolation (E4, F) | **Done for the controllable part.** 30 s default per read/write on connections, resets/timeouts read as EOF, server TLS handshake failures drop the connection, malformed requests drop it, async handlers awaited, HEAD/204/304 bodiless. An in-flight libc call still cannot be cancelled. Tests 184-185. |
+| 3 | MX/TXT/SRV on the worker pool (D6) | **Done.** `res_query` runs as a BLOCKING job; test 186. Answer parsing covered offline by 187-189. |
+| 4 | Public-suffix check and RFC 6265 cookie defaults (E6) | **Done for the local rules.** Default-path, host-only matching, Secure only over TLS, oversized fields rejected, conservative public-suffix guard. Expired entries are still not pruned (the jar has no delete operation). Test 191. |
+| 5 | Keep-alive / connection pool / TLS context reuse (E1) | **Partial.** Plain-HTTP requests now reuse a pooled keep-alive connection (one per origin, capped, liveness-peeked, one retry on a dead idle socket) and client `SSL_CTX`s are cached by option key. Still missing: TLS connection pooling/session resumption and a concurrent accept loop on the server. Test 193. |
+| 6 | WebSocket UTF-8 and close-handshake validation (E3) | **Done.** Strict UTF-8 for reassembled text, close-code validation and echo, 1007/1002 responses. Test 192. |
+| 7 | Callback specialization, unboxed ABI, HOF fusion (B1-B5) | **Not implemented.** See `docs/tagged-values.md` and `docs/dynamic-dispatch.md` for the staged proposal. This is backend work across the ABI and cannot be a small diff. |
+| 8 | epoll scheduler and O(1) waiter removal (D1) | **Partial.** Waiter removal is now O(1) with an intrusive doubly-linked list. `poll` itself is still O(n) per turn; an epoll/kqueue backend is a separate scheduler change. |
+| 9 | Adversarial corpus and fair benchmarks (H) | **Partial.** The suite now has limit, malformed-input, isolation and timeout cases; `generator.c` and `array-pipeline.c` are semantic translations instead of a plain loop and a fused loop. A fuzz corpus and a performance gate are still missing. |
+
+## Remaining register items
+
+- **B.6-B.8** (escape analysis, wider unboxing, unboxed aggregates): see
+  `docs/tagged-values.md`, options A and C.
+- **C.1-C.6** (HOF loops, dispatch, string costs, context switches, GC,
+  ObjMap): the GC and string items have notes (`docs/gc-evolution.md`,
+  `docs/string-semantics.md`); ObjMap hashing and HOF fusion are unimplemented.
+- **D.2** timeout table: **Done** (fd-indexed, O(1)).
+- **D.3** stack sizes: see `docs/coroutine-stacks.md`.
+- **D.4** cooperative-only: a design property, not a defect.
+- **D.5** CPU class unused: unchanged.
+- **D.8** shutdown drains instead of dropping: unchanged.
+- **D.9-D.10** pool hand-off and spin-then-park: unchanged.
+- **E1/E5/E7/E8/E9**: E1 is item 5 above; E5 linear scans remain; gzip and TLS
+  have their documented gaps.
+- **F** remaining: panics on protocol-internal errors, fixed parsing buffers,
+  global mutable state.
+- **G** portability: unchanged (Linux + x86-64).
+- **H**: doc drift fixed for counts, runtime source list, line counts and the
+  case ranges; benchmark fairness partly fixed; fuzzing and a perf gate remain.
+
+## Phase 5
+
+All five notes are written: `docs/tagged-values.md`, `docs/gc-evolution.md`,
+`docs/string-semantics.md`, `docs/dynamic-dispatch.md`,
+`docs/coroutine-stacks.md`. None changes the default execution model.

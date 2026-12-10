@@ -14,7 +14,7 @@ static const char *const KEYWORDS[] = {
 static const char *const OPERATORS[] = {
     "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "=>", "++", "--", "...",
     "+=", "-=", "*=", "/=", "%=", "+", "-", "*", "/", "%", "=", "<", ">", "!",
-    "|", NULL,
+    "|", "&", NULL,
 };
 
 static const char PUNCTUATION[] = "(){}[];,.:?";

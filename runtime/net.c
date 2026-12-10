@@ -113,50 +113,73 @@ static void buf_printf(Buf *b, const char *fmt, ...) {
 // ---- per-descriptor timeouts --------------------------------------------
 
 typedef struct {
-    int fd;
+    bool used;
     double ms;
+    bool explicit; // set by the program, so a timeout is an error
 } FdTimeout;
 
+// Indexed by descriptor, so lookups are O(1) instead of a linear scan.
 static FdTimeout *timeouts = NULL;
-static size_t timeout_count = 0, timeout_cap = 0;
+static size_t timeouts_cap = 0;
+
+static FdTimeout *timeout_slot(int fd, bool create) {
+    if (fd < 0) return NULL;
+    if ((size_t)fd >= timeouts_cap) {
+        if (!create) return NULL;
+        size_t cap = timeouts_cap ? timeouts_cap : 16;
+        while (cap <= (size_t)fd) cap *= 2;
+        FdTimeout *grown = (FdTimeout *)realloc(timeouts, cap * sizeof *grown);
+        if (!grown) tandem_panic("out of memory", 0, 0);
+        memset(grown + timeouts_cap, 0, (cap - timeouts_cap) * sizeof *grown);
+        timeouts = grown;
+        timeouts_cap = cap;
+    }
+    return &timeouts[fd];
+}
 
 static double timeout_for(int fd) {
-    for (size_t i = 0; i < timeout_count; i++)
-        if (timeouts[i].fd == fd) return timeouts[i].ms;
-    return -1;
+    FdTimeout *t = timeout_slot(fd, false);
+    return t && t->used ? t->ms : -1;
 }
 
-static void timeout_set(int fd, double ms) {
-    for (size_t i = 0; i < timeout_count; i++) {
-        if (timeouts[i].fd == fd) {
-            timeouts[i].ms = ms;
-            return;
-        }
-    }
-    if (timeout_count == timeout_cap) {
-        timeout_cap = timeout_cap ? timeout_cap * 2 : 8;
-        timeouts = (FdTimeout *)realloc(timeouts, timeout_cap * sizeof *timeouts);
-        if (!timeouts) tandem_panic("out of memory", 0, 0);
-    }
-    timeouts[timeout_count].fd = fd;
-    timeouts[timeout_count].ms = ms;
-    timeout_count++;
+static bool timeout_explicit(int fd) {
+    FdTimeout *t = timeout_slot(fd, false);
+    return t && t->used && t->explicit;
 }
+
+static void timeout_put(int fd, double ms, bool explicit) {
+    FdTimeout *t = timeout_slot(fd, true);
+    if (!t) return;
+    t->used = true;
+    t->ms = ms;
+    t->explicit = explicit;
+}
+
+static void timeout_set(int fd, double ms) { timeout_put(fd, ms, true); }
+
+// The default bound on a connection: expiring it just means the peer is gone.
+static void timeout_set_default(int fd, double ms) { timeout_put(fd, ms, false); }
 
 static void timeout_forget(int fd) {
-    for (size_t i = 0; i < timeout_count; i++) {
-        if (timeouts[i].fd == fd) {
-            timeouts[i] = timeouts[--timeout_count];
-            return;
-        }
-    }
+    FdTimeout *t = timeout_slot(fd, false);
+    if (t) t->used = false;
+}
+
+// Waits for I/O, returning false when the descriptor's timeout expired. A
+// read or write on an established connection treats that as a dead peer; a
+// connect or accept treats it as an error.
+static bool wait_io_ms(int fd, int events) {
+    double ms = timeout_for(fd);
+    return tandem_wait_fd_ms(fd, events, ms);
 }
 
 static void wait_io(int fd, int events) {
-    double ms = timeout_for(fd);
-    if (!tandem_wait_fd_ms(fd, events, ms))
-        net_panic("net", "operation timed out");
+    if (!wait_io_ms(fd, events)) net_panic("net", "operation timed out");
 }
+
+// A connection that stops making progress is closed after this long. Programs
+// override it per descriptor with net.setTimeout; 0 waits forever.
+#define NET_DEFAULT_TIMEOUT_MS 30000.0
 
 // ---- name resolution off the event loop ----------------------------------
 //
@@ -165,6 +188,30 @@ static void wait_io(int fd, int events) {
 // inputs into plain C strings, run it on the BLOCKING pool, and park the
 // coroutine until the result is ready: the loop keeps serving everything else.
 // The result itself is plain libc memory, freed by freeaddrinfo on the loop.
+// A blocking pool job cannot be cancelled once a worker runs it, but the
+// waiting coroutine need not wait forever: race the job's promise with a
+// timer. Job state is heap-owned and refcounted so it outlives an abandoned
+// wait; the worker keeps running until libc returns.
+#define NET_JOB_TIMEOUT_MS 30000.0
+
+static int job_timeout_ms(void) {
+    // Test hook: a short timeout makes the race deterministic to test.
+    const char *v = getenv("TANDEM_TEST_POOL_TIMEOUT_MS");
+    if (v && *v) {
+        int ms = atoi(v);
+        if (ms > 0) return ms;
+    }
+    return (int)NET_JOB_TIMEOUT_MS;
+}
+
+// True when the job finished first (its done callback resolved V_TRUE),
+// false when the timer won.
+static bool await_job(Value promise) {
+    Value timer = tandem_promise_delay((double)job_timeout_ms());
+    Value raced = tandem_promise_race(promise, timer);
+    return tandem_await(raced, 0, 0) == V_TRUE;
+}
+
 typedef struct {
     char *host;
     char *service;
@@ -172,7 +219,17 @@ typedef struct {
     int rc;
     struct addrinfo *res;
     Value promise;
+    int refs;
+    bool finished;
+    bool abandoned;
 } ResolveJob;
+
+static void resolve_job_release(ResolveJob *r) {
+    if (--r->refs > 0) return;
+    free(r->host);
+    free(r->service);
+    free(r);
+}
 
 static void resolve_job_run(void *arg) {
     ResolveJob *r = (ResolveJob *)arg;
@@ -191,7 +248,15 @@ static void resolve_job_run(void *arg) {
 
 static void resolve_job_done(void *arg) {
     ResolveJob *r = (ResolveJob *)arg;
-    tandem_promise_resolve(r->promise, V_UNDEF);
+    r->finished = true;
+    if (r->abandoned) {
+        // The waiter gave up: nobody will read the result.
+        if (r->res) freeaddrinfo(r->res);
+        r->res = NULL;
+    } else {
+        tandem_promise_resolve(r->promise, V_TRUE);
+    }
+    resolve_job_release(r);
 }
 
 static int net_getaddrinfo(const char *host, const char *service,
@@ -217,25 +282,36 @@ static int net_getaddrinfo(const char *host, const char *service,
         return getaddrinfo(host, service, &direct, res);
     }
 
-    ResolveJob r;
-    memset(&r, 0, sizeof r);
+    ResolveJob *r = (ResolveJob *)calloc(1, sizeof *r);
+    if (!r) tandem_panic("out of memory", 0, 0);
+    r->refs = 2; // this frame and the completion callback
     if (host) {
-        r.host = strdup(host);
-        if (!r.host) tandem_panic("out of memory", 0, 0);
+        r->host = strdup(host);
+        if (!r->host) tandem_panic("out of memory", 0, 0);
     }
     if (service) {
-        r.service = strdup(service);
-        if (!r.service) tandem_panic("out of memory", 0, 0);
+        r->service = strdup(service);
+        if (!r->service) tandem_panic("out of memory", 0, 0);
     }
-    if (hints) r.hints = *hints;
-    r.promise = tandem_promise_new();
-    TandemPoolJob job = {resolve_job_run, resolve_job_done, &r, r.promise};
+    if (hints) r->hints = *hints;
+    r->promise = tandem_promise_new();
+    TandemPoolJob job = {resolve_job_run, resolve_job_done, r, r->promise};
     tandem_pool_submit_wait(TANDEM_POOL_BLOCKING, &job);
-    tandem_await(r.promise, 0, 0);
-    free(r.host);
-    free(r.service);
-    *res = r.res;
-    return r.rc;
+
+    bool done_in_time = await_job(r->promise);
+    if (!done_in_time && !r->finished) r->abandoned = true;
+    int rc;
+    struct addrinfo *answer;
+    if (r->finished && !r->abandoned) {
+        rc = r->rc;
+        answer = r->res;
+    } else {
+        rc = EAI_AGAIN;
+        answer = NULL;
+    }
+    resolve_job_release(r);
+    *res = answer;
+    return rc;
 }
 
 // ---- TCP sockets --------------------------------------------------------
@@ -332,6 +408,7 @@ static int tcp_connect(const char *host, int port, const char *who) {
         net_errno(who);
     }
     set_nodelay(fd);
+    timeout_set_default(fd, NET_DEFAULT_TIMEOUT_MS);
     return fd;
 }
 
@@ -341,6 +418,8 @@ static int tcp_accept(int fd) {
         if (conn >= 0) {
             set_nonblocking(conn);
             set_nodelay(conn);
+            // A silent peer must not park the serving coroutine forever.
+            timeout_set_default(conn, NET_DEFAULT_TIMEOUT_MS);
             return conn;
         }
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -356,6 +435,13 @@ static int tcp_accept(int fd) {
 // peer closing; they set this so a broken pipe is not an error.
 static bool soft_io = false;
 
+// A transport error on an established connection (peer reset, timed out,
+// already shut down) is a dead connection, not a reason to abort the process.
+static bool dead_connection(int err) {
+    return err == ECONNRESET || err == ECONNABORTED || err == ETIMEDOUT ||
+           err == ENOTCONN || err == EPIPE;
+}
+
 static size_t tcp_send_all(int fd, const char *data, size_t len) {
     size_t off = 0;
     while (off < len) {
@@ -365,12 +451,14 @@ static size_t tcp_send_all(int fd, const char *data, size_t len) {
             continue;
         }
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            wait_io(fd, TANDEM_WAIT_WRITE);
+            if (!wait_io_ms(fd, TANDEM_WAIT_WRITE)) {
+                if (timeout_explicit(fd)) net_panic("net", "operation timed out");
+                return off;
+            }
             continue;
         }
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && soft_io && (errno == EPIPE || errno == ECONNRESET))
-            return off;
+        if (n < 0 && (soft_io || dead_connection(errno))) return off;
         net_errno("net.send");
     }
     return off;
@@ -381,10 +469,16 @@ static long tcp_recv(int fd, char *buf, size_t want) {
         ssize_t n = recv(fd, buf, want, 0);
         if (n >= 0) return (long)n;
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            wait_io(fd, TANDEM_WAIT_READ);
+            // The default timeout reads as end of stream; an explicit one is
+            // still the error the program asked for.
+            if (!wait_io_ms(fd, TANDEM_WAIT_READ)) {
+                if (timeout_explicit(fd)) net_panic("net", "operation timed out");
+                return 0;
+            }
             continue;
         }
         if (errno == EINTR) continue;
+        if (dead_connection(errno)) return 0;
         net_errno("net.recv");
     }
 }
@@ -648,13 +742,96 @@ static uint16_t dns_u16(const unsigned char *p) {
     return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
 }
 
+// res_query blocks on the resolver, so it runs on the worker pool like
+// getaddrinfo: the answer buffer travels back as plain C data.
+typedef struct {
+    char *name;
+    int type;
+    int n;
+    unsigned char msg[4096];
+    Value promise;
+    int refs;
+} DnsJob;
+
+static void dns_job_release(DnsJob *r) {
+    if (--r->refs > 0) return;
+    free(r->name);
+    free(r);
+}
+
+static void dns_job_run(void *arg) {
+    DnsJob *r = (DnsJob *)arg;
+    // Test hook, as for getaddrinfo: makes the lookup slow deterministically.
+    const char *delay = getenv("TANDEM_TEST_DNS_DELAY_MS");
+    if (delay && *delay) {
+        long ms = strtol(delay, NULL, 10);
+        if (ms > 0) {
+            struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
+            nanosleep(&ts, NULL);
+        }
+    }
+    r->n = dns.res_query(r->name, 1 /* IN */, r->type, r->msg, (int)sizeof r->msg);
+}
+
+static void dns_job_done(void *arg) {
+    DnsJob *r = (DnsJob *)arg;
+    tandem_promise_resolve(r->promise, V_TRUE);
+    dns_job_release(r);
+}
+
+static int dns_hex(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// Test hook: a hex-encoded DNS response, so the answer parser can be driven
+// without a network. Never set in normal use.
+static int test_dns_answer(unsigned char *msg, int cap) {
+    const char *hex = getenv("TANDEM_TEST_DNS_ANSWER");
+    if (!hex || !*hex) return -1;
+    int n = 0;
+    for (const char *p = hex; p[0] && p[1] && n < cap; p += 2) {
+        int hi = dns_hex(p[0]), lo = dns_hex(p[1]);
+        if (hi < 0 || lo < 0) break;
+        msg[n++] = (unsigned char)(hi * 16 + lo);
+    }
+    return n;
+}
+
 static Value dns_lookup(Value namev, int type) {
     Str *name = str_arg(namev);
-    if (!dns_load())
-        tandem_panic("net: the system resolver library is not available", 0, 0);
-    unsigned char msg[4096];
-    int n = dns.res_query(name->data, 1 /* IN */, type, msg, (int)sizeof msg);
+    DnsJob *r = (DnsJob *)calloc(1, sizeof *r);
+    if (!r) tandem_panic("out of memory", 0, 0);
+    r->type = type;
+    r->refs = 2; // this frame and the completion callback
+    bool finished = true;
+    int injected = test_dns_answer(r->msg, (int)sizeof r->msg);
+    if (injected >= 0) {
+        r->n = injected;
+        r->refs = 1; // no worker will touch it
+    } else {
+        if (!dns_load())
+            tandem_panic("net: the system resolver library is not available", 0, 0);
+        r->name = strdup(name->data);
+        if (!r->name) tandem_panic("out of memory", 0, 0);
+        r->promise = tandem_promise_new();
+        TandemPoolJob job = {dns_job_run, dns_job_done, r, r->promise};
+        tandem_pool_submit_wait(TANDEM_POOL_BLOCKING, &job);
+        finished = await_job(r->promise);
+    }
+    unsigned char answer[4096];
+    int n = -1;
+    if (finished) {
+        // The worker is done (or never ran), so reading its buffer is safe.
+        memcpy(answer, r->msg, sizeof answer);
+        n = r->n;
+    }
+    dns_job_release(r);
     Value out = tandem_array_new(4);
+    if (n < 12) return out; // no answer, timed out, or the name does not exist
+    const unsigned char *msg = answer;
     if (n < 12) return out; // no answer, or the name does not exist
     int questions = dns_u16(msg + 4);
     int answers = dns_u16(msg + 6);
@@ -970,9 +1147,35 @@ static void tls_configure(void *ctx, HttpOptions *opts) {
         tls_fail("no usable TLS 1.3 ciphersuite in the configured list");
 }
 
-static void *tls_open(int fd, const char *host, HttpOptions *opts) {
-    if (!ssl_load())
-        tandem_panic("https: the system OpenSSL library is not available", 0, 0);
+// Client TLS contexts are expensive to build and immutable once configured,
+// so identical options share one. The cache is capped; evicting a context is
+// safe because every SSL object holds its own reference.
+typedef struct TlsCtx {
+    char *key;
+    void *ctx;
+    struct TlsCtx *next;
+} TlsCtx;
+
+static TlsCtx *tls_ctxs = NULL;
+static int tls_ctx_count = 0;
+#define TLS_CTX_MAX 8
+
+static void *tls_client_ctx(HttpOptions *opts, const Buf *alpn) {
+    Buf key;
+    buf_init(&key);
+    buf_printf(&key, "%s|%s|%s|%s|",
+               opts && opts->cert ? opts->cert : "",
+               opts && opts->key ? opts->key : "",
+               opts && opts->ciphers ? opts->ciphers : "",
+               opts && opts->ciphersuites ? opts->ciphersuites : "");
+    if (alpn->len) buf_add(&key, alpn->data, alpn->len);
+    for (TlsCtx *c = tls_ctxs; c; c = c->next) {
+        if (strcmp(c->key, key.data ? key.data : "") == 0) {
+            buf_free(&key);
+            return c->ctx;
+        }
+    }
+
     void *ctx = ssl.ctx_new(ssl.client_method());
     if (!ctx) tls_fail("cannot create a TLS context");
     ssl.ctx_default_verify_paths(ctx);
@@ -981,26 +1184,55 @@ static void *tls_open(int fd, const char *host, HttpOptions *opts) {
         ssl.ctx_set_options(ctx, SSL_OP_IGNORE_UNEXPECTED_EOF);
     tls_configure(ctx, opts);
     if (opts && opts->cert) {
-        if (!opts->key)
+        if (!opts->key) {
+            ssl.ctx_free(ctx);
             tandem_panic("tls: a client certificate needs a private key", 0, 0);
-        if (ssl.ctx_use_certificate_file(ctx, opts->cert, 1 /* PEM */) != 1)
-            tls_fail("cannot load the client certificate");
-        if (ssl.ctx_use_private_key_file(ctx, opts->key, 1 /* PEM */) != 1)
-            tls_fail("cannot load the client private key");
-        if (ssl.ctx_check_private_key(ctx) != 1)
-            tls_fail("the client certificate and key do not match");
+        }
+        if (ssl.ctx_use_certificate_file(ctx, opts->cert, 1 /* PEM */) != 1 ||
+            ssl.ctx_use_private_key_file(ctx, opts->key, 1 /* PEM */) != 1 ||
+            ssl.ctx_check_private_key(ctx) != 1) {
+            ssl.ctx_free(ctx);
+            tls_fail("cannot load the client certificate and key");
+        }
     }
+    if (alpn->len &&
+        ssl.ctx_set_alpn_protos(ctx, (const unsigned char *)alpn->data,
+                               (unsigned int)alpn->len) != 0) {
+        ssl.ctx_free(ctx);
+        tls_fail("cannot set the ALPN protocols");
+    }
+
+    if (tls_ctx_count >= TLS_CTX_MAX) {
+        // Evict the oldest entry; live SSL objects keep their own reference.
+        TlsCtx **link = &tls_ctxs;
+        while ((*link)->next) link = &(*link)->next;
+        TlsCtx *old = *link;
+        *link = NULL;
+        ssl.ctx_free(old->ctx);
+        free(old->key);
+        free(old);
+        tls_ctx_count--;
+    }
+    TlsCtx *c = (TlsCtx *)malloc(sizeof *c);
+    if (!c) tandem_panic("out of memory", 0, 0);
+    c->key = key.data ? strdup(key.data) : strdup("");
+    if (!c->key) tandem_panic("out of memory", 0, 0);
+    c->ctx = ctx;
+    c->next = tls_ctxs;
+    tls_ctxs = c;
+    tls_ctx_count++;
+    buf_free(&key);
+    return ctx;
+}
+
+static void *tls_open(int fd, const char *host, HttpOptions *opts) {
+    if (!ssl_load())
+        tandem_panic("https: the system OpenSSL library is not available", 0, 0);
     Buf alpn;
     buf_init(&alpn);
-    if (opts && is_arr(opts->alpn)) {
-        alpn_wire(opts->alpn, &alpn);
-        if (alpn.len &&
-            ssl.ctx_set_alpn_protos(ctx, (const unsigned char *)alpn.data,
-                                   (unsigned int)alpn.len) != 0)
-            tls_fail("cannot set the ALPN protocols");
-    }
+    if (opts && is_arr(opts->alpn)) alpn_wire(opts->alpn, &alpn);
+    void *ctx = tls_client_ctx(opts, &alpn);
     void *s = ssl.ssl_new(ctx);
-    ssl.ctx_free(ctx); // the SSL object holds its own reference
     if (!s) tls_fail("cannot create a TLS connection");
     ssl.ssl_set_fd(s, fd);
     ssl.ssl_ctrl(s, SSL_CTRL_SET_TLSEXT_HOSTNAME, TLSEXT_NAMETYPE_HOST_NAME,
@@ -1072,17 +1304,24 @@ static void *tls_accept(int fd, const char *cert, const char *key,
         if (r == 1) break;
         int err = ssl.ssl_get_error(s, r);
         if (err == SSL_ERROR_WANT_READ) {
-            wait_io(fd, TANDEM_WAIT_READ);
+            if (!wait_io_ms(fd, TANDEM_WAIT_READ)) goto failed;
         } else if (err == SSL_ERROR_WANT_WRITE) {
-            wait_io(fd, TANDEM_WAIT_WRITE);
+            if (!wait_io_ms(fd, TANDEM_WAIT_WRITE)) goto failed;
         } else if (err == SSL_ERROR_SYSCALL && errno == EINTR) {
             continue;
         } else {
-            tls_fail("handshake failed");
+            goto failed;
         }
     }
     buf_free(&alpn);
     return s;
+
+failed:
+    // A peer that sends nothing or speaks the wrong protocol is one dead
+    // connection, not a reason to stop the server.
+    ssl.ssl_free(s);
+    buf_free(&alpn);
+    return NULL;
 }
 
 // ---- connection ---------------------------------------------------------
@@ -1099,15 +1338,21 @@ static long conn_read(Conn *c, char *buf, size_t want) {
         if (r > 0) return r;
         int err = ssl.ssl_get_error(c->ssl, r);
         if (err == SSL_ERROR_WANT_READ) {
-            wait_io(c->fd, TANDEM_WAIT_READ);
+            if (!wait_io_ms(c->fd, TANDEM_WAIT_READ)) {
+                if (timeout_explicit(c->fd)) net_panic("net", "operation timed out");
+                return 0;
+            }
         } else if (err == SSL_ERROR_WANT_WRITE) {
-            wait_io(c->fd, TANDEM_WAIT_WRITE);
+            if (!wait_io_ms(c->fd, TANDEM_WAIT_WRITE)) {
+                if (timeout_explicit(c->fd)) net_panic("net", "operation timed out");
+                return 0;
+            }
         } else if (err == SSL_ERROR_ZERO_RETURN) {
             return 0;
         } else if (err == SSL_ERROR_SYSCALL && errno == EINTR) {
             continue;
-        } else if (err == SSL_ERROR_SYSCALL && r == 0) {
-            return 0; // peer closed without close_notify
+        } else if (err == SSL_ERROR_SYSCALL && (r == 0 || dead_connection(errno))) {
+            return 0; // peer closed or reset
         } else {
             tls_fail("read failed");
         }
@@ -1129,12 +1374,18 @@ static void conn_write_all(Conn *c, const char *data, size_t len) {
         }
         int err = ssl.ssl_get_error(c->ssl, r);
         if (err == SSL_ERROR_WANT_READ) {
-            wait_io(c->fd, TANDEM_WAIT_READ);
+            if (!wait_io_ms(c->fd, TANDEM_WAIT_READ)) {
+                if (timeout_explicit(c->fd)) net_panic("net", "operation timed out");
+                return;
+            }
         } else if (err == SSL_ERROR_WANT_WRITE) {
-            wait_io(c->fd, TANDEM_WAIT_WRITE);
+            if (!wait_io_ms(c->fd, TANDEM_WAIT_WRITE)) {
+                if (timeout_explicit(c->fd)) net_panic("net", "operation timed out");
+                return;
+            }
         } else if (err == SSL_ERROR_SYSCALL && errno == EINTR) {
             continue;
-        } else if (soft_io && (errno == EPIPE || errno == ECONNRESET)) {
+        } else if (soft_io || (err == SSL_ERROR_SYSCALL && dead_connection(errno))) {
             return;
         } else {
             tls_fail("write failed");
@@ -1177,7 +1428,14 @@ static bool reader_fill(Reader *r) {
     return true;
 }
 
-// Reads one line, without the trailing CR LF. False at end of stream.
+// Limits for untrusted HTTP/1 input: one line, the whole header block, and
+// the body. Generous for real traffic, bounded for a hostile peer.
+#define HTTP_MAX_LINE (64u * 1024)
+#define HTTP_MAX_HEAD (256u * 1024)
+#define HTTP_MAX_BODY (64u * 1024 * 1024)
+
+// Reads one line, without the trailing CR LF. False at end of stream or when
+// the line outgrows the limit (the caller then closes the connection).
 static bool reader_line(Reader *r, Buf *line) {
     for (;;) {
         char *start = r->buf.data ? r->buf.data + r->pos : NULL;
@@ -1185,11 +1443,15 @@ static bool reader_line(Reader *r, Buf *line) {
         char *nl = start ? memchr(start, '\n', have) : NULL;
         if (nl) {
             size_t n = (size_t)(nl - start);
+            if (line->len + n > HTTP_MAX_LINE) return false;
             if (n > 0 && start[n - 1] == '\r') n--;
             buf_add(line, start, n);
             r->pos += (size_t)(nl - start) + 1;
             return true;
         }
+        // The line is only copied out once its newline is found, so count
+        // what is buffered but not consumed yet as well.
+        if (line->len + (r->buf.len - r->pos) > HTTP_MAX_LINE) return false;
         if (!reader_fill(r)) return false;
     }
 }
@@ -1215,6 +1477,8 @@ static void reader_all(Reader *r, Buf *out) {
     for (;;) {
         long n = conn_read(r->conn, tmp, sizeof tmp);
         if (n <= 0) break;
+        if (out->len + (size_t)n > HTTP_MAX_BODY)
+            tandem_panic("http: body too large", 0, 0);
         buf_add(out, tmp, (size_t)n);
     }
 }
@@ -1397,6 +1661,8 @@ static void read_chunked(Reader *r, Buf *out) {
             }
             return;
         }
+        if (out->len + size > HTTP_MAX_BODY)
+            tandem_panic("http: body too large", 0, 0);
         if (!reader_exact(r, size, out))
             tandem_panic("http: truncated chunked body", 0, 0);
         Buf crlf;
@@ -1411,11 +1677,18 @@ static void read_chunked(Reader *r, Buf *out) {
 // at end of stream; `headers` is set only on success.
 static bool read_head(Reader *r, Buf *first, Value *headers) {
     if (!reader_line(r, first)) return false;
+    size_t total = first->len;
+    int nheaders = 0;
     Value map = tandem_objmap_new();
     for (;;) {
         Buf h;
         buf_init(&h);
         if (!reader_line(r, &h)) {
+            buf_free(&h);
+            return false;
+        }
+        total += h.len;
+        if (total > HTTP_MAX_HEAD || ++nheaders > 1000) {
             buf_free(&h);
             return false;
         }
@@ -1453,15 +1726,20 @@ static bool read_head(Reader *r, Buf *first, Value *headers) {
 }
 
 // Reads a response (skipping 1xx interim responses) from a connection.
-static Value read_response(Conn *conn, const char *method) {
+static Value read_response(Conn *conn, const char *method, bool soft_eof) {
     Reader r = {conn, {NULL, 0, 0}, 0};
     for (;;) {
         Buf line;
         buf_init(&line);
         Value headers = V_UNDEF;
-        if (!read_head(&r, &line, &headers))
+        if (!read_head(&r, &line, &headers)) {
+            buf_free(&line);
+            reader_free(&r);
+            // A pooled connection may have been closed while idle.
+            if (soft_eof) return V_UNDEF;
             tandem_panic("http: the server closed the connection without a response",
                          0, 0);
+        }
         int status = 0;
         char version[16] = "";
         if (sscanf(line.data ? line.data : "", "%15s %d", version, &status) != 2 ||
@@ -1490,6 +1768,7 @@ static Value read_response(Conn *conn, const char *method) {
             read_chunked(&r, &body);
         } else if (cl) {
             size_t want = (size_t)strtoull(cl, NULL, 10);
+            if (want > HTTP_MAX_BODY) tandem_panic("http: body too large", 0, 0);
             if (!reader_exact(&r, want, &body))
                 tandem_panic("http: truncated response body", 0, 0);
         } else {
@@ -1506,6 +1785,112 @@ static Value read_response(Conn *conn, const char *method) {
         reader_free(&r);
         return result;
     }
+}
+
+// ---- idle keep-alive connections ----------------------------------------
+//
+// Plain HTTP connections whose response was framed and keep-alive are kept
+// for the next request to the same origin, one per origin and capped. TLS
+// connections are not pooled yet (their sessions benefit from the context
+// cache instead); the liveness peek below is only valid for plaintext.
+
+typedef struct IdleConn {
+    Conn conn;
+    char *origin;
+    struct IdleConn *next;
+} IdleConn;
+
+static IdleConn *idle_conns = NULL;
+static int idle_count = 0;
+#define HTTP_MAX_IDLE 8
+
+static void origin_of(const Url *u, char *out, size_t cap) {
+    snprintf(out, cap, "%s://%s:%d", u->tls ? "https" : "http", u->host, u->port);
+}
+
+// True when the peer has not closed. Unexpected buffered data is left for the
+// response reader.
+static bool conn_peek_alive(Conn *c) {
+    char b;
+    ssize_t n = recv(c->fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+    if (n == 0) return false;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return true;
+    if (n < 0) return false;
+    return true;
+}
+
+static Conn pool_take(const char *origin) {
+    IdleConn **link = &idle_conns;
+    while (*link) {
+        IdleConn *e = *link;
+        if (strcmp(e->origin, origin) == 0) {
+            *link = e->next;
+            idle_count--;
+            Conn out = e->conn;
+            free(e->origin);
+            free(e);
+            if (!conn_peek_alive(&out)) {
+                conn_close(&out);
+                return (Conn){-1, NULL};
+            }
+            return out;
+        }
+        link = &e->next;
+    }
+    return (Conn){-1, NULL};
+}
+
+static void pool_put(const char *origin, Conn conn) {
+    for (IdleConn **link = &idle_conns; *link; link = &(*link)->next) {
+        if (strcmp((*link)->origin, origin) != 0) continue;
+        IdleConn *old = *link;
+        *link = old->next;
+        conn_close(&old->conn);
+        free(old->origin);
+        free(old);
+        idle_count--;
+        break;
+    }
+    if (idle_count >= HTTP_MAX_IDLE) {
+        IdleConn **tail = &idle_conns;
+        while ((*tail)->next) tail = &(*tail)->next;
+        IdleConn *old = *tail;
+        *tail = NULL;
+        conn_close(&old->conn);
+        free(old->origin);
+        free(old);
+        idle_count--;
+    }
+    IdleConn *e = (IdleConn *)malloc(sizeof *e);
+    if (!e) {
+        conn_close(&conn);
+        return;
+    }
+    e->origin = strdup(origin);
+    if (!e->origin) {
+        free(e);
+        conn_close(&conn);
+        return;
+    }
+    e->conn = conn;
+    e->next = idle_conns;
+    idle_conns = e;
+    idle_count++;
+}
+
+// A response leaves the connection reusable when it is framed and the peer
+// did not ask to close.
+static bool response_reusable(Value response, const char *method) {
+    if (!is_objmap(response) || !tandem_objmap_has(response, "headers"))
+        return false;
+    Value headers = tandem_objmap_get(response, "headers", 0, 0);
+    const char *conn_hdr = objmap_string(headers, "connection");
+    if (conn_hdr && strcasestr(conn_hdr, "close")) return false;
+    if (conn_hdr && strcasestr(conn_hdr, "keep-alive")) return true;
+    if (strcmp(method, "HEAD") == 0) return true;
+    if (tandem_objmap_has(headers, "content-length")) return true;
+    const char *te = objmap_string(headers, "transfer-encoding");
+    return te && strstr(te, "chunked");
 }
 
 // ---- cookies ------------------------------------------------------------
@@ -1534,31 +1919,78 @@ static bool path_matches(const char *path, const char *prefix) {
     return p == c || prefix[c - 1] == '/' || path[c] == '/';
 }
 
-// Copies [start, end) trimmed into out.
-static void attr_value(const char *start, const char *end, char *out, size_t cap) {
+// Copies [start, end) trimmed into out; false when it does not fit. A cookie
+// field that is too long is rejected, not silently truncated.
+static bool attr_value(const char *start, const char *end, char *out, size_t cap) {
     while (start < end && (*start == ' ' || *start == '\t')) start++;
     while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
     size_t n = (size_t)(end - start);
-    if (n >= cap) n = cap - 1;
+    if (n >= cap) return false;
     memcpy(out, start, n);
+    out[n] = 0;
+    return true;
+}
+
+// RFC 6265 default-path: the directory of the request path, "/" when none.
+static void cookie_default_path(const char *req, char *out, size_t cap) {
+    if (!req || req[0] != '/') {
+        snprintf(out, cap, "/");
+        return;
+    }
+    const char *last = strrchr(req, '/');
+    if (!last || last == req) {
+        snprintf(out, cap, "/");
+        return;
+    }
+    size_t n = (size_t)(last - req);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, req, n);
     out[n] = 0;
 }
 
-static void jar_store(Value jar, const char *host, const char *set_cookie) {
+// A tiny subset of the public suffix list: a Domain attribute that is a TLD
+// or a common second-level suffix is rejected. The real list is data we do not
+// ship; this covers the common cases conservatively.
+static bool public_suffix(const char *domain) {
+    const char *dot = strchr(domain, '.');
+    if (!dot) return true; // a bare TLD
+    static const char *const known[] = {
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
+        "co.jp", "co.nz", "com.br", "com.cn", "com.mx", "co.in", "co.za",
+        "com.tr", "com.sg", "co.kr", "com.ar", "com.pl", "co.il", NULL};
+    for (int i = 0; known[i]; i++)
+        if (strcasecmp(domain, known[i]) == 0) return true;
+    // A country-code TLD directly under a common second-level label.
+    const char *tld = dot + 1;
+    if (strlen(tld) == 2 && !strchr(tld, '.')) {
+        static const char *const common[] = {
+            "co", "com", "net", "org", "gov", "ac", "edu", "ne", "or", "go",
+            "mil", "sch", NULL};
+        size_t n = (size_t)(dot - domain);
+        for (int i = 0; common[i]; i++)
+            if (strlen(common[i]) == n && strncasecmp(domain, common[i], n) == 0)
+                return true;
+    }
+    return false;
+}
+
+static void jar_store(Value jar, const char *host, const char *req_path,
+                      bool tls, const char *set_cookie) {
     const char *semi = strchr(set_cookie, ';');
     const char *pair_end = semi ? semi : set_cookie + strlen(set_cookie);
     const char *eq = memchr(set_cookie, '=', (size_t)(pair_end - set_cookie));
     if (!eq) return;
     char name[256], value[8192];
-    attr_value(set_cookie, eq, name, sizeof name);
-    attr_value(eq + 1, pair_end, value, sizeof value);
+    if (!attr_value(set_cookie, eq, name, sizeof name) ||
+        !attr_value(eq + 1, pair_end, value, sizeof value))
+        return;
     if (!name[0]) return;
 
     char domain[256];
     snprintf(domain, sizeof domain, "%s", host);
-    char path[512] = "/";
+    char path[512] = "";
     double expires = 0;
-    bool secure = false, http_only = false;
+    bool secure = false, http_only = false, has_domain = false;
     for (const char *p = semi; p && *p;) {
         p++; // skip ';'
         const char *end = strchr(p, ';');
@@ -1566,17 +1998,21 @@ static void jar_store(Value jar, const char *host, const char *set_cookie) {
         const char *eq2 = memchr(p, '=', (size_t)(end - p));
         char attr[512], aval[1024];
         if (eq2) {
-            attr_value(p, eq2, attr, sizeof attr);
-            attr_value(eq2 + 1, end, aval, sizeof aval);
+            if (!attr_value(p, eq2, attr, sizeof attr) ||
+                !attr_value(eq2 + 1, end, aval, sizeof aval))
+                return;
         } else {
-            attr_value(p, end, attr, sizeof attr);
+            if (!attr_value(p, end, attr, sizeof attr)) return;
             aval[0] = 0;
         }
         if (strcasecmp(attr, "domain") == 0 && aval[0]) {
             const char *d = aval;
             while (*d == '.') d++;
+            if (strlen(d) >= sizeof domain) return;
             snprintf(domain, sizeof domain, "%s", d);
+            has_domain = true;
         } else if (strcasecmp(attr, "path") == 0 && aval[0] == '/') {
+            if (strlen(aval) >= sizeof path) return;
             snprintf(path, sizeof path, "%s", aval);
         } else if (strcasecmp(attr, "max-age") == 0) {
             expires = wall_now_ms() + (double)strtoll(aval, NULL, 10) * 1000.0;
@@ -1592,8 +2028,13 @@ static void jar_store(Value jar, const char *host, const char *set_cookie) {
         }
         p = end;
     }
-    // A server may only set cookies for its own domain.
+    if (path[0] == 0) cookie_default_path(req_path, path, sizeof path);
+    // A server may only set cookies for its own domain, and never for a
+    // public suffix it merely sits under.
     if (!domain_matches(host, domain)) return;
+    if (has_domain && public_suffix(domain)) return;
+    // A Secure cookie must not be created over plaintext.
+    if (secure && !tls) return;
 
     // An expired cookie stays in the jar but is never sent again, which is
     // how a deletion (Max-Age=0) works without a delete operation.
@@ -1607,6 +2048,7 @@ static void jar_store(Value jar, const char *host, const char *set_cookie) {
     tandem_objmap_set(cookie, "expires", from_double(expires));
     tandem_objmap_set(cookie, "secure", secure ? V_TRUE : V_FALSE);
     tandem_objmap_set(cookie, "httpOnly", http_only ? V_TRUE : V_FALSE);
+    tandem_objmap_set(cookie, "hostOnly", has_domain ? V_FALSE : V_TRUE);
     tandem_objmap_set(jar, key, cookie);
 }
 
@@ -1630,7 +2072,11 @@ static void jar_cookie_value(Value jar, const char *host, const char *path,
             if (is_num(e)) expires = to_double(e);
         }
         if (expires != 0 && expires <= now) continue;
-        if (!domain_matches(host, domain) || !path_matches(path, cpath)) continue;
+        bool host_only = tandem_objmap_has(c, "hostOnly") &&
+                         tandem_truthy(tandem_objmap_get(c, "hostOnly", 0, 0));
+        bool matches = host_only ? strcasecmp(host, domain) == 0
+                                 : domain_matches(host, domain);
+        if (!matches || !path_matches(path, cpath)) continue;
         if (tandem_objmap_has(c, "secure") &&
             tandem_truthy(tandem_objmap_get(c, "secure", 0, 0)) && !tls)
             continue;
@@ -1675,7 +2121,8 @@ static Value h2_request(Conn *conn, const char *method, const char *host,
 static Value h2_serve_connection(Conn *conn, Value handler);
 
 // Stores every Set-Cookie line of a response in the jar.
-static void jar_take_response(Value jar, const char *host, Value response) {
+static void jar_take_response(Value jar, const char *host, const char *req_path,
+                              bool tls, Value response) {
     if (!is_objmap(jar) || !is_objmap(response)) return;
     if (!tandem_objmap_has(response, "headers")) return;
     Value headers = tandem_objmap_get(response, "headers", 0, 0);
@@ -1684,7 +2131,7 @@ static void jar_take_response(Value jar, const char *host, Value response) {
     char *copy = strdup(set_cookie);
     if (!copy) return;
     for (char *line = strtok(copy, "\n"); line; line = strtok(NULL, "\n"))
-        jar_store(jar, host, line);
+        jar_store(jar, host, req_path, tls, line);
     free(copy);
 }
 
@@ -1696,14 +2143,28 @@ static Value http_exchange(const char *method, const char *url, Value headers,
         tandem_panic("http: malformed URL (expected http:// or https://host/path)",
                      0, 0);
 
-    Conn conn = {tcp_connect(u.host, u.port, "http"), NULL};
-    if (u.tls) conn.ssl = tls_open(conn.fd, u.host, opts);
+    // Plain HTTP connections are pooled; a TLS session gets a cached context
+    // but is not reused yet.
+    char origin[512] = "";
+    bool can_pool = !u.tls;
+    Conn conn = {-1, NULL};
+    bool pooled = false;
+    if (can_pool) {
+        origin_of(&u, origin, sizeof origin);
+        conn = pool_take(origin);
+        pooled = conn.fd >= 0;
+    }
+    if (!pooled) {
+        conn.fd = tcp_connect(u.host, u.port, "http");
+        conn.ssl = NULL;
+        if (u.tls) conn.ssl = tls_open(conn.fd, u.host, opts);
+    }
 
     if (conn.ssl && opts->http2 && alpn_is_h2(conn.ssl)) {
         Value response =
             h2_request(&conn, method, u.host, u.path, headers, body, opts);
         if (opts->gzip) decode_gzip(response);
-        jar_take_response(opts->jar, u.host, response);
+        jar_take_response(opts->jar, u.host, u.path, u.tls, response);
         conn_close(&conn);
         free(u.path);
         return response;
@@ -1725,7 +2186,9 @@ static Value http_exchange(const char *method, const char *url, Value headers,
     if (!header_has(headers, "accept")) buf_str(&req, "Accept: */*\r\n");
     if (opts->gzip && !header_has(headers, "accept-encoding"))
         buf_str(&req, "Accept-Encoding: gzip\r\n");
-    if (!header_has(headers, "connection")) buf_str(&req, "Connection: close\r\n");
+    if (!header_has(headers, "connection"))
+        buf_str(&req, can_pool ? "Connection: keep-alive\r\n"
+                               : "Connection: close\r\n");
     Value text = V_UNDEF;
     if (body != V_UNDEF && body != V_NULL) text = tandem_str_from_value(body);
     bool sends_body = strcmp(method, "GET") != 0 && strcmp(method, "HEAD") != 0 &&
@@ -1739,12 +2202,23 @@ static Value http_exchange(const char *method, const char *url, Value headers,
     if (text != V_UNDEF) buf_add(&req, as_str(text)->data, as_str(text)->len);
 
     conn_write_all(&conn, req.data ? req.data : "", req.len);
+    Value response = read_response(&conn, method, pooled);
+    if (pooled && response == V_UNDEF) {
+        // The idle connection died before the request: retry once, fresh.
+        conn_close(&conn);
+        conn.fd = tcp_connect(u.host, u.port, "http");
+        conn.ssl = NULL;
+        conn_write_all(&conn, req.data ? req.data : "", req.len);
+        response = read_response(&conn, method, false);
+    }
     buf_free(&req);
-    Value response = read_response(&conn, method);
     if (opts->gzip) decode_gzip(response);
     if (conn.ssl) tandem_objmap_set(response, "alpn", alpn_value(conn.ssl));
-    jar_take_response(opts->jar, u.host, response);
-    conn_close(&conn);
+    jar_take_response(opts->jar, u.host, u.path, u.tls, response);
+    if (can_pool && response_reusable(response, method))
+        pool_put(origin, conn);
+    else
+        conn_close(&conn);
     free(u.path);
     return response;
 }
@@ -1831,9 +2305,10 @@ static Value read_request(Conn *conn) {
     char method[32] = "", target[2048] = "", version[16] = "";
     if (sscanf(line.data ? line.data : "", "%31s %2047s %15s", method, target,
                version) != 3) {
+        // A malformed request is one dead connection, not a fatal error.
         buf_free(&line);
         reader_free(&r);
-        tandem_panic("http: malformed request line", 0, 0);
+        return V_UNDEF;
     }
     buf_free(&line);
 
@@ -1850,6 +2325,7 @@ static Value read_request(Conn *conn) {
         read_chunked(&r, &body);
     } else if (cl) {
         size_t want = (size_t)strtoull(cl, NULL, 10);
+        if (want > HTTP_MAX_BODY) tandem_panic("http: body too large", 0, 0);
         if (!reader_exact(&r, want, &body))
             tandem_panic("http: truncated request body", 0, 0);
     }
@@ -1886,7 +2362,7 @@ static int response_status(Value res) {
 
 // Writes the handler's return value as a response. A string is a 200 with a
 // text body; an object may carry status, headers and body.
-static Value write_response(Conn *conn, Value res) {
+static Value write_response(Conn *conn, Value res, const char *method) {
     int status = response_status(res);
     Value headers = V_UNDEF;
     Value body = V_UNDEF;
@@ -1908,8 +2384,13 @@ static Value write_response(Conn *conn, Value res) {
     if (!header_has(headers, "content-type") && s->len > 0)
         buf_str(&out, "Content-Type: text/plain; charset=utf-8\r\n");
     write_headers(&out, headers, false);
-    buf_printf(&out, "Content-Length: %u\r\nConnection: close\r\n\r\n", s->len);
-    buf_add(&out, s->data, s->len);
+    // HEAD keeps the length of the body it would have sent; 204 and 304 have
+    // no body and no length.
+    if (status != 204 && status != 304)
+        buf_printf(&out, "Content-Length: %u\r\n", s->len);
+    buf_str(&out, "Connection: close\r\n\r\n");
+    bool no_body = strcmp(method, "HEAD") == 0 || status == 204 || status == 304;
+    if (!no_body) buf_add(&out, s->data, s->len);
     conn_write_all(conn, out.data ? out.data : "", out.len);
     buf_free(&out);
 
@@ -1927,7 +2408,15 @@ static Value http_serve_once(int listen_fd, Value handler, const char *cert,
                              const char *key, HttpOptions *opts) {
     int fd = tcp_accept(listen_fd);
     Conn conn = {fd, NULL};
-    if (cert) conn.ssl = tls_accept(fd, cert, key, opts);
+    if (cert) {
+        conn.ssl = tls_accept(fd, cert, key, opts);
+        if (!conn.ssl) {
+            // The peer did not complete a TLS handshake: drop this
+            // connection and let the next serveOnce accept again.
+            conn_close(&conn);
+            return V_UNDEF;
+        }
+    }
     if (conn.ssl && alpn_is_h2(conn.ssl)) {
         Value reply = h2_serve_connection(&conn, handler);
         conn_close(&conn);
@@ -1940,12 +2429,13 @@ static Value http_serve_once(int listen_fd, Value handler, const char *cert,
     }
     Value argv[1] = {req};
     Value res = tandem_call(handler, 1, argv, 0, 0);
+    if (!tandem_exception_flag) res = tandem_await(res, 0, 0); // async handler
     if (tandem_exception_flag) {
         // The handler threw: close and let the generated code see the flag.
         conn_close(&conn);
         return V_UNDEF;
     }
-    Value reply = write_response(&conn, res);
+    Value reply = write_response(&conn, res, objmap_string(req, "method"));
     conn_close(&conn);
     return reply;
 }
@@ -2079,6 +2569,45 @@ static void ws_mask_key(unsigned char key[4]) {
         for (int i = 0; i < 4; i++) key[i] = (unsigned char)(rand() & 0xFF);
 }
 
+// Strict UTF-8: no overlong forms, no surrogates, nothing above U+10FFFF.
+static bool utf8_valid(const unsigned char *s, size_t n) {
+    size_t i = 0;
+    while (i < n) {
+        unsigned char c = s[i++];
+        if (c < 0x80) continue;
+        int need;
+        uint32_t cp, min;
+        if ((c & 0xE0) == 0xC0) {
+            need = 1; cp = c & 0x1F; min = 0x80;
+        } else if ((c & 0xF0) == 0xE0) {
+            need = 2; cp = c & 0x0F; min = 0x800;
+        } else if ((c & 0xF8) == 0xF0) {
+            need = 3; cp = c & 0x07; min = 0x10000;
+        } else {
+            return false;
+        }
+        if (i + (size_t)need > n) return false;
+        for (int k = 0; k < need; k++) {
+            unsigned char d = s[i++];
+            if ((d & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (d & 0x3F);
+        }
+        if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+            return false;
+    }
+    return true;
+}
+
+// Codes a peer may put on the wire in a close frame (RFC 6455 7.4).
+static bool ws_close_code_valid(int code) {
+    if (code >= 1000 && code <= 1003) return true;
+    if (code >= 1007 && code <= 1011) return true;
+    if (code >= 3000 && code <= 4999) return true;
+    return false;
+}
+
+
+
 static size_t ws_write_frame(WsConn *w, int opcode, const char *data, size_t len) {
     if (w->closed) tandem_panic("ws: the connection is closed", 0, 0);
     unsigned char head[14];
@@ -2117,6 +2646,16 @@ static size_t ws_write_frame(WsConn *w, int opcode, const char *data, size_t len
         }
     }
     return len;
+}
+
+// Sends a close frame if the connection still looks open; a peer that is
+// already gone turns the write into a no-op.
+static void ws_begin_close(WsConn *w, int code) {
+    if (w->closed) return;
+    unsigned char payload[2] = {(unsigned char)(code >> 8),
+                                (unsigned char)(code & 0xFF)};
+    ws_write_frame(w, WS_CLOSE, (const char *)payload, 2);
+    w->closed = true;
 }
 
 // Reads one frame. Returns -1 at end of stream, else fills opcode, fin and
@@ -2253,6 +2792,10 @@ static Value ws_accept(Value fdv, Value certv, Value keyv, Value options) {
         if (keyv == V_UNDEF || keyv == V_NULL)
             tandem_panic("ws.accept: a certificate needs a private key", 0, 0);
         conn.ssl = tls_accept(fd, str_arg(certv)->data, str_arg(keyv)->data, &opts);
+        if (!conn.ssl) {
+            conn_close(&conn);
+            return V_UNDEF;
+        }
     }
     WsConn *w = (WsConn *)calloc(1, sizeof *w);
     if (!w) tandem_panic("out of memory", 0, 0);
@@ -2336,10 +2879,25 @@ static Value ws_recv(Value fdv, Value maxv) {
             continue;
         }
         if (opcode == WS_CLOSE) {
-            // No close echo: the peer may already be gone, and a failed write
-            // would turn a clean shutdown into an error. ws.close still
-            // releases the descriptor and any TLS session.
-            w->closed = true;
+            // Validate the close payload (RFC 6455 7.1.5) and echo the close
+            // handshake. A peer that is already gone makes the echo a no-op.
+            int code = 1000;
+            bool bad = false;
+            if (frame.len == 1) {
+                bad = true;
+            } else if (frame.len >= 2) {
+                code = ((unsigned char)frame.data[0] << 8) |
+                       (unsigned char)frame.data[1];
+                if (!ws_close_code_valid(code))
+                    bad = true;
+                else if (frame.len > 2 &&
+                         !utf8_valid((const unsigned char *)frame.data + 2,
+                                     frame.len - 2))
+                    bad = true;
+            }
+            int reply = bad ? 1002 : (frame.len >= 2 ? code : 1000);
+            w->closed = false; // let the echo go out
+            ws_begin_close(w, reply);
             buf_free(&frame);
             return tandem_str_new("", 0);
         }
@@ -2363,6 +2921,15 @@ static Value ws_recv(Value fdv, Value maxv) {
         buf_free(&frame);
         if (w->message.len > limit) tandem_panic("ws: message is too large", 0, 0);
         if (!fin) continue;
+        if (w->message_type == WS_TEXT &&
+            !utf8_valid((const unsigned char *)w->message.data, w->message.len)) {
+            // 1007: the text payload is not valid UTF-8.
+            w->closed = false;
+            ws_begin_close(w, 1007);
+            w->message.len = 0;
+            w->message_type = 0;
+            return tandem_str_new("", 0);
+        }
         Value out = tandem_str_new(w->message.data ? w->message.data : "",
                                    w->message.len);
         w->message.len = 0;
@@ -2541,6 +3108,17 @@ static void huff_encode(Buf *out, const char *data, size_t len) {
 
 // ---- HPACK decoder ------------------------------------------------------
 
+// Limits for HTTP/2 input: the HPACK dynamic table we accept (also what we
+// advertise), one decoded header list, one header block (HEADERS plus its
+// CONTINUATIONs), the largest frame we accept, the streams one session may
+// hold, and one stream body.
+#define HPACK_MAX_TABLE 4096u
+#define H2_MAX_HEADER_LIST (64u * 1024)
+#define H2_MAX_HEADER_BLOCK (64u * 1024)
+#define H2_MAX_FRAME (16u * 1024)
+#define H2_MAX_STREAMS 100
+#define H2_MAX_BODY (64u * 1024 * 1024)
+
 typedef struct {
     char *name;
     char *value;
@@ -2556,7 +3134,7 @@ typedef struct {
 
 static void hpack_init(Hpack *hp) {
     memset(hp, 0, sizeof *hp);
-    hp->max = 4096;
+    hp->max = HPACK_MAX_TABLE;
 }
 
 static void hpack_clear(Hpack *hp) {
@@ -2660,16 +3238,24 @@ static void add_header(Value map, const char *name, const char *value) {
 static void hpack_decode(Hpack *hp, const unsigned char *data, size_t len,
                          Value out) {
     size_t pos = 0;
+    size_t used = 0; // decoded name + value bytes, against the header-list cap
+    int fields = 0;  // repeated headers are joined by copying, so cap the count
     while (pos < len) {
+        if (++fields > 1000) tandem_panic("http2: too many header fields", 0, 0);
         unsigned char b = data[pos];
         if (b & 0x80) { // indexed header field
             size_t idx = hpack_int(data, &pos, len, 7);
             const char *name, *value;
             hpack_pair(hp, idx, &name, &value);
             if (!name) tandem_panic("hpack: index out of range", 0, 0);
+            used += strlen(name) + strlen(value);
+            if (used > H2_MAX_HEADER_LIST)
+                tandem_panic("http2: header list too large", 0, 0);
             add_header(out, name, value);
         } else if ((b & 0xE0) == 0x20) { // dynamic table size update
             size_t max = hpack_int(data, &pos, len, 5);
+            // The peer chooses this size, so clamp it to what we advertised.
+            if (max > HPACK_MAX_TABLE) max = HPACK_MAX_TABLE;
             hp->max = max;
             while (hp->size > hp->max) hpack_evict(hp);
         } else {
@@ -2686,6 +3272,9 @@ static void hpack_decode(Hpack *hp, const unsigned char *data, size_t len,
                 namev = hpack_string(data, &pos, len);
             }
             valuev = hpack_string(data, &pos, len);
+            used += strlen(as_str(namev)->data) + strlen(as_str(valuev)->data);
+            if (used > H2_MAX_HEADER_LIST)
+                tandem_panic("http2: header list too large", 0, 0);
             add_header(out, as_str(namev)->data, as_str(valuev)->data);
             if (incremental)
                 hpack_add(hp, as_str(namev)->data, as_str(valuev)->data);
@@ -2780,7 +3369,10 @@ typedef struct {
     H2Stream *streams;
     int64_t send_window; // connection level
     int64_t initial_window;
-    uint32_t max_frame;
+    uint32_t max_frame;      // what the peer allows us to send
+    uint32_t recv_max_frame; // what we advertised, so what we accept
+    uint32_t peer_max_streams;
+    int nstreams;
     uint32_t next_stream; // client stream ids: 1, 3, 5, ...
     bool client;
     bool closed;
@@ -2794,6 +3386,8 @@ static void h2_init(H2Session *h, Conn *conn, bool client) {
     h->send_window = 65535;
     h->initial_window = 65535;
     h->max_frame = 16384;
+    h->recv_max_frame = H2_MAX_FRAME;
+    h->peer_max_streams = 0xFFFFFFFFu;
     h->next_stream = 1;
     h->client = client;
 }
@@ -2828,6 +3422,7 @@ static H2Stream *h2_stream_open(H2Session *h, uint32_t id) {
     buf_init(&st->body);
     st->next = h->streams;
     h->streams = st;
+    h->nstreams++;
     return st;
 }
 
@@ -2835,6 +3430,7 @@ static void h2_stream_remove(H2Session *h, H2Stream *st) {
     H2Stream **link = &h->streams;
     while (*link && *link != st) link = &(*link)->next;
     if (*link) *link = st->next;
+    h->nstreams--;
     buf_free(&st->body);
     free(st);
 }
@@ -2903,6 +3499,8 @@ static void h2_settings(H2Session *h, int flags, const unsigned char *data,
             int64_t delta = (int64_t)v - h->initial_window;
             h->initial_window = v;
             for (H2Stream *st = h->streams; st; st = st->next) st->send_window += delta;
+        } else if (id == 3) { // MAX_CONCURRENT_STREAMS
+            h->peer_max_streams = v;
         } else if (id == 5) { // MAX_FRAME_SIZE
             if (v < 16384 || v > 16777215)
                 tandem_panic("http2: invalid max frame size", 0, 0);
@@ -2920,7 +3518,7 @@ static bool h2_read_frame(H2Session *h, int *type, int *flags, uint32_t *stream,
         if (head[i] < 0) return false;
     }
     size_t len = ((size_t)head[0] << 16) | ((size_t)head[1] << 8) | (size_t)head[2];
-    if (len > (16u << 20)) tandem_panic("http2: frame is too large", 0, 0);
+    if (len > h->recv_max_frame) tandem_panic("http2: frame is too large", 0, 0);
     *type = head[3];
     *flags = head[4];
     *stream = ((uint32_t)head[5] << 24) | ((uint32_t)head[6] << 16) |
@@ -2941,6 +3539,8 @@ static void h2_header_block(H2Session *h, uint32_t expect, int flags,
     if (flags & H2_PRIORITY_FLAG) start += 5;
     if (start + pad > payload->len) tandem_panic("http2: malformed headers", 0, 0);
     buf_add(block, payload->data + start, payload->len - start - pad);
+    if (block->len > H2_MAX_HEADER_BLOCK)
+        tandem_panic("http2: header block too large", 0, 0);
     while (!(flags & H2_END_HEADERS)) {
         int type, next_flags;
         uint32_t stream;
@@ -2954,6 +3554,8 @@ static void h2_header_block(H2Session *h, uint32_t expect, int flags,
         }
         buf_add(block, next.data, next.len);
         buf_free(&next);
+        if (block->len > H2_MAX_HEADER_BLOCK)
+            tandem_panic("http2: header block too large", 0, 0);
         flags = next_flags;
     }
 }
@@ -3007,10 +3609,19 @@ static bool h2_pump(H2Session *h) {
         }
         case H2_HEADERS: {
             H2Stream *st = h2_stream_find(h, stream);
-            if (!st) st = h2_stream_open(h, stream);
             Buf block;
             buf_init(&block);
             h2_header_block(h, stream, flags, &payload, &block);
+            if (!st) {
+                if (h->nstreams >= H2_MAX_STREAMS) {
+                    // Refuse the stream, but keep the connection's framing.
+                    static const char refuse[4] = {0, 0, 0, 7}; // REFUSED_STREAM
+                    h2_write(h->conn, H2_RST_STREAM, 0, stream, refuse, 4);
+                    buf_free(&block);
+                    break;
+                }
+                st = h2_stream_open(h, stream);
+            }
             hpack_decode(&h->decoder, (const unsigned char *)block.data, block.len,
                          st->headers);
             buf_free(&block);
@@ -3025,8 +3636,12 @@ static bool h2_pump(H2Session *h) {
                 pad = (unsigned char)payload.data[0];
                 start = 1;
             }
-            if (st && start + pad <= payload.len)
-                buf_add(&st->body, payload.data + start, payload.len - start - pad);
+            if (st && start + pad <= payload.len) {
+                size_t n = payload.len - start - pad;
+                if (st->body.len + n > H2_MAX_BODY)
+                    tandem_panic("http2: body too large", 0, 0);
+                buf_add(&st->body, payload.data + start, n);
+            }
             // Return the flow-control credit as the data is consumed.
             h2_window_update(h->conn, 0, (uint32_t)payload.len);
             if (!(flags & H2_END_STREAM))
@@ -3085,14 +3700,29 @@ static void h2_send_data(H2Session *h, H2Stream *st, const char *data, size_t le
     }
 }
 
-// Writes the client preface and an empty SETTINGS frame.
+// Our SETTINGS: the HPACK table size and stream limit this side enforces. A
+// client also sends ENABLE_PUSH = 0 (it never accepts a pushed stream); a
+// server must not send that setting.
+static void h2_send_settings(Conn *conn, bool client) {
+    static const unsigned char client_settings[] = {
+        0x00, 0x01, 0x00, 0x00, 0x10,       // HEADER_TABLE_SIZE = 4096
+        0x00, 0x02, 0x00, 0x00, 0x00,       // ENABLE_PUSH = 0
+        0x00, 0x03, 0x00, 0x00, 0x00, 0x64, // MAX_CONCURRENT_STREAMS = 100
+    };
+    static const unsigned char server_settings[] = {
+        0x00, 0x01, 0x00, 0x00, 0x10,       // HEADER_TABLE_SIZE = 4096
+        0x00, 0x03, 0x00, 0x00, 0x00, 0x64, // MAX_CONCURRENT_STREAMS = 100
+    };
+    h2_write(conn, H2_SETTINGS, 0, 0,
+             (const char *)(client ? client_settings : server_settings),
+             client ? sizeof client_settings : sizeof server_settings);
+}
+
+// Writes the client preface and the client SETTINGS frame.
 static void h2_start(H2Session *h) {
     static const char preface[] = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
     conn_write_all(h->conn, preface, sizeof preface - 1);
-    // ENABLE_PUSH = 0: this client never accepts a pushed stream.
-    static const unsigned char settings[] = {0x00, 0x02, 0x00, 0x00, 0x00, 0x00};
-    h2_write(h->conn, H2_SETTINGS, 0, 0, (const char *)settings,
-             sizeof settings);
+    h2_send_settings(h->conn, true);
 }
 
 // Opens a stream and sends its request. Returns the stream.
@@ -3253,8 +3883,12 @@ static Value h2_serve_connection(Conn *conn, Value handler) {
     bool ok = got && preface.len == 24 &&
               memcmp(preface.data, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 24) == 0;
     buf_free(&preface);
-    if (!ok) tandem_panic("http2: the client preface is missing", 0, 0);
-    h2_write(conn, H2_SETTINGS, 0, 0, NULL, 0);
+    if (!ok) {
+        // Not an HTTP/2 client: close this connection and keep serving.
+        h2_free(&h);
+        return V_UNDEF;
+    }
+    h2_send_settings(conn, false);
 
     Value last = V_UNDEF;
     for (;;) {
@@ -3265,6 +3899,7 @@ static Value h2_serve_connection(Conn *conn, Value handler) {
             Value req = h2_build_request(st);
             Value argv[1] = {req};
             Value res = tandem_call(handler, 1, argv, 0, 0);
+            if (!tandem_exception_flag) res = tandem_await(res, 0, 0); // async handler
             if (tandem_exception_flag) {
                 h2_free(&h);
                 return V_UNDEF;

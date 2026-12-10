@@ -1,0 +1,14 @@
+//! expect: body too large
+// A request body larger than the runtime's cap is refused.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => "ok");
+}
+const task = serve();
+
+const c = net.connect("127.0.0.1", port);
+net.send(c, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 999999999\r\n\r\n");
+net.send(c, "x");
+await task;

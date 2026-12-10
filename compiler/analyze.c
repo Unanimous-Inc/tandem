@@ -685,6 +685,9 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
         case N_THROW:
             resolve_expr(R, st->as.throwStmt.arg, scope, false);
             return;
+        case N_DEFER:
+            resolve_stmt(R, st->as.deferStmt.body, scope, false);
+            return;
         case N_TRY: {
             Scope *inner = scope_new(scope, scope->fn, SCOPE_BLOCK);
             if (st->as.tryStmt.param)
@@ -1017,6 +1020,9 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             return;
         case N_SPREAD:
             resolve_expr(R, e->as.spread.arg, scope, false);
+            return;
+        case N_BORROW:
+            resolve_expr(R, e->as.borrow.expr, scope, false);
             return;
         case N_FN:
             resolve_fn(R, e->as.fnExpr.fn, scope);
@@ -1823,6 +1829,15 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
             st->as.throwStmt.arg = arg;
             A->hasThrow = true;
             return stmt_result(st, false);
+        }
+
+        case N_DEFER: {
+            StmtResult body = analyze_stmt(A, st->as.deferStmt.body);
+            st->as.deferStmt.body =
+                body.node ? body.node : empty_stmt(A, st->line, st->col);
+            // The deferred statement itself completes: its body runs at the
+            // exit of the block, not here.
+            return stmt_result(st, true);
         }
 
         case N_TRY: {
@@ -3042,6 +3057,11 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             e->t = T_unknown;
             return e;
 
+        case N_BORROW:
+            e->as.borrow.expr = analyze_expr(A, e->as.borrow.expr);
+            e->t = e->as.borrow.expr->t ? e->as.borrow.expr->t : T_unknown;
+            return e;
+
         case N_FN:
             analyze_fn(A, e->as.fnExpr.fn);
             e->t = fn_type(e->as.fnExpr.fn);
@@ -3223,9 +3243,18 @@ static Node *analyze_expr(Analyzer *A, Node *e) {
 // It is flow-sensitive (branches join, loops are conservative) and tracks
 // variables, not objects: an alias made before a free is not followed.
 
+// What is known about a variable that has held a manual buffer: it still owns
+// one, it was freed, or its ownership was moved elsewhere. `shared`/`mut`
+// count live borrows of that owner; `sticky` marks a borrow stored in a
+// variable, which lives to the end of the block instead of the statement.
+enum { OWN_NONE, OWN_LIVE, OWN_FREED, OWN_MOVED };
+
 typedef struct {
     int sym;
-    bool freed;
+    int state;
+    int shared;
+    bool mut;
+    bool sticky;
 } OwnEntry;
 
 typedef struct {
@@ -3234,19 +3263,19 @@ typedef struct {
     int cap;
 } OwnState;
 
-static bool own_freed(const OwnState *st, int sym) {
+static OwnEntry *own_find(OwnState *st, int sym) {
     for (int i = 0; i < st->len; i++)
-        if (st->items[i].sym == sym) return st->items[i].freed;
-    return false;
+        if (st->items[i].sym == sym) return &st->items[i];
+    return NULL;
 }
 
-static void own_set(OwnState *st, int sym, bool freed) {
-    for (int i = 0; i < st->len; i++) {
-        if (st->items[i].sym == sym) {
-            st->items[i].freed = freed;
-            return;
-        }
-    }
+static const OwnEntry *own_find_c(const OwnState *st, int sym) {
+    for (int i = 0; i < st->len; i++)
+        if (st->items[i].sym == sym) return &st->items[i];
+    return NULL;
+}
+
+static OwnEntry *own_add(OwnState *st, int sym) {
     if (st->len == st->cap) {
         int old = st->cap;
         st->cap = old ? old * 2 : 8;
@@ -3254,70 +3283,270 @@ static void own_set(OwnState *st, int sym, bool freed) {
             st->items, sizeof(OwnEntry) * (size_t)old,
             sizeof(OwnEntry) * (size_t)st->cap);
     }
-    st->items[st->len].sym = sym;
-    st->items[st->len].freed = freed;
-    st->len++;
+    OwnEntry *e = &st->items[st->len++];
+    memset(e, 0, sizeof *e);
+    e->sym = sym;
+    e->state = OWN_NONE;
+    return e;
+}
+
+static int own_state(const OwnState *st, int sym) {
+    const OwnEntry *e = own_find_c(st, sym);
+    return e ? e->state : OWN_NONE;
+}
+
+static void own_set(OwnState *st, int sym, int state) {
+    OwnEntry *e = own_find(st, sym);
+    if (!e) e = own_add(st, sym);
+    e->state = state;
+}
+
+// A borrow of an owner: shared (counted) or exclusive (`mut`).
+static void own_borrow(OwnState *st, int sym, bool mut, bool sticky) {
+    OwnEntry *e = own_find(st, sym);
+    if (!e) e = own_add(st, sym);
+    if (mut)
+        e->mut = true;
+    else
+        e->shared++;
+    if (sticky) e->sticky = true;
 }
 
 static OwnState own_copy(const OwnState *src) {
     OwnState out = {NULL, 0, 0};
-    for (int i = 0; i < src->len; i++)
-        own_set(&out, src->items[i].sym, src->items[i].freed);
-    return out;
-}
-
-// After a branch: a variable counts as freed only when every path freed it.
-static OwnState own_join(const OwnState *a, const OwnState *b) {
-    OwnState out = {NULL, 0, 0};
-    for (int i = 0; i < a->len; i++)
-        own_set(&out, a->items[i].sym,
-                a->items[i].freed && own_freed(b, a->items[i].sym));
-    for (int i = 0; i < b->len; i++) {
-        if (own_freed(a, b->items[i].sym)) continue;
-        own_set(&out, b->items[i].sym, false);
+    for (int i = 0; i < src->len; i++) {
+        OwnEntry *e = own_add(&out, src->items[i].sym);
+        *e = src->items[i];
     }
     return out;
 }
 
+// After a branch a variable keeps a state only when every path agrees on it.
+// Disagreement (freed on one path, live on another) is unknown, which is
+// conservative: a later use is not reported, and the runtime still checks it.
+// Borrows take the union: if any path may still hold one, it is live.
+static OwnState own_join(const OwnState *a, const OwnState *b) {
+    OwnState out = {NULL, 0, 0};
+    for (int i = 0; i < a->len; i++) {
+        const OwnEntry *ea = &a->items[i];
+        const OwnEntry *eb = own_find_c(b, ea->sym);
+        int state = eb && eb->state == ea->state ? ea->state : OWN_NONE;
+        int shared = eb && eb->shared > ea->shared ? eb->shared : ea->shared;
+        bool mut = ea->mut || (eb && eb->mut);
+        bool sticky = ea->sticky || (eb && eb->sticky);
+        if (state == OWN_NONE && !shared && !mut) continue;
+        OwnEntry *e = own_add(&out, ea->sym);
+        e->state = state;
+        e->shared = shared;
+        e->mut = mut;
+        e->sticky = sticky;
+    }
+    for (int i = 0; i < b->len; i++) {
+        if (own_find_c(a, b->items[i].sym)) continue;
+        const OwnEntry *eb = &b->items[i];
+        if (eb->state == OWN_NONE && !eb->shared && !eb->mut) continue;
+        *own_add(&out, eb->sym) = *eb;
+    }
+    return out;
+}
+
+// Temporary borrows end with their statement; stored ones live to the end of
+// the block.
+static void own_release_temporaries(OwnState *st) {
+    for (int i = 0; i < st->len; i++) {
+        if (st->items[i].sticky) continue;
+        st->items[i].shared = 0;
+        st->items[i].mut = false;
+    }
+}
+
+// At the end of a block every borrow made in it ends. Restore the borrow
+// fields of the block's entry state, keeping the ownership states reached
+// inside.
+static void own_restore_borrows(OwnState *st, const OwnState *saved) {
+    for (int i = 0; i < st->len; i++) {
+        OwnEntry *e = &st->items[i];
+        const OwnEntry *s = own_find_c(saved, e->sym);
+        e->shared = s ? s->shared : 0;
+        e->mut = s ? s->mut : false;
+        e->sticky = s ? s->sticky : false;
+    }
+    for (int i = 0; i < saved->len; i++) {
+        if (own_find_c(st, saved->items[i].sym)) continue;
+        OwnEntry *e = own_add(st, saved->items[i].sym);
+        e->shared = saved->items[i].shared;
+        e->mut = saved->items[i].mut;
+        e->sticky = saved->items[i].sticky;
+    }
+}
+
+// A plain read of an owner conflicts with an exclusive borrow.
+static void own_check_access(OwnState *st, Node *e) {
+    if (!e || e->kind != N_NAME || !e->as.name.sym) return;
+    const OwnEntry *ent = own_find_c(st, e->as.name.sym->id);
+    if (ent && ent->mut)
+        compile_error(e->line, e->col,
+                      "Cannot use '%s': it is mutably borrowed", e->as.name.value);
+}
+
+// Moving or freeing an owner conflicts with any live borrow.
+static void own_check_no_borrow(OwnState *st, Node *e, const char *what) {
+    if (!e || e->kind != N_NAME || !e->as.name.sym) return;
+    const OwnEntry *ent = own_find_c(st, e->as.name.sym->id);
+    if (ent && (ent->shared || ent->mut))
+        compile_error(e->line, e->col, "Cannot %s '%s': it is borrowed", what,
+                      e->as.name.value);
+}
+
+// An exclusive borrow needs the owner to be completely unborrowed.
+static void own_check_can_borrow_mut(OwnState *st, Node *e) {
+    if (!e || e->kind != N_NAME || !e->as.name.sym) return;
+    const OwnEntry *ent = own_find_c(st, e->as.name.sym->id);
+    if (ent && (ent->shared || ent->mut))
+        compile_error(e->line, e->col,
+                      "Cannot borrow '%s' mutably: it is already borrowed",
+                      e->as.name.value);
+}
+
+// A borrow stored in a variable lives to the end of the block.
+static void own_make_sticky(OwnState *st, int sym) {
+    OwnEntry *e = own_find(st, sym);
+    if (e) e->sticky = true;
+}
+
 static void own_check_fn(FnNode *fn);
 static void own_check_class(ClassDecl *cls);
+static void own_stmt(OwnState *st, Node *s);
+
+// Deferred statements run at the end of their block, so replay them there in
+// reverse registration order against the state the block exits with.
+static void own_apply_defers(OwnState *st, NodeVec *defers) {
+    for (int i = defers->len - 1; i >= 0; i--)
+        own_stmt(st, defers->data[i]);
+}
+
+// Storing a value into a variable: a live buffer moves (the target becomes
+// the owner and the source is unusable), a fresh allocation is owned by the
+// target, anything else leaves the target untracked.
+static void own_assign(OwnState *st, int target, Node *value) {
+    if (value && value->kind == N_BORROW && value->as.borrow.expr->kind == N_NAME &&
+        value->as.borrow.expr->as.name.sym) {
+        // The borrow own_expr(value) just recorded is now held by a variable.
+        own_make_sticky(st, value->as.borrow.expr->as.name.sym->id);
+        own_set(st, target, OWN_NONE);
+        return;
+    }
+    if (value && value->kind == N_NAME && value->as.name.sym &&
+        own_state(st, value->as.name.sym->id) == OWN_LIVE) {
+        own_set(st, value->as.name.sym->id, OWN_MOVED);
+        own_set(st, target, OWN_LIVE);
+        return;
+    }
+    if (value && value->kind == N_CALL &&
+        value->as.call.methodId == CG_M_MEM_ALLOC) {
+        own_set(st, target, OWN_LIVE);
+        return;
+    }
+    own_set(st, target, OWN_NONE);
+}
+
+// Passing a buffer to a Tandem function transfers ownership unless it is
+// passed as a borrow: the callee may keep or free an owned argument.
+static void own_move(OwnState *st, Node *value) {
+    if (!value || value->kind != N_NAME || !value->as.name.sym) return;
+    own_check_no_borrow(st, value, "move");
+    if (own_state(st, value->as.name.sym->id) == OWN_LIVE)
+        own_set(st, value->as.name.sym->id, OWN_MOVED);
+}
+
+// The memory builtins borrow their buffer: read/size/readString shared,
+// write/writeString exclusive. An explicit borrow argument already carries
+// its own kind.
+static void own_implicit_borrow(OwnState *st, Node *arg, bool mut) {
+    if (!arg) return;
+    if (arg->kind == N_BORROW) {
+        if (mut && !arg->as.borrow.mutable)
+            own_check_can_borrow_mut(st, arg->as.borrow.expr);
+        return;
+    }
+    if (arg->kind != N_NAME || !arg->as.name.sym) return;
+    if (mut) {
+        own_check_can_borrow_mut(st, arg);
+        own_borrow(st, arg->as.name.sym->id, true, false);
+    } else {
+        own_borrow(st, arg->as.name.sym->id, false, false);
+    }
+}
 
 static void own_expr(OwnState *st, Node *e) {
     if (!e) return;
     switch (e->kind) {
-        case N_NAME:
-            if (e->as.name.sym && own_freed(st, e->as.name.sym->id))
+        case N_NAME: {
+            if (!e->as.name.sym) return;
+            int state = own_state(st, e->as.name.sym->id);
+            if (state == OWN_FREED)
                 compile_error(e->line, e->col,
                               "Use after free: '%s' has already been freed",
                               e->as.name.value);
+            if (state == OWN_MOVED)
+                compile_error(e->line, e->col,
+                              "Use after move: '%s' has already been moved",
+                              e->as.name.value);
+            own_check_access(st, e);
             return;
+        }
         case N_CALL: {
             if (e->as.call.methodId == CG_M_MEM_FREE && e->as.call.args.len == 1 &&
                 e->as.call.args.data[0]->kind == N_NAME) {
                 Node *arg = e->as.call.args.data[0];
                 Sym *sym = arg->as.name.sym;
                 if (sym) {
-                    if (own_freed(st, sym->id))
+                    own_check_no_borrow(st, arg, "free");
+                    int state = own_state(st, sym->id);
+                    if (state == OWN_FREED)
                         compile_error(arg->line, arg->col,
                                       "Double free: '%s' has already been freed",
                                       arg->as.name.value);
-                    own_set(st, sym->id, true);
+                    if (state == OWN_MOVED)
+                        compile_error(arg->line, arg->col,
+                                      "Use after move: '%s' has already been moved",
+                                      arg->as.name.value);
+                    own_set(st, sym->id, OWN_FREED);
                 }
                 return;
             }
             own_expr(st, e->as.call.callee);
-            for (int i = 0; i < e->as.call.args.len; i++)
-                own_expr(st, e->as.call.args.data[i]);
+            // A direct Tandem call takes ownership of its arguments; builtins
+            // and host methods only borrow (memory.read, println, ...).
+            bool moves = e->as.call.target && e->as.call.methodId == 0 &&
+                         e->as.call.builtinId == 0;
+            for (int i = 0; i < e->as.call.args.len; i++) {
+                Node *arg = e->as.call.args.data[i];
+                own_expr(st, arg);
+                if (i == 0) {
+                    int id = e->as.call.methodId;
+                    if (id == CG_M_MEM_READ || id == CG_M_MEM_READ_STRING ||
+                        id == CG_M_MEM_SIZE)
+                        own_implicit_borrow(st, arg, false);
+                    else if (id == CG_M_MEM_WRITE || id == CG_M_MEM_WRITE_STRING)
+                        own_implicit_borrow(st, arg, true);
+                }
+                if (moves) own_move(st, arg);
+            }
             return;
         }
         case N_ASSIGN: {
             Node *target = e->as.assign.target;
             if (e->as.assign.op != OP_ASSIGN) own_expr(st, target);
             own_expr(st, e->as.assign.value);
-            if (target->kind == N_NAME && target->as.name.sym)
-                own_set(st, target->as.name.sym->id, false); // fresh value
-            else if (e->as.assign.op == OP_ASSIGN)
+            if (target->kind == N_NAME && target->as.name.sym) {
+                if (e->as.assign.op == OP_ASSIGN)
+                    own_assign(st, target->as.name.sym->id, e->as.assign.value);
+                else
+                    own_set(st, target->as.name.sym->id, OWN_NONE);
+            } else if (e->as.assign.op == OP_ASSIGN) {
                 own_expr(st, target);
+            }
             return;
         }
         case N_FN:
@@ -3336,6 +3565,21 @@ static void own_expr(OwnState *st, Node *e) {
                 own_expr(st, e->as.templateLit.parts.data[i]);
             return;
         case N_SPREAD: own_expr(st, e->as.spread.arg); return;
+        // A borrow reads the buffer but does not take ownership.
+        case N_BORROW: {
+            Node *inner = e->as.borrow.expr;
+            own_expr(st, inner);
+            if (inner->kind == N_NAME && inner->as.name.sym) {
+                int sym = inner->as.name.sym->id;
+                if (e->as.borrow.mutable) {
+                    own_check_can_borrow_mut(st, inner);
+                    own_borrow(st, sym, true, false);
+                } else {
+                    own_borrow(st, sym, false, false);
+                }
+            }
+            return;
+        }
         case N_MEMBER: own_expr(st, e->as.member.object); return;
         case N_INDEX:
             own_expr(st, e->as.index.object);
@@ -3380,14 +3624,39 @@ static void own_expr(OwnState *st, Node *e) {
 static void own_stmt(OwnState *st, Node *s) {
     if (!s) return;
     switch (s->kind) {
-        case N_BLOCK:
-            for (int i = 0; i < s->as.block.items.len; i++)
-                own_stmt(st, s->as.block.items.data[i]);
+        case N_BLOCK: {
+            OwnState saved = own_copy(st);
+            NodeVec defers = {NULL, 0, 0};
+            for (int i = 0; i < s->as.block.items.len; i++) {
+                Node *item = s->as.block.items.data[i];
+                if (item->kind == N_DEFER) {
+                    vec_push(defers, item->as.deferStmt.body);
+                    continue;
+                }
+                own_stmt(st, item);
+                own_release_temporaries(st);
+            }
+            // Borrows made in this block end here; deferred bodies run after.
+            own_restore_borrows(st, &saved);
+            own_apply_defers(st, &defers);
+            own_restore_borrows(st, &saved);
+            return;
+        }
+        case N_DEFER:
+            // A braceless body is its own scope: the statement runs right
+            // after it, so apply it now. Inside a block, N_BLOCK collects it
+            // and runs it at the block's exit instead.
+            own_stmt(st, s->as.deferStmt.body);
             return;
         case N_EXPR_STMT: own_expr(st, s->as.exprStmt.expr); return;
         case N_DECL:
             own_expr(st, s->as.decl.init);
-            if (s->as.decl.sym) own_set(st, s->as.decl.sym->id, false);
+            if (s->as.decl.sym) {
+                if (s->as.decl.init)
+                    own_assign(st, s->as.decl.sym->id, s->as.decl.init);
+                else
+                    own_set(st, s->as.decl.sym->id, OWN_NONE);
+            }
             return;
         case N_FN_DECL: own_check_fn(s->as.fnDecl.fn); return;
         case N_CLASS_DECL: own_check_class(s->as.classDecl.cls); return;
@@ -3429,12 +3698,15 @@ static void own_stmt(OwnState *st, Node *s) {
             own_expr(st, s->as.forOf.iter);
             OwnState saved = own_copy(st);
             OwnState body = own_copy(st);
-            if (s->as.forOf.sym) own_set(&body, s->as.forOf.sym->id, false);
+            if (s->as.forOf.sym) own_set(&body, s->as.forOf.sym->id, OWN_NONE);
             own_stmt(&body, s->as.forOf.body);
             *st = saved;
             return;
         }
-        case N_RETURN: own_expr(st, s->as.ret.arg); return;
+        case N_RETURN:
+            own_expr(st, s->as.ret.arg);
+            own_move(st, s->as.ret.arg);
+            return;
         case N_THROW: own_expr(st, s->as.throwStmt.arg); return;
         case N_TRY: {
             OwnState base = own_copy(st);
@@ -3457,10 +3729,9 @@ static void own_check_fn(FnNode *fn) {
     OwnState st = {NULL, 0, 0};
     for (int i = 0; i < fn->params.len; i++) {
         if (fn->params.data[i]->sym)
-            own_set(&st, fn->params.data[i]->sym->id, false);
+            own_set(&st, fn->params.data[i]->sym->id, OWN_NONE);
     }
-    for (int i = 0; i < fn->body->as.block.items.len; i++)
-        own_stmt(&st, fn->body->as.block.items.data[i]);
+    own_stmt(&st, fn->body);
 }
 
 static void own_check_fn_once(FnNode *fn, IntMap *seen) {
@@ -3561,7 +3832,11 @@ void analyze(Program *prog, Analyzed *out) {
         Module *m = prog->modules.data[i];
         g_err_file = m->path;
         OwnState st = {NULL, 0, 0};
-        for (int j = 0; j < m->body.len; j++) own_stmt(&st, m->body.data[j]);
+        Node body;
+        memset(&body, 0, sizeof body);
+        body.kind = N_BLOCK;
+        body.as.block.items = m->body;
+        own_stmt(&st, &body);
     }
 
     out->prog = prog;

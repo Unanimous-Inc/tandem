@@ -1,0 +1,5 @@
+//! expect: mutably borrowed
+const a = memory.alloc(8);
+const x = &mut a;
+const y = &mut a;
+memory.free(a);

@@ -1,0 +1,7 @@
+//! expect: Use after free
+// A buffer freed by a defer when its block exits is dead afterwards.
+const buf = memory.alloc(8);
+{
+  defer memory.free(buf);
+}
+memory.read(buf, 0);

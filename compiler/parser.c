@@ -2,7 +2,7 @@
 //
 // Statements end with ';'. Expression precedence, loosest first:
 //   assignment (right) < ternary < || < && < equality < relational
-//   < additive < multiplicative < unary < postfix < primary
+//   < shift < additive < multiplicative < unary < postfix < primary
 
 #include "ast.h"
 
@@ -323,6 +323,25 @@ static Node *parse_try(Parser *p) {
     return n;
 }
 
+// `defer { ... }` or `defer expr;`: the statement runs when its block exits.
+// `defer` is contextual, like the class modifiers: it is a statement only at
+// the start of a statement.
+static Node *parse_defer(Parser *p) {
+    const Token *t = cur(p, 0);
+    p->i++;
+    Node *n = node(p, N_DEFER, t);
+    if (at_punc(p, "{")) {
+        n->as.deferStmt.body = parse_block(p);
+    } else {
+        Node *expr = parse_expression(p);
+        expect_semi(p, "'defer'");
+        Node *st = node(p, N_EXPR_STMT, t);
+        st->as.exprStmt.expr = expr;
+        n->as.deferStmt.body = st;
+    }
+    return n;
+}
+
 static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
     const Token *t = cur(p, 0);
     bool is_async = accept(p, TOK_KW, "async") != NULL;
@@ -436,6 +455,17 @@ static bool name_is(const char *name, const char *word) {
     return name && strcmp(name, word) == 0;
 }
 
+// Can a class member start at `offset`? Modifiers are contextual: `private`
+// is a modifier only when a member follows it, and `async` or `*` may come
+// after another modifier (`private async m()`, `static *gen()`).
+static bool member_follows(Parser *p, int offset) {
+    const Token *t = cur(p, offset);
+    if (t->type == TOK_NAME) return true;
+    if (t->type == TOK_KW && strcmp(t->text, "async") == 0) return true;
+    if (t->type == TOK_OP && strcmp(t->text, "*") == 0) return true;
+    return false;
+}
+
 static void parse_class_member(Parser *p, ClassDecl *cls) {
     const Token *t = cur(p, 0);
     bool is_static = false, is_abstract = false, is_async = false, is_gen = false;
@@ -446,37 +476,37 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
     // are contextual: they only act as modifiers when a member name follows.
     // They may appear in any order.
     for (;;) {
-        if (at_name(p, "private") && cur(p, 1)->type == TOK_NAME) {
+        if (at_name(p, "private") && member_follows(p, 1)) {
             access = ACCESS_PRIVATE;
             p->i++;
             continue;
         }
-        if (at_name(p, "public") && cur(p, 1)->type == TOK_NAME) {
+        if (at_name(p, "public") && member_follows(p, 1)) {
             access = ACCESS_PUBLIC;
             p->i++;
             continue;
         }
-        if (at_name(p, "protected") && cur(p, 1)->type == TOK_NAME) {
+        if (at_name(p, "protected") && member_follows(p, 1)) {
             access = ACCESS_PROTECTED;
             p->i++;
             continue;
         }
-        if (at_name(p, "static") && cur(p, 1)->type == TOK_NAME) {
+        if (at_name(p, "static") && member_follows(p, 1)) {
             is_static = true;
             p->i++;
             continue;
         }
-        if (at_name(p, "abstract") && cur(p, 1)->type == TOK_NAME) {
+        if (at_name(p, "abstract") && member_follows(p, 1)) {
             is_abstract = true;
             p->i++;
             continue;
         }
-        if (at_kw(p, "async") && cur(p, 1)->type == TOK_NAME) {
+        if (at_kw(p, "async") && member_follows(p, 1)) {
             is_async = true;
             p->i++;
             continue;
         }
-        if (at_op(p, "*") && cur(p, 1)->type == TOK_NAME) {
+        if (at_op(p, "*") && member_follows(p, 1)) {
             is_gen = true;
             p->i++;
             continue;
@@ -992,12 +1022,45 @@ static int binary_precedence(const Token *t, BinOp *op) {
     if (strcmp(s, ">") == 0) { *op = OP_GT; return 4; }
     if (strcmp(s, "<=") == 0) { *op = OP_LE; return 4; }
     if (strcmp(s, ">=") == 0) { *op = OP_GE; return 4; }
-    if (strcmp(s, "+") == 0) { *op = OP_ADD; return 5; }
-    if (strcmp(s, "-") == 0) { *op = OP_SUB; return 5; }
-    if (strcmp(s, "*") == 0) { *op = OP_MUL; return 6; }
-    if (strcmp(s, "/") == 0) { *op = OP_DIV; return 6; }
-    if (strcmp(s, "%") == 0) { *op = OP_MOD; return 6; }
+    if (strcmp(s, "+") == 0) { *op = OP_ADD; return 6; }
+    if (strcmp(s, "-") == 0) { *op = OP_SUB; return 6; }
+    if (strcmp(s, "*") == 0) { *op = OP_MUL; return 7; }
+    if (strcmp(s, "/") == 0) { *op = OP_DIV; return 7; }
+    if (strcmp(s, "%") == 0) { *op = OP_MOD; return 7; }
     return 0;
+}
+
+// `a << b` / `a >> b`: the lexer has no shift token, so the parser sees two
+// adjacent '<' or '>' tokens. Numbers are doubles, so a shift is arithmetic:
+// scaling by a power of two, and flooring for >>, which matches an arithmetic
+// shift of a negative integer.
+static Node *shift_expr(Parser *p, const Token *t, Node *left, Node *right,
+                        bool left_shift) {
+    Node *math = node(p, N_NAME, t);
+    math->as.name.value = arena_strdup("Math");
+    Node *pow = node(p, N_MEMBER, t);
+    pow->as.member.object = math;
+    pow->as.member.prop = arena_strdup("pow");
+    Node *two = node(p, N_NUM, t);
+    two->as.num.value = 2;
+    Node *call = node(p, N_CALL, t);
+    call->as.call.callee = pow;
+    vec_push(call->as.call.args, two);
+    vec_push(call->as.call.args, right);
+    Node *scaled = node(p, N_BINARY, t);
+    scaled->as.binary.op = left_shift ? OP_MUL : OP_DIV;
+    scaled->as.binary.left = left;
+    scaled->as.binary.right = call;
+    if (left_shift) return scaled;
+    Node *math2 = node(p, N_NAME, t);
+    math2->as.name.value = arena_strdup("Math");
+    Node *floor = node(p, N_MEMBER, t);
+    floor->as.member.object = math2;
+    floor->as.member.prop = arena_strdup("floor");
+    Node *n = node(p, N_CALL, t);
+    n->as.call.callee = floor;
+    vec_push(n->as.call.args, scaled);
+    return n;
 }
 
 static Node *parse_binary(Parser *p, int min_prec) {
@@ -1005,6 +1068,19 @@ static Node *parse_binary(Parser *p, int min_prec) {
     Node *left = parse_unary(p);
     for (;;) {
         const Token *t = cur(p, 0);
+        // Two adjacent '<' or '>' tokens are a shift; a single one is a
+        // comparison (or the start of generic arguments, handled earlier).
+        if (t->type == TOK_OP && (strcmp(t->text, "<") == 0 ||
+                                  strcmp(t->text, ">") == 0) &&
+            is_at(p, 1, TOK_OP, t->text)) {
+            const int shift_prec = 5;
+            if (shift_prec <= min_prec) break;
+            bool left_shift = t->text[0] == '<';
+            p->i += 2;
+            Node *right = parse_binary(p, shift_prec);
+            left = shift_expr(p, t, left, right, left_shift);
+            continue;
+        }
         BinOp op = OP_ASSIGN;
         int prec = binary_precedence(t, &op);
         if (!prec || prec <= min_prec) break;
@@ -1057,6 +1133,18 @@ static bool is_yield_stop(const Token *t) {
 
 static Node *parse_unary_inner(Parser *p) {
     const Token *t = cur(p, 0);
+    if (at_op(p, "&")) {
+        // A borrow: the value is passed on, ownership stays with the source.
+        // `&mut` asks for exclusive access instead of shared.
+        p->i++;
+        bool mut = at_name(p, "mut");
+        if (mut) p->i++;
+        Node *arg = parse_unary(p);
+        Node *n = node(p, N_BORROW, t);
+        n->as.borrow.expr = arg;
+        n->as.borrow.mutable = mut;
+        return n;
+    }
     if (at_op(p, "!") || at_op(p, "-") || at_op(p, "++") || at_op(p, "--") ||
         at_kw(p, "typeof")) {
         p->i++;
@@ -1622,6 +1710,7 @@ static Node *parse_statement_inner(Parser *p) {
     if (at_kw(p, "return")) return parse_return(p);
     if (at_kw(p, "throw")) return parse_throw(p);
     if (at_kw(p, "try")) return parse_try(p);
+    if (at_name(p, "defer")) return parse_defer(p);
     if (at_kw(p, "break")) {
         p->i++;
         expect_semi(p, "'break'");

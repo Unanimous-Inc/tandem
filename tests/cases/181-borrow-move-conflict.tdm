@@ -1,0 +1,4 @@
+//! expect: Cannot move 'a': it is borrowed
+fn two(x: any, y: any): void { }
+const a = memory.alloc(8);
+two(&a, a);

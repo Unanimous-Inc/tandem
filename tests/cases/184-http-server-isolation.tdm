@@ -1,0 +1,35 @@
+// A malformed request drops that connection; the server keeps serving.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => "never");
+  http.serveOnce(srv, (req) => "alive");
+}
+const task = serve();
+
+fn readAll(fd: number): string {
+  let out = "";
+  let chunk = net.recv(fd);
+  while (chunk !== "") {
+    out += chunk;
+    chunk = net.recv(fd);
+  }
+  return out;
+}
+
+const c1 = net.connect("127.0.0.1", port);
+net.setTimeout(c1, 5000);
+net.send(c1, "GARBAGE\r\n\r\n");
+assert(readAll(c1) === "");
+net.close(c1);
+
+const c2 = net.connect("127.0.0.1", port);
+net.setTimeout(c2, 5000);
+net.send(c2, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+assert(readAll(c2).includes("alive"));
+net.close(c2);
+
+await task;
+net.close(srv);
+println("server isolation ok");

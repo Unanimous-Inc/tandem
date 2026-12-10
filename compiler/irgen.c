@@ -386,6 +386,7 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name);
 static Val emit_expr(IRGen *g, FnEmitter *f, Node *e);
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
+static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
 static char *emit_cond(IRGen *g, FnEmitter *f, Node *e);
 static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v);
@@ -538,6 +539,7 @@ static void mark_string_appends(Node *n) {
             break;
         case N_RETURN: mark_string_appends(n->as.ret.arg); break;
         case N_THROW: mark_string_appends(n->as.throwStmt.arg); break;
+        case N_DEFER: mark_string_appends(n->as.deferStmt.body); break;
         case N_TRY:
             mark_string_appends(n->as.tryStmt.body);
             mark_string_appends(n->as.tryStmt.handler);
@@ -572,6 +574,7 @@ static void mark_string_appends(Node *n) {
             mark_string_appends(n->as.index.index);
             break;
         case N_SPREAD: mark_string_appends(n->as.spread.arg); break;
+        case N_BORROW: mark_string_appends(n->as.borrow.expr); break;
         case N_TEMPLATE: mark_string_appends_vec(&n->as.templateLit.parts); break;
         case N_OBJECT: mark_string_appends_vec(&n->as.objectLit.values); break;
         case N_NEW: mark_string_appends_vec(&n->as.newExpr.args); break;
@@ -800,17 +803,21 @@ static void bind_params(IRGen *g, FnEmitter *f, FnNode *fn) {
         } else if (p->def) {
             char *def_label = label(f, "def");
             char *join = label(f, "join");
+            // The parameter's entry check may already have split the entry
+            // block, so the branch comes from the current block, not entry.
+            char *from = f->current;
             char *is_undef = tmp(f);
             emit(f, "%s = icmp eq i64 %s, %s", is_undef, arg, u64s(V_UNDEF));
             cond_br(f, is_undef, def_label, join);
             label_line(f, def_label);
             Val dv = emit_expr(g, f, p->def);
             char *boxed = box(f, dv);
+            char *def_end = f->current;
             br(f, join);
             label_line(f, join);
             char *phi = tmp(f);
-            emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, arg, f->entryBlock,
-                 boxed, def_label);
+            emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, arg, from,
+                 boxed, def_end);
             arg = phi;
         }
 
@@ -1052,6 +1059,51 @@ static void emit_class(IRGen *g, FnEmitter *f, ClassDecl *cls) {
 
 // ---- statements ----------------------------------------------------------
 
+// A node the parser never made: code generation builds the try/finally that a
+// defer lowers to, carrying only the fields it reads.
+static Node *synth_stmt(FnEmitter *f, NodeKind kind, const Node *at) {
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->kind = kind;
+    n->line = at->line;
+    n->col = at->col;
+    n->mod = f->fn->mod;
+    return n;
+}
+
+// A defer protects the rest of its block: emit that rest as the try body and
+// the deferred statement as the finalizer. Every exit path already runs a
+// finally, and nested defers nest, giving reverse registration order.
+static void emit_defer(IRGen *g, FnEmitter *f, NodeVec *body, int at) {
+    Node *defer = body->data[at];
+    Node *rest = synth_stmt(f, N_BLOCK, defer);
+    for (int i = at + 1; i < body->len; i++) {
+        NodeKind kind = body->data[i]->kind;
+        // Hoisted declarations were already emitted for the whole block.
+        if (kind == N_FN_DECL || kind == N_CLASS_DECL || kind == N_IFACE_DECL)
+            continue;
+        vec_push(rest->as.block.items, body->data[i]);
+    }
+    Node *n = synth_stmt(f, N_TRY, defer);
+    n->as.tryStmt.body = rest;
+    n->as.tryStmt.finalizer = defer->as.deferStmt.body;
+    emit_try(g, f, n);
+}
+
+static void emit_stmts_range(IRGen *g, FnEmitter *f, NodeVec *body, int start) {
+    for (int i = start; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind == N_FN_DECL || st->kind == N_CLASS_DECL ||
+            st->kind == N_IFACE_DECL)
+            continue;
+        if (st->kind == N_DEFER) {
+            if (!f->terminated) emit_defer(g, f, body, i);
+            return;
+        }
+        emit_stmt(g, f, st);
+    }
+}
+
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body) {
     // Storage for declarations, then hoisted closures and classes, then the
     // statements.
@@ -1075,13 +1127,7 @@ static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body) {
         Node *st = body->data[i];
         if (st->kind == N_CLASS_DECL) emit_class(g, f, st->as.classDecl.cls);
     }
-    for (int i = 0; i < body->len; i++) {
-        Node *st = body->data[i];
-        if (st->kind == N_FN_DECL || st->kind == N_CLASS_DECL ||
-            st->kind == N_IFACE_DECL)
-            continue;
-        emit_stmt(g, f, st);
-    }
+    emit_stmts_range(g, f, body, 0);
 }
 
 // `for await (const x of expr)`: every step is a promise, awaited. An async
@@ -1692,6 +1738,11 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
         case N_TRY:
             emit_try(g, f, st);
             return;
+        case N_DEFER:
+            // A braceless body is its own scope; emit_stmts_range handles a
+            // defer that is a direct child of a block.
+            emit_stmt(g, f, st->as.deferStmt.body);
+            return;
         default:
             return;
     }
@@ -1830,6 +1881,18 @@ static void type_error(IRGen *g, FnEmitter *f, Node *e, const char *boxed) {
          msg_const(g, e->as.check.what), boxed, index, e->line, e->col);
 }
 
+// A union's member references are stored as one contiguous block, so every
+// member must already be in the table when the union is interned; otherwise
+// interning a missing member appends its node inside that block. Intern the
+// members first, deepest first.
+static void intern_union_members(AnnTable *t, TypeAnn *ann) {
+    if (!ann || ann->kind != ANN_UNION) return;
+    for (int i = 0; i < ann->as.uni.n; i++)
+        intern_union_members(t, ann->as.uni.options[i]);
+    for (int i = 0; i < ann->as.uni.n; i++)
+        ann_table_intern(t, ann->as.uni.options[i]);
+}
+
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
     TypeAnn *ann = e->as.check.ann;
     if (ann->kind == ANN_PRIM && ann->as.prim == PRIM_NUMBER) {
@@ -1849,6 +1912,7 @@ static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
         return boxed;
     }
 
+    intern_union_members(&g->a->anns, ann);
     int index = ann_table_intern(&g->a->anns, ann);
     char *ok = label(f, "chkok");
     char *bad = label(f, "chkbad");
@@ -3092,6 +3156,9 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         }
         case N_SPREAD:
             return emit_expr(g, f, e->as.spread.arg);
+        case N_BORROW:
+            // Compile-time only: the value is passed as-is.
+            return emit_expr(g, f, e->as.borrow.expr);
         case N_THIS: {
             if (e->as.thisExpr.sym) return read_sym(g, f, e->as.thisExpr.sym);
             Val out = {arena_strdup("%self"), REP_I64};

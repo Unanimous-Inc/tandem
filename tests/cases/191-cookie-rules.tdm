@@ -1,0 +1,42 @@
+// Cookie storage rules: RFC 6265 default path, Secure only over TLS, and
+// oversized fields rejected instead of truncated.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+const base = "http://127.0.0.1:" + port;
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => ({ headers: { "set-cookie": "a=1" }, body: "set" }));
+  http.serveOnce(srv, (req) => JSON.stringify(req.headers));
+  http.serveOnce(srv, (req) => JSON.stringify(req.headers));
+  http.serveOnce(srv, (req) => ({
+    headers: { "set-cookie": "s=1; Secure; Path=/" },
+    body: "secure",
+  }));
+  http.serveOnce(srv, (req) => JSON.stringify(req.headers));
+  http.serveOnce(srv, (req) => ({
+    headers: { "set-cookie": "big=" + "x".repeat(9000) + "; Path=/" },
+    body: "big",
+  }));
+  http.serveOnce(srv, (req) => JSON.stringify(req.headers));
+}
+
+const task = serve();
+const jar = {};
+
+// No Path attribute: the default path is the directory of the request.
+http.get(base + "/app/page", undefined, { jar });
+assert(jar["a@127.0.0.1/app"] !== undefined);
+assert(http.get(base + "/app/other", undefined, { jar }).body.includes("a=1"));
+assert(!http.get(base + "/other", undefined, { jar }).body.includes("a=1"));
+
+// A Secure cookie cannot be created over plaintext.
+http.get(base + "/secure-set", undefined, { jar });
+assert(!http.get(base + "/secure-check", undefined, { jar }).body.includes("s=1"));
+
+// A field that does not fit is dropped, not truncated.
+http.get(base + "/big-set", undefined, { jar });
+assert(!http.get(base + "/big-check", undefined, { jar }).body.includes("big="));
+
+await task;
+net.close(srv);
+println("cookie rules ok");

@@ -52,7 +52,7 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
-make test        # 161 checks: what must work and what must fail
+make test        # 193 checks: what must work and what must fail
 make examples    # all eleven example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -115,6 +115,9 @@ errors at compile time; whatever it cannot prove is checked at run time, at the
 point where a value is bound: `let`/`const`, parameters, returns, assignment to
 a typed variable, assignment to a typed array element, assignment to a typed
 field, and calls through a function-typed variable.
+
+`<<` and `>>` scale by a power of two: `1 << 4` is 16. Numbers are doubles, so a
+shift is arithmetic (and `>>` floors) rather than a 32-bit bitwise operation.
 
 ### Functions
 
@@ -181,6 +184,31 @@ try { risky(); } catch { println("no parameter needed"); }
 and `continue`; a `return` or `throw` inside `finally` overrides whatever
 was leaving. Runtime type errors (wrong operand types, bad indexes) are not
 catchable exceptions: they stop the program, as before.
+
+### Defer
+
+`defer` registers a statement to run when its block exits, on every exit path:
+falling off the end, `return`, `break`, `continue`, and exception unwinding. It
+is `defer { ... }` or `defer expr;`, and deferred statements run in reverse
+order of registration.
+
+```tandem
+fn read(path: string): string {
+  const buf = memory.alloc(4096);
+  defer memory.free(buf);          // runs on return, throw, or normal exit
+  return memory.readString(buf, 0, 16);
+}
+```
+
+The scope is the block that directly contains the `defer`, so one inside a loop
+body runs at the end of each iteration. A `defer` runs only if its statement was
+reached. A `return`, `throw`, `break` or `continue` inside a deferred statement
+overrides the exit in flight, exactly like `finally`.
+
+The ownership checker understands deferred frees: a buffer freed by a `defer`
+is still usable for the rest of the block, is considered freed after it, and a
+free that happens twice (explicitly and by a defer, or by two defers) is a
+compile-time error where the paths prove it.
 
 ### Template literals
 
@@ -407,6 +435,24 @@ diagnostics are possible (24 bytes per freed block). Managed values and manual
 buffers are ordinary Tandem values and mix freely; manual buffers are never
 collected by the GC.
 
+A manual buffer has a single owner. Storing it into another variable, passing
+it to a Tandem function, or returning it moves it, and the source cannot be
+used (or freed) afterwards: `Use after move`. Builtins and host methods such as
+`memory.read` and `println` only borrow. The same flow-sensitive pass tracks
+this, so a conditional move is only certain when every path moved it, and
+re-assignment re-owns. Move checking is compile-time and conservative; the
+run-time checks still guard actual frees.
+
+`&expr` is an explicit shared borrow: `inspect(&buf)` passes the buffer
+without moving it, so the caller keeps ownership. `&mut expr` is an exclusive
+borrow. Shared borrows may coexist; an exclusive one requires no other borrow,
+and moving or freeing an owner while it is borrowed is an error. The `memory`
+builtins borrow implicitly (`read`/`size` shared, `write` exclusive). Temporary
+borrows end with their statement, stored ones with their block. Borrowing a
+moved or freed buffer is an error. Lifetimes are lexical and not yet part of
+function signatures; the remaining work is sketched in
+[`docs/borrow-checking.md`](docs/borrow-checking.md).
+
 ### Networking
 
 TCP sockets and HTTP are built in. A socket is an ordinary number (a file
@@ -432,7 +478,12 @@ connected UDP socket uses plain `net.send` / `net.recv`.
 Sockets are non-blocking and integrated with the coroutine scheduler: an
 operation that cannot proceed yet parks its coroutine and the event loop
 polls, so a server and a client can run in the same program while `delay` and
-other timers keep working. `http` builds on them:
+other timers keep working. Connections have a 30-second default timeout for
+each read or write that makes no progress; `net.setTimeout(fd, ms)` overrides
+it and `0` waits forever (an explicit timeout still raises when it expires). A
+peer that resets the connection, times out, sends a malformed request or fails
+the TLS handshake closes only that connection; the serving coroutine keeps
+going. `http` builds on them:
 
 ```tandem
 // Serve two requests, in a coroutine, while the client runs below.
@@ -493,9 +544,10 @@ decoder.
 
 HTTP/2 is negotiated with ALPN `"h2"` and falls back to HTTP/1.1 when the
 server picks another protocol; the server speaks h2 when its ALPN list
-selects it and serves many streams over one connection. `http.get` uses one
-connection per request, and for explicit multiplexed sessions there is the
-`h2` host object:
+selects it and serves many streams over one connection. Plain-HTTP requests
+reuse a pooled keep-alive connection when the server allows it; HTTPS keeps a
+cached TLS context but still opens one connection per request, and for
+explicit multiplexed sessions there is the `h2` host object:
 
 ```tandem
 const session = h2.connect("https://example.com");
@@ -513,6 +565,13 @@ response (as `{ stream, status, statusText, headers, body }`), waiting for a
 specific stream when an id is given; `h2.close(session)` sends GOAWAY.
 Sessions are used by one coroutine at a time. Server push is not
 implemented: it is deprecated in Node and was removed from browsers.
+
+Untrusted HTTP input is bounded. HTTP/1 caps a line at 64 KiB, the header block
+at 256 KiB and a body at 64 MiB; HTTP/2 caps a frame at the advertised 16 KiB, a
+header block and decoded header list at 64 KiB, the HPACK dynamic table at the
+advertised 4 KiB, 100 concurrent streams and a stream body at 64 MiB. An
+over-long line or header block drops the connection; an oversized body stops
+the program with `http: body too large` or `http2: body too large`.
 
 `https://` URLs are supported by the client: the peer certificate is
 verified against the system trust store and checked against the host name.
@@ -688,7 +747,8 @@ another module lives in a global cell, so every module sees the same variable.
 **Threads.** A running Tandem program has one event-loop thread and never runs
 Tandem code on another: the allocator and collector are not thread-safe, and
 coroutines are cooperative. Blocking native calls that would otherwise freeze
-every timer and socket -- today `getaddrinfo` behind name resolution -- run on
+every timer and socket -- `getaddrinfo` and `res_query` behind name
+resolution -- run on
 a small adaptive pthread pool instead. The pool starts lazily with one worker,
 grows while the queue is non-empty and every worker is busy (up to `2*ncpu`
 for blocking work, `max(1, ncpu-1)` for CPU work), and idle workers retire
