@@ -1488,8 +1488,13 @@ static void analyze_class(Analyzer *A, ClassDecl *c) {
     for (int i = 0; i < c->statics.len; i++) c->statics.data[i]->index = i;
     c->ty = ty_class(c);
 
-    for (int i = 0; i < c->methods.len; i++) analyze_fn(A, c->methods.data[i]);
+    // The constructor first: a method may write `new C()`, and that reads
+    // ctorFn->info. With `analyzed` already true, the class analysis cannot
+    // re-enter to finish the constructor, so it must be complete before any
+    // method body runs. This also covers the indirect case where a method
+    // calls a free function that instantiates C.
     analyze_fn(A, c->ctorFn);
+    for (int i = 0; i < c->methods.len; i++) analyze_fn(A, c->methods.data[i]);
     analyze_fn(A, c->fieldInitFn);
     if (c->statics.len) analyze_fn(A, c->staticInitFn);
 
@@ -2480,6 +2485,23 @@ static Node *analyze_member(Analyzer *A, Node *e) {
 static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spread,
                             int line, int col) {
     FnInfo *info = fn->info;
+    if (!info) {
+        // Defensive: a call reached a function whose body analysis has not
+        // started. Its syntax still gives the arity; the full type checks
+        // run once the function is analyzed.
+        int min = 0, max = fn->params.len;
+        bool rest = false;
+        for (int i = 0; i < fn->params.len; i++) {
+            Param *p = fn->params.data[i];
+            if (p->rest) rest = true;
+            else if (!p->optional && !p->def) min++;
+        }
+        if (rest) max = INT_MAX;
+        if (!has_spread && (args->len < min || args->len > max))
+            compile_error(line, col, "%s",
+                          arity_message(fn_label(fn), min, max, args->len));
+        return;
+    }
     if (has_spread) return;
     if (args->len < info->minArgs || args->len > info->maxArgs)
         compile_error(line, col, "%s", arity_message(fn_label(fn), info->minArgs,
