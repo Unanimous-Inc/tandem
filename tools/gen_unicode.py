@@ -38,6 +38,25 @@ def cat(cp):
     return unicodedata.category(chr(cp))
 
 
+# General categories used by \p{...}. One-letter names are a major class
+# (every category that starts with it), two-letter names are exact.
+CATEGORIES = ["L", "Lu", "Ll", "Lt", "Lm", "Lo", "M", "Mn", "Mc", "Me",
+              "N", "Nd", "Nl", "No", "P", "Pc", "Pd", "Ps", "Pe", "Pi",
+              "Pf", "Po", "S", "Sm", "Sc", "Sk", "So", "Z", "Zs", "Zl",
+              "Zp", "C", "Cc", "Cf", "Co", "Cs"]
+
+BINARY = {
+    "White_Space": lambda cp: cat(cp) in ("Zs", "Zl", "Zp")
+    or cp in (0x9, 0xA, 0xB, 0xC, 0xD, 0x85),
+    "Alphabetic": lambda cp: cat(cp).startswith("L") or cat(cp) == "Nl",
+    "Uppercase": lambda cp: cat(cp) == "Lu",
+    "Lowercase": lambda cp: cat(cp) == "Ll",
+    "Assigned": lambda cp: cat(cp) != "Cn",
+    "ASCII": lambda cp: cp <= 0x7F,
+    "Hex_Digit": lambda cp: chr(cp) in "0123456789abcdefABCDEF",
+}
+
+
 # Formats and separators that are Prepend, not Control.
 PREPEND = [(0x600, 0x605), (0x6DD, 0x6DD), (0x70F, 0x70F), (0x890, 0x891),
            (0x8E2, 0x8E2), (0xD4E, 0xD4E), (0x110BD, 0x110BD), (0x110CD, 0x110CD),
@@ -76,5 +95,29 @@ with open(OUT, "w") as f:
             "database.\n// Do not edit by hand.\n\n")
     f.write(table("unicode_extend_ranges", extend) + "\n\n")
     f.write(table("unicode_spacing_ranges", spacing) + "\n\n")
-    f.write(table("unicode_control_ranges", control) + "\n")
+    f.write(table("unicode_control_ranges", control) + "\n\n")
+
+    # General categories and binary properties for regular expressions.
+    registry = []
+    for code in CATEGORIES:
+        rs = ranges(lambda cp, code=code: cat(cp) == code
+                    if len(code) == 2 else cat(cp).startswith(code))
+        name = "unicode_cat_" + code
+        registry.append((code, name))
+        f.write(table(name, rs) + "\n\n")
+    for name, pred in BINARY.items():
+        tbl = "unicode_bin_" + name.replace("-", "_")
+        registry.append((name, tbl))
+        f.write(table(tbl, ranges(pred)) + "\n\n")
+
+    f.write("typedef struct {\n")
+    f.write("    const char *name;\n")
+    f.write("    const uint32_t (*ranges)[2];\n")
+    f.write("    uint32_t count;\n")
+    f.write("} UnicodePropRange;\n\n")
+    f.write("static const UnicodePropRange unicode_props[] = {\n")
+    for name, tbl in registry:
+        f.write(f'    {{"{name}", {tbl}, '
+                f'(uint32_t)(sizeof({tbl}) / sizeof({tbl}[0]))}},\n')
+    f.write("};\n")
 print(f"wrote {OUT}")

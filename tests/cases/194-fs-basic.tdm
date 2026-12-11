@@ -1,0 +1,50 @@
+// Whole-file and directory operations: the Node-shaped synchronous surface.
+const dir = fs.mkdtemp("/tmp/tandem-fs-basic-");
+const file = dir + "/a.txt";
+
+fs.writeFile(file, "hello");
+assert(fs.readFile(file) === "hello");
+fs.appendFile(file, " world");
+assert(fs.readFile(file) === "hello world");
+assert(fs.exists(file) === true);
+assert(fs.existsSync(file) === true);
+assert(fs.stat(file).size === 11);
+assert(fs.stat(file).isFile === true);
+assert(fs.stat(file).type === "file");
+
+fs.mkdir(dir + "/x/y", { recursive: true });
+fs.writeFile(dir + "/x/y/z", "z");
+const names = fs.readdir(dir + "/x/y");
+assert(names.length === 1 && names[0] === "z");
+const typed = fs.readdir(dir + "/x", { withFileTypes: true });
+assert(typed[0].name === "y" && typed[0].isDirectory === true);
+
+fs.copyFile(file, dir + "/b.txt");
+assert(fs.readFile(dir + "/b.txt") === "hello world");
+fs.rename(dir + "/b.txt", dir + "/c.txt");
+assert(fs.exists(dir + "/c.txt") === true && fs.exists(dir + "/b.txt") === false);
+
+fs.symlink(file, dir + "/link");
+assert(fs.readlink(dir + "/link") === file);
+assert(fs.lstat(dir + "/link").isSymbolicLink === true);
+assert(fs.stat(dir + "/link").isFile === true);
+assert(fs.realpath(dir + "/link") === fs.realpath(file));
+
+// cp keeps a tree, including its nested files.
+fs.mkdir(dir + "/tree/sub", { recursive: true });
+fs.writeFile(dir + "/tree/sub/f", "nested");
+fs.cp(dir + "/tree", dir + "/tree-copy", { recursive: true });
+assert(fs.readFile(dir + "/tree-copy/sub/f") === "nested");
+
+// Copying a directory into itself is refused.
+let caught = "";
+try {
+  fs.cp(dir + "/tree", dir + "/tree/sub/inner", { recursive: true });
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("EINVAL"));
+
+fs.rm(dir, { recursive: true, force: true });
+assert(fs.exists(dir) === false);
+println("fs basic ok");

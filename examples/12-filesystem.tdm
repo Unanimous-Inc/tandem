@@ -1,0 +1,30 @@
+// The fs host object: whole files, directories, metadata and descriptors.
+const dir = fs.mkdtemp("/tmp/tandem-example-");
+const log = dir + "/app.log";
+
+fs.writeFile(log, "start\n", 0o600);
+fs.appendFile(log, "working\n");
+fs.appendFile(log, "done\n");
+for (const line of fs.readFile(log).split("\n")) {
+  if (line !== "") println("log:", line);
+}
+
+fs.mkdir(dir + "/cache", { recursive: true });
+fs.writeFile(dir + "/cache/a", "a");
+fs.writeFile(dir + "/cache/b", "b");
+println("entries:", fs.readdir(dir + "/cache").join(", "));
+println("is a directory:", fs.stat(dir + "/cache").isDirectory);
+
+// Descriptors mirror C: open, write, seek, read, close.
+const fd = fs.open(log, "a");
+fs.write(fd, "closed by descriptor\n");
+fs.close(fd);
+const bytes = fs.stat(log).size;
+println("bytes:", bytes, "read back:", fs.readFile(log).length === bytes);
+
+// The promise form runs the same operation on the worker pool.
+const asyncText = await fs.readFileAsync(log);
+println("async read matches:", asyncText === fs.readFile(log));
+
+fs.rm(dir, { recursive: true, force: true });
+println("cleaned up:", fs.exists(dir) === false);

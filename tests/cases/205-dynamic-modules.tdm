@@ -1,0 +1,53 @@
+// Dynamic import(), wildcard re-exports and namespace values.
+import { A, twice, nsA, B } from "./lib/dynamic-b.tdm";
+import { A as CycleA, B as CycleB } from "./lib/star-cycle-a.tdm";
+
+// export * from: names flow through the re-exporting module.
+assert(A === 1);
+assert(twice(21) === 42);
+assert(B === 2);
+
+// export * as ns: a namespace you can use statically...
+assert(nsA.A === 1);
+assert(nsA.twice(4) === 8);
+// ...or as a value, indexed by name.
+assert(nsA["A"] === 1);
+assert(nsA["default"] === "a-default");
+
+// import() with a literal specifier.
+const lit = await import("./lib/dynamic-a.tdm");
+assert(lit.A === 1);
+assert(lit["twice"](3) === 6);
+assert(lit.default === "a-default");
+
+// import() with a run-time specifier, resolved against this file's directory.
+const spec: string = "./lib/dynamic-a.tdm";
+const mod = await import(spec);
+assert(mod.A === 1);
+assert(mod["A"] === 1);
+
+// The namespace of a module that itself re-exports.
+const bmod = await import("./lib/dynamic-b.tdm");
+assert(bmod.A === 1);
+assert(bmod.B === 2);
+assert(bmod.default === undefined);
+assert(bmod.nsA.A === 1);
+
+// An unknown module rejects the promise.
+let caught = "";
+try {
+  await import("./lib/does-not-exist.tdm");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("Cannot find module"));
+
+// Wildcard re-exports may form a cycle without looping forever.
+assert(CycleA === 1 && CycleB === 2);
+
+// Namespace re-exports may cycle too: the partially built object breaks it.
+const cyc = await import("./lib/ns-cycle-a.tdm");
+assert(cyc.A === 1);
+assert(cyc.b.B === 2);
+
+println("dynamic modules ok");

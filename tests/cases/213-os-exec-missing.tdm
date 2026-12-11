@@ -1,0 +1,3 @@
+//! expect: ENOENT
+// A missing program is reported as a spawn error.
+os.execFileSync("/definitely/not/a/program");

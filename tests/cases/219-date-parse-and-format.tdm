@@ -1,0 +1,19 @@
+// Date.parse and ISO output, plus Date.UTC.
+
+const t = Date.parse("2020-01-02T03:04:05.678Z");
+assert(t === 1577934245678);
+assert(Date.toISOString(t) === "2020-01-02T03:04:05.678Z");
+assert(Date.iso(t) === "2020-01-02T03:04:05.678Z");
+
+// Date-only and offset forms.
+assert(Date.toISOString(Date.parse("2020-01-02")) === "2020-01-02T00:00:00.000Z");
+assert(Date.parse("2020-01-02T03:04:05+02:00") === Date.parse("2020-01-02T01:04:05Z"));
+
+assert(Date.UTC(2020, 0, 2, 3, 4, 5) === Date.parse("2020-01-02T03:04:05Z"));
+assert(Date.toISOString(Date.UTC(2020, 0, 2, 3, 4, 5)) === "2020-01-02T03:04:05.000Z");
+
+// A round trip through text preserves milliseconds.
+assert(Date.parse(Date.toISOString(1234567890123)) === 1234567890123);
+assert(Date.now() > 0);
+
+println("date parse and format ok");

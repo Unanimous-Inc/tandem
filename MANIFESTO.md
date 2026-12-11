@@ -354,8 +354,14 @@ The type vocabulary: `number`, `string`, `boolean` (or `bool`), `void`,
 `null`, `undefined`, `any`, `unknown`, `T[]`, unions with `|`, function types
 (`fn`, or `(a: number) => string`), and the name of a class or interface.
 
-`<<` and `>>` scale by a power of two: `1 << 4` is 16. Numbers are doubles, so a
-shift is arithmetic (and `>>` floors) rather than a 32-bit bitwise operation.
+`<<`, `>>` and `>>>` are 32-bit bitwise shifts with C/JS semantics, and `&`,
+`|`, `^` and `~` are the bitwise operators.
+
+Regular expression literals (`/pattern/flags`) are values with `test`, `exec`,
+`match`, `matchAll`, `replace`, `split` and `toString`; the matcher supports
+classes, groups, alternation, anchors, word boundaries, quantifiers,
+backreferences, lookahead and lookbehind, and Unicode property escapes.
+Flags are `g`, `i`, `m`, `s`, `u` and `y`.
 
 ### 4.2 Functions
 
@@ -652,9 +658,28 @@ import "./lib/geometry.tdm";                       // run it for its effects
 
 export { Vec };                                    // re-export an import
 export { area } from "./lib/geometry.tdm";         // re-export from elsewhere
+export * from "./lib/geometry.tdm";                // re-export every name
+export * as geo from "./lib/geometry.tdm";         // re-export as a namespace
 export default class App { … }
 ```
 
+```tandem
+const geo = await import("./lib/geometry.tdm");   // dynamic import
+const name = "./lib/geometry.tdm";
+const same = await import(name);                   // specifier from a value
+```
+
+- `import(expr)` evaluates to a promise of the module's namespace object,
+  an ordinary object whose properties are the module's exports. A string
+  literal is resolved and compiled in like a static import. Any other
+  expression is resolved at run time, with the same path rules, against the
+  modules that are already part of the program; an unknown module rejects
+  the promise with `Cannot find module '…'`.
+- A namespace object is created once per module and its exported `let`
+  bindings stay live: writing an exported variable updates it.
+- `export * from` forwards every named export except `default`; an explicit
+  export of the same name wins. `export * as name from` exports one
+  namespace object under `name`.
 - Paths resolve against the importing file's directory; `.tdm` is added when
   the path has no extension.
 - Each module is compiled once and initialised once, in dependency order,
@@ -667,8 +692,8 @@ export default class App { … }
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
-`Promise`, `terminal`, `base64`, `crypto`, `memory`, `net` and `http` -- with
-`ws` and `h2` joining them in the networking surface.
+`Promise`, `terminal`, `base64`, `crypto`, `memory`, `net`, `http`, `fs` and
+`os` -- with `ws` and `h2` joining them in the networking surface.
 
 ```tandem
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
@@ -680,6 +705,21 @@ crypto.randomBytes(16)   // number[]; also randomHex(n), randomInt(min, max), uu
 crypto.aesEncrypt(key, iv, plaintext, aad?)        // base64 of ciphertext + tag
 crypto.aesDecrypt(key, iv, data, aad?)             // plaintext; fails if tampered
 crypto.equal(a, b)      // constant-time comparison
+```
+
+`os` is the process and system object, covering both the C/POSIX process
+surface and the Node `process`/`os`/`child_process` shapes:
+
+```tandem
+os.execSync("date")                 // shell command, stdout; throws on failure
+const r = os.spawnSync("git", ["status", "--short"])
+r.status                            // exit code; r.stdout, r.stderr
+await os.exec("sleep 1; echo done") // promise form runs on the worker pool
+os.getenv("HOME")                    // also os.setenv, os.env, os.environ()
+os.pid                              // os.ppid, os.platform, os.arch, os.argv
+os.cpus().length                    // os.totalmem(), os.userInfo(), os.uname()
+os.onSignal(os.SIGINT, (sig: number): void => { println("caught"); })
+const pid = os.fork()               // 0 in the child; also execv, waitpid, pipe
 ```
 
 Strings, arrays, numbers and booleans have the usual methods and accept
@@ -927,8 +967,11 @@ instead of a C stack overflow.
 | `runtime/net.c` | 4,103 | TCP/UDP sockets, the HTTP client and server, TLS (dlopen'd OpenSSL), HTTP/2 + HPACK, WebSockets. |
 | `runtime/gzip.c` | 321 | gzip/DEFLATE inflation (RFC 1951/1952), no zlib. |
 | `runtime/pool.c` | 544 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
-| `runtime/tandem.h` | 827 | The ABI: values, object layouts, function declarations shared with generated code. |
-| `runtime/unicode_tables.h` | 106 | Generated Unicode property tables. |
+| `runtime/fs.c` | 2,565 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
+| `runtime/regex.c` | 1,451 | Regular expression literals: a backtracking matcher (groups, named backrefs, lookaround, Unicode properties) and the regexp methods. |
+| `runtime/os.c` | 2,919 | The process and system host object: identity and credentials, environment, signals, system statistics, command execution (sync and promise forms on the worker pool), and the raw `fork`/`exec`/`waitpid`/pipe layer. |
+| `runtime/tandem.h` | 927 | The ABI: values, object layouts, function declarations shared with generated code. |
+| `runtime/unicode_tables.h` | 1,711 | Generated Unicode property tables (grapheme clusters and general categories). |
 | `runtime/hpack_tables.h` | 655 | Generated HPACK tables. |
 | `runtime/crypto.h` | 144 | The crypto module's interface. |
 
@@ -941,7 +984,7 @@ double    any bit pattern whose top 16 bits are not 0x7FF9 or 0x7FFA
 immediate top 16 bits 0x7FF9, low 48 bits:
           0 false, 1 true, 2 null, 3 undefined,
           16 Math, 17 JSON, 18 Promise, 19 Date, 20 terminal, 21 base64,
-          22 crypto, 23 memory, 24 net, 25 http, 26 ws, 27 h2
+          22 crypto, 23 memory, 24 net, 25 http, 26 ws, 27 h2, 28 fs, 29 os
 pointer   top 16 bits 0x7FFA, low 48 bits: heap address
 ```
 

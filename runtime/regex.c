@@ -1,0 +1,1454 @@
+// Regular expressions: the literal object, a backtracking matcher, and the
+// methods on it (test, exec, match, matchAll, replace, split, toString).
+//
+// The matcher works on bytes, which is exact for ASCII and for byte-oriented
+// text; it supports literals, ., character classes, groups (named and plain),
+// alternation, anchors, word boundaries, greedy and lazy quantifiers,
+// backreferences (numbered and named), lookahead, lookbehind and Unicode
+// property escapes. Property escapes decode whole UTF-8 code points; the rest
+// of the matcher is byte-oriented. Unicode property escapes inside character
+// classes and script properties are not supported.
+
+#include "tandem.h"
+#include "unicode_tables.h"
+
+#include <ctype.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_GROUPS 32
+#define MAX_CAPS (MAX_GROUPS + 1)
+
+// ---- pattern tree --------------------------------------------------------
+
+typedef enum {
+    RN_ALT,
+    RN_SEQ,
+    RN_CHAR,
+    RN_ANY,
+    RN_CLASS,
+    RN_GROUP,
+    RN_BOL,
+    RN_EOL,
+    RN_WORDB,
+    RN_BACKREF,
+    RN_LOOK,
+    RN_PROPERTY,
+    RN_REPEAT,
+} RKind;
+
+typedef struct RNode RNode;
+
+struct RNode {
+    RKind kind;
+    RNode **kids;
+    int nkids, cap;
+    unsigned char cls[32]; // 256-bit set for RN_CLASS
+    int ch;
+    int group; // capture index, or backreference number
+    char *name; // named backreference
+    const uint32_t (*ranges)[2]; // RN_PROPERTY
+    int nranges;
+    bool neg;  // negated class, property or lookaround
+    bool behind; // lookbehind
+    bool greedy;
+    int min, max;
+};
+
+typedef struct {
+    const char *p;
+    int ngroups;
+    const char *err;
+    char *names[MAX_GROUPS];
+    int name_group[MAX_GROUPS];
+    int nnames;
+} RParse;
+
+static RNode *rnode_new(RKind kind) {
+    RNode *n = (RNode *)calloc(1, sizeof *n);
+    if (!n) return NULL;
+    n->kind = kind;
+    n->max = 1;
+    n->greedy = true;
+    return n;
+}
+
+static void rnode_add(RNode *n, RNode *kid) {
+    if (!kid) return;
+    if (n->nkids == n->cap) {
+        int cap = n->cap ? n->cap * 2 : 4;
+        RNode **grown = (RNode **)realloc(n->kids, (size_t)cap * sizeof *grown);
+        if (!grown) return;
+        n->kids = grown;
+        n->cap = cap;
+    }
+    n->kids[n->nkids++] = kid;
+}
+
+static void rnode_free(RNode *n) {
+    if (!n) return;
+    for (int i = 0; i < n->nkids; i++) rnode_free(n->kids[i]);
+    free(n->kids);
+    free(n->name);
+    free(n);
+}
+
+static void set_bit(unsigned char *set, int c) {
+    set[(unsigned char)c >> 3] |= (unsigned char)(1u << (c & 7));
+}
+
+static bool get_bit(const unsigned char *set, int c) {
+    return (set[(unsigned char)c >> 3] >> (c & 7)) & 1u;
+}
+
+static void parse_error(RParse *rp, const char *msg) {
+    if (!rp->err) rp->err = msg;
+}
+
+static bool parse_alt(RParse *rp, RNode **out);
+static bool parse_seq(RParse *rp, RNode **out);
+
+static int hexval(int c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// A code point as a sequence of byte literals (strings are UTF-8).
+static RNode *utf8_node(uint32_t cp) {
+    char buf[4];
+    int n;
+    if (cp < 0x80) {
+        buf[0] = (char)cp;
+        n = 1;
+    } else if (cp < 0x800) {
+        buf[0] = (char)(0xC0 | (cp >> 6));
+        buf[1] = (char)(0x80 | (cp & 0x3F));
+        n = 2;
+    } else if (cp < 0x10000) {
+        buf[0] = (char)(0xE0 | (cp >> 12));
+        buf[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        buf[2] = (char)(0x80 | (cp & 0x3F));
+        n = 3;
+    } else {
+        buf[0] = (char)(0xF0 | (cp >> 18));
+        buf[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        buf[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        buf[3] = (char)(0x80 | (cp & 0x3F));
+        n = 4;
+    }
+    RNode *seq = rnode_new(RN_SEQ);
+    for (int i = 0; i < n; i++) {
+        RNode *c = rnode_new(RN_CHAR);
+        c->ch = (unsigned char)buf[i];
+        rnode_add(seq, c);
+    }
+    return seq;
+}
+
+static RNode *class_node(const unsigned char *set, bool neg) {
+    RNode *n = rnode_new(RN_CLASS);
+    memcpy(n->cls, set, 32);
+    n->neg = neg;
+    return n;
+}
+
+// Maps a \p{...} name (including common aliases) to its generated table.
+static bool prop_lookup(const char *name, size_t len, const uint32_t (**ranges)[2],
+                        int *count) {
+    static const struct {
+        const char *alias;
+        const char *canonical;
+    } aliases[] = {
+        {"Letter", "L"}, {"Uppercase_Letter", "Lu"},
+        {"Lowercase_Letter", "Ll"}, {"Titlecase_Letter", "Lt"},
+        {"Modifier_Letter", "Lm"}, {"Other_Letter", "Lo"},
+        {"Mark", "M"}, {"Nonspacing_Mark", "Mn"}, {"Spacing_Mark", "Mc"},
+        {"Enclosing_Mark", "Me"}, {"Number", "N"}, {"Decimal_Number", "Nd"},
+        {"digit", "Nd"}, {"Letter_Number", "Nl"}, {"Other_Number", "No"},
+        {"Punctuation", "P"}, {"punct", "P"}, {"Connector_Punctuation", "Pc"},
+        {"Dash_Punctuation", "Pd"}, {"Open_Punctuation", "Ps"},
+        {"Close_Punctuation", "Pe"}, {"Initial_Punctuation", "Pi"},
+        {"Final_Punctuation", "Pf"}, {"Other_Punctuation", "Po"},
+        {"Symbol", "S"}, {"Math_Symbol", "Sm"}, {"Currency_Symbol", "Sc"},
+        {"Modifier_Symbol", "Sk"}, {"Other_Symbol", "So"},
+        {"Separator", "Z"}, {"Space_Separator", "Zs"},
+        {"Line_Separator", "Zl"}, {"Paragraph_Separator", "Zp"},
+        {"Other", "C"}, {"Control", "Cc"}, {"cntrl", "Cc"},
+        {"Format", "Cf"}, {"Private_Use", "Co"}, {"Surrogate", "Cs"},
+        {"space", "White_Space"}, {"Alpha", "Alphabetic"},
+        {"Upper", "Uppercase"}, {"Lower", "Lowercase"}, {"Hex", "Hex_Digit"},
+        {NULL, NULL},
+    };
+    char buf[64];
+    if (len == 0 || len >= sizeof buf) return false;
+    memcpy(buf, name, len);
+    buf[len] = 0;
+    for (int i = 0; aliases[i].alias; i++) {
+        if (!strcmp(aliases[i].alias, buf)) {
+            strcpy(buf, aliases[i].canonical);
+            break;
+        }
+    }
+    for (size_t i = 0; i < sizeof unicode_props / sizeof unicode_props[0]; i++) {
+        if (!strcmp(unicode_props[i].name, buf)) {
+            *ranges = unicode_props[i].ranges;
+            *count = (int)unicode_props[i].count;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Reads one escape; the backslash has already been consumed. Returns a node
+// for sets and zero-width escapes, or NULL with *lit set for a plain byte.
+static RNode *parse_escape(RParse *rp, bool in_class, int *lit, bool *is_lit) {
+    int c = (unsigned char)*rp->p++;
+    *is_lit = false;
+    unsigned char set[32];
+    memset(set, 0, sizeof set);
+    switch (c) {
+        case 'd':
+            for (int i = '0'; i <= '9'; i++) set_bit(set, i);
+            return class_node(set, false);
+        case 'D':
+            for (int i = 0; i < 256; i++)
+                if (!(i >= '0' && i <= '9')) set_bit(set, i);
+            return class_node(set, false);
+        case 'w':
+            for (int i = '0'; i <= '9'; i++) set_bit(set, i);
+            for (int i = 'a'; i <= 'z'; i++) set_bit(set, i);
+            for (int i = 'A'; i <= 'Z'; i++) set_bit(set, i);
+            set_bit(set, '_');
+            return class_node(set, false);
+        case 'W':
+            for (int i = 0; i < 256; i++) {
+                bool w = (i >= '0' && i <= '9') || (i >= 'a' && i <= 'z') ||
+                         (i >= 'A' && i <= 'Z') || i == '_';
+                if (!w) set_bit(set, i);
+            }
+            return class_node(set, false);
+        case 's':
+            set_bit(set, ' ');
+            set_bit(set, '\t');
+            set_bit(set, '\n');
+            set_bit(set, '\r');
+            set_bit(set, '\f');
+            set_bit(set, '\v');
+            return class_node(set, false);
+        case 'S':
+            for (int i = 0; i < 256; i++) {
+                if (i != ' ' && i != '\t' && i != '\n' && i != '\r' &&
+                    i != '\f' && i != '\v')
+                    set_bit(set, i);
+            }
+            return class_node(set, false);
+        case 'b':
+            if (in_class) {
+                *lit = 8;
+                *is_lit = true;
+                return NULL;
+            }
+            {
+                RNode *n = rnode_new(RN_WORDB);
+                n->neg = false;
+                return n;
+            }
+        case 'B': {
+            RNode *n = rnode_new(RN_WORDB);
+            n->neg = true;
+            return n;
+        }
+        case 'n': *lit = '\n'; *is_lit = true; return NULL;
+        case 'r': *lit = '\r'; *is_lit = true; return NULL;
+        case 't': *lit = '\t'; *is_lit = true; return NULL;
+        case 'f': *lit = '\f'; *is_lit = true; return NULL;
+        case 'v': *lit = '\v'; *is_lit = true; return NULL;
+        case '0': *lit = 0; *is_lit = true; return NULL;
+        case 'x': {
+            int hi = hexval((unsigned char)rp->p[0]);
+            int lo = hexval((unsigned char)rp->p[1]);
+            if (hi < 0 || lo < 0) {
+                parse_error(rp, "invalid \\x escape");
+                return NULL;
+            }
+            rp->p += 2;
+            *lit = hi * 16 + lo;
+            *is_lit = true;
+            return NULL;
+        }
+        case 'u': {
+            uint32_t cp = 0;
+            if (*rp->p == '{') {
+                rp->p++;
+                int digits = 0;
+                while (hexval((unsigned char)*rp->p) >= 0) {
+                    cp = cp * 16 + (uint32_t)hexval((unsigned char)*rp->p++);
+                    digits++;
+                }
+                if (*rp->p != '}' || digits == 0) {
+                    parse_error(rp, "invalid \\u{...} escape");
+                    return NULL;
+                }
+                rp->p++;
+            } else {
+                for (int i = 0; i < 4; i++) {
+                    int h = hexval((unsigned char)rp->p[i]);
+                    if (h < 0) {
+                        parse_error(rp, "invalid \\u escape");
+                        return NULL;
+                    }
+                    cp = cp * 16 + (uint32_t)h;
+                }
+                rp->p += 4;
+            }
+            if (cp > 0x10FFFF) {
+                parse_error(rp, "invalid code point");
+                return NULL;
+            }
+            return utf8_node(cp);
+        }
+        case 'k': {
+            if (*rp->p != '<') {
+                parse_error(rp, "invalid named backreference");
+                return NULL;
+            }
+            rp->p++;
+            const char *start = rp->p;
+            while (*rp->p && *rp->p != '>') rp->p++;
+            if (*rp->p != '>') {
+                parse_error(rp, "unterminated named backreference");
+                return NULL;
+            }
+            size_t n = (size_t)(rp->p - start);
+            rp->p++;
+            RNode *node = rnode_new(RN_BACKREF);
+            node->group = -1;
+            node->name = (char *)malloc(n + 1);
+            if (!node->name) {
+                parse_error(rp, "out of memory");
+                rnode_free(node);
+                return NULL;
+            }
+            memcpy(node->name, start, n);
+            node->name[n] = 0;
+            return node;
+        }
+        case 'p':
+        case 'P': {
+            bool neg = c == 'P';
+            if (*rp->p != '{') { // without braces this is a literal 'p'
+                *lit = c;
+                *is_lit = true;
+                return NULL;
+            }
+            const char *start = ++rp->p;
+            while (*rp->p && *rp->p != '}') rp->p++;
+            if (*rp->p != '}') {
+                parse_error(rp, "unterminated Unicode property escape");
+                return NULL;
+            }
+            size_t n = (size_t)(rp->p - start);
+            rp->p++;
+            const uint32_t (*ranges)[2] = NULL;
+            int count = 0;
+            if (!prop_lookup(start, n, &ranges, &count)) {
+                parse_error(rp, "unknown Unicode property");
+                return NULL;
+            }
+            RNode *node = rnode_new(RN_PROPERTY);
+            node->ranges = ranges;
+            node->nranges = count;
+            node->neg = neg;
+            return node;
+        }
+        default:
+            if (c >= '1' && c <= '9') {
+                RNode *n = rnode_new(RN_BACKREF);
+                n->group = c - '0';
+                return n;
+            }
+            *lit = c;
+            *is_lit = true;
+            return NULL;
+    }
+}
+
+static bool parse_class_atom(RParse *rp, unsigned char *set, int *single,
+                             bool *has_single) {
+    *has_single = false;
+    int c = (unsigned char)*rp->p;
+    if (c == '\\') {
+        rp->p++;
+        int lit = 0;
+        bool is_lit = false;
+        RNode *n = parse_escape(rp, true, &lit, &is_lit);
+        if (n) {
+            if (n->kind == RN_CLASS) {
+                for (int i = 0; i < 256; i++)
+                    if (get_bit(n->cls, i)) set_bit(set, i);
+            } else if (n->kind == RN_CHAR) {
+                set_bit(set, n->ch);
+            } else if (n->kind == RN_SEQ) {
+                for (int k = 0; k < n->nkids; k++) {
+                    if (n->kids[k]->kind == RN_CHAR)
+                        set_bit(set, n->kids[k]->ch);
+                }
+            } else if (n->kind == RN_PROPERTY) {
+                rnode_free(n);
+                parse_error(rp, "Unicode property escapes are not supported "
+                                "inside character classes");
+                return false;
+            }
+            rnode_free(n);
+            return true;
+        }
+        if (!is_lit) return false;
+        *single = lit;
+        *has_single = true;
+        return true;
+    }
+    rp->p++;
+    *single = c;
+    *has_single = true;
+    return true;
+}
+
+static RNode *parse_class(RParse *rp) {
+    unsigned char set[32];
+    memset(set, 0, sizeof set);
+    rp->p++; // '['
+    bool neg = false;
+    if (*rp->p == '^') {
+        neg = true;
+        rp->p++;
+    }
+    bool first = true;
+    if (*rp->p == ']') { // `[]` matches nothing, `[^]` matches anything
+        rp->p++;
+        return class_node(set, neg);
+    }
+    while (*rp->p && (*rp->p != ']' || first)) {
+        first = false;
+        int lo = 0;
+        bool has_lo = false;
+        if (!parse_class_atom(rp, set, &lo, &has_lo)) return NULL;
+        if (has_lo && rp->p[0] == '-' && rp->p[1] && rp->p[1] != ']') {
+            rp->p++;
+            int hi = 0;
+            bool has_hi = false;
+            if (!parse_class_atom(rp, set, &hi, &has_hi)) return NULL;
+            if (!has_hi) {
+                parse_error(rp, "invalid character class range");
+                return NULL;
+            }
+            if (lo > hi) {
+                parse_error(rp, "character class range out of order");
+                return NULL;
+            }
+            for (int c = lo; c <= hi; c++) set_bit(set, c);
+        } else if (has_lo) {
+            set_bit(set, lo);
+        }
+    }
+    if (*rp->p != ']') {
+        parse_error(rp, "unterminated character class");
+        return NULL;
+    }
+    rp->p++;
+    return class_node(set, neg);
+}
+
+static RNode *parse_atom(RParse *rp) {
+    int c = (unsigned char)*rp->p;
+    if (c == '(') {
+        rp->p++;
+        bool capture = true;
+        bool look = false, look_neg = false, look_behind = false;
+        char *group_name = NULL;
+        if (rp->p[0] == '?' && rp->p[1] == ':') {
+            capture = false;
+            rp->p += 2;
+        } else if (rp->p[0] == '?' && rp->p[1] == '=') {
+            capture = false;
+            look = true;
+            rp->p += 2;
+        } else if (rp->p[0] == '?' && rp->p[1] == '!') {
+            capture = false;
+            look = true;
+            look_neg = true;
+            rp->p += 2;
+        } else if (rp->p[0] == '?' && rp->p[1] == '<') {
+            if (rp->p[2] == '=' || rp->p[2] == '!') {
+                capture = false;
+                look = true;
+                look_behind = true;
+                look_neg = rp->p[2] == '!';
+                rp->p += 3;
+            } else {
+                // Named capture.
+                rp->p += 2;
+                const char *start = rp->p;
+                while (*rp->p && *rp->p != '>') rp->p++;
+                if (*rp->p != '>') {
+                    parse_error(rp, "unterminated group name");
+                    return NULL;
+                }
+                size_t n = (size_t)(rp->p - start);
+                group_name = (char *)malloc(n + 1);
+                if (!group_name) {
+                    parse_error(rp, "out of memory");
+                    return NULL;
+                }
+                memcpy(group_name, start, n);
+                group_name[n] = 0;
+                rp->p++;
+            }
+        }
+        int group = capture ? ++rp->ngroups : -1;
+        if (group_name) {
+            if (rp->nnames >= MAX_GROUPS) {
+                free(group_name);
+                parse_error(rp, "too many named groups");
+                return NULL;
+            }
+            rp->names[rp->nnames] = group_name;
+            rp->name_group[rp->nnames] = group;
+            rp->nnames++;
+        }
+        RNode *inner = NULL;
+        if (!parse_alt(rp, &inner)) return NULL;
+        if (*rp->p != ')') {
+            parse_error(rp, "missing ')'");
+            return NULL;
+        }
+        rp->p++;
+        if (look) {
+            RNode *n = rnode_new(RN_LOOK);
+            n->neg = look_neg;
+            n->behind = look_behind;
+            rnode_add(n, inner);
+            return n;
+        }
+        if (!capture) return inner;
+        RNode *n = rnode_new(RN_GROUP);
+        n->group = group;
+        rnode_add(n, inner);
+        return n;
+    }
+    if (c == '[') return parse_class(rp);
+    if (c == '.') {
+        rp->p++;
+        return rnode_new(RN_ANY);
+    }
+    if (c == '^') {
+        rp->p++;
+        return rnode_new(RN_BOL);
+    }
+    if (c == '$') {
+        rp->p++;
+        return rnode_new(RN_EOL);
+    }
+    if (c == '\\') {
+        rp->p++;
+        int lit = 0;
+        bool is_lit = false;
+        RNode *n = parse_escape(rp, false, &lit, &is_lit);
+        if (n) return n;
+        if (!is_lit) return NULL;
+        RNode *ch = rnode_new(RN_CHAR);
+        ch->ch = lit;
+        return ch;
+    }
+    rp->p++;
+    RNode *n = rnode_new(RN_CHAR);
+    n->ch = c;
+    return n;
+}
+
+static RNode *parse_term(RParse *rp) {
+    RNode *atom = parse_atom(rp);
+    if (!atom) return NULL;
+    int min = 1, max = 1;
+    bool quant = false;
+    int c = (unsigned char)*rp->p;
+    if (c == '*') {
+        min = 0;
+        max = INT_MAX;
+        quant = true;
+        rp->p++;
+    } else if (c == '+') {
+        min = 1;
+        max = INT_MAX;
+        quant = true;
+        rp->p++;
+    } else if (c == '?') {
+        min = 0;
+        max = 1;
+        quant = true;
+        rp->p++;
+    } else if (c == '{') {
+        const char *save = rp->p;
+        const char *q = rp->p + 1;
+        int lo = 0, digits = 0;
+        while (isdigit((unsigned char)*q)) {
+            lo = lo * 10 + (*q - '0');
+            q++;
+            digits++;
+        }
+        int hi = lo;
+        bool ok = digits > 0;
+        if (ok && *q == ',') {
+            q++;
+            if (isdigit((unsigned char)*q)) {
+                hi = 0;
+                while (isdigit((unsigned char)*q)) {
+                    hi = hi * 10 + (*q - '0');
+                    q++;
+                }
+            } else {
+                hi = INT_MAX;
+            }
+        }
+        if (ok && *q == '}') {
+            min = lo;
+            max = hi;
+            quant = true;
+            rp->p = q + 1;
+        } else {
+            rp->p = save;
+        }
+    }
+    if (quant) {
+        if (*rp->p == '?') {
+            rp->p++;
+            RNode *rep = rnode_new(RN_REPEAT);
+            rep->min = min;
+            rep->max = max;
+            rep->greedy = false;
+            rnode_add(rep, atom);
+            return rep;
+        }
+        RNode *rep = rnode_new(RN_REPEAT);
+        rep->min = min;
+        rep->max = max;
+        rep->greedy = true;
+        rnode_add(rep, atom);
+        return rep;
+    }
+    return atom;
+}
+
+static bool parse_seq(RParse *rp, RNode **out) {
+    RNode *seq = rnode_new(RN_SEQ);
+    while (*rp->p && *rp->p != '|' && *rp->p != ')') {
+        RNode *term = parse_term(rp);
+        if (!term) {
+            rnode_free(seq);
+            return false;
+        }
+        rnode_add(seq, term);
+    }
+    *out = seq;
+    return true;
+}
+
+static bool parse_alt(RParse *rp, RNode **out) {
+    RNode *first = NULL;
+    if (!parse_seq(rp, &first)) return false;
+    if (*rp->p != '|') {
+        *out = first;
+        return true;
+    }
+    RNode *alt = rnode_new(RN_ALT);
+    rnode_add(alt, first);
+    while (*rp->p == '|') {
+        rp->p++;
+        RNode *next = NULL;
+        if (!parse_seq(rp, &next)) {
+            rnode_free(alt);
+            return false;
+        }
+        rnode_add(alt, next);
+    }
+    *out = alt;
+    return true;
+}
+
+// ---- matcher -------------------------------------------------------------
+
+typedef struct {
+    const unsigned char *s;
+    size_t len;
+    int caps[2 * MAX_CAPS];
+    int ncaps;
+    bool icase, dotall, multiline;
+    int depth;
+} Match;
+
+static bool m_node(Match *m, RNode *n, size_t pos, size_t *out);
+static bool m_seq(Match *m, RNode *seq, int i, size_t pos, size_t *out);
+static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RNode *seq,
+                     int next, size_t *out);
+
+static void save_caps(const Match *m, int *saved) {
+    memcpy(saved, m->caps, sizeof(int) * (size_t)m->ncaps);
+}
+static void restore_caps(Match *m, const int *saved) {
+    memcpy(m->caps, saved, sizeof(int) * (size_t)m->ncaps);
+}
+
+static bool byte_eq(const Match *m, int a, int b) {
+    if (a == b) return true;
+    if (!m->icase) return false;
+    return tolower(a) == tolower(b);
+}
+
+static bool class_match(const Match *m, RNode *n, int c) {
+    bool hit = get_bit(n->cls, c);
+    if (!hit && m->icase) {
+        int lo = tolower(c), up = toupper(c);
+        hit = get_bit(n->cls, lo) || get_bit(n->cls, up);
+    }
+    return n->neg ? !hit : hit;
+}
+
+static bool is_word(int c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+           (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+// One UTF-8 code point at `at`; invalid sequences are read as a single byte.
+static uint32_t utf8_decode_at(const unsigned char *s, size_t len, size_t at,
+                               int *nbytes) {
+    unsigned char c = s[at];
+    if (c < 0x80) {
+        *nbytes = 1;
+        return c;
+    }
+    int need;
+    uint32_t cp;
+    if ((c & 0xE0) == 0xC0) {
+        need = 1;
+        cp = c & 0x1F;
+    } else if ((c & 0xF0) == 0xE0) {
+        need = 2;
+        cp = c & 0x0F;
+    } else if ((c & 0xF8) == 0xF0) {
+        need = 3;
+        cp = c & 0x07;
+    } else {
+        *nbytes = 1;
+        return c;
+    }
+    if (at + (size_t)need >= len) {
+        *nbytes = 1;
+        return c;
+    }
+    for (int i = 1; i <= need; i++) {
+        unsigned char cc = s[at + (size_t)i];
+        if ((cc & 0xC0) != 0x80) {
+            *nbytes = 1;
+            return c;
+        }
+        cp = (cp << 6) | (cc & 0x3F);
+    }
+    *nbytes = need + 1;
+    return cp;
+}
+
+static bool range_has(const uint32_t (*ranges)[2], int count, uint32_t cp) {
+    int lo = 0, hi = count - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (cp < ranges[mid][0]) hi = mid - 1;
+        else if (cp > ranges[mid][1]) lo = mid + 1;
+        else return true;
+    }
+    return false;
+}
+
+static bool simple_atom(const RNode *n) {
+    return n->kind == RN_CHAR || n->kind == RN_ANY || n->kind == RN_CLASS;
+}
+
+static bool atom_at(Match *m, RNode *n, size_t pos) {
+    if (pos >= m->len) return false;
+    int c = m->s[pos];
+    if (n->kind == RN_CHAR) return byte_eq(m, n->ch, c);
+    if (n->kind == RN_ANY) return m->dotall || (c != '\n' && c != '\r');
+    return class_match(m, n, c);
+}
+
+static bool m_group(Match *m, RNode *n, size_t pos, size_t *out) {
+    int g = n->group;
+    int old_start = g >= 0 && 2 * g < m->ncaps ? m->caps[2 * g] : -1;
+    int old_end = g >= 0 && 2 * g + 1 < m->ncaps ? m->caps[2 * g + 1] : -1;
+    if (g >= 0 && 2 * g + 1 < m->ncaps) m->caps[2 * g] = (int)pos;
+    if (!m_node(m, n->kids[0], pos, out)) {
+        if (g >= 0 && 2 * g + 1 < m->ncaps) {
+            m->caps[2 * g] = old_start;
+            m->caps[2 * g + 1] = old_end;
+        }
+        return false;
+    }
+    if (g >= 0 && 2 * g + 1 < m->ncaps) m->caps[2 * g + 1] = (int)*out;
+    return true;
+}
+
+static bool m_repeat_simple(Match *m, RNode *rep, size_t pos, RNode *seq,
+                            int next, size_t *out) {
+    size_t start = pos;
+    size_t count = 0;
+    while (count < (size_t)rep->max && atom_at(m, rep->kids[0], pos)) {
+        pos++;
+        count++;
+    }
+    if (count < (size_t)rep->min) return false;
+    if (rep->greedy) {
+        for (size_t take = count;; take--) {
+            if (m_seq(m, seq, next, start + take, out)) return true;
+            if (take <= (size_t)rep->min) break;
+        }
+    } else {
+        for (size_t take = (size_t)rep->min; take <= count; take++) {
+            if (m_seq(m, seq, next, start + take, out)) return true;
+        }
+    }
+    return false;
+}
+
+static bool m_node(Match *m, RNode *n, size_t pos, size_t *out) {
+    if (m->depth++ > 10000) {
+        m->depth--;
+        return false;
+    }
+    bool ok = false;
+    switch (n->kind) {
+        case RN_ALT: {
+            int saved[2 * MAX_CAPS];
+            for (int i = 0; i < n->nkids && !ok; i++) {
+                save_caps(m, saved);
+                if (!m_node(m, n->kids[i], pos, out)) restore_caps(m, saved);
+                else ok = true;
+            }
+            break;
+        }
+        case RN_SEQ:
+            ok = m_seq(m, n, 0, pos, out);
+            break;
+        case RN_CHAR:
+            if (pos < m->len && byte_eq(m, n->ch, m->s[pos])) {
+                *out = pos + 1;
+                ok = true;
+            }
+            break;
+        case RN_ANY:
+            if (pos < m->len &&
+                (m->dotall || (m->s[pos] != '\n' && m->s[pos] != '\r'))) {
+                *out = pos + 1;
+                ok = true;
+            }
+            break;
+        case RN_CLASS:
+            if (pos < m->len && class_match(m, n, m->s[pos])) {
+                *out = pos + 1;
+                ok = true;
+            }
+            break;
+        case RN_GROUP:
+            ok = m_group(m, n, pos, out);
+            break;
+        case RN_BOL:
+            if (pos == 0 || (m->multiline && (m->s[pos - 1] == '\n' ||
+                                             m->s[pos - 1] == '\r'))) {
+                *out = pos;
+                ok = true;
+            }
+            break;
+        case RN_EOL:
+            if (pos == m->len ||
+                (m->multiline &&
+                 (m->s[pos] == '\n' || m->s[pos] == '\r'))) {
+                *out = pos;
+                ok = true;
+            }
+            break;
+        case RN_WORDB: {
+            bool before = pos > 0 && is_word(m->s[pos - 1]);
+            bool after = pos < m->len && is_word(m->s[pos]);
+            bool boundary = before != after;
+            if (n->neg) boundary = !boundary;
+            if (boundary) {
+                *out = pos;
+                ok = true;
+            }
+            break;
+        }
+        case RN_BACKREF: {
+            int g = n->group;
+            if (g < 0 || 2 * g + 1 >= m->ncaps || m->caps[2 * g] < 0 ||
+                m->caps[2 * g + 1] < 0)
+                break;
+            size_t a = (size_t)m->caps[2 * g], b = (size_t)m->caps[2 * g + 1];
+            size_t len = b - a;
+            if (pos + len > m->len) break;
+            bool same = true;
+            for (size_t i = 0; i < len; i++) {
+                if (!byte_eq(m, m->s[a + i], m->s[pos + i])) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) {
+                *out = pos + len;
+                ok = true;
+            }
+            break;
+        }
+        case RN_PROPERTY: {
+            if (pos < m->len) {
+                int nb = 0;
+                uint32_t cp = utf8_decode_at(m->s, m->len, pos, &nb);
+                bool hit = range_has(n->ranges, n->nranges, cp);
+                if (!hit && m->icase) {
+                    if (cp < 128)
+                        hit = range_has(n->ranges, n->nranges,
+                                        (uint32_t)(islower((int)cp) ? toupper((int)cp)
+                                                                   : tolower((int)cp)));
+                }
+                if (n->neg) hit = !hit;
+                if (hit) {
+                    *out = pos + (size_t)nb;
+                    ok = true;
+                }
+            }
+            break;
+        }
+        case RN_LOOK: {
+            int initial[2 * MAX_CAPS];
+            save_caps(m, initial);
+            bool hit = false;
+            if (n->behind) {
+                // Try every start whose match ends exactly here.
+                for (size_t start = pos + 1; start-- > 0;) {
+                    int saved[2 * MAX_CAPS];
+                    save_caps(m, saved);
+                    size_t end = 0;
+                    if (m_node(m, n->kids[0], start, &end) && end == pos) {
+                        hit = true;
+                        break;
+                    }
+                    restore_caps(m, saved);
+                }
+            } else {
+                size_t ignored = 0;
+                hit = m_node(m, n->kids[0], pos, &ignored);
+            }
+            if (n->neg || !hit) restore_caps(m, initial);
+            if (n->neg ? !hit : hit) {
+                *out = pos;
+                ok = true;
+            }
+            break;
+        }
+        case RN_REPEAT:
+            ok = m_repeat(m, n, 0, pos, NULL, 0, out);
+            break;
+    }
+    m->depth--;
+    return ok;
+}
+
+static bool m_seq(Match *m, RNode *seq, int i, size_t pos, size_t *out) {
+    if (!seq) {
+        *out = pos;
+        return true;
+    }
+    if (i >= seq->nkids) {
+        *out = pos;
+        return true;
+    }
+    RNode *term = seq->kids[i];
+    if (term->kind == RN_REPEAT)
+        return m_repeat(m, term, 0, pos, seq, i + 1, out);
+    size_t next;
+    if (!m_node(m, term, pos, &next)) return false;
+    return m_seq(m, seq, i + 1, next, out);
+}
+
+static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RNode *seq,
+                     int next, size_t *out) {
+    if (seq && simple_atom(rep->kids[0]))
+        return m_repeat_simple(m, rep, pos, seq, next, out);
+
+    if (count < rep->min) {
+        int saved[2 * MAX_CAPS];
+        save_caps(m, saved);
+        size_t np;
+        if (m_node(m, rep->kids[0], pos, &np) &&
+            m_repeat(m, rep, count + 1, np, seq, next, out))
+            return true;
+        restore_caps(m, saved);
+        return false;
+    }
+    int saved[2 * MAX_CAPS];
+    save_caps(m, saved);
+    if (rep->greedy) {
+        if (count < rep->max) {
+            size_t np;
+            if (m_node(m, rep->kids[0], pos, &np) &&
+                (np != pos || count < rep->min) &&
+                m_repeat(m, rep, count + 1, np, seq, next, out))
+                return true;
+            restore_caps(m, saved);
+        }
+        return seq ? m_seq(m, seq, next, pos, out) : (*out = pos, true);
+    }
+    if (seq && m_seq(m, seq, next, pos, out)) return true;
+    if (count < rep->max) {
+        size_t np;
+        if (m_node(m, rep->kids[0], pos, &np) &&
+            (np != pos || count < rep->min) &&
+            m_repeat(m, rep, count + 1, np, seq, next, out))
+            return true;
+        restore_caps(m, saved);
+    }
+    return false;
+}
+
+// ---- running a pattern ---------------------------------------------------
+
+typedef struct {
+    bool ok;
+    size_t start, end;
+    int caps[2 * MAX_CAPS];
+} Run;
+
+static void resolve_names(RNode *n, RParse *rp) {
+    if (!n) return;
+    if (n->kind == RN_BACKREF && n->name) {
+        int group = -1;
+        for (int i = 0; i < rp->nnames; i++) {
+            if (!strcmp(rp->names[i], n->name)) {
+                group = rp->name_group[i];
+                break;
+            }
+        }
+        if (group < 0) {
+            parse_error(rp, "invalid named capture referenced");
+            return;
+        }
+        n->group = group;
+        free(n->name);
+        n->name = NULL;
+    }
+    for (int i = 0; i < n->nkids; i++) resolve_names(n->kids[i], rp);
+}
+
+static void free_names(RParse *rp) {
+    for (int i = 0; i < rp->nnames; i++) free(rp->names[i]);
+    rp->nnames = 0;
+}
+
+static bool regex_parse(const Regex *re, RNode **root, int *ngroups) {
+    RParse rp = {as_str(re->source)->data, 0, NULL, {NULL}, {0}, 0};
+    if (!parse_alt(&rp, root)) {
+        rnode_free(*root);
+        *root = NULL;
+        free_names(&rp);
+        return false;
+    }
+    resolve_names(*root, &rp);
+    if (rp.err || *rp.p != 0) {
+        rnode_free(*root);
+        *root = NULL;
+        free_names(&rp);
+        return false;
+    }
+    *ngroups = rp.ngroups;
+    free_names(&rp);
+    return true;
+}
+
+// Runs the pattern at or after `start`; with `anchored` only at `start`.
+static bool regex_run(const Regex *re, const char *str, size_t len, size_t start,
+                      bool anchored, Run *run) {
+    RNode *root = NULL;
+    int ngroups = 0;
+    if (!regex_parse(re, &root, &ngroups)) return false;
+    if (start > len) start = len;
+
+    Match m;
+    memset(&m, 0, sizeof m);
+    m.s = (const unsigned char *)str;
+    m.len = len;
+    m.ncaps = (ngroups + 1 <= MAX_CAPS ? ngroups + 1 : MAX_CAPS) * 2;
+    m.icase = re->ignore_case;
+    m.dotall = re->dotall;
+    m.multiline = re->multiline;
+
+    bool found = false;
+    for (size_t at = start; at <= len; at++) {
+        for (int i = 0; i < m.ncaps; i++) m.caps[i] = -1;
+        m.depth = 0;
+        size_t end;
+        if (m_node(&m, root, at, &end)) {
+            run->ok = true;
+            run->start = at;
+            run->end = end;
+            memcpy(run->caps, m.caps, sizeof(int) * (size_t)m.ncaps);
+            run->caps[0] = (int)at;
+            run->caps[1] = (int)end;
+            found = true;
+            break;
+        }
+        if (anchored) break;
+    }
+    rnode_free(root);
+    return found;
+}
+
+// ---- the object ----------------------------------------------------------
+
+static bool flags_parse(Value flags, bool *g, bool *i, bool *m, bool *s, bool *y,
+                        bool *u) {
+    Str *f = as_str(flags);
+    bool seen[128] = {false};
+    for (uint32_t k = 0; k < f->len; k++) {
+        int c = (unsigned char)f->data[k];
+        if (c >= 128 || seen[c]) return false;
+        seen[c] = true;
+        switch (c) {
+            case 'g': *g = true; break;
+            case 'i': *i = true; break;
+            case 'm': *m = true; break;
+            case 's': *s = true; break;
+            case 'y': *y = true; break;
+            case 'u': *u = true; break;
+            default: return false;
+        }
+    }
+    return true;
+}
+
+Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
+    if (!is_str(pattern) || !is_str(flags))
+        tandem_panic("Type error: a regular expression needs a pattern and flags",
+                     line, col);
+
+    bool g = false, i = false, m = false, s = false, y = false, u = false;
+    if (!flags_parse(flags, &g, &i, &m, &s, &y, &u))
+        tandem_panic("Syntax error: invalid regular expression flags", line, col);
+
+    Regex *re = (Regex *)tandem_alloc(sizeof(Regex));
+    memset(re, 0, sizeof *re);
+    re->h.tag = T_REGEX;
+    re->h.size = sizeof(Regex);
+    re->source = pattern;
+    re->flags = flags;
+    re->global = g;
+    re->ignore_case = i;
+    re->multiline = m;
+    re->dotall = s;
+    re->sticky = y;
+    re->unicode = u;
+
+    RNode *root = NULL;
+    int ngroups = 0;
+    if (!regex_parse(re, &root, &ngroups)) {
+        char buf[512];
+        snprintf(buf, sizeof buf, "Syntax error: invalid regular expression /%s/",
+                 as_str(pattern)->data);
+        tandem_panic(buf, line, col);
+    }
+    rnode_free(root);
+    re->ngroups = ngroups;
+    return ptr_value(re);
+}
+
+static Value run_match_string(const char *s, const Run *run) {
+    return tandem_str_new(s + run->start, run->end - run->start);
+}
+
+static Value exec_object(const Regex *re, const char *str, size_t len,
+                             const Run *run) {
+    Value o = tandem_objmap_new();
+    tandem_objmap_set(o, "match", run_match_string(str, run));
+    tandem_objmap_set(o, "index", from_double((double)run->start));
+    tandem_objmap_set(o, "input", tandem_str_new(str, len));
+    tandem_objmap_set(o, "groups", tandem_array_new(0));
+    Value groups = tandem_objmap_get(o, "groups", 0, 0);
+    for (int gi = 1; gi <= re->ngroups; gi++) {
+        if (gi >= MAX_CAPS || run->caps[2 * gi] < 0)
+            tandem_array_push(groups, V_UNDEF);
+        else
+            tandem_array_push(groups, tandem_str_new(
+                                         str + run->caps[2 * gi],
+                                         (size_t)(run->caps[2 * gi + 1] -
+                                                  run->caps[2 * gi])));
+    }
+    tandem_objmap_set(o, "groupCount", from_double((double)re->ngroups));
+    return o;
+}
+
+static Value arg_string(Value v, const char *what) {
+    if (!is_str(v)) {
+        char buf[160];
+        snprintf(buf, sizeof buf, "Type error: %s expects a string", what);
+        tandem_panic(buf, 0, 0);
+    }
+    return v;
+}
+
+static bool run_at(Regex *re, const char *s, size_t len, size_t start, Run *run) {
+    return regex_run(re, s, len, start, re->sticky, run);
+}
+
+static void update_last(Regex *re, const Run *run, bool matched) {
+    if (!re->global && !re->sticky) return;
+    re->lastIndex = matched ? (int)run->end : 0;
+}
+
+static Value regex_test(Regex *re, Value strv) {
+    Value sv = arg_string(strv, "test");
+    Str *s = as_str(sv);
+    size_t start = (re->global || re->sticky) && re->lastIndex > 0
+                       ? (size_t)re->lastIndex
+                       : 0;
+    Run run;
+    bool hit = run_at(re, s->data, s->len, start, &run);
+    update_last(re, &run, hit);
+    return hit ? V_TRUE : V_FALSE;
+}
+
+static Value regex_exec(Regex *re, Value strv) {
+    Value sv = arg_string(strv, "exec");
+    Str *s = as_str(sv);
+    size_t start = (re->global || re->sticky) && re->lastIndex > 0
+                       ? (size_t)re->lastIndex
+                       : 0;
+    Run run;
+    if (!run_at(re, s->data, s->len, start, &run)) {
+        update_last(re, &run, false);
+        return V_NULL;
+    }
+    update_last(re, &run, true);
+    return exec_object(re, s->data, s->len, &run);
+}
+
+static Value regex_match(Regex *re, Value strv) {
+    Value sv = arg_string(strv, "match");
+    Str *s = as_str(sv);
+    if (!re->global) {
+        Run run;
+        if (!regex_run(re, s->data, s->len, 0, false, &run)) return V_NULL;
+        return exec_object(re, s->data, s->len, &run);
+    }
+    Value out = tandem_array_new(4);
+    size_t at = 0;
+    while (at <= s->len) {
+        Run run;
+        if (!regex_run(re, s->data, s->len, at, false, &run)) break;
+        tandem_array_push(out, run_match_string(s->data, &run));
+        at = run.end > run.start ? run.end : run.end + 1;
+    }
+    re->lastIndex = 0;
+    return out;
+}
+
+static Value regex_match_all(Regex *re, Value strv) {
+    Value sv = arg_string(strv, "matchAll");
+    Str *s = as_str(sv);
+    if (!re->global) {
+        const char *msg = "Type error: matchAll requires a global regular expression";
+        tandem_throw(tandem_str_new(msg, strlen(msg)));
+        return V_UNDEF;
+    }
+    Value out = tandem_array_new(4);
+    size_t at = re->lastIndex > 0 ? (size_t)re->lastIndex : 0;
+    while (at <= s->len) {
+        Run run;
+        if (!regex_run(re, s->data, s->len, at, false, &run)) break;
+        tandem_array_push(out, exec_object(re, s->data, s->len, &run));
+        at = run.end > run.start ? run.end : run.end + 1;
+    }
+    re->lastIndex = 0;
+    return out;
+}
+
+// Expands $&, $1..$99, $`, $' and $$ in a replacement string.
+static void expand_replacement(const char *str, size_t slen, const Run *run,
+                               int ngroups, const char *repl, size_t rlen,
+                               char **out, size_t *olen, size_t *ocap) {
+    for (size_t i = 0; i < rlen; i++) {
+        if (repl[i] != '$' || i + 1 >= rlen) {
+            tandem_buf_add(out, olen, ocap, repl + i, 1);
+            continue;
+        }
+        char c = repl[i + 1];
+        if (c == '$') {
+            tandem_buf_add(out, olen, ocap, "$", 1);
+            i++;
+        } else if (c == '&') {
+            tandem_buf_add(out, olen, ocap, str + run->start, run->end - run->start);
+            i++;
+        } else if (c == '`') {
+            tandem_buf_add(out, olen, ocap, str, run->start);
+            i++;
+        } else if (c == '\'') {
+            size_t rest = slen - run->end;
+            tandem_buf_add(out, olen, ocap, str + run->end, rest);
+            i++;
+        } else if (c >= '0' && c <= '9') {
+            int g = c - '0';
+            size_t used = 2;
+            if (i + 2 < rlen && repl[i + 2] >= '0' && repl[i + 2] <= '9') {
+                int two = g * 10 + (repl[i + 2] - '0');
+                if (two <= ngroups) {
+                    g = two;
+                    used = 3;
+                }
+            }
+            if (g <= ngroups && g < MAX_CAPS && run->caps[2 * g] >= 0) {
+                tandem_buf_add(out, olen, ocap, str + run->caps[2 * g],
+                               (size_t)(run->caps[2 * g + 1] - run->caps[2 * g]));
+                i += used - 1;
+            } else {
+                tandem_buf_add(out, olen, ocap, repl + i, 1);
+            }
+        } else {
+            tandem_buf_add(out, olen, ocap, repl + i, 1);
+        }
+    }
+}
+
+static Value regex_replace(Regex *re, Value strv, Value replv) {
+    Value sv = arg_string(strv, "replace");
+    bool fn_repl = false;
+    if (is_ptr(replv)) {
+        uint32_t tag = ((Obj *)to_ptr(replv))->tag;
+        fn_repl = tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
+    }
+    Value rv = V_UNDEF;
+    Str *r = NULL;
+    if (!fn_repl) {
+        rv = arg_string(replv, "replace");
+        r = as_str(rv);
+    }
+    Str *s = as_str(sv);
+
+    char *out = NULL;
+    size_t olen = 0, ocap = 0;
+    size_t at = 0;
+    while (at <= s->len) {
+        Run run;
+        if (!regex_run(re, s->data, s->len, at, false, &run)) break;
+        tandem_buf_add(&out, &olen, &ocap, s->data + at, run.start - at);
+        if (fn_repl) {
+            Value argv[64];
+            int n = 0;
+            argv[n++] = run_match_string(s->data, &run);
+            for (int gi = 1; gi <= re->ngroups && n < 62; gi++) {
+                if (gi >= MAX_CAPS || run.caps[2 * gi] < 0)
+                    argv[n++] = V_UNDEF;
+                else
+                    argv[n++] = tandem_str_new(
+                        s->data + run.caps[2 * gi],
+                        (size_t)(run.caps[2 * gi + 1] - run.caps[2 * gi]));
+            }
+            argv[n++] = from_double((double)run.start);
+            argv[n++] = sv;
+            Value got = tandem_call(replv, n, argv, 0, 0);
+            if (tandem_exception_flag) {
+                free(out);
+                return V_UNDEF;
+            }
+            Value text = tandem_str_from_value(got);
+            tandem_buf_add(&out, &olen, &ocap, as_str(text)->data,
+                           as_str(text)->len);
+        } else {
+            expand_replacement(s->data, s->len, &run, re->ngroups, r->data,
+                               r->len, &out, &olen, &ocap);
+        }
+        at = run.end > run.start ? run.end : run.end + 1;
+        if (!re->global) break;
+        if (run.start == run.end && at > s->len) break;
+    }
+    if (at <= s->len) tandem_buf_add(&out, &olen, &ocap, s->data + at, s->len - at);
+    Value result = tandem_str_new(out ? out : "", olen);
+    free(out);
+    return result;
+}
+
+static Value regex_split(Regex *re, Value strv, Value limv) {
+    Value sv = arg_string(strv, "split");
+    Str *s = as_str(sv);
+    long limit = limv == V_UNDEF ? LONG_MAX
+                                : (long)tandem_to_number(limv, "split limit", 0, 0);
+    if (limit < 0) limit = LONG_MAX;
+    Value out = tandem_array_new(4);
+    if (limit == 0) return out;
+    size_t at = 0;
+    while (at <= s->len) {
+        Run run;
+        if (!regex_run(re, s->data, s->len, at, false, &run)) break;
+        if (run.end == run.start && run.start == at) {
+            at++;
+            continue;
+        }
+        tandem_array_push(out, tandem_str_new(s->data + at, run.start - at));
+        if ((long)tandem_array_length(out) >= limit) return out;
+        for (int gi = 1; gi <= re->ngroups; gi++) {
+            if (gi >= MAX_CAPS || run.caps[2 * gi] < 0)
+                tandem_array_push(out, V_UNDEF);
+            else
+                tandem_array_push(out,
+                                  tandem_str_new(s->data + run.caps[2 * gi],
+                                                 (size_t)(run.caps[2 * gi + 1] -
+                                                          run.caps[2 * gi])));
+            if ((long)tandem_array_length(out) >= limit) return out;
+        }
+        at = run.end;
+        if (run.start == run.end) at++;
+    }
+    tandem_array_push(out, tandem_str_new(s->data + at, s->len - at));
+    return out;
+}
+
+static Value regex_to_string(Regex *re) {
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    tandem_buf_str(&out, &len, &cap, "/");
+    tandem_buf_str(&out, &len, &cap, as_str(re->source)->data);
+    tandem_buf_str(&out, &len, &cap, "/");
+    tandem_buf_str(&out, &len, &cap, as_str(re->flags)->data);
+    Value v = tandem_str_new(out ? out : "", len);
+    free(out);
+    return v;
+}
+
+Value tandem_regex_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                          Value a2, Value a3, Value a4, Value a5) {
+    (void)argc;
+    (void)a2;
+    (void)a3;
+    (void)a4;
+    (void)a5;
+    Regex *re = (Regex *)to_ptr(self);
+    switch (id) {
+        case M_REGEX_TEST: return regex_test(re, a0);
+        case M_REGEX_EXEC: return regex_exec(re, a0);
+        case M_REGEX_MATCH: return regex_match(re, a0);
+        case M_REGEX_MATCH_ALL: return regex_match_all(re, a0);
+        case M_REGEX_REPLACE: return regex_replace(re, a0, a1);
+        case M_REGEX_SPLIT: return regex_split(re, a0, a1);
+        case M_REGEX_TOSTRING: return regex_to_string(re);
+        default:
+            tandem_panic("Type error: unknown regular expression method", 0, 0);
+            return V_UNDEF;
+    }
+}

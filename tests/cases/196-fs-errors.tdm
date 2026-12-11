@@ -1,0 +1,3 @@
+// An uncaught filesystem error surfaces as an uncaught exception.
+//! expect: ENOENT
+fs.readFile("/tandem-definitely-missing");

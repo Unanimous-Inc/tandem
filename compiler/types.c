@@ -44,6 +44,14 @@ const char *op_text(BinOp op) {
         case OP_SNE: return "!==";
         case OP_AND: return "&&";
         case OP_OR: return "||";
+        case OP_NULLISH: return "??";
+        case OP_BAND: return "&";
+        case OP_BOR: return "|";
+        case OP_BXOR: return "^";
+        case OP_SHL: return "<<";
+        case OP_SHR: return ">>";
+        case OP_USHR: return ">>>";
+        case OP_IN: return "in";
         case OP_ASSIGN: return "=";
     }
     return "?";
@@ -59,6 +67,13 @@ static Ty *ty_new(TyKind k) {
 Ty *ty_array(Ty *elem) {
     Ty *t = ty_new(TY_ARRAY);
     t->elem = elem;
+    return t;
+}
+
+Ty *ty_tuple(Ty **elems, int n) {
+    Ty *t = ty_new(TY_TUPLE);
+    t->elems = elems;
+    t->nelems = n;
     return t;
 }
 
@@ -113,6 +128,14 @@ Ty *ty_object(char **keys, Ty **vals, int n) {
     t->objKeys = ks;
     t->objVals = vs;
     t->nobj = out;
+    return t;
+}
+
+// An index-signature object (`Record<string, T>`): every key reads and writes
+// T, and a key that is not there is still undefined at run time.
+Ty *ty_record(Ty *value) {
+    Ty *t = ty_new(TY_OBJECT);
+    t->index = value ? value : T_unknown;
     return t;
 }
 
@@ -173,6 +196,14 @@ Ty *ty_subst(Ty *t, TypeParamVec *tps, Ty **args) {
     switch (t->k) {
         case TY_ARRAY:
             return ty_array(ty_subst(t->elem, tps, args));
+        case TY_TUPLE: {
+            Ty **elems = t->nelems
+                             ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)t->nelems)
+                             : NULL;
+            for (int i = 0; i < t->nelems; i++)
+                elems[i] = ty_subst(t->elems[i], tps, args);
+            return ty_tuple(elems, t->nelems);
+        }
         case TY_PROMISE:
             return ty_promise(ty_subst(t->elem, tps, args));
         case TY_UNION: {
@@ -193,7 +224,9 @@ Ty *ty_subst(Ty *t, TypeParamVec *tps, Ty **args) {
         case TY_OBJECT: {
             Ty **vals = t->nobj ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)t->nobj) : NULL;
             for (int i = 0; i < t->nobj; i++) vals[i] = ty_subst(t->objVals[i], tps, args);
-            return ty_object(t->objKeys, vals, t->nobj);
+            Ty *out = ty_object(t->objKeys, vals, t->nobj);
+            out->index = t->index ? ty_subst(t->index, tps, args) : NULL;
+            return out;
         }
         case TY_CLASS:
         case TY_INTERFACE: {
@@ -214,6 +247,12 @@ bool ty_same(Ty *a, Ty *b) {
     switch (a->k) {
         case TY_ARRAY:
             return ty_same(a->elem, b->elem);
+        case TY_TUPLE:
+            if (a->nelems != b->nelems) return false;
+            for (int i = 0; i < a->nelems; i++) {
+                if (!ty_same(a->elems[i], b->elems[i])) return false;
+            }
+            return true;
         case TY_PROMISE:
             return ty_same(a->elem, b->elem);
         case TY_UNION: {
@@ -262,6 +301,8 @@ bool ty_same(Ty *a, Ty *b) {
                 if (strcmp(a->objKeys[i], b->objKeys[i]) != 0) return false;
                 if (!ty_same(a->objVals[i], b->objVals[i])) return false;
             }
+            if ((a->index == NULL) != (b->index == NULL)) return false;
+            if (a->index && !ty_same(a->index, b->index)) return false;
             return true;
         }
         default:
@@ -308,7 +349,21 @@ Ty *ty_join(Ty *a, Ty *b) {
     if (a->k == TY_UNKNOWN || b->k == TY_UNKNOWN) return T_unknown;
     if (a->k == TY_NEVER) return b;
     if (b->k == TY_NEVER) return a;
+    if (a->k == TY_TUPLE && b->k == TY_TUPLE && a->nelems == b->nelems) {
+        Ty **elems = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)a->nelems);
+        for (int i = 0; i < a->nelems; i++) elems[i] = ty_join(a->elems[i], b->elems[i]);
+        return ty_tuple(elems, a->nelems);
+    }
     if (a->k == TY_OBJECT && b->k == TY_OBJECT) {
+        if (a->index || b->index) {
+            // An index signature covers every key, so the join keeps one and
+            // joins into it the values either shape can produce.
+            Ty *idx = a->index ? a->index : b->index;
+            if (a->index && b->index) idx = ty_join(a->index, b->index);
+            for (int i = 0; i < a->nobj; i++) idx = ty_join(idx, a->objVals[i]);
+            for (int i = 0; i < b->nobj; i++) idx = ty_join(idx, b->objVals[i]);
+            return ty_record(idx);
+        }
         // The same shape joins field by field; different shapes only share
         // "some object", the type every object satisfies.
         if (a->nobj == 0 || b->nobj == 0) return T_object;
@@ -345,6 +400,15 @@ void ty_unify(Ty *want, Ty *have, TypeParamVec *tps, Ty **solved) {
         case TY_ARRAY:
             if (have->k == TY_ARRAY) ty_unify(want->elem, have->elem, tps, solved);
             return;
+        case TY_TUPLE:
+            if (have->k == TY_TUPLE && have->nelems == want->nelems) {
+                for (int i = 0; i < want->nelems; i++)
+                    ty_unify(want->elems[i], have->elems[i], tps, solved);
+            } else if (have->k == TY_ARRAY) {
+                for (int i = 0; i < want->nelems; i++)
+                    ty_unify(want->elems[i], have->elem, tps, solved);
+            }
+            return;
         case TY_PROMISE:
             if (have->k == TY_PROMISE) ty_unify(want->elem, have->elem, tps, solved);
             return;
@@ -364,6 +428,12 @@ void ty_unify(Ty *want, Ty *have, TypeParamVec *tps, Ty **solved) {
                 for (int i = 0; i < want->nobj; i++) {
                     Ty *h = obj_field(have, want->objKeys[i]);
                     if (h) ty_unify(want->objVals[i], h, tps, solved);
+                }
+                if (want->index) {
+                    Ty *h = have->index;
+                    for (int i = 0; i < have->nobj; i++)
+                        h = h ? ty_join(h, have->objVals[i]) : have->objVals[i];
+                    if (h) ty_unify(want->index, h, tps, solved);
                 }
             }
             return;
@@ -402,13 +472,35 @@ bool ty_is_subtype(Ty *a, Ty *b) {
     if (a->k == TY_CLASS && b->k == TY_INTERFACE)
         return class_implements(a->cls, b->iface);
     if (a->k == TY_PARAM || b->k == TY_PARAM) return true; // unresolvable, accept
+    // A tuple is a fixed-length array: each position must fit the element.
+    if (a->k == TY_TUPLE && b->k == TY_ARRAY) {
+        for (int i = 0; i < a->nelems; i++) {
+            if (!ty_is_subtype(a->elems[i], b->elem)) return false;
+        }
+        return true;
+    }
+    if (a->k == TY_ARRAY && b->k == TY_TUPLE) {
+        for (int i = 0; i < b->nelems; i++) {
+            if (!ty_is_subtype(a->elem, b->elems[i])) return false;
+        }
+        return true;
+    }
     if (a->k != b->k) return false;
     switch (a->k) {
         case TY_ARRAY:
         case TY_PROMISE:
             return ty_is_subtype(a->elem, b->elem);
+        case TY_TUPLE:
+            if (a->nelems != b->nelems) return false;
+            for (int i = 0; i < a->nelems; i++) {
+                if (!ty_is_subtype(a->elems[i], b->elems[i])) return false;
+            }
+            return true;
         case TY_FN:
-            if (a->nparams != b->nparams) return false;
+            // JavaScript-style arity tolerance: a function that takes fewer
+            // parameters can stand in where one taking more is expected. The
+            // extra arguments are simply ignored by the callee.
+            if (a->nparams > b->nparams) return false;
             for (int i = 0; i < a->nparams; i++) {
                 if (a->params[i] && b->params[i] &&
                     !ty_is_subtype(b->params[i], a->params[i]))
@@ -430,7 +522,29 @@ bool ty_is_subtype(Ty *a, Ty *b) {
         case TY_OBJECT:
             for (int i = 0; i < b->nobj; i++) {
                 Ty *have = obj_field(a, b->objKeys[i]);
-                if (!have || !ty_is_subtype(have, b->objVals[i])) return false;
+                if (have) {
+                    if (!ty_is_subtype(have, b->objVals[i])) return false;
+                    continue;
+                }
+                if (!a->index) return false;
+                // An unknown index proves nothing about a concrete member.
+                if (a->index->k == TY_UNKNOWN && b->objVals[i]->k != TY_UNKNOWN)
+                    return false;
+                if (!ty_is_subtype(a->index, b->objVals[i])) return false;
+            }
+            if (b->index) {
+                if (a->index) {
+                    if (a->index->k == TY_UNKNOWN && b->index->k != TY_UNKNOWN)
+                        return false;
+                    if (!ty_is_subtype(a->index, b->index)) return false;
+                } else if (a->nobj == 0) {
+                    // "Some object": its members are unknown, so the values
+                    // still need the run-time check.
+                    return false;
+                }
+                for (int i = 0; i < a->nobj; i++) {
+                    if (!ty_is_subtype(a->objVals[i], b->index)) return false;
+                }
             }
             return true;
         default:
@@ -448,19 +562,45 @@ const char *ty_name(Ty *t) {
         case TY_NULL: return "null";
         case TY_UNDEFINED: return "undefined";
         case TY_ARRAY: return "array";
+        case TY_TUPLE: {
+            Buf b;
+            buf_init(&b);
+            buf_char(&b, '[');
+            for (int i = 0; i < t->nelems; i++) {
+                if (i) buf_str(&b, ", ");
+                buf_str(&b, ty_name(t->elems[i]));
+            }
+            buf_char(&b, ']');
+            char *out = arena_strdup(b.data ? b.data : "");
+            free(b.data);
+            return out;
+        }
         case TY_FN: return "function";
         case TY_COROUTINE: return "coroutine";
         case TY_PROMISE: return "promise";
         case TY_OBJECT: {
-            if (t->nobj == 0) return "object";
+            if (t->nobj == 0 && !t->index) return "object";
             Buf b;
             buf_init(&b);
+            if (t->nobj == 0) {
+                buf_str(&b, "Record<string, ");
+                buf_str(&b, ty_name(t->index));
+                buf_char(&b, '>');
+                char *out = arena_strdup(b.data);
+                free(b.data);
+                return out;
+            }
             buf_char(&b, '{');
             for (int i = 0; i < t->nobj; i++) {
                 if (i) buf_str(&b, ", ");
                 buf_str(&b, t->objKeys[i]);
                 buf_str(&b, ": ");
                 buf_str(&b, ty_name(t->objVals[i]));
+            }
+            if (t->index) {
+                if (t->nobj) buf_str(&b, ", ");
+                buf_str(&b, "[key: string]: ");
+                buf_str(&b, ty_name(t->index));
             }
             buf_char(&b, '}');
             char *out = arena_strdup(b.data ? b.data : "");
@@ -544,6 +684,13 @@ Ty *ann_to_ty(TypeAnn *ann) {
             }
         case ANN_ARRAY:
             return ty_array(ann_to_ty(ann->as.array.of));
+        case ANN_TUPLE: {
+            int n = ann->as.tuple.n;
+            Ty **elems = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
+            for (int i = 0; i < n; i++)
+                elems[i] = ann_to_ty(ann->as.tuple.elems[i]);
+            return ty_tuple(elems, n);
+        }
         case ANN_UNION: {
             Ty **options = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)ann->as.uni.n);
             for (int i = 0; i < ann->as.uni.n; i++)
@@ -561,6 +708,12 @@ Ty *ann_to_ty(TypeAnn *ann) {
         }
         case ANN_NAMED:
             if (ann->as.named.tparam) return ty_param(ann->as.named.tparam);
+            if (ann->as.named.record) {
+                Ty *value = ann->as.named.targs.len > 1
+                                ? ann_to_ty(ann->as.named.targs.data[1])
+                                : T_unknown;
+                return ty_record(value);
+            }
             if (ann->as.named.cls) {
                 int n = ann->as.named.targs.len;
                 if (n) {
@@ -607,6 +760,19 @@ char *ann_to_string(TypeAnn *ann) {
             return arena_strdup(prim_name(ann->as.prim));
         case ANN_ARRAY:
             return str_fmt("%s[]", ann_to_string(ann->as.array.of));
+        case ANN_TUPLE: {
+            Buf b;
+            buf_init(&b);
+            buf_char(&b, '[');
+            for (int i = 0; i < ann->as.tuple.n; i++) {
+                if (i) buf_str(&b, ", ");
+                buf_str(&b, ann_to_string(ann->as.tuple.elems[i]));
+            }
+            buf_char(&b, ']');
+            char *out = arena_strdup(b.data ? b.data : "");
+            free(b.data);
+            return out;
+        }
         case ANN_UNION: {
             Buf b;
             buf_init(&b);
@@ -695,10 +861,17 @@ static bool obj_satisfies_iface(Ty *obj, IfaceDecl *iface) {
     for (int i = 0; i < iface->members.len; i++) {
         IfaceMember *want = iface->members.data[i];
         Ty *have = obj_field(obj, want->name);
-        if (!have) return false;
+        // An index signature supplies any member name.
+        if (!have) have = obj->index;
+        if (!have) {
+            if (want->optional) continue;
+            return false;
+        }
         if (want->isMethod) {
-            if (have->k != TY_FN || have->nparams != want->params.len) return false;
-            for (int j = 0; j < want->params.len; j++) {
+            // A callback with fewer parameters satisfies a method type with
+            // more: the missing ones are simply never read.
+            if (have->k != TY_FN || have->nparams > want->params.len) return false;
+            for (int j = 0; j < have->nparams; j++) {
                 Ty *need = ann_to_ty(want->params.data[j]->ann);
                 if (have->params[j] && !ty_is_subtype(need, have->params[j]))
                     return false;
@@ -733,9 +906,46 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
         return false;
     }
     if (ann->kind == ANN_ARRAY) {
-        return ty->k == TY_ARRAY && ann_is_subtype(ty->elem, ann->as.array.of);
+        if (ty->k == TY_ARRAY) return ann_is_subtype(ty->elem, ann->as.array.of);
+        if (ty->k == TY_TUPLE) {
+            for (int i = 0; i < ty->nelems; i++) {
+                if (!ann_is_subtype(ty->elems[i], ann->as.array.of)) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+    if (ann->kind == ANN_TUPLE) {
+        if (ty->k == TY_TUPLE) {
+            if (ty->nelems != ann->as.tuple.n) return false;
+            for (int i = 0; i < ty->nelems; i++) {
+                if (!ann_is_subtype(ty->elems[i], ann->as.tuple.elems[i])) return false;
+            }
+            return true;
+        }
+        if (ty->k == TY_ARRAY) {
+            for (int i = 0; i < ann->as.tuple.n; i++) {
+                if (!ann_is_subtype(ty->elem, ann->as.tuple.elems[i])) return false;
+            }
+            return true;
+        }
+        return false;
     }
     if (ann->kind == ANN_NAMED) {
+        if (ann->as.named.record) {
+            // A Record is a plain object map at run time: every field it has
+            // must fit the index value type. A bare "some object" still needs
+            // the run-time check, since its members are unknown here.
+            if (ty->k != TY_OBJECT) return false;
+            TypeAnn *value =
+                ann->as.named.targs.len > 1 ? ann->as.named.targs.data[1] : NULL;
+            if (!value) return true;
+            if (ty->index) return ann_is_subtype(ty->index, value);
+            for (int i = 0; i < ty->nobj; i++) {
+                if (!ann_is_subtype(ty->objVals[i], value)) return false;
+            }
+            return ty->nobj > 0;
+        }
         if (ann->as.named.cls) {
             return ty->k == TY_CLASS &&
                    class_is_subclass(ty->cls, ann->as.named.cls);
@@ -753,8 +963,9 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
     // function annotation
     if (ty->k != TY_FN) return false;
     if (ann->as.fn.nparams == 0 && !ann->as.fn.ret) return true;
-    if (ann->as.fn.nparams != ty->nparams) return false;
-    for (int i = 0; i < ann->as.fn.nparams; i++) {
+    // A callback may declare fewer parameters than the type expects.
+    if (ty->nparams > ann->as.fn.nparams) return false;
+    for (int i = 0; i < ty->nparams; i++) {
         TypeAnn *want = ann->as.fn.params[i];
         Ty *have = ty->params[i];
         if (want && have && !ann_is_subtype(have, want)) return false;
@@ -783,10 +994,43 @@ bool ann_is_disjoint(Ty *ty, TypeAnn *ann) {
     }
     if (ann->kind == ANN_PRIM) return prim_matches(ty, ann->as.prim) == MATCH_NO;
     if (ann->kind == ANN_ARRAY) {
+        if (ty->k == TY_TUPLE) return false;
         if (ty->k != TY_ARRAY) return true;
         return ann_is_disjoint(ty->elem, ann->as.array.of);
     }
+    if (ann->kind == ANN_TUPLE) {
+        if (ty->k == TY_TUPLE) {
+            if (ty->nelems != ann->as.tuple.n) return true;
+            for (int i = 0; i < ty->nelems; i++) {
+                if (ann_is_disjoint(ty->elems[i], ann->as.tuple.elems[i])) return true;
+            }
+            return false;
+        }
+        if (ty->k == TY_ARRAY) {
+            for (int i = 0; i < ann->as.tuple.n; i++) {
+                if (ann_is_disjoint(ty->elem, ann->as.tuple.elems[i])) return true;
+            }
+            return false;
+        }
+        return true;
+    }
     if (ann->kind == ANN_NAMED) {
+        if (ann->as.named.record) {
+            switch (ty->k) {
+                case TY_NUMBER:
+                case TY_STRING:
+                case TY_BOOLEAN:
+                case TY_NULL:
+                case TY_UNDEFINED:
+                case TY_ARRAY:
+                case TY_FN:
+                case TY_COROUTINE:
+                case TY_PROMISE:
+                    return true;
+                default:
+                    return false;
+            }
+        }
         if (ann->as.named.cls) {
             if (ty->k == TY_CLASS) {
                 ClassDecl *want = ann->as.named.cls;
@@ -807,8 +1051,9 @@ bool ann_is_disjoint(Ty *ty, TypeAnn *ann) {
     // function annotation
     if (ty->k != TY_FN) return true;
     if (ann->as.fn.nparams == 0 && !ann->as.fn.ret) return false;
-    if (ann->as.fn.nparams != ty->nparams) return true;
-    for (int i = 0; i < ann->as.fn.nparams; i++) {
+    // Fewer parameters is fine: the extra expected ones are ignored.
+    if (ty->nparams > ann->as.fn.nparams) return true;
+    for (int i = 0; i < ty->nparams; i++) {
         TypeAnn *want = ann->as.fn.params[i];
         Ty *have = ty->params[i];
         if (want && have && ann_is_disjoint(have, want)) return true;
@@ -857,13 +1102,30 @@ int ann_table_intern(AnnTable *t, TypeAnn *ann) {
             node.kind = A_ARRAY;
             node.a = ann_table_intern(t, ann->as.array.of);
             break;
+        case ANN_TUPLE: {
+            // At run time a tuple is just an array; each element is checked
+            // against the union of the tuple's positions.
+            TypeAnn uni;
+            memset(&uni, 0, sizeof uni);
+            uni.kind = ANN_UNION;
+            uni.as.uni.options = ann->as.tuple.elems;
+            uni.as.uni.n = ann->as.tuple.n;
+            node.kind = A_ARRAY;
+            node.a = ann->as.tuple.n ? ann_table_intern(t, &uni) : -1;
+            break;
+        }
         case ANN_UNION: {
             // Options are stored as a contiguous block of index references.
+            // Reserve the block first: interning an option may append nodes of
+            // its own, which would otherwise land inside the block.
             int first = t->nodes.len;
             for (int i = 0; i < ann->as.uni.n; i++) {
-                AnnNode ref = {0, ann_table_intern(t, ann->as.uni.options[i]), 0, 0};
+                AnnNode ref = {0, 0, 0, 0};
                 vec_push(t->nodes, ref);
             }
+            for (int i = 0; i < ann->as.uni.n; i++)
+                t->nodes.data[first + i].a =
+                    ann_table_intern(t, ann->as.uni.options[i]);
             node.kind = A_UNION;
             node.a = first;
             node.b = ann->as.uni.n;
@@ -880,7 +1142,12 @@ int ann_table_intern(AnnTable *t, TypeAnn *ann) {
             break;
         }
         case ANN_NAMED:
-            if (ann->as.named.cls) {
+            if (ann->as.named.record) {
+                node.kind = A_OBJECT;
+                node.a = ann->as.named.targs.len > 1
+                             ? ann_table_intern(t, ann->as.named.targs.data[1])
+                             : -1;
+            } else if (ann->as.named.cls) {
                 node.kind = A_CLASS;
                 node.a = ann->as.named.cls->classId;
             } else if (ann->as.named.iface) {

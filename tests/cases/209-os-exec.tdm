@@ -1,0 +1,85 @@
+// Commands: the C forms and the Node child_process shapes.
+assert(os.system("true") === 0);
+
+const out = os.execSync("printf hello");
+assert(out === "hello");
+
+const who = os.execFileSync("printf", ["%s", "file"]);
+assert(who === "file");
+
+const r = os.spawnSync("sh", ["-c", "echo out; echo err >&2; exit 3"]);
+assert(r.status === 3);
+assert(r.stdout === "out\n");
+assert(r.stderr === "err\n");
+assert(r.output[0] === "out\n" && r.output[1] === "err\n");
+assert(r.signal === null);
+assert(r.pid > 0);
+
+const ok = os.spawnSync("true", []);
+assert(ok.status === 0);
+
+// stdin is fed from `input`.
+const cat = os.spawnSync("cat", [], { input: "fed" });
+assert(cat.stdout === "fed");
+
+// cwd and env apply to the child.
+assert(os.spawnSync("pwd", [], { cwd: "/tmp" }).stdout.trim() === "/tmp");
+const envr = os.spawnSync("sh", ["-c", "printf %s $TANDEM_OS_TEST"],
+                         { env: { TANDEM_OS_TEST: "yes" } });
+assert(envr.stdout === "yes");
+
+// Non-zero status is reported, not thrown, by spawnSync.
+const bad = os.spawnSync("sh", ["-c", "exit 9"]);
+assert(bad.status === 9);
+
+// Timeouts kill the child and are reported.
+const t = os.spawnSync("sleep", ["5"], { timeout: 100 });
+assert(t.timedOut === true);
+assert(t.signal === "SIGTERM" || t.signal === "SIGKILL");
+
+// maxBuffer caps captured output; truncation is an error unless allowed.
+const capped = os.spawnSync("sh", ["-c", "seq 1 100000"], { maxBuffer: 1000 });
+assert(capped.truncated === true);
+assert(capped.error !== undefined);
+const kept = os.spawnSync("sh", ["-c", "seq 1 100000"],
+                         { maxBuffer: 1000, truncate: true });
+assert(kept.truncated === true && kept.error === undefined);
+assert(kept.stdout.length === 1000);
+
+// A missing program is an `error` field.
+const miss = os.spawnSync("/definitely/not/here", []);
+assert(miss.error !== undefined);
+
+// Promise-returning forms run on the worker pool while the loop keeps going.
+const slow = os.spawn("sh", ["-c", "sleep 0.05; echo done"]);
+let ticked = false;
+const timer = (async (): void => {
+  await delay(10);
+  ticked = true;
+})();
+await delay(20);
+assert(ticked === true);
+assert((await slow).stdout === "done\n");
+await timer;
+
+const asyncOut = await os.exec("echo async");
+assert(asyncOut.stdout === "async\n");
+const asyncFile = await os.execFile("printf", ["%s", "af"]);
+assert(asyncFile.stdout === "af");
+
+// A failing exec rejects with the status and stderr in the message.
+let caught = "";
+try {
+  await os.exec("echo boom >&2; exit 7");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("exit code 7"));
+assert(caught.includes("boom"));
+
+// popen gives a descriptor usable with fs.
+const pf = os.popen("printf popen");
+assert(fs.read(pf) === "popen");
+assert(os.pclose(pf) === 0);
+
+println("os exec ok");

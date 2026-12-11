@@ -5,6 +5,7 @@
 
 static const char *const KEYWORDS[] = {
     "let", "const", "fn", "return", "if", "else", "while", "do", "for", "of",
+    "in", "switch", "case",
     "break", "continue", "true", "false", "null", "undefined", "async", "await",
     "yield", "typeof", "class", "new", "this", "super", "instanceof", "import",
     "export", "throw", "try", "catch", "finally", NULL,
@@ -13,8 +14,9 @@ static const char *const KEYWORDS[] = {
 // Longest first, so "===" wins over "==" and "=>" over "=".
 static const char *const OPERATORS[] = {
     "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "=>", "++", "--", "...",
-    "+=", "-=", "*=", "/=", "%=", "+", "-", "*", "/", "%", "=", "<", ">", "!",
-    "|", "&", NULL,
+    "+=", "-=", "*=", "/=", "%=", ">>>=", "<<=", ">>=", "^=", "&=", "|=",
+    "??", ">>>", "+", "-", "*", "/", "%", "=", "<", ">", "!", "|", "&", "^", "~",
+    NULL,
 };
 
 static const char PUNCTUATION[] = "(){}[];,.:?";
@@ -170,6 +172,82 @@ static void lex_escape(Lexer *lx, Buf *b) {
 }
 
 
+// A '/' starts a regular expression only where an expression can start.
+// After a value, ')' ']' '}' or a postfix operator it is division.
+static bool regex_allowed(const TokenVec *out) {
+    if (out->len == 0) return true;
+    const Token *t = &out->data[out->len - 1];
+    switch (t->type) {
+        case TOK_NUM:
+        case TOK_STR:
+        case TOK_NAME:
+            return false;
+        case TOK_KW:
+            if (!strcmp(t->text, "true") || !strcmp(t->text, "false") ||
+                !strcmp(t->text, "null") || !strcmp(t->text, "undefined") ||
+                !strcmp(t->text, "this") || !strcmp(t->text, "super"))
+                return false;
+            return true;
+        case TOK_OP:
+            return strcmp(t->text, "++") != 0 && strcmp(t->text, "--") != 0;
+        case TOK_PUNC:
+            return !(t->text[0] == ')' || t->text[0] == ']' ||
+                     t->text[0] == '}');
+        case TOK_TPL_EXPR_START:
+            return true;
+        case TOK_TPL_END:
+            return false;
+        default:
+            return true;
+    }
+}
+
+// Lexes /pattern/flags. The text holds pattern then flags, and `len` is the
+// pattern's length so the parser can split them.
+static void lex_regex(Lexer *lx, TokenVec *out) {
+    int start_line = lx->line, start_col = lx->col;
+    advance(lx, 1); // opening '/'
+    Buf b;
+    buf_init(&b);
+    bool in_class = false;
+    for (;;) {
+        int ch = peek(lx, 0);
+        if (lx->pos >= lx->len || ch == '\n' || ch == '\r') {
+            free(b.data);
+            compile_error(start_line, start_col,
+                          "Unterminated regular expression literal");
+        }
+        if (ch == '\\') {
+            buf_char(&b, '\\');
+            advance(lx, 1);
+            if (lx->pos >= lx->len) {
+                free(b.data);
+                compile_error(start_line, start_col,
+                              "Unterminated regular expression literal");
+            }
+            buf_char(&b, (char)peek(lx, 0));
+            advance(lx, 1);
+            continue;
+        }
+        if (ch == '[') in_class = true;
+        else if (ch == ']') in_class = false;
+        else if (ch == '/' && !in_class) {
+            advance(lx, 1);
+            break;
+        }
+        buf_char(&b, (char)ch);
+        advance(lx, 1);
+    }
+    size_t pattern_len = b.len;
+    while (is_ident_part(peek(lx, 0)) && !is_digit(peek(lx, 0))) {
+        buf_char(&b, (char)peek(lx, 0));
+        advance(lx, 1);
+    }
+    char *text = arena_strndup(b.data ? b.data : "", b.len);
+    free(b.data);
+    push(out, TOK_REGEX, text, pattern_len, 0, start_line, start_col);
+}
+
 // Lexes ordinary code. With brace_depth > 0 it stops, without consuming it,
 // at the '}' that closes a template interpolation, so a template can lex its
 // embedded expressions with the normal tokenizer (nested templates, strings,
@@ -309,6 +387,12 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
             char *text = arena_strndup(lx->src + start, len);
             push(out, is_keyword(text, len) ? TOK_KW : TOK_NAME, text, len, 0,
                  start_line, start_col);
+            continue;
+        }
+
+        // A regular expression literal, where an expression can start.
+        if (c == '/' && peek(lx, 1) != '=' && regex_allowed(out)) {
+            lex_regex(lx, out);
             continue;
         }
 

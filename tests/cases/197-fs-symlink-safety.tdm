@@ -1,0 +1,21 @@
+// Recursive removal never follows a symlink out of the tree it removes.
+const base = fs.mkdtemp("/tmp/tandem-fs-symlink-");
+const outside = base + "/outside";
+const tree = base + "/tree";
+fs.mkdir(outside, { recursive: true });
+fs.writeFile(outside + "/keep", "keep");
+fs.mkdir(tree, { recursive: true });
+fs.symlink(outside, tree + "/link");
+
+fs.rm(tree, { recursive: true });
+assert(fs.exists(tree) === false);
+assert(fs.exists(outside + "/keep") === true);
+
+// rm on a symlink to a directory removes the link, not the directory.
+fs.symlink(outside, base + "/link2");
+fs.rm(base + "/link2", { recursive: true });
+assert(fs.exists(base + "/link2") === false);
+assert(fs.exists(outside + "/keep") === true);
+
+fs.rm(base, { recursive: true, force: true });
+println("fs symlink safety ok");

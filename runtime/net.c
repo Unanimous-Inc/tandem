@@ -208,7 +208,7 @@ static int job_timeout_ms(void) {
 // false when the timer won.
 static bool await_job(Value promise) {
     Value timer = tandem_promise_delay((double)job_timeout_ms());
-    Value raced = tandem_promise_race(promise, timer);
+    Value raced = tandem_promise_race_pair(promise, timer);
     return tandem_await(raced, 0, 0) == V_TRUE;
 }
 

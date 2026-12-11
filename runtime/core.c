@@ -10,6 +10,7 @@
 #include <math.h>
 #include <unistd.h>
 #include <setjmp.h>
+#include <limits.h>
 #include <sys/mman.h>
 
 // ---- arena allocator and garbage collector ------------------------------
@@ -328,7 +329,9 @@ static void *free_take(size_t want) {
                     Block *rest = (Block *)((char *)fb + want);
                     rest->size = (uint32_t)(extra - sizeof(Block));
                     rest->mark = 0;
-                    rest->magic = BLOCK_MAGIC ^ rest->size;
+                    // Free like a swept block: magic 0 keeps the next
+                    // collection from pushing it onto a free list again.
+                    rest->magic = 0;
                     FreeBlock *rf = (FreeBlock *)((char *)rest + sizeof(Block));
                     int rc = gc_size_class(rest->size);
                     rf->next = free_lists[rc];
@@ -661,6 +664,14 @@ Value tandem_str_from_value(Value v) {
             case T_INST:
                 return tandem_str_from_instance(v);
             case T_OBJMAP: {
+                char *buf = NULL;
+                size_t len = 0, cap = 0;
+                tandem_format(v, &buf, &len, &cap, false);
+                Value s = tandem_str_new(buf ? buf : "", len);
+                free(buf);
+                return s;
+            }
+            case T_REGEX: {
                 char *buf = NULL;
                 size_t len = 0, cap = 0;
                 tandem_format(v, &buf, &len, &cap, false);
@@ -1002,6 +1013,16 @@ void tandem_array_push(Value arr, Value v) {
     a->data[a->len++] = v;
 }
 
+// The `...rest` of an array pattern: a copy of the tail starting at `from`.
+Value tandem_array_rest(Value arr, int from) {
+    Arr *a = as_arr(arr);
+    if (from < 0) from = 0;
+    size_t n = (size_t)from < a->len ? a->len - (size_t)from : 0;
+    Value out = tandem_array_new(n ? n : 4);
+    for (size_t i = 0; i < n; i++) tandem_array_push(out, a->data[from + i]);
+    return out;
+}
+
 double tandem_array_length(Value arr) {
     return (double)as_arr(arr)->len;
 }
@@ -1159,6 +1180,12 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
             snprintf(buf, cap, "%s",
                      tandem_ifacenames[n->a] ? tandem_ifacenames[n->a] : "interface");
             break;
+        case A_OBJECT: {
+            char inner[256];
+            type_to_string(n->a, inner, sizeof inner);
+            snprintf(buf, cap, "Record<string, %s>", inner);
+            break;
+        }
         default: snprintf(buf, cap, "?"); break;
     }
 }
@@ -1174,8 +1201,10 @@ static bool matches_fn(Value v, const AnnNode *n) {
     if (n->b == 0) return true; // bare `fn`
     if (!is_ptr(v) || ((Obj *)to_ptr(v))->tag != T_FN) return false;
     Fn *f = as_fn(v);
-    if (f->max_args == 0xFFFFFFFFu) return n->b >= (int32_t)f->min_args;
-    return (int32_t)f->nparams == n->b;
+    // Arity tolerance: a function with fewer parameters fits a type with
+    // more, and extra arguments are ignored. It must still be callable with
+    // the expected number: every required parameter has to fit.
+    return (int32_t)f->min_args <= n->b;
 }
 
 bool tandem_is(Value v, int32_t index) {
@@ -1225,6 +1254,14 @@ bool tandem_is(Value v, int32_t index) {
                 }
             }
             return false;
+        }
+        case A_OBJECT: {
+            if (!is_objmap(v)) return false;
+            ObjMap *m = (ObjMap *)to_ptr(v);
+            for (uint32_t i = 0; i < m->len; i++) {
+                if (!tandem_is(m->vals[i], n->a)) return false;
+            }
+            return true;
         }
         default:
             return false;
@@ -1307,6 +1344,92 @@ Value tandem_mod(Value a, Value b, int line, int col) {
     return from_double(fmod(to_double(a), to_double(b)));
 }
 
+// Bitwise operators use JavaScript/C 32-bit semantics: the operands are
+// converted with ToInt32, the operation runs on the 32-bit value, and the
+// result is a number again.
+static uint32_t bit_uint32(Value v) {
+    double d = tandem_to_number(v, "bitwise operand", 0, 0);
+    if (!isfinite(d) || d == 0) return 0;
+    double t = trunc(d);
+    double m = fmod(t, 4294967296.0);
+    if (m < 0) m += 4294967296.0;
+    return (uint32_t)m;
+}
+
+Value tandem_band(Value a, Value b) {
+    return from_double((double)(int32_t)(bit_uint32(a) & bit_uint32(b)));
+}
+Value tandem_bor(Value a, Value b) {
+    return from_double((double)(int32_t)(bit_uint32(a) | bit_uint32(b)));
+}
+Value tandem_bxor(Value a, Value b) {
+    return from_double((double)(int32_t)(bit_uint32(a) ^ bit_uint32(b)));
+}
+Value tandem_shl(Value a, Value b) {
+    return from_double((double)(int32_t)(bit_uint32(a) << (bit_uint32(b) & 31)));
+}
+Value tandem_shr(Value a, Value b) {
+    return from_double((double)((int32_t)bit_uint32(a) >> (bit_uint32(b) & 31)));
+}
+Value tandem_ushr(Value a, Value b) {
+    return from_double((double)(bit_uint32(a) >> (bit_uint32(b) & 31)));
+}
+Value tandem_bnot(Value a) {
+    return from_double((double)(~(int32_t)bit_uint32(a)));
+}
+
+// `key in object`: presence, not the value. A missing object key reads as
+// undefined, so this is how a program asks whether it exists.
+Value tandem_in(Value key, Value obj, int line, int col) {
+    if (is_objmap(obj)) {
+        Value ks = tandem_str_from_value(key);
+        return tandem_objmap_has(obj, as_str(ks)->data) ? V_TRUE : V_FALSE;
+    }
+    if (is_inst(obj) || is_class(obj)) {
+        Value ks = tandem_str_from_value(key);
+        return tandem_obj_has(obj, as_str(ks)->data) ? V_TRUE : V_FALSE;
+    }
+    if (is_arr(obj)) {
+        double idx;
+        if (is_num(key)) {
+            idx = to_double(key);
+        } else if (is_str(key)) {
+            Str *s = as_str(key);
+            char buf[64];
+            if (s->len == 0 || s->len >= sizeof buf) {
+                char msg[128];
+                snprintf(msg, sizeof msg,
+                         "Type error: the left operand of 'in' for an array must be an index");
+                fail_here(msg, line, col);
+            }
+            memcpy(buf, s->data, s->len);
+            buf[s->len] = 0;
+            char *end = NULL;
+            idx = strtod(buf, &end);
+            if (end != buf + s->len) {
+                char msg[128];
+                snprintf(msg, sizeof msg,
+                         "Type error: the left operand of 'in' for an array must be an index");
+                fail_here(msg, line, col);
+            }
+        } else {
+            char msg[128];
+            snprintf(msg, sizeof msg,
+                     "Type error: the left operand of 'in' for an array must be a number");
+            fail_here(msg, line, col);
+            return V_UNDEF;
+        }
+        double len = tandem_array_length(obj);
+        bool found = idx >= 0 && idx < len && idx == floor(idx);
+        return found ? V_TRUE : V_FALSE;
+    }
+    char buf[128];
+    snprintf(buf, sizeof buf,
+             "Type error: the right operand of 'in' must be an object or array");
+    fail_here(buf, line, col);
+    return V_UNDEF;
+}
+
 static Value compare(const char *op, Value a, Value b, int line, int col,
                      double (*fn)(double, double)) {
     if (is_num(a) && is_num(b)) return fn(to_double(a), to_double(b)) ? V_TRUE : V_FALSE;
@@ -1353,10 +1476,23 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
                  obj == V_NULL ? "null" : "undefined");
         fail_here(buf, line, col);
     }
+    if (is_objmap(obj) && (is_str(index) || is_num(index))) {
+        // Plain objects are keyed by strings; a number key is its text, like
+        // JavaScript's obj[1] === obj["1"].
+        Value ks = tandem_str_from_value(index);
+        return tandem_objmap_get(obj, as_str(ks)->data, line, col);
+    }
     if (!is_num(index)) {
-        // Plain objects are keyed by strings.
-        if (is_objmap(obj) && is_str(index))
-            return tandem_objmap_get(obj, as_str(index)->data, line, col);
+    if (is_objmap(obj) && (is_str(index) || is_num(index))) {
+        // Plain objects are keyed by strings; a number key is its text, like
+        // JavaScript's obj[1] === obj["1"].
+        Value ks = tandem_str_from_value(index);
+        return tandem_objmap_get(obj, as_str(ks)->data, line, col);
+    }
+    if (obj == HOST_ENV && is_str(index)) {
+        const char *v = getenv(as_str(index)->data);
+        return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
+    }
         tandem_panic_value("Type error: expected a number for an index but got ",
                            index, "", line, col);
     }
@@ -1366,10 +1502,28 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
     return V_UNDEF;
 }
 
+// `delete obj[index]`. Array slots become undefined but keep the length, like
+// a hole in JavaScript; object-map keys are removed entirely.
+Value tandem_delete_index(Value obj, Value index, int line, int col) {
+    if (is_objmap(obj) && is_str(index)) {
+        tandem_objmap_delete(obj, as_str(index)->data);
+        return V_TRUE;
+    }
+    if (is_arr(obj) && is_num(index)) {
+        Arr *a = as_arr(obj);
+        double d = to_double(index);
+        if (d >= 0 && d < (double)a->len) a->data[(size_t)d] = V_UNDEF;
+        return V_TRUE;
+    }
+    tandem_panic_value("Type error: cannot delete an index of ", obj, "", line, col);
+    return V_FALSE;
+}
+
 void tandem_index_set(Value obj, Value index, Value v, int line, int col) {
     if (is_str(obj)) fail_here("Cannot assign to a character of a string", line, col);
-    if (is_objmap(obj) && is_str(index)) {
-        tandem_objmap_set(obj, as_str(index)->data, v);
+    if (is_objmap(obj) && (is_str(index) || is_num(index))) {
+        Value ks = tandem_str_from_value(index);
+        tandem_objmap_set(obj, as_str(ks)->data, v);
         return;
     }
     if (!is_arr(obj)) {
@@ -1401,6 +1555,7 @@ static const MethodName str_methods[] = {
     {"trimStart", M_STR_TRIMSTART}, {"trimEnd", M_STR_TRIMEND},
     {"lastIndexOf", M_STR_LASTINDEXOF}, {"toString", M_STR_TOSTRING},
     {"replaceAll", M_STR_REPLACEALL},
+    {"match", M_STR_MATCH}, {"matchAll", M_STR_MATCH_ALL},
     {"byteLength", M_STR_BYTELENGTH}, {"codePoints", M_STR_CODEPOINTS},
     {"codePointAt", M_STR_CODEPOINTAT}, {"graphemes", M_STR_GRAPHEMES},
     {NULL, 0},
@@ -1441,12 +1596,29 @@ static const MethodName json_methods[] = {
 };
 
 static const MethodName date_methods[] = {
-    {"now", M_DATE_NOW}, {NULL, 0},
+    {"now", M_DATE_NOW}, {"parse", M_DATE_PARSE},
+    {"toISOString", M_DATE_TO_ISO}, {"iso", M_DATE_TO_ISO},
+    {"UTC", M_DATE_UTC}, {NULL, 0},
+};
+
+static const MethodName object_methods[] = {
+    {"keys", M_OBJ_KEYS}, {"values", M_OBJ_VALUES}, {"entries", M_OBJ_ENTRIES},
+    {"hasOwn", M_OBJ_HASOWN}, {"assign", M_OBJ_ASSIGN},
+    {"fromEntries", M_OBJ_FROM_ENTRIES}, {NULL, 0},
+};
+
+static const MethodName array_static_methods[] = {
+    {"isArray", M_ARR_ISARRAY}, {NULL, 0},
+};
+
+static const MethodName env_methods[] = {
+    {"get", M_ENV_GET}, {"has", M_ENV_HAS}, {"all", M_ENV_ALL}, {NULL, 0},
 };
 
 static const MethodName promise_methods[] = {
-    {"all", M_PROMISE_ALL}, {"resolve", M_PROMISE_RESOLVE},
-    {"reject", M_PROMISE_REJECT}, {NULL, 0},
+    {"all", M_PROMISE_ALL}, {"allSettled", M_PROMISE_ALL_SETTLED},
+    {"race", M_PROMISE_RACE}, {"any", M_PROMISE_ANY},
+    {"resolve", M_PROMISE_RESOLVE}, {"reject", M_PROMISE_REJECT}, {NULL, 0},
 };
 
 static const MethodName coro_methods[] = {
@@ -1514,6 +1686,156 @@ static const MethodName h2_methods[] = {
     {"close", M_H2_CLOSE}, {NULL, 0},
 };
 
+static const MethodName fs_methods[] = {
+    {"readFile", M_FS_READ_FILE}, {"readFileSync", M_FS_READ_FILE},
+    {"readFileBytes", M_FS_READ_FILE_BYTES},
+    {"writeFile", M_FS_WRITE_FILE}, {"writeFileSync", M_FS_WRITE_FILE},
+    {"appendFile", M_FS_APPEND_FILE}, {"appendFileSync", M_FS_APPEND_FILE},
+    {"exists", M_FS_EXISTS}, {"existsSync", M_FS_EXISTS},
+    {"stat", M_FS_STAT}, {"statSync", M_FS_STAT},
+    {"lstat", M_FS_LSTAT}, {"lstatSync", M_FS_LSTAT},
+    {"access", M_FS_ACCESS}, {"accessSync", M_FS_ACCESS},
+    {"mkdir", M_FS_MKDIR}, {"mkdirSync", M_FS_MKDIR},
+    {"mkdtemp", M_FS_MKDTEMP}, {"mkdtempSync", M_FS_MKDTEMP},
+    {"readdir", M_FS_READDIR}, {"readdirSync", M_FS_READDIR},
+    {"rmdir", M_FS_RMDIR}, {"rmdirSync", M_FS_RMDIR},
+    {"rm", M_FS_RM}, {"rmSync", M_FS_RM},
+    {"unlink", M_FS_UNLINK}, {"unlinkSync", M_FS_UNLINK},
+    {"rename", M_FS_RENAME}, {"renameSync", M_FS_RENAME},
+    {"copyFile", M_FS_COPY_FILE}, {"copyFileSync", M_FS_COPY_FILE},
+    {"cp", M_FS_CP}, {"cpSync", M_FS_CP},
+    {"realpath", M_FS_REALPATH}, {"realpathSync", M_FS_REALPATH},
+    {"readlink", M_FS_READLINK}, {"readlinkSync", M_FS_READLINK},
+    {"symlink", M_FS_SYMLINK}, {"symlinkSync", M_FS_SYMLINK},
+    {"link", M_FS_LINK}, {"linkSync", M_FS_LINK},
+    {"chmod", M_FS_CHMOD}, {"chmodSync", M_FS_CHMOD},
+    {"chown", M_FS_CHOWN}, {"chownSync", M_FS_CHOWN},
+    {"lchown", M_FS_LCHOWN}, {"lchownSync", M_FS_LCHOWN},
+    {"utimes", M_FS_UTIMES}, {"utimesSync", M_FS_UTIMES},
+    {"lutimes", M_FS_LUTIMES},
+    {"truncate", M_FS_TRUNCATE}, {"truncateSync", M_FS_TRUNCATE},
+    {"open", M_FS_OPEN}, {"openSync", M_FS_OPEN},
+    {"close", M_FS_CLOSE}, {"closeSync", M_FS_CLOSE},
+    {"read", M_FS_READ}, {"readSync", M_FS_READ},
+    {"readBytes", M_FS_READ_BYTES},
+    {"write", M_FS_WRITE}, {"writeSync", M_FS_WRITE},
+    {"fstat", M_FS_FSTAT}, {"fstatSync", M_FS_FSTAT},
+    {"fsync", M_FS_FSYNC}, {"fsyncSync", M_FS_FSYNC},
+    {"fdatasync", M_FS_FDATASYNC}, {"fdatasyncSync", M_FS_FDATASYNC},
+    {"ftruncate", M_FS_FTRUNCATE}, {"ftruncateSync", M_FS_FTRUNCATE},
+    {"fchmod", M_FS_FCHMOD}, {"fchown", M_FS_FCHOWN},
+    {"futimes", M_FS_FUTIMES},
+    {"lseek", M_FS_LSEEK}, {"lseekSync", M_FS_LSEEK},
+    {"statfs", M_FS_STATFS}, {"statfsSync", M_FS_STATFS},
+    {"readv", M_FS_READV}, {"readvSync", M_FS_READV},
+    {"writev", M_FS_WRITEV}, {"writevSync", M_FS_WRITEV},
+    {"glob", M_FS_GLOB}, {"globSync", M_FS_GLOB},
+    {"constants", M_FS_CONSTANTS},
+    {"watch", M_FS_WATCH}, {"watchRead", M_FS_WATCH_READ},
+    {"watchClose", M_FS_WATCH_CLOSE},
+    {"cwd", M_FS_CWD}, {"getcwd", M_FS_CWD}, {"chdir", M_FS_CHDIR},
+    {"umask", M_FS_UMASK}, {"sync", M_FS_SYNC}, {"syncfs", M_FS_SYNCFS},
+    {"fallocate", M_FS_FALLOCATE}, {"mkfifo", M_FS_MKFIFO},
+    {"getxattr", M_FS_GETXATTR}, {"setxattr", M_FS_SETXATTR},
+    {"listxattr", M_FS_LISTXATTR}, {"removexattr", M_FS_REMOVEXATTR},
+    {"fgetxattr", M_FS_FGETXATTR}, {"fsetxattr", M_FS_FSETXATTR},
+    {"flistxattr", M_FS_FLISTXATTR}, {"fremovexattr", M_FS_FREMOVEXATTR},
+    {"opendir", M_FS_OPENDIR},
+    {"readFileAsync", M_FS_READ_FILE_ASYNC},
+    {"readFileBytesAsync", M_FS_READ_FILE_BYTES_ASYNC},
+    {"writeFileAsync", M_FS_WRITE_FILE_ASYNC},
+    {"appendFileAsync", M_FS_APPEND_FILE_ASYNC},
+    {"statAsync", M_FS_STAT_ASYNC},
+    {"lstatAsync", M_FS_LSTAT_ASYNC},
+    {"readdirAsync", M_FS_READDIR_ASYNC},
+    {"mkdirAsync", M_FS_MKDIR_ASYNC},
+    {"mkdtempAsync", M_FS_MKDTEMP_ASYNC},
+    {"unlinkAsync", M_FS_UNLINK_ASYNC},
+    {"renameAsync", M_FS_RENAME_ASYNC},
+    {"realpathAsync", M_FS_REALPATH_ASYNC},
+    {"readlinkAsync", M_FS_READLINK_ASYNC},
+    {"chmodAsync", M_FS_CHMOD_ASYNC},
+    {"truncateAsync", M_FS_TRUNCATE_ASYNC},
+    {"openAsync", M_FS_OPEN_ASYNC},
+    {"closeAsync", M_FS_CLOSE_ASYNC},
+    {"readAsync", M_FS_READ_ASYNC},
+    {"readBytesAsync", M_FS_READ_BYTES_ASYNC},
+    {"writeAsync", M_FS_WRITE_ASYNC},
+    {"fstatAsync", M_FS_FSTAT_ASYNC},
+    {"fsyncAsync", M_FS_FSYNC_ASYNC},
+    {"ftruncateAsync", M_FS_FTRUNCATE_ASYNC},
+    {"statfsAsync", M_FS_STATFS_ASYNC},
+    {"rmAsync", M_FS_RM_ASYNC},
+    {"accessAsync", M_FS_ACCESS_ASYNC},
+    {"copyFileAsync", M_FS_COPY_FILE_ASYNC},
+    {NULL, 0},
+};
+
+static const MethodName os_methods[] = {
+    {"getpid", M_OS_GETPID}, {"getppid", M_OS_GETPPID},
+    {"getpgrp", M_OS_GETPGRP}, {"getpgid", M_OS_GETPGID},
+    {"setpgid", M_OS_SETPGID}, {"getsid", M_OS_GETSID},
+    {"setsid", M_OS_SETSID}, {"getuid", M_OS_GETUID},
+    {"geteuid", M_OS_GETEUID}, {"getgid", M_OS_GETGID},
+    {"getegid", M_OS_GETEGID}, {"getgroups", M_OS_GETGROUPS},
+    {"setuid", M_OS_SETUID}, {"seteuid", M_OS_SETEUID},
+    {"setgid", M_OS_SETGID}, {"setegid", M_OS_SETEGID},
+    {"setgroups", M_OS_SETGROUPS}, {"getlogin", M_OS_GETLOGIN},
+    {"uname", M_OS_UNAME}, {"hostname", M_OS_HOSTNAME},
+    {"sethostname", M_OS_SETHOSTNAME}, {"cwd", M_OS_CWD},
+    {"getcwd", M_OS_CWD}, {"chdir", M_OS_CHDIR}, {"umask", M_OS_UMASK},
+    {"nice", M_OS_NICE}, {"getpriority", M_OS_GETPRIORITY},
+    {"getPriority", M_OS_GETPRIORITY}, {"setpriority", M_OS_SETPRIORITY},
+    {"setPriority", M_OS_SETPRIORITY}, {"uptime", M_OS_UPTIME},
+    {"loadavg", M_OS_LOADAVG}, {"totalmem", M_OS_TOTALMEM},
+    {"freemem", M_OS_FREEMEM}, {"cpus", M_OS_CPUS},
+    {"availableParallelism", M_OS_AVAILABLE_PARALLELISM},
+    {"cpuUsage", M_OS_CPU_USAGE}, {"memoryUsage", M_OS_MEMORY_USAGE},
+    {"resourceUsage", M_OS_RESOURCE_USAGE}, {"times", M_OS_TIMES},
+    {"userInfo", M_OS_USER_INFO}, {"networkInterfaces", M_OS_NETWORK_INTERFACES},
+    {"hrtime", M_OS_HRTIME}, {"hrtimeBigint", M_OS_HRTIME_BIGINT},
+    {"endianness", M_OS_ENDIANNESS}, {"type", M_OS_TYPE},
+    {"machine", M_OS_MACHINE}, {"kernelRelease", M_OS_KERNEL_RELEASE},
+    {"kernelVersion", M_OS_KERNEL_VERSION}, {"sysconf", M_OS_SYSCONF},
+    {"getrlimit", M_OS_GETRLIMIT}, {"setrlimit", M_OS_SETRLIMIT},
+    {"getrusage", M_OS_GETRUSAGE}, {"exit", M_OS_EXIT},
+    {"abort", M_OS_ABORT}, {"kill", M_OS_KILL}, {"raise", M_OS_RAISE},
+    {"signal", M_OS_SIGNAL}, {"onSignal", M_OS_ON_SIGNAL},
+    {"offSignal", M_OS_OFF_SIGNAL}, {"pendingSignals", M_OS_PENDING_SIGNALS},
+    {"sigprocmask", M_OS_SIGPROCMASK}, {"alarm", M_OS_ALARM},
+    {"pause", M_OS_PAUSE}, {"setExitCode", M_OS_SET_EXIT_CODE},
+    {"getenv", M_OS_GETENV}, {"setenv", M_OS_SETENV},
+    {"unsetenv", M_OS_UNSETENV}, {"clearenv", M_OS_CLEARENV},
+    {"environ", M_OS_ENVIRON}, {"system", M_OS_SYSTEM},
+    {"popen", M_OS_POPEN}, {"pclose", M_OS_PCLOSE},
+    {"execSync", M_OS_EXEC_SYNC}, {"execFileSync", M_OS_EXEC_FILE_SYNC},
+    {"spawnSync", M_OS_SPAWN_SYNC}, {"exec", M_OS_EXEC},
+    {"execFile", M_OS_EXEC_FILE}, {"spawn", M_OS_SPAWN},
+    {"spawnAttached", M_OS_SPAWN_ATTACHED}, {"fork", M_OS_FORK},
+    {"execv", M_OS_EXECV}, {"execve", M_OS_EXECVE},
+    {"execvp", M_OS_EXECVP}, {"execvpe", M_OS_EXECVPE},
+    {"execl", M_OS_EXECL}, {"execlp", M_OS_EXECLP},
+    {"wait", M_OS_WAIT}, {"waitpid", M_OS_WAITPID},
+    {"pipe", M_OS_PIPE}, {"dup", M_OS_DUP}, {"dup2", M_OS_DUP2},
+    {"close", M_OS_CLOSE}, {"decodeStatus", M_OS_DECODE_STATUS},
+    {"setTitle", M_OS_SET_TITLE}, {"emitWarning", M_OS_EMIT_WARNING},
+    {"nextTick", M_OS_NEXT_TICK}, {"onExit", M_OS_ON_EXIT},
+    {"isatty", M_OS_ISATTY}, {"ttyname", M_OS_TTYNAME},
+    {"getpwnam", M_OS_GETPWNAM}, {"getpwuid", M_OS_GETPWUID},
+    {"getgrnam", M_OS_GETGRNAM}, {"getgrgid", M_OS_GETGRGID},
+    {"constrainedMemory", M_OS_CONSTRAINED_MEMORY},
+    {"availableMemory", M_OS_AVAILABLE_MEMORY},
+    {"loadEnvFile", M_OS_LOAD_ENV_FILE}, {"homedir", M_OS_HOMEDIR},
+    {"tmpdir", M_OS_TMPDIR},
+    {NULL, 0},
+};
+
+static const MethodName regex_methods[] = {
+    {"test", M_REGEX_TEST}, {"exec", M_REGEX_EXEC}, {"match", M_REGEX_MATCH},
+    {"matchAll", M_REGEX_MATCH_ALL}, {"replace", M_REGEX_REPLACE},
+    {"split", M_REGEX_SPLIT}, {"toString", M_REGEX_TOSTRING}, {NULL, 0},
+};
+
 static int lookup(const MethodName *table, const char *name) {
     for (const MethodName *m = table; m->name; m++) {
         if (strcmp(m->name, name) == 0) return m->id;
@@ -1528,6 +1850,7 @@ int tandem_method_id(Value recv, const char *name) {
             case T_ARR: return lookup(arr_methods, name);
             case T_CORO: return lookup(coro_methods, name);
             case T_PROMISE: return lookup(promise_instance_methods, name);
+            case T_REGEX: return lookup(regex_methods, name);
             default: return 0;
         }
     }
@@ -1544,6 +1867,11 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_HTTP) return lookup(http_methods, name);
     if (recv == HOST_WS) return lookup(ws_methods, name);
     if (recv == HOST_H2) return lookup(h2_methods, name);
+    if (recv == HOST_FS) return lookup(fs_methods, name);
+    if (recv == HOST_OS) return lookup(os_methods, name);
+    if (recv == HOST_OBJECT) return lookup(object_methods, name);
+    if (recv == HOST_ARRAY) return lookup(array_static_methods, name);
+    if (recv == HOST_ENV) return lookup(env_methods, name);
     return 0;
 }
 
@@ -1557,6 +1885,8 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     if (is_inst(obj) || is_class(obj)) return tandem_obj_get(obj, name, line, col);
     if (is_objmap(obj)) return tandem_objmap_get(obj, name, line, col);
     if (obj == HOST_TERMINAL) return tandem_terminal_prop(name, line, col);
+    if (obj == HOST_FS) return tandem_fs_prop(name);
+    if (obj == HOST_OS) return tandem_os_prop(name);
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
         if (o->tag == T_STR && strcmp(name, "length") == 0)
@@ -1570,11 +1900,41 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
             if (strcmp(name, "done") == 0)
                 return ((Result *)o)->done ? V_TRUE : V_FALSE;
         }
+        if (o->tag == T_REGEX) {
+            Regex *r = (Regex *)o;
+            if (strcmp(name, "source") == 0) return r->source;
+            if (strcmp(name, "flags") == 0) return r->flags;
+            if (strcmp(name, "lastIndex") == 0)
+                return from_double((double)r->lastIndex);
+            if (strcmp(name, "global") == 0) return r->global ? V_TRUE : V_FALSE;
+            if (strcmp(name, "ignoreCase") == 0)
+                return r->ignore_case ? V_TRUE : V_FALSE;
+            if (strcmp(name, "multiline") == 0)
+                return r->multiline ? V_TRUE : V_FALSE;
+            if (strcmp(name, "dotAll") == 0) return r->dotall ? V_TRUE : V_FALSE;
+            if (strcmp(name, "sticky") == 0) return r->sticky ? V_TRUE : V_FALSE;
+            if (strcmp(name, "unicode") == 0) return r->unicode ? V_TRUE : V_FALSE;
+        }
     }
     int id = tandem_method_id(obj, name);
     if (id) return tandem_bound_new(obj, (uint32_t)id);
+    if (obj == HOST_ENV) {
+        // env.NAME: the environment is a dynamic map.
+        const char *v = getenv(name);
+        return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
+    }
     tandem_panic_value("Type error: cannot read property of ", obj, "", line, col);
     return V_UNDEF;
+}
+
+// A member read that tolerates absence: optional interface members and
+// nullish bases read as undefined instead of failing.
+Value tandem_member_get_optional(Value obj, const char *name, int line, int col) {
+    if (obj == V_NULL || obj == V_UNDEF) return V_UNDEF;
+    if (is_inst(obj) || is_class(obj))
+        return tandem_obj_get_optional(obj, name, line, col);
+    if (is_objmap(obj)) return tandem_objmap_get(obj, name, line, col);
+    return tandem_member_get(obj, name, line, col);
 }
 
 void tandem_member_set(Value obj, const char *name, Value v, int line, int col) {
@@ -1592,6 +1952,17 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col) 
         tandem_objmap_set(obj, name, v);
         return;
     }
+    if (obj == HOST_OS) {
+        tandem_os_set_prop(name, v, line, col);
+        return;
+    }
+    if (is_ptr(obj) && ((Obj *)to_ptr(obj))->tag == T_REGEX &&
+        strcmp(name, "lastIndex") == 0) {
+        Regex *r = (Regex *)to_ptr(obj);
+        double d = tandem_to_number(v, "lastIndex", line, col);
+        r->lastIndex = d < 0 ? 0 : (int)d;
+        return;
+    }
     char buf[200];
     snprintf(buf, sizeof buf, "Type error: cannot set property '%s' on %s", name,
              tandem_value_type_name(obj));
@@ -1600,6 +1971,8 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col) 
 }
 
 Value tandem_iter_begin(Value v, int line, int col) {
+    Value map_src = tandem_map_iter_source(v);
+    if (map_src != V_UNDEF) return tandem_iter_begin(map_src, line, col);
     int kind;
     if (is_arr(v)) kind = 0;
     else if (is_str(v)) kind = 1;
@@ -1690,6 +2063,9 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
     if (method_is_host(method))
         return tandem_host_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
                                   a[5]);
+    if (method_is_regex(method))
+        return tandem_regex_method(method, recv, argc, a[0], a[1], a[2], a[3],
+                                   a[4], a[5]);
     if (method_is_coro(method))
         return tandem_coro_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
                                   a[5]);
@@ -1787,6 +2163,7 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
             case 25: tandem_buf_str(out, len, cap, "http {}"); return;
             case 26: tandem_buf_str(out, len, cap, "ws {}"); return;
             case 27: tandem_buf_str(out, len, cap, "h2 {}"); return;
+            case 29: tandem_buf_str(out, len, cap, "os {}"); return;
             default: tandem_buf_str(out, len, cap, "object"); return;
         }
     }
@@ -1807,6 +2184,14 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
             } else {
                 tandem_buf_add(out, len, cap, s->data, s->len);
             }
+            return;
+        }
+        case T_REGEX: {
+            Regex *r = (Regex *)o;
+            tandem_buf_str(out, len, cap, "/");
+            tandem_buf_str(out, len, cap, as_str(r->source)->data);
+            tandem_buf_str(out, len, cap, "/");
+            tandem_buf_str(out, len, cap, as_str(r->flags)->data);
             return;
         }
         case T_ARR: {
@@ -1989,12 +2374,16 @@ void tandem_init(void) {
     setvbuf(stdout, out_buffer, isatty(1) ? _IOLBF : _IOFBF, sizeof out_buffer);
     check_layout();
     tandem_coro_init();
+    tandem_maps_init();
     // Roots the collector cannot discover from the stack: cached Values in
     // static state. Generated module globals register themselves.
     tandem_gc_add_root_range(char_cache, 128);
     tandem_gc_add_root_range(builtin_cache, 16);
     tandem_gc_add_root_range(typeof_cache, 8);
     tandem_gc_add_root(&tandem_exception_value);
+    tandem_gc_add_root(&tandem_argv_value);
+    tandem_gc_add_root(&tandem_Map_class);
+    tandem_gc_add_root(&tandem_Set_class);
 }
 
 // ---- exceptions ----------------------------------------------------------
@@ -2114,4 +2503,84 @@ void tandem_manual_write_string(Value buf, double offset, Value text, int line,
     Str *s = as_str(tandem_str_from_value(text));
     size_t at = manual_offset(m, offset, s->len, line, col);
     memcpy(m->data + at, s->data, s->len);
+}
+
+// ---- dynamic import ------------------------------------------------------
+
+// A specifier is a path: relative ones resolve against the importing
+// module's directory, a missing extension becomes ".tdm", and "." / ".."
+// components are folded. realpath then makes the result comparable with the
+// canonical paths the compiler recorded.
+static bool path_has_extension(const char *path) {
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    return strchr(base, '.') != NULL;
+}
+
+static void resolve_module_path(const char *from_dir, const char *spec, char *out,
+                                size_t cap) {
+    char joined[PATH_MAX * 2];
+    if (spec[0] == '/')
+        snprintf(joined, sizeof joined, "%s", spec);
+    else
+        snprintf(joined, sizeof joined, "%s/%s", from_dir && *from_dir ? from_dir : ".",
+                 spec);
+    if (!path_has_extension(joined)) {
+        size_t len = strlen(joined);
+        snprintf(joined + len, sizeof joined - len, ".tdm");
+    }
+
+    char norm[PATH_MAX * 2];
+    size_t len = 0;
+    if (joined[0] == '/') norm[len++] = '/';
+    const char *p = joined;
+    while (*p) {
+        while (*p == '/') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != '/') p++;
+        size_t n = (size_t)(p - start);
+        if (n == 1 && start[0] == '.') continue;
+        if (n == 2 && start[0] == '.' && start[1] == '.') {
+            if (len > 1) {
+                if (norm[len - 1] == '/') len--;
+                while (len > 0 && norm[len - 1] != '/') len--;
+            }
+            continue;
+        }
+        if (len > 0 && norm[len - 1] != '/') {
+            if (len + 1 < sizeof norm) norm[len++] = '/';
+        }
+        if (len + n < sizeof norm) {
+            memcpy(norm + len, start, n);
+            len += n;
+        }
+    }
+    if (len == 0) norm[len++] = '.';
+    norm[len] = 0;
+
+    char *canon = realpath(norm, NULL);
+    if (canon) {
+        snprintf(out, cap, "%s", canon);
+        free(canon);
+    } else {
+        snprintf(out, cap, "%s", norm);
+    }
+}
+
+Value tandem_dynamic_import(Value spec, const char *from_dir, const char **paths,
+                            TandemNsFn *fns, int n) {
+    Value text = is_str(spec) ? spec : tandem_str_from_value(spec);
+    Str *s = as_str(text);
+    char resolved[PATH_MAX * 2];
+    resolve_module_path(from_dir, s->data, resolved, sizeof resolved);
+    for (int i = 0; i < n; i++) {
+        if (strcmp(resolved, paths[i]) != 0) continue;
+        Value ns = fns[i](V_UNDEF, 0, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF,
+                          V_UNDEF);
+        return tandem_promise_resolved(ns);
+    }
+    char msg[PATH_MAX * 2 + 64];
+    int len = snprintf(msg, sizeof msg, "Cannot find module '%s'", s->data);
+    return tandem_promise_rejected(tandem_str_new(msg, (size_t)len));
 }

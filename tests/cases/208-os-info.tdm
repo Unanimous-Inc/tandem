@@ -1,0 +1,73 @@
+// Process and system information: the Node process/os shapes and C ids.
+assert(os.pid > 0);
+assert(os.ppid >= 0);
+assert(os.argv.length >= 1);
+assert(os.argv0 === os.argv[0]);
+assert(os.execPath.length > 0);
+assert(os.platform.length > 0);
+assert(os.arch.length > 0);
+assert(os.version.length > 0);
+assert(os.versions.tandem === os.version);
+assert(os.release.length > 0);
+
+assert(os.cwd().length > 0);
+assert(os.getcwd() === os.cwd());
+assert(os.type().length > 0);
+assert(os.machine().length > 0);
+assert(os.kernelRelease() === os.release);
+assert(os.hostname().length > 0);
+assert(os.homedir().length > 0);
+assert(os.tmpdir().length > 0);
+assert(os.devNull === "/dev/null");
+assert(os.EOL === "\n");
+
+assert(os.uptime() > 0);
+assert(os.loadavg().length === 3);
+assert(os.totalmem() > 0);
+assert(os.freemem() >= 0);
+assert(os.constrainedMemory() > 0);
+assert(os.availableMemory() >= 0);
+assert(os.cpus().length >= 1);
+assert(os.cpus()[0].times.user >= 0);
+assert(os.availableParallelism() >= 1);
+
+assert(os.memoryUsage().heapUsed >= 0);
+assert(os.cpuUsage().user >= 0);
+assert(os.resourceUsage().maxRSS >= 0);
+assert(os.times().elapsed >= 0);
+
+assert(os.getuid() >= 0);
+assert(os.geteuid() >= 0);
+assert(os.getgid() >= 0);
+assert(os.getegid() >= 0);
+assert(os.getgroups().length >= 0);
+assert(os.userInfo().uid === os.getuid());
+assert(os.getpwnam("root").uid === 0);
+assert(os.getpwuid(0).username.length > 0);
+assert(os.getgrgid(0).name.length > 0);
+
+assert(os.hrtime().length === 2);
+assert(os.hrtimeBigint().length > 0);
+const endian = os.endianness();
+assert(endian === "LE" || endian === "BE");
+
+const u = os.uname();
+assert(u.sysname.length > 0 && u.nodename.length > 0);
+assert(u.release.length > 0 && u.machine.length > 0);
+assert(os.networkInterfaces() !== undefined);
+
+assert(os.sysconf("SC_PAGESIZE") > 0);
+const nofile = os.getrlimit(os.constants.rlimit.RLIMIT_NOFILE);
+assert(nofile.soft >= 0 && nofile.hard >= 0);
+assert(os.constants.signals.SIGTERM > 0);
+assert(os.constants.wait.WNOHANG >= 0);
+assert(os.WNOHANG === os.constants.wait.WNOHANG);
+assert(os.SIGTERM === os.constants.signals.SIGTERM);
+
+assert(os.isatty(1) === true || os.isatty(1) === false);
+assert(os.stdout.fd === 1 && os.stderr.fd === 2 && os.stdin.fd === 0);
+assert(os.decodeStatus(0).status === 0);
+assert(os.getenv("PATH") !== undefined);
+assert(os.environ().PATH !== undefined);
+
+println("os info ok");

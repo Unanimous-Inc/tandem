@@ -324,6 +324,9 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return from_double(-1);
         }
         case M_STR_SPLIT: {
+            if (is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX)
+                return tandem_regex_method(M_REGEX_SPLIT, a0, argc, self, a1,
+                                           V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
             Value out = tandem_array_new(8);
             if (argc < 1 || a0 == V_UNDEF) {
                 tandem_array_push(out, self);
@@ -363,6 +366,9 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return from_double(tandem_str_cp_at(self, i));
         }
         case M_STR_REPLACE: {
+            if (is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX)
+                return tandem_regex_method(M_REGEX_REPLACE, a0, argc, self, a1,
+                                           V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
             Value from = tandem_str_from_value(a0);
             Value to = tandem_str_from_value(a1);
             Str *f = as_str(from);
@@ -489,6 +495,17 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_STR_TOSTRING:
             return self;
         case M_STR_REPLACEALL: {
+            if (is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX) {
+                Regex *re = (Regex *)to_ptr(a0);
+                if (!re->global) {
+                    const char *msg =
+                        "Type error: replaceAll requires a global regular expression";
+                    tandem_throw(tandem_str_new(msg, strlen(msg)));
+                    return V_UNDEF;
+                }
+                return tandem_regex_method(M_REGEX_REPLACE, a0, argc, self, a1,
+                                           V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+            }
             Value from = tandem_str_from_value(a0);
             Value to = tandem_str_from_value(a1);
             Str *f = as_str(from);
@@ -518,6 +535,15 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 }
             }
             return tandem_str_new(buf, at);
+        }
+        case M_STR_MATCH:
+        case M_STR_MATCH_ALL: {
+            if (!(is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX))
+                tandem_panic("Type error: match expects a regular expression", 0,
+                             0);
+            return tandem_regex_method(
+                id == M_STR_MATCH ? M_REGEX_MATCH : M_REGEX_MATCH_ALL, a0, 1,
+                self, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
         }
         default:
             tandem_panic("Type error: unknown string method", 0, 0);
@@ -910,6 +936,10 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
         json_buf(out, len, cap, "]", 1);
         return;
     }
+    if (o->tag == T_REGEX) {
+        json_buf(out, len, cap, "{}", 2);
+        return;
+    }
     if (o->tag == T_OBJMAP) {
         ObjMap *m = (ObjMap *)o;
         json_buf(out, len, cap, "{", 1);
@@ -1069,6 +1099,156 @@ static Value json_value(JsonParser *jp) {
     return from_double(d);
 }
 
+// ---- Object / Array / env / Date helpers ---------------------------------
+
+extern char **environ;
+
+// The property names (and values) of an object-like value, in order.
+// mode 0: keys, 1: values, 2: [key, value] entries.
+static Value object_enumerate(Value v, int mode) {
+    Value out = tandem_array_new(8);
+    if (is_objmap(v)) {
+        ObjMap *o = (ObjMap *)to_ptr(v);
+        for (uint32_t i = 0; i < o->len; i++) {
+            Value k = tandem_str_new(o->keys[i], strlen(o->keys[i]));
+            if (mode == 0) tandem_array_push(out, k);
+            else if (mode == 1) tandem_array_push(out, o->vals[i]);
+            else {
+                Value pair = tandem_array_new(2);
+                tandem_array_push(pair, k);
+                tandem_array_push(pair, o->vals[i]);
+                tandem_array_push(out, pair);
+            }
+        }
+    } else if (is_inst(v)) {
+        Inst *inst = as_inst(v);
+        Class *c = as_class(inst->klass);
+        for (uint32_t i = 0; i < c->nfields; i++) {
+            Value k = tandem_str_new(c->fields[i], strlen(c->fields[i]));
+            if (mode == 0) tandem_array_push(out, k);
+            else if (mode == 1) tandem_array_push(out, inst->fields[i]);
+            else {
+                Value pair = tandem_array_new(2);
+                tandem_array_push(pair, k);
+                tandem_array_push(pair, inst->fields[i]);
+                tandem_array_push(out, pair);
+            }
+        }
+    } else if (is_arr(v)) {
+        Arr *a = as_arr(v);
+        for (uint32_t i = 0; i < a->len; i++) {
+            char buf[32];
+            int n = snprintf(buf, sizeof buf, "%u", i);
+            Value k = tandem_str_new(buf, (size_t)n);
+            if (mode == 0) tandem_array_push(out, k);
+            else if (mode == 1) tandem_array_push(out, a->data[i]);
+            else {
+                Value pair = tandem_array_new(2);
+                tandem_array_push(pair, k);
+                tandem_array_push(pair, a->data[i]);
+                tandem_array_push(out, pair);
+            }
+        }
+    }
+    return out;
+}
+
+static bool object_has_own(Value v, Value key) {
+    if (is_objmap(v) && is_str(key)) return tandem_objmap_has(v, as_str(key)->data);
+    if (is_inst(v)) {
+        Value name = tandem_str_from_value(key);
+        Class *c = as_class(as_inst(v)->klass);
+        for (uint32_t i = 0; i < c->nfields; i++) {
+            if (strcmp(c->fields[i], as_str(name)->data) == 0) return true;
+        }
+        return false;
+    }
+    if ((is_arr(v) || is_str(v)) && is_num(key)) {
+        double d = to_double(key);
+        if (d < 0 || d != (double)(size_t)d) return false;
+        double len = is_arr(v) ? (double)as_arr(v)->len : tandem_str_cp_length(v);
+        return d < len;
+    }
+    return false;
+}
+
+static Value env_all(void) {
+    Value out = tandem_objmap_new();
+    for (char **e = environ; e && *e; e++) {
+        const char *eq = strchr(*e, '=');
+        if (!eq) continue;
+        char *name = (char *)tandem_alloc((size_t)(eq - *e) + 1);
+        memcpy(name, *e, (size_t)(eq - *e));
+        name[eq - *e] = 0;
+        tandem_objmap_set(out, name, tandem_str_new(eq + 1, strlen(eq + 1)));
+    }
+    return out;
+}
+
+// ISO 8601 date/time, the subset Date.parse accepts:
+// YYYY-MM-DD[(T| )HH:MM[:SS[.mmm]][Z|±HH:MM]]
+static double date_parse(const char *s) {
+    int y = 0, mo = 1, d = 1, h = 0, mi = 0, sec = 0, ms = 0, off = 0;
+    int consumed = 0;
+    if (sscanf(s, "%d-%d-%d%n", &y, &mo, &d, &consumed) < 3) return NAN;
+    s += consumed;
+    if (*s == 'T' || *s == ' ') {
+        s++;
+        consumed = 0;
+        if (sscanf(s, "%d:%d%n", &h, &mi, &consumed) < 2) return NAN;
+        s += consumed;
+        if (*s == ':') {
+            s++;
+            consumed = 0;
+            if (sscanf(s, "%d%n", &sec, &consumed) < 1) return NAN;
+            s += consumed;
+            if (*s == '.') {
+                s++;
+                int scale = 100;
+                while (*s >= '0' && *s <= '9') {
+                    ms += (*s - '0') * scale;
+                    scale /= 10;
+                    s++;
+                }
+            }
+        }
+        if (*s == 'Z') {
+            s++;
+        } else if (*s == '+' || *s == '-') {
+            int sign = *s == '-' ? -1 : 1;
+            int oh = 0, om = 0;
+            s++;
+            if (sscanf(s, "%d:%d", &oh, &om) >= 1) off = sign * (oh * 60 + om);
+        }
+    }
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    tm.tm_year = y - 1900;
+    tm.tm_mon = mo - 1;
+    tm.tm_mday = d;
+    tm.tm_hour = h;
+    tm.tm_min = mi;
+    tm.tm_sec = sec;
+    time_t t = timegm(&tm);
+    return (double)t * 1000.0 + ms - (double)off * 60000.0;
+}
+
+static Value date_iso(double ms) {
+    if (ms != ms) return V_UNDEF;
+    time_t sec = (time_t)floor(ms / 1000.0);
+    int frac = (int)(ms - (double)sec * 1000.0);
+    if (frac < 0) {
+        frac += 1000;
+        sec--;
+    }
+    struct tm tm;
+    gmtime_r(&sec, &tm);
+    char buf[64];
+    int n = strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%S", &tm);
+    n += snprintf(buf + n, sizeof buf - (size_t)n, ".%03dZ", frac);
+    return tandem_str_new(buf, (size_t)n);
+}
+
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
@@ -1142,10 +1322,95 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return from_double((double)ts.tv_sec * 1000.0 +
                                (double)ts.tv_nsec / 1e6);
         }
+        case M_DATE_PARSE: {
+            Value text = tandem_str_from_value(a0);
+            return from_double(date_parse(as_str(text)->data));
+        }
+        case M_DATE_TO_ISO: {
+            double ms;
+            if (argc > 0) {
+                ms = tandem_to_number(a0, "Date.toISOString", 0, 0);
+            } else {
+                struct timespec ts;
+                clock_gettime(CLOCK_REALTIME, &ts);
+                ms = (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+            }
+            return date_iso(ms);
+        }
+        case M_DATE_UTC: {
+            struct tm tm;
+            memset(&tm, 0, sizeof tm);
+            tm.tm_year = (int)tandem_to_number(a0, "Date.UTC", 0, 0) - 1900;
+            tm.tm_mon = argc > 1 ? (int)tandem_to_number(a1, "Date.UTC", 0, 0) : 0;
+            tm.tm_mday = argc > 2 ? (int)tandem_to_number(a2, "Date.UTC", 0, 0) : 1;
+            tm.tm_hour = argc > 3 ? (int)tandem_to_number(a3, "Date.UTC", 0, 0) : 0;
+            tm.tm_min = argc > 4 ? (int)tandem_to_number(a[4], "Date.UTC", 0, 0) : 0;
+            tm.tm_sec = argc > 5 ? (int)tandem_to_number(a[5], "Date.UTC", 0, 0) : 0;
+            return from_double((double)timegm(&tm) * 1000.0);
+        }
+
+        // Object / Array statics
+        case M_OBJ_KEYS:
+            return object_enumerate(a0, 0);
+        case M_OBJ_VALUES:
+            return object_enumerate(a0, 1);
+        case M_OBJ_ENTRIES:
+            return object_enumerate(a0, 2);
+        case M_OBJ_HASOWN:
+            return object_has_own(a0, a1) ? V_TRUE : V_FALSE;
+        case M_OBJ_ASSIGN: {
+            Value target = a0;
+            for (int i = 1; i < argc && i < 6; i++) {
+                if (is_objmap(target)) {
+                    tandem_objmap_spread(target, a[i], 0, 0);
+                } else if (is_objmap(a[i])) {
+                    ObjMap *o = (ObjMap *)to_ptr(a[i]);
+                    for (uint32_t k = 0; k < o->len; k++)
+                        tandem_member_set(target, o->keys[k], o->vals[k], 0, 0);
+                }
+            }
+            return target;
+        }
+        case M_OBJ_FROM_ENTRIES: {
+            Value out = tandem_objmap_new();
+            if (is_arr(a0)) {
+                Arr *pairs = as_arr(a0);
+                for (uint32_t i = 0; i < pairs->len; i++) {
+                    Value pair = pairs->data[i];
+                    if (!is_arr(pair)) continue;
+                    Arr *kv = as_arr(pair);
+                    if (kv->len < 2) continue;
+                    Value key = tandem_str_from_value(kv->data[0]);
+                    tandem_objmap_set(out, as_str(key)->data, kv->data[1]);
+                }
+            }
+            return out;
+        }
+        case M_ARR_ISARRAY:
+            return is_arr(a0) ? V_TRUE : V_FALSE;
+
+        // env
+        case M_ENV_GET: {
+            Value name = tandem_str_from_value(a0);
+            const char *v = getenv(as_str(name)->data);
+            return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
+        }
+        case M_ENV_HAS: {
+            Value name = tandem_str_from_value(a0);
+            return getenv(as_str(name)->data) ? V_TRUE : V_FALSE;
+        }
+        case M_ENV_ALL:
+            return env_all();
 
         // Promise
         case M_PROMISE_ALL:
             return tandem_promise_all(a0);
+        case M_PROMISE_ALL_SETTLED:
+            return tandem_promise_all_settled(a0);
+        case M_PROMISE_RACE:
+            return tandem_promise_race(a0);
+        case M_PROMISE_ANY:
+            return tandem_promise_any(a0);
         case M_PROMISE_RESOLVE:
             return tandem_promise_resolved(a0);
         case M_PROMISE_REJECT:
@@ -1391,6 +1656,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_ws_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_H2_MIN && id <= M_H2_MAX)
                 return tandem_h2_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_FS_MIN && id <= M_FS_MAX)
+                return tandem_fs_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_OS_MIN && id <= M_OS_MAX)
+                return tandem_os_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);
             return V_UNDEF;
     }

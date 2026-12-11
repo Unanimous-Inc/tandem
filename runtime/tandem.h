@@ -6,7 +6,7 @@
 //   immediate top 16 bits 0x7FF9, low 48 bits: 0 false, 1 true, 2 null,
 //             3 undefined, 16 Math, 17 JSON, 18 Promise, 19 Date,
 //             20 terminal, 21 base64, 22 crypto, 23 memory, 24 net, 25 http,
-//             26 ws, 27 h2
+//             26 ws, 27 h2, 28 fs, 29 os
 //   pointer   top 16 bits 0x7FFA, low 48 bits: heap address
 //
 // Tandem functions use one calling convention:
@@ -55,6 +55,11 @@ typedef uint64_t Value;
 #define HOST_HTTP     (TAG_IMM | 25ULL)
 #define HOST_WS       (TAG_IMM | 26ULL)
 #define HOST_H2       (TAG_IMM | 27ULL)
+#define HOST_FS       (TAG_IMM | 28ULL)
+#define HOST_OS       (TAG_IMM | 29ULL)
+#define HOST_ENV      (TAG_IMM | 32ULL)
+#define HOST_OBJECT   (TAG_IMM | 33ULL)
+#define HOST_ARRAY    (TAG_IMM | 34ULL)
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
@@ -98,6 +103,8 @@ enum {
     T_MBOUND = 13,
     T_OBJMAP = 14,
     T_MANUAL = 15,
+    T_REGEX = 16,
+    T_MAP = 17, // the storage behind a Map or Set instance
 };
 
 typedef struct {
@@ -105,12 +112,33 @@ typedef struct {
     uint32_t size; // bytes, multiple of 8
 } Obj;
 
+// Map/Set storage: parallel key/value arrays searched linearly. Insertion
+// order is preserved. A Set uses only the values.
+typedef struct {
+    Obj h;
+    uint32_t len;
+    uint32_t cap;
+    Value *keys;
+    Value *vals;
+} TMap;
+
 typedef struct {
     Obj h;        // 0
     uint32_t len; // 8
     uint32_t cap; // 12: buffer capacity in bytes; see STR_OWNED
     char data[];  // 16, NUL terminated
 } Str;
+
+// A regular expression object: the source text, its flags and the last
+// global/sticky match offset.
+typedef struct {
+    Obj h;
+    Value source; // string
+    Value flags;  // string
+    int lastIndex;
+    int ngroups;
+    bool global, ignore_case, multiline, dotall, sticky, unicode;
+} Regex;
 
 // A string buffer that tandem_str_append allocated and may still grow in
 // place. The flag means "exactly one reference to this buffer exists, and it
@@ -234,6 +262,10 @@ Value tandem_objmap_new(void);
 void tandem_objmap_set(Value obj, const char *key, Value v);
 Value tandem_objmap_get(Value obj, const char *key, int line, int col);
 bool tandem_objmap_has(Value obj, const char *key);
+bool tandem_objmap_delete(Value obj, const char *key);
+void tandem_objmap_spread(Value target, Value source, int line, int col);
+Value tandem_delete_member(Value obj, const char *name, int line, int col);
+Value tandem_delete_index(Value obj, Value index, int line, int col);
 
 // ---- manual memory -------------------------------------------------------
 //
@@ -285,6 +317,7 @@ static inline Result *as_result(Value v) { return (Result *)to_ptr(v); }
 static inline Iter *as_iter(Value v) { return (Iter *)to_ptr(v); }
 static inline Class *as_class(Value v) { return (Class *)to_ptr(v); }
 static inline Inst *as_inst(Value v) { return (Inst *)to_ptr(v); }
+static inline TMap *as_tmap(Value v) { return (TMap *)to_ptr(v); }
 
 static inline bool is_str(Value v) {
     return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_STR;
@@ -319,6 +352,7 @@ static inline bool is_objmap(Value v) {
 //             count, pad = return annotation index (-1 for none)
 // kind 11     class;     a = index into tandem_classrefs
 // kind 12     interface; a = interface id
+// kind 13     record;    a = value annotation index (-1 for anything)
 
 enum {
     A_NUMBER = 1,
@@ -333,6 +367,7 @@ enum {
     A_FN = 10,
     A_CLASS = 11,
     A_INTERFACE = 12,
+    A_OBJECT = 13,
 };
 
 typedef struct {
@@ -394,6 +429,7 @@ bool tandem_gzip_inflate(const unsigned char *in, size_t len,
                          unsigned char **out, size_t *out_len);
 
 Value tandem_array_new(size_t cap);
+Value tandem_array_rest(Value arr, int from);
 void tandem_array_push(Value arr, Value v);
 Value tandem_array_get(Value arr, double index);
 void tandem_array_set(Value arr, double index, Value v);
@@ -424,6 +460,14 @@ Value tandem_sub(Value a, Value b, int line, int col);
 Value tandem_mul(Value a, Value b, int line, int col);
 Value tandem_div(Value a, Value b, int line, int col);
 Value tandem_mod(Value a, Value b, int line, int col);
+Value tandem_band(Value a, Value b);
+Value tandem_bor(Value a, Value b);
+Value tandem_bxor(Value a, Value b);
+Value tandem_shl(Value a, Value b);
+Value tandem_shr(Value a, Value b);
+Value tandem_ushr(Value a, Value b);
+Value tandem_bnot(Value a);
+Value tandem_in(Value key, Value obj, int line, int col);
 Value tandem_lt(Value a, Value b, int line, int col);
 Value tandem_gt(Value a, Value b, int line, int col);
 Value tandem_le(Value a, Value b, int line, int col);
@@ -433,6 +477,7 @@ double tandem_to_number(Value v, const char *what, int line, int col);
 Value tandem_index_get(Value obj, Value index, int line, int col);
 void tandem_index_set(Value obj, Value index, Value v, int line, int col);
 Value tandem_member_get(Value obj, const char *name, int line, int col);
+Value tandem_member_get_optional(Value obj, const char *name, int line, int col);
 void tandem_member_set(Value obj, const char *name, Value v, int line, int col);
 
 Value tandem_iter_begin(Value v, int line, int col);
@@ -457,7 +502,8 @@ bool tandem_instanceof(Value v, Value cls);
 Value tandem_class_static_get(Value cls, int index);
 void tandem_class_static_set(Value cls, int index, Value v);
 Value tandem_obj_get(Value obj, const char *name, int line, int col);
-void tandem_obj_set(Value obj, const char *name, Value v, int line, int col);
+Value tandem_obj_get_optional(Value obj, const char *name, int line, int col);
+bool tandem_obj_has(Value obj, const char *name);void tandem_obj_set(Value obj, const char *name, Value v, int line, int col);
 Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int line,
                       int col);
 // As tandem_obj_call, and records the class and method it resolved in a
@@ -631,6 +677,93 @@ enum {
 
     // host: h2 156..163
     M_H2_CONNECT = 156, M_H2_REQUEST, M_H2_READ, M_H2_CLOSE,
+
+    // host: fs 164..203 (POSIX filesystem; synchronous, fd-based variants)
+    M_FS_READ_FILE = 164, M_FS_READ_FILE_BYTES, M_FS_WRITE_FILE,
+    M_FS_APPEND_FILE, M_FS_EXISTS, M_FS_STAT, M_FS_LSTAT, M_FS_ACCESS,
+    M_FS_MKDIR, M_FS_MKDTEMP, M_FS_READDIR, M_FS_RMDIR, M_FS_RM,
+    M_FS_UNLINK, M_FS_RENAME, M_FS_COPY_FILE, M_FS_CP, M_FS_REALPATH,
+    M_FS_READLINK, M_FS_SYMLINK, M_FS_LINK, M_FS_CHMOD, M_FS_CHOWN,
+    M_FS_LCHOWN, M_FS_UTIMES, M_FS_LUTIMES, M_FS_TRUNCATE, M_FS_OPEN,
+    M_FS_CLOSE, M_FS_READ, M_FS_READ_BYTES, M_FS_WRITE, M_FS_FSTAT,
+    M_FS_FSYNC, M_FS_FDATASYNC, M_FS_FTRUNCATE, M_FS_FCHMOD, M_FS_FCHOWN,
+    M_FS_FUTIMES, M_FS_LSEEK,
+
+    // extended surface 204..211
+    M_FS_STATFS = 204, M_FS_READV, M_FS_WRITEV, M_FS_GLOB, M_FS_CONSTANTS,
+    M_FS_WATCH, M_FS_WATCH_READ, M_FS_WATCH_CLOSE,
+
+    // regexp methods 255..261
+    M_REGEX_TEST = 255, M_REGEX_EXEC, M_REGEX_MATCH, M_REGEX_MATCH_ALL,
+    M_REGEX_REPLACE, M_REGEX_SPLIT, M_REGEX_TOSTRING,
+
+    // string helpers that accept a regexp 262..263
+    M_STR_MATCH = 262, M_STR_MATCH_ALL,
+
+    // process and POSIX extras 212..226
+    M_FS_CWD = 212, M_FS_CHDIR, M_FS_UMASK, M_FS_SYNC, M_FS_SYNCFS,
+    M_FS_FALLOCATE, M_FS_MKFIFO, M_FS_GETXATTR, M_FS_SETXATTR, M_FS_LISTXATTR,
+    M_FS_REMOVEXATTR, M_FS_FGETXATTR, M_FS_FSETXATTR, M_FS_FLISTXATTR,
+    M_FS_FREMOVEXATTR,
+
+    // directory handles 227
+    M_FS_OPENDIR = 227,
+
+    // asynchronous (promise-returning) forms 228..254
+    M_FS_ASYNC_MIN = 228,
+    M_FS_READ_FILE_ASYNC = 228, M_FS_READ_FILE_BYTES_ASYNC,
+    M_FS_WRITE_FILE_ASYNC, M_FS_APPEND_FILE_ASYNC, M_FS_STAT_ASYNC,
+    M_FS_LSTAT_ASYNC, M_FS_READDIR_ASYNC, M_FS_MKDIR_ASYNC,
+    M_FS_MKDTEMP_ASYNC, M_FS_UNLINK_ASYNC, M_FS_RENAME_ASYNC,
+    M_FS_REALPATH_ASYNC, M_FS_READLINK_ASYNC, M_FS_CHMOD_ASYNC,
+    M_FS_TRUNCATE_ASYNC, M_FS_OPEN_ASYNC, M_FS_CLOSE_ASYNC, M_FS_READ_ASYNC,
+    M_FS_READ_BYTES_ASYNC, M_FS_WRITE_ASYNC, M_FS_FSTAT_ASYNC, M_FS_FSYNC_ASYNC,
+    M_FS_FTRUNCATE_ASYNC, M_FS_STATFS_ASYNC, M_FS_RM_ASYNC, M_FS_ACCESS_ASYNC,
+    M_FS_COPY_FILE_ASYNC,
+
+    // promise combinators added after the first ranges were fixed 264..266
+    M_PROMISE_ALL_SETTLED = 264, M_PROMISE_RACE, M_PROMISE_ANY,
+
+    // host extras 267..279: Date formatting, Object/Array statics, env
+    M_DATE_PARSE = 267, M_DATE_TO_ISO, M_DATE_UTC,
+    M_OBJ_KEYS, M_OBJ_VALUES, M_OBJ_ENTRIES, M_OBJ_HASOWN, M_OBJ_ASSIGN,
+    M_OBJ_FROM_ENTRIES, M_ARR_ISARRAY,
+    M_ENV_GET, M_ENV_HAS, M_ENV_ALL,
+
+    // host: os 300..399. Process, system and command APIs: the C/POSIX
+    // process surface and the Node `process`, `os` and `child_process` shapes.
+    M_OS_MIN = 300,
+    // process identity, credentials, priority, limits
+    M_OS_GETPID = 300, M_OS_GETPPID, M_OS_GETPGRP, M_OS_GETPGID, M_OS_SETPGID,
+    M_OS_GETSID, M_OS_SETSID, M_OS_GETUID, M_OS_GETEUID, M_OS_GETGID,
+    M_OS_GETEGID, M_OS_GETGROUPS, M_OS_SETUID, M_OS_SETEUID, M_OS_SETGID,
+    M_OS_SETEGID, M_OS_SETGROUPS, M_OS_GETLOGIN, M_OS_UNAME, M_OS_HOSTNAME,
+    M_OS_CWD, M_OS_CHDIR, M_OS_UMASK, M_OS_NICE, M_OS_GETPRIORITY,
+    M_OS_SETPRIORITY, M_OS_UPTIME, M_OS_LOADAVG, M_OS_TOTALMEM, M_OS_FREEMEM,
+    M_OS_CPUS, M_OS_AVAILABLE_PARALLELISM, M_OS_CPU_USAGE, M_OS_MEMORY_USAGE,
+    M_OS_RESOURCE_USAGE, M_OS_TIMES, M_OS_USER_INFO, M_OS_NETWORK_INTERFACES,
+    M_OS_HRTIME, M_OS_ENDIANNESS, M_OS_TYPE, M_OS_MACHINE, M_OS_KERNEL_RELEASE,
+    M_OS_KERNEL_VERSION, M_OS_SYSCONF, M_OS_GETRLIMIT, M_OS_SETRLIMIT,
+    M_OS_GETRUSAGE,
+    // process control and signals
+    M_OS_EXIT, M_OS_ABORT, M_OS_KILL, M_OS_RAISE, M_OS_SIGNAL, M_OS_ON_SIGNAL,
+    M_OS_OFF_SIGNAL, M_OS_PENDING_SIGNALS, M_OS_SIGPROCMASK, M_OS_ALARM,
+    M_OS_PAUSE, M_OS_SET_EXIT_CODE,
+    // environment
+    M_OS_GETENV, M_OS_SETENV, M_OS_UNSETENV, M_OS_CLEARENV, M_OS_ENVIRON,
+    // commands, children and descriptors
+    M_OS_SYSTEM, M_OS_POPEN, M_OS_PCLOSE, M_OS_EXEC_SYNC, M_OS_EXEC_FILE_SYNC,
+    M_OS_SPAWN_SYNC, M_OS_EXEC, M_OS_EXEC_FILE, M_OS_SPAWN, M_OS_SPAWN_ATTACHED,
+    M_OS_FORK, M_OS_EXECV, M_OS_EXECVE, M_OS_EXECVP, M_OS_EXECVPE, M_OS_EXECL,
+    M_OS_EXECLP, M_OS_WAIT, M_OS_WAITPID, M_OS_PIPE, M_OS_DUP, M_OS_DUP2,
+    M_OS_CLOSE,
+    // helpers
+    M_OS_DECODE_STATUS, M_OS_SETHOSTNAME, M_OS_SET_TITLE, M_OS_EMIT_WARNING,
+    M_OS_HRTIME_BIGINT,
+    M_OS_NEXT_TICK, M_OS_ON_EXIT, M_OS_ISATTY, M_OS_TTYNAME, M_OS_GETPWNAM,
+    M_OS_GETPWUID, M_OS_GETGRNAM, M_OS_GETGRGID, M_OS_CONSTRAINED_MEMORY,
+    M_OS_AVAILABLE_MEMORY, M_OS_LOAD_ENV_FILE, M_OS_HOMEDIR, M_OS_TMPDIR,
+    M_OS_MAX = 499,
 };
 
 #define M_STR_MIN 1
@@ -661,10 +794,21 @@ enum {
 #define M_WS_MAX 155
 #define M_H2_MIN 156
 #define M_H2_MAX 163
+#define M_FS_MIN 164
+#define M_FS_MAX 254
+#define M_REGEX_MIN 255
+#define M_REGEX_MAX 261
+#define M_STR3_MIN 262
+#define M_STR3_MAX 263
+#define M_PROMISE2_MIN 264
+#define M_PROMISE2_MAX 266
+#define M_HOST4_MIN 267
+#define M_HOST4_MAX 279
 
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
-           (id >= M_STR2_MIN && id <= M_STR2_MAX);
+           (id >= M_STR2_MIN && id <= M_STR2_MAX) ||
+           (id >= M_STR3_MIN && id <= M_STR3_MAX);
 }
 static inline bool method_is_arr(int id) {
     return id >= M_ARR_MIN && id <= M_ARR_MAX;
@@ -673,13 +817,19 @@ static inline bool method_is_host(int id) {
     return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
            (id >= M_HOST2_MIN && id <= M_HOST2_MAX) ||
            (id >= M_HOST3_MIN && id <= M_HOST3_MAX) ||
+           (id >= M_PROMISE2_MIN && id <= M_PROMISE2_MAX) ||
            (id >= M_NET_MIN && id <= M_NET_MAX) ||
            (id >= M_HTTP_MIN && id <= M_HTTP_MAX) ||
            (id >= M_WS_MIN && id <= M_WS_MAX) ||
-           (id >= M_H2_MIN && id <= M_H2_MAX);
+           (id >= M_H2_MIN && id <= M_H2_MAX) ||
+           (id >= M_FS_MIN && id <= M_FS_MAX) ||
+           (id >= M_OS_MIN && id <= M_OS_MAX) ||
+           (id >= M_HOST4_MIN && id <= M_HOST4_MAX);
 }
-static inline bool method_is_coro(int id) {
-    return id >= M_CORO_MIN && id <= M_CORO_MAX;
+static inline bool method_is_regex(int id) {
+    return id >= M_REGEX_MIN && id <= M_REGEX_MAX;
+}
+static inline bool method_is_coro(int id) {    return id >= M_CORO_MIN && id <= M_CORO_MAX;
 }
 static inline bool method_is_promise(int id) {
     return id >= M_PROMISE_MIN && id <= M_PROMISE_MAX;
@@ -693,6 +843,18 @@ static inline bool method_is_bool(int id) {
 
 Value tandem_builtin(int id);
 Value tandem_bound_new(Value recv, uint32_t method);
+
+// The command-line arguments after the program name, as a string array.
+// Filled in by main before the program runs.
+extern Value tandem_argv_value;
+
+// The built-in Map and Set classes, created at start-up.
+extern Value tandem_Map_class;
+extern Value tandem_Set_class;
+void tandem_maps_init(void);
+// For `for ... of`: the array to walk for a Map (entries) or Set (values),
+// or undefined for anything else.
+Value tandem_map_iter_source(Value v);
 
 // ---- networking -----------------------------------------------------------
 //
@@ -718,6 +880,28 @@ Value tandem_ws_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);
 Value tandem_h2_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);
+Value tandem_fs_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5);
+Value tandem_fs_prop(const char *name);
+Value tandem_os_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5);
+Value tandem_os_prop(const char *name);
+void tandem_os_set_prop(const char *name, Value v, int line, int col);
+void tandem_os_run_exit_handlers(void);
+// main() hands the process arguments to the os host object and reads back the
+// exit status the program asked for (`os.setExitCode`).
+void tandem_os_set_argv(int argc, char **argv);
+int tandem_os_exit_status(void);
+// After fork() in the child, the inherited worker pool has threads that no
+// longer exist; this resets it so the runtime keeps working.
+void tandem_pool_atfork_child(void);
+// The scheduler polls this descriptor (when set) alongside its waiters. It
+// does not keep the event loop alive on its own; `dispatch` runs on the
+// event-loop thread when the descriptor is readable.
+void tandem_signal_source(int fd, void (*dispatch)(void));
+Value tandem_regex_new(Value pattern, Value flags, int line, int col);
+Value tandem_regex_method(uint32_t id, Value self, int argc, Value a0, Value a1,
+                          Value a2, Value a3, Value a4, Value a5);
 Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
                          int line, int col);
 int tandem_method_id(Value recv, const char *name);
@@ -743,9 +927,21 @@ bool tandem_loose_eq(Value a, Value b);
 // promises (implemented in coro.c)
 Value tandem_promise_delay(double ms);
 Value tandem_promise_all(Value arr);
-Value tandem_promise_race(Value a, Value b);
+Value tandem_promise_all_settled(Value arr);
+Value tandem_promise_race(Value arr);
+Value tandem_promise_race_pair(Value a, Value b);
+Value tandem_promise_any(Value arr);
 Value tandem_promise_resolved(Value v);
 Value tandem_promise_rejected(Value v);
+
+// One compiled module's namespace constructor, as generated code emits it.
+typedef Value (*TandemNsFn)(Value self, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5);
+// `import(expr)` with a run-time specifier: resolve it against fromDir and
+// look it up among the compiled modules. Resolves with the namespace object,
+// or rejects with a message when the module is not part of the program.
+Value tandem_dynamic_import(Value spec, const char *fromDir, const char **paths,
+                            TandemNsFn *fns, int n);
 
 void tandem_format_double(double d, char *buf, size_t cap);
 

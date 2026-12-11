@@ -59,8 +59,28 @@ static Ty *ret_promise_array(Ty *self, Ty **args, int nargs) {
     return ty_promise(ty_array(T_unknown));
 }
 
+#define RET_PROMISE(name, inner)                                              \
+    static Ty *name(Ty *self, Ty **args, int nargs) {                         \
+        (void)self;                                                           \
+        (void)args;                                                           \
+        (void)nargs;                                                          \
+        return ty_promise(inner);                                              \
+    }
+
+RET_PROMISE(ret_promise_string, T_string)
+RET_PROMISE(ret_promise_number, T_number)
+RET_PROMISE(ret_promise_boolean, T_boolean)
+RET_PROMISE(ret_promise_object, T_object)
+RET_PROMISE(ret_promise_undefined, T_undefined)
+RET_PROMISE(ret_promise_number_array, ty_array(T_number))
+
 static Ty *elem_of(Ty *self) {
-    return self && self->k == TY_ARRAY ? self->elem : T_unknown;
+    if (!self) return T_unknown;
+    if (self->k == TY_ARRAY) return self->elem;
+    // A tuple has one type per position; as an iterable it yields their union.
+    if (self->k == TY_TUPLE)
+        return self->nelems ? ty_union(self->elems, self->nelems) : T_unknown;
+    return T_unknown;
 }
 
 static Ty *ret_elem(Ty *self, Ty **args, int nargs) {
@@ -163,6 +183,83 @@ enum {
     M_WS_PING, M_WS_CLOSE, M_WS_IS_OPEN,
 
     M_H2_CONNECT = 156, M_H2_REQUEST, M_H2_READ, M_H2_CLOSE,
+
+    // host: fs 164..203; must match the enum in runtime/tandem.h
+    M_FS_READ_FILE = 164, M_FS_READ_FILE_BYTES, M_FS_WRITE_FILE,
+    M_FS_APPEND_FILE, M_FS_EXISTS, M_FS_STAT, M_FS_LSTAT, M_FS_ACCESS,
+    M_FS_MKDIR, M_FS_MKDTEMP, M_FS_READDIR, M_FS_RMDIR, M_FS_RM,
+    M_FS_UNLINK, M_FS_RENAME, M_FS_COPY_FILE, M_FS_CP, M_FS_REALPATH,
+    M_FS_READLINK, M_FS_SYMLINK, M_FS_LINK, M_FS_CHMOD, M_FS_CHOWN,
+    M_FS_LCHOWN, M_FS_UTIMES, M_FS_LUTIMES, M_FS_TRUNCATE, M_FS_OPEN,
+    M_FS_CLOSE, M_FS_READ, M_FS_READ_BYTES, M_FS_WRITE, M_FS_FSTAT,
+    M_FS_FSYNC, M_FS_FDATASYNC, M_FS_FTRUNCATE, M_FS_FCHMOD, M_FS_FCHOWN,
+    M_FS_FUTIMES, M_FS_LSEEK,
+
+    // extended surface 204..211; must match runtime/tandem.h
+    M_FS_STATFS = 204, M_FS_READV, M_FS_WRITEV, M_FS_GLOB, M_FS_CONSTANTS,
+    M_FS_WATCH, M_FS_WATCH_READ, M_FS_WATCH_CLOSE,
+
+    // process and POSIX extras 212..226; must match runtime/tandem.h
+    M_FS_CWD = 212, M_FS_CHDIR, M_FS_UMASK, M_FS_SYNC, M_FS_SYNCFS,
+    M_FS_FALLOCATE, M_FS_MKFIFO, M_FS_GETXATTR, M_FS_SETXATTR, M_FS_LISTXATTR,
+    M_FS_REMOVEXATTR, M_FS_FGETXATTR, M_FS_FSETXATTR, M_FS_FLISTXATTR,
+    M_FS_FREMOVEXATTR,
+
+    // directory handles 227
+    M_FS_OPENDIR = 227,
+
+    // asynchronous (promise-returning) forms 228..254; must match tandem.h
+    M_FS_ASYNC_MIN = 228,
+    M_FS_READ_FILE_ASYNC = 228, M_FS_READ_FILE_BYTES_ASYNC,
+    M_FS_WRITE_FILE_ASYNC, M_FS_APPEND_FILE_ASYNC, M_FS_STAT_ASYNC,
+    M_FS_LSTAT_ASYNC, M_FS_READDIR_ASYNC, M_FS_MKDIR_ASYNC,
+    M_FS_MKDTEMP_ASYNC, M_FS_UNLINK_ASYNC, M_FS_RENAME_ASYNC,
+    M_FS_REALPATH_ASYNC, M_FS_READLINK_ASYNC, M_FS_CHMOD_ASYNC,
+    M_FS_TRUNCATE_ASYNC, M_FS_OPEN_ASYNC, M_FS_CLOSE_ASYNC, M_FS_READ_ASYNC,
+    M_FS_READ_BYTES_ASYNC, M_FS_WRITE_ASYNC, M_FS_FSTAT_ASYNC, M_FS_FSYNC_ASYNC,
+    M_FS_FTRUNCATE_ASYNC, M_FS_STATFS_ASYNC, M_FS_RM_ASYNC, M_FS_ACCESS_ASYNC,
+    M_FS_COPY_FILE_ASYNC,
+
+    // string helpers that accept a regexp 262..263
+    M_STR_MATCH = 262, M_STR_MATCH_ALL,
+
+    // promise combinators 264..266; must match runtime/tandem.h
+    M_PROMISE_ALL_SETTLED = 264, M_PROMISE_RACE, M_PROMISE_ANY,
+
+    // host extras 267..279; must match runtime/tandem.h
+    M_DATE_PARSE = 267, M_DATE_TO_ISO, M_DATE_UTC,
+    M_OBJ_KEYS, M_OBJ_VALUES, M_OBJ_ENTRIES, M_OBJ_HASOWN, M_OBJ_ASSIGN,
+    M_OBJ_FROM_ENTRIES, M_ARR_ISARRAY,
+    M_ENV_GET, M_ENV_HAS, M_ENV_ALL,
+
+    // host: os 300..399; must match runtime/tandem.h
+    M_OS_MIN = 300,
+    M_OS_GETPID = 300, M_OS_GETPPID, M_OS_GETPGRP, M_OS_GETPGID, M_OS_SETPGID,
+    M_OS_GETSID, M_OS_SETSID, M_OS_GETUID, M_OS_GETEUID, M_OS_GETGID,
+    M_OS_GETEGID, M_OS_GETGROUPS, M_OS_SETUID, M_OS_SETEUID, M_OS_SETGID,
+    M_OS_SETEGID, M_OS_SETGROUPS, M_OS_GETLOGIN, M_OS_UNAME, M_OS_HOSTNAME,
+    M_OS_CWD, M_OS_CHDIR, M_OS_UMASK, M_OS_NICE, M_OS_GETPRIORITY,
+    M_OS_SETPRIORITY, M_OS_UPTIME, M_OS_LOADAVG, M_OS_TOTALMEM, M_OS_FREEMEM,
+    M_OS_CPUS, M_OS_AVAILABLE_PARALLELISM, M_OS_CPU_USAGE, M_OS_MEMORY_USAGE,
+    M_OS_RESOURCE_USAGE, M_OS_TIMES, M_OS_USER_INFO, M_OS_NETWORK_INTERFACES,
+    M_OS_HRTIME, M_OS_ENDIANNESS, M_OS_TYPE, M_OS_MACHINE, M_OS_KERNEL_RELEASE,
+    M_OS_KERNEL_VERSION, M_OS_SYSCONF, M_OS_GETRLIMIT, M_OS_SETRLIMIT,
+    M_OS_GETRUSAGE,
+    M_OS_EXIT, M_OS_ABORT, M_OS_KILL, M_OS_RAISE, M_OS_SIGNAL, M_OS_ON_SIGNAL,
+    M_OS_OFF_SIGNAL, M_OS_PENDING_SIGNALS, M_OS_SIGPROCMASK, M_OS_ALARM,
+    M_OS_PAUSE, M_OS_SET_EXIT_CODE,
+    M_OS_GETENV, M_OS_SETENV, M_OS_UNSETENV, M_OS_CLEARENV, M_OS_ENVIRON,
+    M_OS_SYSTEM, M_OS_POPEN, M_OS_PCLOSE, M_OS_EXEC_SYNC, M_OS_EXEC_FILE_SYNC,
+    M_OS_SPAWN_SYNC, M_OS_EXEC, M_OS_EXEC_FILE, M_OS_SPAWN, M_OS_SPAWN_ATTACHED,
+    M_OS_FORK, M_OS_EXECV, M_OS_EXECVE, M_OS_EXECVP, M_OS_EXECVPE, M_OS_EXECL,
+    M_OS_EXECLP, M_OS_WAIT, M_OS_WAITPID, M_OS_PIPE, M_OS_DUP, M_OS_DUP2,
+    M_OS_CLOSE,
+    M_OS_DECODE_STATUS, M_OS_SETHOSTNAME, M_OS_SET_TITLE, M_OS_EMIT_WARNING,
+    M_OS_HRTIME_BIGINT,
+    M_OS_NEXT_TICK, M_OS_ON_EXIT, M_OS_ISATTY, M_OS_TTYNAME, M_OS_GETPWNAM,
+    M_OS_GETPWUID, M_OS_GETGRNAM, M_OS_GETGRGID, M_OS_CONSTRAINED_MEMORY,
+    M_OS_AVAILABLE_MEMORY, M_OS_LOAD_ENV_FILE, M_OS_HOMEDIR, M_OS_TMPDIR,
+    M_OS_MAX = 499,
 };
 
 static const MethodInfo STR_METHODS[] = {
@@ -190,6 +287,8 @@ static const MethodInfo STR_METHODS[] = {
     {"lastIndexOf", M_STR_LASTINDEXOF, FAM_STR, ret_number, false},
     {"toString", M_STR_TOSTRING, FAM_STR, ret_string, false},
     {"replaceAll", M_STR_REPLACEALL, FAM_STR, ret_string, false},
+    {"match", M_STR_MATCH, FAM_STR, ret_unknown, false},
+    {"matchAll", M_STR_MATCH_ALL, FAM_STR, ret_unknown_array, false},
     {"byteLength", M_STR_BYTELENGTH, FAM_STR, ret_number, false},
     {"codePoints", M_STR_CODEPOINTS, FAM_STR, ret_number_array, false},
     {"codePointAt", M_STR_CODEPOINTAT, FAM_STR, ret_number, false},
@@ -276,25 +375,81 @@ static const MethodInfo JSON_METHODS[] = {
 
 static const MethodInfo DATE_METHODS[] = {
     {"now", M_DATE_NOW, FAM_HOST, ret_number, false},
+    {"parse", M_DATE_PARSE, FAM_HOST, ret_number, false},
+    {"toISOString", M_DATE_TO_ISO, FAM_HOST, ret_string, false},
+    {"iso", M_DATE_TO_ISO, FAM_HOST, ret_string, false},
+    {"UTC", M_DATE_UTC, FAM_HOST, ret_number, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+static const MethodInfo OBJECT_METHODS[] = {
+    {"keys", M_OBJ_KEYS, FAM_HOST, ret_string_array, false},
+    {"values", M_OBJ_VALUES, FAM_HOST, ret_unknown_array, false},
+    {"entries", M_OBJ_ENTRIES, FAM_HOST, ret_unknown_array, false},
+    {"hasOwn", M_OBJ_HASOWN, FAM_HOST, ret_boolean, false},
+    {"assign", M_OBJ_ASSIGN, FAM_HOST, ret_object, false},
+    {"fromEntries", M_OBJ_FROM_ENTRIES, FAM_HOST, ret_object, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+static const MethodInfo ARRAY_STATIC_METHODS[] = {
+    {"isArray", M_ARR_ISARRAY, FAM_HOST, ret_boolean, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+static const MethodInfo ENV_METHODS[] = {
+    {"get", M_ENV_GET, FAM_HOST, ret_string_or_undefined, false},
+    {"has", M_ENV_HAS, FAM_HOST, ret_boolean, false},
+    {"all", M_ENV_ALL, FAM_HOST, ret_object, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
 static const MethodInfo PROMISE_METHODS[] = {
     {"all", M_PROMISE_ALL, FAM_HOST, ret_promise_array, false},
+    {"allSettled", M_PROMISE_ALL_SETTLED, FAM_HOST, ret_promise_array, false},
+    {"race", M_PROMISE_RACE, FAM_HOST, ret_promise_unknown, false},
+    {"any", M_PROMISE_ANY, FAM_HOST, ret_promise_unknown, false},
     {"resolve", M_PROMISE_RESOLVE, FAM_HOST, ret_promise_unknown, false},
     {"reject", M_PROMISE_REJECT, FAM_HOST, ret_promise_unknown, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
 static Ty *prop_number_array(void) { return ty_array(T_number); }
+static Ty *prop_string_array(void) { return ty_array(T_string); }
 static Ty *prop_number(void) { return T_number; }
 static Ty *prop_boolean(void) { return T_boolean; }
+static Ty *prop_string(void) { return T_string; }
+static Ty *prop_object(void) { return T_object; }
 
 static const PropInfo TERMINAL_PROPS[] = {
     {"size", prop_number_array},
     {"columns", prop_number},
     {"rows", prop_number},
     {"isTTY", prop_boolean},
+    {NULL, NULL},
+};
+
+// POSIX constants, so C-style code can build flags and modes by name.
+static const PropInfo FS_PROPS[] = {
+    {"O_RDONLY", prop_number}, {"O_WRONLY", prop_number},
+    {"O_RDWR", prop_number}, {"O_CREAT", prop_number},
+    {"O_EXCL", prop_number}, {"O_TRUNC", prop_number},
+    {"O_APPEND", prop_number}, {"O_NOFOLLOW", prop_number},
+    {"O_CLOEXEC", prop_number}, {"O_SYNC", prop_number},
+    {"O_DIRECTORY", prop_number},
+    {"S_IRWXU", prop_number}, {"S_IRUSR", prop_number},
+    {"S_IWUSR", prop_number}, {"S_IXUSR", prop_number},
+    {"S_IRWXG", prop_number}, {"S_IRGRP", prop_number},
+    {"S_IWGRP", prop_number}, {"S_IXGRP", prop_number},
+    {"S_IRWXO", prop_number}, {"S_IROTH", prop_number},
+    {"S_IWOTH", prop_number}, {"S_IXOTH", prop_number},
+    {"F_OK", prop_number}, {"R_OK", prop_number}, {"W_OK", prop_number},
+    {"X_OK", prop_number}, {"COPYFILE_EXCL", prop_number},
+    {"COPYFILE_FICLONE", prop_number}, {"COPYFILE_FICLONE_FORCE", prop_number},
+    {"S_IFMT", prop_number}, {"S_IFREG", prop_number}, {"S_IFDIR", prop_number},
+    {"S_IFLNK", prop_number}, {"S_IFIFO", prop_number}, {"S_IFSOCK", prop_number},
+    {"S_IFBLK", prop_number}, {"S_IFCHR", prop_number},
+    {"promises", prop_object},
     {NULL, NULL},
 };
 
@@ -403,27 +558,330 @@ static const MethodInfo H2_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// Filesystem: the Node-shaped names are synchronous, exactly like their
+// *Sync aliases; the fd-based calls mirror the C/POSIX API.
+static const MethodInfo FS_METHODS[] = {
+    {"readFile", M_FS_READ_FILE, FAM_HOST, ret_string, false},
+    {"readFileSync", M_FS_READ_FILE, FAM_HOST, ret_string, false},
+    {"readFileBytes", M_FS_READ_FILE_BYTES, FAM_HOST, ret_number_array, false},
+    {"writeFile", M_FS_WRITE_FILE, FAM_HOST, ret_undefined, false},
+    {"writeFileSync", M_FS_WRITE_FILE, FAM_HOST, ret_undefined, false},
+    {"appendFile", M_FS_APPEND_FILE, FAM_HOST, ret_undefined, false},
+    {"appendFileSync", M_FS_APPEND_FILE, FAM_HOST, ret_undefined, false},
+    {"exists", M_FS_EXISTS, FAM_HOST, ret_boolean, false},
+    {"existsSync", M_FS_EXISTS, FAM_HOST, ret_boolean, false},
+    {"stat", M_FS_STAT, FAM_HOST, ret_object, false},
+    {"statSync", M_FS_STAT, FAM_HOST, ret_object, false},
+    {"lstat", M_FS_LSTAT, FAM_HOST, ret_object, false},
+    {"lstatSync", M_FS_LSTAT, FAM_HOST, ret_object, false},
+    {"access", M_FS_ACCESS, FAM_HOST, ret_boolean, false},
+    {"accessSync", M_FS_ACCESS, FAM_HOST, ret_boolean, false},
+    {"mkdir", M_FS_MKDIR, FAM_HOST, ret_undefined, false},
+    {"mkdirSync", M_FS_MKDIR, FAM_HOST, ret_undefined, false},
+    {"mkdtemp", M_FS_MKDTEMP, FAM_HOST, ret_string, false},
+    {"mkdtempSync", M_FS_MKDTEMP, FAM_HOST, ret_string, false},
+    {"readdir", M_FS_READDIR, FAM_HOST, ret_unknown_array, false},
+    {"readdirSync", M_FS_READDIR, FAM_HOST, ret_unknown_array, false},
+    {"rmdir", M_FS_RMDIR, FAM_HOST, ret_undefined, false},
+    {"rmdirSync", M_FS_RMDIR, FAM_HOST, ret_undefined, false},
+    {"rm", M_FS_RM, FAM_HOST, ret_undefined, false},
+    {"rmSync", M_FS_RM, FAM_HOST, ret_undefined, false},
+    {"unlink", M_FS_UNLINK, FAM_HOST, ret_undefined, false},
+    {"unlinkSync", M_FS_UNLINK, FAM_HOST, ret_undefined, false},
+    {"rename", M_FS_RENAME, FAM_HOST, ret_undefined, false},
+    {"renameSync", M_FS_RENAME, FAM_HOST, ret_undefined, false},
+    {"copyFile", M_FS_COPY_FILE, FAM_HOST, ret_undefined, false},
+    {"copyFileSync", M_FS_COPY_FILE, FAM_HOST, ret_undefined, false},
+    {"cp", M_FS_CP, FAM_HOST, ret_undefined, false},
+    {"cpSync", M_FS_CP, FAM_HOST, ret_undefined, false},
+    {"realpath", M_FS_REALPATH, FAM_HOST, ret_string, false},
+    {"realpathSync", M_FS_REALPATH, FAM_HOST, ret_string, false},
+    {"readlink", M_FS_READLINK, FAM_HOST, ret_string, false},
+    {"readlinkSync", M_FS_READLINK, FAM_HOST, ret_string, false},
+    {"symlink", M_FS_SYMLINK, FAM_HOST, ret_undefined, false},
+    {"symlinkSync", M_FS_SYMLINK, FAM_HOST, ret_undefined, false},
+    {"link", M_FS_LINK, FAM_HOST, ret_undefined, false},
+    {"linkSync", M_FS_LINK, FAM_HOST, ret_undefined, false},
+    {"chmod", M_FS_CHMOD, FAM_HOST, ret_undefined, false},
+    {"chmodSync", M_FS_CHMOD, FAM_HOST, ret_undefined, false},
+    {"chown", M_FS_CHOWN, FAM_HOST, ret_undefined, false},
+    {"chownSync", M_FS_CHOWN, FAM_HOST, ret_undefined, false},
+    {"lchown", M_FS_LCHOWN, FAM_HOST, ret_undefined, false},
+    {"lchownSync", M_FS_LCHOWN, FAM_HOST, ret_undefined, false},
+    {"utimes", M_FS_UTIMES, FAM_HOST, ret_undefined, false},
+    {"utimesSync", M_FS_UTIMES, FAM_HOST, ret_undefined, false},
+    {"lutimes", M_FS_LUTIMES, FAM_HOST, ret_undefined, false},
+    {"truncate", M_FS_TRUNCATE, FAM_HOST, ret_undefined, false},
+    {"truncateSync", M_FS_TRUNCATE, FAM_HOST, ret_undefined, false},
+    {"open", M_FS_OPEN, FAM_HOST, ret_number, false},
+    {"openSync", M_FS_OPEN, FAM_HOST, ret_number, false},
+    {"close", M_FS_CLOSE, FAM_HOST, ret_undefined, false},
+    {"closeSync", M_FS_CLOSE, FAM_HOST, ret_undefined, false},
+    {"read", M_FS_READ, FAM_HOST, ret_string, false},
+    {"readSync", M_FS_READ, FAM_HOST, ret_string, false},
+    {"readBytes", M_FS_READ_BYTES, FAM_HOST, ret_number_array, false},
+    {"write", M_FS_WRITE, FAM_HOST, ret_number, false},
+    {"writeSync", M_FS_WRITE, FAM_HOST, ret_number, false},
+    {"fstat", M_FS_FSTAT, FAM_HOST, ret_object, false},
+    {"fstatSync", M_FS_FSTAT, FAM_HOST, ret_object, false},
+    {"fsync", M_FS_FSYNC, FAM_HOST, ret_undefined, false},
+    {"fsyncSync", M_FS_FSYNC, FAM_HOST, ret_undefined, false},
+    {"fdatasync", M_FS_FDATASYNC, FAM_HOST, ret_undefined, false},
+    {"fdatasyncSync", M_FS_FDATASYNC, FAM_HOST, ret_undefined, false},
+    {"ftruncate", M_FS_FTRUNCATE, FAM_HOST, ret_undefined, false},
+    {"ftruncateSync", M_FS_FTRUNCATE, FAM_HOST, ret_undefined, false},
+    {"fchmod", M_FS_FCHMOD, FAM_HOST, ret_undefined, false},
+    {"fchown", M_FS_FCHOWN, FAM_HOST, ret_undefined, false},
+    {"futimes", M_FS_FUTIMES, FAM_HOST, ret_undefined, false},
+    {"lseek", M_FS_LSEEK, FAM_HOST, ret_number, false},
+    {"lseekSync", M_FS_LSEEK, FAM_HOST, ret_number, false},
+    {"statfs", M_FS_STATFS, FAM_HOST, ret_object, false},
+    {"statfsSync", M_FS_STATFS, FAM_HOST, ret_object, false},
+    {"readv", M_FS_READV, FAM_HOST, ret_number, false},
+    {"readvSync", M_FS_READV, FAM_HOST, ret_number, false},
+    {"writev", M_FS_WRITEV, FAM_HOST, ret_number, false},
+    {"writevSync", M_FS_WRITEV, FAM_HOST, ret_number, false},
+    {"glob", M_FS_GLOB, FAM_HOST, ret_string_array, false},
+    {"globSync", M_FS_GLOB, FAM_HOST, ret_string_array, false},
+    {"constants", M_FS_CONSTANTS, FAM_HOST, ret_object, false},
+    {"watch", M_FS_WATCH, FAM_HOST, ret_number, false},
+    {"watchRead", M_FS_WATCH_READ, FAM_HOST, ret_unknown_array, false},
+    {"watchClose", M_FS_WATCH_CLOSE, FAM_HOST, ret_undefined, false},
+    {"cwd", M_FS_CWD, FAM_HOST, ret_string, false},
+    {"getcwd", M_FS_CWD, FAM_HOST, ret_string, false},
+    {"chdir", M_FS_CHDIR, FAM_HOST, ret_undefined, false},
+    {"umask", M_FS_UMASK, FAM_HOST, ret_number, false},
+    {"sync", M_FS_SYNC, FAM_HOST, ret_undefined, false},
+    {"syncfs", M_FS_SYNCFS, FAM_HOST, ret_undefined, false},
+    {"fallocate", M_FS_FALLOCATE, FAM_HOST, ret_undefined, false},
+    {"mkfifo", M_FS_MKFIFO, FAM_HOST, ret_undefined, false},
+    {"getxattr", M_FS_GETXATTR, FAM_HOST, ret_string, false},
+    {"setxattr", M_FS_SETXATTR, FAM_HOST, ret_undefined, false},
+    {"listxattr", M_FS_LISTXATTR, FAM_HOST, ret_string_array, false},
+    {"removexattr", M_FS_REMOVEXATTR, FAM_HOST, ret_undefined, false},
+    {"fgetxattr", M_FS_FGETXATTR, FAM_HOST, ret_string, false},
+    {"fsetxattr", M_FS_FSETXATTR, FAM_HOST, ret_undefined, false},
+    {"flistxattr", M_FS_FLISTXATTR, FAM_HOST, ret_string_array, false},
+    {"fremovexattr", M_FS_FREMOVEXATTR, FAM_HOST, ret_undefined, false},
+    {"opendir", M_FS_OPENDIR, FAM_HOST, ret_number, false},
+    {"readFileAsync", M_FS_READ_FILE_ASYNC, FAM_HOST, ret_promise_string, false},
+    {"readFileBytesAsync", M_FS_READ_FILE_BYTES_ASYNC, FAM_HOST, ret_promise_number_array, false},
+    {"writeFileAsync", M_FS_WRITE_FILE_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"appendFileAsync", M_FS_APPEND_FILE_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"statAsync", M_FS_STAT_ASYNC, FAM_HOST, ret_promise_object, false},
+    {"lstatAsync", M_FS_LSTAT_ASYNC, FAM_HOST, ret_promise_object, false},
+    {"readdirAsync", M_FS_READDIR_ASYNC, FAM_HOST, ret_promise_array, false},
+    {"mkdirAsync", M_FS_MKDIR_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"mkdtempAsync", M_FS_MKDTEMP_ASYNC, FAM_HOST, ret_promise_string, false},
+    {"unlinkAsync", M_FS_UNLINK_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"renameAsync", M_FS_RENAME_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"realpathAsync", M_FS_REALPATH_ASYNC, FAM_HOST, ret_promise_string, false},
+    {"readlinkAsync", M_FS_READLINK_ASYNC, FAM_HOST, ret_promise_string, false},
+    {"chmodAsync", M_FS_CHMOD_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"truncateAsync", M_FS_TRUNCATE_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"openAsync", M_FS_OPEN_ASYNC, FAM_HOST, ret_promise_number, false},
+    {"closeAsync", M_FS_CLOSE_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"readAsync", M_FS_READ_ASYNC, FAM_HOST, ret_promise_string, false},
+    {"readBytesAsync", M_FS_READ_BYTES_ASYNC, FAM_HOST, ret_promise_number_array, false},
+    {"writeAsync", M_FS_WRITE_ASYNC, FAM_HOST, ret_promise_number, false},
+    {"fstatAsync", M_FS_FSTAT_ASYNC, FAM_HOST, ret_promise_object, false},
+    {"fsyncAsync", M_FS_FSYNC_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"ftruncateAsync", M_FS_FTRUNCATE_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"statfsAsync", M_FS_STATFS_ASYNC, FAM_HOST, ret_promise_object, false},
+    {"rmAsync", M_FS_RM_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"accessAsync", M_FS_ACCESS_ASYNC, FAM_HOST, ret_promise_boolean, false},
+    {"copyFileAsync", M_FS_COPY_FILE_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// The process and system surface: C/POSIX process calls plus the Node
+// `process`, `os` and `child_process` shapes.
+static const MethodInfo OS_METHODS[] = {
+    {"getpid", M_OS_GETPID, FAM_HOST, ret_number, false},
+    {"getppid", M_OS_GETPPID, FAM_HOST, ret_number, false},
+    {"getpgrp", M_OS_GETPGRP, FAM_HOST, ret_number, false},
+    {"getpgid", M_OS_GETPGID, FAM_HOST, ret_number, false},
+    {"setpgid", M_OS_SETPGID, FAM_HOST, ret_undefined, false},
+    {"getsid", M_OS_GETSID, FAM_HOST, ret_number, false},
+    {"setsid", M_OS_SETSID, FAM_HOST, ret_number, false},
+    {"getuid", M_OS_GETUID, FAM_HOST, ret_number, false},
+    {"geteuid", M_OS_GETEUID, FAM_HOST, ret_number, false},
+    {"getgid", M_OS_GETGID, FAM_HOST, ret_number, false},
+    {"getegid", M_OS_GETEGID, FAM_HOST, ret_number, false},
+    {"getgroups", M_OS_GETGROUPS, FAM_HOST, ret_number_array, false},
+    {"setuid", M_OS_SETUID, FAM_HOST, ret_undefined, false},
+    {"seteuid", M_OS_SETEUID, FAM_HOST, ret_undefined, false},
+    {"setgid", M_OS_SETGID, FAM_HOST, ret_undefined, false},
+    {"setegid", M_OS_SETEGID, FAM_HOST, ret_undefined, false},
+    {"setgroups", M_OS_SETGROUPS, FAM_HOST, ret_undefined, false},
+    {"getlogin", M_OS_GETLOGIN, FAM_HOST, ret_string_or_undefined, false},
+    {"uname", M_OS_UNAME, FAM_HOST, ret_object, false},
+    {"hostname", M_OS_HOSTNAME, FAM_HOST, ret_string, false},
+    {"sethostname", M_OS_SETHOSTNAME, FAM_HOST, ret_undefined, false},
+    {"cwd", M_OS_CWD, FAM_HOST, ret_string, false},
+    {"getcwd", M_OS_CWD, FAM_HOST, ret_string, false},
+    {"chdir", M_OS_CHDIR, FAM_HOST, ret_undefined, false},
+    {"umask", M_OS_UMASK, FAM_HOST, ret_number, false},
+    {"nice", M_OS_NICE, FAM_HOST, ret_number, false},
+    {"getpriority", M_OS_GETPRIORITY, FAM_HOST, ret_number, false},
+    {"getPriority", M_OS_GETPRIORITY, FAM_HOST, ret_number, false},
+    {"setpriority", M_OS_SETPRIORITY, FAM_HOST, ret_undefined, false},
+    {"setPriority", M_OS_SETPRIORITY, FAM_HOST, ret_undefined, false},
+    {"uptime", M_OS_UPTIME, FAM_HOST, ret_number, false},
+    {"loadavg", M_OS_LOADAVG, FAM_HOST, ret_number_array, false},
+    {"totalmem", M_OS_TOTALMEM, FAM_HOST, ret_number, false},
+    {"freemem", M_OS_FREEMEM, FAM_HOST, ret_number, false},
+    {"cpus", M_OS_CPUS, FAM_HOST, ret_unknown_array, false},
+    {"availableParallelism", M_OS_AVAILABLE_PARALLELISM, FAM_HOST, ret_number, false},
+    {"cpuUsage", M_OS_CPU_USAGE, FAM_HOST, ret_object, false},
+    {"memoryUsage", M_OS_MEMORY_USAGE, FAM_HOST, ret_object, false},
+    {"resourceUsage", M_OS_RESOURCE_USAGE, FAM_HOST, ret_object, false},
+    {"times", M_OS_TIMES, FAM_HOST, ret_object, false},
+    {"userInfo", M_OS_USER_INFO, FAM_HOST, ret_object, false},
+    {"networkInterfaces", M_OS_NETWORK_INTERFACES, FAM_HOST, ret_object, false},
+    {"hrtime", M_OS_HRTIME, FAM_HOST, ret_number_array, false},
+    {"hrtimeBigint", M_OS_HRTIME_BIGINT, FAM_HOST, ret_string, false},
+    {"endianness", M_OS_ENDIANNESS, FAM_HOST, ret_string, false},
+    {"type", M_OS_TYPE, FAM_HOST, ret_string, false},
+    {"machine", M_OS_MACHINE, FAM_HOST, ret_string, false},
+    {"kernelRelease", M_OS_KERNEL_RELEASE, FAM_HOST, ret_string, false},
+    {"kernelVersion", M_OS_KERNEL_VERSION, FAM_HOST, ret_string, false},
+    {"sysconf", M_OS_SYSCONF, FAM_HOST, ret_number, false},
+    {"getrlimit", M_OS_GETRLIMIT, FAM_HOST, ret_object, false},
+    {"setrlimit", M_OS_SETRLIMIT, FAM_HOST, ret_undefined, false},
+    {"getrusage", M_OS_GETRUSAGE, FAM_HOST, ret_object, false},
+    {"exit", M_OS_EXIT, FAM_HOST, ret_undefined, false},
+    {"abort", M_OS_ABORT, FAM_HOST, ret_undefined, false},
+    {"kill", M_OS_KILL, FAM_HOST, ret_undefined, false},
+    {"raise", M_OS_RAISE, FAM_HOST, ret_undefined, false},
+    {"signal", M_OS_SIGNAL, FAM_HOST, ret_number, false},
+    {"onSignal", M_OS_ON_SIGNAL, FAM_HOST, ret_undefined, false},
+    {"offSignal", M_OS_OFF_SIGNAL, FAM_HOST, ret_undefined, false},
+    {"pendingSignals", M_OS_PENDING_SIGNALS, FAM_HOST, ret_number_array, false},
+    {"sigprocmask", M_OS_SIGPROCMASK, FAM_HOST, ret_number_array, false},
+    {"alarm", M_OS_ALARM, FAM_HOST, ret_number, false},
+    {"pause", M_OS_PAUSE, FAM_HOST, ret_undefined, false},
+    {"setExitCode", M_OS_SET_EXIT_CODE, FAM_HOST, ret_undefined, false},
+    {"getenv", M_OS_GETENV, FAM_HOST, ret_string_or_undefined, false},
+    {"setenv", M_OS_SETENV, FAM_HOST, ret_boolean, false},
+    {"unsetenv", M_OS_UNSETENV, FAM_HOST, ret_undefined, false},
+    {"clearenv", M_OS_CLEARENV, FAM_HOST, ret_undefined, false},
+    {"environ", M_OS_ENVIRON, FAM_HOST, ret_object, false},
+    {"system", M_OS_SYSTEM, FAM_HOST, ret_number, false},
+    {"popen", M_OS_POPEN, FAM_HOST, ret_number, false},
+    {"pclose", M_OS_PCLOSE, FAM_HOST, ret_number, false},
+    {"execSync", M_OS_EXEC_SYNC, FAM_HOST, ret_string, false},
+    {"execFileSync", M_OS_EXEC_FILE_SYNC, FAM_HOST, ret_string, false},
+    {"spawnSync", M_OS_SPAWN_SYNC, FAM_HOST, ret_object, false},
+    {"exec", M_OS_EXEC, FAM_HOST, ret_promise_unknown, false},
+    {"execFile", M_OS_EXEC_FILE, FAM_HOST, ret_promise_unknown, false},
+    {"spawn", M_OS_SPAWN, FAM_HOST, ret_promise_unknown, false},
+    {"spawnAttached", M_OS_SPAWN_ATTACHED, FAM_HOST, ret_number, false},
+    {"fork", M_OS_FORK, FAM_HOST, ret_number, false},
+    {"execv", M_OS_EXECV, FAM_HOST, ret_undefined, false},
+    {"execve", M_OS_EXECVE, FAM_HOST, ret_undefined, false},
+    {"execvp", M_OS_EXECVP, FAM_HOST, ret_undefined, false},
+    {"execvpe", M_OS_EXECVPE, FAM_HOST, ret_undefined, false},
+    {"execl", M_OS_EXECL, FAM_HOST, ret_undefined, false},
+    {"execlp", M_OS_EXECLP, FAM_HOST, ret_undefined, false},
+    {"wait", M_OS_WAIT, FAM_HOST, ret_object, false},
+    {"waitpid", M_OS_WAITPID, FAM_HOST, ret_object, false},
+    {"pipe", M_OS_PIPE, FAM_HOST, ret_number_array, false},
+    {"dup", M_OS_DUP, FAM_HOST, ret_number, false},
+    {"dup2", M_OS_DUP2, FAM_HOST, ret_number, false},
+    {"close", M_OS_CLOSE, FAM_HOST, ret_undefined, false},
+    {"decodeStatus", M_OS_DECODE_STATUS, FAM_HOST, ret_object, false},
+    {"setTitle", M_OS_SET_TITLE, FAM_HOST, ret_undefined, false},
+    {"emitWarning", M_OS_EMIT_WARNING, FAM_HOST, ret_undefined, false},
+    {"nextTick", M_OS_NEXT_TICK, FAM_HOST, ret_undefined, true},
+    {"onExit", M_OS_ON_EXIT, FAM_HOST, ret_undefined, true},
+    {"isatty", M_OS_ISATTY, FAM_HOST, ret_boolean, false},
+    {"ttyname", M_OS_TTYNAME, FAM_HOST, ret_string_or_undefined, false},
+    {"getpwnam", M_OS_GETPWNAM, FAM_HOST, ret_object, false},
+    {"getpwuid", M_OS_GETPWUID, FAM_HOST, ret_object, false},
+    {"getgrnam", M_OS_GETGRNAM, FAM_HOST, ret_object, false},
+    {"getgrgid", M_OS_GETGRGID, FAM_HOST, ret_object, false},
+    {"constrainedMemory", M_OS_CONSTRAINED_MEMORY, FAM_HOST, ret_number, false},
+    {"availableMemory", M_OS_AVAILABLE_MEMORY, FAM_HOST, ret_number, false},
+    {"loadEnvFile", M_OS_LOAD_ENV_FILE, FAM_HOST, ret_undefined, false},
+    {"homedir", M_OS_HOMEDIR, FAM_HOST, ret_string, false},
+    {"tmpdir", M_OS_TMPDIR, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+static const PropInfo OS_PROPS[] = {
+    {"pid", prop_number},
+    {"ppid", prop_number},
+    {"argv0", prop_string},
+    {"exitCode", prop_number},
+    {"stdin", prop_object},
+    {"stdout", prop_object},
+    {"stderr", prop_object},
+    {"platform", prop_string},
+    {"arch", prop_string},
+    {"argv", prop_string_array},
+    {"execPath", prop_string},
+    {"execArgv", prop_string_array},
+    {"env", prop_object},
+    {"version", prop_string},
+    {"versions", prop_object},
+    {"release", prop_string},
+    {"title", prop_string},
+    {"devNull", prop_string},
+    {"EOL", prop_string},
+    {"constants", prop_object},
+    {"WNOHANG", prop_number},
+    {"WUNTRACED", prop_number},
+    {"WCONTINUED", prop_number},
+    {"SIGINT", prop_number},
+    {"SIGTERM", prop_number},
+    {"SIGKILL", prop_number},
+    {"SIGSEGV", prop_number},
+    {"SIGCHLD", prop_number},
+    {"SIGPIPE", prop_number},
+    {"SIGHUP", prop_number},
+    {"SIGQUIT", prop_number},
+    {"SIGALRM", prop_number},
+    {"SIGUSR1", prop_number},
+    {"SIGUSR2", prop_number},
+    {"PRIO_PROCESS", prop_number},
+    {"PRIO_PGRP", prop_number},
+    {"PRIO_USER", prop_number},
+    {"RUSAGE_SELF", prop_number},
+    {"RUSAGE_CHILDREN", prop_number},
+    {NULL, NULL},
+};
+
 static const HostInfo HOSTS[] = {
-    {"Math", HOST_MATH, MATH_METHODS, NULL},
-    {"JSON", HOST_JSON, JSON_METHODS, NULL},
-    {"Date", HOST_DATE, DATE_METHODS, NULL},
-    {"Promise", HOST_PROMISE, PROMISE_METHODS, NULL},
-    {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS},
-    {"base64", HOST_BASE64, BASE64_METHODS, NULL},
-    {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL},
-    {"memory", HOST_MEMORY, MEMORY_METHODS, NULL},
-    {"net", HOST_NET, NET_METHODS, NULL},
-    {"http", HOST_HTTP, HTTP_METHODS, NULL},
-    {"ws", HOST_WS, WS_METHODS, NULL},
-    {"h2", HOST_H2, H2_METHODS, NULL},
-    {NULL, 0, NULL, NULL},
+    {"Math", HOST_MATH, MATH_METHODS, NULL, false},
+    {"JSON", HOST_JSON, JSON_METHODS, NULL, false},
+    {"Date", HOST_DATE, DATE_METHODS, NULL, false},
+    {"Promise", HOST_PROMISE, PROMISE_METHODS, NULL, false},
+    {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS, false},
+    {"base64", HOST_BASE64, BASE64_METHODS, NULL, false},
+    {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
+    {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
+    {"net", HOST_NET, NET_METHODS, NULL, false},
+    {"http", HOST_HTTP, HTTP_METHODS, NULL, false},
+    {"ws", HOST_WS, WS_METHODS, NULL, false},
+    {"h2", HOST_H2, H2_METHODS, NULL, false},
+    {"fs", HOST_FS, FS_METHODS, FS_PROPS, false},
+    {"os", HOST_OS, OS_METHODS, OS_PROPS, false},
+    {"Object", HOST_OBJECT, OBJECT_METHODS, NULL, false},
+    {"Array", HOST_ARRAY, ARRAY_STATIC_METHODS, NULL, false},
+    {"env", HOST_ENV, ENV_METHODS, NULL, true},
+    {"argv", -1, NULL, NULL, false},
+    {"Map", -1, NULL, NULL, true},
+    {"Set", -1, NULL, NULL, true},
+    {NULL, 0, NULL, NULL, false},
 };
 
 static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS, DATE_METHODS,
     PROMISE_METHODS, BASE64_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
-    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, NULL,
+    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, OS_METHODS,
+    OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {
@@ -437,7 +895,8 @@ static const MethodInfo *find_in(const MethodInfo *table, const char *name) {
 const MethodInfo *method_for_type(Ty *t, const char *name) {
     switch (t->k) {
         case TY_STRING: return find_in(STR_METHODS, name);
-        case TY_ARRAY: return find_in(ARR_METHODS, name);
+        case TY_ARRAY:
+        case TY_TUPLE: return find_in(ARR_METHODS, name);
         case TY_NUMBER: return find_in(NUM_METHODS, name);
         case TY_BOOLEAN: return find_in(BOOL_METHODS, name);
         case TY_COROUTINE: return find_in(CORO_METHODS, name);

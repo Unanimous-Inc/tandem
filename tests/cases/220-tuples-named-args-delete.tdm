@@ -1,0 +1,82 @@
+// Tuple types, named arguments, the delete operator and callback arity
+// tolerance.
+
+// ---- tuple types ----
+const pair: [string, number] = ["hi", 5];
+assert(pair[0].length === 2); // the position type is exact
+assert(pair[1] === 5);
+assert(pair.length === 2);
+assert(pair.join("-") === "hi-5");
+let seen = 0;
+for (const v of pair) seen++;
+assert(seen === 2);
+
+// A tuple is usable as an array.
+const asArray: (string | number)[] = pair;
+assert(asArray.length === 2);
+
+// ---- named arguments ----
+fn pair10(a: number, b: number): number { return a * 10 + b; }
+assert(pair10(b: 7, a: 3) === 37);
+assert(pair10(4, b: 2) === 42); // positional and named mix
+
+fn greet(name: string, greeting: string = "Hi", punct?: string): string {
+  return greeting + " " + name + (punct ?? "!");
+}
+assert(greet(name: "Ada") === "Hi Ada!");
+assert(greet(name: "Ada", punct: "?") === "Hi Ada?");
+assert(greet("Bob", greeting: "Yo") === "Yo Bob!");
+
+class Box {
+  v: number;
+  constructor(v: number) { this.v = v; }
+}
+assert(new Box(v: 4).v === 4);
+
+// ---- delete ----
+const obj = { keep: 1, gone: 2 };
+assert(delete obj.gone === true);
+assert(obj.gone === undefined);
+assert(("gone" in obj) === false);
+assert(delete obj.gone === true); // deleting an absent key is not an error
+
+const arr = [1, 2, 3];
+delete arr[1];
+assert(arr.length === 3);
+assert(arr[1] === undefined);
+
+class WithFields {
+  f: number = 3;
+  static s: number = 4;
+}
+const wf = new WithFields();
+assert(delete wf.f === true);
+assert(wf.f === undefined);
+assert(delete WithFields.s === true);
+assert(WithFields.s === undefined);
+
+// ---- callback arity tolerance ----
+const cb: (a: number, b: number) => number = a => a + 1;
+assert(cb(1, 2) === 2);
+
+fn apply(f: (value: number, index: number) => number): number {
+  return f(10, 3);
+}
+assert(apply(v => v * 2) === 20);
+
+class Collection {
+  items: number[];
+  constructor(items: number[]) { this.items = items; }
+  filter(callback: (value: number, key: number) => boolean): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < this.items.length; i++) {
+      if (callback(this.items[i], i)) out.push(this.items[i]);
+    }
+    return out;
+  }
+}
+const c = new Collection([1, 2, 3, 4]);
+assert(c.filter(v => v > 2).length === 2);
+assert(c.filter(v => v % 2 === 0).length === 2);
+
+println("tuples, named arguments, delete and arity ok");

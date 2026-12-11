@@ -1,0 +1,25 @@
+//! env: TANDEM_TEST_VALUE=hello
+// The environment is readable as a dynamic host object, and argv is the
+// command-line tail as a string array.
+
+assert(env.get("TANDEM_TEST_VALUE") === "hello");
+assert(env.has("TANDEM_TEST_VALUE") === true);
+assert(env.get("DEFINITELY_NOT_SET_XYZ") === undefined);
+assert(env.has("DEFINITELY_NOT_SET_XYZ") === false);
+
+// Property and index syntax read the same environment.
+assert(env.TANDEM_TEST_VALUE === "hello");
+assert(env["TANDEM_TEST_VALUE"] === "hello");
+assert(env.TANDEM_TEST_VALUE.length === 5);
+
+const all = env.all();
+assert(all.TANDEM_TEST_VALUE === "hello");
+
+// The test runner passes no extra arguments; the program name is not included.
+assert(Array.isArray(argv) === true);
+assert(argv.length === 0);
+for (const arg of argv) {
+  assert(typeof arg === "string");
+}
+
+println("env and argv ok");

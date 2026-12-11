@@ -15,6 +15,18 @@ println("sequential:", a, b);
 const pending = [fetchValue(3, 30), fetchValue(4, 30)];
 println("parallel:", await Promise.all(pending));
 
+// The other combinators join concurrent work with different policies:
+// allSettled reports every outcome, race takes the first to settle, any the
+// first success.
+async fn maybe(id: number, ms: number, fail: boolean): string {
+  await delay(ms);
+  if (fail) { throw "failed-" + id; }
+  return "ok-" + id;
+}
+println("allSettled:", await Promise.allSettled([maybe(1, 1, false), maybe(2, 2, true)]));
+println("race:", await Promise.race([maybe(3, 10, false), maybe(4, 1, false)]));
+println("any:", await Promise.any([maybe(5, 1, true), maybe(6, 5, false)]));
+
 // Async arrow functions
 const slowDouble = async (n: number): number => {
   await delay(5);
