@@ -1,0 +1,24 @@
+// Environment variables: C getenv/setenv and the Node process.env shape.
+os.setenv("TANDEM_OS_ENV", "one");
+assert(os.getenv("TANDEM_OS_ENV") === "one");
+assert(os.env.TANDEM_OS_ENV === "one");
+
+// overwrite=false keeps the existing value.
+os.setenv("TANDEM_OS_ENV", "two", false);
+assert(os.getenv("TANDEM_OS_ENV") === "one");
+os.setenv("TANDEM_OS_ENV", "two");
+assert(os.getenv("TANDEM_OS_ENV") === "two");
+
+os.unsetenv("TANDEM_OS_ENV");
+assert(os.getenv("TANDEM_OS_ENV") === undefined);
+
+const file = "/tmp/tandem-os-env-test.env";
+fs.writeFile(file, "TANDEM_OS_A=alpha\nTANDEM_OS_B='beta'\n");
+os.loadEnvFile(file);
+assert(os.getenv("TANDEM_OS_A") === "alpha");
+assert(os.getenv("TANDEM_OS_B") === "beta");
+os.unsetenv("TANDEM_OS_A");
+os.unsetenv("TANDEM_OS_B");
+fs.rm(file, { force: true });
+
+println("os env ok");

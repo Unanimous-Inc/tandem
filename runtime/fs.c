@@ -1,0 +1,2573 @@
+// The filesystem host object.
+//
+// Every operation is synchronous and backed by POSIX calls: the Node-shaped
+// names (readFile, stat, rm, ...) are the synchronous forms, and their *Sync
+// aliases are the same functions. The low-level open/read/write/lseek/close
+// calls mirror C so a program can drop to descriptors when it needs to.
+//
+// Security choices:
+//   - paths are checked for embedded NUL bytes before reaching the OS;
+//   - every descriptor is opened close-on-exec (and O_NOFOLLOW is available
+//     through flags or fs.O_NOFOLLOW);
+//   - recursive removal walks directory descriptors with openat/unlinkat and
+//     never follows a symlink;
+//   - reads are bounded by the 32-bit string length and grow with overflow
+//     checks; writes loop over short writes and EINTR;
+//   - default permissions are 0666 (files) and 0777 (directories), so the
+//     process umask still applies, and explicit modes are masked to 07777.
+#define _GNU_SOURCE
+#include "tandem.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/inotify.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <sys/xattr.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+#ifndef O_DIRECTORY
+#define O_DIRECTORY 0
+#endif
+#ifndef O_SYNC
+#define O_SYNC 0
+#endif
+
+#define FS_CLOEXEC O_CLOEXEC
+#define FS_PATH_MAX 4096
+#define FS_MAX_DEPTH 1024
+#define FS_CHUNK (128 * 1024)
+#define FS_MAX_READ ((size_t)1 << 30)
+
+#ifndef FICLONE
+#define FICLONE 0x40049409
+#endif
+#define FS_COPY_EXCL 1
+#define FS_COPY_FICLONE 2
+#define FS_COPY_FICLONE_FORCE 4
+
+// ---- errors --------------------------------------------------------------
+//
+// Errors are Tandem exceptions, not process exits: the generated code checks
+// the pending-exception flag after every call and branches to the enclosing
+// catch. The C helper that reports the error is usually several frames below
+// the host-method entry point, so it parks the message and jumps back there;
+// open directory streams registered on the guard stack are closed first.
+
+typedef struct FsDirGuard {
+    DIR *dir;
+    struct FsDirGuard *prev;
+} FsDirGuard;
+
+// The exception boundary of the call currently running on the event-loop
+// thread. A pointer, not a buffer, so async calls can nest their own boundary
+// around argument validation.
+static __thread FsDirGuard *fs_dir_guards;
+static jmp_buf *fs_jmp;
+
+// Worker threads run raw C only. They report errors by errno, never by
+// touching Tandem values or the collector.
+static __thread bool fs_worker_mode;
+static __thread jmp_buf fs_worker_jmp;
+static __thread int fs_worker_err;
+
+static void fs_clear_guards(void) {
+    while (fs_dir_guards) {
+        FsDirGuard *g = fs_dir_guards;
+        fs_dir_guards = g->prev;
+        closedir(g->dir);
+        free(g);
+    }
+}
+
+static void fs_push_dir(DIR *d) {
+    FsDirGuard *g = (FsDirGuard *)malloc(sizeof *g);
+    if (!g) {
+        closedir(d);
+        if (fs_worker_mode) {
+            fs_clear_guards();
+            fs_worker_err = ENOMEM;
+            longjmp(fs_worker_jmp, 1);
+        }
+        tandem_panic("Error: ENOMEM: out of memory", 0, 0);
+    }
+    g->dir = d;
+    g->prev = fs_dir_guards;
+    fs_dir_guards = g;
+}
+
+static void fs_pop_dir(void) {
+    FsDirGuard *g = fs_dir_guards;
+    if (!g) return;
+    fs_dir_guards = g->prev;
+    closedir(g->dir);
+    free(g);
+}
+
+static const char *errno_code(int e) {
+    switch (e) {
+        case EPERM: return "EPERM";
+        case ENOENT: return "ENOENT";
+        case ESRCH: return "ESRCH";
+        case EINTR: return "EINTR";
+        case EIO: return "EIO";
+        case ENXIO: return "ENXIO";
+        case E2BIG: return "E2BIG";
+        case ENOEXEC: return "ENOEXEC";
+        case EBADF: return "EBADF";
+        case ECHILD: return "ECHILD";
+        case EAGAIN: return "EAGAIN";
+        case ENOMEM: return "ENOMEM";
+        case EACCES: return "EACCES";
+        case EFAULT: return "EFAULT";
+        case EBUSY: return "EBUSY";
+        case EEXIST: return "EEXIST";
+        case EXDEV: return "EXDEV";
+        case ENODEV: return "ENODEV";
+        case ENOTDIR: return "ENOTDIR";
+        case EISDIR: return "EISDIR";
+        case EINVAL: return "EINVAL";
+        case ENFILE: return "ENFILE";
+        case EMFILE: return "EMFILE";
+        case ENOTTY: return "ENOTTY";
+        case ETXTBSY: return "ETXTBSY";
+        case EFBIG: return "EFBIG";
+        case ENOSPC: return "ENOSPC";
+        case ESPIPE: return "ESPIPE";
+        case EROFS: return "EROFS";
+        case EMLINK: return "EMLINK";
+        case EPIPE: return "EPIPE";
+        case ENAMETOOLONG: return "ENAMETOOLONG";
+        case ENOSYS: return "ENOSYS";
+        case ENOTEMPTY: return "ENOTEMPTY";
+        case ELOOP: return "ELOOP";
+        case EOVERFLOW: return "EOVERFLOW";
+#ifdef ENODATA
+        case ENODATA: return "ENODATA";
+#endif
+#ifdef EDQUOT
+        case EDQUOT: return "EDQUOT";
+#endif
+#ifdef EOPNOTSUPP
+        case EOPNOTSUPP: return "EOPNOTSUPP";
+#endif
+        default: return "EIO";
+    }
+}
+
+static void fs_raise(const char *msg) {
+    if (fs_worker_mode) {
+        fs_clear_guards();
+        fs_worker_err = EINVAL;
+        longjmp(fs_worker_jmp, 1);
+    }
+    fs_clear_guards();
+    tandem_throw(tandem_str_new(msg, strlen(msg)));
+    if (fs_jmp) longjmp(*fs_jmp, 1);
+    tandem_panic(msg, 0, 0);
+}
+
+static void fs_fail(const char *op, const char *what, int err) {
+    if (fs_worker_mode) {
+        fs_clear_guards();
+        fs_worker_err = err;
+        longjmp(fs_worker_jmp, 1);
+    }
+    char buf[FS_PATH_MAX + 256];
+    snprintf(buf, sizeof buf, "Error: %s: %s, %s '%s'", errno_code(err),
+             strerror(err), op, what);
+    fs_raise(buf);
+}
+
+static void fs_fail_fd(const char *op, int fd, int err) {
+    char what[64];
+    snprintf(what, sizeof what, "fd %d", fd);
+    fs_fail(op, what, err);
+}
+
+static void fs_type_error(const char *what, const char *expected) {
+    char buf[192];
+    snprintf(buf, sizeof buf, "Type error: %s expects %s", what, expected);
+    fs_raise(buf);
+}
+
+static void fs_range_error(const char *what) {
+    char buf[192];
+    snprintf(buf, sizeof buf, "Range error: %s is out of range", what);
+    fs_raise(buf);
+}
+
+static void fs_need(int argc, int n, const char *name) {
+    if (argc >= n) return;
+    char buf[192];
+    snprintf(buf, sizeof buf, "'%s' expects at least %d argument%s but got %d",
+             name, n, n == 1 ? "" : "s", argc);
+    fs_raise(buf);
+}
+
+// ---- argument conversion -------------------------------------------------
+
+static Str *arg_str(Value v, const char *what) {
+    if (!is_str(v)) fs_type_error(what, "a string");
+    return as_str(v);
+}
+
+// Paths go to the kernel as C strings, so a NUL inside one would silently
+// truncate it. Reject that instead of acting on a different path.
+static const char *arg_path(Value v, const char *what) {
+    Str *s = arg_str(v, what);
+    if (memchr(s->data, 0, s->len)) {
+        char buf[192];
+        snprintf(buf, sizeof buf,
+                 "Type error: %s contains a NUL byte", what);
+        fs_raise(buf);
+    }
+    return s->data;
+}
+
+static double arg_num(Value v, const char *what) {
+    if (!is_num(v)) fs_type_error(what, "a number");
+    return to_double(v);
+}
+
+static int arg_int(Value v, const char *what, long min, long max) {
+    double d = arg_num(v, what);
+    if (!(d >= (double)min && d <= (double)max) || d != (double)(long)d)
+        fs_range_error(what);
+    return (int)d;
+}
+
+static int arg_fd(Value v, const char *what) {
+    return arg_int(v, what, 0, INT_MAX);
+}
+
+static mode_t arg_mode(Value v, const char *what, mode_t def) {
+    if (v == V_UNDEF) return def;
+    return (mode_t)arg_int(v, what, 0, 07777);
+}
+
+static off_t arg_position(Value v, const char *what) {
+    if (v == V_UNDEF) return (off_t)-1;
+    double d = arg_num(v, what);
+    if (!(d >= 0 && d <= (double)INT64_MAX) || d != (double)(off_t)d)
+        fs_range_error(what);
+    return (off_t)d;
+}
+
+static off_t arg_offset(Value v, const char *what) {
+    double d = arg_num(v, what);
+    if (!(d >= -9.0e18 && d <= 9.0e18) || d != (double)(off_t)d)
+        fs_range_error(what);
+    return (off_t)d;
+}
+
+static off_t arg_length(Value v, const char *what) {
+    double d = arg_num(v, what);
+    if (!(d >= 0 && d <= 9.0e18) || d != (double)(off_t)d)
+        fs_range_error(what);
+    return (off_t)d;
+}
+
+// Options may be a boolean, a number (mode) or an object.
+static bool opt_has(Value opts, const char *key) {
+    return is_objmap(opts) && tandem_objmap_has(opts, key);
+}
+
+static Value opt_get(Value opts, const char *key) {
+    return tandem_objmap_get(opts, key, 0, 0);
+}
+
+static bool opt_bool(Value opts, const char *key, bool def) {
+    if (opt_has(opts, key)) return tandem_truthy(opt_get(opts, key));
+    if (opts == V_UNDEF || is_objmap(opts)) return def;
+    return tandem_truthy(opts);
+}
+
+// ---- open flags ----------------------------------------------------------
+
+// Node's flag strings.
+static int string_flags(const char *s) {
+    int f;
+    if (!strcmp(s, "r")) f = O_RDONLY;
+    else if (!strcmp(s, "rs") || !strcmp(s, "sr")) f = O_RDONLY | O_SYNC;
+    else if (!strcmp(s, "r+")) f = O_RDWR;
+    else if (!strcmp(s, "rs+") || !strcmp(s, "sr+")) f = O_RDWR | O_SYNC;
+    else if (!strcmp(s, "w")) f = O_WRONLY | O_CREAT | O_TRUNC;
+    else if (!strcmp(s, "wx") || !strcmp(s, "xw"))
+        f = O_WRONLY | O_CREAT | O_TRUNC | O_EXCL;
+    else if (!strcmp(s, "w+")) f = O_RDWR | O_CREAT | O_TRUNC;
+    else if (!strcmp(s, "wx+") || !strcmp(s, "xw+"))
+        f = O_RDWR | O_CREAT | O_TRUNC | O_EXCL;
+    else if (!strcmp(s, "a")) f = O_WRONLY | O_CREAT | O_APPEND;
+    else if (!strcmp(s, "ax") || !strcmp(s, "xa"))
+        f = O_WRONLY | O_CREAT | O_APPEND | O_EXCL;
+    else if (!strcmp(s, "a+")) f = O_RDWR | O_CREAT | O_APPEND;
+    else if (!strcmp(s, "ax+") || !strcmp(s, "xa+"))
+        f = O_RDWR | O_CREAT | O_APPEND | O_EXCL;
+    else if (!strcmp(s, "as") || !strcmp(s, "sa"))
+        f = O_WRONLY | O_CREAT | O_APPEND | O_SYNC;
+    else if (!strcmp(s, "as+") || !strcmp(s, "sa+"))
+        f = O_RDWR | O_CREAT | O_APPEND | O_SYNC;
+    else return -1;
+    return f;
+}
+
+static int arg_flags(Value v, const char *what) {
+    int flags;
+    if (v == V_UNDEF) {
+        flags = O_RDONLY;
+    } else if (is_str(v)) {
+        Str *s = as_str(v);
+        if (memchr(s->data, 0, s->len)) fs_type_error(what, "a valid flag string");
+        flags = string_flags(s->data);
+        if (flags < 0) {
+            char buf[192];
+            snprintf(buf, sizeof buf, "Type error: %s got invalid flags '%s'",
+                     what, s->data);
+            fs_raise(buf);
+        }
+    } else if (is_num(v)) {
+        flags = arg_int(v, what, 0, INT_MAX);
+    } else {
+        fs_type_error(what, "a flag string or a number");
+        flags = 0;
+    }
+    return flags | FS_CLOEXEC;
+}
+
+// The access(2) mode: a number (F_OK/R_OK/W_OK/X_OK bits) or "rwx" letters.
+static int arg_access_mode(Value v) {
+    if (v == V_UNDEF) return F_OK;
+    if (is_num(v)) return arg_int(v, "fs.access mode", 0, 7);
+    Str *s = arg_str(v, "fs.access mode");
+    int mode = 0;
+    for (uint32_t i = 0; i < s->len; i++) {
+        switch (s->data[i]) {
+            case 'r': mode |= R_OK; break;
+            case 'w': mode |= W_OK; break;
+            case 'x': mode |= X_OK; break;
+            case 'f': case 'e': break;
+            default: fs_type_error("fs.access mode", "\"r\", \"w\", \"x\" or a number");
+        }
+    }
+    return mode;
+}
+
+// ---- values --------------------------------------------------------------
+
+static Value str_value(const char *data, size_t len) {
+    return tandem_str_new(data, len);
+}
+
+static Value number_array(const char *data, size_t len) {
+    Value out = tandem_array_new(len);
+    for (size_t i = 0; i < len; i++)
+        tandem_array_push(out, from_double((double)(unsigned char)data[i]));
+    return out;
+}
+
+static void obj_num(Value o, const char *key, double n) {
+    tandem_objmap_set(o, key, from_double(n));
+}
+
+static void obj_bool(Value o, const char *key, bool b) {
+    tandem_objmap_set(o, key, b ? V_TRUE : V_FALSE);
+}
+
+static void obj_str(Value o, const char *key, const char *s) {
+    tandem_objmap_set(o, key, str_value(s, strlen(s)));
+}
+
+static const char *type_name(mode_t m) {
+    if (S_ISREG(m)) return "file";
+    if (S_ISDIR(m)) return "dir";
+    if (S_ISLNK(m)) return "symlink";
+    if (S_ISFIFO(m)) return "fifo";
+    if (S_ISSOCK(m)) return "socket";
+    if (S_ISBLK(m)) return "block";
+    if (S_ISCHR(m)) return "char";
+    return "unknown";
+}
+
+static double ms_of(const struct timespec *ts) {
+    return (double)ts->tv_sec * 1000.0 + (double)ts->tv_nsec / 1e6;
+}
+
+static Value stat_object(const struct stat *st) {
+    Value o = tandem_objmap_new();
+    obj_num(o, "dev", (double)st->st_dev);
+    obj_num(o, "ino", (double)st->st_ino);
+    obj_num(o, "mode", (double)st->st_mode);
+    obj_num(o, "nlink", (double)st->st_nlink);
+    obj_num(o, "uid", (double)st->st_uid);
+    obj_num(o, "gid", (double)st->st_gid);
+    obj_num(o, "rdev", (double)st->st_rdev);
+    obj_num(o, "size", (double)st->st_size);
+    obj_num(o, "blksize", (double)st->st_blksize);
+    obj_num(o, "blocks", (double)st->st_blocks);
+    obj_num(o, "atimeMs", ms_of(&st->st_atim));
+    obj_num(o, "mtimeMs", ms_of(&st->st_mtim));
+    obj_num(o, "ctimeMs", ms_of(&st->st_ctim));
+    obj_num(o, "atime", (double)st->st_atim.tv_sec);
+    obj_num(o, "mtime", (double)st->st_mtim.tv_sec);
+    obj_num(o, "ctime", (double)st->st_ctim.tv_sec);
+    obj_str(o, "type", type_name(st->st_mode));
+    obj_bool(o, "isFile", S_ISREG(st->st_mode));
+    obj_bool(o, "isDirectory", S_ISDIR(st->st_mode));
+    obj_bool(o, "isSymbolicLink", S_ISLNK(st->st_mode));
+    obj_bool(o, "isFIFO", S_ISFIFO(st->st_mode));
+    obj_bool(o, "isSocket", S_ISSOCK(st->st_mode));
+    obj_bool(o, "isBlockDevice", S_ISBLK(st->st_mode));
+    obj_bool(o, "isCharacterDevice", S_ISCHR(st->st_mode));
+    return o;
+}
+
+// ---- reading and writing files ------------------------------------------
+
+static Value read_file_value(const char *path, bool as_bytes) {
+    int fd = open(path, O_RDONLY | FS_CLOEXEC);
+    if (fd < 0) fs_fail("open", path, errno);
+
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        int err = errno;
+        close(fd);
+        fs_fail("fstat", path, err);
+    }
+
+    size_t cap = 4096;
+    if (S_ISREG(st.st_mode) && st.st_size > 0) {
+        if ((uint64_t)st.st_size >= (uint64_t)UINT32_MAX) {
+            close(fd);
+            fs_fail("read", path, EFBIG);
+        }
+        cap = (size_t)st.st_size + 1;
+    }
+    char *buf = (char *)malloc(cap);
+    if (!buf) {
+        close(fd);
+        fs_fail("read", path, ENOMEM);
+    }
+
+    size_t len = 0;
+    for (;;) {
+        // Keep one byte of headroom so the final string stays NUL terminated.
+        if (cap - len < 2) {
+            size_t next = cap * 2;
+            if (next <= cap || next > (size_t)UINT32_MAX) next = (size_t)UINT32_MAX;
+            if (next <= len + 1) {
+                free(buf);
+                close(fd);
+                fs_fail("read", path, EFBIG);
+            }
+            char *grown = (char *)realloc(buf, next);
+            if (!grown) {
+                free(buf);
+                close(fd);
+                fs_fail("read", path, ENOMEM);
+            }
+            buf = grown;
+            cap = next;
+        }
+        ssize_t n = read(fd, buf + len, cap - len - 1);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            int err = errno;
+            free(buf);
+            close(fd);
+            fs_fail("read", path, err);
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+    }
+    close(fd);
+
+    Value out = as_bytes ? number_array(buf, len) : str_value(buf, len);
+    free(buf);
+    return out;
+}
+
+// A string contributes its bytes; an array contributes one byte per element.
+static const unsigned char *arg_bytes(Value v, unsigned char **owned,
+                                      size_t *len, const char *what) {
+    *owned = NULL;
+    if (is_str(v)) {
+        Str *s = as_str(v);
+        *len = s->len;
+        return (const unsigned char *)s->data;
+    }
+    if (is_arr(v)) {
+        double dn = tandem_array_length(v);
+        if (dn < 0 || dn > (double)((size_t)-1) || dn != (double)(size_t)dn)
+            fs_range_error(what);
+        size_t n = (size_t)dn;
+        unsigned char *buf = (unsigned char *)malloc(n ? n : 1);
+        if (!buf) {
+            char msg[128];
+            snprintf(msg, sizeof msg, "Error: ENOMEM: out of memory, %s", what);
+            fs_raise(msg);
+        }
+        for (size_t i = 0; i < n; i++) {
+            double d = arg_num(tandem_array_get(v, (double)i), what);
+            if (!(d >= 0 && d <= 255) || d != (double)(int)d) {
+                free(buf);
+                fs_range_error(what);
+            }
+            buf[i] = (unsigned char)d;
+        }
+        *len = n;
+        *owned = buf;
+        return buf;
+    }
+    fs_type_error(what, "a string or an array of bytes");
+    return NULL;
+}
+
+// Returns bytes written, or -1 with errno preserved.
+static ssize_t write_all(int fd, const unsigned char *p, size_t len, off_t pos) {
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = pos >= 0
+                        ? pwrite(fd, p + done, len - done, pos + (off_t)done)
+                        : write(fd, p + done, len - done);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (n == 0) break;
+        done += (size_t)n;
+    }
+    return (ssize_t)done;
+}
+
+static void write_file_value(const char *path, Value data, Value opts,
+                             bool append) {
+    // Validate and copy the payload before opening: a bad value must not
+    // leave a truncated file (or an open descriptor) behind.
+    unsigned char *owned = NULL;
+    size_t len = 0;
+    const unsigned char *bytes = arg_bytes(data, &owned, &len, "fs.write data");
+
+    int flags = append ? (O_WRONLY | O_CREAT | O_APPEND)
+                       : (O_WRONLY | O_CREAT | O_TRUNC);
+    mode_t mode = 0666;
+    if (is_objmap(opts)) {
+        if (opt_has(opts, "mode")) mode = arg_mode(opt_get(opts, "mode"), "fs mode", 0666);
+        if (opt_has(opts, "flag")) flags = arg_flags(opt_get(opts, "flag"), "fs flag");
+    } else if (opts != V_UNDEF) {
+        mode = arg_mode(opts, "fs mode", 0666);
+    }
+    flags |= FS_CLOEXEC;
+
+    int fd = open(path, flags, mode);
+    if (fd < 0) {
+        int err = errno;
+        free(owned);
+        fs_fail("open", path, err);
+    }
+
+    ssize_t n = write_all(fd, bytes, len, (off_t)-1);
+    int err = errno;
+    free(owned);
+    if (n < 0) {
+        close(fd);
+        fs_fail("write", path, err);
+    }
+    if (close(fd) != 0) fs_fail("close", path, errno);
+}
+
+// ---- directories ---------------------------------------------------------
+
+static int mkdir_one(const char *part, mode_t mode) {
+    if (mkdir(part, mode) == 0) return 0;
+    if (errno == EEXIST) {
+        struct stat st;
+        if (stat(part, &st) == 0 && S_ISDIR(st.st_mode)) return 0;
+        return EEXIST;
+    }
+    return errno;
+}
+
+static void mkdir_p(const char *path, mode_t mode) {
+    size_t len = strlen(path);
+    char *copy = (char *)malloc(len + 1);
+    if (!copy) fs_fail("mkdir", path, ENOMEM);
+    memcpy(copy, path, len + 1);
+
+    // Trim trailing slashes, but keep a lone "/".
+    while (len > 1 && copy[len - 1] == '/') copy[--len] = 0;
+
+    int err = 0;
+    for (char *p = copy + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        err = mkdir_one(copy, mode);
+        *p = '/';
+        if (err) break;
+    }
+    if (!err) err = mkdir_one(copy, mode);
+    free(copy);
+    if (err) fs_fail("mkdir", path, err);
+}
+
+static Value readdir_stream(DIR *d, const char *display, bool with_types) {
+    Value out = tandem_array_new(16);
+    errno = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (!with_types) {
+            tandem_array_push(out, str_value(e->d_name, strlen(e->d_name)));
+        } else {
+            struct stat st;
+            if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+                if (errno == ENOENT) {
+                    errno = 0;
+                    continue;
+                }
+                int err = errno;
+                closedir(d);
+                fs_fail("stat", e->d_name, err);
+            }
+            Value o = tandem_objmap_new();
+            obj_str(o, "name", e->d_name);
+            obj_str(o, "type", type_name(st.st_mode));
+            obj_bool(o, "isFile", S_ISREG(st.st_mode));
+            obj_bool(o, "isDirectory", S_ISDIR(st.st_mode));
+            obj_bool(o, "isSymbolicLink", S_ISLNK(st.st_mode));
+            tandem_array_push(out, o);
+        }
+        errno = 0;
+    }
+    if (errno) {
+        int err = errno;
+        closedir(d);
+        fs_fail("readdir", display, err);
+    }
+    closedir(d);
+    return out;
+}
+
+static Value readdir_value(const char *path, bool with_types) {
+    DIR *d = opendir(path);
+    if (!d) fs_fail("opendir", path, errno);
+    return readdir_stream(d, path, with_types);
+}
+
+// Reading from an open directory descriptor: dup shares the file offset, so
+// fdopendir consumes the entries from where the descriptor is and the caller's
+// descriptor stays open.
+static Value readdir_fd_value(int fd, bool with_types) {
+    int dupfd = dup(fd);
+    if (dupfd < 0) fs_fail_fd("readdir", fd, errno);
+    DIR *d = fdopendir(dupfd);
+    if (!d) {
+        int err = errno;
+        close(dupfd);
+        fs_fail_fd("readdir", fd, err);
+    }
+    char what[64];
+    snprintf(what, sizeof what, "fd %d", fd);
+    return readdir_stream(d, what, with_types);
+}
+
+static void rm_try(int dfd, const char *name, int flags, bool force,
+                   int max_retries, int retry_delay_ms) {
+    for (int attempt = 0;; attempt++) {
+        if (unlinkat(dfd, name, flags) == 0) return;
+        int err = errno;
+        if (force && err == ENOENT) return;
+        bool retryable = err == EBUSY || err == ENOTEMPTY || err == EPERM ||
+                         err == EACCES;
+        if (!retryable || attempt >= max_retries)
+            fs_fail(flags == AT_REMOVEDIR ? "rmdir" : "unlink", name, err);
+        usleep((useconds_t)retry_delay_ms * 1000);
+    }
+}
+
+// Remove one entry relative to dfd without ever following a symlink.
+static void rm_entry(int dfd, const char *name, bool force, bool recursive,
+                     int max_retries, int retry_delay_ms, int depth) {
+    if (depth > FS_MAX_DEPTH) fs_fail("rm", name, ELOOP);
+    struct stat st;
+    if (fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (force && errno == ENOENT) return;
+        fs_fail("rm", name, errno);
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        rm_try(dfd, name, 0, force, max_retries, retry_delay_ms);
+        return;
+    }
+    if (!recursive) fs_fail("rm", name, EISDIR);
+
+    int fd = openat(dfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | FS_CLOEXEC);
+    if (fd < 0) {
+        if (force && errno == ENOENT) return;
+        fs_fail("opendir", name, errno);
+    }
+    DIR *d = fdopendir(fd);
+    if (!d) {
+        int err = errno;
+        close(fd);
+        fs_fail("opendir", name, err);
+    }
+    fs_push_dir(d);
+    errno = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        rm_entry(dirfd(d), e->d_name, force, true, max_retries, retry_delay_ms,
+                 depth + 1);
+        errno = 0;
+    }
+    if (errno) fs_fail("readdir", name, errno);
+    fs_pop_dir();
+    // The entry could have been swapped for a symlink while we walked it;
+    // AT_REMOVEDIR then fails rather than deleting through it.
+    rm_try(dfd, name, AT_REMOVEDIR, force, max_retries, retry_delay_ms);
+}
+
+// ---- copying -------------------------------------------------------------
+
+static void copy_file_value(const char *src, const char *dst, int flags) {
+    int in = open(src, O_RDONLY | FS_CLOEXEC);
+    if (in < 0) fs_fail("open", src, errno);
+    struct stat sst;
+    if (fstat(in, &sst) != 0) {
+        int err = errno;
+        close(in);
+        fs_fail("fstat", src, err);
+    }
+    if (S_ISDIR(sst.st_mode)) {
+        close(in);
+        fs_fail("copyfile", src, EISDIR);
+    }
+
+    // Do not truncate before checking that source and destination differ:
+    // `copyFile(x, x)` must not empty x.
+    int out = open(dst, O_WRONLY | O_CREAT | FS_CLOEXEC |
+                            ((flags & 1) ? O_EXCL : 0),
+                   sst.st_mode & 07777);
+    if (out < 0) {
+        int err = errno;
+        close(in);
+        fs_fail("open", dst, err);
+    }
+    struct stat dstst;
+    if (fstat(out, &dstst) != 0) {
+        int err = errno;
+        close(in);
+        close(out);
+        fs_fail("fstat", dst, err);
+    }
+    if (sst.st_dev == dstst.st_dev && sst.st_ino == dstst.st_ino) {
+        close(in);
+        close(out);
+        fs_fail("copyfile", dst, EINVAL);
+    }
+    if (ftruncate(out, 0) != 0) {
+        int err = errno;
+        close(in);
+        close(out);
+        fs_fail("ftruncate", dst, err);
+    }
+
+    // Copy-on-write where the filesystem supports it (reflink).
+    bool cloned = false;
+    if (flags & FS_COPY_FICLONE) {
+        if (ioctl(out, FICLONE, in) == 0) {
+            cloned = true;
+        } else if (flags & FS_COPY_FICLONE_FORCE) {
+            int err = errno;
+            close(in);
+            close(out);
+            fs_fail("copyfile", dst, err);
+        }
+    }
+
+    if (cloned) {
+        close(in);
+    } else {
+        char *buf = (char *)malloc(FS_CHUNK);
+        if (!buf) {
+            close(in);
+            close(out);
+            fs_fail("copyfile", dst, ENOMEM);
+        }
+        for (;;) {
+            ssize_t n = read(in, buf, FS_CHUNK);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                int err = errno;
+                free(buf);
+                close(in);
+                close(out);
+                fs_fail("read", src, err);
+            }
+            if (n == 0) break;
+            if (write_all(out, (unsigned char *)buf, (size_t)n, (off_t)-1) < 0) {
+                int err = errno;
+                free(buf);
+                close(in);
+                close(out);
+                fs_fail("write", dst, err);
+            }
+        }
+        free(buf);
+        close(in);
+    }
+    if (fchmod(out, sst.st_mode & 07777) != 0) {
+        int err = errno;
+        close(out);
+        fs_fail("fchmod", dst, err);
+    }
+    if (close(out) != 0) fs_fail("close", dst, errno);
+}
+
+static void cp_entry(const char *src, const char *dst, bool recursive,
+                     bool force, int depth) {
+    if (depth > FS_MAX_DEPTH) fs_fail("cp", src, ELOOP);
+    struct stat st;
+    if (lstat(src, &st) != 0) {
+        if (force && errno == ENOENT) return;
+        fs_fail("lstat", src, errno);
+    }
+
+    if (S_ISLNK(st.st_mode)) {
+        char buf[FS_PATH_MAX];
+        ssize_t n = readlink(src, buf, sizeof buf - 1);
+        if (n < 0) fs_fail("readlink", src, errno);
+        buf[n] = 0;
+        if (force) unlink(dst);
+        if (symlink(buf, dst) != 0) fs_fail("symlink", dst, errno);
+        return;
+    }
+
+    if (S_ISDIR(st.st_mode)) {
+        if (!recursive) fs_fail("cp", src, EISDIR);
+        if (mkdir(dst, st.st_mode & 07777) != 0 && errno != EEXIST)
+            fs_fail("mkdir", dst, errno);
+        struct stat dstst;
+        if (lstat(dst, &dstst) != 0 || !S_ISDIR(dstst.st_mode))
+            fs_fail("cp", dst, ENOTDIR);
+        DIR *d = opendir(src);
+        if (!d) fs_fail("opendir", src, errno);
+        fs_push_dir(d);
+        errno = 0;
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            char s[FS_PATH_MAX], t[FS_PATH_MAX];
+            int ns = snprintf(s, sizeof s, "%s/%s", src, e->d_name);
+            int nt = snprintf(t, sizeof t, "%s/%s", dst, e->d_name);
+            if (ns < 0 || (size_t)ns >= sizeof s || nt < 0 ||
+                (size_t)nt >= sizeof t)
+                fs_fail("cp", src, ENAMETOOLONG);
+            cp_entry(s, t, recursive, force, depth + 1);
+            errno = 0;
+        }
+        if (errno) fs_fail("readdir", src, errno);
+        fs_pop_dir();
+        return;
+    }
+
+    copy_file_value(src, dst, 0);
+}
+
+// Canonical form of a path that may not exist yet: the real path of its
+// deepest existing parent, with the remaining components appended.
+static char *canonical_or_parent(const char *path) {
+    char *res = realpath(path, NULL);
+    if (res) return res;
+    char *copy = strdup(path);
+    if (!copy) return NULL;
+    char *slash = strrchr(copy, '/');
+    const char *base = "";
+    const char *dir = ".";
+    if (slash) {
+        *slash = 0;
+        base = slash + 1;
+        dir = copy[0] ? copy : "/";
+    } else {
+        base = copy;
+    }
+    char *rd = realpath(dir, NULL);
+    free(copy);
+    if (!rd) return NULL;
+    size_t n = strlen(rd) + strlen(base) + 2;
+    char *out = (char *)malloc(n);
+    if (out) snprintf(out, n, "%s/%s", rd, base);
+    free(rd);
+    return out;
+}
+
+// True when `child` is `parent` or lives below it (both canonical).
+static bool path_under(const char *child, const char *parent) {
+    size_t n = strlen(parent);
+    if (strncmp(child, parent, n) != 0) return false;
+    return child[n] == 0 || child[n] == '/';
+}
+
+// ---- glob ----------------------------------------------------------------
+
+// Shell-style matching: `*` and `?` stay within one path segment, `**`
+// crosses segments, and `[...]` is a character class (`[!a-z]` negates).
+static bool glob_class(const char **pp, char c) {
+    const char *p = *pp + 1; // past '['
+    bool neg = false, matched = false;
+    if (*p == '!' || *p == '^') {
+        neg = true;
+        p++;
+    }
+    while (*p && *p != ']') {
+        char lo = *p++;
+        if (*p == '-' && p[1] && p[1] != ']') {
+            char hi = *++p;
+            p++;
+            if (c >= lo && c <= hi) matched = true;
+        } else if (lo == c) {
+            matched = true;
+        }
+    }
+    if (*p == ']') p++;
+    *pp = p;
+    return neg ? !matched : matched;
+}
+
+static bool glob_match(const char *p, const char *s) {
+    while (*p) {
+        if (*p == '*') {
+            if (p[1] == '*') {
+                const char *q = p + 2;
+                while (*q == '*') q++;
+                if (*q == '/') {
+                    // `**/` matches zero or more whole segments.
+                    if (glob_match(q + 1, s)) return true;
+                    for (const char *t = s; *t; t++)
+                        if (*t == '/' && glob_match(q + 1, t + 1)) return true;
+                    return false;
+                }
+                for (const char *t = s;; t++) {
+                    if (glob_match(q, t)) return true;
+                    if (!*t) break;
+                }
+                return false;
+            }
+            for (const char *t = s;; t++) {
+                if (glob_match(p + 1, t)) return true;
+                if (!*t || *t == '/') break;
+            }
+            return false;
+        }
+        if (*p == '?') {
+            if (!*s || *s == '/') return false;
+            p++;
+            s++;
+            continue;
+        }
+        if (*p == '[') {
+            if (!*s || *s == '/') return false;
+            if (!glob_class(&p, *s)) return false;
+            s++;
+            continue;
+        }
+        if (*p == '\\' && p[1]) p++;
+        if (*p != *s) return false;
+        p++;
+        s++;
+    }
+    return *s == 0;
+}
+
+typedef struct {
+    char **items;
+    size_t len, cap;
+} StrList;
+
+static void strlist_push(StrList *l, char *s) {
+    if (l->len == l->cap) {
+        size_t cap = l->cap ? l->cap * 2 : 16;
+        char **grown = (char **)realloc(l->items, cap * sizeof *grown);
+        if (!grown) {
+            free(s);
+            fs_fail("glob", s, ENOMEM);
+        }
+        l->items = grown;
+        l->cap = cap;
+    }
+    l->items[l->len++] = s;
+}
+
+static int cmp_str(const void *a, const void *b) {
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static bool glob_excluded(Value exclude, const char *candidate) {
+    if (exclude == V_UNDEF) return false;
+    if (is_str(exclude))
+        return glob_match(as_str(exclude)->data, candidate);
+    if (is_arr(exclude)) {
+        double n = tandem_array_length(exclude);
+        for (double i = 0; i < n; i++) {
+            Value v = tandem_array_get(exclude, i);
+            if (is_str(v) && glob_match(as_str(v)->data, candidate)) return true;
+        }
+    }
+    return false;
+}
+
+static void glob_walk(const char *dir_path, const char *rel, const char *display,
+                      const char *pattern, bool dot, Value exclude,
+                      StrList *out, int depth) {
+    if (depth > FS_MAX_DEPTH) return;
+    DIR *d = opendir(dir_path);
+    if (!d) return; // unreadable directories simply contribute nothing
+    errno = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (!dot && e->d_name[0] == '.') continue;
+        char child[FS_PATH_MAX], child_rel[FS_PATH_MAX], cand[FS_PATH_MAX];
+        if (snprintf(child, sizeof child, "%s/%s", dir_path, e->d_name) >=
+                (int)sizeof child ||
+            snprintf(child_rel, sizeof child_rel, "%s%s%s", rel,
+                     rel[0] ? "/" : "", e->d_name) >= (int)sizeof child_rel ||
+            snprintf(cand, sizeof cand, "%s%s", display, child_rel) >=
+                (int)sizeof cand)
+            continue;
+        bool excluded = glob_excluded(exclude, cand);
+        if (!excluded && glob_match(pattern, cand))
+            strlist_push(out, strdup(cand));
+        struct stat st;
+        if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISDIR(st.st_mode) && !excluded)
+            glob_walk(child, child_rel, display, pattern, dot, exclude, out,
+                      depth + 1);
+        errno = 0;
+    }
+    closedir(d);
+}
+
+static Value glob_value(const char *pattern, Value opts) {
+    const char *cwd = ".";
+    bool dot = false;
+    Value exclude = V_UNDEF;
+    if (is_objmap(opts)) {
+        if (opt_has(opts, "cwd")) cwd = arg_path(opt_get(opts, "cwd"), "fs.glob cwd");
+        dot = opt_bool(opts, "dot", false);
+        if (opt_has(opts, "exclude")) exclude = opt_get(opts, "exclude");
+    }
+
+    const char *wild = strpbrk(pattern, "*?[");
+    if (!wild) {
+        struct stat st;
+        Value out = tandem_array_new(1);
+        if (lstat(pattern, &st) == 0)
+            tandem_array_push(out, str_value(pattern, strlen(pattern)));
+        return out;
+    }
+
+    // Start walking at the fixed prefix before the first wildcard.
+    size_t fixed = (size_t)(wild - pattern);
+    while (fixed > 0 && pattern[fixed - 1] != '/') fixed--;
+    char base[FS_PATH_MAX];
+    if (fixed == 0) {
+        snprintf(base, sizeof base, "%s", pattern[0] == '/' ? "/" : ".");
+    } else {
+        snprintf(base, sizeof base, "%.*s", (int)(fixed > 1 ? fixed - 1 : fixed),
+                 pattern);
+    }
+
+    bool absolute = pattern[0] == '/';
+    char root[FS_PATH_MAX], display[FS_PATH_MAX];
+    if (absolute) {
+        snprintf(root, sizeof root, "%s", base);
+        if (!strcmp(base, "/")) snprintf(display, sizeof display, "/");
+        else snprintf(display, sizeof display, "%s/", base);
+    } else if (!strcmp(base, ".")) {
+        snprintf(root, sizeof root, "%s", cwd);
+        display[0] = 0;
+    } else {
+        snprintf(root, sizeof root, "%s/%s", cwd, base);
+        snprintf(display, sizeof display, "%s/", base);
+    }
+
+    StrList list = {NULL, 0, 0};
+    glob_walk(root, "", display, pattern, dot, exclude, &list, 0);
+
+    qsort(list.items, list.len, sizeof *list.items, cmp_str);
+    Value out = tandem_array_new(list.len);
+    for (size_t i = 0; i < list.len; i++) {
+        tandem_array_push(out, str_value(list.items[i], strlen(list.items[i])));
+        free(list.items[i]);
+    }
+    free(list.items);
+    return out;
+}
+
+// ---- time helpers --------------------------------------------------------
+
+static struct timespec ts_of(Value v, const char *what) {
+    double seconds = arg_num(v, what);
+    if (!(seconds == seconds) || seconds < 0 || seconds > 1e12)
+        fs_range_error(what);
+    struct timespec ts;
+    ts.tv_sec = (time_t)seconds;
+    ts.tv_nsec = (long)((seconds - (double)ts.tv_sec) * 1e9);
+    if (ts.tv_nsec < 0) ts.tv_nsec = 0;
+    if (ts.tv_nsec > 999999999L) ts.tv_nsec = 999999999L;
+    return ts;
+}
+
+static void set_times(const char *path, Value atime, Value mtime, bool follow) {
+    struct timespec ts[2] = {ts_of(atime, "fs utimes atime"),
+                            ts_of(mtime, "fs utimes mtime")};
+    if (utimensat(AT_FDCWD, path, ts, follow ? 0 : AT_SYMLINK_NOFOLLOW) != 0)
+        fs_fail("utimes", path, errno);
+}
+
+static void set_times_fd(int fd, Value atime, Value mtime) {
+    struct timespec ts[2] = {ts_of(atime, "fs futimes atime"),
+                            ts_of(mtime, "fs futimes mtime")};
+    if (futimens(fd, ts) != 0) fs_fail_fd("futimes", fd, errno);
+}
+
+// ---- constants -----------------------------------------------------------
+
+typedef struct {
+    const char *name;
+    long value;
+} FsConst;
+
+static const FsConst FS_CONSTS[] = {
+    {"O_RDONLY", O_RDONLY}, {"O_WRONLY", O_WRONLY}, {"O_RDWR", O_RDWR},
+    {"O_CREAT", O_CREAT}, {"O_EXCL", O_EXCL}, {"O_TRUNC", O_TRUNC},
+    {"O_APPEND", O_APPEND}, {"O_NOFOLLOW", O_NOFOLLOW},
+    {"O_CLOEXEC", O_CLOEXEC}, {"O_SYNC", O_SYNC}, {"O_DIRECTORY", O_DIRECTORY},
+    {"S_IRWXU", S_IRWXU}, {"S_IRUSR", S_IRUSR}, {"S_IWUSR", S_IWUSR},
+    {"S_IXUSR", S_IXUSR}, {"S_IRWXG", S_IRWXG}, {"S_IRGRP", S_IRGRP},
+    {"S_IWGRP", S_IWGRP}, {"S_IXGRP", S_IXGRP}, {"S_IRWXO", S_IRWXO},
+    {"S_IROTH", S_IROTH}, {"S_IWOTH", S_IWOTH}, {"S_IXOTH", S_IXOTH},
+    {"S_IFMT", S_IFMT}, {"S_IFREG", S_IFREG}, {"S_IFDIR", S_IFDIR},
+    {"S_IFLNK", S_IFLNK}, {"S_IFIFO", S_IFIFO}, {"S_IFSOCK", S_IFSOCK},
+    {"S_IFBLK", S_IFBLK}, {"S_IFCHR", S_IFCHR},
+    {"F_OK", F_OK}, {"R_OK", R_OK}, {"W_OK", W_OK}, {"X_OK", X_OK},
+    {"COPYFILE_EXCL", FS_COPY_EXCL}, {"COPYFILE_FICLONE", FS_COPY_FICLONE},
+    {"COPYFILE_FICLONE_FORCE", FS_COPY_FICLONE_FORCE},
+    {NULL, 0},
+};
+
+// Node's fs.promises shape: an object of bound promise-returning methods.
+static Value fs_promises_object(void) {
+    static const struct {
+        const char *name;
+        uint32_t id;
+    } methods[] = {
+        {"readFile", M_FS_READ_FILE_ASYNC},
+        {"readFileBytes", M_FS_READ_FILE_BYTES_ASYNC},
+        {"writeFile", M_FS_WRITE_FILE_ASYNC},
+        {"appendFile", M_FS_APPEND_FILE_ASYNC},
+        {"stat", M_FS_STAT_ASYNC},
+        {"lstat", M_FS_LSTAT_ASYNC},
+        {"readdir", M_FS_READDIR_ASYNC},
+        {"mkdir", M_FS_MKDIR_ASYNC},
+        {"mkdtemp", M_FS_MKDTEMP_ASYNC},
+        {"unlink", M_FS_UNLINK_ASYNC},
+        {"rename", M_FS_RENAME_ASYNC},
+        {"realpath", M_FS_REALPATH_ASYNC},
+        {"readlink", M_FS_READLINK_ASYNC},
+        {"chmod", M_FS_CHMOD_ASYNC},
+        {"truncate", M_FS_TRUNCATE_ASYNC},
+        {"open", M_FS_OPEN_ASYNC},
+        {"close", M_FS_CLOSE_ASYNC},
+        {"read", M_FS_READ_ASYNC},
+        {"readBytes", M_FS_READ_BYTES_ASYNC},
+        {"write", M_FS_WRITE_ASYNC},
+        {"fstat", M_FS_FSTAT_ASYNC},
+        {"fsync", M_FS_FSYNC_ASYNC},
+        {"ftruncate", M_FS_FTRUNCATE_ASYNC},
+        {"statfs", M_FS_STATFS_ASYNC},
+        {"rm", M_FS_RM_ASYNC},
+        {"access", M_FS_ACCESS_ASYNC},
+        {"copyFile", M_FS_COPY_FILE_ASYNC},
+        {NULL, 0},
+    };
+    Value o = tandem_objmap_new();
+    for (int i = 0; methods[i].name; i++)
+        tandem_objmap_set(o, methods[i].name,
+                          tandem_bound_new(HOST_FS, methods[i].id));
+    return o;
+}
+
+Value tandem_fs_prop(const char *name) {
+    if (!strcmp(name, "promises")) return fs_promises_object();
+    for (int i = 0; FS_CONSTS[i].name; i++) {
+        if (!strcmp(FS_CONSTS[i].name, name))
+            return from_double((double)FS_CONSTS[i].value);
+    }
+    char buf[128];
+    snprintf(buf, sizeof buf, "Type error: fs has no property '%s'", name);
+    tandem_panic(buf, 0, 0);
+    return V_UNDEF;
+}
+
+static Value constants_object(void) {
+    Value o = tandem_objmap_new();
+    for (int i = 0; FS_CONSTS[i].name; i++)
+        tandem_objmap_set(o, FS_CONSTS[i].name,
+                          from_double((double)FS_CONSTS[i].value));
+    return o;
+}
+
+// ---- watching ------------------------------------------------------------
+
+static int watch_add_tree(int ifd, const char *path, uint32_t mask, int depth) {
+    if (depth > FS_MAX_DEPTH) return ELOOP;
+    if (inotify_add_watch(ifd, path, mask) < 0 && errno != ENOENT) return errno;
+    DIR *d = opendir(path);
+    if (!d) return errno == ENOENT ? 0 : errno;
+    int err = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (e->d_type != DT_DIR && e->d_type != DT_UNKNOWN) continue;
+        char child[FS_PATH_MAX];
+        if (snprintf(child, sizeof child, "%s/%s", path, e->d_name) >=
+            (int)sizeof child)
+            continue;
+        struct stat st;
+        if (lstat(child, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        int sub = watch_add_tree(ifd, child, mask, depth + 1);
+        if (sub && !err) err = sub;
+    }
+    closedir(d);
+    return err;
+}
+
+// ---- extended attributes -------------------------------------------------
+
+static Value xattr_get_value(const char *path, int fd, const char *name) {
+    ssize_t n = fd >= 0 ? fgetxattr(fd, name, NULL, 0)
+                       : getxattr(path, name, NULL, 0);
+    if (n < 0) fs_fail("getxattr", path, errno);
+    char *buf = (char *)malloc(n ? (size_t)n : 1);
+    if (!buf) fs_fail("getxattr", path, ENOMEM);
+    ssize_t got = fd >= 0 ? fgetxattr(fd, name, buf, (size_t)n)
+                         : getxattr(path, name, buf, (size_t)n);
+    if (got < 0) {
+        int err = errno;
+        free(buf);
+        fs_fail("getxattr", path, err);
+    }
+    Value out = str_value(buf, (size_t)got);
+    free(buf);
+    return out;
+}
+
+static void xattr_set_value(const char *path, int fd, const char *name,
+                            Value data, int flags) {
+    unsigned char *owned = NULL;
+    size_t len = 0;
+    const unsigned char *bytes = arg_bytes(data, &owned, &len, "fs.setxattr value");
+    int rc = fd >= 0 ? fsetxattr(fd, name, bytes, len, flags)
+                     : setxattr(path, name, bytes, len, flags);
+    int err = errno;
+    free(owned);
+    if (rc != 0) fs_fail("setxattr", path, err);
+}
+
+static Value xattr_list_value(const char *path, int fd) {
+    ssize_t n = fd >= 0 ? flistxattr(fd, NULL, 0) : listxattr(path, NULL, 0);
+    if (n < 0) fs_fail("listxattr", path, errno);
+    char *buf = (char *)malloc(n ? (size_t)n : 1);
+    if (!buf) fs_fail("listxattr", path, ENOMEM);
+    ssize_t got = fd >= 0 ? flistxattr(fd, buf, (size_t)n)
+                         : listxattr(path, buf, (size_t)n);
+    if (got < 0) {
+        int err = errno;
+        free(buf);
+        fs_fail("listxattr", path, err);
+    }
+    Value out = tandem_array_new(4);
+    for (ssize_t i = 0; i < got;) {
+        size_t len = strlen(buf + i);
+        tandem_array_push(out, str_value(buf + i, len));
+        i += (ssize_t)len + 1;
+    }
+    free(buf);
+    return out;
+}
+
+static void xattr_remove(const char *path, int fd, const char *name) {
+    int rc = fd >= 0 ? fremovexattr(fd, name) : removexattr(path, name);
+    if (rc != 0) fs_fail("removexattr", path, errno);
+}
+
+// ---- asynchronous layer --------------------------------------------------
+//
+// Promise-returning forms run their syscalls on the runtime's blocking worker
+// pool. A job holds only plain C data (copied paths, bytes, fds); the done
+// callback runs back on the event-loop thread and builds the Tandem result.
+
+typedef struct {
+    char *name;
+    mode_t mode;
+} FsDirItem;
+
+typedef struct {
+    int op;
+    const char *opname;
+    char *path;
+    char *path2;
+    unsigned char *data;
+    size_t len;
+    int fd;
+    mode_t mode;
+    int flags;
+    off_t pos;
+    off_t length;
+    bool flag; // recursive / withFileTypes
+    bool force;
+    int max_retries;
+    int retry_delay;
+    Value promise;
+
+    int err;
+    ssize_t n;
+    struct stat st;
+    struct statfs sfs;
+    char *out;
+    size_t out_len;
+    FsDirItem *items;
+    size_t nitems, cap_items;
+} FsJob;
+
+static void fs_job_free(FsJob *j) {
+    if (!j) return;
+    free(j->path);
+    free(j->path2);
+    free(j->data);
+    free(j->out);
+    for (size_t i = 0; i < j->nitems; i++) free(j->items[i].name);
+    free(j->items);
+    free(j);
+}
+
+static void fs_job_add_item(FsJob *j, char *name, mode_t mode) {
+    if (j->nitems == j->cap_items) {
+        size_t cap = j->cap_items ? j->cap_items * 2 : 16;
+        FsDirItem *grown = (FsDirItem *)realloc(j->items, cap * sizeof *grown);
+        if (!grown) {
+            free(name);
+            fs_fail("readdir", j->path, ENOMEM);
+        }
+        j->items = grown;
+        j->cap_items = cap;
+    }
+    j->items[j->nitems].name = name;
+    j->items[j->nitems].mode = mode;
+    j->nitems++;
+}
+
+static void fs_job_run(void *arg) {
+    FsJob *j = (FsJob *)arg;
+    fs_worker_mode = true;
+    if (setjmp(fs_worker_jmp) != 0) {
+        fs_worker_mode = false;
+        j->err = fs_worker_err;
+        return;
+    }
+
+    switch (j->op) {
+        case M_FS_READ_FILE_ASYNC:
+        case M_FS_READ_FILE_BYTES_ASYNC: {
+            int fd = open(j->path, O_RDONLY | FS_CLOEXEC);
+            if (fd < 0) fs_fail("open", j->path, errno);
+            size_t cap = 4096, len = 0;
+            char *buf = (char *)malloc(cap);
+            if (!buf) {
+                close(fd);
+                fs_fail("read", j->path, ENOMEM);
+            }
+            for (;;) {
+                if (cap - len < 2) {
+                    size_t next = cap * 2;
+                    if (next <= cap || next > (size_t)UINT32_MAX)
+                        next = (size_t)UINT32_MAX;
+                    char *grown = next > len + 1 ? (char *)realloc(buf, next) : NULL;
+                    if (!grown) {
+                        free(buf);
+                        close(fd);
+                        fs_fail("read", j->path, next > len + 1 ? ENOMEM : EFBIG);
+                    }
+                    buf = grown;
+                    cap = next;
+                }
+                ssize_t n = read(fd, buf + len, cap - len - 1);
+                if (n < 0) {
+                    if (errno == EINTR) continue;
+                    int err = errno;
+                    free(buf);
+                    close(fd);
+                    fs_fail("read", j->path, err);
+                }
+                if (n == 0) break;
+                len += (size_t)n;
+            }
+            close(fd);
+            j->out = buf;
+            j->out_len = len;
+            break;
+        }
+        case M_FS_WRITE_FILE_ASYNC:
+        case M_FS_APPEND_FILE_ASYNC: {
+            int fd = open(j->path, j->flags, j->mode);
+            if (fd < 0) fs_fail("open", j->path, errno);
+            ssize_t n = write_all(fd, j->data, j->len, (off_t)-1);
+            int err = errno;
+            if (n < 0) {
+                close(fd);
+                fs_fail("write", j->path, err);
+            }
+            if (close(fd) != 0) fs_fail("close", j->path, errno);
+            break;
+        }
+        case M_FS_STAT_ASYNC:
+        case M_FS_LSTAT_ASYNC: {
+            int rc = j->op == M_FS_STAT_ASYNC ? stat(j->path, &j->st)
+                                              : lstat(j->path, &j->st);
+            if (rc != 0) fs_fail("stat", j->path, errno);
+            break;
+        }
+        case M_FS_READDIR_ASYNC: {
+            DIR *d = opendir(j->path);
+            if (!d) fs_fail("opendir", j->path, errno);
+            fs_push_dir(d);
+            errno = 0;
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+                if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+                char *name = strdup(e->d_name);
+                if (!name) fs_fail("readdir", j->path, ENOMEM);
+                mode_t mode = 0;
+                if (j->flag) {
+                    struct stat st;
+                    if (fstatat(dirfd(d), e->d_name, &st,
+                                AT_SYMLINK_NOFOLLOW) != 0) {
+                        if (errno == ENOENT) {
+                            free(name);
+                            errno = 0;
+                            continue;
+                        }
+                        int err = errno;
+                        free(name);
+                        fs_fail("stat", e->d_name, err);
+                    }
+                    mode = st.st_mode;
+                }
+                fs_job_add_item(j, name, mode);
+                errno = 0;
+            }
+            if (errno) fs_fail("readdir", j->path, errno);
+            fs_pop_dir();
+            break;
+        }
+        case M_FS_MKDIR_ASYNC:
+            if (j->flag) mkdir_p(j->path, j->mode);
+            else if (mkdir(j->path, j->mode) != 0) fs_fail("mkdir", j->path, errno);
+            break;
+        case M_FS_MKDTEMP_ASYNC: {
+            size_t len = strlen(j->path);
+            char *tmpl = (char *)malloc(len + 7);
+            if (!tmpl) fs_fail("mkdtemp", j->path, ENOMEM);
+            memcpy(tmpl, j->path, len);
+            memcpy(tmpl + len, "XXXXXX", 7);
+            if (!mkdtemp(tmpl)) {
+                int err = errno;
+                free(tmpl);
+                fs_fail("mkdtemp", j->path, err);
+            }
+            j->out = tmpl;
+            j->out_len = strlen(tmpl);
+            break;
+        }
+        case M_FS_UNLINK_ASYNC:
+            if (unlink(j->path) != 0) fs_fail("unlink", j->path, errno);
+            break;
+        case M_FS_RENAME_ASYNC:
+            if (rename(j->path, j->path2) != 0) fs_fail("rename", j->path, errno);
+            break;
+        case M_FS_REALPATH_ASYNC: {
+            char *r = realpath(j->path, NULL);
+            if (!r) fs_fail("realpath", j->path, errno);
+            j->out = r;
+            j->out_len = strlen(r);
+            break;
+        }
+        case M_FS_READLINK_ASYNC: {
+            size_t cap = 256;
+            char *buf = (char *)malloc(cap);
+            if (!buf) fs_fail("readlink", j->path, ENOMEM);
+            for (;;) {
+                ssize_t n = readlink(j->path, buf, cap);
+                if (n < 0) {
+                    int err = errno;
+                    free(buf);
+                    fs_fail("readlink", j->path, err);
+                }
+                if ((size_t)n < cap) {
+                    j->out = buf;
+                    j->out_len = (size_t)n;
+                    break;
+                }
+                if (cap >= (1u << 20)) {
+                    free(buf);
+                    fs_fail("readlink", j->path, ENAMETOOLONG);
+                }
+                cap *= 2;
+                char *grown = (char *)realloc(buf, cap);
+                if (!grown) {
+                    free(buf);
+                    fs_fail("readlink", j->path, ENOMEM);
+                }
+                buf = grown;
+            }
+            break;
+        }
+        case M_FS_CHMOD_ASYNC:
+            if (chmod(j->path, j->mode) != 0) fs_fail("chmod", j->path, errno);
+            break;
+        case M_FS_TRUNCATE_ASYNC:
+            if (truncate(j->path, j->length) != 0)
+                fs_fail("truncate", j->path, errno);
+            break;
+        case M_FS_OPEN_ASYNC: {
+            int fd = open(j->path, j->flags, j->mode);
+            if (fd < 0) fs_fail("open", j->path, errno);
+            j->n = fd;
+            break;
+        }
+        case M_FS_CLOSE_ASYNC:
+            if (close(j->fd) != 0) fs_fail_fd("close", j->fd, errno);
+            break;
+        case M_FS_READ_ASYNC:
+        case M_FS_READ_BYTES_ASYNC: {
+            size_t len = j->len ? j->len : 65536;
+            char *buf = (char *)malloc(len ? len : 1);
+            if (!buf) fs_fail_fd("read", j->fd, ENOMEM);
+            ssize_t n;
+            do {
+                n = j->pos >= 0 ? pread(j->fd, buf, len, j->pos)
+                               : read(j->fd, buf, len);
+            } while (n < 0 && errno == EINTR);
+            if (n < 0) {
+                int err = errno;
+                free(buf);
+                fs_fail_fd("read", j->fd, err);
+            }
+            j->out = buf;
+            j->out_len = (size_t)n;
+            break;
+        }
+        case M_FS_WRITE_ASYNC: {
+            ssize_t n = write_all(j->fd, j->data, j->len, j->pos);
+            if (n < 0) fs_fail_fd("write", j->fd, errno);
+            j->n = n;
+            break;
+        }
+        case M_FS_FSTAT_ASYNC:
+            if (fstat(j->fd, &j->st) != 0) fs_fail_fd("fstat", j->fd, errno);
+            break;
+        case M_FS_FSYNC_ASYNC:
+            if (fsync(j->fd) != 0) fs_fail_fd("fsync", j->fd, errno);
+            break;
+        case M_FS_FTRUNCATE_ASYNC:
+            if (ftruncate(j->fd, j->length) != 0)
+                fs_fail_fd("ftruncate", j->fd, errno);
+            break;
+        case M_FS_STATFS_ASYNC:
+            if (statfs(j->path, &j->sfs) != 0) fs_fail("statfs", j->path, errno);
+            break;
+        case M_FS_RM_ASYNC:
+            rm_entry(AT_FDCWD, j->path, j->force, j->flag, j->max_retries,
+                     j->retry_delay, 0);
+            break;
+        case M_FS_ACCESS_ASYNC:
+            j->flag = access(j->path, j->flags) == 0;
+            break;
+        case M_FS_COPY_FILE_ASYNC:
+            copy_file_value(j->path, j->path2, j->flags);
+            break;
+        default:
+            fs_fail("fs", "unknown async operation", EINVAL);
+    }
+
+    fs_worker_mode = false;
+}
+
+static void fs_job_done(void *arg) {
+    FsJob *j = (FsJob *)arg;
+    if (j->err) {
+        char buf[FS_PATH_MAX + 256];
+        snprintf(buf, sizeof buf, "Error: %s: %s, %s '%s'", errno_code(j->err),
+                 strerror(j->err), j->opname,
+                 j->path ? j->path : "descriptor");
+        tandem_promise_reject(j->promise, tandem_str_new(buf, strlen(buf)));
+        fs_job_free(j);
+        return;
+    }
+
+    Value result = V_UNDEF;
+    switch (j->op) {
+        case M_FS_READ_FILE_ASYNC:
+            result = str_value(j->out, j->out_len);
+            break;
+        case M_FS_READ_FILE_BYTES_ASYNC:
+            result = number_array(j->out, j->out_len);
+            break;
+        case M_FS_READDIR_ASYNC: {
+            Value arr = tandem_array_new(j->nitems);
+            for (size_t i = 0; i < j->nitems; i++) {
+                if (!j->flag) {
+                    tandem_array_push(arr, str_value(j->items[i].name,
+                                                     strlen(j->items[i].name)));
+                } else {
+                    Value o = tandem_objmap_new();
+                    obj_str(o, "name", j->items[i].name);
+                    obj_str(o, "type", type_name(j->items[i].mode));
+                    obj_bool(o, "isFile", S_ISREG(j->items[i].mode));
+                    obj_bool(o, "isDirectory", S_ISDIR(j->items[i].mode));
+                    obj_bool(o, "isSymbolicLink", S_ISLNK(j->items[i].mode));
+                    tandem_array_push(arr, o);
+                }
+            }
+            result = arr;
+            break;
+        }
+        case M_FS_STAT_ASYNC:
+        case M_FS_LSTAT_ASYNC:
+        case M_FS_FSTAT_ASYNC:
+            result = stat_object(&j->st);
+            break;
+        case M_FS_MKDTEMP_ASYNC:
+        case M_FS_REALPATH_ASYNC:
+        case M_FS_READLINK_ASYNC:
+        case M_FS_READ_ASYNC:
+            result = str_value(j->out, j->out_len);
+            break;
+        case M_FS_READ_BYTES_ASYNC:
+            result = number_array(j->out, j->out_len);
+            break;
+        case M_FS_OPEN_ASYNC:
+            result = from_double((double)j->n);
+            break;
+        case M_FS_WRITE_ASYNC:
+            result = from_double((double)j->n);
+            break;
+        case M_FS_ACCESS_ASYNC:
+            result = j->flag ? V_TRUE : V_FALSE;
+            break;
+        case M_FS_STATFS_ASYNC: {
+            Value o = tandem_objmap_new();
+            obj_num(o, "type", (double)j->sfs.f_type);
+            obj_num(o, "bsize", (double)j->sfs.f_bsize);
+            obj_num(o, "blocks", (double)j->sfs.f_blocks);
+            obj_num(o, "bfree", (double)j->sfs.f_bfree);
+            obj_num(o, "bavail", (double)j->sfs.f_bavail);
+            obj_num(o, "files", (double)j->sfs.f_files);
+            obj_num(o, "ffree", (double)j->sfs.f_ffree);
+            obj_num(o, "namelen", (double)j->sfs.f_namelen);
+            result = o;
+            break;
+        }
+        default:
+            result = V_UNDEF;
+            break;
+    }
+    tandem_promise_resolve(j->promise, result);
+    fs_job_free(j);
+}
+
+static char *dup_path(Value v, const char *what) {
+    const char *p = arg_path(v, what);
+    char *copy = strdup(p);
+    if (!copy) fs_raise("Error: ENOMEM: out of memory");
+    return copy;
+}
+
+static unsigned char *copy_bytes(Value v, size_t *len, const char *what) {    unsigned char *owned = NULL;
+    size_t n = 0;
+    const unsigned char *bytes = arg_bytes(v, &owned, &n, what);
+    unsigned char *copy = (unsigned char *)malloc(n ? n : 1);
+    if (!copy) {
+        free(owned);
+        fs_raise("Error: ENOMEM: out of memory");
+    }
+    memcpy(copy, bytes, n);
+    free(owned);
+    *len = n;
+    return copy;
+}
+
+static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
+                             Value a2, Value a3, Value a4, Value a5) {
+    Value a[6] = {a0, a1, a2, a3, a4, a5};
+    (void)a;
+
+    FsJob *j = (FsJob *)calloc(1, sizeof *j);
+    if (!j) return tandem_promise_rejected(tandem_str_new("Error: ENOMEM", 12));
+    j->op = (int)id;
+    j->opname = "fs";
+    j->fd = -1;
+    j->pos = (off_t)-1;
+
+    jmp_buf buf;
+    jmp_buf *prev = fs_jmp;
+    fs_jmp = &buf;
+    if (setjmp(buf) != 0) {
+        fs_jmp = prev;
+        Value err = tandem_exception_take();
+        fs_job_free(j);
+        return tandem_promise_rejected(err);
+    }
+
+    switch (id) {
+        case M_FS_READ_FILE_ASYNC:
+        case M_FS_READ_FILE_BYTES_ASYNC:
+            fs_need(argc, 1, "fs.readFileAsync");
+            j->path = dup_path(a0, "fs.readFileAsync path");
+            j->opname = "open";
+            break;
+        case M_FS_WRITE_FILE_ASYNC:
+        case M_FS_APPEND_FILE_ASYNC:
+            fs_need(argc, 2, "fs.writeFileAsync");
+            j->path = dup_path(a0, "fs.writeFileAsync path");
+            j->data = copy_bytes(a1, &j->len, "fs.writeFileAsync data");
+            j->mode = 0666;
+            j->flags = id == M_FS_APPEND_FILE_ASYNC
+                           ? O_WRONLY | O_CREAT | O_APPEND
+                           : O_WRONLY | O_CREAT | O_TRUNC;
+            if (is_objmap(a2)) {
+                if (opt_has(a2, "mode"))
+                    j->mode = arg_mode(opt_get(a2, "mode"), "fs mode", 0666);
+                if (opt_has(a2, "flag"))
+                    j->flags = arg_flags(opt_get(a2, "flag"), "fs flag");
+            } else if (a2 != V_UNDEF) {
+                j->mode = arg_mode(a2, "fs mode", 0666);
+            }
+            j->flags |= FS_CLOEXEC;
+            j->opname = "open";
+            break;
+        case M_FS_STAT_ASYNC:
+        case M_FS_LSTAT_ASYNC:
+            fs_need(argc, 1, "fs.statAsync");
+            j->path = dup_path(a0, "fs.statAsync path");
+            j->opname = "stat";
+            break;
+        case M_FS_READDIR_ASYNC: {
+            fs_need(argc, 1, "fs.readdirAsync");
+            if (is_num(a0))
+                fs_type_error("fs.readdirAsync path", "a string");
+            j->path = dup_path(a0, "fs.readdirAsync path");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            j->flag = opt_bool(opts, "withFileTypes", false);
+            j->opname = "opendir";
+            break;
+        }
+        case M_FS_MKDIR_ASYNC: {
+            fs_need(argc, 1, "fs.mkdirAsync");
+            j->path = dup_path(a0, "fs.mkdirAsync path");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            j->flag = is_objmap(opts) ? opt_bool(opts, "recursive", false)
+                                     : opts == V_TRUE;
+            j->mode = 0777;
+            if (is_objmap(opts) && opt_has(opts, "mode"))
+                j->mode = arg_mode(opt_get(opts, "mode"), "fs.mkdirAsync mode", 0777);
+            else if (is_num(opts))
+                j->mode = arg_mode(opts, "fs.mkdirAsync mode", 0777);
+            j->opname = "mkdir";
+            break;
+        }
+        case M_FS_MKDTEMP_ASYNC:
+            fs_need(argc, 1, "fs.mkdtempAsync");
+            j->path = dup_path(a0, "fs.mkdtempAsync prefix");
+            j->opname = "mkdtemp";
+            break;
+        case M_FS_UNLINK_ASYNC:
+            fs_need(argc, 1, "fs.unlinkAsync");
+            j->path = dup_path(a0, "fs.unlinkAsync path");
+            j->opname = "unlink";
+            break;
+        case M_FS_RENAME_ASYNC:
+            fs_need(argc, 2, "fs.renameAsync");
+            j->path = dup_path(a0, "fs.renameAsync oldPath");
+            j->path2 = dup_path(a1, "fs.renameAsync newPath");
+            j->opname = "rename";
+            break;
+        case M_FS_REALPATH_ASYNC:
+            fs_need(argc, 1, "fs.realpathAsync");
+            j->path = dup_path(a0, "fs.realpathAsync path");
+            j->opname = "realpath";
+            break;
+        case M_FS_READLINK_ASYNC:
+            fs_need(argc, 1, "fs.readlinkAsync");
+            j->path = dup_path(a0, "fs.readlinkAsync path");
+            j->opname = "readlink";
+            break;
+        case M_FS_CHMOD_ASYNC:
+            fs_need(argc, 2, "fs.chmodAsync");
+            j->path = dup_path(a0, "fs.chmodAsync path");
+            j->mode = arg_mode(a1, "fs.chmodAsync mode", 0);
+            j->opname = "chmod";
+            break;
+        case M_FS_TRUNCATE_ASYNC:
+            fs_need(argc, 2, "fs.truncateAsync");
+            j->path = dup_path(a0, "fs.truncateAsync path");
+            j->length = arg_length(a1, "fs.truncateAsync length");
+            j->opname = "truncate";
+            break;
+        case M_FS_OPEN_ASYNC:
+            fs_need(argc, 1, "fs.openAsync");
+            j->path = dup_path(a0, "fs.openAsync path");
+            j->flags = arg_flags(argc > 1 ? a1 : V_UNDEF, "fs.openAsync flags");
+            j->mode = argc > 2 ? arg_mode(a2, "fs.openAsync mode", 0666) : 0666;
+            j->opname = "open";
+            break;
+        case M_FS_CLOSE_ASYNC:
+            fs_need(argc, 1, "fs.closeAsync");
+            j->fd = arg_fd(a0, "fs.closeAsync fd");
+            j->opname = "close";
+            break;
+        case M_FS_READ_ASYNC:
+        case M_FS_READ_BYTES_ASYNC:
+            fs_need(argc, 1, "fs.readAsync");
+            j->fd = arg_fd(a0, "fs.readAsync fd");
+            j->len = argc > 1 && a1 != V_UNDEF
+                         ? (size_t)arg_int(a1, "fs.readAsync length", 0,
+                                           (long)FS_MAX_READ)
+                         : 0;
+            j->pos = argc > 2 ? arg_position(a2, "fs.readAsync position") : (off_t)-1;
+            j->opname = "read";
+            break;
+        case M_FS_WRITE_ASYNC:
+            fs_need(argc, 2, "fs.writeAsync");
+            j->fd = arg_fd(a0, "fs.writeAsync fd");
+            j->data = copy_bytes(a1, &j->len, "fs.writeAsync data");
+            j->pos = argc > 2 ? arg_position(a2, "fs.writeAsync position") : (off_t)-1;
+            j->opname = "write";
+            break;
+        case M_FS_FSTAT_ASYNC:
+            fs_need(argc, 1, "fs.fstatAsync");
+            j->fd = arg_fd(a0, "fs.fstatAsync fd");
+            j->opname = "fstat";
+            break;
+        case M_FS_FSYNC_ASYNC:
+            fs_need(argc, 1, "fs.fsyncAsync");
+            j->fd = arg_fd(a0, "fs.fsyncAsync fd");
+            j->opname = "fsync";
+            break;
+        case M_FS_FTRUNCATE_ASYNC:
+            fs_need(argc, 2, "fs.ftruncateAsync");
+            j->fd = arg_fd(a0, "fs.ftruncateAsync fd");
+            j->length = arg_length(a1, "fs.ftruncateAsync length");
+            j->opname = "ftruncate";
+            break;
+        case M_FS_STATFS_ASYNC:
+            fs_need(argc, 1, "fs.statfsAsync");
+            j->path = dup_path(a0, "fs.statfsAsync path");
+            j->opname = "statfs";
+            break;
+        case M_FS_RM_ASYNC: {
+            fs_need(argc, 1, "fs.rmAsync");
+            j->path = dup_path(a0, "fs.rmAsync path");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            j->flag = opt_bool(opts, "recursive", false);
+            j->force = opt_bool(opts, "force", false);
+            j->max_retries = opt_has(opts, "maxRetries")
+                                 ? arg_int(opt_get(opts, "maxRetries"),
+                                           "fs.rmAsync maxRetries", 0, 1000)
+                                 : 0;
+            j->retry_delay = opt_has(opts, "retryDelay")
+                                 ? arg_int(opt_get(opts, "retryDelay"),
+                                           "fs.rmAsync retryDelay", 0, 60000)
+                                 : 100;
+            j->opname = "rm";
+            break;
+        }
+        case M_FS_ACCESS_ASYNC:
+            fs_need(argc, 1, "fs.accessAsync");
+            j->path = dup_path(a0, "fs.accessAsync path");
+            j->flags = argc > 1 ? arg_access_mode(a1) : F_OK;
+            j->opname = "access";
+            break;
+        case M_FS_COPY_FILE_ASYNC:
+            fs_need(argc, 2, "fs.copyFileAsync");
+            j->path = dup_path(a0, "fs.copyFileAsync src");
+            j->path2 = dup_path(a1, "fs.copyFileAsync dest");
+            j->flags = argc > 2 && a2 != V_UNDEF
+                           ? arg_int(a2, "fs.copyFileAsync mode", 0, INT_MAX)
+                           : 0;
+            j->opname = "copyfile";
+            break;
+        default:
+            fs_type_error("fs", "a known async method");
+    }
+
+    Value promise = tandem_promise_new();
+    j->promise = promise;
+    fs_jmp = prev;
+
+    TandemPoolJob job = {fs_job_run, fs_job_done, j, promise};
+    if (!tandem_pool_submit(TANDEM_POOL_BLOCKING, &job)) {
+        // The pool is unavailable or full: finish inline rather than lose
+        // the operation. The promise is already resolved by the time the
+        // caller can await it.
+        fs_job_run(j);
+        fs_job_done(j);
+    }
+    return promise;
+}
+
+// ---- dispatch ------------------------------------------------------------
+
+static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5) {
+    Value a[6] = {a0, a1, a2, a3, a4, a5};
+    (void)a;
+
+    switch (id) {
+        // ---- whole files ----
+        case M_FS_READ_FILE:
+            fs_need(argc, 1, "fs.readFile");
+            return read_file_value(arg_path(a0, "fs.readFile path"), false);
+        case M_FS_READ_FILE_BYTES:
+            fs_need(argc, 1, "fs.readFileBytes");
+            return read_file_value(arg_path(a0, "fs.readFileBytes path"), true);
+        case M_FS_WRITE_FILE:
+            fs_need(argc, 2, "fs.writeFile");
+            write_file_value(arg_path(a0, "fs.writeFile path"), a1,
+                             argc > 2 ? a2 : V_UNDEF, false);
+            return V_UNDEF;
+        case M_FS_APPEND_FILE:
+            fs_need(argc, 2, "fs.appendFile");
+            write_file_value(arg_path(a0, "fs.appendFile path"), a1,
+                             argc > 2 ? a2 : V_UNDEF, true);
+            return V_UNDEF;
+        case M_FS_EXISTS: {
+            fs_need(argc, 1, "fs.exists");
+            const char *path = arg_path(a0, "fs.exists path");
+            struct stat st;
+            return stat(path, &st) == 0 ? V_TRUE : V_FALSE;
+        }
+        case M_FS_STAT:
+        case M_FS_LSTAT: {
+            fs_need(argc, 1, "fs.stat");
+            const char *path = arg_path(a0, "fs.stat path");
+            struct stat st;
+            int rc = id == M_FS_STAT ? stat(path, &st) : lstat(path, &st);
+            if (rc != 0) fs_fail("stat", path, errno);
+            return stat_object(&st);
+        }
+        case M_FS_ACCESS: {
+            fs_need(argc, 1, "fs.access");
+            const char *path = arg_path(a0, "fs.access path");
+            int mode = argc > 1 ? arg_access_mode(a1) : F_OK;
+            return access(path, mode) == 0 ? V_TRUE : V_FALSE;
+        }
+
+        // ---- directories ----
+        case M_FS_MKDIR: {
+            fs_need(argc, 1, "fs.mkdir");
+            const char *path = arg_path(a0, "fs.mkdir path");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            bool recursive = is_objmap(opts) ? opt_bool(opts, "recursive", false)
+                                             : opts == V_TRUE;
+            mode_t mode = 0777;
+            if (is_objmap(opts) && opt_has(opts, "mode"))
+                mode = arg_mode(opt_get(opts, "mode"), "fs.mkdir mode", 0777);
+            else if (is_num(opts))
+                mode = arg_mode(opts, "fs.mkdir mode", 0777);
+            if (recursive)
+                mkdir_p(path, mode);
+            else if (mkdir(path, mode) != 0)
+                fs_fail("mkdir", path, errno);
+            return V_UNDEF;
+        }
+        case M_FS_MKDTEMP: {
+            fs_need(argc, 1, "fs.mkdtemp");
+            const char *prefix = arg_path(a0, "fs.mkdtemp prefix");
+            size_t len = strlen(prefix);
+            char *tmpl = (char *)malloc(len + 7);
+            if (!tmpl) fs_fail("mkdtemp", prefix, ENOMEM);
+            memcpy(tmpl, prefix, len);
+            memcpy(tmpl + len, "XXXXXX", 7);
+            if (!mkdtemp(tmpl)) {
+                int err = errno;
+                free(tmpl);
+                fs_fail("mkdtemp", prefix, err);
+            }
+            Value out = str_value(tmpl, strlen(tmpl));
+            free(tmpl);
+            return out;
+        }
+        case M_FS_READDIR: {
+            fs_need(argc, 1, "fs.readdir");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            bool types = opt_bool(opts, "withFileTypes", false);
+            if (is_num(a0))
+                return readdir_fd_value(arg_fd(a0, "fs.readdir fd"), types);
+            const char *path = arg_path(a0, "fs.readdir path");
+            return readdir_value(path, types);
+        }
+        case M_FS_OPENDIR: {
+            fs_need(argc, 1, "fs.opendir");
+            const char *path = arg_path(a0, "fs.opendir path");
+            int fd = open(path, O_RDONLY | O_DIRECTORY | FS_CLOEXEC);
+            if (fd < 0) fs_fail("opendir", path, errno);
+            return from_double((double)fd);
+        }
+        case M_FS_RMDIR: {
+            fs_need(argc, 1, "fs.rmdir");
+            const char *path = arg_path(a0, "fs.rmdir path");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            if (opt_bool(opts, "recursive", false)) {
+                rm_entry(AT_FDCWD, path, false, true, 0, 100, 0);
+            } else if (rmdir(path) != 0) {
+                fs_fail("rmdir", path, errno);
+            }
+            return V_UNDEF;
+        }
+        case M_FS_RM: {
+            fs_need(argc, 1, "fs.rm");
+            const char *path = arg_path(a0, "fs.rm path");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            bool recursive = opt_bool(opts, "recursive", false);
+            bool force = opt_bool(opts, "force", false);
+            int max_retries = opt_has(opts, "maxRetries")
+                                  ? arg_int(opt_get(opts, "maxRetries"),
+                                            "fs.rm maxRetries", 0, 1000)
+                                  : 0;
+            int retry_delay = opt_has(opts, "retryDelay")
+                                  ? arg_int(opt_get(opts, "retryDelay"),
+                                            "fs.rm retryDelay", 0, 60000)
+                                  : 100;
+            rm_entry(AT_FDCWD, path, force, recursive, max_retries, retry_delay,
+                     0);
+            return V_UNDEF;
+        }
+
+        // ---- names and links ----
+        case M_FS_UNLINK: {
+            fs_need(argc, 1, "fs.unlink");
+            const char *path = arg_path(a0, "fs.unlink path");
+            if (unlink(path) != 0) fs_fail("unlink", path, errno);
+            return V_UNDEF;
+        }
+        case M_FS_RENAME: {
+            fs_need(argc, 2, "fs.rename");
+            const char *from = arg_path(a0, "fs.rename oldPath");
+            const char *to = arg_path(a1, "fs.rename newPath");
+            if (rename(from, to) != 0) fs_fail("rename", from, errno);
+            return V_UNDEF;
+        }
+        case M_FS_COPY_FILE: {
+            fs_need(argc, 2, "fs.copyFile");
+            const char *src = arg_path(a0, "fs.copyFile src");
+            const char *dst = arg_path(a1, "fs.copyFile dest");
+            int flags = argc > 2 && a2 != V_UNDEF
+                            ? arg_int(a2, "fs.copyFile mode", 0, INT_MAX)
+                            : 0;
+            copy_file_value(src, dst, flags);
+            return V_UNDEF;
+        }
+        case M_FS_CP: {
+            fs_need(argc, 2, "fs.cp");
+            const char *src = arg_path(a0, "fs.cp src");
+            const char *dst = arg_path(a1, "fs.cp dest");
+            Value opts = argc > 2 ? a2 : V_UNDEF;
+            bool recursive = opt_bool(opts, "recursive", false);
+            bool force = opt_bool(opts, "force", false);
+            struct stat sst;
+            if (lstat(src, &sst) == 0 && S_ISDIR(sst.st_mode)) {
+                char *rs = realpath(src, NULL);
+                char *rd = canonical_or_parent(dst);
+                bool inside = rs && rd && path_under(rd, rs);
+                free(rs);
+                free(rd);
+                if (inside) fs_fail("cp", dst, EINVAL);
+            }
+            cp_entry(src, dst, recursive, force, 0);
+            return V_UNDEF;
+        }
+        case M_FS_REALPATH: {
+            fs_need(argc, 1, "fs.realpath");
+            const char *path = arg_path(a0, "fs.realpath path");
+            char *res = realpath(path, NULL);
+            if (!res) fs_fail("realpath", path, errno);
+            Value out = str_value(res, strlen(res));
+            free(res);
+            return out;
+        }
+        case M_FS_READLINK: {
+            fs_need(argc, 1, "fs.readlink");
+            const char *path = arg_path(a0, "fs.readlink path");
+            size_t cap = 256;
+            char *buf = (char *)malloc(cap);
+            if (!buf) fs_fail("readlink", path, ENOMEM);
+            for (;;) {
+                ssize_t n = readlink(path, buf, cap);
+                if (n < 0) {
+                    int err = errno;
+                    free(buf);
+                    fs_fail("readlink", path, err);
+                }
+                if ((size_t)n < cap) {
+                    Value out = str_value(buf, (size_t)n);
+                    free(buf);
+                    return out;
+                }
+                if (cap >= (1u << 20)) {
+                    free(buf);
+                    fs_fail("readlink", path, ENAMETOOLONG);
+                }
+                cap *= 2;
+                char *grown = (char *)realloc(buf, cap);
+                if (!grown) {
+                    free(buf);
+                    fs_fail("readlink", path, ENOMEM);
+                }
+                buf = grown;
+            }
+        }
+        case M_FS_SYMLINK: {
+            fs_need(argc, 2, "fs.symlink");
+            const char *target = arg_path(a0, "fs.symlink target");
+            const char *path = arg_path(a1, "fs.symlink path");
+            if (symlink(target, path) != 0) fs_fail("symlink", path, errno);
+            return V_UNDEF;
+        }
+        case M_FS_LINK: {
+            fs_need(argc, 2, "fs.link");
+            const char *existing = arg_path(a0, "fs.link existingPath");
+            const char *path = arg_path(a1, "fs.link newPath");
+            if (link(existing, path) != 0) fs_fail("link", path, errno);
+            return V_UNDEF;
+        }
+
+        // ---- metadata ----
+        case M_FS_CHMOD: {
+            fs_need(argc, 2, "fs.chmod");
+            const char *path = arg_path(a0, "fs.chmod path");
+            mode_t mode = arg_mode(a1, "fs.chmod mode", 0);
+            if (chmod(path, mode) != 0) fs_fail("chmod", path, errno);
+            return V_UNDEF;
+        }
+        case M_FS_CHOWN:
+        case M_FS_LCHOWN: {
+            fs_need(argc, 3, "fs.chown");
+            const char *path = arg_path(a0, "fs.chown path");
+            int uid = arg_int(a1, "fs.chown uid", -1, INT_MAX);
+            int gid = arg_int(a2, "fs.chown gid", -1, INT_MAX);
+            int rc = id == M_FS_CHOWN ? chown(path, (uid_t)uid, (gid_t)gid)
+                                     : lchown(path, (uid_t)uid, (gid_t)gid);
+            if (rc != 0) fs_fail("chown", path, errno);
+            return V_UNDEF;
+        }
+        case M_FS_UTIMES:
+        case M_FS_LUTIMES: {
+            fs_need(argc, 3, "fs.utimes");
+            const char *path = arg_path(a0, "fs.utimes path");
+            set_times(path, a1, a2, id == M_FS_UTIMES);
+            return V_UNDEF;
+        }
+        case M_FS_TRUNCATE: {
+            fs_need(argc, 2, "fs.truncate");
+            const char *path = arg_path(a0, "fs.truncate path");
+            off_t len = arg_length(a1, "fs.truncate length");
+            if (truncate(path, len) != 0) fs_fail("truncate", path, errno);
+            return V_UNDEF;
+        }
+
+        // ---- descriptors ----
+        case M_FS_OPEN: {
+            fs_need(argc, 1, "fs.open");
+            const char *path = arg_path(a0, "fs.open path");
+            int flags = arg_flags(argc > 1 ? a1 : V_UNDEF, "fs.open flags");
+            mode_t mode = argc > 2 ? arg_mode(a2, "fs.open mode", 0666) : 0666;
+            int fd = open(path, flags, mode);
+            if (fd < 0) fs_fail("open", path, errno);
+            return from_double((double)fd);
+        }
+        case M_FS_CLOSE: {
+            fs_need(argc, 1, "fs.close");
+            int fd = arg_fd(a0, "fs.close fd");
+            if (close(fd) != 0) fs_fail_fd("close", fd, errno);
+            return V_UNDEF;
+        }
+        case M_FS_READ:
+        case M_FS_READ_BYTES: {
+            fs_need(argc, 1, "fs.read");
+            int fd = arg_fd(a0, "fs.read fd");
+            size_t len = argc > 1 && a1 != V_UNDEF
+                             ? (size_t)arg_int(a1, "fs.read length", 0, (long)FS_MAX_READ)
+                             : 65536;
+            off_t pos = argc > 2 ? arg_position(a2, "fs.read position") : (off_t)-1;
+            char *buf = (char *)malloc(len ? len : 1);
+            if (!buf) fs_fail_fd("read", fd, ENOMEM);
+            ssize_t n;
+            do {
+                n = pos >= 0 ? pread(fd, buf, len, pos) : read(fd, buf, len);
+            } while (n < 0 && errno == EINTR);
+            if (n < 0) {
+                int err = errno;
+                free(buf);
+                fs_fail_fd("read", fd, err);
+            }
+            Value out = id == M_FS_READ ? str_value(buf, (size_t)n)
+                                       : number_array(buf, (size_t)n);
+            free(buf);
+            return out;
+        }
+        case M_FS_WRITE: {
+            fs_need(argc, 2, "fs.write");
+            int fd = arg_fd(a0, "fs.write fd");
+            unsigned char *owned = NULL;
+            size_t len = 0;
+            const unsigned char *bytes = arg_bytes(a1, &owned, &len, "fs.write data");
+            off_t pos = argc > 2 ? arg_position(a2, "fs.write position") : (off_t)-1;
+            ssize_t n = write_all(fd, bytes, len, pos);
+            int err = errno;
+            free(owned);
+            if (n < 0) fs_fail_fd("write", fd, err);
+            return from_double((double)n);
+        }
+        case M_FS_FSTAT: {
+            fs_need(argc, 1, "fs.fstat");
+            int fd = arg_fd(a0, "fs.fstat fd");
+            struct stat st;
+            if (fstat(fd, &st) != 0) fs_fail_fd("fstat", fd, errno);
+            return stat_object(&st);
+        }
+        case M_FS_FSYNC: {
+            fs_need(argc, 1, "fs.fsync");
+            int fd = arg_fd(a0, "fs.fsync fd");
+            if (fsync(fd) != 0) fs_fail_fd("fsync", fd, errno);
+            return V_UNDEF;
+        }
+        case M_FS_FDATASYNC: {
+            fs_need(argc, 1, "fs.fdatasync");
+            int fd = arg_fd(a0, "fs.fdatasync fd");
+            if (fdatasync(fd) != 0) fs_fail_fd("fdatasync", fd, errno);
+            return V_UNDEF;
+        }
+        case M_FS_FTRUNCATE: {
+            fs_need(argc, 2, "fs.ftruncate");
+            int fd = arg_fd(a0, "fs.ftruncate fd");
+            off_t len = arg_length(a1, "fs.ftruncate length");
+            if (ftruncate(fd, len) != 0) fs_fail_fd("ftruncate", fd, errno);
+            return V_UNDEF;
+        }
+        case M_FS_FCHMOD: {
+            fs_need(argc, 2, "fs.fchmod");
+            int fd = arg_fd(a0, "fs.fchmod fd");
+            mode_t mode = arg_mode(a1, "fs.fchmod mode", 0);
+            if (fchmod(fd, mode) != 0) fs_fail_fd("fchmod", fd, errno);
+            return V_UNDEF;
+        }
+        case M_FS_FCHOWN: {
+            fs_need(argc, 3, "fs.fchown");
+            int fd = arg_fd(a0, "fs.fchown fd");
+            int uid = arg_int(a1, "fs.fchown uid", -1, INT_MAX);
+            int gid = arg_int(a2, "fs.fchown gid", -1, INT_MAX);
+            if (fchown(fd, (uid_t)uid, (gid_t)gid) != 0)
+                fs_fail_fd("fchown", fd, errno);
+            return V_UNDEF;
+        }
+        case M_FS_FUTIMES: {
+            fs_need(argc, 3, "fs.futimes");
+            int fd = arg_fd(a0, "fs.futimes fd");
+            set_times_fd(fd, a1, a2);
+            return V_UNDEF;
+        }
+        case M_FS_LSEEK: {
+            fs_need(argc, 2, "fs.lseek");
+            int fd = arg_fd(a0, "fs.lseek fd");
+            off_t off = arg_offset(a1, "fs.lseek offset");
+            int whence = SEEK_SET;
+            if (argc > 2) {
+                if (is_str(a2)) {
+                    const char *w = arg_str(a2, "fs.lseek whence")->data;
+                    if (!strcmp(w, "set")) whence = SEEK_SET;
+                    else if (!strcmp(w, "cur")) whence = SEEK_CUR;
+                    else if (!strcmp(w, "end")) whence = SEEK_END;
+                    else fs_type_error("fs.lseek whence", "\"set\", \"cur\" or \"end\"");
+                } else {
+                    whence = arg_int(a2, "fs.lseek whence", SEEK_SET, SEEK_END);
+                }
+            }
+            off_t res = lseek(fd, (off_t)off, whence);
+            if (res < 0) fs_fail_fd("lseek", fd, errno);
+            return from_double((double)res);
+        }
+
+        // ---- extended surface ----
+        case M_FS_STATFS: {
+            fs_need(argc, 1, "fs.statfs");
+            const char *path = arg_path(a0, "fs.statfs path");
+            struct statfs st;
+            if (statfs(path, &st) != 0) fs_fail("statfs", path, errno);
+            Value o = tandem_objmap_new();
+            obj_num(o, "type", (double)st.f_type);
+            obj_num(o, "bsize", (double)st.f_bsize);
+            obj_num(o, "blocks", (double)st.f_blocks);
+            obj_num(o, "bfree", (double)st.f_bfree);
+            obj_num(o, "bavail", (double)st.f_bavail);
+            obj_num(o, "files", (double)st.f_files);
+            obj_num(o, "ffree", (double)st.f_ffree);
+            obj_num(o, "namelen", (double)st.f_namelen);
+            return o;
+        }
+        case M_FS_READV: {
+            fs_need(argc, 2, "fs.readv");
+            int fd = arg_fd(a0, "fs.readv fd");
+            if (!is_arr(a1)) fs_type_error("fs.readv buffers", "an array of byte arrays");
+            off_t pos = argc > 2 ? arg_position(a2, "fs.readv position") : (off_t)-1;
+            double count = tandem_array_length(a1);
+            size_t total = 0;
+            for (double i = 0; i < count; i++) {
+                Value b = tandem_array_get(a1, i);
+                if (!is_arr(b))
+                    fs_type_error("fs.readv buffers", "an array of byte arrays");
+                size_t n = (size_t)tandem_array_length(b);
+                if (n == 0) continue;
+                char *tmp = (char *)malloc(n);
+                if (!tmp) fs_fail_fd("readv", fd, ENOMEM);
+                ssize_t got;
+                do {
+                    got = pos >= 0 ? pread(fd, tmp, n, pos + (off_t)total)
+                                   : read(fd, tmp, n);
+                } while (got < 0 && errno == EINTR);
+                if (got < 0) {
+                    int err = errno;
+                    free(tmp);
+                    fs_fail_fd("readv", fd, err);
+                }
+                for (ssize_t j = 0; j < got; j++)
+                    tandem_array_set(b, (double)j,
+                                     from_double((double)(unsigned char)tmp[j]));
+                total += (size_t)got;
+                free(tmp);
+                if ((size_t)got < n) break;
+            }
+            return from_double((double)total);
+        }
+        case M_FS_WRITEV: {
+            fs_need(argc, 2, "fs.writev");
+            int fd = arg_fd(a0, "fs.writev fd");
+            if (!is_arr(a1)) fs_type_error("fs.writev buffers", "an array of strings or byte arrays");
+            off_t pos = argc > 2 ? arg_position(a2, "fs.writev position") : (off_t)-1;
+            double count = tandem_array_length(a1);
+            size_t total = 0;
+            for (double i = 0; i < count; i++) {
+                unsigned char *owned = NULL;
+                size_t len = 0;
+                const unsigned char *bytes = arg_bytes(
+                    tandem_array_get(a1, i), &owned, &len, "fs.writev buffer");
+                ssize_t n = write_all(fd, bytes, len,
+                                      pos >= 0 ? pos + (off_t)total : (off_t)-1);
+                int err = errno;
+                free(owned);
+                if (n < 0) fs_fail_fd("writev", fd, err);
+                total += (size_t)n;
+            }
+            return from_double((double)total);
+        }
+        case M_FS_GLOB: {
+            fs_need(argc, 1, "fs.glob");
+            const char *pattern = arg_path(a0, "fs.glob pattern");
+            return glob_value(pattern, argc > 1 ? a1 : V_UNDEF);
+        }
+        case M_FS_CONSTANTS:
+            return constants_object();
+        case M_FS_WATCH: {
+            fs_need(argc, 1, "fs.watch");
+            const char *path = arg_path(a0, "fs.watch path");
+            bool recursive = argc > 1 ? opt_bool(a1, "recursive", false) : false;
+            int fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
+            if (fd < 0) fs_fail("inotify_init", path, errno);
+            uint32_t mask = IN_MODIFY | IN_ATTRIB | IN_CREATE | IN_DELETE |
+                            IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF |
+                            IN_MOVE_SELF | IN_CLOSE_WRITE;
+            int err = recursive ? watch_add_tree(fd, path, mask, 0)
+                                : (inotify_add_watch(fd, path, mask) < 0 ? errno : 0);
+            if (err) {
+                close(fd);
+                fs_fail("watch", path, err);
+            }
+            return from_double((double)fd);
+        }
+        case M_FS_WATCH_READ: {
+            fs_need(argc, 1, "fs.watchRead");
+            int fd = arg_fd(a0, "fs.watchRead fd");
+            char buf[4096]
+                __attribute__((aligned(__alignof__(struct inotify_event))));
+            ssize_t n;
+            do {
+                n = read(fd, buf, sizeof buf);
+            } while (n < 0 && errno == EINTR);
+            if (n < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK)
+                    return tandem_array_new(0);
+                fs_fail_fd("watchRead", fd, errno);
+            }
+            Value out = tandem_array_new(4);
+            for (char *p = buf; p < buf + n;) {
+                struct inotify_event *ev = (struct inotify_event *)p;
+                Value o = tandem_objmap_new();
+                bool renamed = (ev->mask & (IN_CREATE | IN_DELETE |
+                                           IN_MOVED_FROM | IN_MOVED_TO |
+                                           IN_DELETE_SELF | IN_MOVE_SELF)) != 0;
+                obj_str(o, "eventType", renamed ? "rename" : "change");
+                obj_str(o, "filename", ev->len ? ev->name : "");
+                obj_num(o, "mask", (double)ev->mask);
+                obj_num(o, "cookie", (double)ev->cookie);
+                tandem_array_push(out, o);
+                p += sizeof(struct inotify_event) + ev->len;
+            }
+            return out;
+        }
+        case M_FS_WATCH_CLOSE: {
+            fs_need(argc, 1, "fs.watchClose");
+            int fd = arg_fd(a0, "fs.watchClose fd");
+            if (close(fd) != 0) fs_fail_fd("watchClose", fd, errno);
+            return V_UNDEF;
+        }
+
+        // ---- process state and POSIX extras ----
+        case M_FS_CWD: {
+            char *p = getcwd(NULL, 0);
+            if (!p) fs_fail("getcwd", ".", errno);
+            Value out = str_value(p, strlen(p));
+            free(p);
+            return out;
+        }
+        case M_FS_CHDIR: {
+            fs_need(argc, 1, "fs.chdir");
+            const char *path = arg_path(a0, "fs.chdir path");
+            if (chdir(path) != 0) fs_fail("chdir", path, errno);
+            return V_UNDEF;
+        }
+        case M_FS_UMASK: {
+            mode_t old;
+            if (argc > 0) {
+                mode_t mask = (mode_t)arg_int(a0, "fs.umask mask", 0, 07777);
+                old = umask(mask);
+            } else {
+                old = umask(0);
+                umask(old);
+            }
+            return from_double((double)old);
+        }
+        case M_FS_SYNC:
+            sync();
+            return V_UNDEF;
+        case M_FS_SYNCFS: {
+            fs_need(argc, 1, "fs.syncfs");
+            int fd = arg_fd(a0, "fs.syncfs fd");
+            if (syncfs(fd) != 0) fs_fail_fd("syncfs", fd, errno);
+            return V_UNDEF;
+        }
+        case M_FS_FALLOCATE: {
+            fs_need(argc, 3, "fs.fallocate");
+            int fd = arg_fd(a0, "fs.fallocate fd");
+            off_t off = arg_length(a1, "fs.fallocate offset");
+            off_t len = arg_length(a2, "fs.fallocate length");
+            int rc = posix_fallocate(fd, off, len);
+            if (rc != 0) fs_fail_fd("fallocate", fd, rc);
+            return V_UNDEF;
+        }
+        case M_FS_MKFIFO: {
+            fs_need(argc, 1, "fs.mkfifo");
+            const char *path = arg_path(a0, "fs.mkfifo path");
+            mode_t mode = argc > 1 ? arg_mode(a1, "fs.mkfifo mode", 0666) : 0666;
+            if (mkfifo(path, mode) != 0) fs_fail("mkfifo", path, errno);
+            return V_UNDEF;
+        }
+        case M_FS_GETXATTR:
+        case M_FS_FGETXATTR: {
+            fs_need(argc, 2, "fs.getxattr");
+            bool by_fd = id == M_FS_FGETXATTR;
+            const char *path = by_fd ? "fd" : arg_path(a0, "fs.getxattr path");
+            int fd = by_fd ? arg_fd(a0, "fs.fgetxattr fd") : -1;
+            const char *name = arg_path(a1, "fs.getxattr name");
+            return xattr_get_value(path, fd, name);
+        }
+        case M_FS_SETXATTR:
+        case M_FS_FSETXATTR: {
+            fs_need(argc, 3, "fs.setxattr");
+            bool by_fd = id == M_FS_FSETXATTR;
+            const char *path = by_fd ? "fd" : arg_path(a0, "fs.setxattr path");
+            int fd = by_fd ? arg_fd(a0, "fs.fsetxattr fd") : -1;
+            const char *name = arg_path(a1, "fs.setxattr name");
+            int flags = argc > 3 ? arg_int(a3, "fs.setxattr flags", 0, INT_MAX) : 0;
+            xattr_set_value(path, fd, name, a2, flags);
+            return V_UNDEF;
+        }
+        case M_FS_LISTXATTR:
+        case M_FS_FLISTXATTR: {
+            bool by_fd = id == M_FS_FLISTXATTR;
+            const char *path = by_fd ? "fd" : arg_path(a0, "fs.listxattr path");
+            int fd = by_fd ? arg_fd(a0, "fs.flistxattr fd") : -1;
+            return xattr_list_value(path, fd);
+        }
+        case M_FS_REMOVEXATTR:
+        case M_FS_FREMOVEXATTR: {
+            fs_need(argc, 2, "fs.removexattr");
+            bool by_fd = id == M_FS_FREMOVEXATTR;
+            const char *path = by_fd ? "fd" : arg_path(a0, "fs.removexattr path");
+            int fd = by_fd ? arg_fd(a0, "fs.fremovexattr fd") : -1;
+            const char *name = arg_path(a1, "fs.removexattr name");
+            xattr_remove(path, fd, name);
+            return V_UNDEF;
+        }
+
+        default:
+            tandem_panic("Type error: unknown fs method", 0, 0);
+            return V_UNDEF;
+    }
+}
+
+Value tandem_fs_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                       Value a3, Value a4, Value a5) {
+    if (id >= M_FS_ASYNC_MIN)
+        return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
+
+    // The host-method boundary is also the exception boundary: errors raised
+    // anywhere below it are parked as a Tandem exception and return here.
+    jmp_buf buf;
+    jmp_buf *prev = fs_jmp;
+    fs_jmp = &buf;
+    if (setjmp(buf) != 0) {
+        fs_jmp = prev;
+        fs_dir_guards = NULL;
+        return V_UNDEF;
+    }
+    Value out = fs_dispatch(id, argc, a0, a1, a2, a3, a4, a5);
+    fs_jmp = prev;
+    return out;
+}

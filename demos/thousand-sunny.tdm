@@ -1,0 +1,1173 @@
+// A spinning Thousand Sunny in full-colour ASCII -- the Straw Hat Pirates'
+// brigantine from One Piece, rendered as a low-poly model in the terminal.
+//
+//   bin/tandem run demos/thousand-sunny.tdm
+//
+// The model follows Franky's ship: a lion figurehead whose mane reads as a
+// sunflower, a grass lawn deck, two masts (a white square sail forward and a
+// red one aft), the helm and Log Pose forward, the Soldier Dock System plates
+// on the hull, the aquarium-bar cabin and pink dome aft, and the Gaon Cannon
+// in the lion's mouth with the Coup de Burst cannon astern. It is a fan-made,
+// deliberately stylised portrait -- the ship is the star, the details are
+// suggestions at terminal resolution.
+//
+// The frame size follows the terminal, so make the window as big as you like.
+
+// ---- small helpers --------------------------------------------------------
+
+fn clamp<T extends number>(value: T, lo: T, hi: T): T {
+  if (value < lo) { return lo; }
+  if (value > hi) { return hi; }
+  return value;
+}
+
+const TAU = 6.283185307179586;
+const PI = TAU / 2;
+
+// ---- terminal and camera --------------------------------------------------
+
+const terminalSize = terminal.size;
+let W = clamp(Math.floor(terminalSize[0]) - 1, 60, 180);
+let H = clamp(Math.floor(terminalSize[1]) - 3, 18, 64);
+
+const CAMERA = 10.5;
+const TILT = 0.62;
+const Y_OFFSET = 0.75;
+const LX = 0.35;
+const LY = 0.80;
+const LZ = 0.48;
+const SCALE_X = W * 0.85;
+const SCALE_Y = H * 1.35;
+
+const U = CAMERA / SCALE_X;
+const V = CAMERA / (Math.sin(TILT) * SCALE_Y);
+
+const FRAMES = 2000;
+const FRAME_MS = 40;
+const START_ANGLE = 0.9;
+const SPIN = 0.035;
+const RAMP = " .:-=+*#%@";
+const RAMP_N = RAMP.length;
+const RESET = "\e[0m";
+
+// ---- the crew -------------------------------------------------------------
+
+class ShipInfo {
+  name: string;
+  crew: string;
+  captain: string;
+
+  constructor(name: string, crew: string, captain: string) {
+    this.name = name;
+    this.crew = crew;
+    this.captain = captain;
+  }
+}
+
+const SUNNY = new ShipInfo("THOUSAND SUNNY", "STRAW HAT PIRATES", "LUFFY");
+
+// ---- colours --------------------------------------------------------------
+
+interface Paint {
+  name: string;
+  light: number;
+  dark: number;
+}
+
+const PAINTS: Paint[] = [
+  { name: "sea", light: 24, dark: 18 },
+  { name: "sea2", light: 18, dark: 17 },
+  { name: "foam", light: 231, dark: 195 },
+  { name: "hull", light: 230, dark: 223 },
+  { name: "red", light: 88, dark: 52 },
+  { name: "wood", light: 94, dark: 58 },
+  { name: "wood2", light: 130, dark: 52 },
+  { name: "lawn", light: 34, dark: 28 },
+  { name: "lawn2", light: 40, dark: 22 },
+  { name: "mane", light: 208, dark: 166 },
+  { name: "mane2", light: 214, dark: 130 },
+  { name: "face", light: 220, dark: 178 },
+  { name: "face2", light: 230, dark: 223 },
+  { name: "eye", light: 16, dark: 233 },
+  { name: "sail", light: 255, dark: 252 },
+  { name: "sailred", light: 196, dark: 124 },
+  { name: "flag", light: 16, dark: 233 },
+  { name: "gold", light: 220, dark: 178 },
+  { name: "metal", light: 250, dark: 244 },
+  { name: "glass", light: 117, dark: 74 },
+  { name: "dome", light: 206, dark: 163 },
+  { name: "dome2", light: 208, dark: 166 },
+  { name: "sun", light: 226, dark: 184 },
+  { name: "leaf", light: 46, dark: 28 },
+  { name: "trunk", light: 94, dark: 58 },
+  { name: "lamp", light: 227, dark: 178 },
+  { name: "white", light: 231, dark: 252 },
+  { name: "black", light: 16, dark: 233 },
+];
+
+const SEA = 0;
+const SEA2 = 1;
+const FOAM = 2;
+const HULL = 3;
+const RED = 4;
+const WOOD = 5;
+const WOOD2 = 6;
+const LAWN = 7;
+const LAWN2 = 8;
+const MANE = 9;
+const MANE2 = 10;
+const FACE = 11;
+const FACE2 = 12;
+const EYE = 13;
+const SAIL = 14;
+const SAILRED = 15;
+const FLAG = 16;
+const GOLD = 17;
+const METAL = 18;
+const GLASS = 19;
+const DOME = 20;
+const DOME2 = 21;
+const SUN = 22;
+const LEAF = 23;
+const TRUNK = 24;
+const LAMP = 25;
+const WHITE = 26;
+const BLACK = 27;
+const PARTS = PAINTS.length;
+
+class Palette {
+  private lightCells: string[] = [];
+  private darkCells: string[] = [];
+
+  constructor(light: number[], dark: number[], ramp: string,
+              ink: (code: number, glyph: string) => string) {
+    for (let p = 0; p < light.length; p++) {
+      for (let s = 0; s < ramp.length; s++) {
+        this.lightCells.push(ink(light[p], ramp[s]));
+        this.darkCells.push(ink(dark[p], ramp[s]));
+      }
+    }
+  }
+
+  get light(): string[] { return this.lightCells; }
+  get dark(): string[] { return this.darkCells; }
+}
+
+const partLight: number[] = [];
+const partDark: number[] = [];
+for (let p = 0; p < PAINTS.length; p++) {
+  partLight.push(PAINTS[p].light);
+  partDark.push(PAINTS[p].dark);
+}
+const palette = new Palette(partLight, partDark, RAMP,
+  (code: number, glyph: string): string => `\e[38;5;${code}m${glyph}`);
+const cellLight = palette.light;
+const cellDark = palette.dark;
+
+// ordered dither, so gradients do not band
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+
+// ---- a generic framebuffer ------------------------------------------------
+
+class Grid<T> {
+  width: number;
+  height: number;
+  data: T[];
+
+  constructor(width: number, height: number, fill: T) {
+    this.width = width;
+    this.height = height;
+    this.data = [];
+    for (let i = 0; i < width * height; i++) { this.data.push(fill); }
+  }
+
+  clear(fill: T): void {
+    for (let i = 0; i < this.data.length; i++) { this.data[i] = fill; }
+  }
+}
+
+// ---- points, decals and motifs --------------------------------------------
+
+class Vec3 {
+  x: number;
+  y: number;
+  z: number;
+
+  constructor(x: number, y: number, z: number) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+}
+
+fn vec(x: number, y: number, z: number): Vec3 { return new Vec3(x, y, z); }
+
+interface Decal {
+  text: string;
+  origin: Vec3;
+  u: Vec3;
+  v: Vec3;
+  part: number;
+}
+
+interface Motif {
+  origin: Vec3;
+  u: Vec3;
+  v: Vec3;
+  radius: number;
+  part: number;
+}
+
+// ---- the model ------------------------------------------------------------
+
+class Mesh {
+  px: number[] = [];
+  py: number[] = [];
+  pz: number[] = [];
+  qa: number[] = [];
+  qb: number[] = [];
+  qc: number[] = [];
+  qd: number[] = [];
+  qpart: number[] = [];
+  decals: Decal[] = [];
+  motifs: Motif[] = [];
+
+  get pointCount(): number { return this.px.length; }
+  get quadCount(): number { return this.qa.length; }
+
+  point(x: number, y: number, z: number): number {
+    this.px.push(x);
+    this.py.push(y);
+    this.pz.push(z);
+    return this.px.length - 1;
+  }
+
+  quad(a: number, b: number, c: number, d: number, part: number): void {
+    this.qa.push(a);
+    this.qb.push(b);
+    this.qc.push(c);
+    this.qd.push(d);
+    this.qpart.push(part);
+  }
+
+  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number,
+      part: number): void {
+    const x0 = cx - hx;
+    const x1 = cx + hx;
+    const y0 = cy - hy;
+    const y1 = cy + hy;
+    const z0 = cz - hz;
+    const z1 = cz + hz;
+    const a = this.point(x0, y0, z1);
+    const b = this.point(x1, y0, z1);
+    const c = this.point(x1, y1, z1);
+    const d = this.point(x0, y1, z1);
+    const e = this.point(x0, y0, z0);
+    const f = this.point(x1, y0, z0);
+    const g = this.point(x1, y1, z0);
+    const h = this.point(x0, y1, z0);
+    this.quad(a, b, c, d, part);
+    this.quad(f, e, h, g, part);
+    this.quad(b, f, g, c, part);
+    this.quad(e, a, d, h, part);
+    this.quad(d, c, g, h, part);
+    this.quad(e, f, b, a, part);
+  }
+
+  // A vertical cylinder: masts, posts, the crow's nest.
+  cylinderY(x: number, y0: number, y1: number, z: number, r: number,
+             n: number, part: number): void {
+    const low: number[] = [];
+    const high: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      const dx = Math.cos(a) * r;
+      const dz = Math.sin(a) * r;
+      low.push(this.point(x + dx, y0, z + dz));
+      high.push(this.point(x + dx, y1, z + dz));
+    }
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      this.quad(low[i], low[j], high[j], high[i], part);
+    }
+  }
+
+  // A horizontal cylinder along x: cannon barrels.
+  cylinderX(x0: number, x1: number, y: number, z: number, r: number,
+             n: number, part: number): void {
+    const back: number[] = [];
+    const front: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      const dy = Math.cos(a) * r;
+      const dz = Math.sin(a) * r;
+      back.push(this.point(x0, y + dy, z + dz));
+      front.push(this.point(x1, y + dy, z + dz));
+    }
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      this.quad(back[i], back[j], front[j], front[i], part);
+    }
+    const cap = this.point(x1, y, z);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      this.quad(cap, front[i], front[j], cap, BLACK);
+    }
+  }
+
+  // A filled disc in the plane spanned by u and v.
+  disc(origin: Vec3, u: Vec3, v: Vec3, r: number, n: number, part: number): void {
+    const centre = this.point(origin.x, origin.y, origin.z);
+    const ring: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      ring.push(this.point(origin.x + u.x * Math.cos(a) * r + v.x * Math.sin(a) * r,
+                           origin.y + u.y * Math.cos(a) * r + v.y * Math.sin(a) * r,
+                           origin.z + u.z * Math.cos(a) * r + v.z * Math.sin(a) * r));
+    }
+    for (let i = 0; i < n; i++) {
+      this.quad(centre, ring[i], ring[(i + 1) % n], centre, part);
+    }
+  }
+
+  // An annulus: the wheel rim, the crow's nest ring.
+  ring(origin: Vec3, u: Vec3, v: Vec3, r0: number, r1: number, n: number,
+       part: number): void {
+    const inner: number[] = [];
+    const outer: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * TAU;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      inner.push(this.point(origin.x + u.x * ca * r0 + v.x * sa * r0,
+                            origin.y + u.y * ca * r0 + v.y * sa * r0,
+                            origin.z + u.z * ca * r0 + v.z * sa * r0));
+      outer.push(this.point(origin.x + u.x * ca * r1 + v.x * sa * r1,
+                            origin.y + u.y * ca * r1 + v.y * sa * r1,
+                            origin.z + u.z * ca * r1 + v.z * sa * r1));
+    }
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      this.quad(inner[i], inner[j], outer[j], outer[i], part);
+    }
+  }
+
+  // A latitude/longitude sphere: the lion's head, the mikan fruit.
+  sphere(cx: number, cy: number, cz: number, r: number, lat: number,
+         lon: number, part: number): void {
+    const rows: number[][] = [];
+    for (let i = 0; i <= lat; i++) {
+      const phi = (i / lat) * PI;
+      const y = Math.cos(phi);
+      const rr = Math.sin(phi);
+      const row: number[] = [];
+      for (let j = 0; j < lon; j++) {
+        const th = (j / lon) * TAU;
+        row.push(this.point(cx + Math.cos(th) * rr * r,
+                            cy + y * r,
+                            cz + Math.sin(th) * rr * r));
+      }
+      rows.push(row);
+    }
+    for (let i = 0; i < lat; i++) {
+      for (let j = 0; j < lon; j++) {
+        const k = (j + 1) % lon;
+        this.quad(rows[i][j], rows[i][k], rows[i + 1][k], rows[i + 1][j], part);
+      }
+    }
+  }
+
+  // A billowing sail: a grid in x/y whose z bulges towards the middle.
+  sail(x0: number, x1: number, y0: number, y1: number, z: number,
+       bulge: number, nu: number, nv: number, part: number): void {
+    const grid: number[][] = [];
+    for (let j = 0; j <= nv; j++) {
+      const v = j / nv;
+      const row: number[] = [];
+      for (let i = 0; i <= nu; i++) {
+        const u = i / nu;
+        const b = bulge * Math.sin(PI * u) * Math.sin(PI * v);
+        row.push(this.point(x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, z + b));
+      }
+      grid.push(row);
+    }
+    for (let j = 0; j < nv; j++) {
+      for (let i = 0; i < nu; i++) {
+        this.quad(grid[j][i], grid[j][i + 1], grid[j + 1][i + 1],
+                  grid[j + 1][i], part);
+      }
+    }
+  }
+
+  decal(text: string, origin: Vec3, u: Vec3, v: Vec3, part: number): void {
+    const d: Decal = { text, origin, u, v, part };
+    this.decals.push(d);
+  }
+
+  motif(origin: Vec3, u: Vec3, v: Vec3, radius: number, part: number): void {
+    const m: Motif = { origin, u, v, radius, part };
+    this.motifs.push(m);
+  }
+
+  *indices(n: number) {
+    for (let i = 0; i < n; i++) { yield i; }
+  }
+
+  *quads() {
+    yield* this.indices(this.quadCount);
+  }
+
+  validate(): void {
+    for (const q of this.quads()) {
+      const p = this.qpart[q];
+      if (p < 0 || p >= PARTS) {
+        throw `mesh: quad ${q} has invalid part ${p}`;
+      }
+    }
+  }
+}
+
+// ---- the 3x5 font ---------------------------------------------------------
+
+class Font {
+  static chars: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -";
+  static rows: string[] = [
+    ".#.#.#####.##.#", "##.#.###.#.###.", ".###..#..#...##", "##.#.##.##.###.",
+    "####..##.#..###", "####..##.#..#..", ".###..#.##.#.##", "#.##.#####.##.#",
+    "###.#..#..#.###", "..#..#..##.#.#.", "#.##.###.#.##.#", "#..#..#..#..###",
+    "#.########.##.#", "##.#.##.##.##.#", ".#.#.##.##.#.#.", "##.#.###.#..#..",
+    ".#.#.##.####.##", "##.#.###.#.##.#", ".###...#...###.", "###.#..#..#..#.",
+    "#.##.##.##.####", "#.##.##.##.#.#.", "#.##.########.#", "#.##.#.#.#.##.#",
+    "#.##.#.#..#..#.", "###..#.#.#..###", "####.##.##.####", ".#.##..#..#.###",
+    "##...#.#.#..###", "##...#.#...###.", "#.##.####..#..#", "####..##...###.",
+    ".###..####.####", "###..#.#..#..#.", "####.#####.####", "####.####..###.",
+    "...............", "......###......",
+  ];
+
+  static glyph(ch: string): number {
+    let found = -1;
+    for (let i = 0; i < Font.chars.length; i++) {
+      if (Font.chars[i] === ch) { found = i; break; }
+    }
+    return found;
+  }
+
+  static pattern(g: number): string { return Font.rows[g]; }
+}
+
+// ---- the scene ------------------------------------------------------------
+
+const WATER_Y = -0.5;
+const DISC_R = 5.2;
+
+abstract class SceneObject {
+  protected kind: string = "object";
+
+  abstract build(mesh: Mesh): void;
+
+  describe(): string { return this.kind; }
+}
+
+// The sea: a round display stand of water, with foam around the hull and a
+// few whitecaps. It is radially symmetric, so the ship can spin above it.
+class Sea extends SceneObject {
+  radius: number;
+
+  constructor(radius: number) {
+    super();
+    this.kind = "sea";
+    this.radius = radius;
+  }
+
+  build(mesh: Mesh): void {
+    const rings = 12;
+    const segments = 56;
+    const ringIndex: number[][] = [];
+    for (let r = 0; r <= rings; r++) {
+      const rad = (r / rings) * this.radius;
+      const row: number[] = [];
+      for (let i = 0; i < segments; i++) {
+        const a = (i / segments) * TAU;
+        row.push(mesh.point(rad * Math.cos(a), WATER_Y, rad * Math.sin(a)));
+      }
+      ringIndex.push(row);
+    }
+    for (let r = 0; r < rings; r++) {
+      const part = r % 2 === 0 ? SEA : SEA2;
+      for (let i = 0; i < segments; i++) {
+        const j = (i + 1) % segments;
+        mesh.quad(ringIndex[r][i], ringIndex[r][j],
+                  ringIndex[r + 1][j], ringIndex[r + 1][i], part);
+      }
+    }
+
+    // foam collar around the hull
+    const foamRings = 3;
+    for (let f = 0; f < foamRings; f++) {
+      const rad = 1.55 + f * 0.13;
+      for (let i = 0; i < segments; i++) {
+        if ((i + f) % 3 === 0) { continue; }
+        const a0 = (i / segments) * TAU;
+        const a1 = ((i + 0.7) / segments) * TAU;
+        const p0 = mesh.point(rad * Math.cos(a0), WATER_Y + 0.005, rad * 2.0 * Math.sin(a0));
+        const p1 = mesh.point(rad * Math.cos(a1), WATER_Y + 0.005, rad * 2.0 * Math.sin(a1));
+        const p2 = mesh.point((rad + 0.12) * Math.cos(a1), WATER_Y + 0.005, (rad + 0.12) * 2.0 * Math.sin(a1));
+        const p3 = mesh.point((rad + 0.12) * Math.cos(a0), WATER_Y + 0.005, (rad + 0.12) * 2.0 * Math.sin(a0));
+        mesh.quad(p0, p1, p2, p3, FOAM);
+      }
+    }
+
+    // scattered whitecaps
+    for (let i = 0; i < 14; i++) {
+      const a = i * 2.39996;
+      const rad = 2.2 + (i % 9) * 0.32;
+      const x = rad * Math.cos(a);
+      const z = rad * Math.sin(a);
+      mesh.box(x, WATER_Y + 0.004, z, 0.16, 0.002, 0.04, FOAM);
+    }
+  }
+
+  describe(): string { return super.describe() + ` r=${this.radius}`; }
+}
+
+// The ship herself.
+class ThousandSunny extends SceneObject {
+  info: ShipInfo;
+  deckY: number;
+
+  constructor(info: ShipInfo) {
+    super();
+    this.kind = "ship";
+    this.info = info;
+    this.deckY = 0.45;
+  }
+
+  build(mesh: Mesh): void {
+    this.hull(mesh);
+    this.cabin(mesh);
+    this.masts(mesh);
+    this.lion(mesh);
+    this.helm(mesh);
+    this.garden(mesh);
+  }
+
+  describe(): string { return super.describe() + `: ${this.info.name}`; }
+
+  // Half-beam at t in [0, 1] from stern to bow.
+  private beam(t: number): number {
+    if (t < 0.5) { return 1.10 + 0.20 * (t / 0.5); }
+    const k = (t - 0.5) / 0.5;
+    return 1.30 * Math.sqrt(1 - k * k * 0.96);
+  }
+
+  private hull(mesh: Mesh): void {
+    const stations = 8;
+    const z0 = -2.8;
+    const z1 = 3.0;
+    const deck = this.deckY;
+    const rings: number[][] = [];
+
+    for (let i = 0; i <= stations; i++) {
+      const t = i / stations;
+      const z = z0 + t * (z1 - z0);
+      const w = this.beam(t);
+      const ring: number[] = [];
+      ring.push(mesh.point(-w, deck, z));
+      ring.push(mesh.point(-w * 0.80, -0.18, z));
+      ring.push(mesh.point(0, -0.85, z));
+      ring.push(mesh.point(w * 0.80, -0.18, z));
+      ring.push(mesh.point(w, deck, z));
+      rings.push(ring);
+    }
+
+    for (let i = 0; i < stations; i++) {
+      const a = rings[i];
+      const b = rings[i + 1];
+      for (let j = 0; j < 4; j++) {
+        const part = (j === 0 || j === 3) ? HULL : RED;
+        mesh.quad(a[j], b[j], b[j + 1], a[j + 1], part);
+      }
+    }
+
+    // transom and bow caps
+    const stern = rings[0];
+    const sternCentre = mesh.point(0, -0.2, z0 - 0.02);
+    for (let j = 0; j < 4; j++) {
+      mesh.quad(sternCentre, stern[j + 1], stern[j], sternCentre,
+                j === 0 || j === 3 ? HULL : RED);
+    }
+    const bow = rings[stations];
+    const bowCentre = mesh.point(0, -0.2, z1 + 0.02);
+    for (let j = 0; j < 4; j++) {
+      mesh.quad(bowCentre, bow[j], bow[j + 1], bowCentre,
+                j === 0 || j === 3 ? HULL : RED);
+    }
+    mesh.box(0, 0.0, z1 + 0.06, 0.06, 0.55, 0.06, WOOD2);
+
+    // the grass deck
+    for (let i = 0; i < stations; i++) {
+      const a = rings[i];
+      const b = rings[i + 1];
+      mesh.quad(a[0], b[0], b[4], a[4], LAWN);
+    }
+
+    // wooden gunwale along both edges
+    for (let i = 0; i < stations; i++) {
+      const t0 = i / stations;
+      const t1 = (i + 1) / stations;
+      const za = z0 + t0 * (z1 - z0);
+      const zb = z0 + t1 * (z1 - z0);
+      const wa = this.beam(t0);
+      const wb = this.beam(t1);
+      mesh.quad(mesh.point(-wa, deck, za), mesh.point(-wb, deck, zb),
+                mesh.point(-wb, deck + 0.12, zb), mesh.point(-wa, deck + 0.12, za), WOOD);
+      mesh.quad(mesh.point(wa, deck, za), mesh.point(wb, deck, zb),
+                mesh.point(wb, deck + 0.12, zb), mesh.point(wa, deck + 0.12, za), WOOD);
+    }
+  }
+
+  private cabin(mesh: Mesh): void {
+    const y = this.deckY;
+    mesh.box(0, y + 0.38, -1.95, 0.80, 0.38, 0.80, HULL);
+    mesh.box(0, y + 0.78, -1.95, 0.84, 0.06, 0.86, RED);
+    mesh.sphere(0, y + 0.92, -1.95, 0.38, 4, 8, DOME);
+    mesh.box(0, y + 1.22, -1.95, 0.09, 0.12, 0.09, LAMP);
+    for (const side of [-1, 1]) {
+      mesh.box(side * 0.82, y + 0.44, -2.25, 0.02, 0.12, 0.15, GLASS);
+      mesh.box(side * 0.82, y + 0.44, -1.75, 0.02, 0.12, 0.15, GLASS);
+    }
+    mesh.box(0, y + 0.40, -2.80, 0.20, 0.26, 0.02, WOOD2);
+    mesh.box(0, y + 0.12, -2.92, 0.80, 0.04, 0.14, WOOD);
+    mesh.cylinderX(-0.22, 0.22, y - 0.05, -3.10, 0.12, 8, METAL);
+    for (const side of [-1, 1]) {
+      mesh.disc(vec(side * 1.22, 0.0, -0.3), vec(0, 1, 0), vec(0, 0, 1),
+                0.28, 12, GOLD);
+      mesh.disc(vec(side * 1.23, 0.0, -0.3), vec(0, 1, 0), vec(0, 0, 1),
+                0.18, 10, WOOD2);
+    }
+  }
+
+  private masts(mesh: Mesh): void {
+    const deck = this.deckY;
+    // foremast and the big white sail
+    mesh.cylinderY(0, deck, 3.45, 0.80, 0.075, 8, WOOD);
+    mesh.ring(vec(0, 2.55, 0.80), vec(1, 0, 0), vec(0, 0, 1), 0.20, 0.34, 10, WOOD2);
+    mesh.box(0, 3.00, 0.80, 1.36, 0.035, 0.035, WOOD2);
+    mesh.box(0, 1.30, 0.80, 1.32, 0.030, 0.030, WOOD2);
+    mesh.sail(-1.30, 1.30, 1.36, 2.94, 0.82, 0.30, 3, 3, SAIL);
+    for (const face of [-1, 1]) {
+      const zz = 0.82 + 0.30 + face * 0.02;
+      mesh.motif(vec(0, 2.15, zz), vec(1, 0, 0), vec(0, 1, 0), 0.25, FLAG);
+      mesh.motif(vec(-0.09, 2.20, zz + face * 0.01), vec(1, 0, 0), vec(0, 1, 0), 0.06, WHITE);
+      mesh.motif(vec(0.09, 2.20, zz + face * 0.01), vec(1, 0, 0), vec(0, 1, 0), 0.06, WHITE);
+      mesh.motif(vec(0, 2.42, zz + face * 0.012), vec(0.30, 0, 0), vec(0, 0.05, 0), 1.0, GOLD);
+      mesh.motif(vec(0, 2.47, zz + face * 0.014), vec(0.18, 0, 0), vec(0, 0.18, 0), 0.22, GOLD);
+    }
+
+    // mainmast and the red sail
+    mesh.cylinderY(0, deck, 3.15, -0.95, 0.07, 8, WOOD);
+    mesh.box(0, 2.68, -0.95, 1.00, 0.030, 0.030, WOOD2);
+    mesh.box(0, 1.35, -0.95, 0.96, 0.028, 0.028, WOOD2);
+    mesh.sail(-0.92, 0.92, 1.42, 2.62, -0.90, 0.24, 3, 3, SAILRED);
+    mesh.motif(vec(0, 2.02, -0.90 + 0.24 + 0.02), vec(1, 0, 0), vec(0, 1, 0), 0.18, WHITE);
+
+    // pennants
+    mesh.quad(mesh.point(0.04, 3.42, 0.80), mesh.point(0.04, 3.22, 0.80),
+              mesh.point(0.68, 3.30, 0.80), mesh.point(0.04, 3.12, 0.80), FLAG);
+    mesh.quad(mesh.point(0.04, 3.12, -0.95), mesh.point(0.04, 2.96, -0.95),
+              mesh.point(0.54, 3.04, -0.95), mesh.point(0.04, 2.90, -0.95), FLAG);
+  }
+
+  private lion(mesh: Mesh): void {
+    const cy = 1.35;
+    const cz = 3.40;
+
+    // mane: two layers of broad petals, alternating oranges
+    for (let layer = 0; layer < 2; layer++) {
+      const z = cz - 0.20 + layer * 0.12;
+      const n = 12;
+      for (let i = 0; i < n; i++) {
+        const a0 = (i / n) * TAU;
+        const a1 = ((i + 1) / n) * TAU;
+        const mid = (a0 + a1) / 2;
+        const spread = (a1 - a0) * 0.30;
+        const inner = 0.45;
+        const outer = layer === 0 ? 1.15 : 0.98;
+        const p0 = mesh.point(Math.cos(a0) * inner, cy + Math.sin(a0) * inner, z);
+        const p1 = mesh.point(Math.cos(mid - spread) * outer, cy + Math.sin(mid - spread) * outer, z + 0.03);
+        const p2 = mesh.point(Math.cos(mid + spread) * outer, cy + Math.sin(mid + spread) * outer, z + 0.03);
+        const p3 = mesh.point(Math.cos(a1) * inner, cy + Math.sin(a1) * inner, z);
+        mesh.quad(p0, p1, p2, p3, layer === 0 ? MANE2 : MANE);
+      }
+    }
+
+    // flat face and muzzle read better than shaded spheres at this size
+    mesh.disc(vec(0, cy, cz + 0.28), vec(1, 0, 0), vec(0, 1, 0), 0.65, 14, FACE);
+    mesh.disc(vec(0, cy - 0.17, cz + 0.34), vec(1, 0, 0), vec(0, 1, 0), 0.34, 12, FACE2);
+    mesh.disc(vec(-0.50, cy + 0.55, cz + 0.22), vec(1, 0, 0), vec(0, 1, 0), 0.18, 8, FACE);
+    mesh.disc(vec(0.50, cy + 0.55, cz + 0.22), vec(1, 0, 0), vec(0, 1, 0), 0.18, 8, FACE);
+    mesh.disc(vec(-0.23, cy + 0.15, cz + 0.36), vec(1, 0, 0), vec(0, 1, 0), 0.12, 8, EYE);
+    mesh.disc(vec(0.23, cy + 0.15, cz + 0.36), vec(1, 0, 0), vec(0, 1, 0), 0.12, 8, EYE);
+    mesh.disc(vec(-0.20, cy + 0.19, cz + 0.37), vec(1, 0, 0), vec(0, 1, 0), 0.04, 6, WHITE);
+    mesh.disc(vec(0.26, cy + 0.19, cz + 0.37), vec(1, 0, 0), vec(0, 1, 0), 0.04, 6, WHITE);
+    mesh.disc(vec(0, cy - 0.06, cz + 0.39), vec(1, 0, 0), vec(0, 1, 0), 0.10, 8, EYE);
+    mesh.disc(vec(0, cy - 0.32, cz + 0.37), vec(1, 0, 0), vec(0, 1, 0), 0.17, 10, BLACK);
+    mesh.disc(vec(0, cy - 0.32, cz + 0.38), vec(1, 0, 0), vec(0, 1, 0), 0.11, 8, RED);
+  }
+
+  private helm(mesh: Mesh): void {
+    const y = this.deckY;
+    mesh.box(0, y + 0.16, 1.75, 0.08, 0.16, 0.08, WOOD2);
+    const origin = vec(0, y + 0.48, 1.70);
+    mesh.ring(origin, vec(1, 0, 0), vec(0, 1, 0), 0.18, 0.25, 10, WOOD);
+    mesh.disc(origin, vec(1, 0, 0), vec(0, 1, 0), 0.06, 6, GOLD);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU;
+      mesh.box(Math.cos(a) * 0.12, y + 0.48 + Math.sin(a) * 0.12, 1.70,
+               0.02, 0.09, 0.02, WOOD);
+    }
+    mesh.box(0, y + 0.35, 1.35, 0.05, 0.25, 0.05, METAL);
+    mesh.sphere(0, y + 0.68, 1.35, 0.10, 3, 6, GLASS);
+  }
+
+  private garden(mesh: Mesh): void {
+    const y = this.deckY;
+    mesh.disc(vec(-0.55, y + 0.03, 0.25), vec(1, 0, 0), vec(0, 0, 1),
+              0.30, 10, LAWN2);
+    mesh.box(-0.55, y + 0.25, 0.25, 0.05, 0.25, 0.05, TRUNK);
+    mesh.sphere(-0.55, y + 0.62, 0.25, 0.24, 3, 6, LEAF);
+    mesh.sphere(-0.43, y + 0.70, 0.30, 0.06, 2, 4, DOME2);
+    mesh.sphere(-0.66, y + 0.58, 0.20, 0.06, 2, 4, DOME2);
+    mesh.box(0.62, y + 0.22, 0.45, 0.04, 0.22, 0.04, LEAF);
+    mesh.disc(vec(0.62, y + 0.52, 0.45), vec(1, 0, 0), vec(0, 1, 0), 0.15, 12, SUN);
+    mesh.disc(vec(0.62, y + 0.52, 0.46), vec(1, 0, 0), vec(0, 1, 0), 0.07, 8, WOOD2);
+  }
+}
+
+// ---- the renderer ---------------------------------------------------------
+
+interface RenderTarget {
+  plot(x: number, y: number, z: number, part: number, shade: number,
+       bias: number): void;
+}
+
+class Renderer implements RenderTarget {
+  private mesh: Mesh;
+  private depth: Grid<number>;
+  private part: Grid<number>;
+  private shade: Grid<number>;
+  private rx: number[] = [];
+  private ry: number[] = [];
+  private rz: number[] = [];
+  private sx: number[] = [];
+  private sy: number[] = [];
+  private sd: number[] = [];
+  private line: string[] = [];
+  private ca: number = 0;
+  private sa: number = 0;
+  private ct: number = 0;
+  private st: number = 0;
+
+  constructor(mesh: Mesh, w: number, h: number) {
+    this.mesh = mesh;
+    this.depth = new Grid<number>(w, h, 1000000000);
+    this.part = new Grid<number>(w, h, -1);
+    this.shade = new Grid<number>(w, h, 0);
+    for (let i = 0; i < mesh.pointCount; i++) {
+      this.rx.push(0);
+      this.ry.push(0);
+      this.rz.push(0);
+      this.sx.push(0);
+      this.sy.push(0);
+      this.sd.push(0);
+    }
+    for (let x = 0; x < w; x++) { this.line.push(" "); }
+  }
+
+  private transform(angle: number): void {
+    const mesh = this.mesh;
+    const points = mesh.pointCount;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    const ct = Math.cos(TILT);
+    const st = Math.sin(TILT);
+    for (let i = 0; i < points; i++) {
+      const x = mesh.px[i];
+      const y = mesh.py[i];
+      const z = mesh.pz[i];
+      const xr = x * ca + z * sa;
+      const zr = z * ca - x * sa;
+      const yr = y * ct - zr * st;
+      const zz = y * st + zr * ct;
+      const dist = CAMERA - zz;
+      const w2 = 1 / dist;
+      this.rx[i] = xr;
+      this.ry[i] = yr;
+      this.rz[i] = zz;
+      this.sx[i] = W / 2 + xr * w2 * SCALE_X;
+      this.sy[i] = H / 2 - (yr - Y_OFFSET) * w2 * SCALE_Y + 1;
+      this.sd[i] = dist;
+    }
+  }
+
+  plot(x: number, y: number, z: number, p: number, s: number, bias: number): void {
+    const xr = x * this.ca + z * this.sa;
+    const zr = z * this.ca - x * this.sa;
+    const yr = y * this.ct - zr * this.st;
+    const zz = y * this.st + zr * this.ct;
+    const dist = CAMERA - zz - bias;
+    const w = 1 / dist;
+    const ix = Math.floor(W / 2 + xr * w * SCALE_X);
+    const iy = Math.floor(H / 2 - (yr - Y_OFFSET) * w * SCALE_Y + 1);
+    if (ix < 0 || ix >= W || iy < 0 || iy >= H) { return; }
+    const k = iy * W + ix;
+    const depth = this.depth.data;
+    const part = this.part.data;
+    const shade = this.shade.data;
+    if (dist < depth[k]) {
+      depth[k] = dist;
+      part[k] = p;
+      shade[k] = s;
+    }
+  }
+
+  private tri(a: number, b: number, c: number, p: number, lum: number): void {
+    const ax = this.sx[a];
+    const ay = this.sy[a];
+    const bx = this.sx[b];
+    const by = this.sy[b];
+    const cx = this.sx[c];
+    const cy = this.sy[c];
+
+    let minX = Math.floor(Math.min(ax, Math.min(bx, cx)));
+    let maxX = Math.floor(Math.max(ax, Math.max(bx, cx)));
+    let minY = Math.floor(Math.min(ay, Math.min(by, cy)));
+    let maxY = Math.floor(Math.max(ay, Math.max(by, cy)));
+    if (minX < 0) { minX = 0; }
+    if (maxX > W - 1) { maxX = W - 1; }
+    if (minY < 0) { minY = 0; }
+    if (maxY > H - 1) { maxY = H - 1; }
+
+    const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (Math.abs(area) < 0.000001) { return; }
+    const inv = 1 / area;
+    const dither = p === SEA || p === SEA2 || p === FOAM ? 0 : 0.85;
+
+    const depth = this.depth.data;
+    const part = this.part.data;
+    const shade = this.shade.data;
+    const sd = this.sd;
+
+    for (let iy = minY; iy <= maxY; iy++) {
+      const py = iy + 0.5;
+      const row = iy % 4;
+      for (let ix = minX; ix <= maxX; ix++) {
+        const qx = ix + 0.5;
+        const w0 = ((bx - qx) * (cy - py) - (by - py) * (cx - qx)) * inv;
+        const w1 = ((cx - qx) * (ay - py) - (cy - py) * (ax - qx)) * inv;
+        const w2 = 1 - w0 - w1;
+        if (w0 < 0 || w1 < 0 || w2 < 0) { continue; }
+        const d = w0 * sd[a] + w1 * sd[b] + w2 * sd[c];
+        const k = iy * W + ix;
+        if (d < depth[k]) {
+          depth[k] = d;
+          part[k] = p;
+          const v = lum * (RAMP_N - 1) + (BAYER[row * 4 + (ix % 4)] / 16 - 0.5) * dither;
+          let s = Math.floor(v + 0.5);
+          if (s < 0) { s = 0; }
+          if (s > RAMP_N - 1) { s = RAMP_N - 1; }
+          shade[k] = s;
+        }
+      }
+    }
+  }
+
+  private drawDecals(): void {
+    for (const d of this.mesh.decals) {
+      let col = 0;
+      for (let c = 0; c < d.text.length; c++) {
+        const g = Font.glyph(d.text[c]);
+        if (g >= 0) {
+          const rows = Font.pattern(g);
+          for (let r = 0; r < 5; r++) {
+            for (let k = 0; k < 3; k++) {
+              if (rows[r * 3 + k] !== "#") { continue; }
+              const fu = col + k + 0.5;
+              const fv = r + 0.5;
+              this.plot(d.origin.x + d.u.x * fu + d.v.x * fv,
+                        d.origin.y + d.u.y * fu + d.v.y * fv,
+                        d.origin.z + d.u.z * fu + d.v.z * fv,
+                        d.part, 9, 0.05);
+            }
+          }
+        }
+        col += 4;
+      }
+    }
+
+    for (const m of this.mesh.motifs) {
+      for (let a = -m.radius; a <= m.radius; a += 0.02) {
+        for (let b = -m.radius; b <= m.radius; b += 0.02) {
+          if (a * a + b * b > m.radius * m.radius) { continue; }
+          this.plot(m.origin.x + m.u.x * a + m.v.x * b,
+                    m.origin.y + m.u.y * a + m.v.y * b,
+                    m.origin.z + m.u.z * a + m.v.z * b,
+                    m.part, 8, 0.05);
+        }
+      }
+    }
+  }
+
+  // A dark reflection under the hull.
+  private drawShadow(): void {
+    for (let x = -1.1; x <= 1.1; x += 0.06) {
+      for (let z = -3.0; z <= 3.0; z += 0.06) {
+        if ((x * x) / 1.21 + (z * z) / 9.0 > 1) { continue; }
+        this.plot(x, WATER_Y + 0.01, z, SEA2, 1, 0.02);
+      }
+    }
+  }
+
+  draw(frame: number): void {
+    this.depth.clear(1000000000);
+    this.part.clear(-1);
+    this.shade.clear(0);
+
+    const angle = START_ANGLE + frame * SPIN;
+    this.transform(angle);
+    this.ca = Math.cos(angle);
+    this.sa = Math.sin(angle);
+    this.ct = Math.cos(TILT);
+    this.st = Math.sin(TILT);
+
+    const qa = this.mesh.qa;
+    const qb = this.mesh.qb;
+    const qc = this.mesh.qc;
+    const qd = this.mesh.qd;
+    const qpart = this.mesh.qpart;
+    const rx = this.rx;
+    const ry = this.ry;
+    const rz = this.rz;
+
+    for (const q of this.mesh.quads()) {
+      const a = qa[q];
+      const b = qb[q];
+      const c = qc[q];
+      const d = qd[q];
+      const p = qpart[q];
+
+      const ux = rx[b] - rx[a];
+      const uy = ry[b] - ry[a];
+      const uz = rz[b] - rz[a];
+      const vx = rx[d] - rx[a];
+      const vy = ry[d] - ry[a];
+      const vz = rz[d] - rz[a];
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (len > 0.000000001) {
+        nx = nx / len;
+        ny = ny / len;
+        nz = nz / len;
+      }
+      if (nz < 0) {
+        nx = -nx;
+        ny = -ny;
+        nz = -nz;
+      }
+
+      const diff = Math.abs(nx * LX + ny * LY + nz * LZ);
+      const hx = LX;
+      const hy = LY;
+      const hz = LZ + 1;
+      const hl = Math.sqrt(hx * hx + hy * hy + hz * hz);
+      const sp = (nx * hx + ny * hy + nz * hz) / hl;
+      let lum = 0.16 + 0.60 * (diff > 0 ? diff : 0) + (sp > 0 ? 0.5 * Math.pow(sp, 20) : 0);
+      if (p === SEA || p === SEA2) { lum = 0.10 + 0.10 * (diff > 0 ? diff : 0); }
+      if (p === HULL) { lum = 0.55; }
+      if (p === RED) { lum = 0.28; }
+      if (p === LAWN) { lum = 0.38; }
+      if (p === WOOD || p === WOOD2) { lum = 0.30; }
+      if (p === SAIL) { lum = 0.85; }
+      if (p === SAILRED) { lum = 0.45; }
+      if (p === FLAG) { lum = 0.12; }
+      if (p === MANE) { lum = 0.55; }
+      if (p === MANE2) { lum = 0.40; }
+      if (p === FACE) { lum = 0.65; }
+      if (p === FACE2) { lum = 0.55; }
+      if (lum > 1) { lum = 1; }
+
+      this.tri(a, b, c, p, lum);
+      this.tri(a, c, d, p, lum);
+    }
+
+    this.drawDecals();
+    this.drawShadow();
+  }
+
+  present(): void {
+    const line = this.line;
+    const depth = this.depth.data;
+    const part = this.part.data;
+    const shade = this.shade.data;
+    const pw = this.part.width;
+    const ph = this.part.height;
+    for (let y = 0; y < ph; y++) {
+      for (let x = 0; x < pw; x++) {
+        const k = y * pw + x;
+        const p = part[k];
+        if (p < 0) {
+          line[x] = " ";
+          continue;
+        }
+        const s = shade[k];
+        // Contours only where the surface actually breaks: silhouettes and
+        // depth steps between different parts. Curved hull plating and the
+        // sea do not get outlined just for being curved.
+        const quiet = p === SEA || p === SEA2 || p === FOAM;
+        let edge = false;
+        if (!quiet) {
+          if (x + 1 < pw && (part[k + 1] < 0 || (part[k + 1] !== p && Math.abs(depth[k] - depth[k + 1]) > 0.3))) { edge = true; }
+          else if (y + 1 < ph && (part[k + pw] < 0 || (part[k + pw] !== p && Math.abs(depth[k] - depth[k + pw]) > 0.3))) { edge = true; }
+          else if (x > 0 && (part[k - 1] < 0 || (part[k - 1] !== p && Math.abs(depth[k] - depth[k - 1]) > 0.3))) { edge = true; }
+          else if (y > 0 && (part[k - pw] < 0 || (part[k - pw] !== p && Math.abs(depth[k] - depth[k - pw]) > 0.3))) { edge = true; }
+        }
+        line[x] = edge ? cellDark[p * RAMP_N + (s > 3 ? 3 : s)] : cellLight[p * RAMP_N + s];
+      }
+      println(line.join("") + RESET);
+    }
+  }
+}
+
+// ---- the HUD --------------------------------------------------------------
+
+interface HudStats {
+  knots: number;
+  cola: number;
+  log: string;
+  mode: string;
+}
+
+fn joined(...pieces: (string | number)[]): string {
+  let out = "";
+  for (const piece of pieces) { out = out + piece; }
+  return out;
+}
+
+class Hud {
+  private width: number;
+  private info: ShipInfo;
+
+  constructor(width: number, info: ShipInfo) {
+    this.width = width;
+    this.info = info;
+  }
+
+  private pad(n: number, width: number): string {
+    let s = `${n}`;
+    while (s.length < width) { s = `0${s}`; }
+    return s;
+  }
+
+  private bar(fill: number, cells: number): string {
+    class Bar {
+      text: string[] = [];
+      add(on: boolean): void { this.text.push(on ? "=" : "-"); }
+      toString(): string { return this.text.join(""); }
+    }
+    const out = new Bar();
+    for (let i = 0; i < cells; i++) { out.add(i < fill); }
+    return String(out);
+  }
+
+  stats(frame: number): HudStats {
+    const knots = Math.floor(10 + 4 * Math.sin(frame * 0.05) + 2 * Math.sin(frame * 0.17));
+    const cola = 7 + Math.floor(5 * Math.sin(frame * 0.03));
+    const t = frame * FRAME_MS;
+    const log = `${Math.floor(t / 60000)}:${this.pad(Math.floor((t % 60000) / 1000), 2)}`;
+    const modes = ["SUNNY GO!", "GAON CANNON", "COUP DE BURST", "CHICKEN VOYAGE"];
+    const mode = modes[Math.floor(frame / 140) % modes.length];
+    return { knots, cola, log, mode };
+  }
+
+  render(frame: number): string {
+    const s = this.stats(frame);
+    const pieces: (string | number)[] = [
+      "  ", this.info.name, "  [COLA ", this.bar(s.cola, 10), "] ",
+      s.knots, " kn  LOG ", s.log, "  ", s.mode,
+    ];
+    const text = joined(...pieces);
+    return text.length > this.width ? text.slice(0, this.width) : text;
+  }
+}
+
+// ---- the director ---------------------------------------------------------
+
+async fn* frames(limit: number) {
+  if (limit <= 0) { return; }
+  let i = 0;
+  do {
+    yield i;
+    await delay(FRAME_MS);
+    i++;
+  } while (i < limit);
+}
+
+class Director {
+  private renderer: Renderer;
+  private hud: Hud;
+
+  constructor(renderer: Renderer, hud: Hud) {
+    this.renderer = renderer;
+    this.hud = hud;
+  }
+
+  async play(limit: number): void {
+    for await (const frame of frames(limit)) {
+      this.renderer.draw(frame);
+      print("\e[H");
+      println(this.hud.render(frame) + RESET);
+      this.renderer.present();
+    }
+  }
+}
+
+fn describeError(err: unknown): string {
+  if (typeof err === "string") { return err; }
+  return JSON.stringify(err);
+}
+
+// ---- animate --------------------------------------------------------------
+
+print("\e[?25l");
+print("\e[2J");
+
+let sceneLabel = "empty";
+
+try {
+  const mesh = new Mesh();
+  const scene: SceneObject[] = [
+    new Sea(DISC_R),
+    new ThousandSunny(SUNNY),
+  ];
+  const labels: string[] = [];
+  for (const object of scene) {
+    object.build(mesh);
+    labels.push(object.describe());
+  }
+  sceneLabel = labels.join(", ");
+  mesh.validate();
+
+  const renderer = new Renderer(mesh, W, H);
+  const hud = new Hud(W, SUNNY);
+  const director = new Director(renderer, hud);
+  await director.play(FRAMES);
+} catch (err) {
+  print(RESET);
+  println(`thousand sunny: ${describeError(err)}`);
+  println(JSON.stringify({ demo: "thousand-sunny", scene: sceneLabel, error: describeError(err) }));
+} finally {
+  print("\e[?25h");
+  println("");
+}

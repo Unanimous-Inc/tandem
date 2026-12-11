@@ -1,0 +1,63 @@
+// Object spread in literals, and destructuring declarations.
+
+// ---- object spread ----
+const base = { a: 1, b: 2 };
+const merged = { ...base, b: 3, c: 4 };
+assert(merged.a === 1);
+assert(merged.b === 3); // a later key wins
+assert(merged.c === 4);
+
+const first = { ...merged, ...{ d: 5 } };
+assert(first.d === 5 && first.c === 4);
+
+// Spreading nullish is a no-op.
+const nullish = { ...undefined, ...null, z: 1 };
+assert(nullish.z === 1);
+
+class Point {
+  x: number = 1;
+  y: number = 2;
+}
+const copied = { ...new Point(), y: 9 };
+assert(copied.x === 1 && copied.y === 9);
+
+// ---- object destructuring ----
+const { a, b: bee, missing = 9 } = merged;
+assert(a === 1 && bee === 3 && missing === 9);
+
+const cfg = { server: { host: "h", port: 80 }, tags: ["a", "b"] };
+const { server: { host, port = 443 }, tags: [tag0, ...otherTags] } = cfg;
+assert(host === "h" && port === 80 && tag0 === "a" && otherTags[0] === "b");
+
+const { missing: { deep = 5 } = {} } = cfg;
+assert(deep === 5);
+
+// ---- array destructuring ----
+const [x, , y = 7, ...tail] = [10, 20, 30];
+assert(x === 10 && y === 30 && tail.length === 0);
+
+const [p, q, ...more] = [1, 2, 3, 4];
+assert(p === 1 && q === 2 && more.length === 2 && more[1] === 4);
+
+// ---- rest ----
+const { a: _, ...rest } = merged;
+assert(rest.b === 3 && rest.c === 4 && !("a" in rest));
+
+// ---- destructuring in for-of ----
+const pairs = [[1, "one"], [2, "two"]];
+let sum = 0;
+let words = "";
+for (const [n, w] of pairs) {
+  sum += n;
+  words += w;
+}
+assert(sum === 3 && words === "onetwo");
+
+const recs = [{ id: 1, ok: true }, { id: 2, ok: false }];
+let ids = 0;
+for (const { id, ok } of recs) {
+  if (ok) ids += id;
+}
+assert(ids === 1);
+
+println("object spread and destructuring ok");

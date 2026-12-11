@@ -1,0 +1,60 @@
+// Extended surface: glob, scatter/gather I/O, statfs, constants and watching.
+const dir = fs.mkdtemp("/tmp/tandem-fs-ext-");
+
+fs.mkdir(dir + "/a/b", { recursive: true });
+fs.writeFile(dir + "/a/one.txt", "1");
+fs.writeFile(dir + "/a/b/two.txt", "2");
+fs.writeFile(dir + "/a/b/three.md", "3");
+
+const found = fs.glob(dir + "/**/*.txt");
+assert(found.length === 2);
+assert(found.some((p) => p.endsWith("/one.txt")) &&
+       found.some((p) => p.endsWith("/two.txt")));
+const relative = fs.glob("**/*.md", { cwd: dir });
+assert(relative.length === 1 && relative[0] === "a/b/three.md");
+const excluded = fs.glob(dir + "/**/*", { exclude: "**/*.md" });
+assert(!excluded.some((p) => p.endsWith(".md")));
+
+// readv fills existing byte arrays; writev writes them back.
+const vec = dir + "/vec";
+const fd = fs.open(vec, "w+");
+fs.write(fd, "abcdef");
+fs.lseek(fd, 0, "set");
+const first = [0, 0];
+const second = [0, 0, 0, 0];
+assert(fs.readv(fd, [first, second]) === 6);
+assert(first.join(",") === "97,98");
+assert(second.join(",") === "99,100,101,102");
+fs.lseek(fd, 0, "set");
+assert(fs.writev(fd, ["xy", [122]]) === 3);
+fs.close(fd);
+assert(fs.readFile(vec) === "xyzdef");
+
+// statfs reports the filesystem holding the path.
+const sf = fs.statfs(dir);
+assert(sf.bsize > 0 && sf.blocks > 0 && sf.files > 0);
+
+// The constants object mirrors the properties.
+const c = fs.constants();
+assert(c.O_RDONLY === fs.O_RDONLY);
+assert(c.S_IFMT === fs.S_IFMT);
+assert(c.COPYFILE_FICLONE === fs.COPYFILE_FICLONE);
+
+// Reflink copy falls back to a normal copy when unsupported.
+fs.copyFile(dir + "/a/one.txt", dir + "/one-copy.txt", fs.COPYFILE_FICLONE);
+assert(fs.readFile(dir + "/one-copy.txt") === "1");
+
+// inotify watching: create a file and poll for its event.
+const watcher = fs.watch(dir);
+fs.writeFile(dir + "/watched.txt", "x");
+let events = [];
+for (let i = 0; i < 100 && events.length === 0; i++) {
+  events = fs.watchRead(watcher);
+  if (events.length === 0) await delay(5);
+}
+fs.watchClose(watcher);
+assert(events.length > 0);
+assert(events.some((e) => e.filename === "watched.txt"));
+
+fs.rm(dir, { recursive: true, force: true });
+println("fs extended ok");

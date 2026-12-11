@@ -1,0 +1,70 @@
+// Descriptor API, byte arrays, permissions and catchable errors.
+const dir = fs.mkdtemp("/tmp/tandem-fs-fd-");
+const path = dir + "/data.bin";
+let caught = "";
+
+const fd = fs.open(path, fs.O_RDWR + fs.O_CREAT + fs.O_TRUNC, 0o600);
+assert(fs.write(fd, [0, 1, 2, 253, 254, 255]) === 6);
+assert(fs.lseek(fd, 0, "set") === 0);
+const bytes = fs.readBytes(fd, 3);
+assert(bytes.length === 3 && bytes[0] === 0 && bytes[2] === 2);
+assert(fs.read(fd, 3) === "\xfd\xfe\xff");
+assert(fs.read(fd, 3) === "");
+assert(fs.lseek(fd, 1, "set") === 1);
+assert(fs.read(fd, 1) === "\x01");
+assert(fs.fstat(fd).size === 6);
+assert(fs.ftruncate(fd, 2) === undefined);
+assert(fs.fstat(fd).size === 2);
+fs.fsync(fd);
+fs.fdatasync(fd);
+fs.fchmod(fd, 0o640);
+assert(fs.fstat(fd).mode % 0o1000 === 0o640);
+fs.close(fd);
+
+// Modes apply on creation and can be changed later.
+const perm = dir + "/perm";
+fs.writeFile(perm, "secret", 0o600);
+assert(fs.stat(perm).mode % 0o1000 === 0o600);
+fs.chmod(perm, 0o644);
+assert(fs.stat(perm).mode % 0o1000 === 0o644);
+assert(fs.access(perm, "rw") === true);
+
+// Copying a file onto itself is refused without truncating it.
+try {
+  fs.copyFile(perm, perm);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("EINVAL"));
+assert(fs.readFile(perm) === "secret");
+
+// A bad byte array is rejected before the file is touched.
+const before = fs.readFile(perm);
+try {
+  fs.writeFile(perm, [999]);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("Range error"));
+assert(fs.readFile(perm) === before);
+
+// A missing file raises an exception the program can catch.
+caught = "";
+try {
+  fs.readFile(dir + "/nope");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"));
+
+// A NUL byte inside a path never reaches the OS.
+caught = "";
+try {
+  fs.exists("a\0b");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("NUL"));
+
+fs.rm(dir, { recursive: true, force: true });
+println("fs fd ok");

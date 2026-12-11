@@ -1,0 +1,82 @@
+// Promise.allSettled, Promise.race and Promise.any combine concurrent work.
+
+async fn ok(ms: number, v: string): string {
+    await delay(ms);
+    return v;
+}
+
+async fn bad(ms: number, v: string): string {
+    await delay(ms);
+    throw v;
+}
+
+// ---- allSettled: never rejects, reports every outcome in input order ----
+const settled = await Promise.allSettled([ok(10, "a"), bad(1, "boom"), "plain"]);
+assert(settled.length === 3);
+assert(settled[0].status === "fulfilled");
+assert(settled[0].value === "a");
+assert(settled[1].status === "rejected");
+assert(settled[1].reason === "boom");
+assert(settled[2].status === "fulfilled");
+assert(settled[2].value === "plain");
+assert((await Promise.allSettled([])).length === 0);
+
+// ---- race: the first input to settle decides, value or rejection ----
+assert(await Promise.race([ok(20, "slow"), ok(1, "fast")]) === "fast");
+assert(await Promise.race(["now", ok(20, "later")]) === "now");
+let raced: any = undefined;
+try {
+    await Promise.race([bad(1, "first"), ok(20, "second")]);
+} catch (e) {
+    raced = e;
+}
+assert(raced === "first");
+
+// ---- any: the first fulfilment wins, earlier rejections are ignored ----
+assert(await Promise.any([bad(1, "nope"), ok(5, "yes"), ok(1, "also")]) === "also");
+
+// ... and it rejects only when every input rejected.
+let agg: any = undefined;
+try {
+    await Promise.any([bad(1, "x"), bad(2, "y")]);
+} catch (e) {
+    agg = e;
+}
+assert(agg.name === "AggregateError");
+assert(agg.errors.length === 2);
+assert(agg.errors[0] === "x");
+assert(agg.errors[1] === "y");
+
+let empty: any = undefined;
+try {
+    await Promise.any([]);
+} catch (e) {
+    empty = e;
+}
+assert(empty.name === "AggregateError");
+assert(empty.errors.length === 0);
+
+// Inputs that settled before being handed over are handled, not reported as
+// unhandled rejections at exit.
+const early = Promise.reject("early");
+await delay(1);
+const earlyOut = await Promise.allSettled([early]);
+assert(earlyOut[0].status === "rejected" && earlyOut[0].reason === "early");
+
+// ---- concurrent REST-style calls ----
+// Each request runs as its own coroutine; the combinators join them.
+async fn getUser(id: number): string {
+    await delay(2);
+    if (id === 2) throw "user 2: 404";
+    return "user-" + id;
+}
+
+const users = await Promise.allSettled([getUser(1), getUser(2), getUser(3)]);
+assert(users[0].value === "user-1");
+assert(users[1].status === "rejected" && users[1].reason === "user 2: 404");
+assert(users[2].value === "user-3");
+
+assert(await Promise.race([getUser(1), getUser(3)]) === "user-1");
+assert(await Promise.any([getUser(2), getUser(3)]) === "user-3");
+
+println("promise combinators ok");

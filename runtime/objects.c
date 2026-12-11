@@ -358,6 +358,44 @@ Value tandem_obj_get(Value obj, const char *name, int line, int col) {
     return tandem_member_get(obj, name, line, col);
 }
 
+// Like tandem_obj_get, but an absent member is undefined instead of an error:
+// optional interface members need not exist on the implementing class.
+Value tandem_obj_get_optional(Value obj, const char *name, int line, int col) {
+    if (is_inst(obj)) {
+        Inst *inst = as_inst(obj);
+        const ResEntry *r = resolve(inst->klass, name);
+        if (r->getter != V_UNDEF) {
+            Value argv[1] = {V_UNDEF};
+            return tandem_invoke(obj, r->getter, 0, argv, line, col);
+        }
+        if (r->field >= 0) return inst->fields[r->field];
+        if (r->method != V_UNDEF) return mbound_new(obj, r->method);
+        return V_UNDEF;
+    }
+    if (is_class(obj)) {
+        const ResEntry *r = resolve(obj, name);
+        if (r->staticOwner != V_UNDEF)
+            return as_class(r->staticOwner)->staticValues[r->staticIdx];
+        if (r->staticFn != V_UNDEF) return mbound_new(obj, r->staticFn);
+        return V_UNDEF;
+    }
+    return tandem_member_get(obj, name, line, col);
+}
+
+// Does an instance or class have this field/method/static, without invoking a
+// getter? This is the `in` check.
+bool tandem_obj_has(Value obj, const char *name) {
+    if (is_inst(obj)) {
+        const ResEntry *r = resolve(as_inst(obj)->klass, name);
+        return r->getter != V_UNDEF || r->field >= 0 || r->method != V_UNDEF;
+    }
+    if (is_class(obj)) {
+        const ResEntry *r = resolve(obj, name);
+        return r->staticOwner != V_UNDEF || r->staticFn != V_UNDEF;
+    }
+    return false;
+}
+
 void tandem_obj_set(Value obj, const char *name, Value v, int line, int col) {
     if (is_inst(obj)) {
         Inst *inst = as_inst(obj);
@@ -557,12 +595,364 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
 Value tandem_objmap_get(Value obj, const char *key, int line, int col) {
     ObjMap *o = (ObjMap *)to_ptr(obj);
     int at = objmap_find(o, key);
-    if (at < 0) {
-        char buf[200];
-        snprintf(buf, sizeof buf, "Type error: object has no property '%s'", key);
-        tandem_panic(buf, line, col);
-    }
+    // A missing key reads as undefined, like a JavaScript object property.
+    // Use the `in` operator when presence itself matters.
+    if (at < 0) return V_UNDEF;
     return o->vals[at];
+}
+
+// `delete obj.key`: the entry is removed, so `key in obj` becomes false and
+// the insertion order of the remaining keys is preserved.
+bool tandem_objmap_delete(Value obj, const char *key) {
+    if (!is_objmap(obj)) return false;
+    ObjMap *o = (ObjMap *)to_ptr(obj);
+    int at = objmap_find(o, key);
+    if (at < 0) return false;
+    for (uint32_t i = (uint32_t)at; i + 1 < o->len; i++) {
+        o->keys[i] = o->keys[i + 1];
+        o->vals[i] = o->vals[i + 1];
+    }
+    o->len--;
+    return true;
+}
+
+// `{ ...source }`: copies every own enumerable property of an object map or
+// the fields of a class instance onto `target`, a later key winning.
+void tandem_objmap_spread(Value target, Value source, int line, int col) {
+    if (!is_objmap(target))
+        tandem_panic("Type error: object spread target is not an object", line, col);
+    if (source == V_NULL || source == V_UNDEF) return; // spreading nullish is a no-op
+    if (is_objmap(source)) {
+        ObjMap *o = (ObjMap *)to_ptr(source);
+        for (uint32_t i = 0; i < o->len; i++)
+            tandem_objmap_set(target, o->keys[i], o->vals[i]);
+        return;
+    }
+    if (is_inst(source)) {
+        Inst *inst = as_inst(source);
+        Class *c = as_class(inst->klass);
+        for (uint32_t i = 0; i < c->nfields; i++)
+            tandem_objmap_set(target, c->fields[i], inst->fields[i]);
+        return;
+    }
+    tandem_panic_value("Type error: cannot spread ", source, " into an object",
+                       line, col);
+}
+
+// Like JavaScript, deleting something that is not there still succeeds: the
+// postcondition is that the property is gone, not that it existed.
+Value tandem_delete_member(Value obj, const char *name, int line, int col) {
+    if (is_objmap(obj)) {
+        tandem_objmap_delete(obj, name);
+        return V_TRUE;
+    }
+    if (is_inst(obj)) {
+        Inst *inst = as_inst(obj);
+        int field = find_field(inst->klass, name);
+        if (field >= 0) inst->fields[field] = V_UNDEF;
+        return V_TRUE;
+    }
+    if (is_class(obj)) {
+        int index = -1;
+        Class *owner = find_static(obj, name, &index);
+        if (owner) owner->staticValues[index] = V_UNDEF;
+        return V_TRUE;
+    }
+    tandem_panic_value("Type error: cannot delete a property of ", obj, "", line,
+                       col);
+    return V_FALSE;
+}
+
+// ---- Map and Set ---------------------------------------------------------
+//
+// Both are ordinary class instances with one hidden field holding a TMap.
+// Their methods are native closures registered in the class's method table,
+// so member lookup, binding and calls go through the same machinery as any
+// user class. A Map stores key/value pairs; a Set stores its values as both.
+
+Value tandem_Map_class = 0;
+Value tandem_Set_class = 0;
+
+static TMap *tmap_new(void) {
+    TMap *m = (TMap *)tandem_alloc(sizeof(TMap));
+    m->h.tag = T_MAP;
+    m->h.size = sizeof(TMap);
+    m->len = 0;
+    m->cap = 0;
+    m->keys = NULL;
+    m->vals = NULL;
+    return m;
+}
+
+static int tmap_find(const TMap *m, Value key) {
+    for (uint32_t i = 0; i < m->len; i++) {
+        if (tandem_strict_eq(m->keys[i], key)) return (int)i;
+    }
+    return -1;
+}
+
+static void tmap_reserve(TMap *m, uint32_t want) {
+    if (want <= m->cap) return;
+    uint32_t cap = m->cap ? m->cap : 4;
+    while (cap < want) cap *= 2;
+    Value *keys = (Value *)tandem_alloc(sizeof(Value) * cap);
+    Value *vals = (Value *)tandem_alloc(sizeof(Value) * cap);
+    for (uint32_t i = 0; i < m->len; i++) {
+        keys[i] = m->keys[i];
+        vals[i] = m->vals[i];
+    }
+    m->keys = keys;
+    m->vals = vals;
+    m->cap = cap;
+}
+
+static void tmap_put(TMap *m, Value key, Value val) {
+    int at = tmap_find(m, key);
+    if (at >= 0) {
+        m->vals[at] = val;
+        return;
+    }
+    tmap_reserve(m, m->len + 1);
+    m->keys[m->len] = key;
+    m->vals[m->len] = val;
+    m->len++;
+}
+
+static bool tmap_delete(TMap *m, Value key) {
+    int at = tmap_find(m, key);
+    if (at < 0) return false;
+    for (uint32_t i = (uint32_t)at; i + 1 < m->len; i++) {
+        m->keys[i] = m->keys[i + 1];
+        m->vals[i] = m->vals[i + 1];
+    }
+    m->len--;
+    return true;
+}
+
+static TMap *map_store(Value self) { return as_tmap(as_inst(self)->fields[0]); }
+
+static Value map_collect(Value self, int mode) {
+    // mode 0 keys, 1 values, 2 [key, value] entries
+    TMap *m = map_store(self);
+    Value out = tandem_array_new(m->len ? m->len : 4);
+    for (uint32_t i = 0; i < m->len; i++) {
+        if (mode == 0) {
+            tandem_array_push(out, m->keys[i]);
+        } else if (mode == 1) {
+            tandem_array_push(out, m->vals[i]);
+        } else {
+            Value pair = tandem_array_new(2);
+            tandem_array_push(pair, m->keys[i]);
+            tandem_array_push(pair, m->vals[i]);
+            tandem_array_push(out, pair);
+        }
+    }
+    return out;
+}
+
+#define NATIVE(name)                                                           \
+    static Value name(Value self, int argc, Value a0, Value a1, Value a2,       \
+                      Value a3, Value a4, Value a5)
+
+NATIVE(map_ctor) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *m = tmap_new();
+    as_inst(self)->fields[0] = ptr_value(m);
+    if (is_arr(a0)) {
+        Arr *pairs = as_arr(a0);
+        for (uint32_t i = 0; i < pairs->len; i++) {
+            Value pair = pairs->data[i];
+            if (!is_arr(pair)) continue;
+            Arr *kv = as_arr(pair);
+            if (kv->len >= 2) tmap_put(m, kv->data[0], kv->data[1]);
+        }
+    } else if (is_objmap(a0)) {
+        ObjMap *o = (ObjMap *)to_ptr(a0);
+        for (uint32_t i = 0; i < o->len; i++)
+            tmap_put(m, tandem_str_new(o->keys[i], strlen(o->keys[i])), o->vals[i]);
+    }
+    return V_UNDEF;
+}
+
+NATIVE(map_get) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *m = map_store(self);
+    int at = tmap_find(m, a0);
+    return at < 0 ? V_UNDEF : m->vals[at];
+}
+
+NATIVE(map_set) {
+    (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
+    tmap_put(map_store(self), a0, a1);
+    return self;
+}
+
+NATIVE(map_has) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tmap_find(map_store(self), a0) >= 0 ? V_TRUE : V_FALSE;
+}
+
+NATIVE(map_delete) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tmap_delete(map_store(self), a0) ? V_TRUE : V_FALSE;
+}
+
+NATIVE(map_clear) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *m = map_store(self);
+    m->len = 0;
+    return V_UNDEF;
+}
+
+NATIVE(map_keys) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return map_collect(self, 0);
+}
+
+NATIVE(map_values) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return map_collect(self, 1);
+}
+
+NATIVE(map_entries) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return map_collect(self, 2);
+}
+
+NATIVE(map_foreach) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *m = map_store(self);
+    for (uint32_t i = 0; i < m->len; i++) {
+        Value args[2] = {m->vals[i], m->keys[i]};
+        tandem_call(a0, 2, args, 0, 0);
+    }
+    return V_UNDEF;
+}
+
+NATIVE(map_size) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return from_double((double)map_store(self)->len);
+}
+
+NATIVE(set_ctor) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *m = tmap_new();
+    as_inst(self)->fields[0] = ptr_value(m);
+    if (is_arr(a0)) {
+        Arr *a = as_arr(a0);
+        for (uint32_t i = 0; i < a->len; i++) tmap_put(m, a->data[i], a->data[i]);
+    } else if (is_str(a0)) {
+        Value it = tandem_iter_begin(a0, 0, 0);
+        while (!tandem_iter_done(it)) {
+            Value ch = tandem_iter_step(it);
+            if (!tandem_iter_done(it)) tmap_put(m, ch, ch);
+        }
+    }
+    return V_UNDEF;
+}
+
+NATIVE(set_add) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    tmap_put(map_store(self), a0, a0);
+    return self;
+}
+
+NATIVE(set_has) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tmap_find(map_store(self), a0) >= 0 ? V_TRUE : V_FALSE;
+}
+
+NATIVE(set_delete) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tmap_delete(map_store(self), a0) ? V_TRUE : V_FALSE;
+}
+
+NATIVE(set_clear) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    map_store(self)->len = 0;
+    return V_UNDEF;
+}
+
+NATIVE(set_values) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return map_collect(self, 1);
+}
+
+NATIVE(set_foreach) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *m = map_store(self);
+    for (uint32_t i = 0; i < m->len; i++) {
+        Value args[1] = {m->vals[i]};
+        tandem_call(a0, 1, args, 0, 0);
+    }
+    return V_UNDEF;
+}
+
+NATIVE(set_size) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return from_double((double)map_store(self)->len);
+}
+
+// The array a `for ... of` loop walks for a Map (entries) or Set (values).
+Value tandem_map_iter_source(Value v) {
+    if (!is_inst(v)) return V_UNDEF;
+    Value cls = as_inst(v)->klass;
+    if (cls == tandem_Map_class) return map_collect(v, 2);
+    if (cls == tandem_Set_class) return map_collect(v, 1);
+    return V_UNDEF;
+}
+
+static Value native_fn(void *code, int min, int max) {
+    return tandem_closure_new(code, (uint32_t)max, FN_BUILTIN, 0, (uint32_t)min,
+                              (uint32_t)max);
+}
+
+void tandem_maps_init(void) {
+    static const char *map_fields[] = {"__data"};
+    tandem_Map_class =
+        tandem_class_new("Map", V_UNDEF, 1, map_fields, 0, NULL);
+    tandem_class_set_ctor(tandem_Map_class, native_fn((void *)map_ctor, 0, 1));
+    tandem_class_add_method(tandem_Map_class, "get", native_fn((void *)map_get, 1, 1),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "set", native_fn((void *)map_set, 2, 2),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "has", native_fn((void *)map_has, 1, 1),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "delete",
+                            native_fn((void *)map_delete, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "clear",
+                            native_fn((void *)map_clear, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "keys", native_fn((void *)map_keys, 0, 0),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "values",
+                            native_fn((void *)map_values, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "entries",
+                            native_fn((void *)map_entries, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "forEach",
+                            native_fn((void *)map_foreach, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "size", native_fn((void *)map_size, 0, 0),
+                            METHOD_GETTER);
+
+    static const char *set_fields[] = {"__data"};
+    tandem_Set_class =
+        tandem_class_new("Set", V_UNDEF, 1, set_fields, 0, NULL);
+    tandem_class_set_ctor(tandem_Set_class, native_fn((void *)set_ctor, 0, 1));
+    tandem_class_add_method(tandem_Set_class, "add", native_fn((void *)set_add, 1, 1),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "has", native_fn((void *)set_has, 1, 1),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "delete",
+                            native_fn((void *)set_delete, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "clear",
+                            native_fn((void *)set_clear, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "values",
+                            native_fn((void *)set_values, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "entries",
+                            native_fn((void *)set_values, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "forEach",
+                            native_fn((void *)set_foreach, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "size", native_fn((void *)set_size, 0, 0),
+                            METHOD_GETTER);
 }
 
 // The method-resolution cache holds Values but is only a cache: a collection

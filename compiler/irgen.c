@@ -101,6 +101,10 @@ typedef struct {
     IntMap storages;
     FnNode *fn;
     char *name;
+    // Optional-chaining short-circuit targets (innermost last).
+    char *chainEnds[32];
+    char *chainSlots[32];
+    int chainDepth;
 } FnEmitter;
 
 typedef struct {
@@ -238,6 +242,23 @@ static char *undef6(void) {
     return str_fmt("i64 %s, i64 %s, i64 %s, i64 %s, i64 %s, i64 %s", u64s(V_UNDEF),
                    u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF),
                    u64s(V_UNDEF));
+}
+
+// The function that builds a module's namespace object. Every module gets
+// one; it caches the object in @ns_<id>, so a cycle of namespace re-exports
+// terminates on the partially built object.
+static char *call_ns(IRGen *g, FnEmitter *f, Module *m) {
+    (void)g;
+    char *out = tmp(f);
+    emit(f, "%s = call i64 @t_modns_%d(i64 %s, i32 0, %s)", out, m->id, u64s(V_UNDEF),
+         undef6());
+    return out;
+}
+
+static char *module_dir(const char *path) {
+    const char *slash = strrchr(path, '/');
+    if (!slash) return arena_strdup(".");
+    return arena_strndup(path, (size_t)(slash - path));
 }
 
 // ---- exceptions ----------------------------------------------------------
@@ -384,6 +405,7 @@ static char *string_value(IRGen *g, FnEmitter *f, const char *text, size_t len) 
 
 static void emit_function(IRGen *g, FnNode *fn, const char *name);
 static Val emit_expr(IRGen *g, FnEmitter *f, Node *e);
+static void emit_chain_check(FnEmitter *f, const char *boxed);
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
@@ -537,6 +559,15 @@ static void mark_string_appends(Node *n) {
             mark_string_appends(n->as.forOf.iter);
             mark_string_appends(n->as.forOf.body);
             break;
+        case N_SWITCH:
+            mark_string_appends(n->as.switchStmt.disc);
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                mark_string_appends(clause->as.caseClause.test);
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    mark_string_appends(clause->as.caseClause.body.data[k]);
+            }
+            break;
         case N_RETURN: mark_string_appends(n->as.ret.arg); break;
         case N_THROW: mark_string_appends(n->as.throwStmt.arg); break;
         case N_DEFER: mark_string_appends(n->as.deferStmt.body); break;
@@ -575,6 +606,8 @@ static void mark_string_appends(Node *n) {
             break;
         case N_SPREAD: mark_string_appends(n->as.spread.arg); break;
         case N_BORROW: mark_string_appends(n->as.borrow.expr); break;
+        case N_OPT_CHAIN: mark_string_appends(n->as.optChain.expr); break;
+        case N_IMPORT_EXPR: mark_string_appends(n->as.importExpr.spec); break;
         case N_TEMPLATE: mark_string_appends_vec(&n->as.templateLit.parts); break;
         case N_OBJECT: mark_string_appends_vec(&n->as.objectLit.values); break;
         case N_NEW: mark_string_appends_vec(&n->as.newExpr.args); break;
@@ -676,6 +709,33 @@ static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
 static char *box(FnEmitter *f, Val v);
 static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col);
 
+// An exported `let` is a live binding. Its namespace object, once built, has
+// to see every later write, including writes made from another module.
+static void emit_ns_updates(IRGen *g, FnEmitter *f, Sym *sym, const char *value) {
+    if (!sym->needsGlobal || !sym->scope || sym->scope->kind != SCOPE_MODULE) return;
+    Program *prog = g->a->prog;
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->nsExports.len; j++) {
+            ExportEntry *entry = &m->nsExports.data[j];
+            if (entry->sym != sym) continue;
+            char *cached = tmp(f);
+            emit(f, "%s = load i64, ptr @ns_%d, align 8", cached, m->id);
+            char *is_null = tmp(f);
+            emit(f, "%s = icmp eq i64 %s, 0", is_null, cached);
+            char *update = label(f, "nsupdate");
+            char *skip = label(f, "nsskip");
+            cond_br(f, is_null, skip, update);
+            label_line(f, update);
+            declare(g, "tandem_objmap_set", "void (i64, ptr, i64)");
+            emit(f, "call void @tandem_objmap_set(i64 %s, ptr @%s, i64 %s)", cached,
+                 msg_const(g, entry->name), value);
+            br(f, skip);
+            label_line(f, skip);
+        }
+    }
+}
+
 static void store_sym(IRGen *g, FnEmitter *f, Sym *sym, Val value, int line, int col) {
     Storage *st = (Storage *)imap_get(&f->storages, sym->id);
     if (!st) {
@@ -692,7 +752,9 @@ static void store_sym(IRGen *g, FnEmitter *f, Sym *sym, Val value, int line, int
     char *cp = cell_ptr(f, st);
     char *slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, cp, OFF_CELL_VALUE);
-    emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+    char *boxed = box(f, value);
+    emit(f, "store i64 %s, ptr %s, align 8", boxed, slot);
+    emit_ns_updates(g, f, sym, boxed);
 }
 
 static void new_cell(IRGen *g, FnEmitter *f, Sym *sym, Val value) {
@@ -921,6 +983,9 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
         int max = info->maxArgs;
         char *ok = label(f, "arity");
         char *bad = label(f, "aritybad");
+        // Too few required arguments is an error; extra arguments are
+        // tolerated, so a callback with fewer parameters can be called with
+        // more (JavaScript-style arity tolerance).
         char *low = tmp(f);
         emit(f, "%s = icmp slt i32 %%argc, %d", low, min);
         cond_br(f, low, bad, ok);
@@ -981,6 +1046,14 @@ static void add_global(IRGen *g, const char *name, const char *type,
     d->type = arena_strdup(type);
     d->linkage = arena_strdup(linkage);
     d->body = arena_strdup(body);
+}
+
+// An i64 global the runtime defines, declared once per generated module.
+static void add_external_global_once(IRGen *g, const char *name) {
+    for (int i = 0; i < g->ngdefs; i++) {
+        if (strcmp(g->gdefs[i].name, name) == 0) return;
+    }
+    add_global(g, name, "i64", "external global", "0");
 }
 
 static char *name_table(IRGen *g, const char *prefix, ClassDecl *cls,
@@ -1579,6 +1652,10 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             }
             return;
         }
+        case N_DESTRUCTURE:
+            for (int i = 0; i < st->as.destructure.items.len; i++)
+                emit_stmt(g, f, st->as.destructure.items.data[i]);
+            return;
         case N_FN_DECL:
         case N_CLASS_DECL:
         case N_IFACE_DECL:
@@ -1683,6 +1760,48 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
         case N_FOR_OF:
             emit_for_of(g, f, st);
             return;
+        case N_SWITCH: {
+            Val disc = emit_expr(g, f, st->as.switchStmt.disc);
+            char *discSlot =
+                alloca_(f, "i64", str_fmt("swdisc%d", f->scratchCount++));
+            emit(f, "store i64 %s, ptr %s, align 8", box(f, disc), discSlot);
+            char *end = label(f, "swend");
+            int n = st->as.switchStmt.cases.len;
+            char **labels = (char **)arena_alloc(sizeof(char *) * (size_t)(n ? n : 1));
+            int defaultAt = -1;
+            for (int i = 0; i < n; i++) {
+                labels[i] = label(f, "case");
+                if (!st->as.switchStmt.cases.data[i]->as.caseClause.test)
+                    defaultAt = i;
+            }
+            // Dispatch in source order, like a chain of strict comparisons.
+            declare(g, "tandem_strict_eq", "i1 (i64, i64)");
+            for (int i = 0; i < n; i++) {
+                Node *clause = st->as.switchStmt.cases.data[i];
+                if (!clause->as.caseClause.test) continue;
+                Val tv = emit_expr(g, f, clause->as.caseClause.test);
+                char *dv = tmp(f);
+                emit(f, "%s = load i64, ptr %s, align 8", dv, discSlot);
+                char *eq = tmp(f);
+                emit(f, "%s = call i1 @tandem_strict_eq(i64 %s, i64 %s)", eq, dv,
+                     box(f, tv));
+                char *next = label(f, "swnext");
+                cond_br(f, eq, labels[i], next);
+                label_line(f, next);
+            }
+            br(f, defaultAt >= 0 ? labels[defaultAt] : end);
+
+            vec_push(f->breakLabels, end);
+            for (int i = 0; i < n; i++) {
+                label_line(f, labels[i]);
+                NodeVec *body = &st->as.switchStmt.cases.data[i]->as.caseClause.body;
+                for (int k = 0; k < body->len; k++) emit_stmt(g, f, body->data[k]);
+                if (!f->terminated) br(f, i + 1 < n ? labels[i + 1] : end);
+            }
+            f->breakLabels.len--;
+            label_line(f, end);
+            return;
+        }
         case N_RETURN:
             if (st->as.ret.arg) {
                 Val v = emit_expr(g, f, st->as.ret.arg);
@@ -2143,6 +2262,7 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         Node *callee = e->as.call.callee;
         Val recv_val = emit_expr(g, f, callee->as.member.object);
         char *recv = box(f, recv_val);
+        if (e->as.call.optional) emit_chain_check(f, recv);
         const MethodInfo *info = method_by_id(e->as.call.methodId);
         MethodFamily family = info ? info->family : FAM_HOST;
 
@@ -2324,6 +2444,7 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 
     Val callee_val = emit_expr(g, f, e->as.call.callee);
     char *callee = box(f, callee_val);
+    if (e->as.call.optional) emit_chain_check(f, callee);
     Argv argv = emit_argv(g, f, args);
     declare(g, "tandem_call", "i64 (i64, i32, ptr, i32, i32)");
     char *v = tmp(f);
@@ -2385,6 +2506,7 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
 static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
     Val obj_val = emit_expr(g, f, e->as.member.object);
     char *obj = box(f, obj_val);
+    if (e->as.member.optional) emit_chain_check(f, obj);
     switch (e->as.member.memberKind) {
         case MK_LENGTH: {
             if (e->as.member.lengthOf == 1) {
@@ -2464,6 +2586,14 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
         }
         default:
             break;
+    }
+    if (e->as.member.mayBeMissing) {
+        declare(g, "tandem_member_get_optional", "i64 (i64, ptr, i32, i32)");
+        char *v = tmp(f);
+        emit(f, "%s = call i64 @tandem_member_get_optional(i64 %s, ptr @%s, i32 %d, i32 %d)",
+             v, obj, msg_const(g, e->as.member.prop), e->line, e->col);
+        Val out = {v, REP_I64};
+        return out;
     }
     declare(g, "tandem_member_get", "i64 (i64, ptr, i32, i32)");
     char *v = tmp(f);
@@ -2551,6 +2681,36 @@ static Val emit_unary(IRGen *g, FnEmitter *f, Node *e) {
         Val v = {out, REP_I64};
         return v;
     }
+    if (e->as.unary.op == OP_BNOT) {
+        Val arg = emit_expr(g, f, e->as.unary.arg);
+        declare(g, "tandem_bnot", "i64 (i64)");
+        char *out = tmp(f);
+        emit(f, "%s = call i64 @tandem_bnot(i64 %s)", out, box(f, arg));
+        Val v = {out, REP_I64};
+        return v;
+    }
+    if (e->as.unary.op == OP_DELETE) {
+        Node *target = e->as.unary.arg;
+        if (target->kind == N_MEMBER) {
+            Val obj = emit_expr(g, f, target->as.member.object);
+            declare(g, "tandem_delete_member", "i64 (i64, ptr, i32, i32)");
+            char *out = tmp(f);
+            emit(f,
+                 "%s = call i64 @tandem_delete_member(i64 %s, ptr @%s, i32 %d, i32 %d)",
+                 out, box(f, obj), msg_const(g, target->as.member.prop), e->line,
+                 e->col);
+            Val v = {out, REP_I64};
+            return v;
+        }
+        Val obj = emit_expr(g, f, target->as.index.object);
+        Val idx = emit_expr(g, f, target->as.index.index);
+        declare(g, "tandem_delete_index", "i64 (i64, i64, i32, i32)");
+        char *out = tmp(f);
+        emit(f, "%s = call i64 @tandem_delete_index(i64 %s, i64 %s, i32 %d, i32 %d)",
+             out, box(f, obj), box(f, idx), e->line, e->col);
+        Val v = {out, REP_I64};
+        return v;
+    }
     Val arg = emit_expr(g, f, e->as.unary.arg);
     char *d = unbox(g, f, arg, e->as.unary.arg->t, e->line, e->col);
     char *out = tmp(f);
@@ -2572,15 +2732,61 @@ static Val emit_update(IRGen *g, FnEmitter *f, Node *target, UnOp op, bool postf
     return out;
 }
 
-static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {
-    Val left = emit_expr(g, f, e->as.logical.left);
+// If an optional access sees null/undefined, jump to the end of the whole
+// postfix chain; the chain's result slot still holds undefined.
+static void emit_chain_check(FnEmitter *f, const char *boxed) {
+    if (f->chainDepth == 0) return;
+    int d = f->chainDepth - 1;
+    char *cont = label(f, "optcont");
+    char *isnull = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isnull, boxed, u64s(V_NULL));
+    char *isundef = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isundef, boxed, u64s(V_UNDEF));
+    char *nullish = tmp(f);
+    emit(f, "%s = or i1 %s, %s", nullish, isnull, isundef);
+    cond_br(f, nullish, f->chainEnds[d], cont);
+    label_line(f, cont);
+}
+
+static Val emit_opt_chain(IRGen *g, FnEmitter *f, Node *e) {
+    char *slot = alloca_(f, "i64", str_fmt("optchain%d", f->scratchCount++));
+    emit(f, "store i64 %s, ptr %s, align 8", u64s(V_UNDEF), slot);
+    char *end = label(f, "optend");
+    int d = f->chainDepth++;
+    f->chainEnds[d] = end;
+    f->chainSlots[d] = slot;
+
+    Val inner = emit_expr(g, f, e->as.optChain.expr);
+    if (!f->terminated) {
+        emit(f, "store i64 %s, ptr %s, align 8", box(f, inner), slot);
+        br(f, end);
+    }
+    f->chainDepth--;
+    label_line(f, end);
+    char *out = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", out, slot);
+    Val v = {out, REP_I64};
+    return v;
+}
+
+static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {    Val left = emit_expr(g, f, e->as.logical.left);
     char *left_block = f->current;
     char *av = box(f, left);
     char *rhs = label(f, "logicrhs");
     char *end = label(f, "logicend");
-    char *cond = to_cond(g, f, e->as.logical.left, left);
-    if (e->as.logical.op == OP_AND) cond_br(f, cond, rhs, end);
-    else cond_br(f, cond, end, rhs);
+    if (e->as.logical.op == OP_NULLISH) {
+        char *isnull = tmp(f);
+        emit(f, "%s = icmp eq i64 %s, %s", isnull, av, u64s(V_NULL));
+        char *isundef = tmp(f);
+        emit(f, "%s = icmp eq i64 %s, %s", isundef, av, u64s(V_UNDEF));
+        char *nullish = tmp(f);
+        emit(f, "%s = or i1 %s, %s", nullish, isnull, isundef);
+        cond_br(f, nullish, rhs, end);
+    } else {
+        char *cond = to_cond(g, f, e->as.logical.left, left);
+        if (e->as.logical.op == OP_AND) cond_br(f, cond, rhs, end);
+        else cond_br(f, cond, end, rhs);
+    }
     label_line(f, rhs);
     Val right = emit_expr(g, f, e->as.logical.right);
     char *bv = box(f, right);
@@ -2812,6 +3018,32 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         return v;
     }
 
+    bool bitwise = op == OP_BAND || op == OP_BOR || op == OP_BXOR ||
+                   op == OP_SHL || op == OP_SHR || op == OP_USHR;
+    if (bitwise) {
+        const char *name = op == OP_BAND   ? "tandem_band"
+                           : op == OP_BOR  ? "tandem_bor"
+                           : op == OP_BXOR ? "tandem_bxor"
+                           : op == OP_SHL  ? "tandem_shl"
+                           : op == OP_SHR  ? "tandem_shr"
+                                           : "tandem_ushr";
+        declare(g, name, "i64 (i64, i64)");
+        char *out = tmp(f);
+        emit(f, "%s = call i64 @%s(i64 %s, i64 %s)", out, name, box(f, lv),
+             box(f, rv));
+        Val v = {out, REP_I64};
+        return v;
+    }
+
+    if (op == OP_IN) {
+        declare(g, "tandem_in", "i64 (i64, i64, i32, i32)");
+        char *out = tmp(f);
+        emit(f, "%s = call i64 @tandem_in(i64 %s, i64 %s, i32 %d, i32 %d)", out,
+             box(f, lv), box(f, rv), line, col);
+        Val v = {out, REP_I64};
+        return v;
+    }
+
     // Unknown operand types: check inline, fall back to the runtime.
     const char *slow = op == OP_ADD   ? "tandem_add"
                        : op == OP_SUB ? "tandem_sub"
@@ -2970,6 +3202,18 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             Val v = {string_value(g, f, e->as.str.value, e->as.str.len), REP_I64};
             return v;
         }
+        case N_REGEX: {
+            char *pat = string_value(g, f, e->as.regex.pattern,
+                                     strlen(e->as.regex.pattern));
+            char *flg = string_value(g, f, e->as.regex.flags,
+                                     strlen(e->as.regex.flags));
+            declare(g, "tandem_regex_new", "i64 (i64, i64, i32, i32)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_regex_new(i64 %s, i64 %s, i32 %d, i32 %d)",
+                 v, pat, flg, e->line, e->col);
+            Val out = {v, REP_I64};
+            return out;
+        }
         case N_TEMPLATE: {
             // Concatenate the chunks, converting every interpolation with the
             // same String() semantics a value would get from `"" + v`.
@@ -3007,10 +3251,17 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             char *obj = tmp(f);
             emit(f, "%s = call i64 @tandem_objmap_new()", obj);
             declare(g, "tandem_objmap_set", "void (i64, ptr, i64)");
+            declare(g, "tandem_objmap_spread", "void (i64, i64, i32, i32)");
             for (int i = 0; i < e->as.objectLit.values.len; i++) {
                 Val v = emit_expr(g, f, e->as.objectLit.values.data[i]);
-                emit(f, "call void @tandem_objmap_set(i64 %s, ptr @%s, i64 %s)", obj,
-                     msg_const(g, e->as.objectLit.keys.data[i]), box(f, v));
+                char *key = e->as.objectLit.keys.data[i];
+                if (!key) {
+                    emit(f, "call void @tandem_objmap_spread(i64 %s, i64 %s, i32 %d, i32 %d)",
+                         obj, box(f, v), e->line, e->col);
+                } else {
+                    emit(f, "call void @tandem_objmap_set(i64 %s, ptr @%s, i64 %s)", obj,
+                         msg_const(g, key), box(f, v));
+                }
             }
             Val out = {obj, REP_I64};
             return out;
@@ -3029,6 +3280,10 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         }
         case N_NAME: {
             Sym *sym = e->as.name.sym;
+            if (sym->kind == SYM_MODULE) {
+                Val out = {call_ns(g, f, sym->module), REP_I64};
+                return out;
+            }
             if (sym->kind == SYM_BUILTIN) {
                 declare(g, "tandem_builtin", "i64 (i32)");
                 char *v = tmp(f);
@@ -3037,6 +3292,22 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
                 return out;
             }
             if (sym->kind == SYM_HOST) {
+                if (strcmp(sym->hostName, "argv") == 0 ||
+                    strcmp(sym->hostName, "Map") == 0 ||
+                    strcmp(sym->hostName, "Set") == 0) {
+                    // These are real runtime values in globals, not immediates:
+                    // argv is filled in by main, Map and Set are classes made
+                    // at start-up.
+                    const char *global =
+                        strcmp(sym->hostName, "argv") == 0 ? "@tandem_argv_value"
+                        : strcmp(sym->hostName, "Map") == 0 ? "@tandem_Map_class"
+                                                           : "@tandem_Set_class";
+                    add_external_global_once(g, global);
+                    char *v = tmp(f);
+                    emit(f, "%s = load i64, ptr %s, align 8", v, global);
+                    Val out = {v, REP_I64};
+                    return out;
+                }
                 const HostInfo *h = host_info(sym->hostName);
                 Val out = {u64s(TAG_IMM | (uint64_t)(h ? h->id : 0)), REP_I64};
                 return out;
@@ -3047,6 +3318,29 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             return make_closure(g, f, e->as.fnExpr.fn);
         case N_ARRAY:
             return emit_array(g, f, e);
+        case N_IMPORT_EXPR: {
+            if (e->as.importExpr.target) {
+                char *ns = call_ns(g, f, e->as.importExpr.target);
+                declare(g, "tandem_promise_resolved", "i64 (i64)");
+                char *p = tmp(f);
+                emit(f, "%s = call i64 @tandem_promise_resolved(i64 %s)", p, ns);
+                Val out = {p, REP_I64};
+                return out;
+            }
+            Val spec = emit_expr(g, f, e->as.importExpr.spec);
+            declare(g, "tandem_str_from_value", "i64 (i64)");
+            char *spec_str = tmp(f);
+            emit(f, "%s = call i64 @tandem_str_from_value(i64 %s)", spec_str,
+                 box(f, spec));
+            declare(g, "tandem_dynamic_import", "i64 (i64, ptr, ptr, ptr, i32)");
+            char *from_dir = module_dir(e->mod->path);
+            char *p = tmp(f);
+            emit(f,
+                 "%s = call i64 @tandem_dynamic_import(i64 %s, ptr @%s, ptr @tandem_modulepaths, ptr @tandem_nsfns, i32 %d)",
+                 p, spec_str, msg_const(g, from_dir), e->mod->prog->modules.len);
+            Val out = {p, REP_I64};
+            return out;
+        }
         case N_CALL: {
             Val v = emit_call(g, f, e);
             emit_exception_check(g, f);
@@ -3056,6 +3350,7 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             return emit_member(g, f, e);
         case N_INDEX: {
             Val obj_val = emit_expr(g, f, e->as.index.object);
+            if (e->as.index.optional) emit_chain_check(f, box(f, obj_val));
             Ty *obj_ty = e->as.index.object->t ? e->as.index.object->t : T_unknown;
             Ty *idx_ty = e->as.index.index->t ? e->as.index.index->t : T_unknown;
             if (obj_ty->k == TY_STRING && idx_ty->k == TY_NUMBER) {
@@ -3068,7 +3363,8 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
                 Val out = {v, REP_I64};
                 return out;
             }
-            if (obj_ty->k == TY_ARRAY && idx_ty->k == TY_NUMBER)
+            if ((obj_ty->k == TY_ARRAY || obj_ty->k == TY_TUPLE) &&
+                idx_ty->k == TY_NUMBER)
                 return emit_array_read(g, f, box(f, obj_val), e);
             char *obj = box(f, obj_val);
             Val idx_val = emit_expr(g, f, e->as.index.index);
@@ -3090,6 +3386,8 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
                                e->as.binary.right, e->line, e->col);
         case N_LOGICAL:
             return emit_logical(g, f, e);
+        case N_OPT_CHAIN:
+            return emit_opt_chain(g, f, e);
         case N_TERNARY:
             return emit_ternary(g, f, e);
         case N_ASSIGN: {
@@ -3156,6 +3454,29 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         }
         case N_SPREAD:
             return emit_expr(g, f, e->as.spread.arg);
+        case N_REST: {
+            Val src = emit_expr(g, f, e->as.rest.source);
+            if (!e->as.rest.object) {
+                declare(g, "tandem_array_rest", "i64 (i64, i32)");
+                char *out = tmp(f);
+                emit(f, "%s = call i64 @tandem_array_rest(i64 %s, i32 %d)", out,
+                     box(f, src), e->as.rest.from);
+                Val v = {out, REP_I64};
+                return v;
+            }
+            declare(g, "tandem_objmap_new", "i64 ()");
+            declare(g, "tandem_objmap_spread", "void (i64, i64, i32, i32)");
+            declare(g, "tandem_objmap_delete", "i1 (i64, ptr)");
+            char *obj = tmp(f);
+            emit(f, "%s = call i64 @tandem_objmap_new()", obj);
+            emit(f, "call void @tandem_objmap_spread(i64 %s, i64 %s, i32 %d, i32 %d)",
+                 obj, box(f, src), e->line, e->col);
+            for (int i = 0; i < e->as.rest.keys.len; i++)
+                emit(f, "call i1 @tandem_objmap_delete(i64 %s, ptr @%s)", obj,
+                     msg_const(g, e->as.rest.keys.data[i]));
+            Val v = {obj, REP_I64};
+            return v;
+        }
         case N_BORROW:
             // Compile-time only: the value is passed as-is.
             return emit_expr(g, f, e->as.borrow.expr);
@@ -3285,6 +3606,65 @@ static FnNode *init_function(Module *m) {
     return fn;
 }
 
+// The namespace-object constructor for a module. It is written directly in
+// IR rather than as an AST because it has no source: load the cache, build the
+// object once, fill it with the module's exports, return it.
+static void emit_ns_function(IRGen *g, Module *m) {
+    FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
+    memset(fn, 0, sizeof *fn);
+    fn->name = str_fmt("tandem_ns_%d", m->id);
+    fn->line = 1;
+    fn->col = 1;
+    fn->mod = m;
+    FnInfo *info = (FnInfo *)arena_alloc(sizeof(FnInfo));
+    memset(info, 0, sizeof *info);
+    info->retTy = T_object;
+    fn->info = info;
+
+    FnEmitter *f = (FnEmitter *)arena_alloc(sizeof(FnEmitter));
+    memset(f, 0, sizeof *f);
+    buf_init(&f->lines);
+    buf_init(&f->allocas);
+    f->fn = fn;
+    f->name = str_fmt("t_modns_%d", m->id);
+    f->current = arena_strdup("entry");
+    f->entryBlock = arena_strdup("entry");
+    if (g->nfns == g->capFns) {
+        g->capFns = g->capFns ? g->capFns * 2 : 32;
+        g->fns = (FnEmitter **)realloc(g->fns, (size_t)g->capFns * sizeof(FnEmitter *));
+    }
+    g->fns[g->nfns++] = f;
+
+    add_global(g, str_fmt("@ns_%d", m->id), "i64", "global", "0");
+    char *cached = tmp(f);
+    emit(f, "%s = load i64, ptr @ns_%d, align 8", cached, m->id);
+    char *is_null = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, 0", is_null, cached);
+    char *build = label(f, "nsbuild");
+    char *done = label(f, "nsdone");
+    cond_br(f, is_null, build, done);
+    label_line(f, build);
+    declare(g, "tandem_objmap_new", "i64 ()");
+    char *obj = tmp(f);
+    emit(f, "%s = call i64 @tandem_objmap_new()", obj);
+    emit(f, "store i64 %s, ptr @ns_%d, align 8", obj, m->id);
+    declare(g, "tandem_objmap_set", "void (i64, ptr, i64)");
+    for (int i = 0; i < m->nsExports.len; i++) {
+        ExportEntry *entry = &m->nsExports.data[i];
+        char *value;
+        if (entry->sym->kind == SYM_MODULE) {
+            value = call_ns(g, f, entry->sym->module);
+        } else {
+            value = box(f, read_sym(g, f, entry->sym));
+        }
+        emit(f, "call void @tandem_objmap_set(i64 %s, ptr @%s, i64 %s)", obj,
+             msg_const(g, entry->name), value);
+    }
+    ret(f, obj);
+    label_line(f, done);
+    ret(f, cached);
+}
+
 static const char *signature(FnNode *fn) {
     if (fn->info->isMem) return "i64 %self, i32 %argc, ptr %argv";
     return "i64 %self, i32 %argc, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5";
@@ -3312,6 +3692,38 @@ static void build_module(IRGen *g, Analyzed *a) {
         FnNode *init = init_function(m);
         emit_function(g, init,
                       m == prog->mainModule ? "tandem_entry" : str_fmt("t_mod_%d", m->id));
+    }
+
+    for (int i = 0; i < prog->modules.len; i++) emit_ns_function(g, prog->modules.data[i]);
+
+    // Tables used by `import(expr)` when the path is only known at run time.
+    {
+        Buf body;
+        buf_init(&body);
+        buf_str(&body, "[");
+        for (int i = 0; i < prog->modules.len; i++) {
+            if (i) buf_str(&body, ", ");
+            buf_printf(&body, "ptr @%s", msg_const(g, prog->modules.data[i]->path));
+        }
+        buf_str(&body, "]");
+        add_global(g, "@tandem_modulepaths",
+                   str_fmt("[%d x ptr]", prog->modules.len > 0 ? prog->modules.len : 1),
+                   "constant", body.data);
+        free(body.data);
+    }
+    {
+        Buf body;
+        buf_init(&body);
+        buf_str(&body, "[");
+        for (int i = 0; i < prog->modules.len; i++) {
+            if (i) buf_str(&body, ", ");
+            buf_printf(&body, "ptr @t_modns_%d", prog->modules.data[i]->id);
+        }
+        buf_str(&body, "]");
+        add_global(g, "@tandem_nsfns",
+                   str_fmt("[%d x ptr]", prog->modules.len > 0 ? prog->modules.len : 1),
+                   "constant", body.data);
+        free(body.data);
     }
 
     // Interface names are interned first: doing so may add message constants.
@@ -3480,7 +3892,10 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
 
     for (int i = 0; i < g->ngdefs; i++) {
         GlobalDef *d = &g->gdefs[i];
-        if (partition == 0) {
+        if (strncmp(d->linkage, "external", 8) == 0) {
+            // Defined by the runtime: every partition just declares it.
+            buf_printf(out, "%s = %s %s\n", d->name, d->linkage, d->type);
+        } else if (partition == 0) {
             buf_printf(out, "%s = %s %s %s\n", d->name, d->linkage, d->type, d->body);
         } else {
             buf_printf(out, "%s = external %s %s\n", d->name, d->linkage, d->type);

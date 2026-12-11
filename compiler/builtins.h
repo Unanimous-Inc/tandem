@@ -44,6 +44,11 @@ enum {
     HOST_HTTP = 25,
     HOST_WS = 26,
     HOST_H2 = 27,
+    HOST_FS = 28,
+    HOST_OS = 29,
+    HOST_ENV = 32,
+    HOST_OBJECT = 33,
+    HOST_ARRAY = 34,
 };
 
 // ---- methods -------------------------------------------------------------
@@ -91,6 +96,7 @@ typedef struct {
     int id; // the host immediate
     const MethodInfo *methods; // NULL-terminated
     const PropInfo *props;     // NULL-terminated, may be NULL
+    bool dynamic;              // unknown members are looked up at run time
 } HostInfo;
 
 const MethodInfo *method_for_type(Ty *t, const char *name);

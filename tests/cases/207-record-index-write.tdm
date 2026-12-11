@@ -1,0 +1,4 @@
+//! expect: property expects number but got string
+// A Record's index signature types writes, not just reads.
+const r: Record<string, number> = {};
+r["a"] = "x";

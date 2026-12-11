@@ -1,0 +1,112 @@
+// Record<K, V> index signatures, and condition narrowing.
+
+// ---- Record ----
+const headers: Record<string, string> = {};
+headers["content-type"] = "text/plain";
+headers.accept = "application/json";
+assert(headers["content-type"] === "text/plain");
+assert(headers.accept === "application/json");
+assert(headers.missing === undefined);
+assert(("content-type" in headers) === true);
+assert(("nope" in headers) === false);
+
+const counts: Record<string, number> = { a: 1, b: 2 };
+assert(counts["a"] === 1);
+assert(counts.b === 2);
+counts.c = 3;
+assert(counts.c === 3);
+assert(counts.zzz === undefined);
+
+const byId: Record<number, string> = {};
+byId[10] = "ten";
+assert(byId[10] === "ten");
+
+const nested: Record<string, Record<string, number>> = { row: { col: 7 } };
+assert(nested["row"]["col"] === 7);
+assert(nested.row.col === 7);
+
+fn total(m: Record<string, number>): number {
+  let sum = 0;
+  for (const k of ["a", "b"]) { sum += m[k]; }
+  return sum;
+}
+assert(total({ a: 2, b: 3 }) === 5);
+
+// ---- narrowing ----
+class Point {
+  x: number = 0;
+  constructor(x: number) { this.x = x; }
+}
+
+fn describe(x: unknown): string {
+  if (typeof x === "string") return x.toUpperCase();
+  if (typeof x === "number") return x.toFixed(1);
+  if (typeof x === "boolean") return x ? "yes" : "no";
+  if (x instanceof Point) return "point:" + x.x;
+  if (x === null) return "null";
+  if (x === undefined) return "undefined";
+  if (typeof x === "object") return "object";
+  return "other";
+}
+assert(describe("hi") === "HI");
+assert(describe(2) === "2.0");
+assert(describe(true) === "yes");
+assert(describe(new Point(4)) === "point:4");
+assert(describe(null) === "null");
+assert(describe(undefined) === "undefined");
+assert(describe({ a: 1 }) === "object");
+
+// Early returns narrow the rest of the block.
+fn len(x: string | null): number {
+  if (x === null) return 0;
+  return x.length;
+}
+assert(len(null) === 0);
+assert(len("abcd") === 4);
+
+// Excluding the other union members leaves one type.
+fn show(x: string | number | null): string {
+  if (typeof x === "string") return x;
+  if (x === null) return "null";
+  return x.toFixed(1);
+}
+assert(show("a") === "a");
+assert(show(null) === "null");
+assert(show(3) === "3.0");
+
+// && narrows its right operand; an assignment replaces the refinement.
+fn firstChar(x: string | null): string {
+  return x && x.charAt(0);
+}
+assert(firstChar("abc") === "a");
+
+fn reassign(x: unknown): number {
+  if (typeof x === "string") {
+    x = 5;
+    return x + 1;
+  }
+  return 0;
+}
+assert(reassign("s") === 6);
+
+// `in` gives unknown the key, with an index signature for the rest.
+fn nameOf(x: unknown): string {
+  if (typeof x.name === "string") return x.name;
+  return "?";
+}
+fn hasName(x: unknown): string {
+  if ("name" in x) return "name is " + nameOf(x);
+  return "no name";
+}
+assert(hasName({ name: "tandem" }) === "name is tandem");
+assert(hasName({ other: 1 }) === "no name");
+
+// The Discord-payload pattern: a Record of unknown narrowed per field.
+const payload: Record<string, unknown> = JSON.parse("{\"name\":\"bot\",\"count\":3}");
+assert(payload.name === "bot");
+assert(payload.missing === undefined);
+if (typeof payload.count === "number") {
+  assert(payload.count + 1 === 4);
+}
+
+println("record and narrowing ok");

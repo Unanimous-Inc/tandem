@@ -53,7 +53,7 @@ bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
 make test        # 193 checks: what must work and what must fail
-make examples    # all eleven example programs
+make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 ```
@@ -101,14 +101,19 @@ let count: number = 0;        // annotations are optional
 const label: string = "items";
 let id: number | string = 7;  // unions
 let xs: number[] = [1, 2, 3]; // arrays
+let pair: [string, number] = ["a", 1]; // tuples: a fixed shape per position
 let f: (a: number) => number = n => n + 1;
 let g: fn = n => n;           // any function
 let nothing: any = null;      // opt out of checking
+const { x, y: renamed, missing = 0 } = { x: 1, y: 2 }; // object destructuring
+const [first, , third, ...rest] = xs;         // array destructuring
 ```
 
 Types: `number`, `string`, `boolean` (or `bool`), `void`, `null`, `undefined`,
-`any`, `unknown`, `T[]`, unions with `|`, function types (`fn`, or
-`(a: number) => string`), and the name of a class or interface.
+`any`, `unknown`, `T[]`, tuples `[T, U]`, unions with `|`, function types
+(`fn`, or `(a: number) => string`), `Record<K, V>` (an index signature: any key
+reads and writes `V`, and a missing key is `undefined`), and the name of a
+class or interface.
 
 Annotations are checked. The compiler proves what it can and reports those
 errors at compile time; whatever it cannot prove is checked at run time, at the
@@ -116,8 +121,43 @@ point where a value is bound: `let`/`const`, parameters, returns, assignment to
 a typed variable, assignment to a typed array element, assignment to a typed
 field, and calls through a function-typed variable.
 
-`<<` and `>>` scale by a power of two: `1 << 4` is 16. Numbers are doubles, so a
-shift is arithmetic (and `>>` floors) rather than a 32-bit bitwise operation.
+Conditions narrow what is known about a variable for the region they guard:
+inside `if (typeof x === "string")` x is a string, `x instanceof C` narrows it
+to `C`, `"key" in x` gives x that key, `x !== null` and `x != null` remove the
+nullish members, `&&` narrows its right operand, and a branch that never falls
+through (`if (!x) return;`) narrows the rest of the block.
+
+`<<`, `>>` and `>>>` are 32-bit bitwise shifts with C/JS semantics, and `&`,
+`|`, `^` and `~` are the bitwise operators. `key in obj` tests for a property
+or array index, `a ?? b` falls back when `a` is `null` or `undefined`, and
+`a?.b`, `a?.[k]`, `a?.()` short-circuit the rest of the chain. `delete obj.key`
+and `delete obj[key]` remove a property (or clear an array slot).
+
+### Regular expressions
+
+`/pattern/flags` is a regular expression literal; flags are `g`, `i`, `m`,
+`s`, `u` and `y`. It supports literals, `.`, character classes, capturing and
+named groups, alternation, anchors, word boundaries, greedy and lazy
+quantifiers, backreferences (numbered and `\k<name>`), lookahead and
+lookbehind, and Unicode property escapes such as `\p{L}`, `\p{Lu}` and
+`\p{White_Space}`. Matching is byte-oriented (exact for ASCII); property
+escapes decode whole code points. Unicode property escapes inside `[...]`,
+script properties (`\p{Script=...}`) and the `d`/`v` flags are not supported.
+
+```tandem
+const date = /^(\d{4})-(\d{2})-(\d{2})$/;
+if (date.test("2026-12-11")) {
+  const m = date.exec("2026-12-11");
+  println(m.groups[0], m.groups[1], m.groups[2]);
+}
+"a1 b2".replace(/(\w)(\d)/g, "$2$1");   // "1a 2b"
+"a-b-c".split(/-/);                     // ["a", "b", "c"]
+```
+
+A regexp has `source`, `flags`, `lastIndex`, `global`, `ignoreCase`,
+`multiline`, `dotAll`, `sticky` and `unicode`, and the methods `test`, `exec`,
+`match`, `matchAll`, `replace`, `split` and `toString`. Strings accept a
+regexp in `replace`, `replaceAll`, `split`, `match` and `matchAll`.
 
 ### Functions
 
@@ -135,11 +175,14 @@ fn greet(name: string, greeting: string = "Hello"): string { … }  // default
 fn tag(label: string, suffix?: string): string { … }              // optional
 fn total(...values: number[]): number { … }                       // rest
 total(...[1, 2, 3]);                                              // spread
+greet(greeting: "Hi", name: "Ada");                               // named arguments
 ```
 
 Function declarations are hoisted within their block, so mutual recursion
 works. A named function expression (`fn self(n) { … }`) can call itself.
-Every statement ends with `;`.
+Named arguments may follow positional ones, and a callback may declare fewer
+parameters than its function type (the extra arguments are ignored, as in
+JavaScript). Every statement ends with `;`.
 
 ### Control flow
 
@@ -151,6 +194,12 @@ while (cond) { … }
 do { … } while (cond);
 for (let i = 0; i < 10; i++) { … }
 for (const item of items) { … }      // arrays, strings and coroutines
+switch (n) {                        // no implicit fallthrough rules: cases
+  case 0: …; break;                 // fall into the next one until `break`
+  case 1:
+  case 2: …; break;
+  default: …;
+}
 break; continue;
 ```
 
@@ -259,6 +308,22 @@ const both = await Promise.all([fetchValue(1), fetchValue(2)]);
 const tick = async (ms: number) => { await delay(ms); return "done"; };
 ```
 
+Three more combinators take an array of promises and join concurrent work:
+`Promise.allSettled` waits for every input and resolves with one
+`{ status: "fulfilled", value }` or `{ status: "rejected", reason }` per
+input; `Promise.race` settles with the first input to settle; `Promise.any`
+resolves with the first fulfilment and, when everything rejects, rejects with
+an `AggregateError`-shaped object whose `errors` array holds the reasons.
+Plain values count as already fulfilled, so a list of REST calls can be
+started together and joined with whichever policy fits:
+
+```tandem
+const calls = [get("/users"), get("/orders"), get("/health")];
+const outcomes = await Promise.allSettled(calls); // every result, failures included
+const fastest = await Promise.race(calls);         // first to answer
+const firstOk = await Promise.any(calls);          // first success
+```
+
 `async fn*` declares an async generator: its body may both `await` and
 `yield`, `next()` returns a promise, and `for await` drives it (an array or
 string works there too, each step awaited):
@@ -338,6 +403,7 @@ r instanceof Shape;         // true
 interface Sized {
   size(): number;
   name: string;
+  label?: string;   // optional: an implementing class may omit it
 }
 
 class Team implements Sized { … }
@@ -389,6 +455,7 @@ type arguments as well: `class Sub extends Base<number>` and
 const point = { x: 1, y: 2 };
 point.x = 5;                 // existing properties stay typed
 const info = { name, nested: { ok: true } };  // shorthand and nesting
+const withDefaults = { ...point, z: 3 };      // spread; later keys win
 point["x"];                  // string indexing
 ```
 
@@ -598,6 +665,50 @@ once the peer closes), and `ws.ping`, `ws.close(code?, reason?)` and
 `ws.isOpen(fd)` do what their names say. `wss://` uses the same OpenSSL path
 as HTTPS, with certificate verification against the system trust store.
 
+### Filesystem
+
+`fs` is the filesystem host object. The Node-shaped calls are synchronous
+(their `*Sync` aliases are the same functions), and a descriptor layer mirrors
+C. The `*Async` forms (`fs.readFileAsync`, also `fs.promises.readFile`) return
+promises and run on the worker pool, so the event loop keeps serving while a
+file is read or written:
+
+```tandem
+const dir = fs.mkdtemp("/tmp/app-");
+fs.mkdir(dir + "/logs", { recursive: true, mode: 0o750 });
+fs.writeFile(dir + "/logs/a.log", "hello\n", 0o600);
+fs.appendFile(dir + "/logs/a.log", "world\n");
+println(fs.readFile(dir + "/logs/a.log"));
+
+const fd = fs.open(dir + "/raw.bin", fs.O_RDWR + fs.O_CREAT, 0o600);
+fs.write(fd, [0, 1, 2, 255]);
+fs.lseek(fd, 0, "set");
+println(fs.readBytes(fd, 4));
+fs.close(fd);
+
+fs.rm(dir, { recursive: true, force: true });
+```
+
+`readFile` / `writeFile` / `appendFile`, `exists` / `access`, `stat` / `lstat`,
+`readdir` (`{ withFileTypes: true }` returns `{ name, type, isFile, ... }`),
+`mkdir`, `mkdtemp`, `rmdir` / `rm` / `unlink`, `rename`, `copyFile` / `cp`,
+`realpath` / `readlink`, `symlink` / `link`, `chmod` / `chown` / `lchown`,
+`utimes` / `lutimes` and `truncate` work on whole paths; `open`, `close`,
+`read`, `readBytes`, `write`, `fstat`, `fsync`, `fdatasync`, `ftruncate`,
+`fchmod`, `fchown`, `futimes` and `lseek` work on descriptors. `statfs`,
+scatter/gather `readv` / `writev`, `glob` and `constants()` round out the
+surface, and `watch` / `watchRead` / `watchClose` expose a low-level inotify
+watcher. Constants such as `fs.O_RDONLY`, `fs.O_NOFOLLOW`, `fs.S_IRWXU`,
+`fs.R_OK` and `fs.COPYFILE_EXCL` are properties of `fs`.
+
+Errors are ordinary Tandem exceptions with a Node-style message
+(`ENOENT: No such file or directory, open '/x'`), so they work with
+`try`/`catch` and rejected promises. Paths containing a NUL byte are rejected
+before reaching the OS, descriptors are close-on-exec, recursive removal never
+follows symlinks, and default modes are `0666` for files and `0777` for
+directories so the umask still applies. `watch` / `watchFile` are not
+implemented. [`docs/filesystem.md`](docs/filesystem.md) has the full API.
+
 ### Modules
 
 Every file is a module. Anything declared at the top level can be exported,
@@ -622,9 +733,28 @@ import "./lib/geometry.tdm";                       // run it for its effects
 
 export { Vec };                                    // re-export an import
 export { area } from "./lib/geometry.tdm";         // re-export from elsewhere
+export * from "./lib/geometry.tdm";                // re-export every name
+export * as geo from "./lib/geometry.tdm";         // re-export as a namespace
 export default class App { … }
 ```
 
+```tandem
+const geo = await import("./lib/geometry.tdm");   // dynamic import
+const name = "./lib/geometry.tdm";
+const same = await import(name);                   // specifier from a value
+```
+
+- `import(expr)` evaluates to a promise of the module's namespace object,
+  an ordinary object whose properties are the module's exports. A string
+  literal is resolved and compiled in like a static import. Any other
+  expression is resolved at run time, with the same path rules, against the
+  modules that are already part of the program; an unknown module rejects
+  the promise with `Cannot find module '…'`.
+- A namespace object is created once per module and its exported `let`
+  bindings stay live: writing an exported variable updates it.
+- `export * from` forwards every named export except `default`; an explicit
+  export of the same name wins. `export * as name from` exports one
+  namespace object under `name`.
 - Paths are resolved against the importing file's directory; `.tdm` is added
   when the path has no extension.
 - Each module is compiled once and initialised once, in dependency order,
@@ -637,9 +767,21 @@ export default class App { … }
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
-`Promise`, `terminal`, `base64`, `crypto`, `memory`, `net` and `http`.
+`Promise`, `Object`, `Array`, `terminal`, `base64`, `crypto`, `memory`, `net`
+and `http`, plus the `env` object and the `argv` array. `Map` and `Set` are
+built-in classes.
 
 ```tandem
+Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
+                              // assign, fromEntries
+Array.isArray([1])            // true
+env.get("HOME")               // also env.HOME, env.has(name), env.all()
+argv                          // command-line arguments after the program name
+const m = new Map();          // get, set, has, delete, clear, keys, values,
+m.set("k", 1);                // entries, forEach, size; any value can be a key
+const s = new Set([1, 2, 2]);  // add, has, delete, clear, values, forEach, size
+Date.parse("2020-01-02T03:04:05Z")  // milliseconds since the epoch
+Date.toISOString(ms)         // "2020-01-02T03:04:05.000Z" (alias Date.iso)
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
 base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
 crypto.sha256("abc")     // hex digest; also md5, sha1, sha512, hash(algo, data)

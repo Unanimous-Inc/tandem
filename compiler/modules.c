@@ -31,8 +31,10 @@ static bool has_extension(const char *path) {
 }
 
 // A specifier is resolved against the directory of the importing file. A
-// missing ".tdm" is added. The result is the canonical path.
-static char *resolve_spec(const char *from, const char *spec, int line, int col) {
+// missing ".tdm" is added. The result is the canonical path, or NULL when
+// `required` is false and the file does not exist.
+static char *resolve_spec(const char *from, const char *spec, int line, int col,
+                          bool required) {
     char *candidate;
     if (spec[0] == '/') {
         candidate = arena_strdup(spec);
@@ -48,6 +50,7 @@ static char *resolve_spec(const char *from, const char *spec, int line, int col)
     if (!has_extension(candidate)) candidate = str_fmt("%s.tdm", candidate);
     char *canon = realpath(candidate, NULL);
     if (!canon) {
+        if (!required) return NULL;
         if (from)
             compile_error(line, col, "Cannot find module '%s' imported from %s",
                           spec, from);
@@ -68,7 +71,7 @@ Module *module_find(Program *prog, const char *canonical_path) {
 
 Module *module_load(Program *prog, const char *spec, const char *from, int line,
                     int col) {
-    char *canon = resolve_spec(from, spec, line, col);
+    char *canon = resolve_spec(from, spec, line, col, true);
     Module *m = module_find(prog, canon);
     if (m) return m;
 
@@ -92,6 +95,19 @@ Module *module_load(Program *prog, const char *spec, const char *from, int line,
     parse_module(m, &tokens);
     m->loading = false;
     return m;
+}
+
+// `import(expr)` with a literal specifier: load the module if it exists, but
+// leave the expression to reject at run time when it does not, the way a
+// dynamic import does.
+Module *module_load_optional(Program *prog, const char *spec, const char *from,
+                             int line, int col) {
+    char *canon = resolve_spec(from, spec, line, col, false);
+    if (!canon) return NULL;
+    Module *m = module_find(prog, canon);
+    if (m) return m;
+    // It exists, so the ordinary loader can report a read error properly.
+    return module_load(prog, spec, from, line, col);
 }
 
 const char *module_basename(const Module *m) {

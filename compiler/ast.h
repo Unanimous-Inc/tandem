@@ -26,6 +26,7 @@ typedef struct Param Param;
 typedef struct ImportSpec ImportSpec;
 typedef struct ExportSpec ExportSpec;
 typedef struct Program Program;
+typedef struct ExportEntry ExportEntry;
 
 VEC_DECL(NodeVec, Node *);
 VEC_DECL(SymVec, Sym *);
@@ -60,6 +61,7 @@ typedef enum {
     TY_NULL,
     TY_UNDEFINED,
     TY_ARRAY,
+    TY_TUPLE,
     TY_FN,
     TY_COROUTINE,
     TY_PROMISE,
@@ -77,6 +79,8 @@ struct Ty {
     int noptions;
     Ty **params;                 // function parameter types (NULL entries: unknown)
     int nparams;
+    Ty **elems;                  // TY_TUPLE: one type per position
+    int nelems;
     Ty *ret;
     bool gen;
     bool async;
@@ -87,6 +91,9 @@ struct Ty {
     char **objKeys;
     Ty **objVals;
     int nobj;
+    // TY_OBJECT: an index signature (`Record<string, T>`): any key reads and
+    // writes this type. A missing key is still undefined at run time.
+    Ty *index;
     // TY_PARAM: a generic type parameter. TY_CLASS / TY_INTERFACE: the type
     // arguments of a generic instantiation, e.g. Box<number>.
     TypeParam *tp;
@@ -106,12 +113,14 @@ extern Ty *T_object;
 
 void types_init(void);
 Ty *ty_array(Ty *elem);
+Ty *ty_tuple(Ty **elems, int n);
 Ty *ty_promise(Ty *of);
 Ty *ty_fn(Ty **params, int nparams, Ty *ret, bool gen, bool async);
 Ty *ty_union(Ty **options, int n);
 Ty *ty_class(ClassDecl *cls);
 Ty *ty_interface(IfaceDecl *iface);
 Ty *ty_object(char **keys, Ty **vals, int n);
+Ty *ty_record(Ty *value);
 Ty *ty_param(TypeParam *tp);
 Ty *ty_class_args(ClassDecl *cls, Ty **targs, int ntargs);
 Ty *ty_subst(Ty *t, TypeParamVec *tps, Ty **args);
@@ -124,7 +133,7 @@ const char *ty_name(Ty *t);
 
 // ---- type annotations ----------------------------------------------------
 
-typedef enum { ANN_PRIM, ANN_ARRAY, ANN_UNION, ANN_FN, ANN_NAMED } AnnKind;
+typedef enum { ANN_PRIM, ANN_ARRAY, ANN_TUPLE, ANN_UNION, ANN_FN, ANN_NAMED } AnnKind;
 
 typedef enum {
     PRIM_NUMBER,
@@ -147,6 +156,10 @@ struct TypeAnn {
             TypeAnn *of;
         } array;
         struct {
+            TypeAnn **elems;
+            int n;
+        } tuple;
+        struct {
             TypeAnn **options;
             int n;
         } uni;
@@ -160,6 +173,7 @@ struct TypeAnn {
             ClassDecl *cls;
             IfaceDecl *iface;
             TypeParam *tparam; // a generic type parameter, when it names one
+            bool record;       // the builtin `Record<K, V>`
             TypeAnnVec targs;  // type arguments of a generic class/interface
         } named;
     } as;
@@ -214,6 +228,7 @@ enum {
     A_FN = 10,
     A_CLASS = 11,
     A_INTERFACE = 12,
+    A_OBJECT = 13,
 };
 
 // ---- constants -----------------------------------------------------------
@@ -422,6 +437,7 @@ struct ClassDecl {
 struct IfaceMember {
     char *name;
     bool isMethod;
+    bool optional;
     ParamVec params;
     TypeAnn *ret; // method return type
     TypeAnn *ann; // property type
@@ -456,6 +472,9 @@ typedef enum {
     N_DO_WHILE,
     N_FOR,
     N_FOR_OF,
+    N_SWITCH,
+    N_CASE,
+    N_DESTRUCTURE,
     N_RETURN,
     N_BREAK,
     N_CONTINUE,
@@ -474,6 +493,8 @@ typedef enum {
     N_ARRAY,
     N_OBJECT,
     N_SPREAD,
+    N_REST,
+    N_NAMED_ARG,
     N_CALL,
     N_MEMBER,
     N_INDEX,
@@ -491,10 +512,13 @@ typedef enum {
     N_THIS,
     N_SUPER_CALL,
     N_INSTANCEOF,
+    N_OPT_CHAIN,
+    N_REGEX,
+    N_IMPORT_EXPR,
     N_BORROW,
 } NodeKind;
 
-typedef enum { OP_NOT, OP_NEG, OP_TYPEOF, OP_INC, OP_DEC } UnOp;
+typedef enum { OP_NOT, OP_NEG, OP_TYPEOF, OP_INC, OP_DEC, OP_BNOT, OP_DELETE } UnOp;
 
 typedef enum {
     OP_ADD,
@@ -512,6 +536,14 @@ typedef enum {
     OP_SNE,
     OP_AND,
     OP_OR,
+    OP_NULLISH,
+    OP_BAND,
+    OP_BOR,
+    OP_BXOR,
+    OP_SHL,
+    OP_SHR,
+    OP_USHR,
+    OP_IN,
     OP_ASSIGN,
 } BinOp;
 
@@ -598,6 +630,19 @@ struct Node {
             Sym *sym;
         } forOf;
         struct {
+            Node *disc;
+            NodeVec cases; // N_CASE clauses, in source order
+        } switchStmt;
+        // Desugared destructuring declaration: the items are ordinary
+        // declarations, emitted in order and sharing the enclosing scope.
+        struct {
+            NodeVec items;
+        } destructure;
+        struct {
+            Node *test;    // NULL for `default`
+            NodeVec body;
+        } caseClause;
+        struct {
             Node *arg;
         } ret;
         struct {
@@ -636,6 +681,21 @@ struct Node {
         struct {
             Node *arg;
         } spread;
+        // `f(name: value)`: rewritten to a positional argument once the
+        // callee's parameter names are known.
+        struct {
+            char *name;
+            Node *value;
+        } namedArg;
+        // The `...rest` of a destructuring pattern. For an object, `keys` are
+        // the names already taken by earlier entries; for an array, `from` is
+        // the first index left.
+        struct {
+            Node *source;
+            bool object;
+            int from;
+            StrVec keys;
+        } rest;
         // N_OBJECT: an object literal. keys[i] names values[i]; keys are
         // unique after analysis (a later duplicate wins).
         struct {
@@ -650,6 +710,7 @@ struct Node {
             int methodId;     // builtin method id, 0 when none
             int builtinId;    // builtin function id, 0 when none
             bool methodSelf;  // `target` is a class method: its receiver is callee->object
+            bool optional;    // `fn?.()`
         } call;
         struct {
             Node *object;
@@ -660,10 +721,13 @@ struct Node {
             int fieldIndex;  // MK_FIELD, MK_STATIC_FIELD
             FnNode *fn;      // MK_METHOD, MK_STATIC_METHOD, MK_GETTER, MK_SETTER
             ClassDecl *owner;
+            bool optional;   // `obj?.prop`
+            bool mayBeMissing; // optional interface member: absent reads undefined
         } member;
         struct {
             Node *object;
             Node *index;
+            bool optional;   // `obj?.[index]`
         } index;
         struct {
             UnOp op;
@@ -736,6 +800,17 @@ struct Node {
             Node *expr;
             bool mutable;
         } borrow;
+        struct {
+            Node *expr; // the whole postfix chain, containing `?.` accesses
+        } optChain;
+        struct {
+            char *pattern;
+            char *flags;
+        } regex;
+        struct {
+            Node *spec;    // the specifier expression
+            Module *target; // set when the specifier is a string literal
+        } importExpr;
     } as;
 };
 
@@ -772,9 +847,21 @@ struct ExportSpec {
     Sym *sym;
     Module *from; // for `export { x } from "./m.tdm"`
     bool resolving; // guards against a cycle of re-exports
+    bool wildcard;  // `export * from "./m.tdm"`
+    bool namespace; // `export * as name from "./m.tdm"`
     int line;
     int col;
 };
+
+// One name a module exposes through its namespace object, after wildcard
+// re-exports have been flattened. `sym` may be a SYM_MODULE, which means the
+// value is another module's namespace object.
+struct ExportEntry {
+    char *name;
+    Sym *sym;
+};
+
+VEC_DECL(ExportEntryVec, ExportEntry);
 
 struct Module {
     char *path; // canonical path
@@ -783,6 +870,7 @@ struct Module {
     NodeVec body;
     ImportVec imports;
     ExportVec exports;
+    ExportEntryVec nsExports; // the flattened namespace object contents
     Sym *defaultSym;
     Scope *scope;
     int id;
@@ -824,6 +912,7 @@ typedef enum {
     TOK_TPL_EXPR_START,
     TOK_TPL_EXPR_END,
     TOK_TPL_END,
+    TOK_REGEX,
     TOK_EOF,
 } TokType;
 
@@ -843,6 +932,8 @@ void parse_module(Module *mod, const TokenVec *tokens);
 
 Module *module_load(Program *prog, const char *path, const char *importedFrom,
                     int line, int col);
+Module *module_load_optional(Program *prog, const char *path,
+                             const char *importedFrom, int line, int col);
 Module *module_find(Program *prog, const char *canonical_path);
 
 typedef struct {

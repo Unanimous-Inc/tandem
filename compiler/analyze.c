@@ -56,6 +56,7 @@ typedef struct {
     int nextId;
     FnVec fnStack;
     int loopDepth;
+    int switchDepth;
     int stmtIdx;
     Module *mod;
     ClassDecl *cls; // the class whose member is being resolved, if any
@@ -109,11 +110,13 @@ static void declare_builtins(Resolver *R, Scope *root) {
     static const char *const HOST_NAMES[] = {"Math", "JSON", "Date", "Promise",
                                              "terminal", "base64", "crypto",
                                              "memory", "net", "http", "ws",
-                                             "h2", NULL};
+                                             "h2", "fs", "os", "Object", "Array",
+                                             "env", "argv", "Map", "Set", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
         Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
         s->hostName = arena_strdup(HOST_NAMES[i]);
-        s->ty = T_object;
+        // `argv` is a real array; `env` reads like an object of strings.
+        s->ty = strcmp(HOST_NAMES[i], "argv") == 0 ? ty_array(T_string) : T_object;
         s->isConst = true;
     }
 }
@@ -131,7 +134,30 @@ static Sym *export_sym(Resolver *R, Module *m, const char *name) {
             break;
         }
     }
-    if (!spec) return NULL;
+    if (!spec) {
+        // `export * from "./m"`: anything the source module exports is
+        // re-exported unless a local export already claims the name.
+        for (int i = 0; i < m->exports.len; i++) {
+            ExportSpec *star = m->exports.data[i];
+            if (!star->wildcard || !star->from || star->resolving) continue;
+            if (strcmp(name, "default") == 0) continue;
+            star->resolving = true;
+            Sym *s = export_sym(R, star->from, name);
+            star->resolving = false;
+            if (s) return s;
+        }
+        return NULL;
+    }
+    if (spec->namespace) {
+        if (!spec->sym) {
+            Sym *s = sym_new(R, spec->name, SYM_MODULE, NULL, -1, m->scope);
+            s->module = spec->from;
+            s->ty = T_object;
+            s->isConst = true;
+            spec->sym = s;
+        }
+        return spec->sym;
+    }
     if (spec->sym) return spec->sym;
     if (spec->resolving) return NULL;
     spec->resolving = true;
@@ -263,7 +289,9 @@ static void declare_module(Resolver *R, Module *m) {
 static void link_module(Resolver *R, Module *m) {
     for (int i = 0; i < m->exports.len; i++) {
         ExportSpec *spec = m->exports.data[i];
+        if (spec->wildcard) continue;
         for (int j = 0; j < i; j++) {
+            if (m->exports.data[j]->wildcard) continue;
             if (strcmp(m->exports.data[j]->name, spec->name) == 0)
                 compile_error(spec->line, spec->col, "'%s' is exported more than once",
                               spec->name);
@@ -310,6 +338,7 @@ static void link_module(Resolver *R, Module *m) {
     }
     for (int i = 0; i < m->exports.len; i++) {
         ExportSpec *spec = m->exports.data[i];
+        if (spec->wildcard) continue;
         Sym *s = export_sym(R, m, spec->name);
         if (!s) {
             if (spec->from)
@@ -324,8 +353,47 @@ static void link_module(Resolver *R, Module *m) {
     }
 }
 
-// ---- class hierarchies ---------------------------------------------------
+// Flattens a module's exports, wildcard re-exports included, into the list of
+// names its namespace object exposes. A module reached twice through a cycle
+// contributes once.
+static bool ns_export_named(ExportEntryVec *out, const char *name) {
+    for (int i = 0; i < out->len; i++)
+        if (strcmp(out->data[i].name, name) == 0) return true;
+    return false;
+}
 
+static void collect_ns_exports(Resolver *R, Module *m, ExportEntryVec *out,
+                               ModuleVec *stack) {
+    for (int i = 0; i < stack->len; i++)
+        if (stack->data[i] == m) return;
+    vec_push(*stack, m);
+    for (int i = 0; i < m->exports.len; i++) {
+        ExportSpec *spec = m->exports.data[i];
+        if (spec->wildcard || ns_export_named(out, spec->name)) continue;
+        Sym *s = export_sym(R, m, spec->name);
+        if (s) {
+            ExportEntry entry = {spec->name, s};
+            vec_push(*out, entry);
+        }
+    }
+    for (int i = 0; i < m->exports.len; i++) {
+        ExportSpec *spec = m->exports.data[i];
+        if (!spec->wildcard || !spec->from) continue;
+        int before = out->len;
+        collect_ns_exports(R, spec->from, out, stack);
+        // A wildcard re-export does not forward `default`.
+        for (int j = before; j < out->len; j++) {
+            if (strcmp(out->data[j].name, "default") == 0) {
+                for (int k = j; k + 1 < out->len; k++) out->data[k] = out->data[k + 1];
+                out->len--;
+                j--;
+            }
+        }
+    }
+    stack->len--;
+}
+
+// ---- class hierarchies ---------------------------------------------------
 static Sym *lookup_type_name(Resolver *R, Scope *scope, const char *qname, int line, int col) {
     const char *dot = strrchr(qname, '.');
     Sym *s = NULL;
@@ -462,6 +530,10 @@ static void resolve_name_ref(Resolver *R, Sym *sym, Scope *scope, bool is_callee
     if (is_callee) sym->callSites++;
     else sym->escapes = true;
 
+    // A namespace is not stored anywhere: using it as a value calls the module's
+    // namespace constructor.
+    if (sym->kind == SYM_MODULE) return;
+
     if (sym->scope->kind == SCOPE_MODULE) {
         if (R->cls) {
             sym->needsGlobal = true;
@@ -488,6 +560,10 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
         case ANN_ARRAY:
             resolve_ann(R, ann->as.array.of, scope);
             return;
+        case ANN_TUPLE:
+            for (int i = 0; i < ann->as.tuple.n; i++)
+                resolve_ann(R, ann->as.tuple.elems[i], scope);
+            return;
         case ANN_UNION:
             for (int i = 0; i < ann->as.uni.n; i++)
                 resolve_ann(R, ann->as.uni.options[i], scope);
@@ -499,7 +575,7 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
             return;
         case ANN_NAMED: {
             if (ann->as.named.tparam) return;
-            if (ann->as.named.cls || ann->as.named.iface) {
+            if (ann->as.named.cls || ann->as.named.iface || ann->as.named.record) {
                 for (int i = 0; i < ann->as.named.targs.len; i++)
                     resolve_ann(R, ann->as.named.targs.data[i], scope);
                 return;
@@ -511,6 +587,35 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
                         resolve_ann(R, ann->as.named.targs.data[k], scope);
                     return;
                 }
+            }
+            // `Record<K, V>` is the builtin index-signature type, unless the
+            // program declares its own class or interface by that name.
+            if (strcmp(ann->as.named.name, "Record") == 0 &&
+                !scope_lookup(scope, "Record")) {
+                if (ann->as.named.targs.len != 2)
+                    compile_error(ann->line, ann->col,
+                                  "'Record' expects 2 type arguments but got %d",
+                                  ann->as.named.targs.len);
+                ann->as.named.record = true;
+                for (int i = 0; i < ann->as.named.targs.len; i++)
+                    resolve_ann(R, ann->as.named.targs.data[i], scope);
+                Ty *key = ann_to_ty(ann->as.named.targs.data[0]);
+                bool key_ok = key->k == TY_STRING || key->k == TY_NUMBER ||
+                              key->k == TY_PARAM || key->k == TY_UNKNOWN;
+                if (key->k == TY_UNION) {
+                    key_ok = true;
+                    for (int i = 0; i < key->noptions; i++) {
+                        TyKind k = key->options[i]->k;
+                        if (k != TY_STRING && k != TY_NUMBER && k != TY_PARAM &&
+                            k != TY_UNKNOWN)
+                            key_ok = false;
+                    }
+                }
+                if (!key_ok)
+                    compile_error(ann->line, ann->col,
+                                  "Record keys must be strings or numbers, not %s",
+                                  ty_name(key));
+                return;
             }
             Sym *s = lookup_type_name(R, scope, ann->as.named.name, ann->line, ann->col);
             if (s->kind == SYM_CLASS) ann->as.named.cls = s->cls;
@@ -542,6 +647,16 @@ static void resolve_stmts(Resolver *R, NodeVec *body, Scope *scope, bool declare
                     sym_add(R, st->as.decl.name,
                             st->as.decl.isConst ? SYM_CONST : SYM_LET, st->as.decl.ann,
                             idx, scope, st->line, st->col);
+            } else if (st->kind == N_DESTRUCTURE) {
+                for (int k = 0; k < st->as.destructure.items.len; k++) {
+                    Node *item = st->as.destructure.items.data[k];
+                    if (item->kind != N_DECL || item->as.decl.sym) continue;
+                    item->as.decl.sym =
+                        sym_add(R, item->as.decl.name,
+                                item->as.decl.isConst ? SYM_CONST : SYM_LET,
+                                item->as.decl.ann, idx, scope, item->line,
+                                item->col);
+                }
             } else if (st->kind == N_CLASS_DECL) {
                 // A class inside a block: block-scoped like a let, but the
                 // class object lives in a global cell, exactly as a top-level
@@ -618,6 +733,19 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             resolve_ann(R, st->as.decl.ann, scope);
             if (st->as.decl.init) resolve_expr(R, st->as.decl.init, scope, false);
             return;
+        case N_DESTRUCTURE:
+            for (int i = 0; i < st->as.destructure.items.len; i++) {
+                Node *item = st->as.destructure.items.data[i];
+                // In a for initializer there was no declaration pre-pass.
+                if (item->kind == N_DECL && !item->as.decl.sym)
+                    item->as.decl.sym =
+                        sym_add(R, item->as.decl.name,
+                                item->as.decl.isConst ? SYM_CONST : SYM_LET,
+                                item->as.decl.ann, R->stmtIdx, scope, item->line,
+                                item->col);
+                resolve_stmt(R, item, scope, true);
+            }
+            return;
         case N_IF:
             resolve_expr(R, st->as.ifs.cond, scope, false);
             resolve_stmt(R, st->as.ifs.then, scope, false);
@@ -676,6 +804,19 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             R->loopDepth--;
             return;
         }
+        case N_SWITCH: {
+            resolve_expr(R, st->as.switchStmt.disc, scope, false);
+            Scope *inner = scope_new(scope, scope->fn, SCOPE_BLOCK);
+            R->switchDepth++;
+            for (int i = 0; i < st->as.switchStmt.cases.len; i++) {
+                Node *clause = st->as.switchStmt.cases.data[i];
+                if (clause->as.caseClause.test)
+                    resolve_expr(R, clause->as.caseClause.test, inner, false);
+                resolve_stmts(R, &clause->as.caseClause.body, inner, false);
+            }
+            R->switchDepth--;
+            return;
+        }
         case N_RETURN:
             if (R->fnStack.len == 0)
                 compile_error(st->line, st->col,
@@ -702,7 +843,7 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             return;
         }
         case N_BREAK:
-            if (R->loopDepth == 0)
+            if (R->loopDepth == 0 && R->switchDepth == 0)
                 compile_error(st->line, st->col, "'break' is only allowed inside a loop");
             return;
         case N_CONTINUE:
@@ -990,6 +1131,7 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
         case N_BOOL:
         case N_NULL:
         case N_UNDEF:
+        case N_REGEX:
             return;
         case N_NAME: {
             Sym *sym = scope_lookup(scope, e->as.name.value);
@@ -1021,8 +1163,20 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
         case N_SPREAD:
             resolve_expr(R, e->as.spread.arg, scope, false);
             return;
+        case N_NAMED_ARG:
+            resolve_expr(R, e->as.namedArg.value, scope, false);
+            return;
+        case N_REST:
+            resolve_expr(R, e->as.rest.source, scope, false);
+            return;
         case N_BORROW:
             resolve_expr(R, e->as.borrow.expr, scope, false);
+            return;
+        case N_OPT_CHAIN:
+            resolve_expr(R, e->as.optChain.expr, scope, false);
+            return;
+        case N_IMPORT_EXPR:
+            resolve_expr(R, e->as.importExpr.spec, scope, false);
             return;
         case N_FN:
             resolve_fn(R, e->as.fnExpr.fn, scope);
@@ -1199,6 +1353,20 @@ static void resolve_all(Resolver *R) {
     declare_builtins(R, prog->root);
     for (int i = 0; i < prog->modules.len; i++) declare_module(R, prog->modules.data[i]);
     for (int i = 0; i < prog->modules.len; i++) link_module(R, prog->modules.data[i]);
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        ExportEntryVec out = {NULL, 0, 0};
+        ModuleVec stack = {NULL, 0, 0};
+        collect_ns_exports(R, m, &out, &stack);
+        m->nsExports = out;
+        // The namespace constructor is a separate function, so every value it
+        // reads has to live in a global cell rather than in a local of the
+        // module's initialiser.
+        for (int j = 0; j < out.len; j++) {
+            Sym *s = out.data[j].sym;
+            if (s->kind != SYM_MODULE) s->needsGlobal = true;
+        }
+    }
     resolve_hierarchy(R);
     for (int i = 0; i < prog->modules.len; i++) {
         Module *m = prog->modules.data[i];
@@ -1232,6 +1400,15 @@ typedef struct {
     bool hasReturn;
 } FnCtx;
 
+// A type a variable is known to have in the current flow region, from a
+// condition such as `typeof x === "string"`. Inner entries shadow outer ones.
+typedef struct {
+    Sym *sym;
+    Ty *ty;
+} Narrow;
+
+VEC_DECL(NarrowVec, Narrow);
+
 typedef struct {
     Program *prog;
     AnnTable anns;
@@ -1244,6 +1421,7 @@ typedef struct {
     int ctxCap;
     Module *mod;
     bool hasThrow; // the program uses throw/try (or await): emit call checks
+    NarrowVec narrows; // flow-sensitive refinements of variable types
 } Analyzer;
 
 static Node *analyze_expr(Analyzer *A, Node *e);
@@ -1254,6 +1432,9 @@ static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int
                    int col);
 static ConstValue *const_of(Node *e);
 static bool truthy_const(ConstValue *c);
+// Records what `cond` proves about the variables it tests, for the region
+// that follows (positive: the condition held, negative: it did not).
+static void narrow_cond(Analyzer *A, Node *cond, bool positive);
 
 static char *arity_message(const char *label, int min, int max, int got) {
     if (got < min)
@@ -1411,6 +1592,7 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst
     for (int i = 0; i < iface->members.len; i++) {
         IfaceMember *want = iface->members.data[i];
         Member m = class_find_member(c, want->name, false, false);
+        if (want->optional && m.kind == MEM_NONE) continue;
         Access acc = m.field ? m.field->access
                              : (m.fn ? m.fn->access : ACCESS_PUBLIC);
         if (acc != ACCESS_PUBLIC)
@@ -1591,6 +1773,11 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
         return;
     }
 
+    // A nested function may run long after the branch that created it, so
+    // refinements of the enclosing flow do not hold inside its body.
+    int narrow_mark = A->narrows.len;
+    A->narrows.len = 0;
+
     Sym *bound = fn->isDecl ? fn->sym : fn->boundSym;
     bool escapes = bound ? (bound->escapes || bound->dynamicCall) : true;
     info->escapes = escapes;
@@ -1674,6 +1861,7 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
     block->as.block.items = body;
     fn->body = block;
     fn->t = fn_type(fn);
+    A->narrows.len = narrow_mark;
     g_err_file = saved_file;
 }
 
@@ -1727,6 +1915,13 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
         case N_DECL:
             return stmt_result(analyze_decl(A, st), true);
 
+        case N_DESTRUCTURE:
+            for (int i = 0; i < st->as.destructure.items.len; i++) {
+                Node *item = st->as.destructure.items.data[i];
+                st->as.destructure.items.data[i] = analyze_decl(A, item);
+            }
+            return stmt_result(st, true);
+
         case N_FN_DECL:
         case N_CLASS_DECL:
         case N_IFACE_DECL:
@@ -1746,9 +1941,20 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
                 vec_push(items, res.node);
                 return stmt_result(new_block(A, items, st->line, st->col), res.completes);
             }
+            int mark = A->narrows.len;
+            narrow_cond(A, cond, true);
             StmtResult then = analyze_stmt(A, st->as.ifs.then);
+            A->narrows.len = mark;
+            narrow_cond(A, cond, false);
             StmtResult els = {NULL, true};
             if (st->as.ifs.els) els = analyze_stmt(A, st->as.ifs.els);
+            A->narrows.len = mark;
+            // A branch that never falls through leaves its negation true for
+            // the rest of the block: `if (!x) return;` narrows x afterwards.
+            if (!then.completes && els.completes)
+                narrow_cond(A, cond, false);
+            else if (then.completes && !els.completes)
+                narrow_cond(A, cond, true);
             st->as.ifs.then = then.node ? then.node : empty_stmt(A, st->line, st->col);
             st->as.ifs.els = els.node;
             return stmt_result(st, then.completes || els.completes);
@@ -1759,7 +1965,10 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
             st->as.whileLoop.cond = cond;
             ConstValue *known = const_of(cond);
             if (known && !truthy_const(known)) return stmt_result(NULL, true);
+            int mark = A->narrows.len;
+            narrow_cond(A, cond, true);
             StmtResult body = analyze_stmt(A, st->as.whileLoop.body);
+            A->narrows.len = mark;
             st->as.whileLoop.body =
                 body.node ? body.node : empty_stmt(A, st->line, st->col);
             return stmt_result(st, true);
@@ -1786,9 +1995,12 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
             Node *cond = st->as.forLoop.cond ? analyze_expr(A, st->as.forLoop.cond) : NULL;
             ConstValue *known = cond ? const_of(cond) : NULL;
             if (known && !truthy_const(known)) return stmt_result(init, true);
+            int mark = A->narrows.len;
+            if (cond) narrow_cond(A, cond, true);
             Node *update =
                 st->as.forLoop.update ? analyze_expr(A, st->as.forLoop.update) : NULL;
             StmtResult body = analyze_stmt(A, st->as.forLoop.body);
+            A->narrows.len = mark;
             st->as.forLoop.init = init;
             st->as.forLoop.cond = cond;
             st->as.forLoop.update = update;
@@ -1805,10 +2017,30 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
                               ? T_string
                               : (iter->t && iter->t->k == TY_ARRAY && iter->t->elem
                                      ? iter->t->elem
-                                     : T_unknown);
+                                     : (iter->t && iter->t->k == TY_TUPLE
+                                            ? ty_union(iter->t->elems,
+                                                       iter->t->nelems)
+                                            : T_unknown));
             vec_push(sym->writes, item_ty);
             StmtResult body = analyze_stmt(A, st->as.forOf.body);
             st->as.forOf.body = body.node ? body.node : empty_stmt(A, st->line, st->col);
+            return stmt_result(st, true);
+        }
+
+        case N_SWITCH: {
+            st->as.switchStmt.disc = analyze_expr(A, st->as.switchStmt.disc);
+            for (int i = 0; i < st->as.switchStmt.cases.len; i++) {
+                Node *clause = st->as.switchStmt.cases.data[i];
+                if (clause->as.caseClause.test)
+                    clause->as.caseClause.test =
+                        analyze_expr(A, clause->as.caseClause.test);
+                for (int k = 0; k < clause->as.caseClause.body.len; k++) {
+                    StmtResult r =
+                        analyze_stmt(A, clause->as.caseClause.body.data[k]);
+                    clause->as.caseClause.body.data[k] =
+                        r.node ? r.node : empty_stmt(A, st->line, st->col);
+                }
+            }
             return stmt_result(st, true);
         }
 
@@ -1883,6 +2115,7 @@ static StmtResult analyze_stmt(Analyzer *A, Node *st) {
 }
 
 static StmtsResult analyze_stmts(Analyzer *A, NodeVec *body) {
+    int narrow_mark = A->narrows.len;
     for (int i = 0; i < body->len; i++) {
         Node *st = body->data[i];
         if (st->kind == N_FN_DECL) analyze_fn(A, st->as.fnDecl.fn);
@@ -1906,6 +2139,7 @@ static StmtsResult analyze_stmts(Analyzer *A, NodeVec *body) {
             completes = false;
         }
     }
+    A->narrows.len = narrow_mark;
     StmtsResult r = {out, completes};
     return r;
 }
@@ -2056,6 +2290,16 @@ static bool const_same(ConstValue *a, ConstValue *b) {
     return false;
 }
 
+// JavaScript's ToUint32/ToInt32 for bitwise operators.
+static uint32_t js_uint32(double d) {
+    if (!isfinite(d) || d == 0) return 0;
+    double t = trunc(d);
+    double m = fmod(t, 4294967296.0);
+    if (m < 0) m += 4294967296.0;
+    return (uint32_t)m;
+}
+static int32_t js_int32(double d) { return (int32_t)js_uint32(d); }
+
 static Node *fold_binary(Analyzer *A, BinOp op, Node *left, Node *right, int line,
                          int col) {
     ConstValue *l = const_of(left);
@@ -2098,6 +2342,24 @@ static Node *fold_binary(Analyzer *A, BinOp op, Node *left, Node *right, int lin
                          : op == OP_DIV ? l->num / r->num
                                         : fmod(l->num, r->num);
             break;
+        case OP_BAND:
+        case OP_BOR:
+        case OP_BXOR:
+        case OP_SHL:
+        case OP_SHR:
+        case OP_USHR: {
+            if (!both_num) return NULL;
+            int32_t a = js_int32(l->num);
+            uint32_t shift = js_uint32(r->num) & 31u;
+            value = const_value(CV_NUM);
+            if (op == OP_BAND) value->num = (double)(a & js_int32(r->num));
+            else if (op == OP_BOR) value->num = (double)(a | js_int32(r->num));
+            else if (op == OP_BXOR) value->num = (double)(a ^ js_int32(r->num));
+            else if (op == OP_SHL) value->num = (double)(int32_t)((uint32_t)a << shift);
+            else if (op == OP_SHR) value->num = (double)(a >> shift);
+            else value->num = (double)((uint32_t)a >> shift);
+            break;
+        }
         case OP_LT:
         case OP_GT:
         case OP_LE:
@@ -2168,6 +2430,12 @@ static Node *fold_unary(Analyzer *A, UnOp op, Node *arg, int line, int col) {
             value->num = -c->num;
             return literal_node(A, value, line, col);
         }
+        case OP_BNOT: {
+            if (c->k != CV_NUM) return NULL;
+            ConstValue *value = const_value(CV_NUM);
+            value->num = (double)(~js_int32(c->num));
+            return literal_node(A, value, line, col);
+        }
         case OP_TYPEOF: {
             ConstValue *value = const_value(CV_STR);
             const char *name = c->k == CV_NUM     ? "number"
@@ -2194,7 +2462,15 @@ static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
         case OP_MUL:
         case OP_DIV:
         case OP_MOD:
+        case OP_BAND:
+        case OP_BOR:
+        case OP_BXOR:
+        case OP_SHL:
+        case OP_SHR:
+        case OP_USHR:
             return T_number;
+        case OP_IN:
+            return T_boolean;
         default:
             return T_boolean;
     }
@@ -2229,7 +2505,9 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
     Ty *rt = right->t ? right->t : T_unknown;
     TypeAnn *number_ann = ann_prim(PRIM_NUMBER);
     TypeAnn *string_ann = ann_prim(PRIM_STRING);
-    if (op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD) {
+    if (op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
+        op == OP_BAND || op == OP_BOR || op == OP_BXOR || op == OP_SHL ||
+        op == OP_SHR || op == OP_USHR) {
         Node *nodes[2] = {left, right};
         Ty *types[2] = {lt, rt};
         for (int i = 0; i < 2; i++) {
@@ -2340,13 +2618,315 @@ static Ty *subst_iface_member(Ty *recv, IfaceDecl *iface, Ty *member) {
     return ty_subst(member, &iface->tparams, recv->targs);
 }
 
+// Remove null and undefined from a type; `a?.b` only reads b when a is
+// neither.
+static Ty *strip_nullish(Ty *t) {
+    if (!t) return T_unknown;
+    if (t->k == TY_NULL || t->k == TY_UNDEFINED) return T_never;
+    if (t->k != TY_UNION) return t;
+    Ty **opts = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)t->noptions);
+    int n = 0;
+    for (int i = 0; i < t->noptions; i++) {
+        Ty *o = t->options[i];
+        if (o->k == TY_NULL || o->k == TY_UNDEFINED) continue;
+        opts[n++] = o;
+    }
+    if (n == 0) return T_never;
+    if (n == 1) return opts[0];
+    return ty_union(opts, n);
+}
+
+// ---- narrowing -----------------------------------------------------------
+//
+// A condition proves things about the variables it tests: inside
+// `if (typeof x === "string")` x is a string. Refinements live on a stack
+// scoped like a block. A branch pushes them and pops back to the mark taken
+// on entry; a statement that only completes on one path (`if (!x) return;`)
+// leaves its refinement behind for the rest of the block.
+
+static Ty *narrow_lookup(Analyzer *A, Sym *sym) {
+    for (int i = A->narrows.len - 1; i >= 0; i--) {
+        if (A->narrows.data[i].sym == sym) return A->narrows.data[i].ty;
+    }
+    return NULL;
+}
+
+static Ty *narrow_current(Analyzer *A, Sym *sym) {
+    Ty *t = narrow_lookup(A, sym);
+    return t ? t : sym->ty;
+}
+
+static void narrow_set(Analyzer *A, Sym *sym, Ty *ty) {
+    Narrow n = {sym, ty ? ty : T_unknown};
+    vec_push(A->narrows, n);
+}
+
+// Could a value be both a `t` and a `want`? A cheap kind test: unknown on
+// either side proves nothing.
+static bool ty_may_be(Ty *t, Ty *want) {
+    if (!t || !want) return true;
+    if (t->k == TY_UNKNOWN || t->k == TY_PARAM || want->k == TY_UNKNOWN ||
+        want->k == TY_PARAM || t->k == TY_NEVER)
+        return true;
+    if (t->k == TY_UNION) {
+        for (int i = 0; i < t->noptions; i++)
+            if (ty_may_be(t->options[i], want)) return true;
+        return false;
+    }
+    if (want->k == TY_UNION) {
+        for (int i = 0; i < want->noptions; i++)
+            if (ty_may_be(t, want->options[i])) return true;
+        return false;
+    }
+    if (t->k == want->k) return true;
+    bool t_obj = t->k == TY_OBJECT || t->k == TY_CLASS || t->k == TY_INTERFACE ||
+                 t->k == TY_ARRAY || t->k == TY_TUPLE;
+    bool w_obj = want->k == TY_OBJECT || want->k == TY_CLASS ||
+                 want->k == TY_INTERFACE || want->k == TY_ARRAY ||
+                 want->k == TY_TUPLE;
+    return t_obj && w_obj;
+}
+
+// The type `cur` has when `want` is known to hold.
+static Ty *ty_narrow_to(Ty *cur, Ty *want) {
+    if (!cur) return want;
+    if (!want) return cur;
+    if (cur->k == TY_UNKNOWN || cur->k == TY_PARAM || cur->k == TY_NEVER) return want;
+    if (cur->k == TY_UNION) {
+        Ty **opts = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)cur->noptions);
+        int n = 0;
+        for (int i = 0; i < cur->noptions; i++) {
+            Ty *o = cur->options[i];
+            if (!ty_may_be(o, want)) continue;
+            opts[n++] = ty_narrow_to(o, want);
+        }
+        if (n == 0) return cur; // impossible branch: keep the code analyzable
+        return ty_union(opts, n);
+    }
+    if (!ty_may_be(cur, want)) return cur;
+    if (cur->k == want->k) {
+        // instanceof can refine a base class to the class actually tested.
+        if (cur->k == TY_CLASS && want->k == TY_CLASS &&
+            class_is_subclass(want->cls, cur->cls))
+            return want;
+        return cur;
+    }
+    if (want->k == TY_CLASS && (cur->k == TY_OBJECT || cur->k == TY_INTERFACE))
+        return want;
+    if (want->k == TY_OBJECT &&
+        (cur->k == TY_CLASS || cur->k == TY_INTERFACE || cur->k == TY_ARRAY ||
+         cur->k == TY_TUPLE))
+        return cur;
+    if (want->k == TY_FN && cur->k == TY_OBJECT) return want;
+    return cur;
+}
+
+// The type `cur` has when `want` is known not to hold. Only unions lose
+// members; anything else stays as it is.
+static Ty *ty_exclude(Ty *cur, Ty *want) {
+    if (!cur || !want) return cur;
+    if (cur->k == TY_UNKNOWN || cur->k == TY_PARAM) return cur;
+    if (cur->k == TY_UNION) {
+        Ty **opts = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)cur->noptions);
+        int n = 0;
+        for (int i = 0; i < cur->noptions; i++) {
+            Ty *o = cur->options[i];
+            if (o->k != TY_UNKNOWN && o->k != TY_PARAM && ty_is_subtype(o, want))
+                continue;
+            opts[n++] = o;
+        }
+        if (n == 0 || n == cur->noptions) return cur;
+        return ty_union(opts, n);
+    }
+    return cur;
+}
+
+// The type `cur` has when it is truthy: null and undefined are impossible.
+static Ty *ty_truthy(Ty *cur) {
+    if (!cur || cur->k == TY_UNKNOWN) return cur;
+    Ty *out = strip_nullish(cur);
+    return out->k == TY_NEVER ? cur : out;
+}
+
+static Ty *ty_nullish(void) {
+    Ty *options[2] = {T_null, T_undefined};
+    return ty_union(options, 2);
+}
+
+// The type `cur` has when `key in cur` holds: an object with at least that
+// key, and an index signature for the rest (one key says nothing about the
+// others).
+static Ty *ty_with_key(Ty *cur, const char *key) {
+    if (!cur) cur = T_unknown;
+    if (cur->k == TY_UNKNOWN || cur->k == TY_PARAM) {
+        char **keys = (char **)arena_alloc(sizeof(char *));
+        Ty **vals = (Ty **)arena_alloc(sizeof(Ty *));
+        keys[0] = arena_strdup(key);
+        vals[0] = T_unknown;
+        Ty *o = ty_object(keys, vals, 1);
+        o->index = T_unknown;
+        return o;
+    }
+    if (cur->k == TY_OBJECT) {
+        Ty *o = ty_object(cur->objKeys, cur->objVals, cur->nobj);
+        o->index = cur->index ? cur->index : T_unknown;
+        return o;
+    }
+    if (cur->k == TY_UNION) {
+        Ty **opts = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)cur->noptions);
+        int n = 0;
+        for (int i = 0; i < cur->noptions; i++) {
+            Ty *o = cur->options[i];
+            if (o->k != TY_OBJECT && o->k != TY_UNKNOWN && o->k != TY_PARAM) continue;
+            opts[n++] = ty_with_key(o, key);
+        }
+        if (n == 0) return cur;
+        return ty_union(opts, n);
+    }
+    return cur;
+}
+
+static bool narrowable(Sym *sym) {
+    return sym && (sym->kind == SYM_LET || sym->kind == SYM_CONST ||
+                   sym->kind == SYM_PARAM || sym->kind == SYM_FOR_VAR ||
+                   sym->kind == SYM_FOR_OF_VAR);
+}
+
+static void narrow_name(Analyzer *A, Node *target, Ty *want, bool positive) {
+    if (!target || target->kind != N_NAME || !target->as.name.sym) return;
+    Sym *sym = target->as.name.sym;
+    if (!narrowable(sym)) return;
+    Ty *cur = narrow_current(A, sym);
+    if (!cur) cur = T_unknown;
+    Ty *next = positive ? ty_narrow_to(cur, want) : ty_exclude(cur, want);
+    if (next && !ty_same(next, cur)) narrow_set(A, sym, next);
+}
+
+static Ty *typeof_type(const char *name) {
+    if (strcmp(name, "string") == 0) return T_string;
+    if (strcmp(name, "number") == 0) return T_number;
+    if (strcmp(name, "boolean") == 0) return T_boolean;
+    if (strcmp(name, "undefined") == 0) return T_undefined;
+    if (strcmp(name, "object") == 0) return T_object;
+    if (strcmp(name, "function") == 0) return ty_fn(NULL, 0, T_unknown, false, false);
+    return NULL;
+}
+
+static Node *typeof_operand(Node *e) {
+    if (!e || e->kind != N_UNARY || e->as.unary.op != OP_TYPEOF) return NULL;
+    return e->as.unary.arg;
+}
+
+static void narrow_cond(Analyzer *A, Node *cond, bool positive) {
+    if (!cond) return;
+    switch (cond->kind) {
+        case N_UNARY:
+            if (cond->as.unary.op == OP_NOT)
+                narrow_cond(A, cond->as.unary.arg, !positive);
+            return;
+        case N_LOGICAL: {
+            BinOp op = cond->as.logical.op;
+            if (positive && op == OP_AND) {
+                narrow_cond(A, cond->as.logical.left, true);
+                narrow_cond(A, cond->as.logical.right, true);
+            } else if (!positive && op == OP_OR) {
+                narrow_cond(A, cond->as.logical.left, false);
+                narrow_cond(A, cond->as.logical.right, false);
+            }
+            return;
+        }
+        case N_BINARY: {
+            BinOp op = cond->as.binary.op;
+            Node *left = cond->as.binary.left;
+            Node *right = cond->as.binary.right;
+            if (op == OP_SEQ || op == OP_EQ || op == OP_SNE || op == OP_NE) {
+                bool strict = op == OP_SEQ || op == OP_SNE;
+                bool holds = (op == OP_SEQ || op == OP_EQ) ? positive : !positive;
+                Node *operand = typeof_operand(left);
+                Node *other = right;
+                if (!operand) {
+                    operand = typeof_operand(right);
+                    other = left;
+                }
+                if (operand && other->kind == N_STR) {
+                    Ty *want = typeof_type(other->as.str.value);
+                    if (want) {
+                        narrow_name(A, operand, want, holds);
+                        return;
+                    }
+                }
+                Node *target = left->kind == N_NAME ? left
+                               : right->kind == N_NAME ? right
+                                                      : NULL;
+                Node *lit = target == left ? right : left;
+                if (!target || !lit) return;
+                bool is_null = lit->kind == N_NULL;
+                bool is_undef = lit->kind == N_UNDEF;
+                if (!is_null && !is_undef) return;
+                if (strict) {
+                    narrow_name(A, target, is_null ? T_null : T_undefined, holds);
+                } else if (holds) {
+                    // `x != null` excludes both; `x != undefined` does too.
+                    narrow_name(A, target, ty_nullish(), false);
+                } else {
+                    narrow_name(A, target, ty_nullish(), true);
+                }
+                return;
+            }
+            if (op == OP_IN && positive && left->kind == N_STR &&
+                right->kind == N_NAME && right->as.name.sym) {
+                Ty *want = ty_with_key(narrow_current(A, right->as.name.sym),
+                                       left->as.str.value);
+                narrow_name(A, right, want, true);
+            }
+            return;
+        }
+        case N_INSTANCEOF:
+            if (cond->as.instanceOf.cls)
+                narrow_name(A, cond->as.instanceOf.value,
+                            ty_class(cond->as.instanceOf.cls), positive);
+            return;
+        case N_NAME:
+            if (positive && cond->as.name.sym) {
+                Ty *cur = narrow_current(A, cond->as.name.sym);
+                Ty *next = ty_truthy(cur);
+                if (next && !ty_same(next, cur))
+                    narrow_set(A, cond->as.name.sym, next);
+            }
+            return;
+        case N_CALL: {
+            // Array.isArray(x)
+            if (!positive) return;
+            Node *callee = cond->as.call.callee;
+            if (!callee || callee->kind != N_MEMBER) return;
+            Node *obj = callee->as.member.object;
+            if (!obj || obj->kind != N_NAME || !obj->as.name.sym) return;
+            if (strcmp(obj->as.name.sym->name, "Array") != 0) return;
+            if (strcmp(callee->as.member.prop, "isArray") != 0) return;
+            if (cond->as.call.args.len < 1) return;
+            narrow_name(A, cond->as.call.args.data[0], ty_array(T_unknown), true);
+            return;
+        }
+        default:
+            return;
+    }
+}
+
 static Node *analyze_member(Analyzer *A, Node *e) {
     Node *object = analyze_expr(A, e->as.member.object);
     e->as.member.object = object;
     Ty *ot = object->t ? object->t : T_unknown;
+    if (e->as.member.optional) {
+        ot = strip_nullish(ot);
+        if (ot->k == TY_NEVER) {
+            e->t = T_undefined;
+            return e;
+        }
+    }
     const char *prop = e->as.member.prop;
 
-    if (strcmp(prop, "length") == 0 && (ot->k == TY_STRING || ot->k == TY_ARRAY)) {
+    if (strcmp(prop, "length") == 0 &&
+        (ot->k == TY_STRING || ot->k == TY_ARRAY || ot->k == TY_TUPLE)) {
         e->as.member.memberKind = MK_LENGTH;
         e->as.member.lengthOf = ot->k == TY_STRING ? 1 : 2;
         e->t = T_number;
@@ -2410,6 +2990,47 @@ static Node *analyze_member(Analyzer *A, Node *e) {
                 e->t = subst_member(ot, m.owner, fn_type(m.fn));
                 return e;
             case MEM_NONE:
+                if (!is_static) {
+                    // The class may still satisfy an optional interface
+                    // member without declaring it: reading it is undefined.
+                    for (ClassDecl *k = cls; k; k = k->parent) {
+                        for (int i = 0; i < k->ifaces.len; i++) {
+                            IfaceDecl *iface = k->ifaces.data[i];
+                            IfaceMember *im = iface_find_member(iface, prop);
+                            if (!im || !im->optional) continue;
+                            TyVec *inst = i < k->ifaceInst.len
+                                              ? &k->ifaceInst.data[i]
+                                              : NULL;
+                            Ty *mt;
+                            if (im->isMethod) {
+                                int np = im->params.len;
+                                Ty **params = np ? (Ty **)arena_alloc(
+                                                       sizeof(Ty *) * (size_t)np)
+                                                 : NULL;
+                                for (int q = 0; q < np; q++)
+                                    params[q] = ann_to_ty(im->params.data[q]->ann);
+                                mt = iface_inst_ty(
+                                    iface, inst,
+                                    ty_fn(params, np, ann_to_ty(im->ret), false,
+                                          false));
+                            } else {
+                                mt = iface_inst_ty(iface, inst, ann_to_ty(im->ann));
+                            }
+                            Ty *options[2] = {mt, T_undefined};
+                            e->as.member.memberKind = MK_DYNAMIC;
+                            e->as.member.mayBeMissing = true;
+                            e->t = ty_union(options, 2);
+                            return e;
+                        }
+                    }
+                }
+                if (!is_static && e->as.member.optional) {
+                    // Destructuring defaults and `?.` tolerate absence.
+                    e->as.member.memberKind = MK_DYNAMIC;
+                    e->as.member.mayBeMissing = true;
+                    e->t = T_undefined;
+                    return e;
+                }
                 compile_error(e->line, e->col,
                               is_static ? "Class '%s' has no static member '%s'"
                                         : "Property '%s' does not exist on class '%s'",
@@ -2423,12 +3044,21 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         !(object->kind == N_NAME && object->as.name.sym &&
           object->as.name.sym->kind == SYM_HOST)) {
         Ty *field = obj_field(ot, prop);
-        if (!field && ot->nobj > 0)
+        // An index signature covers every key; a key that is not there at run
+        // time still reads as undefined.
+        if (!field) field = ot->index;
+        if (!field && ot->nobj > 0 && !e->as.member.optional)
             compile_error(e->line, e->col,
                           "Property '%s' does not exist on object type %s", prop,
                           ty_name(ot));
         e->as.member.memberKind = MK_DYNAMIC;
-        e->t = field ? field : T_unknown;
+        if (!field && e->as.member.optional) {
+            // `obj?.missing` (or a destructuring default) reads undefined.
+            e->as.member.mayBeMissing = true;
+            e->t = T_undefined;
+        } else {
+            e->t = field ? field : T_unknown;
+        }
         return e;
     }
 
@@ -2439,19 +3069,27 @@ static Node *analyze_member(Analyzer *A, Node *e) {
                           "Property '%s' does not exist on interface '%s'", prop,
                           ot->iface->name);
         e->as.member.memberKind = MK_DYNAMIC;
+        Ty *memberTy;
         if (im->isMethod) {
             int n = im->params.len;
             Ty **params = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
             for (int i = 0; i < n; i++) params[i] = ann_to_ty(im->params.data[i]->ann);
-            e->t = subst_iface_member(ot, ot->iface, ty_fn(params, n, ann_to_ty(im->ret), false, false));
+            memberTy = subst_iface_member(ot, ot->iface, ty_fn(params, n, ann_to_ty(im->ret), false, false));
         } else {
-            e->t = subst_iface_member(ot, ot->iface, ann_to_ty(im->ann));
+            memberTy = subst_iface_member(ot, ot->iface, ann_to_ty(im->ann));
         }
+        if (im->optional) {
+            Ty *options[2] = {memberTy, T_undefined};
+            memberTy = ty_union(options, 2);
+            e->as.member.mayBeMissing = true;
+        }
+        e->t = memberTy;
         return e;
     }
 
     if (object->kind == N_NAME && object->as.name.sym &&
-        object->as.name.sym->kind == SYM_HOST) {
+        object->as.name.sym->kind == SYM_HOST &&
+        strcmp(object->as.name.sym->hostName, "argv") != 0) {
         const HostInfo *h = host_info(object->as.name.sym->hostName);
         const PropInfo *prop_info = host_prop(h, prop);
         if (prop_info) {
@@ -2464,6 +3102,13 @@ static Node *analyze_member(Analyzer *A, Node *e) {
             e->as.member.memberKind = MK_BUILTIN;
             e->as.member.methodId = method->id;
             e->t = T_unknown;
+            return e;
+        }
+        if (h && h->dynamic) {
+            // env.NAME reads the environment at run time.
+            e->as.member.memberKind = MK_DYNAMIC;
+            Ty *options[2] = {T_string, T_undefined};
+            e->t = ty_union(options, 2);
             return e;
         }
         compile_error(e->line, e->col, "Property '%s' does not exist on '%s'", prop,
@@ -2508,11 +3153,108 @@ static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spr
                                                      info->maxArgs, args->len));
     for (int i = 0; i < fn->params.len && i < args->len; i++) {
         Param *p = fn->params.data[i];
-        if (p->ann && !p->rest) {
-            char *what = str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
-            args->data[i] = check(A, args->data[i], p->ann, what, line, col);
+        if (!p->ann || p->rest) continue;
+        // An explicit undefined is how a named argument skips a parameter:
+        // the default (or optional handling) takes over at the call.
+        Ty *at = args->data[i]->t ? args->data[i]->t : T_unknown;
+        if ((p->def || p->optional) && at->k == TY_UNDEFINED) continue;
+        char *what = str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
+        args->data[i] = check(A, args->data[i], p->ann, what, line, col);
+    }
+}
+
+static bool has_named_args(NodeVec *args) {
+    for (int i = 0; i < args->len; i++) {
+        if (args->data[i]->kind == N_NAMED_ARG) return true;
+    }
+    return false;
+}
+
+static Node *undef_expr(Analyzer *A, int line, int col) {
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->kind = N_UNDEF;
+    n->line = line;
+    n->col = col;
+    n->mod = A->mod;
+    n->t = T_undefined;
+    return n;
+}
+
+// Rewrites `f(a, name: b)` into positional order using the callee's parameter
+// names. Gaps before a named argument are filled with undefined, which the
+// parameter's default (if any) then replaces at the call.
+static void normalize_named_args(Analyzer *A, NodeVec *args, ParamVec *params,
+                                 const char *label, int line, int col) {
+    int first = -1;
+    for (int i = 0; i < args->len; i++) {
+        if (args->data[i]->kind == N_NAMED_ARG) {
+            first = i;
+            break;
         }
     }
+    if (first < 0) return;
+    for (int i = 0; i < args->len; i++) {
+        if (args->data[i]->kind == N_SPREAD)
+            compile_error(line, col,
+                          "A spread cannot be combined with named arguments");
+    }
+    int n = params->len;
+    Node **slots = n ? (Node **)arena_alloc(sizeof(Node *) * (size_t)n) : NULL;
+    for (int i = 0; i < n; i++) slots[i] = NULL;
+    if (first > n)
+        compile_error(line, col, "%s takes at most %d argument%s", label, n,
+                      n == 1 ? "" : "s");
+    for (int i = 0; i < first; i++) slots[i] = args->data[i];
+    int last = first - 1;
+    for (int i = first; i < args->len; i++) {
+        Node *arg = args->data[i];
+        int at = -1;
+        for (int j = 0; j < n; j++) {
+            if (strcmp(params->data[j]->name, arg->as.namedArg.name) == 0) {
+                at = j;
+                break;
+            }
+        }
+        if (at < 0)
+            compile_error(arg->line, arg->col, "%s has no parameter named '%s'",
+                          label, arg->as.namedArg.name);
+        if (params->data[at]->rest)
+            compile_error(arg->line, arg->col,
+                          "Cannot pass '%s' by name: it is a rest parameter",
+                          arg->as.namedArg.name);
+        if (slots[at])
+            compile_error(arg->line, arg->col, "Argument '%s' was already given",
+                          arg->as.namedArg.name);
+        slots[at] = arg->as.namedArg.value;
+        if (at > last) last = at;
+    }
+    NodeVec out = {NULL, 0, 0};
+    for (int i = 0; i <= last; i++) {
+        if (slots[i]) {
+            vec_push(out, slots[i]);
+            continue;
+        }
+        Param *p = params->data[i];
+        if (p->optional || p->def || p->rest) {
+            vec_push(out, undef_expr(A, line, col));
+            continue;
+        }
+        compile_error(line, col, "%s is missing argument '%s'", label, p->name);
+    }
+    for (int i = last + 1; i < n; i++) {
+        Param *p = params->data[i];
+        if (!p->optional && !p->def && !p->rest)
+            compile_error(line, col, "%s is missing argument '%s'", label, p->name);
+    }
+    *args = out;
+}
+
+static void reject_named_args(NodeVec *args, int line, int col) {
+    if (!has_named_args(args)) return;
+    compile_error(line, col,
+                  "Named arguments are only supported for functions with "
+                  "declared parameter names");
 }
 
 // A generic function call: explicit type arguments first, then solve the
@@ -2577,6 +3319,7 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         e->as.call.callee = callee;
         MemberKind mk = callee->as.member.memberKind;
         if (mk == MK_BUILTIN) {
+            reject_named_args(args, e->line, e->col);
             const MethodInfo *info = method_by_id(callee->as.member.methodId);
             e->as.call.methodId = callee->as.member.methodId;
             Node *object = callee->as.member.object;
@@ -2584,18 +3327,21 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             // element type: push, unshift and fill all store values into it.
             int mid = e->as.call.methodId;
             Ty *ot = object->t ? object->t : T_unknown;
+            Ty *elem = ot->k == TY_ARRAY
+                           ? ot->elem
+                           : (ot->k == TY_TUPLE ? ty_union(ot->elems, ot->nelems)
+                                                : NULL);
             if ((mid == CG_M_ARR_PUSH || mid == CG_M_ARR_UNSHIFT ||
                  mid == CG_M_ARR_FILL) &&
-                ot->k == TY_ARRAY && ot->elem && ot->elem->k != TY_UNKNOWN &&
-                ot->elem->k != TY_NEVER) {
+                elem && elem->k != TY_UNKNOWN && elem->k != TY_NEVER) {
                 for (int i = 0; i < args->len; i++) {
                     Node *arg = args->data[i];
                     if (arg->kind == N_SPREAD) continue;
                     Ty *at = arg->t ? arg->t : T_unknown;
-                    if (!ty_is_subtype(at, ot->elem))
+                    if (!ty_is_subtype(at, elem))
                         compile_error(arg->line, arg->col,
                                       "array element expects %s but got %s",
-                                      ty_name(ot->elem), ty_name(at));
+                                      ty_name(elem), ty_name(at));
                 }
             }
             e->t = info ? info->ret(object->t ? object->t : T_unknown, arg_tys, args->len)
@@ -2605,6 +3351,7 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         if (mk == MK_METHOD || mk == MK_STATIC_METHOD || mk == MK_ABSTRACT) {
             FnNode *fn = callee->as.member.fn;
             analyze_fn(A, fn);
+            normalize_named_args(A, args, &fn->params, fn_label(fn), e->line, e->col);
             check_call_args(A, fn, args, has_spread, e->line, e->col);
             e->as.call.target = fn;
             e->as.call.methodSelf = true;
@@ -2617,7 +3364,14 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                                    : ret;
             return e;
         }
+        reject_named_args(args, e->line, e->col);
         Ty *ct = callee->t ? callee->t : T_unknown;
+        // Nullish types are allowed: an optional chain can produce them and
+        // the call short-circuits at run time.
+        if (ct->k != TY_UNKNOWN && ct->k != TY_FN && ct->k != TY_OBJECT &&
+            ct->k != TY_UNDEFINED && ct->k != TY_NULL && ct->k != TY_NEVER)
+            compile_error(e->line, e->col, "Type error: %s is not a function",
+                          ty_name(ct));
         if (ct->k == TY_FN) {
             e->t = ct->gen ? T_coroutine : ct->async ? ty_promise(ct->ret) : ct->ret;
         } else {
@@ -2632,6 +3386,7 @@ static Node *analyze_call(Analyzer *A, Node *e) {
     if (callee->kind == N_NAME) {
         Sym *sym = callee->as.name.sym;
         if (sym->kind == SYM_BUILTIN) {
+            reject_named_args(args, e->line, e->col);
             const BuiltinInfo *info = NULL;
             for (int i = 0; i < N_BUILTINS; i++) {
                 if (BUILTINS[i].id == sym->builtinId) info = &BUILTINS[i];
@@ -2647,6 +3402,7 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         if (sym->kind == SYM_FN && sym->fn && !has_spread) {
             FnNode *fn = sym->fn;
             analyze_fn(A, fn);
+            normalize_named_args(A, args, &fn->params, fn_label(fn), e->line, e->col);
             check_call_args(A, fn, args, has_spread, e->line, e->col);
             // A function that is only ever called directly has every call in
             // view, so the types of its unannotated parameters can be inferred
@@ -2686,7 +3442,16 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         }
     }
 
+    reject_named_args(args, e->line, e->col);
     Ty *ct = callee->t ? callee->t : T_unknown;
+    if (e->as.call.optional) {
+        ct = strip_nullish(ct);
+        // Statically nullish: the call short-circuits to undefined.
+        if (ct->k == TY_NEVER) {
+            e->t = T_undefined;
+            return e;
+        }
+    }
     if (ct->k != TY_UNKNOWN && ct->k != TY_FN && ct->k != TY_OBJECT)
         compile_error(e->line, e->col, "Type error: %s is not a function", ty_name(ct));
     if (ct->k == TY_FN && ct->gen) e->t = T_coroutine;
@@ -2705,6 +3470,15 @@ static Node *analyze_new(Analyzer *A, Node *e) {
         if (e->as.newExpr.args.data[i]->kind == N_SPREAD) has_spread = true;
     }
     if (callee->kind == N_NAME && callee->as.name.sym &&
+        callee->as.name.sym->kind == SYM_HOST) {
+        const char *host = callee->as.name.sym->hostName;
+        if (strcmp(host, "Map") == 0 || strcmp(host, "Set") == 0) {
+            reject_named_args(&e->as.newExpr.args, e->line, e->col);
+            e->t = T_object;
+            return e;
+        }
+    }
+    if (callee->kind == N_NAME && callee->as.name.sym &&
         callee->as.name.sym->kind == SYM_CLASS) {
         ClassDecl *cls = callee->as.name.sym->cls;
         analyze_class(A, cls);
@@ -2716,6 +3490,9 @@ static Node *analyze_new(Analyzer *A, Node *e) {
         if (ctor)
             check_access(A, ctor->owner, ctor->access, "constructor", e->line,
                          e->col);
+        normalize_named_args(A, &e->as.newExpr.args, &cls->ctorFn->params,
+                             str_fmt("constructor of class '%s'", cls->name),
+                             e->line, e->col);
         check_call_args(A, cls->ctorFn, &e->as.newExpr.args, has_spread, e->line, e->col);
         e->as.newExpr.cls = cls;
         int n = cls->tparams.len;
@@ -2763,15 +3540,28 @@ static Node *analyze_new(Analyzer *A, Node *e) {
 static Ty *obj_index_type(Ty *obj, Node *index, bool for_write, int line, int col) {
     if (!obj) return T_unknown;
     if (obj->k == TY_ARRAY) return obj->elem ? obj->elem : T_unknown;
-    if (obj->k != TY_OBJECT || obj->nobj == 0) return T_unknown;
+    if (obj->k == TY_TUPLE) {
+        // A constant in-range index knows its position exactly.
+        if (index->kind == N_NUM) {
+            int i = (int)index->as.num.value;
+            if ((double)i == index->as.num.value && i >= 0 && i < obj->nelems)
+                return obj->elems[i];
+        }
+        return obj->nelems ? ty_union(obj->elems, obj->nelems) : T_unknown;
+    }
+    if (obj->k != TY_OBJECT) return T_unknown;
     if (index->kind == N_STR) {
         Ty *field = obj_field(obj, index->as.str.value);
-        if (!field)
+        if (field) return field;
+        if (obj->index) return obj->index;
+        if (obj->nobj > 0)
             compile_error(line, col,
                           "Property '%s' does not exist on object type %s",
                           index->as.str.value, ty_name(obj));
-        return field;
+        return T_unknown;
     }
+    if (obj->index) return obj->index;
+    if (obj->nobj == 0) return T_unknown;
     if (for_write)
         compile_error(line, col,
                       "Cannot add properties to %s through a dynamic index", ty_name(obj));
@@ -2785,7 +3575,7 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
 
     if (target->kind == N_NAME) {
         Sym *sym = target->as.name.sym;
-        target->t = sym->ty;
+        target->t = narrow_current(A, sym);
         Node *stored;
         if (e->as.assign.op == OP_ASSIGN) {
             stored = analyze_expr(A, e->as.assign.value);
@@ -2817,6 +3607,8 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         char *what = str_fmt("'%s'", sym->name);
         Node *checked = check(A, stored, sym->ann, what, e->line, e->col);
         vec_push(sym->writes, checked->t ? checked->t : T_unknown);
+        // The assigned type replaces any refinement from an earlier guard.
+        if (narrowable(sym)) narrow_set(A, sym, checked->t ? checked->t : T_unknown);
         e->as.assign.value = checked;
         e->t = checked->t ? checked->t : T_unknown;
         return e;
@@ -2831,7 +3623,8 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         target->t = object->t && object->t->k == TY_STRING
                         ? T_string
                         : (object->t && (object->t->k == TY_OBJECT ||
-                                         object->t->k == TY_ARRAY)
+                                         object->t->k == TY_ARRAY ||
+                                         object->t->k == TY_TUPLE)
                                ? elemTy
                                : T_unknown);
         Node *stored;
@@ -2862,7 +3655,8 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
                 compile_error(e->line, e->col, "property expects %s but got %s",
                               ty_name(elemTy), ty_name(have));
         }
-        if (object->t && object->t->k == TY_ARRAY && elemTy &&
+        if (object->t &&
+            (object->t->k == TY_ARRAY || object->t->k == TY_TUPLE) && elemTy &&
             elemTy->k != TY_UNKNOWN && elemTy->k != TY_NEVER) {
             Ty *have = stored->t ? stored->t : T_unknown;
             if (!ty_is_subtype(have, elemTy))
@@ -2938,6 +3732,7 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         }
     } else if (ot->k == TY_OBJECT) {
         Ty *field = obj_field(ot, prop);
+        if (!field) field = ot->index;
         if (!field && ot->nobj > 0)
             compile_error(e->line, e->col,
                           "Property '%s' does not exist on object type %s", prop,
@@ -3010,6 +3805,10 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
         case N_STR:
             e->t = T_string;
             return e;
+        case N_REGEX:
+            // The regexp object's methods are resolved dynamically.
+            e->t = T_object;
+            return e;
         case N_BOOL:
             e->t = T_boolean;
             return e;
@@ -3022,9 +3821,12 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
 
         case N_NAME: {
             Sym *sym = e->as.name.sym;
-            if (sym->kind == SYM_MODULE)
-                compile_error(e->line, e->col,
-                              "Cannot use a module namespace as a value");
+            if (sym->kind == SYM_MODULE) {
+                // A namespace used as a value becomes a plain object holding
+                // the module's exports.
+                e->t = T_object;
+                return e;
+            }
             if (sym->kind == SYM_INTERFACE)
                 compile_error(e->line, e->col, "Cannot use an interface as a value");
             if (sym->constValue) return literal_node(A, sym->constValue, e->line, e->col);
@@ -3032,7 +3834,7 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                 analyze_fn(A, sym->fn);
                 e->t = fn_type(sym->fn);
             } else {
-                e->t = sym->ty;
+                e->t = narrow_current(A, sym);
             }
             return e;
         }
@@ -3064,13 +3866,33 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             int n = e->as.objectLit.values.len;
             char **keys = n ? (char **)arena_alloc(sizeof(char *) * (size_t)n) : NULL;
             Ty **vals = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
+            int out = 0;
+            bool inexact = false;
             for (int i = 0; i < n; i++) {
                 Node *v = analyze_expr(A, e->as.objectLit.values.data[i]);
                 e->as.objectLit.values.data[i] = v;
-                keys[i] = e->as.objectLit.keys.data[i];
-                vals[i] = v->t ? v->t : T_unknown;
+                char *key = e->as.objectLit.keys.data[i];
+                if (!key) {
+                    // An object spread. A known shape merges exactly; anything
+                    // else makes the result "some object".
+                    Node *src = v->kind == N_SPREAD ? v->as.spread.arg : v;
+                    Ty *st = src->t ? src->t : T_unknown;
+                    if (st->k == TY_OBJECT && st->nobj > 0 && !inexact) {
+                        for (int j = 0; j < st->nobj; j++) {
+                            keys[out] = st->objKeys[j];
+                            vals[out] = st->objVals[j];
+                            out++;
+                        }
+                    } else {
+                        inexact = true;
+                    }
+                    continue;
+                }
+                keys[out] = key;
+                vals[out] = v->t ? v->t : T_unknown;
+                out++;
             }
-            e->t = ty_object(keys, vals, n);
+            e->t = inexact ? T_object : ty_object(keys, vals, out);
             return e;
         }
 
@@ -3078,6 +3900,23 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             e->as.spread.arg = analyze_expr(A, e->as.spread.arg);
             e->t = T_unknown;
             return e;
+
+        case N_NAMED_ARG:
+            e->as.namedArg.value = analyze_expr(A, e->as.namedArg.value);
+            e->t = e->as.namedArg.value->t;
+            return e;
+
+        case N_REST: {
+            Node *src = analyze_expr(A, e->as.rest.source);
+            e->as.rest.source = src;
+            Ty *st = src->t ? src->t : T_unknown;
+            if (e->as.rest.object) {
+                e->t = T_object;
+            } else {
+                e->t = st->k == TY_ARRAY ? ty_array(st->elem) : ty_array(T_unknown);
+            }
+            return e;
+        }
 
         case N_BORROW:
             e->as.borrow.expr = analyze_expr(A, e->as.borrow.expr);
@@ -3100,14 +3939,48 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             Node *index = analyze_expr(A, e->as.index.index);
             e->as.index.object = object;
             e->as.index.index = index;
-            e->t = object->t && object->t->k == TY_STRING
+            Ty *ot = object->t ? object->t : T_unknown;
+            if (e->as.index.optional) {
+                ot = strip_nullish(ot);
+                if (ot->k == TY_NEVER) {
+                    e->t = T_undefined;
+                    return e;
+                }
+            }
+            if (object->kind == N_NAME && object->as.name.sym &&
+                object->as.name.sym->kind == SYM_HOST &&
+                strcmp(object->as.name.sym->hostName, "env") == 0) {
+                Ty *options[2] = {T_string, T_undefined};
+                e->t = ty_union(options, 2);
+                return e;
+            }
+            e->t = ot->k == TY_STRING
                        ? T_string
                        : obj_index_type(object->t, index, false, e->line, e->col);
             return e;
         }
 
+        case N_OPT_CHAIN: {
+            Node *inner = analyze_expr(A, e->as.optChain.expr);
+            e->as.optChain.expr = inner;
+            Ty *options[2] = {inner->t ? inner->t : T_unknown, T_undefined};
+            e->t = ty_union(options, 2);
+            return e;
+        }
+
+        case N_IMPORT_EXPR: {
+            e->as.importExpr.spec = analyze_expr(A, e->as.importExpr.spec);
+            e->t = ty_promise(T_object);
+            return e;
+        }
+
         case N_UNARY: {
             Node *arg = analyze_expr(A, e->as.unary.arg);
+            if (e->as.unary.op == OP_DELETE) {
+                e->as.unary.arg = arg;
+                e->t = T_boolean;
+                return e;
+            }
             Node *folded = fold_unary(A, e->as.unary.op, arg, e->line, e->col);
             if (folded) return folded;
             e->as.unary.arg = arg;
@@ -3138,6 +4011,14 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
         case N_LOGICAL: {
             Node *left = analyze_expr(A, e->as.logical.left);
             ConstValue *known = const_of(left);
+            if (known && e->as.logical.op == OP_NULLISH) {
+                bool nullish = known->k == CV_NULL || known->k == CV_UNDEF;
+                if (!nullish) return left;
+                Node *right = analyze_expr(A, e->as.logical.right);
+                e->as.logical.left = left;
+                e->as.logical.right = right;
+                return right;
+            }
             if (known) {
                 bool truthy = truthy_const(known);
                 if (e->as.logical.op == OP_AND && !truthy) return left;
@@ -3148,7 +4029,11 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                 e->t = right->t ? right->t : T_unknown;
                 return e;
             }
+            int mark = A->narrows.len;
+            if (e->as.logical.op == OP_AND) narrow_cond(A, left, true);
+            else if (e->as.logical.op == OP_OR) narrow_cond(A, left, false);
             Node *right = analyze_expr(A, e->as.logical.right);
+            A->narrows.len = mark;
             e->as.logical.left = left;
             e->as.logical.right = right;
             e->t = ty_join(left->t ? left->t : T_unknown, right->t ? right->t : T_unknown);
@@ -3160,8 +4045,13 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             ConstValue *known = const_of(cond);
             if (known) return analyze_expr(A, truthy_const(known) ? e->as.ternary.then
                                                                   : e->as.ternary.els);
+            int mark = A->narrows.len;
+            narrow_cond(A, cond, true);
             Node *then = analyze_expr(A, e->as.ternary.then);
+            A->narrows.len = mark;
+            narrow_cond(A, cond, false);
             Node *els = analyze_expr(A, e->as.ternary.els);
+            A->narrows.len = mark;
             e->as.ternary.cond = cond;
             e->as.ternary.then = then;
             e->as.ternary.els = els;
@@ -3223,6 +4113,11 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                 e->as.superCall.args.data[i] = analyze_expr(A, e->as.superCall.args.data[i]);
                 if (e->as.superCall.args.data[i]->kind == N_SPREAD) has_spread = true;
             }
+            normalize_named_args(A, &e->as.superCall.args,
+                                 &cls->parent->ctorFn->params,
+                                 str_fmt("constructor of class '%s'",
+                                         cls->parent->name),
+                                 e->line, e->col);
             check_call_args(A, cls->parent->ctorFn, &e->as.superCall.args, has_spread,
                             e->line, e->col);
             e->as.superCall.target = cls->parent->ctorFn;
@@ -3234,11 +4129,15 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             e->as.instanceOf.value = analyze_expr(A, e->as.instanceOf.value);
             Node *cls_expr = analyze_expr(A, e->as.instanceOf.clsExpr);
             e->as.instanceOf.clsExpr = cls_expr;
-            if (cls_expr->kind != N_NAME || !cls_expr->as.name.sym ||
-                cls_expr->as.name.sym->kind != SYM_CLASS)
+            Sym *cls_sym = cls_expr->kind == N_NAME ? cls_expr->as.name.sym : NULL;
+            bool builtin_class =
+                cls_sym && cls_sym->kind == SYM_HOST &&
+                (strcmp(cls_sym->hostName, "Map") == 0 ||
+                 strcmp(cls_sym->hostName, "Set") == 0);
+            if (!cls_sym || (cls_sym->kind != SYM_CLASS && !builtin_class))
                 compile_error(e->line, e->col,
                               "'instanceof' expects a class on the right-hand side");
-            e->as.instanceOf.cls = cls_expr->as.name.sym->cls;
+            if (cls_sym->kind == SYM_CLASS) e->as.instanceOf.cls = cls_sym->cls;
             e->t = T_boolean;
             return e;
         }
@@ -3587,6 +4486,8 @@ static void own_expr(OwnState *st, Node *e) {
                 own_expr(st, e->as.templateLit.parts.data[i]);
             return;
         case N_SPREAD: own_expr(st, e->as.spread.arg); return;
+        case N_REST: own_expr(st, e->as.rest.source); return;
+        case N_NAMED_ARG: own_expr(st, e->as.namedArg.value); return;
         // A borrow reads the buffer but does not take ownership.
         case N_BORROW: {
             Node *inner = e->as.borrow.expr;
@@ -3602,6 +4503,10 @@ static void own_expr(OwnState *st, Node *e) {
             }
             return;
         }
+        case N_OPT_CHAIN:
+            own_expr(st, e->as.optChain.expr);
+            return;
+        case N_IMPORT_EXPR: own_expr(st, e->as.importExpr.spec); return;
         case N_MEMBER: own_expr(st, e->as.member.object); return;
         case N_INDEX:
             own_expr(st, e->as.index.object);
@@ -3671,6 +4576,10 @@ static void own_stmt(OwnState *st, Node *s) {
             own_stmt(st, s->as.deferStmt.body);
             return;
         case N_EXPR_STMT: own_expr(st, s->as.exprStmt.expr); return;
+        case N_DESTRUCTURE:
+            for (int i = 0; i < s->as.destructure.items.len; i++)
+                own_stmt(st, s->as.destructure.items.data[i]);
+            return;
         case N_DECL:
             own_expr(st, s->as.decl.init);
             if (s->as.decl.sym) {
@@ -3723,6 +4632,22 @@ static void own_stmt(OwnState *st, Node *s) {
             if (s->as.forOf.sym) own_set(&body, s->as.forOf.sym->id, OWN_NONE);
             own_stmt(&body, s->as.forOf.body);
             *st = saved;
+            return;
+        }
+        case N_SWITCH: {
+            own_expr(st, s->as.switchStmt.disc);
+            OwnState base = own_copy(st);
+            OwnState joined = own_copy(&base);
+            for (int i = 0; i < s->as.switchStmt.cases.len; i++) {
+                Node *clause = s->as.switchStmt.cases.data[i];
+                OwnState c = own_copy(&base);
+                if (clause->as.caseClause.test)
+                    own_expr(&c, clause->as.caseClause.test);
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    own_stmt(&c, clause->as.caseClause.body.data[k]);
+                joined = own_join(&joined, &c);
+            }
+            *st = joined;
             return;
         }
         case N_RETURN:

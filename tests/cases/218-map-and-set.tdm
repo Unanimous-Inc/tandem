@@ -1,0 +1,61 @@
+// Map and Set: native collections with non-string keys.
+
+const m = new Map();
+assert(m instanceof Map);
+assert(!(m instanceof Set));
+assert(m.size === 0);
+assert(m.get("a") === undefined);
+
+m.set("a", 1);
+m.set("b", 2);
+m.set("a", 3);
+assert(m.size === 2);
+assert(m.get("a") === 3);
+assert(m.has("b") === true && m.has("z") === false);
+
+assert(m.delete("b") === true);
+assert(m.delete("b") === false);
+assert(m.size === 1);
+
+assert(m.keys().join(",") === "a");
+assert(m.values().join(",") === "3");
+const entries = m.entries();
+assert(entries.length === 1 && entries[0][0] === "a" && entries[0][1] === 3);
+
+// Keys are compared by value, and any value can be a key.
+const numeric = new Map();
+numeric.set(1, "one");
+numeric.set(true, "yes");
+assert(numeric.get(1) === "one");
+assert(numeric.get("1") === undefined);
+assert(numeric.get(true) === "yes");
+
+// A Map is iterable as [key, value] entries.
+let seen = "";
+for (const [k, v] of m) seen += k + "=" + v;
+assert(seen === "a=3");
+
+// The classic counting idiom works without missing-key surprises.
+const counts = new Map();
+for (const word of ["a", "b", "a"]) {
+  counts.set(word, (counts.get(word) ?? 0) + 1);
+}
+assert(counts.get("a") === 2 && counts.get("b") === 1);
+
+// ---- Set ----
+const s = new Set([1, 2, 2, 3]);
+assert(s instanceof Set);
+assert(s.size === 3);
+assert(s.has(2) === true);
+s.add(4);
+s.add(4);
+assert(s.size === 4);
+assert(s.delete(1) === true);
+assert(s.size === 3);
+assert(s.values().join(",") === "2,3,4");
+
+let total = 0;
+for (const v of s) total += v;
+assert(total === 9);
+
+println("map and set ok");

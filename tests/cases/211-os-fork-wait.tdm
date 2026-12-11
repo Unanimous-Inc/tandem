@@ -1,0 +1,39 @@
+// fork, waitpid, pipes and descriptor duplication: the raw C surface.
+const p = os.pipe();
+const pid = os.fork();
+if (pid === 0) {
+  os.close(p[0]);
+  fs.write(p[1], "child");
+  os.close(p[1]);
+  os.exit(7);
+}
+os.close(p[1]);
+assert(fs.read(p[0]) === "child");
+os.close(p[0]);
+const w = os.waitpid(pid, 0);
+assert(w.pid === pid);
+assert(w.status === 7);
+assert(w.signal === null);
+
+const pid2 = os.fork();
+if (pid2 === 0) {
+  os.exit(0);
+}
+const w2 = os.waitpid(pid2, 0);
+assert(w2.pid === pid2 && w2.status === 0);
+
+// WNOHANG finds nothing after both children were reaped.
+let nohang = "";
+try {
+  nohang = String(os.waitpid(-1, os.WNOHANG).pid);
+} catch (e) {
+  nohang = "ECHILD";
+}
+assert(nohang === "0" || nohang === "ECHILD");
+
+const fd = os.dup(1);
+assert(fd >= 0);
+assert(os.dup2(fd, fd) === fd);
+os.close(fd);
+
+println("os fork ok");

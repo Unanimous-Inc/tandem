@@ -1,3 +1,12 @@
-//! expect: Cannot use a module namespace as a value
+// A namespace import is a value: an object holding the module's exports.
 import * as g from "./lib/geometry.tdm";
-g;
+
+assert(typeof g === "object");
+assert(g["ORIGIN_X"] === 0);
+assert(g["double"](21) === 42);
+assert(g["default"]() === "1.0");
+const name = "Vec";
+const V = g[name];
+const v = new V(1, 2);
+assert(v.x === 1 && v.y === 2);
+println("namespace ok");

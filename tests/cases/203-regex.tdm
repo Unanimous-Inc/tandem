@@ -1,0 +1,109 @@
+// Regular expression literals and the regexp methods.
+const re = /ab+c/;
+assert(re.test("abbbc") === true);
+assert(re.test("ac") === false);
+assert(re.source === "ab+c");
+assert(re.flags === "");
+assert(re.toString() === "/ab+c/");
+assert(String(re) === "/ab+c/");
+assert(JSON.stringify(re) === "{}");
+
+// Groups, alternation, anchors and classes.
+const m = /^(foo|bar)-(\d+)$/.exec("bar-42");
+assert(m !== null);
+assert(m.match === "bar-42");
+assert(m.index === 0);
+assert(m.groups[0] === "bar");
+assert(m.groups[1] === "42");
+
+assert(/^[a-z]+$/i.test("Hello") === true);
+assert(/[^0-9]/.test("a") === true);
+assert(/^\w+\s+\w+$/.test("two words") === true);
+assert(/\d{2,4}/.test("12345") === true);
+assert(/colou?r/.test("color") === true);
+assert(/a.*?b/.exec("axxbxxb").match === "axxb");
+assert(/a.*b/.exec("axxbxxb").match === "axxbxxb");
+
+// Escapes and a literal slash.
+assert(/\n/.test("a\nb") === true);
+assert(/\x41/.test("A") === true);
+assert(/\u0041/.test("A") === true);
+assert(/a\/b/.test("a/b") === true);
+
+// Lookahead and backreference.
+assert(/foo(?=bar)/.test("foobar") === true);
+assert(/foo(?!bar)/.test("foobaz") === true);
+assert(/(\w)\1/.test("book") === true);
+
+// Multiline and dotAll flags.
+assert(/^b/m.test("a\nb") === true);
+assert(/a.b/s.test("a\nb") === true);
+assert(/a.b/.test("a\nb") === false);
+
+// Global matching, lastIndex and replace.
+const g = /o/g;
+assert(g.exec("foo").index === 1);
+assert(g.exec("foo").index === 2);
+assert(g.exec("foo") === null);
+assert(g.lastIndex === 0);
+
+assert("a-b-c".replace(/-/g, "+") === "a+b+c");
+assert("x1 y22".replace(/(\d+)/g, "[$1]") === "x[1] y[22]");
+assert("abc".replace(/b/, "($&)") === "a(b)c");
+assert("abc".replace(/b/, "[$$]") === "a[$]c");
+assert("a1b2".split(/\d/).join(",") === "a,b,");
+assert("foo bar".match(/\w+/g).join("|") === "foo|bar");
+assert("a1 b2".match(/\d/).match === "1");
+const all = /(\w)(\d)/g.matchAll("a1 b2");
+assert(all.length === 2);
+assert(all[1].groups[1] === "2");
+
+// replaceAll needs a global regex and rejects otherwise.
+assert("a-a".replaceAll(/-/g, "+") === "a+a");
+let caught = "";
+try {
+  "a-a".replaceAll(/-/, "+");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("global"));
+
+// A regex literal in expression positions, and division where it is not one.
+const list = [/a/, /b/];
+assert(list.length === 2 && list[0].test("a"));
+const pick = true ? /x/ : /y/;
+assert(pick.test("x"));
+const a = 10;
+const b = 2;
+assert(a / b === 5);
+assert((a) / b === 5);
+assert(a / b / 2 === 2.5);
+
+// Lookbehind, fixed and variable length.
+assert(/(?<=foo)bar/.test("foobar") === true);
+assert(/(?<=foo)bar/.test("bazbar") === false);
+assert(/(?<!foo)bar/.test("bazbar") === true);
+assert(/(?<=\$)\d+/.exec("$42").match === "42");
+assert(/(?<=a+)b/.test("aaab") === true);
+
+// Named groups and named backreferences.
+const named = /(?<word>\w+)\s+\k<word>/.exec("hey hey");
+assert(named !== null && named.groups[0] === "hey");
+assert(/(?<x>a)\k<x>/.test("aa") === true);
+
+// Unicode property escapes match whole code points.
+assert(/\p{L}/.test("é") === true);
+assert(/\p{Letter}/.test("é") === true);
+assert(/\p{Lu}/.test("A") === true);
+assert(/\p{Lu}/.test("a") === false);
+assert(/\p{Nd}/.test("7") === true);
+assert(/\P{L}/.test("7") === true);
+assert(/\p{White_Space}/.test("\t") === true);
+assert(/\p{ASCII}/.test("a") === true);
+assert(/\p{ASCII}/.test("é") === false);
+
+// A function as the replacement gets the match, groups, offset and input.
+assert("a1 b2".replace(/(\w)(\d)/g, (m, w, d) => d + w) === "1a 2b");
+assert("abc".replace(/b/, (m, off, input) => m.toUpperCase()) === "aBc");
+
+println("regex ok");

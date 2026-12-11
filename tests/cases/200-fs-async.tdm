@@ -1,0 +1,55 @@
+// Promise-returning filesystem calls run on the worker pool.
+const dir = fs.mkdtemp("/tmp/tandem-fs-async-");
+const file = dir + "/a.txt";
+
+assert((await fs.writeFileAsync(file, "hello")) === undefined);
+assert((await fs.readFileAsync(file)) === "hello");
+assert((await fs.readFileBytesAsync(file)).length === 5);
+assert((await fs.statAsync(file)).size === 5);
+
+// A failed call rejects; await turns it into a catchable exception.
+let caught = "";
+try {
+  await fs.readFileAsync(dir + "/missing");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"));
+
+// fs.promises mirrors the Node shape.
+const promises = fs.promises;
+assert((await promises.readFile(file)) === "hello");
+await promises.appendFile(file, "!");
+assert((await promises.readFile(file)) === "hello!");
+
+// Descriptor operations.
+const fd = await fs.openAsync(file, "r");
+assert((await fs.readAsync(fd, 5)) === "hello");
+assert((await fs.fstatAsync(fd)).size === 6);
+await fs.closeAsync(fd);
+
+// Directories and removal.
+assert((await fs.readdirAsync(dir)).length >= 1);
+
+// Proof the work runs off the event loop: a read blocks on a FIFO while a
+// timer keeps running. A synchronous implementation would deadlock here.
+const fifo = dir + "/fifo";
+fs.mkfifo(fifo);
+const pending = fs.readFileAsync(fifo);
+let fired = false;
+const timer = (async (): void => {
+  await delay(20);
+  fired = true;
+})();
+await delay(50);
+assert(fired === true);
+const wfd = fs.open(fifo, fs.O_WRONLY);
+fs.write(wfd, "x");
+fs.close(wfd);
+assert((await pending) === "x");
+await timer;
+
+await fs.rmAsync(dir, { recursive: true, force: true });
+assert(fs.exists(dir) === false);
+
+println("fs async ok");

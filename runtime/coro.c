@@ -49,6 +49,7 @@ void *tandem_get_sp(void) {
 
 Coro *tandem_current_coro = NULL;
 void *tandem_scheduler_sp = NULL;
+Value tandem_argv_value = 0;
 
 // ---- coroutine stacks ---------------------------------------------------
 
@@ -104,10 +105,17 @@ typedef struct Cont {
     struct Cont *link;
 } Cont;
 
+// The three array combinators share one state: each attached input counts
+// down `remaining`, and `results` holds values (all), {status, ...} entries
+// (allSettled) or rejection reasons (any).
+enum { COMBINE_ALL = 0, COMBINE_ALL_SETTLED = 1, COMBINE_ANY = 2 };
+
 typedef struct AllState {
     struct Promise *promise;
     Arr *results;
     int remaining;
+    int mode;
+    bool done;
 } AllState;
 
 typedef struct RaceState {
@@ -127,6 +135,31 @@ struct Promise {
 static Promise *unhandled = NULL;
 
 static Value promise_value(Promise *p) { return ptr_value(p); }
+
+// One element of Promise.allSettled's result: {status, value} when the input
+// fulfilled, {status, reason} when it rejected.
+static Value settled_entry(int state, Value value) {
+    Value entry = tandem_objmap_new();
+    if (state == 2) {
+        tandem_objmap_set(entry, "status", tandem_str_new("rejected", 8));
+        tandem_objmap_set(entry, "reason", value);
+    } else {
+        tandem_objmap_set(entry, "status", tandem_str_new("fulfilled", 9));
+        tandem_objmap_set(entry, "value", value);
+    }
+    return entry;
+}
+
+// Promise.any rejects with this when every input rejected: an object shaped
+// like JavaScript's AggregateError, with the reasons in `errors`.
+static Value aggregate_error(Value errors) {
+    Value err = tandem_objmap_new();
+    tandem_objmap_set(err, "name", tandem_str_new("AggregateError", 14));
+    tandem_objmap_set(err, "message",
+                      tandem_str_new("All promises were rejected", 26));
+    tandem_objmap_set(err, "errors", errors);
+    return err;
+}
 
 static bool is_promise(Value v) {
     return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_PROMISE;
@@ -179,13 +212,39 @@ static void settle(Promise *p, int state, Value value) {
             }
             case CONT_ALL: {
                 AllState *st = k->all;
-                if (state == 2) {
-                    tandem_promise_reject(promise_value(st->promise), value);
-                } else {
-                    st->results->data[k->index] = value;
-                    if (--st->remaining == 0)
+                if (st->done) break;
+                if (st->mode == COMBINE_ALL) {
+                    if (state == 2) {
+                        st->done = true;
+                        tandem_promise_reject(promise_value(st->promise), value);
+                    } else {
+                        st->results->data[k->index] = value;
+                        if (--st->remaining == 0) {
+                            st->done = true;
+                            tandem_promise_resolve(promise_value(st->promise),
+                                                   ptr_value(st->results));
+                        }
+                    }
+                } else if (st->mode == COMBINE_ALL_SETTLED) {
+                    st->results->data[k->index] = settled_entry(state, value);
+                    if (--st->remaining == 0) {
+                        st->done = true;
                         tandem_promise_resolve(promise_value(st->promise),
                                                ptr_value(st->results));
+                    }
+                } else { // COMBINE_ANY
+                    if (state == 1) {
+                        st->done = true;
+                        tandem_promise_resolve(promise_value(st->promise), value);
+                    } else {
+                        st->results->data[k->index] = value;
+                        if (--st->remaining == 0) {
+                            st->done = true;
+                            tandem_promise_reject(
+                                promise_value(st->promise),
+                                aggregate_error(ptr_value(st->results)));
+                        }
+                    }
                 }
                 break;
             }
@@ -284,44 +343,93 @@ Value tandem_promise_rejected(Value v) {
     return p;
 }
 
-Value tandem_promise_all(Value arr) {
-    if (!is_ptr(arr) || ((Obj *)to_ptr(arr))->tag != T_ARR)
-        tandem_panic_value("Type error: Promise.all expects an array but got ",
-                           arr, "", 0, 0);
-    Arr *a = as_arr(arr);
-    Value out = tandem_promise_new();
+static Arr *promise_list(Value arr, const char *name) {
+    if (!is_ptr(arr) || ((Obj *)to_ptr(arr))->tag != T_ARR) {
+        char msg[96];
+        snprintf(msg, sizeof msg, "Type error: %s expects an array but got ",
+                 name);
+        tandem_panic_value(msg, arr, "", 0, 0);
+    }
+    return as_arr(arr);
+}
+
+static AllState *all_state(Value out, uint32_t len, int mode) {
     AllState *st = (AllState *)tandem_alloc(sizeof(AllState));
     st->promise = (Promise *)to_ptr(out);
-    st->results = as_arr(tandem_array_new(a->len ? a->len : 1));
-    st->results->len = a->len;
+    st->results = as_arr(tandem_array_new(len ? len : 1));
+    st->results->len = len;
     st->remaining = 0;
+    st->mode = mode;
+    st->done = false;
+    return st;
+}
+
+// Attach one combinator handler to a pending input promise. Attaching counts
+// as handling it, so an input that later rejects is not reported unhandled.
+static void all_attach(AllState *st, Promise *inner, uint32_t index) {
+    Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
+    k->kind = CONT_ALL;
+    k->coro = NULL;
+    k->fn = V_UNDEF;
+    k->next = NULL;
+    k->all = st;
+    k->race = NULL;
+    k->index = (int)index;
+    k->is_catch = false;
+    k->link = inner->conts;
+    inner->conts = k;
+    inner->handled = 1;
+    st->remaining++;
+}
+
+Value tandem_promise_all(Value arr) {
+    Arr *a = promise_list(arr, "Promise.all");
+    Value out = tandem_promise_new();
+    AllState *st = all_state(out, a->len, COMBINE_ALL);
     for (uint32_t i = 0; i < a->len; i++) {
         Value item = a->data[i];
         st->results->data[i] = V_UNDEF;
-        if (is_promise(item)) {
-            Promise *inner = (Promise *)to_ptr(item);
-            if (inner->state == 1) {
-                st->results->data[i] = inner->value;
-                continue;
-            }
-            if (inner->state == 2) {
-                tandem_promise_reject(out, inner->value);
-                return out;
-            }
-            Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
-            k->kind = CONT_ALL;
-            k->coro = NULL;
-            k->fn = V_UNDEF;
-            k->next = NULL;
-            k->all = st;
-            k->index = (int)i;
-            k->is_catch = false;
-            k->link = inner->conts;
-            inner->conts = k;
-            inner->handled = 1;
-            st->remaining++;
-        } else {
+        if (!is_promise(item)) {
             st->results->data[i] = item;
+            continue;
+        }
+        Promise *inner = (Promise *)to_ptr(item);
+        if (inner->state == 1) {
+            if (!st->done) st->results->data[i] = inner->value;
+        } else if (inner->state == 2) {
+            inner->handled = 1;
+            if (!st->done) {
+                st->done = true;
+                tandem_promise_reject(out, inner->value);
+            }
+        } else {
+            all_attach(st, inner, i);
+        }
+    }
+    if (!st->done && st->remaining == 0)
+        tandem_promise_resolve(out, ptr_value(st->results));
+    return out;
+}
+
+Value tandem_promise_all_settled(Value arr) {
+    Arr *a = promise_list(arr, "Promise.allSettled");
+    Value out = tandem_promise_new();
+    AllState *st = all_state(out, a->len, COMBINE_ALL_SETTLED);
+    for (uint32_t i = 0; i < a->len; i++) {
+        Value item = a->data[i];
+        st->results->data[i] = V_UNDEF;
+        if (!is_promise(item)) {
+            st->results->data[i] = settled_entry(1, item);
+            continue;
+        }
+        Promise *inner = (Promise *)to_ptr(item);
+        if (inner->state == 1) {
+            st->results->data[i] = settled_entry(1, inner->value);
+        } else if (inner->state == 2) {
+            inner->handled = 1;
+            st->results->data[i] = settled_entry(2, inner->value);
+        } else {
+            all_attach(st, inner, i);
         }
     }
     if (st->remaining == 0)
@@ -329,22 +437,59 @@ Value tandem_promise_all(Value arr) {
     return out;
 }
 
+Value tandem_promise_any(Value arr) {
+    Arr *a = promise_list(arr, "Promise.any");
+    Value out = tandem_promise_new();
+    AllState *st = all_state(out, a->len, COMBINE_ANY);
+    for (uint32_t i = 0; i < a->len; i++) {
+        Value item = a->data[i];
+        st->results->data[i] = V_UNDEF;
+        if (!is_promise(item)) {
+            if (!st->done) {
+                st->done = true;
+                tandem_promise_resolve(out, item);
+            }
+            continue;
+        }
+        Promise *inner = (Promise *)to_ptr(item);
+        if (inner->state == 1) {
+            if (!st->done) {
+                st->done = true;
+                tandem_promise_resolve(out, inner->value);
+            }
+        } else if (inner->state == 2) {
+            inner->handled = 1;
+            st->results->data[i] = inner->value;
+        } else {
+            all_attach(st, inner, i);
+        }
+    }
+    if (!st->done && st->remaining == 0)
+        tandem_promise_reject(out, aggregate_error(ptr_value(st->results)));
+    return out;
+}
+
 static void race_attach(RaceState *rs, Value v) {
-    if (rs->done) return;
     if (!is_promise(v)) {
+        if (rs->done) return;
         rs->done = 1;
         tandem_promise_resolve(promise_value(rs->promise), v);
         return;
     }
     Promise *p = (Promise *)to_ptr(v);
+    p->handled = 1;
     if (p->state == 1) {
-        rs->done = 1;
-        tandem_promise_resolve(promise_value(rs->promise), p->value);
+        if (!rs->done) {
+            rs->done = 1;
+            tandem_promise_resolve(promise_value(rs->promise), p->value);
+        }
         return;
     }
     if (p->state == 2) {
-        rs->done = 1;
-        tandem_promise_reject(promise_value(rs->promise), p->value);
+        if (!rs->done) {
+            rs->done = 1;
+            tandem_promise_reject(promise_value(rs->promise), p->value);
+        }
         return;
     }
     Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
@@ -358,12 +503,21 @@ static void race_attach(RaceState *rs, Value v) {
     k->is_catch = false;
     k->link = p->conts;
     p->conts = k;
-    p->handled = 1;
 }
 
-// Settles with whichever input settles first (its value), like Promise.race
-// of two values.
-Value tandem_promise_race(Value a, Value b) {
+// Promise.race: the first input to settle decides the result.
+Value tandem_promise_race(Value arr) {
+    Arr *a = promise_list(arr, "Promise.race");
+    Value out = tandem_promise_new();
+    RaceState *rs = (RaceState *)tandem_alloc(sizeof(RaceState));
+    rs->promise = (Promise *)to_ptr(out);
+    rs->done = 0;
+    for (uint32_t i = 0; i < a->len; i++) race_attach(rs, a->data[i]);
+    return out;
+}
+
+// Whichever of the two settles first; used to put a timeout on a job.
+Value tandem_promise_race_pair(Value a, Value b) {
     Value out = tandem_promise_new();
     RaceState *rs = (RaceState *)tandem_alloc(sizeof(RaceState));
     rs->promise = (Promise *)to_ptr(out);
@@ -447,6 +601,17 @@ typedef struct FdWaiter {
 } FdWaiter;
 
 static FdWaiter *fd_waiters = NULL;
+
+// An optional external wake descriptor (os signals use a self-pipe). It is
+// polled with the waiters but does not keep the event loop alive by itself:
+// a program with nothing left to do exits even if a handler is installed.
+static int signal_source_fd = -1;
+static void (*signal_source_dispatch)(void) = NULL;
+
+void tandem_signal_source(int fd, void (*dispatch)(void)) {
+    signal_source_fd = fd;
+    signal_source_dispatch = dispatch;
+}
 
 static short poll_events(int events) {
     return (short)((events & TANDEM_WAIT_READ ? POLLIN : 0) |
@@ -793,10 +958,11 @@ Value tandem_await(Value v, int line, int col) {
     Promise *p = (Promise *)to_ptr(v);
     if (p->state == 1) return p->value;
     if (p->state == 2) {
-        char buf[128];
-        snprintf(buf, sizeof buf, "Uncaught rejection: %s",
-                 as_str(tandem_str_from_value(p->value))->data);
-        tandem_panic(buf, line, col);
+        // Already rejected: raise it in the current coroutine exactly as a
+        // rejection that arrives later would be, so try/catch can see it.
+        p->handled = 1;
+        tandem_throw(p->value);
+        return V_UNDEF;
     }
     Coro *c = tandem_current_coro;
     if (!c) tandem_panic("'await' outside a coroutine", line, col);
@@ -886,9 +1052,11 @@ static void poll_waiters(void) {
     size_t n = 0;
     for (FdWaiter *w = fd_waiters; w; w = w->next) n++;
     int wake = tandem_pool_event_fd();
-    size_t total = n + (wake >= 0 ? 1 : 0);
+    int sigfd = signal_source_fd;
+    size_t total = n + (wake >= 0 ? 1 : 0) + (sigfd >= 0 ? 1 : 0);
     struct pollfd *pfds = total ? (struct pollfd *)malloc(total * sizeof *pfds) : NULL;
-    FdWaiter **ws = n ? (FdWaiter **)malloc(n * sizeof *ws) : NULL;
+    FdWaiter **ws =
+        n && n <= SIZE_MAX / sizeof *ws ? (FdWaiter **)malloc(n * sizeof *ws) : NULL;
     if (total && (!pfds || (n && !ws))) {
         free(pfds);
         free(ws);
@@ -902,10 +1070,17 @@ static void poll_waiters(void) {
         ws[i] = w;
         i++;
     }
+    size_t wake_at = n;
     if (wake >= 0) {
-        pfds[n].fd = wake;
-        pfds[n].events = POLLIN;
-        pfds[n].revents = 0;
+        pfds[wake_at].fd = wake;
+        pfds[wake_at].events = POLLIN;
+        pfds[wake_at].revents = 0;
+    }
+    size_t sig_at = wake_at + (wake >= 0 ? 1 : 0);
+    if (sigfd >= 0) {
+        pfds[sig_at].fd = sigfd;
+        pfds[sig_at].events = POLLIN;
+        pfds[sig_at].revents = 0;
     }
 
     double now = now_ms();
@@ -921,7 +1096,9 @@ static void poll_waiters(void) {
     now = now_ms();
     // Completions may push coroutines; run their callbacks before looking at
     // the fd waiters so a job finishing at the same moment is not delayed.
-    if (wake >= 0 && (pfds[n].revents & POLLIN)) tandem_pool_pump();
+    if (wake >= 0 && (pfds[wake_at].revents & POLLIN)) tandem_pool_pump();
+    if (sigfd >= 0 && (pfds[sig_at].revents & POLLIN) && signal_source_dispatch)
+        signal_source_dispatch();
     for (i = 0; i < n; i++) {
         FdWaiter *w = ws[i];
         bool ready = rc > 0 && pfds[i].revents != 0;
@@ -982,9 +1159,19 @@ void tandem_coro_init(void) {
 }
 
 int main(int argc, char **argv) {
-    (void)argc;
-    (void)argv;
+    tandem_os_set_argv(argc, argv);
     tandem_init();
+    // The arguments after the program name, for the `argv` global.
+    tandem_argv_value = tandem_array_new(argc > 1 ? (size_t)(argc - 1) : 4);
+    for (int i = 1; i < argc; i++)
+        tandem_array_push(tandem_argv_value,
+                          tandem_str_new(argv[i], strlen(argv[i])));
+    tandem_init();
+    // The arguments after the program name, for the `argv` global.
+    tandem_argv_value = tandem_array_new(argc > 1 ? (size_t)(argc - 1) : 4);
+    for (int i = 1; i < argc; i++)
+        tandem_array_push(tandem_argv_value,
+                          tandem_str_new(argv[i], strlen(argv[i])));
 
     Value entry = tandem_closure_new((void *)tandem_entry, 0, 0, 0, 0, 0);
     Value argv0[1] = {V_UNDEF};
@@ -995,6 +1182,7 @@ int main(int argc, char **argv) {
     char stack_top;
     tandem_gc_start(&stack_top);
     tandem_run();
+    tandem_os_run_exit_handlers();
     tandem_pool_shutdown();
 
     for (Promise *p = unhandled; p; p = p->unhandled_next) {
@@ -1006,5 +1194,5 @@ int main(int argc, char **argv) {
         }
     }
     fflush(stdout);
-    return 0;
+    return tandem_os_exit_status();
 }

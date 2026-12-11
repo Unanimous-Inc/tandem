@@ -542,3 +542,15 @@ void tandem_pool_shutdown(void) {
     if (wake_fds[1] >= 0) close(wake_fds[1]);
     wake_fds[0] = wake_fds[1] = -1;
 }
+
+// After fork() the child has only the calling thread: workers and any locks
+// they held are gone. The child drops the inherited state and lazily starts a
+// fresh pool on its next job. In-flight jobs are lost, which is inherent to
+// fork; a child should exec (or stay simple) rather than keep using promises.
+void tandem_pool_atfork_child(void) {
+    if (wake_fds[0] >= 0) close(wake_fds[0]);
+    if (wake_fds[1] >= 0) close(wake_fds[1]);
+    wake_fds[0] = wake_fds[1] = -1;
+    memset(pools, 0, sizeof pools);
+    pool_inited = false;
+}

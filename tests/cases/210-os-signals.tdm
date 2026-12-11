@@ -1,0 +1,31 @@
+// Signal dispositions, masks and event-loop delivered handlers.
+os.signal(os.SIGUSR2, "ignore");
+assert(os.signal(os.SIGUSR2, "default") === 1);
+assert(os.signal(os.SIGUSR2, "ignore") === 0);
+os.signal(os.SIGUSR2, "default");
+
+// kill(pid, 0) only checks that the process exists.
+os.kill(os.pid, 0);
+
+let got = 0;
+os.onSignal(os.SIGUSR1, (sig: number): void => {
+  got = sig;
+});
+await delay(10);
+os.raise(os.SIGUSR1);
+await delay(20);
+assert(got === os.SIGUSR1);
+os.offSignal(os.SIGUSR1);
+
+// A blocked signal stays pending until the mask is lifted.
+os.signal(os.SIGUSR2, "ignore");
+os.sigprocmask("block", [os.SIGUSR2]);
+os.raise(os.SIGUSR2);
+assert(os.pendingSignals().includes(os.SIGUSR2));
+os.sigprocmask("unblock", [os.SIGUSR2]);
+os.signal(os.SIGUSR2, "default");
+
+assert(os.alarm(0) === 0);
+assert(os.WNOHANG === os.constants.wait.WNOHANG);
+
+println("os signals ok");

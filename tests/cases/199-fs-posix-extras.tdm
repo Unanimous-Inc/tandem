@@ -1,0 +1,61 @@
+// POSIX extras: working directory, umask, allocation, FIFOs and xattrs.
+const start = fs.cwd();
+const dir = fs.mkdtemp("/tmp/tandem-fs-posix-");
+
+// chdir changes the meaning of relative paths; cwd reports it back.
+fs.chdir(dir);
+assert(fs.cwd() === fs.realpath(dir));
+fs.writeFile("relative.txt", "relative");
+assert(fs.readFile(dir + "/relative.txt") === "relative");
+fs.chdir(start);
+assert(fs.cwd() === start);
+
+// umask can be read and restored.
+const old = fs.umask(0o027);
+assert(fs.umask(old) === 0o027);
+assert(fs.umask() === old);
+
+// fallocate reserves space through a descriptor.
+const fd = fs.open(dir + "/alloc", "w+");
+fs.fallocate(fd, 0, 4096);
+assert(fs.fstat(fd).size >= 4096);
+fs.syncfs(fd);
+fs.close(fd);
+
+// FIFOs are real filesystem objects.
+fs.mkfifo(dir + "/fifo", 0o600);
+assert(fs.stat(dir + "/fifo").type === "fifo");
+fs.unlink(dir + "/fifo");
+
+// Extended attributes, when the filesystem supports them.
+const xp = dir + "/xattr";
+fs.writeFile(xp, "x");
+let supported = true;
+try {
+  fs.setxattr(xp, "user.tandem", "hello");
+} catch (e) {
+  const msg = String(e);
+  if (msg.includes("EOPNOTSUPP") || msg.includes("ENOTSUP") ||
+      msg.includes("EPERM")) supported = false;
+  else throw e;
+}
+if (supported) {
+  assert(fs.getxattr(xp, "user.tandem") === "hello");
+  assert(fs.listxattr(xp).includes("user.tandem"));
+  const xfd = fs.open(xp, "r");
+  assert(fs.fgetxattr(xfd, "user.tandem") === "hello");
+  assert(fs.flistxattr(xfd).includes("user.tandem"));
+  fs.fremovexattr(xfd, "user.tandem");
+  fs.close(xfd);
+  assert(!fs.listxattr(xp).includes("user.tandem"));
+}
+
+// Directory handles: opendir gives a descriptor, readdir accepts it.
+const dfd = fs.opendir(dir);
+assert(fs.fstat(dfd).isDirectory === true);
+const listing = fs.readdir(dfd);
+assert(listing.length > 0);
+fs.close(dfd);
+
+fs.rm(dir, { recursive: true, force: true });
+println("fs posix extras ok");
