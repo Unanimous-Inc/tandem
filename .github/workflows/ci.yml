@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: build + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Test
+        run: make test
+
+  examples:
+    name: examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Examples
+        run: make examples
+
+  pool:
+    name: worker pool
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Pool tests
+        run: make test-pool
+
+  pool-tsan:
+    name: worker pool (TSAN)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Pool tests under ThreadSanitizer
+        run: make test-pool-tsan
+
+  bench:
+    name: benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Benchmarks
+        run: make bench
