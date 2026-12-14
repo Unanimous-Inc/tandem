@@ -118,6 +118,43 @@ Value tandem_b_delay(Value self, int argc, Value a0, Value a1, Value a2,
     return tandem_promise_delay(ms);
 }
 
+// The shared body of setTimeout and setInterval: arguments after the delay go
+// to the callback as its arguments.
+static Value timer_builtin(int argc, Value fn, Value ms, Value a2, Value a3,
+                           Value a4, Value a5, bool repeat) {
+    Value rest[4] = {a2, a3, a4, a5};
+    Value args = V_UNDEF;
+    if (argc > 2) {
+        int n = argc - 2;
+        if (n > 4) n = 4;
+        args = tandem_array_new((size_t)n);
+        for (int i = 0; i < n; i++) tandem_array_push(args, rest[i]);
+    }
+    return tandem_timer_schedule(fn, arg_number(ms, 0), args, repeat);
+}
+
+Value tandem_b_settimeout(Value self, int argc, Value a0, Value a1, Value a2,
+                          Value a3, Value a4, Value a5) {
+    return timer_builtin(argc, a0, a1, a2, a3, a4, a5, false);
+}
+
+Value tandem_b_setinterval(Value self, int argc, Value a0, Value a1, Value a2,
+                           Value a3, Value a4, Value a5) {
+    return timer_builtin(argc, a0, a1, a2, a3, a4, a5, true);
+}
+
+Value tandem_b_cleartimeout(Value self, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5) {
+    if (is_num(a0)) tandem_timer_clear(to_double(a0));
+    return V_UNDEF;
+}
+
+Value tandem_b_clearinterval(Value self, int argc, Value a0, Value a1, Value a2,
+                             Value a3, Value a4, Value a5) {
+    if (is_num(a0)) tandem_timer_clear(to_double(a0));
+    return V_UNDEF;
+}
+
 Value tandem_b_assert(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5) {
     if (!tandem_truthy(a0)) {

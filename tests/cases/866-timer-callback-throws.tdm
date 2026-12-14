@@ -1,0 +1,7 @@
+//! expect: Uncaught exception: Error: boom from a timer
+// A callback that throws leaves the program through the uncaught-exception
+// path, the way an exception thrown in a timer callback leaves a Node process:
+// nothing after it runs, and the exit status is non-zero.
+setTimeout((): void => { throw new Error("boom from a timer"); }, 1);
+await delay(50);
+println("unreachable");

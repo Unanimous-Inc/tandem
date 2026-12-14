@@ -22,6 +22,10 @@ enum {
     B_FROMCODEPOINT,
     B_ISINTEGER,
     B_ISFINITE,
+    B_SETTIMEOUT,
+    B_SETINTERVAL,
+    B_CLEARTIMEOUT,
+    B_CLEARINTERVAL,
 };
 
 typedef struct {
