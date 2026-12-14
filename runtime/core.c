@@ -471,7 +471,8 @@ static Str *str_alloc(size_t len, size_t cap) {
     s->h.size = (uint32_t)size;
     s->len = (uint32_t)len;
     s->cap = (uint32_t)cap;
-    s->seek = 0;  // a reused block is not zeroed, so these have to be explicit
+    atomic_store_explicit(&s->seek, 0, memory_order_relaxed); // not zeroed: explicit
+
     s->cplen = STR_CPLEN_UNKNOWN;
     s->pad = 0;
     return s;
@@ -868,8 +869,9 @@ static size_t cp_to_byte(Str *s, double index) {
     if (s->cap & STR_ASCII) return want < s->len ? want : s->len;
 
     size_t n = 0, i = 0;
-    if (s->cap && s->seek) {
-        size_t cached_cp = (size_t)(s->seek >> 32), cached_byte = (size_t)(s->seek & 0xFFFFFFFFu);
+    uint64_t cached = atomic_load_explicit(&s->seek, memory_order_relaxed);
+    if (s->cap && cached) {
+        size_t cached_cp = (size_t)(cached >> 32), cached_byte = (size_t)(cached & 0xFFFFFFFFu);
         if (cached_cp <= want && cached_byte <= s->len) {
             n = cached_cp;
             i = cached_byte;
@@ -882,7 +884,9 @@ static size_t cp_to_byte(Str *s, double index) {
     // A literal is emitted by the compiler with a zero capacity and lives in
     // read-only memory, so it never takes a cache entry; every allocated
     // string has a non-zero capacity.
-    if (s->cap) s->seek = ((uint64_t)n << 32) | (uint64_t)i;
+    if (s->cap)
+        atomic_store_explicit(&s->seek, ((uint64_t)n << 32) | (uint64_t)i,
+                              memory_order_relaxed);
     return i;
 }
 
