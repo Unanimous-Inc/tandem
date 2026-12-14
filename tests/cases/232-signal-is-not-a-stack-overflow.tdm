@@ -1,6 +1,6 @@
 // A SIGSEGV that no stack growth explains keeps its old behaviour: the process
 // dies from the signal, with no stack-overflow message and no exit status of 1.
-//! stdout: ^11$
+//! stdout: ^true$
 
 const pid = os.fork();
 if (pid === 0) {
@@ -8,4 +8,4 @@ if (pid === 0) {
   os.exit(0);
 }
 const w = os.waitpid(pid, 0);
-println(String(w.signal));
+println(String(w.signal === "SIGSEGV" && w.signalNumber === 11 && w.status === null));
