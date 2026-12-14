@@ -162,7 +162,9 @@ or array index, `a ?? b` falls back when `a` is `null` or `undefined`, and
 `a?.b`, `a?.[k]`, `a?.()` short-circuit the rest of the chain. `delete obj.key`
 and `delete obj[key]` remove a property (or clear an array slot). Array
 indexing is bounds-checked: `xs[i]` outside `0..xs.length-1` is a range panic,
-and `at(-1)` is the method that reads from the end.
+and `at(-1)` is the method that reads from the end. A write is checked against
+the same range, so an array does not grow by assignment: `xs[xs.length] = v` is
+a range panic, and `push`/`unshift` are how an array is appended to.
 
 ### Regular expressions
 

@@ -2715,10 +2715,11 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
 // index-assign entry point on every iteration, which is the other half of a
 // table-filling loop's cost.
 //
-// The domain test is on the doubles, in that order: `0 <= index < length` needs
-// no integer conversion and is false for NaN and infinity, and only a value
-// that passes it is converted, because fptosi of a double outside the integer
-// range is poison.
+// The domain test runs on the doubles and the conversion comes after it. That
+// order is not a detail: fptosi of a double outside the integer range is poison,
+// so an edit that converts first turns `a[1e300] = v` into a latent wrong-memory
+// write instead of a range panic. `0 <= index < length` needs no conversion, is
+// false for NaN and infinity, and only a value that passed it is converted.
 static void emit_array_store(IRGen *g, FnEmitter *f, const char *boxed, Val index_val,
                              Val value, Ty *idx_ty, int line, int col) {
     char *index = unbox(g, f, index_val, idx_ty, line, col);
@@ -3216,9 +3217,12 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     char *sb = as_ptr(f, b);
     // The code point index has to be an integer inside the string, and both
     // strings have to be known ASCII: then the code-point index is the byte
-    // offset. The domain tests come first, on the doubles, so that no double
-    // outside the integer range is ever converted. Anything else takes the
-    // runtime call.
+    // offset. Anything else takes the runtime call.
+    //
+    // The domain tests run on the doubles and the conversion comes after them:
+    // fptosi of a double outside the integer range is poison, so converting
+    // first would make `a[1e300] === b[0]` a latent wrong read rather than a
+    // comparison that falls to the runtime.
     char *ok[8];
     int nok = 0;
     char *idx[2];
