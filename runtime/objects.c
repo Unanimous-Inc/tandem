@@ -585,14 +585,35 @@ Value tandem_objmap_new(void) {
     o->cap = 0;
     o->keys = NULL;
     o->vals = NULL;
+    o->tags = NULL;
     return ptr_value(o);
 }
 
-static int objmap_find(const ObjMap *o, const char *key) {
+// A key's word: its first eight bytes, low byte first, stopping at the
+// terminator. A lookup compares these before it touches the strings, so an
+// entry that cannot be the one asked for costs a load and a compare instead of
+// a strcmp call. For a key of eight bytes or fewer the packing is injective,
+// and a matching word is confirmed with strcmp anyway so a longer key that
+// shares a prefix can never return the wrong slot.
+static uint64_t key_tag(const char *key) {
+    uint64_t tag = 0;
+    for (int i = 0; i < 8; i++) {
+        unsigned char b = (unsigned char)key[i];
+        if (!b) break;
+        tag |= (uint64_t)b << (8 * i);
+    }
+    return tag;
+}
+
+static int objmap_find_tagged(const ObjMap *o, uint64_t tag, const char *key) {
     for (uint32_t i = 0; i < o->len; i++) {
-        if (strcmp(o->keys[i], key) == 0) return (int)i;
+        if (o->tags[i] == tag && strcmp(o->keys[i], key) == 0) return (int)i;
     }
     return -1;
+}
+
+static int objmap_find(const ObjMap *o, const char *key) {
+    return objmap_find_tagged(o, key_tag(key), key);
 }
 
 bool tandem_objmap_has(Value obj, const char *key) {
@@ -601,7 +622,8 @@ bool tandem_objmap_has(Value obj, const char *key) {
 
 void tandem_objmap_set(Value obj, const char *key, Value v) {
     ObjMap *o = (ObjMap *)to_ptr(obj);
-    int at = objmap_find(o, key);
+    uint64_t tag = key_tag(key);
+    int at = objmap_find_tagged(o, tag, key);
     if (at >= 0) {
         o->vals[at] = v;
         return;
@@ -610,12 +632,15 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
         uint32_t cap = o->cap ? o->cap * 2 : 4;
         char **keys = (char **)tandem_alloc(sizeof(char *) * cap);
         Value *vals = (Value *)tandem_alloc(sizeof(Value) * cap);
+        uint64_t *tags = (uint64_t *)tandem_alloc(sizeof(uint64_t) * cap);
         for (uint32_t i = 0; i < o->len; i++) {
             keys[i] = o->keys[i];
             vals[i] = o->vals[i];
+            tags[i] = o->tags[i];
         }
         o->keys = keys;
         o->vals = vals;
+        o->tags = tags;
         o->cap = cap;
     }
     size_t n = strlen(key) + 1;
@@ -623,6 +648,7 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
     memcpy(copy, key, n);
     o->keys[o->len] = copy;
     o->vals[o->len] = v;
+    o->tags[o->len] = tag;
     o->len++;
 }
 
@@ -645,6 +671,7 @@ bool tandem_objmap_delete(Value obj, const char *key) {
     for (uint32_t i = (uint32_t)at; i + 1 < o->len; i++) {
         o->keys[i] = o->keys[i + 1];
         o->vals[i] = o->vals[i + 1];
+        o->tags[i] = o->tags[i + 1];
     }
     o->len--;
     return true;
