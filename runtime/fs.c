@@ -1714,6 +1714,7 @@ typedef struct Watch {
     double interval;
     Value cb;
     bool live;
+    bool armed;   // a poll of this entry is already in the timer heap
     bool present; // the file existed at the last poll
     dev_t dev;
     ino_t ino;
@@ -1760,12 +1761,19 @@ static bool watch_is_callable(Value v) {
 
 static void watch_tick(void *data);
 
+// One poll in flight per entry. `fs.watchFile` twice on the same path replaces
+// the callback and interval but keeps the entry, so arming again from the
+// second call would leave two timers pointing at it -- and each would re-arm,
+// polling the path at a multiple of the interval forever.
 static void watch_arm(Watch *w) {
+    if (w->armed) return;
+    w->armed = true;
     tandem_timer_tick(w->interval, watch_tick, w, false);
 }
 
 static void watch_tick(void *data) {
     Watch *w = (Watch *)data;
+    w->armed = false;
     if (!w->live) return;
     struct stat st;
     bool present = watch_stat(w->path, &st);
