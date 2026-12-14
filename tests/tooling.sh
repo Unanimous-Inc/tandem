@@ -1,62 +1,3 @@
-#!/usr/bin/env bash
-# Tooling tests: the commands that are not "compile a program".
-#
-#   ./tests/tooling.sh            every check
-#   ./tests/tooling.sh fmt        only the groups whose name contains "fmt"
-#
-# Unlike tests/cases, these are shell-driven assertions on the tool commands
-# themselves: `tandem fmt`, `tandem lint`, `tandem check`, `tandem repl` and
-# `tandem pkg`. A group is skipped when its command does not exist yet, so the
-# file grows one group per feature.
-#
-# Set TOOLING_FULL=1 to add the slow corpus checks (they compile the whole
-# test suite twice); CI leaves those out.
-
-set -u
-here=$(cd "$(dirname "$0")" && pwd)
-root=$(dirname "$here")
-tandem=$root/bin/tandem
-
-if [ ! -x "$tandem" ]; then
-    echo "tests: build the compiler first (make)" >&2
-    exit 2
-fi
-
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-
-pass=0
-fail=0
-skip=0
-filter=${1:-}
-
-ok() {
-    pass=$((pass + 1))
-    printf 'ok    %s\n' "$1"
-}
-
-bad() {
-    fail=$((fail + 1))
-    printf 'FAIL  %s\n        %s\n' "$1" "$2"
-}
-
-skip_group() {
-    skip=$((skip + 1))
-    printf 'skip  %s (%s)\n' "$1" "$2"
-}
-
-wanted() {
-    case "$1" in
-        *"$filter"*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-# has_command NAME: does this build have the subcommand?
-has_command() {
-    "$tandem" "$1" --help >/dev/null 2>&1
-}
-
 # ---------------------------------------------------------------- formatter
 
 if wanted fmt; then
@@ -206,6 +147,57 @@ TDM
                     bad "fmt-runs-$name" "output changed: $(diff "$work/old.out" "$work/new.out" | head -n 4 | tr '\n' '|')"
                 fi
             done
+        fi
+    fi
+fi
+
+
+# ------------------------------------------------------------- diagnostics
+
+if wanted check; then
+    if ! has_command check; then
+        skip_group check "no check command"
+    else
+        # A clean file: no output, status 0, and nothing written.
+        mkdir -p "$work/chk"
+        cat >"$work/chk/ok.tdm" <<'TDM'
+fn add(a: number, b: number): number {
+  return a + b;
+}
+const total = add(2, 3);
+assert(total === 5);
+TDM
+        ( cd "$work/chk" && "$tandem" check ok.tdm >out.txt 2>err.txt )
+        chk_status=$?
+        if [ "$chk_status" != 0 ]; then
+            bad check-clean "exit $chk_status: $(tr '\n' ' ' <"$work/chk/err.txt")"
+        elif [ -s "$work/chk/err.txt" ] || [ -s "$work/chk/out.txt" ]; then
+            bad check-clean "check is not quiet on a clean file"
+        elif [ -e "$work/chk/ok" ] || [ -e "$work/chk/a.out" ]; then
+            bad check-clean "check wrote a binary"
+        else
+            ok check-clean
+        fi
+
+        # A type error: status 1 and the same message a build gives.
+        cp "$root/tests/cases/016-let-with-the-wrong-type.tdm" "$work/chk/bad.tdm"
+        "$tandem" check "$work/chk/bad.tdm" >/dev/null 2>"$work/chk/check.err"
+        chk_status=$?
+        "$tandem" build "$work/chk/bad.tdm" -o "$work/chk/bad" >/dev/null 2>"$work/chk/build.err"
+        if [ "$chk_status" != 1 ]; then
+            bad check-exit "exit $chk_status on a type error"
+        elif ! cmp -s "$work/chk/check.err" "$work/chk/build.err"; then
+            bad check-message "message differs from build: $(tr '\n' ' ' <"$work/chk/check.err")"
+        else
+            ok check-reports
+        fi
+
+        # check stops before the backend: it succeeds with an unusable
+        # compiler, which a build cannot do.
+        if TANDEM_CC=/bin/false "$tandem" check "$work/chk/ok.tdm" 2>"$work/chk/nocc.err"; then
+            ok check-no-backend
+        else
+            bad check-no-backend "check needed the backend: $(tr '\n' ' ' <"$work/chk/nocc.err")"
         fi
     fi
 fi

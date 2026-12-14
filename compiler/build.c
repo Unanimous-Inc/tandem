@@ -363,6 +363,22 @@ static void split_paths(char *joined, char **out, int max) {
     out[n] = NULL;
 }
 
+// `tandem check`: parse and analyse, and stop. No code generation, no clang,
+// no output file: the point is to answer "would this build?" as cheaply as
+// possible. Returns 0, or 1 when a syntax or type error was reported.
+int check_source(const char *path) {
+    Program prog;
+    memset(&prog, 0, sizeof prog);
+    g_err_file = path;
+    Module *main_module = module_load(&prog, path, NULL, 0, 0);
+    prog.mainModule = main_module;
+    if (g_parse_errors > 0) return 1;
+    Analyzed analyzed;
+    memset(&analyzed, 0, sizeof analyzed);
+    analyze(&prog, &analyzed);
+    return 0;
+}
+
 void compile_to_ir(const char *path, Buf *out) {
     Program prog;
     memset(&prog, 0, sizeof prog);

@@ -5,6 +5,7 @@
 //   tandem ir    <file.tdm>          print the LLVM IR
 //   tandem asm   <file.tdm>          print the generated assembly
 //   tandem fmt   <file-or-dir>...    rewrite sources into the canonical layout
+//   tandem check <file.tdm>          typecheck only; writes nothing
 
 #include "ast.h"
 
@@ -13,6 +14,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
 int emit_assembly(const char *path, const char *opt, Buf *out);
 int run_source(const char *path, const char *opt, bool keep, bool debug);
 int fmt_command(int argc, char **argv);
+int check_source(const char *path);
 
 static const char *USAGE =
     "Usage: tandem <command> [options] <file.tdm>\n"
@@ -23,6 +25,7 @@ static const char *USAGE =
     "  ir       print the LLVM IR\n"
     "  asm      print the assembly clang would produce\n"
     "  fmt      rewrite sources into the canonical layout (see `tandem fmt -h`)\n"
+    "  check    typecheck only: report diagnostics, write nothing, link nothing\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
@@ -96,8 +99,8 @@ static void report_error(void) {
 }
 
 int main(int argc, char **argv) {
-    // `fmt` takes a list of paths and no compile options, so it dispatches
-    // before the option parser below, which holds one file.
+    // `fmt` and `lint` take a list of paths rather than one file, so they
+    // dispatch before the single-file option parser below.
     if (argc > 1 && strcmp(argv[1], "fmt") == 0) {
         ErrFrame top;
         if (ERR_TRY(top)) {
@@ -127,7 +130,9 @@ int main(int argc, char **argv) {
     }
 
     int status = 0;
-    if (strcmp(command, "ir") == 0) {
+    if (strcmp(command, "check") == 0) {
+        status = check_source(file);
+    } else if (strcmp(command, "ir") == 0) {
         Buf ir;
         buf_init(&ir);
         compile_to_ir(file, &ir);
