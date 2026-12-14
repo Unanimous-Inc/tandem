@@ -101,6 +101,16 @@ Ty *ty_class(ClassDecl *cls) {
     return cls->ty;
 }
 
+// An enum's type. One per declaration: two enums with the same members are
+// still different types, and a plain number is not one of them.
+Ty *ty_enum(EnumDecl *decl) {
+    if (!decl->ty) {
+        decl->ty = ty_new(TY_ENUM);
+        decl->ty->en = decl;
+    }
+    return decl->ty;
+}
+
 // An object literal's type: its exact shape. Keys are sorted so structural
 // equality is a linear comparison; a duplicate key keeps the last value, which
 // matches the literal's run-time behaviour (the later property wins).
@@ -293,6 +303,8 @@ bool ty_same(Ty *a, Ty *b) {
             }
             return true;
         }
+        case TY_ENUM:
+            return a->en == b->en;
         case TY_PARAM:
             return a->tp == b->tp;
         case TY_OBJECT: {
@@ -471,6 +483,9 @@ bool ty_is_subtype(Ty *a, Ty *b) {
     }
     if (a->k == TY_CLASS && b->k == TY_INTERFACE)
         return class_implements(a->cls, b->iface);
+    // An enum value is a number: it may be used wherever a number is wanted.
+    // The reverse is not true, which is what keeps `Color` distinct.
+    if (a->k == TY_ENUM && b->k == TY_NUMBER) return true;
     if (a->k == TY_PARAM || b->k == TY_PARAM) return true; // unresolvable, accept
     // A tuple is a fixed-length array: each position must fit the element.
     if (a->k == TY_TUPLE && b->k == TY_ARRAY) {
@@ -575,6 +590,7 @@ const char *ty_name(Ty *t) {
             free(b.data);
             return out;
         }
+        case TY_ENUM: return t->en->name;
         case TY_FN: return "function";
         case TY_COROUTINE: return "coroutine";
         case TY_PROMISE: return "promise";
@@ -682,6 +698,8 @@ Ty *ann_to_ty(TypeAnn *ann) {
                 case PRIM_NULL: return T_null;
                 default: return T_unknown;
             }
+        case ANN_ENUM:
+            return ty_enum(ann->as.en.decl);
         case ANN_ARRAY:
             return ty_array(ann_to_ty(ann->as.array.of));
         case ANN_TUPLE: {
@@ -758,6 +776,8 @@ char *ann_to_string(TypeAnn *ann) {
     switch (ann->kind) {
         case ANN_PRIM:
             return arena_strdup(prim_name(ann->as.prim));
+        case ANN_ENUM:
+            return arena_strdup(ann->as.en.decl->name);
         case ANN_ARRAY:
             return str_fmt("%s[]", ann_to_string(ann->as.array.of));
         case ANN_TUPLE: {
@@ -905,6 +925,9 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
         }
         return false;
     }
+    // An enum's annotation is a number at run time: the member set is a
+    // compile-time fact, so the runtime check only proves it is numeric.
+    if (ann->kind == ANN_ENUM) return ty->k == TY_ENUM || ty->k == TY_NUMBER;
     if (ann->kind == ANN_ARRAY) {
         if (ty->k == TY_ARRAY) return ann_is_subtype(ty->elem, ann->as.array.of);
         if (ty->k == TY_TUPLE) {
@@ -976,9 +999,42 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
 }
 
 // Is it provable that no value of static type `ty` can satisfy the annotation?
+// Whether no value can be both `a` and `b`. Only the cases the checker can
+// prove are answered; anything structural and different stays "maybe".
+static bool ty_disjoint(Ty *a, Ty *b) {
+    if (!a || !b) return false;
+    if (a->k == TY_UNKNOWN || b->k == TY_UNKNOWN || a->k == TY_NEVER ||
+        b->k == TY_NEVER || a->k == TY_PARAM || b->k == TY_PARAM)
+        return false;
+    if (a->k == TY_UNION) {
+        for (int i = 0; i < a->noptions; i++)
+            if (!ty_disjoint(a->options[i], b)) return false;
+        return true;
+    }
+    if (b->k == TY_UNION) {
+        for (int i = 0; i < b->noptions; i++)
+            if (!ty_disjoint(a, b->options[i])) return false;
+        return true;
+    }
+    if (a->k == TY_ENUM && b->k == TY_NUMBER) return false;
+    if (a->k == TY_ENUM && b->k == TY_ENUM) return a->en != b->en;
+    if (a->k != b->k) {
+        // Primitives never overlap; structures might.
+        bool ap = a->k == TY_NUMBER || a->k == TY_STRING || a->k == TY_BOOLEAN ||
+                  a->k == TY_NULL || a->k == TY_UNDEFINED;
+        bool bp = b->k == TY_NUMBER || b->k == TY_STRING || b->k == TY_BOOLEAN ||
+                  b->k == TY_NULL || b->k == TY_UNDEFINED;
+        return ap && bp;
+    }
+    return false;
+}
+
 bool ann_is_disjoint(Ty *ty, TypeAnn *ann) {
     if (!ann) return false;
     if (ann->kind == ANN_NAMED && ann->as.named.tparam) return false;
+    // An alias is exactly what it names.
+    if (ann->kind == ANN_NAMED && ann->as.named.aliasTy)
+        return ty_disjoint(ty, ann->as.named.aliasTy);
     if (ty->k == TY_UNKNOWN || ty->k == TY_NEVER) return false;
     if (ty->k == TY_UNION) {
         for (int i = 0; i < ty->noptions; i++) {
@@ -1097,6 +1153,11 @@ int ann_table_intern(AnnTable *t, TypeAnn *ann) {
     switch (ann->kind) {
         case ANN_PRIM:
             node.kind = prim_code(ann->as.prim);
+            break;
+        case ANN_ENUM:
+            // A run-time check can only prove the value is a number; which
+            // members exist is a compile-time fact.
+            node.kind = A_NUMBER;
             break;
         case ANN_ARRAY:
             node.kind = A_ARRAY;

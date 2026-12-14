@@ -1,0 +1,31 @@
+// An enum is a nominal numeric type. Members number from zero, an explicit
+// value moves the counter, and a member without one continues from the last.
+// The declaration also builds the reverse table, so `String(v)` is the member
+// name and `Color[5]` is the name of the member whose value is 5.
+//! stdout: ^0 5 6 Red Green Blue true 6 blue$
+
+enum Color { Red, Green = 5, Blue }
+
+const c: Color = Color.Blue;
+const n: number = Color.Green; // an enum value is usable as a number
+
+let seen = "";
+switch (c) {
+  case Color.Red: seen = "red"; break;
+  case Color.Blue: seen = "blue"; break;
+  default: seen = "other";
+}
+
+const parts: string[] = [
+  String(Number(Color.Red)),
+  String(Number(Color.Green)),
+  String(Number(Color.Blue)),
+  String(Color.Red),
+  String(Color.Green),
+  String(c),
+  String(seen === "blue"),
+  String(n),
+  seen,
+];
+
+println(parts.join(" "));

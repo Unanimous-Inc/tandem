@@ -69,6 +69,7 @@ typedef enum {
     TY_OBJECT,
     TY_CLASS,
     TY_INTERFACE,
+    TY_ENUM,
     TY_PARAM,
 } TyKind;
 
@@ -94,6 +95,9 @@ struct Ty {
     // TY_OBJECT: an index signature (`Record<string, T>`): any key reads and
     // writes this type. A missing key is still undefined at run time.
     Ty *index;
+    // TY_ENUM: the named enum `en`. Its values are numbers at run time and
+    // carry the member name through the enum's reverse table.
+    EnumDecl *en;
     // TY_PARAM: a generic type parameter. TY_CLASS / TY_INTERFACE: the type
     // arguments of a generic instantiation, e.g. Box<number>.
     TypeParam *tp;
@@ -119,6 +123,7 @@ Ty *ty_fn(Ty **params, int nparams, Ty *ret, bool gen, bool async);
 Ty *ty_union(Ty **options, int n);
 Ty *ty_class(ClassDecl *cls);
 Ty *ty_interface(IfaceDecl *iface);
+Ty *ty_enum(EnumDecl *decl);
 Ty *ty_object(char **keys, Ty **vals, int n);
 Ty *ty_record(Ty *value);
 Ty *ty_param(TypeParam *tp);
@@ -133,7 +138,15 @@ const char *ty_name(Ty *t);
 
 // ---- type annotations ----------------------------------------------------
 
-typedef enum { ANN_PRIM, ANN_ARRAY, ANN_TUPLE, ANN_UNION, ANN_FN, ANN_NAMED } AnnKind;
+typedef enum {
+    ANN_PRIM,
+    ANN_ARRAY,
+    ANN_TUPLE,
+    ANN_UNION,
+    ANN_FN,
+    ANN_NAMED,
+    ANN_ENUM,
+} AnnKind;
 
 typedef enum {
     PRIM_NUMBER,
@@ -168,6 +181,9 @@ struct TypeAnn {
             int nparams;
             TypeAnn *ret;
         } fn;
+        struct {
+            EnumDecl *decl; // ANN_ENUM: the declaration the name refers to
+        } en;
         struct {
             char *name; // possibly qualified: "ns.Name"
             ClassDecl *cls;
