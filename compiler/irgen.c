@@ -98,6 +98,7 @@ typedef struct {
     StrVec continueLabels;
     StrVec catchLabels; // innermost handler last
     char *unwindLabel;  // lazily created: an exception leaves the function
+    bool framePushed;   // this function pushed an assert-trace frame
     FnFinally *finallies;
     int nfinallies;
     int capFinallies;
@@ -232,6 +233,9 @@ static void cond_br(FnEmitter *f, const char *cond, const char *then,
 
 static void ret(FnEmitter *f, const char *value) {
     if (f->terminated) return;
+    // Every exit runs through here, including the unwind block, so the frame
+    // an assertion failure walks stays balanced.
+    if (f->framePushed) emit(f, "call void @tandem_frame_pop()");
     emit(f, "ret i64 %s", value);
     f->terminated = true;
 }
@@ -963,6 +967,21 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
     if (fn->mod && fn->mod->path)
         emit(f, "store ptr @%s, ptr @tandem_here_file, align 8",
              msg_const(g, fn->mod->path));
+
+    // A program that asserts keeps a shadow stack of the functions in flight:
+    // the entry records the call site the caller just stored, so a failed
+    // assertion can print the path that reached it.
+    if (g->a->usesAssert) {
+        const char *label_name = fn->name ? fn->name : name;
+        if (!fn->name && fn->mod && fn->mod->path) {
+            const char *slash = strrchr(fn->mod->path, '/');
+            label_name = slash ? slash + 1 : fn->mod->path;
+        }
+        declare(g, "tandem_frame_push", "void (ptr)");
+        declare(g, "tandem_frame_pop", "void ()");
+        emit(f, "call void @tandem_frame_push(ptr @%s)", msg_const(g, label_name));
+        f->framePushed = true;
+    }
 
     if (info->captures.len) {
         // A method's `self` is its receiver, not its closure, so captured

@@ -1,0 +1,17 @@
+//! expect: at middle \(
+// The second frame out names the function one step further back, so the trace
+// is a path and not just the innermost caller.
+fn inner(n: number): number {
+  assert(n > 0, "n must be positive");
+  return n;
+}
+
+fn middle(n: number): number {
+  return inner(n - 2);
+}
+
+fn outer(): number {
+  return middle(1);
+}
+
+outer();
