@@ -1,0 +1,22 @@
+//! stdout: ^waiting for a pending timer$
+// setTimeout runs a callback once its delay has passed. Timers fire in deadline
+// order no matter what order they were set, extra arguments reach the callback,
+// and an async callback resumes after its own await.
+const log: string[] = [];
+
+const late = setTimeout((): void => { log.push("late"); }, 25);
+const early = setTimeout((tag: string): void => { log.push(tag); }, 5, "early");
+assert(typeof late === "number");
+assert(late !== early);
+
+setTimeout(async (): void => {
+  await delay(10);
+  log.push("async");
+}, 1);
+
+await delay(60);
+assert(log.join(",") === "early,async,late");
+
+// Nothing awaits this timer: a pending timer keeps the loop alive, so the
+// callback still runs before the program exits.
+setTimeout((): void => { println("waiting for a pending timer"); }, 5);

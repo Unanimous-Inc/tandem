@@ -799,7 +799,8 @@ single element); `splice` removes in place and returns what it removed;
 `copyWithin` moves a run of elements inside the same array.
 
 The global functions are `print`, `println`, `assert`, `delay`, `Number`,
-`String`, `Boolean`, `parseInt` and `parseFloat`. `parseFloat` takes the
+`String`, `Boolean`, `parseInt`, `parseFloat`, `setTimeout`, `setInterval`,
+`clearTimeout` and `clearInterval`. `parseFloat` takes the
 longest numeric prefix and stops at the first character that cannot continue
 the number, so `parseFloat("12px")` is 12 and `parseFloat("px")` is `NaN`.
 `String.fromCharCode` and `String.fromCodePoint` build a string from code units
@@ -807,6 +808,27 @@ or code points, and `Number.isInteger` and `Number.isFinite` answer for numbers
 only — a string is not coerced. `Promise.prototype.finally` runs a callback on
 either outcome, ignores its result and passes the original outcome through; a
 throw inside it replaces that outcome.
+
+`setTimeout(fn, ms, ...args)` runs `fn` once, `ms` milliseconds from now, and
+returns the timer's id; `setInterval` repeats until it is cleared, and a
+callback may stop its own interval with `clearInterval`. The two clear
+functions are interchangeable, as in JavaScript. Further arguments are passed
+to the callback, an async callback may `await` inside itself, and a callback
+that throws leaves the program through the uncaught-exception path (§4.16). A
+pending timer keeps the loop alive, so a program whose last act is
+`setTimeout` still runs its callback before exiting. Both kinds of timer sit on
+the same heap as `delay`, so one clock orders every wake-up.
+
+```tandem
+const id = setTimeout((tag: string): void => { println(tag); }, 10, "once");
+clearTimeout(id)                       // a timer that was given back does not run
+
+let ticks = 0;
+const beat = setInterval((): void => {
+  ticks++;
+  if (ticks === 3) clearInterval(beat);
+}, 100);
+```
 
 ### 4.14 Strings are Unicode, not bytes wearing a costume
 

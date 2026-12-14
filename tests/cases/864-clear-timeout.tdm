@@ -1,0 +1,21 @@
+//! stdout: ^cancelled$
+// clearTimeout takes a timer back before it is due, and clearing an id that
+// does not exist, or clearing the same timer twice, is a no-op. As in
+// JavaScript the two clear functions are interchangeable, so an interval can be
+// stopped with either one.
+const fired: string[] = [];
+const pending = setTimeout((): void => { fired.push("cancelled"); }, 5);
+clearTimeout(pending);
+clearTimeout(pending);
+clearTimeout(999999);
+
+let ticks = 0;
+const repeating = setInterval((): void => { ticks++; }, 2);
+await delay(20);
+clearTimeout(repeating);
+const stopped = ticks;
+await delay(20);
+
+assert(fired.length === 0);
+assert(stopped >= 1 && ticks === stopped);
+println("cancelled");
