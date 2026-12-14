@@ -486,6 +486,50 @@ TDM
     fi
 fi
 
+# ------------------------------------------------------- runtime cache level
+
+if wanted cache; then
+    # The runtime's objects are compiled at the level the program is asked for,
+    # and that level is part of their cache key. Two levels in one cache
+    # directory must therefore produce two entries, each of which runs.
+    mkdir -p "$work/level"
+    cat >"$work/level/p.tdm" <<'TDM'
+const xs: number[] = [];
+for (let i = 0; i < 1000; i++) { xs.push(i * 2); }
+let s = 0;
+for (let i = 0; i < xs.length; i++) { s += xs[i]; }
+println(s);
+TDM
+    cache="$work/level/cache"
+    mkdir -p "$cache"
+    if ! XDG_CACHE_HOME="$cache" "$tandem" build -O2 "$work/level/p.tdm" \
+            -o "$work/level/p2" >"$work/level/b2.err" 2>&1; then
+        bad cache-build-O2 "$(tr '\n' '|' <"$work/level/b2.err")"
+    elif ! XDG_CACHE_HOME="$cache" "$tandem" build -O3 "$work/level/p.tdm" \
+            -o "$work/level/p3" >"$work/level/b3.err" 2>&1; then
+        bad cache-build-O3 "$(tr '\n' '|' <"$work/level/b3.err")"
+    else
+        # The runtime's objects live beside its IR, one directory per key; the
+        # IR is generated at a fixed level and shared, the objects are not.
+        n=0
+        for d in "$cache"/tandem/runtime-*; do
+            [ -d "$d" ] && compgen -G "$d/*.o" >/dev/null && n=$((n + 1))
+        done
+        if [ "$n" -ne 2 ]; then
+            bad cache-keys "expected one runtime cache entry per level, found $n"
+        else
+            ok cache-keys
+        fi
+        out2=$("$work/level/p2" 2>&1)
+        out3=$("$work/level/p3" 2>&1)
+        if [ "$out2" = "999000" ] && [ "$out3" = "999000" ]; then
+            ok cache-runs
+        else
+            bad cache-runs "-O2 printed [$out2], -O3 printed [$out3], both must print 999000"
+        fi
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
