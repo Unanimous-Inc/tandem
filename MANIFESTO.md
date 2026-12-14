@@ -71,13 +71,14 @@ The rest of this document says what that bet commits us to.
 2. **A compiler.** Ten C translation units -- lexer, parser, type system,
    analyser, IR generator, module loader, builtin tables, build driver,
    utilities and CLI -- that turn source into LLVM IR.
-3. **A runtime.** Seven C sources that implement the dynamic half of the
+3. **A runtime.** Eleven C sources that implement the dynamic half of the
    language: values and the heap, strings, arrays, classes, coroutines and the
-   scheduler, crypto, gzip, and the network stack.
+   scheduler, crypto, gzip, the network stack, the file system, the process and
+   its signals, regular expressions, and the worker pool.
 4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
    `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** 160 test cases, 11 example programs, 6 benchmarks
-   paired against hand-written C, one large demo, and two table generators.
+5. **A body of evidence.** 236 test cases, 13 example programs, 6 benchmarks
+   paired against hand-written C, two demos, and two table generators.
    Without these, the first four are only intentions.
 
 ---
@@ -305,7 +306,7 @@ ordinary, joyful programs, its type system is a museum piece.
 
 Every feature is expected to arrive with a test that proves it works and,
 where it can fail, a test that proves it fails for the right reason. The suite
-is 160 cases. Each case is a `.tdm` program compiled with `-O1` and run from
+is 236 cases. Each case is a `.tdm` program compiled with `-O1` and run from
 the repository root, judged by directives at the top of the file:
 
 ```tandem
@@ -395,7 +396,7 @@ while (cond) { … }
 do { … } while (cond);
 for (let i = 0; i < 10; i++) { … }
 for (const item of items) { … }      // arrays, strings and coroutines
-for (const key in object) { … }      // the object's own keys, in order
+for (const key in object) { … }      // own keys; on an instance, fields too (inherited)
 break; continue;
 
 defer { close(); }                  // runs when the block exits
@@ -693,12 +694,13 @@ const same = await import(name);                   // specifier from a value
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
-`Promise`, `terminal`, `base64`, `crypto`, `memory`, `net`, `http`, `fs` and
-`os` -- with `ws` and `h2` joining them in the networking surface.
+`Promise`, `terminal`, `base64`, `gzip`, `crypto`, `memory`, `net`, `http`, `fs`
+and `os` -- with `ws` and `h2` joining them in the networking surface.
 
 ```tandem
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
 base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
+gzip.compress(text)      // gzip bytes; gzip.decompress reverses it
 crypto.sha256("abc")     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data)                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength)   // hex
@@ -1156,6 +1158,19 @@ cookie storage rules, 192 WebSocket validation and 193 keep-alive reuse. The
 network group exists because a network stack is only "supported" if a program
 can actually speak it.
 
+The numbering continues past the network: 194-200 cover the file system object
+(whole files, descriptors, errors, symlink safety, the POSIX extras and the
+promise-returning forms), 201-207 cover class self-instantiation, the language
+gaps, regular expressions, promise combinators, dynamic imports and record
+types, 208-213 cover the `os` object (process information, command execution,
+signals, fork and wait, and the environment), and 215-220 cover object spread
+and destructuring, object introspection, `env` and `argv`, `Map` and `Set`,
+`Date` parsing, and tuples with named arguments. 221-224 are the formatter's
+cycle handling and getter-driven array methods, 225-226 cover `for...in` keys,
+227-229 cover `Math` constants, `parseInt` and `Array.from`, 230-234 cover the
+source location reported for an uncaught exception or a panic, and 235-237
+cover gzip compression and the server's `Content-Encoding`.
+
 Support modules live under `tests/cases/lib/` (geometry, units, cycle-a/b,
 reexport-a/b) along with a localhost TLS certificate pair, so import cycles,
 re-exports and HTTPS can be tested as real programs.
@@ -1171,12 +1186,13 @@ language, and the Tandem version is the same algorithm plus a runtime. The
 point is that the gap is measured, honestly, every time. An optimisation that
 does not move the ratio is a story, not an optimisation.
 
-### 6.3 Examples and the demo are acceptance tests for joy
+### 6.3 Examples and demos are acceptance tests for joy
 
-Eleven example programs, run by `examples/run-all.sh`, cover hello, variables
+Thirteen example programs, run by `examples/run-all.sh`, cover hello, variables
 and types, functions, control flow, arrays, recursion, coroutines, async,
-typed functions, a mini project and a web server+client. The spinning-car demo
-is the long-form test: 3D maths, z-buffering, lighting, terminal sizing and
+typed functions, a mini project, a web server+client, the file system and the
+`os` object. The two demos are the long-form test: a spinning car and a
+spinning ship, each 3D maths, z-buffering, lighting, terminal sizing and
 colour, all in the language.
 
 ### 6.4 Documentation is part of the artifact
@@ -1297,7 +1313,7 @@ it can fail, a test that proves how it fails.
 We will not lower the ceiling of the language to the floor of the current
 implementation.
 
-We will keep the demo.
+We will keep the demos.
 
 ---
 
@@ -1306,14 +1322,14 @@ We will keep the demo.
 | Thing | Count |
 |---|---|
 | Compiler translation units (`.c`) | 10 |
-| Runtime sources (`.c`) | 7 |
+| Runtime sources (`.c`) | 11 |
 | Lines of C in the compiler | 11,845 |
 | Lines of C in the runtime | 10,955 |
 | Header lines (compiler + runtime) | 2,797 |
-| Test cases | 160 |
-| Example programs | 11 |
+| Test cases | 236 |
+| Example programs | 13 |
 | Benchmarks (each paired with C) | 6 |
-| Demos | 1 |
+| Demos | 2 |
 | Table generators (`tools/`) | 2 |
 | Commands on the CLI | 4 (`run`, `build`, `ir`, `asm`) |
 
@@ -1322,8 +1338,8 @@ We will keep the demo.
 ```sh
 make                  # build bin/tandem
 make -j               # build the ten translation units in parallel
-make test             # 160 cases
-make examples         # all eleven example programs
+make test             # 236 cases
+make examples         # all thirteen example programs
 make bench            # native Tandem against hand-written C
 make clean            # remove bin/ and the object files
 
