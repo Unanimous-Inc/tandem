@@ -31,6 +31,7 @@ compiler/%.o: compiler/%.c
 test: bin/tandem
 	./tests/run.sh
 	./tests/tooling.sh
+	./tests/guard-tests.sh
 
 # The tooling checks on their own: fmt, lint, check, repl, pkg.
 test-tools: bin/tandem
@@ -39,6 +40,11 @@ test-tools: bin/tandem
 # The worker-pool unit tests drive the pool directly from a C main thread.
 test-pool:
 	./tests/pool-tests.sh
+
+# The stack-overflow guard's unit tests: the chained-fault path and the
+# alternate stack on a worker thread, neither reachable from a Tandem case.
+test-guard:
+	./tests/guard-tests.sh
 
 test-pool-tsan:
 	TSAN=1 ./tests/pool-tests.sh
@@ -54,4 +60,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-pool test-pool-tsan examples bench clean
+.PHONY: all test test-tools test-pool test-pool-tsan test-guard examples bench clean

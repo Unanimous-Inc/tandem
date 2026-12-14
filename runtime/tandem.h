@@ -571,7 +571,9 @@ Value tandem_terminal_prop(const char *name, int line, int col);
 void tandem_buf_add(char **out, size_t *len, size_t *cap, const char *s, size_t n);
 void tandem_buf_str(char **out, size_t *len, size_t *cap, const char *s);
 // Reports a stack overflow instead of a bare SIGSEGV; see runtime/guard.c.
-// The generated entry point calls it once, before any tandem code runs.
+// The generated entry point calls it once, before any tandem code runs, and
+// every other thread that can fault (the worker pool's threads do) calls it as
+// it starts: the alternate signal stack and the stack bounds are per thread.
 void tandem_install_stack_guard(void);
 void tandem_format_instance(Value v, char **out, size_t *len, size_t *cap,
                             bool quoted_strings);
