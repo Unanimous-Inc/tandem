@@ -1,0 +1,58 @@
+// A parallel scan answers what the same search one file at a time answers:
+// matches in file order, one per line, in the file's own bytes.
+const d = fs.mkdtemp("/tmp/tandem-scan-files-");
+fs.writeFile(d + "/a.txt", "alpha\nbeta\nalpha alpha\n");
+fs.writeFile(d + "/b.txt", "nothing here\n");
+fs.writeFile(d + "/bin.bin", "alpha\0beta\n");
+fs.writeFile(d + "/empty.txt", "");
+fs.writeFile(d + "/trail.txt", "alpha\n");
+
+const paths = [
+  d + "/a.txt",
+  d + "/b.txt",
+  d + "/bin.bin",
+  d + "/empty.txt",
+  d + "/trail.txt",
+];
+const r = await fs.scanFilesAsync(paths, "alpha");
+assert(r.files === 5, "files " + r.files);
+assert(r.matches.length === 3, "matches " + r.matches.length);
+
+// File order, not completion order.
+assert(r.matches[0].path === paths[0], "first path " + r.matches[0].path);
+assert(r.matches[0].line === 1, "line " + r.matches[0].line);
+assert(r.matches[0].text === "alpha", "text " + r.matches[0].text);
+// Two occurrences on one line are one line.
+assert(r.matches[1].line === 3, "line " + r.matches[1].line);
+assert(r.matches[1].text === "alpha alpha", "text " + r.matches[1].text);
+// A file that ends with a newline still yields its last real line.
+assert(r.matches[2].path === paths[4], "last path " + r.matches[2].path);
+assert(r.matches[2].line === 1, "last line " + r.matches[2].line);
+
+// No matches is an empty list, not a failure.
+const none = await fs.scanFilesAsync([d + "/b.txt"], "absent");
+assert(none.files === 1);
+assert(none.matches.length === 0, "no matches");
+
+// Nothing to scan at all.
+const zero = await fs.scanFilesAsync([], "alpha");
+assert(zero.files === 0);
+assert(zero.matches.length === 0);
+
+// An empty needle matches every line of every non-empty file, and the empty
+// file is still skipped whole.
+const all = await fs.scanFilesAsync([d + "/trail.txt", d + "/empty.txt"], "");
+assert(all.matches.length === 2, "empty needle lines " + all.matches.length);
+assert(all.matches[0].text === "alpha", "line 1");
+assert(all.matches[1].line === 2, "trailing empty line " + all.matches[1].line);
+assert(all.matches[1].text === "");
+
+// The bytes are the file's bytes: a needle that spans neither CRLF nor a
+// multibyte character still matches, and the text is not normalised.
+fs.writeFile(d + "/crlf.txt", "alpha\r\nbeta\r\n");
+const crlf = await fs.scanFilesAsync([d + "/crlf.txt"], "alpha\r");
+assert(crlf.matches.length === 1, "crlf " + crlf.matches.length);
+assert(crlf.matches[0].text === "alpha\r", "crlf text");
+
+fs.rm(d, { recursive: true, force: true });
+println("scan files ok");

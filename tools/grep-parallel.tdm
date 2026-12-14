@@ -1,0 +1,78 @@
+// The recursive literal grep of tools/grep-scan.tdm, with the per-file work
+// handed to the worker pool instead of done one file at a time.
+//
+//   tandem build -o /tmp/grep-parallel tools/grep-parallel.tdm &&
+//   /tmp/grep-parallel <dir> <pattern>
+//
+// The walk is unchanged -- fs.readdir hands back each entry's own type, so
+// deciding directory against file costs no syscall. What changes is the scan:
+// fs.scanFilesAsync opens, reads and searches whole files in C on the pool's
+// CPU class, three or four at a time, and returns the matching lines in file
+// order. Output is `path:line:text`, the same bytes
+// `rg -n --no-heading --sort path -F` prints, so the two can be diffed.
+
+const root = argv.length > 0 ? argv[0] : ".";
+const needle = argv.length > 1 ? argv[1] : "";
+
+const t0 = Date.now();
+
+fn walk(dir: string, out: string[]): void {
+  const listing = fs.readdir(dir, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    if (name.startsWith(".")) continue;
+    const path = dir + "/" + name;
+    const kind = listing.types[i];
+    if (kind === "dir") { walk(path, out); }
+    else if (kind === "file") { out.push(path); }
+    else if (kind === "unknown") {
+      const st = fs.stat(path);
+      if (st.isDirectory) { walk(path, out); } else { out.push(path); }
+    }
+  }
+}
+
+// ripgrep sorts paths component by component, so `/usr/include/uv/unix.h`
+// comes before `/usr/include/uv.h`: a separator sorts before any other byte.
+fn pathLess(a: string, b: string): boolean {
+  const n = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < n; i++) {
+    const ca = a.charCodeAt(i);
+    const cb = b.charCodeAt(i);
+    if (ca === cb) continue;
+    if (ca === 47) { return true; }
+    if (cb === 47) { return false; }
+    return ca < cb;
+  }
+  return a.length < b.length;
+}
+
+const files: string[] = [];
+walk(root, files);
+const tFiles = Date.now();
+
+const found = await fs.scanFilesAsync(files, needle);
+const tScan = Date.now();
+
+const hits: string[] = found.matches.map((m: any): string => m.path);
+const hitLine: number[] = found.matches.map((m: any): number => m.line);
+const hitText: string[] = found.matches.map((m: any): string => m.text);
+
+const order: number[] = [];
+for (let i = 0; i < hits.length; i++) { order.push(i); }
+order.sort((x: number, y: number): number => {
+  const a = hits[x];
+  const b = hits[y];
+  if (a === b) { return hitLine[x] - hitLine[y]; }
+  return pathLess(a, b) ? -1 : 1;
+});
+const tSort = Date.now();
+
+const out: string[] = [];
+for (const i of order) {
+  out.push(hits[i] + ":" + hitLine[i] + ":" + hitText[i]);
+}
+if (out.length > 0) println(out.join("\n"));
+println("files=" + files.length + " matches=" + hits.length +
+        " walk=" + (tFiles - t0) + " scan=" + (tScan - tFiles) +
+        " sort=" + (tSort - tScan) + " total=" + (Date.now() - t0) + " ms");

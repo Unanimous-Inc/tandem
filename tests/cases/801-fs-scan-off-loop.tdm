@@ -1,0 +1,40 @@
+// The file work runs on a worker, not the event loop, and two scans in flight
+// at once each keep their own plan.
+const d = fs.mkdtemp("/tmp/tandem-scan-offloop-");
+fs.writeFile(d + "/a.txt", "alpha\n");
+
+// A FIFO in the list parks a worker in open() until a writer appears. The
+// event loop must keep running meanwhile: a scan done on the loop thread
+// would deadlock on the delay below. (Same shape as case 200.)
+const fifo = d + "/fifo";
+fs.mkfifo(fifo);
+const scan = fs.scanFilesAsync([fifo, d + "/a.txt"], "alpha");
+let fired = false;
+const timer = (async (): void => {
+  await delay(20);
+  fired = true;
+})();
+await delay(60);
+assert(fired === true, "the event loop kept running");
+const wfd = fs.open(fifo, fs.O_WRONLY);
+fs.write(wfd, "no match\n");
+fs.close(wfd);
+const r = await scan;
+assert(r.matches.length === 1, "matches " + r.matches.length);
+assert(r.matches[0].path === d + "/a.txt", "path " + r.matches[0].path);
+await timer;
+
+// Two scans at once: their jobs interleave in the pool and each joins on its
+// own files, in its own order.
+fs.writeFile(d + "/b.txt", "beta\n");
+const [first, second] = await Promise.all([
+  fs.scanFilesAsync([d + "/a.txt", d + "/b.txt"], "alpha"),
+  fs.scanFilesAsync([d + "/a.txt", d + "/b.txt"], "beta"),
+]);
+assert(first.matches.length === 1, "first " + first.matches.length);
+assert(first.matches[0].path === d + "/a.txt");
+assert(second.matches.length === 1, "second " + second.matches.length);
+assert(second.matches[0].path === d + "/b.txt");
+
+fs.rm(d, { recursive: true, force: true });
+println("scan off loop ok");

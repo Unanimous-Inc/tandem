@@ -1,0 +1,29 @@
+// More files than the pool will queue at once: the walk is fed a window at a
+// time, and every file still lands in its slot in file order.
+const d = fs.mkdtemp("/tmp/tandem-scan-window-");
+const paths: string[] = [];
+for (let i = 0; i < 150; i++) {
+  const name = i < 10 ? "0" + i : "" + i;
+  fs.writeFile(d + "/f" + name + ".txt", "keep " + name + "\nskip\nkeep again\n");
+  paths.push(d + "/f" + name + ".txt");
+}
+
+const r = await fs.scanFilesAsync(paths, "keep");
+assert(r.files === 150, "files " + r.files);
+assert(r.matches.length === 300, "matches " + r.matches.length);
+
+// Walked in file order: two lines per file, files in the order they were
+// given.
+for (let i = 0; i < 150; i++) {
+  const name = i < 10 ? "0" + i : "" + i;
+  const first = r.matches[i * 2];
+  const second = r.matches[i * 2 + 1];
+  assert(first.path === paths[i], "file " + i + ": " + first.path);
+  assert(first.line === 1, "line 1 of " + i);
+  assert(first.text === "keep " + name, "text of " + i + ": " + first.text);
+  assert(second.line === 3, "line 3 of " + i);
+  assert(second.text === "keep again", "second text of " + i);
+}
+
+fs.rm(d, { recursive: true, force: true });
+println("scan window ok");

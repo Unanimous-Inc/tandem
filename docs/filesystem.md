@@ -50,6 +50,42 @@ The returned string is an ordinary immutable string: it may be kept, compared
 and held across later scans, and it is never invalidated by one. NUL bytes are
 part of the length, exactly as with `fs.readFile`.
 
+A walk that is looking for a byte pattern in every file it finds should hand
+the whole list over instead of loading one file at a time:
+
+| Call | Returns | Notes |
+|---|---|---|
+| `await fs.scanFilesAsync(paths, needle)` | `{ files, matches }` | Opens, reads and searches each file in C, several files at a time, on the worker pool's CPU class. |
+
+`matches` holds one entry per matching line, `{ path, line, text }`, ordered by
+path as the list was given and then by line -- not in the order files finished,
+so the result is byte-identical to searching each file on its own. `line`
+counts from 1, `text` is the line's bytes without the newline, and `files` is
+how many paths were examined.
+
+The three decisions that make a per-file loop fast are made here too, in C: a
+file with no needle bytes anywhere costs one pass over its bytes and no
+allocation, a file holding a NUL byte is skipped whole, and an empty file is
+skipped. Lines are split on `\n`, so a file ending with a newline yields a
+last, empty line that only an empty needle matches, and a CRLF file keeps its
+`\r` in `text`.
+
+A path that cannot be read rejects the promise with the error the synchronous
+reader throws -- `Error: ENOENT: No such file or directory, open '/path'` --
+naming the **first** such path in the list, not whichever worker failed first.
+Bad arguments reject too, rather than throwing out of the call.
+
+```tandem
+const hits = await fs.scanFilesAsync(fs.glob("src/**/*.ts"), "TODO");
+for (const m of hits.matches) println(m.path + ":" + m.line + ":" + m.text);
+```
+
+The scan runs on the CPU class of the worker pool, `max(1, ncpu - 1)` workers
+with a bounded queue in front of them, so timers and sockets keep running while
+a large tree is read. `TANDEM_WORKERS=1` makes it one file at a time, which is
+the reference behaviour the parallel path has to match; see
+[`worker-pool.md`](worker-pool.md).
+
 The `stat` object has `dev`, `ino`, `mode`, `nlink`, `uid`, `gid`, `rdev`,
 `size`, `blksize`, `blocks`, `atimeMs`, `mtimeMs`, `ctimeMs` (`atime`, `mtime`,
 `ctime` in seconds), `type` (`"file"`, `"dir"`, `"symlink"`, `"fifo"`,
@@ -185,7 +221,9 @@ These promise-returning forms run on the blocking worker pool:
 `unlinkAsync`, `renameAsync`, `realpathAsync`, `readlinkAsync`, `chmodAsync`,
 `truncateAsync`, `openAsync`, `closeAsync`, `readAsync`, `readBytesAsync`,
 `writeAsync`, `fstatAsync`, `fsyncAsync`, `ftruncateAsync`, `statfsAsync`,
-`rmAsync`, `accessAsync` and `copyFileAsync`.
+`rmAsync`, `accessAsync` and `copyFileAsync`. `scanFilesAsync` is the
+one exception: its per-file work is CPU-bound rather than blocking, so it runs
+on the pool's CPU class (described under [Scanning trees](#scanning-trees)).
 
 ```tandem
 const text = await fs.readFileAsync("data.txt");

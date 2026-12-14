@@ -602,6 +602,7 @@ static const MethodInfo FS_METHODS[] = {
     {"rmAsync", M_FS_RM_ASYNC, FAM_HOST, ret_promise_undefined, false},
     {"accessAsync", M_FS_ACCESS_ASYNC, FAM_HOST, ret_promise_boolean, false},
     {"copyFileAsync", M_FS_COPY_FILE_ASYNC, FAM_HOST, ret_promise_undefined, false},
+    {"scanFilesAsync", M_FS_SCAN_FILES_ASYNC, FAM_HOST, ret_promise_object, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

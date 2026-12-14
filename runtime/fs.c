@@ -651,6 +651,285 @@ static void scan_release(void) {
     scan_shared_cap = 0;
 }
 
+// ---- parallel scans ------------------------------------------------------
+//
+// A walk reads tens of thousands of small files, and everything it does with a
+// file -- open, read, find the needle in the bytes -- is plain C that needs no
+// Value. None of it has to run on the event-loop thread, so each file becomes a
+// job on the CPU class of the worker pool and several files are in flight at
+// once. The loop thread turns the plain results into strings as they arrive.
+//
+// What crosses the boundary is a path, a needle and byte counts; what comes
+// back is line numbers and offsets. A worker uses plain malloc and never the
+// Tandem allocator: only the loop thread may touch the heap, because the
+// allocator and the collector have no locking (docs/worker-pool.md).
+//
+// Matches are collected per file index and joined in file order, so the output
+// is byte-identical to the same search made one file at a time -- completion
+// order never reaches the result.
+
+#define SCAN_WINDOW 64 // jobs kept queued; the pool's own queue bound
+
+typedef struct {
+    size_t line;  // 1-based
+    uint32_t off; // byte offset of the line in the file
+    uint32_t len; // line length in bytes, not counting the newline
+} ScanLine;
+
+typedef struct {
+    char *buf; // the file's bytes; kept only when the file has a match
+    size_t len;
+    ScanLine *lines;
+    uint32_t nlines, cap_lines;
+    int err;             // errno from open/read, 0 for none
+    const char *err_op;  // "open" or "read"
+} ScanFile;
+
+typedef struct {
+    Value promise;
+    char **paths;   // plain C copies: a worker must not read a Value
+    size_t nfiles;
+    char *needle;   // plain C copy of the pattern
+    size_t nlen;
+    ScanFile *files; // one result slot per path, indexed by file
+    size_t next;     // next file to hand to a worker
+    size_t inflight; // handed to the pool and not yet done
+    size_t nerr;     // files that could not be read
+    size_t bad_file; // the lowest index among them
+} ScanBatch;
+
+typedef struct {
+    TandemPoolJob job;
+    ScanBatch *batch;
+    size_t index;
+} ScanJob;
+
+static void scan_batch_join(ScanBatch *b);
+static void scan_batch_topup(ScanBatch *b);
+static void scan_file_done(void *arg);
+
+// Read the whole descriptor into a fresh block. Returns 0, or an errno.
+static int scan_read_all(int fd, char **out, size_t *out_len) {
+    struct stat st;
+    if (fstat(fd, &st) != 0) return errno;
+
+    size_t cap = 64 * 1024;
+    if (S_ISREG(st.st_mode) && st.st_size > 0) {
+        // One byte of headroom so the final read is the one that reports EOF.
+        uint64_t want = (uint64_t)st.st_size + 1;
+        if (want > (uint64_t)UINT32_MAX) return EFBIG;
+        cap = (size_t)want;
+    }
+
+    char *buf = (char *)malloc(cap);
+    if (!buf) return ENOMEM;
+    size_t len = 0;
+    for (;;) {
+        if (len == cap) {
+            if (cap >= (size_t)UINT32_MAX) {
+                free(buf);
+                return EFBIG;
+            }
+            size_t next = cap * 2;
+            if (next > (size_t)UINT32_MAX) next = (size_t)UINT32_MAX;
+            char *grown = (char *)realloc(buf, next);
+            if (!grown) {
+                free(buf);
+                return ENOMEM;
+            }
+            buf = grown;
+            cap = next;
+        }
+        ssize_t n = read(fd, buf + len, cap - len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            int err = errno;
+            free(buf);
+            return err;
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+    }
+    *out = buf;
+    *out_len = len;
+    return 0;
+}
+
+static int scan_line_push(ScanFile *f, size_t line, uint32_t off, uint32_t len) {
+    if (f->nlines == f->cap_lines) {
+        uint32_t cap = f->cap_lines ? f->cap_lines * 2 : 8;
+        ScanLine *grown = (ScanLine *)realloc(f->lines, (size_t)cap * sizeof *grown);
+        if (!grown) return ENOMEM;
+        f->lines = grown;
+        f->cap_lines = cap;
+    }
+    f->lines[f->nlines].line = line;
+    f->lines[f->nlines].off = off;
+    f->lines[f->nlines].len = len;
+    f->nlines++;
+    return 0;
+}
+
+// The per-line half of a scan: a line is what split("\n") would produce, so a
+// trailing newline yields a last, empty line, and a file with a NUL byte is
+// skipped whole. Returns 0 or an errno (ENOMEM only).
+static int scan_lines(ScanFile *f, const char *needle, size_t nlen) {
+    if (f->len == 0) return 0;
+    // The same two cheap tests, in the same order, that a per-file walk makes:
+    // no needle bytes anywhere, or a binary file.
+    if (nlen && !tandem_find_bytes(f->buf, f->len, needle, nlen)) return 0;
+    if (memchr(f->buf, 0, f->len)) return 0;
+
+    const char *p = f->buf;
+    const char *end = f->buf + f->len;
+    size_t line = 0;
+    for (;;) {
+        const char *nl = (const char *)memchr(p, '\n', (size_t)(end - p));
+        size_t len = nl ? (size_t)(nl - p) : (size_t)(end - p);
+        if (nlen == 0 || tandem_find_bytes(p, len, needle, nlen)) {
+            int err = scan_line_push(f, line + 1, (uint32_t)(p - f->buf),
+                                     (uint32_t)len);
+            if (err) return err;
+        }
+        if (!nl) break;
+        p = nl + 1;
+        line++;
+    }
+    return 0;
+}
+
+// Runs on a worker thread: plain C only, no Values, no Tandem allocation.
+static void scan_file_work(ScanBatch *b, size_t index) {
+    ScanFile *f = &b->files[index];
+    int fd = open(b->paths[index], O_RDONLY | FS_CLOEXEC);
+    if (fd < 0) {
+        f->err = errno;
+        f->err_op = "open";
+        return;
+    }
+    int err = scan_read_all(fd, &f->buf, &f->len);
+    close(fd);
+    if (err) {
+        f->err = err;
+        f->err_op = "read";
+        return;
+    }
+    err = scan_lines(f, b->needle, b->nlen);
+    if (err) {
+        f->err = err;
+        f->err_op = "read";
+        free(f->buf);
+        f->buf = NULL;
+        f->len = 0;
+    }
+    if (f->nlines == 0) {
+        free(f->buf);
+        f->buf = NULL;
+        free(f->lines);
+        f->lines = NULL;
+        f->cap_lines = 0;
+    }
+}
+
+static void scan_job_run(void *arg) {
+    ScanJob *s = (ScanJob *)arg;
+    scan_file_work(s->batch, s->index);
+}
+
+// The event-loop thread's half: hand out as many files as the pool will take,
+// and finish when the last one is back.
+static void scan_batch_topup(ScanBatch *b) {
+    while (b->next < b->nfiles && b->inflight < SCAN_WINDOW) {
+        size_t index = b->next;
+        ScanJob *s = (ScanJob *)calloc(1, sizeof *s);
+        if (s) {
+            s->batch = b;
+            s->index = index;
+            s->job.run = scan_job_run;
+            s->job.done = scan_file_done;
+            s->job.arg = s;
+            s->job.keep = b->promise;
+            if (tandem_pool_submit(TANDEM_POOL_CPU, &s->job)) {
+                b->next++;
+                b->inflight++;
+                continue;
+            }
+            free(s);
+        }
+        // The queue is full, or the pool could not start a worker: scan this
+        // file here rather than stall, so the walk always makes progress.
+        b->next++;
+        scan_file_work(b, index);
+    }
+    if (b->inflight == 0 && b->next >= b->nfiles) scan_batch_join(b);
+}
+
+static void scan_file_done(void *arg) {
+    ScanJob *s = (ScanJob *)arg;
+    ScanBatch *b = s->batch;
+    b->inflight--;
+    if (b->files[s->index].err) {
+        b->nerr++;
+        if (b->nerr == 1 || s->index < b->bad_file) b->bad_file = s->index;
+    }
+    free(s);
+    scan_batch_topup(b);
+}
+
+static void scan_batch_free(ScanBatch *b) {
+    for (size_t i = 0; i < b->nfiles; i++) {
+        free(b->paths[i]);
+        free(b->files[i].buf);
+        free(b->files[i].lines);
+    }
+    free(b->paths);
+    free(b->files);
+    free(b->needle);
+    free(b);
+}
+
+// Build the result in file order, then free everything the scan held.
+static void scan_batch_join(ScanBatch *b) {
+    Value promise = b->promise;
+
+    if (b->nerr) {
+        // The same failure the synchronous reader reports, from the lowest
+        // index that had one: which file broke must not depend on timing.
+        const char *path = b->paths[b->bad_file];
+        char msg[FS_PATH_MAX + 256];
+        snprintf(msg, sizeof msg, "Error: %s: %s, %s '%s'",
+                 errno_code(b->files[b->bad_file].err),
+                 strerror(b->files[b->bad_file].err),
+                 b->files[b->bad_file].err_op, path);
+        Value err = tandem_str_new(msg, strlen(msg));
+        scan_batch_free(b);
+        tandem_promise_reject(promise, err);
+        return;
+    }
+
+    Value matches = tandem_array_new(16);
+    for (size_t i = 0; i < b->nfiles; i++) {
+        ScanFile *f = &b->files[i];
+        if (f->nlines == 0) continue;
+        // One path string per matching file, shared by its matches.
+        Value path = str_value(b->paths[i], strlen(b->paths[i]));
+        for (uint32_t k = 0; k < f->nlines; k++) {
+            Value m = tandem_objmap_new();
+            tandem_objmap_set(m, "path", path);
+            obj_num(m, "line", (double)f->lines[k].line);
+            tandem_objmap_set(m, "text",
+                              str_value(f->buf + f->lines[k].off, f->lines[k].len));
+            tandem_array_push(matches, m);
+        }
+    }
+
+    Value out = tandem_objmap_new();
+    obj_num(out, "files", (double)b->nfiles);
+    tandem_objmap_set(out, "matches", matches);
+    scan_batch_free(b);
+    tandem_promise_resolve(promise, out);
+}
+
 // A string contributes its bytes; an array contributes one byte per element.
 static const unsigned char *arg_bytes(Value v, unsigned char **owned,
                                       size_t *len, const char *what) {
@@ -1905,6 +2184,70 @@ static unsigned char *copy_bytes(Value v, size_t *len, const char *what) {    un
     return copy;
 }
 
+// fs.scanFilesAsync(paths, needle): one pool job per file, several in flight,
+// the results joined in file order. The arguments are copied to plain C first,
+// so no worker ever reads a Value, and a bad argument rejects the promise the
+// way the other async forms do instead of throwing out of the call.
+static Value scan_files_async(int argc, Value a0, Value a1) {
+    jmp_buf buf;
+    jmp_buf *prev = fs_jmp;
+    fs_jmp = &buf;
+    size_t nfiles = 0;
+    size_t nlen = 0;
+
+    if (setjmp(buf) != 0) {
+        fs_jmp = prev;
+        return tandem_promise_rejected(tandem_exception_take());
+    }
+
+    if (argc < 2) fs_need(argc, 2, "fs.scanFilesAsync");
+    if (!is_arr(a0))
+        fs_type_error("fs.scanFilesAsync paths", "an array of strings");
+    double dn = tandem_array_length(a0);
+    if (dn < 0 || dn > (double)((size_t)-1))
+        fs_range_error("fs.scanFilesAsync paths");
+    nfiles = (size_t)dn;
+    // Every path is checked before anything is copied, so a bad one rejects
+    // without a half-built batch to unwind.
+    for (size_t i = 0; i < nfiles; i++)
+        arg_path(tandem_array_get(a0, (double)i), "fs.scanFilesAsync path");
+    nlen = arg_str(a1, "fs.scanFilesAsync needle")->len;
+    fs_jmp = prev;
+
+    Value promise = tandem_promise_new();
+    ScanBatch *b = (ScanBatch *)calloc(1, sizeof *b);
+    ScanFile *files = (ScanFile *)calloc(nfiles ? nfiles : 1, sizeof *files);
+    char **paths = (char **)calloc(nfiles ? nfiles : 1, sizeof *paths);
+    char *needle = (char *)malloc(nlen ? nlen : 1);
+    bool ok = b && files && paths && needle;
+    if (ok && nlen) memcpy(needle, as_str(a1)->data, nlen);
+    for (size_t i = 0; ok && i < nfiles; i++) {
+        paths[i] = strdup(as_str(tandem_array_get(a0, (double)i))->data);
+        if (!paths[i]) ok = false;
+    }
+    if (!ok) {
+        if (paths) {
+            for (size_t i = 0; i < nfiles; i++) free(paths[i]);
+        }
+        free(paths);
+        free(files);
+        free(needle);
+        free(b);
+        Value err = tandem_str_new("Error: ENOMEM: out of memory", 28);
+        tandem_promise_reject(promise, err);
+        return promise;
+    }
+
+    b->promise = promise;
+    b->paths = paths;
+    b->files = files;
+    b->needle = needle;
+    b->nlen = nlen;
+    b->nfiles = nfiles;
+    scan_batch_topup(b);
+    return promise;
+}
+
 static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
                              Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
@@ -2748,6 +3091,7 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
 
 Value tandem_fs_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
+    if (id == M_FS_SCAN_FILES_ASYNC) return scan_files_async(argc, a0, a1);
     if (id >= M_FS_ASYNC_MIN && id <= M_FS_ASYNC_MAX)
         return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
 
