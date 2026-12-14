@@ -122,6 +122,16 @@ needed.
 - `pthread_create` failure: the pool keeps running with the threads it has.
 - Shutdown with jobs still queued: the queued jobs are dropped; callers are
   expected to shut down only after the scheduler has drained (`tandem_run`).
+- A job that recurses without bound overflows the worker's stack. Each worker
+  installs the runtime's stack-overflow guard as it starts
+  (`tandem_install_stack_guard()` in `runtime/guard.c`), so the fault is
+  reported as `Stack overflow` and the process exits 1 rather than dying on a
+  bare `SIGSEGV`. Both the alternate signal stack and the stack bounds the
+  handler compares against are per thread, so a thread other than the event
+  loop has to install them for itself, and a thread that exits gives its
+  alternate stack back. The message carries no source location for a worker:
+  the statement span belongs to the event-loop thread, which is not where the
+  fault happened.
 - Worker threads never outlive `tandem_pool_shutdown`, which joins them
   through a live-count condition variable.
 

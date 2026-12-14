@@ -85,7 +85,8 @@ by itself.
 `TANDEM_WORKERS` sizes the runtime's native worker pool (`auto` by default, or
 a fixed `1`..`64`) and `TANDEM_WORKERS_MAX` caps the automatic size; see
 `docs/worker-pool.md`. `make test-pool` runs the pool's unit tests and
-`make test-pool-tsan` the same under ThreadSanitizer.
+`make test-pool-tsan` the same under ThreadSanitizer; `make test-guard` runs
+the stack-overflow guard's unit tests (part of `make test`).
 
 `benchmarks/bench-fast.sh` repeats each benchmark and reports the fastest run,
 which is steadier than `make bench` when the machine is busy.
