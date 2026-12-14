@@ -4,6 +4,7 @@
 //   tandem build <file.tdm> -o out   compile to a native binary
 //   tandem ir    <file.tdm>          print the LLVM IR
 //   tandem asm   <file.tdm>          print the generated assembly
+//   tandem fmt   <file-or-dir>...    rewrite sources into the canonical layout
 
 #include "ast.h"
 
@@ -11,6 +12,7 @@ void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 int emit_assembly(const char *path, const char *opt, Buf *out);
 int run_source(const char *path, const char *opt, bool keep, bool debug);
+int fmt_command(int argc, char **argv);
 
 static const char *USAGE =
     "Usage: tandem <command> [options] <file.tdm>\n"
@@ -20,6 +22,7 @@ static const char *USAGE =
     "  build    compile to a native binary\n"
     "  ir       print the LLVM IR\n"
     "  asm      print the assembly clang would produce\n"
+    "  fmt      rewrite sources into the canonical layout (see `tandem fmt -h`)\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
@@ -83,7 +86,30 @@ static int parse_args(int argc, char **argv) {
     return -1;
 }
 
+// Prints the error an ERR_TRY region unwound with.
+static void report_error(void) {
+    if (g_err_line > 0)
+        fprintf(stderr, "%s:%d:%d: %s\n", g_err_file ? g_err_file : "tandem",
+                g_err_line, g_err_col, g_err_msg);
+    else
+        fprintf(stderr, "%s: %s\n", g_err_file ? g_err_file : "tandem", g_err_msg);
+}
+
 int main(int argc, char **argv) {
+    // `fmt` takes a list of paths and no compile options, so it dispatches
+    // before the option parser below, which holds one file.
+    if (argc > 1 && strcmp(argv[1], "fmt") == 0) {
+        ErrFrame top;
+        if (ERR_TRY(top)) {
+            ERR_END(top);
+            report_error();
+            return 2;
+        }
+        int status = fmt_command(argc - 2, argv + 2);
+        ERR_END(top);
+        return status;
+    }
+
     int early = parse_args(argc, argv);
     if (early >= 0) return early;
     const char *command = opts.command;
@@ -96,11 +122,7 @@ int main(int argc, char **argv) {
     ErrFrame top;
     if (ERR_TRY(top)) {
         ERR_END(top);
-        if (g_err_line > 0)
-            fprintf(stderr, "%s:%d:%d: %s\n", g_err_file ? g_err_file : "tandem",
-                    g_err_line, g_err_col, g_err_msg);
-        else
-            fprintf(stderr, "%s: %s\n", g_err_file ? g_err_file : "tandem", g_err_msg);
+        report_error();
         return 1;
     }
 
