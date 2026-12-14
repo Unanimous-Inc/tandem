@@ -8,6 +8,10 @@
 //   tandem check <file.tdm>          typecheck only; writes nothing
 //   tandem lint  <file-or-dir>...    warn about suspicious code
 //   tandem repl                      a line-at-a-time session
+//   tandem pkg   <dir>...            resolve a local package and its order
+//
+// `run`, `build` and `check` also accept a package directory, and use the
+// entry module of the package.tdm in it.
 
 #include "ast.h"
 
@@ -19,6 +23,8 @@ int fmt_command(int argc, char **argv);
 int check_source(const char *path);
 int lint_command(int argc, char **argv);
 int repl_command(void);
+int pkg_command(int argc, char **argv);
+char *pkg_driver(const char *dir);
 
 static const char *USAGE =
     "Usage: tandem <command> [options] <file.tdm>\n"
@@ -32,6 +38,7 @@ static const char *USAGE =
     "  check    typecheck only: report diagnostics, write nothing, link nothing\n"
     "  lint     warnings for unused or unreachable code (see `tandem lint -h`)\n"
     "  repl     read a line, compile it with the session, print the value\n"
+    "  pkg      resolve a local package directory (see `tandem pkg -h`)\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
@@ -122,6 +129,7 @@ int main(int argc, char **argv) {
         ERR_END(top);
         return status;
     }
+    if (argc > 1 && strcmp(argv[1], "pkg") == 0) return pkg_command(argc - 2, argv + 2);
     if (argc > 1 && strcmp(argv[1], "lint") == 0) {
         ErrFrame top;
         if (ERR_TRY(top)) {
@@ -147,6 +155,12 @@ int main(int argc, char **argv) {
 
     int early = parse_args(argc, argv);
     if (early >= 0) return early;
+    // A package directory stands for its entry module. Resolved before the
+    // error frame below, so `file` is written once.
+    struct stat st;
+    if (opts.file && stat(opts.file, &st) == 0 && S_ISDIR(st.st_mode))
+        opts.file = pkg_driver(opts.file);
+
     const char *command = opts.command;
     const char *file = opts.file;
     const char *out = opts.out;

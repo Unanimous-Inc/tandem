@@ -1,3 +1,62 @@
+#!/usr/bin/env bash
+# Tooling tests: the commands that are not "compile a program".
+#
+#   ./tests/tooling.sh            every check
+#   ./tests/tooling.sh fmt        only the groups whose name contains "fmt"
+#
+# Unlike tests/cases, these are shell-driven assertions on the tool commands
+# themselves: `tandem fmt`, `tandem lint`, `tandem check`, `tandem repl` and
+# `tandem pkg`. A group is skipped when its command does not exist yet, so the
+# file grows one group per feature.
+#
+# Set TOOLING_FULL=1 to add the slow corpus checks (they compile the whole
+# test suite twice); CI leaves those out.
+
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+tandem=$root/bin/tandem
+
+if [ ! -x "$tandem" ]; then
+    echo "tests: build the compiler first (make)" >&2
+    exit 2
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+pass=0
+fail=0
+skip=0
+filter=${1:-}
+
+ok() {
+    pass=$((pass + 1))
+    printf 'ok    %s\n' "$1"
+}
+
+bad() {
+    fail=$((fail + 1))
+    printf 'FAIL  %s\n        %s\n' "$1" "$2"
+}
+
+skip_group() {
+    skip=$((skip + 1))
+    printf 'skip  %s (%s)\n' "$1" "$2"
+}
+
+wanted() {
+    case "$1" in
+        *"$filter"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# has_command NAME: does this build have the subcommand?
+has_command() {
+    "$tandem" "$1" --help >/dev/null 2>&1
+}
+
 # ---------------------------------------------------------------- formatter
 
 if wanted fmt; then
@@ -330,6 +389,100 @@ if wanted repl; then
             *:reset*:quit*) ok repl-help ;;
             *) bad repl-help "no help text: $out" ;;
         esac
+    fi
+fi
+
+# ----------------------------------------------------------------- pkg
+
+if wanted pkg; then
+    if ! has_command pkg; then
+        skip_group pkg "no pkg command"
+    else
+        mkdir -p "$work/pkgs/app" "$work/pkgs/liba" "$work/pkgs/libb"
+        cat >"$work/pkgs/liba/package.tdm" <<'TDM'
+# the leaves
+name  = "liba"
+entry = "main.tdm"
+deps  = []
+TDM
+        printf 'export const a = 1;\n' >"$work/pkgs/liba/main.tdm"
+        cat >"$work/pkgs/libb/package.tdm" <<'TDM'
+name  = "libb"
+entry = "main.tdm"
+deps  = ["../liba"]
+TDM
+        printf 'export const b = 2;\n' >"$work/pkgs/libb/main.tdm"
+        cat >"$work/pkgs/app/package.tdm" <<'TDM'
+name  = "app"
+entry = "main.tdm"
+deps  = ["../libb", "../liba"]
+TDM
+        cat >"$work/pkgs/app/main.tdm" <<'TDM'
+import { b } from "../libb/main.tdm";
+println("app " + b);
+TDM
+
+        # Dependencies first, then the package naming them; a package that is
+        # reached twice is loaded once.
+        out=$("$tandem" pkg "$work/pkgs/app" 2>"$work/pkg.err")
+        want="liba	$work/pkgs/liba/main.tdm
+libb	$work/pkgs/libb/main.tdm
+app	$work/pkgs/app/main.tdm"
+        if [ "$out" = "$want" ]; then
+            ok pkg-order
+        else
+            bad pkg-order "got: $(printf '%s' "$out" | tr '\n' '|') want: $(printf '%s' "$want" | tr '\n' '|')"
+        fi
+
+        # A cycle is an error that names the chain.
+        mkdir -p "$work/cycle/one" "$work/cycle/two"
+        printf 'name = "one"\nentry = "m.tdm"\ndeps = ["../two"]\n' >"$work/cycle/one/package.tdm"
+        printf 'name = "two"\nentry = "m.tdm"\ndeps = ["../one"]\n' >"$work/cycle/two/package.tdm"
+        printf 'println("one");\n' >"$work/cycle/one/m.tdm"
+        printf 'println("two");\n' >"$work/cycle/two/m.tdm"
+        if "$tandem" pkg "$work/cycle/one" >/dev/null 2>"$work/cycle.err"; then
+            bad pkg-cycle "a cycle was accepted"
+        elif grep -q "cycle" "$work/cycle.err"; then
+            ok pkg-cycle
+        else
+            bad pkg-cycle "$(tr '\n' '|' <"$work/cycle.err")"
+        fi
+
+        # A dependency that is not there, and a directory with no manifest.
+        mkdir -p "$work/missing/app"
+        printf 'name = "app"\nentry = "m.tdm"\ndeps = ["../nothere"]\n' >"$work/missing/app/package.tdm"
+        printf 'println("x");\n' >"$work/missing/app/m.tdm"
+        if "$tandem" pkg "$work/missing/app" >/dev/null 2>"$work/missing.err"; then
+            bad pkg-missing-dep "a missing dependency was accepted"
+        elif grep -q "cannot find package" "$work/missing.err"; then
+            ok pkg-missing-dep
+        else
+            bad pkg-missing-dep "$(tr '\n' '|' <"$work/missing.err")"
+        fi
+        mkdir -p "$work/bare"
+        if "$tandem" pkg "$work/bare" >/dev/null 2>"$work/bare.err"; then
+            bad pkg-no-manifest "a directory with no manifest was accepted"
+        elif grep -q "package.tdm" "$work/bare.err"; then
+            ok pkg-no-manifest
+        else
+            bad pkg-no-manifest "$(tr '\n' '|' <"$work/bare.err")"
+        fi
+
+        # Building a package directory builds its entry, with dependencies
+        # initialised first.
+        cat >"$work/pkgs/app/main.tdm" <<'TDM'
+import { b } from "../libb/main.tdm";
+println("app " + b);
+TDM
+        if "$tandem" run "$work/pkgs/app" >"$work/pkgrun.out" 2>"$work/pkgrun.err"; then
+            if grep -q "app 2" "$work/pkgrun.out"; then
+                ok pkg-run
+            else
+                bad pkg-run "output: $(tr '\n' '|' <"$work/pkgrun.out")"
+            fi
+        else
+            bad pkg-run "$(tr '\n' '|' <"$work/pkgrun.err")"
+        fi
     fi
 fi
 

@@ -27,4 +27,15 @@ for file in "$here"/*.tdm; do
         status=1
     fi
 done
+
+# A package is a directory with a package.tdm in it: `tandem run` resolves the
+# dependencies, then compiles the entry module with them initialised first.
+for dir in "$here"/packages/*/; do
+    [ -d "$dir" ] || continue
+    name=packages/$(basename "$dir")
+    printf '\n=== %s ===\n' "$name"
+    if ! "$tandem" run "$dir"; then
+        status=1
+    fi
+done
 exit $status
