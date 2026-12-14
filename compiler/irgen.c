@@ -13,6 +13,10 @@
 
 #include "ast.h"
 #include "builtins.h"
+// The object layouts and string flags, shared with the runtime. A literal's Str
+// header is written into the program by this file, so these numbers are
+// compiled into every binary that has a string literal in it.
+#include "../runtime/layout.h"
 
 #define MASK48 0x0000FFFFFFFFFFFFULL
 #define TAG_IMM 0x7FF9000000000000ULL
@@ -34,30 +38,11 @@
 #define FN_ASYNC 2
 #define FN_MEM 8
 
-#define OFF_ARR_LEN 8
-#define OFF_ARR_CAP 12
-#define OFF_ARR_DATA 16
-#define OFF_STR_LEN 8
-#define OFF_STR_CAP 12
-// The top bit of Str's capacity word: every byte of this string is ASCII.
-#define STR_ASCII_BIT 0x40000000u
-// Str's header up to and including the seek cache; the bytes start here.
-// Kept in step with runtime/tandem.h by hand, and checked at start-up by the
-// runtime's check_layout.
-#define STR_HEADER_BYTES 24
-#define OFF_CELL_VALUE 8
-#define OFF_FN_CELLS 40
-#define OFF_INST_FIELDS 16
-#define OFF_RESULT_VALUE 8
-#define OFF_RESULT_DONE 16
-
 // Must match the runtime's object tags and layouts in runtime/tandem.h.
-#define STR_OWNED 0x80000000u
 #define TAG_FN 4
 #define TAG_INST 12
 #define OFF_FN_FLAGS 12
 #define OFF_FN_CODE 16
-#define OFF_INST_KLASS 8
 
 enum { REP_I64, REP_DOUBLE };
 
@@ -3266,7 +3251,7 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         char *cap = tmp(f);
         emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
         char *ascii_bits = tmp(f);
-        emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII_BIT);
+        emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
         char *ascii = tmp(f);
         emit(f, "%s = icmp ne i32 %s, 0", ascii, ascii_bits);
         char *ok1 = tmp(f);
@@ -4179,19 +4164,51 @@ static void build_module(IRGen *g, Analyzed *a) {
 
     for (int i = 0; i < g->nstrings; i++) {
         StrConst *s = &g->strings[i];
-        // The header is Str in runtime/tandem.h: tag, size, len, cap, then the
-        // code-point seek cache, then the bytes. The layout is repeated here
-        // because a literal is emitted, not allocated; runtime's check_layout
-        // catches the day the two disagree.
+        // The header is Str in runtime/tandem.h: tag, size, len, cap, the
+        // code-point seek cache, the code-point count, then the bytes. The
+        // numbers come from runtime/layout.h, which the runtime reads too.
+        //
+        // The count and the ASCII flag are computed here, once, from the bytes:
+        // a literal never has to walk itself to answer `length`, and it can
+        // take the indexed path to a code point. A literal has no capacity of
+        // its own, so only an ASCII one carries a non-zero capacity word -- it
+        // is never written to, and setting the flag is what makes indexing it
+        // one load.
+        bool ascii = true;
+        uint32_t cplen = 0;
+        for (size_t i = 0; i < s->len; i++) {
+            unsigned char c = (unsigned char)s->text[i];
+            if (c & 0x80) ascii = false;
+            else cplen++;
+        }
+        if (!ascii) {
+            cplen = 0;
+            for (size_t i = 0; i < s->len;) {
+                unsigned char c = (unsigned char)s->text[i];
+                size_t n = 1;
+                if (c >= 0xC2 && c <= 0xDF) n = 2;
+                else if (c >= 0xE0 && c <= 0xEF) n = 3;
+                else if (c >= 0xF0 && c <= 0xF4) n = 4;
+                if (i + n > s->len) n = 1;
+                bool ok = true;
+                for (size_t k = 1; k < n; k++) {
+                    if (((unsigned char)s->text[i + k] & 0xC0) != 0x80) ok = false;
+                }
+                i += ok ? n : 1;
+                cplen++;
+            }
+        }
         size_t size = (STR_HEADER_BYTES + s->len + 1 + 7) & ~(size_t)7;
         Buf body;
         buf_init(&body);
-        buf_printf(&body, "{ i32 1, i32 %zu, i32 %zu, i32 0, i64 0, [%zu x i8] c\"",
-                   size, s->len, s->len + 1);
+        buf_printf(&body,
+                   "{ i32 1, i32 %zu, i32 %zu, i32 %u, i64 0, i32 %u, i32 0, [%zu x i8] c\"",
+                   size, s->len, ascii ? (unsigned)STR_ASCII : 0u, cplen, s->len + 1);
         escape_bytes(&body, s->text, s->len);
         buf_str(&body, "\\00\" }");
         add_global(g, str_fmt("@%s", s->name),
-                   str_fmt("{ i32, i32, i32, i32, i64, [%zu x i8] }", s->len + 1),
+                   str_fmt("{ i32, i32, i32, i32, i64, i32, i32, [%zu x i8] }",
+                           s->len + 1),
                    "constant", body.data);
         free(body.data);
     }

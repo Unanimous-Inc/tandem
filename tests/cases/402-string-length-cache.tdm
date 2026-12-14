@@ -1,0 +1,101 @@
+//! exit: 0
+//
+// A string remembers its code-point count so that `i < s.length` does not walk
+// the whole string on every iteration. That cache is only correct if every way
+// a string can change clears or updates it, and the ways are few: an append
+// that grows the buffer the runtime owns in place, a concatenation, and the
+// hand-off where generated code freezes an appended buffer before the value can
+// be read through a second reference.
+//
+// Each block below asks for the count, mutates the string, and asks again. A
+// count that survives the mutation is a wrong answer that only shows up in the
+// one place nobody looks: the length of a string built in a loop, and every
+// index into it by code point.
+//
+// The stragglers are the paths that build a string without appending: slice,
+// split and join, repeat, case mapping, trim, and the number-to-string
+// conversion. Those allocate a fresh header, and a fresh header has to start
+// out uncounted rather than inherit the count of whatever block it reuses from
+// the free list.
+
+// A runtime string measures itself once and remembers.
+const ascii = "hello".slice(0);
+assert(ascii.length === 5, "an ASCII slice");
+assert(ascii.length === 5, "and again, from the cache");
+
+const wide = "héllo".slice(0);
+assert(wide.length === 5, "a mixed slice counts code points");
+assert(wide.length === 5, "and again");
+
+// Appending in place: this is the buffer the runtime owns and grows.
+let built = "é";
+assert(built.length === 1);
+built += "é";
+assert(built.length === 2, "after one append");
+built += "x";
+assert(built.length === 3, "after an append of ASCII");
+built += "日本";
+assert(built.length === 5, "after an append of multi-byte text");
+assert(built.byteLength() === 11, "and the bytes still count separately");
+assert(built[4] === "本", "indexing the result of the appends");
+
+// The same in a loop, where each pass grows the buffer and reads its count.
+let grown = "";
+for (let i = 0; i < 50; i++) {
+  grown += "é";
+  assert(grown.length === i + 1, "the count after " + (i + 1) + " appends");
+}
+assert(grown.length === 50);
+assert(grown.byteLength() === 100);
+
+// A count read before the growth must not survive it.
+let stale = "japanese: 日本語";
+const before = stale.length;
+assert(before === 13);
+stale += "🙂";
+assert(stale.length === 14, "an append after the count was read");
+assert(before === 13, "and the value read earlier is unchanged");
+
+// ASCII first, then not: the flag and the count both have to follow.
+let mixed = "abc";
+assert(mixed.length === 3);
+mixed += "é";
+assert(mixed.length === 4);
+assert(mixed.charCodeAt(3) === 233);
+
+// Concatenation allocates: the sum of two known counts.
+assert(("é" + "é").length === 2);
+assert(("héllo" + " wörld").length === 11);
+assert((wide + ascii).length === 10);
+assert(("" + "é").length === 1);
+assert(("é" + "").length === 1);
+
+// The paths that build a string without appending.
+assert("é".repeat(3).length === 3);
+assert("héllo".toUpperCase().length === 5);
+assert("HÉLLO".toLowerCase().length === 5);
+assert("  é  ".trim().length === 1);
+assert("héllo".slice(1, 3).length === 2);
+assert("é,l,l,o".split(",").length === 4);
+assert(["é", "é", "é"].join("").length === 3);
+assert(String(12345).length === 5);
+assert((12.5).toString().length === 4);
+assert("héllo".replace("l", "L").length === 5);
+assert("héllo".padStart(7, "é").length === 7);
+
+// A string built by join and then appended to: the fresh header is uncounted,
+// and the append has to give it a count rather than trust a stale one.
+let joined = ["é", "é"].join("");
+assert(joined.length === 2);
+joined += "é";
+assert(joined.length === 3);
+
+// Counting a string whose bytes are all multi-byte, from both directions.
+const jp = "日本語";
+assert(jp.length === 3);
+assert(jp[0] === "日" && jp[1] === "本" && jp[2] === "語");
+for (let i = 0; i < jp.length; i++) {
+  assert(jp[i] === jp.slice(i, i + 1), "a subscript and a slice agree at " + i);
+}
+
+println("string length cache ok");

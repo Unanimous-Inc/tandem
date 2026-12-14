@@ -27,8 +27,11 @@
 #ifndef TANDEM_H
 #define TANDEM_H
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
+// The layouts and flags the compiler and the runtime must agree on.
+#include "layout.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -134,9 +137,32 @@ typedef struct {
     // a forward walk over a string is linear overall rather than quadratic. It
     // lives here rather than in a global so that it dies with the object and
     // can never be reused by a different string at the same address.
-    uint64_t seek; // 16
-    char data[];   // 24, NUL terminated
+    //
+    // Two workers indexing the same string would both write it, and a plain
+    // 64-bit store from two threads is a data race even when the value stays
+    // consistent; the accesses are relaxed atomics for that reason. The width
+    // and the offset are the ones the compiler's literal encoding uses.
+    _Atomic uint64_t seek; // 16
+    // The code-point count, which is what `length` returns and what every
+    // index means. Counting it walks the whole string, so it is cached here:
+    // without this, the loop condition `i < s.length` re-walked a non-ASCII
+    // string on every iteration and the most ordinary loop in the language was
+    // quadratic in it. STR_CPLEN_UNKNOWN means "not counted (yet) or grown
+    // since"; a literal carries the count its bytes were compiled with.
+    uint32_t cplen; // 24
+    uint32_t pad;   // 28
+    char data[];    // 32, NUL terminated
 } Str;
+
+// The struct and the numbers the compiler emits literals with have to agree.
+// Both sides read them from runtime/layout.h, and these fail the build rather
+// than the program if the struct is edited on its own.
+_Static_assert(OFF_STR_LEN == offsetof(Str, len), "Str.len moved");
+_Static_assert(OFF_STR_CAP == offsetof(Str, cap), "Str.cap moved");
+_Static_assert(OFF_STR_SEEK == offsetof(Str, seek), "Str.seek moved");
+_Static_assert(OFF_STR_CPLEN == offsetof(Str, cplen), "Str.cplen moved");
+_Static_assert(STR_HEADER_BYTES == offsetof(Str, data), "Str.data moved");
+_Static_assert(OFF_STR_DATA == offsetof(Str, data), "Str.data moved");
 
 // A regular expression object: the source text, its flags and the last
 // global/sticky match offset.
@@ -149,20 +175,21 @@ typedef struct {
     bool global, ignore_case, multiline, dotall, sticky, unicode;
 } Regex;
 
-// A string buffer that tandem_str_append allocated and may still grow in
-// place. The flag means "exactly one reference to this buffer exists, and it
-// is the variable slot tandem_str_append was given". Generated code clears it
-// (tandem_str_freeze) before any other use of that variable, so an owned
-// buffer can never be observed changing through a second reference.
-#define STR_OWNED 0x80000000u
-// Every byte is ASCII, so a byte offset and a code-point index are the same
-// number and an index costs one load instead of a walk from byte zero. Set when
-// the bytes are written (tandem_str_new, tandem_str_append) and never guessed:
-// a flag that is clear only means "not known to be ASCII". It costs the top
-// capacity bits, which bounds a single string at 1 GiB -- far past anything
-// this runtime can allocate.
-#define STR_ASCII 0x40000000u
-#define STR_CAP(cap) ((cap) & ~(STR_OWNED | STR_ASCII))
+// The string flags, STR_OWNED and STR_ASCII, live in runtime/layout.h with the
+// offsets, because the compiler writes literals' capacity words itself.
+//
+// STR_OWNED: a buffer tandem_str_append allocated that may still grow in place.
+// It means "exactly one reference to this buffer exists, and it is the variable
+// slot tandem_str_append was given". Generated code clears it
+// (tandem_str_freeze) before any other use of that variable, so an owned buffer
+// can never be observed changing through a second reference.
+//
+// STR_ASCII: every byte is ASCII, so a byte offset and a code-point index are
+// the same number and an index costs one load instead of a walk from byte zero.
+// Set when the bytes are written (tandem_str_new, tandem_str_append, and the
+// compiler for a literal) and never guessed: a flag that is clear only means
+// "not known to be ASCII". It costs the top capacity bits, which bounds a
+// single string at 1 GiB -- far past anything this runtime can allocate.
 
 typedef struct {
     Obj h;         // 0
@@ -310,18 +337,8 @@ Value tandem_manual_read_string(Value buf, double offset, double len, int line, 
 void tandem_manual_write_string(Value buf, double offset, Value text, int line, int col);
 bool is_manual(Value v);
 
-// Offsets the compiler relies on.
-#define OFF_STR_LEN 8
-#define OFF_STR_DATA 24
-#define OFF_ARR_LEN 8
-#define OFF_ARR_CAP 12
-#define OFF_ARR_DATA 16
-#define OFF_CELL_VALUE 8
-#define OFF_FN_CELLS 40
-#define OFF_RESULT_VALUE 8
-#define OFF_RESULT_DONE 16
-#define OFF_INST_KLASS 8
-#define OFF_INST_FIELDS 16
+// Offsets the compiler relies on, in runtime/layout.h so that the literal
+// encoding in compiler/irgen.c reads the same numbers.
 
 static inline Str *as_str(Value v) { return (Str *)to_ptr(v); }
 static inline Arr *as_arr(Value v) { return (Arr *)to_ptr(v); }
