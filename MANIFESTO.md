@@ -981,6 +981,35 @@ The distinction is the type system's honesty: a compile error means "this can
 never work"; a run-time check means "this might work, and we will know at the
 moment it matters".
 
+Language exceptions have a type. `Error` is a real class -- `message`, `name`
+and `stack` -- that the analyser types and the runtime builds, so a program can
+subclass it, test a caught value with `instanceof`, and read its fields instead
+of guessing at the shape of a bare value:
+
+```tandem
+class NotFound extends Error {
+  path: string;
+  constructor(path: string) { super("no such file: " + path); this.path = path; }
+}
+
+try {
+  throw new NotFound("/etc/hosts.bak");
+} catch (e) {
+  if (e instanceof Error) println(e.name + ": " + e.message);
+}
+```
+
+`throw` still accepts any value, and that is deliberate: the untyped form is
+what every existing program and every runtime operation already raises, so
+`catch` sees the same mechanism either way and `instanceof Error` is what tells
+the two apart.
+
+`.stack` is the error's text, then the line that constructed it, then every
+frame the runtime can name. Frames come from the shadow stack that programs
+calling `assert` keep (see §5.3), so other programs get the construction site
+alone; naming the whole call path for every program is a separate change, and
+this document says so rather than implying more than the runtime does.
+
 ---
 
 ## V. The machine beneath
@@ -1280,7 +1309,11 @@ frame out, a method on the path, and an assertion inside an async function,
 400-401 cover a string literal's layout and comparing string subscripts, 402-403
 the type a directory listing returns and the memchr search, and 404-405 the
 reusable file scanner: its sizes, its edges, and that it agrees with
-`fs.readFile`.
+`fs.readFile`. 700-709 cover `Error`: the fields and `String(e)`, a subclass
+with `super` and its own name, a caught error through a plain call, an `await`
+and a generator, the stack's construction site and frames, the uncaught report,
+a range panic and a failed assertion staying uncatchable, an unchanged host-call
+boundary, and the class used as a value.
 
 Alongside the cases, `tests/tooling.sh` asserts the source tools rather than
 the language: that formatting is a fixed point over the whole case tree and

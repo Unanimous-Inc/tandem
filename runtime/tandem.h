@@ -742,6 +742,16 @@ extern Value tandem_argv_value;
 extern Value tandem_Map_class;
 extern Value tandem_Set_class;
 void tandem_maps_init(void);
+
+// The built-in `Error` class (see tandem_errors_init), and the two questions
+// the rest of the runtime asks about an instance of it: is this one, and what
+// does it read as. `instanceof Error` is the ordinary class walk and does not
+// come through here.
+extern Value tandem_Error_class;
+void tandem_errors_init(void);
+bool tandem_is_error(Value v);
+Value tandem_error_to_string(Value v);
+Value tandem_error_stack(Value v);
 // For `for ... of`: the array to walk for a Map (entries) or Set (values),
 // or undefined for anything else.
 Value tandem_map_iter_source(Value v);

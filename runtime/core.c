@@ -2753,6 +2753,7 @@ void tandem_init(void) {
     check_layout();
     tandem_coro_init();
     tandem_maps_init();
+    tandem_errors_init();
     // Roots the collector cannot discover from the stack: cached Values in
     // static state. Generated module globals register themselves.
     tandem_gc_add_root_range(char_cache, 128);
@@ -2762,6 +2763,7 @@ void tandem_init(void) {
     tandem_gc_add_root(&tandem_argv_value);
     tandem_gc_add_root(&tandem_Map_class);
     tandem_gc_add_root(&tandem_Set_class);
+    tandem_gc_add_root(&tandem_Error_class);
 }
 
 // ---- exceptions ----------------------------------------------------------
@@ -2799,6 +2801,19 @@ Value tandem_exception_take(void) {
 void tandem_uncaught(void) {
     char *buf = NULL;
     size_t len = 0, cap = 0;
+    // An `Error` already carries where it was made: its first line is the
+    // text, the rest is the stack, and the throw site below would repeat the
+    // first frame of it.
+    if (tandem_is_error(tandem_exception_value)) {
+        Value text = tandem_error_to_string(tandem_exception_value);
+        fprintf(stderr, "Uncaught exception: %s\n", as_str(text)->data);
+        Value stack = tandem_error_stack(tandem_exception_value);
+        const char *s = as_str(stack)->data;
+        const char *nl = strchr(s, '\n');
+        if (nl) fprintf(stderr, "%s\n", nl + 1);
+        fflush(stderr);
+        exit(1);
+    }
     tandem_format(tandem_exception_value, &buf, &len, &cap, true);
     tandem_where_exception(stderr);
     fprintf(stderr, "Uncaught exception: %s\n", buf ? buf : "undefined");

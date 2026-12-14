@@ -308,12 +308,61 @@ index, the length and the location of the indexing expression, and an array
 grows only through `push`/`unshift`, so `xs[xs.length] = v` is an error rather
 than an append.
 
+#### `Error`
+
+`Error` is the one built-in class. `new Error(message)` is an ordinary value
+with three fields, and it can be subclassed like any other class:
+
+```tandem
+class NotFound extends Error {
+  path: string;
+  constructor(path: string) { super("no such file: " + path); this.path = path; }
+}
+
+const e = new Error("disk full");
+println(e.name);                  // Error
+println(String(e));               // Error: disk full
+
+try {
+  throw new NotFound("/etc/motd");
+} catch (err) {
+  println(err instanceof Error);  // true
+  println(err instanceof NotFound); // true, narrowed: err.path is readable
+  println(String(err));           // NotFound: no such file: /etc/motd
+}
+```
+
+- `.message` is what the constructor was given, coerced the way `String` coerces
+  it; no message at all is `""`.
+- `.name` defaults to the class actually constructed, so a subclass is named
+  after itself, and it is an ordinary writable field.
+- `.stack` is `"Name: message"`, then the line that constructed the error in
+  the compiler's `file:line:col` form, then the frames the runtime can name.
+  Frames come from the shadow stack that programs calling `assert` keep, so
+  without one `.stack` carries the construction site only.
+- `String(e)`, `e + ""`, `println(e)` and an uncaught report all give
+  `Name: message`, and `e.toString()` is the same text.
+
+`throw` still accepts any value, from `throw "text"` to an object literal, and
+a caught bare value behaves exactly as before: `catch (e)` binds whatever was
+thrown, so `e instanceof Error` is what separates the two. Every runtime
+operation that raises today -- a filesystem failure, a rejected `await`, a
+regexp error -- raises a plain string, which a handler reads as text.
+
 An uncaught exception and an uncatchable runtime error both name the source
 location of the statement that raised them, in the compiler's own
 `file:line:col: ` form, before exiting with status 1:
 
 ```
 examples/boom.tdm:3:3: Uncaught exception: { code: 7, msg: 'bad' }
+```
+
+An uncaught `Error` prints its stack instead, which already starts with the
+location:
+
+```
+Uncaught exception: Error: disk full
+  at examples/boom.tdm:3:3
 ```
 
 ### Defer

@@ -457,6 +457,12 @@ struct ClassDecl {
     FnNode *staticInitFn; // runs this class's static field initialisers
     bool analyzed;
     bool emitted; // the class object has been created by generated code
+    // A class the runtime provides (today only `Error`). The analyser builds
+    // its declaration, so it types and subclasses like any other class, but its
+    // class object and constructor are made at start-up in C: generated code
+    // reads the object from `nativeGlobal` instead of creating it.
+    bool isNative;
+    const char *nativeGlobal;
 };
 
 // An enum declaration. The members are numbers; generated code also stores
@@ -960,6 +966,7 @@ struct Program {
     Scope *root;
     SymVec syms;
     ClassVec classes; // every class declaration, nested ones included
+    ClassDecl *errorClass; // the built-in `Error`, declared by the analyser
     int nextClassId;
     int nextIfaceId;
 };
