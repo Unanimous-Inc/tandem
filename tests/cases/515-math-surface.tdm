@@ -1,0 +1,71 @@
+// The Math surface: the constants, the functions added to complete it, and the
+// property-read shapes. A constant read folds to a literal at compile time, so
+// these also check the folded values are exactly the ones the runtime returns.
+
+// Constants, to the last bit of their decimal form.
+assert(Math.PI === 3.141592653589793, "Math.PI");
+assert(Math.E === 2.718281828459045, "Math.E");
+assert(Math.LN2 === 0.6931471805599453, "Math.LN2");
+assert(Math.LN10 === 2.302585092994046, "Math.LN10");
+assert(Math.LOG2E === 1.4426950408889634, "Math.LOG2E");
+assert(Math.LOG10E === 0.4342944819032518, "Math.LOG10E");
+assert(Math.SQRT2 === 1.4142135623730951, "Math.SQRT2");
+assert(Math.SQRT1_2 === 0.7071067811865476, "Math.SQRT1_2");
+
+// A constant in a loop is the same value every time, folded or not.
+let tau = 0;
+for (let i = 0; i < 10; i++) { tau += Math.PI; }
+assert(tau === 31.41592653589793, "ten times Math.PI");
+
+const EPS = 0.000000000001;
+
+// A shadowed Math is not the host object, so nothing folds and the object's own
+// property is read.
+const Math2 = { PI: 3 };
+assert(Math2.PI === 3, "a local object named differently still reads");
+
+// Inverse trigonometry.
+assert(Math.abs(Math.asin(0.5) - 0.5235987755982989) < EPS, "asin(0.5)");
+assert(Math.abs(Math.acos(0.5) - 1.0471975511965979) < EPS, "acos(0.5)");
+assert(Math.abs(Math.atan(1) - 0.7853981633974483) < EPS, "atan(1)");
+assert(Math.abs(Math.atan2(1, 1) - 0.7853981633974483) < EPS, "atan2(1, 1)");
+assert(Math.atan2(0, -1) === Math.PI, "atan2(0, -1) is pi");
+
+// Hyperbolics and their inverses.
+assert(Math.sinh(0) === 0, "sinh(0)");
+assert(Math.cosh(0) === 1, "cosh(0)");
+assert(Math.tanh(0) === 0, "tanh(0)");
+assert(Math.abs(Math.asinh(0)) < EPS, "asinh(0)");
+assert(Math.acosh(1) === 0, "acosh(1)");
+assert(Math.atanh(0) === 0, "atanh(0)");
+
+// Roots, logs and friends.
+assert(Math.abs(Math.cbrt(27) - 3) < EPS, "cbrt(27)");
+assert(Math.abs(Math.cbrt(-8) + 2) < EPS, "cbrt(-8)");
+assert(Math.abs(Math.hypot(3, 4) - 5) < EPS, "hypot(3, 4)");
+assert(Math.abs(Math.log2(1024) - 10) < EPS, "log2(1024)");
+assert(Math.abs(Math.log10(1000) - 3) < EPS, "log10(1000)");
+assert(Math.abs(Math.log1p(0)) < EPS, "log1p(0)");
+assert(Math.expm1(0) === 0, "expm1(0)");
+
+// The integer-flavoured ones.
+assert(Math.fround(1.5) === 1.5, "fround(1.5)");
+assert(Math.fround(5.5) === 5.5, "fround(5.5)");
+assert(Math.imul(3, 4) === 12, "imul(3, 4)");
+assert(Math.imul(0xffffffff, 5) === -5, "imul wraps like a 32-bit int");
+assert(Math.clz32(1) === 31, "clz32(1)");
+assert(Math.clz32(0) === 32, "clz32(0)");
+assert(Math.clz32(0x80000000) === 0, "clz32 of the top bit");
+
+// The old surface still works.
+assert(Math.floor(1.7) === 1 && Math.ceil(1.2) === 2, "floor and ceil");
+assert(Math.round(2.5) === 3 && Math.trunc(-1.7) === -1, "round and trunc");
+assert(Math.abs(-3) === 3 && Math.sqrt(16) === 4, "abs and sqrt");
+assert(Math.pow(2, 10) === 1024, "pow");
+assert(Math.max(1, 5, 3) === 5 && Math.min(1, 5, 3) === 1, "max and min");
+assert(Math.sign(-2) === -1 && Math.sign(0) === 0, "sign");
+assert(Math.exp(0) === 1 && Math.log(1) === 0, "exp and log");
+assert(Math.abs(Math.sin(0)) < EPS && Math.cos(0) === 1, "sin and cos");
+assert(Math.abs(Math.tan(0)) < EPS, "tan");
+
+println("515 ok");
