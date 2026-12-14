@@ -1,0 +1,492 @@
+#!/usr/bin/env bash
+# Tooling tests: the commands that are not "compile a program".
+#
+#   ./tests/tooling.sh            every check
+#   ./tests/tooling.sh fmt        only the groups whose name contains "fmt"
+#
+# Unlike tests/cases, these are shell-driven assertions on the tool commands
+# themselves: `tandem fmt`, `tandem lint`, `tandem check`, `tandem repl` and
+# `tandem pkg`. A group is skipped when its command does not exist yet, so the
+# file grows one group per feature.
+#
+# Set TOOLING_FULL=1 to add the slow corpus checks (they compile the whole
+# test suite twice); CI leaves those out.
+
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+tandem=$root/bin/tandem
+
+if [ ! -x "$tandem" ]; then
+    echo "tests: build the compiler first (make)" >&2
+    exit 2
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+pass=0
+fail=0
+skip=0
+filter=${1:-}
+
+ok() {
+    pass=$((pass + 1))
+    printf 'ok    %s\n' "$1"
+}
+
+bad() {
+    fail=$((fail + 1))
+    printf 'FAIL  %s\n        %s\n' "$1" "$2"
+}
+
+skip_group() {
+    skip=$((skip + 1))
+    printf 'skip  %s (%s)\n' "$1" "$2"
+}
+
+wanted() {
+    case "$1" in
+        *"$filter"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# has_command NAME: does this build have the subcommand?
+has_command() {
+    "$tandem" "$1" --help >/dev/null 2>&1
+}
+
+# ---------------------------------------------------------------- formatter
+
+if wanted fmt; then
+    if ! has_command fmt; then
+        skip_group fmt "no fmt command"
+    else
+        # A file already in canonical form is left alone and check is quiet.
+        mkdir -p "$work/clean"
+        cat >"$work/clean/a.tdm" <<'TDM'
+// Adds two numbers.
+fn add(a: number, b: number): number {
+  return a + b;
+}
+
+const x = add(1, 2);
+println(x);
+TDM
+        if "$tandem" fmt --check "$work/clean/a.tdm" 2>"$work/clean.err"; then
+            if [ -s "$work/clean.err" ]; then
+                bad fmt-clean "check wrote to stderr on a clean file"
+            else
+                ok fmt-clean
+            fi
+        else
+            bad fmt-clean "check failed on a canonical file: $(tr '\n' ' ' <"$work/clean.err")"
+        fi
+
+        # A misformatted file is reported, not rewritten, and the exit status
+        # is non-zero.
+        mkdir -p "$work/dirty"
+        printf 'fn f( a:number,b:number ):number{return a+b;}\n' >"$work/dirty/a.tdm"
+        cp "$work/dirty/a.tdm" "$work/dirty/before.tdm"
+        if "$tandem" fmt --check "$work/dirty" >"$work/dirty.out" 2>"$work/dirty.err"; then
+            bad fmt-check-exit "check exited 0 on a misformatted file"
+        elif ! cmp -s "$work/dirty/a.tdm" "$work/dirty/before.tdm"; then
+            bad fmt-check-writes "check rewrote the file"
+        elif ! grep -q "not formatted" "$work/dirty.err"; then
+            bad fmt-check-message "no 'not formatted' message: $(tr '\n' ' ' <"$work/dirty.err")"
+        else
+            ok fmt-check
+        fi
+
+        # The same file, formatted for real, comes out canonically.
+        "$tandem" fmt "$work/dirty/a.tdm" 2>"$work/fmt.err"
+        cat >"$work/dirty/want.tdm" <<'TDM'
+fn f(a: number, b: number): number {
+  return a + b;
+}
+TDM
+        if cmp -s "$work/dirty/a.tdm" "$work/dirty/want.tdm"; then
+            ok fmt-writes
+        else
+            bad fmt-writes "got: $(tr '\n' '|' <"$work/dirty/a.tdm")"
+        fi
+        if "$tandem" fmt --check "$work/dirty/a.tdm" 2>/dev/null; then
+            ok fmt-fixed-point
+        else
+            bad fmt-fixed-point "the formatted file is not canonical"
+        fi
+
+        # Comments of both kinds survive, where they were, and a trailing
+        # comment stays on its line.
+        cat >"$work/c.tdm" <<'TDM'
+// leading
+const a = 1; // trailing
+/* block */
+const b = 2;
+fn g(): number {
+  // inner
+  return a + b;
+}
+TDM
+        cp "$work/c.tdm" "$work/c.orig.tdm"
+        "$tandem" fmt "$work/c.tdm" 2>/dev/null
+        if cmp -s "$work/c.tdm" "$work/c.orig.tdm"; then
+            ok fmt-comments
+        else
+            bad fmt-comments "changed: $(diff -u "$work/c.orig.tdm" "$work/c.tdm" | head -n 20 | tr '\n' '|')"
+        fi
+
+        # Literals are copied from the source: escapes keep their spelling,
+        # and a regular expression or template is untouched.
+        cat >"$work/lit.tdm" <<'TDM'
+const s = "\x41\t\u00e9";
+const r = /a\/b[0-9]+/gi;
+const t = `x ${1 + 1} y`;
+const n = 0xFF;
+println(s);
+println(r.source);
+println(t);
+TDM
+        cp "$work/lit.tdm" "$work/lit.orig.tdm"
+        "$tandem" fmt "$work/lit.tdm" 2>/dev/null
+        if cmp -s "$work/lit.tdm" "$work/lit.orig.tdm"; then
+            ok fmt-literals
+        else
+            bad fmt-literals "changed: $(diff -u "$work/lit.orig.tdm" "$work/lit.tdm" | head -n 20 | tr '\n' '|')"
+        fi
+
+        # A file that does not tokenise is refused rather than mangled.
+        printf 'const s = "unterminated;\n' >"$work/broken.tdm"
+        cp "$work/broken.tdm" "$work/broken.orig.tdm"
+        if "$tandem" fmt "$work/broken.tdm" 2>/dev/null; then
+            bad fmt-refuses "exited 0 on a file that does not lex"
+        elif cmp -s "$work/broken.tdm" "$work/broken.orig.tdm"; then
+            ok fmt-refuses
+        else
+            bad fmt-refuses "wrote to a file that does not lex"
+        fi
+
+        # Formatting is a fixed point over the whole corpus. The three cases
+        # that are deliberately unlexable are expected to fail and skipped.
+        if [ -d "$root/tests/cases" ]; then
+            mkdir -p "$work/corpus1"
+            for f in "$root"/tests/cases/*.tdm; do
+                cp "$f" "$work/corpus1/"
+            done
+            cp -r "$root/tests/cases/lib" "$work/corpus1/lib"
+            "$tandem" fmt "$work/corpus1" >/dev/null 2>"$work/corpus.err"
+            cp -r "$work/corpus1" "$work/corpus2"
+            "$tandem" fmt "$work/corpus2" >/dev/null 2>&1
+            if diff -r "$work/corpus1" "$work/corpus2" >"$work/corpus.diff" 2>&1; then
+                ok fmt-corpus-fixed-point
+            else
+                bad fmt-corpus-fixed-point "$(head -n 5 "$work/corpus.diff" | tr '\n' '|')"
+            fi
+            # A sample of formatted cases still compiles and prints what the
+            # original printed.
+            sample="001-arithmetic-and-precedence 058-classes 225-for-in-keys 221-circular-format"
+            for name in $sample; do
+                if [ ! -f "$work/corpus1/$name.tdm" ]; then continue; fi
+                "$tandem" build "$work/corpus1/$name.tdm" -o "$work/new.bin" -O1 \
+                    >/dev/null 2>&1 || {
+                    bad "fmt-runs-$name" "the formatted case no longer compiles"
+                    continue
+                }
+                "$tandem" build "$root/tests/cases/$name.tdm" -o "$work/old.bin" -O1 \
+                    >/dev/null 2>&1 || {
+                    bad "fmt-runs-$name" "the original case no longer compiles"
+                    continue
+                }
+                ( cd "$root" && "$work/old.bin" >"$work/old.out" 2>&1 )
+                ( cd "$root" && "$work/new.bin" >"$work/new.out" 2>&1 )
+                if cmp -s "$work/old.out" "$work/new.out"; then
+                    ok "fmt-runs-$name"
+                else
+                    bad "fmt-runs-$name" "output changed: $(diff "$work/old.out" "$work/new.out" | head -n 4 | tr '\n' '|')"
+                fi
+            done
+        fi
+    fi
+fi
+
+
+# ------------------------------------------------------------- diagnostics
+
+if wanted check; then
+    if ! has_command check; then
+        skip_group check "no check command"
+    else
+        # A clean file: no output, status 0, and nothing written.
+        mkdir -p "$work/chk"
+        cat >"$work/chk/ok.tdm" <<'TDM'
+fn add(a: number, b: number): number {
+  return a + b;
+}
+const total = add(2, 3);
+assert(total === 5);
+TDM
+        ( cd "$work/chk" && "$tandem" check ok.tdm >out.txt 2>err.txt )
+        chk_status=$?
+        if [ "$chk_status" != 0 ]; then
+            bad check-clean "exit $chk_status: $(tr '\n' ' ' <"$work/chk/err.txt")"
+        elif [ -s "$work/chk/err.txt" ] || [ -s "$work/chk/out.txt" ]; then
+            bad check-clean "check is not quiet on a clean file"
+        elif [ -e "$work/chk/ok" ] || [ -e "$work/chk/a.out" ]; then
+            bad check-clean "check wrote a binary"
+        else
+            ok check-clean
+        fi
+
+        # A type error: status 1 and the same message a build gives.
+        cp "$root/tests/cases/016-let-with-the-wrong-type.tdm" "$work/chk/bad.tdm"
+        "$tandem" check "$work/chk/bad.tdm" >/dev/null 2>"$work/chk/check.err"
+        chk_status=$?
+        "$tandem" build "$work/chk/bad.tdm" -o "$work/chk/bad" >/dev/null 2>"$work/chk/build.err"
+        if [ "$chk_status" != 1 ]; then
+            bad check-exit "exit $chk_status on a type error"
+        elif ! cmp -s "$work/chk/check.err" "$work/chk/build.err"; then
+            bad check-message "message differs from build: $(tr '\n' ' ' <"$work/chk/check.err")"
+        else
+            ok check-reports
+        fi
+
+        # check stops before the backend: it succeeds with an unusable
+        # compiler, which a build cannot do.
+        if TANDEM_CC=/bin/false "$tandem" check "$work/chk/ok.tdm" 2>"$work/chk/nocc.err"; then
+            ok check-no-backend
+        else
+            bad check-no-backend "check needed the backend: $(tr '\n' ' ' <"$work/chk/nocc.err")"
+        fi
+    fi
+fi
+
+# ----------------------------------------------------------------- linter
+
+if wanted lint; then
+    if ! has_command lint; then
+        skip_group lint "no lint command"
+    else
+        mkdir -p "$work/lint"
+        cat >"$work/lint/issues.tdm" <<'TDM'
+fn unused_helper(): number {
+  return 1;
+}
+
+fn work(scale: number): number {
+  const doubled = scale * 2;
+  let neverRead = 3;
+  let target = 1;
+  target = target;
+  try {
+    throw "boom";
+  } catch (e) {
+  }
+  return doubled;
+  println("after return");
+}
+
+fn shadow(scale: number): number {
+  const scale2 = 1;
+  for (let i = 0; i < 1; i++) {
+    const scale = 2;
+    return scale;
+  }
+  return scale;
+}
+
+const used = work(2);
+const shadowed = shadow(2);
+println(used + shadowed);
+TDM
+        "$tandem" lint "$work/lint/issues.tdm" >"$work/lint/out.txt" 2>"$work/lint/err.txt"
+        lint_status=$?
+        if [ "$lint_status" != 0 ]; then
+            bad lint-status "warnings alone changed the exit status ($lint_status)"
+        else
+            ok lint-warns
+        fi
+        for code in unused-binding unreachable-code self-assignment empty-catch shadowed-name; do
+            if grep -q -- "\[$code\]" "$work/lint/err.txt"; then
+                ok "lint-$code"
+            else
+                bad "lint-$code" "not reported: $(tr '\n' '|' <"$work/lint/err.txt")"
+            fi
+        done
+        if grep -q "neverRead" "$work/lint/err.txt"; then
+            ok lint-names-the-binding
+        else
+            bad lint-names-the-binding "the warning does not name the binding"
+        fi
+        if "$tandem" lint --deny "$work/lint/issues.tdm" >/dev/null 2>&1; then
+            bad lint-deny "--deny exited 0 with warnings present"
+        else
+            ok lint-deny
+        fi
+
+        # A file with none of these problems stays quiet.
+        cat >"$work/lint/clean.tdm" <<'TDM'
+fn scale(x: number, k: number): number {
+  const out = x * k;
+  return out;
+}
+const value = scale(2, 3);
+assert(value === 6);
+TDM
+        if "$tandem" lint --deny "$work/lint/clean.tdm" >"$work/lint/clean.out" 2>"$work/lint/clean.err" &&
+            [ ! -s "$work/lint/clean.err" ]; then
+            ok lint-clean
+        else
+            bad lint-clean "$(tr '\n' '|' <"$work/lint/clean.err")"
+        fi
+
+        # Directories are walked, in sorted order.
+        if "$tandem" lint "$work/lint" 2>&1 | grep -q "issues.tdm"; then
+            ok lint-directory
+        else
+            bad lint-directory "a directory argument found nothing"
+        fi
+    fi
+fi
+
+
+# -------------------------------------------------------------------- repl
+
+if wanted repl; then
+    if ! has_command repl; then
+        skip_group repl "no repl command"
+    else
+        # An expression's value is printed; declarations persist.
+        out=$(printf '1 + 2\nconst x = 5;\nx * 2\n:quit\n' | "$tandem" repl 2>"$work/repl.err")
+        if [ "$out" = "3
+10" ]; then
+            ok repl-expressions
+        else
+            bad repl-expressions "got: $(printf '%s' "$out" | tr '\n' '|') $(tr '\n' '|' <"$work/repl.err")"
+        fi
+
+        # The value goes through the same formatter println uses.
+        out=$(printf 'const o = { b: 1, a: "s" }\no\n:quit\n' | "$tandem" repl 2>/dev/null)
+        # The value formatter is println's, not the REPL's: keys keep the
+        # order the literal was written in and a string is quoted with '.
+        case "$out" in
+            "{ b: 1, a: 's' }")
+                ok repl-formatter ;;
+            *) bad repl-formatter "got: $out" ;;
+        esac
+
+        # A mistake does not end the session.
+        out=$(printf 'nope\n2 + 2\n:quit\n' | "$tandem" repl 2>"$work/repl-err.err")
+        if [ "$out" = "4" ] && grep -q "nope" "$work/repl-err.err"; then
+            ok repl-survives-errors
+        else
+            bad repl-survives-errors "got: $(printf '%s' "$out" | tr '\n' '|'), stderr: $(tr '\n' '|' <"$work/repl-err.err")"
+        fi
+
+        # Interactive help and an orderly exit.
+        out=$(printf ':help\n:quit\n' | "$tandem" repl 2>/dev/null)
+        case "$out" in
+            *:reset*:quit*) ok repl-help ;;
+            *) bad repl-help "no help text: $out" ;;
+        esac
+    fi
+fi
+
+# ----------------------------------------------------------------- pkg
+
+if wanted pkg; then
+    if ! has_command pkg; then
+        skip_group pkg "no pkg command"
+    else
+        mkdir -p "$work/pkgs/app" "$work/pkgs/liba" "$work/pkgs/libb"
+        cat >"$work/pkgs/liba/package.tdm" <<'TDM'
+# the leaves
+name  = "liba"
+entry = "main.tdm"
+deps  = []
+TDM
+        printf 'export const a = 1;\n' >"$work/pkgs/liba/main.tdm"
+        cat >"$work/pkgs/libb/package.tdm" <<'TDM'
+name  = "libb"
+entry = "main.tdm"
+deps  = ["../liba"]
+TDM
+        printf 'export const b = 2;\n' >"$work/pkgs/libb/main.tdm"
+        cat >"$work/pkgs/app/package.tdm" <<'TDM'
+name  = "app"
+entry = "main.tdm"
+deps  = ["../libb", "../liba"]
+TDM
+        cat >"$work/pkgs/app/main.tdm" <<'TDM'
+import { b } from "../libb/main.tdm";
+println("app " + b);
+TDM
+
+        # Dependencies first, then the package naming them; a package that is
+        # reached twice is loaded once.
+        out=$("$tandem" pkg "$work/pkgs/app" 2>"$work/pkg.err")
+        want="liba	$work/pkgs/liba/main.tdm
+libb	$work/pkgs/libb/main.tdm
+app	$work/pkgs/app/main.tdm"
+        if [ "$out" = "$want" ]; then
+            ok pkg-order
+        else
+            bad pkg-order "got: $(printf '%s' "$out" | tr '\n' '|') want: $(printf '%s' "$want" | tr '\n' '|')"
+        fi
+
+        # A cycle is an error that names the chain.
+        mkdir -p "$work/cycle/one" "$work/cycle/two"
+        printf 'name = "one"\nentry = "m.tdm"\ndeps = ["../two"]\n' >"$work/cycle/one/package.tdm"
+        printf 'name = "two"\nentry = "m.tdm"\ndeps = ["../one"]\n' >"$work/cycle/two/package.tdm"
+        printf 'println("one");\n' >"$work/cycle/one/m.tdm"
+        printf 'println("two");\n' >"$work/cycle/two/m.tdm"
+        if "$tandem" pkg "$work/cycle/one" >/dev/null 2>"$work/cycle.err"; then
+            bad pkg-cycle "a cycle was accepted"
+        elif grep -q "cycle" "$work/cycle.err"; then
+            ok pkg-cycle
+        else
+            bad pkg-cycle "$(tr '\n' '|' <"$work/cycle.err")"
+        fi
+
+        # A dependency that is not there, and a directory with no manifest.
+        mkdir -p "$work/missing/app"
+        printf 'name = "app"\nentry = "m.tdm"\ndeps = ["../nothere"]\n' >"$work/missing/app/package.tdm"
+        printf 'println("x");\n' >"$work/missing/app/m.tdm"
+        if "$tandem" pkg "$work/missing/app" >/dev/null 2>"$work/missing.err"; then
+            bad pkg-missing-dep "a missing dependency was accepted"
+        elif grep -q "cannot find package" "$work/missing.err"; then
+            ok pkg-missing-dep
+        else
+            bad pkg-missing-dep "$(tr '\n' '|' <"$work/missing.err")"
+        fi
+        mkdir -p "$work/bare"
+        if "$tandem" pkg "$work/bare" >/dev/null 2>"$work/bare.err"; then
+            bad pkg-no-manifest "a directory with no manifest was accepted"
+        elif grep -q "package.tdm" "$work/bare.err"; then
+            ok pkg-no-manifest
+        else
+            bad pkg-no-manifest "$(tr '\n' '|' <"$work/bare.err")"
+        fi
+
+        # Building a package directory builds its entry, with dependencies
+        # initialised first.
+        cat >"$work/pkgs/app/main.tdm" <<'TDM'
+import { b } from "../libb/main.tdm";
+println("app " + b);
+TDM
+        if "$tandem" run "$work/pkgs/app" >"$work/pkgrun.out" 2>"$work/pkgrun.err"; then
+            if grep -q "app 2" "$work/pkgrun.out"; then
+                ok pkg-run
+            else
+                bad pkg-run "output: $(tr '\n' '|' <"$work/pkgrun.out")"
+            fi
+        else
+            bad pkg-run "$(tr '\n' '|' <"$work/pkgrun.err")"
+        fi
+    fi
+fi
+
+printf '\n%d/%d passed' "$pass" "$((pass + fail))"
+if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
+printf '\n'
+[ "$fail" = 0 ]

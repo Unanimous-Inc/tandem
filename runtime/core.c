@@ -1177,18 +1177,75 @@ void tandem_where_exception(FILE *to) {
     tandem_where(to, 0, 0);
 }
 
-static void fail_here(const char *message, int line, int col) {
-    if (tandem_current_coro && tandem_current_coro->promise) {
-        char buf[512];
-        if (line > 0)
-            snprintf(buf, sizeof buf, "%s (%d:%d)", message, line, col);
+// ---- the path that reached a failed assertion ----------------------------
+//
+// A program that calls `assert` keeps one entry per function in flight: the
+// call site the caller wrote, and the callee's name. Generated code pushes at
+// entry and pops on every exit, so the stack is balanced across returns and
+// across an exception that unwinds through its own function. Programs that
+// never assert emit neither call.
+
+typedef struct {
+    const char *name;
+    const char *file;
+    int line;
+    int col;
+} FrameEntry;
+
+#define TANDEM_FRAME_MAX 64
+
+static _Thread_local FrameEntry g_frames[TANDEM_FRAME_MAX];
+static _Thread_local int g_frame_top;
+
+void tandem_frame_push(const char *name) {
+    if (g_frame_top >= TANDEM_FRAME_MAX) return;
+    FrameEntry *e = &g_frames[g_frame_top++];
+    e->name = name;
+    e->file = tandem_here_file;
+    e->line = tandem_here_line;
+    e->col = tandem_here_col;
+}
+
+void tandem_frame_pop(void) {
+    if (g_frame_top > 0) g_frame_top--;
+}
+
+// "\n  at name (file:line:col)" for every function in flight, innermost
+// first. Returns what it wrote, so a caller can append it to a message.
+size_t tandem_frame_trace(char *buf, size_t cap) {
+    size_t used = 0;
+    for (int i = g_frame_top - 1; i >= 0 && used + 1 < cap; i--) {
+        const FrameEntry *e = &g_frames[i];
+        const char *name = e->name ? e->name : "anonymous";
+        const char *file = e->file ? e->file : "tandem";
+        int n;
+        if (e->line > 0)
+            n = snprintf(buf + used, cap - used, "\n  at %s (%s:%d:%d)", name, file,
+                         e->line, e->col);
         else
-            snprintf(buf, sizeof buf, "%s", message);
+            n = snprintf(buf + used, cap - used, "\n  at %s", name);
+        if (n < 0) break;
+        used += (size_t)n;
+    }
+    if (used >= cap) used = cap - 1;
+    buf[used] = 0;
+    return used;
+}
+
+static void fail_here(const char *message, int line, int col) {
+    char trace[1024];
+    tandem_frame_trace(trace, sizeof trace);
+    if (tandem_current_coro && tandem_current_coro->promise) {
+        char buf[2048];
+        if (line > 0)
+            snprintf(buf, sizeof buf, "%s (%d:%d)%s", message, line, col, trace);
+        else
+            snprintf(buf, sizeof buf, "%s%s", message, trace);
         tandem_fail_in_coro(buf);
         return;
     }
     tandem_where(stderr, line, col);
-    fprintf(stderr, "%s\n", message);
+    fprintf(stderr, "%s%s\n", message, trace);
     fflush(stderr);
     exit(1);
 }

@@ -55,11 +55,21 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
-make test        # 260 checks: what must work and what must fail
+bin/tandem fmt   examples/                        # rewrite sources canonically
+bin/tandem fmt --check examples/                  # exit 1 if any file would change
+bin/tandem lint  examples/                        # warnings: unused, unreachable, ...
+bin/tandem check examples/01-hello.tdm            # typecheck only, write nothing
+bin/tandem repl                                   # a line at a time, :quit leaves
+bin/tandem pkg   examples/packages/geometry       # a local package and its load order
+
+make test        # 265 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 ```
+
+The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
+described in [`docs/tooling.md`](docs/tooling.md).
 
 `-O0` … `-O3` selects the optimisation level (default `-O3`); `--keep` leaves
 the generated `.ll` next to the binary. `-g` puts the runtime's debug

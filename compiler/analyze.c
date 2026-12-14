@@ -1422,6 +1422,7 @@ typedef struct {
     int ctxCap;
     Module *mod;
     bool hasThrow; // the program can raise: throw/try/await, or a host call
+    bool usesAssert; // the program asserts, so functions keep a frame
     NarrowVec narrows; // flow-sensitive refinements of variable types
 } Analyzer;
 
@@ -3414,6 +3415,7 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                               arity_message(str_fmt("'%s'", sym->name), info->min,
                                             info->max, args->len));
             e->as.call.builtinId = info->id;
+            if (info->id == B_ASSERT) A->usesAssert = true;
             e->t = info->ret();
             return e;
         }
@@ -4821,4 +4823,5 @@ void analyze(Program *prog, Analyzed *out) {
     out->functions = A.functions;
     out->syms = R.syms;
     out->hasThrow = A.hasThrow;
+    out->usesAssert = A.usesAssert;
 }

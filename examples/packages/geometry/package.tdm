@@ -1,0 +1,5 @@
+# Depends on the leaf package next door. `tandem pkg` prints the load order,
+# `tandem run` compiles the entry with the dependency initialised first.
+name  = "geometry"
+entry = "main.tdm"
+deps  = ["../units"]

@@ -1019,6 +1019,12 @@ extern Value tandem_exception_value;
 // Generated code stores the span at every statement and the file at every
 // function entry, so a panic or an uncaught exception can name the statement
 // that raised it.
+// The assert trace: one frame per function in flight, pushed by generated
+// code in programs that call assert.
+void tandem_frame_push(const char *name);
+void tandem_frame_pop(void);
+size_t tandem_frame_trace(char *buf, size_t cap);
+
 extern int tandem_here_line;
 extern int tandem_here_col;
 extern const char *tandem_here_file;

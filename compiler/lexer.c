@@ -45,6 +45,7 @@ typedef struct {
     size_t pos;
     int line;
     int col;
+    bool keep_comments;
 } Lexer;
 
 static void advance(Lexer *lx, int count) {
@@ -73,6 +74,8 @@ static void push(TokenVec *out, TokType type, char *text, size_t len, double num
     t.len = len;
     t.line = line;
     t.col = col;
+    t.off = 0;
+    t.end = 0;
     vec_push(*out, t);
 }
 
@@ -206,6 +209,7 @@ static bool regex_allowed(const TokenVec *out) {
 // pattern's length so the parser can split them.
 static void lex_regex(Lexer *lx, TokenVec *out) {
     int start_line = lx->line, start_col = lx->col;
+    size_t start_off = lx->pos;
     advance(lx, 1); // opening '/'
     Buf b;
     buf_init(&b);
@@ -246,6 +250,8 @@ static void lex_regex(Lexer *lx, TokenVec *out) {
     char *text = arena_strndup(b.data ? b.data : "", b.len);
     free(b.data);
     push(out, TOK_REGEX, text, pattern_len, 0, start_line, start_col);
+    out->data[out->len - 1].off = start_off;
+    out->data[out->len - 1].end = lx->pos;
 }
 
 // Lexes ordinary code. With brace_depth > 0 it stops, without consuming it,
@@ -259,10 +265,19 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
             while (lx->pos < lx->len && is_space((unsigned char)lx->src[lx->pos]))
                 advance(lx, 1);
             if (peek(lx, 0) == '/' && peek(lx, 1) == '/') {
+                size_t start = lx->pos;
+                int start_line = lx->line, start_col = lx->col;
                 while (lx->pos < lx->len && lx->src[lx->pos] != '\n') advance(lx, 1);
+                if (lx->keep_comments) {
+                    push(out, TOK_COMMENT, arena_strndup(lx->src + start, lx->pos - start),
+                         lx->pos - start, 0, start_line, start_col);
+                    out->data[out->len - 1].off = start;
+                    out->data[out->len - 1].end = lx->pos;
+                }
                 continue;
             }
             if (peek(lx, 0) == '/' && peek(lx, 1) == '*') {
+                size_t start = lx->pos;
                 int start_line = lx->line, start_col = lx->col;
                 advance(lx, 2);
                 for (;;) {
@@ -274,6 +289,12 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                         break;
                     }
                     advance(lx, 1);
+                }
+                if (lx->keep_comments) {
+                    push(out, TOK_COMMENT, arena_strndup(lx->src + start, lx->pos - start),
+                         lx->pos - start, 0, start_line, start_col);
+                    out->data[out->len - 1].off = start;
+                    out->data[out->len - 1].end = lx->pos;
                 }
                 continue;
             }
@@ -348,6 +369,7 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
 
         if (c == '"' || c == '\'') {
             int quote = c;
+            size_t start = lx->pos;
             advance(lx, 1);
             Buf b;
             buf_init(&b);
@@ -375,6 +397,8 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
             }
             char *text = arena_strndup(b.data ? b.data : "", b.len);
             push(out, TOK_STR, text, b.len, 0, start_line, start_col);
+            out->data[out->len - 1].off = start;
+            out->data[out->len - 1].end = lx->pos;
             free(b.data);
             continue;
         }
@@ -429,8 +453,10 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
 // TOK_TPL_EXPR_START and TOK_TPL_EXPR_END. Multiline text is allowed.
 static void lex_template(Lexer *lx, TokenVec *out) {
     int start_line = lx->line, start_col = lx->col;
+    size_t start_off = lx->pos;
     advance(lx, 1);
     push(out, TOK_TPL_START, (char *)"`", 1, 0, start_line, start_col);
+    out->data[out->len - 1].off = start_off;
     Buf b;
     buf_init(&b);
     int chunk_line = lx->line, chunk_col = lx->col;
@@ -445,6 +471,7 @@ static void lex_template(Lexer *lx, TokenVec *out) {
             push(out, TOK_STR, text, b.len, 0, chunk_line, chunk_col);
             advance(lx, 1);
             push(out, TOK_TPL_END, (char *)"`", 1, 0, lx->line, lx->col);
+            out->data[out->len - 1].end = lx->pos;
             free(b.data);
             return;
         }
@@ -479,7 +506,16 @@ static void lex_template(Lexer *lx, TokenVec *out) {
 }
 
 void lex(const char *source, const char *file, TokenVec *out) {
-    Lexer lx = {source, strlen(source), 0, 1, 1};
+    Lexer lx = {source, strlen(source), 0, 1, 1, false};
+    g_err_file = file;
+    lex_code(&lx, out, 0);
+    push(out, TOK_EOF, (char *)"", 0, 0, lx.line, lx.col);
+}
+
+// The formatter's entry point: identical tokenization, but comments survive as
+// tokens and literals carry their byte range.
+void lex_format(const char *source, const char *file, TokenVec *out) {
+    Lexer lx = {source, strlen(source), 0, 1, 1, true};
     g_err_file = file;
     lex_code(&lx, out, 0);
     push(out, TOK_EOF, (char *)"", 0, 0, lx.line, lx.col);

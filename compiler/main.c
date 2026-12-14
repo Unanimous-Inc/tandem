@@ -4,6 +4,14 @@
 //   tandem build <file.tdm> -o out   compile to a native binary
 //   tandem ir    <file.tdm>          print the LLVM IR
 //   tandem asm   <file.tdm>          print the generated assembly
+//   tandem fmt   <file-or-dir>...    rewrite sources into the canonical layout
+//   tandem check <file.tdm>          typecheck only; writes nothing
+//   tandem lint  <file-or-dir>...    warn about suspicious code
+//   tandem repl                      a line-at-a-time session
+//   tandem pkg   <dir>...            resolve a local package and its order
+//
+// `run`, `build` and `check` also accept a package directory, and use the
+// entry module of the package.tdm in it.
 
 #include "ast.h"
 
@@ -11,6 +19,12 @@ void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 int emit_assembly(const char *path, const char *opt, Buf *out);
 int run_source(const char *path, const char *opt, bool keep, bool debug);
+int fmt_command(int argc, char **argv);
+int check_source(const char *path);
+int lint_command(int argc, char **argv);
+int repl_command(void);
+int pkg_command(int argc, char **argv);
+char *pkg_driver(const char *dir);
 
 static const char *USAGE =
     "Usage: tandem <command> [options] <file.tdm>\n"
@@ -20,6 +34,11 @@ static const char *USAGE =
     "  build    compile to a native binary\n"
     "  ir       print the LLVM IR\n"
     "  asm      print the assembly clang would produce\n"
+    "  fmt      rewrite sources into the canonical layout (see `tandem fmt -h`)\n"
+    "  check    typecheck only: report diagnostics, write nothing, link nothing\n"
+    "  lint     warnings for unused or unreachable code (see `tandem lint -h`)\n"
+    "  repl     read a line, compile it with the session, print the value\n"
+    "  pkg      resolve a local package directory (see `tandem pkg -h`)\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
@@ -83,9 +102,65 @@ static int parse_args(int argc, char **argv) {
     return -1;
 }
 
+// Prints the error an ERR_TRY region unwound with.
+static void report_error(void) {
+    if (g_err_line > 0)
+        fprintf(stderr, "%s:%d:%d: %s\n", g_err_file ? g_err_file : "tandem",
+                g_err_line, g_err_col, g_err_msg);
+    else
+        fprintf(stderr, "%s: %s\n", g_err_file ? g_err_file : "tandem", g_err_msg);
+}
+
 int main(int argc, char **argv) {
+    // `fmt` and `lint` take a list of paths rather than one file, so they
+    // dispatch before the single-file option parser below.
+    if (argc > 1 && strcmp(argv[1], "repl") == 0) {
+        if (argc > 2 && (strcmp(argv[2], "-h") == 0 || strcmp(argv[2], "--help") == 0)) {
+            fputs(USAGE, stdout);
+            return 0;
+        }
+        ErrFrame top;
+        if (ERR_TRY(top)) {
+            ERR_END(top);
+            report_error();
+            return 1;
+        }
+        int status = repl_command();
+        ERR_END(top);
+        return status;
+    }
+    if (argc > 1 && strcmp(argv[1], "pkg") == 0) return pkg_command(argc - 2, argv + 2);
+    if (argc > 1 && strcmp(argv[1], "lint") == 0) {
+        ErrFrame top;
+        if (ERR_TRY(top)) {
+            ERR_END(top);
+            report_error();
+            return 2;
+        }
+        int status = lint_command(argc - 2, argv + 2);
+        ERR_END(top);
+        return status;
+    }
+    if (argc > 1 && strcmp(argv[1], "fmt") == 0) {
+        ErrFrame top;
+        if (ERR_TRY(top)) {
+            ERR_END(top);
+            report_error();
+            return 2;
+        }
+        int status = fmt_command(argc - 2, argv + 2);
+        ERR_END(top);
+        return status;
+    }
+
     int early = parse_args(argc, argv);
     if (early >= 0) return early;
+    // A package directory stands for its entry module. Resolved before the
+    // error frame below, so `file` is written once.
+    struct stat st;
+    if (opts.file && stat(opts.file, &st) == 0 && S_ISDIR(st.st_mode))
+        opts.file = pkg_driver(opts.file);
+
     const char *command = opts.command;
     const char *file = opts.file;
     const char *out = opts.out;
@@ -96,16 +171,14 @@ int main(int argc, char **argv) {
     ErrFrame top;
     if (ERR_TRY(top)) {
         ERR_END(top);
-        if (g_err_line > 0)
-            fprintf(stderr, "%s:%d:%d: %s\n", g_err_file ? g_err_file : "tandem",
-                    g_err_line, g_err_col, g_err_msg);
-        else
-            fprintf(stderr, "%s: %s\n", g_err_file ? g_err_file : "tandem", g_err_msg);
+        report_error();
         return 1;
     }
 
     int status = 0;
-    if (strcmp(command, "ir") == 0) {
+    if (strcmp(command, "check") == 0) {
+        status = check_source(file);
+    } else if (strcmp(command, "ir") == 0) {
         Buf ir;
         buf_init(&ir);
         compile_to_ir(file, &ir);

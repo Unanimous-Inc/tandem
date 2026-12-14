@@ -30,6 +30,11 @@ compiler/%.o: compiler/%.c
 
 test: bin/tandem
 	./tests/run.sh
+	./tests/tooling.sh
+
+# The tooling checks on their own: fmt, lint, check, repl, pkg.
+test-tools: bin/tandem
+	./tests/tooling.sh
 
 # The worker-pool unit tests drive the pool directly from a C main thread.
 test-pool:
@@ -49,4 +54,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-pool test-pool-tsan examples bench clean
+.PHONY: all test test-tools test-pool test-pool-tsan examples bench clean

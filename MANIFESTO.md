@@ -935,21 +935,33 @@ Every arrow is a real program boundary, and every stage can be inspected:
 
 | File | Lines | What it owns |
 |---|---:|---|
-| `compiler/lexer.c` | 486 | Tokenizer: source text in, flat token array out. No regexes in the hot path; classification by character code. |
-| `compiler/parser.c` | 2,433 | Recursive-descent parser. Precedence, loosest first: assignment (right) < ternary < `\|\|` < `&&` < equality < relational < shift < additive < multiplicative < unary < postfix < primary. |
+| `compiler/lexer.c` | 522 | Tokenizer: source text in, flat token array out. No regexes in the hot path; classification by character code. |
+| `compiler/parser.c` | 2,434 | Recursive-descent parser. Precedence, loosest first: assignment (right) < ternary < `\|\|` < `&&` < equality < relational < shift < additive < multiplicative < unary < postfix < primary. |
 | `compiler/types.c` | 1,165 | The static type lattice, subtyping, joins, unification, and the annotation tables the runtime uses. |
-| `compiler/analyze.c` | 4,795 | Resolver and analyzer. Scopes, symbols, name resolution, class hierarchies, static types, constant folding, dead-code removal, check elimination. Runs to a fixpoint. |
-| `compiler/irgen.c` | 4,068 | LLVM IR generation. Locals as entry-block allocas for mem2reg; unboxed doubles; direct calls; module initialisers; `tandem_entry`. |
+| `compiler/analyze.c` | 4,824 | Resolver and analyzer. Scopes, symbols, name resolution, class hierarchies, static types, constant folding, dead-code removal, check elimination. Runs to a fixpoint. |
+| `compiler/irgen.c` | 4,082 | LLVM IR generation. Locals as entry-block allocas for mem2reg; unboxed doubles; direct calls; module initialisers; `tandem_entry`. |
 | `compiler/modules.c` | 133 | Module loading by canonical path, once per module, following imports and cycles. |
 | `compiler/builtins.c` | 970 | The builtin tables: ids, arities and result types. |
-| `compiler/build.c` | 542 | Build driver: runtime source discovery, content-hash cache, clang invocation, parallel backend, linking. |
+| `compiler/build.c` | 585 | Build driver: runtime source discovery, content-hash cache, clang invocation, parallel backend, linking. |
 | `compiler/util.c` | 291 | Arena allocation, growable buffers, int and string maps, error reporting. |
-| `compiler/main.c` | 127 | The CLI: `run`, `build`, `ir`, `asm`; `-o`, `-O0..-O3`, `--keep`. |
+| `compiler/fmt.c` | 830 | The canonical source printer behind `tandem fmt`, and the directory walk the source tools share. |
+| `compiler/lint.c` | 654 | `tandem lint`: five rules, one walk for structure and one for name uses. |
+| `compiler/repl.c` | 216 | `tandem repl`: a session kept as source, compiled line by line. |
+| `compiler/pkg.c` | 384 | `tandem pkg`: `package.tdm`, dependency resolution, load order. |
+| `compiler/main.c` | 203 | The CLI: `run`, `build`, `ir`, `asm`, `fmt`, `check`, `lint`, `repl`, `pkg`. |
 
-Ten translation units, 15,010 lines, built in parallel by `make -j`: a serial
-build of the same sources takes about three times as long. Every line count in
-this document is `wc -l` over the files named, blank and comment lines
+Fourteen translation units, 17,293 lines, built in parallel by `make -j`: a
+serial build of the same sources takes about three times as long. Every line
+count in this document is `wc -l` over the files named, blank and comment lines
 included.
+
+The five source tools (`fmt`, `check`, `lint`, `repl`, `pkg`) are separate
+translation units because none of them is on the build path: `fmt` and `lint`
+never generate code, `check` stops after analysis, and `repl` and `pkg` drive
+the driver rather than the compiler. `fmt` prints from the token stream and not
+from the syntax tree, which is what lets it keep every literal's spelling and
+everything the parser lowers; [`docs/tooling.md`](docs/tooling.md) states the
+canonical layout and the rules `lint` enforces.
 
 Two decisions shape the whole codebase:
 
@@ -1149,7 +1161,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-260 cases, each a program — one for every `tests/cases/*.tdm`. The support
+265 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1190,11 +1202,22 @@ gzip compression, a gzip response, corrupt input and HEAD framing, 240-241
 cover optional class fields, 242-244 cover the stack-overflow diagnostic,
 246-248 cover the source location a failed assertion reports, 249-251 cover
 a host call's output that outgrows its capture and the failure a capture or a
-host call reports, and 252-262 cover the array-bounds checks: a read and a
+host call reports, 252-262 cover the array-bounds checks: a read and a
 write past the end, a negative index, an index exactly at the length, a
 non-integer index, an infinite index, the same check through a compound
 assignment, an increment, a loop and a callee in another module, and the
-in-range accesses that still work.
+in-range accesses that still work, and 300-303 cover the path a failed
+assertion reports: the path itself, the second frame out, a method on the
+path, and an assertion inside an async function.
+
+Alongside the cases, `tests/tooling.sh` asserts the source tools rather than
+the language: that formatting is a fixed point over the whole case tree and
+preserves comments and literals byte for byte, that `--check` refuses rather
+than writes, that `check` succeeds with an unusable backend, that `lint`
+reports each rule and stays quiet on clean code, that the REPL keeps a
+declaration across lines, and that `pkg` resolves a load order and rejects a
+cycle or a missing dependency. It runs from `make test`, and alone as
+`make test-tools`.
 
 Support modules live under `tests/cases/lib/` (geometry, units, cycle-a/b,
 reexport-a/b, oob-reader) along with a localhost TLS certificate pair, so
@@ -1374,6 +1397,12 @@ bin/tandem run   <file.tdm>            # compile and run
 bin/tandem build <file.tdm> -o <out>   # native binary
 bin/tandem ir    <file.tdm>            # print LLVM IR
 bin/tandem asm   <file.tdm>            # print assembly
+
+bin/tandem fmt   [--check] <paths>     # canonical layout; --check writes nothing
+bin/tandem lint  [--deny]  <paths>     # unused, unreachable, self-assign, empty catch, shadow
+bin/tandem check <file.tdm>            # typecheck only: no IR, no link
+bin/tandem repl                        # a line at a time, :quit leaves
+bin/tandem pkg   <package-dir>         # resolve a local package and its load order
 
 -O0 .. -O3            # optimisation level (default -O3)
 --keep                # keep the generated .ll next to the binary
