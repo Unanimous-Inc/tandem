@@ -221,10 +221,11 @@ Value tandem_url_parse_value(const char *s) {
     char *href = tandem_url_join(&u);
     tandem_objmap_set(o, "href", tandem_str_new(href, strlen(href)));
     free(href);
+    // A relative reference has no scheme, and ":" is not an empty scheme.
     size_t pn = strlen(u.scheme) + 2;
     char *proto = (char *)malloc(pn);
     if (!proto) abort();
-    snprintf(proto, pn, "%s:", u.scheme);
+    if (u.scheme[0]) snprintf(proto, pn, "%s:", u.scheme); else proto[0] = 0;
     tandem_objmap_set(o, "protocol", tandem_str_new(proto, strlen(proto)));
     free(proto);
     tandem_objmap_set(o, "host", tandem_str_new(u.host, strlen(u.host)));

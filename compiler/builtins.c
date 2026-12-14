@@ -416,6 +416,7 @@ static const MethodInfo URL_METHODS[] = {
     {"decode", M_URL_DECODE, FAM_HOST, ret_string, false},
     {"encodeComponent", M_URL_ENCODE_COMPONENT, FAM_HOST, ret_string, false},
     {"decodeComponent", M_URL_DECODE_COMPONENT, FAM_HOST, ret_string, false},
+    {"searchParams", M_URL_SEARCH_PARAMS, FAM_HOST, ret_object, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

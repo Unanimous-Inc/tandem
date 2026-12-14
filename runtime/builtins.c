@@ -2105,6 +2105,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             free(out);
             return r;
         }
+        case M_URL_SEARCH_PARAMS: {
+            Str *sp = str_arg(a0);
+            return tandem_params_new(sp->data);
+        }
         case M_URL_DECODE:
         case M_URL_DECODE_COMPONENT: {
             Str *sp = str_arg(a0);

@@ -2225,7 +2225,8 @@ static const MethodName url_methods[] = {
     {"parse", M_URL_PARSE}, {"format", M_URL_FORMAT},
     {"encode", M_URL_ENCODE}, {"decode", M_URL_DECODE},
     {"encodeComponent", M_URL_ENCODE_COMPONENT},
-    {"decodeComponent", M_URL_DECODE_COMPONENT}, {NULL, 0},
+    {"decodeComponent", M_URL_DECODE_COMPONENT},
+    {"searchParams", M_URL_SEARCH_PARAMS}, {NULL, 0},
 };
 
 static const MethodName regex_methods[] = {

@@ -753,8 +753,10 @@ extern Value tandem_argv_value;
 
 // The built-in Map and Set classes, created at start-up.
 extern Value tandem_Map_class;
+extern Value tandem_Params_class;
 extern Value tandem_Set_class;
 void tandem_maps_init(void);
+Value tandem_params_new(const char *text);
 
 // The built-in `Error` class (see tandem_errors_init), and the two questions
 // the rest of the runtime asks about an instance of it: is this one, and what

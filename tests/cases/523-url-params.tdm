@@ -1,0 +1,64 @@
+// URLSearchParams: an ordered list of key/value pairs where a key may appear
+// more than once, which is exactly what a query string is and what a map
+// cannot represent.
+//
+//   //! stdout: params ok
+
+const p = url.searchParams("a=1&b=2&a=3");
+assert(p.get("a") === "1", "get returns the first match");
+assert(p.getAll("a").join(",") === "1,3", "getAll returns every match");
+assert(p.get("b") === "2", "a key with one value");
+assert(p.get("zzz") === undefined, "a missing key reads as undefined");
+assert(p.has("a") === true && p.has("zzz") === false, "has");
+assert(p.size === 3, "size counts entries, not distinct keys");
+
+// The order is the order they arrived in.
+assert(p.keys().join(",") === "a,b,a", "keys keeps the order");
+assert(p.values().join(",") === "1,2,3", "values keeps the order");
+
+// append adds without disturbing what is there.
+p.append("c", "4");
+assert(p.get("c") === "4" && p.size === 4, "append adds an entry");
+p.append("a", "5");
+assert(p.getAll("a").join(",") === "1,3,5", "append can add a duplicate");
+
+// set keeps the first place and drops the rest, which is what the standard
+// says rather than replacing all of them at the end.
+p.set("a", "9");
+assert(p.getAll("a").join(",") === "9", "set leaves one entry for the key");
+assert(p.size === 4, "and the size drops by the duplicates it removed");
+assert(p.keys().join(",") === "a,b,c", "the key kept its original place");
+p.set("d", "0");
+assert(p.get("d") === "0" && p.keys().join(",") === "a,b,c,d", "set appends a new key");
+
+// delete removes every entry for the key.
+p.delete("b");
+assert(p.has("b") === false && p.size === 3, "delete removes the key");
+assert(p.keys().join(",") === "a,c,d", "and the rest keep their order");
+
+// toString is application/x-www-form-urlencoded: a space is '+', and a value
+// that needs escaping is escaped.
+const q = url.searchParams("");
+q.append("q", "a b");
+q.append("path", "/a/b");
+assert(q.toString() === "q=a+b&path=%2Fa%2Fb", "toString encodes with + for a space");
+
+// Parsing decodes both kinds of escape, and an entry with no '=' is a key with
+// an empty value.
+const r = url.searchParams("a%20b=1&plus+key=2&flag");
+assert(r.get("a b") === "1", "a percent-escaped key is decoded");
+assert(r.get("plus key") === "2", "a '+' in a key is a space");
+assert(r.get("flag") === "", "a bare key has an empty value");
+assert(r.size === 3, "three entries");
+
+// A round trip: parse then toString gives back the same text for text that is
+// already in canonical form.
+const text = "x=1&y=2&x=3";
+assert(url.searchParams(text).toString() === text, "parse then toString round-trips");
+
+// forEach sees every pair, duplicates included, as (value, key).
+let seen = "";
+p.forEach((value: any, key: any) => { seen = seen + key + "=" + value + ";"; });
+assert(seen === "a=9;c=4;d=0;", "forEach walks the pairs in order");
+
+println("params ok");
