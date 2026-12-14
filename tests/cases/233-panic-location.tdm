@@ -1,0 +1,5 @@
+//! expect: 233-panic-location\.tdm:5:[0-9]+: Range error: buffer access is out of bounds
+// A runtime panic names the statement that caused it, in the compiler's
+// diagnostic form, before exiting with status 1.
+const buf = memory.alloc(4);
+memory.write(buf, 4, 1);

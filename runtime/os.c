@@ -88,6 +88,7 @@ void tandem_os_run_exit_handlers(void) {
         if (tandem_exception_flag) {
             Value e = tandem_exception_take();
             Value text = tandem_str_from_value(e);
+            tandem_where_exception(stderr);
             fprintf(stderr, "Uncaught exception in exit handler: %s\n",
                     as_str(text)->data);
             fflush(stderr);

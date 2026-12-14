@@ -767,7 +767,9 @@ static void coro_entry(void) {
         } else if (c->promise) {
             tandem_promise_reject(ptr_value(c->promise), ex);
         } else {
-            tandem_throw(ex);
+            // The exception keeps the span it was raised with: nothing new was
+            // raised here.
+            tandem_rethrow(ex);
         }
     } else if (c->next_promise) {
         tandem_promise_resolve(ptr_value(c->next_promise),

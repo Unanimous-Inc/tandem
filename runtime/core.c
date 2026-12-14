@@ -1108,6 +1108,31 @@ const char *tandem_value_type_name(Value v) {
     }
 }
 
+// Writes the source location the compiler itself prints, "<file>:<line>:<col>: ".
+// A panic passes the span it was given; with none, the statement the program
+// is on supplies it. Outside a generated program there is no file, and the
+// prefix degrades to "tandem: ".
+void tandem_where(FILE *to, int line, int col) {
+    const char *file = tandem_here_file ? tandem_here_file : "tandem";
+    if (line <= 0) {
+        line = tandem_here_line;
+        col = tandem_here_col;
+    }
+    if (line > 0)
+        fprintf(to, "%s:%d:%d: ", file, line, col);
+    else
+        fprintf(to, "%s: ", file);
+}
+
+void tandem_where_exception(FILE *to) {
+    if (tandem_exc_line > 0) {
+        const char *file = tandem_exc_file ? tandem_exc_file : "tandem";
+        fprintf(to, "%s:%d:%d: ", file, tandem_exc_line, tandem_exc_col);
+        return;
+    }
+    tandem_where(to, 0, 0);
+}
+
 static void fail_here(const char *message, int line, int col) {
     if (tandem_current_coro && tandem_current_coro->promise) {
         char buf[512];
@@ -1118,10 +1143,8 @@ static void fail_here(const char *message, int line, int col) {
         tandem_fail_in_coro(buf);
         return;
     }
-    if (line > 0)
-        fprintf(stderr, "%s (%d:%d)\n", message, line, col);
-    else
-        fprintf(stderr, "%s\n", message);
+    tandem_where(stderr, line, col);
+    fprintf(stderr, "%s\n", message);
     fflush(stderr);
     exit(1);
 }
@@ -2471,6 +2494,22 @@ void tandem_init(void) {
 // helpers are for runtime code that raises, parks or clears it.
 
 void tandem_throw(Value v) {
+    // A runtime-raised exception belongs to the statement that called into the
+    // runtime, and one re-raised from a rejected promise belongs to the await
+    // that took it: either way the statement in flight is the span to keep.
+    // A `throw` statement records its own span in generated code and does not
+    // come through here.
+    tandem_exc_line = tandem_here_line;
+    tandem_exc_col = tandem_here_col;
+    tandem_exc_file = tandem_here_file;
+    tandem_exception_value = v;
+    tandem_exception_flag = 1;
+}
+
+// Parks an exception that already recorded where it was raised: the coroutine
+// that leaves with one hands it to its caller (or to nobody) without moving
+// the span.
+void tandem_rethrow(Value v) {
     tandem_exception_value = v;
     tandem_exception_flag = 1;
 }
@@ -2486,6 +2525,7 @@ void tandem_uncaught(void) {
     char *buf = NULL;
     size_t len = 0, cap = 0;
     tandem_format(tandem_exception_value, &buf, &len, &cap, true);
+    tandem_where_exception(stderr);
     fprintf(stderr, "Uncaught exception: %s\n", buf ? buf : "undefined");
     fflush(stderr);
     free(buf);
