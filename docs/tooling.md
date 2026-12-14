@@ -1,0 +1,209 @@
+# The tools that read source
+
+Five commands that are not "compile a program": `fmt`, `lint`, `check`, `repl`
+and `pkg`. They are small on purpose. Each one answers a question the compiler
+already knows the answer to, without making the reader wait for a build.
+
+```
+bin/tandem fmt   [--check] <file-or-dir>...
+bin/tandem lint  [--deny]  <file-or-dir>...
+bin/tandem check <file.tdm>
+bin/tandem repl
+bin/tandem pkg   <package-dir>...
+```
+
+---
+
+## `tandem fmt` — the canonical printer
+
+The formatter is a printer over the **token stream**, not over the syntax tree.
+Tokens are re-emitted in source order with canonical spacing and indentation;
+nothing is rewritten, reordered or desugared. That choice has three
+consequences worth knowing:
+
+- **Nothing the parser lowers can be lost.** Object spread, `for...in` and
+  destructuring are token sequences here, so they print as written.
+- **Literals are copied from the source bytes.** The lexer stores a string's
+  *decoded* value (`"a"`), so a printer working from it would have to
+  re-escape; `"\x41"` would come back as `"A"`. The formatter instead copies
+  the bytes between the quotes, and does the same for regular expressions and
+  template literals, interpolations included.
+- **A semicolon is mandatory in this language**, so a line break can never
+  change what a program means and the layout is free to move.
+
+### The layout
+
+```tdm
+fn classify(kind: string, rows: Row[]): string {
+  const first = rows[0];
+  let out = first === undefined ? "none" : first.name;
+  switch (kind) {
+    case "wide":
+      out = "wide " + out;
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+```
+
+| Rule | Canonical form |
+|---|---|
+| Indentation | two spaces per level |
+| Statement | one per line; `;` on the same line |
+| Block braces | on the head line, contents on their own lines |
+| Object literal | inline: `{ a: 1, b: 2 }`, empty `{}` |
+| Generic arguments | tight: `Box<number>`, `map<U>(f)` |
+| Operators | spaces around a binary operator, none after a prefix one |
+| Comma, semicolon, colon, `.`, `?.` | tight before, space after (colon in an object or an annotation is tight before) |
+| Ternary | `cond ? then : else` |
+| Comments | kept in place: a trailing `//` stays on its line |
+| Blank lines | kept, runs collapsed to one |
+| End of file | exactly one newline |
+
+Formatting is a **fixed point**: the output of one run is canonical, so a
+second run changes nothing. `--check` is built on that: it writes nothing and
+exits 1 naming each file that would change, which is what a CI step wants.
+
+```sh
+bin/tandem fmt --check src/      # exit 1 lists the files that are not canonical
+```
+
+A file that does not tokenise (an unterminated string, say) is refused with the
+compiler's own diagnostic and left untouched; the formatter never writes a file
+it could not read completely.
+
+`tandem fmt` is deliberately not configurable. There is one style, it is the
+one the tree is written in, and there is no table of options to disagree about.
+
+---
+
+## `tandem check` — typecheck without a build
+
+`check` runs the front end and the analyser and stops before code generation.
+It writes no `.ll`, invokes no backend and links nothing.
+
+```sh
+bin/tandem check src/main.tdm    # exit 1 on any diagnostic, nothing written
+```
+
+The message is the one `build` would print, character for character, because it
+comes from the same code. What differs is the cost: a build serialises the
+module to LLVM IR and runs clang over it (the runtime cache makes the second
+part cheap but not free), and `check` does neither. On this machine a
+~300-line program typechecks in a few milliseconds against a few hundred for a
+`build`.
+
+It is the editor-facing command: fast enough for every save, and silent when
+there is nothing to say.
+
+---
+
+## `tandem lint` — five mistakes that typecheck
+
+A type checker proves a program consistent with its annotations. These five
+mistakes are consistent and still wrong, so they are warnings:
+
+| Code | What it catches | Why it is a mistake |
+|---|---|---|
+| `unused-binding` | a `let`, `const`, parameter, loop variable or function nothing reads | the name is dead weight, or the author meant to use it |
+| `unreachable-code` | a statement after `return`, `throw`, `break` or `continue` in the same block | it never runs. Hoisted declarations are exempt |
+| `self-assignment` | `x = x`, `this.x = this.x` | it does nothing, and it is usually a typo for the other side |
+| `empty-catch` | `catch (e) { }` | it swallows the error silently |
+| `shadowed-name` | a local that hides a **parameter** of its function, or a **module-level** name | in these two positions the reader almost always meant something else |
+
+Shadowing is deliberately narrow. Reusing a name in a sibling scope, or in a
+nested function, is ordinary code and is not reported; only a parameter and a
+module-level binding are, because both are visible to the whole function that
+shadows them.
+
+```
+$ bin/tandem lint examples/
+src/main.tdm:12:3: warning: 'total' is never used [unused-binding]
+src/main.tdm:31:3: warning: unreachable: this statement follows a return, throw, break or continue [unreachable-code]
+```
+
+Warnings only. The exit status is 0 even when there are warnings — a lint run
+over a tree that is not clean yet must not break a script — and `--deny` makes
+an warning-bearing run exit 1, for the place in CI where it should.
+
+Bindings whose name begins with `_` are never reported as unused: an underscore
+is how this language says "deliberately not used".
+
+The linter runs after the analyser, because "nothing reads this name" is a
+question only the analyser can answer (`Sym.refs`), and before it for the
+structural rules, because analysis deletes the unreachable statements it would
+otherwise report. A file that does not analyse is reported the way a build
+would report it.
+
+---
+
+## `tandem repl` — a line at a time
+
+```
+$ bin/tandem repl
+> const rows = [1, 2, 3];
+> rows.length
+3
+> rows.map((v) => v * 2)
+[2, 4, 6]
+> :quit
+```
+
+There is no interpreter in this compiler and the REPL does not add one. Each
+line is compiled **with the session in front of it**, the whole program is run,
+and everything the replay printed is discarded (§ below). The value of an
+expression is printed by `println`, which is the same value formatter the
+language uses — an array, a class instance and a cycle print exactly as they do
+in a program.
+
+Commands: `:help`, `:reset` (forget the session), `:quit`.
+
+Two honest limitations, both a consequence of compiling rather than
+interpreting:
+
+- **A line costs a compile.** The runtime's object cache makes it about one
+  clang invocation; it is not instant.
+- **Side effects outside the process repeat.** The session is replayed to
+  rebuild the environment, so a line that writes a file writes it again on
+  every later line. Output is suppressed, side effects are not: keep them out
+  of initialisers.
+
+---
+
+## `tandem pkg` — a local package directory
+
+A package is a directory with a `package.tdm` in it:
+
+```
+name  = "geometry"
+entry = "src/main.tdm"
+deps  = ["./vendor/units", "../shared"]
+```
+
+```
+$ bin/tandem pkg examples/app
+units   /home/me/examples/vendor/units/src/main.tdm
+shared  /home/me/examples/shared/src/main.tdm
+geometry        /home/me/examples/app/src/main.tdm
+```
+
+The order is a depth-first post-order over the dependency list, taken in the
+order the manifest names it: every dependency is initialised before the package
+that names it, and a package reached twice is loaded once. That is the whole
+feature — there is no registry, no network and no version solving, by design
+(manifesto §IX: a package manager is not this language's problem).
+
+Errors name the path that led there:
+
+```
+package.tdm:3: cannot find package '../nothere'
+package.tdm:3: dependency cycle: /app -> /libb -> /app
+```
+
+`tandem run <dir>`, `tandem build <dir>` and `tandem check <dir>` accept the
+directory too and use the entry module. To give the load order a meaning in a
+language that compiles whole programs, the driver generates a module that
+imports each package's entry in resolved order and then the program's own, so
+module initialisers run dependencies-first.
