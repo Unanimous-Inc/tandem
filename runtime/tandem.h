@@ -605,6 +605,7 @@ enum {
     B_NUMBER,
     B_STRING,
     B_BOOLEAN,
+    B_PARSEINT,
 };
 
 // method ids shared with the compiler; each family is a contiguous range
@@ -729,6 +730,7 @@ enum {
     M_OBJ_KEYS, M_OBJ_VALUES, M_OBJ_ENTRIES, M_OBJ_HASOWN, M_OBJ_ASSIGN,
     M_OBJ_FROM_ENTRIES, M_ARR_ISARRAY,
     M_ENV_GET, M_ENV_HAS, M_ENV_ALL,
+    M_ARR_FROM = 280,
 
     // host: os 300..399. Process, system and command APIs: the C/POSIX
     // process surface and the Node `process`, `os` and `child_process` shapes.
@@ -803,7 +805,7 @@ enum {
 #define M_PROMISE2_MIN 264
 #define M_PROMISE2_MAX 266
 #define M_HOST4_MIN 267
-#define M_HOST4_MAX 279
+#define M_HOST4_MAX 280
 
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
@@ -958,6 +960,8 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5);
 Value tandem_b_string(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5);
+Value tandem_b_parseint(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);
 Value tandem_bound_call(Value self, int argc, Value a0, Value a1, Value a2,

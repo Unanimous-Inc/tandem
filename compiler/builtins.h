@@ -16,6 +16,7 @@ enum {
     B_NUMBER,
     B_STRING,
     B_BOOLEAN,
+    B_PARSEINT,
 };
 
 typedef struct {
