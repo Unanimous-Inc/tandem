@@ -1205,6 +1205,10 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
         case N_BORROW:
             resolve_expr(R, e->as.borrow.expr, scope, false);
             return;
+        case N_AS:
+            resolve_expr(R, e->as.asExpr.expr, scope, false);
+            resolve_ann(R, e->as.asExpr.ann, scope);
+            return;
         case N_OPT_CHAIN:
             resolve_expr(R, e->as.optChain.expr, scope, false);
             return;

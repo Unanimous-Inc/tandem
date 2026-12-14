@@ -1835,10 +1835,23 @@ static Node *parse_postfix(Parser *p) {
     return expr;
 }
 
+// `expr as Type` asserts a type the checker cannot prove. It binds tighter
+// than a binary operator and can be chained.
+static Node *parse_as(Parser *p, Node *expr) {
+    while (at_name(p, "as")) {
+        const Token *t = &p->toks[p->i++];
+        Node *n = node(p, N_AS, t);
+        n->as.asExpr.expr = expr;
+        n->as.asExpr.ann = parse_type(p);
+        expr = n;
+    }
+    return expr;
+}
+
 static Node *parse_unary(Parser *p) {
     const Token *t = cur(p, 0);
     DEPTH_GUARD(t->line, t->col);
-    Node *n = parse_unary_inner(p);
+    Node *n = parse_as(p, parse_unary_inner(p));
     DEPTH_LEAVE();
     return n;
 }

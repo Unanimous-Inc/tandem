@@ -1,0 +1,26 @@
+// `expr as Type` tells the checker something it cannot prove. The assertion is
+// trusted for a class or an interface: the value is re-typed and the code uses
+// it directly.
+//! stdout: ^3 db:5432 2$
+
+class Point {
+  x: number = 1;
+  y: number = 2;
+  sum(): number { return this.x + this.y; }
+}
+
+interface Config { host: string; port: number; }
+
+const boxed: any = new Point();
+const p = boxed as Point;            // narrow to a type with methods
+const text = "{\"host\":\"db\",\"port\":5432}";
+const cfg = JSON.parse(text) as Config;
+const chain = JSON.parse(text) as any as Config;
+
+const parts: string[] = [
+  String(p.sum()),
+  cfg.host + ":" + String(cfg.port),
+  String(chain.port - 5430),
+];
+
+println(parts.join(" "));

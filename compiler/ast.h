@@ -568,6 +568,8 @@ typedef enum {
     N_SUPER_CALL,
     N_INSTANCEOF,
     N_OPT_CHAIN,
+    N_LABEL, // `outer: for (...)`: a name a break or continue can target
+    N_AS, // `expr as Type`: a compile-time assertion
     N_REGEX,
     N_IMPORT_EXPR,
     N_BORROW,
@@ -862,6 +864,17 @@ struct Node {
         struct {
             Node *expr; // the whole postfix chain, containing `?.` accesses
         } optChain;
+        struct {
+            char *name;
+            Node *stmt;
+        } label;
+        struct {
+            char *label; // N_BREAK, N_CONTINUE: the loop named, or NULL
+        } jump;
+        struct {
+            Node *expr;
+            TypeAnn *ann;
+        } asExpr;
         struct {
             char *pattern;
             char *flags;

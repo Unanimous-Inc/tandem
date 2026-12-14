@@ -648,6 +648,7 @@ static void mark_string_appends(Node *n) {
         case N_SPREAD: mark_string_appends(n->as.spread.arg); break;
         case N_BORROW: mark_string_appends(n->as.borrow.expr); break;
         case N_OPT_CHAIN: mark_string_appends(n->as.optChain.expr); break;
+        case N_AS: mark_string_appends(n->as.asExpr.expr); break;
         case N_IMPORT_EXPR: mark_string_appends(n->as.importExpr.spec); break;
         case N_TEMPLATE: mark_string_appends_vec(&n->as.templateLit.parts); break;
         case N_OBJECT: mark_string_appends_vec(&n->as.objectLit.values); break;
@@ -3807,6 +3808,18 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
                                e->as.binary.right, e->line, e->col);
         case N_LOGICAL:
             return emit_logical(g, f, e);
+        case N_AS: {
+            Val inner = emit_expr(g, f, e->as.asExpr.expr);
+            Ty *want = e->as.asExpr.ann ? ann_to_ty(e->as.asExpr.ann) : T_unknown;
+            if (want->k == TY_NUMBER)
+                return (Val){unbox(g, f, inner, T_number, e->line, e->col),
+                             REP_DOUBLE};
+            if (want->k == TY_STRING || want->k == TY_BOOLEAN) {
+                Val out = {box(f, inner), REP_I64};
+                return out;
+            }
+            return inner;
+        }
         case N_OPT_CHAIN:
             return emit_opt_chain(g, f, e);
         case N_TERNARY:
