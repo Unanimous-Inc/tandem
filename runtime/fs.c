@@ -393,6 +393,27 @@ static void obj_str(Value o, const char *key, const char *s) {
     tandem_objmap_set(o, key, str_value(s, strlen(s)));
 }
 
+// The name for a directory entry's own type, from the directory read. A
+// filesystem that does not record one answers DT_UNKNOWN and the caller stats
+// that entry instead.
+static const char *dtype_name(unsigned char t) {
+    switch (t) {
+        case DT_REG: return "file";
+        case DT_DIR: return "dir";
+        case DT_LNK: return "symlink";
+        case DT_FIFO: return "fifo";
+        case DT_SOCK: return "socket";
+        case DT_BLK: return "block";
+        case DT_CHR: return "char";
+        default: return "unknown";
+    }
+}
+
+static bool dtype_is_known(unsigned char t) {
+    return t == DT_REG || t == DT_DIR || t == DT_LNK || t == DT_FIFO || t == DT_SOCK ||
+           t == DT_BLK || t == DT_CHR;
+}
+
 static const char *type_name(mode_t m) {
     if (S_ISREG(m)) return "file";
     if (S_ISDIR(m)) return "dir";
@@ -500,6 +521,134 @@ static Value read_file_value(const char *path, bool as_bytes) {
     Value out = as_bytes ? number_array(buf, len) : str_value(buf, len);
     free(buf);
     return out;
+}
+
+// ---- scanning reads ------------------------------------------------------
+//
+// A directory walk reads tens of thousands of small files and keeps one at a
+// time, so what surrounds the bytes dominates: fs.readFile allocates a scratch
+// buffer, reads into it, copies it into a fresh string and frees the buffer,
+// which is two allocations and two passes over every file. fs.scanLoad reads a
+// regular file straight into the string it hands back (fstat gives the length
+// first), so the bytes are written once, into the object that outlives them. A
+// file whose length is not known up front -- an empty regular file, a pipe,
+// /proc -- is collected in one shared block that grows by doubling and is kept
+// for the next such file instead of being allocated per file. fs.scanRelease
+// gives that block back.
+//
+// A scan string is an ordinary string: it may be kept across later scans, which
+// is why two of them never share bytes.
+
+static char *scan_shared;
+static size_t scan_shared_cap;
+
+// Grow the shared block to at least `need` bytes, doubling from 64 KiB.
+static void scan_shared_reserve(size_t need, const char *path) {
+    if (scan_shared_cap >= need) return;
+    size_t cap = scan_shared_cap ? scan_shared_cap : (size_t)64 * 1024;
+    while (cap < need) {
+        size_t next = cap * 2;
+        if (next <= cap) {
+            cap = need;
+            break;
+        }
+        cap = next;
+    }
+    if (cap > (size_t)UINT32_MAX) fs_fail("read", path, EFBIG);
+    char *grown = (char *)realloc(scan_shared, cap);
+    if (!grown) fs_fail("read", path, ENOMEM);
+    scan_shared = grown;
+    scan_shared_cap = cap;
+}
+
+// Read to end of file into the shared block, after `prefix` bytes that are
+// already in hand, and make a string of the result.
+static Value scan_read_tail(int fd, const char *path, const char *prefix,
+                            size_t prefix_len) {
+    size_t len = 0;
+    scan_shared_reserve(prefix_len + 1, path);
+    if (prefix_len) {
+        memcpy(scan_shared, prefix, prefix_len);
+        len = prefix_len;
+    }
+    for (;;) {
+        if (scan_shared_cap == len) scan_shared_reserve(len + 1, path);
+        ssize_t n = read(fd, scan_shared + len, scan_shared_cap - len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            fs_fail("read", path, errno);
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+    }
+    return tandem_str_new(scan_shared, len);
+}
+
+static Value scan_load_value(const char *path) {
+    int fd = open(path, O_RDONLY | FS_CLOEXEC);
+    if (fd < 0) fs_fail("open", path, errno);
+
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        int err = errno;
+        close(fd);
+        fs_fail("fstat", path, err);
+    }
+
+    if (S_ISREG(st.st_mode) && st.st_size > 0) {
+        if ((uint64_t)st.st_size >= (uint64_t)UINT32_MAX) {
+            close(fd);
+            fs_fail("read", path, EFBIG);
+        }
+        size_t size = (size_t)st.st_size;
+        Str *s = tandem_str_alloc(size);
+        size_t len = 0;
+        while (len < size) {
+            ssize_t n = read(fd, s->data + len, size - len);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                int err = errno;
+                close(fd);
+                fs_fail("read", path, err);
+            }
+            if (n == 0) break;
+            len += (size_t)n;
+        }
+        if (len == size) {
+            // The file may have grown since fstat: one byte past the reported
+            // end answers that, and the rest goes the buffered way.
+            char probe;
+            ssize_t n;
+            do {
+                n = read(fd, &probe, 1);
+            } while (n < 0 && errno == EINTR);
+            if (n < 0) {
+                int err = errno;
+                close(fd);
+                fs_fail("read", path, err);
+            }
+            if (n > 0) {
+                Value out = scan_read_tail(fd, path, &probe, 1);
+                close(fd);
+                return out;
+            }
+        }
+        close(fd);
+        s->len = (uint32_t)len;
+        s->data[len] = 0;
+        if (tandem_str_bytes_are_ascii(s->data, len)) s->cap |= STR_ASCII;
+        return ptr_value(s);
+    }
+
+    Value out = scan_read_tail(fd, path, NULL, 0);
+    close(fd);
+    return out;
+}
+
+static void scan_release(void) {
+    free(scan_shared);
+    scan_shared = NULL;
+    scan_shared_cap = 0;
 }
 
 // A string contributes its bytes; an array contributes one byte per element.
@@ -625,32 +774,58 @@ static void mkdir_p(const char *path, mode_t mode) {
     if (err) fs_fail("mkdir", path, err);
 }
 
-static Value readdir_stream(DIR *d, const char *display, bool with_types) {
+// How a directory listing is asked for: bare names, an object per entry, or
+// names and types in two parallel arrays.
+typedef enum { READDIR_NAMES, READDIR_OBJECTS, READDIR_TYPES } ReaddirMode;
+
+// The type of one entry, from the directory read when the filesystem records
+// it and from a stat when it does not (DT_UNKNOWN). Returns false when the
+// entry vanished between the read and the stat, which a caller skips.
+static bool entry_type(DIR *d, const struct dirent *e, const char **name,
+                       mode_t *mode) {
+    *name = dtype_name(e->d_type);
+    if (dtype_is_known(e->d_type)) return true;
+    struct stat st;
+    if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno == ENOENT) {
+            errno = 0;
+            return false;
+        }
+        return false;
+    }
+    *name = type_name(st.st_mode);
+    *mode = st.st_mode;
+    return true;
+}
+
+static Value readdir_stream(DIR *d, const char *display, ReaddirMode mode) {
     Value out = tandem_array_new(16);
+    // For READDIR_TYPES the types are collected beside the names and the two
+    // arrays are wrapped at the end, so a walk does not allocate an object for
+    // every entry it is about to reject.
+    Value types = mode == READDIR_TYPES ? tandem_array_new(16) : V_UNDEF;
     errno = 0;
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        if (!with_types) {
+        if (mode == READDIR_NAMES) {
             tandem_array_push(out, str_value(e->d_name, strlen(e->d_name)));
         } else {
-            struct stat st;
-            if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
-                if (errno == ENOENT) {
-                    errno = 0;
-                    continue;
-                }
-                int err = errno;
-                closedir(d);
-                fs_fail("stat", e->d_name, err);
+            const char *kind = NULL;
+            mode_t st_mode = 0;
+            if (!entry_type(d, e, &kind, &st_mode)) continue;
+            if (mode == READDIR_TYPES) {
+                tandem_array_push(out, str_value(e->d_name, strlen(e->d_name)));
+                tandem_array_push(types, str_value(kind, strlen(kind)));
+            } else {
+                Value o = tandem_objmap_new();
+                obj_str(o, "name", e->d_name);
+                obj_str(o, "type", kind);
+                obj_bool(o, "isFile", !strcmp(kind, "file"));
+                obj_bool(o, "isDirectory", !strcmp(kind, "dir"));
+                obj_bool(o, "isSymbolicLink", !strcmp(kind, "symlink"));
+                tandem_array_push(out, o);
             }
-            Value o = tandem_objmap_new();
-            obj_str(o, "name", e->d_name);
-            obj_str(o, "type", type_name(st.st_mode));
-            obj_bool(o, "isFile", S_ISREG(st.st_mode));
-            obj_bool(o, "isDirectory", S_ISDIR(st.st_mode));
-            obj_bool(o, "isSymbolicLink", S_ISLNK(st.st_mode));
-            tandem_array_push(out, o);
         }
         errno = 0;
     }
@@ -660,19 +835,25 @@ static Value readdir_stream(DIR *d, const char *display, bool with_types) {
         fs_fail("readdir", display, err);
     }
     closedir(d);
+    if (mode == READDIR_TYPES) {
+        Value o = tandem_objmap_new();
+        tandem_objmap_set(o, "names", out);
+        tandem_objmap_set(o, "types", types);
+        return o;
+    }
     return out;
 }
 
-static Value readdir_value(const char *path, bool with_types) {
+static Value readdir_value(const char *path, ReaddirMode mode) {
     DIR *d = opendir(path);
     if (!d) fs_fail("opendir", path, errno);
-    return readdir_stream(d, path, with_types);
+    return readdir_stream(d, path, mode);
 }
 
 // Reading from an open directory descriptor: dup shares the file offset, so
 // fdopendir consumes the entries from where the descriptor is and the caller's
 // descriptor stays open.
-static Value readdir_fd_value(int fd, bool with_types) {
+static Value readdir_fd_value(int fd, ReaddirMode mode) {
     int dupfd = dup(fd);
     if (dupfd < 0) fs_fail_fd("readdir", fd, errno);
     DIR *d = fdopendir(dupfd);
@@ -683,7 +864,7 @@ static Value readdir_fd_value(int fd, bool with_types) {
     }
     char what[64];
     snprintf(what, sizeof what, "fd %d", fd);
-    return readdir_stream(d, what, with_types);
+    return readdir_stream(d, what, mode);
 }
 
 static void rm_try(int dfd, const char *name, int flags, bool force,
@@ -1955,6 +2136,12 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_FS_READ_FILE:
             fs_need(argc, 1, "fs.readFile");
             return read_file_value(arg_path(a0, "fs.readFile path"), false);
+        case M_FS_SCAN_LOAD:
+            fs_need(argc, 1, "fs.scanLoad");
+            return scan_load_value(arg_path(a0, "fs.scanLoad path"));
+        case M_FS_SCAN_RELEASE:
+            scan_release();
+            return V_UNDEF;
         case M_FS_READ_FILE_BYTES:
             fs_need(argc, 1, "fs.readFileBytes");
             return read_file_value(arg_path(a0, "fs.readFileBytes path"), true);
@@ -2028,11 +2215,18 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_FS_READDIR: {
             fs_need(argc, 1, "fs.readdir");
             Value opts = argc > 1 ? a1 : V_UNDEF;
-            bool types = opt_bool(opts, "withFileTypes", false);
+            // `withTypes` answers names and types as two parallel arrays: a
+            // recursive walk needs to know which entries are directories, and
+            // an object per entry is a cost it pays once per file in the tree.
+            ReaddirMode mode = opt_bool(opts, "withTypes", false)
+                                   ? READDIR_TYPES
+                                   : opt_bool(opts, "withFileTypes", false)
+                                         ? READDIR_OBJECTS
+                                         : READDIR_NAMES;
             if (is_num(a0))
-                return readdir_fd_value(arg_fd(a0, "fs.readdir fd"), types);
+                return readdir_fd_value(arg_fd(a0, "fs.readdir fd"), mode);
             const char *path = arg_path(a0, "fs.readdir path");
-            return readdir_value(path, types);
+            return readdir_value(path, mode);
         }
         case M_FS_OPENDIR: {
             fs_need(argc, 1, "fs.opendir");
@@ -2554,7 +2748,7 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
 
 Value tandem_fs_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
-    if (id >= M_FS_ASYNC_MIN)
+    if (id >= M_FS_ASYNC_MIN && id <= M_FS_ASYNC_MAX)
         return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
 
     // The host-method boundary is also the exception boundary: errors raised

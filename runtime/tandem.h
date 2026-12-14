@@ -440,6 +440,11 @@ void tandem_gc_clear_caches(void);
 void tandem_gc_collect(void);
 double tandem_gc_live_bytes(void);
 Value tandem_str_new(const char *data, size_t len);
+// A string block with room for `len` bytes and nothing written yet: the caller
+// fills data[], then sets len, the terminator and STR_ASCII itself.
+Str *tandem_str_alloc(size_t len);
+// Every byte below 0x80, eight at a time; the flag a filled string needs.
+bool tandem_str_bytes_are_ascii(const char *data, size_t len);
 Value tandem_str_concat(Value a, Value b);
 Value tandem_str_append(Value *slot, Value add);
 void tandem_str_freeze(Value v);
@@ -454,6 +459,8 @@ double tandem_str_cp_len(Str *s);
 double tandem_str_cp_index(Str *s, size_t at);
 double tandem_str_cp_length(Value v);
 double tandem_str_cp_at(Value v, double index);
+const char *tandem_find_bytes(const char *hay, size_t hlen, const char *needle,
+                              size_t nlen);
 uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i);
 size_t tandem_utf8_encode(uint32_t cp, char *out);
 size_t tandem_grapheme_next(const char *s, size_t len, size_t at);
@@ -564,7 +571,9 @@ Value tandem_terminal_prop(const char *name, int line, int col);
 void tandem_buf_add(char **out, size_t *len, size_t *cap, const char *s, size_t n);
 void tandem_buf_str(char **out, size_t *len, size_t *cap, const char *s);
 // Reports a stack overflow instead of a bare SIGSEGV; see runtime/guard.c.
-// The generated entry point calls it once, before any tandem code runs.
+// The generated entry point calls it once, before any tandem code runs, and
+// every other thread that can fault (the worker pool's threads do) calls it as
+// it starts: the alternate signal stack and the stack bounds are per thread.
 void tandem_install_stack_guard(void);
 void tandem_format_instance(Value v, char **out, size_t *len, size_t *cap,
                             bool quoted_strings);
@@ -748,6 +757,9 @@ enum {
     M_FS_STATFS = 204, M_FS_READV, M_FS_WRITEV, M_FS_GLOB, M_FS_CONSTANTS,
     M_FS_WATCH, M_FS_WATCH_READ, M_FS_WATCH_CLOSE,
 
+    // scanning reads 281..282: a second fs block, because 164..254 is full
+    M_FS_SCAN_LOAD = 281, M_FS_SCAN_RELEASE,
+
     // regexp methods 255..261
     M_REGEX_TEST = 255, M_REGEX_EXEC, M_REGEX_MATCH, M_REGEX_MATCH_ALL,
     M_REGEX_REPLACE, M_REGEX_SPLIT, M_REGEX_TOSTRING,
@@ -775,6 +787,9 @@ enum {
     M_FS_READ_BYTES_ASYNC, M_FS_WRITE_ASYNC, M_FS_FSTAT_ASYNC, M_FS_FSYNC_ASYNC,
     M_FS_FTRUNCATE_ASYNC, M_FS_STATFS_ASYNC, M_FS_RM_ASYNC, M_FS_ACCESS_ASYNC,
     M_FS_COPY_FILE_ASYNC,
+    // The last id in the async block: the synchronous ids 212..227 sit below it
+    // and the new fs block is above it, so routing has to test the top too.
+    M_FS_ASYNC_MAX = 254,
 
     // promise combinators added after the first ranges were fixed 264..266
     M_PROMISE_ALL_SETTLED = 264, M_PROMISE_RACE, M_PROMISE_ANY,
@@ -829,6 +844,7 @@ enum {
     // them never renumbers an id or a range bound.
     M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
     M_PROMISE_FINALLY = 910,
+    M_STR_SUBSTRING = 920,
 };
 
 #define M_STR_MIN 1
@@ -880,7 +896,8 @@ enum {
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
            (id >= M_STR2_MIN && id <= M_STR2_MAX) ||
-           (id >= M_STR3_MIN && id <= M_STR3_MAX);
+           (id >= M_STR3_MIN && id <= M_STR3_MAX) ||
+           id == M_STR_SUBSTRING;
 }
 static inline bool method_is_arr(int id) {
     return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||
@@ -896,6 +913,7 @@ static inline bool method_is_host(int id) {
            (id >= M_WS_MIN && id <= M_WS_MAX) ||
            (id >= M_H2_MIN && id <= M_H2_MAX) ||
            (id >= M_FS_MIN && id <= M_FS_MAX) ||
+           (id >= M_FS_SCAN_LOAD && id <= M_FS_SCAN_RELEASE) ||
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
            (id >= M_GZIP_MIN && id <= M_GZIP_MAX);

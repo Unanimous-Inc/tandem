@@ -62,7 +62,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 291 cases, then the tooling checks
+make test        # 295 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -85,7 +85,8 @@ by itself.
 `TANDEM_WORKERS` sizes the runtime's native worker pool (`auto` by default, or
 a fixed `1`..`64`) and `TANDEM_WORKERS_MAX` caps the automatic size; see
 `docs/worker-pool.md`. `make test-pool` runs the pool's unit tests and
-`make test-pool-tsan` the same under ThreadSanitizer.
+`make test-pool-tsan` the same under ThreadSanitizer; `make test-guard` runs
+the stack-overflow guard's unit tests (part of `make test`).
 
 `benchmarks/bench-fast.sh` repeats each benchmark and reports the fastest run,
 which is steadier than `make bench` when the machine is busy.
@@ -110,6 +111,11 @@ with no debug metadata, so a backtrace shows it as `tandem_entry ()` with no
 line, and stepping into it reports no line number information. The tandem file
 and line come from the runtime's error messages — `prog.tdm:12:5: Type error:
 …` — not from gdb. A plain build carries no debug sections at all.
+
+A run that recurses without bound is reported the same way, as
+`prog.tdm:12:5: Stack overflow`, and exits with status 1: the report is the end
+of the run rather than a recovery — the stack it overflowed is not rewound — so
+a program that must survive one has to bound the recursion itself.
 
 ## Demos
 
@@ -1029,3 +1035,15 @@ The first Tandem implementation was a tree-walk interpreter in JavaScript; it
 was replaced by a compiler written in TypeScript that ran on Bun, and that in
 turn by the C compiler described here. The earlier implementations have been
 removed.
+
+## Project status
+
+Tandem is a personal project, published as it is. It comes with no warranty and
+no commitment to fix bugs, review pull requests or publish releases on any
+schedule, and it has no roadmap. Forks are welcome and are expected to stand on
+their own. This paragraph is a statement of intent, not part of the licence
+terms.
+
+## Licence
+
+MIT. See [`LICENSE`](LICENSE).

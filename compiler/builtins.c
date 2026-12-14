@@ -226,6 +226,9 @@ enum {
     M_FS_STATFS = 204, M_FS_READV, M_FS_WRITEV, M_FS_GLOB, M_FS_CONSTANTS,
     M_FS_WATCH, M_FS_WATCH_READ, M_FS_WATCH_CLOSE,
 
+    // scanning reads 281..282: a second fs block; must match runtime/tandem.h
+    M_FS_SCAN_LOAD = 281, M_FS_SCAN_RELEASE,
+
     // process and POSIX extras 212..226; must match runtime/tandem.h
     M_FS_CWD = 212, M_FS_CHDIR, M_FS_UMASK, M_FS_SYNC, M_FS_SYNCFS,
     M_FS_FALLOCATE, M_FS_MKFIFO, M_FS_GETXATTR, M_FS_SETXATTR, M_FS_LISTXATTR,
@@ -246,6 +249,7 @@ enum {
     M_FS_READ_BYTES_ASYNC, M_FS_WRITE_ASYNC, M_FS_FSTAT_ASYNC, M_FS_FSYNC_ASYNC,
     M_FS_FTRUNCATE_ASYNC, M_FS_STATFS_ASYNC, M_FS_RM_ASYNC, M_FS_ACCESS_ASYNC,
     M_FS_COPY_FILE_ASYNC,
+    M_FS_ASYNC_MAX = 254,
 
     // string helpers that accept a regexp 262..263
     M_STR_MATCH = 262, M_STR_MATCH_ALL,
@@ -296,6 +300,7 @@ enum {
     // them never renumbers an id or a range bound.
     M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
     M_PROMISE_FINALLY = 910,
+    M_STR_SUBSTRING = 920,
 };
 
 static const MethodInfo STR_METHODS[] = {
@@ -315,7 +320,7 @@ static const MethodInfo STR_METHODS[] = {
     {"concat", M_STR_CONCAT, FAM_STR, ret_string, false},
     {"at", M_STR_AT, FAM_STR, ret_string_or_undefined_elem, false},
     {"substr", M_STR_SUBSTR, FAM_STR, ret_string, false},
-    {"substring", M_STR_SUBSTR, FAM_STR, ret_string, false},
+    {"substring", M_STR_SUBSTRING, FAM_STR, ret_string, false},
     {"padStart", M_STR_PADSTART, FAM_STR, ret_string, false},
     {"padEnd", M_STR_PADEND, FAM_STR, ret_string, false},
     {"trimStart", M_STR_TRIMSTART, FAM_STR, ret_string, false},
@@ -616,6 +621,8 @@ static const MethodInfo H2_METHODS[] = {
 // Filesystem: the Node-shaped names are synchronous, exactly like their
 // *Sync aliases; the fd-based calls mirror the C/POSIX API.
 static const MethodInfo FS_METHODS[] = {
+    {"scanLoad", M_FS_SCAN_LOAD, FAM_HOST, ret_string, false},
+    {"scanRelease", M_FS_SCAN_RELEASE, FAM_HOST, ret_undefined, false},
     {"readFile", M_FS_READ_FILE, FAM_HOST, ret_string, false},
     {"readFileSync", M_FS_READ_FILE, FAM_HOST, ret_string, false},
     {"readFileBytes", M_FS_READ_FILE_BYTES, FAM_HOST, ret_number_array, false},

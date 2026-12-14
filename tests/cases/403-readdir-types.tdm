@@ -1,0 +1,83 @@
+//! exit: 0
+//
+// `fs.readdir(dir, { withTypes: true })` answers the names and the type of each
+// entry as two parallel arrays, taken from the directory read itself. It exists
+// so that a recursive walk can tell a directory from a file without a stat per
+// entry, and without allocating an object per entry: over /usr/include that is
+// 35,000 syscalls and 35,000 objects it no longer pays.
+//
+// The fallback matters as much as the fast path: a filesystem that does not
+// record an entry's type answers "unknown", and the caller stat-s that one
+// entry. This case pins what the arrays contain, that they agree with the
+// object form entry for entry, and that the recursive walk built on them
+// visits what a stat-based walk visits.
+
+const dir = fs.mkdtemp("/tmp/tandem-readdir-types-");
+
+const text = dir + "/one.txt";
+const nested = dir + "/sub";
+const inner = nested + "/two.txt";
+const link = dir + "/one-link.txt";
+fs.writeFile(text, "hello\n");
+fs.mkdir(nested);
+fs.writeFile(inner, "nested\n");
+fs.symlink(text, link);
+
+const listing = fs.readdir(dir, { withTypes: true });
+assert(listing.names.length === listing.types.length,
+       "a name for every type and a type for every name");
+
+fn typeOf(name: string): string {
+  for (let i = 0; i < listing.names.length; i++) {
+    if (listing.names[i] === name) { return listing.types[i]; }
+  }
+  return "absent";
+}
+
+assert(typeOf("one.txt") === "file", "a regular file");
+assert(typeOf("sub") === "dir", "a directory");
+assert(typeOf("one-link.txt") === "symlink", "a symlink is not followed");
+
+// Every type is one a caller can branch on, which is what makes the "unknown"
+// fallback writable: the answer is never a silent empty string.
+for (const kind of listing.types) {
+  const known = kind === "file" || kind === "dir" || kind === "symlink" ||
+                kind === "fifo" || kind === "socket" || kind === "block" ||
+                kind === "char" || kind === "unknown";
+  assert(known, "a type the caller can branch on, not " + kind);
+}
+
+// The two listings must agree entry for entry.
+const objects = fs.readdir(dir, { withFileTypes: true });
+assert(objects.length === listing.names.length, "same number of entries");
+for (const entry of objects) {
+  const kind = typeOf(entry.name);
+  assert((kind === "file") === entry.isFile, "isFile agrees for " + entry.name);
+  assert((kind === "dir") === entry.isDirectory, "isDirectory agrees for " + entry.name);
+  assert((kind === "symlink") === entry.isSymbolicLink,
+         "isSymbolicLink agrees for " + entry.name);
+}
+
+// The walk this exists for: no stat while the directory read knows the type.
+fn walk(path: string, out: string[]): void {
+  const entries = fs.readdir(path, { withTypes: true });
+  for (let i = 0; i < entries.names.length; i++) {
+    const child = path + "/" + entries.names[i];
+    const kind = entries.types[i];
+    if (kind === "dir") { walk(child, out); }
+    else if (kind === "file") { out.push(child); }
+    else if (kind === "unknown") {
+      if (fs.stat(child).isDirectory) { walk(child, out); } else { out.push(child); }
+    }
+  }
+}
+
+const found: string[] = [];
+walk(dir, found);
+found.sort();
+assert(found.length === 2, "two files, the symlink skipped");
+assert(found[0] === text, "the file in the top directory");
+assert(found[1] === inner, "the file one level down");
+
+fs.rm(dir, { recursive: true, force: true });
+println("readdir types ok");

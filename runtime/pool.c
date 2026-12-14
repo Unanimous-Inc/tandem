@@ -260,6 +260,10 @@ static void mono_deadline(struct timespec *ts, int ms) {
 static void *worker_main(void *arg) {
     Pool *p = (Pool *)arg;
     pthread_setname_np(pthread_self(), "tandem-worker");
+    // The stack-overflow guard is per thread: a job that recurses without
+    // bound overflows this thread's stack, and without an alternate stack of
+    // its own the handler would have nowhere to run.
+    tandem_install_stack_guard();
     pthread_mutex_lock(&p->mu);
     for (;;) {
         while (!p->shutdown && p->qlen == 0) {

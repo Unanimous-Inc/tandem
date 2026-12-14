@@ -20,8 +20,11 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # shellcheck disable=SC2086
+# guard.c is here because pool.c installs the stack-overflow guard on every
+# worker thread it starts; these tests run the real one.
 $cc $cflags -std=c11 -Wall -Wextra -pthread -I "$root/runtime" \
-    -o "$tmp/pool_test" "$here/pool_test.c" "$root/runtime/pool.c" || exit 1
+    -o "$tmp/pool_test" "$here/pool_test.c" "$root/runtime/pool.c" \
+    "$root/runtime/guard.c" || exit 1
 
 fail=0
 run_case() {

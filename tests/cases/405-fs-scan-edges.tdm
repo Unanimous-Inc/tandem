@@ -1,0 +1,29 @@
+// the scan reader agrees with readFile, keeps non-ASCII bytes honest, and
+// reads a file whose length fstat does not report
+const d = fs.mkdtemp("/tmp/tandem-scan-edges-");
+fs.writeFile(d + "/s.txt", "struct sockaddr_in {\n");
+fs.writeFile(d + "/uni.txt", "héllo\n");
+
+let s = fs.scanLoad(d + "/s.txt");
+assert(s === fs.readFile(d + "/s.txt"), "matches readFile");
+assert(s.length === 21, "length " + s.length);
+
+// é is two bytes: a reader that declares the bytes ASCII would count 7 here
+let u = fs.scanLoad(d + "/uni.txt");
+assert(u === fs.readFile(d + "/uni.txt"), "unicode matches readFile: " + u);
+assert(u.length === 6, "code points, not bytes: " + u.length);
+assert(u.charCodeAt(1) === 233, "e acute");
+
+// a character device reports no useful size: the buffered path reads to EOF
+let n = fs.scanLoad("/dev/null");
+assert(n.length === 0, "/dev/null length " + n.length);
+
+// the shared buffer survives a release and is rebuilt on the next scan
+fs.scanRelease();
+assert(fs.scanLoad(d + "/s.txt") === s, "after release");
+fs.scanRelease();
+fs.scanRelease();
+assert(fs.scanLoad(d + "/s.txt") === s, "released twice");
+
+fs.rm(d, { recursive: true, force: true });
+println("scan edges ok");

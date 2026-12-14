@@ -31,6 +31,14 @@ static double arg_number(Value v, double dflt) {
     return dflt;
 }
 
+// JS substring-style clamping: a negative or NaN index means zero.
+static long clamp_end_index(double d, long len) {
+    if (d != d) return 0;
+    if (d < 0) return 0;
+    if (d > (double)len) return len;
+    return (long)d;
+}
+
 // JS slice-style clamping: negative counts from the end.
 static long clamp_index(double d, long len) {
     if (d != d) return 0;
@@ -452,6 +460,21 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return substr(s, (long)byte_of_cp(s, (double)start),
                           (long)byte_of_cp(s, (double)end));
         }
+        case M_STR_SUBSTRING: {
+            // substring takes a half-open range, not a count, and swaps its
+            // arguments when the start is past the end the way JavaScript does.
+            long cplen = (long)cp_length(s);
+            long start = clamp_end_index(arg_number(a0, 0), cplen);
+            long end = argc >= 2 ? clamp_end_index(arg_number(a1, (double)cplen), cplen)
+                                 : cplen;
+            if (start > end) {
+                long t = start;
+                start = end;
+                end = t;
+            }
+            return substr(s, (long)byte_of_cp(s, (double)start),
+                          (long)byte_of_cp(s, (double)end));
+        }
         case M_STR_INCLUDES:
         case M_STR_STARTS:
         case M_STR_ENDS: {
@@ -465,21 +488,15 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (id == M_STR_ENDS)
                 return memcmp(s->data + limit, n->data, n->len) == 0 ? V_TRUE
                                                                      : V_FALSE;
-            for (long i = 0; i <= limit; i++) {
-                if (memcmp(s->data + i, n->data, n->len) == 0) return V_TRUE;
-            }
-            return V_FALSE;
+            return tandem_find_bytes(s->data, s->len, n->data, n->len) ? V_TRUE
+                                                                      : V_FALSE;
         }
         case M_STR_INDEXOF: {
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
-            if (n->len > s->len) return from_double(-1);
-            long limit = (long)s->len - (long)n->len;
-            for (long i = 0; i <= limit; i++) {
-                if (memcmp(s->data + i, n->data, n->len) == 0)
-                    return from_double(cp_of_byte(s, (size_t)i));
-            }
-            return from_double(-1);
+            const char *hit = tandem_find_bytes(s->data, s->len, n->data, n->len);
+            if (!hit) return from_double(-1);
+            return from_double(cp_of_byte(s, (size_t)(hit - s->data)));
         }
         case M_STR_SPLIT: {
             if (is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX)
@@ -502,14 +519,14 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return out;
             }
             long start = 0;
-            for (long i = 0; i + (long)n->len <= len;) {
-                if (memcmp(s->data + i, n->data, n->len) == 0) {
-                    tandem_array_push(out, substr(s, start, i));
-                    i += (long)n->len;
-                    start = i;
-                } else {
-                    i++;
-                }
+            for (;;) {
+                const char *hit = tandem_find_bytes(s->data + start,
+                                                    (size_t)(len - start), n->data,
+                                                    n->len);
+                if (!hit) break;
+                long at = (long)(hit - s->data);
+                tandem_array_push(out, substr(s, start, at));
+                start = at + (long)n->len;
             }
             tandem_array_push(out, substr(s, start, len));
             return out;
@@ -532,9 +549,10 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Str *f = as_str(from);
             Str *t = as_str(to);
             if (f->len == 0 || f->len > s->len) return self;
-            long limit = (long)s->len - (long)f->len;
-            for (long i = 0; i <= limit; i++) {
-                if (memcmp(s->data + i, f->data, f->len) == 0) {
+            const char *first = tandem_find_bytes(s->data, s->len, f->data, f->len);
+            if (first) {
+                long i = (long)(first - s->data);
+                {
                     size_t total = (size_t)i + t->len + (size_t)(len - i - (long)f->len);
                     char *buf = (char *)tandem_alloc(total + 1);
                     memcpy(buf, s->data, (size_t)i);
@@ -643,12 +661,19 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
             if (n->len > s->len) return from_double(-1);
-            long limit = (long)s->len - (long)n->len;
-            for (long i = limit; i >= 0; i--) {
-                if (memcmp(s->data + i, n->data, n->len) == 0)
-                    return from_double(cp_of_byte(s, (size_t)i));
+            const char *hit = NULL;
+            const char *at = s->data;
+            size_t left = s->len;
+            for (;;) {
+                const char *next = tandem_find_bytes(at, left, n->data, n->len);
+                if (!next) break;
+                hit = next;
+                size_t used = (size_t)(next - s->data) + 1;
+                at = s->data + used;
+                left = s->len - used;
             }
-            return from_double(-1);
+            if (!hit) return from_double(-1);
+            return from_double(cp_of_byte(s, (size_t)(hit - s->data)));
         }
         case M_STR_TOSTRING:
             return self;
@@ -1922,7 +1947,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_ws_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_H2_MIN && id <= M_H2_MAX)
                 return tandem_h2_method(id, argc, a0, a1, a2, a3, a4, a5);
-            if (id >= M_FS_MIN && id <= M_FS_MAX)
+            if ((id >= M_FS_MIN && id <= M_FS_MAX) ||
+                (id >= M_FS_SCAN_LOAD && id <= M_FS_SCAN_RELEASE))
                 return tandem_fs_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_OS_MIN && id <= M_OS_MAX)
                 return tandem_os_method(id, argc, a0, a1, a2, a3, a4, a5);
