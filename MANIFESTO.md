@@ -928,19 +928,21 @@ Every arrow is a real program boundary, and every stage can be inspected:
 
 | File | Lines | What it owns |
 |---|---:|---|
-| `compiler/lexer.c` | 402 | Tokenizer: source text in, flat token array out. No regexes in the hot path; classification by character code. |
-| `compiler/parser.c` | 1,960 | Recursive-descent parser. Precedence, loosest first: assignment (right) < ternary < `\|\|` < `&&` < equality < relational < shift < additive < multiplicative < unary < postfix < primary. |
-| `compiler/types.c` | 898 | The static type lattice, subtyping, joins, unification, and the annotation tables the runtime uses. |
-| `compiler/analyze.c` | 3,847 | Resolver and analyzer. Scopes, symbols, name resolution, class hierarchies, static types, constant folding, dead-code removal, check elimination. Runs to a fixpoint. |
-| `compiler/irgen.c` | 3,612 | LLVM IR generation. Locals as entry-block allocas for mem2reg; unboxed doubles; direct calls; module initialisers; `tandem_entry`. |
-| `compiler/modules.c` | 117 | Module loading by canonical path, once per module, following imports and cycles. |
-| `compiler/builtins.c` | 482 | The builtin tables: ids, arities and result types. |
+| `compiler/lexer.c` | 486 | Tokenizer: source text in, flat token array out. No regexes in the hot path; classification by character code. |
+| `compiler/parser.c` | 2,433 | Recursive-descent parser. Precedence, loosest first: assignment (right) < ternary < `\|\|` < `&&` < equality < relational < shift < additive < multiplicative < unary < postfix < primary. |
+| `compiler/types.c` | 1,165 | The static type lattice, subtyping, joins, unification, and the annotation tables the runtime uses. |
+| `compiler/analyze.c` | 4,795 | Resolver and analyzer. Scopes, symbols, name resolution, class hierarchies, static types, constant folding, dead-code removal, check elimination. Runs to a fixpoint. |
+| `compiler/irgen.c` | 4,068 | LLVM IR generation. Locals as entry-block allocas for mem2reg; unboxed doubles; direct calls; module initialisers; `tandem_entry`. |
+| `compiler/modules.c` | 133 | Module loading by canonical path, once per module, following imports and cycles. |
+| `compiler/builtins.c` | 970 | The builtin tables: ids, arities and result types. |
 | `compiler/build.c` | 542 | Build driver: runtime source discovery, content-hash cache, clang invocation, parallel backend, linking. |
 | `compiler/util.c` | 291 | Arena allocation, growable buffers, int and string maps, error reporting. |
 | `compiler/main.c` | 127 | The CLI: `run`, `build`, `ir`, `asm`; `-o`, `-O0..-O3`, `--keep`. |
 
-Ten translation units, built in parallel by `make -j`: a serial build of the
-same sources takes about three times as long.
+Ten translation units, 15,010 lines, built in parallel by `make -j`: a serial
+build of the same sources takes about three times as long. Every line count in
+this document is `wc -l` over the files named, blank and comment lines
+included.
 
 Two decisions shape the whole codebase:
 
@@ -962,21 +964,26 @@ instead of a C stack overflow.
 
 | File | Lines | What it owns |
 |---|---:|---|
-| `runtime/core.c` | 2,117 | Values, the heap and GC, strings, arrays, closures, calls, run-time type checks, errors, number formatting. |
-| `runtime/builtins.c` | 1,397 | Output, conversions, string and array methods, the host objects (`Math`, `JSON`, `Date`, `Promise`). |
-| `runtime/coro.c` | 1,010 | Stackful coroutines, promises, timers and the scheduler/event loop. |
-| `runtime/objects.c` | 570 | Classes, instances and dynamic member access. |
+| `runtime/core.c` | 2,711 | Values, the heap and GC, strings, arrays, closures, calls, run-time type checks, errors, number formatting. |
+| `runtime/builtins.c` | 1,759 | Output, conversions, string and array methods, the host objects (`Math`, `JSON`, `Date`, `Promise`). |
+| `runtime/coro.c` | 1,200 | Stackful coroutines, promises, timers and the scheduler/event loop. |
+| `runtime/objects.c` | 960 | Classes, instances and dynamic member access. |
 | `runtime/crypto.c` | 2,068 | SHA-1/256/512, MD5, HMAC, PBKDF2, AES-256-GCM. Self-contained C11; also builds alone as a self-test against published vectors. |
-| `runtime/net.c` | 4,103 | TCP/UDP sockets, the HTTP client and server, TLS (dlopen'd OpenSSL), HTTP/2 + HPACK, WebSockets. |
+| `runtime/net.c` | 4,356 | TCP/UDP sockets, the HTTP client and server, TLS (dlopen'd OpenSSL), HTTP/2 + HPACK, WebSockets. |
 | `runtime/gzip.c` | 539 | gzip/DEFLATE deflation and inflation (RFC 1951/1952), no zlib. |
-| `runtime/pool.c` | 544 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
-| `runtime/fs.c` | 2,565 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
-| `runtime/regex.c` | 1,451 | Regular expression literals: a backtracking matcher (groups, named backrefs, lookaround, Unicode properties) and the regexp methods. |
-| `runtime/os.c` | 2,919 | The process and system host object: identity and credentials, environment, signals, system statistics, command execution (sync and promise forms on the worker pool), and the raw `fork`/`exec`/`waitpid`/pipe layer. |
-| `runtime/tandem.h` | 927 | The ABI: values, object layouts, function declarations shared with generated code. |
+| `runtime/pool.c` | 556 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
+| `runtime/fs.c` | 2,573 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
+| `runtime/regex.c` | 1,454 | Regular expression literals: a backtracking matcher (groups, named backrefs, lookaround, Unicode properties) and the regexp methods. |
+| `runtime/os.c` | 2,920 | The process and system host object: identity and credentials, environment, signals, system statistics, command execution (sync and promise forms on the worker pool), and the raw `fork`/`exec`/`waitpid`/pipe layer. |
+| `runtime/tandem.h` | 1,062 | The ABI: values, object layouts, function declarations shared with generated code. |
 | `runtime/unicode_tables.h` | 1,711 | Generated Unicode property tables (grapheme clusters and general categories). |
 | `runtime/hpack_tables.h` | 655 | Generated HPACK tables. |
 | `runtime/crypto.h` | 144 | The crypto module's interface. |
+
+The eleven C sources come to 21,096 lines and the four headers to 3,572, by
+`wc -l` with blank and comment lines included. Adding the compiler's three
+headers (`ast.h`, `builtins.h`, `tandemc.h`, 1,218 lines) gives the 4,790
+header total in Appendix A.
 
 ### 5.4 The value ABI
 
@@ -1323,9 +1330,11 @@ We will keep the demos.
 |---|---|
 | Compiler translation units (`.c`) | 10 |
 | Runtime sources (`.c`) | 11 |
-| Lines of C in the compiler | 11,845 |
-| Lines of C in the runtime | 10,955 |
-| Header lines (compiler + runtime) | 2,797 |
+| Lines of C in the compiler | 15,010 |
+| Lines of C in the runtime | 21,096 |
+| Header lines (compiler, `.h`) | 1,218 |
+| Header lines (runtime, `.h`) | 3,572 |
+| Header lines, total | 4,790 |
 | Test cases | 236 |
 | Example programs | 13 |
 | Benchmarks (each paired with C) | 6 |
