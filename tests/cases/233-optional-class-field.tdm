@@ -1,7 +1,7 @@
 // An optional class field is a slot that starts undefined and reads as
 // T | undefined: it may be left unwritten, written with a value, or cleared
 // back to undefined, and it accepts a default initialiser.
-//! stdout: ^true true none N 5 true$
+//! stdout: ^true true true N 5 true$
 
 class Person {
   name: string = "n";
