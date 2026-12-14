@@ -1,0 +1,15 @@
+// `break outer;` leaves both loops at once. The label names the statement, and
+// the loops between it and the break are abandoned.
+//! stdout: ^0-0 done$
+
+const parts: string[] = [];
+
+outer: for (let i = 0; i < 3; i++) {
+  for (let j = 0; j < 3; j++) {
+    if (j === 1) break outer;
+    parts.push(String(i) + "-" + String(j));
+  }
+}
+parts.push("done");
+
+println(parts.join(" "));

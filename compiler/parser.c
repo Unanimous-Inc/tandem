@@ -12,6 +12,7 @@ typedef struct {
     int i;
     Module *mod;
     int tmpCount; // fresh names for desugared destructuring
+    StrVec labels; // labelled loops currently being parsed, innermost last
 } Parser;
 
 static Node *parse_statement(Parser *p);
@@ -2263,6 +2264,23 @@ static Node *parse_switch(Parser *p) {
 
 static Node *parse_statement_inner(Parser *p) {
     const Token *t = cur(p, 0);
+    if (t->type == TOK_NAME && is_at(p, 1, TOK_PUNC, ":")) {
+        const Token *name = &p->toks[p->i];
+        p->i += 2; // the name and the ':'
+        bool loop = at_kw(p, "for") || at_kw(p, "while") || at_kw(p, "do");
+        if (!loop)
+            parse_error(name,
+                        "Only a loop can be labelled: '%s:' is followed by %s",
+                        name->text, at_kw(p, "switch") ? "'switch'"
+                                                       : tok_desc(cur(p, 0)));
+        vec_push(p->labels, arena_strdup(name->text));
+        Node *stmt = parse_statement(p);
+        p->labels.len--;
+        Node *n = node(p, N_LABEL, name);
+        n->as.label.name = arena_strdup(name->text);
+        n->as.label.stmt = stmt;
+        return n;
+    }
     if (at_punc(p, "{")) return parse_block(p);
     if (at_punc(p, ";")) {
         p->i++;

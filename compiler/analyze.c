@@ -876,13 +876,16 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             return;
         }
         case N_BREAK:
-            if (R->loopDepth == 0 && R->switchDepth == 0)
+            if (!st->as.jump.label && R->loopDepth == 0 && R->switchDepth == 0)
                 compile_error(st->line, st->col, "'break' is only allowed inside a loop");
             return;
         case N_CONTINUE:
-            if (R->loopDepth == 0)
+            if (!st->as.jump.label && R->loopDepth == 0)
                 compile_error(st->line, st->col,
                               "'continue' is only allowed inside a loop");
+            return;
+        case N_LABEL:
+            resolve_stmt(R, st->as.label.stmt, scope, false);
             return;
         default:
             return;
@@ -2030,6 +2033,13 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
         case N_BREAK:
         case N_CONTINUE:
             return stmt_result(st, st->kind == N_EMPTY);
+
+        case N_LABEL: {
+            StmtResult inner = analyze_stmt(A, st->as.label.stmt);
+            st->as.label.stmt = inner.node ? inner.node
+                                          : empty_stmt(A, st->line, st->col);
+            return stmt_result(st, inner.completes);
+        }
 
         case N_BLOCK: {
             StmtsResult inner = analyze_stmts(A, &st->as.block.items);
@@ -4875,6 +4885,9 @@ static void own_stmt(OwnState *st, Node *s) {
             *st = joined;
             return;
         }
+        case N_LABEL:
+            own_stmt(st, s->as.label.stmt);
+            return;
         case N_RETURN:
             own_expr(st, s->as.ret.arg);
             own_move(st, s->as.ret.arg);
