@@ -112,6 +112,11 @@ line, and stepping into it reports no line number information. The tandem file
 and line come from the runtime's error messages — `prog.tdm:12:5: Type error:
 …` — not from gdb. A plain build carries no debug sections at all.
 
+A run that recurses without bound is reported the same way, as
+`prog.tdm:12:5: Stack overflow`, and exits with status 1: the report is the end
+of the run rather than a recovery — the stack it overflowed is not rewound — so
+a program that must survive one has to bound the recursion itself.
+
 ## Demos
 
 `demos/spinning-car.tdm` renders a spinning 2026 F1 car in colour: a low-poly
