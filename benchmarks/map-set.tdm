@@ -3,9 +3,16 @@
 // LCG so the three languages build identical inputs, and the result line is
 // the check they all have to agree on.
 //
+// The default is 100,000 rather than a million because the CI benchmark job has
+// a twenty-minute budget for the whole suite, and a million inserts in Tandem
+// does not finish inside it: its Map scans its entries, so building one is
+// quadratic. Raise the default to 1,000,000 once that is fixed, and take the
+// million-key number from there rather than from a smaller run of a different
+// size.
+//
 //   map-set [n]
 
-const N = argv.length > 0 ? parseInt(argv[0], 10) : 1000000;
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 100000;
 
 const __t0 = Date.now();
 const m = new Map();

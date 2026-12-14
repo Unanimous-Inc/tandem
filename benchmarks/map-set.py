@@ -3,7 +3,7 @@ comparison."""
 import sys
 import time
 
-n = int(sys.argv[1]) if len(sys.argv) > 1 else 1000000
+n = int(sys.argv[1]) if len(sys.argv) > 1 else 100000
 t0 = time.monotonic()
 m = {}
 s = 12345
