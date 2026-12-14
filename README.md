@@ -30,6 +30,9 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 - A C compiler and `make` to build the compiler (`cc`, `gcc` or `clang`).
 - `clang` (LLVM) to turn generated IR into a binary — on Arch:
   `sudo pacman -S --needed llvm clang`.
+- `lld` (`ld.lld` on Linux, `ld64.lld` on macOS) if you want the faster link.
+  Tandem asks clang for it whenever it is installed and falls back to the
+  system linker otherwise; `TANDEM_LD` overrides the choice.
 
 Nothing else: no Bun, no Node, no package manager. HTTPS requests use the
 system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP
@@ -66,6 +69,9 @@ cached under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`) by a hash of its
 sources. `TANDEM_CC` names the compiler used for generated code,
 `TANDEM_RUNTIME` the directory holding the runtime sources if they are not
 next to the binary, and `TANDEM_JOBS` how many backend processes to use.
+`TANDEM_LD` picks the linker: `lld` (the default when installed), `bfd`,
+`gold`, a path to a linker executable, or `native` for whatever clang chooses
+by itself.
 `TANDEM_WORKERS` sizes the runtime's native worker pool (`auto` by default, or
 a fixed `1`..`64`) and `TANDEM_WORKERS_MAX` caps the automatic size; see
 `docs/worker-pool.md`. `make test-pool` runs the pool's unit tests and

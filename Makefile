@@ -7,6 +7,12 @@
 
 CC ?= cc
 CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter
+
+# Link with LLD when it is installed: the same object files, a fraction of the
+# link time, and deterministic output. ld64.lld is the name macOS ships, so the
+# probe accepts either. Override with `make LLD=` to use the system linker.
+LLD := $(shell if command -v ld.lld >/dev/null 2>&1 || command -v ld64.lld >/dev/null 2>&1; then echo -fuse-ld=lld; fi)
+
 RUNTIME_DIR := $(abspath runtime)
 COMPILER_SRCS := $(wildcard compiler/*.c)
 COMPILER_HDRS := $(wildcard compiler/*.h)
@@ -17,7 +23,7 @@ all: bin/tandem
 
 bin/tandem: $(COMPILER_OBJS)
 	@mkdir -p bin
-	$(CC) $(CFLAGS) -o $@ $(COMPILER_OBJS) -lm
+	$(CC) $(CFLAGS) $(LLD) -o $@ $(COMPILER_OBJS) -lm
 
 compiler/%.o: compiler/%.c
 	$(CC) $(CFLAGS) -DTANDEM_RUNTIME_DIR=\"$(RUNTIME_DIR)\" -MMD -MP -c -o $@ $<

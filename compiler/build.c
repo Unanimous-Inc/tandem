@@ -48,6 +48,38 @@ static const char *cc_name(void) {
 // Run a program and wait for it. Returns its exit status.
 static int run(char *const argv[]);
 
+// Run a program and wait for it, discarding its output.
+static int run_quiet(char *const argv[]);
+
+// The linker clang is told to drive for the final link. LLD links the same
+// objects in a fraction of the time GNU ld takes, and its output is
+// deterministic, so it is used whenever it is installed. clang maps
+// -fuse-ld=lld to ld64.lld on a Darwin host and to ld.lld on ELF, so the one
+// flag covers both without the driver knowing which platform it is on.
+//
+// TANDEM_LD overrides the choice: "lld", "bfd", "gold" (or any name clang
+// knows), a path to a linker executable, or "native" for whatever clang picks
+// by itself. Returns NULL when no flag is to be passed.
+static const char *ld_flag(void) {
+    static const char *flag = NULL;
+    static bool tried = false;
+    if (tried) return flag;
+    tried = true;
+
+    const char *env = getenv("TANDEM_LD");
+    if (env && *env) {
+        if (!strcmp(env, "native") || !strcmp(env, "system")) return flag = NULL;
+        if (env[0] == '/') return flag = str_fmt("--ld-path=%s", env);
+        return flag = str_fmt("-fuse-ld=%s", env);
+    }
+    const char *probes[] = {"ld.lld", "ld64.lld", NULL};
+    for (int i = 0; probes[i]; i++) {
+        char *argv[] = {(char *)probes[i], (char *)"--version", NULL};
+        if (run_quiet(argv) == 0) return flag = "-fuse-ld=lld";
+    }
+    return NULL;
+}
+
 // Run a program and wait for it, discarding its output. Used for the probes
 // below, whose chatter would otherwise land on the terminal.
 static int run_quiet(char *const argv[]) {
@@ -480,9 +512,12 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     }
 
     if (status == 0) {
-        char *argv[64];
+        // Room for the driver, the objects, the link flag and the libraries.
+        char *argv[96];
         int n = 0;
         argv[n++] = (char *)cc_name();
+        const char *ld = ld_flag();
+        if (ld) argv[n++] = (char *)ld;
         for (int i = 0; i < parts && n < 60; i++) argv[n++] = obj_paths[i];
         // The runtime is already inside the merged module, so its objects
         // are only linked when the merge did not happen.
