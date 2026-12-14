@@ -1,0 +1,26 @@
+// `for (const key in value)` walks the value's own keys in the order they were
+// declared: an object's keys, an instance's fields, an array's indices.
+//! stdout: ^a,b,c x,y 0,1$
+
+const record = { a: 1, b: 2, c: 3 };
+const recordKeys: string[] = [];
+for (const key in record) {
+  recordKeys.push(key.toUpperCase().toLowerCase());
+}
+
+class Point {
+  x: number = 0;
+  y: number = 0;
+}
+
+const fields: string[] = [];
+for (const field in new Point()) {
+  fields.push(field);
+}
+
+const indices: string[] = [];
+for (const index in ["p", "q"]) {
+  indices.push(index);
+}
+
+println(recordKeys.join(",") + " " + fields.join(",") + " " + indices.join(","));

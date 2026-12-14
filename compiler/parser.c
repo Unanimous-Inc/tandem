@@ -483,6 +483,17 @@ static Node *parse_do_while(Parser *p) {
     return n;
 }
 
+static Node *keys_of(Parser *p, Node *object, const Token *t) {
+    Node *target = mk_name(p, "Object", t->line, t->col);
+    Node *member = node(p, N_MEMBER, t);
+    member->as.member.object = target;
+    member->as.member.prop = arena_strdup("keys");
+    Node *call = node(p, N_CALL, t);
+    call->as.call.callee = member;
+    vec_push(call->as.call.args, object);
+    return call;
+}
+
 static Node *parse_for(Parser *p) {
     const Token *t = expect(p, TOK_KW, "for", "'for'");
     bool is_await = false;
@@ -530,9 +541,13 @@ static Node *parse_for(Parser *p) {
                 p->i++;
                 ann = parse_type(p);
             }
-            if (at_kw(p, "of")) {
+            if (at_kw(p, "of") || at_kw(p, "in")) {
+                // `for (k in o)` walks the object's own keys, which is what
+                // Object.keys gives: it is the for-of over that array.
+                bool is_in = at_kw(p, "in");
                 p->i++;
                 Node *iter = parse_expression(p);
+                if (is_in) iter = keys_of(p, iter, t);
                 expect(p, TOK_PUNC, ")", "')' after the for-of iterable");
                 Node *body = parse_statement(p);
                 Node *n = node(p, N_FOR_OF, t);
