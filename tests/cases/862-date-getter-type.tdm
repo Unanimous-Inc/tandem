@@ -1,0 +1,7 @@
+// The getters are typed by the class, so binding one to a string is rejected
+// at compile time rather than failing at run time.
+//! expect: 'text' expects string but got number
+
+const d: Date = new Date(0);
+const text: string = d.getFullYear();
+println(text);

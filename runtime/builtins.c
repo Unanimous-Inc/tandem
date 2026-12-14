@@ -1796,6 +1796,56 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_MATH_SIN: return from_double(sin(tandem_to_number(a0, "Math.sin", 0, 0)));
         case M_MATH_COS: return from_double(cos(tandem_to_number(a0, "Math.cos", 0, 0)));
         case M_MATH_TAN: return from_double(tan(tandem_to_number(a0, "Math.tan", 0, 0)));
+        case M_MATH_ASIN:
+            return from_double(asin(tandem_to_number(a0, "Math.asin", 0, 0)));
+        case M_MATH_ACOS:
+            return from_double(acos(tandem_to_number(a0, "Math.acos", 0, 0)));
+        case M_MATH_ATAN:
+            return from_double(atan(tandem_to_number(a0, "Math.atan", 0, 0)));
+        case M_MATH_ATAN2:
+            return from_double(atan2(tandem_to_number(a0, "Math.atan2", 0, 0),
+                                     tandem_to_number(a1, "Math.atan2", 0, 0)));
+        case M_MATH_SINH:
+            return from_double(sinh(tandem_to_number(a0, "Math.sinh", 0, 0)));
+        case M_MATH_COSH:
+            return from_double(cosh(tandem_to_number(a0, "Math.cosh", 0, 0)));
+        case M_MATH_TANH:
+            return from_double(tanh(tandem_to_number(a0, "Math.tanh", 0, 0)));
+        case M_MATH_ASINH:
+            return from_double(asinh(tandem_to_number(a0, "Math.asinh", 0, 0)));
+        case M_MATH_ACOSH:
+            return from_double(acosh(tandem_to_number(a0, "Math.acosh", 0, 0)));
+        case M_MATH_ATANH:
+            return from_double(atanh(tandem_to_number(a0, "Math.atanh", 0, 0)));
+        case M_MATH_CBRT:
+            return from_double(cbrt(tandem_to_number(a0, "Math.cbrt", 0, 0)));
+        case M_MATH_HYPOT: {
+            double sum = 0;
+            for (int i = 0; i < argc && i < 6; i++) {
+                double d = tandem_to_number(a[i], "Math.hypot", 0, 0);
+                sum += d * d;
+            }
+            return from_double(sqrt(sum));
+        }
+        case M_MATH_LOG2:
+            return from_double(log2(tandem_to_number(a0, "Math.log2", 0, 0)));
+        case M_MATH_LOG10:
+            return from_double(log10(tandem_to_number(a0, "Math.log10", 0, 0)));
+        case M_MATH_LOG1P:
+            return from_double(log1p(tandem_to_number(a0, "Math.log1p", 0, 0)));
+        case M_MATH_EXPM1:
+            return from_double(expm1(tandem_to_number(a0, "Math.expm1", 0, 0)));
+        case M_MATH_FROUND:
+            return from_double((double)(float)tandem_to_number(a0, "Math.fround", 0, 0));
+        case M_MATH_IMUL: {
+            int32_t x = (int32_t)(uint32_t)(long long)tandem_to_number(a0, "Math.imul", 0, 0);
+            int32_t y = (int32_t)(uint32_t)(long long)tandem_to_number(a1, "Math.imul", 0, 0);
+            return from_double((double)(int32_t)((uint32_t)x * (uint32_t)y));
+        }
+        case M_MATH_CLZ32: {
+            uint32_t x = (uint32_t)(long long)tandem_to_number(a0, "Math.clz32", 0, 0);
+            return from_double(x ? (double)__builtin_clz(x) : 32.0);
+        }
         case M_MATH_POW:
             return from_double(pow(tandem_to_number(a0, "Math.pow", 0, 0),
                                    tandem_to_number(a1, "Math.pow", 0, 0)));

@@ -3147,7 +3147,39 @@ static bool is_string_index(Node *e) {
            e->as.index.index->t->k == TY_NUMBER;
 }
 
+// `Math.PI` and its siblings are constants, so a read of one is a double
+// literal rather than a call into the runtime with a strcmp inside it. The
+// fold is only valid while `Math` is the host object, which is the same check
+// the bounds-elision analysis uses.
+static bool math_constant_value(const char *name, double *out) {
+    struct { const char *name; double v; } table[] = {
+        {"PI", 3.14159265358979323846},      {"E", 2.71828182845904523536},
+        {"LN2", 0.69314718055994530942},     {"LN10", 2.30258509299404568402},
+        {"LOG2E", 1.44269504088896340736},   {"LOG10E", 0.43429448190325182765},
+        {"SQRT2", 1.41421356237309504880},   {"SQRT1_2", 0.70710678118654752440},
+    };
+    if (!name) return false;
+    for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+        if (strcmp(name, table[i].name) == 0) {
+            *out = table[i].v;
+            return true;
+        }
+    }
+    return false;
+}
+
 static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
+    if (e->as.member.memberKind == MK_HOST_PROP) {
+        Node *obj = e->as.member.object;
+        double c;
+        if (obj && obj->kind == N_NAME && obj->as.name.value &&
+            strcmp(obj->as.name.value, "Math") == 0 &&
+            math_constant_value(e->as.member.prop, &c) &&
+            math_is_global(f->fn ? f->fn->body : NULL)) {
+            Val v = {double_lit(c), REP_DOUBLE};
+            return v;
+        }
+    }
     Val obj_val = emit_expr(g, f, e->as.member.object);
     char *obj = box(f, obj_val);
     if (e->as.member.optional) emit_chain_check(f, obj);

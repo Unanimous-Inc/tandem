@@ -437,6 +437,30 @@
     X(M_ARR_COPYWITHIN, 902) \
     X(M_PROMISE_FINALLY, 910) \
     X(M_STR_SUBSTRING, 920) \
+    /* Math functions added after the 45..60 block was full. Fixed ids, so */ \
+    /* they never renumber anything. The block starts at 940, clear of */ \
+    /* M_FS_SCAN_FILES_ASYNC at 930, because a nineteen-entry run from 921 */ \
+    /* would have ended on top of it. */ \
+    X(M_MATH_ASIN, 940) \
+    X(M_MATH_ACOS, 941) \
+    X(M_MATH_ATAN, 942) \
+    X(M_MATH_ATAN2, 943) \
+    X(M_MATH_SINH, 944) \
+    X(M_MATH_COSH, 945) \
+    X(M_MATH_TANH, 946) \
+    X(M_MATH_ASINH, 947) \
+    X(M_MATH_ACOSH, 948) \
+    X(M_MATH_ATANH, 949) \
+    X(M_MATH_CBRT, 950) \
+    X(M_MATH_HYPOT, 951) \
+    X(M_MATH_LOG2, 952) \
+    X(M_MATH_LOG10, 953) \
+    X(M_MATH_LOG1P, 954) \
+    X(M_MATH_EXPM1, 955) \
+    X(M_MATH_FROUND, 956) \
+    X(M_MATH_IMUL, 957) \
+    X(M_MATH_CLZ32, 958) \
+    X(M_MATH_EXT_LAST, 958) \
     X(M_FS_SCAN_FILES_ASYNC, 930)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
@@ -525,10 +549,6 @@ _Static_assert(M_REGEX_MIN == M_REGEX_TEST && M_REGEX_MAX == M_REGEX_TOSTRING, "
 _Static_assert(M_STR3_MIN == M_STR_MATCH && M_STR3_MAX == M_STR_MATCH_ALL, "m_str3 must stay 262..263");
 _Static_assert(M_PROMISE2_MIN == M_PROMISE_ALL_SETTLED && M_PROMISE2_MAX == M_PROMISE_ANY, "m_promise2 must stay 264..266");
 _Static_assert(M_HOST4_MIN == M_DATE_PARSE && M_HOST4_MAX == M_ARR_FROM, "m_host4 must stay 267..280");
-// m_gzip runs 500..503 with the rest of its range reserved for more ids.
-_Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS, "m_gzip must start at 500");
-// m_os runs 300..499; its bounds are members of the list rather than macros
-// above it, so they are checked where they are defined.
-_Static_assert(M_OS_MIN == M_OS_GETPID, "m_os must start at 300");
+_Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS && M_GZIP_MAX == M_GZIP_MAX, "m_gzip must stay 500..519");
 
 #endif

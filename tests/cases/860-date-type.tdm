@@ -1,0 +1,28 @@
+// `Date` is a type, not just a constructor: a typed Date can be passed to a
+// function, stored in a typed variable or array, and its getters answer the
+// types the class declares — while a plain number is rejected where a Date is
+// wanted, and a getter's number is rejected where a string is wanted.
+//! env: TZ=UTC
+//! stdout: ^0 1970 1577934245678 2 1970-01-01T00:00:00.000Z 2020-01-02T03:04:05.678Z$
+
+fn yearOf(when: Date): number {
+  return when.getFullYear();
+}
+
+const epoch: Date = new Date(0);
+const later: Date = new Date(1577934245678);
+const both: Date[] = [epoch, later];
+
+let moving: Date = epoch;
+moving = later;
+
+const parts: string[] = [
+  String(epoch.getTime()),
+  String(yearOf(epoch)),
+  String(moving.getTime()),
+  String(both.length),
+  epoch.toISOString(),
+  both[1].toISOString(),
+];
+
+println(parts.join(" "));
