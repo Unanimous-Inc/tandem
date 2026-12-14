@@ -737,6 +737,14 @@ static int compare_names(const void *a, const void *b) {
 
 // Expands a directory into the .tdm files under it, sorted so that a run over
 // a tree reports in the same order every time.
+static int collect(const char *path, StrVec *files, int depth);
+
+// Expands a path into the .tdm sources under it: the formatter's walk, also
+// used by `lint` and `check`.
+int collect_sources(const char *path, StrVec *files) {
+    return collect(path, files, 0);
+}
+
 static int collect(const char *path, StrVec *files, int depth) {
     if (depth > 32) return 0;
     struct stat st;
@@ -803,7 +811,7 @@ int fmt_command(int argc, char **argv) {
         } else if (arg[0] == '-' && arg[1] != 0) {
             fprintf(stderr, "tandem fmt: unknown option %s\n\n%s", arg, FMT_USAGE);
             return 2;
-        } else if (collect(arg, &files, 0) == 2) {
+        } else if (collect_sources(arg, &files) == 2) {
             status = 2;
         }
     }
