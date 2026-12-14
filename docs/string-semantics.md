@@ -1,21 +1,31 @@
 # UTF-8 strings: length and indexing
 
-Status: **design note only.** Current semantics are unchanged.
+Status: **option A is implemented, in the two forms that cost nothing per
+string.** The rest of the note is still a design note.
 
 ## What exists
 
 Strings are UTF-8 bytes. `length`, indexing, iteration and position-taking
-methods count **code points**, so each one decodes from the start of the
-string; `byteLength()`, `codePoints()`, `codePointAt(i)` and `graphemes()`
-expose the byte/code-point/grapheme views (`runtime/core.c`).
+methods count **code points**; `byteLength()`, `codePoints()`, `codePointAt(i)`
+and `graphemes()` expose the byte/code-point/grapheme views
+(`runtime/core.c`).
 
 ## Costs
 
-- `s.length` is O(bytes): it walks the whole string every time.
-- `s[i]` is O(bytes): it decodes from the start to the i-th code point.
-- Loops like `for (let i = 0; i < s.length; i++) s[i]` become O(n^2).
+- `s.length` is O(1) for an ASCII string and O(bytes) otherwise.
+- `s[i]` is O(1) for an ASCII string. Otherwise it decodes from the previous
+  lookup in the same string, so a forward walk is O(1) per step and only a
+  backward jump to an earlier index costs a rescan from the start.
+- Loops like `for (let i = 0; i < s.length; i++) s[i]` are O(n) for ASCII text
+  and for any forward walk; they used to be O(n^2) in every case.
 - Concatenation allocates a new buffer; only the narrow `s += e` shape appends
   in place.
+
+Implemented as: `STR_ASCII` in the capacity word, set where the bytes are first
+known and propagated through concat and append; and a `(code point index, byte
+offset)` pair in the string header, written by the index path and used as the
+starting point for the next lookup. Neither changes semantics: the flag is only
+a fast path, and the pair is only a starting point for a forward decode.
 
 ## Option A: cached code-point length
 
