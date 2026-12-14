@@ -1142,7 +1142,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-193 cases, each a program. The runner compiles each with `-O1`, runs it from
+240 cases, each a program. The runner compiles each with `-O1`, runs it from
 the repository root (so relative paths resolve), and judges it by the
 directives at the top of the file. Positive cases must exit zero and match
 `stdout` where requested; negative cases must fail with stderr matching
@@ -1175,8 +1175,9 @@ and destructuring, object introspection, `env` and `argv`, `Map` and `Set`,
 `Date` parsing, and tuples with named arguments. 221-224 are the formatter's
 cycle handling and getter-driven array methods, 225-226 cover `for...in` keys,
 227-229 cover `Math` constants, `parseInt` and `Array.from`, 230-234 cover the
-source location reported for an uncaught exception or a panic, and 235-237
-cover gzip compression and the server's `Content-Encoding`.
+source location reported for an uncaught exception or a panic, 235-238 cover
+gzip compression, a gzip response, corrupt input and HEAD framing, and 242-244
+cover the stack-overflow diagnostic.
 
 Support modules live under `tests/cases/lib/` (geometry, units, cycle-a/b,
 reexport-a/b) along with a localhost TLS certificate pair, so import cycles,
