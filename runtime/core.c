@@ -74,6 +74,16 @@ static size_t gc_stress_threshold = 0;
 static size_t gc_allocated = 0; // bytes since the last collection
 static size_t gc_threshold = 32u << 20;
 static size_t gc_live = 0;
+
+// What the allocator and the collector have done so far, so a program can say
+// where its time and memory went instead of guessing. Every counter is a plain
+// increment on a path that already touches the same cache line, and nothing
+// reads them unless a program asks.
+static size_t stat_alloc_calls = 0; // calls to tandem_alloc
+static size_t stat_alloc_bytes = 0; // payload bytes handed out, all time
+static size_t stat_gc_runs = 0;
+static size_t stat_gc_freed_bytes = 0; // payload bytes reclaimed by sweeps
+static size_t stat_live_peak = 0;
 static Block **mark_stack = NULL;
 static size_t mark_len = 0, mark_cap = 0;
 
@@ -220,6 +230,7 @@ static void sweep(void) {
                 b->mark = 0;
                 gc_live += b->size;
             } else {
+                stat_gc_freed_bytes += b->size;
                 // Invalidate the magic so stale pointers cannot mark it later.
                 b->magic = 0;
                 FreeBlock *fb = (FreeBlock *)(p + sizeof(Block));
@@ -234,6 +245,7 @@ static void sweep(void) {
 
 static void gc_collect(void) {
     if (!gc_enabled || gc_running) return;
+    stat_gc_runs++;
     gc_running = true;
     mark_len = 0;
 
@@ -290,6 +302,23 @@ static void maybe_collect(void) {
 // The explicit entry points used by `memory.collect()` and `memory.liveBytes()`.
 void tandem_gc_collect(void) { gc_collect(); }
 double tandem_gc_live_bytes(void) { return (double)gc_live; }
+
+// Allocation and collection counts, as an object a program can read. The
+// numbers are cumulative for the life of the process except `live` and `peak`,
+// which describe the heap as of the last collection; `peak` is the high-water
+// mark seen by a sweep, not a per-allocation maximum, because sampling every
+// allocation would cost more than the number is worth.
+Value tandem_mem_stats(void) {
+    if (gc_live > stat_live_peak) stat_live_peak = gc_live;
+    Value o = tandem_objmap_new();
+    tandem_objmap_set(o, "allocs", from_double((double)stat_alloc_calls));
+    tandem_objmap_set(o, "bytes", from_double((double)stat_alloc_bytes));
+    tandem_objmap_set(o, "gcRuns", from_double((double)stat_gc_runs));
+    tandem_objmap_set(o, "gcFreed", from_double((double)stat_gc_freed_bytes));
+    tandem_objmap_set(o, "live", from_double((double)gc_live));
+    tandem_objmap_set(o, "peak", from_double((double)stat_live_peak));
+    return o;
+}
 
 // ---- allocation ----------------------------------------------------------
 
@@ -351,6 +380,8 @@ static void *free_take(size_t want) {
 void *tandem_alloc(size_t size) {
     size = (size + 7u) & ~(size_t)7u;
     if (size == 0) size = 8;
+    stat_alloc_calls++;
+    stat_alloc_bytes += size;
     if (gc_enabled) {
         maybe_collect();
         void *reused = free_take(size);
@@ -395,6 +426,7 @@ void *tandem_alloc_extend_tail(void *payload, size_t size, size_t want) {
     b->magic = BLOCK_MAGIC ^ b->size;
     arena_ptr = (char *)b + sizeof(Block) + want;
     gc_allocated += want - size;
+    stat_alloc_bytes += want - size;
     return payload;
 }
 
@@ -1997,7 +2029,8 @@ static const MethodName memory_methods[] = {
     {"alloc", M_MEM_ALLOC}, {"free", M_MEM_FREE}, {"read", M_MEM_READ},
     {"write", M_MEM_WRITE}, {"readString", M_MEM_READ_STRING},
     {"writeString", M_MEM_WRITE_STRING}, {"size", M_MEM_SIZE},
-    {"collect", M_MEM_COLLECT}, {"liveBytes", M_MEM_LIVE}, {NULL, 0},
+    {"collect", M_MEM_COLLECT}, {"liveBytes", M_MEM_LIVE}, {"stats", M_MEM_STATS},
+    {NULL, 0},
 };
 
 static const MethodName net_methods[] = {

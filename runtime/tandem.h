@@ -441,6 +441,7 @@ void tandem_gc_start(void *stack_top);
 void tandem_gc_clear_caches(void);
 void tandem_gc_collect(void);
 double tandem_gc_live_bytes(void);
+Value tandem_mem_stats(void);
 Value tandem_str_new(const char *data, size_t len);
 // A string block with room for `len` bytes and nothing written yet: the caller
 // fills data[], then sets len, the terminator and STR_ASCII itself.

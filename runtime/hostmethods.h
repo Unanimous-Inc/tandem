@@ -189,6 +189,9 @@ enum {
     M_MATH_EXPM1, M_MATH_FROUND, M_MATH_IMUL, M_MATH_CLZ32,
     M_MATH_EXT_LAST = M_MATH_CLZ32,
     M_FS_SCAN_FILES_ASYNC = 930,
+    // memory.stats(): allocation and collection counts, added after the
+    // memory range 99..107 was full.
+    M_MEM_STATS = 960,
 };
 
 #define M_STR_MIN 1
