@@ -120,7 +120,9 @@ os.offSignal(os.SIGINT);
 The C handler only writes the signal number into a self-pipe; the scheduler
 polls it with its other waiters and runs the Tandem handler as a coroutine on
 the event-loop thread. Handlers are cooperative: they run at the next poll
-turn, not in the middle of arbitrary code, and may `await`. Installing a
+turn, not in the middle of arbitrary code, and may `await`. There is no
+latency guarantee to pin down — how long that turn takes depends on the
+machine — so a program that needs a deadline records one itself. Installing a
 handler replaces the default action (so `SIGINT` no longer ends the program
 unless the handler does). A registered handler does not keep the program
 alive by itself.

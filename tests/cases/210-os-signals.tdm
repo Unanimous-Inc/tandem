@@ -13,7 +13,18 @@ os.onSignal(os.SIGUSR1, (sig: number): void => {
 });
 await delay(10);
 os.raise(os.SIGUSR1);
-await delay(20);
+// The handler is not called in signal context: it runs as a coroutine at the
+// next poll turn, so `raise()` has returned and `got` is still untouched here.
+assert(got === 0);
+// Then it does run. How long that takes is the event loop's business and not
+// a property to pin to a wall-clock window: this case allowed 20 ms and failed
+// on a loaded box (#34). Wait for the handler with a bound generous enough
+// that only a lost delivery reaches it.
+let waited = 0;
+while (got === 0 && waited < 2000) {
+  await delay(5);
+  waited += 5;
+}
 assert(got === os.SIGUSR1);
 os.offSignal(os.SIGUSR1);
 
