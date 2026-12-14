@@ -1,0 +1,11 @@
+//! expect: maxBuffer exceeded
+// A capture that fails must report, not crash, even when the program goes on to
+// read the value the failed call did not produce. Before this case passed, the
+// pending exception was only noticed at the end of the program: the host call
+// returned undefined, the member read on it wrote through a null pointer, and
+// the process died with SIGSEGV instead of the message.
+//
+// 200,000 lines is over the 1 MiB default, so the call fails with maxBuffer.
+
+const out = os.execFileSync("sh", ["-c", "seq 1 200000"]);
+println(out.length);

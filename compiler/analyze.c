@@ -1421,7 +1421,7 @@ typedef struct {
     int nctx;
     int ctxCap;
     Module *mod;
-    bool hasThrow; // the program uses throw/try (or await): emit call checks
+    bool hasThrow; // the program can raise: throw/try/await, or a host call
     NarrowVec narrows; // flow-sensitive refinements of variable types
 } Analyzer;
 
@@ -3334,6 +3334,11 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         if (mk == MK_BUILTIN) {
             reject_named_args(args, e->line, e->col);
             const MethodInfo *info = method_by_id(callee->as.member.methodId);
+            // A host method is a runtime exception boundary: it can park a
+            // Tandem exception and return a value the program never uses. If
+            // the program has no other reason to check for one, the call's
+            // result would be read as if the call had succeeded.
+            if (info && info->family == FAM_HOST) A->hasThrow = true;
             e->as.call.methodId = callee->as.member.methodId;
             Node *object = callee->as.member.object;
             // Element-preserving mutations are checked against the array's
