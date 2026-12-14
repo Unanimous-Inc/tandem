@@ -219,6 +219,16 @@ static char *cache_root(void) {
 // so clang can inline the runtime's hot paths into the user's code instead of
 // calling into a separate object. That is worth a lot for the coroutine
 // resume path, which is a call and a stack switch per iteration.
+// The level the runtime's fallback objects are compiled at. It is the level
+// the program itself is asked for, and it is part of the cache key: without it
+// a build at one level finds the objects an earlier build at another level
+// left behind and silently uses them.
+static const char *runtime_level = "-O2";
+
+void build_set_level(const char *opt) {
+    if (opt && *opt) runtime_level = opt;
+}
+
 static char *runtime_objects(void) {
     static char *joined = NULL;
     if (joined) return joined;
@@ -237,7 +247,8 @@ static char *runtime_objects(void) {
         hash_bytes(&h, text, len);
         free(text);
     }
-    hash_bytes(&h, "runtime-v2", 10);
+    hash_bytes(&h, "runtime-v3", 10);
+    hash_bytes(&h, runtime_level, strlen(runtime_level));
 
     char *root = cache_root();
     mkdir_p(root);
@@ -254,7 +265,7 @@ static char *runtime_objects(void) {
         if (access(obj, F_OK) == 0) continue;
         char *tmp = str_fmt("%s.%d", obj, (int)getpid());
         char *src = str_fmt("%s/%s", dir, name);
-        char *argv[] = {(char *)cc_name(), (char *)"-O2", (char *)"-c",
+        char *argv[] = {(char *)cc_name(), (char *)runtime_level, (char *)"-c",
                         (char *)"-fno-strict-aliasing", (char *)"-pthread",
                         (char *)"-I", (char *)dir, src, (char *)"-o", tmp, NULL};
         if (run(argv) != 0) {
@@ -440,6 +451,7 @@ static void write_file(const char *path, const char *data, size_t len) {
 
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
+    build_set_level(opt);
     Program prog;
     memset(&prog, 0, sizeof prog);
     g_err_file = path;
