@@ -1,0 +1,67 @@
+// url: splitting a URI reference into its components, putting it back
+// together, and percent-encoding.
+//
+//   //! stdout: url ok
+
+// --- parse ---------------------------------------------------------------
+const u = url.parse("https://user@example.com:8443/a/b?x=1&y=2#frag");
+assert(u.protocol === "https:", "protocol keeps its colon");
+assert(u.host === "example.com", "host");
+assert(u.hostname === "example.com", "hostname");
+assert(u.port === "8443", "port");
+assert(u.pathname === "/a/b", "pathname");
+assert(u.search === "?x=1&y=2", "search keeps its question mark");
+assert(u.hash === "#frag", "hash keeps its hash");
+assert(u.userinfo === "user", "userinfo");
+assert(u.href === "https://user@example.com:8443/a/b?x=1&y=2#frag", "href round-trips");
+
+// The pieces a URL usually omits are empty, not missing.
+const bare = url.parse("http://example.com/");
+assert(bare.port === "", "no port reads as an empty string");
+assert(bare.search === "" && bare.hash === "", "no query, no fragment");
+assert(bare.userinfo === "", "no userinfo");
+
+const noPath = url.parse("http://example.com");
+assert(noPath.pathname === "", "an empty path stays empty");
+
+// A relative reference is legal input: it is what a Location header carries.
+const rel = url.parse("/a/b?x=1");
+assert(rel.protocol === "" && rel.host === "", "a relative reference has no scheme or host");
+assert(rel.pathname === "/a/b" && rel.search === "?x=1", "but it keeps its path and query");
+
+// A bracketed IPv6 host is one host, not a host and a port.
+const v6 = url.parse("http://[::1]:8080/x");
+assert(v6.host === "[::1]" && v6.port === "8080", "an IPv6 literal host");
+assert(v6.pathname === "/x", "and its path");
+
+// A colon inside the path is not a scheme.
+const colonPath = url.parse("a:b/c");
+assert(colonPath.protocol === "a:" && colonPath.pathname === "b/c",
+       "a scheme is only a scheme before the first slash");
+
+// --- format --------------------------------------------------------------
+assert(url.format(u) === u.href, "format undoes parse");
+assert(url.format({ protocol: "https", host: "a.example", pathname: "/x" }) ===
+           "https://a.example/x",
+       "format accepts a protocol without its colon");
+assert(url.format({ host: "a.example", pathname: "/x", search: "?q=1" }) ===
+           "//a.example/x?q=1",
+       "and a search with or without its separator");
+
+// --- percent encoding ----------------------------------------------------
+assert(url.encodeComponent("a b") === "a%20b", "a space is encoded in a value");
+assert(url.encodeComponent("a/b") === "a%2Fb", "a slash is encoded in a value");
+assert(url.encode("a/b") === "a/b", "but kept in a whole URI");
+assert(url.encode("a b") === "a%20b", "a space is encoded either way");
+assert(url.encodeComponent("~-._") === "~-._", "unreserved characters are kept");
+assert(url.decodeComponent("a%20b") === "a b", "decode a space");
+assert(url.decodeComponent("a%2Fb") === "a/b", "decode a slash");
+assert(url.decode("a%zz") === "a%zz", "a stray percent is kept, not an error");
+assert(url.decodeComponent("%41%42") === "AB", "decode two letters");
+
+// A round trip through both directions, for a value with everything in it.
+const nasty = "a b/c?d=e&f#g+h";
+assert(url.decodeComponent(url.encodeComponent(nasty)) === nasty,
+       "encode then decode is the identity");
+
+println("url ok");

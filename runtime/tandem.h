@@ -67,6 +67,7 @@ typedef uint64_t Value;
 #define HOST_OBJECT   (TAG_IMM | 33ULL)
 #define HOST_ARRAY    (TAG_IMM | 34ULL)
 #define HOST_PATH     (TAG_IMM | 35ULL)
+#define HOST_URL      (TAG_IMM | 36ULL)
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
@@ -816,6 +817,26 @@ char *tandem_path_dirname(const char *path);
 char *tandem_path_extname(const char *path);
 char *tandem_path_relative(const char *from, const char *to);
 bool tandem_path_is_absolute(const char *path);
+
+// url: split, join and percent-encode a URI reference. Every string in UrlParts
+// is malloc'd; split fills it, join reads it, clear releases it.
+typedef struct {
+    char *scheme;   // without the ':'
+    char *userinfo; // without the '@'
+    char *host;
+    char *port;     // decimal text, empty when absent
+    char *path;
+    char *query;    // without the '?'
+    char *fragment; // without the '#'
+} UrlParts;
+
+bool tandem_url_split(const char *s, UrlParts *u);
+char *tandem_url_join(const UrlParts *u);
+void tandem_url_parts_clear(UrlParts *u);
+char *tandem_url_encode(const char *s, bool keep_reserved);
+char *tandem_url_decode(const char *s);
+Value tandem_url_parse_value(const char *s);
+char *tandem_url_format_value(Value obj);
 void tandem_os_set_prop(const char *name, Value v, int line, int col);
 void tandem_os_run_exit_handlers(void);
 // main() hands the process arguments to the os host object and reads back the

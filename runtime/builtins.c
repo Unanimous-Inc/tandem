@@ -2080,6 +2080,40 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_PATH_SEP: return tandem_str_new("/", 1);
         case M_PATH_DELIMITER: return tandem_str_new(":", 1);
 
+        // url
+        case M_URL_PARSE: {
+            Str *sp = str_arg(a0);
+            return tandem_url_parse_value(sp->data);
+        }
+        case M_URL_FORMAT: {
+            char *out = tandem_url_format_value(a0);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_ENCODE: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_encode(sp->data, true);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_ENCODE_COMPONENT: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_encode(sp->data, false);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_DECODE:
+        case M_URL_DECODE_COMPONENT: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_decode(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+
         // gzip
         case M_GZIP_COMPRESS: {
             Str *s = str_arg(a0);

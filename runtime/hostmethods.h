@@ -475,7 +475,14 @@
     X(M_PATH_RELATIVE, 976) \
     X(M_PATH_ISABSOLUTE, 977) \
     X(M_PATH_SEP, 978) \
-    X(M_PATH_DELIMITER, 979)
+    X(M_PATH_DELIMITER, 979) \
+    /* the url namespace */ \
+    X(M_URL_PARSE, 980) \
+    X(M_URL_FORMAT, 981) \
+    X(M_URL_ENCODE, 982) \
+    X(M_URL_DECODE, 983) \
+    X(M_URL_ENCODE_COMPONENT, 984) \
+    X(M_URL_DECODE_COMPONENT, 985)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -565,6 +572,9 @@ _Static_assert(M_PROMISE2_MIN == M_PROMISE_ALL_SETTLED && M_PROMISE2_MAX == M_PR
 _Static_assert(M_HOST4_MIN == M_DATE_PARSE && M_HOST4_MAX == M_ARR_FROM, "m_host4 must stay 267..280");
 // m_gzip runs 500..503 with the rest of its range reserved for more ids.
 _Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS, "m_gzip must start at 500");
+// m_url is a block of its own, six entries from 980.
+_Static_assert(M_URL_PARSE == 980 && M_URL_DECODE_COMPONENT == 985,
+               "the url block must stay 980..985");
 // m_path is a block of its own, ten entries from 970.
 _Static_assert(M_PATH_SEP == 978 && M_PATH_DELIMITER == 979,
                "the path block must stay 970..979");

@@ -2221,6 +2221,13 @@ static const MethodName path_methods[] = {
     {"sep", M_PATH_SEP}, {"delimiter", M_PATH_DELIMITER}, {NULL, 0},
 };
 
+static const MethodName url_methods[] = {
+    {"parse", M_URL_PARSE}, {"format", M_URL_FORMAT},
+    {"encode", M_URL_ENCODE}, {"decode", M_URL_DECODE},
+    {"encodeComponent", M_URL_ENCODE_COMPONENT},
+    {"decodeComponent", M_URL_DECODE_COMPONENT}, {NULL, 0},
+};
+
 static const MethodName regex_methods[] = {
     {"test", M_REGEX_TEST}, {"exec", M_REGEX_EXEC}, {"match", M_REGEX_MATCH},
     {"matchAll", M_REGEX_MATCH_ALL}, {"replace", M_REGEX_REPLACE},
@@ -2260,6 +2267,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_H2) return lookup(h2_methods, name);
     if (recv == HOST_FS) return lookup(fs_methods, name);
     if (recv == HOST_PATH) return lookup(path_methods, name);
+    if (recv == HOST_URL) return lookup(url_methods, name);
     if (recv == HOST_OS) return lookup(os_methods, name);
     if (recv == HOST_OBJECT) return lookup(object_methods, name);
     if (recv == HOST_ARRAY) return lookup(array_static_methods, name);
