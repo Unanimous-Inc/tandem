@@ -461,7 +461,10 @@
     X(M_MATH_IMUL, 957) \
     X(M_MATH_CLZ32, 958) \
     X(M_MATH_EXT_LAST, 958) \
-    X(M_FS_SCAN_FILES_ASYNC, 930)
+    X(M_FS_SCAN_FILES_ASYNC, 930) \
+    /* memory.stats(): allocation and collection counts, added after the */ \
+    /* memory range 99..107 was full. */ \
+    X(M_MEM_STATS, 960)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {

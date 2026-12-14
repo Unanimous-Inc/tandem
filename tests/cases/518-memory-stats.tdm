@@ -1,0 +1,44 @@
+// memory.stats(): what the allocator and the collector have done so far.
+//
+// A benchmark can say how many milliseconds a workload takes but not where
+// they went. These counters are the other half: how many allocations a shape
+// makes, how many bytes they are, and how often the collector ran. Nothing
+// reads them unless a program asks, so measuring costs a counter increment.
+//
+//   //! stdout: mem-stats ok
+
+const before = memory.stats();
+assert(before.allocs > 0, "the runtime has allocated before main runs");
+assert(before.bytes > 0, "and counted the bytes");
+assert(before.bytes >= before.live, "everything ever allocated is at least what is live");
+
+// Allocating grows both counts.
+const xs: number[] = [];
+for (let i = 0; i < 20000; i++) { xs.push(i * 2); }
+const after = memory.stats();
+assert(after.allocs > before.allocs, "20,000 pushes allocated");
+assert(after.bytes > before.bytes, "and the byte counter grew with them");
+assert(after.live <= after.bytes, "live memory cannot exceed every byte ever allocated");
+assert(after.gcFreed <= after.bytes, "freed memory cannot exceed every byte ever allocated");
+assert(after.peak >= after.live, "the peak is at least what is live now");
+
+// A forced collection is counted, and does not lose track of what is live.
+memory.collect();
+const post = memory.stats();
+assert(post.gcRuns >= after.gcRuns + 1, "an explicit collect is counted");
+assert(post.live > 0, "the array is still live after a collection");
+assert(post.peak >= post.live, "the peak still holds after a collection");
+
+// The counters are per process and monotonic: a second read cannot go back.
+const again = memory.stats();
+assert(again.allocs >= post.allocs, "allocations only go up");
+assert(again.bytes >= post.bytes, "bytes only go up");
+assert(again.gcRuns >= post.gcRuns, "collections only go up");
+
+// The array is still intact after all of that.
+let sum = 0;
+for (let i = 0; i < xs.length; i++) { sum += xs[i]; }
+assert(sum === 399980000, "the array survived the collection");
+assert(xs.length === 20000, "and kept its length");
+
+println("mem-stats ok");

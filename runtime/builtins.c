@@ -2233,6 +2233,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return V_UNDEF;
         case M_MEM_LIVE:
             return from_double(tandem_gc_live_bytes());
+        case M_MEM_STATS:
+            return tandem_mem_stats();
 
         default:
             if (id >= M_NET_MIN && id <= M_NET_MAX)

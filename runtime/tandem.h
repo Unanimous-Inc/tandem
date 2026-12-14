@@ -118,14 +118,19 @@ typedef struct {
     uint32_t size; // bytes, multiple of 8
 } Obj;
 
-// Map/Set storage: parallel key/value arrays searched linearly. Insertion
-// order is preserved. A Set uses only the values.
+// Map/Set storage: parallel key/value arrays in insertion order, plus a hash
+// index into them so a lookup does not scan. A Set uses only the values.
 typedef struct {
     Obj h;
     uint32_t len;
     uint32_t cap;
     Value *keys;
     Value *vals;
+    // Open-addressed index from a key's hash to its position in keys/vals, or
+    // -1 for an empty slot. Insertion order stays in keys/vals, so iteration
+    // reads them in order; the index only decides where a lookup starts.
+    int32_t *slots;
+    uint32_t slot_cap;
 } TMap;
 
 typedef struct {
@@ -441,6 +446,7 @@ void tandem_gc_start(void *stack_top);
 void tandem_gc_clear_caches(void);
 void tandem_gc_collect(void);
 double tandem_gc_live_bytes(void);
+Value tandem_mem_stats(void);
 Value tandem_str_new(const char *data, size_t len);
 // A string block with room for `len` bytes and nothing written yet: the caller
 // fills data[], then sets len, the terminator and STR_ASCII itself.
