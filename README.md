@@ -62,7 +62,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 330 cases, then the tooling checks
+make test        # 337 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -982,8 +982,13 @@ println(local.getUTCHours());             // the same instant in UTC
 
 Strings, arrays, numbers and booleans have the usual methods and accept
 Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,
-`replaceAll`, `map`, `flatMap`, `filter`, `reduce`, `sort`, `join`, `splice`,
-`copyWithin`, `toFixed`, `toString(radix)` and the rest.
+`replaceAll`, `map`, `flatMap`, `filter`, `reduce`, `reduceRight`, `find`,
+`findIndex`, `findLast`, `findLastIndex`, `sort`, `join`, `splice`,
+`copyWithin`, `toFixed`, `toString(radix)` and the rest. `findLast` and
+`findLastIndex` search from the end, the index methods answer `-1` when nothing
+matches, and `reduceRight` folds backwards with the same callback shape
+`reduce` takes. Neither fold passes an index to its callback; see
+[`docs/arrays.md`](docs/arrays.md).
 
 `parseFloat` takes the longest numeric prefix (`parseFloat("12px")` is 12);
 `String.fromCharCode` and `String.fromCodePoint` build strings from code units

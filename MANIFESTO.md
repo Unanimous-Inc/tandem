@@ -77,7 +77,7 @@ The rest of this document says what that bet commits us to.
    its signals, regular expressions, and the worker pool.
 4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
    `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** 330 test cases, 13 example programs, 6 benchmarks
+5. **A body of evidence.** 337 test cases, 13 example programs, 6 benchmarks
    paired against hand-written C, two demos, and two table generators.
    Without these, the first four are only intentions.
 
@@ -306,7 +306,7 @@ ordinary, joyful programs, its type system is a museum piece.
 
 Every feature is expected to arrive with a test that proves it works and,
 where it can fail, a test that proves it fails for the right reason. The suite
-is 330 cases. Each case is a `.tdm` program compiled with `-O1` and run from
+is 337 cases. Each case is a `.tdm` program compiled with `-O1` and run from
 the repository root, judged by directives at the top of the file:
 
 ```tandem
@@ -792,11 +792,20 @@ const pid = os.fork()               // 0 in the child; also execv, waitpid, pipe
 
 Strings, arrays, numbers and booleans have the usual methods and accept
 Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,
-`replaceAll`, `map`, `flatMap`, `filter`, `reduce`, `sort`, `join`, `splice`,
+`replaceAll`, `map`, `flatMap`, `filter`, `reduce`, `reduceRight`, `find`,
+`findIndex`, `findLast`, `findLastIndex`, `sort`, `join`, `splice`,
 `copyWithin`, `toFixed`, `toString(radix)` and the rest. `flatMap` flattens one
 level of whatever its callback returns (an array spreads, anything else is a
 single element); `splice` removes in place and returns what it removed;
-`copyWithin` moves a run of elements inside the same array.
+`copyWithin` moves a run of elements inside the same array. `find` and its
+siblings take `(value, index, array)` and search forwards or backwards —
+`findLast` and `findLastIndex` start at the end — with `-1` for a missing
+index and `undefined` for a missing value. `reduceRight` folds from the last
+element backwards, with the same `(accumulator, value, array)` callback
+`reduce` gives, and the same panic on an empty array with no initial value.
+Neither fold passes an index to its callback, unlike JavaScript; see
+[`docs/arrays.md`](docs/arrays.md) for why and for the change that would have
+to move both folds together.
 
 The global functions are `print`, `println`, `assert`, `delay`, `Number`,
 `String`, `Boolean`, `parseInt`, `parseFloat`, `setTimeout`, `setInterval`,
@@ -1285,7 +1294,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-330 cases, each a program — one for every `tests/cases/*.tdm`. The support
+337 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1520,7 +1529,7 @@ We will keep the demos.
 | Header lines (compiler, `.h`) | 1,218 |
 | Header lines (runtime, `.h`) | 3,572 |
 | Header lines, total | 4,790 |
-| Test cases | 330 |
+| Test cases | 337 |
 | Example programs | 13 |
 | Benchmarks (each paired with C) | 6 |
 | Demos | 2 |
@@ -1532,7 +1541,7 @@ We will keep the demos.
 ```sh
 make                  # build bin/tandem
 make -j               # build the ten translation units in parallel
-make test             # 330 cases
+make test             # 337 cases
 make examples         # all thirteen example programs
 make bench            # native Tandem against hand-written C
 make clean            # remove bin/ and the object files

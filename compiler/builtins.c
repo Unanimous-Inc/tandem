@@ -226,6 +226,10 @@ static const MethodInfo ARR_METHODS[] = {
     {"flatMap", M_ARR_FLATMAP, FAM_ARR, ret_mapped_flat, true},
     {"splice", M_ARR_SPLICE, FAM_ARR, ret_unknown_array, false},
     {"copyWithin", M_ARR_COPYWITHIN, FAM_ARR, ret_elem, false},
+    {"findIndex", M_ARR_FINDINDEX, FAM_ARR, ret_number, true},
+    {"findLast", M_ARR_FINDLAST, FAM_ARR, ret_elem_or_undefined, true},
+    {"findLastIndex", M_ARR_FINDLASTINDEX, FAM_ARR, ret_number, true},
+    {"reduceRight", M_ARR_REDUCERIGHT, FAM_ARR, ret_unknown, true},
     {NULL, 0, FAM_ARR, NULL, false},
 };
 

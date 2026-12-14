@@ -712,7 +712,7 @@ static inline bool method_is_str(int id) {
 }
 static inline bool method_is_arr(int id) {
     return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||
-           (id >= M_ARR_FLATMAP && id <= M_ARR_COPYWITHIN);
+           (id >= M_ARR_FLATMAP && id <= M_ARR_REDUCERIGHT);
 }
 static inline bool method_is_host(int id) {
     return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
