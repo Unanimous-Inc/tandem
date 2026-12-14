@@ -7,9 +7,12 @@
 // and the runtime's check_layout cannot see it because it only compares the
 // offsets it compiles against itself.
 //
-// So this case pins the layout from the outside: indexing, slicing and the
-// methods that take a byte offset all have to agree with the literal's bytes,
-// for ASCII and for text that is not ASCII.
+// So this case pins the layout from the outside: indexing, slicing, `length`
+// and the methods that take a byte offset all have to agree with the literal's
+// bytes, for ASCII and for text that is not ASCII. A literal also carries the
+// code-point count its bytes were counted for, so `length` on one is a read of
+// that field: a count written to the wrong offset shows up here as a wrong
+// answer rather than as a slow loop somewhere else.
 
 // ASCII literal: byte offset and code point are the same number.
 assert("abcdef"[0] === "a", "first byte of a literal");
@@ -28,6 +31,21 @@ assert("héllo".byteLength() === 6, "and the bytes are still there");
 assert("héllo"[1] === "é", "indexing a non-ASCII literal");
 assert("héllo".charCodeAt(1) === 233);
 assert("héllo".slice(1, 3) === "él");
+// The count, read from the literal's own header. Three shapes: all ASCII, a
+// mix, and one where every code point is two bytes.
+assert("abcdef".length === 6, "count of an ASCII literal");
+assert("héllo".length === 5, "count of a mixed literal");
+assert("héllö wörld".length === 11, "count with two multi-byte characters");
+assert("日本語".length === 3, "count of three-byte code points");
+assert("日本語".byteLength() === 9, "and their bytes");
+assert("🙂".length === 1, "count of a four-byte code point");
+assert("🙂🙂".length === 2, "two of them");
+assert("🙂".byteLength() === 4, "four bytes each");
+// The same count read in a loop, which is how a program uses it.
+let counted = 0;
+const wide = "héllo";
+for (let i = 0; i < wide.length; i++) { counted += 1; }
+assert(counted === 5, "a loop bounded by a literal's count runs five times");
 
 // A literal on the left of a concatenation and a literal as the separator.
 assert(("ab" + "cd") === "abcd");
