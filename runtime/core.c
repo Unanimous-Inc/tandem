@@ -471,7 +471,9 @@ static Str *str_alloc(size_t len, size_t cap) {
     s->h.size = (uint32_t)size;
     s->len = (uint32_t)len;
     s->cap = (uint32_t)cap;
-    s->seek = 0; // a reused block is not zeroed, so this has to be explicit
+    s->seek = 0;  // a reused block is not zeroed, so these have to be explicit
+    s->cplen = STR_CPLEN_UNKNOWN;
+    s->pad = 0;
     return s;
 }
 
@@ -481,7 +483,10 @@ Value tandem_str_new(const char *data, size_t len) {
     Str *s = str_alloc(len, len);
     memcpy(s->data, data, len);
     s->data[len] = 0;
-    if (str_bytes_are_ascii(data, len)) s->cap |= STR_ASCII;
+    if (str_bytes_are_ascii(data, len)) {
+        s->cap |= STR_ASCII;
+        s->cplen = (uint32_t)len;
+    }
     return ptr_value(s);
 }
 
@@ -533,6 +538,18 @@ Value tandem_str_append(Value *slot, Value add) {
         memcpy(x->data + xlen, ydata, ylen);
         x->len = (uint32_t)need;
         x->data[need] = 0;
+        // The bytes changed under the cached count, so it has to be extended or
+        // dropped. A trail of appends in a loop is exactly the case that must
+        // not re-walk the string.
+        if (x->cplen != STR_CPLEN_UNKNOWN) {
+            if (str_bytes_are_ascii(ydata, ylen)) {
+                x->cplen += (uint32_t)ylen;
+            } else if (is_str(add) && as_str(add)->cplen != STR_CPLEN_UNKNOWN) {
+                x->cplen += as_str(add)->cplen;
+            } else {
+                x->cplen = STR_CPLEN_UNKNOWN;
+            }
+        }
         if (!str_bytes_are_ascii(ydata, ylen)) x->cap &= ~STR_ASCII;
         return cur;
     }
@@ -544,7 +561,13 @@ Value tandem_str_append(Value *slot, Value add) {
     memcpy(s->data, x->data, xlen);
     memcpy(s->data + xlen, ydata, ylen);
     s->data[need] = 0;
-    if (str_bytes_are_ascii(s->data, need)) s->cap |= STR_ASCII;
+    if (str_bytes_are_ascii(s->data, need)) {
+        s->cap |= STR_ASCII;
+        s->cplen = (uint32_t)need;
+    } else if (x->cplen != STR_CPLEN_UNKNOWN && is_str(add) &&
+               as_str(add)->cplen != STR_CPLEN_UNKNOWN) {
+        s->cplen = x->cplen + as_str(add)->cplen;
+    }
     Value out = ptr_value(s);
     *slot = out;
     return out;
@@ -750,8 +773,11 @@ Value tandem_str_concat(Value a, Value b) {
     memcpy(s->data + x->len, y->data, y->len);
     s->data[len] = 0;
     // Both halves are already known: the concatenation is ASCII exactly when
-    // they both are, so neither is scanned again.
+    // they both are, so neither is scanned again. The same goes for the
+    // code-point count, which is the sum when both halves have one.
     if ((x->cap & STR_ASCII) && (y->cap & STR_ASCII)) s->cap |= STR_ASCII;
+    if (x->cplen != STR_CPLEN_UNKNOWN && y->cplen != STR_CPLEN_UNKNOWN)
+        s->cplen = x->cplen + y->cplen;
     return ptr_value(s);
 }
 
@@ -938,13 +964,20 @@ int tandem_str_char_eq(Value av, double i, Value bv, double j) {
 // they share its two lookups rather than walking the string twice over.
 size_t tandem_str_byte_index(Str *s, double index) { return cp_to_byte(s, index); }
 
+// The number of code points, which is what `length` returns. Counting walks the
+// whole string, and a loop that reads `.length` on every iteration would walk it
+// every time, so the answer is kept in the object once it is known. A literal
+// carries the count its bytes were compiled with and has no capacity word
+// (cap == 0), so it is never written to.
 double tandem_str_cp_len(Str *s) {
+    if (s->cplen != STR_CPLEN_UNKNOWN) return (double)s->cplen;
     if (s->cap & STR_ASCII) return (double)s->len;
     double n = 0;
     for (size_t i = 0; i < s->len;) {
         i += utf8_len_at(s->data, s->len, i);
         n++;
     }
+    if (s->cap) s->cplen = (uint32_t)n;
     return n;
 }
 
@@ -2632,6 +2665,8 @@ void tandem_coro_init(void);
 
 static void check_layout(void) {
     if (offsetof(Str, len) != OFF_STR_LEN || offsetof(Str, data) != OFF_STR_DATA ||
+        offsetof(Str, cap) != OFF_STR_CAP || offsetof(Str, seek) != OFF_STR_SEEK ||
+        offsetof(Str, cplen) != OFF_STR_CPLEN ||
         offsetof(Arr, len) != OFF_ARR_LEN || offsetof(Arr, data) != OFF_ARR_DATA ||
         offsetof(Cell, v) != OFF_CELL_VALUE ||
         offsetof(Fn, cells) != OFF_FN_CELLS ||
