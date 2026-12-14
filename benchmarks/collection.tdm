@@ -1,0 +1,54 @@
+// Collection pipeline over a million elements: map, filter, map to strings,
+// join. That is the shape Shahzain asked for -- a million elements through the
+// standard array methods and then one big string -- and it is the workload that
+// costs an allocation per element in a boxed runtime.
+//
+// Generating the input is excluded from the timing (it is the same work in all
+// three languages and would otherwise hide the pipeline); the pipeline and the
+// join are timed. The result is a length, a sum and a rolling hash of the
+// joined string, which the C and Python twins must reproduce exactly.
+
+fn makeInts(n: number): number[] {
+  let s = 12345;
+  const xs: number[] = [];
+  for (let i = 0; i < n; i++) {
+    s = (s * 16807) % 2147483647;
+    xs.push(s % 1000003);
+  }
+  return xs;
+}
+
+fn hashText(text: string): number {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) {
+    h = (h * 131 + text.charCodeAt(i)) % 4294967296;
+  }
+  return h;
+}
+
+// Pinned small case: the same pipeline over five elements. 2 -> 7, 9 -> 28 and
+// 16 -> 49 survive the filter; 4 -> 13 and 21 -> 64 do not.
+const small = [2, 4, 9, 16, 21].map(x => x * 3 + 1).filter(x => x % 7 === 0);
+assert(small.length === 3 && small[0] === 7 && small[1] === 28 && small[2] === 49,
+       "the small pipeline keeps 7, 28 and 49");
+assert(hashText("abc") === 1677554, "the rolling hash of \"abc\"");
+
+// 50,000 by default: Tandem does not finish a million elements (issue #44),
+// and `make bench` runs this program with its defaults. The suite passes the
+// sizes it wants, and docs/benchmark-results.md records the larger ones.
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 50000;
+const xs = makeInts(N);
+
+const __t0 = Date.now();
+const mapped = xs.map(x => x * 3 + 1);
+const kept = mapped.filter(x => x % 7 === 0);
+const parts = kept.map(x => String(x));
+let joined = parts.join(",");
+const __ms = Date.now() - __t0;
+
+let sum = 0;
+for (let i = 0; i < kept.length; i++) { sum += kept[i]; }
+
+println("collection n=" + N + " kept=" + kept.length + " sum=" + sum +
+        " length=" + joined.length + " hash=" + hashText(joined));
+println("elapsed: " + __ms + " ms");

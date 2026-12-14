@@ -1,0 +1,126 @@
+# Benchmarks: tandem vs C vs Python
+
+`bench-suite.sh` runs the same workload three ways — in Tandem, in C compiled
+with `cc -O2`, and in Python 3 — on identical inputs, and reports wall time.
+The point is a comparison someone else can reproduce and check, not a table
+that flatters Tandem. Nothing here is tuned to lose: the C is the ordinary C
+you would write for the job, and the Python is the ordinary Python.
+
+The older `bench.sh` / `bench-fast.sh` table (Tandem against hand-written C at
+`-O3`) still exists and is unchanged; this suite is the one that answers
+"how does Tandem compare to C and to Python on the same laptop".
+
+## What is measured
+
+Every workload is a separate process. The program takes its size from `argv`, so
+the three languages run the same input, not a similar one. Each program prints a
+result line and then
+
+    elapsed: <ms> ms
+
+`elapsed` is the program's own monotonic clock (`CLOCK_MONOTONIC` in C,
+`time.perf_counter()` in Python, `Date.now()` in Tandem) wrapped around the
+workload and nothing else: input generation, the checksum and the printing are
+outside it. Process start-up is therefore excluded, which matters because
+Python's is ~25 ms and the rest is under 1 ms; including it would measure a
+different question. External wall time around the whole process is in the CSV
+as a sanity check on that claim.
+
+## How the numbers are taken
+
+- **cold** — the first run of that binary after it was built. Its pages are not
+  in the page cache yet and, for Python, the script has not been read yet.
+- **warm** — one discarded run of the same binary, then `--reps` measured runs
+  (default 5). Warm here means the operating system has the executable, the
+  Python source and the shared libraries in the page cache; it does **not** mean
+  a warm JIT, because none of the three has one. For Tandem it also means the
+  binary is already built: the compiler's own throughput is not part of the
+  runtime figure. The build is timed separately by `time make` if you want it.
+- **a measurement that does not finish is recorded as such**, with the time it
+  was given: `collection` in Tandem does not complete at 60,000 elements within
+  30 seconds, and the table says that instead of a timeout dressed up as a
+  number. Every run is capped, so one workload cannot hold the machine.
+- **the headline number is the minimum** of the measured runs. On a box that
+  other work shares, the minimum is the run least disturbed by something else,
+  so it is the closest thing to the workload's own cost. The mean and the median
+  are printed beside it; when they are far from the minimum, the box was busy
+  and the row should be read as a range, not a figure.
+- **load average** is recorded before and after every workload and lands in the
+  CSV. The suite is meant to be run under `flock /tmp/capy-heavy.lock` so no
+  other compile starts mid-measurement.
+- **the result lines are compared** across the three languages. A mismatch
+  fails the suite: these numbers are only interesting if all three programs
+  actually did the same work.
+
+## The workloads
+
+Sizes are chosen so the slowest implementation takes roughly a second, not so
+that any one language looks good. The Levenshtein strings run at 8, 32, 128, 512
+and 2048 characters. A distance at 8 characters is a few microseconds, which no
+timer resolves, so the program takes a `rounds` argument and computes the same
+pair that many times — 4000, 300, 20, 1 and 1 respectively — so that every size
+is about a second of work on the slowest implementation. The repeat count is
+identical in all three languages for a given row, so the comparison stands; the
+2048 case needs no repeats and is the one honest measurement of a long string.
+
+| workload | shape | what it costs |
+|---|---|---|
+| `levenshtein-matrix` | full `(m+1) x (n+1)` DP matrix over two seeded strings | 3 reads + 1 write per cell, plus one row allocation per row; the classic quadratic-memory form |
+| `levenshtein-rows` | two rolling rows instead of the full matrix | 3 reads + 1 write per cell, O(n) memory; same answer as the matrix version |
+| `levenshtein-batch` | 32 pairs of 128 characters, distances summed | the shape a caller with a list of records has: the same row DP, working set in cache between pairs |
+| `nbody` | the five-body solar-system integration, 0.01 day per step | floating point only: `sqrt`, multiplies, struct/class field access in the inner loop |
+| `bintree` | build a balanced binary tree, then sum it recursively | one call frame and one heap node per element; a recursion benchmark that is also an allocation benchmark |
+| `collection` | map, filter, map to strings and join; size on `argv`, 50,000 by default | one boxed value and one heap string per element, plus a join |
+
+`collection` is the million-element string/collection workload the brief asked
+for. Its default is 50,000 elements because Tandem does not finish a million
+(issue #44, and `docs/benchmark-results.md` has the curve); the suite passes the
+sizes it wants, and `--skip collection` leaves the workload out entirely. `nbody` stands in for the floating-point shapes (nbody rather than
+spectral-norm because spectral-norm is dominated by one tight `sqrt` loop, which
+says less about a language; nbody keeps the split between loop arithmetic and
+field access). `bintree` is the recursion shape; `fib` already exists in the old
+benchmark and would only repeat it.
+
+### Inputs
+
+Every input is generated from a Park–Miller LCG in all three languages, with the
+same multiplier, modulus and seed, so the strings and numbers are identical
+byte for byte:
+
+    s = (s * 16807) % 2147483647        from s = 12345
+
+The Levenshtein strings take one character per step from `ACGT` using the top
+two bits of the state. Each program asserts the distances of a fixed set of
+pairs (`kitten`/`sitting` = 3, a seeded 64-character pair = 36, a string against
+itself = 0) before the timed run, so a benchmark that computes the wrong thing
+fails instead of timing it.
+
+### What the assertions cover
+
+| workload | asserted |
+|---|---|
+| `levenshtein-matrix`, `levenshtein-rows` | five pinned distances, including a seeded 64-character pair |
+| `nbody` | the starting energy of the solar system is −0.169075164 |
+| `bintree` | a depth-4 tree sums to 186; the empty tree to 0 |
+| `collection` | the small pipeline keeps 7, 28 and 49; the rolling hash of `"abc"` is 1677554 |
+
+The full-size result lines are compared across the three languages by the
+runner, which is the check that the big inputs agree.
+
+## Running it
+
+    make                                  # the compiler
+    flock -w 300 /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh
+    flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --reps 9 --only levenshtein
+    flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --skip collection
+
+Results land in `benchmarks/results/<timestamp>.csv` and `.md`. The CSV has one
+row per (workload, size, language) with cold, min, median, mean, reps and the
+load average either side; the Markdown file is the table below.
+
+## Reading the table
+
+`tandem/C` and `tandem/Python` are ratios of the minima: 1.0x is parity, 4.0x
+means Tandem took four times as long. A row where Tandem is slower than both is
+a fact about the runtime and is reported as found; the reasons the current
+build shows are collected at the bottom of `docs/benchmark-results.md`.

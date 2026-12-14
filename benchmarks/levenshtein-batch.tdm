@@ -1,0 +1,66 @@
+// A batch of Levenshtein distances: many pairs of a fixed length, summed.
+//
+//   levenshtein-batch [length] [pairs]
+//
+// This is the shape a caller actually has when it is deduplicating or matching
+// records -- a list of pairs rather than one long string -- and it keeps the
+// working set in cache between pairs, so it measures the inner loop rather than
+// memory traffic. Two rolling rows are used, which is what you write for a
+// batch, since allocating a full matrix per pair would dominate.
+
+const SEED_A = 12345;
+const SEED_B = 777;
+
+fn makeString(n: number, seed: number): string {
+  let s = seed;
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    s = (s * 16807) % 2147483647;
+    out += "ACGT"[(s >>> 29) % 4];
+  }
+  return out;
+}
+
+fn distanceRows(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  let prev: number[] = [];
+  let cur: number[] = [];
+  for (let j = 0; j <= n; j++) { prev.push(j); cur.push(0); }
+  let best: number;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      if (prev[j] + 1 < best) { best = prev[j] + 1; }
+      if (cur[j - 1] + 1 < best) { best = cur[j - 1] + 1; }
+      cur[j] = best;
+    }
+    const swap = prev;
+    prev = cur;
+    cur = swap;
+  }
+  return prev[n];
+}
+
+assert(distanceRows("kitten", "sitting") === 3, "kitten/sitting must be 3");
+assert(distanceRows(makeString(64, SEED_A), makeString(64, SEED_B)) === 36,
+       "seeded 64-character pair must be 36");
+
+const len = argv.length > 0 ? parseInt(argv[0], 10) : 128;
+const pairs = argv.length > 1 ? parseInt(argv[1], 10) : 32;
+
+const as: string[] = [];
+const bs: string[] = [];
+for (let i = 0; i < pairs; i++) {
+  as.push(makeString(len, SEED_A + i * 7919));
+  bs.push(makeString(len, SEED_B + i * 104729));
+}
+
+const __t0 = Date.now();
+let total = 0;
+for (let i = 0; i < pairs; i++) { total += distanceRows(as[i], bs[i]); }
+const __ms = Date.now() - __t0;
+
+println("levenshtein-batch len=" + len + " pairs=" + pairs + " total=" + total);
+println("elapsed: " + __ms + " ms");

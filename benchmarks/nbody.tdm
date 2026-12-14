@@ -1,0 +1,133 @@
+// N-body: the classic five-body solar-system integration (the "nbody" shape
+// from the benchmarks game), one step per iteration, energy recomputed at the
+// end. Floating point only; the arithmetic order is the reference order so the
+// C and Python twins produce the same energy.
+//
+// The program prints the energy scaled by 1e9 and rounded to an integer: that
+// is a real check on the result (a wrong sign or a missing body moves it) while
+// staying clear of the last-bit differences between two compilers' double
+// arithmetic.
+//
+// The literals are written in plain decimal because this lexer has no exponent
+// form; they are the shortest decimals that round-trip to the reference doubles.
+
+const PI = 3.141592653589793;
+const SOLAR_MASS = 4 * PI * PI;
+const DAYS_PER_YEAR = 365.24;
+
+class Body {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  mass: number;
+  constructor(x: number, y: number, z: number,
+              vx: number, vy: number, vz: number, mass: number) {
+    this.x = x; this.y = y; this.z = z;
+    this.vx = vx; this.vy = vy; this.vz = vz;
+    this.mass = mass;
+  }
+}
+
+fn solarSystem(): Body[] {
+  const bodies: Body[] = [];
+  bodies.push(new Body(0, 0, 0, 0, 0, 0, SOLAR_MASS));
+  bodies.push(new Body(4.841431442464721, -1.1603200440274284,
+                       -0.10362204447112311,
+                       0.001660076642744037 * DAYS_PER_YEAR,
+                       0.007699011184197404 * DAYS_PER_YEAR,
+                       -0.0000690460016972063 * DAYS_PER_YEAR,
+                       0.0009547919384243266 * SOLAR_MASS));
+  bodies.push(new Body(8.34336671824458, 4.124798564124305,
+                       -0.4035234171143214,
+                       -0.002767425107268624 * DAYS_PER_YEAR,
+                       0.004998528012349172 * DAYS_PER_YEAR,
+                       0.000023041729757376393 * DAYS_PER_YEAR,
+                       0.0002858859806661308 * SOLAR_MASS));
+  bodies.push(new Body(12.894369562139131, -15.111151401698631,
+                       -0.22330757889265573,
+                       0.002964601375647616 * DAYS_PER_YEAR,
+                       0.0023784717395948095 * DAYS_PER_YEAR,
+                       -0.000029658956854023756 * DAYS_PER_YEAR,
+                       0.00004366244043351563 * SOLAR_MASS));
+  bodies.push(new Body(15.379697114850917, -25.919314609987964,
+                       0.17925877295037118,
+                       0.0026806777249038932 * DAYS_PER_YEAR,
+                       0.001628241700382423 * DAYS_PER_YEAR,
+                       -0.00009515922545197159 * DAYS_PER_YEAR,
+                       0.000051513890204661145 * SOLAR_MASS));
+
+  let px = 0.0;
+  let py = 0.0;
+  let pz = 0.0;
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+    px += b.vx * b.mass;
+    py += b.vy * b.mass;
+    pz += b.vz * b.mass;
+  }
+  bodies[0].vx = -px / SOLAR_MASS;
+  bodies[0].vy = -py / SOLAR_MASS;
+  bodies[0].vz = -pz / SOLAR_MASS;
+  return bodies;
+}
+
+fn advance(bodies: Body[], dt: number): void {
+  const n = bodies.length;
+  for (let i = 0; i < n; i++) {
+    const b = bodies[i];
+    for (let j = i + 1; j < n; j++) {
+      const b2 = bodies[j];
+      const dx = b.x - b2.x;
+      const dy = b.y - b2.y;
+      const dz = b.z - b2.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      const mag = dt / (d2 * Math.sqrt(d2));
+      b.vx -= dx * b2.mass * mag;
+      b.vy -= dy * b2.mass * mag;
+      b.vz -= dz * b2.mass * mag;
+      b2.vx += dx * b.mass * mag;
+      b2.vy += dy * b.mass * mag;
+      b2.vz += dz * b.mass * mag;
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const b = bodies[i];
+    b.x += dt * b.vx;
+    b.y += dt * b.vy;
+    b.z += dt * b.vz;
+  }
+}
+
+fn energy(bodies: Body[]): number {
+  const n = bodies.length;
+  let e = 0.0;
+  for (let i = 0; i < n; i++) {
+    const b = bodies[i];
+    e += 0.5 * b.mass * (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz);
+    for (let j = i + 1; j < n; j++) {
+      const b2 = bodies[j];
+      const dx = b.x - b2.x;
+      const dy = b.y - b2.y;
+      const dz = b.z - b2.z;
+      e -= b.mass * b2.mass / Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+  }
+  return e;
+}
+
+const bodies = solarSystem();
+assert(Math.round(energy(bodies) * 1000000000) === -169075164,
+       "the starting solar-system energy is -0.169075164");
+
+const steps = argv.length > 0 ? parseInt(argv[0], 10) : 2000000;
+
+const __t0 = Date.now();
+for (let i = 0; i < steps; i++) { advance(bodies, 0.01); }
+const __ms = Date.now() - __t0;
+
+println("nbody steps=" + steps + " energy1e9=" +
+        Math.round(energy(bodies) * 1000000000));
+println("elapsed: " + __ms + " ms");

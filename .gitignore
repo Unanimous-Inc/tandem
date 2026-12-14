@@ -2,3 +2,4 @@ bin/
 *.o
 *.d
 *.ll
+benchmarks/results/

@@ -1,0 +1,63 @@
+// Levenshtein edit distance with two rolling rows instead of the full matrix:
+// O(n) memory and 3 reads + 1 write per cell, against the matrix version's one
+// row allocation per row. Same inputs, same asserts, same output shape.
+//
+//   levenshtein-rows [length] [rounds]
+
+const SEED_A = 12345;
+const SEED_B = 777;
+
+fn makeString(n: number, seed: number): string {
+  let s = seed;
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    s = (s * 16807) % 2147483647;
+    out += "ACGT"[(s >>> 29) % 4];
+  }
+  return out;
+}
+
+fn distanceRows(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  let prev: number[] = [];
+  let cur: number[] = [];
+  for (let j = 0; j <= n; j++) { prev.push(j); cur.push(0); }
+  let best: number;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      if (prev[j] + 1 < best) { best = prev[j] + 1; }
+      if (cur[j - 1] + 1 < best) { best = cur[j - 1] + 1; }
+      cur[j] = best;
+    }
+    const swap = prev;
+    prev = cur;
+    cur = swap;
+  }
+  return prev[n];
+}
+
+assert(distanceRows("kitten", "sitting") === 3, "kitten/sitting must be 3");
+assert(distanceRows("book", "back") === 2, "book/back must be 2");
+assert(distanceRows("", "") === 0, "two empty strings must be 0");
+assert(distanceRows("", "abc") === 3, "empty against three characters must be 3");
+assert(distanceRows(makeString(64, SEED_A), makeString(64, SEED_B)) === 36,
+       "seeded 64-character pair must be 36");
+assert(distanceRows(makeString(64, SEED_A), makeString(64, SEED_A)) === 0,
+       "a string against itself must be 0");
+
+const n = argv.length > 0 ? parseInt(argv[0], 10) : 1024;
+const rounds = argv.length > 1 ? parseInt(argv[1], 10) : 1;
+const a = makeString(n, SEED_A);
+const b = makeString(n, SEED_B);
+
+const __t0 = Date.now();
+let total = 0;
+for (let r = 0; r < rounds; r++) { total += distanceRows(a, b); }
+const __ms = Date.now() - __t0;
+
+println("levenshtein-rows n=" + n + " rounds=" + rounds +
+        " distance=" + (total / rounds) + " total=" + total);
+println("elapsed: " + __ms + " ms");

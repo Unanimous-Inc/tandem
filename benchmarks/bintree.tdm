@@ -1,0 +1,45 @@
+// A recursive tree walk: build a perfectly balanced binary tree of the given
+// depth, then sum it recursively. Exercises call frames and one heap node per
+// element together, which is the usual shape of a tree walk and the shape that
+// shows what a call and an allocation cost in each language.
+//
+// check() is recursive on purpose; a loop would not measure what this
+// benchmark is for.
+
+class TreeNode {
+  item: number;
+  left: TreeNode | null;
+  right: TreeNode | null;
+  constructor(item: number, left: TreeNode | null, right: TreeNode | null) {
+    this.item = item;
+    this.left = left;
+    this.right = right;
+  }
+}
+
+fn bottomUp(depth: number, item: number): TreeNode {
+  if (depth === 0) { return new TreeNode(item, null, null); }
+  return new TreeNode(item, bottomUp(depth - 1, 2 * item - 1), bottomUp(depth - 1, 2 * item));
+}
+
+fn check(t: TreeNode | null): number {
+  if (t === null) { return 0; }
+  return t.item + check(t.left) + check(t.right);
+}
+
+// depth 4: 31 nodes; pinned so a wrong walk fails.
+assert(check(bottomUp(4, 1)) === 186, "depth-4 tree sums to 186");
+assert(check(null) === 0, "an empty tree sums to 0");
+
+const depth = argv.length > 0 ? parseInt(argv[0], 10) : 16;
+const rounds = argv.length > 1 ? parseInt(argv[1], 10) : 8;
+
+const __t0 = Date.now();
+let total = 0;
+for (let r = 0; r < rounds; r++) {
+  total += check(bottomUp(depth, r));
+}
+const __ms = Date.now() - __t0;
+
+println("bintree depth=" + depth + " rounds=" + rounds + " checksum=" + total);
+println("elapsed: " + __ms + " ms");
