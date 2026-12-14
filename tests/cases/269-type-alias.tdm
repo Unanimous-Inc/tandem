@@ -1,0 +1,33 @@
+// A `type` alias names an annotation and nothing else: it is erased, so an
+// alias of a union, of a function type, of a generic and of a class all work
+// as parameters, as return types and as variable types.
+//! stdout: ^n=3 abc 12 x Point$
+
+class Point { x: number = 1; }
+
+type Id = string | number;
+type Handler = (n: number) => string;
+type Pair<T> = [T, T];
+type Spot = Point;
+
+fn make(a: number, b: number): Pair<number> {
+  const out: Pair<number> = [a, b];
+  return out;
+}
+
+fn describe(x: Id): Id { return x; }
+
+const id: Id = "abc";
+const h: Handler = n => "n=" + String(n);
+const p: Pair<number> = make(1, 2);
+const q: Spot = new Point();
+
+const parts: string[] = [
+  h(3),
+  String(id),
+  String(p[0]) + String(p[1]),
+  String(describe("x")),
+  q === q ? "Point" : "?",
+];
+
+println(parts.join(" "));

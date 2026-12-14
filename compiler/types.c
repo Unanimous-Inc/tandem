@@ -911,6 +911,9 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
     if (ann->kind == ANN_PRIM) return prim_matches(ty, ann->as.prim) == MATCH_YES;
     // A type parameter has no runtime representation: nothing to check.
     if (ann->kind == ANN_NAMED && ann->as.named.tparam) return true;
+    // An alias is exactly what it names.
+    if (ann->kind == ANN_NAMED && ann->as.named.aliasTy)
+        return ty_is_subtype(ty, ann->as.named.aliasTy);
     if (ty->k == TY_UNKNOWN) return false;
     if (ty->k == TY_NEVER) return true;
     if (ty->k == TY_UNION) {
@@ -1146,6 +1149,11 @@ int ann_table_intern(AnnTable *t, TypeAnn *ann) {
         return -1;
     // Type parameters are erased: there is nothing to check at run time.
     if (ann->kind == ANN_NAMED && ann->as.named.tparam) return -1;
+    // A `type` alias interns as what it names, so a run-time check through an
+    // alias is the check that was written out.
+    if (ann->kind == ANN_NAMED && ann->as.named.alias &&
+        ann->as.named.targs.len == 0)
+        return ann_table_intern(t, ann->as.named.alias->ann);
     char *key = ann_to_string(ann);
     int hit = strmap_get(&t->index, key);
     if (hit >= 0) return hit;

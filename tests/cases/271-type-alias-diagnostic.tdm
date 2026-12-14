@@ -1,0 +1,9 @@
+//! expect: 271-type-alias-diagnostic\.tdm:7:1: Type error: 'id' expects Id but got boolean
+// A diagnostic names the alias, not what it expands to: the message quotes the
+// word the program wrote.
+
+type Id = string | number;
+
+const ok: Id = 7;
+const id: Id = true;
+println(String(ok) + String(id));

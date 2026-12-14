@@ -69,6 +69,7 @@ static void resolve_expr(Resolver *R, Node *e, Scope *scope, bool is_callee);
 static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope);
 static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope);
 static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope);
+static void resolve_alias(Resolver *R, TypeAlias *alias);
 
 static Sym *sym_new(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
                     int declIdx, Scope *scope) {
@@ -1379,12 +1380,48 @@ static void resolve_expr(Resolver *R, Node *e, Scope *scope, bool is_callee) {
     DEPTH_LEAVE();
 }
 
+// A `type` alias is resolved on first use, and its own body may name another
+// alias (or, by mistake, itself).
+static void resolve_alias(Resolver *R, TypeAlias *alias) {
+    if (alias->resolved) return;
+    if (alias->resolving)
+        compile_error(alias->line, alias->col, "Type alias '%s' refers to itself",
+                      alias->name);
+    alias->resolving = true;
+    Module *saved = R->mod;
+    const char *saved_file = g_err_file;
+    R->mod = alias->mod;
+    g_err_file = alias->mod->path;
+    resolve_ann(R, alias->ann, alias->scope);
+    R->mod = saved;
+    g_err_file = saved_file;
+    alias->resolving = false;
+    alias->resolved = true;
+    alias->ty = ann_to_ty(alias->ann);
+}
+
 static void resolve_all(Resolver *R) {
     Program *prog = R->prog;
     prog->root = scope_new(NULL, NULL, SCOPE_GLOBAL);
     declare_builtins(R, prog->root);
     for (int i = 0; i < prog->modules.len; i++) declare_module(R, prog->modules.data[i]);
     for (int i = 0; i < prog->modules.len; i++) link_module(R, prog->modules.data[i]);
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        R->mod = m;
+        for (int j = 0; j < m->aliases.len; j++) {
+            TypeAlias *alias = m->aliases.data[j];
+            Sym *s = sym_add(R, alias->name, SYM_ALIAS, NULL, -1, m->scope,
+                             alias->line, alias->col);
+            s->alias = alias;
+            s->isConst = true;
+            s->ty = T_unknown;
+        }
+    }
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->aliases.len; j++) resolve_alias(R, m->aliases.data[j]);
+    }
     for (int i = 0; i < prog->modules.len; i++) {
         Module *m = prog->modules.data[i];
         ExportEntryVec out = {NULL, 0, 0};

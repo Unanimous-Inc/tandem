@@ -14,6 +14,8 @@ typedef struct Node Node;
 typedef struct FnNode FnNode;
 typedef struct ClassDecl ClassDecl;
 typedef struct ClassField ClassField;
+typedef struct EnumDecl EnumDecl;
+typedef struct TypeAlias TypeAlias;
 typedef struct IfaceDecl IfaceDecl;
 typedef struct IfaceMember IfaceMember;
 typedef struct Sym Sym;
@@ -45,6 +47,7 @@ VEC_DECL(IntVec, int);
 VEC_DECL(TypeParamVec, TypeParam *);
 VEC_DECL(TypeAnnVec, TypeAnn *);
 VEC_DECL(TypeAnnVecVec, TypeAnnVec);
+VEC_DECL(AliasVec, TypeAlias *);
 VEC_DECL(TyVecVec, TyVec);
 
 // ---- static types --------------------------------------------------------
@@ -191,6 +194,9 @@ struct TypeAnn {
             TypeParam *tparam; // a generic type parameter, when it names one
             bool record;       // the builtin `Record<K, V>`
             TypeAnnVec targs;  // type arguments of a generic class/interface
+            // A `type` alias: what it expands to, after generic substitution.
+            Ty *aliasTy;
+            TypeAlias *alias;
         } named;
     } as;
 };
@@ -273,6 +279,7 @@ typedef enum {
     SYM_CLASS,
     SYM_INTERFACE,
     SYM_MODULE,
+    SYM_ALIAS, // a `type` declaration: a compile-time name, no run-time value
     SYM_THIS, // the receiver of a class member function, when a closure captures it
 } SymKind;
 
@@ -314,6 +321,7 @@ struct Sym {
     Ty *retTy;
     ClassDecl *cls;
     IfaceDecl *iface;
+    TypeAlias *alias; // for SYM_ALIAS
     Module *module; // for SYM_MODULE: the namespace it names
 };
 
@@ -451,6 +459,35 @@ struct ClassDecl {
     bool emitted; // the class object has been created by generated code
 };
 
+// An enum declaration. The members are numbers; generated code also stores
+// the reverse table (value to name) in the same object, so `String(c)` on an
+// enum value and `Color[5]` both reach the name.
+struct EnumDecl {
+    char *name;
+    StrVec members; // member names, in declaration order
+    IntVec values;  // their numeric values, parallel to members
+    int line;
+    int col;
+    Sym *sym;    // the const that holds the runtime table
+    Ty *ty;      // cached TY_ENUM
+    Module *mod;
+};
+
+// `type Id = string | number;` — a name for an annotation. It is erased: using
+// the alias is exactly using what it names, and a diagnostic keeps the name.
+struct TypeAlias {
+    char *name;
+    TypeParamVec tparams;
+    TypeAnn *ann;
+    Scope *scope; // where it was declared, for resolving its body
+    int line;
+    int col;
+    Module *mod;
+    Ty *ty;          // the resolved annotation, without type arguments
+    bool resolving;  // guards a recursive alias
+    bool resolved;
+};
+
 struct IfaceMember {
     char *name;
     bool isMethod;
@@ -484,6 +521,7 @@ typedef enum {
     N_FN_DECL,
     N_CLASS_DECL,
     N_IFACE_DECL,
+    N_TYPE_ALIAS,
     N_IF,
     N_WHILE,
     N_DO_WHILE,
@@ -618,6 +656,10 @@ struct Node {
             IfaceDecl *iface;
             bool exported;
         } ifaceDecl;
+        struct {
+            TypeAlias *alias;
+            bool exported;
+        } typeAlias;
         struct {
             Node *cond;
             Node *then;
@@ -888,6 +930,7 @@ struct Module {
     ImportVec imports;
     ExportVec exports;
     ExportEntryVec nsExports; // the flattened namespace object contents
+    AliasVec aliases;         // `type` declarations, in source order
     Sym *defaultSym;
     Scope *scope;
     int id;
