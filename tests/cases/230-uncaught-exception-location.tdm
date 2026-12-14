@@ -1,4 +1,4 @@
-//! expect: 228-uncaught-exception-location\.tdm:5:3: Uncaught exception: 'boom'
+//! expect: 230-uncaught-exception-location\.tdm:5:3: Uncaught exception: 'boom'
 // An uncaught exception names the file, line and column of the statement that
 // threw, in the same "<file>:<line>:<col>: " form the compiler uses.
 fn fail(): void {
