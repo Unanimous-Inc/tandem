@@ -2360,9 +2360,40 @@ static int response_status(Value res) {
     return is_str(res) ? 200 : (res == V_UNDEF || res == V_NULL ? 204 : 200);
 }
 
+// A body at least this large is worth the gzip frame: below it the header
+// overhead and the CPU outweigh the saving.
+#define GZIP_MIN_BODY 1024u
+
+// Whether the request's Accept-Encoding admits gzip. `gzip;q=0` is a refusal;
+// a bare `*` is not taken as consent, since the runtime only speaks gzip.
+static bool accepts_gzip(Value headers) {
+    const char *ae = objmap_string(headers, "accept-encoding");
+    if (!ae) return false;
+    for (const char *p = ae; *p;) {
+        while (*p == ' ' || *p == '\t' || *p == ',') p++;
+        if (!*p) break;
+        const char *end = p;
+        while (*end && *end != ',') end++;
+        if ((size_t)(end - p) >= 4 && strncasecmp(p, "gzip", 4) == 0 &&
+            (end - p == 4 || p[4] == ';' || p[4] == ' ' || p[4] == '\t')) {
+            bool refused = false;
+            for (const char *q = p + 4; q + 1 < end; q++) {
+                if ((q[0] == 'q' || q[0] == 'Q') && q[1] == '=') {
+                    refused = strtod(q + 2, NULL) <= 0.0;
+                    break;
+                }
+            }
+            if (!refused) return true;
+        }
+        p = end;
+    }
+    return false;
+}
+
 // Writes the handler's return value as a response. A string is a 200 with a
 // text body; an object may carry status, headers and body.
-static Value write_response(Conn *conn, Value res, const char *method) {
+static Value write_response(Conn *conn, Value res, Value req) {
+    const char *method = objmap_string(req, "method");
     int status = response_status(res);
     Value headers = V_UNDEF;
     Value body = V_UNDEF;
@@ -2378,21 +2409,50 @@ static Value write_response(Conn *conn, Value res, const char *method) {
     Value text = tandem_str_from_value(body);
     Str *s = as_str(text);
 
+    // Compress a large body for a client that accepts gzip, unless the handler
+    // already named an encoding and asked for its own bytes. A body that does
+    // not shrink is sent as it is.
+    unsigned char *gz = NULL;
+    size_t gz_len = 0;
+    bool gzipped = false;
+    bool no_body = strcmp(method, "HEAD") == 0 || status == 204 || status == 304;
+    Value req_headers = (is_objmap(req) && tandem_objmap_has(req, "headers"))
+                            ? tandem_objmap_get(req, "headers", 0, 0)
+                            : V_UNDEF;
+    if (!no_body && s->len >= GZIP_MIN_BODY &&
+        !header_has(headers, "content-encoding") &&
+        accepts_gzip(req_headers) &&
+        tandem_gzip_deflate((const unsigned char *)s->data, s->len, &gz, &gz_len) &&
+        gz_len < s->len)
+        gzipped = true;
+    else if (gz) {
+        free(gz);
+        gz = NULL;
+    }
+
     Buf out;
     buf_init(&out);
     buf_printf(&out, "HTTP/1.1 %d %s\r\n", status, status_text(status));
     if (!header_has(headers, "content-type") && s->len > 0)
         buf_str(&out, "Content-Type: text/plain; charset=utf-8\r\n");
+    if (gzipped) {
+        buf_str(&out, "Content-Encoding: gzip\r\n");
+        if (!header_has(headers, "vary")) buf_str(&out, "Vary: Accept-Encoding\r\n");
+    }
     write_headers(&out, headers, false);
     // HEAD keeps the length of the body it would have sent; 204 and 304 have
     // no body and no length.
     if (status != 204 && status != 304)
-        buf_printf(&out, "Content-Length: %u\r\n", s->len);
+        buf_printf(&out, "Content-Length: %u\r\n",
+                   gzipped ? (unsigned)gz_len : s->len);
     buf_str(&out, "Connection: close\r\n\r\n");
-    bool no_body = strcmp(method, "HEAD") == 0 || status == 204 || status == 304;
-    if (!no_body) buf_add(&out, s->data, s->len);
+    if (!no_body) {
+        if (gzipped) buf_add(&out, (const char *)gz, gz_len);
+        else buf_add(&out, s->data, s->len);
+    }
     conn_write_all(conn, out.data ? out.data : "", out.len);
     buf_free(&out);
+    free(gz);
 
     Value reply = tandem_objmap_new();
     tandem_objmap_set(reply, "status", from_double((double)status));
@@ -2435,7 +2495,7 @@ static Value http_serve_once(int listen_fd, Value handler, const char *cert,
         conn_close(&conn);
         return V_UNDEF;
     }
-    Value reply = write_response(&conn, res, objmap_string(req, "method"));
+    Value reply = write_response(&conn, res, req);
     conn_close(&conn);
     return reply;
 }

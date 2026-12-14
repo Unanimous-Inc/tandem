@@ -1694,6 +1694,10 @@ static const MethodName base64_methods[] = {
     {NULL, 0},
 };
 
+static const MethodName gzip_methods[] = {
+    {"compress", M_GZIP_COMPRESS}, {"decompress", M_GZIP_DECOMPRESS}, {NULL, 0},
+};
+
 static const MethodName crypto_methods[] = {
     {"md5", M_CRYPTO_MD5}, {"sha1", M_CRYPTO_SHA1}, {"sha256", M_CRYPTO_SHA256},
     {"sha512", M_CRYPTO_SHA512}, {"hash", M_CRYPTO_HASH}, {"hmac", M_CRYPTO_HMAC},
@@ -1919,6 +1923,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_DATE) return lookup(date_methods, name);
     if (recv == HOST_PROMISE) return lookup(promise_methods, name);
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
+    if (recv == HOST_GZIP) return lookup(gzip_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
     if (recv == HOST_MEMORY) return lookup(memory_methods, name);
     if (recv == HOST_NET) return lookup(net_methods, name);

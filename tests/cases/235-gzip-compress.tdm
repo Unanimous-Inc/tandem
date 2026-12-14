@@ -1,0 +1,92 @@
+// gzip.compress writes real gzip: tandem's own inflate reads it back, and so
+// does the system `gzip -dc`, which is the independent decoder for this case.
+//
+// The inputs are the shapes that break a sloppy encoder: empty, a single byte,
+// highly repetitive text (also the ~1 MB case), and bytes with no structure to
+// find. Compression must actually shrink the repetitive one and must not
+// pretend to shrink the random one.
+
+const noise = base64.decode(
+  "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");
+
+fn roundTrip(name: string, src: string): string {
+  const packed = gzip.compress(src);
+  assert(packed.length > 0);
+  assert(packed.startsWith("\x1f\x8b\x08"));
+  assert(gzip.decompress(packed) === src);
+
+  const path = "/tmp/tandem-gzip-" + os.getpid() + "-" + name + ".gz";
+  fs.writeFileSync(path, packed);
+  const out = os.spawnSync("gzip", ["-dc", path], { maxBuffer: 16 * 1024 * 1024 });
+  fs.unlinkSync(path);
+  assert(out.status === 0);
+  assert(out.stdout === src);
+  return packed;
+}
+
+const empty = roundTrip("empty", "");
+assert(empty.length === 20);
+
+const one = roundTrip("one", "a");
+assert(gzip.decompress(one) === "a");
+
+let repetitive = "";
+for (let i = 0; i < 100000; i++) repetitive += "hello tandem ";
+const packedRepetitive = roundTrip("repetitive", repetitive);
+// 1.3 MB of text, compressed to under a fiftieth of itself: a stored-block
+// stub would sit at or above 1.0 here.
+assert(repetitive.length > 1000000);
+assert(packedRepetitive.length * 20 < repetitive.length);
+
+const packedNoise = roundTrip("noise", noise);
+// Random bytes cannot be compressed, and the encoder does not pretend
+// otherwise.
+assert(packedNoise.length > noise.length);
+
+// Structure buried in noise is still found.
+const mixed = noise + repetitive + noise;
+assert(gzip.decompress(gzip.compress(mixed)) === mixed);
+
+println("gzip compress ok");

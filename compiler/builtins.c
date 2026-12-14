@@ -242,6 +242,9 @@ enum {
     M_ENV_GET, M_ENV_HAS, M_ENV_ALL,
     M_ARR_FROM = 280,
 
+    // host: gzip 500..503; must match runtime/tandem.h
+    M_GZIP_COMPRESS = 500, M_GZIP_DECOMPRESS,
+
     // host: os 300..399; must match runtime/tandem.h
     M_OS_MIN = 300,
     M_OS_GETPID = 300, M_OS_GETPPID, M_OS_GETPGRP, M_OS_GETPGID, M_OS_SETPGID,
@@ -476,6 +479,13 @@ static const MethodInfo BASE64_METHODS[] = {
     {"decode", M_BASE64_DECODE, FAM_HOST, ret_string, false},
     {"encodeUrl", M_BASE64_ENCODE_URL, FAM_HOST, ret_string, false},
     {"decodeUrl", M_BASE64_DECODE_URL, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// gzip: the container the runtime already reads, now written too.
+static const MethodInfo GZIP_METHODS[] = {
+    {"compress", M_GZIP_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_GZIP_DECOMPRESS, FAM_HOST, ret_string, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -877,6 +887,7 @@ static const HostInfo HOSTS[] = {
     {"Promise", HOST_PROMISE, PROMISE_METHODS, NULL, false},
     {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS, false},
     {"base64", HOST_BASE64, BASE64_METHODS, NULL, false},
+    {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"net", HOST_NET, NET_METHODS, NULL, false},
@@ -897,7 +908,7 @@ static const HostInfo HOSTS[] = {
 static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS, DATE_METHODS,
-    PROMISE_METHODS, BASE64_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
+    PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, OS_METHODS,
     OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
 };

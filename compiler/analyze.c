@@ -108,7 +108,8 @@ static void declare_builtins(Resolver *R, Scope *root) {
         s->isConst = true;
     }
     static const char *const HOST_NAMES[] = {"Math", "JSON", "Date", "Promise",
-                                             "terminal", "base64", "crypto",
+                                             "terminal", "base64", "gzip",
+                                             "crypto",
                                              "memory", "net", "http", "ws",
                                              "h2", "fs", "os", "Object", "Array",
                                              "env", "argv", "Map", "Set", NULL};

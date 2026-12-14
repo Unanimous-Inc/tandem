@@ -1,0 +1,51 @@
+// The built-in server compresses a large body for a client that accepts gzip:
+// the bytes on the wire are gzip, and both an independent decoder and the
+// runtime's own inflate recover the body exactly. Small bodies and clients
+// without gzip keep the plain bytes.
+
+const big = "tandem http gzip " + "abc123 ".repeat(500);
+const srv = http.listen(0);
+const port = net.localPort(srv);
+const url = "http://127.0.0.1:" + port + "/big";
+
+async fn serve(): void {
+  for (let i = 0; i < 4; i++) {
+    http.serveOnce(srv, (req) => (req.path === "/small" ? "tiny" : big));
+  }
+}
+
+const task = serve();
+
+// Straight off the wire: a gzip body the runtime's inflate and `gzip -dc`
+// both read back to the handler's text.
+// Ask for gzip on the wire but keep the client from inflating it.
+const raw = http.get(url, { "accept-encoding": "gzip" }, { gzip: false });
+assert(raw.headers["content-encoding"] === "gzip");
+assert(raw.body.startsWith("\x1f\x8b\x08"));
+assert(raw.body.length < big.length);
+assert(gzip.decompress(raw.body) === big);
+
+const path = "/tmp/tandem-http-gzip-" + os.getpid() + ".gz";
+fs.writeFileSync(path, raw.body);
+const out = os.spawnSync("gzip", ["-dc", path], { maxBuffer: 4 * 1024 * 1024 });
+fs.unlinkSync(path);
+assert(out.status === 0);
+assert(out.stdout === big);
+
+// The client asks for gzip by default and inflates what the server sent.
+const auto = http.get(url);
+assert(auto.body === big);
+
+// A client that does not accept gzip gets the plain body.
+const plain = http.get(url, { "accept-encoding": "identity" }, { gzip: false });
+assert(plain.headers["content-encoding"] === undefined);
+assert(plain.body === big);
+
+// Below the threshold the body is not compressed.
+const small = http.get("http://127.0.0.1:" + port + "/small", undefined, { gzip: false });
+assert(small.headers["content-encoding"] === undefined);
+assert(small.body === "tiny");
+
+await task;
+net.close(srv);
+println("http gzip ok");

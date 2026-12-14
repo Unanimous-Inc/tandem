@@ -172,8 +172,8 @@ accident: the compiler writes into runtime object layouts directly, and
 
 It is also why the project implements what it can itself. SHA-256, SHA-1,
 SHA-512, MD5, HMAC, PBKDF2 and AES-256-GCM live in `runtime/crypto.c` with no
-external library. gzip/DEFLATE decompression lives in `runtime/gzip.c` with no
-zlib. Unicode property and grapheme tables are generated from the Unicode
+external library. gzip/DEFLATE compression and decompression live in
+`runtime/gzip.c` with no zlib. Unicode property and grapheme tables are generated from the Unicode
 database by `tools/gen_unicode.py`; HPACK tables by `tools/gen_hpack.py`.
 TLS is the one place where the machine's OpenSSL is used -- loaded with
 `dlopen` at first `https://` request, so a machine without it still builds and
@@ -966,7 +966,7 @@ instead of a C stack overflow.
 | `runtime/objects.c` | 570 | Classes, instances and dynamic member access. |
 | `runtime/crypto.c` | 2,068 | SHA-1/256/512, MD5, HMAC, PBKDF2, AES-256-GCM. Self-contained C11; also builds alone as a self-test against published vectors. |
 | `runtime/net.c` | 4,103 | TCP/UDP sockets, the HTTP client and server, TLS (dlopen'd OpenSSL), HTTP/2 + HPACK, WebSockets. |
-| `runtime/gzip.c` | 321 | gzip/DEFLATE inflation (RFC 1951/1952), no zlib. |
+| `runtime/gzip.c` | 539 | gzip/DEFLATE deflation and inflation (RFC 1951/1952), no zlib. |
 | `runtime/pool.c` | 544 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
 | `runtime/fs.c` | 2,565 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
 | `runtime/regex.c` | 1,451 | Regular expression literals: a backtracking matcher (groups, named backrefs, lookaround, Unicode properties) and the regexp methods. |

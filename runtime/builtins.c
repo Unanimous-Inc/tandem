@@ -1513,6 +1513,28 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return r;
         }
 
+        // gzip
+        case M_GZIP_COMPRESS: {
+            Str *s = str_arg(a0);
+            unsigned char *out = NULL;
+            size_t n = 0;
+            if (!tandem_gzip_deflate((const unsigned char *)s->data, s->len, &out, &n))
+                tandem_panic("gzip.compress failed", 0, 0);
+            Value r = tandem_str_new((const char *)out, n);
+            free(out);
+            return r;
+        }
+        case M_GZIP_DECOMPRESS: {
+            Str *s = str_arg(a0);
+            unsigned char *out = NULL;
+            size_t n = 0;
+            if (!tandem_gzip_inflate((const unsigned char *)s->data, s->len, &out, &n))
+                tandem_panic("Type error: gzip.decompress got invalid gzip input", 0, 0);
+            Value r = tandem_str_new((const char *)out, n);
+            free(out);
+            return r;
+        }
+
         // crypto: hashes
         case M_CRYPTO_MD5: {
             Str *s = str_arg(a0);

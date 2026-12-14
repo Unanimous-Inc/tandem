@@ -319,3 +319,221 @@ bool tandem_gzip_inflate(const unsigned char *in, size_t len, unsigned char **ou
     *out_len = o.len;
     return true;
 }
+
+// ---- compression ---------------------------------------------------------
+//
+// A fixed-Huffman DEFLATE encoder (RFC 1951) over a greedy LZ77 matcher with
+// hash chains, wrapped in a gzip container (RFC 1952). Fixed codes keep the
+// encoder small and simple; the window is the DEFLATE maximum of 32 KiB and
+// the output is one block, so a whole input is compressed in one pass.
+
+typedef struct {
+    unsigned char *data;
+    size_t len;
+    size_t cap;
+    uint32_t bitbuf;
+    int bitcnt;
+    bool failed;
+} BitOut;
+
+static bool bw_byte(BitOut *w, unsigned char byte) {
+    if (w->len == w->cap) {
+        size_t cap = w->cap ? w->cap * 2 : 1024;
+        unsigned char *grown = (unsigned char *)realloc(w->data, cap);
+        if (!grown) return false;
+        w->data = grown;
+        w->cap = cap;
+    }
+    w->data[w->len++] = byte;
+    return true;
+}
+
+// Writes the low `n` bits of `v`, first bit first. DEFLATE packs extra bits
+// and reversed Huffman codes least significant bit first.
+static bool bw_bits(BitOut *w, uint32_t v, int n) {
+    if (w->failed) return false;
+    w->bitbuf |= (v & ((1u << n) - 1u)) << w->bitcnt;
+    w->bitcnt += n;
+    while (w->bitcnt >= 8) {
+        if (!bw_byte(w, (unsigned char)(w->bitbuf & 0xFFu))) {
+            w->failed = true;
+            return false;
+        }
+        w->bitbuf >>= 8;
+        w->bitcnt -= 8;
+    }
+    return true;
+}
+
+static uint32_t bw_reverse(uint32_t v, int n) {
+    uint32_t r = 0;
+    for (int i = 0; i < n; i++) {
+        r = (r << 1) | (v & 1u);
+        v >>= 1;
+    }
+    return r;
+}
+
+// A literal or length symbol from the fixed literal/length tree.
+static bool put_symbol(BitOut *w, int sym) {
+    uint32_t code;
+    int n;
+    if (sym < 144) {
+        code = 0x30u + (uint32_t)sym;
+        n = 8;
+    } else if (sym < 256) {
+        code = 0x190u + (uint32_t)(sym - 144);
+        n = 9;
+    } else if (sym < 280) {
+        code = (uint32_t)(sym - 256);
+        n = 7;
+    } else {
+        code = 0xC0u + (uint32_t)(sym - 280);
+        n = 8;
+    }
+    return bw_bits(w, bw_reverse(code, n), n);
+}
+
+static int length_code(size_t length) {
+    int sym = 28;
+    while (sym > 0 && (size_t)LEN_BASE[sym] > length) sym--;
+    return sym;
+}
+
+static int distance_code(size_t distance) {
+    int sym = 29;
+    while (sym > 0 && (size_t)DIST_BASE[sym] > distance) sym--;
+    return sym;
+}
+
+static bool put_match(BitOut *w, size_t length, size_t distance) {
+    int lsym = length_code(length);
+    int dsym = distance_code(distance);
+    if (!put_symbol(w, 257 + lsym)) return false;
+    if (LEN_EXTRA[lsym] &&
+        !bw_bits(w, (uint32_t)(length - (size_t)LEN_BASE[lsym]), LEN_EXTRA[lsym]))
+        return false;
+    // The fixed distance tree is five bits of plain code for every symbol.
+    if (!bw_bits(w, bw_reverse((uint32_t)dsym, 5), 5)) return false;
+    if (DIST_EXTRA[dsym] &&
+        !bw_bits(w, (uint32_t)(distance - (size_t)DIST_BASE[dsym]), DIST_EXTRA[dsym]))
+        return false;
+    return true;
+}
+
+#define DEFLATE_WINDOW 32768u
+#define DEFLATE_MIN_MATCH 3
+#define DEFLATE_MAX_MATCH 258
+#define DEFLATE_HASH_BITS 15
+#define DEFLATE_HASH_SIZE (1u << DEFLATE_HASH_BITS)
+#define DEFLATE_MAX_CHAIN 48
+#define DEFLATE_WMASK (DEFLATE_WINDOW - 1u)
+
+static uint32_t hash3(const unsigned char *p) {
+    uint32_t h = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+    return (h * 2654435761u) >> (32 - DEFLATE_HASH_BITS);
+}
+
+static void put_le32(unsigned char *p, uint32_t v) {
+    p[0] = (unsigned char)(v & 0xFF);
+    p[1] = (unsigned char)((v >> 8) & 0xFF);
+    p[2] = (unsigned char)((v >> 16) & 0xFF);
+    p[3] = (unsigned char)((v >> 24) & 0xFF);
+}
+
+bool tandem_gzip_deflate(const unsigned char *in, size_t len, unsigned char **out,
+                         size_t *out_len) {
+    if (len > 0x7FFFFFFFu) return false; // positions are int32_t
+    uint32_t crc = crc32_of(in, len);
+
+    int32_t *head = (int32_t *)malloc(DEFLATE_HASH_SIZE * sizeof *head);
+    int32_t *prev = (int32_t *)malloc(DEFLATE_WINDOW * sizeof *prev);
+    BitOut w = {NULL, 0, 0, 0, 0, false};
+    if (!head || !prev) {
+        free(head);
+        free(prev);
+        return false;
+    }
+    for (size_t i = 0; i < DEFLATE_HASH_SIZE; i++) head[i] = -1;
+    for (size_t i = 0; i < DEFLATE_WINDOW; i++) prev[i] = -1;
+
+    // One final block in fixed-Huffman mode.
+    bool ok = bw_bits(&w, 1, 1) && bw_bits(&w, 1, 2);
+
+    size_t pos = 0;
+    while (ok && pos < len) {
+        size_t best_len = 0, best_dist = 0;
+        if (len - pos >= DEFLATE_MIN_MATCH) {
+            uint32_t h = hash3(in + pos);
+            int32_t cand = head[h];
+            prev[pos & DEFLATE_WMASK] = cand;
+            head[h] = (int32_t)pos;
+
+            size_t most = len - pos < DEFLATE_MAX_MATCH ? len - pos : DEFLATE_MAX_MATCH;
+            unsigned chain = DEFLATE_MAX_CHAIN;
+            while (cand >= 0 && chain-- > 0) {
+                size_t dist = pos - (size_t)cand;
+                if (dist > DEFLATE_WINDOW) break;
+                // Only worth measuring when it can beat the best match found.
+                if (best_len < most && in[cand + best_len] == in[pos + best_len]) {
+                    size_t l = 0;
+                    while (l < most && in[cand + l] == in[pos + l]) l++;
+                    if (l > best_len) {
+                        best_len = l;
+                        best_dist = dist;
+                    }
+                }
+                if (best_len >= most) break;
+                cand = prev[cand & DEFLATE_WMASK];
+            }
+        }
+
+        if (best_len >= DEFLATE_MIN_MATCH) {
+            ok = put_match(&w, best_len, best_dist);
+            // Register the positions the match covers so later ones can reach
+            // them; the walk above is greedy, so they were never hashed.
+            for (size_t i = 1; i < best_len && len - (pos + i) >= DEFLATE_MIN_MATCH; i++) {
+                size_t at = pos + i;
+                uint32_t h = hash3(in + at);
+                prev[at & DEFLATE_WMASK] = head[h];
+                head[h] = (int32_t)at;
+            }
+            pos += best_len;
+        } else {
+            ok = put_symbol(&w, in[pos]);
+            pos++;
+        }
+    }
+
+    if (ok) ok = put_symbol(&w, 256); // end of block
+    if (ok && w.bitcnt > 0) ok = bw_byte(&w, (unsigned char)(w.bitbuf & 0xFFu));
+
+    unsigned char *buf = NULL;
+    size_t total = 0;
+    if (ok) {
+        total = 10 + w.len + 8;
+        buf = (unsigned char *)malloc(total);
+        if (!buf) {
+            ok = false;
+        } else {
+            buf[0] = 0x1F; // magic
+            buf[1] = 0x8B;
+            buf[2] = 8;    // DEFLATE
+            buf[3] = 0;    // no extra fields
+            put_le32(buf + 4, 0); // no modification time
+            buf[8] = 0;    // no extra flags
+            buf[9] = 255;  // unknown OS
+            if (w.len) memcpy(buf + 10, w.data, w.len);
+            put_le32(buf + 10 + w.len, crc);
+            put_le32(buf + 14 + w.len, (uint32_t)(len & 0xFFFFFFFFu));
+        }
+    }
+
+    free(head);
+    free(prev);
+    free(w.data);
+    if (!ok) return false;
+    *out = buf;
+    *out_len = total;
+    return true;
+}
