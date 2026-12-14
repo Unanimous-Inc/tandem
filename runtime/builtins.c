@@ -31,6 +31,14 @@ static double arg_number(Value v, double dflt) {
     return dflt;
 }
 
+// JS substring-style clamping: a negative or NaN index means zero.
+static long clamp_end_index(double d, long len) {
+    if (d != d) return 0;
+    if (d < 0) return 0;
+    if (d > (double)len) return len;
+    return (long)d;
+}
+
 // JS slice-style clamping: negative counts from the end.
 static long clamp_index(double d, long len) {
     if (d != d) return 0;
@@ -449,6 +457,21 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (count < 0) count = 0;
             long end = start + count;
             if (end > cplen) end = cplen;
+            return substr(s, (long)byte_of_cp(s, (double)start),
+                          (long)byte_of_cp(s, (double)end));
+        }
+        case M_STR_SUBSTRING: {
+            // substring takes a half-open range, not a count, and swaps its
+            // arguments when the start is past the end the way JavaScript does.
+            long cplen = (long)cp_length(s);
+            long start = clamp_end_index(arg_number(a0, 0), cplen);
+            long end = argc >= 2 ? clamp_end_index(arg_number(a1, (double)cplen), cplen)
+                                 : cplen;
+            if (start > end) {
+                long t = start;
+                start = end;
+                end = t;
+            }
             return substr(s, (long)byte_of_cp(s, (double)start),
                           (long)byte_of_cp(s, (double)end));
         }

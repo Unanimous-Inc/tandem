@@ -1,0 +1,25 @@
+// substring takes a half-open range and swaps its arguments when the start is
+// past the end, the way JavaScript does; substr keeps its count argument.
+// Clamping is to [0, length] on both ends, so a negative start means zero and
+// an end past the length means the length. Code points, not bytes.
+//! stdout: ^el ello hel el  llo ell ïb bc aï ïbc $
+
+const hello = "hello";
+const word = "aïbc";
+
+const parts: string[] = [
+  hello.substring(1, 3),
+  hello.substring(1, 99),
+  hello.substring(-2, 3),
+  hello.substring(3, 1),
+  hello.substring(2, 2),
+  hello.substring(2),
+  hello.substr(1, 3),
+  word.substring(1, 3),
+  word.substring(2, 99),
+  word.substring(-5, 2),
+  word.substring(4, 1),
+  word.substring(4),
+];
+
+println(parts.join(" "));

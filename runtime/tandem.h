@@ -829,6 +829,7 @@ enum {
     // them never renumbers an id or a range bound.
     M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
     M_PROMISE_FINALLY = 910,
+    M_STR_SUBSTRING = 920,
 };
 
 #define M_STR_MIN 1
@@ -880,7 +881,8 @@ enum {
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
            (id >= M_STR2_MIN && id <= M_STR2_MAX) ||
-           (id >= M_STR3_MIN && id <= M_STR3_MAX);
+           (id >= M_STR3_MIN && id <= M_STR3_MAX) ||
+           id == M_STR_SUBSTRING;
 }
 static inline bool method_is_arr(int id) {
     return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||
