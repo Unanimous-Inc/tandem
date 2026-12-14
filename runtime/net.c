@@ -2411,11 +2411,13 @@ static Value write_response(Conn *conn, Value res, Value req) {
 
     // Compress a large body for a client that accepts gzip, unless the handler
     // already named an encoding and asked for its own bytes. A body that does
-    // not shrink is sent as it is.
+    // not shrink is sent as it is. A HEAD is framed exactly like the GET it
+    // describes, encoding and length included, and only the body bytes differ.
     unsigned char *gz = NULL;
     size_t gz_len = 0;
     bool gzipped = false;
-    bool no_body = strcmp(method, "HEAD") == 0 || status == 204 || status == 304;
+    bool head_only = strcmp(method, "HEAD") == 0;
+    bool no_body = status == 204 || status == 304;
     Value req_headers = (is_objmap(req) && tandem_objmap_has(req, "headers"))
                             ? tandem_objmap_get(req, "headers", 0, 0)
                             : V_UNDEF;
@@ -2446,7 +2448,7 @@ static Value write_response(Conn *conn, Value res, Value req) {
         buf_printf(&out, "Content-Length: %u\r\n",
                    gzipped ? (unsigned)gz_len : s->len);
     buf_str(&out, "Connection: close\r\n\r\n");
-    if (!no_body) {
+    if (!no_body && !head_only) {
         if (gzipped) buf_add(&out, (const char *)gz, gz_len);
         else buf_add(&out, s->data, s->len);
     }
