@@ -30,6 +30,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef uint64_t Value;
@@ -982,6 +983,17 @@ void tandem_format(Value v, char **out, size_t *len, size_t *cap,
 // that `await` and coroutine completion participate in the same mechanism.
 extern int tandem_exception_flag;
 extern Value tandem_exception_value;
+
+// The statement the program is running and the module file it belongs to.
+// Generated code stores the span at every statement and the file at every
+// function entry, so a panic or an uncaught exception can name the statement
+// that raised it.
+extern int tandem_here_line;
+extern int tandem_here_col;
+extern const char *tandem_here_file;
+// The compiler's diagnostic prefix: "<file>:<line>:<col>: ", or "<file>: "
+// when the statement has no span. A NULL file reads as "tandem".
+void tandem_where(FILE *to, int line, int col);
 
 void tandem_throw(Value v);
 Value tandem_exception_take(void);

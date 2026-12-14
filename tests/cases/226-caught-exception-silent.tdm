@@ -1,0 +1,12 @@
+//! stdout: caught ok
+// A caught exception prints nothing: the location belongs to the uncaught
+// path only.
+fn boom(): void { throw "handled"; }
+let caught = "";
+try {
+  boom();
+} catch (e) {
+  caught = String(e);
+}
+assert(caught === "handled");
+println("caught ok");

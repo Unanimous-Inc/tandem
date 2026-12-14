@@ -1108,6 +1108,22 @@ const char *tandem_value_type_name(Value v) {
     }
 }
 
+// Writes the source location the compiler itself prints, "<file>:<line>:<col>: ".
+// A panic passes the span it was given; with none, the statement the program
+// is on supplies it. Outside a generated program there is no file, and the
+// prefix degrades to "tandem: ".
+void tandem_where(FILE *to, int line, int col) {
+    const char *file = tandem_here_file ? tandem_here_file : "tandem";
+    if (line <= 0) {
+        line = tandem_here_line;
+        col = tandem_here_col;
+    }
+    if (line > 0)
+        fprintf(to, "%s:%d:%d: ", file, line, col);
+    else
+        fprintf(to, "%s: ", file);
+}
+
 static void fail_here(const char *message, int line, int col) {
     if (tandem_current_coro && tandem_current_coro->promise) {
         char buf[512];
@@ -1118,10 +1134,8 @@ static void fail_here(const char *message, int line, int col) {
         tandem_fail_in_coro(buf);
         return;
     }
-    if (line > 0)
-        fprintf(stderr, "%s (%d:%d)\n", message, line, col);
-    else
-        fprintf(stderr, "%s\n", message);
+    tandem_where(stderr, line, col);
+    fprintf(stderr, "%s\n", message);
     fflush(stderr);
     exit(1);
 }
@@ -2486,6 +2500,7 @@ void tandem_uncaught(void) {
     char *buf = NULL;
     size_t len = 0, cap = 0;
     tandem_format(tandem_exception_value, &buf, &len, &cap, true);
+    tandem_where(stderr, 0, 0);
     fprintf(stderr, "Uncaught exception: %s\n", buf ? buf : "undefined");
     fflush(stderr);
     free(buf);

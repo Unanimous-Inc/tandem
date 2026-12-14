@@ -235,6 +235,14 @@ and `continue`; a `return` or `throw` inside `finally` overrides whatever
 was leaving. Runtime type errors (wrong operand types, bad indexes) are not
 catchable exceptions: they stop the program, as before.
 
+An uncaught exception and an uncatchable runtime error both name the source
+location of the statement that raised them, in the compiler's own
+`file:line:col: ` form, before exiting with status 1:
+
+```
+examples/boom.tdm:3:3: Uncaught exception: { code: 7, msg: 'bad' }
+```
+
 ### Defer
 
 `defer` registers a statement to run when its block exits, on every exit path:

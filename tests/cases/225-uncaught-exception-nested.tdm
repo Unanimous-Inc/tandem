@@ -1,0 +1,8 @@
+//! expect: 225-uncaught-exception-nested\.tdm:4:[0-9]+: Uncaught exception: 'deep'
+// The location is the throw site, not the call site it unwound through.
+//
+fn inner(): void { throw "deep"; }
+fn middle(): void { inner(); }
+fn outer(): void { middle(); }
+outer();
+println("unreachable");

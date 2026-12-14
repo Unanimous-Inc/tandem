@@ -279,6 +279,22 @@ static void declare_exception_globals(IRGen *g) {
     add_global(g, "@tandem_exception_value", "i64", "global", u64s(V_UNDEF));
 }
 
+// The statement in flight, which the runtime names when it panics or reports
+// an uncaught exception. These are plain i32s, not Values, so they are not
+// collector roots.
+static void declare_location_globals(IRGen *g) {
+    add_global(g, "@tandem_here_line", "i32", "global", "0");
+    add_global(g, "@tandem_here_col", "i32", "global", "0");
+    add_global(g, "@tandem_here_file", "ptr", "global", "null");
+}
+
+// Records the span of a statement before it runs.
+static void emit_here(FnEmitter *f, int line, int col) {
+    if (line <= 0) return;
+    emit(f, "store i32 %d, ptr @tandem_here_line, align 4", line);
+    emit(f, "store i32 %d, ptr @tandem_here_col, align 4", col);
+}
+
 // Where a pending exception goes: the innermost catch in this function, or
 // the function's unwind block (a plain return).
 static const char *exception_target(FnEmitter *f) {
@@ -923,6 +939,12 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
     g->fns[g->nfns++] = f;
 
     FnInfo *info = fn->info;
+
+    // The file a runtime error belongs to; the statement's span is stored as
+    // each statement runs.
+    if (fn->mod && fn->mod->path)
+        emit(f, "store ptr @%s, ptr @tandem_here_file, align 8",
+             msg_const(g, fn->mod->path));
 
     if (info->captures.len) {
         // A method's `self` is its receiver, not its closure, so captured
@@ -1987,6 +2009,9 @@ static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char
 
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
     DEPTH_GUARD(st->line, st->col);
+    // emit_stmt_inner ignores statements after a terminator; the span store
+    // has to be skipped with them or it would land in a closed block.
+    if (!f->terminated) emit_here(f, st->line, st->col);
     emit_stmt_inner(g, f, st);
     DEPTH_LEAVE();
 }
@@ -3799,6 +3824,7 @@ static void build_module(IRGen *g, Analyzed *a) {
 
     int nclasses = prog->nextClassId;
     declare_exception_globals(g);
+    declare_location_globals(g);
     Buf refs;
     buf_init(&refs);
     buf_str(&refs, "[");
