@@ -713,25 +713,35 @@ Value tandem_str_from_value(Value v) {
         switch (o->tag) {
             case T_ARR: {
                 Arr *a = (Arr *)o;
-                // A join that comes back to an array it is already inside
-                // contributes nothing for that element, the way a cyclic
-                // Array#toString does.
-                if (!format_path_push(o)) return tandem_str_new("", 0);
-                size_t total = 0;
-                for (uint32_t i = 0; i < a->len; i++) {
-                    Value e = a->data[i];
-                    Value s = is_str(e) ? e : tandem_str_from_value(e);
-                    total += (size_t)as_str(s)->len + 1;
+                if (!format_path_push(o)) {
+                    // A join that comes back to an array it is already inside
+                    // contributes nothing, the way a cyclic Array#toString does.
+                    // One cut off by the depth bound says that it was cut.
+                    if (format_path_has(o)) return tandem_str_new("", 0);
+                    return tandem_str_new("[...]", 5);
                 }
-                char *buf = (char *)tandem_alloc(total + 1);
+                // One pass into a plain byte buffer: each element is converted
+                // once and copied out before the next conversion allocates, so
+                // no converted string has to outlive an allocation and a
+                // toString with a side effect still runs once per element.
+                size_t cap = a->len ? (size_t)a->len * 8 + 1 : 8;
+                char *buf = (char *)tandem_alloc(cap);
                 size_t at = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
-                    if (i) buf[at++] = ',';
                     Value e = a->data[i];
-                    Value s = is_str(e) ? e : tandem_str_from_value(e);
-                    Str *str = as_str(s);
-                    memcpy(buf + at, str->data, str->len);
-                    at += str->len;
+                    Str *part = as_str(is_str(e) ? e : tandem_str_from_value(e));
+                    size_t need = at + (size_t)part->len + 2;
+                    if (need > cap) {
+                        size_t grown = cap;
+                        while (grown < need) grown *= 2;
+                        char *bigger = (char *)tandem_alloc(grown);
+                        memcpy(bigger, buf, at);
+                        buf = bigger;
+                        cap = grown;
+                    }
+                    if (i) buf[at++] = ',';
+                    memcpy(buf + at, part->data, part->len);
+                    at += part->len;
                 }
                 buf[at] = 0;
                 format_path_pop();
@@ -2754,6 +2764,7 @@ void tandem_init(void) {
     check_layout();
     tandem_coro_init();
     tandem_maps_init();
+    tandem_errors_init();
     // Roots the collector cannot discover from the stack: cached Values in
     // static state. Generated module globals register themselves.
     tandem_gc_add_root_range(char_cache, 128);
@@ -2763,6 +2774,7 @@ void tandem_init(void) {
     tandem_gc_add_root(&tandem_argv_value);
     tandem_gc_add_root(&tandem_Map_class);
     tandem_gc_add_root(&tandem_Set_class);
+    tandem_gc_add_root(&tandem_Error_class);
 }
 
 // ---- exceptions ----------------------------------------------------------
@@ -2800,6 +2812,19 @@ Value tandem_exception_take(void) {
 void tandem_uncaught(void) {
     char *buf = NULL;
     size_t len = 0, cap = 0;
+    // An `Error` already carries where it was made: its first line is the
+    // text, the rest is the stack, and the throw site below would repeat the
+    // first frame of it.
+    if (tandem_is_error(tandem_exception_value)) {
+        Value text = tandem_error_to_string(tandem_exception_value);
+        fprintf(stderr, "Uncaught exception: %s\n", as_str(text)->data);
+        Value stack = tandem_error_stack(tandem_exception_value);
+        const char *s = as_str(stack)->data;
+        const char *nl = strchr(s, '\n');
+        if (nl) fprintf(stderr, "%s\n", nl + 1);
+        fflush(stderr);
+        exit(1);
+    }
     tandem_format(tandem_exception_value, &buf, &len, &cap, true);
     tandem_where_exception(stderr);
     fprintf(stderr, "Uncaught exception: %s\n", buf ? buf : "undefined");

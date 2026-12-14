@@ -77,7 +77,7 @@ The rest of this document says what that bet commits us to.
    its signals, regular expressions, and the worker pool.
 4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
    `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** 289 test cases, 13 example programs, 6 benchmarks
+5. **A body of evidence.** 295 test cases, 13 example programs, 6 benchmarks
    paired against hand-written C, two demos, and two table generators.
    Without these, the first four are only intentions.
 
@@ -306,7 +306,7 @@ ordinary, joyful programs, its type system is a museum piece.
 
 Every feature is expected to arrive with a test that proves it works and,
 where it can fail, a test that proves it fails for the right reason. The suite
-is 293 cases. Each case is a `.tdm` program compiled with `-O1` and run from
+is 295 cases. Each case is a `.tdm` program compiled with `-O1` and run from
 the repository root, judged by directives at the top of the file:
 
 ```tandem
@@ -981,6 +981,35 @@ The distinction is the type system's honesty: a compile error means "this can
 never work"; a run-time check means "this might work, and we will know at the
 moment it matters".
 
+Language exceptions have a type. `Error` is a real class -- `message`, `name`
+and `stack` -- that the analyser types and the runtime builds, so a program can
+subclass it, test a caught value with `instanceof`, and read its fields instead
+of guessing at the shape of a bare value:
+
+```tandem
+class NotFound extends Error {
+  path: string;
+  constructor(path: string) { super("no such file: " + path); this.path = path; }
+}
+
+try {
+  throw new NotFound("/etc/hosts.bak");
+} catch (e) {
+  if (e instanceof Error) println(e.name + ": " + e.message);
+}
+```
+
+`throw` still accepts any value, and that is deliberate: the untyped form is
+what every existing program and every runtime operation already raises, so
+`catch` sees the same mechanism either way and `instanceof Error` is what tells
+the two apart.
+
+`.stack` is the error's text, then the line that constructed it, then every
+frame the runtime can name. Frames come from the shadow stack that programs
+calling `assert` keep (see §5.3), so other programs get the construction site
+alone; naming the whole call path for every program is a separate change, and
+this document says so rather than implying more than the runtime does.
+
 ---
 
 ## V. The machine beneath
@@ -1226,7 +1255,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-298 cases, each a program — one for every `tests/cases/*.tdm`. The support
+310 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1281,10 +1310,14 @@ frame out, a method on the path, and an assertion inside an async function,
 400-401 cover a string literal's layout and comparing string subscripts, 402-403
 the type a directory listing returns and the memchr search, and 404-405 the
 reusable file scanner: its sizes, its edges, and that it agrees with
-`fs.readFile`, and 800-803 the parallel scan: its file ordering and line
-semantics, a FIFO in the list that parks a worker instead of the event loop,
-its rejections naming the lowest failing index, and a list longer than the
-pool's window.
+`fs.readFile`. 700-709 cover `Error`: the fields and `String(e)`, a subclass
+with `super` and its own name, a caught error through a plain call, an `await`
+and a generator, the stack's construction site and frames, the uncaught report,
+a range panic and a failed assertion staying uncatchable, an unchanged host-call
+boundary, and the class used as a value. 800-803 the parallel scan: its file ordering
+and line semantics, a FIFO in the list that parks a worker instead of the
+event loop, its rejections naming the lowest failing index, and a list longer
+than the pool's window.
 
 Alongside the cases, `tests/tooling.sh` asserts the source tools rather than
 the language: that formatting is a fixed point over the whole case tree and
@@ -1452,7 +1485,7 @@ We will keep the demos.
 | Header lines (compiler, `.h`) | 1,218 |
 | Header lines (runtime, `.h`) | 3,572 |
 | Header lines, total | 4,790 |
-| Test cases | 289 |
+| Test cases | 295 |
 | Example programs | 13 |
 | Benchmarks (each paired with C) | 6 |
 | Demos | 2 |
@@ -1464,7 +1497,7 @@ We will keep the demos.
 ```sh
 make                  # build bin/tandem
 make -j               # build the ten translation units in parallel
-make test             # 293 cases
+make test             # 295 cases
 make examples         # all thirteen example programs
 make bench            # native Tandem against hand-written C
 make clean            # remove bin/ and the object files

@@ -31,12 +31,12 @@ the runner fails a row if the three implementations print different results.
 | nbody | 1,000,000 steps | 197.1 ms | 82.8 ms | 8.00 s | 2.38x | 0.02x |
 | bintree | depth 14 x2 | 3.4 ms | 2.4 ms | 24.3 ms | 1.40x | 0.14x |
 | bintree | depth 16 x4 | 34.7 ms | 21.5 ms | 214.3 ms | 1.61x | 0.16x |
-| collection | 20,000 | 1.14 ms | 0.709 ms | 4.38 ms | 1.61x | 0.26x |
-| collection | 50,000 | 3.50 ms | 0.928 ms | 8.48 ms | 3.78x | 0.41x |
-| collection | 60,000 | did not complete in 30 s | - | - | - | - |
-| collection | 100,000 | did not complete in 90 s | 4.34 ms | 32.1 ms | - | - |
-| collection | 200,000 | did not complete in 3 min | 3.11 ms | 28.1 ms | - | - |
-| collection | 1,000,000 | did not complete in 13.9 min | 14.6 ms | 134.7 ms | - | - |
+| collection | 20,000 | 1.11 ms | 0.709 ms | 4.38 ms | 1.57x | 0.25x |
+| collection | 50,000 | 2.95 ms | 0.928 ms | 8.48 ms | 3.18x | 0.35x |
+| collection | 60,000 | 3.44 ms | - | - | - | - |
+| collection | 100,000 | 6.04 ms | 4.34 ms | 32.1 ms | 1.39x | 0.19x |
+| collection | 200,000 | 11.79 ms | 3.11 ms | 28.1 ms | 3.79x | 0.42x |
+| collection | 1,000,000 | 98.3 ms | 14.6 ms | 134.7 ms | 6.7x | 0.73x |
 
 Tandem is this tree's compiler; C is `cc -O2` (gcc 16.2.1 here); Python is
 CPython 3.14.10, no third-party packages. `x N` after a Levenshtein size is the
@@ -94,22 +94,57 @@ from a cached byte offset, or an ASCII representation that indexes in O(1), woul
 move both Levenshtein rows by more than an order of magnitude without changing
 any program.
 
-## The collection cliff
+That is what landed: a34169f (#45) gives a string an O(1) index and the cached
+seek described above, 1da450a (#47) compares subscripts as code points without
+rescanning, and 48e3cd0 (#50) caches the code-point count. The Levenshtein rows
+and the ns/cell table above are the *pre-fix* measurement and are kept as the
+record of why the work was worth doing; the collection rows below were
+re-measured afterwards.
 
-`collection` is not slow so much as walled off. At 20,000 and 50,000 elements
-Tandem is *faster than Python* — 1.14 ms and 3.50 ms against 4.38 ms and 8.48 ms,
-and 1.6x and 3.8x off C. Somewhere between 50,000 and 60,000 elements it stops
-finishing at all: 60,000 did not complete in 30 seconds, 100,000 not in 90, and
-the million-element case not in 13.9 minutes. That is a factor of more than
-5,000 over the 50,000-element time for a twentyfold increase in work.
+## The collection cliff: a string walk that looked like a threshold
 
-A cliff is more useful to know than a single "800x slower" figure, because it
-points at a threshold rather than at a slope. Something in the runtime changes
-behaviour near 65,536 elements — a capacity boundary in the array growth, the
-free list, or the collector's heap growth — and a caller who crosses it pays
-minutes instead of milliseconds. I did not isolate which: that needs its own run
-with the collector's counters under inspection rather than a wall-clock
-benchmark, and it should be filed on its own.
+The first version of this table said `collection` was walled off. At 20,000 and
+50,000 elements Tandem was *faster than Python* — 1.14 ms and 3.50 ms against
+4.38 ms and 8.48 ms — and somewhere between 50,000 and 60,000 elements it
+stopped finishing: 60,000 did not complete in 30 seconds, 100,000 not in 90, and
+the million-element case not in 13.9 minutes. That read exactly like a threshold
+near 65,536 (2^16): a capacity boundary in the array growth, the free list, or
+the collector's heap growth, costing minutes instead of milliseconds to whoever
+crossed it.
+
+It was none of those. It was the workload's own hash of the joined string, at the
+end of `benchmarks/collection.tdm` and outside the timed region:
+
+```
+for (let i = 0; i < text.length; i++) h = (h * 131 + text.charCodeAt(i)) % 4294967296;
+```
+
+Both halves of that loop were linear *per access*: `charCodeAt` walked the
+string from byte zero to the requested code point on every call, and `.length`
+recounted every code point on every call. A single pass over a string of L
+characters therefore cost O(L^2). L is 1.09x the element count, so 60,000
+elements put the joined string at 65,503 characters — 2^16 was a coincidence, and
+the "cliff" was the runner's own 30-second cap landing on a smooth quadratic.
+The 50,000 row never looked slow because the table records the timed region
+alone: the pipeline was 3.50 ms while the process around it already took 21
+seconds.
+
+Two commits removed the quadratic, both now merged: a34169f (#45) indexes a
+string in O(1) and caches the last code-point offset it resolved; 48e3cd0 (#50)
+caches the code-point count. The workload is linear end to end — a million
+elements take 98.3 ms of pipeline in a 260 ms process, and 4,000,000 elements
+take 2.15 s.
+
+The column above is re-measured after those commits, on the same shared box at
+load 2.6 to 6.5 and reported as the minimum of the runs, as everywhere else. The
+C and Python columns are from the original quiet run and have not been touched:
+they never showed the cliff, which was the point. If anything that makes the
+Tandem ratios pessimistic.
+
+Case `600-string-walk-is-linear` now holds this: it walks 131,072 code points
+that are two bytes each, so the ASCII shortcut cannot answer them and the cached
+seek has to, and fails if the walk takes longer than two seconds. The per-access
+form needs several minutes for that string; the current one takes 3.8 ms.
 
 C and Python stay flat throughout: C takes 0.71 ms at 20,000, 4.34 ms at 100,000
 and 14.6 ms at a million; Python 4.38 ms, 32.1 ms and 134.7 ms. Python's earlier
@@ -128,6 +163,8 @@ the number from a quiet box.
 - Nothing was tuned to lose. The C is the C you would write for the job and the
   Python is the Python you would write for it; both sit next to the Tandem
   source so anyone can check.
-- The `collection` row at 1,000,000 has no Tandem figure. A pass was run three
-  times and killed at a 900-second timeout, then again under a three-minute cap
-  at 200,000; the row records what happened rather than a number.
+- The `collection` rows were re-measured after the string walk was made linear
+  (see "The collection cliff" above). Against the pre-fix runtime on the same
+  box the workload took 3.06 s of process time at 20,000 elements, 20.9 s at
+  50,000 and more than 60 s at 60,000 — the figures this table used to report as
+  "did not complete".

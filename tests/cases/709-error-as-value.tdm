@@ -1,0 +1,24 @@
+//! stdout: ^error-as-value ok$
+// `Error` is an ordinary value as well as a class: it can be passed around,
+// kept in a variable, and constructed through that variable.
+const factory = Error;
+const a = new factory("through a variable");
+assert(String(a) === "Error: through a variable");
+assert(a instanceof Error);
+
+fn make(kind: Error, text: string): Error {
+  kind.message = text;
+  return kind;
+}
+const b = make(new Error(""), "reassigned");
+assert(String(b) === "Error: reassigned");
+
+// Errors are values in a collection, and each keeps its own fields.
+const all: Error[] = [new Error("first"), new Error("second")];
+assert(String(all[0]) === "Error: first");
+assert(String(all[1]) === "Error: second");
+assert(all[0].message !== all[1].message);
+
+// The class object itself prints as a class.
+assert(String(Error) === "[class Error]");
+println("error-as-value ok");

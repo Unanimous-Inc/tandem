@@ -1,0 +1,49 @@
+//! stdout: ^error-stack ok$
+// `.stack` is the error's text, then the line that made it. The location is the
+// same "<file>:<line>:<col>" the compiler prints, taken when the error is
+// constructed -- so for `throw new Error(...)` it is the throw site.
+const e = new Error("disk full");
+const stack = e.stack;
+assert(stack.startsWith("Error: disk full"));
+assert(stack.includes("\n  at "));
+assert(stack.includes("703-error-stack.tdm:5:11"));
+// The construction site is the first frame after the text.
+assert(stack.split("\n").length >= 2);
+assert(String(e.stack) === stack);
+
+// Where it is made, not where the class body happens to be: the line of the
+// `new`, even when a constructor chain is in between.
+class ConfigError extends Error {
+  constructor(detail: string) {
+    super("bad config: " + detail);
+  }
+}
+const c = new ConfigError("port");
+assert(c.stack.startsWith("ConfigError: bad config: port"));
+assert(c.stack.includes("703-error-stack.tdm:21:11"));
+
+// A program that keeps a shadow stack gets the path that reached the error as
+// well: `make` was called from `wrap`, and `wrap` from here.
+fn make(): Error {
+  return new Error("deep");
+}
+fn wrap(): Error {
+  return make();
+}
+const deep = wrap();
+assert(deep.stack.includes("\n  at "));
+assert(deep.stack.includes("at make ("));
+assert(deep.stack.includes("at wrap ("));
+
+// An error thrown and caught carries the stack it was made with.
+try {
+  throw new Error("caught");
+} catch (err) {
+  assert(err.stack.startsWith("Error: caught"));
+  assert(err.stack.includes("703-error-stack.tdm:40:9"));
+}
+
+// With no location to name, the text is still the whole stack.
+const bare = new Error("no site");
+assert(bare.stack.startsWith("Error: no site"));
+println("error-stack ok");

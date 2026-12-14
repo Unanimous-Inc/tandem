@@ -1,0 +1,12 @@
+//! stdout: ^error-host-boundary ok$
+// The host-call exception boundary is unchanged: a filesystem failure is still
+// a catchable bare value, not an Error, so code that only inspected the text
+// keeps working while new code can test for an Error to tell the two apart.
+try {
+  fs.readFile("/tandem-definitely-missing-error-type");
+  assert(false, "unreachable");
+} catch (e) {
+  assert(!(e instanceof Error));
+  assert(String(e).includes("ENOENT"));
+  println("error-host-boundary ok");
+}

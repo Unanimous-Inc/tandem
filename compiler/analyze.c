@@ -100,6 +100,76 @@ static Sym *sym_add(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
     return s;
 }
 
+static FnNode *member_fn(Resolver *R, ClassDecl *cls, const char *name, bool is_static,
+                         bool is_ctor, bool is_field_init, bool is_static_init,
+                         int line, int col);
+static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope);
+
+// `Error` is a real class, declared here instead of in source, whose class
+// object and constructor are made at start-up by the runtime. Everything a
+// reader does with it -- `new Error(...)`, `extends Error`, `instanceof Error`,
+// calling `toString` -- therefore goes through the ordinary class machinery,
+// and only the two places that would generate code for a class object check
+// `isNative` (see `emit_class` and the `new`/`super` paths in irgen.c).
+//
+// `.message` is `unknown` rather than `string` because the runtime coerces
+// whatever it is given, the way `String(e)` does; `.name` and `.stack` are
+// strings the constructor fills in.
+static void declare_error_class(Resolver *R, Scope *root) {
+    Program *prog = R->prog;
+    ClassDecl *cls = (ClassDecl *)arena_alloc(sizeof(ClassDecl));
+    memset(cls, 0, sizeof *cls);
+    cls->name = arena_strdup("Error");
+    cls->isNative = true;
+    cls->nativeGlobal = "tandem_Error_class";
+    cls->mod = prog->modules.len ? prog->modules.data[0] : NULL;
+    cls->classId = prog->nextClassId++;
+    cls->idAssigned = true;
+
+    static const struct {
+        const char *name;
+        PrimName prim;
+    } FIELDS[] = {{"message", PRIM_UNKNOWN}, {"name", PRIM_STRING},
+                  {"stack", PRIM_STRING}};
+    for (int i = 0; i < 3; i++) {
+        ClassField *f = (ClassField *)arena_alloc(sizeof(ClassField));
+        memset(f, 0, sizeof *f);
+        f->name = arena_strdup(FIELDS[i].name);
+        f->ann = ann_prim(FIELDS[i].prim);
+        f->index = i;
+        f->access = ACCESS_PUBLIC;
+        vec_push(cls->fields, f);
+    }
+
+    Module *saved = R->mod;
+    R->mod = cls->mod;
+    FnNode *ctor = member_fn(R, cls, "constructor", false, true, false, false, 0, 0);
+    Param *message = (Param *)arena_alloc(sizeof(Param));
+    memset(message, 0, sizeof *message);
+    message->name = arena_strdup("message");
+    message->ann = ann_prim(PRIM_UNKNOWN);
+    message->optional = true;
+    vec_push(ctor->params, message);
+    cls->ctor = ctor;
+
+    FnNode *to_string =
+        member_fn(R, cls, "toString", false, false, false, false, 0, 0);
+    to_string->ret = ann_prim(PRIM_STRING);
+    vec_push(cls->methods, to_string);
+
+    resolve_class(R, cls, root);
+    R->mod = saved;
+
+    Sym *s = sym_add(R, cls->name, SYM_CLASS, NULL, -1, root, 0, 0);
+    s->cls = cls;
+    s->ty = T_object;
+    s->isConst = true;
+    s->needsGlobal = true;
+    cls->sym = s;
+    prog->errorClass = cls;
+    vec_push(prog->classes, cls);
+}
+
 static void declare_builtins(Resolver *R, Scope *root) {
     for (int i = 0; i < N_BUILTINS; i++) {
         const BuiltinInfo *info = &BUILTINS[i];
@@ -121,6 +191,7 @@ static void declare_builtins(Resolver *R, Scope *root) {
         s->ty = strcmp(HOST_NAMES[i], "argv") == 0 ? ty_array(T_string) : T_object;
         s->isConst = true;
     }
+    declare_error_class(R, root);
 }
 
 // ---- exports and imports -------------------------------------------------
@@ -1859,6 +1930,13 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
     info->analyzedPass = A->pass;
 
     if (fn->isAbstract) {
+        info->retTy = fn->ret ? ann_to_ty(fn->ret) : T_unknown;
+        fn->t = fn_type(fn);
+        return;
+    }
+    // A native method's body is a C function the runtime provides: there is
+    // nothing to analyse, and its annotation is the whole of its contract.
+    if (fn->owner && fn->owner->isNative) {
         info->retTy = fn->ret ? ann_to_ty(fn->ret) : T_unknown;
         fn->t = fn_type(fn);
         return;

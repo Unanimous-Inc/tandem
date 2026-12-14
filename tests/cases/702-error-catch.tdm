@@ -1,0 +1,54 @@
+//! stdout: ^error-catch ok$
+// A thrown Error is caught as a value: `.message` and `.name` work on the
+// binding, and `String(e)` is the same text as outside the handler.
+fn parse(text: string): number {
+  if (text === "") throw new Error("empty input");
+  return 0;
+}
+
+try {
+  parse("");
+  assert(false, "unreachable");
+} catch (e) {
+  assert(e instanceof Error);
+  assert(e.message === "empty input");
+  assert(e.name === "Error");
+  assert(String(e) === "Error: empty input");
+}
+
+// The untyped `throw` is unchanged: a caught bare value concatenates as it
+// always did, and is not an Error.
+try {
+  throw "plain text";
+} catch (e) {
+  assert(String(e) === "plain text");
+  assert(!(e instanceof Error));
+  println("caught " + e);
+}
+
+// An Error crosses an awaited rejection with its fields intact.
+async fn boom(): string {
+  await delay(1);
+  throw new Error("async boom");
+}
+async fn main(): void {
+  try {
+    await boom();
+  } catch (e) {
+    assert(e instanceof Error);
+    assert(String(e) === "Error: async boom");
+  }
+  // A coroutine's generator carries it too.
+  fn* gen() {
+    yield 1;
+    throw new Error("gen boom");
+  }
+  try {
+    for (const v of gen()) assert(v === 1);
+  } catch (e) {
+    assert(e instanceof Error);
+    assert(e.message === "gen boom");
+  }
+  println("error-catch ok");
+}
+await main();
