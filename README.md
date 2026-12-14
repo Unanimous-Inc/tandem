@@ -194,6 +194,7 @@ while (cond) { … }
 do { … } while (cond);
 for (let i = 0; i < 10; i++) { … }
 for (const item of items) { … }      // arrays, strings and coroutines
+for (const key in object) { … }      // the object's own keys, in order
 switch (n) {                        // no implicit fallthrough rules: cases
   case 0: …; break;                 // fall into the next one until `break`
   case 1:
