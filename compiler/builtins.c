@@ -267,6 +267,25 @@ static const MethodInfo MATH_METHODS[] = {
     {"sin", M_MATH_SIN, FAM_HOST, ret_number, false},
     {"cos", M_MATH_COS, FAM_HOST, ret_number, false},
     {"tan", M_MATH_TAN, FAM_HOST, ret_number, false},
+    {"asin", M_MATH_ASIN, FAM_HOST, ret_number, false},
+    {"acos", M_MATH_ACOS, FAM_HOST, ret_number, false},
+    {"atan", M_MATH_ATAN, FAM_HOST, ret_number, false},
+    {"atan2", M_MATH_ATAN2, FAM_HOST, ret_number, false},
+    {"sinh", M_MATH_SINH, FAM_HOST, ret_number, false},
+    {"cosh", M_MATH_COSH, FAM_HOST, ret_number, false},
+    {"tanh", M_MATH_TANH, FAM_HOST, ret_number, false},
+    {"asinh", M_MATH_ASINH, FAM_HOST, ret_number, false},
+    {"acosh", M_MATH_ACOSH, FAM_HOST, ret_number, false},
+    {"atanh", M_MATH_ATANH, FAM_HOST, ret_number, false},
+    {"cbrt", M_MATH_CBRT, FAM_HOST, ret_number, false},
+    {"hypot", M_MATH_HYPOT, FAM_HOST, ret_number, false},
+    {"log2", M_MATH_LOG2, FAM_HOST, ret_number, false},
+    {"log10", M_MATH_LOG10, FAM_HOST, ret_number, false},
+    {"log1p", M_MATH_LOG1P, FAM_HOST, ret_number, false},
+    {"expm1", M_MATH_EXPM1, FAM_HOST, ret_number, false},
+    {"fround", M_MATH_FROUND, FAM_HOST, ret_number, false},
+    {"imul", M_MATH_IMUL, FAM_HOST, ret_number, false},
+    {"clz32", M_MATH_CLZ32, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -320,7 +339,8 @@ static Ty *prop_object(void) { return T_object; }
 // four names when the object is read through `any`.
 static const PropInfo MATH_PROPS[] = {
     {"PI", prop_number}, {"E", prop_number}, {"LN2", prop_number},
-    {"SQRT2", prop_number}, {NULL, NULL},
+    {"LN10", prop_number}, {"LOG2E", prop_number}, {"LOG10E", prop_number},
+    {"SQRT2", prop_number}, {"SQRT1_2", prop_number}, {NULL, NULL},
 };
 
 static const PropInfo TERMINAL_PROPS[] = {

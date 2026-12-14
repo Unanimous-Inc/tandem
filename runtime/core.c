@@ -1927,6 +1927,13 @@ static const MethodName arr_methods[] = {
 static const MethodName math_methods[] = {
     {"floor", M_MATH_FLOOR}, {"ceil", M_MATH_CEIL}, {"round", M_MATH_ROUND},
     {"trunc", M_MATH_TRUNC}, {"abs", M_MATH_ABS}, {"sqrt", M_MATH_SQRT},
+    {"asin", M_MATH_ASIN}, {"acos", M_MATH_ACOS}, {"atan", M_MATH_ATAN},
+    {"atan2", M_MATH_ATAN2}, {"sinh", M_MATH_SINH}, {"cosh", M_MATH_COSH},
+    {"tanh", M_MATH_TANH}, {"asinh", M_MATH_ASINH}, {"acosh", M_MATH_ACOSH},
+    {"atanh", M_MATH_ATANH}, {"cbrt", M_MATH_CBRT}, {"hypot", M_MATH_HYPOT},
+    {"log2", M_MATH_LOG2}, {"log10", M_MATH_LOG10}, {"log1p", M_MATH_LOG1P},
+    {"expm1", M_MATH_EXPM1}, {"fround", M_MATH_FROUND}, {"imul", M_MATH_IMUL},
+    {"clz32", M_MATH_CLZ32},
     {"pow", M_MATH_POW}, {"max", M_MATH_MAX}, {"min", M_MATH_MIN},
     {"random", M_MATH_RANDOM}, {"sign", M_MATH_SIGN}, {"log", M_MATH_LOG},
     {"exp", M_MATH_EXP}, {"sin", M_MATH_SIN}, {"cos", M_MATH_COS},
@@ -2226,6 +2233,10 @@ static bool math_constant(const char *name, double *out) {
     else if (strcmp(name, "E") == 0) *out = 2.71828182845904523536;
     else if (strcmp(name, "LN2") == 0) *out = 0.69314718055994530942;
     else if (strcmp(name, "SQRT2") == 0) *out = 1.41421356237309504880;
+    else if (strcmp(name, "LN10") == 0) *out = 2.30258509299404568402;
+    else if (strcmp(name, "LOG2E") == 0) *out = 1.44269504088896340736;
+    else if (strcmp(name, "LOG10E") == 0) *out = 0.43429448190325182765;
+    else if (strcmp(name, "SQRT1_2") == 0) *out = 0.70710678118654752440;
     else return false;
     return true;
 }
