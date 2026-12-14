@@ -971,15 +971,13 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
     // A program that asserts keeps a shadow stack of the functions in flight:
     // the entry records the call site the caller just stored, so a failed
     // assertion can print the path that reached it.
-    if (g->a->usesAssert) {
-        const char *label_name = fn->name ? fn->name : name;
-        if (!fn->name && fn->mod && fn->mod->path) {
-            const char *slash = strrchr(fn->mod->path, '/');
-            label_name = slash ? slash + 1 : fn->mod->path;
-        }
+    if (g->a->usesAssert && fn->name) {
+        // Synthesised functions (the entry point, a module initialiser, a
+        // field-initialiser body) have no source name and no call site worth
+        // printing, so they keep no frame.
         declare(g, "tandem_frame_push", "void (ptr)");
         declare(g, "tandem_frame_pop", "void ()");
-        emit(f, "call void @tandem_frame_push(ptr @%s)", msg_const(g, label_name));
+        emit(f, "call void @tandem_frame_push(ptr @%s)", msg_const(g, fn->name));
         f->framePushed = true;
     }
 
