@@ -156,6 +156,35 @@ TDM
             bad fmt-literals "changed: $(diff -u "$work/lit.orig.tdm" "$work/lit.tdm" | head -n 20 | tr '\n' '|')"
         fi
 
+        # A function returning an array type opens a block: `number[]` is a
+        # type, not an indexing expression, so the brace is the body.
+        cat >"$work/retarr.tdm" <<'TDM'
+fn f(): number[] { return [1]; }
+fn g(): number[][] {
+  return [[1]];
+}
+fn h(x: number): string[] {
+  return [String(x)];
+}
+TDM
+        "$tandem" fmt "$work/retarr.tdm" 2>/dev/null
+        cat >"$work/retarr.want.tdm" <<'TDM'
+fn f(): number[] {
+  return [1];
+}
+fn g(): number[][] {
+  return [[1]];
+}
+fn h(x: number): string[] {
+  return [String(x)];
+}
+TDM
+        if cmp -s "$work/retarr.tdm" "$work/retarr.want.tdm"; then
+            ok fmt-array-return-type
+        else
+            bad fmt-array-return-type "got: $(tr '\n' '|' <"$work/retarr.tdm")"
+        fi
+
         # A file that does not tokenise is not a Tandem source, so it is named
         # and skipped rather than counted as badly formatted -- but it is never
         # written to. `--strict` is the caller that insists every file parses.
