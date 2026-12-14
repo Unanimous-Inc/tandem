@@ -1,0 +1,3 @@
+//! expect: gzip.decompress got invalid gzip input
+// A truncated or corrupt gzip body fails instead of producing garbage.
+gzip.decompress("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff\xde\xad\xbe\xef\xde\xad\xbe\xef\xde\xad\xbe\xef");

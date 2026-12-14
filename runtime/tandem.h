@@ -58,6 +58,7 @@ typedef uint64_t Value;
 #define HOST_H2       (TAG_IMM | 27ULL)
 #define HOST_FS       (TAG_IMM | 28ULL)
 #define HOST_OS       (TAG_IMM | 29ULL)
+#define HOST_GZIP     (TAG_IMM | 30ULL)
 #define HOST_ENV      (TAG_IMM | 32ULL)
 #define HOST_OBJECT   (TAG_IMM | 33ULL)
 #define HOST_ARRAY    (TAG_IMM | 34ULL)
@@ -429,6 +430,11 @@ Value tandem_array_from_range(Value *argv, int from, int argc);
 bool tandem_gzip_inflate(const unsigned char *in, size_t len,
                          unsigned char **out, size_t *out_len);
 
+// gzip / DEFLATE compression (runtime/gzip.c). The output is malloc'd and
+// belongs to the caller; false means the input could not be compressed.
+bool tandem_gzip_deflate(const unsigned char *in, size_t len,
+                         unsigned char **out, size_t *out_len);
+
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_push(Value arr, Value v);
@@ -733,6 +739,10 @@ enum {
     M_ENV_GET, M_ENV_HAS, M_ENV_ALL,
     M_ARR_FROM = 280,
 
+    // host: gzip 500..503 (compression and decompression)
+    M_GZIP_COMPRESS = 500, M_GZIP_DECOMPRESS,
+    M_GZIP_MAX = 519,
+
     // host: os 300..399. Process, system and command APIs: the C/POSIX
     // process surface and the Node `process`, `os` and `child_process` shapes.
     M_OS_MIN = 300,
@@ -807,6 +817,8 @@ enum {
 #define M_PROMISE2_MAX 266
 #define M_HOST4_MIN 267
 #define M_HOST4_MAX 280
+#define M_GZIP_MIN 500
+#define M_GZIP_MAX 519
 
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
@@ -827,7 +839,8 @@ static inline bool method_is_host(int id) {
            (id >= M_H2_MIN && id <= M_H2_MAX) ||
            (id >= M_FS_MIN && id <= M_FS_MAX) ||
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
-           (id >= M_HOST4_MIN && id <= M_HOST4_MAX);
+           (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
+           (id >= M_GZIP_MIN && id <= M_GZIP_MAX);
 }
 static inline bool method_is_regex(int id) {
     return id >= M_REGEX_MIN && id <= M_REGEX_MAX;

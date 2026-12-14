@@ -591,7 +591,9 @@ receives `{ method, path, query, headers, body, version, alpn }` and returns
 a string (a `200` text body) or an object with `status`, `headers` and
 `body`. `http.urlEncode` and `http.urlDecode` handle query strings. Servers
 bind to `127.0.0.1` by default; pass `"0.0.0.0"` to accept connections from
-the network.
+the network. A response body of 1 KiB or more is sent gzipped when the request
+carries `Accept-Encoding: gzip` and the handler did not set `content-encoding`;
+a body that would not shrink is sent as it is.
 
 The last argument of every request is an options object, and every field is
 optional:
@@ -777,8 +779,8 @@ const same = await import(name);                   // specifier from a value
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, `parseInt(text, radix?)`, and the host objects
 `Math`, `JSON`, `Date`,
-`Promise`, `Object`, `Array`, `terminal`, `base64`, `crypto`, `memory`, `net`
-and `http`, plus the `env` object and the `argv` array. `Map` and `Set` are
+`Promise`, `Object`, `Array`, `terminal`, `base64`, `gzip`, `crypto`, `memory`,
+`net` and `http`, plus the `env` object and the `argv` array. `Map` and `Set` are
 built-in classes.
 
 ```tandem
@@ -797,6 +799,7 @@ Date.parse("2020-01-02T03:04:05Z")  // milliseconds since the epoch
 Date.toISOString(ms)         // "2020-01-02T03:04:05.000Z" (alias Date.iso)
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
 base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
+gzip.compress(text)      // gzip bytes; gzip.decompress reverses it
 crypto.sha256("abc")     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data)                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength)   // hex

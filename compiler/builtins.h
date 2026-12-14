@@ -40,6 +40,7 @@ enum {
     HOST_TERMINAL = 20,
     HOST_BASE64 = 21,
     HOST_CRYPTO = 22,
+    HOST_GZIP = 30,
     HOST_MEMORY = 23,
     HOST_NET = 24,
     HOST_HTTP = 25,
