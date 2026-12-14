@@ -66,6 +66,7 @@ typedef uint64_t Value;
 #define HOST_ENV      (TAG_IMM | 32ULL)
 #define HOST_OBJECT   (TAG_IMM | 33ULL)
 #define HOST_ARRAY    (TAG_IMM | 34ULL)
+#define HOST_PATH     (TAG_IMM | 35ULL)
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
@@ -804,6 +805,17 @@ Value tandem_fs_prop(const char *name);
 Value tandem_os_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);
 Value tandem_os_prop(const char *name);
+
+// path: the POSIX path namespace. Each returns a malloc'd string the caller
+// frees after copying it into a Value.
+char *tandem_path_normalize(const char *path);
+char *tandem_path_join(int n, const char *const *parts);
+char *tandem_path_resolve(int n, const char *const *parts);
+char *tandem_path_basename(const char *path);
+char *tandem_path_dirname(const char *path);
+char *tandem_path_extname(const char *path);
+char *tandem_path_relative(const char *from, const char *to);
+bool tandem_path_is_absolute(const char *path);
 void tandem_os_set_prop(const char *name, Value v, int line, int col);
 void tandem_os_run_exit_handlers(void);
 // main() hands the process arguments to the os host object and reads back the

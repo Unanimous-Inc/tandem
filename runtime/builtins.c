@@ -2007,6 +2007,79 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return r;
         }
 
+        // path
+        case M_PATH_JOIN: {
+            // join(...parts): every argument, in order, with one separator.
+            const char *parts[8];
+            int n = 0;
+            Value args[6] = {a0, a1, a2, a3, a4, a5};
+            for (int i = 0; i < argc && i < 6; i++) {
+                Str *sp = str_arg(args[i]);
+                parts[n++] = sp->data;
+            }
+            if (n == 0) return tandem_str_new(".", 1);
+            char *out = tandem_path_join(n, parts);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_RESOLVE: {
+            const char *parts[8];
+            int n = 0;
+            Value args[6] = {a0, a1, a2, a3, a4, a5};
+            for (int i = 0; i < argc && i < 6; i++) {
+                Str *sp = str_arg(args[i]);
+                parts[n++] = sp->data;
+            }
+            if (n == 0) parts[n++] = ".";
+            char *out = tandem_path_resolve(n, parts);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_BASENAME: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_path_basename(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_DIRNAME: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_path_dirname(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_EXTNAME: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_path_extname(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_NORMALIZE: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_path_normalize(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_RELATIVE: {
+            Str *from = str_arg(a0);
+            Str *to = str_arg(a1);
+            char *out = tandem_path_relative(from->data, to->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_ISABSOLUTE: {
+            Str *sp = str_arg(a0);
+            return tandem_path_is_absolute(sp->data) ? V_TRUE : V_FALSE;
+        }
+        case M_PATH_SEP: return tandem_str_new("/", 1);
+        case M_PATH_DELIMITER: return tandem_str_new(":", 1);
+
         // gzip
         case M_GZIP_COMPRESS: {
             Str *s = str_arg(a0);

@@ -409,6 +409,20 @@ static const MethodInfo CRYPTO_METHODS[] = {
 };
 
 // Manual memory: explicit allocation and release, checked at run time.
+static const MethodInfo PATH_METHODS[] = {
+    {"join", M_PATH_JOIN, FAM_HOST, ret_string, false},
+    {"resolve", M_PATH_RESOLVE, FAM_HOST, ret_string, false},
+    {"basename", M_PATH_BASENAME, FAM_HOST, ret_string, false},
+    {"dirname", M_PATH_DIRNAME, FAM_HOST, ret_string, false},
+    {"extname", M_PATH_EXTNAME, FAM_HOST, ret_string, false},
+    {"normalize", M_PATH_NORMALIZE, FAM_HOST, ret_string, false},
+    {"relative", M_PATH_RELATIVE, FAM_HOST, ret_string, false},
+    {"isAbsolute", M_PATH_ISABSOLUTE, FAM_HOST, ret_boolean, false},
+    {"sep", M_PATH_SEP, FAM_HOST, ret_string, false},
+    {"delimiter", M_PATH_DELIMITER, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo MEMORY_METHODS[] = {
     {"alloc", M_MEM_ALLOC, FAM_HOST, ret_object, false},
     {"free", M_MEM_FREE, FAM_HOST, ret_undefined, false},
@@ -799,6 +813,7 @@ static const HostInfo HOSTS[] = {
     {"ws", HOST_WS, WS_METHODS, NULL, false},
     {"h2", HOST_H2, H2_METHODS, NULL, false},
     {"fs", HOST_FS, FS_METHODS, FS_PROPS, false},
+    {"path", HOST_PATH, PATH_METHODS, NULL, false},
     {"os", HOST_OS, OS_METHODS, OS_PROPS, false},
     {"Object", HOST_OBJECT, OBJECT_METHODS, NULL, false},
     {"Array", HOST_ARRAY, ARRAY_STATIC_METHODS, NULL, false},
@@ -813,7 +828,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
-    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, OS_METHODS,
+    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS, OS_METHODS,
     OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
 };
 
