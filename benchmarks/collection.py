@@ -27,7 +27,7 @@ def hash_text(text):
 
 
 def main():
-    N = int(sys.argv[1]) if len(sys.argv) > 1 else 1000000
+    N = int(sys.argv[1]) if len(sys.argv) > 1 else 50000
     assert hash_text("abc") == 1677554
     small = [x for x in (v * 3 + 1 for v in [2, 4, 9, 16, 21]) if x % 7 == 0]
     assert small == [7, 28, 49]

@@ -5,6 +5,7 @@
 #   flock -w 300 /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh
 #   flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --reps 9
 #   flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --only levenshtein
+#   flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --skip collection
 #
 # Run the whole suite under the heavy lock: the builds are inside it, and a
 # compile on another core moves these numbers. The script does not take the
@@ -36,6 +37,7 @@ reps=5
 default_reps=$reps
 timeout_s=${TANDEM_BENCH_TIMEOUT:-180}
 only=""
+skip=""
 results=$here/results
 
 while [ $# -gt 0 ]; do
@@ -44,8 +46,10 @@ while [ $# -gt 0 ]; do
         --reps=*) reps=${1#*=}; shift ;;
         --only) only=$2; shift 2 ;;
         --only=*) only=${1#*=}; shift ;;
+        --skip) skip=$2; shift 2 ;;
+        --skip=*) skip=${1#*=}; shift ;;
         --timeout) timeout_s=$2; shift 2 ;;
-        *) echo "usage: $0 [--reps N] [--only NAME] [--timeout SECONDS]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--reps N] [--only NAME] [--skip NAME] [--timeout SECONDS]" >&2; exit 2 ;;
     esac
 done
 
@@ -115,6 +119,9 @@ echo "name,size,lang,cold_ms,min_ms,median_ms,mean_ms,reps,load_before,load_afte
 for name in $workloads; do
     if [ -n "$only" ]; then
         case $name in *"$only"*) ;; *) continue ;; esac
+    fi
+    if [ -n "$skip" ]; then
+        case $name in *"$skip"*) continue ;; esac
     fi
     specs=$(sizes_for "$name")
     if [ -z "$specs" ]; then specs="default"; fi

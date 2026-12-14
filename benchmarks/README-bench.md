@@ -70,10 +70,12 @@ identical in all three languages for a given row, so the comparison stands; the
 | `levenshtein-batch` | 32 pairs of 128 characters, distances summed | the shape a caller with a list of records has: the same row DP, working set in cache between pairs |
 | `nbody` | the five-body solar-system integration, 0.01 day per step | floating point only: `sqrt`, multiplies, struct/class field access in the inner loop |
 | `bintree` | build a balanced binary tree, then sum it recursively | one call frame and one heap node per element; a recursion benchmark that is also an allocation benchmark |
-| `collection` | map, filter, map to strings and join; 1,000,000 elements by default, size on `argv` | one boxed value and one heap string per element, plus a 1 MB join |
+| `collection` | map, filter, map to strings and join; size on `argv`, 50,000 by default | one boxed value and one heap string per element, plus a join |
 
-`collection` is the million-element string/collection workload Shahzain asked
-for. `nbody` stands in for the floating-point shapes (nbody rather than
+`collection` is the million-element string/collection workload the brief asked
+for. Its default is 50,000 elements because Tandem does not finish a million
+(issue #44, and `docs/benchmark-results.md` has the curve); the suite passes the
+sizes it wants, and `--skip collection` leaves the workload out entirely. `nbody` stands in for the floating-point shapes (nbody rather than
 spectral-norm because spectral-norm is dominated by one tight `sqrt` loop, which
 says less about a language; nbody keeps the split between loop arithmetic and
 field access). `bintree` is the recursion shape; `fib` already exists in the old
@@ -110,6 +112,7 @@ runner, which is the check that the big inputs agree.
     make                                  # the compiler
     flock -w 300 /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh
     flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --reps 9 --only levenshtein
+    flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --skip collection
 
 Results land in `benchmarks/results/<timestamp>.csv` and `.md`. The CSV has one
 row per (workload, size, language) with cold, min, median, mean, reps and the

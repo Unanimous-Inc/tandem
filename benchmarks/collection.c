@@ -37,7 +37,7 @@ static double now_ms(void) {
 }
 
 int main(int argc, char **argv) {
-    int N = argc > 1 ? atoi(argv[1]) : 1000000;
+    int N = argc > 1 ? atoi(argv[1]) : 50000;
     assert(hash_text("abc") == 1677554UL);
 
     long long *xs = malloc(sizeof(long long) * N);

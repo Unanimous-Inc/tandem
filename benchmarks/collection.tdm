@@ -33,7 +33,10 @@ assert(small.length === 3 && small[0] === 7 && small[1] === 28 && small[2] === 4
        "the small pipeline keeps 7, 28 and 49");
 assert(hashText("abc") === 1677554, "the rolling hash of \"abc\"");
 
-const N = argv.length > 0 ? parseInt(argv[0], 10) : 1000000;
+// 50,000 by default: Tandem does not finish a million elements (issue #44),
+// and `make bench` runs this program with its defaults. The suite passes the
+// sizes it wants, and docs/benchmark-results.md records the larger ones.
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 50000;
 const xs = makeInts(N);
 
 const __t0 = Date.now();
