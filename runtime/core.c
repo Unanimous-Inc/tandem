@@ -860,16 +860,7 @@ static size_t cp_to_byte(Str *s, double index) {
     return i;
 }
 
-double tandem_str_cp_length(Value v) {
-    Str *s = as_str(v);
-    if (s->cap & STR_ASCII) return (double)s->len;
-    double n = 0;
-    for (size_t i = 0; i < s->len;) {
-        i += utf8_len_at(s->data, s->len, i);
-        n++;
-    }
-    return n;
-}
+double tandem_str_cp_length(Value v) { return tandem_str_cp_len(as_str(v)); }
 
 // The code point at a code-point index, or NAN when out of range.
 double tandem_str_cp_at(Value v, double index) {
@@ -915,6 +906,52 @@ Value tandem_str_char(Value s, double index) {
     unsigned char ch = (unsigned char)str->data[i];
     if (n == 1 && ch < 128) return ascii_char(ch);
     return tandem_str_new(str->data + i, n);
+}
+
+// Whether the code point at `i` in `a` equals the code point at `j` in `b`,
+// which is what `a[i] === b[j]` asks. Comparing the code points directly
+// allocates nothing and skips building two one-character strings, and that is
+// the inner loop of every string-matching algorithm written with subscripts.
+// An index out of range behaves as the undefined `s[i]` returns would: two
+// missing characters are equal, one missing character is not.
+int tandem_str_char_eq(Value av, double i, Value bv, double j) {
+    Str *a = as_str(av);
+    Str *b = as_str(bv);
+    size_t ai = 0, an = 0, bi = 0, bn = 0;
+    bool a_ok = i >= 0;
+    bool b_ok = j >= 0;
+    if (a_ok) {
+        ai = cp_to_byte(a, i);
+        a_ok = ai < a->len;
+        if (a_ok) an = utf8_len_at(a->data, a->len, ai);
+    }
+    if (b_ok) {
+        bi = cp_to_byte(b, j);
+        b_ok = bi < b->len;
+        if (b_ok) bn = utf8_len_at(b->data, b->len, bi);
+    }
+    if (!a_ok || !b_ok) return a_ok == b_ok;
+    return an == bn && memcmp(a->data + ai, b->data + bi, an) == 0;
+}
+
+// The string methods count code points the same way the subscript does, so
+// they share its two lookups rather than walking the string twice over.
+size_t tandem_str_byte_index(Str *s, double index) { return cp_to_byte(s, index); }
+
+double tandem_str_cp_len(Str *s) {
+    if (s->cap & STR_ASCII) return (double)s->len;
+    double n = 0;
+    for (size_t i = 0; i < s->len;) {
+        i += utf8_len_at(s->data, s->len, i);
+        n++;
+    }
+    return n;
+}
+
+double tandem_str_cp_index(Str *s, size_t at) {
+    if (at >= s->len) at = s->len;
+    if (s->cap & STR_ASCII) return (double)at;
+    return byte_to_cp(s, at);
 }
 
 // Decodes one code point at *i and advances *i past it.

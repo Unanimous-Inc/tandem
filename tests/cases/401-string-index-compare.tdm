@@ -1,0 +1,106 @@
+//! exit: 0
+//
+// `a[i] === b[j]` on strings compiles to a comparison of two code points, with
+// the ASCII case inlined and everything else in a runtime call, and `arr[i] = v`
+// on a known array compiles to a bounds-checked store with the general entry
+// point as its slow path. Both are the inner loop of an edit-distance or
+// matching program, so this case pins what they mean at the edges: a code point
+// that is not one byte, an index past the end (two undefineds are equal), a
+// fractional index, and a store that extends an array, that pads a hole, or that
+// is refused.
+//
+// The string methods share the subscript's code-point lookup, so each of them is
+// checked against it too: they used to walk from byte zero on every call.
+
+// --- ASCII, the inlined path ----------------------------------------------
+const a = "kitten";
+const b = "sitting";
+assert(a[1] === b[1], "kitten[1] and sitting[1] are both i");
+assert(!(a[0] === b[0]), "kitten[0] is k, sitting[0] is s");
+assert(a[0] === a[0], "a code point always equals itself");
+assert(!(a[0] === a[0]) === false, "and the negation of that is false");
+
+// The same comparison in a loop, which is the shape the inlining exists for.
+let shared = 0;
+for (let i = 0; i < 4; i++) {
+  for (let j = 0; j < 4; j++) {
+    if (a[i] === b[j]) { shared += 1; }
+  }
+}
+assert(shared === 5, "kitten and sitting agree at i, and at t in both orders");
+
+// --- past the end: two missing characters are equal ------------------------
+assert(a[99] === b[99], "two indexes past the end are both undefined");
+assert(!(a[99] === b[0]), "one index past the end is not");
+assert(!(a[0] === b[99]), "neither is the other order");
+assert(!(a[-1] === b[0]), "a negative index is undefined too");
+assert(a[-1] === b[-1], "and two negative indexes are equal");
+
+// --- a fractional index truncates, as the subscript always has -------------
+assert(a[0.5] === a[0], "a fractional index reads the code point below it");
+assert(!(a[0.5] === b[0]), "and not the one it is compared against");
+assert(a[1.9] === "i", "1.9 reads index 1");
+
+// --- not ASCII: the runtime call -------------------------------------------
+const wide = "héllo";      // h is 1 byte, é is 2
+const wide2 = "héllo";
+assert(wide[1] === wide2[1], "é against é");
+assert(wide[1] === "é", "one character out of a non-ASCII string");
+assert(!(wide[1] === wide[2]), "é is not l");
+assert(!(wide[1] === "e"), "é is not the ASCII e");
+assert(wide[0] === "h", "the ASCII prefix of a non-ASCII string");
+assert(wide[99] === wide2[99], "past the end of a non-ASCII string as well");
+
+// A multi-byte code point against a string whose bytes start the same way: the
+// comparison is by code point, so these are not equal even though "é" and "e"
+// share a first byte.
+assert(!(wide[1] === "ello"[0]), "é against e");
+
+// --- the string methods agree with the subscript ---------------------------
+for (let i = 0; i < wide.length; i++) {
+  assert(wide[i] === wide.slice(i, i + 1), "slice(i, i + 1) is the subscript");
+  assert(wide[i] === wide.at(i), "at(i) is the subscript");
+}
+assert(wide.length === 5, "length counts code points");
+assert(wide.slice(1, 3) === "él", "slice over two code points");
+assert(wide.slice(2) === "llo", "slice to the end");
+assert(wide.indexOf("l") === 2, "indexOf reports a code point index");
+assert(wide.lastIndexOf("l") === 3, "lastIndexOf reports a code point index");
+
+// --- a store into a known array -------------------------------------------
+const xs: number[] = [10, 20, 30];
+xs[1] = 21;
+assert(xs[1] === 21 && xs.length === 3, "a store inside the length");
+
+xs[3] = 40;
+assert(xs.length === 4 && xs[3] === 40, "a store at the length extends the array");
+
+xs[6] = 70;
+assert(xs.length === 7 && xs[6] === 70, "a store past the end extends it further");
+assert(xs[4] === undefined && xs[5] === undefined, "and the gap is undefined");
+
+xs[-1] = 99;
+assert(xs.length === 7 && xs[0] === 10, "a negative index stores nothing");
+
+xs[1.5] = 22;
+assert(xs[1] === 22, "a fractional index stores at the code point below it");
+
+// The same store from inside a loop, which is where the bounds check and the
+// general entry point used to sit on every iteration.
+const table: number[] = [];
+for (let i = 0; i < 64; i++) { table[i] = i * 2; }
+let total = 0;
+for (let i = 0; i < table.length; i++) { total += table[i]; }
+assert(table.length === 64 && total === 4032, "sixty-four stores, all of them kept");
+
+// A table with rows, the shape the matrix benchmark fills.
+const rows: number[][] = [];
+for (let i = 0; i < 8; i++) {
+  const row: number[] = [];
+  for (let j = 0; j < 8; j++) { row[j] = i * 8 + j; }
+  rows.push(row);
+}
+assert(rows[7][7] === 63, "the last cell of a table of rows");
+assert(rows[0][0] === 0, "and the first");
+
+println("string index compare ok");
