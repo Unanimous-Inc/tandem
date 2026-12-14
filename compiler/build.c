@@ -5,6 +5,9 @@
 // The C runtime is compiled once and cached by a hash of its sources.
 
 #include "ast.h"
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
@@ -16,6 +19,22 @@ static const char *const RUNTIME_HEADERS[] = {"tandem.h", "crypto.h",
 
 static char *g_runtime_dir = NULL;
 
+// Absolute path of the running executable, or false when it cannot be read.
+// Linux exposes it through /proc; Darwin through _NSGetExecutablePath.
+static bool exe_path(char *buf, size_t cap) {
+#ifdef __APPLE__
+    uint32_t size = (uint32_t)cap;
+    if (_NSGetExecutablePath(buf, &size) != 0) return false;
+    buf[cap - 1] = 0;
+    return true;
+#else
+    ssize_t n = readlink("/proc/self/exe", buf, cap - 1);
+    if (n <= 0) return false;
+    buf[n] = 0;
+    return true;
+#endif
+}
+
 const char *runtime_dir(void) {
     if (g_runtime_dir) return g_runtime_dir;
     const char *env = getenv("TANDEM_RUNTIME");
@@ -25,9 +44,7 @@ const char *runtime_dir(void) {
         return g_runtime_dir = arena_strdup(TANDEM_RUNTIME_DIR);
 #endif
     char exe[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n > 0) {
-        exe[n] = 0;
+    if (exe_path(exe, sizeof exe)) {
         char *slash = strrchr(exe, '/');
         if (slash) {
             *slash = 0;
@@ -50,6 +67,30 @@ static int run(char *const argv[]);
 
 // Run a program and wait for it, discarding its output.
 static int run_quiet(char *const argv[]);
+
+// Clang can report a linker with --version and still fail against this
+// host's SDK (a stale ld64.lld on macOS does), so probe with a real link.
+static bool ld_flag_links(const char *flag) {
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || !*tmp) tmp = "/tmp";
+    char *dir = str_fmt("%s/tandem-ldprobe-XXXXXX", tmp);
+    if (!mkdtemp(dir)) return false;
+    char *src = str_fmt("%s/probe.c", dir);
+    char *bin = str_fmt("%s/probe", dir);
+    FILE *f = fopen(src, "w");
+    if (!f) {
+        rmdir(dir);
+        return false;
+    }
+    fputs("int main(void){return 0;}\n", f);
+    fclose(f);
+    char *argv[] = {(char *)cc_name(), (char *)flag, src, (char *)"-o", bin, NULL};
+    bool ok = run_quiet(argv) == 0;
+    unlink(src);
+    unlink(bin);
+    rmdir(dir);
+    return ok;
+}
 
 // The linker clang is told to drive for the final link. LLD links the same
 // objects in a fraction of the time GNU ld takes, and its output is
@@ -75,7 +116,9 @@ static const char *ld_flag(void) {
     const char *probes[] = {"ld.lld", "ld64.lld", NULL};
     for (int i = 0; probes[i]; i++) {
         char *argv[] = {(char *)probes[i], (char *)"--version", NULL};
-        if (run_quiet(argv) == 0) return flag = "-fuse-ld=lld";
+        if (run_quiet(argv) != 0) continue;
+        if (ld_flag_links("-fuse-ld=lld")) return flag = "-fuse-ld=lld";
+        break;
     }
     return NULL;
 }
@@ -126,9 +169,7 @@ static const char *linker_name(void) {
     }
     // Next to the compiler: /usr/lib/llvm/21/bin/llvm-link and friends.
     char exe[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n > 0) {
-        exe[n] = 0;
+    if (exe_path(exe, sizeof exe)) {
         char *slash = strrchr(exe, '/');
         if (slash) {
             *slash = 0;
@@ -219,9 +260,16 @@ static char *cache_root(void) {
 // so clang can inline the runtime's hot paths into the user's code instead of
 // calling into a separate object. That is worth a lot for the coroutine
 // resume path, which is a call and a stack switch per iteration.
-static char *runtime_objects(void) {
-    static char *joined = NULL;
-    if (joined) return joined;
+static char *runtime_objects(bool debug) {
+    static char *joined[2] = {NULL, NULL};
+    // Where the runtime IR cannot be merged (no llvm-link on the host), a
+    // -g build gets its runtime debug info from the objects themselves.
+    bool want_debug = false;
+#ifdef __APPLE__
+    want_debug = debug;
+#endif
+    int slot = want_debug ? 1 : 0;
+    if (joined[slot]) return joined[slot];
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
@@ -237,7 +285,8 @@ static char *runtime_objects(void) {
         hash_bytes(&h, text, len);
         free(text);
     }
-    hash_bytes(&h, "runtime-v2", 10);
+    const char *variant = want_debug ? "runtime-v2-g" : "runtime-v2";
+    hash_bytes(&h, variant, strlen(variant));
 
     char *root = cache_root();
     mkdir_p(root);
@@ -254,9 +303,20 @@ static char *runtime_objects(void) {
         if (access(obj, F_OK) == 0) continue;
         char *tmp = str_fmt("%s.%d", obj, (int)getpid());
         char *src = str_fmt("%s/%s", dir, name);
-        char *argv[] = {(char *)cc_name(), (char *)"-O2", (char *)"-c",
-                        (char *)"-fno-strict-aliasing", (char *)"-pthread",
-                        (char *)"-I", (char *)dir, src, (char *)"-o", tmp, NULL};
+        char *argv[16];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)"-O2";
+        if (want_debug) argv[n++] = (char *)"-g";
+        argv[n++] = (char *)"-c";
+        argv[n++] = (char *)"-fno-strict-aliasing";
+        argv[n++] = (char *)"-pthread";
+        argv[n++] = (char *)"-I";
+        argv[n++] = (char *)dir;
+        argv[n++] = src;
+        argv[n++] = (char *)"-o";
+        argv[n++] = tmp;
+        argv[n] = NULL;
         if (run(argv) != 0) {
             unlink(tmp);
             fatal_error("failed to compile runtime/%s", name);
@@ -267,9 +327,9 @@ static char *runtime_objects(void) {
             fatal_error("cannot cache runtime/%s: %s", name, strerror(errno));
         }
     }
-    joined = arena_strdup(paths.data ? paths.data : "");
+    joined[slot] = arena_strdup(paths.data ? paths.data : "");
     free(paths.data);
-    return joined;
+    return joined[slot];
 }
 
 // The runtime in LLVM IR, one file per source, cached next to the objects.
@@ -460,7 +520,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     int parts = generate_ir_partitions(&analyzed, irs_ptr, max_parts);
     if (parts < 1) parts = 1;
 
-    char *objects = arena_strdup(runtime_objects());
+    char *objects = arena_strdup(runtime_objects(debug));
     char *objs[32];
     split_paths(objects, objs, 31);
 
@@ -546,10 +606,24 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         if (debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-pthread";
         argv[n++] = (char *)"-lm";
+#ifndef __APPLE__
         argv[n++] = (char *)"-ldl";
+#endif
         argv[n] = NULL;
         status = run(argv);
     }
+
+#ifdef __APPLE__
+    // Darwin's linker keeps a debug map in the executable and leaves the
+    // DWARF in the object files; dsymutil collects it into <out>.dSYM, which
+    // is what lldb reads.
+    if (debug && status == 0) {
+        char *dsym = str_fmt("%s.dSYM", out_path);
+        char *argv[] = {(char *)"dsymutil", out_path, (char *)"-o", dsym, NULL};
+        if (run(argv) != 0)
+            fprintf(stderr, "tandem: warning: dsymutil could not write %s\n", dsym);
+    }
+#endif
 
     for (int i = 0; i < parts; i++) {
         if (!keep) unlink(ir_paths[i]);

@@ -691,7 +691,11 @@ static bool dns_tried = false, dns_ready = false;
 static bool dns_load(void) {
     if (dns_tried) return dns_ready;
     dns_tried = true;
-    static const char *const names[] = {"libresolv.so.2", "libresolv.so", NULL};
+    static const char *const names[] = {"libresolv.so.2", "libresolv.so",
+#ifdef __APPLE__
+                                        "libresolv.dylib", "/usr/lib/libresolv.dylib",
+#endif
+                                        NULL};
     for (int i = 0; names[i]; i++) {
         dns.lib = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
         if (dns.lib) break;
@@ -961,8 +965,18 @@ static bool ssl_ready = false;
 static bool ssl_load(void) {
     if (ssl_tried) return ssl_ready;
     ssl_tried = true;
-    static const char *const names[] = {"libssl.so", "libssl.so.3",
-                                       "libssl.so.4", "libssl.so.1.1", NULL};
+    static const char *const names[] = {
+        "libssl.so", "libssl.so.3", "libssl.so.4", "libssl.so.1.1",
+#ifdef __APPLE__
+        // Prefer the keg-only Homebrew library: the system stub of the
+        // same name refuses dlopen from a third-party binary.
+        "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
+        "/usr/local/opt/openssl@3/lib/libssl.3.dylib",
+        "/opt/homebrew/lib/libssl.3.dylib",
+        "/usr/local/lib/libssl.3.dylib",
+        "libssl.3.dylib", "libssl.dylib",
+#endif
+        NULL};
     for (int i = 0; names[i]; i++) {
         ssl.lib = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
         if (ssl.lib) break;

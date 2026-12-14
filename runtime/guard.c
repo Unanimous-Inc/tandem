@@ -118,7 +118,9 @@ static void guard_fault(int sig, siginfo_t *info, void *context) {
     if (!guard_busy) {
         guard_busy = 1;
         uintptr_t sp = 0;
-#if defined(__x86_64__)
+#if defined(__APPLE__) && defined(__aarch64__)
+        sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext->__ss.__sp;
+#elif defined(__x86_64__)
         sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext.gregs[REG_RSP];
 #elif defined(__aarch64__)
         sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext.sp;
@@ -137,6 +139,16 @@ void tandem_install_stack_guard(void) {
     ss.ss_size = sizeof guard_stack;
     if (sigaltstack(&ss, NULL) != 0) return;
 
+#ifdef __APPLE__
+    {
+        void *top = pthread_get_stackaddr_np(pthread_self());
+        size_t size = pthread_get_stacksize_np(pthread_self());
+        if (top && size) {
+            guard_main_lo = (uintptr_t)top - size;
+            guard_main_hi = (uintptr_t)top;
+        }
+    }
+#else
     pthread_attr_t attr;
     if (pthread_getattr_np(pthread_self(), &attr) == 0) {
         void *base = NULL;
@@ -147,6 +159,7 @@ void tandem_install_stack_guard(void) {
         }
         pthread_attr_destroy(&attr);
     }
+#endif
 
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);

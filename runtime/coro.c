@@ -17,9 +17,53 @@
 #include <errno.h>
 #include <poll.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 // ---- stack switching ----------------------------------------------------
 
+#if defined(__APPLE__) && defined(__aarch64__)
+// Apple arm64 (Darwin) ABI: x19-x28, fp (x29), lr (x30) and the low halves
+// of v8-v15 (d8-d15) are callee-saved. The switch saves them on the caller's
+// stack, swaps the stack pointer, restores the same set from the target stack
+// and returns through the restored link register.
+__asm__(
+    ".text\n"
+    ".globl _tandem_coro_switch\n"
+    ".p2align 4\n"
+    "_tandem_coro_switch:\n"
+    "  sub sp, sp, #160\n"
+    "  stp x19, x20, [sp, #0]\n"
+    "  stp x21, x22, [sp, #16]\n"
+    "  stp x23, x24, [sp, #32]\n"
+    "  stp x25, x26, [sp, #48]\n"
+    "  stp x27, x28, [sp, #64]\n"
+    "  stp x29, x30, [sp, #80]\n"
+    "  stp d8, d9, [sp, #96]\n"
+    "  stp d10, d11, [sp, #112]\n"
+    "  stp d12, d13, [sp, #128]\n"
+    "  stp d14, d15, [sp, #144]\n"
+    "  mov x2, sp\n"
+    "  str x2, [x0]\n"
+    "  mov sp, x1\n"
+    "  ldp x19, x20, [sp, #0]\n"
+    "  ldp x21, x22, [sp, #16]\n"
+    "  ldp x23, x24, [sp, #32]\n"
+    "  ldp x25, x26, [sp, #48]\n"
+    "  ldp x27, x28, [sp, #64]\n"
+    "  ldp x29, x30, [sp, #80]\n"
+    "  ldp d8, d9, [sp, #96]\n"
+    "  ldp d10, d11, [sp, #112]\n"
+    "  ldp d12, d13, [sp, #128]\n"
+    "  ldp d14, d15, [sp, #144]\n"
+    "  add sp, sp, #160\n"
+    "  ret\n");
+
+void *tandem_get_sp(void) {
+    void *sp;
+    __asm__ volatile("mov %0, sp" : "=r"(sp));
+    return sp;
+}
+#else
 __asm__(
     ".text\n"
     ".globl tandem_coro_switch\n"
@@ -46,6 +90,7 @@ void *tandem_get_sp(void) {
     __asm__ volatile("movq %%rsp, %0" : "=r"(sp));
     return sp;
 }
+#endif
 
 Coro *tandem_current_coro = NULL;
 void *tandem_scheduler_sp = NULL;
@@ -72,6 +117,26 @@ static void *stack_alloc(size_t size) {
             return base;
         }
     }
+#if defined(__APPLE__)
+    // Darwin places new mappings next to existing ones, so an overflow would
+    // run into the Tandem heap instead of faulting; a PROT_NONE page below
+    // the stack makes it fault at the boundary where the guard expects it.
+    long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) page = 4096;
+    size_t guard = (size_t)page;
+    char *mem = mmap(NULL, size + guard, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (mem == MAP_FAILED) {
+        fprintf(stderr, "Tandem: cannot allocate a coroutine stack\n");
+        exit(1);
+    }
+    if (mprotect(mem, guard, PROT_NONE) != 0) {
+        munmap(mem, size + guard);
+        fprintf(stderr, "Tandem: cannot guard a coroutine stack\n");
+        exit(1);
+    }
+    return mem + guard;
+#else
     void *mem = mmap(NULL, size, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (mem == MAP_FAILED) {
@@ -79,6 +144,7 @@ static void *stack_alloc(size_t size) {
         exit(1);
     }
     return mem;
+#endif
 }
 
 static void stack_release(void *base, size_t size) {
@@ -726,6 +792,15 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     c->stack = stack_alloc(stack_size);
     c->stack_size = stack_size;
 
+#if defined(__APPLE__) && defined(__aarch64__)
+    // Initial frame: x19-x28, fp, lr and d8-d15, with the restored lr
+    // landing in coro_entry. sp is 16-byte aligned as the ABI requires.
+    uintptr_t top = ((uintptr_t)c->stack + stack_size) & ~(uintptr_t)15;
+    uint64_t *frame = (uint64_t *)(top - 160);
+    for (int i = 0; i < 20; i++) frame[i] = 0;
+    frame[11] = (uint64_t)(uintptr_t)&coro_entry; // x30 (lr), [sp, #88]
+    c->sp = (void *)frame;
+#else
     // Initial frame: six saved registers and a return address that lands in
     // coro_entry. The top is placed at 8 mod 16 so the entry sees the same
     // alignment a normal call would give it.
@@ -735,6 +810,7 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     for (int i = 0; i < 6; i++) frame[i] = 0;
     *(uint64_t *)(top - 8) = (uint64_t)(uintptr_t)&coro_entry;
     c->sp = (void *)frame;
+#endif
     return c;
 }
 

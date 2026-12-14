@@ -34,9 +34,13 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
   Tandem asks clang for it whenever it is installed and falls back to the
   system linker otherwise; `TANDEM_LD` overrides the choice.
 
+The runtime builds on Linux (x86-64) and on Apple-silicon macOS; the macOS
+build uses the Xcode command-line tools (`make`, `clang`, `dsymutil`).
+
 Nothing else: no Bun, no Node, no package manager. HTTPS requests use the
 system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP
-sockets need nothing.
+sockets need nothing. On macOS, `brew install openssl@3` provides the OpenSSL
+that `https://` and `wss://` load.
 
 ## Build
 
@@ -110,6 +114,10 @@ with no debug metadata, so a backtrace shows it as `tandem_entry ()` with no
 line, and stepping into it reports no line number information. The tandem file
 and line come from the runtime's error messages — `prog.tdm:12:5: Type error:
 …` — not from gdb. A plain build carries no debug sections at all.
+
+On macOS the system linker keeps the DWARF in the object files and leaves a
+debug map in the executable, so `-g` also runs `dsymutil` and the debugging
+information lives in `hello.dSYM` next to the binary, where lldb reads it.
 
 ## Demos
 

@@ -17,11 +17,14 @@ await delay(20);
 assert(got === os.SIGUSR1);
 os.offSignal(os.SIGUSR1);
 
-// A blocked signal stays pending until the mask is lifted.
-os.signal(os.SIGUSR2, "ignore");
+// A blocked signal stays pending until the mask is lifted. Raise it from
+// the default disposition so it queues on every platform, then ignore it
+// before unblocking: that discards the pending copy instead of delivering it.
+os.signal(os.SIGUSR2, "default");
 os.sigprocmask("block", [os.SIGUSR2]);
 os.raise(os.SIGUSR2);
 assert(os.pendingSignals().includes(os.SIGUSR2));
+os.signal(os.SIGUSR2, "ignore");
 os.sigprocmask("unblock", [os.SIGUSR2]);
 os.signal(os.SIGUSR2, "default");
 

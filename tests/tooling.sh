@@ -22,7 +22,7 @@ if [ ! -x "$tandem" ]; then
     exit 2
 fi
 
-work=$(mktemp -d)
+work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
 
 pass=0

@@ -23,7 +23,7 @@ const cat = os.spawnSync("cat", [], { input: "fed" });
 assert(cat.stdout === "fed");
 
 // cwd and env apply to the child.
-assert(os.spawnSync("pwd", [], { cwd: "/tmp" }).stdout.trim() === "/tmp");
+assert(os.spawnSync("pwd", [], { cwd: "/tmp" }).stdout.trim() === fs.realpath("/tmp"));
 const envr = os.spawnSync("sh", ["-c", "printf %s $TANDEM_OS_TEST"],
                          { env: { TANDEM_OS_TEST: "yes" } });
 assert(envr.stdout === "yes");

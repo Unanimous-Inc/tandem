@@ -24,18 +24,33 @@ assert(plainBuild.status === 0, "plain build failed: " + plainBuild.stderr);
 const debugBuild = os.spawnSync(tandem, ["build", "-g", src, "-o", withDebug]);
 assert(debugBuild.status === 0, "-g build failed: " + debugBuild.stderr);
 
-const plainSections = os.execFileSync("readelf", ["-S", plain]);
-assert(!plainSections.includes(".debug_info"), "a plain build carried debug info");
-assert(!plainSections.includes(".debug_line"), "a plain build carried a line table");
+// readelf reads ELF. On Darwin the executable only keeps a debug map and
+// the DWARF lands in <binary>.dSYM, so that bundle is what -g has to produce.
+const isMac = os.platform === "darwin";
+let table = "";
+if (isMac) {
+  assert(!fs.existsSync(plain + ".dSYM"), "a plain build carried debug info");
+  assert(fs.existsSync(withDebug + ".dSYM"), "-g produced no .dSYM");
+  const dwarfDir = withDebug + ".dSYM/Contents/Resources/DWARF";
+  const dwarfFile = dwarfDir + "/" + fs.readdirSync(dwarfDir)[0];
+  table = os.execFileSync("strings", [dwarfFile]);
+  const plainStrings = os.execFileSync("strings", [plain]);
+  assert(!plainStrings.includes("runtime/core.c"),
+         "a plain build carried debug info");
+} else {
+  const plainSections = os.execFileSync("readelf", ["-S", plain]);
+  assert(!plainSections.includes(".debug_info"), "a plain build carried debug info");
+  assert(!plainSections.includes(".debug_line"), "a plain build carried a line table");
 
-const debugSections = os.execFileSync("readelf", ["-S", withDebug]);
-assert(debugSections.includes(".debug_info"), "-g produced no .debug_info");
-assert(debugSections.includes(".debug_line"), "-g produced no .debug_line");
+  const debugSections = os.execFileSync("readelf", ["-S", withDebug]);
+  assert(debugSections.includes(".debug_info"), "-g produced no .debug_info");
+  assert(debugSections.includes(".debug_line"), "-g produced no .debug_line");
+  table = os.execFileSync("strings", [withDebug]);
+}
 
 // The debug info has to name the runtime's own sources, not just exist. The
 // names live in the string table; the ten-megabyte debug_info dump that also
 // carries them is more than a test needs to read.
-const table = os.execFileSync("strings", [withDebug]);
 assert(table.includes("runtime/core.c"), "-g did not record runtime/core.c");
 assert(table.includes("runtime/net.c"), "-g did not record runtime/net.c");
 
