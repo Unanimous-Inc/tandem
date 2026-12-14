@@ -1,0 +1,229 @@
+name: Release
+
+# A release starts from a tag and from nothing else: a merge to main lands code,
+# and pushing vX.Y.Z publishes that tree. The dispatch path re-runs an existing
+# tag, for a release that failed after the tag was pushed, and never creates one.
+#
+#   push of a vX.Y.Z tag -> preflight, gate, build, GitHub release
+#   workflow_dispatch     -> the same, from the tag v<version> named as input
+#
+# The tag is the version. The only version string in the tree is OS_VERSION in
+# runtime/os.c, which programs read as os.versions.tandem, so preflight refuses
+# to build when the tag and that constant disagree.
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, without the leading v (the tag v<version> must already exist)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Checkout (actions/checkout v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the version and tag
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            tag="$REF_NAME"
+          else
+            tag="v${INPUT_VERSION#v}"
+          fi
+          version="${tag#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::'${version}' is not a plain X.Y.Z version"
+            exit 1
+          fi
+          printf 'version=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
+          echo "releasing ${tag}"
+
+      - name: Fetch the tag from origin
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git fetch --no-tags origin "+refs/tags/${TAG}:refs/tags/${TAG}"; then
+            echo "::error::tag ${TAG} does not exist on origin; push the tag first, this workflow never creates one"
+            exit 1
+          fi
+          git log -1 --format='%h %s' "refs/tags/${TAG}^{commit}"
+
+      - name: The tag must be the version the runtime reports
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          declared=$(git show "refs/tags/${TAG}:runtime/os.c" \
+            | sed -n 's/^#define OS_VERSION "\(.*\)"$/\1/p' | head -n1)
+          if [ -z "$declared" ]; then
+            echo "::error::could not read OS_VERSION from runtime/os.c at tag ${TAG}"
+            exit 1
+          fi
+          if [ "$declared" != "$VERSION" ]; then
+            echo "::error::tag ${TAG} releases ${VERSION} but runtime/os.c at that tag declares OS_VERSION \"${declared}\"; bump the constant, commit, then re-tag"
+            exit 1
+          fi
+          echo "runtime/os.c at ${TAG} declares OS_VERSION \"${declared}\""
+
+      - name: The tagged commit must be on main
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          commit=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
+          if ! git merge-base --is-ancestor "$commit" refs/remotes/origin/main; then
+            echo "::error::$(git log -1 --format='%h %s' "$commit") is not on main; refusing to release it"
+            exit 1
+          fi
+          echo "$(git log -1 --format='%h %s' "$commit") is on main"
+
+      - name: The release must not exist yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release ${TAG} already exists; publishing again would replace its assets"
+            exit 1
+          fi
+          echo "no release ${TAG} yet"
+
+  gate:
+    name: Gate
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout (actions/checkout v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.preflight.outputs.tag }}
+          persist-credentials: false
+
+      - name: Build the compiler
+        run: make -j"$(nproc)"
+
+      - name: Test suite
+        run: make test
+
+  release:
+    name: Build and release
+    needs: [preflight, gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+    steps:
+      - name: Checkout (actions/checkout v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.preflight.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build the compiler
+        run: make -j"$(nproc)"
+
+      # bin/tandem holds the build-time runtime path only as a hint and otherwise
+      # looks for ../runtime next to itself, then compiles those sources on first
+      # use, so the tarball carries the binary and the runtime sources together.
+      - name: Package the release tarball
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -czf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" bin/tandem runtime
+          tar -tzf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" > dist/CONTENTS.txt
+          wc -l dist/CONTENTS.txt
+
+      - name: The tarball must hold a working compiler
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          tar -xzf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" -C "$work"
+          test -x "$work/bin/tandem"
+          cp examples/01-hello.tdm "$work/hello.tdm"
+          out=$(cd "$work" && ./bin/tandem run hello.tdm)
+          printf '%s\n' "$out"
+          if ! printf '%s\n' "$out" | grep -q 'Hello, Tandem!'; then
+            echo "::error::the extracted compiler did not run examples/01-hello.tdm"
+            exit 1
+          fi
+
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./*.tar.gz > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          prev=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+          {
+            echo "Tandem ${VERSION}, built from \`${TAG}\` on ubuntu-latest (x86_64)."
+            echo ""
+            echo "**Downloads**"
+            echo ""
+            echo "| File | Contents | Requires |"
+            echo "| --- | --- | --- |"
+            echo "| \`tandem-${VERSION}-linux-x86_64.tar.gz\` | \`bin/tandem\` and the \`runtime/\` sources it compiles against | a C compiler, \`make\` and \`clang\` |"
+            echo ""
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+            echo ""
+            echo "Extract it anywhere and run \`bin/tandem run hello.tdm\`; the compiler finds \`../runtime\` beside itself and caches the compiled runtime on first use."
+            echo ""
+            echo "**Changes**"
+            echo ""
+            if [ -n "$prev" ]; then
+              echo "Since \`${prev}\`:"
+              echo ""
+              git log --pretty=format:'- %s (%h)' "${prev}..${TAG}"
+            else
+              git log --pretty=format:'- %s (%h)' "$TAG"
+            fi
+            echo ""
+          } > dist/RELEASE-NOTES.md
+          cat dist/RELEASE-NOTES.md
+          gh release create "$TAG" dist/tandem-*.tar.gz dist/SHA256SUMS.txt \
+            --verify-tag \
+            --title "$TAG" \
+            --notes-file dist/RELEASE-NOTES.md
