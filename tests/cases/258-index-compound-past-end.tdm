@@ -1,0 +1,4 @@
+//! expect: 258-index-compound-past-end\.tdm:4:[0-9]+: Range error: array index 5 is out of bounds for an array of length 3
+// `xs[i] += v` reads the slot before it writes it, and the read is what fires.
+const xs: number[] = [10, 20, 30];
+xs[5] += 1;

@@ -1,0 +1,6 @@
+// Helper for 256-index-read-in-callee.tdm: it reads one past the end of its
+// argument, so the panic must name this file's indexing expression and not the
+// call site in the importing module.
+export fn firstInvalid(xs: number[]): number {
+    return xs[xs.length];
+}

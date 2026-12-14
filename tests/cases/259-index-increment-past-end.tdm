@@ -1,0 +1,4 @@
+//! expect: 259-index-increment-past-end\.tdm:4:[0-9]+: Range error: array index 3 is out of bounds for an array of length 3
+// `xs[i]++` reads and writes the same slot; one past the end is out of bounds.
+const xs: number[] = [10, 20, 30];
+xs[3]++;

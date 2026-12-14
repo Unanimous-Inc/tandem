@@ -1,0 +1,5 @@
+//! expect: 262-index-infinite\.tdm:5:[0-9]+: Range error: array index inf is out of bounds for an array of length 3
+// An infinite index is a range panic and not a wild read: the domain test runs
+// on the doubles, before any conversion to an integer index.
+const xs: number[] = [1, 2, 3];
+println(xs[1 / 0]);

@@ -52,7 +52,7 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
-make test        # 249 checks: what must work and what must fail
+make test        # 260 checks: what must work and what must fail
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -154,7 +154,9 @@ through (`if (!x) return;`) narrows the rest of the block.
 `|`, `^` and `~` are the bitwise operators. `key in obj` tests for a property
 or array index, `a ?? b` falls back when `a` is `null` or `undefined`, and
 `a?.b`, `a?.[k]`, `a?.()` short-circuit the rest of the chain. `delete obj.key`
-and `delete obj[key]` remove a property (or clear an array slot).
+and `delete obj[key]` remove a property (or clear an array slot). Array
+indexing is bounds-checked: `xs[i]` outside `0..xs.length-1` is a range panic,
+and `at(-1)` is the method that reads from the end.
 
 ### Regular expressions
 
@@ -255,8 +257,12 @@ try { risky(); } catch { println("no parameter needed"); }
 
 `finally` runs on every exit from the block, including `return`, `break`
 and `continue`; a `return` or `throw` inside `finally` overrides whatever
-was leaving. Runtime type errors (wrong operand types, bad indexes) are not
-catchable exceptions: they stop the program, as before.
+was leaving. Runtime type errors (wrong operand types, out-of-range indexes)
+are not catchable exceptions: they stop the program, as before. An array index
+outside `0..xs.length-1` is one of those range checks: it panics with the
+index, the length and the location of the indexing expression, and an array
+grows only through `push`/`unshift`, so `xs[xs.length] = v` is an error rather
+than an append.
 
 An uncaught exception and an uncatchable runtime error both name the source
 location of the statement that raised them, in the compiler's own

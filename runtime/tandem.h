@@ -440,6 +440,7 @@ Value tandem_array_rest(Value arr, int from);
 void tandem_array_push(Value arr, Value v);
 Value tandem_array_get(Value arr, double index);
 void tandem_array_set(Value arr, double index, Value v);
+void tandem_array_index_panic(double index, double len, int line, int col);
 double tandem_array_length(Value arr);
 
 Value tandem_cell_new(Value v);

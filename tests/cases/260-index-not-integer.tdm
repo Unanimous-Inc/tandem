@@ -1,0 +1,5 @@
+//! expect: 260-index-not-integer\.tdm:5:[0-9]+: Range error: array index 1\.5 is not an integer \(length 3\)
+// An array index is a whole number: a fractional index neither truncates nor
+// reads a neighbouring slot.
+const xs: number[] = [10, 20, 30];
+println(xs[1.5]);

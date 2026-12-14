@@ -1,0 +1,5 @@
+//! expect: 253-index-write-past-end\.tdm:5:[0-9]+: Range error: array index 4 is out of bounds for an array of length 3
+// A write past the end panics as well: an array keeps the length it was built
+// with, so `xs[xs.length] = v` is not an append.
+const xs: number[] = [10, 20, 30];
+xs[4] = 99;

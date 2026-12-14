@@ -2522,37 +2522,50 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
 
     Val index_val = emit_expr(g, f, e->as.index.index);
     char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
-    char *entry_block = f->current;
-    char *i = tmp(f);
-    emit(f, "%s = fptosi double %s to i64", i, index);
-    char *len64 = tmp(f);
-    emit(f, "%s = zext i32 %s to i64", len64, len);
-    char *in_range = tmp(f);
-    emit(f, "%s = icmp ult i64 %s, %s", in_range, i, len64);
-    char *as_double = tmp(f);
-    emit(f, "%s = sitofp i64 %s to double", as_double, i);
-    char *exact = tmp(f);
-    emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
+    // The domain test is on the doubles: `0 <= index < length` needs no integer
+    // conversion and is false for NaN and infinity. Only a value that passes it
+    // is converted, because fptosi of a double outside the integer range is
+    // poison; the second test rejects fractional indices, which would
+    // otherwise read a neighbouring slot.
     char *non_negative = tmp(f);
     emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
-    char *ok1 = tmp(f);
-    emit(f, "%s = and i1 %s, %s", ok1, in_range, exact);
-    char *ok = tmp(f);
-    emit(f, "%s = and i1 %s, %s", ok, ok1, non_negative);
+    char *len_d = tmp(f);
+    emit(f, "%s = uitofp i32 %s to double", len_d, len);
+    char *below = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
+    char *in_domain = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+    char *i = tmp(f);
+    char *as_double = tmp(f);
+    char *exact = tmp(f);
 
-    char *inside = label(f, "inbounds");
+    char *whole = label(f, "inbounds");
+    char *inside = label(f, "inboundsload");
     char *outside = label(f, "outofbounds");
-    cond_br(f, ok, inside, outside);
+    char *cont = label(f, "inboundscont");
+    cond_br(f, in_domain, whole, outside);
+    label_line(f, whole);
+    emit(f, "%s = fptosi double %s to i64", i, index);
+    emit(f, "%s = sitofp i64 %s to double", as_double, i);
+    emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
+    cond_br(f, exact, inside, outside);
     label_line(f, inside);
     char *slot = tmp(f);
     emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
     char *value = tmp(f);
     emit(f, "%s = load i64, ptr %s, align 8", value, slot);
-    br(f, outside);
+    br(f, cont);
+    // An index outside 0..length-1 is a range panic at this expression, so the
+    // out-of-range edge never yields a value: no `undefined` can reach a slot
+    // the checker calls `number`.
     label_line(f, outside);
+    declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
+    emit(f, "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
+         index, len_d, e->line, e->col);
+    emit(f, "unreachable");
+    label_line(f, cont);
     char *phi = tmp(f);
-    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, value, inside,
-         u64s(V_UNDEF), entry_block);
+    emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, inside);
     Val out = {phi, REP_I64};
     return out;
 }
@@ -2667,8 +2680,11 @@ static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line
         Val obj_val = emit_expr(g, f, target->as.index.object);
         Val idx_val = emit_expr(g, f, target->as.index.index);
         declare(g, "tandem_index_set", "void (i64, i64, i64, i32, i32)");
+        // The location is the indexing expression itself, matching the read
+        // path, so a range panic names the access and not the assignment.
         emit(f, "call void @tandem_index_set(i64 %s, i64 %s, i64 %s, i32 %d, i32 %d)",
-             box(f, obj_val), box(f, idx_val), box(f, value), line, col);
+             box(f, obj_val), box(f, idx_val), box(f, value), target->line,
+             target->col);
         return;
     }
     Val obj_val = emit_expr(g, f, target->as.member.object);
