@@ -1996,21 +1996,32 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
 // The fast path also checks that the cached method is an ordinary function and
 // calls its code pointer directly, so a cached call costs a load, a compare
 // and an indirect call.
+// Stores boxed arguments into the scratch array the runtime takes a pointer to.
+// Emitted in the blocks that call the runtime, not on the fast path that passes
+// the same values in registers.
+static void emit_call_arg_stores(FnEmitter *f, char *scr, char **vals, int argc) {
+    for (int i = 0; i < argc; i++) {
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %d", slot, scr, i);
+        emit(f, "store i64 %s, ptr %s, align 8", vals[i], slot);
+    }
+}
+
 static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char *name,
                                 NodeVec *args, int line, int col) {
     char *recv = box(f, recv_val);
 
     // Arguments are needed twice: as values for the direct call, and as an
-    // array for the runtime path.
+    // array for the runtime path. Only the array needs storing, and only the
+    // two paths that pass it on read it, so the stores live in those blocks:
+    // the fast path is a monomorphic method call in a loop, and it should not
+    // write a scratch array it never reads.
     char *vals[6];
     for (int i = 0; i < 6; i++) vals[i] = u64s(V_UNDEF);
     char *scr = scratch(f, args->len);
     for (int i = 0; i < args->len && i < 6; i++) {
         Val v = emit_expr(g, f, args->data[i]);
         vals[i] = box(f, v);
-        char *slot = tmp(f);
-        emit(f, "%s = getelementptr i64, ptr %s, i64 %d", slot, scr, i);
-        emit(f, "store i64 %s, ptr %s, align 8", vals[i], slot);
     }
     int argc = args->len < 6 ? args->len : 6;
     emit_call_here(f, line, col);
@@ -2075,6 +2086,7 @@ static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char
     br(f, done);
 
     label_line(f, viaInvoke);
+    emit_call_arg_stores(f, scr, vals, argc);
     declare(g, "tandem_invoke", "i64 (i64, i64, i32, ptr, i32, i32)");
     char *rinvoke = tmp(f);
     emit(f, "%s = call i64 @tandem_invoke(i64 %s, i64 %s, i32 %d, ptr %s, i32 %d, i32 %d)",
@@ -2082,6 +2094,7 @@ static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char
     br(f, done);
 
     label_line(f, slow);
+    emit_call_arg_stores(f, scr, vals, argc);
     declare(g, "tandem_obj_call_cached",
             "i64 (i64, ptr, i32, ptr, i32, i32, ptr, ptr)");
     char *rslow = tmp(f);
