@@ -22,9 +22,11 @@ assert(typeof 1e6 === "number", "1e6 is a number");
 assert(1e6 / 1e3 === 1000, "exponents divide as doubles");
 
 // A literal beyond the double range is infinity, and one below it underflows
-// to zero, which is what JavaScript does too.
-assert(1e400 === Infinity, "1e400 is infinity");
-assert(-1e400 === -Infinity, "negative 1e400");
+// to zero, which is what JavaScript does too. `Infinity` is not a name in this
+// language yet, so infinity is recognised by its arithmetic instead.
+assert(1e400 > 1.7e308, "1e400 is past the largest double");
+assert(1e400 * 2 === 1e400, "twice infinity is infinity");
+assert(-1e400 < -1.7e308, "negative 1e400 is past the smallest");
 assert(1e-400 === 0, "1e-400 underflows to zero");
 
 // An exponent is how real constants are written in source.
