@@ -1,0 +1,18 @@
+// The builder shape: collect the pieces in an array and join once. The concat
+// shape is string-build.tdm next door, which appends to one string in the
+// loop; together they are how text actually gets built.
+//
+//   string-parts [parts]
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 200000;
+
+const __t0 = Date.now();
+const parts: string[] = [];
+for (let i = 0; i < N; i++) { parts.push("abcd"); }
+const joined = parts.join("");
+const __ms = Date.now() - __t0;
+
+let h = 0;
+for (let i = 0; i < joined.length; i++) { h = (h * 131 + joined.charCodeAt(i)) % 4294967296; }
+println("string-parts n=" + N + " length=" + joined.length + " hash=" + h);
+println("elapsed: " + __ms + " ms");
