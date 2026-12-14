@@ -38,6 +38,10 @@
 #define OFF_ARR_CAP 12
 #define OFF_ARR_DATA 16
 #define OFF_STR_LEN 8
+// Str's header up to and including the seek cache; the bytes start here.
+// Kept in step with runtime/tandem.h by hand, and checked at start-up by the
+// runtime's check_layout.
+#define STR_HEADER_BYTES 24
 #define OFF_CELL_VALUE 8
 #define OFF_FN_CELLS 40
 #define OFF_INST_FIELDS 16
@@ -3833,16 +3837,20 @@ static void build_module(IRGen *g, Analyzed *a) {
 
     for (int i = 0; i < g->nstrings; i++) {
         StrConst *s = &g->strings[i];
-        size_t size = (16 + s->len + 1 + 7) & ~(size_t)7;
+        // The header is Str in runtime/tandem.h: tag, size, len, cap, then the
+        // code-point seek cache, then the bytes. The layout is repeated here
+        // because a literal is emitted, not allocated; runtime's check_layout
+        // catches the day the two disagree.
+        size_t size = (STR_HEADER_BYTES + s->len + 1 + 7) & ~(size_t)7;
         Buf body;
         buf_init(&body);
-        buf_printf(&body, "{ i32 1, i32 %zu, i32 %zu, i32 0, [%zu x i8] c\"", size,
-                   s->len, s->len + 1);
+        buf_printf(&body, "{ i32 1, i32 %zu, i32 %zu, i32 0, i64 0, [%zu x i8] c\"",
+                   size, s->len, s->len + 1);
         escape_bytes(&body, s->text, s->len);
         buf_str(&body, "\\00\" }");
         add_global(g, str_fmt("@%s", s->name),
-                   str_fmt("{ i32, i32, i32, i32, [%zu x i8] }", s->len + 1), "constant",
-                   body.data);
+                   str_fmt("{ i32, i32, i32, i32, i64, [%zu x i8] }", s->len + 1),
+                   "constant", body.data);
         free(body.data);
     }
     for (int i = 0; i < g->nmessages; i++) {

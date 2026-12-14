@@ -449,6 +449,20 @@ Value tandem_make_result(Value value, bool done) {
 static Value char_cache[128];
 static bool char_cache_ready = false;
 
+// True when every byte is below 0x80, eight at a time.
+static bool str_bytes_are_ascii(const char *data, size_t len) {
+    size_t i = 0;
+    for (; i + 8 <= len; i += 8) {
+        uint64_t word;
+        memcpy(&word, data + i, sizeof word);
+        if (word & 0x8080808080808080ull) return false;
+    }
+    for (; i < len; i++) {
+        if ((unsigned char)data[i] & 0x80) return false;
+    }
+    return true;
+}
+
 static Str *str_alloc(size_t len, size_t cap) {
     size_t size = sizeof(Str) + cap + 1;
     size = (size + 7u) & ~(size_t)7u;
@@ -457,6 +471,7 @@ static Str *str_alloc(size_t len, size_t cap) {
     s->h.size = (uint32_t)size;
     s->len = (uint32_t)len;
     s->cap = (uint32_t)cap;
+    s->seek = 0; // a reused block is not zeroed, so this has to be explicit
     return s;
 }
 
@@ -466,6 +481,7 @@ Value tandem_str_new(const char *data, size_t len) {
     Str *s = str_alloc(len, len);
     memcpy(s->data, data, len);
     s->data[len] = 0;
+    if (str_bytes_are_ascii(data, len)) s->cap |= STR_ASCII;
     return ptr_value(s);
 }
 
@@ -517,6 +533,7 @@ Value tandem_str_append(Value *slot, Value add) {
         memcpy(x->data + xlen, ydata, ylen);
         x->len = (uint32_t)need;
         x->data[need] = 0;
+        if (!str_bytes_are_ascii(ydata, ylen)) x->cap &= ~STR_ASCII;
         return cur;
     }
 
@@ -527,6 +544,7 @@ Value tandem_str_append(Value *slot, Value add) {
     memcpy(s->data, x->data, xlen);
     memcpy(s->data + xlen, ydata, ylen);
     s->data[need] = 0;
+    if (str_bytes_are_ascii(s->data, need)) s->cap |= STR_ASCII;
     Value out = ptr_value(s);
     *slot = out;
     return out;
@@ -731,6 +749,9 @@ Value tandem_str_concat(Value a, Value b) {
     memcpy(s->data, x->data, x->len);
     memcpy(s->data + x->len, y->data, y->len);
     s->data[len] = 0;
+    // Both halves are already known: the concatenation is ASCII exactly when
+    // they both are, so neither is scanned again.
+    if ((x->cap & STR_ASCII) && (y->cap & STR_ASCII)) s->cap |= STR_ASCII;
     return ptr_value(s);
 }
 
@@ -810,18 +831,38 @@ size_t tandem_utf8_encode(uint32_t cp, char *out) {
 }
 
 // The byte offset of code point `index`, or len when it is past the end.
-static size_t cp_to_byte(const Str *s, double index) {
+//
+// An ASCII string needs no search: its byte offset is its code-point index.
+// Otherwise the walk starts from this string's last lookup when that lookup is
+// behind the one being asked for, which is what makes `for (i = 0; i < n; i++)
+// s[i]` linear in the length of the string rather than quadratic.
+static size_t cp_to_byte(Str *s, double index) {
     if (index <= 0) return 0;
-    size_t want = (size_t)index, n = 0, i = 0;
+    size_t want = (size_t)index;
+    if (s->cap & STR_ASCII) return want < s->len ? want : s->len;
+
+    size_t n = 0, i = 0;
+    if (s->cap && s->seek) {
+        size_t cached_cp = (size_t)(s->seek >> 32), cached_byte = (size_t)(s->seek & 0xFFFFFFFFu);
+        if (cached_cp <= want && cached_byte <= s->len) {
+            n = cached_cp;
+            i = cached_byte;
+        }
+    }
     while (i < s->len && n < want) {
         i += utf8_len_at(s->data, s->len, i);
         n++;
     }
+    // A literal is emitted by the compiler with a zero capacity and lives in
+    // read-only memory, so it never takes a cache entry; every allocated
+    // string has a non-zero capacity.
+    if (s->cap) s->seek = ((uint64_t)n << 32) | (uint64_t)i;
     return i;
 }
 
 double tandem_str_cp_length(Value v) {
     Str *s = as_str(v);
+    if (s->cap & STR_ASCII) return (double)s->len;
     double n = 0;
     for (size_t i = 0; i < s->len;) {
         i += utf8_len_at(s->data, s->len, i);

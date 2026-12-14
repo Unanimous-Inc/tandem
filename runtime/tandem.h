@@ -125,10 +125,17 @@ typedef struct {
 } TMap;
 
 typedef struct {
-    Obj h;        // 0
-    uint32_t len; // 8
-    uint32_t cap; // 12: buffer capacity in bytes; see STR_OWNED
-    char data[];  // 16, NUL terminated
+    Obj h;         // 0
+    uint32_t len;  // 8
+    uint32_t cap;  // 12: buffer capacity in bytes; see STR_OWNED and STR_ASCII
+    // The last (code point index, byte offset) pair looked up in this string,
+    // packed as index << 32 | offset, or 0 when there is none. Indexing a
+    // non-ASCII string decodes forward from here instead of from byte zero, so
+    // a forward walk over a string is linear overall rather than quadratic. It
+    // lives here rather than in a global so that it dies with the object and
+    // can never be reused by a different string at the same address.
+    uint64_t seek; // 16
+    char data[];   // 24, NUL terminated
 } Str;
 
 // A regular expression object: the source text, its flags and the last
@@ -148,7 +155,14 @@ typedef struct {
 // (tandem_str_freeze) before any other use of that variable, so an owned
 // buffer can never be observed changing through a second reference.
 #define STR_OWNED 0x80000000u
-#define STR_CAP(cap) ((cap) & ~STR_OWNED)
+// Every byte is ASCII, so a byte offset and a code-point index are the same
+// number and an index costs one load instead of a walk from byte zero. Set when
+// the bytes are written (tandem_str_new, tandem_str_append) and never guessed:
+// a flag that is clear only means "not known to be ASCII". It costs the top
+// capacity bits, which bounds a single string at 1 GiB -- far past anything
+// this runtime can allocate.
+#define STR_ASCII 0x40000000u
+#define STR_CAP(cap) ((cap) & ~(STR_OWNED | STR_ASCII))
 
 typedef struct {
     Obj h;         // 0
@@ -298,7 +312,7 @@ bool is_manual(Value v);
 
 // Offsets the compiler relies on.
 #define OFF_STR_LEN 8
-#define OFF_STR_DATA 16
+#define OFF_STR_DATA 24
 #define OFF_ARR_LEN 8
 #define OFF_ARR_CAP 12
 #define OFF_ARR_DATA 16

@@ -1,0 +1,37 @@
+//! exit: 0
+//
+// A string literal is not allocated by the runtime: the compiler emits it with
+// the Str header spelled out in compiler/irgen.c and repeats the header's size
+// in the constant's own `size` field. If that encoding and runtime/tandem.h
+// drift apart, every literal in every program is read from the wrong offset,
+// and the runtime's check_layout cannot see it because it only compares the
+// offsets it compiles against itself.
+//
+// So this case pins the layout from the outside: indexing, slicing and the
+// methods that take a byte offset all have to agree with the literal's bytes,
+// for ASCII and for text that is not ASCII.
+
+// ASCII literal: byte offset and code point are the same number.
+assert("abcdef"[0] === "a", "first byte of a literal");
+assert("abcdef"[5] === "f", "last byte of a literal");
+assert("abcdef".charCodeAt(0) === 97);
+assert("abcdef".slice(1) === "bcdef");
+assert("abcdef".indexOf("cd") === 2);
+assert("  pad ".trimStart() === "pad ", "literal through a byte offset");
+assert("  pad ".trimEnd() === "  pad");
+assert("5".padStart(3, "0") === "005");
+
+// Not ASCII: the header must still be right, and the code points decide the
+// answers, not the bytes.
+assert("héllo".length === 5, "length counts code points");
+assert("héllo".byteLength() === 6, "and the bytes are still there");
+assert("héllo"[1] === "é", "indexing a non-ASCII literal");
+assert("héllo".charCodeAt(1) === 233);
+assert("héllo".slice(1, 3) === "él");
+
+// A literal on the left of a concatenation and a literal as the separator.
+assert(("ab" + "cd") === "abcd");
+assert("a,b,c".split(",").length === 3);
+assert(["x", "y"].join("-") === "x-y");
+
+println("literal layout ok");
