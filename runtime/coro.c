@@ -1161,6 +1161,7 @@ void tandem_coro_init(void) {
 }
 
 int main(int argc, char **argv) {
+    tandem_install_stack_guard();
     tandem_os_set_argv(argc, argv);
     tandem_init();
     // The arguments after the program name, for the `argv` global.
