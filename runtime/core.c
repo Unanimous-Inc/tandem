@@ -713,25 +713,30 @@ Value tandem_str_from_value(Value v) {
         switch (o->tag) {
             case T_ARR: {
                 Arr *a = (Arr *)o;
-                // A join that comes back to an array it is already inside
-                // contributes nothing for that element, the way a cyclic
-                // Array#toString does.
-                if (!format_path_push(o)) return tandem_str_new("", 0);
-                size_t total = 0;
+                if (!format_path_push(o)) {
+                    // A join that comes back to an array it is already inside
+                    // contributes nothing, the way a cyclic Array#toString does.
+                    // One cut off by the depth bound says that it was cut.
+                    if (format_path_has(o)) return tandem_str_new("", 0);
+                    return tandem_str_new("[...]", 5);
+                }
+                // Convert each element once, into a list of strings the copy
+                // pass can read: a toString with a side effect runs once per
+                // element rather than once for sizing and once for the text.
+                Str **parts = (Str **)tandem_alloc(sizeof(Str *) *
+                                                   (size_t)(a->len ? a->len : 1));
+                size_t total = a->len ? (size_t)a->len - 1 : 0;
                 for (uint32_t i = 0; i < a->len; i++) {
                     Value e = a->data[i];
-                    Value s = is_str(e) ? e : tandem_str_from_value(e);
-                    total += (size_t)as_str(s)->len + 1;
+                    parts[i] = as_str(is_str(e) ? e : tandem_str_from_value(e));
+                    total += (size_t)parts[i]->len;
                 }
                 char *buf = (char *)tandem_alloc(total + 1);
                 size_t at = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
                     if (i) buf[at++] = ',';
-                    Value e = a->data[i];
-                    Value s = is_str(e) ? e : tandem_str_from_value(e);
-                    Str *str = as_str(s);
-                    memcpy(buf + at, str->data, str->len);
-                    at += str->len;
+                    memcpy(buf + at, parts[i]->data, parts[i]->len);
+                    at += parts[i]->len;
                 }
                 buf[at] = 0;
                 format_path_pop();
