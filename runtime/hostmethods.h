@@ -180,8 +180,10 @@ enum {
     M_PROMISE_FINALLY = 910,
     M_STR_SUBSTRING = 920,
     // Math functions added after the 45..60 block was full. Fixed ids, so
-    // they never renumber anything.
-    M_MATH_ASIN = 921, M_MATH_ACOS, M_MATH_ATAN, M_MATH_ATAN2, M_MATH_SINH,
+    // they never renumber anything. The block starts at 940, clear of
+    // M_FS_SCAN_FILES_ASYNC at 930, because a nineteen-entry run from 921
+    // would have ended on top of it.
+    M_MATH_ASIN = 940, M_MATH_ACOS, M_MATH_ATAN, M_MATH_ATAN2, M_MATH_SINH,
     M_MATH_COSH, M_MATH_TANH, M_MATH_ASINH, M_MATH_ACOSH, M_MATH_ATANH,
     M_MATH_CBRT, M_MATH_HYPOT, M_MATH_LOG2, M_MATH_LOG10, M_MATH_LOG1P,
     M_MATH_EXPM1, M_MATH_FROUND, M_MATH_IMUL, M_MATH_CLZ32,
