@@ -111,6 +111,19 @@ for name in $workloads; do
         sed -n '1,5p' "$work/err" >&2
         bad=1
     fi
+    # An optional second C twin, named <workload>-push.c, written in the idiom
+    # the Tandem program actually uses rather than the best C can do. Two C
+    # numbers are the honest way to report a language difference: one says "C
+    # can do this job this fast", the other says "C doing it the way Tandem
+    # does is this fast", and the gap between them is what the workload's
+    # shape is worth.
+    if [ -f "$here/$name-push.c" ]; then
+        if ! "$cc" -O2 "$here/$name-push.c" -o "$work/$name-cpush" -lm >"$work/err" 2>&1; then
+            echo "$name: c-push build failed" >&2
+            sed -n '1,5p' "$work/err" >&2
+            bad=1
+        fi
+    fi
 done
 [ "$bad" = 0 ] || exit 1
 
@@ -138,16 +151,21 @@ for name in $workloads; do
 
         results_tdm="" results_c="" results_py=""
         line_tdm="" line_c="" line_py=""
+        results_cpush="" line_cpush=""
 
-        for lang in tdm c py; do
+        langs="tdm c py"
+        [ -f "$here/$name-push.c" ] && langs="tdm c cpush py"
+        for lang in $langs; do
             case $lang in
-                tdm) label_lang=tandem ;;
-                c)   label_lang=c ;;
-                py)  label_lang=python ;;
+                tdm)   label_lang=tandem ;;
+                c)     label_lang=c ;;
+                cpush) label_lang=c-push ;;
+                py)    label_lang=python ;;
             esac
             case $label_lang in
                 tandem) bin=$work/$name-tdm ;;
                 c)      bin=$work/$name-c ;;
+                c-push) bin=$work/$name-cpush ;;
                 python) bin="$py $here/$name.py" ;;
             esac
 
@@ -195,11 +213,17 @@ for name in $workloads; do
             case $label_lang in
                 tandem) results_tdm=$min line_tdm=$line ;;
                 c) results_c=$min line_c=$line ;;
+                c-push) results_cpush=$min line_cpush=$line ;;
                 python) results_py=$min line_py=$line ;;
             esac
         done
         IFS='|'
 
+        if [ -n "${line_cpush:-}" ] && [ "$line_cpush" != "$line_tdm" ]; then
+            echo "$name $spec: c-push result line differs from tandem" >&2
+            printf '  tandem: %s\n  c-push: %s\n' "$line_tdm" "$line_cpush" >&2
+            bad=1
+        fi
         if [ "$line_tdm" != "$line_c" ] || [ "$line_c" != "$line_py" ]; then
             echo "$name $spec: result lines differ" >&2
             printf '  tandem: %s\n  c:      %s\n  python: %s\n' "$line_tdm" "$line_c" "$line_py" >&2
@@ -217,8 +241,8 @@ md=$results/$stamp.md
     echo
     echo "Run $stamp, $(nproc) cores, load $(awk '{print $1}' /proc/loadavg) at end."
     echo
-    echo "| workload | size | tandem ms | C ms | Python ms | tandem/C | tandem/Python | C/Python |"
-    echo "|---|---|---|---|---|---|---|---|"
+    echo "| workload | size | tandem ms | C ms | C push ms | Python ms | tandem/C | tandem/C push | tandem/Python | C/Python |"
+    echo "|---|---|---|---|---|---|---|---|---|---|"
     awk -F, '
          function ratio(a, b) { if (a == "" || b == "" || b + 0 == 0) return "-"; return sprintf("%.2fx", a / b) }
          function num(v) {
@@ -231,15 +255,16 @@ md=$results/$stamp.md
              key = $1 SUBSEP $2;
              if ($3 == "tandem") t[key] = $5;
              else if ($3 == "c") c[key] = $5;
+             else if ($3 == "c-push") cp[key] = $5;
              else if ($3 == "python") p[key] = $5;
              order[key] = $1 "|" $2;
          }
          END {
              for (k in order) {
                  split(order[k], f, "|");
-                 printf "| %s | %s | %s | %s | %s | %s | %s | %s |\n", f[1], f[2],
-                     num(t[k]), num(c[k]), num(p[k]), ratio(t[k], c[k]),
-                     ratio(t[k], p[k]), ratio(c[k], p[k]);
+                 printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", f[1], f[2],
+                     num(t[k]), num(c[k]), num(cp[k]), num(p[k]), ratio(t[k], c[k]),
+                     ratio(t[k], cp[k]), ratio(t[k], p[k]), ratio(c[k], p[k]);
              }
          }' "$csv"
 } >"$md"
