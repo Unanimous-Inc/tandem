@@ -152,7 +152,7 @@ typedef struct {
     GlobalDef *gdefs;
     int ngdefs;
     int capGdefs;
-    bool hasExceptions; // the program uses throw/try/await: emit call checks
+    bool hasExceptions; // the program can raise: emit a check after each call
     FnEmitter *entry;   // the tandem_entry emitter, for late root registration
 } IRGen;
 

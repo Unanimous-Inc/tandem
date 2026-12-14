@@ -1,0 +1,8 @@
+//! expect: ENOENT
+// The same shape at 20 bytes rather than a megabyte: a host call that fails and
+// a program that then reads its result. If this crashes and the megabyte case
+// does not, the size is the bug; both must report the error, which is why the
+// failure was never about output length at all.
+
+const text = fs.readFileSync("/definitely/not/here.tdm");
+println(text.length);

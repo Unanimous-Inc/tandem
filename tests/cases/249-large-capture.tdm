@@ -1,0 +1,28 @@
+//! stdout: ^big capture: 1288895 bytes on stdout and on stderr$
+// A child that writes more than the default capture limit is read whole when
+// the caller raises maxBuffer, and every byte of it arrives: the length, the
+// first and last lines, and a line in the middle that a dropped or reallocated
+// buffer would have lost.
+//
+// This is the near-1 MB path from issue #29, on the side that has to succeed.
+
+const opts = { maxBuffer: 8 * 1024 * 1024 };
+
+const out = os.execFileSync("sh", ["-c", "seq 1 200000"], opts);
+assert(out.length === 1288895, "captured " + out.length + " bytes on stdout");
+assert(out.startsWith("1\n2\n3\n"), "stdout does not start at line 1");
+assert(out.endsWith("\n199999\n200000\n"), "stdout does not end at line 200000");
+
+const lines = out.split("\n");
+assert(lines.length === 200001, lines.length + " split lines");
+assert(lines[0] === "1");
+assert(lines[99999] === "100000");
+assert(lines[199999] === "200000");
+
+const err = os.spawnSync("sh", ["-c", "seq 1 200000 >&2"], opts);
+assert(err.status === 0);
+assert(err.stdout === "");
+assert(err.stderr.length === 1288895, "captured " + err.stderr.length + " bytes on stderr");
+assert(err.stderr.endsWith("\n199999\n200000\n"));
+
+println("big capture: 1288895 bytes on stdout and on stderr");
