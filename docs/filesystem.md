@@ -36,6 +36,20 @@ the returned promise. Successful calls return the value described below.
 `modeOrOptions` is a number (the mode), or an object with `mode` and/or
 `flag` (`"w"`, `"a"`, `"wx"`, ... or a numeric `O_*` set).
 
+## Scanning trees
+
+A walk that reads many files and keeps one at a time should use the scanning
+reader rather than `fs.readFile`:
+
+| Call | Returns | Notes |
+|---|---|---|
+| `fs.scanLoad(path)` | `string` | The file's bytes. A regular file is read straight into the returned string; a file whose length is not known first (a pipe, `/proc`, an empty file) is collected in a buffer that is reused for the next scan. |
+| `fs.scanRelease()` | `undefined` | Gives that buffer back. Calling it is optional, and later scans rebuild it. |
+
+The returned string is an ordinary immutable string: it may be kept, compared
+and held across later scans, and it is never invalidated by one. NUL bytes are
+part of the length, exactly as with `fs.readFile`.
+
 The `stat` object has `dev`, `ino`, `mode`, `nlink`, `uid`, `gid`, `rdev`,
 `size`, `blksize`, `blocks`, `atimeMs`, `mtimeMs`, `ctimeMs` (`atime`, `mtime`,
 `ctime` in seconds), `type` (`"file"`, `"dir"`, `"symlink"`, `"fifo"`,
