@@ -435,6 +435,10 @@
     X(M_ARR_FLATMAP, 900) \
     X(M_ARR_SPLICE, 901) \
     X(M_ARR_COPYWITHIN, 902) \
+    X(M_ARR_FINDINDEX, 903) \
+    X(M_ARR_FINDLAST, 904) \
+    X(M_ARR_FINDLASTINDEX, 905) \
+    X(M_ARR_REDUCERIGHT, 906) \
     X(M_PROMISE_FINALLY, 910) \
     X(M_STR_SUBSTRING, 920) \
     /* Math functions added after the 45..60 block was full. Fixed ids, so */ \

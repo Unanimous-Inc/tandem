@@ -947,6 +947,46 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             return V_UNDEF;
         }
+        case M_ARR_FINDINDEX: {
+            for (long i = 0; i < len; i++) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return from_double((double)i);
+            }
+            return from_double(-1);
+        }
+        case M_ARR_FINDLAST: {
+            for (long i = len - 1; i >= 0; i--) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return item;
+            }
+            return V_UNDEF;
+        }
+        case M_ARR_FINDLASTINDEX: {
+            for (long i = len - 1; i >= 0; i--) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return from_double((double)i);
+            }
+            return from_double(-1);
+        }
+        case M_ARR_REDUCERIGHT: {
+            Value acc;
+            long i = len - 1;
+            if (argc >= 2) {
+                acc = a1;
+            } else {
+                if (len == 0)
+                    tandem_panic("Reduce of empty array with no initial value", 0,
+                                 0);
+                acc = arr->data[i];
+                i--;
+            }
+            for (; i >= 0; i--)
+                acc = call3(a0, acc, arr->data[i], self);
+            return acc;
+        }
         case M_ARR_SOME:
         case M_ARR_EVERY: {
             bool every = id == M_ARR_EVERY;
