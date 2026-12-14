@@ -272,6 +272,7 @@ static char *module_dir(const char *path) {
 
 static void add_global(IRGen *g, const char *name, const char *type,
                        const char *linkage, const char *body);
+static void add_external_global_once(IRGen *g, const char *name);
 
 static void declare_exception_globals(IRGen *g) {
     add_global(g, "@tandem_exception_flag", "i32", "global", "0");
@@ -714,6 +715,15 @@ static void freeze_owned_string(FnEmitter *f, const char *boxed) {
 }
 
 static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
+    // A native class's object is made at start-up by the runtime, so the
+    // symbol reads that global instead of a cell generated code fills in.
+    if (sym->kind == SYM_CLASS && sym->cls && sym->cls->isNative) {
+        add_external_global_once(g, str_fmt("@%s", sym->cls->nativeGlobal));
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr @%s, align 8", v, sym->cls->nativeGlobal);
+        Val out = {v, REP_I64};
+        return out;
+    }
     Storage *st = (Storage *)imap_get(&f->storages, sym->id);
     if (!st) {
         declare_storage(g, f, sym);
@@ -1125,9 +1135,21 @@ static char *name_table(IRGen *g, const char *prefix, ClassDecl *cls,
     return global;
 }
 
+// True when the class or one of its bases is provided by the runtime, which
+// makes the whole constructor chain a runtime call.
+static bool class_chain_has_native(ClassDecl *cls) {
+    for (ClassDecl *k = cls; k; k = k->parent) {
+        if (k->isNative) return true;
+    }
+    return false;
+}
+
 static void emit_class(IRGen *g, FnEmitter *f, ClassDecl *cls) {
     if (cls->emitted) return;
     cls->emitted = true;
+    // A native class has no generated object: the runtime builds it (see
+    // read_sym), and its constructor and field initialiser are C functions.
+    if (cls->isNative) return;
     if (cls->parent) emit_class(g, f, cls->parent);
 
     char *field_names = name_table(g, "fn", cls, &cls->fields);
@@ -2609,8 +2631,12 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         Node *recv_node = e->as.call.callee->as.member.object;
         MemberKind mk = e->as.call.callee->as.member.memberKind;
         bool through_super = recv_node->kind == N_THIS && recv_node->as.thisExpr.isSuper;
+        // A native method has no generated body: ask the receiver's class,
+        // which is where the runtime put it.
+        bool native_target = e->as.call.target->owner &&
+                             e->as.call.target->owner->isNative;
         if (!through_super && mk != MK_STATIC_METHOD &&
-            (mk == MK_ABSTRACT || e->as.call.target->overridden))
+            (mk == MK_ABSTRACT || e->as.call.target->overridden || native_target))
             virtual_call = true;
     }
     if (virtual_call) {
@@ -3961,7 +3987,12 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             for (int i = 0; i < e->as.newExpr.args.len; i++) {
                 if (e->as.newExpr.args.data[i]->kind == N_SPREAD) has_spread = true;
             }
-            if (e->as.newExpr.cls && !e->as.newExpr.dynamic && !has_spread) {
+            // A class built on a native one (a subclass of `Error`) has its
+            // constructor chain end in C, so the runtime takes the constructor
+            // path: it makes the instance, runs the root's field initialisers
+            // and calls the constructor there is.
+            if (e->as.newExpr.cls && !e->as.newExpr.dynamic && !has_spread &&
+                !class_chain_has_native(e->as.newExpr.cls)) {
                 ClassDecl *cls = e->as.newExpr.cls;
                 Val cv = read_sym(g, f, cls->sym);
                 char *c = box(f, cv);
@@ -3991,6 +4022,8 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             Argv argv = emit_argv(g, f, &e->as.newExpr.args);
             declare(g, "tandem_new", "i64 (i64, i32, ptr, i32, i32)");
             char *v = tmp(f);
+            // The construction site, which an `Error` records as its stack.
+            emit_call_here(f, e->line, e->col);
             emit(f, "%s = call i64 @tandem_new(i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)", v,
                  callee, argv.argc, argv.ptr, e->line, e->col);
             emit_exception_check(g, f);
@@ -4003,7 +4036,9 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             for (int i = 0; i < e->as.superCall.args.len; i++) {
                 if (e->as.superCall.args.data[i]->kind == N_SPREAD) has_spread = true;
             }
-            if (has_spread) {
+            // A native parent's constructor is a C function with no `t_fn_N`,
+            // so the runtime runs it and this class's field initialisers.
+            if (has_spread || (cls->parent && cls->parent->isNative)) {
                 Val pv = read_sym(g, f, cls->parent->sym);
                 Val cv = read_sym(g, f, cls->sym);
                 Argv argv = emit_argv(g, f, &e->as.superCall.args);

@@ -1,0 +1,8 @@
+//! expect: ^Uncaught exception: Error: disk full$
+// An uncaught Error reports what it reads as, not the shape of its fields and
+// not the quotes a thrown string gets.
+fn save(): void {
+  throw new Error("disk full");
+}
+save();
+println("unreachable");

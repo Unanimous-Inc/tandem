@@ -1,0 +1,9 @@
+//! expect: Assertion failed: stop here
+// The assert path is a panic too: it names the frame it was reached from and
+// stops the program, catchable or not.
+try {
+  assert(false, "stop here");
+} catch (e) {
+  println("caught " + String(e));
+}
+println("unreachable");

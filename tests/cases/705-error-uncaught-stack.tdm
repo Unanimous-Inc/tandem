@@ -1,0 +1,8 @@
+//! expect: ^  at .*705-error-uncaught-stack\.tdm:5:9$
+// The uncaught report of an Error carries its stack: the line that made it,
+// in the same "<file>:<line>:<col>" form the compiler prints.
+fn save(): void {
+  throw new Error("disk full");
+}
+save();
+println("unreachable");

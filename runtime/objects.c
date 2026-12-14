@@ -264,6 +264,36 @@ static void run_field_init(Value self, Class *c, int line, int col) {
     tandem_invoke(self, c->fieldInit, 0, argv, line, col);
 }
 
+// ---- the construction site -----------------------------------------------
+//
+// A `new` expression in generated code passes its own span here, so a class's
+// constructor can name the line the object was made on even when the
+// constructor runs several frames deeper (a subclass calling `super`). The
+// runtime keeps a small stack of them because constructors nest.
+
+typedef struct {
+    const char *file;
+    int line;
+    int col;
+} CtorSite;
+
+#define TANDEM_CTOR_MAX 8
+
+static _Thread_local CtorSite g_ctor_sites[TANDEM_CTOR_MAX];
+static _Thread_local int g_ctor_depth;
+
+static void ctor_site_push(int line, int col) {
+    if (g_ctor_depth >= TANDEM_CTOR_MAX) return;
+    CtorSite *s = &g_ctor_sites[g_ctor_depth++];
+    s->file = tandem_here_file;
+    s->line = line > 0 ? line : tandem_here_line;
+    s->col = line > 0 ? col : tandem_here_col;
+}
+
+static void ctor_site_pop(void) {
+    if (g_ctor_depth > 0) g_ctor_depth--;
+}
+
 // `new C(...)` when the class is not known at compile time, or when the
 // arguments are spread.
 Value tandem_new(Value cls, int argc, Value *argv, int line, int col) {
@@ -276,7 +306,11 @@ Value tandem_new(Value cls, int argc, Value *argv, int line, int col) {
     run_field_init(inst, root, line, col);
     if (c->ctor == V_UNDEF)
         tandem_panic("Type error: this class has no constructor", line, col);
+    ctor_site_push(line, col);
     tandem_invoke(inst, c->ctor, argc, argv, line, col);
+    // A constructor that raised still returns through here: an exception is a
+    // pending flag, not an unwind, so the site is always popped.
+    ctor_site_pop();
     return inst;
 }
 
@@ -958,3 +992,109 @@ void tandem_maps_init(void) {
 // The method-resolution cache holds Values but is only a cache: a collection
 // drops it rather than treating every entry as a root.
 void tandem_gc_clear_caches(void) { res_cache_clear(); }
+
+// ---- Error ----------------------------------------------------------------
+//
+// `Error` is a class like any other -- three fields and a real constructor --
+// whose class object and constructor are made here instead of by generated
+// code. The declaration the compiler types is analyze.c's declare_error_class,
+// and the two must agree on the field order below.
+//
+// Two things make it an error rather than a data record: it reads as
+// "<name>: <message>", and it keeps the stack of the `new` that made it. The
+// name defaults to the class actually constructed, so a subclass gets its own
+// name without writing anything.
+
+#define ERROR_FIELD_MESSAGE 0u
+#define ERROR_FIELD_NAME 1u
+#define ERROR_FIELD_STACK 2u
+
+Value tandem_Error_class;
+
+// What an error reads as: the text of `String(e)`, `e + ""` and an uncaught
+// report.
+Value tandem_error_to_string(Value v) {
+    Inst *inst = as_inst(v);
+    Value name = tandem_str_from_value(inst->fields[ERROR_FIELD_NAME]);
+    Value msg = tandem_str_from_value(inst->fields[ERROR_FIELD_MESSAGE]);
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    tandem_buf_str(&buf, &len, &cap, as_str(name)->data);
+    tandem_buf_str(&buf, &len, &cap, ": ");
+    tandem_buf_str(&buf, &len, &cap, as_str(msg)->data);
+    Value out = tandem_str_new(buf ? buf : "", len);
+    free(buf);
+    return out;
+}
+
+bool tandem_is_error(Value v) {
+    if (!is_inst(v) || !is_class(tandem_Error_class)) return false;
+    for (Value c = as_inst(v)->klass; is_class(c); c = as_class(c)->parent) {
+        if (c == tandem_Error_class) return true;
+    }
+    return false;
+}
+
+// The stack an error was made with, for the uncaught report, which has already
+// printed the first line as the message.
+Value tandem_error_stack(Value v) {
+    return tandem_str_from_value(as_inst(v)->fields[ERROR_FIELD_STACK]);
+}
+
+// The stack: "Name: message", then the construction site, then every frame the
+// runtime can name. Generated code keeps its shadow stack of call sites only
+// in programs that use `assert` (see tandem_frame_push), so a program without
+// one gets the site alone; a trace for every program is its own backlog item.
+static Value error_stack(Value self) {
+    Value head = tandem_error_to_string(self);
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    tandem_buf_str(&buf, &len, &cap, as_str(head)->data);
+    const char *file = tandem_here_file;
+    int line = 0, col = 0;
+    if (g_ctor_depth > 0) {
+        const CtorSite *site = &g_ctor_sites[g_ctor_depth - 1];
+        file = site->file;
+        line = site->line;
+        col = site->col;
+    }
+    if (line > 0) {
+        char at[512];
+        snprintf(at, sizeof at, "\n  at %s:%d:%d", file ? file : "tandem", line, col);
+        tandem_buf_str(&buf, &len, &cap, at);
+    }
+    char trace[2048];
+    size_t used = tandem_frame_trace(trace, sizeof trace);
+    if (used > 0) tandem_buf_add(&buf, &len, &cap, trace, used);
+    Value out = tandem_str_new(buf ? buf : "", len);
+    free(buf);
+    return out;
+}
+
+NATIVE(error_ctor) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Inst *inst = as_inst(self);
+    // No message is an empty one, and anything else is what `String` would
+    // make of it: `new Error(code)` keeps the number as text.
+    bool empty = a0 == V_UNDEF || a0 == V_NULL;
+    inst->fields[ERROR_FIELD_MESSAGE] =
+        empty ? tandem_str_new("", 0) : tandem_str_from_value(a0);
+    const char *name = tandem_class_name_of(self);
+    inst->fields[ERROR_FIELD_NAME] = tandem_str_new(name, strlen(name));
+    inst->fields[ERROR_FIELD_STACK] = error_stack(self);
+    return V_UNDEF;
+}
+
+NATIVE(error_to_string_method) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_error_to_string(self);
+}
+
+void tandem_errors_init(void) {
+    static const char *error_fields[] = {"message", "name", "stack"};
+    tandem_Error_class = tandem_class_new("Error", V_UNDEF, 3, error_fields, 0, NULL);
+    tandem_class_set_ctor(tandem_Error_class, native_fn((void *)error_ctor, 0, 1));
+    tandem_class_add_method(tandem_Error_class, "toString",
+                            native_fn((void *)error_to_string_method, 0, 0),
+                            METHOD_INSTANCE);
+}

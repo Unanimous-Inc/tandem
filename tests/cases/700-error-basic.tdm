@@ -1,0 +1,28 @@
+//! stdout: ^error-basic ok$
+// `new Error(message)` is a real value: `.message` is the text it was given,
+// `.name` defaults to "Error", and `String(e)` reads "Error: message".
+const e = new Error("disk full");
+assert(e.name === "Error");
+assert(e.message === "disk full");
+assert(String(e) === "Error: disk full");
+assert(e instanceof Error);
+
+// The message is coerced the way `String` coerces it, and no message at all is
+// an empty one.
+assert(String(new Error(404)) === "Error: 404");
+assert(String(new Error()) === "Error: ");
+
+class Other {
+  n: number = 1;
+}
+assert(!(e instanceof Other));
+
+// A field is a field: `e.name` is not a read-only view of the class name.
+e.name = "DiskError";
+assert(String(e) === "DiskError: disk full");
+assert(e.message === "disk full");
+
+// `toString` is the same text, called directly and through concatenation.
+assert(e.toString() === "DiskError: disk full");
+assert("caught: " + e === "caught: DiskError: disk full");
+println("error-basic ok");
