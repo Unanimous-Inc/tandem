@@ -720,23 +720,28 @@ Value tandem_str_from_value(Value v) {
                     if (format_path_has(o)) return tandem_str_new("", 0);
                     return tandem_str_new("[...]", 5);
                 }
-                // Convert each element once, into a list of strings the copy
-                // pass can read: a toString with a side effect runs once per
-                // element rather than once for sizing and once for the text.
-                Str **parts = (Str **)tandem_alloc(sizeof(Str *) *
-                                                   (size_t)(a->len ? a->len : 1));
-                size_t total = a->len ? (size_t)a->len - 1 : 0;
-                for (uint32_t i = 0; i < a->len; i++) {
-                    Value e = a->data[i];
-                    parts[i] = as_str(is_str(e) ? e : tandem_str_from_value(e));
-                    total += (size_t)parts[i]->len;
-                }
-                char *buf = (char *)tandem_alloc(total + 1);
+                // One pass into a plain byte buffer: each element is converted
+                // once and copied out before the next conversion allocates, so
+                // no converted string has to outlive an allocation and a
+                // toString with a side effect still runs once per element.
+                size_t cap = a->len ? (size_t)a->len * 8 + 1 : 8;
+                char *buf = (char *)tandem_alloc(cap);
                 size_t at = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
+                    Value e = a->data[i];
+                    Str *part = as_str(is_str(e) ? e : tandem_str_from_value(e));
+                    size_t need = at + (size_t)part->len + 2;
+                    if (need > cap) {
+                        size_t grown = cap;
+                        while (grown < need) grown *= 2;
+                        char *bigger = (char *)tandem_alloc(grown);
+                        memcpy(bigger, buf, at);
+                        buf = bigger;
+                        cap = grown;
+                    }
                     if (i) buf[at++] = ',';
-                    memcpy(buf + at, parts[i]->data, parts[i]->len);
-                    at += parts[i]->len;
+                    memcpy(buf + at, part->data, part->len);
+                    at += part->len;
                 }
                 buf[at] = 0;
                 format_path_pop();
