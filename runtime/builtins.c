@@ -1493,6 +1493,285 @@ static Value date_iso(double ms) {
     return tandem_str_new(buf, (size_t)n);
 }
 
+// ---- Date -----------------------------------------------------------------
+//
+// `Date` is a native class (the analyser's DATE spec in analyze.c): one slot
+// holding milliseconds since the epoch, because that is what getTime() returns
+// and what the whole surface is defined in. `time_t` appears only at the
+// boundary where the platform's calendar arithmetic runs -- mktime and
+// gmtime_r/localtime_r -- since it cannot hold milliseconds and is 32 bits on
+// some platforms. The value is a double, so an unparseable date is NaN, the way
+// it is in JavaScript, and every getter answers NaN for it.
+//
+// The component form rolls over the way the platform does: mktime normalises
+// month 12 to January of the next year and day 32 to the next month, which is
+// the behaviour that made this constructor worth having.
+
+Value tandem_Date_class;
+
+// The calling shape every native method on the class shares: the receiver, the
+// argument count, and the six positional values the convention allows.
+#define NATIVE(name)                                                           \
+    static Value name(Value self, int argc, Value a0, Value a1, Value a2,       \
+                      Value a3, Value a4, Value a5)
+
+#define DATE_FIELD_MS 0u
+#define DATE_MS_PER_DAY 86400000.0
+
+static Value date_native(void *code, int min, int max) {
+    return tandem_closure_new(code, (uint32_t)max, FN_BUILTIN, 0, (uint32_t)min,
+                              (uint32_t)max);
+}
+
+static double date_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
+// The slot, read as the number the class stores.
+static double date_ms(Value self) {
+    if (!is_inst(self)) return NAN;
+    Value v = as_inst(self)->fields[DATE_FIELD_MS];
+    return is_num(v) ? to_double(v) : NAN;
+}
+
+static double date_floor_sec(double ms) { return floor(ms / 1000.0); }
+
+static int date_fraction(double ms) {
+    double sec = date_floor_sec(ms);
+    int frac = (int)(ms - sec * 1000.0);
+    if (frac < 0) frac += 1000;
+    return frac;
+}
+
+static struct tm date_tm(double ms, bool utc) {
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    if (ms != ms) return tm;
+    time_t sec = (time_t)date_floor_sec(ms);
+    if (utc)
+        gmtime_r(&sec, &tm);
+    else
+        localtime_r(&sec, &tm);
+    return tm;
+}
+
+// The milliseconds a calendar reading names. `utc` picks timegm over mktime,
+// and mktime with tm_isdst = -1 asks the platform which side of a daylight
+// change the local time falls on.
+static double date_from_tm(struct tm *tm, bool utc) {
+    tm->tm_isdst = -1;
+    time_t t = utc ? timegm(tm) : mktime(tm);
+    if (t == (time_t)-1) return NAN;
+    return (double)t * 1000.0;
+}
+
+// Years 0..99 are 1900..1999, the way they are on the platform's own calendar
+// functions and in JavaScript.
+static int date_year(int y) { return y >= 0 && y <= 99 ? y + 1900 : y; }
+
+NATIVE(date_ctor) {
+    Value a[6] = {a0, a1, a2, a3, a4, a5};
+    Inst *inst = as_inst(self);
+    double ms;
+    if (argc == 0) {
+        ms = date_now_ms();
+    } else if (argc == 1 && is_str(a0)) {
+        ms = date_parse(as_str(a0)->data);
+    } else if (argc > 6) {
+        // A native function is called with six positional values at most, so
+        // the seventh component (milliseconds) cannot be read.
+        tandem_throw(tandem_error_new(
+            "new Date() takes at most six components: year, month, day, hour, "
+            "minute, second"));
+        return V_UNDEF;
+    } else if (argc == 1) {
+        ms = tandem_to_number(a0, "new Date()", 0, 0);
+    } else {
+        struct tm tm;
+        memset(&tm, 0, sizeof tm);
+        tm.tm_year = date_year((int)tandem_to_number(a0, "new Date()", 0, 0)) - 1900;
+        tm.tm_mon = (int)tandem_to_number(a1, "new Date()", 0, 0);
+        tm.tm_mday = argc > 2 ? (int)tandem_to_number(a[2], "new Date()", 0, 0) : 1;
+        tm.tm_hour = argc > 3 ? (int)tandem_to_number(a[3], "new Date()", 0, 0) : 0;
+        tm.tm_min = argc > 4 ? (int)tandem_to_number(a[4], "new Date()", 0, 0) : 0;
+        tm.tm_sec = argc > 5 ? (int)tandem_to_number(a[5], "new Date()", 0, 0) : 0;
+        ms = date_from_tm(&tm, false);
+    }
+    inst->fields[DATE_FIELD_MS] = from_double(ms);
+    return V_UNDEF;
+}
+
+NATIVE(date_get_time) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return from_double(date_ms(self));
+}
+
+// Minutes behind UTC, so a zone east of Greenwich answers a negative number:
+// the same sign JavaScript uses.
+NATIVE(date_get_timezone_offset) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    if (ms != ms) return from_double(NAN);
+    time_t sec = (time_t)date_floor_sec(ms);
+    struct tm local;
+    memset(&local, 0, sizeof local);
+    localtime_r(&sec, &local);
+    time_t as_utc = timegm(&local);
+    return from_double((double)(sec - as_utc) / 60.0);
+}
+
+#define DATE_GETTER(fn, field)                                                 \
+    NATIVE(fn) {                                                               \
+        (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; \
+        double ms = date_ms(self);                                             \
+        if (ms != ms) return from_double(NAN);                                 \
+        struct tm tm = date_tm(ms, false);                                     \
+        return from_double((double)(field));                                   \
+    }
+
+#define DATE_GETTER_UTC(fn, field)                                             \
+    NATIVE(fn) {                                                               \
+        (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; \
+        double ms = date_ms(self);                                             \
+        if (ms != ms) return from_double(NAN);                                 \
+        struct tm tm = date_tm(ms, true);                                      \
+        return from_double((double)(field));                                   \
+    }
+
+DATE_GETTER(date_get_year, tm.tm_year + 1900)
+DATE_GETTER(date_get_month, tm.tm_mon)
+DATE_GETTER(date_get_date, tm.tm_mday)
+DATE_GETTER(date_get_day, tm.tm_wday)
+DATE_GETTER(date_get_hours, tm.tm_hour)
+DATE_GETTER(date_get_minutes, tm.tm_min)
+DATE_GETTER(date_get_seconds, tm.tm_sec)
+DATE_GETTER_UTC(date_get_utc_year, tm.tm_year + 1900)
+DATE_GETTER_UTC(date_get_utc_month, tm.tm_mon)
+DATE_GETTER_UTC(date_get_utc_date, tm.tm_mday)
+DATE_GETTER_UTC(date_get_utc_day, tm.tm_wday)
+DATE_GETTER_UTC(date_get_utc_hours, tm.tm_hour)
+DATE_GETTER_UTC(date_get_utc_minutes, tm.tm_min)
+DATE_GETTER_UTC(date_get_utc_seconds, tm.tm_sec)
+
+NATIVE(date_get_milliseconds) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    if (ms != ms) return from_double(NAN);
+    return from_double((double)date_fraction(ms));
+}
+
+NATIVE(date_get_utc_milliseconds) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    if (ms != ms) return from_double(NAN);
+    return from_double((double)date_fraction(ms));
+}
+
+// An instance formats as its ISO 8601 text, which is also the format
+// Date.toISOString has always printed.
+NATIVE(date_to_iso) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return date_iso(date_ms(self));
+}
+
+// The statics: the four entry points that used to hang off the Date host
+// object, now on the class.
+NATIVE(date_now) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return from_double(date_now_ms());
+}
+
+NATIVE(date_parse_static) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    if (argc < 1 || !is_str(a0)) return from_double(NAN);
+    return from_double(date_parse(as_str(a0)->data));
+}
+
+NATIVE(date_to_iso_static) {
+    (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = argc > 0 && a0 != V_UNDEF ? tandem_to_number(a0, "Date.toISOString", 0, 0)
+                                          : date_now_ms();
+    return date_iso(ms);
+}
+
+NATIVE(date_utc) {
+    Value a[6] = {a0, a1, a2, a3, a4, a5};
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    tm.tm_year = date_year((int)tandem_to_number(a0, "Date.UTC", 0, 0)) - 1900;
+    tm.tm_mon = argc > 1 ? (int)tandem_to_number(a1, "Date.UTC", 0, 0) : 0;
+    tm.tm_mday = argc > 2 ? (int)tandem_to_number(a[2], "Date.UTC", 0, 0) : 1;
+    tm.tm_hour = argc > 3 ? (int)tandem_to_number(a[3], "Date.UTC", 0, 0) : 0;
+    tm.tm_min = argc > 4 ? (int)tandem_to_number(a[4], "Date.UTC", 0, 0) : 0;
+    tm.tm_sec = argc > 5 ? (int)tandem_to_number(a[5], "Date.UTC", 0, 0) : 0;
+    return from_double(date_from_tm(&tm, true));
+}
+
+void tandem_date_init(void) {
+    static const char *date_fields[] = {"time"};
+    tandem_Date_class = tandem_class_new("Date", V_UNDEF, 1, date_fields, 0, NULL);
+    tandem_class_set_ctor(tandem_Date_class, date_native((void *)date_ctor, 0, 7));
+
+    tandem_class_add_method(tandem_Date_class, "now", date_native((void *)date_now, 0, 0),
+                            METHOD_STATIC);
+    tandem_class_add_method(tandem_Date_class, "parse",
+                            date_native((void *)date_parse_static, 1, 1), METHOD_STATIC);
+    tandem_class_add_method(tandem_Date_class, "UTC", date_native((void *)date_utc, 1, 6),
+                            METHOD_STATIC);
+    tandem_class_add_method(tandem_Date_class, "toISOString",
+                            date_native((void *)date_to_iso_static, 0, 1), METHOD_STATIC);
+    tandem_class_add_method(tandem_Date_class, "iso",
+                            date_native((void *)date_to_iso_static, 0, 1), METHOD_STATIC);
+
+    tandem_class_add_method(tandem_Date_class, "getTime",
+                            date_native((void *)date_get_time, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getTimezoneOffset",
+                            date_native((void *)date_get_timezone_offset, 0, 0),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getFullYear",
+                            date_native((void *)date_get_year, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getMonth",
+                            date_native((void *)date_get_month, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getDate",
+                            date_native((void *)date_get_date, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getDay",
+                            date_native((void *)date_get_day, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getHours",
+                            date_native((void *)date_get_hours, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getMinutes",
+                            date_native((void *)date_get_minutes, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getSeconds",
+                            date_native((void *)date_get_seconds, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getMilliseconds",
+                            date_native((void *)date_get_milliseconds, 0, 0),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getUTCFullYear",
+                            date_native((void *)date_get_utc_year, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getUTCMonth",
+                            date_native((void *)date_get_utc_month, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getUTCDate",
+                            date_native((void *)date_get_utc_date, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getUTCDay",
+                            date_native((void *)date_get_utc_day, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getUTCHours",
+                            date_native((void *)date_get_utc_hours, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getUTCMinutes",
+                            date_native((void *)date_get_utc_minutes, 0, 0),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getUTCSeconds",
+                            date_native((void *)date_get_utc_seconds, 0, 0),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getUTCMilliseconds",
+                            date_native((void *)date_get_utc_milliseconds, 0, 0),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "toISOString",
+                            date_native((void *)date_to_iso, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "toString",
+                            date_native((void *)date_to_iso, 0, 0), METHOD_INSTANCE);
+}
+
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
@@ -1560,39 +1839,6 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
 
         // Date
-        case M_DATE_NOW: {
-            struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            return from_double((double)ts.tv_sec * 1000.0 +
-                               (double)ts.tv_nsec / 1e6);
-        }
-        case M_DATE_PARSE: {
-            Value text = tandem_str_from_value(a0);
-            return from_double(date_parse(as_str(text)->data));
-        }
-        case M_DATE_TO_ISO: {
-            double ms;
-            if (argc > 0) {
-                ms = tandem_to_number(a0, "Date.toISOString", 0, 0);
-            } else {
-                struct timespec ts;
-                clock_gettime(CLOCK_REALTIME, &ts);
-                ms = (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-            }
-            return date_iso(ms);
-        }
-        case M_DATE_UTC: {
-            struct tm tm;
-            memset(&tm, 0, sizeof tm);
-            tm.tm_year = (int)tandem_to_number(a0, "Date.UTC", 0, 0) - 1900;
-            tm.tm_mon = argc > 1 ? (int)tandem_to_number(a1, "Date.UTC", 0, 0) : 0;
-            tm.tm_mday = argc > 2 ? (int)tandem_to_number(a2, "Date.UTC", 0, 0) : 1;
-            tm.tm_hour = argc > 3 ? (int)tandem_to_number(a3, "Date.UTC", 0, 0) : 0;
-            tm.tm_min = argc > 4 ? (int)tandem_to_number(a[4], "Date.UTC", 0, 0) : 0;
-            tm.tm_sec = argc > 5 ? (int)tandem_to_number(a[5], "Date.UTC", 0, 0) : 0;
-            return from_double((double)timegm(&tm) * 1000.0);
-        }
-
         // Object / Array statics
         case M_OBJ_KEYS:
             return object_enumerate(a0, 0);

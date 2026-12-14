@@ -966,7 +966,6 @@ struct Program {
     Scope *root;
     SymVec syms;
     ClassVec classes; // every class declaration, nested ones included
-    ClassDecl *errorClass; // the built-in `Error`, declared by the analyser
     int nextClassId;
     int nextIfaceId;
 };

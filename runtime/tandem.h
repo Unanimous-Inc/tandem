@@ -50,7 +50,8 @@ typedef uint64_t Value;
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
 #define HOST_PROMISE  (TAG_IMM | 18ULL)
-#define HOST_DATE     (TAG_IMM | 19ULL)
+// 19 was the Date host object, retired when Date became a class; the slot
+// stays unused so no later host object takes it.
 #define HOST_TERMINAL (TAG_IMM | 20ULL)
 #define HOST_BASE64   (TAG_IMM | 21ULL)
 #define HOST_CRYPTO   (TAG_IMM | 22ULL)
@@ -750,7 +751,14 @@ void tandem_maps_init(void);
 // come through here.
 extern Value tandem_Error_class;
 void tandem_errors_init(void);
+
+// The built-in `Date` class: one slot of milliseconds since the epoch, a
+// constructor that takes no argument, milliseconds, an ISO string or calendar
+// components, and the getters. Built at start-up with the host objects.
+extern Value tandem_Date_class;
+void tandem_date_init(void);
 bool tandem_is_error(Value v);
+Value tandem_error_new(const char *message);
 Value tandem_error_to_string(Value v);
 Value tandem_error_stack(Value v);
 // For `for ... of`: the array to walk for a Map (entries) or Set (values),

@@ -41,7 +41,8 @@ enum {
     HOST_MATH = 16,
     HOST_JSON = 17,
     HOST_PROMISE = 18,
-    HOST_DATE = 19,
+    // 19 was the Date host object, retired when Date became a class.
+    HOST_DATE_RESERVED = 19,
     HOST_TERMINAL = 20,
     HOST_BASE64 = 21,
     HOST_CRYPTO = 22,

@@ -62,7 +62,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 310 cases, then the tooling checks
+make test        # 317 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -901,10 +901,10 @@ const same = await import(name);                   // specifier from a value
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, `parseInt(text, radix?)`, and the host objects
-`Math`, `JSON`, `Date`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
+`Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
 `gzip`, `crypto`, `memory`, `net`, `http`, `fs` and `os` -- with `ws` and `h2`
 joining them in the networking surface -- plus the `env` object and the `argv`
-array. `Map` and `Set` are built-in classes.
+array. `Map`, `Set`, `Error` and `Date` are built-in classes.
 
 ```tandem
 Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
@@ -918,8 +918,6 @@ argv                          // command-line arguments after the program name
 const m = new Map();          // get, set, has, delete, clear, keys, values,
 m.set("k", 1);                // entries, forEach, size; any value can be a key
 const s = new Set([1, 2, 2]);  // add, has, delete, clear, values, forEach, size
-Date.parse("2020-01-02T03:04:05Z")  // milliseconds since the epoch
-Date.toISOString(ms)         // "2020-01-02T03:04:05.000Z" (alias Date.iso)
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
 base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
 gzip.compress(text)      // gzip bytes; gzip.decompress reverses it
@@ -935,6 +933,50 @@ crypto.equal(a, b)      // constant-time comparison
 The hashes, HMAC, PBKDF2 and AES-256-GCM are implemented in the runtime
 (`runtime/crypto.c`), with no external library; `runtime/crypto.c` also
 builds on its own as a self-test against the published vectors.
+
+#### `Date`
+
+A `Date` is one number -- milliseconds since the epoch -- with the constructor
+and getters to read it as a calendar. It is a built-in class, so it can be
+tested with `instanceof` and subclassed like any other class.
+
+```tandem
+const now = new Date();                   // the current instant
+const fromMs = new Date(1577934245678);   // 2020-01-02T03:04:05.678Z
+const fromText = new Date("2020-01-02T03:04:05Z");
+const local = new Date(2026, 11, 14, 12, 0, 0);  // year, month, day, ...
+println(String(fromMs));                  // 2020-01-02T03:04:05.678Z
+println(local.getFullYear() + "-" + local.getMonth());  // 2026-11
+println(local.getUTCHours());             // the same instant in UTC
+```
+
+- No argument is now; one number is milliseconds; one string is the same ISO
+  8601 subset `Date.parse` reads (a text that names no date is the invalid
+  date, whose getters all answer `NaN`). One number is never a year.
+- Two to six arguments are a calendar reading in **local** time: year, month
+  (zero-based), day, hour, minute and second, with the rest defaulting to the
+  start of the period. Years 0-99 mean 1900-1999, the platform's own rule.
+  A value out of range rolls into the next one -- month 12 is January of the
+  next year, day 32 the first of the next month -- because the platform's own
+  calendar arithmetic normalises it.
+- There is no seventh argument: a native function is called with six positional
+  values, so `new Date(y, m, d, h, mi, s, ms)` raises a catchable `Error`
+  instead of dropping the milliseconds -- `try { new Date(2026, 0, 1, 0, 0, 0,
+  500); } catch (e) { … }` catches `"Error: new Date() takes at most six
+  components: year, month, day, hour, minute, second"`. Pass an instant when you
+  need millisecond precision.
+- The getters are `getTime`, `getTimezoneOffset` (minutes *behind* UTC, so a
+  zone east of Greenwich answers a negative number), `getFullYear`, `getMonth`,
+  `getDate`, `getDay`, `getHours`, `getMinutes`, `getSeconds`,
+  `getMilliseconds`, the same eight with a `getUTC` prefix, and `toISOString`.
+- `String(d)`, `println(d)` and `d.toString()` give the ISO 8601 text, which is
+  the format `Date.toISOString` has always printed.
+- The class itself prints as `[class Date]`, the way every class does: before
+  `Date` became one it printed `Date`, so `String(Date)` is the one place where
+  logging text changed.
+- The statics are unchanged: `Date.now()`, `Date.parse(text)`,
+  `Date.UTC(year, month?, day?, hour?, minute?, second?)` and
+  `Date.toISOString(ms?)` (alias `Date.iso`).
 
 Strings, arrays, numbers and booleans have the usual methods and accept
 Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,

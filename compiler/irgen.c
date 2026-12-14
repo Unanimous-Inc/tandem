@@ -2631,12 +2631,14 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         Node *recv_node = e->as.call.callee->as.member.object;
         MemberKind mk = e->as.call.callee->as.member.memberKind;
         bool through_super = recv_node->kind == N_THIS && recv_node->as.thisExpr.isSuper;
-        // A native method has no generated body: ask the receiver's class,
-        // which is where the runtime put it.
+        // A native method has no generated body, whether it is an instance
+        // method or a static one (where the receiver is the class object
+        // itself, as in `Date.now()`): ask the receiver's class, which is where
+        // the runtime put it.
         bool native_target = e->as.call.target->owner &&
                              e->as.call.target->owner->isNative;
-        if (!through_super && mk != MK_STATIC_METHOD &&
-            (mk == MK_ABSTRACT || e->as.call.target->overridden || native_target))
+        if (!through_super &&
+            (native_target || mk == MK_ABSTRACT || e->as.call.target->overridden))
             virtual_call = true;
     }
     if (virtual_call) {
