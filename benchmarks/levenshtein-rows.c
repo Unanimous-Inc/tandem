@@ -1,0 +1,93 @@
+/* Levenshtein edit distance with two rolling rows.
+ *
+ * The C twin of benchmarks/levenshtein-rows.tdm: same LCG, same strings, same
+ * asserts, same rounds, same output line.
+ *
+ *   cc -O2 benchmarks/levenshtein-rows.c -o levenshtein-rows-c
+ *   ./levenshtein-rows-c [length] [rounds]
+ */
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define SEED_A 12345
+#define SEED_B 777
+
+static void make_string(char *out, int n, unsigned long seed) {
+    static const char alphabet[] = "ACGT";
+    unsigned long s = seed;
+    for (int i = 0; i < n; i++) {
+        s = (s * 16807UL) % 2147483647UL;
+        out[i] = alphabet[(s >> 29) % 4];
+    }
+    out[n] = '\0';
+}
+
+static int distance_rows(const char *a, const char *b) {
+    int m = (int)strlen(a);
+    int n = (int)strlen(b);
+    int *prev = malloc(sizeof(int) * (size_t)(n + 1));
+    int *cur = malloc(sizeof(int) * (size_t)(n + 1));
+    for (int j = 0; j <= n; j++) {
+        prev[j] = j;
+        cur[j] = 0;
+    }
+    for (int i = 1; i <= m; i++) {
+        cur[0] = i;
+        for (int j = 1; j <= n; j++) {
+            int best = prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1);
+            if (prev[j] + 1 < best) best = prev[j] + 1;
+            if (cur[j - 1] + 1 < best) best = cur[j - 1] + 1;
+            cur[j] = best;
+        }
+        int *swap = prev;
+        prev = cur;
+        cur = swap;
+    }
+    int result = prev[n];
+    free(prev);
+    free(cur);
+    return result;
+}
+
+static double now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
+}
+
+int main(int argc, char **argv) {
+    int n = argc > 1 ? atoi(argv[1]) : 1024;
+    int rounds = argc > 2 ? atoi(argv[2]) : 1;
+
+    char a64[65], b64[65];
+    make_string(a64, 64, SEED_A);
+    make_string(b64, 64, SEED_B);
+
+    assert(distance_rows("kitten", "sitting") == 3);
+    assert(distance_rows("book", "back") == 2);
+    assert(distance_rows("", "") == 0);
+    assert(distance_rows("", "abc") == 3);
+    assert(distance_rows(a64, b64) == 36);
+    assert(distance_rows(a64, a64) == 0);
+
+    char *a = malloc((size_t)n + 1);
+    char *b = malloc((size_t)n + 1);
+    make_string(a, n, SEED_A);
+    make_string(b, n, SEED_B);
+
+    double t0 = now_ms();
+    long long total = 0;
+    for (int r = 0; r < rounds; r++) total += distance_rows(a, b);
+    double ms = now_ms() - t0;
+
+    printf("levenshtein-rows n=%d rounds=%d distance=%lld total=%lld\n", n,
+           rounds, total / rounds, total);
+    printf("elapsed: %.3f ms\n", ms);
+
+    free(a);
+    free(b);
+    return 0;
+}

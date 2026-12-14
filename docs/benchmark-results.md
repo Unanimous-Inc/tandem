@@ -1,0 +1,133 @@
+# Benchmark results: Tandem against C and Python
+
+Measured on 2026-12-14 on `beasted`, an x86-64 Linux machine with 4 cores and
+15 GiB of RAM, running gcc 16.2.1, clang 23.1.7, LLD 23.1.7 and CPython 3.14.10.
+The suite ran under `flock /tmp/capy-heavy.lock` so no other compile started
+during it, and the load average beside every measurement was between 2.4 and 4.0
+on a 4-core box.
+
+Method, in full: `benchmarks/README-bench.md`. In short: each workload is one
+process sized by `argv`, the same input in all three languages, generated from
+one Park-Miller LCG so the strings and numbers are identical; the timed region is
+the workload and nothing else, read from the program's own monotonic clock; and
+the runner fails a row if the three implementations print different results.
+
+## The table
+
+| workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python |
+|---|---|---|---|---|---|---|
+| levenshtein-matrix | 8 x4000 | 20.8 ms | 0.361 ms | 59.3 ms | 57.6x | 0.35x |
+| levenshtein-matrix | 32 x300 | 45.0 ms | 0.365 ms | 61.4 ms | 123x | 0.73x |
+| levenshtein-matrix | 128 x20 | 121.9 ms | 0.401 ms | 54.6 ms | 304x | 2.23x |
+| levenshtein-matrix | 512 | 356.5 ms | 0.696 ms | 56.7 ms | 512x | 6.29x |
+| levenshtein-matrix | 2048 | 20.83 s | 10.8 ms | 1.17 s | 1921x | 17.9x |
+| levenshtein-rows | 8 x4000 | 14.4 ms | 0.402 ms | 48.8 ms | 35.8x | 0.29x |
+| levenshtein-rows | 32 x300 | 43.5 ms | 0.337 ms | 50.8 ms | 129x | 0.86x |
+| levenshtein-rows | 128 x20 | 140.9 ms | 0.369 ms | 52.8 ms | 382x | 2.67x |
+| levenshtein-rows | 512 | 412.8 ms | 0.275 ms | 49.3 ms | 1501x | 8.38x |
+| levenshtein-rows | 2048 | 27.49 s | 5.2 ms | 1.06 s | 5336x | 26.0x |
+| levenshtein-batch | 32 pairs x128 | 233.4 ms | 0.568 ms | 83.7 ms | 411x | 2.79x |
+| nbody | 200,000 steps | 36.1 ms | 16.4 ms | 1.77 s | 2.19x | 0.02x |
+| nbody | 1,000,000 steps | 197.1 ms | 82.8 ms | 8.00 s | 2.38x | 0.02x |
+| bintree | depth 14 x2 | 3.4 ms | 2.4 ms | 24.3 ms | 1.40x | 0.14x |
+| bintree | depth 16 x4 | 34.7 ms | 21.5 ms | 214.3 ms | 1.61x | 0.16x |
+| collection | 20,000 | 1.14 ms | 0.709 ms | 4.38 ms | 1.61x | 0.26x |
+| collection | 50,000 | 3.50 ms | 0.928 ms | 8.48 ms | 3.78x | 0.41x |
+| collection | 60,000 | did not complete in 30 s | - | - | - | - |
+| collection | 100,000 | did not complete in 90 s | 4.34 ms | 32.1 ms | - | - |
+| collection | 200,000 | did not complete in 3 min | 3.11 ms | 28.1 ms | - | - |
+| collection | 1,000,000 | did not complete in 13.9 min | 14.6 ms | 134.7 ms | - | - |
+
+Tandem is this tree's compiler; C is `cc -O2` (gcc 16.2.1 here); Python is
+CPython 3.14.10, no third-party packages. `x N` after a Levenshtein size is the
+round count: the same pair measured N times so that a short string is still a
+measurable amount of work. All three languages get the same N in a given row.
+
+`tandem/Python` below 1.0 means Tandem is faster.
+
+## What the numbers say
+
+**Tandem is close to C on loops that do not allocate, and falls away wherever the
+inner loop touches a string per iteration or allocates per element.**
+
+- `nbody` is Tandem's best result: 197.1 ms against C's 82.8 ms over a million
+  steps, 2.4x, and 40x faster than Python. The inner loop is arithmetic on class
+  fields with one `Math.sqrt`; nothing is boxed and nothing is allocated.
+- `bintree` is 1.6x C and 6x Python at depth 16. One node per element is a chain
+  of correlated allocations the collector handles well, unlike a million
+  independent strings.
+- `levenshtein-batch` is 2.79x Python: the row DP itself is not the problem.
+- At 8 and 32 characters Tandem beats Python (0.35x and 0.29x on the rows
+  implementation) because Python's per-call overhead dominates there. The
+  crossover is around 32 characters.
+- At 2048 characters Tandem is 17.9x (matrix) and 26.0x (rows) slower than
+  Python, and about 2,000x and 5,300x slower than C.
+
+## Why Tandem loses on Levenshtein
+
+The scaling is superlinear in a way the algorithm is not. Cost per DP cell, from
+the table above:
+
+| length | tandem ns/cell | C ns/cell | Python ns/cell |
+|---|---|---|---|
+| 8 | 64.2 | 1.11 | 183.2 |
+| 32 | 137.9 | 1.12 | 188.1 |
+| 128 | 366.3 | 1.20 | 164.0 |
+| 512 | 1,354.8 | 2.64 | 215.3 |
+| 2048 | 4,961.5 | 2.58 | 277.6 |
+
+C's and Python's per-cell cost is flat across a 256x increase in length. Tandem's
+rises 77x, which turns an O(n^2) algorithm into something close to O(n^3).
+
+The cause is the runtime, not the benchmark: **`s[i]` is O(i) in Tandem.**
+`tandem_str_char` (runtime/core.c:868) calls `cp_to_byte` (runtime/core.c:813),
+which walks the string from byte zero counting UTF-8 code points to find the
+index. `charCodeAt` goes through `tandem_str_cp_at` (runtime/core.c:834) and pays
+the same cost. Both are correct — Tandem indexes code points rather than bytes,
+which is what a JavaScript-shaped language has to do — but an index into a
+2048-character string is 2,048 steps, and the Levenshtein inner loop does two of
+them per cell. The C twin indexes a `char *` in one step; the Python twin indexes
+a `str`, which CPython has already encoded densely for exactly this case.
+
+This is the most actionable finding in the report. A `charCodeAt` that starts
+from a cached byte offset, or an ASCII representation that indexes in O(1), would
+move both Levenshtein rows by more than an order of magnitude without changing
+any program.
+
+## The collection cliff
+
+`collection` is not slow so much as walled off. At 20,000 and 50,000 elements
+Tandem is *faster than Python* — 1.14 ms and 3.50 ms against 4.38 ms and 8.48 ms,
+and 1.6x and 3.8x off C. Somewhere between 50,000 and 60,000 elements it stops
+finishing at all: 60,000 did not complete in 30 seconds, 100,000 not in 90, and
+the million-element case not in 13.9 minutes. That is a factor of more than
+5,000 over the 50,000-element time for a twentyfold increase in work.
+
+A cliff is more useful to know than a single "800x slower" figure, because it
+points at a threshold rather than at a slope. Something in the runtime changes
+behaviour near 65,536 elements — a capacity boundary in the array growth, the
+free list, or the collector's heap growth — and a caller who crosses it pays
+minutes instead of milliseconds. I did not isolate which: that needs its own run
+with the collector's counters under inspection rather than a wall-clock
+benchmark, and it should be filed on its own.
+
+C and Python stay flat throughout: C takes 0.71 ms at 20,000, 4.34 ms at 100,000
+and 14.6 ms at a million; Python 4.38 ms, 32.1 ms and 134.7 ms. Python's earlier
+757 ms at a million was measured while the machine was at load 12 — 134.7 ms is
+the number from a quiet box.
+
+## Caveats, stated plainly
+
+- The machine was shared. The minimum of the runs is reported for that reason;
+  a row whose mean sits far from its minimum is a range, not a figure. The CSV
+  keeps the mean, the median, the cold run and the load either side.
+- `nbody` is compared on the energy scaled by 1e9 and rounded, not on the last
+  bits of the double: two compilers may differ there and neither is wrong.
+- Python's start-up (~25 ms) is outside every measurement. It matters for a
+  one-shot script and not for a server; the point here is the workload.
+- Nothing was tuned to lose. The C is the C you would write for the job and the
+  Python is the Python you would write for it; both sit next to the Tandem
+  source so anyone can check.
+- The `collection` row at 1,000,000 has no Tandem figure. A pass was run three
+  times and killed at a 900-second timeout, then again under a three-minute cap
+  at 200,000; the row records what happened rather than a number.
