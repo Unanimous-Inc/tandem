@@ -1,0 +1,28 @@
+// In-range access is unchanged: reads, writes, compound assignment and
+// increment work through a variable, a class field, a parameter and a closure,
+// on annotated and unannotated arrays alike.
+const xs: number[] = [1, 2, 3];
+assert(xs[0] === 1 && xs[2] === 3);
+xs[1] = 20;
+assert(xs[1] === 20);
+xs[2] += 5;
+assert(xs[2] === 8);
+xs[0]++;
+assert(xs[0] === 2);
+assert(xs[xs.length - 1] === 8);
+assert(xs.at(-1) === 8);
+
+class Box { items: number[] = [7, 8]; }
+const box = new Box();
+assert(box.items[1] === 8);
+box.items[0] = 70;
+assert(box.items[0] === 70 && box.items.length === 2);
+
+const read = (a: number[], i: number): number => a[i];
+assert(read(xs, 1) === 20);
+
+const loose: any = [4, 5];
+assert(loose[1] === 5);
+loose[0] = 40;
+assert(loose[0] === 40);
+println("in bounds");

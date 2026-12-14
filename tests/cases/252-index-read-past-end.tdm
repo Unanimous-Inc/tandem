@@ -1,0 +1,5 @@
+//! expect: 252-index-read-past-end\.tdm:5:[0-9]+: Range error: array index 5 is out of bounds for an array of length 3
+// A read past the end of an array is a range panic that names the indexing
+// expression, the index and the length.
+const xs: number[] = [10, 20, 30];
+println(xs[5]);

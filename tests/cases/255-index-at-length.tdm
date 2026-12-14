@@ -1,0 +1,5 @@
+//! expect: 255-index-at-length\.tdm:5:[0-9]+: Range error: array index 3 is out of bounds for an array of length 3
+// The valid indices of a three-element array are 0, 1 and 2: `length` itself is
+// already out of bounds.
+const xs: number[] = [10, 20, 30];
+println(xs[3]);

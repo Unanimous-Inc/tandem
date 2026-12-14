@@ -440,9 +440,16 @@ try { risky(); } catch { println("no parameter needed"); }
 `continue`; a `return` or `throw` inside `finally` overrides whatever was
 leaving.
 
-Runtime type errors -- wrong operand types, bad indexes -- are not catchable
-exceptions. They stop the program. Exceptions are a language feature; type
-errors are a violation of the language's contract.
+Runtime type errors -- wrong operand types, out-of-range indexes -- are not
+catchable exceptions. They stop the program. Exceptions are a language
+feature; type errors are a violation of the language's contract.
+
+An array index is one of those checks, and it is a range check: `xs[i]` with an
+`i` outside `0..xs.length-1` -- past the end, negative, or not a whole number --
+is a range panic that names the index, the length and the location of the
+indexing expression, the same contract a manual buffer follows. An array keeps
+the length it was built with; `push` and `unshift` are how it grows, so
+`xs[xs.length] = v` is an error rather than an append.
 
 ### 4.5 Template literals
 
@@ -1142,7 +1149,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-249 cases, each a program — one for every `tests/cases/*.tdm`. The support
+260 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1181,13 +1188,17 @@ cycle handling and getter-driven array methods, 225-226 cover `for...in` keys,
 source location reported for an uncaught exception or a panic, 235-238 cover
 gzip compression, a gzip response, corrupt input and HEAD framing, 240-241
 cover optional class fields, 242-244 cover the stack-overflow diagnostic,
-246-248 cover the source location a failed assertion reports, and 249-251 cover
+246-248 cover the source location a failed assertion reports, 249-251 cover
 a host call's output that outgrows its capture and the failure a capture or a
-host call reports.
+host call reports, and 252-262 cover the array-bounds checks: a read and a
+write past the end, a negative index, an index exactly at the length, a
+non-integer index, an infinite index, the same check through a compound
+assignment, an increment, a loop and a callee in another module, and the
+in-range accesses that still work.
 
 Support modules live under `tests/cases/lib/` (geometry, units, cycle-a/b,
-reexport-a/b) along with a localhost TLS certificate pair, so import cycles,
-re-exports and HTTPS can be tested as real programs.
+reexport-a/b, oob-reader) along with a localhost TLS certificate pair, so
+import cycles, re-exports and HTTPS can be tested as real programs.
 
 ### 6.2 Benchmarks are arguments, not trophies
 

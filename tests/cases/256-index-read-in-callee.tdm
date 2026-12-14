@@ -1,0 +1,7 @@
+//! expect: lib/oob-reader\.tdm:5:[0-9]+: Range error: array index 3 is out of bounds for an array of length 3
+// The reported location is the indexing expression inside the callee, not the
+// call below: the check sits at the access.
+import { firstInvalid } from "./lib/oob-reader.tdm";
+
+const xs: number[] = [1, 2, 3];
+println(firstInvalid(xs));

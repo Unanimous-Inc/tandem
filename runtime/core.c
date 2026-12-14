@@ -1062,6 +1062,9 @@ double tandem_array_length(Value arr) {
     return (double)as_arr(arr)->len;
 }
 
+// Unchecked accessors, for the runtime's own indices, which it has already
+// bounded. The `a[i]` operators go through tandem_index_get and
+// tandem_index_set below, which panic outside 0..length-1.
 Value tandem_array_get(Value arr, double index) {
     Arr *a = as_arr(arr);
     if (index < 0 || index >= (double)a->len) return V_UNDEF;
@@ -1527,6 +1530,31 @@ Value tandem_ge(Value a, Value b, int line, int col) {
 
 // ---- indexing, members, iteration --------------------------------------
 
+// Arrays are bounds-checked at the indexing expression: a read or a write
+// outside 0..length-1 is a range panic, with the location of the `a[i]` and
+// both numbers in the message, the same contract a manual buffer follows.
+// The inlined array read calls this directly; the dynamic paths below reach it
+// through the same condition.
+void tandem_array_index_panic(double index, double len, int line, int col) {
+    char buf[192];
+    if (index != index)
+        snprintf(buf, sizeof buf, "Range error: array index is NaN (length %g)", len);
+    else if (index == floor(index))
+        snprintf(buf, sizeof buf,
+                 "Range error: array index %g is out of bounds for an array of length %g",
+                 index, len);
+    else
+        snprintf(buf, sizeof buf, "Range error: array index %g is not an integer (length %g)",
+                 index, len);
+    tandem_panic(buf, line, col);
+}
+
+static void check_array_index(Arr *a, double index, int line, int col) {
+    double len = (double)a->len;
+    if (!(index >= 0) || index >= len || index != floor(index))
+        tandem_array_index_panic(index, len, line, col);
+}
+
 Value tandem_index_get(Value obj, Value index, int line, int col) {
     if (obj == V_NULL || obj == V_UNDEF) {
         char buf[128];
@@ -1554,7 +1582,11 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
         tandem_panic_value("Type error: expected a number for an index but got ",
                            index, "", line, col);
     }
-    if (is_arr(obj)) return tandem_array_get(obj, to_double(index));
+    if (is_arr(obj)) {
+        double i = to_double(index);
+        check_array_index(as_arr(obj), i, line, col);
+        return as_arr(obj)->data[(size_t)i];
+    }
     if (is_str(obj)) return tandem_str_char(obj, to_double(index));
     tandem_panic_value("Type error: cannot index ", obj, "", line, col);
     return V_UNDEF;
@@ -1593,7 +1625,9 @@ void tandem_index_set(Value obj, Value index, Value v, int line, int col) {
     if (!is_num(index))
         tandem_panic_value("Type error: expected a number for an index but got ",
                            index, "", line, col);
-    tandem_array_set(obj, to_double(index), v);
+    double i = to_double(index);
+    check_array_index(as_arr(obj), i, line, col);
+    tandem_array_set(obj, i, v);
 }
 
 typedef struct {

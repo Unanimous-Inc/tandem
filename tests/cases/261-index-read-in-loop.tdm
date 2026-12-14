@@ -1,0 +1,9 @@
+//! expect: 261-index-read-in-loop\.tdm:6:[0-9]+: Range error: array index 3 is out of bounds for an array of length 3
+// The inlined read keeps its check inside a loop, where the index is a variable
+// the compiler cannot fold.
+fn total(xs: number[]): number {
+    let sum = 0;
+    for (let i = 0; i <= xs.length; i++) sum += xs[i];
+    return sum;
+}
+println(total([1, 2, 3]));
