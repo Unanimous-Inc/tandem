@@ -1157,6 +1157,12 @@ static void array_reserve(Arr *a, size_t want) {
     a->cap = (uint32_t)cap;
 }
 
+// Grows the buffer so `want` slots can be written without allocating again,
+// which lets a caller move elements around with no collection in the middle.
+void tandem_array_reserve(Value arr, size_t want) {
+    array_reserve(as_arr(arr), want);
+}
+
 void tandem_array_push(Value arr, Value v) {
     Arr *a = as_arr(arr);
     array_reserve(a, (size_t)a->len + 1);
@@ -1843,7 +1849,8 @@ static const MethodName arr_methods[] = {
     {"slice", M_ARR_SLICE}, {"concat", M_ARR_CONCAT}, {"sort", M_ARR_SORT},
     {"reverse", M_ARR_REVERSE}, {"find", M_ARR_FIND}, {"some", M_ARR_SOME},
     {"every", M_ARR_EVERY}, {"at", M_ARR_AT}, {"flat", M_ARR_FLAT},
-    {"fill", M_ARR_FILL}, {NULL, 0},
+    {"fill", M_ARR_FILL}, {"flatMap", M_ARR_FLATMAP},
+    {"splice", M_ARR_SPLICE}, {"copyWithin", M_ARR_COPYWITHIN}, {NULL, 0},
 };
 
 static const MethodName math_methods[] = {
@@ -1891,7 +1898,8 @@ static const MethodName coro_methods[] = {
 };
 
 static const MethodName promise_instance_methods[] = {
-    {"then", M_PROMISE_THEN}, {"catch", M_PROMISE_CATCH}, {NULL, 0},
+    {"then", M_PROMISE_THEN}, {"catch", M_PROMISE_CATCH},
+    {"finally", M_PROMISE_FINALLY}, {NULL, 0},
 };
 
 static const MethodName base64_methods[] = {
@@ -2360,8 +2368,10 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
     if (method_is_bool(method))
         return tandem_bool_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
                                   a[5]);
-    if (method_is_promise(method))
+    if (method_is_promise(method)) {
+        if (method == M_PROMISE_FINALLY) return tandem_promise_finally(recv, a[0]);
         return tandem_promise_then(recv, a[0], method == M_PROMISE_CATCH);
+    }
     fail_here("Type error: unknown method", line, col);
     return V_UNDEF;
 }
@@ -2398,6 +2408,26 @@ Value tandem_builtin(int id) {
             code = (void *)tandem_b_parseint;
             min_args = 1;
             max_args = 2;
+            break;
+        case B_PARSEFLOAT:
+            code = (void *)tandem_b_parsefloat;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_FROMCHARCODE: code = (void *)tandem_b_fromcharcode; break;
+        case B_FROMCODEPOINT:
+            code = (void *)tandem_b_fromcodepoint;
+            max_args = 6;
+            break;
+        case B_ISINTEGER:
+            code = (void *)tandem_b_isinteger;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_ISFINITE:
+            code = (void *)tandem_b_isfinite;
+            min_args = 1;
+            max_args = 1;
             break;
         case B_PRINTLN: code = (void *)tandem_b_println; break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;

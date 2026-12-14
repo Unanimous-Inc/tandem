@@ -1,0 +1,5 @@
+//! expect: 277-numeric-separator-trailing\.tdm:4:15: A numeric separator must sit between two digits
+// A separator at the end of a literal has no digit to separate it from.
+
+const bad = 10_;
+println(String(bad));

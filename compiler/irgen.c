@@ -84,6 +84,9 @@ typedef struct {
     char *entryBlock;
     StrVec breakLabels;
     StrVec continueLabels;
+    StrVec loopNames;     // per break target: the label, or "" when it has none
+    StrVec contNames;     // per continue target: the label, or ""
+    char *pendingLabel; // a label waiting for the loop it names
     StrVec catchLabels; // innermost handler last
     char *unwindLabel;  // lazily created: an exception leaves the function
     bool framePushed;   // this function pushed an assert-trace frame
@@ -633,6 +636,7 @@ static void mark_string_appends(Node *n) {
         case N_SPREAD: mark_string_appends(n->as.spread.arg); break;
         case N_BORROW: mark_string_appends(n->as.borrow.expr); break;
         case N_OPT_CHAIN: mark_string_appends(n->as.optChain.expr); break;
+        case N_AS: mark_string_appends(n->as.asExpr.expr); break;
         case N_IMPORT_EXPR: mark_string_appends(n->as.importExpr.spec); break;
         case N_TEMPLATE: mark_string_appends_vec(&n->as.templateLit.parts); break;
         case N_OBJECT: mark_string_appends_vec(&n->as.objectLit.values); break;
@@ -734,6 +738,9 @@ static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
 
 static char *box(FnEmitter *f, Val v);
 static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col);
+static void push_loop(FnEmitter *f, char *exit, char *cont);
+static void pop_loop(FnEmitter *f);
+static int labelled_loop(FnEmitter *f, const char *name, bool cont);
 
 // An exported `let` is a live binding. Its namespace object, once built, has
 // to see every later write, including writes made from another module.
@@ -1308,11 +1315,9 @@ static void emit_for_await(IRGen *g, FnEmitter *f, Node *st) {
     if (sym->captured) new_cell(g, f, sym, value);
     else store_sym(g, f, sym, value, st->line, st->col);
 
-    vec_push(f->breakLabels, exit);
-    vec_push(f->continueLabels, cond);
+    push_loop(f, exit, cond);
     emit_stmt(g, f, st->as.forOf.body);
-    f->breakLabels.len--;
-    f->continueLabels.len--;
+    pop_loop(f);
     br(f, cond);
     label_line(f, exit);
 }
@@ -1375,11 +1380,9 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
         if (sym->captured) new_cell(g, f, sym, value);
         else store_sym(g, f, sym, value, st->line, st->col);
 
-        vec_push(f->breakLabels, exit);
-        vec_push(f->continueLabels, step);
+        push_loop(f, exit, step);
         emit_stmt(g, f, st->as.forOf.body);
-        f->breakLabels.len--;
-        f->continueLabels.len--;
+        pop_loop(f);
         br(f, step);
         label_line(f, step);
         char *next = tmp(f);
@@ -1424,11 +1427,9 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
         if (sym->captured) new_cell(g, f, sym, value);
         else store_sym(g, f, sym, value, st->line, st->col);
 
-        vec_push(f->breakLabels, exit);
-        vec_push(f->continueLabels, cond);
+        push_loop(f, exit, cond);
         emit_stmt(g, f, st->as.forOf.body);
-        f->breakLabels.len--;
-        f->continueLabels.len--;
+        pop_loop(f);
         br(f, cond);
         label_line(f, exit);
         return;
@@ -1465,11 +1466,9 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
     if (sym->captured) new_cell(g, f, sym, value);
     else store_sym(g, f, sym, value, st->line, st->col);
 
-    vec_push(f->breakLabels, exit);
-    vec_push(f->continueLabels, cond);
+    push_loop(f, exit, cond);
     emit_stmt(g, f, st->as.forOf.body);
-    f->breakLabels.len--;
-    f->continueLabels.len--;
+    pop_loop(f);
     br(f, cond);
     label_line(f, exit);
 }
@@ -1704,6 +1703,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
         case N_FN_DECL:
         case N_CLASS_DECL:
         case N_IFACE_DECL:
+        case N_TYPE_ALIAS:
             return;
         case N_BLOCK:
             emit_stmts(g, f, &st->as.block.items);
@@ -1734,11 +1734,9 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *cond = emit_cond(g, f, st->as.whileLoop.cond);
             cond_br(f, cond, body, exit);
             label_line(f, body);
-            vec_push(f->breakLabels, exit);
-            vec_push(f->continueLabels, loop);
+            push_loop(f, exit, loop);
             emit_stmt(g, f, st->as.whileLoop.body);
-            f->breakLabels.len--;
-            f->continueLabels.len--;
+            pop_loop(f);
             br(f, loop);
             label_line(f, exit);
             return;
@@ -1749,11 +1747,9 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *exit = label(f, "doexit");
             br(f, body);
             label_line(f, body);
-            vec_push(f->breakLabels, exit);
-            vec_push(f->continueLabels, test);
+            push_loop(f, exit, test);
             emit_stmt(g, f, st->as.doWhile.body);
-            f->breakLabels.len--;
-            f->continueLabels.len--;
+            pop_loop(f);
             br(f, test);
             label_line(f, test);
             char *cond = emit_cond(g, f, st->as.doWhile.cond);
@@ -1784,11 +1780,9 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                 br(f, body);
             }
             label_line(f, body);
-            vec_push(f->breakLabels, exit);
-            vec_push(f->continueLabels, step);
+            push_loop(f, exit, step);
             emit_stmt(g, f, st->as.forLoop.body);
-            f->breakLabels.len--;
-            f->continueLabels.len--;
+            pop_loop(f);
             br(f, step);
             label_line(f, step);
             // A fresh binding for the update, so closures created in the body
@@ -1837,6 +1831,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             br(f, defaultAt >= 0 ? labels[defaultAt] : end);
 
             vec_push(f->breakLabels, end);
+            vec_push(f->loopNames, (char *)"");
             for (int i = 0; i < n; i++) {
                 label_line(f, labels[i]);
                 NodeVec *body = &st->as.switchStmt.cases.data[i]->as.caseClause.body;
@@ -1844,6 +1839,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                 if (!f->terminated) br(f, i + 1 < n ? labels[i + 1] : end);
             }
             f->breakLabels.len--;
+            f->loopNames.len--;
             label_line(f, end);
             return;
         }
@@ -1873,23 +1869,51 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             }
             return;
         case N_BREAK: {
+            int target = st->as.jump.label
+                             ? labelled_loop(f, st->as.jump.label, false)
+                             : f->breakLabels.len - 1;
+            if (target < 0)
+                compile_error(st->line, st->col, "Unknown label '%s' for 'break'",
+                              st->as.jump.label);
             FnFinally *fin = f->nfinallies > 0 ? &f->finallies[f->nfinallies - 1] : NULL;
-            if (fin && f->breakLabels.len == fin->breakDepth) {
+            if (fin && target < fin->breakDepth) {
+                // The finalizer resumes the innermost target only, so a label
+                // would be lost on the way out.
+                if (st->as.jump.label)
+                    compile_error(st->line, st->col,
+                                  "A labeled 'break' cannot leave a try block that has a "
+                                  "'finally'");
                 emit(f, "store i32 3, ptr %s, align 4", fin->reason);
                 br(f, fin->label);
                 return;
             }
-            br(f, f->breakLabels.data[f->breakLabels.len - 1]);
+            br(f, f->breakLabels.data[target]);
             return;
         }
         case N_CONTINUE: {
+            int target = st->as.jump.label
+                             ? labelled_loop(f, st->as.jump.label, true)
+                             : f->continueLabels.len - 1;
+            if (target < 0)
+                compile_error(st->line, st->col, "Unknown label '%s' for 'continue'",
+                              st->as.jump.label);
             FnFinally *fin = f->nfinallies > 0 ? &f->finallies[f->nfinallies - 1] : NULL;
-            if (fin && f->continueLabels.len == fin->continueDepth) {
+            if (fin && target < fin->continueDepth) {
+                if (st->as.jump.label)
+                    compile_error(st->line, st->col,
+                                  "A labeled 'continue' cannot leave a try block that has a "
+                                  "'finally'");
                 emit(f, "store i32 4, ptr %s, align 4", fin->reason);
                 br(f, fin->label);
                 return;
             }
-            br(f, f->continueLabels.data[f->continueLabels.len - 1]);
+            br(f, f->continueLabels.data[target]);
+            return;
+        }
+        case N_LABEL: {
+            f->pendingLabel = st->as.label.name;
+            emit_stmt(g, f, st->as.label.stmt);
+            f->pendingLabel = NULL;
             return;
         }
         case N_THROW: {
@@ -2450,7 +2474,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         Node *callee = e->as.call.callee;
         Val recv_val = emit_expr(g, f, callee->as.member.object);
         char *recv = box(f, recv_val);
-        if (e->as.call.optional) emit_chain_check(f, recv);
+        // `a?.m()` guards on the receiver, `a.m?.()` on the callee.
+        if (e->as.call.optional || callee->as.member.optional)
+            emit_chain_check(f, recv);
         const MethodInfo *info = method_by_id(e->as.call.methodId);
         MethodFamily family = info ? info->family : FAM_HOST;
 
@@ -2551,7 +2577,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     if (e->as.call.builtinId && !has_spread && args->len <= 6) {
         static const char *const NAMES[] = {"print", "println", "delay", "assert",
                                             "number", "string", "boolean",
-                                            "parseint"};
+                                            "parseint", "parsefloat",
+                                            "fromcharcode", "fromcodepoint",
+                                            "isinteger", "isfinite"};
         const char *fn_name = str_fmt("tandem_b_%s", NAMES[e->as.call.builtinId - 1]);
         declare(g, fn_name, "i64 (i64, i32, i64, i64, i64, i64, i64, i64)");
         char *vals[6];
@@ -2619,20 +2647,23 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     }
 
     if (e->as.call.callee->kind == N_MEMBER) {
+        Node *member = e->as.call.callee;
         // A method call the compiler could not resolve: ask the receiver.
-        Val recv = emit_expr(g, f, e->as.call.callee->as.member.object);
+        Val recv = emit_expr(g, f, member->as.member.object);
+        if (member->as.member.optional || e->as.call.optional)
+            emit_chain_check(f, box(f, recv));
         if (has_spread) {
             Argv argv = emit_argv(g, f, args);
             declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
             char *v = tmp(f);
             emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
-                 v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop),
+                 v, box(f, recv), msg_const(g, member->as.member.prop),
                  argv.argc, argv.ptr, e->line, e->col);
             Val out = {v, REP_I64};
             return out;
         }
-        return emit_cached_obj_call(g, f, recv, e->as.call.callee->as.member.prop,
-                                    args, e->line, e->col);
+        return emit_cached_obj_call(g, f, recv, member->as.member.prop, args,
+                                    e->line, e->col);
     }
 
     Val callee_val = emit_expr(g, f, e->as.call.callee);
@@ -3017,6 +3048,33 @@ static Val emit_update(IRGen *g, FnEmitter *f, Node *target, UnOp op, bool postf
     emit_store(g, f, target, next_val, line, col);
     Val out = {postfix ? d : next, REP_DOUBLE};
     return out;
+}
+
+// Opens a loop: its exit and continue targets, and the label it answers to.
+static void push_loop(FnEmitter *f, char *exit, char *cont) {
+    const char *name = f->pendingLabel ? f->pendingLabel : "";
+    vec_push(f->breakLabels, exit);
+    vec_push(f->continueLabels, cont);
+    vec_push(f->loopNames, (char *)name);
+    vec_push(f->contNames, (char *)name);
+    f->pendingLabel = NULL;
+}
+
+static void pop_loop(FnEmitter *f) {
+    f->breakLabels.len--;
+    f->continueLabels.len--;
+    f->loopNames.len--;
+    f->contNames.len--;
+}
+
+// The index of the loop a label names, or -1. `cont` picks the stack the
+// index belongs to: a switch is a break target but never a continue target.
+static int labelled_loop(FnEmitter *f, const char *name, bool cont) {
+    StrVec *names = cont ? &f->contNames : &f->loopNames;
+    for (int i = names->len - 1; i >= 0; i--) {
+        if (strcmp(names->data[i], name) == 0) return i;
+    }
+    return -1;
 }
 
 // If an optional access sees null/undefined, jump to the end of the whole
@@ -3787,6 +3845,18 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
                                e->as.binary.right, e->line, e->col);
         case N_LOGICAL:
             return emit_logical(g, f, e);
+        case N_AS: {
+            Val inner = emit_expr(g, f, e->as.asExpr.expr);
+            Ty *want = e->as.asExpr.ann ? ann_to_ty(e->as.asExpr.ann) : T_unknown;
+            if (want->k == TY_NUMBER)
+                return (Val){unbox(g, f, inner, T_number, e->line, e->col),
+                             REP_DOUBLE};
+            if (want->k == TY_STRING || want->k == TY_BOOLEAN) {
+                Val out = {box(f, inner), REP_I64};
+                return out;
+            }
+            return inner;
+        }
         case N_OPT_CHAIN:
             return emit_opt_chain(g, f, e);
         case N_TERNARY:

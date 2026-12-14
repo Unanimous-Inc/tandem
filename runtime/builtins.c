@@ -206,6 +206,129 @@ Value tandem_b_parseint(Value self, int argc, Value a0, Value a1, Value a2,
     return from_double(neg ? -v : v);
 }
 
+// parseFloat: the longest numeric prefix, stopping at the first character that
+// cannot continue the number. Nothing usable is NaN. Unlike strtod it does not
+// accept hexadecimal, and unlike Number() it never throws.
+Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
+                          Value a3, Value a4, Value a5) {
+    (void)self;
+    (void)argc;
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value text = tandem_str_from_value(a0);
+    Str *s = as_str(text);
+    size_t i = 0;
+    while (i < s->len && isspace((unsigned char)s->data[i])) i++;
+    size_t start = i;
+    if (i < s->len && (s->data[i] == '+' || s->data[i] == '-')) i++;
+    size_t digits = 0;
+    while (i + digits < s->len && isdigit((unsigned char)s->data[i + digits]))
+        digits++;
+    size_t j = i + digits;
+    if (j < s->len && s->data[j] == '.') {
+        j++;
+        while (j < s->len && isdigit((unsigned char)s->data[j])) {
+            j++;
+            digits++;
+        }
+    }
+    if (digits == 0) return from_double(NAN);
+    if (j < s->len && (s->data[j] == 'e' || s->data[j] == 'E')) {
+        size_t k = j + 1;
+        if (k < s->len && (s->data[k] == '+' || s->data[k] == '-')) k++;
+        size_t exp_digits = 0;
+        while (k + exp_digits < s->len &&
+               isdigit((unsigned char)s->data[k + exp_digits]))
+            exp_digits++;
+        if (exp_digits > 0) j = k + exp_digits;
+    }
+    size_t n = j - start;
+    char inline_buf[64];
+    char *buf = n < sizeof inline_buf ? inline_buf : (char *)tandem_alloc(n + 1);
+    memcpy(buf, s->data + start, n);
+    buf[n] = '\0';
+    double v = strtod(buf, NULL);
+    return from_double(v);
+}
+
+// The code units of String.fromCharCode, or the code points of
+// String.fromCodePoint, encoded as one UTF-8 string.
+static Value code_units_string(int argc, Value *args, bool points) {
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    for (int i = 0; i < argc && i < 6; i++) {
+        double d = tandem_to_number(args[i], points ? "String.fromCodePoint"
+                                                   : "String.fromCharCode",
+                                    0, 0);
+        if (d != d) continue;
+        long cp = (long)d;
+        if (!points) {
+            cp &= 0xFFFF;
+        } else if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            tandem_panic("Range error: invalid code point for String.fromCodePoint",
+                         0, 0);
+            return V_UNDEF;
+        }
+        char enc[4];
+        size_t n;
+        uint32_t u = (uint32_t)cp;
+        if (u < 0x80) {
+            enc[0] = (char)u;
+            n = 1;
+        } else if (u < 0x800) {
+            enc[0] = (char)(0xC0 | (u >> 6));
+            enc[1] = (char)(0x80 | (u & 0x3F));
+            n = 2;
+        } else if (u < 0x10000) {
+            enc[0] = (char)(0xE0 | (u >> 12));
+            enc[1] = (char)(0x80 | ((u >> 6) & 0x3F));
+            enc[2] = (char)(0x80 | (u & 0x3F));
+            n = 3;
+        } else {
+            enc[0] = (char)(0xF0 | (u >> 18));
+            enc[1] = (char)(0x80 | ((u >> 12) & 0x3F));
+            enc[2] = (char)(0x80 | ((u >> 6) & 0x3F));
+            enc[3] = (char)(0x80 | (u & 0x3F));
+            n = 4;
+        }
+        tandem_buf_add(&out, &len, &cap, enc, n);
+    }
+    Value v = tandem_str_new(out ? out : "", len);
+    free(out);
+    return v;
+}
+
+Value tandem_b_fromcharcode(Value self, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5) {
+    (void)self;
+    Value args[6] = {a0, a1, a2, a3, a4, a5};
+    return code_units_string(argc, args, false);
+}
+
+Value tandem_b_fromcodepoint(Value self, int argc, Value a0, Value a1, Value a2,
+                             Value a3, Value a4, Value a5) {
+    (void)self;
+    Value args[6] = {a0, a1, a2, a3, a4, a5};
+    return code_units_string(argc, args, true);
+}
+
+// Number.isInteger and Number.isFinite: they answer for numbers only, and do
+// not coerce a string the way Number() would.
+Value tandem_b_isinteger(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    if (!is_num(a0)) return V_FALSE;
+    double d = to_double(a0);
+    if (!isfinite(d)) return V_FALSE;
+    return d == trunc(d) ? V_TRUE : V_FALSE;
+}
+
+Value tandem_b_isfinite(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    if (!is_num(a0)) return V_FALSE;
+    return isfinite(to_double(a0)) ? V_TRUE : V_FALSE;
+}
+
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
     return tandem_truthy(a0) ? V_TRUE : V_FALSE;
@@ -872,6 +995,67 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_FILL: {
             for (long i = 0; i < len; i++) arr->data[i] = a0;
+            return self;
+        }
+        case M_ARR_FLATMAP: {
+            // One level of flattening, like `flat`: an array result spreads,
+            // any other result is a single element.
+            Value out = tandem_array_new((size_t)len);
+            for (long i = 0; i < len; i++) {
+                Value r = call3(a0, arr->data[i], from_double((double)i), self);
+                if (is_ptr(r) && ((Obj *)to_ptr(r))->tag == T_ARR) {
+                    Arr *inner = as_arr(r);
+                    for (uint32_t k = 0; k < inner->len; k++)
+                        tandem_array_push(out, inner->data[k]);
+                } else {
+                    tandem_array_push(out, r);
+                }
+            }
+            return out;
+        }
+        case M_ARR_SPLICE: {
+            long start = (long)to_double(a0);
+            if (start < 0) start += len;
+            if (start < 0) start = 0;
+            if (start > len) start = len;
+            long del = argc >= 2 ? (long)to_double(a1) : len - start;
+            if (del < 0) del = 0;
+            if (start + del > len) del = len - start;
+            long ins = argc > 2 ? (argc - 2 < 4 ? argc - 2 : 4) : 0;
+
+            Value removed = tandem_array_new((size_t)del);
+            Arr *rm = as_arr(removed);
+            for (long i = 0; i < del; i++) rm->data[i] = arr->data[start + i];
+            rm->len = (uint32_t)del;
+
+            // Grow to the final length first, then move slots and write the
+            // inserted ones directly: nothing allocates after this point, so a
+            // collection cannot land between the moves and lose an element.
+            long tail = len - (start + del);
+            long newlen = len - del + ins;
+            tandem_array_reserve(self, (size_t)newlen);
+            if (ins != del)
+                memmove(arr->data + start + ins, arr->data + start + del,
+                        (size_t)tail * sizeof(Value));
+            for (long i = 0; i < ins; i++) arr->data[start + i] = a[i + 2];
+            arr->len = (uint32_t)newlen;
+            return removed;
+        }
+        case M_ARR_COPYWITHIN: {
+            long to = (long)to_double(a0);
+            long from = argc >= 2 ? (long)to_double(a1) : 0;
+            long end = argc >= 3 && a2 != V_UNDEF ? (long)to_double(a2) : len;
+            if (to < 0) to += len;
+            if (from < 0) from += len;
+            if (end < 0) end += len;
+            if (to < 0) to = 0;
+            if (from < 0) from = 0;
+            if (end > len) end = len;
+            if (to > len) to = len;
+            long count = end - from;
+            if (count > len - to) count = len - to;
+            if (count > 0) memmove(arr->data + to, arr->data + from,
+                                   (size_t)count * sizeof(Value));
             return self;
         }
         default:

@@ -1,0 +1,22 @@
+// `continue outer;` abandons the rest of the inner loop and goes on with the
+// next iteration of the loop the label names.
+//! stdout: ^0-0 1-0 2-0 while$
+
+const parts: string[] = [];
+
+outer: for (let i = 0; i < 3; i++) {
+  for (let j = 0; j < 3; j++) {
+    parts.push(String(i) + "-" + String(j));
+    if (j === 0) continue outer;
+  }
+}
+
+// A label also works on a `while`.
+let k = 0;
+again: while (k < 2) {
+  k = k + 1;
+  if (k === 1) continue again;
+  parts.push("while");
+}
+
+println(parts.join(" "));

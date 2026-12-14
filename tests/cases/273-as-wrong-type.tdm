@@ -1,0 +1,9 @@
+//! expect: 273-as-wrong-type\.tdm:9:16: Type error: cannot read property of number
+// An assertion to an interface is trusted, so this compiles. It fails at the
+// first use: the value is a number, and a number has no `kind`.
+
+interface Event { kind: string; }
+
+const n = 42 as any;
+const ev = n as Event;
+println(String(ev.kind));

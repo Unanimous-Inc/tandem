@@ -473,6 +473,7 @@ bool tandem_gzip_deflate(const unsigned char *in, size_t len,
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_push(Value arr, Value v);
+void tandem_array_reserve(Value arr, size_t want);
 Value tandem_array_get(Value arr, double index);
 void tandem_array_set(Value arr, double index, Value v);
 void tandem_array_index_panic(double index, double len, int line, int col);
@@ -602,6 +603,7 @@ Value tandem_promise_new(void);
 void tandem_promise_resolve(Value p, Value v);
 void tandem_promise_reject(Value p, Value v);
 Value tandem_promise_then(Value p, Value fn, bool is_catch);
+Value tandem_promise_finally(Value p, Value fn);
 
 // ---- native worker pool --------------------------------------------------
 //
@@ -652,6 +654,11 @@ enum {
     B_STRING,
     B_BOOLEAN,
     B_PARSEINT,
+    B_PARSEFLOAT,
+    B_FROMCHARCODE,
+    B_FROMCODEPOINT,
+    B_ISINTEGER,
+    B_ISFINITE,
 };
 
 // method ids shared with the compiler; each family is a contiguous range
@@ -683,6 +690,7 @@ enum {
 
     // promise instance methods 70..71
     M_PROMISE_THEN, M_PROMISE_CATCH,
+
 
     // number methods 72..75
     M_NUM_TOFIXED, M_NUM_TOSTRING, M_NUM_TOPRECISION, M_NUM_TOEXPONENTIAL,
@@ -816,6 +824,11 @@ enum {
     M_OS_GETPWUID, M_OS_GETGRNAM, M_OS_GETGRGID, M_OS_CONSTRAINED_MEMORY,
     M_OS_AVAILABLE_MEMORY, M_OS_LOAD_ENV_FILE, M_OS_HOMEDIR, M_OS_TMPDIR,
     M_OS_MAX = 499,
+
+    // Added methods carry fixed ids that no range above covers, so inserting
+    // them never renumbers an id or a range bound.
+    M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
+    M_PROMISE_FINALLY = 910,
 };
 
 #define M_STR_MIN 1
@@ -859,13 +872,19 @@ enum {
 #define M_GZIP_MIN 500
 #define M_GZIP_MAX 519
 
+// A range of the method table's own for additions that would otherwise
+// renumber every id after them and every range bound with them.
+#define M_ADDED_MIN 900
+#define M_ADDED_MAX 949
+
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
            (id >= M_STR2_MIN && id <= M_STR2_MAX) ||
            (id >= M_STR3_MIN && id <= M_STR3_MAX);
 }
 static inline bool method_is_arr(int id) {
-    return id >= M_ARR_MIN && id <= M_ARR_MAX;
+    return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||
+           (id >= M_ARR_FLATMAP && id <= M_ARR_COPYWITHIN);
 }
 static inline bool method_is_host(int id) {
     return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
@@ -887,7 +906,7 @@ static inline bool method_is_regex(int id) {
 static inline bool method_is_coro(int id) {    return id >= M_CORO_MIN && id <= M_CORO_MAX;
 }
 static inline bool method_is_promise(int id) {
-    return id >= M_PROMISE_MIN && id <= M_PROMISE_MAX;
+    return (id >= M_PROMISE_MIN && id <= M_PROMISE_MAX) || id == M_PROMISE_FINALLY;
 }
 static inline bool method_is_num(int id) {
     return id >= M_NUM_MIN && id <= M_NUM_MAX;
@@ -1014,6 +1033,16 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
 Value tandem_b_string(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5);
 Value tandem_b_parseint(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
+Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
+                          Value a3, Value a4, Value a5);
+Value tandem_b_fromcharcode(Value self, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5);
+Value tandem_b_fromcodepoint(Value self, int argc, Value a0, Value a1, Value a2,
+                             Value a3, Value a4, Value a5);
+Value tandem_b_isinteger(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5);
+Value tandem_b_isfinite(Value self, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);

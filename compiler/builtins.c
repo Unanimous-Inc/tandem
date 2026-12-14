@@ -104,6 +104,16 @@ static Ty *ret_string_or_undefined_elem(Ty *self, Ty **args, int nargs) {
     return ty_union(options, 2);
 }
 
+// flatMap: a mapper that returns an array contributes its elements and one
+// that returns anything else contributes the value, so the elements are not
+// known.
+static Ty *ret_mapped_flat(Ty *self, Ty **args, int nargs) {
+    (void)self;
+    (void)args;
+    (void)nargs;
+    return ty_array(T_unknown);
+}
+
 static Ty *ret_mapped(Ty *self, Ty **args, int nargs) {
     (void)self;
     Ty *cb = nargs > 0 ? args[0] : NULL;
@@ -135,6 +145,13 @@ const BuiltinInfo BUILTINS[] = {
     {"String", B_STRING, 1, 1, b_string},
     {"Boolean", B_BOOLEAN, 1, 1, b_boolean},
     {"parseInt", B_PARSEINT, 1, 2, b_number},
+    {"parseFloat", B_PARSEFLOAT, 1, 1, b_number},
+    // Static methods of String and Number, reachable as `String.fromCharCode`
+    // and friends. They are ordinary builtin functions once resolved.
+    {"fromCharCode", B_FROMCHARCODE, 0, INT_MAX, b_string},
+    {"fromCodePoint", B_FROMCODEPOINT, 0, INT_MAX, b_string},
+    {"isInteger", B_ISINTEGER, 1, 1, b_boolean},
+    {"isFinite", B_ISFINITE, 1, 1, b_boolean},
     {NULL, 0, 0, 0, NULL},
 };
 
@@ -162,6 +179,7 @@ enum {
     M_PROMISE_RESOLVE, M_PROMISE_REJECT,
 
     M_CORO_NEXT, M_CORO_SEND, M_CORO_RETURN, M_PROMISE_THEN, M_PROMISE_CATCH,
+
 
     M_NUM_TOFIXED, M_NUM_TOSTRING, M_NUM_TOPRECISION, M_NUM_TOEXPONENTIAL,
     M_BOOL_TOSTRING,
@@ -273,6 +291,11 @@ enum {
     M_OS_GETPWUID, M_OS_GETGRNAM, M_OS_GETGRGID, M_OS_CONSTRAINED_MEMORY,
     M_OS_AVAILABLE_MEMORY, M_OS_LOAD_ENV_FILE, M_OS_HOMEDIR, M_OS_TMPDIR,
     M_OS_MAX = 499,
+
+    // Added methods carry fixed ids that no range above covers, so inserting
+    // them never renumbers an id or a range bound.
+    M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
+    M_PROMISE_FINALLY = 910,
 };
 
 static const MethodInfo STR_METHODS[] = {
@@ -331,6 +354,9 @@ static const MethodInfo ARR_METHODS[] = {
     {"at", M_ARR_AT, FAM_ARR, ret_elem_or_undefined, false},
     {"flat", M_ARR_FLAT, FAM_ARR, ret_unknown_array, false},
     {"fill", M_ARR_FILL, FAM_ARR, ret_elem, false},
+    {"flatMap", M_ARR_FLATMAP, FAM_ARR, ret_mapped_flat, true},
+    {"splice", M_ARR_SPLICE, FAM_ARR, ret_unknown_array, false},
+    {"copyWithin", M_ARR_COPYWITHIN, FAM_ARR, ret_elem, false},
     {NULL, 0, FAM_ARR, NULL, false},
 };
 
@@ -357,6 +383,7 @@ static const MethodInfo CORO_METHODS[] = {
 static const MethodInfo PROMISE_INSTANCE_METHODS[] = {
     {"then", M_PROMISE_THEN, FAM_PROMISE, ret_promise_unknown, false},
     {"catch", M_PROMISE_CATCH, FAM_PROMISE, ret_promise_unknown, false},
+    {"finally", M_PROMISE_FINALLY, FAM_PROMISE, ret_promise_unknown, false},
     {NULL, 0, FAM_PROMISE, NULL, false},
 };
 

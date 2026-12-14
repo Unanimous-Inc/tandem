@@ -1,0 +1,33 @@
+// `finally` runs on either outcome, ignores what its callback returns, and
+// passes the original outcome through. A throw inside it replaces that outcome.
+//! stdout: ^v fin1fin2fin3fin3fin4 orig bad 2$
+//! stderr: .*
+
+async fn one(): string {
+  return "v";
+}
+
+let log = "";
+const ok = await Promise.resolve("v").finally(() => { log = log + "fin1"; });
+
+let caught = "";
+try {
+  await Promise.reject("orig").finally(() => { log = log + "fin2"; });
+} catch (e) {
+  caught = String(e);
+}
+
+let replaced = "";
+try {
+  await Promise.reject("orig").finally(() => { throw "bad"; });
+} catch (e) {
+  replaced = String(e);
+}
+
+const all = await Promise.all([one(), one()].map(p => p.finally(() => {
+  log = log + "fin3";
+})));
+
+await Promise.resolve(1).finally(() => { log = log + "fin4"; });
+
+println(ok + " " + log + " " + caught + " " + replaced + " " + String(all.length));

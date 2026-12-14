@@ -69,6 +69,7 @@ static void resolve_expr(Resolver *R, Node *e, Scope *scope, bool is_callee);
 static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope);
 static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope);
 static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope);
+static void resolve_alias(Resolver *R, TypeAlias *alias);
 
 static Sym *sym_new(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
                     int declIdx, Scope *scope) {
@@ -269,6 +270,8 @@ static void declare_module(Resolver *R, Module *m) {
                                  st->as.decl.isConst ? SYM_CONST : SYM_LET,
                                  st->as.decl.ann, idx, scope, st->line, st->col);
                 st->as.decl.sym = s;
+                if (st->as.decl.ann && st->as.decl.ann->kind == ANN_ENUM)
+                    st->as.decl.ann->as.en.decl->sym = s;
                 if (st->as.decl.exported) {
                     if (st->as.decl.isDefault)
                         add_export(m, "default", st->as.decl.name, NULL, st->line, st->col);
@@ -557,6 +560,7 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
     if (!ann) return;
     switch (ann->kind) {
         case ANN_PRIM:
+        case ANN_ENUM:
             return;
         case ANN_ARRAY:
             resolve_ann(R, ann->as.array.of, scope);
@@ -619,13 +623,39 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
                 return;
             }
             Sym *s = lookup_type_name(R, scope, ann->as.named.name, ann->line, ann->col);
-            if (s->kind == SYM_CLASS) ann->as.named.cls = s->cls;
-            else if (s->kind == SYM_INTERFACE) ann->as.named.iface = s->iface;
-            else
-                compile_error(ann->line, ann->col, "Unknown type '%s'",
-                              ann->as.named.name);
             for (int i = 0; i < ann->as.named.targs.len; i++)
                 resolve_ann(R, ann->as.named.targs.data[i], scope);
+            if (s->kind == SYM_CONST && s->ann && s->ann->kind == ANN_ENUM) {
+                // The name of an enum is a type: `const c: Color = ...`.
+                EnumDecl *decl = s->ann->as.en.decl;
+                ann->kind = ANN_ENUM;
+                ann->as.en.decl = decl;
+                return;
+            }
+            if (s->kind == SYM_CLASS) ann->as.named.cls = s->cls;
+            else if (s->kind == SYM_INTERFACE) ann->as.named.iface = s->iface;
+            else if (s->kind == SYM_ALIAS) {
+                TypeAlias *alias = s->alias;
+                resolve_alias(R, alias);
+                int want = alias->tparams.len;
+                int got = ann->as.named.targs.len;
+                if (want != got)
+                    compile_error(ann->line, ann->col,
+                                  "Type alias '%s' expects %d type argument%s but got %d",
+                                  alias->name, want, want == 1 ? "" : "s", got);
+                ann->as.named.alias = alias;
+                if (want == 0) {
+                    ann->as.named.aliasTy = alias->ty;
+                } else {
+                    Ty **args = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)got);
+                    for (int i = 0; i < got; i++)
+                        args[i] = ann_to_ty(ann->as.named.targs.data[i]);
+                    ann->as.named.aliasTy = ty_subst(alias->ty, &alias->tparams, args);
+                }
+            } else {
+                compile_error(ann->line, ann->col, "Unknown type '%s'",
+                              ann->as.named.name);
+            }
             return;
         }
     }
@@ -705,6 +735,8 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
                               "Class declarations must be inside a block");
             resolve_class(R, st->as.classDecl.cls, scope);
             return;
+        case N_TYPE_ALIAS:
+            return; // resolved with the other aliases, before the statements
         case N_IFACE_DECL: {
             if (!block_item)
                 compile_error(st->line, st->col,
@@ -844,13 +876,16 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             return;
         }
         case N_BREAK:
-            if (R->loopDepth == 0 && R->switchDepth == 0)
+            if (!st->as.jump.label && R->loopDepth == 0 && R->switchDepth == 0)
                 compile_error(st->line, st->col, "'break' is only allowed inside a loop");
             return;
         case N_CONTINUE:
-            if (R->loopDepth == 0)
+            if (!st->as.jump.label && R->loopDepth == 0)
                 compile_error(st->line, st->col,
                               "'continue' is only allowed inside a loop");
+            return;
+        case N_LABEL:
+            resolve_stmt(R, st->as.label.stmt, scope, false);
             return;
         default:
             return;
@@ -1173,6 +1208,10 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
         case N_BORROW:
             resolve_expr(R, e->as.borrow.expr, scope, false);
             return;
+        case N_AS:
+            resolve_expr(R, e->as.asExpr.expr, scope, false);
+            resolve_ann(R, e->as.asExpr.ann, scope);
+            return;
         case N_OPT_CHAIN:
             resolve_expr(R, e->as.optChain.expr, scope, false);
             return;
@@ -1348,12 +1387,52 @@ static void resolve_expr(Resolver *R, Node *e, Scope *scope, bool is_callee) {
     DEPTH_LEAVE();
 }
 
+// A `type` alias is resolved on first use, and its own body may name another
+// alias (or, by mistake, itself).
+static void resolve_alias(Resolver *R, TypeAlias *alias) {
+    if (alias->resolved) return;
+    if (alias->resolving)
+        compile_error(alias->line, alias->col, "Type alias '%s' refers to itself",
+                      alias->name);
+    alias->resolving = true;
+    Module *saved = R->mod;
+    const char *saved_file = g_err_file;
+    R->mod = alias->mod;
+    g_err_file = alias->mod->path;
+    for (int i = 0; i < alias->tparams.len; i++)
+        vec_push(R->tpStack, alias->tparams.data[i]);
+    resolve_ann(R, alias->ann, alias->scope);
+    R->tpStack.len -= alias->tparams.len;
+    R->mod = saved;
+    g_err_file = saved_file;
+    alias->resolving = false;
+    alias->resolved = true;
+    alias->ty = ann_to_ty(alias->ann);
+}
+
 static void resolve_all(Resolver *R) {
     Program *prog = R->prog;
     prog->root = scope_new(NULL, NULL, SCOPE_GLOBAL);
     declare_builtins(R, prog->root);
     for (int i = 0; i < prog->modules.len; i++) declare_module(R, prog->modules.data[i]);
     for (int i = 0; i < prog->modules.len; i++) link_module(R, prog->modules.data[i]);
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        R->mod = m;
+        for (int j = 0; j < m->aliases.len; j++) {
+            TypeAlias *alias = m->aliases.data[j];
+            Sym *s = sym_add(R, alias->name, SYM_ALIAS, NULL, -1, m->scope,
+                             alias->line, alias->col);
+            s->alias = alias;
+            alias->scope = m->scope;
+            s->isConst = true;
+            s->ty = T_unknown;
+        }
+    }
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->aliases.len; j++) resolve_alias(R, m->aliases.data[j]);
+    }
     for (int i = 0; i < prog->modules.len; i++) {
         Module *m = prog->modules.data[i];
         ExportEntryVec out = {NULL, 0, 0};
@@ -1905,6 +1984,51 @@ static Node *empty_stmt(Analyzer *A, int line, int col) {
     return n;
 }
 
+// A switch over an enum has to name every member, because the enum is a closed
+// set: a missing case is a value nobody handled. A `default` covers whatever is
+// left, and a case that is not a member is a mistake worth naming.
+static void check_switch_exhaustive(Node *st) {
+    Ty *dt = st->as.switchStmt.disc ? st->as.switchStmt.disc->t : NULL;
+    if (!dt || dt->k != TY_ENUM) return;
+    EnumDecl *en = dt->en;
+    int n = en->members.len;
+    bool seen[64];
+    if (n > 64) return;
+    memset(seen, 0, sizeof seen);
+    bool has_default = false;
+    for (int i = 0; i < st->as.switchStmt.cases.len; i++) {
+        Node *clause = st->as.switchStmt.cases.data[i];
+        Node *test = clause->as.caseClause.test;
+        if (!test) {
+            has_default = true;
+            continue;
+        }
+        const char *name = NULL;
+        if (test->kind == N_MEMBER) name = test->as.member.prop;
+        else if (test->kind == N_STR) name = test->as.str.value;
+        if (!name) continue;
+        bool found = false;
+        for (int k = 0; k < n; k++) {
+            if (strcmp(en->members.data[k], name) == 0) {
+                seen[k] = true;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            compile_error(test->line, test->col,
+                          "Case '%s' is not a member of enum '%s'", name, en->name);
+    }
+    if (has_default) return;
+    for (int k = 0; k < n; k++) {
+        if (!seen[k])
+            compile_error(st->line, st->col,
+                          "This switch on '%s' does not handle '%s'; add that case "
+                          "or a 'default'",
+                          en->name, en->members.data[k]);
+    }
+}
+
 static Node *analyze_decl(Analyzer *A, Node *st);
 
 static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
@@ -1913,6 +2037,13 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
         case N_BREAK:
         case N_CONTINUE:
             return stmt_result(st, st->kind == N_EMPTY);
+
+        case N_LABEL: {
+            StmtResult inner = analyze_stmt(A, st->as.label.stmt);
+            st->as.label.stmt = inner.node ? inner.node
+                                          : empty_stmt(A, st->line, st->col);
+            return stmt_result(st, inner.completes);
+        }
 
         case N_BLOCK: {
             StmtsResult inner = analyze_stmts(A, &st->as.block.items);
@@ -1937,6 +2068,7 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
         case N_FN_DECL:
         case N_CLASS_DECL:
         case N_IFACE_DECL:
+        case N_TYPE_ALIAS:
             return stmt_result(st, true);
 
         case N_IF: {
@@ -2053,6 +2185,7 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
                         r.node ? r.node : empty_stmt(A, st->line, st->col);
                 }
             }
+            check_switch_exhaustive(st);
             return stmt_result(st, true);
         }
 
@@ -2162,7 +2295,8 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
         Node *init = analyze_expr(A, st->as.decl.init);
         if (init->kind == N_FN) init->as.fnExpr.fn->boundSym = sym;
         char *what = str_fmt("'%s'", sym->name);
-        init = check(A, init, st->as.decl.ann, what, st->line, st->col);
+        if (!st->as.decl.enumTable)
+            init = check(A, init, st->as.decl.ann, what, st->line, st->col);
         st->as.decl.init = init;
         vec_push(sym->writes, init->t ? init->t : T_unknown);
         if (!sym->seedTy && init->t) sym->seedTy = init->t;
@@ -2924,6 +3058,38 @@ static void narrow_cond(Analyzer *A, Node *cond, bool positive) {
     }
 }
 
+static bool enum_has_member(EnumDecl *decl, const char *name) {
+    for (int i = 0; i < decl->members.len; i++) {
+        if (strcmp(decl->members.data[i], name) == 0) return true;
+    }
+    return false;
+}
+
+// A fresh node in the tree being analysed, for the rewrites below.
+static Node *synth_node(Analyzer *A, NodeKind kind, int line, int col) {
+    Node *n = (Node *)arena_alloc(sizeof(Node));
+    memset(n, 0, sizeof *n);
+    n->kind = kind;
+    n->line = line;
+    n->col = col;
+    n->mod = A->mod;
+    return n;
+}
+
+// `String(c)` on an enum value is the member's name, which the enum's table
+// holds under the number: the rewrite is `Color[c]`.
+static Node *enum_name_lookup(Analyzer *A, Node *value, EnumDecl *decl) {
+    Node *table = synth_node(A, N_NAME, value->line, value->col);
+    table->as.name.value = decl->name;
+    table->as.name.sym = decl->sym;
+    table->t = ty_enum(decl);
+    Node *idx = synth_node(A, N_INDEX, value->line, value->col);
+    idx->as.index.object = table;
+    idx->as.index.index = value;
+    idx->t = T_string;
+    return idx;
+}
+
 static Node *analyze_member(Analyzer *A, Node *e) {
     Node *object = analyze_expr(A, e->as.member.object);
     e->as.member.object = object;
@@ -2942,6 +3108,14 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         e->as.member.memberKind = MK_LENGTH;
         e->as.member.lengthOf = ot->k == TY_STRING ? 1 : 2;
         e->t = T_number;
+        return e;
+    }
+    if (ot->k == TY_ENUM) {
+        if (!enum_has_member(ot->en, prop))
+            compile_error(e->line, e->col, "Enum '%s' has no member '%s'",
+                          ot->en->name, prop);
+        e->as.member.memberKind = MK_DYNAMIC;
+        e->t = ot;
         return e;
     }
     if (ot->k == TY_COROUTINE && strcmp(prop, "done") == 0) {
@@ -3315,6 +3489,40 @@ static Ty *solve_generic_call(FnNode *fn, NodeVec *args, TypeAnnVec *targs, int 
     return ty_subst(fn->info->retTy, &fn->tparams, solved);
 }
 
+// `String.fromCharCode`, `Number.isInteger` and friends: the builtin function
+// a static member of a builtin resolves to, or 0.
+static int static_builtin_id(int base, const char *prop) {
+    if (base == B_STRING) {
+        if (strcmp(prop, "fromCharCode") == 0) return B_FROMCHARCODE;
+        if (strcmp(prop, "fromCodePoint") == 0) return B_FROMCODEPOINT;
+    }
+    if (base == B_NUMBER) {
+        if (strcmp(prop, "isInteger") == 0) return B_ISINTEGER;
+        if (strcmp(prop, "isFinite") == 0) return B_ISFINITE;
+    }
+    return 0;
+}
+
+// A name node standing for a builtin function that no scope declares.
+static Node *builtin_name(Analyzer *A, int id, int line, int col) {
+    const BuiltinInfo *info = NULL;
+    for (int i = 0; i < N_BUILTINS; i++) {
+        if (BUILTINS[i].id == id) info = &BUILTINS[i];
+    }
+    Sym *sym = (Sym *)arena_alloc(sizeof(Sym));
+    memset(sym, 0, sizeof *sym);
+    sym->name = (char *)(info ? info->name : "builtin");
+    sym->kind = SYM_BUILTIN;
+    sym->builtinId = id;
+    sym->isConst = true;
+    sym->ty = ty_fn(NULL, 0, info ? info->ret() : T_unknown, false, false);
+    Node *n = synth_node(A, N_NAME, line, col);
+    n->as.name.value = sym->name;
+    n->as.name.sym = sym;
+    n->t = sym->ty;
+    return n;
+}
+
 static Node *analyze_call(Analyzer *A, Node *e) {
     NodeVec *args = &e->as.call.args;
     bool has_spread = false;
@@ -3326,6 +3534,17 @@ static Node *analyze_call(Analyzer *A, Node *e) {
     for (int i = 0; i < args->len; i++) {
         Node *a = args->data[i];
         arg_tys[i] = a->kind == N_SPREAD ? T_unknown : (a->t ? a->t : T_unknown);
+    }
+
+    // A static method of `String` or `Number` is an ordinary builtin function.
+    if (e->as.call.callee->kind == N_MEMBER) {
+        Node *obj = e->as.call.callee->as.member.object;
+        if (obj->kind == N_NAME && obj->as.name.sym &&
+            obj->as.name.sym->kind == SYM_BUILTIN) {
+            int id = static_builtin_id(obj->as.name.sym->builtinId,
+                                       e->as.call.callee->as.member.prop);
+            if (id) e->as.call.callee = builtin_name(A, id, e->line, e->col);
+        }
     }
 
     if (e->as.call.callee->kind == N_MEMBER) {
@@ -3416,6 +3635,10 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                                             info->max, args->len));
             e->as.call.builtinId = info->id;
             if (info->id == B_ASSERT) A->usesAssert = true;
+            if (info->id == B_STRING && args->len == 1 && args->data[0]->t &&
+                args->data[0]->t->k == TY_ENUM &&
+                args->data[0]->t->en->sym)
+                return enum_name_lookup(A, args->data[0], args->data[0]->t->en);
             e->t = info->ret();
             return e;
         }
@@ -3986,9 +4209,38 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                 e->t = ty_union(options, 2);
                 return e;
             }
+            if (ot->k == TY_ENUM) {
+                Ty *it = index->t ? index->t : T_unknown;
+                // By name reads the number, by number reads the name back.
+                e->t = it->k == TY_STRING ? T_number
+                      : it->k == TY_NUMBER || it->k == TY_ENUM ? T_string
+                                                               : T_unknown;
+                return e;
+            }
             e->t = ot->k == TY_STRING
                        ? T_string
                        : obj_index_type(object->t, index, false, e->line, e->col);
+            return e;
+        }
+
+        case N_AS: {
+            Node *inner = analyze_expr(A, e->as.asExpr.expr);
+            e->as.asExpr.expr = inner;
+            Ty *want = ann_to_ty(e->as.asExpr.ann);
+            // An assertion is trusted: for a class or an interface it only
+            // changes what the checker believes. A primitive has to change
+            // representation, so that one is enforced there and then.
+            if (want->k == TY_NUMBER || want->k == TY_STRING ||
+                want->k == TY_BOOLEAN) {
+                Ty *have = inner->t ? inner->t : T_unknown;
+                // Only a value the checker already knows has that
+                // representation can skip the check: `any` is exactly where an
+                // assertion earns its keep.
+                if (have->k != want->k)
+                    e->as.asExpr.expr = check(A, inner, e->as.asExpr.ann,
+                                              "an assertion", e->line, e->col);
+            }
+            e->t = want;
             return e;
         }
 
@@ -4682,6 +4934,9 @@ static void own_stmt(OwnState *st, Node *s) {
             *st = joined;
             return;
         }
+        case N_LABEL:
+            own_stmt(st, s->as.label.stmt);
+            return;
         case N_RETURN:
             own_expr(st, s->as.ret.arg);
             own_move(st, s->as.ret.arg);

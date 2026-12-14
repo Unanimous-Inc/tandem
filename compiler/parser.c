@@ -12,6 +12,7 @@ typedef struct {
     int i;
     Module *mod;
     int tmpCount; // fresh names for desugared destructuring
+    StrVec labels; // labelled loops currently being parsed, innermost last
 } Parser;
 
 static Node *parse_statement(Parser *p);
@@ -995,6 +996,127 @@ static Node *parse_class_decl(Parser *p, bool exported, bool is_default) {
     return n;
 }
 
+static bool is_enum_decl_start(Parser *p) {
+    return at_name(p, "enum") && cur(p, 1)->type == TOK_NAME &&
+           is_at(p, 2, TOK_PUNC, "{");
+}
+
+// `enum Color { Red, Green = 5, Blue }` declares a nominal numeric type and
+// the table for it. A member without a value is one past the previous one; a
+// value must be an integer literal. The table maps names to numbers and every
+// number back to its name, which is what turns an enum value into its name.
+static Node *parse_enum_decl(Parser *p, bool exported) {
+    const Token *t = &p->toks[p->i++]; // `enum`
+    const Token *name = expect(p, TOK_NAME, NULL, "an enum name");
+    EnumDecl *decl = (EnumDecl *)arena_alloc(sizeof(EnumDecl));
+    memset(decl, 0, sizeof *decl);
+    decl->name = arena_strdup(name->text);
+    decl->line = t->line;
+    decl->col = t->col;
+    decl->mod = p->mod;
+    expect(p, TOK_PUNC, "{", "'{' to open the enum body");
+    int next = 0;
+    while (!at_punc(p, "}")) {
+        const Token *member = expect(p, TOK_NAME, NULL, "a member name");
+        if (member->type != TOK_NAME) break;
+        for (int i = 0; i < decl->members.len; i++) {
+            if (strcmp(decl->members.data[i], member->text) == 0)
+                parse_error(member, "Enum '%s' has more than one member '%s'",
+                            decl->name, member->text);
+        }
+        int value = next;
+        if (at_op(p, "=")) {
+            p->i++;
+            bool negative = accept(p, TOK_OP, "-") != NULL;
+            const Token *lit = expect(p, TOK_NUM, NULL, "an integer member value");
+            double d = lit->num;
+            if (d != (double)(long long)d || d > 2147483647.0 || d < -2147483648.0)
+                parse_error(lit, "Enum member values must be 32-bit integers");
+            value = (int)(negative ? -d : d);
+        }
+        vec_push(decl->members, arena_strdup(member->text));
+        vec_push(decl->values, value);
+        next = value + 1;
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_PUNC, "}", "'}'");
+    accept(p, TOK_PUNC, ";");
+
+    Node *table = node(p, N_OBJECT, t);
+    for (int i = 0; i < decl->members.len; i++) {
+        Node *v = node(p, N_NUM, t);
+        v->as.num.value = (double)decl->values.data[i];
+        v->t = T_number;
+        vec_push(table->as.objectLit.keys, decl->members.data[i]);
+        vec_push(table->as.objectLit.values, v);
+    }
+    for (int i = 0; i < decl->members.len; i++) {
+        Node *v = node(p, N_STR, t);
+        v->as.str.value = decl->members.data[i];
+        v->as.str.len = strlen(decl->members.data[i]);
+        v->t = T_string;
+        vec_push(table->as.objectLit.keys,
+                 str_fmt("%d", decl->values.data[i]));
+        vec_push(table->as.objectLit.values, v);
+    }
+
+    TypeAnn *ann = (TypeAnn *)arena_alloc(sizeof(TypeAnn));
+    memset(ann, 0, sizeof *ann);
+    ann->kind = ANN_ENUM;
+    ann->line = t->line;
+    ann->col = t->col;
+    ann->as.en.decl = decl;
+
+    Node *n = node(p, N_DECL, t);
+    n->as.decl.isConst = true;
+    n->as.decl.exported = exported;
+    n->as.decl.name = decl->name;
+    n->as.decl.ann = ann;
+    n->as.decl.init = table;
+    n->as.decl.enumTable = true;
+    return n;
+}
+
+static bool is_type_alias_start(Parser *p) {
+    return at_name(p, "type") && cur(p, 1)->type == TOK_NAME &&
+           (is_at(p, 2, TOK_OP, "=") || is_at(p, 2, TOK_OP, "<"));
+}
+
+// `type Id = string | number;` names an annotation. The name is erased: a use
+// is a use of what it names, but diagnostics keep the alias name.
+static Node *parse_type_alias(Parser *p, bool exported) {
+    const Token *t = &p->toks[p->i++]; // `type`
+    const Token *name = expect(p, TOK_NAME, NULL, "a type alias name");
+    TypeAlias *alias = (TypeAlias *)arena_alloc(sizeof(TypeAlias));
+    memset(alias, 0, sizeof *alias);
+    alias->name = arena_strdup(name->text);
+    alias->line = t->line;
+    alias->col = t->col;
+    alias->mod = p->mod;
+    alias->scope = p->mod->scope;
+    parse_generic_params(p, &alias->tparams);
+    expect(p, TOK_OP, "=", "'=' in a type alias");
+    alias->ann = parse_type(p);
+    expect_semi(p, "a type alias");
+    for (int i = 0; i < p->mod->aliases.len; i++) {
+        if (strcmp(p->mod->aliases.data[i]->name, alias->name) == 0) {
+            if (p->mod->aliases.data[i]->line != alias->line ||
+                p->mod->aliases.data[i]->col != alias->col)
+                parse_error(name, "Type alias '%s' is declared more than once",
+                            alias->name);
+        }
+    }
+    vec_push(p->mod->aliases, alias);
+    Node *n = node(p, N_TYPE_ALIAS, t);
+    n->as.typeAlias.alias = alias;
+    n->as.typeAlias.exported = exported;
+    return n;
+}
+
 static Node *parse_iface_decl(Parser *p, bool exported) {
     const Token *t = cur(p, 0);
     p->i++; // `interface`
@@ -1282,6 +1404,10 @@ static TypeAnn *parse_type(Parser *p) {
 // ---- expressions ---------------------------------------------------------
 
 static void check_target(Parser *p, Node *n) {
+    if (n->kind == N_OPT_CHAIN)
+        compile_error(n->line, n->col,
+                      "Invalid assignment target: an optional chain cannot be "
+                      "assigned through");
     if (n->kind == N_NAME || n->kind == N_INDEX || n->kind == N_MEMBER) return;
     compile_error(n->line, n->col, "Invalid assignment target");
 }
@@ -1711,10 +1837,23 @@ static Node *parse_postfix(Parser *p) {
     return expr;
 }
 
+// `expr as Type` asserts a type the checker cannot prove. It binds tighter
+// than a binary operator and can be chained.
+static Node *parse_as(Parser *p, Node *expr) {
+    while (at_name(p, "as")) {
+        const Token *t = &p->toks[p->i++];
+        Node *n = node(p, N_AS, t);
+        n->as.asExpr.expr = expr;
+        n->as.asExpr.ann = parse_type(p);
+        expr = n;
+    }
+    return expr;
+}
+
 static Node *parse_unary(Parser *p) {
     const Token *t = cur(p, 0);
     DEPTH_GUARD(t->line, t->col);
-    Node *n = parse_unary_inner(p);
+    Node *n = parse_as(p, parse_unary_inner(p));
     DEPTH_LEAVE();
     return n;
 }
@@ -2126,6 +2265,23 @@ static Node *parse_switch(Parser *p) {
 
 static Node *parse_statement_inner(Parser *p) {
     const Token *t = cur(p, 0);
+    if (t->type == TOK_NAME && is_at(p, 1, TOK_PUNC, ":")) {
+        const Token *name = &p->toks[p->i];
+        p->i += 2; // the name and the ':'
+        bool loop = at_kw(p, "for") || at_kw(p, "while") || at_kw(p, "do");
+        if (!loop)
+            parse_error(name,
+                        "Only a loop can be labelled: '%s:' is followed by %s",
+                        name->text, at_kw(p, "switch") ? "'switch'"
+                                                       : tok_desc(cur(p, 0)));
+        vec_push(p->labels, arena_strdup(name->text));
+        Node *stmt = parse_statement(p);
+        p->labels.len--;
+        Node *n = node(p, N_LABEL, name);
+        n->as.label.name = arena_strdup(name->text);
+        n->as.label.stmt = stmt;
+        return n;
+    }
     if (at_punc(p, "{")) return parse_block(p);
     if (at_punc(p, ";")) {
         p->i++;
@@ -2141,19 +2297,34 @@ static Node *parse_statement_inner(Parser *p) {
     if (at_kw(p, "throw")) return parse_throw(p);
     if (at_kw(p, "try")) return parse_try(p);
     if (at_name(p, "defer")) return parse_defer(p);
-    if (at_kw(p, "break")) {
+    if (at_kw(p, "break") || at_kw(p, "continue")) {
+        bool is_break = at_kw(p, "break");
         p->i++;
-        expect_semi(p, "'break'");
-        return node(p, N_BREAK, t);
-    }
-    if (at_kw(p, "continue")) {
-        p->i++;
-        expect_semi(p, "'continue'");
-        return node(p, N_CONTINUE, t);
+        char *label = NULL;
+        if (cur(p, 0)->type == TOK_NAME) {
+            label = expect(p, TOK_NAME, NULL, "a label name")->text;
+            bool found = false;
+            for (int i = p->labels.len - 1; i >= 0; i--) {
+                if (strcmp(p->labels.data[i], label) == 0) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+                parse_error(t, is_break ? "Unknown label '%s' for 'break'"
+                                        : "Unknown label '%s' for 'continue'",
+                            label);
+        }
+        expect_semi(p, is_break ? "'break'" : "'continue'");
+        Node *n = node(p, is_break ? N_BREAK : N_CONTINUE, t);
+        n->as.jump.label = label ? arena_strdup(label) : NULL;
+        return n;
     }
     if (is_fn_decl_start(p)) return parse_fn_decl(p, false, false);
     if (is_class_decl_start(p)) return parse_class_decl(p, false, false);
     if (is_iface_decl_start(p)) return parse_iface_decl(p, false);
+    if (is_enum_decl_start(p)) return parse_enum_decl(p, false);
+    if (is_type_alias_start(p)) return parse_type_alias(p, false);
     Node *expr = parse_expression(p);
     expect_semi(p, "expression");
     Node *n = node(p, N_EXPR_STMT, t);
@@ -2371,6 +2542,7 @@ static void parse_export(Parser *p) {
         case N_FN_DECL: st->as.fnDecl.exported = true; break;
         case N_CLASS_DECL: st->as.classDecl.exported = true; break;
         case N_IFACE_DECL: st->as.ifaceDecl.exported = true; break;
+        case N_TYPE_ALIAS: st->as.typeAlias.exported = true; break;
         case N_DECL: st->as.decl.exported = true; break;
         default:
             parse_error(t, "Only declarations can be exported");
@@ -2406,7 +2578,7 @@ static void recover_to_statement_end(Parser *p) {
 // one file produces all of its syntax errors in one go. Compilation stops
 // after the module is parsed (see g_parse_errors).
 void parse_module(Module *mod, const TokenVec *tokens) {
-    Parser p = {tokens->data, tokens->len, 0, mod, 0};
+    Parser p = {tokens->data, tokens->len, 0, mod, 0, {NULL, 0, 0}};
     g_err_file = mod->path;
     while (cur(&p, 0)->type != TOK_EOF) {
         ErrFrame frame;

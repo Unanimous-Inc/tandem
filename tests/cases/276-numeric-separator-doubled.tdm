@@ -1,0 +1,5 @@
+//! expect: 276-numeric-separator-doubled\.tdm:4:14: A numeric separator must sit between two digits
+// Two separators in a row do not separate anything.
+
+const bad = 1__0;
+println(String(bad));

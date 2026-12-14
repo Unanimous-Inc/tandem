@@ -1,0 +1,10 @@
+//! expect: 280-labeled-unknown\.tdm:7:18: Unknown label 'nowhere' for 'break'
+// A label has to name an enclosing loop, and that is checked where the label
+// is written: there is no run-time lookup and no silent fallback.
+
+outer: for (let i = 0; i < 3; i++) {
+  for (let j = 0; j < 3; j++) {
+    if (j === 1) break nowhere;
+  }
+}
+println("done");

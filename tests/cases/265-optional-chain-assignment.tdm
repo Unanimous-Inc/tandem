@@ -1,0 +1,9 @@
+//! expect: 265-optional-chain-assignment\.tdm:8:1: Invalid assignment target: an optional chain cannot be assigned through
+// Writing through `?.` would have to skip the write when the receiver is
+// nullish, so it is rejected at parse time with a message that says so.
+
+class Box { n: number = 3; }
+
+const box: Box | null = null;
+box?.n = 4;
+println(String(box?.n));

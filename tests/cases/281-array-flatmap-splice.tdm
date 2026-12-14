@@ -1,0 +1,41 @@
+// flatMap flattens one level of whatever the mapper returns, splice removes in
+// place and hands back what it took, copyWithin moves a run of elements within
+// the same array.
+//! stdout: ^a b c 10 20 99 1 4 2 3 9 1 2 1 2 3 2 3 4$
+
+const lines = ["a b", "c"];
+const words = lines.flatMap(l => l.split(" "));
+
+const mixed = [1, 2].flatMap(n => n === 1 ? [10, 20] : 99);
+
+const items = [1, 2, 3, 4];
+const taken = items.splice(1, 2);
+
+const [first] = [9, 9].splice(0, 1);
+
+const arr = [1, 2, 3, 4];
+arr.copyWithin(2, 0);
+const partial = [1, 2, 3, 4];
+partial.copyWithin(0, 2, 3);
+
+const parts: string[] = [
+  words.join(" "),
+  String(mixed[0]),
+  String(mixed[1]),
+  String(mixed[2]),
+  String(items[0]),
+  String(items[1]),
+  String(taken[0]),
+  String(taken[1]),
+  String(first),
+  String(arr[0]),
+  String(arr[1]),
+  String(arr[2]),
+  String(arr[3]),
+  String(partial[0]),
+  String(partial[1]),
+  String(partial[2]),
+  String(partial[3]),
+];
+
+println(parts.join(" "));
