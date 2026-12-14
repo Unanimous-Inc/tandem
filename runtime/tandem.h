@@ -454,6 +454,8 @@ double tandem_str_cp_len(Str *s);
 double tandem_str_cp_index(Str *s, size_t at);
 double tandem_str_cp_length(Value v);
 double tandem_str_cp_at(Value v, double index);
+const char *tandem_find_bytes(const char *hay, size_t hlen, const char *needle,
+                              size_t nlen);
 uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i);
 size_t tandem_utf8_encode(uint32_t cp, char *out);
 size_t tandem_grapheme_next(const char *s, size_t len, size_t at);
