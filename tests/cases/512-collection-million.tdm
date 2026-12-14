@@ -1,0 +1,45 @@
+// The collection pipeline at a million elements: map, filter, map to strings
+// and join. This is the size the benchmark was written for and the size that
+// used to time out (docs/benchmark-results.md, "The collection cliff that was
+// not there"), so the numbers below are pinned to catch a change that turns the
+// ladder back into a wall. The values are the ones the C twin prints.
+
+fn makeInts(n: number): number[] {
+  let s = 12345;
+  const xs: number[] = [];
+  for (let i = 0; i < n; i++) {
+    s = (s * 16807) % 2147483647;
+    xs.push(s % 1000003);
+  }
+  return xs;
+}
+
+fn hashText(text: string): number {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) {
+    h = (h * 131 + text.charCodeAt(i)) % 4294967296;
+  }
+  return h;
+}
+
+const N = 1000000;
+const xs = makeInts(N);
+const kept = xs.map(x => x * 3 + 1).filter(x => x % 7 === 0);
+const parts = kept.map(x => String(x));
+const joined = parts.join(",");
+
+assert(kept.length === 142594, "a million inputs keep 142,594 elements");
+let sum = 0;
+for (let i = 0; i < kept.length; i++) { sum += kept[i]; }
+assert(sum === 213367687771, "the kept elements sum to 213,367,687,771");
+assert(joined.length === 1087765, "the joined string is 1,087,765 characters");
+assert(hashText(joined) === 735076425, "the rolling hash of the joined string");
+
+// Two sizes either side of the old 65,536 reading, with the same assertions the
+// benchmark makes, so a growth or collector change shows up here first.
+const small = makeInts(60000).map(x => x * 3 + 1).filter(x => x % 7 === 0);
+assert(small.length === 8594, "60,000 inputs keep 8,594 elements");
+const bigger = makeInts(200000).map(x => x * 3 + 1).filter(x => x % 7 === 0);
+assert(bigger.length === 28730, "200,000 inputs keep 28,730 elements");
+
+println("512 ok");

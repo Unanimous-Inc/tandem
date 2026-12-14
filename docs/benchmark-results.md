@@ -33,10 +33,10 @@ the runner fails a row if the three implementations print different results.
 | bintree | depth 16 x4 | 34.7 ms | 21.5 ms | 214.3 ms | 1.61x | 0.16x |
 | collection | 20,000 | 1.14 ms | 0.709 ms | 4.38 ms | 1.61x | 0.26x |
 | collection | 50,000 | 3.50 ms | 0.928 ms | 8.48 ms | 3.78x | 0.41x |
-| collection | 60,000 | did not complete in 30 s | - | - | - | - |
-| collection | 100,000 | did not complete in 90 s | 4.34 ms | 32.1 ms | - | - |
-| collection | 200,000 | did not complete in 3 min | 3.11 ms | 28.1 ms | - | - |
-| collection | 1,000,000 | did not complete in 13.9 min | 14.6 ms | 134.7 ms | - | - |
+| collection | 60,000 | 11.7 ms | 0.95 ms | 8.9 ms | 12.3x | 1.31x |
+| collection | 100,000 | 15.4 ms | 4.34 ms | 32.1 ms | 3.55x | 0.48x |
+| collection | 200,000 | 19.9 ms | 3.11 ms | 28.1 ms | 6.40x | 0.71x |
+| collection | 1,000,000 | 68.8 ms | 14.6 ms | 134.7 ms | 4.71x | 0.51x |
 
 Tandem is this tree's compiler; C is `cc -O2` (gcc 16.2.1 here); Python is
 CPython 3.14.10, no third-party packages. `x N` after a Levenshtein size is the
@@ -94,27 +94,35 @@ from a cached byte offset, or an ASCII representation that indexes in O(1), woul
 move both Levenshtein rows by more than an order of magnitude without changing
 any program.
 
-## The collection cliff
+## The collection cliff that was not there
 
-`collection` is not slow so much as walled off. At 20,000 and 50,000 elements
-Tandem is *faster than Python* — 1.14 ms and 3.50 ms against 4.38 ms and 8.48 ms,
-and 1.6x and 3.8x off C. Somewhere between 50,000 and 60,000 elements it stops
-finishing at all: 60,000 did not complete in 30 seconds, 100,000 not in 90, and
-the million-element case not in 13.9 minutes. That is a factor of more than
-5,000 over the 50,000-element time for a twentyfold increase in work.
+`collection` used to record "did not complete" above 50,000 elements: 30 seconds
+at 60,000, 90 at 100,000 and 13.9 minutes at a million. That was read as a
+threshold near 65,536 elements, where a `Value` array crosses 1 MiB. It was not
+a threshold in the array at all.
 
-A cliff is more useful to know than a single "800x slower" figure, because it
-points at a threshold rather than at a slope. Something in the runtime changes
-behaviour near 65,536 elements — a capacity boundary in the array growth, the
-free list, or the collector's heap growth — and a caller who crosses it pays
-minutes instead of milliseconds. I did not isolate which: that needs its own run
-with the collector's counters under inspection rather than a wall-clock
-benchmark, and it should be filed on its own.
+The benchmark's own `charCodeAt` walk over the joined string sits outside the
+timed region but inside the wall clock, and `charCodeAt` was O(i) before #45: an
+index into a 65,503-character string walked it from byte zero. At 60,000
+elements the hash alone is about 2x10^9 byte steps, which is the 30-second
+timeout; at a million it is minutes. Growth, the free list and the collector
+were never involved, and the 1 MiB coincidence came from 65,536 x 16 bytes being
+exactly 1 MiB.
 
-C and Python stay flat throughout: C takes 0.71 ms at 20,000, 4.34 ms at 100,000
-and 14.6 ms at a million; Python 4.38 ms, 32.1 ms and 134.7 ms. Python's earlier
-757 ms at a million was measured while the machine was at load 12 — 134.7 ms is
-the number from a quiet box.
+On the tree that carries #45 the whole ladder is milliseconds:
+
+| elements | pipeline | whole program | C -O2 |
+|---|---|---|---|
+| 50,000 | 6.0 ms | 21 ms | 0.93 ms |
+| 60,000 | 11.7 ms | 27 ms | 0.95 ms |
+| 65,536 | 9.9 ms | 25 ms | - |
+| 100,000 | 15.4 ms | 31 ms | 4.34 ms |
+| 200,000 | 19.9 ms | 41 ms | 3.11 ms |
+| 1,000,000 | 68.8 ms | 128 ms | 14.6 ms |
+
+Load average was 7.3 at the start of that run and 8.9 at the end, minimum of
+three reps per row, whole program measured with `date +%s%N` around the process.
+The million-element case now finishes in 128 ms against a one-second goal.
 
 ## Caveats, stated plainly
 
@@ -128,6 +136,6 @@ the number from a quiet box.
 - Nothing was tuned to lose. The C is the C you would write for the job and the
   Python is the Python you would write for it; both sit next to the Tandem
   source so anyone can check.
-- The `collection` row at 1,000,000 has no Tandem figure. A pass was run three
-  times and killed at a 900-second timeout, then again under a three-minute cap
-  at 200,000; the row records what happened rather than a number.
+- The `collection` rows above 50,000 were re-measured after #45; the Levenshtein
+  and nbody rows in the first table are from the tree before it and are kept as
+  the record of that state.
