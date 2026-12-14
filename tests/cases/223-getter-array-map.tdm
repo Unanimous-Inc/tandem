@@ -1,0 +1,47 @@
+// A getter that maps over a field with an arrow callback yields the mapped
+// element values: the callback receives the element and the index, not the
+// enclosing instance (pins the behaviour reported in issue #9).
+//! stdout: ^0,1$
+
+class ShardProcess {
+  id: number = 0;
+  manager: ShardingManager | null = null;
+  toString(): string { return "ShardProcess(" + String(this.id) + ")"; }
+}
+
+class ShardingManager {
+  shards: ShardProcess[] = [];
+  get ids(): number[] {
+    return this.shards.map((shard: ShardProcess, index: number) => shard.id);
+  }
+  toString(): string { return "ShardingManager(" + String(this.shards.length) + " shards)"; }
+}
+
+const manager = new ShardingManager();
+const first = new ShardProcess();
+first.id = 0;
+first.manager = manager;
+const second = new ShardProcess();
+second.id = 1;
+second.manager = manager;
+manager.shards = [first, second];
+println(manager.ids.join(","));
+
+class Item {
+  id: number = 0;
+}
+
+class Box {
+  items: Item[] = [];
+  get ids(): number[] {
+    return this.items.map((item: Item, index: number) => item.id);
+  }
+}
+
+const box = new Box();
+const one = new Item();
+one.id = 0;
+const two = new Item();
+two.id = 1;
+box.items = [one, two];
+println(box.ids.join(","));
