@@ -77,7 +77,7 @@ The rest of this document says what that bet commits us to.
    its signals, regular expressions, and the worker pool.
 4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
    `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** 236 test cases, 13 example programs, 6 benchmarks
+5. **A body of evidence.** 289 test cases, 13 example programs, 6 benchmarks
    paired against hand-written C, two demos, and two table generators.
    Without these, the first four are only intentions.
 
@@ -306,7 +306,7 @@ ordinary, joyful programs, its type system is a museum piece.
 
 Every feature is expected to arrive with a test that proves it works and,
 where it can fail, a test that proves it fails for the right reason. The suite
-is 236 cases. Each case is a `.tdm` program compiled with `-O1` and run from
+is 289 cases. Each case is a `.tdm` program compiled with `-O1` and run from
 the repository root, judged by directives at the top of the file:
 
 ```tandem
@@ -353,7 +353,46 @@ let nothing: any = null;      // opt out of checking
 
 The type vocabulary: `number`, `string`, `boolean` (or `bool`), `void`,
 `null`, `undefined`, `any`, `unknown`, `T[]`, unions with `|`, function types
-(`fn`, or `(a: number) => string`), and the name of a class or interface.
+(`fn`, or `(a: number) => string`), and the name of a class, an interface or an
+enum.
+
+A `_` may separate the digits of a numeric literal — `1_000_000`,
+`0xFF_FF_00_00`, `0b1010_1010` — and is never part of the value. A separator
+has to sit between two digits.
+
+`type` names an annotation:
+```tandem
+type Id = string | number;
+type Handler = (req: string) => string;
+type Pair<T> = [T, T];
+```
+An alias is erased: using it is using what it names, so it works anywhere an
+annotation does, including for a generic and for a class. It cannot refer to
+itself, and a diagnostic quotes the alias rather than what it expands to.
+
+`enum` declares a nominal numeric type:
+```tandem
+enum Color { Red, Green = 5, Blue }   // Red = 0, Green = 5, Blue = 6
+const c: Color = Color.Blue;
+println(String(c));                   // "Blue"
+println(Color[5]);                    // "Green"
+```
+Members number from zero, an explicit value moves the counter and a member
+without a value continues from the one before it. An enum value is a number, so
+it is accepted where a `number` is wanted; a bare `number` is not accepted
+where the enum is wanted, so a `Color` can only come from the enum. The
+declaration also builds the reverse table: `Color[5]` is the name of the member
+whose value is 5, and `String(c)` on an enum value is the name of its member.
+
+`expr as Type` asserts a type the checker cannot prove:
+```tandem
+const cfg = JSON.parse(text) as Config;
+```
+The assertion is trusted for a class or an interface — it only changes what the
+checker believes, and a wrong one fails at the first use (a member that the
+value does not have, or a method it cannot call). A primitive has to change the
+value's representation, so an assertion to `number`, `string` or `boolean` is
+enforced where it is written and panics with the type it found instead.
 
 `<<`, `>>` and `>>>` are 32-bit bitwise shifts with C/JS semantics, and `&`,
 `|`, `^` and `~` are the bitwise operators. `a ?? b` falls back when `a` is
@@ -405,6 +444,11 @@ for (let i = 0; i < 10; i++) { … }
 for (const item of items) { … }      // arrays, strings and coroutines
 for (const key in object) { … }      // own keys; on an instance, fields too (inherited)
 break; continue;
+outer: for (const row of grid) {     // a loop may be labelled
+  for (const cell of row) { if (cell < 0) break outer; }
+}
+switch (c) { case Color.Red: …; case Color.Green: …; case Color.Blue: …; }
+// A switch over an enum must name every member, or have a `default`.
 
 defer { close(); }                  // runs when the block exits
 defer memory.free(buf);
@@ -741,8 +785,21 @@ const pid = os.fork()               // 0 in the child; also execv, waitpid, pipe
 
 Strings, arrays, numbers and booleans have the usual methods and accept
 Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,
-`replaceAll`, `map`, `filter`, `reduce`, `sort`, `join`, `toFixed`,
-`toString(radix)` and the rest.
+`replaceAll`, `map`, `flatMap`, `filter`, `reduce`, `sort`, `join`, `splice`,
+`copyWithin`, `toFixed`, `toString(radix)` and the rest. `flatMap` flattens one
+level of whatever its callback returns (an array spreads, anything else is a
+single element); `splice` removes in place and returns what it removed;
+`copyWithin` moves a run of elements inside the same array.
+
+The global functions are `print`, `println`, `assert`, `delay`, `Number`,
+`String`, `Boolean`, `parseInt` and `parseFloat`. `parseFloat` takes the
+longest numeric prefix and stops at the first character that cannot continue
+the number, so `parseFloat("12px")` is 12 and `parseFloat("px")` is `NaN`.
+`String.fromCharCode` and `String.fromCodePoint` build a string from code units
+or code points, and `Number.isInteger` and `Number.isFinite` answer for numbers
+only — a string is not coerced. `Promise.prototype.finally` runs a callback on
+either outcome, ignores its result and passes the original outcome through; a
+throw inside it replaces that outcome.
 
 ### 4.14 Strings are Unicode, not bytes wearing a costume
 
@@ -1168,7 +1225,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-265 cases, each a program — one for every `tests/cases/*.tdm`. The support
+289 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1213,9 +1270,13 @@ host call reports, 252-262 cover the array-bounds checks: a read and a
 write past the end, a negative index, an index exactly at the length, a
 non-integer index, an infinite index, the same check through a compound
 assignment, an increment, a loop and a callee in another module, and the
-in-range accesses that still work, and 300-303 cover the path a failed
-assertion reports: the path itself, the second frame out, a method on the
-path, and an assertion inside an async function.
+in-range accesses that still work. 263-268 cover optional chaining and enums,
+269-271 cover type aliases, 272-274 the `as` assertion, 275-277 numeric
+separators, 278-280 the labelled `break` and `continue`, 281 the newer array
+methods, 282 `Promise.prototype.finally`, 283 `parseFloat` and the
+`String`/`Number` statics, and 284-285 the exhaustive `switch` over an enum.
+300-303 cover the path a failed assertion reports: the path itself, the second
+frame out, a method on the path, and an assertion inside an async function.
 
 Alongside the cases, `tests/tooling.sh` asserts the source tools rather than
 the language: that formatting is a fixed point over the whole case tree and
@@ -1383,7 +1444,7 @@ We will keep the demos.
 | Header lines (compiler, `.h`) | 1,218 |
 | Header lines (runtime, `.h`) | 3,572 |
 | Header lines, total | 4,790 |
-| Test cases | 236 |
+| Test cases | 289 |
 | Example programs | 13 |
 | Benchmarks (each paired with C) | 6 |
 | Demos | 2 |
@@ -1395,7 +1456,7 @@ We will keep the demos.
 ```sh
 make                  # build bin/tandem
 make -j               # build the ten translation units in parallel
-make test             # 236 cases
+make test             # 289 cases
 make examples         # all thirteen example programs
 make bench            # native Tandem against hand-written C
 make clean            # remove bin/ and the object files

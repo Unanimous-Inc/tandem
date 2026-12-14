@@ -62,7 +62,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 265 cases, then the tooling checks
+make test        # 289 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -151,8 +151,22 @@ const [first, , third, ...rest] = xs;         // array destructuring
 Types: `number`, `string`, `boolean` (or `bool`), `void`, `null`, `undefined`,
 `any`, `unknown`, `T[]`, tuples `[T, U]`, unions with `|`, function types
 (`fn`, or `(a: number) => string`), `Record<K, V>` (an index signature: any key
-reads and writes `V`, and a missing key is `undefined`), and the name of a
-class or interface.
+reads and writes `V`, and a missing key is `undefined`), the name of a class,
+an interface or an enum, and `type` aliases of any of them:
+
+```tandem
+type Id = string | number;
+enum Color { Red, Green = 5, Blue }   // 0, 5, 6; String(c) is "Blue"
+const c: Color = Color.Blue;          // a bare number is not a Color
+const cfg = JSON.parse(text) as Config;  // an assertion the checker trusts
+const budget = 1_000_000;             // `_` between digits, never in the value
+```
+
+`enum` members number from zero and an explicit value moves the counter; the
+declaration also builds the reverse table, so `Color[5]` is `"Green"`. `as`
+asserts a type the checker cannot prove: trusted for a class or interface (a
+wrong one fails at its first use) and enforced for `number`, `string` and
+`boolean`, whose representation has to change.
 
 Annotations are checked. The compiler proves what it can and reports those
 errors at compile time; whatever it cannot prove is checked at run time, at the
@@ -245,7 +259,13 @@ switch (n) {                        // no implicit fallthrough rules: cases
   default: …;
 }
 break; continue;
+outer: for (const row of grid) {     // a loop may be labelled
+  for (const cell of row) { if (cell < 0) break outer; }
+}
 ```
+
+`break label` and `continue label` name the loop they leave or resume; a label
+that names no enclosing loop is a parse error.
 
 ### Exceptions
 
@@ -378,6 +398,7 @@ const calls = [get("/users"), get("/orders"), get("/health")];
 const outcomes = await Promise.allSettled(calls); // every result, failures included
 const fastest = await Promise.race(calls);         // first to answer
 const firstOk = await Promise.any(calls);          // first success
+const data = await get("/users").finally(() => spinner.hide());
 ```
 
 `async fn*` declares an async generator: its body may both `await` and
@@ -862,8 +883,14 @@ builds on its own as a self-test against the published vectors.
 
 Strings, arrays, numbers and booleans have the usual methods and accept
 Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,
-`replaceAll`, `map`, `filter`, `reduce`, `sort`, `join`, `toFixed`,
-`toString(radix)` and the rest.
+`replaceAll`, `map`, `flatMap`, `filter`, `reduce`, `sort`, `join`, `splice`,
+`copyWithin`, `toFixed`, `toString(radix)` and the rest.
+
+`parseFloat` takes the longest numeric prefix (`parseFloat("12px")` is 12);
+`String.fromCharCode` and `String.fromCodePoint` build strings from code units
+or code points; `Number.isInteger` and `Number.isFinite` answer for numbers
+only. `Promise.prototype.finally` runs a callback on either outcome and passes
+the original outcome through.
 
 Strings are UTF-8. `length`, indexing, iteration and the position-taking
 methods (`slice`, `substr`, `charAt`, `at`, `indexOf`, `padStart`, …) count
