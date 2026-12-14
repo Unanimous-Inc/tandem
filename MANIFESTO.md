@@ -1551,7 +1551,8 @@ bin/tandem build <file.tdm> -o <out>   # native binary
 bin/tandem ir    <file.tdm>            # print LLVM IR
 bin/tandem asm   <file.tdm>            # print assembly
 
-bin/tandem fmt   [--check] <paths>     # canonical layout; --check writes nothing
+bin/tandem fmt   [--check] [--strict] <paths>   # canonical layout; --check writes nothing
+                                       # --strict: an unparseable file is an error, not a skip
 bin/tandem lint  [--deny]  <paths>     # unused, unreachable, self-assign, empty catch, shadow
 bin/tandem check <file.tdm>            # typecheck only: no IR, no link
 bin/tandem repl                        # a line at a time, :quit leaves
