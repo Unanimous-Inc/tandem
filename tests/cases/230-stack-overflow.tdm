@@ -1,0 +1,10 @@
+// Recursion without a base case overruns the stack; the runtime names the
+// statement instead of dying with a bare SIGSEGV. The result is used, so the
+// call is not a tail call the optimizer can turn into a loop.
+//! expect: Stack overflow$
+
+fn down(n: number): number {
+  return down(n + 1) + n;
+}
+
+println(down(0));

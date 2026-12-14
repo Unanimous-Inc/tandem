@@ -1,0 +1,15 @@
+// The overflow inside a coroutine is reported the same way, from the bounds of
+// the coroutine's own stack rather than the main thread's.
+//! expect: Stack overflow$
+
+fn down(n: number): number {
+  return down(n + 1) + n;
+}
+
+fn* walk(): number {
+  yield down(0);
+}
+
+for (const v of walk()) {
+  println(v);
+}

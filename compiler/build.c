@@ -8,7 +8,7 @@
 
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
-    "net.c", "gzip.c", "fs.c", "regex.c", "os.c", NULL,
+    "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "guard.c", NULL,
 };
 static const char *const RUNTIME_HEADERS[] = {"tandem.h", "crypto.h",
                                                "unicode_tables.h",
