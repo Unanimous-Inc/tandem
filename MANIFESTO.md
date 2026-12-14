@@ -1054,8 +1054,8 @@ instead of a C stack overflow.
 | `runtime/crypto.c` | 2,068 | SHA-1/256/512, MD5, HMAC, PBKDF2, AES-256-GCM. Self-contained C11; also builds alone as a self-test against published vectors. |
 | `runtime/net.c` | 4,356 | TCP/UDP sockets, the HTTP client and server, TLS (dlopen'd OpenSSL), HTTP/2 + HPACK, WebSockets. |
 | `runtime/gzip.c` | 539 | gzip/DEFLATE deflation and inflation (RFC 1951/1952), no zlib. |
-| `runtime/pool.c` | 556 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
-| `runtime/fs.c` | 2,573 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
+| `runtime/pool.c` | 560 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
+| `runtime/fs.c` | 3,111 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
 | `runtime/regex.c` | 1,454 | Regular expression literals: a backtracking matcher (groups, named backrefs, lookaround, Unicode properties) and the regexp methods. |
 | `runtime/os.c` | 2,920 | The process and system host object: identity and credentials, environment, signals, system statistics, command execution (sync and promise forms on the worker pool), and the raw `fork`/`exec`/`waitpid`/pipe layer. |
 | `runtime/tandem.h` | 1,062 | The ABI: values, object layouts, function declarations shared with generated code. |
@@ -1203,7 +1203,8 @@ so threads exist only where a libc call would otherwise block the world. The
 pool, as documented in [`docs/worker-pool.md`](docs/worker-pool.md):
 
 - Two job classes: `BLOCKING` (DNS, fs, blocking crypto), capped at
-  `2 * ncpu`; `CPU` (encoding, rendering), capped at `max(1, ncpu - 1)`.
+  `2 * ncpu`; `CPU` (encoding, rendering, per-file scanning), capped at
+  `max(1, ncpu - 1)`.
 - Lazy threads, grow-by-one when every worker is busy, shrink after 30 s idle,
   64-job queue per class.
 - `tandem_pool_submit` is non-blocking and returns false when full;
@@ -1225,7 +1226,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-293 cases, each a program — one for every `tests/cases/*.tdm`. The support
+298 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1280,7 +1281,10 @@ frame out, a method on the path, and an assertion inside an async function,
 400-401 cover a string literal's layout and comparing string subscripts, 402-403
 the type a directory listing returns and the memchr search, and 404-405 the
 reusable file scanner: its sizes, its edges, and that it agrees with
-`fs.readFile`.
+`fs.readFile`, and 800-803 the parallel scan: its file ordering and line
+semantics, a FIFO in the list that parks a worker instead of the event loop,
+its rejections naming the lowest failing index, and a list longer than the
+pool's window.
 
 Alongside the cases, `tests/tooling.sh` asserts the source tools rather than
 the language: that formatting is a fixed point over the whole case tree and

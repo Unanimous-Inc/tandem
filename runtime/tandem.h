@@ -623,7 +623,7 @@ Value tandem_promise_finally(Value p, Value fn);
 // docs/worker-pool.md.
 typedef enum {
     TANDEM_POOL_BLOCKING = 0, // DNS, fs, blocking crypto: cap 2*ncpu
-    TANDEM_POOL_CPU = 1,      // encoding/rendering: cap max(1, ncpu-1)
+    TANDEM_POOL_CPU = 1,      // encoding, scanning: cap max(1, ncpu-1)
     TANDEM_POOL_CLASSES = 2,
 } TandemPoolClass;
 
@@ -845,6 +845,7 @@ enum {
     M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
     M_PROMISE_FINALLY = 910,
     M_STR_SUBSTRING = 920,
+    M_FS_SCAN_FILES_ASYNC = 930,
 };
 
 #define M_STR_MIN 1
@@ -916,7 +917,8 @@ static inline bool method_is_host(int id) {
            (id >= M_FS_SCAN_LOAD && id <= M_FS_SCAN_RELEASE) ||
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
-           (id >= M_GZIP_MIN && id <= M_GZIP_MAX);
+           (id >= M_GZIP_MIN && id <= M_GZIP_MAX) ||
+           id == M_FS_SCAN_FILES_ASYNC;
 }
 static inline bool method_is_regex(int id) {
     return id >= M_REGEX_MIN && id <= M_REGEX_MAX;

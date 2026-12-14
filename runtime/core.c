@@ -1995,6 +1995,7 @@ static const MethodName h2_methods[] = {
 
 static const MethodName fs_methods[] = {
     {"scanLoad", M_FS_SCAN_LOAD}, {"scanRelease", M_FS_SCAN_RELEASE},
+    {"scanFilesAsync", M_FS_SCAN_FILES_ASYNC},
     {"readFile", M_FS_READ_FILE}, {"readFileSync", M_FS_READ_FILE},
     {"readFileBytes", M_FS_READ_FILE_BYTES},
     {"writeFile", M_FS_WRITE_FILE}, {"writeFileSync", M_FS_WRITE_FILE},
