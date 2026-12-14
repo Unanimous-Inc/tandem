@@ -105,37 +105,80 @@ static FnNode *member_fn(Resolver *R, ClassDecl *cls, const char *name, bool is_
                          int line, int col);
 static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope);
 
-// `Error` is a real class, declared here instead of in source, whose class
-// object and constructor are made at start-up by the runtime. Everything a
-// reader does with it -- `new Error(...)`, `extends Error`, `instanceof Error`,
-// calling `toString` -- therefore goes through the ordinary class machinery,
-// and only the two places that would generate code for a class object check
-// `isNative` (see `emit_class` and the `new`/`super` paths in irgen.c).
+// ---- the classes the runtime provides -------------------------------------
 //
-// `.message` is `unknown` rather than `string` because the runtime coerces
-// whatever it is given, the way `String(e)` does; `.name` and `.stack` are
-// strings the constructor fills in.
-static void declare_error_class(Resolver *R, Scope *root) {
+// `Error` and `Date` are real classes, declared here instead of in source,
+// whose class object and constructor are made at start-up by the runtime.
+// Everything a reader does with them -- `new Error(...)`, `extends Error`,
+// `instanceof Date`, `d.getMonth()`, `Date.parse(...)` -- therefore goes
+// through the ordinary class machinery, and only the places that would
+// generate code for a class object check `isNative`: `emit_class` builds no
+// object, `read_sym` reads the class from `nativeGlobal`, the `new`/`super`
+// paths route to the runtime constructor, and a call to a native method (static
+// or not) dispatches by name. The runtime side lives with the code that
+// implements it: `tandem_errors_init` in runtime/objects.c, `tandem_date_init`
+// in runtime/builtins.c.
+
+typedef struct {
+    const char *name;
+    PrimName prim;
+} NativeFieldSpec;
+
+// A parameter list: the first `minParams` are required and the rest optional,
+// or -- with `rest` -- the last declared name collects everything after it.
+typedef struct {
+    const char *const *params;
+    int nparams;
+    int minParams;
+    bool rest;
+} NativeParams;
+
+typedef struct {
+    const char *name;
+    PrimName ret; // PRIM_VOID for "returns nothing"
+    bool isStatic;
+    NativeParams params;
+} NativeMethodSpec;
+
+typedef struct {
+    const char *name;
+    const char *global; // the runtime symbol holding the class object
+    const NativeFieldSpec *fields;
+    int nfields;
+    NativeParams ctor; // nparams < 0 for a class with no constructor of its own
+    const NativeMethodSpec *methods;
+    int nmethods;
+} NativeClassSpec;
+
+static void add_native_params(Resolver *R, FnNode *fn, NativeParams spec) {
+    for (int i = 0; i < spec.nparams; i++) {
+        Param *p = (Param *)arena_alloc(sizeof(Param));
+        memset(p, 0, sizeof *p);
+        p->name = arena_strdup(spec.params[i]);
+        p->ann = ann_prim(PRIM_UNKNOWN);
+        p->rest = spec.rest && i == spec.nparams - 1;
+        p->optional = !p->rest && i >= spec.minParams;
+        vec_push(fn->params, p);
+    }
+}
+
+static ClassDecl *declare_native_class(Resolver *R, Scope *root,
+                                       const NativeClassSpec *spec) {
     Program *prog = R->prog;
     ClassDecl *cls = (ClassDecl *)arena_alloc(sizeof(ClassDecl));
     memset(cls, 0, sizeof *cls);
-    cls->name = arena_strdup("Error");
+    cls->name = arena_strdup(spec->name);
     cls->isNative = true;
-    cls->nativeGlobal = "tandem_Error_class";
+    cls->nativeGlobal = spec->global;
     cls->mod = prog->modules.len ? prog->modules.data[0] : NULL;
     cls->classId = prog->nextClassId++;
     cls->idAssigned = true;
 
-    static const struct {
-        const char *name;
-        PrimName prim;
-    } FIELDS[] = {{"message", PRIM_UNKNOWN}, {"name", PRIM_STRING},
-                  {"stack", PRIM_STRING}};
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < spec->nfields; i++) {
         ClassField *f = (ClassField *)arena_alloc(sizeof(ClassField));
         memset(f, 0, sizeof *f);
-        f->name = arena_strdup(FIELDS[i].name);
-        f->ann = ann_prim(FIELDS[i].prim);
+        f->name = arena_strdup(spec->fields[i].name);
+        f->ann = ann_prim(spec->fields[i].prim);
         f->index = i;
         f->access = ACCESS_PUBLIC;
         vec_push(cls->fields, f);
@@ -143,20 +186,19 @@ static void declare_error_class(Resolver *R, Scope *root) {
 
     Module *saved = R->mod;
     R->mod = cls->mod;
-    FnNode *ctor = member_fn(R, cls, "constructor", false, true, false, false, 0, 0);
-    Param *message = (Param *)arena_alloc(sizeof(Param));
-    memset(message, 0, sizeof *message);
-    message->name = arena_strdup("message");
-    message->ann = ann_prim(PRIM_UNKNOWN);
-    message->optional = true;
-    vec_push(ctor->params, message);
-    cls->ctor = ctor;
-
-    FnNode *to_string =
-        member_fn(R, cls, "toString", false, false, false, false, 0, 0);
-    to_string->ret = ann_prim(PRIM_STRING);
-    vec_push(cls->methods, to_string);
-
+    if (spec->ctor.nparams >= 0) {
+        FnNode *ctor =
+            member_fn(R, cls, "constructor", false, true, false, false, 0, 0);
+        add_native_params(R, ctor, spec->ctor);
+        cls->ctor = ctor;
+    }
+    for (int i = 0; i < spec->nmethods; i++) {
+        const NativeMethodSpec *m = &spec->methods[i];
+        FnNode *fn = member_fn(R, cls, m->name, m->isStatic, false, false, false, 0, 0);
+        add_native_params(R, fn, m->params);
+        if (m->ret != PRIM_VOID) fn->ret = ann_prim(m->ret);
+        vec_push(cls->methods, fn);
+    }
     resolve_class(R, cls, root);
     R->mod = saved;
 
@@ -166,8 +208,68 @@ static void declare_error_class(Resolver *R, Scope *root) {
     s->isConst = true;
     s->needsGlobal = true;
     cls->sym = s;
-    prog->errorClass = cls;
     vec_push(prog->classes, cls);
+    return cls;
+}
+
+static void declare_builtin_classes(Resolver *R, Scope *root) {
+    // `.message` is `unknown` rather than `string` because the runtime coerces
+    // whatever it is given, the way `String(e)` does; `.name` and `.stack` are
+    // strings the constructor fills in.
+    static const NativeFieldSpec ERROR_FIELDS[] = {{"message", PRIM_UNKNOWN},
+                                                   {"name", PRIM_STRING},
+                                                   {"stack", PRIM_STRING}};
+    static const char *const ERROR_CTOR[] = {"message"};
+    static const NativeMethodSpec ERROR_METHODS[] = {
+        {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
+    };
+    static const NativeClassSpec ERROR = {
+        "Error", "tandem_Error_class", ERROR_FIELDS, 3, {ERROR_CTOR, 1, 0, false},
+        ERROR_METHODS, 1};
+
+    // `Date` is one number: milliseconds since the epoch. The getters are all
+    // zero-argument (the local set reads through the platform's timezone, the
+    // UTC set reads `gmtime_r`), and the statics are the four entry points that
+    // used to hang off the host object.
+    static const NativeFieldSpec DATE_FIELDS[] = {{"time", PRIM_NUMBER}};
+    static const char *const DATE_CTOR[] = {"args"};
+    static const char *const PARSE[] = {"text"};
+    static const char *const MS[] = {"ms"};
+    static const char *const UTC[] = {"year", "month", "day", "hour", "minute",
+                                      "second"};
+    static const NativeMethodSpec DATE_METHODS[] = {
+        {"now", PRIM_NUMBER, true, {NULL, 0, 0, false}},
+        {"parse", PRIM_NUMBER, true, {PARSE, 1, 1, false}},
+        {"UTC", PRIM_NUMBER, true, {UTC, 6, 1, false}},
+        {"toISOString", PRIM_STRING, true, {MS, 1, 0, false}},
+        {"iso", PRIM_STRING, true, {MS, 1, 0, false}},
+        {"getTime", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getTimezoneOffset", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getMonth", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getDate", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getDay", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getHours", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getMinutes", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getSeconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getMilliseconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getUTCFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getUTCMonth", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getUTCDate", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getUTCDay", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getUTCHours", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getUTCMinutes", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getUTCSeconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getUTCMilliseconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"toISOString", PRIM_STRING, false, {NULL, 0, 0, false}},
+        {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
+    };
+    static const NativeClassSpec DATE = {
+        "Date", "tandem_Date_class", DATE_FIELDS, 1, {DATE_CTOR, 1, 0, true},
+        DATE_METHODS, (int)(sizeof DATE_METHODS / sizeof DATE_METHODS[0])};
+
+    declare_native_class(R, root, &ERROR);
+    declare_native_class(R, root, &DATE);
 }
 
 static void declare_builtins(Resolver *R, Scope *root) {
@@ -178,7 +280,7 @@ static void declare_builtins(Resolver *R, Scope *root) {
         s->ty = ty_fn(NULL, 0, info->ret(), false, false);
         s->isConst = true;
     }
-    static const char *const HOST_NAMES[] = {"Math", "JSON", "Date", "Promise",
+    static const char *const HOST_NAMES[] = {"Math", "JSON", "Promise",
                                              "terminal", "base64", "gzip",
                                              "crypto",
                                              "memory", "net", "http", "ws",
@@ -191,7 +293,7 @@ static void declare_builtins(Resolver *R, Scope *root) {
         s->ty = strcmp(HOST_NAMES[i], "argv") == 0 ? ty_array(T_string) : T_object;
         s->isConst = true;
     }
-    declare_error_class(R, root);
+    declare_builtin_classes(R, root);
 }
 
 // ---- exports and imports -------------------------------------------------

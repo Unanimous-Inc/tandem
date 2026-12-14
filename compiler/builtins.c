@@ -276,15 +276,6 @@ static const MethodInfo JSON_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
-static const MethodInfo DATE_METHODS[] = {
-    {"now", M_DATE_NOW, FAM_HOST, ret_number, false},
-    {"parse", M_DATE_PARSE, FAM_HOST, ret_number, false},
-    {"toISOString", M_DATE_TO_ISO, FAM_HOST, ret_string, false},
-    {"iso", M_DATE_TO_ISO, FAM_HOST, ret_string, false},
-    {"UTC", M_DATE_UTC, FAM_HOST, ret_number, false},
-    {NULL, 0, FAM_HOST, NULL, false},
-};
-
 static const MethodInfo OBJECT_METHODS[] = {
     {"keys", M_OBJ_KEYS, FAM_HOST, ret_string_array, false},
     {"values", M_OBJ_VALUES, FAM_HOST, ret_unknown_array, false},
@@ -775,7 +766,6 @@ static const PropInfo OS_PROPS[] = {
 static const HostInfo HOSTS[] = {
     {"Math", HOST_MATH, MATH_METHODS, MATH_PROPS, false},
     {"JSON", HOST_JSON, JSON_METHODS, NULL, false},
-    {"Date", HOST_DATE, DATE_METHODS, NULL, false},
     {"Promise", HOST_PROMISE, PROMISE_METHODS, NULL, false},
     {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS, false},
     {"base64", HOST_BASE64, BASE64_METHODS, NULL, false},
@@ -799,7 +789,7 @@ static const HostInfo HOSTS[] = {
 
 static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
-    PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS, DATE_METHODS,
+    PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, OS_METHODS,
     OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
