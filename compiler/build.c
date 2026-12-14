@@ -10,7 +10,7 @@ static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "guard.c", NULL,
 };
-static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "crypto.h",
+static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmethods.h", "crypto.h",
                                                "unicode_tables.h",
                                                "hpack_tables.h", NULL};
 
