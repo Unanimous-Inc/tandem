@@ -7,6 +7,7 @@
 //   tandem fmt   <file-or-dir>...    rewrite sources into the canonical layout
 //   tandem check <file.tdm>          typecheck only; writes nothing
 //   tandem lint  <file-or-dir>...    warn about suspicious code
+//   tandem repl                      a line-at-a-time session
 
 #include "ast.h"
 
@@ -17,6 +18,7 @@ int run_source(const char *path, const char *opt, bool keep, bool debug);
 int fmt_command(int argc, char **argv);
 int check_source(const char *path);
 int lint_command(int argc, char **argv);
+int repl_command(void);
 
 static const char *USAGE =
     "Usage: tandem <command> [options] <file.tdm>\n"
@@ -29,6 +31,7 @@ static const char *USAGE =
     "  fmt      rewrite sources into the canonical layout (see `tandem fmt -h`)\n"
     "  check    typecheck only: report diagnostics, write nothing, link nothing\n"
     "  lint     warnings for unused or unreachable code (see `tandem lint -h`)\n"
+    "  repl     read a line, compile it with the session, print the value\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
@@ -104,6 +107,21 @@ static void report_error(void) {
 int main(int argc, char **argv) {
     // `fmt` and `lint` take a list of paths rather than one file, so they
     // dispatch before the single-file option parser below.
+    if (argc > 1 && strcmp(argv[1], "repl") == 0) {
+        if (argc > 2 && (strcmp(argv[2], "-h") == 0 || strcmp(argv[2], "--help") == 0)) {
+            fputs(USAGE, stdout);
+            return 0;
+        }
+        ErrFrame top;
+        if (ERR_TRY(top)) {
+            ERR_END(top);
+            report_error();
+            return 1;
+        }
+        int status = repl_command();
+        ERR_END(top);
+        return status;
+    }
     if (argc > 1 && strcmp(argv[1], "lint") == 0) {
         ErrFrame top;
         if (ERR_TRY(top)) {

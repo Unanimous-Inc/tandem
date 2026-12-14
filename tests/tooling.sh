@@ -291,6 +291,48 @@ TDM
 fi
 
 
+# -------------------------------------------------------------------- repl
+
+if wanted repl; then
+    if ! has_command repl; then
+        skip_group repl "no repl command"
+    else
+        # An expression's value is printed; declarations persist.
+        out=$(printf '1 + 2\nconst x = 5;\nx * 2\n:quit\n' | "$tandem" repl 2>"$work/repl.err")
+        if [ "$out" = "3
+10" ]; then
+            ok repl-expressions
+        else
+            bad repl-expressions "got: $(printf '%s' "$out" | tr '\n' '|') $(tr '\n' '|' <"$work/repl.err")"
+        fi
+
+        # The value goes through the same formatter println uses.
+        out=$(printf 'const o = { b: 1, a: "s" }\no\n:quit\n' | "$tandem" repl 2>/dev/null)
+        # The value formatter is println's, not the REPL's: keys keep the
+        # order the literal was written in and a string is quoted with '.
+        case "$out" in
+            "{ b: 1, a: 's' }")
+                ok repl-formatter ;;
+            *) bad repl-formatter "got: $out" ;;
+        esac
+
+        # A mistake does not end the session.
+        out=$(printf 'nope\n2 + 2\n:quit\n' | "$tandem" repl 2>"$work/repl-err.err")
+        if [ "$out" = "4" ] && grep -q "nope" "$work/repl-err.err"; then
+            ok repl-survives-errors
+        else
+            bad repl-survives-errors "got: $(printf '%s' "$out" | tr '\n' '|'), stderr: $(tr '\n' '|' <"$work/repl-err.err")"
+        fi
+
+        # Interactive help and an orderly exit.
+        out=$(printf ':help\n:quit\n' | "$tandem" repl 2>/dev/null)
+        case "$out" in
+            *:reset*:quit*) ok repl-help ;;
+            *) bad repl-help "no help text: $out" ;;
+        esac
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
