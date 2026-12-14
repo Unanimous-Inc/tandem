@@ -1,0 +1,38 @@
+// Maps and sets at scale: one million inserts, one million lookups, one
+// million membership tests over a numeric set. Keys come from a Park-Miller
+// LCG so the three languages build identical inputs, and the result line is
+// the check they all have to agree on.
+//
+//   map-set [n]
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 1000000;
+
+const __t0 = Date.now();
+const m = new Map();
+let s = 12345;
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  m.set("k" + (s % 1000003), i);
+}
+const set = new Set();
+s = 777;
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  set.add(s % 1000003);
+}
+let found = 0;
+s = 4242;
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  if (m.has("k" + (s % 1000003))) { found += 1; }
+}
+let hits = 0;
+s = 999;
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  if (set.has(s % 1000003)) { hits += 1; }
+}
+const __ms = Date.now() - __t0;
+
+println("map-set n=" + N + " size=" + m.size + " set=" + set.size + " found=" + found + " hits=" + hits);
+println("elapsed: " + __ms + " ms");

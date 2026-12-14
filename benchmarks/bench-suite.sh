@@ -89,7 +89,7 @@ reps_for() {
     esac
 }
 
-workloads="levenshtein-matrix levenshtein-rows levenshtein-batch nbody bintree collection"
+workloads="levenshtein-matrix levenshtein-rows levenshtein-batch nbody bintree collection string-parts map-set"
 
 parse_elapsed() { sed -n 's/^elapsed: \([0-9][0-9.]*\) ms$/\1/p' | tail -n 1; }
 parse_result()  { grep -v '^elapsed:' ; }
