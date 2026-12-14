@@ -1,0 +1,58 @@
+// A plain object used as a dictionary. Property lookup hashes now, so the size
+// this stays usable at is the point of the case: 20,000 keys read back one at a
+// time is a scan of 400 million comparisons if the object is searched linearly,
+// and a hash probe if it is not.
+//
+//   //! stdout: objmap ok
+
+const m: any = {};
+for (let i = 0; i < 20000; i++) { m["k" + i] = i; }
+assert(m["k0"] === 0, "the first key");
+assert(m["k19999"] === 19999, "the last key");
+assert(m["k12345"] === 12345, "a key in the middle");
+assert(m["nope"] === undefined, "a key that is not there reads as undefined");
+
+// Insertion order is the object's own semantics and the index must not touch it.
+const keys = Object.keys(m);
+assert(keys.length === 20000, "every key is present");
+assert(keys[0] === "k0" && keys[1] === "k1", "the first two in insertion order");
+assert(keys[19999] === "k19999", "the last one in insertion order");
+
+// An overwrite keeps its place and does not add an entry.
+m["k5"] = -5;
+assert(m["k5"] === -5, "an overwrite is stored");
+assert(Object.keys(m).length === 20000, "and adds nothing");
+
+// A delete closes the gap and the tail is still found afterwards.
+delete m["k5"];
+assert(m["k5"] === undefined, "the deleted key is gone");
+assert(!("k5" in m), "and is not in the object either");
+assert(Object.keys(m)[5] === "k6", "the gap closes in insertion order");
+assert(m["k19999"] === 19999, "the tail is still found after a delete");
+
+// Keys that share their first eight bytes have to stay distinct: the index
+// hashes the whole key and the packed-word comparison is only a filter.
+const p: any = {};
+p["abcdefgh1"] = 1;
+p["abcdefgh2"] = 2;
+p["abcdefgh3"] = 3;
+assert(p["abcdefgh1"] === 1 && p["abcdefgh2"] === 2 && p["abcdefgh3"] === 3,
+       "keys that share a prefix stay distinct");
+assert(p["abcdefgh"] === undefined, "a prefix of them is not a key");
+assert(Object.keys(p).length === 3, "three entries, not one");
+
+// Numeric-looking string keys are still strings, and still distinct from each
+// other in whatever order they were set.
+const q: any = {};
+q["10"] = "ten";
+q["9"] = "nine";
+assert(q["10"] === "ten" && q["9"] === "nine", "string keys that look numeric");
+assert(Object.keys(q).join(",") === "10,9", "insertion order, not numeric order");
+
+// An empty object and a fresh key on it still work after all of the above.
+const r: any = {};
+assert(r["x"] === undefined, "an empty object has no key");
+r["x"] = 1;
+assert(r["x"] === 1, "and takes one");
+
+println("objmap ok");

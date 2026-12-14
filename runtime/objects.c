@@ -586,6 +586,8 @@ Value tandem_objmap_new(void) {
     o->keys = NULL;
     o->vals = NULL;
     o->tags = NULL;
+    o->slots = NULL;
+    o->slot_cap = 0;
     return ptr_value(o);
 }
 
@@ -605,11 +607,50 @@ static uint64_t key_tag(const char *key) {
     return tag;
 }
 
-static int objmap_find_tagged(const ObjMap *o, uint64_t tag, const char *key) {
-    for (uint32_t i = 0; i < o->len; i++) {
-        if (o->tags[i] == tag && strcmp(o->keys[i], key) == 0) return (int)i;
+// The hash a key is filed under. FNV-1a over the whole key, because the
+// eight-byte tag is only a cheap pre-filter inside a probe: two keys that share
+// their first eight bytes must still land where their full text says.
+static uint64_t objmap_hash(const char *key) {
+    uint64_t h = 1469598103934665603ULL;
+    for (const unsigned char *p = (const unsigned char *)key; *p; p++) {
+        h ^= (uint64_t)*p;
+        h *= 1099511628211ULL;
     }
-    return -1;
+    return h;
+}
+
+static void objmap_index_refill(ObjMap *o) {
+    if (!o->slots) return;
+    memset(o->slots, 0xff, sizeof(int32_t) * o->slot_cap);
+    uint32_t mask = o->slot_cap - 1;
+    for (uint32_t i = 0; i < o->len; i++) {
+        uint32_t at = (uint32_t)objmap_hash(o->keys[i]) & mask;
+        while (o->slots[at] >= 0) at = (at + 1) & mask;
+        o->slots[at] = (int32_t)i;
+    }
+}
+
+static void objmap_index_reserve(ObjMap *o, uint32_t want) {
+    uint32_t cap = o->slot_cap ? o->slot_cap : 8;
+    // Two thirds full at most, so a probe that misses reaches an empty slot.
+    while ((uint64_t)want * 3 > (uint64_t)cap * 2) cap *= 2;
+    if (cap == o->slot_cap) return;
+    o->slots = (int32_t *)tandem_alloc(sizeof(int32_t) * cap);
+    memset(o->slots, 0xff, sizeof(int32_t) * cap);
+    o->slot_cap = cap;
+    objmap_index_refill(o);
+}
+
+static int objmap_find_tagged(const ObjMap *o, uint64_t tag, const char *key) {
+    if (!o->slots) return -1;
+    uint32_t mask = o->slot_cap - 1;
+    uint32_t at = (uint32_t)objmap_hash(key) & mask;
+    for (;;) {
+        int32_t pos = o->slots[at];
+        if (pos < 0) return -1;
+        if (o->tags[pos] == tag && strcmp(o->keys[pos], key) == 0) return (int)pos;
+        at = (at + 1) & mask;
+    }
 }
 
 static int objmap_find(const ObjMap *o, const char *key) {
@@ -646,6 +687,11 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
     size_t n = strlen(key) + 1;
     char *copy = (char *)tandem_alloc(n);
     memcpy(copy, key, n);
+    objmap_index_reserve(o, o->len + 1);
+    uint32_t mask = o->slot_cap - 1;
+    uint32_t slot = (uint32_t)objmap_hash(key) & mask;
+    while (o->slots[slot] >= 0) slot = (slot + 1) & mask;
+    o->slots[slot] = (int32_t)o->len;
     o->keys[o->len] = copy;
     o->vals[o->len] = v;
     o->tags[o->len] = tag;
@@ -674,6 +720,7 @@ bool tandem_objmap_delete(Value obj, const char *key) {
         o->tags[i] = o->tags[i + 1];
     }
     o->len--;
+    objmap_index_refill(o);
     return true;
 }
 
