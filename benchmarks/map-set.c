@@ -1,8 +1,7 @@
 /* Maps and sets at scale, in C: an open-addressing string-keyed table and an
  * open-addressing integer set, which is what a C programmer writes for this.
  *
- * The default matches map-set.tdm's, which is 100,000 so that the whole suite
- * fits the CI benchmark budget while Tandem's Map is still a linear scan.
+ * The default matches map-set.tdm's: a million keys.
  *
  *   cc -O2 benchmarks/map-set.c -o map-set-c
  */
@@ -26,7 +25,7 @@ static unsigned long str_hash(const char *s) {
 }
 
 int main(int argc, char **argv) {
-    long n = argc > 1 ? atol(argv[1]) : 100000;
+    long n = argc > 1 ? atol(argv[1]) : 1000000;
     double t0 = now_ms();
 
     size_t cap = 1u << 21;
