@@ -26,8 +26,12 @@ fail=0
 check() {
     local mode=$1 want=$2 pattern=${3:-} rc
     local out="$tmp/$mode.err"
+    # One case ends by the signal it asserts, and bash reports that on its own
+    # stderr; keep that line out of the log.
+    exec 3>&2 2>/dev/null
     "$tmp/guard_test" "$mode" >/dev/null 2>"$out"
     rc=$?
+    exec 2>&3 3>&-
     if [ "$rc" != "$want" ]; then
         echo "FAIL  $mode: exit $rc, want $want: $(tr '\n' ' ' <"$out")" >&2
         fail=1
