@@ -142,6 +142,10 @@ enum {
     M_FS_READ_BYTES_ASYNC, M_FS_WRITE_ASYNC, M_FS_FSTAT_ASYNC, M_FS_FSYNC_ASYNC,
     M_FS_FTRUNCATE_ASYNC, M_FS_STATFS_ASYNC, M_FS_RM_ASYNC, M_FS_ACCESS_ASYNC,
     M_FS_COPY_FILE_ASYNC,
+    // The last id in the async block. The synchronous ids 212..227 sit below it
+    // and the new fs block is above it, so the dispatcher has to test the top
+    // of this range, not just the bottom.
+    M_FS_ASYNC_MAX = 254,
 
     // promise combinators added after the first ranges were fixed 264..266
     M_PROMISE_ALL_SETTLED = 264, M_PROMISE_RACE, M_PROMISE_ANY,

@@ -1161,7 +1161,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-265 cases, each a program — one for every `tests/cases/*.tdm`. The support
+267 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1208,7 +1208,10 @@ non-integer index, an infinite index, the same check through a compound
 assignment, an increment, a loop and a callee in another module, and the
 in-range accesses that still work, and 300-303 cover the path a failed
 assertion reports: the path itself, the second frame out, a method on the
-path, and an assertion inside an async function.
+path, and an assertion inside an async function, 400-401 cover a string
+literal's layout and comparing string subscripts, and 404-405 cover the
+reusable file scanner: its sizes, its edges, and that it agrees with
+`fs.readFile`.
 
 Alongside the cases, `tests/tooling.sh` asserts the source tools rather than
 the language: that formatting is a fixed point over the whole case tree and

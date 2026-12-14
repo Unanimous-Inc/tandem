@@ -490,6 +490,13 @@ Value tandem_str_new(const char *data, size_t len) {
     return ptr_value(s);
 }
 
+// For a reader that has the bytes going straight into the string: the block is
+// allocated at its final size and the caller writes data[] and then len, the
+// terminator and STR_ASCII. Nothing is copied here, which is the whole point.
+Str *tandem_str_alloc(size_t len) {
+    return str_alloc(0, len);
+}
+
 void tandem_str_freeze(Value v) {
     if (is_str(v)) as_str(v)->cap &= ~STR_OWNED;
 }

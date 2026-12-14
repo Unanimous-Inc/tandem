@@ -439,9 +439,6 @@ static Value stat_object(const struct stat *st) {
 
 // ---- reading and writing files ------------------------------------------
 
-static Value scan_load_value(const char *path);
-static void scan_release(void);
-
 static Value read_file_value(const char *path, bool as_bytes) {
     int fd = open(path, O_RDONLY | FS_CLOEXEC);
     if (fd < 0) fs_fail("open", path, errno);
@@ -503,6 +500,134 @@ static Value read_file_value(const char *path, bool as_bytes) {
     Value out = as_bytes ? number_array(buf, len) : str_value(buf, len);
     free(buf);
     return out;
+}
+
+// ---- scanning reads ------------------------------------------------------
+//
+// A directory walk reads tens of thousands of small files and keeps one at a
+// time, so what surrounds the bytes dominates: fs.readFile allocates a scratch
+// buffer, reads into it, copies it into a fresh string and frees the buffer,
+// which is two allocations and two passes over every file. fs.scanLoad reads a
+// regular file straight into the string it hands back (fstat gives the length
+// first), so the bytes are written once, into the object that outlives them. A
+// file whose length is not known up front -- an empty regular file, a pipe,
+// /proc -- is collected in one shared block that grows by doubling and is kept
+// for the next such file instead of being allocated per file. fs.scanRelease
+// gives that block back.
+//
+// A scan string is an ordinary string: it may be kept across later scans, which
+// is why two of them never share bytes.
+
+static char *scan_shared;
+static size_t scan_shared_cap;
+
+// Grow the shared block to at least `need` bytes, doubling from 64 KiB.
+static void scan_shared_reserve(size_t need, const char *path) {
+    if (scan_shared_cap >= need) return;
+    size_t cap = scan_shared_cap ? scan_shared_cap : (size_t)64 * 1024;
+    while (cap < need) {
+        size_t next = cap * 2;
+        if (next <= cap) {
+            cap = need;
+            break;
+        }
+        cap = next;
+    }
+    if (cap > (size_t)UINT32_MAX) fs_fail("read", path, EFBIG);
+    char *grown = (char *)realloc(scan_shared, cap);
+    if (!grown) fs_fail("read", path, ENOMEM);
+    scan_shared = grown;
+    scan_shared_cap = cap;
+}
+
+// Read to end of file into the shared block, after `prefix` bytes that are
+// already in hand, and make a string of the result.
+static Value scan_read_tail(int fd, const char *path, const char *prefix,
+                            size_t prefix_len) {
+    size_t len = 0;
+    scan_shared_reserve(prefix_len + 1, path);
+    if (prefix_len) {
+        memcpy(scan_shared, prefix, prefix_len);
+        len = prefix_len;
+    }
+    for (;;) {
+        if (scan_shared_cap == len) scan_shared_reserve(len + 1, path);
+        ssize_t n = read(fd, scan_shared + len, scan_shared_cap - len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            fs_fail("read", path, errno);
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+    }
+    return tandem_str_new(scan_shared, len);
+}
+
+static Value scan_load_value(const char *path) {
+    int fd = open(path, O_RDONLY | FS_CLOEXEC);
+    if (fd < 0) fs_fail("open", path, errno);
+
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        int err = errno;
+        close(fd);
+        fs_fail("fstat", path, err);
+    }
+
+    if (S_ISREG(st.st_mode) && st.st_size > 0) {
+        if ((uint64_t)st.st_size >= (uint64_t)UINT32_MAX) {
+            close(fd);
+            fs_fail("read", path, EFBIG);
+        }
+        size_t size = (size_t)st.st_size;
+        Str *s = tandem_str_alloc(size);
+        size_t len = 0;
+        while (len < size) {
+            ssize_t n = read(fd, s->data + len, size - len);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                int err = errno;
+                close(fd);
+                fs_fail("read", path, err);
+            }
+            if (n == 0) break;
+            len += (size_t)n;
+        }
+        if (len == size) {
+            // The file may have grown since fstat: one byte past the reported
+            // end answers that, and the rest goes the buffered way.
+            char probe;
+            ssize_t n;
+            do {
+                n = read(fd, &probe, 1);
+            } while (n < 0 && errno == EINTR);
+            if (n < 0) {
+                int err = errno;
+                close(fd);
+                fs_fail("read", path, err);
+            }
+            if (n > 0) {
+                Value out = scan_read_tail(fd, path, &probe, 1);
+                close(fd);
+                return out;
+            }
+        }
+        close(fd);
+        s->len = (uint32_t)len;
+        s->data[len] = 0;
+        if (tandem_str_bytes_are_ascii(s->data, len)) s->cap |= STR_ASCII;
+        return ptr_value(s);
+    }
+
+    Value out = scan_read_tail(fd, path, NULL, 0);
+    close(fd);
+    return out;
+}
+
+static void scan_release(void) {
+    free(scan_shared);
+    scan_shared = NULL;
+    scan_shared_cap = 0;
 }
 
 // A string contributes its bytes; an array contributes one byte per element.
@@ -2563,7 +2688,7 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
 
 Value tandem_fs_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
-    if (id >= M_FS_ASYNC_MIN)
+    if (id >= M_FS_ASYNC_MIN && id <= M_FS_ASYNC_MAX)
         return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
 
     // The host-method boundary is also the exception boundary: errors raised
