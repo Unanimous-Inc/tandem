@@ -439,6 +439,9 @@ static Value stat_object(const struct stat *st) {
 
 // ---- reading and writing files ------------------------------------------
 
+static Value scan_load_value(const char *path);
+static void scan_release(void);
+
 static Value read_file_value(const char *path, bool as_bytes) {
     int fd = open(path, O_RDONLY | FS_CLOEXEC);
     if (fd < 0) fs_fail("open", path, errno);
@@ -1955,6 +1958,12 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_FS_READ_FILE:
             fs_need(argc, 1, "fs.readFile");
             return read_file_value(arg_path(a0, "fs.readFile path"), false);
+        case M_FS_SCAN_LOAD:
+            fs_need(argc, 1, "fs.scanLoad");
+            return scan_load_value(arg_path(a0, "fs.scanLoad path"));
+        case M_FS_SCAN_RELEASE:
+            scan_release();
+            return V_UNDEF;
         case M_FS_READ_FILE_BYTES:
             fs_need(argc, 1, "fs.readFileBytes");
             return read_file_value(arg_path(a0, "fs.readFileBytes path"), true);

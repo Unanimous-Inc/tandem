@@ -589,6 +589,8 @@ static const MethodInfo H2_METHODS[] = {
 // Filesystem: the Node-shaped names are synchronous, exactly like their
 // *Sync aliases; the fd-based calls mirror the C/POSIX API.
 static const MethodInfo FS_METHODS[] = {
+    {"scanLoad", M_FS_SCAN_LOAD, FAM_HOST, ret_string, false},
+    {"scanRelease", M_FS_SCAN_RELEASE, FAM_HOST, ret_undefined, false},
     {"readFile", M_FS_READ_FILE, FAM_HOST, ret_string, false},
     {"readFileSync", M_FS_READ_FILE, FAM_HOST, ret_string, false},
     {"readFileBytes", M_FS_READ_FILE_BYTES, FAM_HOST, ret_number_array, false},

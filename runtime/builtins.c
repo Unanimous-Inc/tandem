@@ -1738,7 +1738,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_ws_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_H2_MIN && id <= M_H2_MAX)
                 return tandem_h2_method(id, argc, a0, a1, a2, a3, a4, a5);
-            if (id >= M_FS_MIN && id <= M_FS_MAX)
+            if ((id >= M_FS_MIN && id <= M_FS_MAX) ||
+                (id >= M_FS_SCAN_LOAD && id <= M_FS_SCAN_RELEASE))
                 return tandem_fs_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_OS_MIN && id <= M_OS_MAX)
                 return tandem_os_method(id, argc, a0, a1, a2, a3, a4, a5);
