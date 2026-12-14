@@ -300,14 +300,19 @@ typedef struct {
 } Inst;
 
 // A plain object produced by an object literal or JSON.parse: an insertion-
-// ordered string-keyed map.
+// ordered string-keyed map, with a hash index over the entries so a lookup does
+// not scan them.
 typedef struct {
-    Obj h;         // 0
-    uint32_t len;  // 8
-    uint32_t cap;  // 12
-    char **keys;   // 16
-    Value *vals;   // 24
+    Obj h;          // 0
+    uint32_t len;   // 8
+    uint32_t cap;   // 12
+    char **keys;    // 16
+    Value *vals;    // 24
     uint64_t *tags; // 32: key_tag() of each key, so a lookup compares words
+    // Open-addressed index from a key's hash to its position in keys/vals, or
+    // -1 for an empty slot. Insertion order stays in keys/vals.
+    int32_t *slots;  // 40
+    uint32_t slot_cap; // 48
 } ObjMap;
 
 Value tandem_objmap_new(void);
@@ -680,6 +685,10 @@ enum {
     B_FROMCODEPOINT,
     B_ISINTEGER,
     B_ISFINITE,
+    B_SETTIMEOUT,
+    B_SETINTERVAL,
+    B_CLEARTIMEOUT,
+    B_CLEARINTERVAL,
 };
 
 // The ids themselves live in one file both sides include.
@@ -879,6 +888,11 @@ bool tandem_loose_eq(Value a, Value b);
 
 // promises (implemented in coro.c)
 Value tandem_promise_delay(double ms);
+
+// setTimeout and setInterval: schedule a callback, and take it back. `args` is
+// V_UNDEF or an array of the arguments the callback is given.
+Value tandem_timer_schedule(Value fn, double ms, Value args, bool repeat);
+void tandem_timer_clear(double id);
 Value tandem_promise_all(Value arr);
 Value tandem_promise_finally(Value p, Value fn);
 Value tandem_promise_all_settled(Value arr);
@@ -926,6 +940,14 @@ Value tandem_b_isfinite(Value self, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);
+Value tandem_b_settimeout(Value self, int argc, Value a0, Value a1, Value a2,
+                          Value a3, Value a4, Value a5);
+Value tandem_b_setinterval(Value self, int argc, Value a0, Value a1, Value a2,
+                           Value a3, Value a4, Value a5);
+Value tandem_b_cleartimeout(Value self, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5);
+Value tandem_b_clearinterval(Value self, int argc, Value a0, Value a1, Value a2,
+                             Value a3, Value a4, Value a5);
 Value tandem_bound_call(Value self, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
 

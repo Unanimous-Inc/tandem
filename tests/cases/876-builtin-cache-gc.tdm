@@ -1,0 +1,29 @@
+//! env: TANDEM_GC_STRESS=1
+//! stdout: ^builtins survive$
+// Builtin functions live in a static cache that is registered as a GC root. A
+// value the cache holds must stay alive even after the program drops its own
+// reference to it: otherwise the next call into the same builtin dispatches
+// through memory the collector has already freed.
+let keep: fn = clearTimeout;
+memory.collect();
+keep(0);
+memory.collect();
+clearTimeout(0);
+
+keep = clearInterval;
+clearInterval(0);
+memory.collect();
+keep(0);
+memory.collect();
+clearInterval(0);
+
+// Store them and let the collector run while the array is the only reference.
+const held: fn[] = [setTimeout, setInterval, clearTimeout, clearInterval];
+memory.collect();
+const timer = held[0]((): void => {}, 1);
+clearTimeout(timer);
+memory.collect();
+held[3](0);
+held[2](0);
+
+println("builtins survive");

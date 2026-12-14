@@ -2529,10 +2529,12 @@ Value tandem_call(Value fn, int argc, Value *argv, int line, int col) {
 
 // ---- builtin function values -------------------------------------------
 
-static Value builtin_cache[16];
+#define BUILTIN_CACHE 32
+
+static Value builtin_cache[BUILTIN_CACHE];
 
 Value tandem_builtin(int id) {
-    if (id <= 0 || id >= 16) return V_UNDEF;
+    if (id <= 0 || id >= BUILTIN_CACHE) return V_UNDEF;
     if (builtin_cache[id] != 0) return builtin_cache[id];
     void *code = NULL;
     uint32_t min_args = 0, max_args = 6;
@@ -2560,6 +2562,18 @@ Value tandem_builtin(int id) {
             break;
         case B_ISFINITE:
             code = (void *)tandem_b_isfinite;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_SETTIMEOUT: code = (void *)tandem_b_settimeout; min_args = 1; break;
+        case B_SETINTERVAL: code = (void *)tandem_b_setinterval; min_args = 1; break;
+        case B_CLEARTIMEOUT:
+            code = (void *)tandem_b_cleartimeout;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_CLEARINTERVAL:
+            code = (void *)tandem_b_clearinterval;
             min_args = 1;
             max_args = 1;
             break;
@@ -2860,7 +2874,7 @@ void tandem_init(void) {
     // Roots the collector cannot discover from the stack: cached Values in
     // static state. Generated module globals register themselves.
     tandem_gc_add_root_range(char_cache, 128);
-    tandem_gc_add_root_range(builtin_cache, 16);
+    tandem_gc_add_root_range(builtin_cache, BUILTIN_CACHE);
     tandem_gc_add_root_range(typeof_cache, 8);
     tandem_gc_add_root(&tandem_exception_value);
     tandem_gc_add_root(&tandem_argv_value);

@@ -152,6 +152,12 @@ const BuiltinInfo BUILTINS[] = {
     {"fromCodePoint", B_FROMCODEPOINT, 0, INT_MAX, b_string},
     {"isInteger", B_ISINTEGER, 1, 1, b_boolean},
     {"isFinite", B_ISFINITE, 1, 1, b_boolean},
+    // Timer callbacks: the timer is identified by the number it returns, and
+    // any further arguments are passed through to the callback.
+    {"setTimeout", B_SETTIMEOUT, 1, 6, b_number},
+    {"setInterval", B_SETINTERVAL, 1, 6, b_number},
+    {"clearTimeout", B_CLEARTIMEOUT, 1, 1, b_undefined},
+    {"clearInterval", B_CLEARINTERVAL, 1, 1, b_undefined},
     {NULL, 0, 0, 0, NULL},
 };
 

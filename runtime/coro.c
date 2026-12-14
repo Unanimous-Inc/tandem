@@ -578,13 +578,25 @@ Value tandem_promise_race_pair(Value a, Value b) {
 
 // ---- timers -------------------------------------------------------------
 
+// A timer waits on one of two things. `delay` parks a promise; `setTimeout`
+// and `setInterval` hold a callback to run on the scheduler's stack when the
+// timer is due. One heap serves both, so the loop has one clock and one exit
+// test.
 typedef struct {
     double deadline;
-    Promise *promise;
+    double interval;   // 0 for a one-shot timer
+    long id;           // 0 for `delay`, else the id the timer was given
+    Value fn;          // V_UNDEF for a `delay` timer
+    Value args;        // V_UNDEF, or an array of callback arguments
+    Promise *promise;  // NULL for a callback timer
 } Timer;
 
 static Timer *timers = NULL;
 static size_t timer_count = 0, timer_cap = 0;
+static long next_timer_id = 1;
+
+static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
+                        Value self);
 
 static double now_ms(void) {
     struct timespec ts;
@@ -592,28 +604,7 @@ static double now_ms(void) {
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
 
-static void timer_push(double deadline, Promise *p) {
-    if (timer_count == timer_cap) {
-        timer_cap = timer_cap ? timer_cap * 2 : 16;
-        timers = (Timer *)realloc(timers, timer_cap * sizeof(Timer));
-    }
-    size_t i = timer_count++;
-    timers[i].deadline = deadline;
-    timers[i].promise = p;
-    while (i > 0) {
-        size_t parent = (i - 1) / 2;
-        if (timers[parent].deadline <= timers[i].deadline) break;
-        Timer t = timers[parent];
-        timers[parent] = timers[i];
-        timers[i] = t;
-        i = parent;
-    }
-}
-
-static Timer timer_pop(void) {
-    Timer top = timers[0];
-    timers[0] = timers[--timer_count];
-    size_t i = 0;
+static void timer_sift_down(size_t i) {
     for (;;) {
         size_t l = 2 * i + 1, r = l + 1, m = i;
         if (l < timer_count && timers[l].deadline < timers[m].deadline) m = l;
@@ -624,13 +615,107 @@ static Timer timer_pop(void) {
         timers[i] = t;
         i = m;
     }
+}
+
+static void timer_push(Timer t) {
+    if (timer_count == timer_cap) {
+        timer_cap = timer_cap ? timer_cap * 2 : 16;
+        timers = (Timer *)realloc(timers, timer_cap * sizeof(Timer));
+    }
+    size_t i = timer_count++;
+    timers[i] = t;
+    while (i > 0) {
+        size_t parent = (i - 1) / 2;
+        if (timers[parent].deadline <= timers[i].deadline) break;
+        Timer p = timers[parent];
+        timers[parent] = timers[i];
+        timers[i] = p;
+        i = parent;
+    }
+}
+
+static Timer timer_pop(void) {
+    Timer top = timers[0];
+    timers[0] = timers[--timer_count];
+    timer_sift_down(0);
     return top;
+}
+
+// clearTimeout and clearInterval take the id back out. Ids are handed out once
+// and never reused, so a stale id clears nothing.
+static void timer_cancel(long id) {
+    size_t j = 0;
+    for (size_t i = 0; i < timer_count; i++)
+        if (timers[i].id != id) timers[j++] = timers[i];
+    if (j == timer_count) return;
+    timer_count = j;
+    for (size_t i = timer_count / 2; i-- > 0;) timer_sift_down(i);
 }
 
 Value tandem_promise_delay(double ms) {
     Value pv = tandem_promise_new();
-    timer_push(now_ms() + (ms < 0 ? 0 : ms), (Promise *)to_ptr(pv));
+    Timer t;
+    t.deadline = now_ms() + (ms < 0 ? 0 : ms);
+    t.interval = 0;
+    t.id = 0;
+    t.fn = V_UNDEF;
+    t.args = V_UNDEF;
+    t.promise = (Promise *)to_ptr(pv);
+    timer_push(t);
     return pv;
+}
+
+// Runs a timer's callback as its own coroutine, so a callback that awaits
+// suspends there and resumes from the loop like any other async function. It
+// gets no promise: an exception leaves through tandem_uncaught, the way an
+// exception thrown from a timer callback leaves a Node process.
+static void timer_invoke(Value fn, Value args) {
+    Value self = fn;
+    if (is_ptr(fn) && ((Obj *)to_ptr(fn))->tag == T_MBOUND) {
+        self = as_mbound(fn)->recv;
+        fn = as_mbound(fn)->fn;
+    }
+    if (!is_ptr(fn) || ((Obj *)to_ptr(fn))->tag != T_FN) {
+        // A bound host method: no body to suspend, so it can run here.
+        Value argv[1] = {V_UNDEF};
+        tandem_invoke(self, fn, 0, argv, 0, 0);
+        return;
+    }
+    Value argv[6] = {V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF};
+    int argc = 0;
+    if (is_ptr(args)) {
+        Arr *a = as_arr(args);
+        argc = (int)(a->len < 6 ? a->len : 6);
+        for (int i = 0; i < argc; i++) argv[i] = a->data[i];
+    }
+    Coro *c = coro_alloc(fn, argc, argv, default_stack_size, self);
+    runnable_push(c);
+}
+
+// setTimeout and setInterval: `args` is V_UNDEF or an array of the arguments
+// the callback receives. An interval of zero would spin the loop, so it is
+// clamped to a millisecond.
+Value tandem_timer_schedule(Value fn, double ms, Value args, bool repeat) {
+    if (!is_ptr(fn) ||
+        (((Obj *)to_ptr(fn))->tag != T_FN && ((Obj *)to_ptr(fn))->tag != T_MBOUND &&
+         ((Obj *)to_ptr(fn))->tag != T_BOUND)) {
+        tandem_panic_value("Type error: ", fn, " is not a function", 0, 0);
+        return V_UNDEF;
+    }
+    double wait = ms > 0 ? ms : 0;
+    Timer t;
+    t.deadline = now_ms() + wait;
+    t.interval = repeat ? (wait > 0 ? wait : 1) : 0;
+    t.id = next_timer_id++;
+    t.fn = fn;
+    t.args = args;
+    t.promise = NULL;
+    timer_push(t);
+    return from_double((double)t.id);
+}
+
+void tandem_timer_clear(double id) {
+    if (id >= 1) timer_cancel((long)id);
 }
 
 // ---- descriptor waits ---------------------------------------------------
@@ -1092,7 +1177,18 @@ static void fire_timers(void) {
     double now = now_ms();
     while (timer_count > 0 && timers[0].deadline <= now) {
         Timer t = timer_pop();
-        tandem_promise_resolve(ptr_value(t.promise), V_UNDEF);
+        if (t.promise) {
+            tandem_promise_resolve(ptr_value(t.promise), V_UNDEF);
+            continue;
+        }
+        // Re-arm before the callback runs, so an interval cleared from inside
+        // its own callback is not re-armed behind the program's back.
+        if (t.interval > 0) {
+            Timer again = t;
+            again.deadline = now + t.interval;
+            timer_push(again);
+        }
+        timer_invoke(t.fn, t.args);
     }
 }
 
@@ -1177,8 +1273,11 @@ static void coro_gc_roots(void) {
     if (tandem_current_coro) tandem_gc_mark(ptr_value(tandem_current_coro));
     for (FdWaiter *w = fd_waiters; w; w = w->next)
         tandem_gc_mark(ptr_value(w->coro));
-    for (size_t i = 0; i < timer_count; i++)
-        tandem_gc_mark(ptr_value(timers[i].promise));
+    for (size_t i = 0; i < timer_count; i++) {
+        if (timers[i].promise) tandem_gc_mark(ptr_value(timers[i].promise));
+        tandem_gc_mark(timers[i].fn);
+        tandem_gc_mark(timers[i].args);
+    }
     for (Promise *p = unhandled; p; p = p->unhandled_next)
         tandem_gc_mark(ptr_value(p));
 }

@@ -1,0 +1,20 @@
+//! stdout: ^ticks: 3 tick$
+// setInterval repeats until it is cleared. Clearing from inside the callback
+// takes effect straight away: the timer is re-armed before its callback runs,
+// so the clear finds it and the count stops exactly where the callback left it.
+// Extra arguments are passed to every call.
+let ticks = 0;
+const counter = setInterval((): void => {
+  ticks++;
+  if (ticks === 3) clearInterval(counter);
+}, 2);
+await delay(60);
+assert(ticks === 3);
+
+const seen: string[] = [];
+const tagged = setInterval((tag: string): void => { seen.push(tag); }, 2, "tick");
+await delay(30);
+clearInterval(tagged);
+assert(seen.length >= 2 && seen[0] === "tick" && seen[1] === "tick");
+
+println("ticks: " + String(ticks) + " " + seen[0]);

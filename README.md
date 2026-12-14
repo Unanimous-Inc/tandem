@@ -62,7 +62,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 320 cases, then the tooling checks
+make test        # 330 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -900,7 +900,9 @@ const same = await import(name);                   // specifier from a value
 ### Built-ins
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
-`Number`, `String`, `Boolean`, `parseInt(text, radix?)`, and the host objects
+`setTimeout(fn, ms, ...args)` and `setInterval(fn, ms, ...args)` with
+`clearTimeout`/`clearInterval`, `Number`, `String`, `Boolean`,
+`parseInt(text, radix?)`, and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
 `gzip`, `crypto`, `memory`, `net`, `http`, `fs` and `os` -- with `ws` and `h2`
 joining them in the networking surface -- plus the `env` object and the `argv`
@@ -988,6 +990,28 @@ Tandem functions as callbacks: `toLowerCase`, `padStart`, `slice`, `split`,
 or code points; `Number.isInteger` and `Number.isFinite` answer for numbers
 only. `Promise.prototype.finally` runs a callback on either outcome and passes
 the original outcome through.
+
+```tandem
+const id = setTimeout((): void => { println("once"); }, 50);
+clearTimeout(id);                 // a pending timer can be taken back
+
+let ticks = 0;
+const beat = setInterval((): void => {
+  ticks++;
+  if (ticks === 3) clearInterval(beat);
+}, 100);
+await delay(1000);                // nothing else needs to wait for the beat
+```
+
+Timers share one heap with `delay`, so `setTimeout` and `delay` order against
+each other by deadline. `setInterval` re-arms before its callback runs, so an
+interval cleared from inside its own callback stops at that tick; a callback
+the loop had already dispatched still runs, but no further repeat is
+scheduled. Extra
+arguments are passed to the callback, an async callback may `await`, and a
+callback that throws ends the program as an uncaught exception. A pending timer
+keeps the loop alive: a program whose last act is `setTimeout` still runs its
+callback before exiting.
 
 Strings are UTF-8. `length`, indexing, iteration and the position-taking
 methods (`slice`, `substr`, `charAt`, `at`, `indexOf`, `padStart`, …) count
