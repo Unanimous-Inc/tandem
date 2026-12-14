@@ -1,0 +1,23 @@
+// The format path bounds how deep a walk may go, so a structure past it prints
+// a marker instead of exhausting the C stack, and one inside it prints in
+// full: a 300-deep chain is cut, a 100-deep chain is not.
+//! stdout: ^true true$
+
+class Node {
+  next: any = null;
+}
+
+fn chain(depth: number): Node {
+  let head = new Node();
+  for (let i = 0; i < depth; i++) {
+    const n = new Node();
+    n.next = head;
+    head = n;
+  }
+  return head;
+}
+
+const deep = String(chain(300));
+const shallow = String(chain(100));
+
+println("" + String(deep.indexOf("[...]") >= 0) + " " + String(shallow.indexOf("[...]") < 0));

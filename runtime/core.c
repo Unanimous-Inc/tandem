@@ -596,6 +596,44 @@ Value tandem_str_from_double(double d) {
     return tandem_str_new(buf, strlen(buf));
 }
 
+// Both the formatter and the array join below follow a value's contents
+// recursively, so both need to know when they come back to a container they
+// are already inside. The containers on the current path live here; the walk
+// is synchronous and balanced, so the path empties again as it unwinds. It is
+// also the depth bound: a route longer than the path stops there instead of
+// exhausting the C stack.
+//
+// The bound follows the measured cost of one level. clang -fstack-usage at
+// the runtime's own -O2 gives tandem_format 56 bytes, format_value 152 and
+// tandem_format_instance 56, so an instance level costs 264 bytes and an
+// array level 208; the join path costs 216 per level in tandem_str_from_value.
+// 256 levels are therefore under 68 KB. That is a quarter of a coroutine's
+// default 256 KB stack (and a rounding error on the main thread's 8 MB), so a
+// format deep enough to reach the bound still leaves a coroutine room to
+// unwind. Cutting TANDEM_CORO_STACK below about 100 KB and then formatting a
+// structure near the bound in a coroutine is the one way left to exhaust it.
+#define FORMAT_PATH_MAX 256
+
+static __thread const Obj *format_path[FORMAT_PATH_MAX];
+static __thread uint32_t format_path_len;
+
+static bool format_path_has(const Obj *o) {
+    for (uint32_t i = 0; i < format_path_len; i++) {
+        if (format_path[i] == o) return true;
+    }
+    return false;
+}
+
+// False when `o` is already on the path, or the path is full: the caller has
+// to stop rather than descend.
+static bool format_path_push(const Obj *o) {
+    if (format_path_len == FORMAT_PATH_MAX || format_path_has(o)) return false;
+    format_path[format_path_len++] = o;
+    return true;
+}
+
+static void format_path_pop(void) { format_path_len--; }
+
 Value tandem_str_from_value(Value v) {
     if (is_str(v)) return v;
     if (is_num(v)) return tandem_str_from_double(to_double(v));
@@ -621,31 +659,28 @@ Value tandem_str_from_value(Value v) {
         switch (o->tag) {
             case T_ARR: {
                 Arr *a = (Arr *)o;
+                // A join that comes back to an array it is already inside
+                // contributes nothing for that element, the way a cyclic
+                // Array#toString does.
+                if (!format_path_push(o)) return tandem_str_new("", 0);
                 size_t total = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
                     Value e = a->data[i];
-                    total += is_str(e) ? ((Str *)to_ptr(e))->len : 24;
-                    total += 1;
+                    Value s = is_str(e) ? e : tandem_str_from_value(e);
+                    total += (size_t)as_str(s)->len + 1;
                 }
                 char *buf = (char *)tandem_alloc(total + 1);
                 size_t at = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
                     if (i) buf[at++] = ',';
                     Value e = a->data[i];
-                    if (is_str(e)) {
-                        Str *s = (Str *)to_ptr(e);
-                        memcpy(buf + at, s->data, s->len);
-                        at += s->len;
-                    } else {
-                        char tmp[64];
-                        Value sv = tandem_str_from_value(e);
-                        Str *s = (Str *)to_ptr(sv);
-                        (void)tmp;
-                        memcpy(buf + at, s->data, s->len);
-                        at += s->len;
-                    }
+                    Value s = is_str(e) ? e : tandem_str_from_value(e);
+                    Str *str = as_str(s);
+                    memcpy(buf + at, str->data, str->len);
+                    at += str->len;
                 }
                 buf[at] = 0;
+                format_path_pop();
                 return tandem_str_new(buf, at);
             }
             case T_FN:
@@ -2141,8 +2176,32 @@ void tandem_buf_str(char **out, size_t *len, size_t *cap, const char *s) {
     tandem_buf_add(out, len, cap, s, strlen(s));
 }
 
+static bool format_holds_values(const Obj *o) {
+    return o->tag == T_ARR || o->tag == T_INST || o->tag == T_OBJMAP ||
+           o->tag == T_RESULT;
+}
+
+static void format_value(Value v, char **out, size_t *len, size_t *cap,
+                         bool quoted_strings);
+
 void tandem_format(Value v, char **out, size_t *len, size_t *cap,
                    bool quoted_strings) {
+    const Obj *o = is_ptr(v) ? (const Obj *)to_ptr(v) : NULL;
+    if (!o || !format_holds_values(o)) {
+        format_value(v, out, len, cap, quoted_strings);
+        return;
+    }
+    if (!format_path_push(o)) {
+        tandem_buf_str(out, len, cap,
+                       format_path_has(o) ? "[Circular]" : "[...]");
+        return;
+    }
+    format_value(v, out, len, cap, quoted_strings);
+    format_path_pop();
+}
+
+static void format_value(Value v, char **out, size_t *len, size_t *cap,
+                         bool quoted_strings) {
     if (is_num(v)) {
         char buf[64];
         tandem_format_double(to_double(v), buf, sizeof buf);

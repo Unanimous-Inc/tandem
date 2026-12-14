@@ -532,7 +532,7 @@ Value tandem_str_from_instance(Value v) {
     }
     char *buf = NULL;
     size_t len = 0, cap = 0;
-    tandem_format_instance(v, &buf, &len, &cap, false);
+    tandem_format(v, &buf, &len, &cap, false);
     Value out = tandem_str_new(buf ? buf : "", len);
     free(buf);
     return out;
