@@ -1,0 +1,29 @@
+// reuse across sizes, sizes, empty, NUL, growth
+const d = fs.mkdtemp("/tmp/tandem-scan-");
+fs.writeFile(d + "/small.txt", "hello world\n");
+fs.writeFile(d + "/empty.txt", "");
+fs.writeFile(d + "/big.bin", "abc\0def");
+let a = fs.scanLoad(d + "/small.txt");
+assert(a === "hello world\n", "small: " + a);
+assert(a.length === 12, "length");
+let b = fs.scanLoad(d + "/empty.txt");
+assert(b.length === 0, "empty");
+let c = fs.scanLoad(d + "/big.bin");
+assert(c.length === 7, "nul counted: " + c.length);
+assert(c.indexOf("\0") === 3, "nul found");
+// grow past the initial 64 KiB buffer
+let unit = "0123456789abcdef";
+for (let r = 0; r < 14; r++) { unit = unit + unit; }
+fs.writeFile(d + "/huge.txt", unit);
+let h = fs.scanLoad(d + "/huge.txt");
+assert(h.length === unit.length, "huge length " + h.length + " vs " + unit.length);
+assert(h === unit, "huge content");
+// a smaller file after the buffer grew
+let s2 = fs.scanLoad(d + "/small.txt");
+assert(s2 === "hello world\n", "reuse after growth");
+assert(s2.length === 12);
+fs.scanRelease();
+let s3 = fs.scanLoad(d + "/small.txt");
+assert(s3 === "hello world\n", "after release");
+fs.rm(d, { recursive: true, force: true });
+println("scan ok");

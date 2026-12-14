@@ -1,0 +1,106 @@
+// A recursive literal grep that reads through the scanning reader, written to
+// be raced against ripgrep on the same corpus with the same output.
+//
+//   tandem build -o /tmp/grep-scan tools/grep-scan.tdm && /tmp/grep-scan <dir> <pattern>
+//
+// Output is `path:line:text`, one line per match, which is what
+// `rg -n --no-heading --sort path -F` prints, in the same order. Comparing the
+// two outputs byte for byte is the check that the race was fair.
+//
+// Three things matter for the walk, and each cost more than the search:
+//
+//   - The directory entry's own type comes back from the read, so deciding
+//     directory against file costs no syscall. Symlinks are skipped, as ripgrep
+//     does; a filesystem that cannot say what an entry is answers "unknown" and
+//     that one entry is stat-ed.
+//   - A file that does not contain the pattern costs one search over its bytes
+//     and no allocation. Splitting every file into lines up front made the walk
+//     cost six times as much.
+//   - Only the matches are sorted. Sorting the file list itself cost 300 ms on
+//     a 35,000-file tree; sorting 700 matches costs nothing.
+
+
+// The only difference from tools/grep.tdm is the read: fs.scanLoad instead of
+// fs.readFile, so a walk pays one allocation for the bytes it keeps instead of
+// a scratch buffer, a copy out of it, and a free for every file.
+
+const root = argv.length > 0 ? argv[0] : ".";
+const needle = argv.length > 1 ? argv[1] : "";
+
+const t0 = Date.now();
+
+fn walk(dir: string, out: string[]): void {
+  const listing = fs.readdir(dir, { withTypes: true });
+  for (let i = 0; i < listing.names.length; i++) {
+    const name = listing.names[i];
+    if (name.startsWith(".")) continue;
+    const path = dir + "/" + name;
+    const kind = listing.types[i];
+    if (kind === "dir") { walk(path, out); }
+    else if (kind === "file") { out.push(path); }
+    else if (kind === "unknown") {
+      const st = fs.stat(path);
+      if (st.isDirectory) { walk(path, out); } else { out.push(path); }
+    }
+  }
+}
+
+// ripgrep sorts paths component by component, so `/usr/include/uv/unix.h`
+// comes before `/usr/include/uv.h`: a separator sorts before any other byte.
+// Sorting the strings plainly puts them the other way round, and then the two
+// tools print the same matches in a different order.
+fn pathLess(a: string, b: string): boolean {
+  const n = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < n; i++) {
+    const ca = a.charCodeAt(i);
+    const cb = b.charCodeAt(i);
+    if (ca === cb) continue;
+    if (ca === 47) { return true; }
+    if (cb === 47) { return false; }
+    return ca < cb;
+  }
+  return a.length < b.length;
+}
+
+const files: string[] = [];
+walk(root, files);
+const tFiles = Date.now();
+
+const hits: string[] = [];
+const hitPath: string[] = [];
+const hitLine: number[] = [];
+for (const path of files) {
+  const text = fs.scanLoad(path);
+  if (text.length === 0) continue;
+  if (text.indexOf(needle) < 0) continue;
+  if (text.indexOf("\0") >= 0) continue;
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes(needle)) {
+      hitPath.push(path);
+      hitLine.push(i + 1);
+      hits.push(lines[i]);
+    }
+  }
+}
+const tScan = Date.now();
+fs.scanRelease();
+
+const order: number[] = [];
+for (let i = 0; i < hits.length; i++) { order.push(i); }
+order.sort((x: number, y: number): number => {
+  const a = hitPath[x];
+  const b = hitPath[y];
+  if (a === b) { return hitLine[x] - hitLine[y]; }
+  return pathLess(a, b) ? -1 : 1;
+});
+const tSort = Date.now();
+
+const out: string[] = [];
+for (const i of order) {
+  out.push(hitPath[i] + ":" + hitLine[i] + ":" + hits[i]);
+}
+if (out.length > 0) println(out.join("\n"));
+println("files=" + files.length + " matches=" + hits.length +
+        " walk=" + (tFiles - t0) + " scan=" + (tScan - tFiles) +
+        " sort=" + (tSort - tScan) + " total=" + (Date.now() - t0) + " ms");

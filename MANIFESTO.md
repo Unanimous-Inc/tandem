@@ -306,7 +306,7 @@ ordinary, joyful programs, its type system is a museum piece.
 
 Every feature is expected to arrive with a test that proves it works and,
 where it can fail, a test that proves it fails for the right reason. The suite
-is 289 cases. Each case is a `.tdm` program compiled with `-O1` and run from
+is 293 cases. Each case is a `.tdm` program compiled with `-O1` and run from
 the repository root, judged by directives at the top of the file:
 
 ```tandem
@@ -1225,7 +1225,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-289 cases, each a program — one for every `tests/cases/*.tdm`. The support
+293 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1276,7 +1276,11 @@ separators, 278-280 the labelled `break` and `continue`, 281 the newer array
 methods, 282 `Promise.prototype.finally`, 283 `parseFloat` and the
 `String`/`Number` statics, and 284-285 the exhaustive `switch` over an enum.
 300-303 cover the path a failed assertion reports: the path itself, the second
-frame out, a method on the path, and an assertion inside an async function.
+frame out, a method on the path, and an assertion inside an async function,
+400-401 cover a string literal's layout and comparing string subscripts, 402-403
+the type a directory listing returns and the memchr search, and 404-405 the
+reusable file scanner: its sizes, its edges, and that it agrees with
+`fs.readFile`.
 
 Alongside the cases, `tests/tooling.sh` asserts the source tools rather than
 the language: that formatting is a fixed point over the whole case tree and
@@ -1456,7 +1460,7 @@ We will keep the demos.
 ```sh
 make                  # build bin/tandem
 make -j               # build the ten translation units in parallel
-make test             # 289 cases
+make test             # 293 cases
 make examples         # all thirteen example programs
 make bench            # native Tandem against hand-written C
 make clean            # remove bin/ and the object files

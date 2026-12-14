@@ -446,11 +446,9 @@ Value tandem_make_result(Value value, bool done) {
 
 // ---- strings ------------------------------------------------------------
 
-static Value char_cache[128];
-static bool char_cache_ready = false;
-
-// True when every byte is below 0x80, eight at a time.
-static bool str_bytes_are_ascii(const char *data, size_t len) {
+// Whether every byte is below 0x80, eight at a time. Shared with the reader
+// that fills a reused buffer.
+bool tandem_str_bytes_are_ascii(const char *data, size_t len) {
     size_t i = 0;
     for (; i + 8 <= len; i += 8) {
         uint64_t word;
@@ -461,6 +459,13 @@ static bool str_bytes_are_ascii(const char *data, size_t len) {
         if ((unsigned char)data[i] & 0x80) return false;
     }
     return true;
+}
+
+static Value char_cache[128];
+static bool char_cache_ready = false;
+
+static bool str_bytes_are_ascii(const char *data, size_t len) {
+    return tandem_str_bytes_are_ascii(data, len);
 }
 
 static Str *str_alloc(size_t len, size_t cap) {
@@ -489,6 +494,13 @@ Value tandem_str_new(const char *data, size_t len) {
         s->cplen = (uint32_t)len;
     }
     return ptr_value(s);
+}
+
+// For a reader that has the bytes going straight into the string: the block is
+// allocated at its final size and the caller writes data[] and then len, the
+// terminator and STR_ASCII. Nothing is copied here, which is the whole point.
+Str *tandem_str_alloc(size_t len) {
+    return str_alloc(0, len);
 }
 
 void tandem_str_freeze(Value v) {
@@ -1982,6 +1994,7 @@ static const MethodName h2_methods[] = {
 };
 
 static const MethodName fs_methods[] = {
+    {"scanLoad", M_FS_SCAN_LOAD}, {"scanRelease", M_FS_SCAN_RELEASE},
     {"readFile", M_FS_READ_FILE}, {"readFileSync", M_FS_READ_FILE},
     {"readFileBytes", M_FS_READ_FILE_BYTES},
     {"writeFile", M_FS_WRITE_FILE}, {"writeFileSync", M_FS_WRITE_FILE},

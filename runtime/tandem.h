@@ -440,6 +440,11 @@ void tandem_gc_clear_caches(void);
 void tandem_gc_collect(void);
 double tandem_gc_live_bytes(void);
 Value tandem_str_new(const char *data, size_t len);
+// A string block with room for `len` bytes and nothing written yet: the caller
+// fills data[], then sets len, the terminator and STR_ASCII itself.
+Str *tandem_str_alloc(size_t len);
+// Every byte below 0x80, eight at a time; the flag a filled string needs.
+bool tandem_str_bytes_are_ascii(const char *data, size_t len);
 Value tandem_str_concat(Value a, Value b);
 Value tandem_str_append(Value *slot, Value add);
 void tandem_str_freeze(Value v);
@@ -750,6 +755,9 @@ enum {
     M_FS_STATFS = 204, M_FS_READV, M_FS_WRITEV, M_FS_GLOB, M_FS_CONSTANTS,
     M_FS_WATCH, M_FS_WATCH_READ, M_FS_WATCH_CLOSE,
 
+    // scanning reads 281..282: a second fs block, because 164..254 is full
+    M_FS_SCAN_LOAD = 281, M_FS_SCAN_RELEASE,
+
     // regexp methods 255..261
     M_REGEX_TEST = 255, M_REGEX_EXEC, M_REGEX_MATCH, M_REGEX_MATCH_ALL,
     M_REGEX_REPLACE, M_REGEX_SPLIT, M_REGEX_TOSTRING,
@@ -777,6 +785,9 @@ enum {
     M_FS_READ_BYTES_ASYNC, M_FS_WRITE_ASYNC, M_FS_FSTAT_ASYNC, M_FS_FSYNC_ASYNC,
     M_FS_FTRUNCATE_ASYNC, M_FS_STATFS_ASYNC, M_FS_RM_ASYNC, M_FS_ACCESS_ASYNC,
     M_FS_COPY_FILE_ASYNC,
+    // The last id in the async block: the synchronous ids 212..227 sit below it
+    // and the new fs block is above it, so routing has to test the top too.
+    M_FS_ASYNC_MAX = 254,
 
     // promise combinators added after the first ranges were fixed 264..266
     M_PROMISE_ALL_SETTLED = 264, M_PROMISE_RACE, M_PROMISE_ANY,
@@ -898,6 +909,7 @@ static inline bool method_is_host(int id) {
            (id >= M_WS_MIN && id <= M_WS_MAX) ||
            (id >= M_H2_MIN && id <= M_H2_MAX) ||
            (id >= M_FS_MIN && id <= M_FS_MAX) ||
+           (id >= M_FS_SCAN_LOAD && id <= M_FS_SCAN_RELEASE) ||
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
            (id >= M_GZIP_MIN && id <= M_GZIP_MAX);
