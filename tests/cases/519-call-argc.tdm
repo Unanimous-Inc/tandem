@@ -1,0 +1,59 @@
+// A dynamic method call at every arity from zero to six. The cached fast path
+// passes the arguments in registers; the two runtime paths pass a pointer to a
+// scratch array. Both have to see the same values, and a site that changes
+// class has to take a runtime path at least once.
+
+class Zero { f(): number { return 0; } }
+class One { f(a: number): number { return a; } }
+class Two { f(a: number, b: number): number { return a * 10 + b; } }
+class Three { f(a: number, b: number, c: number): number { return a * 100 + b * 10 + c; } }
+class Four {
+  f(a: number, b: number, c: number, d: number): number {
+    return a * 1000 + b * 100 + c * 10 + d;
+  }
+}
+class Five {
+  f(a: number, b: number, c: number, d: number, e: number): number {
+    return a + b * 2 + c * 3 + d * 4 + e * 5;
+  }
+}
+class Six {
+  f(a: number, b: number, c: number, d: number, e: number, g: number): number {
+    return a + b + c + d + e + g;
+  }
+}
+
+// One `any` site sees every class, so it misses its cache and takes the
+// runtime path on each change, then hits on repeats.
+let o: any = new Zero();
+assert(o.f() === 0, "zero arguments");
+o = new One();
+assert(o.f(7) === 7, "one argument");
+assert(o.f(7) === 7, "one argument, cached");
+o = new Two();
+assert(o.f(3, 4) === 34, "two arguments");
+o = new Three();
+assert(o.f(1, 2, 3) === 123, "three arguments");
+o = new Four();
+assert(o.f(1, 2, 3, 4) === 1234, "four arguments");
+o = new Five();
+assert(o.f(1, 1, 1, 1, 1) === 15, "five arguments");
+o = new Six();
+assert(o.f(1, 2, 3, 4, 5, 6) === 21, "six arguments");
+assert(o.f(1, 2, 3, 4, 5, 6) === 21, "six arguments, cached");
+
+// The same call site in a loop: the fast path runs, and its arguments have to
+// arrive without the scratch array ever being written.
+let total = 0;
+o = new Two();
+for (let i = 0; i < 1000; i++) { total += o.f(i % 10, 0); }
+assert(total === 45000, "a thousand cached two-argument calls");
+
+// A method call whose receiver is typed, so the compiler picks the direct
+// call, still has to agree with the same method reached dynamically.
+const four = new Four();
+assert(four.f(9, 8, 7, 6) === 9876, "a typed receiver");
+let dyn: any = four;
+assert(dyn.f(9, 8, 7, 6) === 9876, "the same method through a dynamic receiver");
+
+println("call-argc ok");
