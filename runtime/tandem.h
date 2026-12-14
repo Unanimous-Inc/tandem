@@ -870,6 +870,11 @@ Value tandem_promise_delay(double ms);
 // V_UNDEF or an array of the arguments the callback is given.
 Value tandem_timer_schedule(Value fn, double ms, Value args, bool repeat);
 void tandem_timer_clear(double id);
+
+// A timer that calls `tick(data)` when it comes due instead of completing a
+// promise: the caller re-arms from inside the tick. `keepalive` false means the
+// timer does not hold the program open by itself (a polling watcher).
+void tandem_timer_tick(double ms, void (*tick)(void *), void *data, bool keepalive);
 Value tandem_promise_all(Value arr);
 Value tandem_promise_finally(Value p, Value fn);
 Value tandem_promise_all_settled(Value arr);

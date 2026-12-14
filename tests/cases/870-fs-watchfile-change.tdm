@@ -1,0 +1,29 @@
+//! stdout: ^watchfile change ok$
+// A polling watcher calls back when the file changes, and only then: the same
+// file, re-read at the same size and modification time, is not a change.
+const path = "/tmp/tandem-watch-870.txt";
+fs.writeFile(path, "one");
+
+let hits = 0;
+let lastSize = 0;
+fs.watchFile(path, (s) => {
+  hits = hits + 1;
+  if (s !== undefined) lastSize = s.size;
+}, 20);
+
+// Nothing has changed since the watcher took its first reading.
+await delay(80);
+assert(hits === 0);
+
+fs.writeFile(path, "two longer");
+await delay(150);
+assert(hits === 1);
+assert(lastSize === 10);
+
+// Waiting again does not fire: the file is unchanged.
+await delay(120);
+assert(hits === 1);
+
+fs.unwatchFile(path);
+fs.unlink(path);
+println("watchfile change ok");

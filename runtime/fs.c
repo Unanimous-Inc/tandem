@@ -1694,6 +1694,150 @@ static Value constants_object(void) {
     return o;
 }
 
+// ---- polling watchers -----------------------------------------------------
+//
+// `fs.watchFile` is the portable half of watching: a timer re-stats the path
+// every `interval` milliseconds and calls back only when something about it
+// changed -- its identity (device and inode), its size or its modification
+// time. inotify (`fs.watch`) is the precise half; this one costs a stat per
+// tick and works anywhere, including paths on filesystems inotify cannot watch.
+//
+// The timer is not `keepalive`: a program whose only pending work is a watcher
+// ends instead of spinning, so the poll runs while something else keeps the
+// program alive (a server, another `delay`, an open socket). That is the
+// documented rule, and the reason the callback is called from the scheduler's
+// timer pass rather than from a thread.
+
+typedef struct Watch {
+    struct Watch *next;
+    char *path;
+    double interval;
+    Value cb;
+    bool live;
+    bool present; // the file existed at the last poll
+    dev_t dev;
+    ino_t ino;
+    off_t size;
+    struct timespec mtime;
+} Watch;
+
+static Watch *watches = NULL;
+static bool watch_roots_registered = false;
+
+// Reading the identity of a path: false when it does not exist, which is one
+// of the states a watcher reports a change for.
+static bool watch_stat(const char *path, struct stat *out) {
+    if (stat(path, out) == 0) return true;
+    memset(out, 0, sizeof *out);
+    return false;
+}
+
+static bool watch_changed(const Watch *w, const struct stat *st, bool present) {
+    if (present != w->present) return true;
+    if (!present) return false;
+    if (st->st_dev != w->dev || st->st_ino != w->ino) return true;
+    if (st->st_size != w->size) return true;
+    return st->st_mtim.tv_sec != w->mtime.tv_sec ||
+           st->st_mtim.tv_nsec != w->mtime.tv_nsec;
+}
+
+static void watch_remember(Watch *w, const struct stat *st, bool present) {
+    w->present = present;
+    if (!present) return;
+    w->dev = st->st_dev;
+    w->ino = st->st_ino;
+    w->size = st->st_size;
+    w->mtime = st->st_mtim;
+}
+
+// Anything the call machinery can call: a plain function, a method, or a bound
+// one (`fs.watchFile(path, obj.reload)`).
+static bool watch_is_callable(Value v) {
+    if (!is_ptr(v)) return false;
+    int32_t tag = (int32_t)((Obj *)to_ptr(v))->tag;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
+}
+
+static void watch_tick(void *data);
+
+static void watch_arm(Watch *w) {
+    tandem_timer_tick(w->interval, watch_tick, w, false);
+}
+
+static void watch_tick(void *data) {
+    Watch *w = (Watch *)data;
+    if (!w->live) return;
+    struct stat st;
+    bool present = watch_stat(w->path, &st);
+    if (watch_changed(w, &st, present)) {
+        watch_remember(w, &st, present);
+        // The callback gets the stat the poll just read, or undefined when the
+        // file is gone -- the same shape fs.stat returns.
+        Value argv[1] = {present ? stat_object(&st) : V_UNDEF};
+        tandem_call(w->cb, 1, argv, 0, 0);
+        // A refusal or failure inside the callback is unhandled: there is no
+        // try around a poll, so it ends the program the way an uncaught
+        // exception from a callback does.
+        if (tandem_exception_flag) tandem_uncaught();
+    }
+    if (w->live) watch_arm(w);
+}
+
+static void watch_roots(void) {
+    for (Watch *w = watches; w; w = w->next) tandem_gc_mark(w->cb);
+}
+
+// fs.watchFile(path, cb, interval?) -> undefined. A second call for the same
+// path replaces the first, as it does in Node.
+static Value watch_file(int argc, Value a0, Value a1, Value a2) {
+    fs_need(argc, 2, "fs.watchFile");
+    const char *path = arg_path(a0, "fs.watchFile path");
+    if (!watch_is_callable(a1))
+        fs_type_error("fs.watchFile callback", "a function");
+    double interval = argc > 2 ? arg_num(a2, "fs.watchFile interval") : 1000.0;
+    if (!(interval > 0)) {
+        tandem_panic("Range error: fs.watchFile interval must be positive", 0, 0);
+    }
+    if (!watch_roots_registered) {
+        tandem_gc_add_root_fn(watch_roots);
+        watch_roots_registered = true;
+    }
+    Watch *w = NULL;
+    for (Watch *it = watches; it; it = it->next) {
+        if (strcmp(it->path, path) == 0) {
+            w = it;
+            break;
+        }
+    }
+    if (!w) {
+        w = (Watch *)tandem_alloc(sizeof(Watch));
+        w->path = (char *)tandem_alloc(strlen(path) + 1);
+        strcpy(w->path, path);
+        w->next = watches;
+        watches = w;
+    }
+    w->interval = interval;
+    w->cb = a1;
+    w->live = true;
+    struct stat st;
+    bool present = watch_stat(path, &st);
+    watch_remember(w, &st, present);
+    watch_arm(w);
+    return V_UNDEF;
+}
+
+// fs.unwatchFile(path) -> undefined: the entry stops being polled. A path that
+// is not being watched is not an error, and the tick already in flight checks
+// `live` before it calls back.
+static Value unwatch_file(int argc, Value a0) {
+    fs_need(argc, 1, "fs.unwatchFile");
+    const char *path = arg_path(a0, "fs.unwatchFile path");
+    for (Watch *w = watches; w; w = w->next) {
+        if (strcmp(w->path, path) == 0) w->live = false;
+    }
+    return V_UNDEF;
+}
+
 // ---- watching ------------------------------------------------------------
 
 static int watch_add_tree(int ifd, const char *path, uint32_t mask, int depth) {
@@ -2988,6 +3132,10 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             }
             return out;
         }
+        case M_FS_WATCH_FILE:
+            return watch_file(argc, a0, a1, a2);
+        case M_FS_UNWATCH_FILE:
+            return unwatch_file(argc, a0);
         case M_FS_WATCH_CLOSE: {
             fs_need(argc, 1, "fs.watchClose");
             int fd = arg_fd(a0, "fs.watchClose fd");

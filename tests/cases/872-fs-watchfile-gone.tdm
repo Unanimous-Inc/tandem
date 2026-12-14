@@ -1,0 +1,32 @@
+//! stdout: ^watchfile gone ok$
+// A file that disappears is a change, and so is one that comes back: the
+// callback gets `undefined` while it is gone and a stat object when it returns.
+const path = "/tmp/tandem-watch-872.txt";
+fs.writeFile(path, "here");
+
+let hits = 0;
+let sawGone = false;
+let sawBack = false;
+fs.watchFile(path, (s) => {
+  hits = hits + 1;
+  if (s === undefined) {
+    sawGone = true;
+  } else {
+    sawBack = true;
+  }
+}, 20);
+await delay(60);
+
+fs.unlink(path);
+await delay(150);
+assert(sawGone);
+assert(hits >= 1);
+
+fs.writeFile(path, "back again");
+await delay(150);
+assert(sawBack);
+assert(hits >= 2);
+
+fs.unwatchFile(path);
+fs.unlink(path);
+println("watchfile gone ok");
