@@ -850,6 +850,9 @@ enum { MATCH_YES, MATCH_NO, MATCH_MAYBE };
 
 static int prim_matches(Ty *ty, PrimName name) {
     if (name == PRIM_ANY || name == PRIM_UNKNOWN) return MATCH_YES;
+    // An enum value is a number; the reverse is not true, which is what keeps
+    // the enum distinct at the annotation it is checked against.
+    if (ty->k == TY_ENUM && name == PRIM_NUMBER) return MATCH_YES;
     if (ty->k == TY_UNKNOWN || ty->k == TY_PARAM) return MATCH_MAYBE;
     if (ty->k == TY_NEVER) return MATCH_YES;
     if (ty->k == TY_UNION) {
@@ -928,9 +931,9 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
         }
         return false;
     }
-    // An enum's annotation is a number at run time: the member set is a
-    // compile-time fact, so the runtime check only proves it is numeric.
-    if (ann->kind == ANN_ENUM) return ty->k == TY_ENUM || ty->k == TY_NUMBER;
+    // Only an enum value satisfies an enum annotation. A plain number is the
+    // case the type exists to reject.
+    if (ann->kind == ANN_ENUM) return ty->k == TY_ENUM;
     if (ann->kind == ANN_ARRAY) {
         if (ty->k == TY_ARRAY) return ann_is_subtype(ty->elem, ann->as.array.of);
         if (ty->k == TY_TUPLE) {
@@ -1052,6 +1055,9 @@ bool ann_is_disjoint(Ty *ty, TypeAnn *ann) {
         return true;
     }
     if (ann->kind == ANN_PRIM) return prim_matches(ty, ann->as.prim) == MATCH_NO;
+    // Nothing but an enum value is that enum, so any other known type is a
+    // mistake worth reporting where it is written.
+    if (ann->kind == ANN_ENUM) return ty->k != TY_ENUM;
     if (ann->kind == ANN_ARRAY) {
         if (ty->k == TY_TUPLE) return false;
         if (ty->k != TY_ARRAY) return true;

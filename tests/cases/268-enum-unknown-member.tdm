@@ -1,4 +1,4 @@
-//! expect: 268-enum-unknown-member\.tdm:6:11: Enum 'Color' has no member 'Purple'
+//! expect: 268-enum-unknown-member\.tdm:7:11: Enum 'Color' has no member 'Purple'
 // Reading a member the enum does not declare is an error at the read, not an
 // undefined at run time.
 

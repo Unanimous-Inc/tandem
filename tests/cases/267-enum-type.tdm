@@ -1,4 +1,4 @@
-//! expect: 267-enum-type\.tdm:6:1: Type error: 'c' expects Color but got number
+//! expect: 267-enum-type\.tdm:8:1: Type error: 'c' expects Color but got number
 // An enum is its own type: the members are numbers, but a bare number is not
 // one of them, so a value has to come from the enum to satisfy the annotation.
 

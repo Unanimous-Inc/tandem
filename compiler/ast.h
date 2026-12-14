@@ -643,6 +643,7 @@ struct Node {
             TypeAnn *ann;
             Node *init;
             Sym *sym;
+            bool enumTable; // the table `enum` generates, not something to check
         } decl;
         struct {
             FnNode *fn;

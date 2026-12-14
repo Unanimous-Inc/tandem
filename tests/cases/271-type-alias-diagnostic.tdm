@@ -1,4 +1,4 @@
-//! expect: 271-type-alias-diagnostic\.tdm:7:1: Type error: 'id' expects Id but got boolean
+//! expect: 271-type-alias-diagnostic\.tdm:8:1: Type error: 'id' expects Id but got boolean
 // A diagnostic names the alias, not what it expands to: the message quotes the
 // word the program wrote.
 

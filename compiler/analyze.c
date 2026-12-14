@@ -1399,7 +1399,10 @@ static void resolve_alias(Resolver *R, TypeAlias *alias) {
     const char *saved_file = g_err_file;
     R->mod = alias->mod;
     g_err_file = alias->mod->path;
+    for (int i = 0; i < alias->tparams.len; i++)
+        vec_push(R->tpStack, alias->tparams.data[i]);
     resolve_ann(R, alias->ann, alias->scope);
+    R->tpStack.len -= alias->tparams.len;
     R->mod = saved;
     g_err_file = saved_file;
     alias->resolving = false;
@@ -1421,6 +1424,7 @@ static void resolve_all(Resolver *R) {
             Sym *s = sym_add(R, alias->name, SYM_ALIAS, NULL, -1, m->scope,
                              alias->line, alias->col);
             s->alias = alias;
+            alias->scope = m->scope;
             s->isConst = true;
             s->ty = T_unknown;
         }
@@ -2291,7 +2295,7 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
         Node *init = analyze_expr(A, st->as.decl.init);
         if (init->kind == N_FN) init->as.fnExpr.fn->boundSym = sym;
         char *what = str_fmt("'%s'", sym->name);
-        if (!(st->as.decl.ann && st->as.decl.ann->kind == ANN_ENUM))
+        if (!st->as.decl.enumTable)
             init = check(A, init, st->as.decl.ann, what, st->line, st->col);
         st->as.decl.init = init;
         vec_push(sym->writes, init->t ? init->t : T_unknown);

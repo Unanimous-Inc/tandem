@@ -1077,6 +1077,7 @@ static Node *parse_enum_decl(Parser *p, bool exported) {
     n->as.decl.name = decl->name;
     n->as.decl.ann = ann;
     n->as.decl.init = table;
+    n->as.decl.enumTable = true;
     return n;
 }
 

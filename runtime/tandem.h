@@ -673,9 +673,6 @@ enum {
     // promise instance methods 70..71
     M_PROMISE_THEN, M_PROMISE_CATCH,
 
-    // Added methods keep fixed ids so that the ranges above stay valid.
-    M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
-    M_PROMISE_FINALLY = 910,
 
     // number methods 72..75
     M_NUM_TOFIXED, M_NUM_TOSTRING, M_NUM_TOPRECISION, M_NUM_TOEXPONENTIAL,
@@ -809,6 +806,11 @@ enum {
     M_OS_GETPWUID, M_OS_GETGRNAM, M_OS_GETGRGID, M_OS_CONSTRAINED_MEMORY,
     M_OS_AVAILABLE_MEMORY, M_OS_LOAD_ENV_FILE, M_OS_HOMEDIR, M_OS_TMPDIR,
     M_OS_MAX = 499,
+
+    // Added methods carry fixed ids that no range above covers, so inserting
+    // them never renumbers an id or a range bound.
+    M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
+    M_PROMISE_FINALLY = 910,
 };
 
 #define M_STR_MIN 1
