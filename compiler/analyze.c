@@ -3485,6 +3485,40 @@ static Ty *solve_generic_call(FnNode *fn, NodeVec *args, TypeAnnVec *targs, int 
     return ty_subst(fn->info->retTy, &fn->tparams, solved);
 }
 
+// `String.fromCharCode`, `Number.isInteger` and friends: the builtin function
+// a static member of a builtin resolves to, or 0.
+static int static_builtin_id(int base, const char *prop) {
+    if (base == B_STRING) {
+        if (strcmp(prop, "fromCharCode") == 0) return B_FROMCHARCODE;
+        if (strcmp(prop, "fromCodePoint") == 0) return B_FROMCODEPOINT;
+    }
+    if (base == B_NUMBER) {
+        if (strcmp(prop, "isInteger") == 0) return B_ISINTEGER;
+        if (strcmp(prop, "isFinite") == 0) return B_ISFINITE;
+    }
+    return 0;
+}
+
+// A name node standing for a builtin function that no scope declares.
+static Node *builtin_name(Analyzer *A, int id, int line, int col) {
+    const BuiltinInfo *info = NULL;
+    for (int i = 0; i < N_BUILTINS; i++) {
+        if (BUILTINS[i].id == id) info = &BUILTINS[i];
+    }
+    Sym *sym = (Sym *)arena_alloc(sizeof(Sym));
+    memset(sym, 0, sizeof *sym);
+    sym->name = (char *)(info ? info->name : "builtin");
+    sym->kind = SYM_BUILTIN;
+    sym->builtinId = id;
+    sym->isConst = true;
+    sym->ty = ty_fn(NULL, 0, info ? info->ret() : T_unknown, false, false);
+    Node *n = synth_node(A, N_NAME, line, col);
+    n->as.name.value = sym->name;
+    n->as.name.sym = sym;
+    n->t = sym->ty;
+    return n;
+}
+
 static Node *analyze_call(Analyzer *A, Node *e) {
     NodeVec *args = &e->as.call.args;
     bool has_spread = false;
@@ -3496,6 +3530,17 @@ static Node *analyze_call(Analyzer *A, Node *e) {
     for (int i = 0; i < args->len; i++) {
         Node *a = args->data[i];
         arg_tys[i] = a->kind == N_SPREAD ? T_unknown : (a->t ? a->t : T_unknown);
+    }
+
+    // A static method of `String` or `Number` is an ordinary builtin function.
+    if (e->as.call.callee->kind == N_MEMBER) {
+        Node *obj = e->as.call.callee->as.member.object;
+        if (obj->kind == N_NAME && obj->as.name.sym &&
+            obj->as.name.sym->kind == SYM_BUILTIN) {
+            int id = static_builtin_id(obj->as.name.sym->builtinId,
+                                       e->as.call.callee->as.member.prop);
+            if (id) e->as.call.callee = builtin_name(A, id, e->line, e->col);
+        }
     }
 
     if (e->as.call.callee->kind == N_MEMBER) {

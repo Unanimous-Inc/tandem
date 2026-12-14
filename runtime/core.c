@@ -2363,6 +2363,26 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 2;
             break;
+        case B_PARSEFLOAT:
+            code = (void *)tandem_b_parsefloat;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_FROMCHARCODE: code = (void *)tandem_b_fromcharcode; break;
+        case B_FROMCODEPOINT:
+            code = (void *)tandem_b_fromcodepoint;
+            max_args = 6;
+            break;
+        case B_ISINTEGER:
+            code = (void *)tandem_b_isinteger;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_ISFINITE:
+            code = (void *)tandem_b_isfinite;
+            min_args = 1;
+            max_args = 1;
+            break;
         case B_PRINTLN: code = (void *)tandem_b_println; break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
         case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;

@@ -635,6 +635,11 @@ enum {
     B_STRING,
     B_BOOLEAN,
     B_PARSEINT,
+    B_PARSEFLOAT,
+    B_FROMCHARCODE,
+    B_FROMCODEPOINT,
+    B_ISINTEGER,
+    B_ISFINITE,
 };
 
 // method ids shared with the compiler; each family is a contiguous range
