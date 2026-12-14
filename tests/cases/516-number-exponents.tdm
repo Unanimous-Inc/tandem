@@ -1,0 +1,38 @@
+// Number literals with an exponent. JavaScript writes them constantly and so
+// does every port of a numeric algorithm, and until now `1e-12` lexed as the
+// number 1 followed by the name `e` and failed to parse.
+//
+//   //! stdout: exponent ok
+
+assert(1e6 === 1000000, "1e6");
+assert(1e-12 === 0.000000000001, "1e-12");
+assert(1E+3 === 1000, "1E+3");
+assert(1e0 === 1, "1e0");
+assert(2.5e3 === 2500, "2.5e3");
+assert(1.5e-2 === 0.015, "1.5e-2");
+assert(0e10 === 0, "0e10");
+
+// A separator between digits is allowed in the exponent too, and the text the
+// parser sees carries no separators.
+assert(1_000e3 === 1000000, "1_000e3");
+assert(1e1_0 === 10000000000, "1e1_0");
+
+// The exponent is part of the literal, not an identifier glued to a number.
+assert(typeof 1e6 === "number", "1e6 is a number");
+assert(1e6 / 1e3 === 1000, "exponents divide as doubles");
+
+// A literal beyond the double range is infinity, and one below it underflows
+// to zero, which is what JavaScript does too. `Infinity` is not a name in this
+// language yet, so infinity is recognised by its arithmetic instead.
+assert(1e400 > 1.7e308, "1e400 is past the largest double");
+assert(1e400 * 2 === 1e400, "twice infinity is infinity");
+assert(-1e400 < -1.7e308, "negative 1e400 is past the smallest");
+assert(1e-400 === 0, "1e-400 underflows to zero");
+
+// An exponent is how real constants are written in source.
+const avogadro = 6.022e23;
+assert(avogadro > 6.021e23 && avogadro < 6.023e23, "Avogadro as a double");
+const planck = 6.626e-34;
+assert(planck > 0 && planck < 1e-33, "Planck as a double");
+
+println("exponent ok");
