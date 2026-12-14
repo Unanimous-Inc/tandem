@@ -2522,13 +2522,15 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
 
     Val index_val = emit_expr(g, f, e->as.index.index);
     char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
-    // The domain test is in doubles: `0 <= index < length` needs no integer
-    // conversion, and only a value that passes it is converted, because
-    // fptosi of a double outside the integer range is poison in LLVM.
-    char *len_d = tmp(f);
-    emit(f, "%s = uitofp i32 %s to double", len_d, len);
+    // The domain test is on the doubles: `0 <= index < length` needs no integer
+    // conversion and is false for NaN and infinity. Only a value that passes it
+    // is converted, because fptosi of a double outside the integer range is
+    // poison; the second test rejects fractional indices, which would
+    // otherwise read a neighbouring slot.
     char *non_negative = tmp(f);
     emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
+    char *len_d = tmp(f);
+    emit(f, "%s = uitofp i32 %s to double", len_d, len);
     char *below = tmp(f);
     emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
     char *in_domain = tmp(f);
