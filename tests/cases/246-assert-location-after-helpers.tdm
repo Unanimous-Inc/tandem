@@ -1,0 +1,15 @@
+//! expect: 246-assert-location-after-helpers\.tdm:15:1: Assertion failed
+// A builtin that panics has no span of its own and falls back to the statement
+// the program is on. Evaluating the assertion's arguments runs a helper, whose
+// own statements move that location, so the panic used to name the helper's
+// `return` instead of the assert.
+//
+// `assert(header(m) == 1)` is line 15; `header`'s `return` is line 11.
+
+fn header(h) {
+  return h.value;
+}
+
+const m = {value: 2};
+
+assert(header(m) == 1);

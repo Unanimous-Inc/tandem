@@ -1,0 +1,19 @@
+//! expect: 247-assert-location-in-a-loop\.tdm:18:3: Assertion failed
+// The assertion that fails is the third pass through a loop whose body ran two
+// helper calls first, so the live location has moved twice by the time it
+// fires. It must still name the assert, on line 18.
+
+fn double(n) {
+  return n * 2;
+}
+
+fn describe(n) {
+  const label = "n=" + n;
+  return label;
+}
+
+for (let i = 0; i < 3; i = i + 1) {
+  const d = double(i);
+  const where = describe(d);
+  assert(d < 4);
+}

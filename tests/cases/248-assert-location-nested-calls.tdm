@@ -1,0 +1,16 @@
+//! expect: 248-assert-location-nested-calls\.tdm:7:3: Assertion failed
+// The assert lives in a helper that a second helper calls for each element, so
+// by the time it fires three call sites and a loop body have set the live
+// location. The reported line is the assert's own, line 7.
+
+fn check(n) {
+  assert(n < 3);
+}
+
+fn each(xs) {
+  for (const x of xs) {
+    check(x);
+  }
+}
+
+each([1, 2, 3]);
