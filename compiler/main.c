@@ -24,6 +24,7 @@ int check_source(const char *path);
 int lint_command(int argc, char **argv);
 int repl_command(void);
 int pkg_command(int argc, char **argv);
+int test_command(int argc, char **argv);
 char *pkg_driver(const char *dir);
 
 static const char *USAGE =
@@ -39,6 +40,7 @@ static const char *USAGE =
     "  lint     warnings for unused or unreachable code (see `tandem lint -h`)\n"
     "  repl     read a line, compile it with the session, print the value\n"
     "  pkg      resolve a local package directory (see `tandem pkg -h`)\n"
+    "  test     run the case files (see `tandem test --watch`)\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
@@ -151,6 +153,11 @@ int main(int argc, char **argv) {
         int status = fmt_command(argc - 2, argv + 2);
         ERR_END(top);
         return status;
+    }
+    // `test` takes paths and a flag, not a single file, so it runs before the
+    // ordinary argument parse.
+    if (argc >= 2 && strcmp(argv[1], "test") == 0) {
+        return test_command(argc - 2, argv + 2);
     }
 
     int early = parse_args(argc, argv);
