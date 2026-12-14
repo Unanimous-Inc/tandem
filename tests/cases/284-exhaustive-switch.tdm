@@ -1,0 +1,11 @@
+//! expect: 284-exhaustive-switch\.tdm:8:1: This switch on 'Color' does not handle 'Blue'; add that case or a 'default'
+// An enum is a closed set, so a switch over one has to name every member: the
+// missing value would otherwise fall through untouched.
+
+enum Color { Red, Green, Blue }
+
+const c: Color = Color.Red;
+switch (c) {
+  case Color.Red: println("red"); break;
+  case Color.Green: println("green"); break;
+}

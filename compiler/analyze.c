@@ -1936,6 +1936,51 @@ static Node *empty_stmt(Analyzer *A, int line, int col) {
     return n;
 }
 
+// A switch over an enum has to name every member, because the enum is a closed
+// set: a missing case is a value nobody handled. A `default` covers whatever is
+// left, and a case that is not a member is a mistake worth naming.
+static void check_switch_exhaustive(Node *st) {
+    Ty *dt = st->as.switchStmt.disc ? st->as.switchStmt.disc->t : NULL;
+    if (!dt || dt->k != TY_ENUM) return;
+    EnumDecl *en = dt->en;
+    int n = en->members.len;
+    bool seen[64];
+    if (n > 64) return;
+    memset(seen, 0, sizeof seen);
+    bool has_default = false;
+    for (int i = 0; i < st->as.switchStmt.cases.len; i++) {
+        Node *clause = st->as.switchStmt.cases.data[i];
+        Node *test = clause->as.caseClause.test;
+        if (!test) {
+            has_default = true;
+            continue;
+        }
+        const char *name = NULL;
+        if (test->kind == N_MEMBER) name = test->as.member.prop;
+        else if (test->kind == N_STR) name = test->as.str.value;
+        if (!name) continue;
+        bool found = false;
+        for (int k = 0; k < n; k++) {
+            if (strcmp(en->members.data[k], name) == 0) {
+                seen[k] = true;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+            compile_error(test->line, test->col,
+                          "Case '%s' is not a member of enum '%s'", name, en->name);
+    }
+    if (has_default) return;
+    for (int k = 0; k < n; k++) {
+        if (!seen[k])
+            compile_error(st->line, st->col,
+                          "This switch on '%s' does not handle '%s'; add that case "
+                          "or a 'default'",
+                          en->name, en->members.data[k]);
+    }
+}
+
 static Node *analyze_decl(Analyzer *A, Node *st);
 
 static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
@@ -2085,6 +2130,7 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
                         r.node ? r.node : empty_stmt(A, st->line, st->col);
                 }
             }
+            check_switch_exhaustive(st);
             return stmt_result(st, true);
         }
 

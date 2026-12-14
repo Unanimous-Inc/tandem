@@ -1,0 +1,11 @@
+//! expect: 285-switch-case-not-a-member\.tdm:10:8: Enum 'Color' has no member 'Purple'
+// A case that names a member the enum does not have is a mistake at the case,
+// not a value that simply never matches.
+
+enum Color { Red, Green }
+
+const c: Color = Color.Red;
+switch (c) {
+  case Color.Red: println("red"); break;
+  case Color.Purple: println("purple"); break;
+}
