@@ -392,6 +392,7 @@ struct FnNode {
 
 struct ClassField {
     char *name;
+    bool optional; // `x?: T`: the slot starts undefined and reads as T | undefined
     TypeAnn *ann;
     Node *init;
     int line;

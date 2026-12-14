@@ -925,6 +925,7 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
     field->access = access;
     field->line = t->line;
     field->col = t->col;
+    field->optional = accept(p, TOK_PUNC, "?") != NULL;
     if (at_punc(p, ":")) {
         p->i++;
         field->ann = parse_type(p);

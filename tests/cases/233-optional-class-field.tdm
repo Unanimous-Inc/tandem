@@ -1,0 +1,27 @@
+// An optional class field is a slot that starts undefined and reads as
+// T | undefined: it may be left unwritten, written with a value, or cleared
+// back to undefined, and it accepts a default initialiser.
+//! stdout: ^true true none N 5 true$
+
+class Person {
+  name: string = "n";
+  nick?: string;
+  score?: number;
+  rank?: number = 5;
+}
+
+const p = new Person();
+const startsUndefined = p.nick === undefined && p.score === undefined;
+const defaulted = p.rank === 5;
+
+p.score = 3;
+p.nick = "N";
+p.score = undefined;
+
+const s = p.nick;
+let shown = "none";
+if (s !== undefined) shown = s;
+
+println("" + String(startsUndefined) + " " + String(defaulted) + " " +
+        String(p.score === undefined) + " " + shown + " " + String(p.rank) + " " +
+        String(typeof p.nick === "string"));
