@@ -101,6 +101,15 @@ typedef struct {
     char *chainEnds[32];
     char *chainSlots[32];
     int chainDepth;
+    // Indices this loop nest has proved in range for one array: the loop
+    // variable is at least `lo` and below `arr.length`, and nothing in the
+    // body can change either. See index_fact_push.
+    struct {
+        Sym *var;
+        Sym *arr;
+        long lo;
+    } facts[8];
+    int nfacts;
 } FnEmitter;
 
 typedef struct {
@@ -438,6 +447,8 @@ static Val emit_expr(IRGen *g, FnEmitter *f, Node *e);
 static void emit_chain_check(FnEmitter *f, const char *boxed);
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
+// Defined with the index analysis below; the loop emitter needs it.
+static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
 static char *emit_cond(IRGen *g, FnEmitter *f, Node *e);
@@ -1803,7 +1814,10 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             }
             label_line(f, body);
             push_loop(f, exit, step);
+            int facts_before = f->nfacts;
+            index_fact_push(g, f, st);
             emit_stmt(g, f, st->as.forLoop.body);
+            f->nfacts = facts_before;
             pop_loop(f);
             br(f, step);
             label_line(f, step);
@@ -2708,8 +2722,301 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 }
 
 // Bounds-checked array read, inlined for arrays the compiler can see.
+// ---- proven array indices ------------------------------------------------
+//
+// `for (let i = 0; i < a.length; i++)` makes every `a[i]` in the body provably
+// in range, and `a[i - 1]` too once `i` starts above zero. Proving it once per
+// loop removes the bounds test and the integrality test from every element
+// access in that loop, which is nine of the seventeen instructions an access
+// costs.
+//
+// The proof is only as good as its invalidation, so the body is scanned before
+// the loop is emitted. Any assignment or increment of the index, any write to
+// the array (which can grow its length), any call that is not a known-pure
+// Math function, and any `new`, `await` or `yield` refuses the fact and leaves
+// the ordinary checked path in place. A refusal costs nothing but the check.
+
+enum {
+    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
+    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
+    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
+};
+
+static bool is_pure_math_call(Node *n) {
+    if (!n || n->kind != N_CALL) return false;
+    Node *callee = n->as.call.callee;
+    if (!callee || callee->kind != N_MEMBER) return false;
+    Node *obj = callee->as.member.object;
+    if (!obj || obj->kind != N_NAME || !obj->as.name.value) return false;
+    if (strcmp(obj->as.name.value, "Math") != 0) return false;
+    const char *prop = callee->as.member.prop;
+    if (!prop) return false;
+    static const char *pure[] = {"sqrt", "floor", "ceil", "round", "trunc",
+                                 "abs",  "pow",   "max",  "min",   "sign",
+                                 "log",  "exp",   "sin",  "cos",   "tan", NULL};
+    for (int i = 0; pure[i]; i++)
+        if (strcmp(prop, pure[i]) == 0) return true;
+    return false;
+}
+
+static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags);
+static void scan_fact_vec(NodeVec *v, Sym *var, Sym *arr, unsigned *flags) {
+    for (int i = 0; i < v->len; i++) scan_fact(v->data[i], var, arr, flags);
+}
+
+static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags) {
+    if (!n || *flags == (FACT_BAD_VAR | FACT_BAD_ARR | FACT_BAD_CALL)) return;
+    switch (n->kind) {
+        case N_ASSIGN: {
+            Node *t = n->as.assign.target;
+            if (t && t->kind == N_NAME && t->as.name.sym == var) *flags |= FACT_BAD_VAR;
+            if (t && t->kind == N_NAME && t->as.name.sym == arr) *flags |= FACT_BAD_ARR;
+            if (t && t->kind == N_INDEX) {
+                Node *o = t->as.index.object;
+                if (o && o->kind == N_NAME && o->as.name.sym == arr)
+                    *flags |= FACT_BAD_ARR;
+            }
+            scan_fact(t, var, arr, flags);
+            scan_fact(n->as.assign.value, var, arr, flags);
+            break;
+        }
+        case N_POSTFIX:
+            if (n->as.postfix.arg && n->as.postfix.arg->kind == N_NAME &&
+                n->as.postfix.arg->as.name.sym == var)
+                *flags |= FACT_BAD_VAR;
+            scan_fact(n->as.postfix.arg, var, arr, flags);
+            break;
+        case N_UNARY:
+            if ((n->as.unary.op == OP_INC || n->as.unary.op == OP_DEC) &&
+                n->as.unary.arg && n->as.unary.arg->kind == N_NAME &&
+                n->as.unary.arg->as.name.sym == var)
+                *flags |= FACT_BAD_VAR;
+            scan_fact(n->as.unary.arg, var, arr, flags);
+            break;
+        case N_CALL:
+            if (!is_pure_math_call(n)) *flags |= FACT_BAD_CALL;
+            scan_fact(n->as.call.callee, var, arr, flags);
+            scan_fact_vec(&n->as.call.args, var, arr, flags);
+            break;
+        case N_NEW:
+            *flags |= FACT_BAD_CALL;
+            scan_fact_vec(&n->as.newExpr.args, var, arr, flags);
+            break;
+        case N_AWAIT:
+            *flags |= FACT_BAD_CALL;
+            scan_fact(n->as.awaitExpr.arg, var, arr, flags);
+            break;
+        case N_YIELD:
+            *flags |= FACT_BAD_CALL;
+            scan_fact(n->as.yieldExpr.arg, var, arr, flags);
+            break;
+        case N_BLOCK:
+        case N_ARRAY: scan_fact_vec(&n->as.block.items, var, arr, flags); break;
+        case N_EXPR_STMT: scan_fact(n->as.exprStmt.expr, var, arr, flags); break;
+        case N_DECL: scan_fact(n->as.decl.init, var, arr, flags); break;
+        case N_IF:
+            scan_fact(n->as.ifs.cond, var, arr, flags);
+            scan_fact(n->as.ifs.then, var, arr, flags);
+            scan_fact(n->as.ifs.els, var, arr, flags);
+            break;
+        case N_WHILE:
+            scan_fact(n->as.whileLoop.cond, var, arr, flags);
+            scan_fact(n->as.whileLoop.body, var, arr, flags);
+            break;
+        case N_DO_WHILE:
+            scan_fact(n->as.doWhile.body, var, arr, flags);
+            scan_fact(n->as.doWhile.cond, var, arr, flags);
+            break;
+        case N_FOR:
+            scan_fact(n->as.forLoop.init, var, arr, flags);
+            scan_fact(n->as.forLoop.cond, var, arr, flags);
+            scan_fact(n->as.forLoop.update, var, arr, flags);
+            scan_fact(n->as.forLoop.body, var, arr, flags);
+            break;
+        case N_FOR_OF:
+            scan_fact(n->as.forOf.iter, var, arr, flags);
+            scan_fact(n->as.forOf.body, var, arr, flags);
+            break;
+        case N_SWITCH:
+            scan_fact(n->as.switchStmt.disc, var, arr, flags);
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                scan_fact(clause->as.caseClause.test, var, arr, flags);
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    scan_fact(clause->as.caseClause.body.data[k], var, arr, flags);
+            }
+            break;
+        case N_RETURN: scan_fact(n->as.ret.arg, var, arr, flags); break;
+        case N_THROW: scan_fact(n->as.throwStmt.arg, var, arr, flags); break;
+        case N_TRY:
+            scan_fact(n->as.tryStmt.body, var, arr, flags);
+            scan_fact(n->as.tryStmt.handler, var, arr, flags);
+            scan_fact(n->as.tryStmt.finalizer, var, arr, flags);
+            break;
+        case N_BINARY:
+            scan_fact(n->as.binary.left, var, arr, flags);
+            scan_fact(n->as.binary.right, var, arr, flags);
+            break;
+        case N_LOGICAL:
+            scan_fact(n->as.logical.left, var, arr, flags);
+            scan_fact(n->as.logical.right, var, arr, flags);
+            break;
+        case N_TERNARY:
+            scan_fact(n->as.ternary.cond, var, arr, flags);
+            scan_fact(n->as.ternary.then, var, arr, flags);
+            scan_fact(n->as.ternary.els, var, arr, flags);
+            break;
+        case N_MEMBER: scan_fact(n->as.member.object, var, arr, flags); break;
+        case N_INDEX:
+            scan_fact(n->as.index.object, var, arr, flags);
+            scan_fact(n->as.index.index, var, arr, flags);
+            break;
+        case N_SPREAD: scan_fact(n->as.spread.arg, var, arr, flags); break;
+        case N_BORROW: scan_fact(n->as.borrow.expr, var, arr, flags); break;
+        case N_OPT_CHAIN: scan_fact(n->as.optChain.expr, var, arr, flags); break;
+        case N_AS: scan_fact(n->as.asExpr.expr, var, arr, flags); break;
+        case N_TEMPLATE: scan_fact_vec(&n->as.templateLit.parts, var, arr, flags); break;
+        case N_OBJECT: scan_fact_vec(&n->as.objectLit.values, var, arr, flags); break;
+        case N_SUPER_CALL: scan_fact_vec(&n->as.superCall.args, var, arr, flags); break;
+        case N_CHECK: scan_fact(n->as.check.expr, var, arr, flags); break;
+        case N_INSTANCEOF:
+            scan_fact(n->as.instanceOf.value, var, arr, flags);
+            scan_fact(n->as.instanceOf.clsExpr, var, arr, flags);
+            break;
+        default: break;
+    }
+}
+
+// `Math` is not declared or assigned anywhere in this function, so a member
+// call on it is the host object's pure math and not a user object that could
+// grow an array.
+static bool math_is_global(Node *n) {
+    if (!n) return true;
+    if (n->kind == N_DECL && n->as.decl.name &&
+        strcmp(n->as.decl.name, "Math") == 0)
+        return false;
+    switch (n->kind) {
+        case N_BLOCK:
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                if (!math_is_global(n->as.block.items.data[i])) return false;
+            return true;
+        case N_EXPR_STMT: return math_is_global(n->as.exprStmt.expr);
+        case N_ASSIGN:
+            if (n->as.assign.target && n->as.assign.target->kind == N_NAME &&
+                n->as.assign.target->as.name.value &&
+                strcmp(n->as.assign.target->as.name.value, "Math") == 0)
+                return false;
+            return math_is_global(n->as.assign.value);
+        case N_IF:
+            return math_is_global(n->as.ifs.then) && math_is_global(n->as.ifs.els);
+        case N_FOR:
+            return math_is_global(n->as.forLoop.init) && math_is_global(n->as.forLoop.body);
+        case N_WHILE:
+            return math_is_global(n->as.whileLoop.body);
+        case N_DO_WHILE: return math_is_global(n->as.doWhile.body);
+        case N_FOR_OF: return math_is_global(n->as.forOf.body);
+        case N_TRY:
+            return math_is_global(n->as.tryStmt.body) &&
+                   math_is_global(n->as.tryStmt.handler) &&
+                   math_is_global(n->as.tryStmt.finalizer);
+        default: return true;
+    }
+}
+
+// The loop variable `var` satisfies lo <= var < arr.length at the top of the
+// body, and no access to arr in the body can invalidate that.
+static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop) {
+    if (f->nfacts == (int)(sizeof f->facts / sizeof f->facts[0])) return;
+    Node *init = loop->as.forLoop.init;
+    Node *cond = loop->as.forLoop.cond;
+    Node *update = loop->as.forLoop.update;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
+    if (!init->as.decl.init || init->as.decl.init->kind != N_NUM) return;
+    double start = init->as.decl.init->as.num.value;
+    if (!(start >= 0) || start != (double)(long)start) return;
+    if (!update || update->kind != N_POSTFIX || update->as.postfix.op != OP_INC)
+        return;
+    if (!update->as.postfix.arg || update->as.postfix.arg->kind != N_NAME ||
+        update->as.postfix.arg->as.name.sym != init->as.decl.sym)
+        return;
+    if (!cond || cond->kind != N_BINARY || cond->as.binary.op != OP_LT) return;
+    Node *left = cond->as.binary.left;
+    Node *right = cond->as.binary.right;
+    if (!left || left->kind != N_NAME || left->as.name.sym != init->as.decl.sym)
+        return;
+    if (!right || right->kind != N_MEMBER || right->as.member.lengthOf != 2) return;
+    Node *arr = right->as.member.object;
+    if (!arr || arr->kind != N_NAME || !arr->as.name.sym) return;
+    if (!math_is_global(f->fn ? f->fn->body : NULL)) return;
+    unsigned flags = 0;
+    scan_fact(loop->as.forLoop.body, init->as.decl.sym, arr->as.name.sym, &flags);
+    if (flags) return;
+    f->facts[f->nfacts].var = init->as.decl.sym;
+    f->facts[f->nfacts].arr = arr->as.name.sym;
+    f->facts[f->nfacts].lo = (long)start;
+    f->nfacts++;
+}
+
+// The constant offset of `index` from a loop variable, or false when the
+// expression is not `var`, `var + k` or `var - k` with a whole k.
+static bool index_offset(Node *index, Sym *var, long *off) {
+    if (!index) return false;
+    if (index->kind == N_NAME && index->as.name.sym == var) {
+        *off = 0;
+        return true;
+    }
+    if (index->kind != N_BINARY) return false;
+    Node *a = index->as.binary.left;
+    Node *b = index->as.binary.right;
+    if (!a || !b) return false;
+    bool minus = index->as.binary.op == OP_SUB;
+    if (index->as.binary.op != OP_ADD && !minus) return false;
+    if (!(a->kind == N_NAME && a->as.name.sym == var) || b->kind != N_NUM)
+        return false;
+    double v = b->as.num.value;
+    if (v != (double)(long)v) return false;
+    *off = minus ? -(long)v : (long)v;
+    return true;
+}
+
+// True when this `arr[index]` needs no check: an enclosing loop proved it in
+// range, and at least a whole number of slots above zero.
+static bool index_is_proven(FnEmitter *f, Node *e) {
+    Node *obj = e->as.index.object;
+    Node *index = e->as.index.index;
+    if (!obj || obj->kind != N_NAME || !obj->as.name.sym) return false;
+    for (int i = f->nfacts - 1; i >= 0; i--) {
+        if (f->facts[i].arr != obj->as.name.sym) continue;
+        long off = 0;
+        if (!index_offset(index, f->facts[i].var, &off)) continue;
+        if (off > 0) continue;                      // above the bound
+        if (f->facts[i].lo + off < 0) continue;      // could be negative
+        return true;
+    }
+    return false;
+}
+
 static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *arr = as_ptr(f, boxed);
+    // An enclosing loop already proved this index inside the array, so the
+    // header's length is not needed and neither test is emitted.
+    if (index_is_proven(f, e)) {
+        char *data_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+        char *data = tmp(f);
+        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+        Val index_val = emit_expr(g, f, e->as.index.index);
+        char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
+        char *i = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", i, index);
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+        char *value = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", value, slot);
+        Val out = {value, REP_I64};
+        return out;
+    }
     char *len_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
     char *len = tmp(f);

@@ -1,0 +1,11 @@
+// A subscript that the analysis refuses still panics, with the message and the
+// source location it always had: the check was kept, not reordered.
+//! expect: 514-bounds-panic-location.tdm:10:[0-9]+: Range error: array index 2 is out of bounds for an array of length 2
+
+const xs = [10, 20];
+const n = xs.length;
+let sum = 0;
+// The bound is a local, so this loop keeps its per-element check and the panic
+// names the subscript line.
+for (let i = 0; i <= n; i++) { sum += xs[i]; }
+println(sum);
