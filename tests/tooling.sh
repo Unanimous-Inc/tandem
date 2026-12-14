@@ -528,6 +528,19 @@ TDM
             bad cache-runs "-O2 printed [$out2], -O3 printed [$out3], both must print 999000"
         fi
     fi
+
+    # The host and method ids themselves: no two names may share a value, or a
+    # call dispatches to whatever else holds that number. This is the check that
+    # would have caught a nineteen-entry run walking onto an id another family
+    # had already claimed.
+    if ! ${CC:-cc} -std=c11 -I "$root/runtime" "$root/tests/hostids.c" \
+            -o "$work/hostids" >"$work/hostids.err" 2>&1; then
+        bad hostids-build "$(tr '\n' '|' <"$work/hostids.err")"
+    elif ! out=$("$work/hostids" 2>&1); then
+        bad hostids-unique "$(printf '%s' "$out" | tr '\n' '|')"
+    else
+        ok hostids-unique
+    fi
 fi
 
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
