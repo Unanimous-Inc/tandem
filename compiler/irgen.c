@@ -2360,7 +2360,8 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 
     if (e->as.call.builtinId && !has_spread && args->len <= 6) {
         static const char *const NAMES[] = {"print", "println", "delay", "assert",
-                                            "number", "string", "boolean"};
+                                            "number", "string", "boolean",
+                                            "parseint"};
         const char *fn_name = str_fmt("tandem_b_%s", NAMES[e->as.call.builtinId - 1]);
         declare(g, fn_name, "i64 (i64, i32, i64, i64, i64, i64, i64, i64)");
         char *vals[6];

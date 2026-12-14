@@ -1,0 +1,14 @@
+// parseInt reads a leading integer, stops at the first character the radix
+// does not accept, and gives NaN when there are no digits at all.
+//! stdout: ^42 -17 31 10 255 0 NaN true$
+
+const parts: string[] = [];
+parts.push(String(parseInt("42px")));
+parts.push(String(parseInt("-17")));
+parts.push(String(parseInt("0x1f")));
+parts.push(String(parseInt("  1010", 2)));
+parts.push(String(parseInt("ff", 16)));
+parts.push(String(parseInt("0x10", 10)));
+parts.push(String(parseInt("nope")));
+parts.push(String(parseInt("12.9") === 12));
+println(parts.join(" "));

@@ -171,6 +171,52 @@ Value tandem_b_string(Value self, int argc, Value a0, Value a1, Value a2,
     return tandem_str_from_value(a0);
 }
 
+// parse a leading sign and digits, and stop at the first character the radix
+// does not accept: "12px" is 12, "" and "px" are NaN, and a "0x" prefix is
+// hexadecimal when the radix is 16 or left out.
+static int digit_of(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
+    return -1;
+}
+
+Value tandem_b_parseint(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5) {
+    Value text = tandem_str_from_value(a0);
+    Str *s = as_str(text);
+    int radix = 0;
+    if (argc >= 2 && a1 != V_UNDEF) {
+        double r = tandem_to_number(a1, "parseInt", 0, 0);
+        if (r != r) return from_double(NAN);
+        radix = (int)r;
+    }
+    if (radix != 0 && (radix < 2 || radix > 36)) return from_double(NAN);
+    size_t i = 0;
+    while (i < s->len && isspace((unsigned char)s->data[i])) i++;
+    bool neg = false;
+    if (i < s->len && (s->data[i] == '+' || s->data[i] == '-')) {
+        neg = s->data[i] == '-';
+        i++;
+    }
+    if ((radix == 0 || radix == 16) && i + 1 < s->len && s->data[i] == '0' &&
+        (s->data[i + 1] == 'x' || s->data[i + 1] == 'X')) {
+        i += 2;
+        radix = 16;
+    }
+    if (radix == 0) radix = 10;
+    double v = 0;
+    bool any = false;
+    for (; i < s->len; i++) {
+        int d = digit_of((unsigned char)s->data[i]);
+        if (d < 0 || d >= radix) break;
+        v = v * (double)radix + (double)d;
+        any = true;
+    }
+    if (!any) return from_double(NAN);
+    return from_double(neg ? -v : v);
+}
+
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
     return tandem_truthy(a0) ? V_TRUE : V_FALSE;
@@ -1388,6 +1434,31 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_ISARRAY:
             return is_arr(a0) ? V_TRUE : V_FALSE;
+        case M_ARR_FROM: {
+            // An iterable contributes the units for-of walks (a string gives
+            // its code points); anything else is read as an array-like
+            // through its length and indices.
+            Value out = tandem_array_new(8);
+            if (is_arr(a0) || is_str(a0) || is_coro(a0)) {
+                Value iter = tandem_iter_begin(a0, 0, 0);
+                for (;;) {
+                    Value item = tandem_iter_step(iter);
+                    if (tandem_iter_done(iter)) break;
+                    tandem_array_push(out, item);
+                }
+                return out;
+            }
+            double d = tandem_to_number(tandem_member_get(a0, "length", 0, 0),
+                                        "Array.from", 0, 0);
+            if (d != d || d <= 0) return out;
+            uint32_t len = (uint32_t)d;
+            for (uint32_t i = 0; i < len; i++) {
+                char key[16];
+                snprintf(key, sizeof key, "%u", i);
+                tandem_array_push(out, tandem_member_get(a0, key, 0, 0));
+            }
+            return out;
+        }
 
         // env
         case M_ENV_GET: {

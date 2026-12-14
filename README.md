@@ -767,7 +767,8 @@ const same = await import(name);                   // specifier from a value
 ### Built-ins
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
-`Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
+`Number`, `String`, `Boolean`, `parseInt(text, radix?)`, and the host objects
+`Math`, `JSON`, `Date`,
 `Promise`, `Object`, `Array`, `terminal`, `base64`, `crypto`, `memory`, `net`
 and `http`, plus the `env` object and the `argv` array. `Map` and `Set` are
 built-in classes.
@@ -775,7 +776,10 @@ built-in classes.
 ```tandem
 Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
                               // assign, fromEntries
-Array.isArray([1])            // true
+Array.isArray([1])            // true; Array.from copies an array, splits a
+                             // string into code points, or reads {length, ...}
+parseInt("42px")              // 42; stops at the first non-digit, NaN if none
+Math.PI                       // also Math.E, Math.LN2, Math.SQRT2
 env.get("HOME")               // also env.HOME, env.has(name), env.all()
 argv                          // command-line arguments after the program name
 const m = new Map();          // get, set, has, delete, clear, keys, values,

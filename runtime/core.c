@@ -1910,6 +1910,18 @@ int tandem_method_id(Value recv, const char *name) {
     return 0;
 }
 
+// The constants Math carries beside its functions. The names are the ones
+// runtime/builtins.c registers for the compiler, so a read through `any` sees
+// the same values a typed read puts in the program.
+static bool math_constant(const char *name, double *out) {
+    if (strcmp(name, "PI") == 0) *out = 3.14159265358979323846;
+    else if (strcmp(name, "E") == 0) *out = 2.71828182845904523536;
+    else if (strcmp(name, "LN2") == 0) *out = 0.69314718055994530942;
+    else if (strcmp(name, "SQRT2") == 0) *out = 1.41421356237309504880;
+    else return false;
+    return true;
+}
+
 Value tandem_member_get(Value obj, const char *name, int line, int col) {
     if (obj == V_NULL || obj == V_UNDEF) {
         char buf[160];
@@ -1922,6 +1934,10 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     if (obj == HOST_TERMINAL) return tandem_terminal_prop(name, line, col);
     if (obj == HOST_FS) return tandem_fs_prop(name);
     if (obj == HOST_OS) return tandem_os_prop(name);
+    if (obj == HOST_MATH) {
+        double c;
+        if (math_constant(name, &c)) return from_double(c);
+    }
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
         if (o->tag == T_STR && strcmp(name, "length") == 0)
@@ -2144,6 +2160,11 @@ Value tandem_builtin(int id) {
     uint32_t min_args = 0, max_args = 6;
     switch (id) {
         case B_PRINT: code = (void *)tandem_b_print; break;
+        case B_PARSEINT:
+            code = (void *)tandem_b_parseint;
+            min_args = 1;
+            max_args = 2;
+            break;
         case B_PRINTLN: code = (void *)tandem_b_println; break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
         case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;

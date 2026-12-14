@@ -110,6 +110,14 @@ static Ty *ret_mapped(Ty *self, Ty **args, int nargs) {
     return ty_array(cb && cb->k == TY_FN ? cb->ret : T_unknown);
 }
 
+// Array.from keeps what it can prove about the source: an array or tuple
+// gives its element type, a string gives strings, and an array-like is read
+// through a dynamic length so its elements are unknown.
+static Ty *ret_from(Ty *self, Ty **args, int nargs) {
+    Ty *src = nargs > 0 ? args[0] : NULL;
+    return ty_array(elem_of(src ? src : self));
+}
+
 // ---- builtin functions ---------------------------------------------------
 
 static Ty *b_undefined(void) { return T_undefined; }
@@ -126,6 +134,7 @@ const BuiltinInfo BUILTINS[] = {
     {"Number", B_NUMBER, 1, 1, b_number},
     {"String", B_STRING, 1, 1, b_string},
     {"Boolean", B_BOOLEAN, 1, 1, b_boolean},
+    {"parseInt", B_PARSEINT, 1, 2, b_number},
     {NULL, 0, 0, 0, NULL},
 };
 
@@ -231,6 +240,7 @@ enum {
     M_OBJ_KEYS, M_OBJ_VALUES, M_OBJ_ENTRIES, M_OBJ_HASOWN, M_OBJ_ASSIGN,
     M_OBJ_FROM_ENTRIES, M_ARR_ISARRAY,
     M_ENV_GET, M_ENV_HAS, M_ENV_ALL,
+    M_ARR_FROM = 280,
 
     // host: os 300..399; must match runtime/tandem.h
     M_OS_MIN = 300,
@@ -394,6 +404,7 @@ static const MethodInfo OBJECT_METHODS[] = {
 
 static const MethodInfo ARRAY_STATIC_METHODS[] = {
     {"isArray", M_ARR_ISARRAY, FAM_HOST, ret_boolean, false},
+    {"from", M_ARR_FROM, FAM_HOST, ret_from, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -420,6 +431,13 @@ static Ty *prop_number(void) { return T_number; }
 static Ty *prop_boolean(void) { return T_boolean; }
 static Ty *prop_string(void) { return T_string; }
 static Ty *prop_object(void) { return T_object; }
+
+// Math constants, registered beside its methods: the runtime answers the same
+// four names when the object is read through `any`.
+static const PropInfo MATH_PROPS[] = {
+    {"PI", prop_number}, {"E", prop_number}, {"LN2", prop_number},
+    {"SQRT2", prop_number}, {NULL, NULL},
+};
 
 static const PropInfo TERMINAL_PROPS[] = {
     {"size", prop_number_array},
@@ -853,7 +871,7 @@ static const PropInfo OS_PROPS[] = {
 };
 
 static const HostInfo HOSTS[] = {
-    {"Math", HOST_MATH, MATH_METHODS, NULL, false},
+    {"Math", HOST_MATH, MATH_METHODS, MATH_PROPS, false},
     {"JSON", HOST_JSON, JSON_METHODS, NULL, false},
     {"Date", HOST_DATE, DATE_METHODS, NULL, false},
     {"Promise", HOST_PROMISE, PROMISE_METHODS, NULL, false},
