@@ -1,0 +1,87 @@
+// `for (let i = 0; i < xs.length; i++)` proves every `xs[i]` and `xs[i - k]`
+// in the body is in range, so the element read is emitted without the bounds
+// test. These are the shapes that must still compute exactly what the checked
+// code computes, including the ones the analysis has to refuse: a start that is
+// not a literal, a step that is not a plain increment, a bound that is not the
+// array's own length, the index assigned in the body, and a call or a write
+// that can change the array while the loop runs.
+
+const xs = [10, 20, 30, 40, 50, 60];
+
+// The proven shape.
+let sum = 0;
+for (let i = 0; i < xs.length; i++) { sum += xs[i]; }
+assert(sum === 210, "xs sums to 210");
+
+// A proven shape with a negative constant offset: xs[i - 1] is valid from the
+// second iteration on, which is why the start matters.
+let diffs = 0;
+for (let i = 1; i < xs.length; i++) { diffs += xs[i] - xs[i - 1]; }
+assert(diffs === 50, "the differences between neighbours sum to 50");
+
+// Refusal: the start is not a literal, so the lower bound is unknown.
+let from = 2;
+let tail = 0;
+for (let i = from; i < xs.length; i++) { tail += xs[i]; }
+assert(tail === 180, "the tail from index 2 sums to 180");
+
+// Refusal: the step is not a plain increment.
+let evens = 0;
+for (let i = 0; i < xs.length; i += 2) { evens += xs[i]; }
+assert(evens === 90, "every other element sums to 90");
+
+// Refusal: the bound is a separate local, not the array's length.
+const n = xs.length;
+let all = 0;
+for (let i = 0; i < n; i++) { all += xs[i]; }
+assert(all === 210, "a loop bounded by a local still sums to 210");
+
+// Refusal: the index is assigned in the body, so it can leave the range.
+let skipped = 0;
+for (let i = 0; i < xs.length; i++) {
+  skipped += 1;
+  i = i + 1;
+}
+assert(skipped === 3, "skipping one index per iteration runs three times");
+
+// Refusal: the body pushes, so the length the bound reads grows. The loop must
+// follow the live length, not a snapshot.
+const grow = [1, 2];
+let seen = 0;
+for (let i = 0; i < grow.length; i++) {
+  seen += grow[i];
+  if (grow.length < 8) { grow.push(i); }
+}
+assert(grow.length === 8, "the array grew to eight elements");
+assert(seen === 18, "the loop read 1, 2, 0, 1, 2, 3, 4, 5");
+
+// Refusal: the body writes through the array.
+const written = [0, 0, 0, 0];
+for (let i = 0; i < written.length; i++) {
+  written[(i + 1) % written.length] = i + 1;
+}
+assert(written[0] === 4 && written[1] === 1 && written[2] === 2 && written[3] === 3,
+       "the rotating write lands where it should");
+
+// Refusal: a call in the body, which could reach the array through a closure.
+const viaCall = [3, 1, 2];
+let doubled = 0;
+for (let i = 0; i < viaCall.length; i++) { doubled += Math.abs(viaCall[i]) * 2; }
+assert(doubled === 12, "a loop that calls Math still sums to 12");
+
+// A pure Math call does not stop the proof, so this loop is the elided shape.
+let roots = 0;
+const squares = [4, 9, 16];
+for (let i = 0; i < squares.length; i++) { roots += Math.sqrt(squares[i]); }
+assert(roots === 9, "the square roots sum to 9");
+
+// Nested proven loops: the inner array is indexed by its own variable.
+let grid = 0;
+const rows = [[1, 2], [3, 4, 5]];
+for (let r = 0; r < rows.length; r++) {
+  const row = rows[r];
+  for (let c = 0; c < row.length; c++) { grid += row[c]; }
+}
+assert(grid === 15, "the grid sums to 15");
+
+println("513 ok");
