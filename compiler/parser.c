@@ -1282,6 +1282,10 @@ static TypeAnn *parse_type(Parser *p) {
 // ---- expressions ---------------------------------------------------------
 
 static void check_target(Parser *p, Node *n) {
+    if (n->kind == N_OPT_CHAIN)
+        compile_error(n->line, n->col,
+                      "Invalid assignment target: an optional chain cannot be "
+                      "assigned through");
     if (n->kind == N_NAME || n->kind == N_INDEX || n->kind == N_MEMBER) return;
     compile_error(n->line, n->col, "Invalid assignment target");
 }

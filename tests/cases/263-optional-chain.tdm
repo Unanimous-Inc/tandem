@@ -1,0 +1,44 @@
+// Optional chaining: a null or undefined link yields undefined for the whole
+// rest of the chain instead of failing, and no later get, method call or index
+// expression is evaluated. `??` picks a fallback off the result.
+//
+// The getters assert: if the chain evaluated them the case dies. `calls` counts
+// the index expressions, which must not run either.
+//! stdout: ^undefined undefined undefined undefined 11 none no fn undefined none 11 0$
+
+class Box {
+  n: number = 3;
+  get label(): string {
+    assert(false, "a getter after a `?.` link was evaluated");
+    return "unreachable";
+  }
+  get inner(): Box {
+    assert(false, "a getter after a `?.` link was evaluated");
+    return this;
+  }
+  m(): number { return this.n + 8; }
+}
+
+const held: Box = new Box();
+const none: Box | null = null;
+const missing: Box | undefined = undefined;
+
+let calls = 0;
+fn index(): number { calls = calls + 1; return 0; }
+const rows: Box[] | undefined = undefined;
+
+const parts: string[] = [
+  String(none?.n),
+  String(none?.inner.label),
+  String(missing?.n),
+  String(missing?.["n"]),
+  String(held?.m()),
+  String(none?.n ?? "none"),
+  String(missing?.m?.() ?? "no fn"),
+  String(rows?.[index()]),
+  String(rows?.[0]?.m() ?? "none"),
+  String(held.n + 8),
+  String(calls),
+];
+
+println(parts.join(" "));

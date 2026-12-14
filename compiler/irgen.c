@@ -2465,7 +2465,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         Node *callee = e->as.call.callee;
         Val recv_val = emit_expr(g, f, callee->as.member.object);
         char *recv = box(f, recv_val);
-        if (e->as.call.optional) emit_chain_check(f, recv);
+        // `a?.m()` guards on the receiver, `a.m?.()` on the callee.
+        if (e->as.call.optional || callee->as.member.optional)
+            emit_chain_check(f, recv);
         const MethodInfo *info = method_by_id(e->as.call.methodId);
         MethodFamily family = info ? info->family : FAM_HOST;
 
@@ -2634,20 +2636,23 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     }
 
     if (e->as.call.callee->kind == N_MEMBER) {
+        Node *member = e->as.call.callee;
         // A method call the compiler could not resolve: ask the receiver.
-        Val recv = emit_expr(g, f, e->as.call.callee->as.member.object);
+        Val recv = emit_expr(g, f, member->as.member.object);
+        if (member->as.member.optional || e->as.call.optional)
+            emit_chain_check(f, box(f, recv));
         if (has_spread) {
             Argv argv = emit_argv(g, f, args);
             declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
             char *v = tmp(f);
             emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
-                 v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop),
+                 v, box(f, recv), msg_const(g, member->as.member.prop),
                  argv.argc, argv.ptr, e->line, e->col);
             Val out = {v, REP_I64};
             return out;
         }
-        return emit_cached_obj_call(g, f, recv, e->as.call.callee->as.member.prop,
-                                    args, e->line, e->col);
+        return emit_cached_obj_call(g, f, recv, member->as.member.prop, args,
+                                    e->line, e->col);
     }
 
     Val callee_val = emit_expr(g, f, e->as.call.callee);

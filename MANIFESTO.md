@@ -356,7 +356,14 @@ The type vocabulary: `number`, `string`, `boolean` (or `bool`), `void`,
 (`fn`, or `(a: number) => string`), and the name of a class or interface.
 
 `<<`, `>>` and `>>>` are 32-bit bitwise shifts with C/JS semantics, and `&`,
-`|`, `^` and `~` are the bitwise operators.
+`|`, `^` and `~` are the bitwise operators. `a ?? b` falls back when `a` is
+`null` or `undefined`.
+
+Optional chaining `a?.b`, `a?.[k]` and `a?.()` short-circuits the rest of the
+chain: a nullish link yields `undefined` for the whole chain instead of a
+runtime failure, and no later get, method call or index expression is
+evaluated. The result is typed `T | undefined`, so the checker makes you handle
+the nullish case, and nothing can be assigned through a chain.
 
 Regular expression literals (`/pattern/flags`) are values with `test`, `exec`,
 `match`, `matchAll`, `replace`, `split` and `toString`; the matcher supports
