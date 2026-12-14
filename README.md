@@ -59,7 +59,9 @@ bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 ```
 
 `-O0` … `-O3` selects the optimisation level (default `-O3`); `--keep` leaves
-the generated `.ll` next to the binary. The runtime is compiled once and
+the generated `.ll` next to the binary. `-g` puts the runtime's debug
+information in the binary so gdb can show its C source (see Debugging below);
+the runtime is compiled once and
 cached under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`) by a hash of its
 sources. `TANDEM_CC` names the compiler used for generated code,
 `TANDEM_RUNTIME` the directory holding the runtime sources if they are not
@@ -71,6 +73,27 @@ a fixed `1`..`64`) and `TANDEM_WORKERS_MAX` caps the automatic size; see
 
 `benchmarks/bench-fast.sh` repeats each benchmark and reports the fastest run,
 which is steadier than `make bench` when the machine is busy.
+
+## Debugging
+
+`tandem build -g` puts the runtime's debug information in the binary, so gdb
+can name and show the runtime code around your program:
+
+```sh
+bin/tandem build -g examples/01-hello.tdm -o hello
+gdb ./hello
+(gdb) break main
+(gdb) run
+(gdb) next        # steps through the runtime's own lines
+(gdb) list
+(gdb) backtrace   # runtime frames carry file:line
+```
+
+The limit is your own source: the whole program is one `tandem_entry` function
+with no debug metadata, so a backtrace shows it as `tandem_entry ()` with no
+line, and stepping into it reports no line number information. The tandem file
+and line come from the runtime's error messages — `prog.tdm:12:5: Type error:
+…` — not from gdb. A plain build carries no debug sections at all.
 
 ## Demos
 
