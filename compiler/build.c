@@ -243,7 +243,7 @@ static char *runtime_objects(void) {
 // The runtime in LLVM IR, one file per source, cached next to the objects.
 // Returns NULL when the runtime cannot be compiled to IR, in which case the
 // build falls back to linking the objects.
-static const char *runtime_ir(void) {
+static const char *runtime_ir(bool debug) {
     static char *joined = NULL;
     static bool tried = false;
     if (tried) return joined;
@@ -263,7 +263,9 @@ static const char *runtime_ir(void) {
         hash_bytes(&h, text, len);
         free(text);
     }
-    hash_bytes(&h, "runtime-v2", 10);
+    // A -g build needs IR that still has the runtime's source locations, so
+    // the flag is part of the cache key and each variant is built once.
+    hash_bytes(&h, debug ? "runtime-v4-g" : "runtime-v4", debug ? 13 : 10);
 
     char *root = cache_root();
     mkdir_p(root);
@@ -281,11 +283,25 @@ static const char *runtime_ir(void) {
         char *tmp = str_fmt("%s.%d", ir, (int)getpid());
         char *src = str_fmt("%s/%s", dir, name);
         // -O1 keeps the IR small enough to link quickly; the backend runs
-        // its own optimisation over the merged module anyway.
-        char *argv[] = {(char *)cc_name(), (char *)"-O1", (char *)"-S",
-                        (char *)"-emit-llvm", (char *)"-fno-strict-aliasing",
-                        (char *)"-pthread", (char *)"-I", (char *)dir, src,
-                        (char *)"-o", tmp, NULL};
+        // its own optimisation over the merged module anyway. -g belongs
+        // here and not only at the object compile: the runtime's source
+        // locations have to survive into the IR that is merged into the
+        // program, and a merged module cannot regain what was dropped.
+        char *argv[16];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)"-O1";
+        argv[n++] = (char *)"-S";
+        argv[n++] = (char *)"-emit-llvm";
+        if (debug) argv[n++] = (char *)"-g";
+        argv[n++] = (char *)"-fno-strict-aliasing";
+        argv[n++] = (char *)"-pthread";
+        argv[n++] = (char *)"-I";
+        argv[n++] = (char *)dir;
+        argv[n++] = (char *)src;
+        argv[n++] = (char *)"-o";
+        argv[n++] = tmp;
+        argv[n] = NULL;
         if (run(argv) != 0) {
             unlink(tmp);
             free(paths.data);
@@ -375,7 +391,7 @@ static void write_file(const char *path, const char *data, size_t len) {
 }
 
 // Build `path` into the native binary `out_path`. Returns the clang status.
-int build(const char *path, const char *out_path, const char *opt, bool keep) {
+int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     Program prog;
     memset(&prog, 0, sizeof prog);
     g_err_file = path;
@@ -403,7 +419,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
     // The runtime's IR is linked into the program as one module when the
     // linker can do it, so clang inlines the runtime's hot paths into the
     // user's code. The runtime objects are then not needed.
-    const char *rt_ir = runtime_ir();
+    const char *rt_ir = runtime_ir(debug);
     char *irs_path[32];
     split_paths(arena_strdup(rt_ir ? rt_ir : ""), irs_path, 31);
 
@@ -445,8 +461,16 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
     }
 
     for (int i = 0; i < parts; i++) {
-        char *argv[] = {(char *)cc_name(), (char *)opt, (char *)"-c",
-                        ir_paths[i], (char *)"-o", obj_paths[i], NULL};
+        char *argv[8];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)opt;
+        if (debug) argv[n++] = (char *)"-g";
+        argv[n++] = (char *)"-c";
+        argv[n++] = ir_paths[i];
+        argv[n++] = (char *)"-o";
+        argv[n++] = obj_paths[i];
+        argv[n] = NULL;
         pids[i] = spawn(argv);
     }
     int status = 0;
@@ -466,6 +490,9 @@ int build(const char *path, const char *out_path, const char *opt, bool keep) {
             for (int i = 0; objs[i] && n < 62; i++) argv[n++] = objs[i];
         argv[n++] = (char *)"-o";
         argv[n++] = (char *)out_path;
+        // The objects already carry the DWARF; -g is repeated here so the
+        // linker keeps it instead of dropping debug sections.
+        if (debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-pthread";
         argv[n++] = (char *)"-lm";
         argv[n++] = (char *)"-ldl";
@@ -522,13 +549,13 @@ int emit_assembly(const char *path, const char *opt, Buf *out) {
 
 // Compile and run. The binary lives in a temporary directory that is removed
 // afterwards; the program's exit status is returned.
-int run_source(const char *path, const char *opt, bool keep) {
+int run_source(const char *path, const char *opt, bool keep, bool debug) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp) tmp = "/tmp";
     char *dir = str_fmt("%s/tandem-XXXXXX", tmp);
     if (!mkdtemp(dir)) fatal_error("cannot create a temporary directory: %s", strerror(errno));
     char *binary = str_fmt("%s/prog", dir);
-    int status = build(path, binary, opt, keep);
+    int status = build(path, binary, opt, keep, debug);
     if (status == 0) {
         char *argv[] = {binary, NULL};
         status = run(argv);

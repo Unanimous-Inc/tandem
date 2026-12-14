@@ -8,9 +8,9 @@
 #include "ast.h"
 
 void compile_to_ir(const char *path, Buf *out);
-int build(const char *path, const char *out_path, const char *opt, bool keep);
+int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 int emit_assembly(const char *path, const char *opt, Buf *out);
-int run_source(const char *path, const char *opt, bool keep);
+int run_source(const char *path, const char *opt, bool keep, bool debug);
 
 static const char *USAGE =
     "Usage: tandem <command> [options] <file.tdm>\n"
@@ -24,6 +24,7 @@ static const char *USAGE =
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
     "  -O0 .. -O3    optimisation level (default: -O3)\n"
+    "  -g            include debug info for the runtime in the binary\n"
     "  --keep        keep the generated .ll next to the binary\n"
     "  -h, --help    show this message\n";
 
@@ -43,7 +44,8 @@ static struct {
     const char *out;
     const char *opt;
     bool keep;
-} opts = {NULL, NULL, NULL, "-O3", false};
+    bool debug;
+} opts = {NULL, NULL, NULL, "-O3", false, false};
 
 // Returns an exit status, or -1 to continue.
 static int parse_args(int argc, char **argv) {
@@ -60,6 +62,8 @@ static int parse_args(int argc, char **argv) {
                    (arg[2] == '0' || arg[2] == '1' || arg[2] == '2' || arg[2] == '3' ||
                     arg[2] == 's')) {
             opts.opt = arg;
+        } else if (strcmp(arg, "-g") == 0) {
+            opts.debug = true;
         } else if (strcmp(arg, "--keep") == 0) {
             opts.keep = true;
         } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
@@ -87,6 +91,7 @@ int main(int argc, char **argv) {
     const char *out = opts.out;
     const char *opt = opts.opt;
     bool keep = opts.keep;
+    bool debug = opts.debug;
 
     ErrFrame top;
     if (ERR_TRY(top)) {
@@ -113,10 +118,10 @@ int main(int argc, char **argv) {
         if (status != 0) fprintf(stderr, "tandem: llc failed\n");
     } else if (strcmp(command, "build") == 0) {
         char *target = out ? arena_strdup(out) : strip_extension(file);
-        status = build(file, target, opt, keep);
+        status = build(file, target, opt, keep, debug);
         if (status != 0) fprintf(stderr, "tandem: clang failed\n");
     } else if (strcmp(command, "run") == 0) {
-        status = run_source(file, opt, keep);
+        status = run_source(file, opt, keep, debug);
     } else {
         ERR_END(top);
         fprintf(stderr, "Unknown command '%s'\n\n%s", command, USAGE);

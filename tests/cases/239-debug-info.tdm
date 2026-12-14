@@ -1,0 +1,50 @@
+//! env: ROOT=$ROOT
+//! stdout: ^debug info: runtime only$
+// `tandem build -g` carries the runtime's source locations into the binary,
+// so gdb can say which line of runtime/core.c a program died on. Without the
+// flag there is nothing to say, and that half matters as much: a plain build
+// must not quietly pay for debug sections.
+//
+// The case builds one program both ways and reads the sections back. gdb is
+// not run here — the sections and the compile unit names are the contract,
+// and the PR body has the gdb transcript this was checked against.
+//
+// The -g build emits the runtime as IR a second time, in its own cache
+// directory, so this is the slowest case in the suite from a cold cache.
+
+const dir = os.tmpdir();
+const src = dir + "/tandem-debug-" + os.getpid() + ".tdm";
+const plain = src + ".plain";
+const withDebug = src + ".debug";
+fs.writeFileSync(src, "const greeting = \"hi\";\nprintln(greeting);\n");
+
+const tandem = os.getenv("ROOT") + "/bin/tandem";
+const plainBuild = os.spawnSync(tandem, ["build", src, "-o", plain]);
+assert(plainBuild.status === 0, "plain build failed: " + plainBuild.stderr);
+const debugBuild = os.spawnSync(tandem, ["build", "-g", src, "-o", withDebug]);
+assert(debugBuild.status === 0, "-g build failed: " + debugBuild.stderr);
+
+const plainSections = os.execFileSync("readelf", ["-S", plain]);
+assert(!plainSections.includes(".debug_info"), "a plain build carried debug info");
+assert(!plainSections.includes(".debug_line"), "a plain build carried a line table");
+
+const debugSections = os.execFileSync("readelf", ["-S", withDebug]);
+assert(debugSections.includes(".debug_info"), "-g produced no .debug_info");
+assert(debugSections.includes(".debug_line"), "-g produced no .debug_line");
+
+// The debug info has to name the runtime's own sources, not just exist. The
+// names live in the string table; the ten-megabyte debug_info dump that also
+// carries them is more than a test needs to read.
+const table = os.execFileSync("strings", [withDebug]);
+assert(table.includes("runtime/core.c"), "-g did not record runtime/core.c");
+assert(table.includes("runtime/net.c"), "-g did not record runtime/net.c");
+
+// Debug info changes the artifact, not the behaviour.
+const ran = os.spawnSync(withDebug, []);
+assert(ran.status === 0);
+assert(ran.stdout === "hi\n");
+
+fs.unlinkSync(src);
+fs.unlinkSync(plain);
+fs.unlinkSync(withDebug);
+println("debug info: runtime only");
