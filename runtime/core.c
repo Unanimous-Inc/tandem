@@ -378,6 +378,26 @@ void *tandem_alloc(size_t size) {
     return payload;
 }
 
+// Extends the block that holds `payload` in place when it is the newest block
+// in the arena, returning its payload (the same address) at the new size, or
+// NULL when it cannot be extended: the block is not the tail, or the rest of
+// the chunk cannot hold `want` bytes. Only the bump pointer's own tail is
+// extended, so the bytes past the old end have never held an object, which is
+// what lets the collector keep treating them as absent.
+void *tandem_alloc_extend_tail(void *payload, size_t size, size_t want) {
+    want = (want + 7u) & ~(size_t)7u;
+    if (size == 0 || want <= size || !payload) return NULL;
+    Block *b = (Block *)((char *)payload - sizeof(Block));
+    if (b->magic != (BLOCK_MAGIC ^ b->size) || b->size != size) return NULL;
+    if ((char *)b + sizeof(Block) + b->size != arena_ptr) return NULL;
+    if ((size_t)(arena_end - arena_ptr) < want - size) return NULL;
+    b->size = (uint32_t)want;
+    b->magic = BLOCK_MAGIC ^ b->size;
+    arena_ptr = (char *)b + sizeof(Block) + want;
+    gc_allocated += want - size;
+    return payload;
+}
+
 // Called once at start-up with the top of the main C stack: from here on
 // allocations are collected.
 void tandem_gc_start(void *stack_top) {
@@ -1182,6 +1202,16 @@ static void array_reserve(Arr *a, size_t want) {
     if (want <= a->cap) return;
     size_t cap = a->cap ? a->cap : 4;
     while (cap < want) cap *= 2;
+    // A loop that fills one array allocates nothing else, so its buffer is the
+    // most recent block and can be extended where it lies: the doubling copy
+    // disappears for the array a program is building.
+    Value *grown = (Value *)tandem_alloc_extend_tail(
+        a->data, (size_t)a->cap * sizeof(Value), cap * sizeof(Value));
+    if (grown) {
+        a->data = grown;
+        a->cap = (uint32_t)cap;
+        return;
+    }
     Value *data = (Value *)tandem_alloc(cap * sizeof(Value));
     memcpy(data, a->data, (size_t)a->len * sizeof(Value));
     a->data = data;
