@@ -294,11 +294,12 @@ typedef struct {
 // A plain object produced by an object literal or JSON.parse: an insertion-
 // ordered string-keyed map.
 typedef struct {
-    Obj h;        // 0
-    uint32_t len; // 8
-    uint32_t cap; // 12
-    char **keys;  // 16
-    Value *vals;  // 24
+    Obj h;         // 0
+    uint32_t len;  // 8
+    uint32_t cap;  // 12
+    char **keys;   // 16
+    Value *vals;   // 24
+    uint64_t *tags; // 32: key_tag() of each key, so a lookup compares words
 } ObjMap;
 
 Value tandem_objmap_new(void);

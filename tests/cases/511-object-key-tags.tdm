@@ -1,0 +1,44 @@
+// A plain object indexes its keys with a word derived from the key bytes, so a
+// read compares words instead of calling strcmp per entry. This pins the
+// behaviour that word must not change: same value for every spelling of a key,
+// the live value after a write through either spelling, insertion order kept
+// when the middle entry is deleted, and keys that share a long prefix staying
+// distinct.
+
+const o: Record<string, number> = {};
+const n = 200;
+for (let i = 0; i < n; i++) { o["k" + i] = i * 7; }
+
+assert(o.k0 === 0, "the first key reads back");
+assert(o.k199 === 1393, "the last key reads back");
+assert(o["k100"] === 700, "a string subscript finds the same entry");
+
+let sum = 0;
+for (let i = 0; i < n; i++) { sum += o["k" + i]; }
+assert(sum === 139300, "every key reads back its own value, sum is 139300");
+
+// A prefix pair differs only in the last byte, so the words differ too.
+const prefix: Record<string, number> = { "abcdefgh1": 1, "abcdefgh2": 2, "abcdefghijklmnop": 3 };
+assert(prefix["abcdefgh1"] === 1 && prefix["abcdefgh2"] === 2 &&
+       prefix["abcdefghijklmnop"] === 3, "keys sharing a prefix stay distinct");
+assert(prefix["abcdefgh3"] === undefined, "a missing prefix key reads undefined");
+
+// Writing through one spelling is visible through the other.
+o.k5 = 1000;
+assert(o["k5"] === 1000, "a write is visible through the string subscript");
+
+// Deleting shifts the rest without losing their words.
+const d: Record<string, number> = { a: 1, b: 2, c: 3, d: 4 };
+delete d.b;
+assert(d.a === 1 && d.c === 3 && d.d === 4, "entries after a delete keep their values");
+assert(d["b"] === undefined, "the deleted key reads undefined");
+assert(!("b" in d) && "c" in d, "the delete is visible to the in operator");
+d["b"] = 9;
+assert(d.b === 9, "a deleted key can be added back");
+assert(Object.keys(d).join(",") === "a,c,d,b", "order after delete and re-add is a,c,d,b");
+
+// A key stored by an object literal and read through JSON round-trips.
+const parsed = JSON.parse('{"alpha":1,"beta":2,"gamma":3}');
+assert(parsed.alpha + parsed.beta + parsed.gamma === 6, "JSON keys read back");
+
+println("511 ok");
