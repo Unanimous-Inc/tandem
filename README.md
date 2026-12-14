@@ -52,7 +52,7 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
-make test        # 240 checks: what must work and what must fail
+make test        # 246 checks: what must work and what must fail
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
