@@ -874,6 +874,64 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             for (long i = 0; i < len; i++) arr->data[i] = a0;
             return self;
         }
+        case M_ARR_FLATMAP: {
+            // One level of flattening, like `flat`: an array result spreads,
+            // any other result is a single element.
+            Value out = tandem_array_new((size_t)len);
+            for (long i = 0; i < len; i++) {
+                Value r = call3(a0, arr->data[i], from_double((double)i), self);
+                if (is_ptr(r) && ((Obj *)to_ptr(r))->tag == T_ARR) {
+                    Arr *inner = as_arr(r);
+                    for (uint32_t k = 0; k < inner->len; k++)
+                        tandem_array_push(out, inner->data[k]);
+                } else {
+                    tandem_array_push(out, r);
+                }
+            }
+            return out;
+        }
+        case M_ARR_SPLICE: {
+            long start = (long)to_double(a0);
+            if (start < 0) start += len;
+            if (start < 0) start = 0;
+            if (start > len) start = len;
+            long del = argc >= 2 ? (long)to_double(a1) : len - start;
+            if (del < 0) del = 0;
+            if (start + del > len) del = len - start;
+            long ins = argc > 2 ? (argc - 2 < 4 ? argc - 2 : 4) : 0;
+
+            Value removed = tandem_array_new((size_t)del);
+            Arr *rm = as_arr(removed);
+            for (long i = 0; i < del; i++) rm->data[i] = arr->data[start + i];
+            rm->len = (uint32_t)del;
+
+            // Rebuild in place: the old elements first, because pushing can
+            // move the array's buffer.
+            Value *old = (Value *)tandem_alloc(sizeof(Value) * (size_t)(len ? len : 1));
+            for (long i = 0; i < len; i++) old[i] = arr->data[i];
+            arr->len = 0;
+            for (long i = 0; i < start; i++) tandem_array_push(self, old[i]);
+            for (long i = 0; i < ins; i++) tandem_array_push(self, a[i + 2]);
+            for (long i = start + del; i < len; i++) tandem_array_push(self, old[i]);
+            return removed;
+        }
+        case M_ARR_COPYWITHIN: {
+            long to = (long)to_double(a0);
+            long from = argc >= 2 ? (long)to_double(a1) : 0;
+            long end = argc >= 3 && a2 != V_UNDEF ? (long)to_double(a2) : len;
+            if (to < 0) to += len;
+            if (from < 0) from += len;
+            if (end < 0) end += len;
+            if (to < 0) to = 0;
+            if (from < 0) from = 0;
+            if (end > len) end = len;
+            if (to > len) to = len;
+            long count = end - from;
+            if (count > len - to) count = len - to;
+            if (count > 0) memmove(arr->data + to, arr->data + from,
+                                   (size_t)count * sizeof(Value));
+            return self;
+        }
         default:
             tandem_panic("Type error: unknown array method", 0, 0);
             return V_UNDEF;

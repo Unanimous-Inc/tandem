@@ -667,6 +667,10 @@ enum {
     // promise instance methods 70..71
     M_PROMISE_THEN, M_PROMISE_CATCH,
 
+    // Added methods keep fixed ids so that the ranges above stay valid.
+    M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
+    M_PROMISE_FINALLY = 910,
+
     // number methods 72..75
     M_NUM_TOFIXED, M_NUM_TOSTRING, M_NUM_TOPRECISION, M_NUM_TOEXPONENTIAL,
 
@@ -842,13 +846,19 @@ enum {
 #define M_GZIP_MIN 500
 #define M_GZIP_MAX 519
 
+// A range of the method table's own for additions that would otherwise
+// renumber every id after them and every range bound with them.
+#define M_ADDED_MIN 900
+#define M_ADDED_MAX 949
+
 static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
            (id >= M_STR2_MIN && id <= M_STR2_MAX) ||
            (id >= M_STR3_MIN && id <= M_STR3_MAX);
 }
 static inline bool method_is_arr(int id) {
-    return id >= M_ARR_MIN && id <= M_ARR_MAX;
+    return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||
+           (id >= M_ARR_FLATMAP && id <= M_ARR_COPYWITHIN);
 }
 static inline bool method_is_host(int id) {
     return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
@@ -997,6 +1007,16 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
 Value tandem_b_string(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5);
 Value tandem_b_parseint(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
+Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
+                          Value a3, Value a4, Value a5);
+Value tandem_b_fromcharcode(Value self, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5);
+Value tandem_b_fromcodepoint(Value self, int argc, Value a0, Value a1, Value a2,
+                             Value a3, Value a4, Value a5);
+Value tandem_b_isinteger(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5);
+Value tandem_b_isfinite(Value self, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);

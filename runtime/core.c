@@ -1806,7 +1806,8 @@ static const MethodName arr_methods[] = {
     {"slice", M_ARR_SLICE}, {"concat", M_ARR_CONCAT}, {"sort", M_ARR_SORT},
     {"reverse", M_ARR_REVERSE}, {"find", M_ARR_FIND}, {"some", M_ARR_SOME},
     {"every", M_ARR_EVERY}, {"at", M_ARR_AT}, {"flat", M_ARR_FLAT},
-    {"fill", M_ARR_FILL}, {NULL, 0},
+    {"fill", M_ARR_FILL}, {"flatMap", M_ARR_FLATMAP},
+    {"splice", M_ARR_SPLICE}, {"copyWithin", M_ARR_COPYWITHIN}, {NULL, 0},
 };
 
 static const MethodName math_methods[] = {
