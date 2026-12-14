@@ -62,7 +62,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 295 cases, then the tooling checks
+make test        # 313 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -961,13 +961,19 @@ println(local.getUTCHours());             // the same instant in UTC
   calendar arithmetic normalises it.
 - There is no seventh argument: a native function is called with six positional
   values, so `new Date(y, m, d, h, mi, s, ms)` raises a catchable `Error`
-  instead of dropping the milliseconds. Pass an instant when you need
-  millisecond precision.
+  instead of dropping the milliseconds -- `try { new Date(2026, 0, 1, 0, 0, 0,
+  500); } catch (e) { … }` catches `"Error: new Date() takes at most six
+  components: year, month, day, hour, minute, second"`. Pass an instant when you
+  need millisecond precision.
 - The getters are `getTime`, `getTimezoneOffset` (minutes *behind* UTC, so a
   zone east of Greenwich answers a negative number), `getFullYear`, `getMonth`,
   `getDate`, `getDay`, `getHours`, `getMinutes`, `getSeconds`,
   `getMilliseconds`, the same eight with a `getUTC` prefix, and `toISOString`.
-- `String(d)`, `println(d)` and `d.toString()` give the ISO 8601 text.
+- `String(d)`, `println(d)` and `d.toString()` give the ISO 8601 text, which is
+  the format `Date.toISOString` has always printed.
+- The class itself prints as `[class Date]`, the way every class does: before
+  `Date` became one it printed `Date`, so `String(Date)` is the one place where
+  logging text changed.
 - The statics are unchanged: `Date.now()`, `Date.parse(text)`,
   `Date.UTC(year, month?, day?, hour?, minute?, second?)` and
   `Date.toISOString(ms?)` (alias `Date.iso`).
