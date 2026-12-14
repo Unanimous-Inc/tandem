@@ -118,14 +118,19 @@ typedef struct {
     uint32_t size; // bytes, multiple of 8
 } Obj;
 
-// Map/Set storage: parallel key/value arrays searched linearly. Insertion
-// order is preserved. A Set uses only the values.
+// Map/Set storage: parallel key/value arrays in insertion order, plus a hash
+// index into them so a lookup does not scan. A Set uses only the values.
 typedef struct {
     Obj h;
     uint32_t len;
     uint32_t cap;
     Value *keys;
     Value *vals;
+    // Open-addressed index from a key's hash to its position in keys/vals, or
+    // -1 for an empty slot. Insertion order stays in keys/vals, so iteration
+    // reads them in order; the index only decides where a lookup starts.
+    int32_t *slots;
+    uint32_t slot_cap;
 } TMap;
 
 typedef struct {

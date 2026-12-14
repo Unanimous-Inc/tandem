@@ -1,0 +1,59 @@
+// Map and Set look up by hash now instead of scanning the entries, so what they
+// promise has to stay exactly what it was: insertion order for iteration,
+// strict equality for keys, and a delete that closes the gap it leaves.
+//
+//   //! stdout: map-hash ok
+
+// Size and lookup at a scale where a scan would be the thing being measured.
+const m = new Map();
+for (let i = 0; i < 20000; i++) { m.set("k" + i, i); }
+assert(m.size === 20000, "20000 distinct string keys");
+assert(m.get("k0") === 0, "first key");
+assert(m.get("k19999") === 19999, "last key");
+assert(m.get("k10000") === 10000, "a key in the middle");
+assert(m.has("k7") === true && m.has("nope") === false, "has and has-not");
+
+// A value keeps its position when it is overwritten, which is JavaScript's
+// order: the key was there first, so it stays first.
+m.set("k0", -1);
+assert(m.get("k0") === -1 && m.size === 20000, "overwrite does not add");
+const keys = m.keys();
+assert(keys.length === 20000, "keys length");
+assert(keys[0] === "k0" && keys[1] === "k1", "an overwritten key keeps its place");
+assert(keys[19999] === "k19999", "the last key is last");
+
+// A delete closes the gap, and everything after it moves down one place.
+assert(m.delete("k1") === true, "delete an existing key");
+assert(m.delete("k1") === false, "delete it twice");
+assert(m.has("k1") === false && m.size === 19999, "delete removes it");
+const after = m.keys();
+assert(after[0] === "k0" && after[1] === "k2", "the gap closes in order");
+assert(m.get("k19999") === 19999, "the tail is still found after a delete");
+
+// Numbers hash by value: 0 and -0 are one key, and 1 and 1.0 are one key.
+const nums = new Map();
+nums.set(0, "zero");
+nums.set(-0, "negative zero");
+assert(nums.size === 1, "0 and -0 are the same key");
+assert(nums.get(0) === "negative zero", "the later value wins");
+nums.set(1, "one");
+nums.set(1.0, "one again");
+assert(nums.size === 2, "1 and 1.0 are the same key");
+
+// Clearing has to drop the index with the entries, or a stale slot answers.
+m.clear();
+assert(m.size === 0, "clear empties the map");
+assert(m.get("k0") === undefined && m.has("k2") === false, "nothing survives a clear");
+m.set("after", 1);
+assert(m.get("after") === 1 && m.size === 1, "the map is usable after a clear");
+
+// A Set is the same table with the value as its own key.
+const s = new Set();
+for (let i = 0; i < 5000; i++) { s.add(i % 1000); }
+assert(s.size === 1000, "a set dedupes");
+assert(s.has(999) === true && s.has(1000) === false, "membership");
+assert(s.delete(999) === true && s.has(999) === false && s.size === 999, "set delete");
+s.clear();
+assert(s.size === 0, "set clear");
+
+println("map-hash ok");

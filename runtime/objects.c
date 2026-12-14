@@ -742,14 +742,76 @@ static TMap *tmap_new(void) {
     m->cap = 0;
     m->keys = NULL;
     m->vals = NULL;
+    m->slots = NULL;
+    m->slot_cap = 0;
     return m;
 }
 
-static int tmap_find(const TMap *m, Value key) {
-    for (uint32_t i = 0; i < m->len; i++) {
-        if (tandem_strict_eq(m->keys[i], key)) return (int)i;
+// The hash a key is filed under. It has to agree with tandem_strict_eq, so
+// numbers hash by value (-0 and 0 are one key) and strings by their bytes;
+// everything else hashes by identity, which is what strict equality compares.
+static uint64_t tmap_hash(Value v) {
+    if (is_num(v)) {
+        double d = to_double(v);
+        if (d == 0) d = 0.0;
+        uint64_t bits;
+        memcpy(&bits, &d, sizeof bits);
+        bits ^= bits >> 33;
+        bits *= 0xff51afd7ed558ccdULL;
+        bits ^= bits >> 33;
+        return bits;
     }
-    return -1;
+    if (is_str(v)) {
+        Str *s = as_str(v);
+        uint64_t h = 1469598103934665603ULL;
+        for (uint32_t i = 0; i < s->len; i++) {
+            h ^= (uint64_t)(unsigned char)s->data[i];
+            h *= 1099511628211ULL;
+        }
+        return h;
+    }
+    uint64_t h = (uint64_t)v;
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return h;
+}
+
+// Refills the index at its current size. Used after a delete shifts entries
+// down, where every position past the hole has moved by one.
+static void tmap_index_refill(TMap *m) {
+    if (!m->slots) return;
+    memset(m->slots, 0xff, sizeof(int32_t) * m->slot_cap);
+    uint32_t mask = m->slot_cap - 1;
+    for (uint32_t i = 0; i < m->len; i++) {
+        uint32_t at = (uint32_t)tmap_hash(m->keys[i]) & mask;
+        while (m->slots[at] >= 0) at = (at + 1) & mask;
+        m->slots[at] = (int32_t)i;
+    }
+}
+
+static void tmap_index_reserve(TMap *m, uint32_t want) {
+    uint32_t cap = m->slot_cap ? m->slot_cap : 8;
+    // Keep the table at or below two thirds full, so a probe always reaches an
+    // empty slot and a lookup that misses terminates.
+    while ((uint64_t)want * 3 > (uint64_t)cap * 2) cap *= 2;
+    if (cap == m->slot_cap) return;
+    m->slots = (int32_t *)tandem_alloc(sizeof(int32_t) * cap);
+    memset(m->slots, 0xff, sizeof(int32_t) * cap);
+    m->slot_cap = cap;
+    tmap_index_refill(m);
+}
+
+static int tmap_find(const TMap *m, Value key) {
+    if (!m->slots) return -1;
+    uint32_t mask = m->slot_cap - 1;
+    uint32_t at = (uint32_t)tmap_hash(key) & mask;
+    for (;;) {
+        int32_t pos = m->slots[at];
+        if (pos < 0) return -1;
+        if (tandem_strict_eq(m->keys[pos], key)) return (int)pos;
+        at = (at + 1) & mask;
+    }
 }
 
 static void tmap_reserve(TMap *m, uint32_t want) {
@@ -774,6 +836,11 @@ static void tmap_put(TMap *m, Value key, Value val) {
         return;
     }
     tmap_reserve(m, m->len + 1);
+    tmap_index_reserve(m, m->len + 1);
+    uint32_t mask = m->slot_cap - 1;
+    uint32_t slot = (uint32_t)tmap_hash(key) & mask;
+    while (m->slots[slot] >= 0) slot = (slot + 1) & mask;
+    m->slots[slot] = (int32_t)m->len;
     m->keys[m->len] = key;
     m->vals[m->len] = val;
     m->len++;
@@ -787,6 +854,7 @@ static bool tmap_delete(TMap *m, Value key) {
         m->vals[i] = m->vals[i + 1];
     }
     m->len--;
+    tmap_index_refill(m);
     return true;
 }
 
@@ -862,6 +930,7 @@ NATIVE(map_clear) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     TMap *m = map_store(self);
     m->len = 0;
+    tmap_index_refill(m);
     return V_UNDEF;
 }
 
@@ -930,7 +999,9 @@ NATIVE(set_delete) {
 
 NATIVE(set_clear) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    map_store(self)->len = 0;
+    TMap *m = map_store(self);
+    m->len = 0;
+    tmap_index_refill(m);
     return V_UNDEF;
 }
 
