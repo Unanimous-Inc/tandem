@@ -301,6 +301,14 @@ static void emit_here(FnEmitter *f, int line, int col) {
     emit(f, "store i32 %d, ptr @tandem_here_col, align 4", col);
 }
 
+// The span of the call about to be emitted. Evaluating a call's arguments can
+// run another tandem function, whose statements overwrite the live location;
+// a builtin that panics has no span of its own, so without this it reports the
+// callee's last statement instead of the line the call is written on.
+static void emit_call_here(FnEmitter *f, int line, int col) {
+    emit_here(f, line, col);
+}
+
 // Where a pending exception goes: the innermost catch in this function, or
 // the function's unwind block (a plain return).
 static const char *exception_target(FnEmitter *f) {
@@ -1936,6 +1944,7 @@ static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char
         emit(f, "store i64 %s, ptr %s, align 8", vals[i], slot);
     }
     int argc = args->len < 6 ? args->len : 6;
+    emit_call_here(f, line, col);
 
     int site = g->ncallSites++;
     add_global(g, str_fmt("@ic%d_cls", site), "i64", "global", "0");
@@ -2382,6 +2391,7 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
                 buf_printf(&joined, "i64 %s", vals[i]);
             }
             char *v = tmp(f);
+            emit_call_here(f, e->line, e->col);
             emit(f, "%s = call i64 @%s(i32 %d, i64 %s, i32 %d, %s)", v, name,
                  e->as.call.methodId, recv, args->len, joined.data);
             free(joined.data);
@@ -2391,6 +2401,7 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         Argv argv = emit_argv(g, f, args);
         declare(g, "tandem_method_call", "i64 (i32, i64, i32, ptr, i32, i32)");
         char *v = tmp(f);
+        emit_call_here(f, e->line, e->col);
         emit(f, "%s = call i64 @tandem_method_call(i32 %d, i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)",
              v, e->as.call.methodId, recv, argv.argc, argv.ptr, e->line, e->col);
         Val out = {v, REP_I64};
@@ -2416,6 +2427,7 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             buf_printf(&joined, "i64 %s", vals[i]);
         }
         char *v = tmp(f);
+        emit_call_here(f, e->line, e->col);
         emit(f, "%s = call i64 @%s(i64 %s, i32 %d, %s)", v, fn_name, u64s(V_UNDEF),
              args->len, joined.data);
         free(joined.data);
@@ -2440,6 +2452,7 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             Argv argv = emit_argv(g, f, args);
             declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
             char *v = tmp(f);
+            emit_call_here(f, e->line, e->col);
             emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
                  v, box(f, recv), msg_const(g, e->as.call.callee->as.member.prop),
                  argv.argc, argv.ptr, e->line, e->col);
@@ -2488,6 +2501,7 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     Argv argv = emit_argv(g, f, args);
     declare(g, "tandem_call", "i64 (i64, i32, ptr, i32, i32)");
     char *v = tmp(f);
+    emit_call_here(f, e->line, e->col);
     emit(f, "%s = call i64 @tandem_call(i64 %s, i32 %s, ptr %s, i32 %d, i32 %d)", v,
          callee, argv.argc, argv.ptr, e->line, e->col);
     Val out = {v, REP_I64};
