@@ -47,30 +47,19 @@ static Value substr(Str *s, long start, long end) {
 }
 
 // ---- code-point helpers for the string methods ---------------------------
-// Strings are UTF-8; positions in the string methods count code points.
+// Strings are UTF-8; positions in the string methods count code points. These
+// delegate to the runtime's two lookups so that a method and a subscript agree
+// on the answer and share its ASCII shortcut and its forward-seek cache: the
+// walk here used to start at byte zero on every call, which made a slice per
+// character of a string quadratic.
 
-static double cp_length(Str *s) {
-    double n = 0;
-    for (size_t i = 0; i < s->len; n++) tandem_utf8_next(s->data, s->len, &i);
-    return n;
-}
+static double cp_length(Str *s) { return tandem_str_cp_len(s); }
 
 static size_t byte_of_cp(Str *s, double index) {
-    if (index <= 0) return 0;
-    size_t want = (size_t)index, n = 0, i = 0;
-    while (i < s->len && n < want) {
-        tandem_utf8_next(s->data, s->len, &i);
-        n++;
-    }
-    return i;
+    return tandem_str_byte_index(s, index);
 }
 
-static double cp_of_byte(Str *s, size_t at) {
-    double n = 0;
-    for (size_t i = 0; i < at && i < s->len; n++)
-        tandem_utf8_next(s->data, s->len, &i);
-    return n;
-}
+static double cp_of_byte(Str *s, size_t at) { return tandem_str_cp_index(s, at); }
 
 // Calls a callback, skipping the general dispatch when it is an ordinary
 // Tandem function. The higher-order array methods call back once per element,

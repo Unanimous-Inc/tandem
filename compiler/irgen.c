@@ -38,6 +38,9 @@
 #define OFF_ARR_CAP 12
 #define OFF_ARR_DATA 16
 #define OFF_STR_LEN 8
+#define OFF_STR_CAP 12
+// The top bit of Str's capacity word: every byte of this string is ASCII.
+#define STR_ASCII_BIT 0x40000000u
 // Str's header up to and including the seek cache; the bytes start here.
 // Kept in step with runtime/tandem.h by hand, and checked at start-up by the
 // runtime's check_layout.
@@ -2051,11 +2054,142 @@ static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char
     return out;
 }
 
+static bool expr_cannot_panic(Node *e);
+static bool stmt_cannot_panic(Node *st);
+
+static bool is_num_node(Node *n) {
+    return n && (n->kind == N_NUM || (n->t && n->t->k == TY_NUMBER));
+}
+
+static bool is_bool_node(Node *n) {
+    return n && (n->kind == N_BOOL || (n->t && n->t->k == TY_BOOLEAN));
+}
+
+// Whether the code generated for this expression can panic. Arithmetic on two
+// numbers and a subscript into a known array cannot; a call, a conversion, a
+// property lookup and anything not proven here can, so they keep their span.
+static bool expr_cannot_panic(Node *e) {
+    if (!e) return true;
+    switch (e->kind) {
+        case N_NUM:
+        case N_STR:
+        case N_BOOL:
+        case N_NULL:
+        case N_UNDEF:
+        case N_THIS:
+            return true;
+        case N_NAME:
+            // A module binding is read through the namespace object, which can
+            // panic; a local is a slot.
+            return !(e->as.name.sym && e->as.name.sym->needsGlobal);
+        case N_INDEX: {
+            if (e->as.index.optional || !e->as.index.object->t) return false;
+            TyKind k = e->as.index.object->t->k;
+            if (k != TY_ARRAY && k != TY_TUPLE) return false;
+            if (!is_num_node(e->as.index.index)) return false;
+            return expr_cannot_panic(e->as.index.object) &&
+                   expr_cannot_panic(e->as.index.index);
+        }
+        case N_BINARY: {
+            BinOp op = e->as.binary.op;
+            if (op == OP_AND || op == OP_OR || op == OP_NULLISH || op == OP_IN ||
+                op == OP_ASSIGN)
+                return false;
+            bool cmp = op >= OP_LT && op <= OP_SNE;
+            if (!is_num_node(e->as.binary.left) || !is_num_node(e->as.binary.right)) {
+                bool both_bool = cmp && op != OP_LT && op != OP_GT && op != OP_LE &&
+                                 op != OP_GE && is_bool_node(e->as.binary.left) &&
+                                 is_bool_node(e->as.binary.right);
+                if (!both_bool) return false;
+            }
+            return expr_cannot_panic(e->as.binary.left) &&
+                   expr_cannot_panic(e->as.binary.right);
+        }
+        case N_UNARY: {
+            if (e->as.unary.op != OP_NEG && e->as.unary.op != OP_NOT &&
+                e->as.unary.op != OP_BNOT)
+                return false;
+            return is_num_node(e->as.unary.arg) && expr_cannot_panic(e->as.unary.arg);
+        }
+        case N_POSTFIX: {
+            if (e->as.postfix.arg->kind != N_NAME) return false;
+            Sym *sym = e->as.postfix.arg->as.name.sym;
+            return sym && !sym->needsGlobal && is_num_node(e->as.postfix.arg);
+        }
+        case N_TERNARY: {
+            if (!is_bool_node(e->as.ternary.cond)) return false;
+            return expr_cannot_panic(e->as.ternary.cond) &&
+                   expr_cannot_panic(e->as.ternary.then) &&
+                   expr_cannot_panic(e->as.ternary.els);
+        }
+        case N_ASSIGN: {
+            if (!expr_cannot_panic(e->as.assign.value)) return false;
+            Node *t = e->as.assign.target;
+            if (t->kind == N_NAME) {
+                Sym *sym = t->as.name.sym;
+                return sym && !sym->needsGlobal;
+            }
+            if (t->kind == N_INDEX && !t->as.index.optional && t->as.index.object->t) {
+                TyKind k = t->as.index.object->t->k;
+                return (k == TY_ARRAY || k == TY_TUPLE) && is_num_node(t->as.index.index) &&
+                       expr_cannot_panic(t->as.index.object) &&
+                       expr_cannot_panic(t->as.index.index);
+            }
+            return false;
+        }
+        default:
+            return false;
+    }
+}
+
+static bool stmt_cannot_panic(Node *st) {
+    if (!st) return true;
+    switch (st->kind) {
+        case N_EMPTY:
+        case N_BREAK:
+        case N_CONTINUE:
+            return true;
+        case N_EXPR_STMT:
+            return expr_cannot_panic(st->as.exprStmt.expr);
+        case N_DECL:
+            return !(st->as.decl.sym && st->as.decl.sym->needsGlobal) &&
+                   expr_cannot_panic(st->as.decl.init);
+        case N_RETURN:
+            return expr_cannot_panic(st->as.ret.arg);
+        case N_BLOCK: {
+            for (int i = 0; i < st->as.block.items.len; i++)
+                if (!stmt_cannot_panic(st->as.block.items.data[i])) return false;
+            return true;
+        }
+        case N_IF:
+            return expr_cannot_panic(st->as.ifs.cond) &&
+                   stmt_cannot_panic(st->as.ifs.then) &&
+                   stmt_cannot_panic(st->as.ifs.els);
+        case N_WHILE:
+            return expr_cannot_panic(st->as.whileLoop.cond) &&
+                   stmt_cannot_panic(st->as.whileLoop.body);
+        case N_DO_WHILE:
+            return expr_cannot_panic(st->as.doWhile.cond) &&
+                   stmt_cannot_panic(st->as.doWhile.body);
+        case N_FOR:
+            return stmt_cannot_panic(st->as.forLoop.init) &&
+                   expr_cannot_panic(st->as.forLoop.cond) &&
+                   expr_cannot_panic(st->as.forLoop.update) &&
+                   stmt_cannot_panic(st->as.forLoop.body);
+        default:
+            return false;
+    }
+}
+
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
     DEPTH_GUARD(st->line, st->col);
     // emit_stmt_inner ignores statements after a terminator; the span store
-    // has to be skipped with them or it would land in a closed block.
-    if (!f->terminated) emit_here(f, st->line, st->col);
+    // has to be skipped with them or it would land in a closed block. A
+    // statement that cannot panic does not need a span: the store is a write
+    // to memory the optimiser cannot see through, and in a hot loop it pins
+    // every load around it, which is what keeps a table-filling loop from
+    // being hoisted the way C's is.
+    if (!f->terminated && !stmt_cannot_panic(st)) emit_here(f, st->line, st->col);
     emit_stmt_inner(g, f, st);
     DEPTH_LEAVE();
 }
@@ -2591,6 +2725,77 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     return out;
 }
 
+// `a[i] = v` where `a` is a known array: the same domain guard the read uses,
+// with the general entry point kept as the slow path for a negative index, a
+// fractional index, an index past the end (which panics, as #39 made it) or a
+// receiver whose static type lies. A store used to go through the general
+// index-assign entry point on every iteration, which is the other half of a
+// table-filling loop's cost.
+//
+// The domain test runs on the doubles and the conversion comes after it. That
+// order is not a detail: fptosi of a double outside the integer range is poison,
+// so an edit that converts first turns `a[1e300] = v` into a latent wrong-memory
+// write instead of a range panic. `0 <= index < length` needs no conversion, is
+// false for NaN and infinity, and only a value that passed it is converted.
+static void emit_array_store(IRGen *g, FnEmitter *f, const char *boxed, Val index_val,
+                             Val value, Ty *idx_ty, int line, int col) {
+    char *index = unbox(g, f, index_val, idx_ty, line, col);
+
+    char *arr = as_ptr(f, boxed);
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+    char *len_d = tmp(f);
+    emit(f, "%s = uitofp i32 %s to double", len_d, len);
+    char *non_negative = tmp(f);
+    emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
+    char *below = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
+    char *in_domain = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+
+    char *whole = label(f, "storewhole");
+    char *inside = label(f, "storeinbounds");
+    char *slow = label(f, "storeslow");
+    char *done = label(f, "storedone");
+    cond_br(f, in_domain, whole, slow);
+
+    label_line(f, whole);
+    char *i = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", i, index);
+    char *as_double = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", as_double, i);
+    char *exact = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
+    cond_br(f, exact, inside, slow);
+
+    label_line(f, inside);
+    char *data_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+    emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+    br(f, done);
+
+    label_line(f, slow);
+    declare(g, "tandem_index_set", "void (i64, i64, i64, i32, i32)");
+    emit(f, "call void @tandem_index_set(i64 %s, i64 %s, i64 %s, i32 %d, i32 %d)",
+         boxed, box(f, index_val), box(f, value), line, col);
+    br(f, done);
+    label_line(f, done);
+}
+
+// Whether `e` is `s[i]` on a string, the shape whose result is a one-character
+// string only for the caller to throw it away in a comparison.
+static bool is_string_index(Node *e) {
+    return e->kind == N_INDEX && !e->as.index.optional && e->as.index.object->t &&
+           e->as.index.object->t->k == TY_STRING && e->as.index.index->t &&
+           e->as.index.index->t->k == TY_NUMBER;
+}
+
 static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
     Val obj_val = emit_expr(g, f, e->as.member.object);
     char *obj = box(f, obj_val);
@@ -2700,6 +2905,12 @@ static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line
     if (target->kind == N_INDEX) {
         Val obj_val = emit_expr(g, f, target->as.index.object);
         Val idx_val = emit_expr(g, f, target->as.index.index);
+        Ty *obj_ty = target->as.index.object->t ? target->as.index.object->t : T_unknown;
+        Ty *idx_ty = target->as.index.index->t ? target->as.index.index->t : T_unknown;
+        if ((obj_ty->k == TY_ARRAY || obj_ty->k == TY_TUPLE) && idx_ty->k == TY_NUMBER) {
+            emit_array_store(g, f, box(f, obj_val), idx_val, value, idx_ty, line, col);
+            return;
+        }
         declare(g, "tandem_index_set", "void (i64, i64, i64, i32, i32)");
         // The location is the indexing expression itself, matching the read
         // path, so a range panic names the access and not the assignment.
@@ -3012,8 +3223,122 @@ static char *emit_mod(IRGen *g, FnEmitter *f, char *a, char *b, char **def_label
     return phi;
 }
 
+// `a[i] === b[j]` where both operands are strings, as one comparison of two
+// bytes. The general case is a call; the ASCII case, which is every text
+// workload this is meant to be fast at, is a load and an integer compare with
+// no call at all. A call in the loop body also stops the optimiser hoisting the
+// array headers, which is what keeps this out of C's league otherwise.
+static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b,
+                              char *bi) {
+    char *sa = as_ptr(f, a);
+    char *sb = as_ptr(f, b);
+    // The code point index has to be an integer inside the string, and both
+    // strings have to be known ASCII: then the code-point index is the byte
+    // offset. Anything else takes the runtime call.
+    //
+    // The domain tests run on the doubles and the conversion comes after them:
+    // fptosi of a double outside the integer range is poison, so converting
+    // first would make `a[1e300] === b[0]` a latent wrong read rather than a
+    // comparison that falls to the runtime.
+    char *ok[8];
+    int nok = 0;
+    char *idx[2];
+    char *str[2];
+    idx[0] = ai;
+    idx[1] = bi;
+    str[0] = sa;
+    str[1] = sb;
+    for (int k = 0; k < 2; k++) {
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, str[k], OFF_STR_LEN);
+        char *len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        char *len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        char *non_negative = tmp(f);
+        emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k], double_lit(0));
+        char *below = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", below, idx[k], len_d);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        char *cap_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, str[k], OFF_STR_CAP);
+        char *cap = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
+        char *ascii_bits = tmp(f);
+        emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII_BIT);
+        char *ascii = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", ascii, ascii_bits);
+        char *ok1 = tmp(f);
+        emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii);
+        ok[nok++] = ok1;
+    }
+    char *guard = tmp(f);
+    emit(f, "%s = and i1 %s, %s", guard, ok[0], ok[1]);
+
+    char *fast = label(f, "chareqascii");
+    char *slow = label(f, "chareqcall");
+    char *done = label(f, "chareqdone");
+    cond_br(f, guard, fast, slow);
+
+    label_line(f, fast);
+    char *eqfast = tmp(f);
+    {
+        char *da = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", da, sa, STR_HEADER_BYTES);
+        char *db = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", db, sb, STR_HEADER_BYTES);
+        char *ia = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", ia, ai);
+        char *ib = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", ib, bi);
+        char *pa = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, da, ia);
+        char *pb = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, db, ib);
+        char *ca = tmp(f);
+        emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
+        char *cb = tmp(f);
+        emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
+        emit(f, "%s = icmp eq i8 %s, %s", eqfast, ca, cb);
+    }
+    br(f, done);
+
+    label_line(f, slow);
+    declare(g, "tandem_str_char_eq", "i1 (i64, double, i64, double)");
+    char *eqslow = tmp(f);
+    emit(f, "%s = call i1 @tandem_str_char_eq(i64 %s, double %s, i64 %s, double %s)",
+         eqslow, a, ai, b, bi);
+    br(f, done);
+
+    label_line(f, done);
+    char *eq = tmp(f);
+    emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ]", eq, eqfast, fast, eqslow, slow);
+    return eq;
+}
+
 static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right,
                        int line, int col) {
+    // `a[i] === b[j]` on strings compares two code points. Emitting that
+    // directly removes two one-character results and a string comparison from
+    // every iteration of an edit-distance or matching loop.
+    if ((op == OP_EQ || op == OP_SEQ || op == OP_NE || op == OP_SNE) &&
+        is_string_index(left) && is_string_index(right)) {
+        char *a = box(f, emit_expr(g, f, left->as.index.object));
+        char *ai = unbox(g, f, emit_expr(g, f, left->as.index.index),
+                         left->as.index.index->t, left->line, left->col);
+        char *b = box(f, emit_expr(g, f, right->as.index.object));
+        char *bi = unbox(g, f, emit_expr(g, f, right->as.index.index),
+                         right->as.index.index->t, right->line, right->col);
+        char *eq = emit_str_char_eq(g, f, a, ai, b, bi);
+        bool neg = op == OP_NE || op == OP_SNE;
+        char *out = tmp(f);
+        emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, eq,
+             u64s(neg ? V_FALSE : V_TRUE), u64s(neg ? V_TRUE : V_FALSE));
+        Val v = {out, REP_I64};
+        return v;
+    }
+
     Val lv = emit_expr(g, f, left);
     Val rv = emit_expr(g, f, right);
     Ty *lt = left->t ? left->t : T_unknown;
