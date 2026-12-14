@@ -1,0 +1,10 @@
+// An optional field's annotation still rejects a value of the wrong type; it
+// only widens the field to accept undefined.
+//! expect: field 'score' of class 'Person' expects
+
+class Person {
+  score?: number;
+}
+
+const p = new Person();
+p.score = "high";

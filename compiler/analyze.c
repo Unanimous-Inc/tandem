@@ -1492,6 +1492,16 @@ static Member member_of(MemKind kind, ClassDecl *owner, int index, FnNode *fn,
     return m;
 }
 
+// What a field's slot holds. An optional field (`x?: T`) is one that anything
+// may leave unwritten, so it reads as T | undefined: the slot itself always
+// exists, holding undefined until a write puts a value there.
+static Ty *field_ty(const ClassField *f) {
+    Ty *t = f->ann ? ann_to_ty(f->ann) : T_unknown;
+    if (!f->optional) return t;
+    Ty *options[2] = {t, T_undefined};
+    return ty_union(options, 2);
+}
+
 // Find a member of `c` or one of its bases. A read prefers a getter, a write
 // a setter; a property with only the other accessor reports that accessor so
 // the caller can explain the problem.
@@ -2951,13 +2961,15 @@ static Node *analyze_member(Analyzer *A, Node *e) {
             case MEM_FIELD:
                 if (!is_static && m.field && m.field->overridden) {
                     e->as.member.memberKind = MK_DYNAMIC;
-                    e->t = subst_member(ot, m.owner, m.ann ? ann_to_ty(m.ann) : T_unknown);
+                    e->t = subst_member(ot, m.owner,
+                                        m.field ? field_ty(m.field) : T_unknown);
                     return e;
                 }
                 e->as.member.memberKind = is_static ? MK_STATIC_FIELD : MK_FIELD;
                 e->as.member.fieldIndex = m.index;
                 e->as.member.owner = m.owner;
-                e->t = subst_member(ot, m.owner, m.ann ? ann_to_ty(m.ann) : T_unknown);
+                e->t = subst_member(ot, m.owner,
+                                    m.field ? field_ty(m.field) : T_unknown);
                 return e;
             case MEM_METHOD:
                 analyze_fn(A, m.fn);
@@ -3692,16 +3704,28 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
             case MEM_FIELD:
                 if (!is_static && m.field && m.field->overridden) {
                     target->as.member.memberKind = MK_DYNAMIC;
-                    target->t = subst_member(ot, m.owner, m.ann ? ann_to_ty(m.ann) : T_unknown);
+                    target->t = subst_member(ot, m.owner,
+                                             m.field ? field_ty(m.field) : T_unknown);
                     ann = m.ann;
+                    if (m.field && m.field->optional) {
+                        ann = NULL;
+                        wantTy = target->t;
+                    }
                     break;
                 }
                 target->as.member.memberKind = is_static ? MK_STATIC_FIELD : MK_FIELD;
                 target->as.member.fieldIndex = m.index;
                 target->as.member.owner = m.owner;
-                target->t = subst_member(ot, m.owner, m.ann ? ann_to_ty(m.ann) : T_unknown);
+                target->t = subst_member(ot, m.owner,
+                                         m.field ? field_ty(m.field) : T_unknown);
                 ann = m.ann;
                 what = str_fmt("field '%s' of class '%s'", prop, m.owner->name);
+                // An optional field also accepts undefined, which the plain
+                // annotation cannot express: check against the union instead.
+                if (m.field && m.field->optional) {
+                    ann = NULL;
+                    wantTy = target->t;
+                }
                 break;
             case MEM_SETTER:
                 analyze_fn(A, m.fn);
