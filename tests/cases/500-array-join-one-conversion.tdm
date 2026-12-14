@@ -1,0 +1,28 @@
+// Array#toString converts each element exactly once, so a toString with a side
+// effect runs once per element, and a join cut off by the depth bound leaves a
+// marker instead of vanishing. A cycle still contributes nothing.
+//! stdout: ^a,b,c 3 1, \[\.\.\.\]$
+
+class Tag {
+  label: string;
+  calls: number = 0;
+  constructor(label: string) {
+    this.label = label;
+  }
+  toString(): string {
+    this.calls += 1;
+    return this.label;
+  }
+}
+
+const tags = [new Tag("a"), new Tag("b"), new Tag("c")];
+const text = String(tags);
+const calls = tags[0].calls + tags[1].calls + tags[2].calls;
+
+const cyclic: any[] = [1];
+cyclic.push(cyclic);
+
+let deep: any = ["leaf"];
+for (let i = 0; i < 300; i++) deep = [deep];
+
+println(text + " " + String(calls) + " " + String(cyclic) + " " + String(deep));

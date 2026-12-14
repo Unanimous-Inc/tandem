@@ -713,25 +713,35 @@ Value tandem_str_from_value(Value v) {
         switch (o->tag) {
             case T_ARR: {
                 Arr *a = (Arr *)o;
-                // A join that comes back to an array it is already inside
-                // contributes nothing for that element, the way a cyclic
-                // Array#toString does.
-                if (!format_path_push(o)) return tandem_str_new("", 0);
-                size_t total = 0;
-                for (uint32_t i = 0; i < a->len; i++) {
-                    Value e = a->data[i];
-                    Value s = is_str(e) ? e : tandem_str_from_value(e);
-                    total += (size_t)as_str(s)->len + 1;
+                if (!format_path_push(o)) {
+                    // A join that comes back to an array it is already inside
+                    // contributes nothing, the way a cyclic Array#toString does.
+                    // One cut off by the depth bound says that it was cut.
+                    if (format_path_has(o)) return tandem_str_new("", 0);
+                    return tandem_str_new("[...]", 5);
                 }
-                char *buf = (char *)tandem_alloc(total + 1);
+                // One pass into a plain byte buffer: each element is converted
+                // once and copied out before the next conversion allocates, so
+                // no converted string has to outlive an allocation and a
+                // toString with a side effect still runs once per element.
+                size_t cap = a->len ? (size_t)a->len * 8 + 1 : 8;
+                char *buf = (char *)tandem_alloc(cap);
                 size_t at = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
-                    if (i) buf[at++] = ',';
                     Value e = a->data[i];
-                    Value s = is_str(e) ? e : tandem_str_from_value(e);
-                    Str *str = as_str(s);
-                    memcpy(buf + at, str->data, str->len);
-                    at += str->len;
+                    Str *part = as_str(is_str(e) ? e : tandem_str_from_value(e));
+                    size_t need = at + (size_t)part->len + 2;
+                    if (need > cap) {
+                        size_t grown = cap;
+                        while (grown < need) grown *= 2;
+                        char *bigger = (char *)tandem_alloc(grown);
+                        memcpy(bigger, buf, at);
+                        buf = bigger;
+                        cap = grown;
+                    }
+                    if (i) buf[at++] = ',';
+                    memcpy(buf + at, part->data, part->len);
+                    at += part->len;
                 }
                 buf[at] = 0;
                 format_path_pop();
