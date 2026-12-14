@@ -27,6 +27,7 @@
 #ifndef TANDEM_H
 #define TANDEM_H
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stddef.h>
 // The layouts and flags the compiler and the runtime must agree on.
@@ -136,7 +137,12 @@ typedef struct {
     // a forward walk over a string is linear overall rather than quadratic. It
     // lives here rather than in a global so that it dies with the object and
     // can never be reused by a different string at the same address.
-    uint64_t seek; // 16
+    //
+    // Two workers indexing the same string would both write it, and a plain
+    // 64-bit store from two threads is a data race even when the value stays
+    // consistent; the accesses are relaxed atomics for that reason. The width
+    // and the offset are the ones the compiler's literal encoding uses.
+    _Atomic uint64_t seek; // 16
     // The code-point count, which is what `length` returns and what every
     // index means. Counting it walks the whole string, so it is cached here:
     // without this, the loop condition `i < s.length` re-walked a non-ASCII
