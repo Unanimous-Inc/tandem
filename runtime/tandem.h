@@ -479,6 +479,7 @@ bool tandem_gzip_deflate(const unsigned char *in, size_t len,
 
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
+void tandem_array_reserve(Value arr, size_t want);
 void tandem_array_push(Value arr, Value v);
 void tandem_array_reserve(Value arr, size_t want);
 Value tandem_array_get(Value arr, double index);
@@ -816,6 +817,7 @@ bool tandem_loose_eq(Value a, Value b);
 // promises (implemented in coro.c)
 Value tandem_promise_delay(double ms);
 Value tandem_promise_all(Value arr);
+Value tandem_promise_finally(Value p, Value fn);
 Value tandem_promise_all_settled(Value arr);
 Value tandem_promise_race(Value arr);
 Value tandem_promise_race_pair(Value a, Value b);
