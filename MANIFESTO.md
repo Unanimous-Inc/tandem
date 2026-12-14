@@ -1142,7 +1142,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-246 cases, each a program — one for every `tests/cases/*.tdm`. The support
+249 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1180,8 +1180,10 @@ cycle handling and getter-driven array methods, 225-226 cover `for...in` keys,
 227-229 cover `Math` constants, `parseInt` and `Array.from`, 230-234 cover the
 source location reported for an uncaught exception or a panic, 235-238 cover
 gzip compression, a gzip response, corrupt input and HEAD framing, 240-241
-cover optional class fields, 242-244 cover the stack-overflow diagnostic, and
-246-248 cover the source location a failed assertion reports.
+cover optional class fields, 242-244 cover the stack-overflow diagnostic,
+246-248 cover the source location a failed assertion reports, and 249-251 cover
+a host call's output that outgrows its capture and the failure a capture or a
+host call reports.
 
 Support modules live under `tests/cases/lib/` (geometry, units, cycle-a/b,
 reexport-a/b) along with a localhost TLS certificate pair, so import cycles,
