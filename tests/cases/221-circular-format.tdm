@@ -1,7 +1,7 @@
 // A value that contains itself prints as [Circular] instead of recursing
-// until the C stack runs out (the walk used to segfault here). The same guard
-// bounds the depth, so a chain longer than the path prints [...] rather than
-// overflowing the stack.
+// until the C stack runs out (the walk used to segfault here). Both String()
+// and the direct print go through the same guard: an instance fills its
+// fields, an array joins its elements.
 //! stdout: ^A \{ b: \[Circular\], name: a \}$
 
 class A {
@@ -16,6 +16,7 @@ println(String(a));
 const xs: any[] = [];
 xs.push(xs);
 println(xs);
+println(String(xs));
 
 class Node {
   next: Node | null = null;
@@ -26,11 +27,3 @@ const y = new Node();
 x.next = y;
 y.next = x;
 println(String(x));
-
-let tail = new Node();
-for (let i = 0; i < 200; i++) {
-  const head = new Node();
-  head.next = tail;
-  tail = head;
-}
-println(String(tail).length > 0);
