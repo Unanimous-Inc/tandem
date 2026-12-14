@@ -6,6 +6,7 @@
 //   tandem asm   <file.tdm>          print the generated assembly
 //   tandem fmt   <file-or-dir>...    rewrite sources into the canonical layout
 //   tandem check <file.tdm>          typecheck only; writes nothing
+//   tandem lint  <file-or-dir>...    warn about suspicious code
 
 #include "ast.h"
 
@@ -15,6 +16,7 @@ int emit_assembly(const char *path, const char *opt, Buf *out);
 int run_source(const char *path, const char *opt, bool keep, bool debug);
 int fmt_command(int argc, char **argv);
 int check_source(const char *path);
+int lint_command(int argc, char **argv);
 
 static const char *USAGE =
     "Usage: tandem <command> [options] <file.tdm>\n"
@@ -26,6 +28,7 @@ static const char *USAGE =
     "  asm      print the assembly clang would produce\n"
     "  fmt      rewrite sources into the canonical layout (see `tandem fmt -h`)\n"
     "  check    typecheck only: report diagnostics, write nothing, link nothing\n"
+    "  lint     warnings for unused or unreachable code (see `tandem lint -h`)\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
@@ -101,6 +104,17 @@ static void report_error(void) {
 int main(int argc, char **argv) {
     // `fmt` and `lint` take a list of paths rather than one file, so they
     // dispatch before the single-file option parser below.
+    if (argc > 1 && strcmp(argv[1], "lint") == 0) {
+        ErrFrame top;
+        if (ERR_TRY(top)) {
+            ERR_END(top);
+            report_error();
+            return 2;
+        }
+        int status = lint_command(argc - 2, argv + 2);
+        ERR_END(top);
+        return status;
+    }
     if (argc > 1 && strcmp(argv[1], "fmt") == 0) {
         ErrFrame top;
         if (ERR_TRY(top)) {

@@ -202,6 +202,95 @@ TDM
     fi
 fi
 
+# ----------------------------------------------------------------- linter
+
+if wanted lint; then
+    if ! has_command lint; then
+        skip_group lint "no lint command"
+    else
+        mkdir -p "$work/lint"
+        cat >"$work/lint/issues.tdm" <<'TDM'
+fn unused_helper(): number {
+  return 1;
+}
+
+fn work(scale: number): number {
+  const doubled = scale * 2;
+  let neverRead = 3;
+  let target = 1;
+  target = target;
+  try {
+    throw "boom";
+  } catch (e) {
+  }
+  return doubled;
+  println("after return");
+}
+
+fn shadow(scale: number): number {
+  const scale2 = 1;
+  for (let i = 0; i < 1; i++) {
+    const scale = 2;
+    return scale;
+  }
+  return scale;
+}
+
+const used = work(2);
+const shadowed = shadow(2);
+println(used + shadowed);
+TDM
+        "$tandem" lint "$work/lint/issues.tdm" >"$work/lint/out.txt" 2>"$work/lint/err.txt"
+        lint_status=$?
+        if [ "$lint_status" != 0 ]; then
+            bad lint-status "warnings alone changed the exit status ($lint_status)"
+        else
+            ok lint-warns
+        fi
+        for code in unused-binding unreachable-code self-assignment empty-catch shadowed-name; do
+            if grep -q -- "\[$code\]" "$work/lint/err.txt"; then
+                ok "lint-$code"
+            else
+                bad "lint-$code" "not reported: $(tr '\n' '|' <"$work/lint/err.txt")"
+            fi
+        done
+        if grep -q "neverRead" "$work/lint/err.txt"; then
+            ok lint-names-the-binding
+        else
+            bad lint-names-the-binding "the warning does not name the binding"
+        fi
+        if "$tandem" lint --deny "$work/lint/issues.tdm" >/dev/null 2>&1; then
+            bad lint-deny "--deny exited 0 with warnings present"
+        else
+            ok lint-deny
+        fi
+
+        # A file with none of these problems stays quiet.
+        cat >"$work/lint/clean.tdm" <<'TDM'
+fn scale(x: number, k: number): number {
+  const out = x * k;
+  return out;
+}
+const value = scale(2, 3);
+assert(value === 6);
+TDM
+        if "$tandem" lint --deny "$work/lint/clean.tdm" >"$work/lint/clean.out" 2>"$work/lint/clean.err" &&
+            [ ! -s "$work/lint/clean.err" ]; then
+            ok lint-clean
+        else
+            bad lint-clean "$(tr '\n' '|' <"$work/lint/clean.err")"
+        fi
+
+        # Directories are walked, in sorted order.
+        if "$tandem" lint "$work/lint" 2>&1 | grep -q "issues.tdm"; then
+            ok lint-directory
+        else
+            bad lint-directory "a directory argument found nothing"
+        fi
+    fi
+fi
+
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
