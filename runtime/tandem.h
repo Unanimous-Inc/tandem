@@ -991,11 +991,21 @@ extern Value tandem_exception_value;
 extern int tandem_here_line;
 extern int tandem_here_col;
 extern const char *tandem_here_file;
+// The span captured when the pending exception was raised. Statements that run
+// while it unwinds (a finally body, a defer) move the live location, so an
+// uncaught exception reports this span instead.
+extern int tandem_exc_line;
+extern int tandem_exc_col;
+extern const char *tandem_exc_file;
 // The compiler's diagnostic prefix: "<file>:<line>:<col>: ", or "<file>: "
 // when the statement has no span. A NULL file reads as "tandem".
 void tandem_where(FILE *to, int line, int col);
+// The same prefix for a pending exception: its throw site, or the statement in
+// flight when nothing recorded one.
+void tandem_where_exception(FILE *to);
 
 void tandem_throw(Value v);
+void tandem_rethrow(Value v);
 Value tandem_exception_take(void);
 void tandem_uncaught(void) __attribute__((noreturn));
 

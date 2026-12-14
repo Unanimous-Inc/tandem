@@ -286,6 +286,12 @@ static void declare_location_globals(IRGen *g) {
     add_global(g, "@tandem_here_line", "i32", "global", "0");
     add_global(g, "@tandem_here_col", "i32", "global", "0");
     add_global(g, "@tandem_here_file", "ptr", "global", "null");
+    // The span captured when the pending exception was raised. Statements run
+    // while it unwinds (a finally body, a defer) overwrite the live location,
+    // so the report reads these instead.
+    add_global(g, "@tandem_exc_line", "i32", "global", "0");
+    add_global(g, "@tandem_exc_col", "i32", "global", "0");
+    add_global(g, "@tandem_exc_file", "ptr", "global", "null");
 }
 
 // Records the span of a statement before it runs.
@@ -1871,6 +1877,14 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
         }
         case N_THROW: {
             Val v = emit_expr(g, f, st->as.throwStmt.arg);
+            // The report of an uncaught throw happens after the unwind, which
+            // runs finally and defer bodies that move the live location: keep
+            // the throw's own span here.
+            emit(f, "store i32 %d, ptr @tandem_exc_line, align 4", st->line);
+            emit(f, "store i32 %d, ptr @tandem_exc_col, align 4", st->col);
+            if (st->mod && st->mod->path)
+                emit(f, "store ptr @%s, ptr @tandem_exc_file, align 8",
+                     msg_const(g, st->mod->path));
             emit(f, "store i64 %s, ptr @tandem_exception_value, align 8", box(f, v));
             emit(f, "store i32 1, ptr @tandem_exception_flag, align 4");
             emit_unwind(g, f);

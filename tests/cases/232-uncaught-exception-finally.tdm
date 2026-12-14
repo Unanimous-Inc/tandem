@@ -1,0 +1,9 @@
+//! expect: 232-uncaught-exception-finally\.tdm:6:3: Uncaught exception: 'boom'
+// A finally body runs while the exception unwinds and moves the live location;
+// the report must still name the throw. On the previous revision this named
+// the println below instead (line 8).
+try {
+  throw "boom";
+} finally {
+  println("cleanup");
+}
