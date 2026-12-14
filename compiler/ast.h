@@ -914,6 +914,9 @@ typedef enum {
     TOK_TPL_EXPR_END,
     TOK_TPL_END,
     TOK_REGEX,
+    // Emitted only by lex_format(): a // or /* */ comment, kept so a
+    // formatter can print it back where it was. The parser never sees one.
+    TOK_COMMENT,
     TOK_EOF,
 } TokType;
 
@@ -924,11 +927,20 @@ typedef struct {
     size_t len;
     int line;
     int col;
+    // Byte range of the literal in the source, for strings, regular
+    // expressions, template literals and comments. `text` holds their decoded
+    // value, which is not always what was written (`"\x41"` decodes to `A`),
+    // so anything that prints source back has to copy these bytes instead.
+    size_t off;
+    size_t end;
 } Token;
 
 VEC_DECL(TokenVec, Token);
 
 void lex(const char *source, const char *file, TokenVec *out);
+// The same tokenizer, keeping comments as TOK_COMMENT tokens and recording the
+// byte range of every literal. Used by `tandem fmt`.
+void lex_format(const char *source, const char *file, TokenVec *out);
 void parse_module(Module *mod, const TokenVec *tokens);
 
 Module *module_load(Program *prog, const char *path, const char *importedFrom,
