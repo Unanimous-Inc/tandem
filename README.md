@@ -194,7 +194,7 @@ while (cond) { … }
 do { … } while (cond);
 for (let i = 0; i < 10; i++) { … }
 for (const item of items) { … }      // arrays, strings and coroutines
-for (const key in object) { … }      // the object's own keys, in order
+for (const key in object) { … }      // own keys; on an instance, fields too (inherited)
 switch (n) {                        // no implicit fallthrough rules: cases
   case 0: …; break;                 // fall into the next one until `break`
   case 1:
@@ -778,10 +778,10 @@ const same = await import(name);                   // specifier from a value
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `Number`, `String`, `Boolean`, `parseInt(text, radix?)`, and the host objects
-`Math`, `JSON`, `Date`,
-`Promise`, `Object`, `Array`, `terminal`, `base64`, `gzip`, `crypto`, `memory`,
-`net` and `http`, plus the `env` object and the `argv` array. `Map` and `Set` are
-built-in classes.
+`Math`, `JSON`, `Date`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
+`gzip`, `crypto`, `memory`, `net`, `http`, `fs` and `os` -- with `ws` and `h2`
+joining them in the networking surface -- plus the `env` object and the `argv`
+array. `Map` and `Set` are built-in classes.
 
 ```tandem
 Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
