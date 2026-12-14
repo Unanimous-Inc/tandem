@@ -1,0 +1,20 @@
+// `_` may separate the digits of a number. It is not part of the value: each
+// literal below equals the same number written without separators.
+//! stdout: ^1000000 4294901760 170 1500.5 true true true$
+
+const budget = 1_000_000;
+const mask = 0xFF_FF_00_00;
+const bits = 0b1010_1010;
+const frac = 1_500.5;
+
+const parts: string[] = [
+  String(budget),
+  String(mask),
+  String(bits),
+  String(frac),
+  String(budget === 1000000),
+  String(mask === 0xFFFF0000),
+  String(bits === 0b10101010),
+];
+
+println(parts.join(" "));

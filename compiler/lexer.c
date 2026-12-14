@@ -254,6 +254,29 @@ static void lex_regex(Lexer *lx, TokenVec *out) {
     out->data[out->len - 1].end = lx->pos;
 }
 
+// A `_` inside a number must sit between two digits: `_1`, `1_` and `1__0`
+// are all rejected, and the position of the offending separator is reported.
+static void lex_separator(Lexer *lx, int digits, int base) {
+    int line = lx->line, col = lx->col;
+    int next = hex_digit(peek(lx, 1));
+    if (digits == 0 || lx->src[lx->pos - 1] == '_' || next < 0 || next >= base)
+        compile_error(line, col, "A numeric separator must sit between two digits");
+    advance(lx, 1);
+}
+
+// The token's text with the separators removed, for strtod and for the text
+// the parser sees.
+static char *number_text(const char *src, size_t len) {
+    char *out = arena_alloc(len + 1);
+    size_t n = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (src[i] == '_') continue;
+        out[n++] = src[i];
+    }
+    out[n] = '\0';
+    return out;
+}
+
 // Lexes ordinary code. With brace_depth > 0 it stops, without consuming it,
 // at the '}' that closes a template interpolation, so a template can lex its
 // embedded expressions with the normal tokenizer (nested templates, strings,
@@ -330,39 +353,54 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
 
         if (is_digit(c)) {
             size_t start = lx->pos;
-            // 0x / 0b / 0o prefixed integers.
+            uint64_t v = 0;
+            // 0x / 0b / 0o prefixed integers. `_` may separate digits.
             if (c == '0' && (peek(lx, 1) == 'x' || peek(lx, 1) == 'X' ||
                              peek(lx, 1) == 'b' || peek(lx, 1) == 'B' ||
                              peek(lx, 1) == 'o' || peek(lx, 1) == 'O')) {
                 int kind = (char)tolower(peek(lx, 1));
                 int base = kind == 'x' ? 16 : kind == 'b' ? 2 : 8;
                 advance(lx, 2);
-                uint64_t v = 0;
                 int digits = 0;
                 for (;;) {
                     int d = hex_digit(peek(lx, 0));
-                    if (d < 0 || d >= base) break;
-                    v = v * (uint64_t)base + (uint64_t)d;
-                    advance(lx, 1);
-                    digits++;
+                    if (d >= 0 && d < base) {
+                        v = v * (uint64_t)base + (uint64_t)d;
+                        advance(lx, 1);
+                        digits++;
+                        continue;
+                    }
+                    if (peek(lx, 0) != '_') break;
+                    lex_separator(lx, digits, base);
                 }
                 if (digits == 0)
                     compile_error(start_line, start_col,
                                   "Expected digits after the base prefix");
-                char *text = arena_strndup(lx->src + start, lx->pos - start);
-                push(out, TOK_NUM, text, lx->pos - start, (double)v, start_line,
+                char *text = number_text(lx->src + start, lx->pos - start);
+                push(out, TOK_NUM, text, strlen(text), (double)v, start_line,
                      start_col);
                 continue;
             }
-            while (lx->pos < lx->len && is_digit((unsigned char)lx->src[lx->pos]))
-                advance(lx, 1);
-            if (peek(lx, 0) == '.' && is_digit(peek(lx, 1))) {
-                advance(lx, 1);
-                while (lx->pos < lx->len && is_digit((unsigned char)lx->src[lx->pos]))
+            while (lx->pos < lx->len &&
+                   (is_digit((unsigned char)lx->src[lx->pos]) || lx->src[lx->pos] == '_')) {
+                if (lx->src[lx->pos] == '_')
+                    lex_separator(lx, 1, 10);
+                else
                     advance(lx, 1);
             }
-            char *text = arena_strndup(lx->src + start, lx->pos - start);
-            push(out, TOK_NUM, text, lx->pos - start, strtod(text, NULL),
+            if (peek(lx, 0) == '.' && is_digit(peek(lx, 1))) {
+                advance(lx, 1);
+                while (lx->pos < lx->len &&
+                       (is_digit((unsigned char)lx->src[lx->pos]) ||
+                        lx->src[lx->pos] == '_')) {
+                    if (lx->src[lx->pos] == '_')
+                        lex_separator(lx, 1, 10);
+                    else
+                        advance(lx, 1);
+                }
+            }
+            char *text = number_text(lx->src + start, lx->pos - start);
+            push(out, TOK_NUM, text, strlen(text), strtod(text, NULL),
                  start_line, start_col);
             continue;
         }
