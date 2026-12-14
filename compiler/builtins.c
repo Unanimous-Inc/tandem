@@ -419,6 +419,7 @@ static const MethodInfo MEMORY_METHODS[] = {
     {"size", M_MEM_SIZE, FAM_HOST, ret_number, false},
     {"collect", M_MEM_COLLECT, FAM_HOST, ret_undefined, false},
     {"liveBytes", M_MEM_LIVE, FAM_HOST, ret_number, false},
+    {"stats", M_MEM_STATS, FAM_HOST, ret_object, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
