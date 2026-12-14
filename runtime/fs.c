@@ -393,6 +393,27 @@ static void obj_str(Value o, const char *key, const char *s) {
     tandem_objmap_set(o, key, str_value(s, strlen(s)));
 }
 
+// The name for a directory entry's own type, from the directory read. A
+// filesystem that does not record one answers DT_UNKNOWN and the caller stats
+// that entry instead.
+static const char *dtype_name(unsigned char t) {
+    switch (t) {
+        case DT_REG: return "file";
+        case DT_DIR: return "dir";
+        case DT_LNK: return "symlink";
+        case DT_FIFO: return "fifo";
+        case DT_SOCK: return "socket";
+        case DT_BLK: return "block";
+        case DT_CHR: return "char";
+        default: return "unknown";
+    }
+}
+
+static bool dtype_is_known(unsigned char t) {
+    return t == DT_REG || t == DT_DIR || t == DT_LNK || t == DT_FIFO || t == DT_SOCK ||
+           t == DT_BLK || t == DT_CHR;
+}
+
 static const char *type_name(mode_t m) {
     if (S_ISREG(m)) return "file";
     if (S_ISDIR(m)) return "dir";
@@ -625,32 +646,58 @@ static void mkdir_p(const char *path, mode_t mode) {
     if (err) fs_fail("mkdir", path, err);
 }
 
-static Value readdir_stream(DIR *d, const char *display, bool with_types) {
+// How a directory listing is asked for: bare names, an object per entry, or
+// names and types in two parallel arrays.
+typedef enum { READDIR_NAMES, READDIR_OBJECTS, READDIR_TYPES } ReaddirMode;
+
+// The type of one entry, from the directory read when the filesystem records
+// it and from a stat when it does not (DT_UNKNOWN). Returns false when the
+// entry vanished between the read and the stat, which a caller skips.
+static bool entry_type(DIR *d, const struct dirent *e, const char **name,
+                       mode_t *mode) {
+    *name = dtype_name(e->d_type);
+    if (dtype_is_known(e->d_type)) return true;
+    struct stat st;
+    if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno == ENOENT) {
+            errno = 0;
+            return false;
+        }
+        return false;
+    }
+    *name = type_name(st.st_mode);
+    *mode = st.st_mode;
+    return true;
+}
+
+static Value readdir_stream(DIR *d, const char *display, ReaddirMode mode) {
     Value out = tandem_array_new(16);
+    // For READDIR_TYPES the types are collected beside the names and the two
+    // arrays are wrapped at the end, so a walk does not allocate an object for
+    // every entry it is about to reject.
+    Value types = mode == READDIR_TYPES ? tandem_array_new(16) : V_UNDEF;
     errno = 0;
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        if (!with_types) {
+        if (mode == READDIR_NAMES) {
             tandem_array_push(out, str_value(e->d_name, strlen(e->d_name)));
         } else {
-            struct stat st;
-            if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
-                if (errno == ENOENT) {
-                    errno = 0;
-                    continue;
-                }
-                int err = errno;
-                closedir(d);
-                fs_fail("stat", e->d_name, err);
+            const char *kind = NULL;
+            mode_t st_mode = 0;
+            if (!entry_type(d, e, &kind, &st_mode)) continue;
+            if (mode == READDIR_TYPES) {
+                tandem_array_push(out, str_value(e->d_name, strlen(e->d_name)));
+                tandem_array_push(types, str_value(kind, strlen(kind)));
+            } else {
+                Value o = tandem_objmap_new();
+                obj_str(o, "name", e->d_name);
+                obj_str(o, "type", kind);
+                obj_bool(o, "isFile", !strcmp(kind, "file"));
+                obj_bool(o, "isDirectory", !strcmp(kind, "dir"));
+                obj_bool(o, "isSymbolicLink", !strcmp(kind, "symlink"));
+                tandem_array_push(out, o);
             }
-            Value o = tandem_objmap_new();
-            obj_str(o, "name", e->d_name);
-            obj_str(o, "type", type_name(st.st_mode));
-            obj_bool(o, "isFile", S_ISREG(st.st_mode));
-            obj_bool(o, "isDirectory", S_ISDIR(st.st_mode));
-            obj_bool(o, "isSymbolicLink", S_ISLNK(st.st_mode));
-            tandem_array_push(out, o);
         }
         errno = 0;
     }
@@ -660,19 +707,25 @@ static Value readdir_stream(DIR *d, const char *display, bool with_types) {
         fs_fail("readdir", display, err);
     }
     closedir(d);
+    if (mode == READDIR_TYPES) {
+        Value o = tandem_objmap_new();
+        tandem_objmap_set(o, "names", out);
+        tandem_objmap_set(o, "types", types);
+        return o;
+    }
     return out;
 }
 
-static Value readdir_value(const char *path, bool with_types) {
+static Value readdir_value(const char *path, ReaddirMode mode) {
     DIR *d = opendir(path);
     if (!d) fs_fail("opendir", path, errno);
-    return readdir_stream(d, path, with_types);
+    return readdir_stream(d, path, mode);
 }
 
 // Reading from an open directory descriptor: dup shares the file offset, so
 // fdopendir consumes the entries from where the descriptor is and the caller's
 // descriptor stays open.
-static Value readdir_fd_value(int fd, bool with_types) {
+static Value readdir_fd_value(int fd, ReaddirMode mode) {
     int dupfd = dup(fd);
     if (dupfd < 0) fs_fail_fd("readdir", fd, errno);
     DIR *d = fdopendir(dupfd);
@@ -683,7 +736,7 @@ static Value readdir_fd_value(int fd, bool with_types) {
     }
     char what[64];
     snprintf(what, sizeof what, "fd %d", fd);
-    return readdir_stream(d, what, with_types);
+    return readdir_stream(d, what, mode);
 }
 
 static void rm_try(int dfd, const char *name, int flags, bool force,
@@ -2028,11 +2081,18 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_FS_READDIR: {
             fs_need(argc, 1, "fs.readdir");
             Value opts = argc > 1 ? a1 : V_UNDEF;
-            bool types = opt_bool(opts, "withFileTypes", false);
+            // `withTypes` answers names and types as two parallel arrays: a
+            // recursive walk needs to know which entries are directories, and
+            // an object per entry is a cost it pays once per file in the tree.
+            ReaddirMode mode = opt_bool(opts, "withTypes", false)
+                                   ? READDIR_TYPES
+                                   : opt_bool(opts, "withFileTypes", false)
+                                         ? READDIR_OBJECTS
+                                         : READDIR_NAMES;
             if (is_num(a0))
-                return readdir_fd_value(arg_fd(a0, "fs.readdir fd"), types);
+                return readdir_fd_value(arg_fd(a0, "fs.readdir fd"), mode);
             const char *path = arg_path(a0, "fs.readdir path");
-            return readdir_value(path, types);
+            return readdir_value(path, mode);
         }
         case M_FS_OPENDIR: {
             fs_need(argc, 1, "fs.opendir");
