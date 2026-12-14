@@ -399,6 +399,29 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                         advance(lx, 1);
                 }
             }
+            // An exponent continues the literal: `1e6`, `1e-12`, `1E+3`, and
+            // `1_000e3` with separators between digits. A bare `e` after a
+            // number with no digits behind it is left to the identifier rule,
+            // so `1e` stays a number and a name rather than lexing as a broken
+            // double.
+            if (peek(lx, 0) == 'e' || peek(lx, 0) == 'E') {
+                bool signed_exp = (peek(lx, 1) == '+' || peek(lx, 1) == '-') &&
+                                  is_digit(peek(lx, 2));
+                if (is_digit(peek(lx, 1)) || signed_exp) {
+                    advance(lx, 1);
+                    if (signed_exp) advance(lx, 1);
+                    int digits = 0;
+                    for (;;) {
+                        if (is_digit(peek(lx, 0))) {
+                            advance(lx, 1);
+                            digits++;
+                            continue;
+                        }
+                        if (peek(lx, 0) != '_') break;
+                        lex_separator(lx, digits, 10);
+                    }
+                }
+            }
             char *text = number_text(lx->src + start, lx->pos - start);
             push(out, TOK_NUM, text, strlen(text), strtod(text, NULL),
                  start_line, start_col);
