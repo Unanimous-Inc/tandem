@@ -8,7 +8,10 @@ allocator and conservative mark-sweep collector are not thread-safe
 calls are not: `getaddrinfo()` in particular can spend seconds in a resolver
 while every timer, socket and coroutine waits behind it.
 
-The worker pool moves exactly that kind of work off the loop thread.
+The worker pool moves exactly that kind of work off the loop thread. The same
+boundary carries CPU work that is simply large: `fs.scanFilesAsync` puts one
+job per file on the CPU class, so a walk over tens of thousands of files is
+searched by several workers at once.
 
 **Hard rule:** a pool thread never runs Tandem code and never touches the
 Tandem heap, the GC, `Value`s or coroutines. A job receives plain C data
@@ -22,7 +25,7 @@ and is turned back into `Value`s on the event-loop thread by the job's
 ```c
 typedef enum {
     TANDEM_POOL_BLOCKING = 0, // DNS, fs, blocking crypto
-    TANDEM_POOL_CPU = 1,      // encoding, rendering
+    TANDEM_POOL_CPU = 1,      // encoding, rendering, per-file scans
     TANDEM_POOL_CLASSES = 2,
 } TandemPoolClass;
 
@@ -66,8 +69,8 @@ process):
 
 | class    | auto cap              | used for today          |
 |----------|-----------------------|-------------------------|
-| BLOCKING | `2 * ncpu`            | `getaddrinfo()`, `res_query()` |
-| CPU      | `max(1, ncpu - 1)`     | available, not wired in |
+| BLOCKING | `2 * ncpu`            | `getaddrinfo()`, `res_query()`, the promise forms of `fs` and `os` |
+| CPU      | `max(1, ncpu - 1)`     | `fs.scanFilesAsync` (a job per file) |
 
 `ncpu` is `sysconf(_SC_NPROCESSORS_ONLN)` clamped to 1..64, so the event loop
 keeps a core for the CPU class.
@@ -157,10 +160,30 @@ Numeric hosts skip the pool entirely. The HTTP server benchmark is unchanged:
 its loopback requests do not resolve names, and the loop was already
 non-blocking there.
 
+### The first CPU-class user
+
+`fs.scanFilesAsync` over `/usr/include` -- 475 MB, 35,066 files, needle
+`struct sockaddr`, 702 matches, warm cache -- on the same box, alternating
+rounds, minimum of three, load average 3.2 on 4 CPUs (so the CPU class had
+three workers):
+
+| run | total | walk | scan | sort |
+|---|---|---|---|---|
+| `rg -j1 -F --sort path` | 342 ms | -- | -- | -- |
+| `rg -F --sort path` (4 threads) | 347 ms | -- | -- | -- |
+| `tools/grep-scan.tdm`, one thread, `scanLoad` | 1,054 ms | 39 ms | 995 ms | 2 ms |
+| `tools/grep-parallel.tdm`, one job per file | 380 ms | 40 ms | 334 ms | 2 ms |
+
+The scan phase is 2.98x faster across three workers, and the walk and the sort
+are the same in both tandem rows, so the 674 ms the parallel scan takes off the
+run is the pool and not a change of shape: all three tandem tools print the
+same 702 lines ripgrep does, byte for byte. 380 ms is 1.09x ripgrep's whole run,
+down from 3.03x for the single-threaded walk.
+
 ## Not done
 
 - Compiler-emitted worker hints (`tandem_worker_hint`) are a future phase. The
   runtime adaptation is the source of truth; a static hint would only seed the
   first count.
-- CPU-pool users (crypto, gzip, canvas) can be moved over later; each needs a
-  copy-in/copy-out boundary with no `Value`s.
+- Further CPU-pool users (crypto, gzip, canvas) can follow `fs.scanFilesAsync`:
+  each needs the same copy-in/copy-out boundary with no `Value`s.

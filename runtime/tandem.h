@@ -715,7 +715,8 @@ static inline bool method_is_host(int id) {
            (id >= M_FS_SCAN_LOAD && id <= M_FS_SCAN_RELEASE) ||
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
-           (id >= M_GZIP_MIN && id <= M_GZIP_MAX);
+           (id >= M_GZIP_MIN && id <= M_GZIP_MAX) ||
+           id == M_FS_SCAN_FILES_ASYNC;
 }
 static inline bool method_is_regex(int id) {
     return id >= M_REGEX_MIN && id <= M_REGEX_MAX;

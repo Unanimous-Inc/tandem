@@ -1090,8 +1090,8 @@ instead of a C stack overflow.
 | `runtime/crypto.c` | 2,068 | SHA-1/256/512, MD5, HMAC, PBKDF2, AES-256-GCM. Self-contained C11; also builds alone as a self-test against published vectors. |
 | `runtime/net.c` | 4,356 | TCP/UDP sockets, the HTTP client and server, TLS (dlopen'd OpenSSL), HTTP/2 + HPACK, WebSockets. |
 | `runtime/gzip.c` | 539 | gzip/DEFLATE deflation and inflation (RFC 1951/1952), no zlib. |
-| `runtime/pool.c` | 556 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
-| `runtime/fs.c` | 2,573 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
+| `runtime/pool.c` | 560 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
+| `runtime/fs.c` | 3,111 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
 | `runtime/regex.c` | 1,454 | Regular expression literals: a backtracking matcher (groups, named backrefs, lookaround, Unicode properties) and the regexp methods. |
 | `runtime/os.c` | 2,920 | The process and system host object: identity and credentials, environment, signals, system statistics, command execution (sync and promise forms on the worker pool), and the raw `fork`/`exec`/`waitpid`/pipe layer. |
 | `runtime/tandem.h` | 1,062 | The ABI: values, object layouts, function declarations shared with generated code. |
@@ -1239,7 +1239,8 @@ so threads exist only where a libc call would otherwise block the world. The
 pool, as documented in [`docs/worker-pool.md`](docs/worker-pool.md):
 
 - Two job classes: `BLOCKING` (DNS, fs, blocking crypto), capped at
-  `2 * ncpu`; `CPU` (encoding, rendering), capped at `max(1, ncpu - 1)`.
+  `2 * ncpu`; `CPU` (encoding, rendering, per-file scanning), capped at
+  `max(1, ncpu - 1)`.
 - Lazy threads, grow-by-one when every worker is busy, shrink after 30 s idle,
   64-job queue per class.
 - `tandem_pool_submit` is non-blocking and returns false when full;
@@ -1261,7 +1262,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-313 cases, each a program — one for every `tests/cases/*.tdm`. The support
+317 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1320,9 +1321,12 @@ reusable file scanner: its sizes, its edges, and that it agrees with
 with `super` and its own name, a caught error through a plain call, an `await`
 and a generator, the stack's construction site and frames, the uncaught report,
 a range panic and a failed assertion staying uncatchable, an unchanged host-call
-boundary, and the class used as a value. 850-856 cover `Date`: an instant and
-its ISO text, the constructor from an ISO string and from calendar components,
-the defaults and two-digit years, month/day/hour overflow rolling the way the
+boundary, and the class used as a value. 800-803 cover the parallel scan: its
+file ordering and line semantics, a FIFO in the list that parks a worker instead
+of the event loop, its rejections naming the lowest failing index, and a list
+longer than the pool's window. 850-856 cover `Date`: an instant and its ISO
+text, the constructor from an ISO string and from calendar components, the
+defaults and two-digit years, month/day/hour overflow rolling the way the
 platform does, the local and UTC getters in a zone five hours ahead of
 Greenwich (with `getTimezoneOffset`), the four statics, and the catchable error
 a seventh component argument raises.

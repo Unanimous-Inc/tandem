@@ -1,0 +1,56 @@
+// A scan rejects the failures the synchronous reader throws, and a bad
+// argument rejects instead of throwing out of the call.
+const d = fs.mkdtemp("/tmp/tandem-scan-errors-");
+fs.writeFile(d + "/ok.txt", "hit\n");
+
+let caught = "";
+try {
+  await fs.scanFilesAsync([d + "/ok.txt", d + "/missing.txt"], "hit");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"), "enoent: " + caught);
+assert(caught.includes("missing.txt"), "names the file: " + caught);
+
+// The lowest failing index names the error, so which file broke does not
+// depend on which worker finished first.
+let both = "";
+try {
+  await fs.scanFilesAsync([d + "/gone1.txt", d + "/gone2.txt"], "hit");
+} catch (e) {
+  both = String(e);
+}
+assert(both.includes("gone1.txt"), "first failure: " + both);
+
+// Not an array of strings, and not a string needle.
+let badPaths = "";
+try {
+  await fs.scanFilesAsync(d + "/ok.txt", "hit");
+} catch (e) {
+  badPaths = String(e);
+}
+assert(badPaths.length > 0, "paths type error");
+
+let badNeedle = "";
+try {
+  await fs.scanFilesAsync([d + "/ok.txt"], 7);
+} catch (e) {
+  badNeedle = String(e);
+}
+assert(badNeedle.length > 0, "needle type error");
+
+// The same argument errors a path with a NUL in it gets everywhere in fs.
+let badPath = "";
+try {
+  await fs.scanFilesAsync([d + "/ok\0.txt"], "hit");
+} catch (e) {
+  badPath = String(e);
+}
+assert(badPath.includes("NUL"), "nul path: " + badPath);
+
+// A scan that failed did not poison the next one.
+const ok = await fs.scanFilesAsync([d + "/ok.txt"], "hit");
+assert(ok.matches.length === 1, "after a failure");
+
+fs.rm(d, { recursive: true, force: true });
+println("scan errors ok");
