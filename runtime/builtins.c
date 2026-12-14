@@ -241,9 +241,11 @@ Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
             exp_digits++;
         if (exp_digits > 0) j = k + exp_digits;
     }
-    char *buf = (char *)tandem_alloc(j - start + 1);
-    memcpy(buf, s->data + start, j - start);
-    buf[j - start] = '\0';
+    size_t n = j - start;
+    char inline_buf[64];
+    char *buf = n < sizeof inline_buf ? inline_buf : (char *)tandem_alloc(n + 1);
+    memcpy(buf, s->data + start, n);
+    buf[n] = '\0';
     double v = strtod(buf, NULL);
     return from_double(v);
 }
@@ -1026,14 +1028,17 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             for (long i = 0; i < del; i++) rm->data[i] = arr->data[start + i];
             rm->len = (uint32_t)del;
 
-            // Rebuild in place: the old elements first, because pushing can
-            // move the array's buffer.
-            Value *old = (Value *)tandem_alloc(sizeof(Value) * (size_t)(len ? len : 1));
-            for (long i = 0; i < len; i++) old[i] = arr->data[i];
-            arr->len = 0;
-            for (long i = 0; i < start; i++) tandem_array_push(self, old[i]);
-            for (long i = 0; i < ins; i++) tandem_array_push(self, a[i + 2]);
-            for (long i = start + del; i < len; i++) tandem_array_push(self, old[i]);
+            // Grow to the final length first, then move slots and write the
+            // inserted ones directly: nothing allocates after this point, so a
+            // collection cannot land between the moves and lose an element.
+            long tail = len - (start + del);
+            long newlen = len - del + ins;
+            tandem_array_reserve(self, (size_t)newlen);
+            if (ins != del)
+                memmove(arr->data + start + ins, arr->data + start + del,
+                        (size_t)tail * sizeof(Value));
+            for (long i = 0; i < ins; i++) arr->data[start + i] = a[i + 2];
+            arr->len = (uint32_t)newlen;
             return removed;
         }
         case M_ARR_COPYWITHIN: {

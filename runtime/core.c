@@ -1120,6 +1120,12 @@ static void array_reserve(Arr *a, size_t want) {
     a->cap = (uint32_t)cap;
 }
 
+// Grows the buffer so `want` slots can be written without allocating again,
+// which lets a caller move elements around with no collection in the middle.
+void tandem_array_reserve(Value arr, size_t want) {
+    array_reserve(as_arr(arr), want);
+}
+
 void tandem_array_push(Value arr, Value v) {
     Arr *a = as_arr(arr);
     array_reserve(a, (size_t)a->len + 1);
