@@ -751,9 +751,16 @@ const same = await import(name);                   // specifier from a value
 ### 4.13 Built-ins and host objects
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
-`Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`, `Date`,
+`Number`, `String`, `Boolean`, and the host objects `Math`, `JSON`,
 `Promise`, `terminal`, `base64`, `gzip`, `crypto`, `memory`, `net`, `http`, `fs`
-and `os` -- with `ws` and `h2` joining them in the networking surface.
+and `os` -- with `ws` and `h2` joining them in the networking surface. `Map`,
+`Set`, `Error` and `Date` are classes rather than host objects, so the type
+system sees them: see §4.16 for `Error`, and `Date` is one number of
+milliseconds since the epoch with a constructor that accepts an instant, an ISO
+string or calendar components, and getters for both the local and the UTC
+calendar. Reading a calendar is the one place the language asks the platform,
+so its arithmetic is the platform's: a month of 12 rolls into the next year
+because `mktime` normalises it.
 
 ```tandem
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
@@ -1077,7 +1084,7 @@ instead of a C stack overflow.
 | File | Lines | What it owns |
 |---|---:|---|
 | `runtime/core.c` | 2,711 | Values, the heap and GC, strings, arrays, closures, calls, run-time type checks, errors, number formatting. |
-| `runtime/builtins.c` | 1,759 | Output, conversions, string and array methods, the host objects (`Math`, `JSON`, `Date`, `Promise`). |
+| `runtime/builtins.c` | 1,759 | Output, conversions, string and array methods, the host objects (`Math`, `JSON`, `Promise`), and the `Date` class with its calendar arithmetic. |
 | `runtime/coro.c` | 1,200 | Stackful coroutines, promises, timers and the scheduler/event loop. |
 | `runtime/objects.c` | 960 | Classes, instances and dynamic member access. |
 | `runtime/crypto.c` | 2,068 | SHA-1/256/512, MD5, HMAC, PBKDF2, AES-256-GCM. Self-contained C11; also builds alone as a self-test against published vectors. |
@@ -1105,7 +1112,7 @@ Values are 64-bit NaN-boxed words:
 double    any bit pattern whose top 16 bits are not 0x7FF9 or 0x7FFA
 immediate top 16 bits 0x7FF9, low 48 bits:
           0 false, 1 true, 2 null, 3 undefined,
-          16 Math, 17 JSON, 18 Promise, 19 Date, 20 terminal, 21 base64,
+          16 Math, 17 JSON, 18 Promise, 20 terminal, 21 base64,
           22 crypto, 23 memory, 24 net, 25 http, 26 ws, 27 h2, 28 fs, 29 os
 pointer   top 16 bits 0x7FFA, low 48 bits: heap address
 ```
@@ -1313,7 +1320,12 @@ reusable file scanner: its sizes, its edges, and that it agrees with
 with `super` and its own name, a caught error through a plain call, an `await`
 and a generator, the stack's construction site and frames, the uncaught report,
 a range panic and a failed assertion staying uncatchable, an unchanged host-call
-boundary, and the class used as a value.
+boundary, and the class used as a value. 850-856 cover `Date`: an instant and
+its ISO text, the constructor from an ISO string and from calendar components,
+the defaults and two-digit years, month/day/hour overflow rolling the way the
+platform does, the local and UTC getters in a zone five hours ahead of
+Greenwich (with `getTimezoneOffset`), the four statics, and the catchable error
+a seventh component argument raises.
 
 Alongside the cases, `tests/tooling.sh` asserts the source tools rather than
 the language: that formatting is a fixed point over the whole case tree and
