@@ -62,7 +62,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 320 cases, then the tooling checks
+make test        # 330 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -1005,7 +1005,9 @@ await delay(1000);                // nothing else needs to wait for the beat
 
 Timers share one heap with `delay`, so `setTimeout` and `delay` order against
 each other by deadline. `setInterval` re-arms before its callback runs, so an
-interval cleared from inside its own callback stops at that tick. Extra
+interval cleared from inside its own callback stops at that tick; a callback
+the loop had already dispatched still runs, but no further repeat is
+scheduled. Extra
 arguments are passed to the callback, an async callback may `await`, and a
 callback that throws ends the program as an uncaught exception. A pending timer
 keeps the loop alive: a program whose last act is `setTimeout` still runs its

@@ -13,6 +13,9 @@ let ticks = 0;
 const repeating = setInterval((): void => { ticks++; }, 2);
 await delay(20);
 clearTimeout(repeating);
+// A callback the loop had already dispatched still runs, so let the queue drain
+// before taking the count that must not grow again.
+await delay(20);
 const stopped = ticks;
 await delay(20);
 
