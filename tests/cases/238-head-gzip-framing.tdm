@@ -1,0 +1,62 @@
+// A HEAD is framed like the GET it describes: when the server would gzip the
+// body, HEAD reports the same Content-Encoding and the same Content-Length as
+// the GET, so a cache that stores HEAD metadata cannot disagree with the body
+// it later fetches. Only the body bytes are missing.
+const body = "tandem head gzip " + "abc123 ".repeat(500);
+
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  for (let i = 0; i < 4; i++) {
+    http.serveOnce(srv, (req) => (req.path === "/small" ? "tiny" : body));
+  }
+}
+const task = serve();
+
+fn header(raw: string, name: string): string {
+  for (const line of raw.split("\r\n")) {
+    const at = line.indexOf(":");
+    if (at > 0 && line.substring(0, at).toLowerCase() === name) {
+      return line.substring(at + 1).trim();
+    }
+  }
+  return "";
+}
+
+fn exchange(method: string, path: string): string {
+  const fd = net.connect("127.0.0.1", port);
+  net.setTimeout(fd, 5000);
+  net.send(fd, method + " " + path + " HTTP/1.1\r\nHost: x\r\nAccept-Encoding: gzip\r\nConnection: close\r\n\r\n");
+  let out = "";
+  let chunk = net.recv(fd);
+  while (chunk !== "") {
+    out += chunk;
+    chunk = net.recv(fd);
+  }
+  net.close(fd);
+  return out;
+}
+
+const get = exchange("GET", "/big");
+const head = exchange("HEAD", "/big");
+assert(header(get, "content-encoding") === "gzip");
+assert(header(head, "content-encoding") === "gzip");
+assert(header(head, "content-length") === header(get, "content-length"));
+// The GET carries the compressed body and the HEAD carries none of it.
+const getBody = get.substring(get.indexOf("\r\n\r\n") + 4);
+assert(getBody.length === Number(header(get, "content-length")));
+assert(getBody.length < body.length);
+assert(gzip.decompress(getBody) === body);
+assert(head.substring(head.indexOf("\r\n\r\n") + 4) === "");
+
+// Below the threshold neither method names an encoding, and the lengths agree.
+const smallGet = exchange("GET", "/small");
+const smallHead = exchange("HEAD", "/small");
+assert(header(smallGet, "content-encoding") === "");
+assert(header(smallHead, "content-encoding") === "");
+assert(header(smallHead, "content-length") === "4");
+
+await task;
+net.close(srv);
+println("head gzip framing ok");
