@@ -300,6 +300,7 @@ enum {
     // them never renumbers an id or a range bound.
     M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
     M_PROMISE_FINALLY = 910,
+    M_STR_SUBSTRING = 920,
 };
 
 static const MethodInfo STR_METHODS[] = {
@@ -319,7 +320,7 @@ static const MethodInfo STR_METHODS[] = {
     {"concat", M_STR_CONCAT, FAM_STR, ret_string, false},
     {"at", M_STR_AT, FAM_STR, ret_string_or_undefined_elem, false},
     {"substr", M_STR_SUBSTR, FAM_STR, ret_string, false},
-    {"substring", M_STR_SUBSTR, FAM_STR, ret_string, false},
+    {"substring", M_STR_SUBSTRING, FAM_STR, ret_string, false},
     {"padStart", M_STR_PADSTART, FAM_STR, ret_string, false},
     {"padEnd", M_STR_PADEND, FAM_STR, ret_string, false},
     {"trimStart", M_STR_TRIMSTART, FAM_STR, ret_string, false},

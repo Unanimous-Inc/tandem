@@ -1851,7 +1851,7 @@ static const MethodName str_methods[] = {
     {"indexOf", M_STR_INDEXOF}, {"split", M_STR_SPLIT}, {"charAt", M_STR_CHARAT},
     {"charCodeAt", M_STR_CHARCODE}, {"replace", M_STR_REPLACE},
     {"repeat", M_STR_REPEAT}, {"concat", M_STR_CONCAT}, {"at", M_STR_AT},
-    {"substr", M_STR_SUBSTR}, {"substring", M_STR_SUBSTR},
+    {"substr", M_STR_SUBSTR}, {"substring", M_STR_SUBSTRING},
     {"padStart", M_STR_PADSTART}, {"padEnd", M_STR_PADEND},
     {"trimStart", M_STR_TRIMSTART}, {"trimEnd", M_STR_TRIMEND},
     {"lastIndexOf", M_STR_LASTINDEXOF}, {"toString", M_STR_TOSTRING},
