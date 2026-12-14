@@ -1029,3 +1029,15 @@ The first Tandem implementation was a tree-walk interpreter in JavaScript; it
 was replaced by a compiler written in TypeScript that ran on Bun, and that in
 turn by the C compiler described here. The earlier implementations have been
 removed.
+
+## Project status
+
+Tandem is a personal project, published as it is. It comes with no warranty and
+no commitment to fix bugs, review pull requests or publish releases on any
+schedule, and it has no roadmap. Forks are welcome and are expected to stand on
+their own. This paragraph is a statement of intent, not part of the licence
+terms.
+
+## Licence
+
+MIT. See [`LICENSE`](LICENSE).
