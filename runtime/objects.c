@@ -1027,6 +1027,13 @@ Value tandem_error_to_string(Value v) {
     return out;
 }
 
+// An Error from C, for a runtime operation that has a `.message` to give and
+// wants to be catchable. The class is built by tandem_errors_init.
+Value tandem_error_new(const char *message) {
+    Value argv[1] = {tandem_str_new(message, strlen(message))};
+    return tandem_new(tandem_Error_class, 1, argv, 0, 0);
+}
+
 bool tandem_is_error(Value v) {
     if (!is_inst(v) || !is_class(tandem_Error_class)) return false;
     for (Value c = as_inst(v)->klass; is_class(c); c = as_class(c)->parent) {

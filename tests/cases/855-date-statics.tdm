@@ -1,0 +1,14 @@
+//! stdout: ^date-statics ok$
+// The four statics that used to hang off the Date host object are methods on the
+// class now, with the same arguments and the same output.
+assert(Date.parse("2020-01-02T03:04:05Z") === 1577934245000);
+assert(Date.UTC(2020, 0, 2) === 1577923200000);
+assert(Date.toISOString(1577934245678) === "2020-01-02T03:04:05.678Z");
+assert(Date.iso(1577934245678) === "2020-01-02T03:04:05.678Z");
+assert(Date.toISOString().endsWith("Z"));
+assert(Date.now() > 0);
+
+// A static is a value too, and a bound one still parses.
+const parse = Date.parse;
+assert(parse("2020-01-02") === 1577923200000);
+println("date-statics ok");

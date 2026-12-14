@@ -1,0 +1,21 @@
+//! env: TZ=UTC
+//! stdout: ^date-construct-ms ok$
+// `new Date(ms)` is a date value: `getTime` returns what it was given and
+// `String(d)` is the ISO 8601 text.
+const d = new Date(1577934245678);
+assert(d.getTime() === 1577934245678);
+assert(String(d) === "2020-01-02T03:04:05.678Z");
+assert(d.toISOString() === "2020-01-02T03:04:05.678Z");
+assert(d instanceof Date);
+assert(!(d instanceof Error));
+
+// No argument is now, and the epoch is a date like any other.
+const now = new Date();
+assert(now.getTime() > 1577934245678);
+assert(new Date(0).getTime() === 0);
+
+// The class object is a value: it can be kept and constructed through.
+const D = Date;
+assert(new D(0).getTime() === 0);
+assert(String(Date) === "[class Date]");
+println("date-construct-ms ok");

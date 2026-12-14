@@ -1907,12 +1907,6 @@ static const MethodName json_methods[] = {
     {"stringify", M_JSON_STRINGIFY}, {"parse", M_JSON_PARSE}, {NULL, 0},
 };
 
-static const MethodName date_methods[] = {
-    {"now", M_DATE_NOW}, {"parse", M_DATE_PARSE},
-    {"toISOString", M_DATE_TO_ISO}, {"iso", M_DATE_TO_ISO},
-    {"UTC", M_DATE_UTC}, {NULL, 0},
-};
-
 static const MethodName object_methods[] = {
     {"keys", M_OBJ_KEYS}, {"values", M_OBJ_VALUES}, {"entries", M_OBJ_ENTRIES},
     {"hasOwn", M_OBJ_HASOWN}, {"assign", M_OBJ_ASSIGN},
@@ -2176,7 +2170,6 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == V_TRUE || recv == V_FALSE) return lookup(bool_methods, name);
     if (recv == HOST_MATH) return lookup(math_methods, name);
     if (recv == HOST_JSON) return lookup(json_methods, name);
-    if (recv == HOST_DATE) return lookup(date_methods, name);
     if (recv == HOST_PROMISE) return lookup(promise_methods, name);
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_GZIP) return lookup(gzip_methods, name);
@@ -2764,6 +2757,7 @@ void tandem_init(void) {
     tandem_coro_init();
     tandem_maps_init();
     tandem_errors_init();
+    tandem_date_init();
     // Roots the collector cannot discover from the stack: cached Values in
     // static state. Generated module globals register themselves.
     tandem_gc_add_root_range(char_cache, 128);
@@ -2774,6 +2768,7 @@ void tandem_init(void) {
     tandem_gc_add_root(&tandem_Map_class);
     tandem_gc_add_root(&tandem_Set_class);
     tandem_gc_add_root(&tandem_Error_class);
+    tandem_gc_add_root(&tandem_Date_class);
 }
 
 // ---- exceptions ----------------------------------------------------------

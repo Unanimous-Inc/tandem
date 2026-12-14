@@ -1,0 +1,39 @@
+//! env: TZ=Asia/Karachi
+//! stdout: ^date-local-utc ok$
+// The component form reads the clock as local time, so the getters that do not
+// say UTC answer the local calendar and the UTC ones answer Greenwich. Karachi
+// is five hours ahead, which is how `getTimezoneOffset` reports -300: minutes
+// behind UTC, the sign JavaScript uses.
+const d = new Date(2020, 0, 2, 3, 4, 5);
+assert(d.getTime() === Date.UTC(2020, 0, 1, 22, 4, 5));
+
+assert(d.getFullYear() === 2020);
+assert(d.getMonth() === 0);
+assert(d.getDate() === 2);
+assert(d.getHours() === 3);
+assert(d.getMinutes() === 4);
+assert(d.getSeconds() === 5);
+assert(d.getDay() === 4);
+
+assert(d.getUTCFullYear() === 2020);
+assert(d.getUTCMonth() === 0);
+assert(d.getUTCDate() === 1);
+assert(d.getUTCHours() === 22);
+assert(d.getUTCMinutes() === 4);
+assert(d.getUTCSeconds() === 5);
+assert(d.getUTCDay() === 3);
+
+assert(d.getTimezoneOffset() === -300);
+assert(d.toISOString() === "2020-01-01T22:04:05.000Z");
+
+// The milliseconds half of the value reads the same in both views.
+const m = new Date(1577934245678);
+assert(m.getMilliseconds() === 678);
+assert(m.getUTCMilliseconds() === 678);
+
+// A UTC instant read locally is the local calendar, not Greenwich's.
+const utc = new Date(Date.UTC(2020, 0, 2, 3, 4, 5));
+assert(utc.getUTCHours() === 3);
+assert(utc.getHours() === 8);
+assert(utc.getDate() === 2);
+println("date-local-utc ok");

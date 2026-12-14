@@ -1,0 +1,14 @@
+//! env: TZ=UTC
+//! stdout: ^date-overflow ok$
+// A component out of its range rolls into the next one, the way the platform's
+// own calendar arithmetic does: month 12 is January of the next year, day 32 is
+// the first of the next month, and a negative month steps back a year.
+assert(new Date(2026, 12, 1).toISOString() === "2027-01-01T00:00:00.000Z");
+assert(new Date(2026, 0, 32).toISOString() === "2026-02-01T00:00:00.000Z");
+assert(new Date(2026, 0, 1, 25, 0, 0).toISOString() === "2026-01-02T01:00:00.000Z");
+assert(new Date(2026, 11, 14, 12, 90, 0).toISOString() === "2026-12-14T13:30:00.000Z");
+assert(new Date(2025, -1, 1).toISOString() === "2024-12-01T00:00:00.000Z");
+assert(new Date(2024, 1, 30).toISOString() === "2024-03-01T00:00:00.000Z");
+assert(new Date(2023, 1, 29).toISOString() === "2023-03-01T00:00:00.000Z");
+assert(new Date(2026, 0, 0).toISOString() === "2025-12-31T00:00:00.000Z");
+println("date-overflow ok");

@@ -1,0 +1,27 @@
+//! env: TZ=UTC
+//! stdout: ^date-components ok$
+// The component form is a calendar reading: the arguments are year, month
+// (zero-based), day, hour, minute and second, and anything left off defaults to
+// the start of the period -- day 1, midnight.
+const d = new Date(2026, 11, 14, 12, 0, 0);
+assert(d.getTime() === Date.UTC(2026, 11, 14, 12, 0, 0));
+assert(d.getFullYear() === 2026);
+assert(d.getMonth() === 11);
+assert(d.getDate() === 14);
+assert(d.getHours() === 12);
+assert(d.getMinutes() === 0);
+assert(d.getSeconds() === 0);
+assert(d.toISOString() === "2026-12-14T12:00:00.000Z");
+
+assert(new Date(2026, 1).getTime() === Date.UTC(2026, 1, 1));
+// A single argument is milliseconds, never a year: one number cannot be told
+// apart from an instant, and milliseconds is what the surface is defined in.
+assert(new Date(2026).getTime() === 2026);
+assert(new Date(2026, 1, 2, 3).getTime() === Date.UTC(2026, 1, 2, 3));
+
+// Years 0..99 mean 1900..1999, the platform's own rule for two-digit years.
+assert(new Date(99, 0, 1).getUTCFullYear() === 1999);
+assert(new Date(0, 0, 1).getUTCFullYear() === 1900);
+assert(new Date(1900, 0, 1).getUTCFullYear() === 1900);
+assert(new Date(100, 0, 1).getUTCFullYear() === 100);
+println("date-components ok");

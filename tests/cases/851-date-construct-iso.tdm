@@ -1,0 +1,20 @@
+//! env: TZ=UTC
+//! stdout: ^date-construct-iso ok$
+// `new Date(text)` accepts the same ISO 8601 subset `Date.parse` does, and a
+// text that names no date is the invalid date: every getter answers NaN.
+const a = new Date("2020-01-02T03:04:05.678Z");
+assert(a.getTime() === 1577934245678);
+assert(a.toISOString() === "2020-01-02T03:04:05.678Z");
+
+assert(new Date("2020-01-02").getTime() === 1577923200000);
+// An offset moves the instant, so the same wall clock further east is earlier
+// in UTC.
+assert(new Date("2020-01-02T03:04:05+02:00").toISOString() === "2020-01-02T01:04:05.000Z");
+assert(new Date("2020-01-02T03:04:05+02:00").getTime() === 1577927045000);
+assert(new Date("2020-01-02 03:04:05Z").getTime() === 1577934245000);
+
+const bad = new Date("not a date");
+assert(bad.getTime() !== bad.getTime());
+assert(String(bad.getUTCFullYear()) === "NaN");
+assert(String(bad.getMonth()) === "NaN");
+println("date-construct-iso ok");
