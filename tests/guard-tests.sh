@@ -24,7 +24,8 @@ fail=0
 # With a regex the case must exit WANT_STATUS and match it on stderr. Without
 # one it must die from the signal (139) and print nothing about an overflow.
 check() {
-    local mode=$1 want=$2 pattern=${3:-} out="$tmp/$mode.err" rc
+    local mode=$1 want=$2 pattern=${3:-} rc
+    local out="$tmp/$mode.err"
     "$tmp/guard_test" "$mode" >/dev/null 2>"$out"
     rc=$?
     if [ "$rc" != "$want" ]; then

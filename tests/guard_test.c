@@ -57,10 +57,13 @@ static void sleep_ms(int ms) {
 }
 
 // Recursion with no base case. The result is used and the padding is volatile,
-// so the optimizer cannot turn it into a loop or drop the frame.
+// so the optimizer cannot turn it into a loop or drop the frame; the bound is
+// here only so the compiler does not warn about the recursion being infinite,
+// and it is far past the depth that overflows.
 static int deep(int n) {
     volatile char pad[1024];
     pad[0] = (char)n;
+    if (n == 1 << 30) return pad[0];
     return deep(n + 1) + pad[0];
 }
 
