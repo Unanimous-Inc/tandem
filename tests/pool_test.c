@@ -25,6 +25,9 @@
 // ---- minimal runtime stubs ----------------------------------------------
 
 Coro *tandem_current_coro = NULL;
+const char *tandem_here_file = "pool_test.c";
+int tandem_here_line = 1;
+int tandem_here_col = 1;
 
 void tandem_gc_add_root_fn(void (*fn)(void)) { (void)fn; }
 void tandem_gc_mark(Value v) { (void)v; }
