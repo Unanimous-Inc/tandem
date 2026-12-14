@@ -465,21 +465,15 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (id == M_STR_ENDS)
                 return memcmp(s->data + limit, n->data, n->len) == 0 ? V_TRUE
                                                                      : V_FALSE;
-            for (long i = 0; i <= limit; i++) {
-                if (memcmp(s->data + i, n->data, n->len) == 0) return V_TRUE;
-            }
-            return V_FALSE;
+            return tandem_find_bytes(s->data, s->len, n->data, n->len) ? V_TRUE
+                                                                      : V_FALSE;
         }
         case M_STR_INDEXOF: {
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
-            if (n->len > s->len) return from_double(-1);
-            long limit = (long)s->len - (long)n->len;
-            for (long i = 0; i <= limit; i++) {
-                if (memcmp(s->data + i, n->data, n->len) == 0)
-                    return from_double(cp_of_byte(s, (size_t)i));
-            }
-            return from_double(-1);
+            const char *hit = tandem_find_bytes(s->data, s->len, n->data, n->len);
+            if (!hit) return from_double(-1);
+            return from_double(cp_of_byte(s, (size_t)(hit - s->data)));
         }
         case M_STR_SPLIT: {
             if (is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX)
@@ -502,14 +496,14 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return out;
             }
             long start = 0;
-            for (long i = 0; i + (long)n->len <= len;) {
-                if (memcmp(s->data + i, n->data, n->len) == 0) {
-                    tandem_array_push(out, substr(s, start, i));
-                    i += (long)n->len;
-                    start = i;
-                } else {
-                    i++;
-                }
+            for (;;) {
+                const char *hit = tandem_find_bytes(s->data + start,
+                                                    (size_t)(len - start), n->data,
+                                                    n->len);
+                if (!hit) break;
+                long at = (long)(hit - s->data);
+                tandem_array_push(out, substr(s, start, at));
+                start = at + (long)n->len;
             }
             tandem_array_push(out, substr(s, start, len));
             return out;
@@ -532,9 +526,10 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Str *f = as_str(from);
             Str *t = as_str(to);
             if (f->len == 0 || f->len > s->len) return self;
-            long limit = (long)s->len - (long)f->len;
-            for (long i = 0; i <= limit; i++) {
-                if (memcmp(s->data + i, f->data, f->len) == 0) {
+            const char *first = tandem_find_bytes(s->data, s->len, f->data, f->len);
+            if (first) {
+                long i = (long)(first - s->data);
+                {
                     size_t total = (size_t)i + t->len + (size_t)(len - i - (long)f->len);
                     char *buf = (char *)tandem_alloc(total + 1);
                     memcpy(buf, s->data, (size_t)i);
@@ -643,12 +638,19 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
             if (n->len > s->len) return from_double(-1);
-            long limit = (long)s->len - (long)n->len;
-            for (long i = limit; i >= 0; i--) {
-                if (memcmp(s->data + i, n->data, n->len) == 0)
-                    return from_double(cp_of_byte(s, (size_t)i));
+            const char *hit = NULL;
+            const char *at = s->data;
+            size_t left = s->len;
+            for (;;) {
+                const char *next = tandem_find_bytes(at, left, n->data, n->len);
+                if (!next) break;
+                hit = next;
+                size_t used = (size_t)(next - s->data) + 1;
+                at = s->data + used;
+                left = s->len - used;
             }
-            return from_double(-1);
+            if (!hit) return from_double(-1);
+            return from_double(cp_of_byte(s, (size_t)(hit - s->data)));
         }
         case M_STR_TOSTRING:
             return self;

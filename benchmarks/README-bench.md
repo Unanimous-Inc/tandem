@@ -118,6 +118,18 @@ Results land in `benchmarks/results/<timestamp>.csv` and `.md`. The CSV has one
 row per (workload, size, language) with cold, min, median, mean, reps and the
 load average either side; the Markdown file is the table below.
 
+## One trap worth knowing
+
+A `tandem` binary is not self-contained: at build time it compiles the runtime
+from `<its TANDEM_RUNTIME_DIR>/runtime`, so a binary you saved under `/tmp`
+builds *tomorrow's* source with *yesterday's* compiler. Pair an old compiler
+with newer runtime sources and a `Str` header written by one side is read by the
+other, which produces nonsense that looks like memory corruption: a string of
+`é` printing as `0x01 0x00`, a length of 2048 where 1024 was expected. Before
+comparing two binaries for an A/B, check that each was built from a tree whose
+compiler and `runtime/` belong to each other — a saved binary and a saved
+source tree, not a saved binary and a moving one.
+
 ## Reading the table
 
 `tandem/C` and `tandem/Python` are ratios of the minima: 1.0x is parity, 4.0x
