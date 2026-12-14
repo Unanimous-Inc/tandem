@@ -4,195 +4,486 @@
 #ifndef TANDEM_HOSTMETHODS_H
 #define TANDEM_HOSTMETHODS_H
 
-// method ids shared with the compiler; each family is a contiguous range
+// One list, expanded three ways: into the enum below, into the name-to-id table
+// tests/hostids.c walks, and into the per-family assertions at the foot of this
+// file. Every name carries its value explicitly, so a number reused by two
+// entries is visible in review instead of being implied by where a line sits in
+// an implicit run. Names ending _MIN, _MAX or _LAST are range sentinels and are
+// allowed to alias the first or last id of the range they bound.
+#define TANDEM_HOST_ID_LIST(X) \
+    /* string methods 1..23 */ \
+    X(M_STR_UPPER, 1) \
+    X(M_STR_LOWER, 2) \
+    X(M_STR_TRIM, 3) \
+    X(M_STR_SLICE, 4) \
+    X(M_STR_INCLUDES, 5) \
+    X(M_STR_STARTS, 6) \
+    X(M_STR_ENDS, 7) \
+    X(M_STR_INDEXOF, 8) \
+    X(M_STR_SPLIT, 9) \
+    X(M_STR_CHARAT, 10) \
+    X(M_STR_CHARCODE, 11) \
+    X(M_STR_REPLACE, 12) \
+    X(M_STR_REPEAT, 13) \
+    X(M_STR_CONCAT, 14) \
+    X(M_STR_AT, 15) \
+    X(M_STR_SUBSTR, 16) \
+    X(M_STR_PADSTART, 17) \
+    X(M_STR_PADEND, 18) \
+    X(M_STR_TRIMSTART, 19) \
+    X(M_STR_TRIMEND, 20) \
+    X(M_STR_LASTINDEXOF, 21) \
+    X(M_STR_TOSTRING, 22) \
+    X(M_STR_REPLACEALL, 23) \
+    /* array methods 24..44 */ \
+    X(M_ARR_PUSH, 24) \
+    X(M_ARR_POP, 25) \
+    X(M_ARR_SHIFT, 26) \
+    X(M_ARR_UNSHIFT, 27) \
+    X(M_ARR_MAP, 28) \
+    X(M_ARR_FILTER, 29) \
+    X(M_ARR_REDUCE, 30) \
+    X(M_ARR_FOREACH, 31) \
+    X(M_ARR_JOIN, 32) \
+    X(M_ARR_INCLUDES, 33) \
+    X(M_ARR_INDEXOF, 34) \
+    X(M_ARR_SLICE, 35) \
+    X(M_ARR_CONCAT, 36) \
+    X(M_ARR_SORT, 37) \
+    X(M_ARR_REVERSE, 38) \
+    X(M_ARR_FIND, 39) \
+    X(M_ARR_SOME, 40) \
+    X(M_ARR_EVERY, 41) \
+    X(M_ARR_AT, 42) \
+    X(M_ARR_FLAT, 43) \
+    X(M_ARR_FILL, 44) \
+    /* host: Math 45..60 */ \
+    X(M_MATH_FLOOR, 45) \
+    X(M_MATH_CEIL, 46) \
+    X(M_MATH_ROUND, 47) \
+    X(M_MATH_TRUNC, 48) \
+    X(M_MATH_ABS, 49) \
+    X(M_MATH_SQRT, 50) \
+    X(M_MATH_POW, 51) \
+    X(M_MATH_MAX, 52) \
+    X(M_MATH_MIN, 53) \
+    X(M_MATH_RANDOM, 54) \
+    X(M_MATH_SIGN, 55) \
+    X(M_MATH_LOG, 56) \
+    X(M_MATH_EXP, 57) \
+    X(M_MATH_SIN, 58) \
+    X(M_MATH_COS, 59) \
+    X(M_MATH_TAN, 60) \
+    /* host: JSON, Date, Promise 61..66 */ \
+    X(M_JSON_STRINGIFY, 61) \
+    X(M_JSON_PARSE, 62) \
+    X(M_DATE_NOW, 63) \
+    X(M_PROMISE_ALL, 64) \
+    X(M_PROMISE_RESOLVE, 65) \
+    X(M_PROMISE_REJECT, 66) \
+    /* coroutine methods 67..69 */ \
+    X(M_CORO_NEXT, 67) \
+    X(M_CORO_SEND, 68) \
+    X(M_CORO_RETURN, 69) \
+    /* promise instance methods 70..71 */ \
+    X(M_PROMISE_THEN, 70) \
+    X(M_PROMISE_CATCH, 71) \
+    /* number methods 72..75 */ \
+    X(M_NUM_TOFIXED, 72) \
+    X(M_NUM_TOSTRING, 73) \
+    X(M_NUM_TOPRECISION, 74) \
+    X(M_NUM_TOEXPONENTIAL, 75) \
+    /* boolean methods 76 */ \
+    X(M_BOOL_TOSTRING, 76) \
+    /* host: base64 77..80 */ \
+    X(M_BASE64_ENCODE, 77) \
+    X(M_BASE64_DECODE, 78) \
+    X(M_BASE64_ENCODE_URL, 79) \
+    X(M_BASE64_DECODE_URL, 80) \
+    /* host: crypto 81..94 */ \
+    X(M_CRYPTO_MD5, 81) \
+    X(M_CRYPTO_SHA1, 82) \
+    X(M_CRYPTO_SHA256, 83) \
+    X(M_CRYPTO_SHA512, 84) \
+    X(M_CRYPTO_HASH, 85) \
+    X(M_CRYPTO_HMAC, 86) \
+    X(M_CRYPTO_PBKDF2, 87) \
+    X(M_CRYPTO_RANDOM_BYTES, 88) \
+    X(M_CRYPTO_RANDOM_HEX, 89) \
+    X(M_CRYPTO_RANDOM_INT, 90) \
+    X(M_CRYPTO_UUID, 91) \
+    X(M_CRYPTO_AES_ENCRYPT, 92) \
+    X(M_CRYPTO_AES_DECRYPT, 93) \
+    X(M_CRYPTO_EQUAL, 94) \
+    /* extended string methods 95..98 (Unicode-aware surface) */ \
+    X(M_STR_BYTELENGTH, 95) \
+    X(M_STR_CODEPOINTS, 96) \
+    X(M_STR_CODEPOINTAT, 97) \
+    X(M_STR_GRAPHEMES, 98) \
+    /* host: memory 99..107 */ \
+    X(M_MEM_ALLOC, 99) \
+    X(M_MEM_FREE, 100) \
+    X(M_MEM_READ, 101) \
+    X(M_MEM_WRITE, 102) \
+    X(M_MEM_READ_STRING, 103) \
+    X(M_MEM_WRITE_STRING, 104) \
+    X(M_MEM_SIZE, 105) \
+    X(M_MEM_COLLECT, 106) \
+    X(M_MEM_LIVE, 107) \
+    /* host: net 108..131 (room reserved for more) */ \
+    X(M_NET_LISTEN, 108) \
+    X(M_NET_ACCEPT, 109) \
+    X(M_NET_CONNECT, 110) \
+    X(M_NET_SEND, 111) \
+    X(M_NET_RECV, 112) \
+    X(M_NET_CLOSE, 113) \
+    X(M_NET_LOCAL_PORT, 114) \
+    X(M_NET_SET_TIMEOUT, 115) \
+    X(M_NET_UDP_BIND, 116) \
+    X(M_NET_UDP_CONNECT, 117) \
+    X(M_NET_UDP_SEND, 118) \
+    X(M_NET_UDP_RECV, 119) \
+    X(M_NET_RESOLVE, 120) \
+    X(M_NET_SHUTDOWN, 121) \
+    X(M_NET_PEER_ADDRESS, 122) \
+    X(M_NET_LOCAL_ADDRESS, 123) \
+    X(M_NET_SET_BROADCAST, 124) \
+    X(M_NET_RESOLVE_MX, 125) \
+    X(M_NET_RESOLVE_TXT, 126) \
+    X(M_NET_RESOLVE_SRV, 127) \
+    /* host: http 132..147 */ \
+    X(M_HTTP_REQUEST, 132) \
+    X(M_HTTP_GET, 133) \
+    X(M_HTTP_POST, 134) \
+    X(M_HTTP_LISTEN, 135) \
+    X(M_HTTP_SERVE, 136) \
+    X(M_HTTP_SERVE_ONCE, 137) \
+    X(M_HTTP_URL_ENCODE, 138) \
+    X(M_HTTP_URL_DECODE, 139) \
+    X(M_HTTP_PUT, 140) \
+    X(M_HTTP_PATCH, 141) \
+    X(M_HTTP_DELETE, 142) \
+    X(M_HTTP_HEAD, 143) \
+    /* host: ws 148..155 */ \
+    X(M_WS_CONNECT, 148) \
+    X(M_WS_ACCEPT, 149) \
+    X(M_WS_SEND, 150) \
+    X(M_WS_SEND_BINARY, 151) \
+    X(M_WS_RECV, 152) \
+    X(M_WS_PING, 153) \
+    X(M_WS_CLOSE, 154) \
+    X(M_WS_IS_OPEN, 155) \
+    /* host: h2 156..163 */ \
+    X(M_H2_CONNECT, 156) \
+    X(M_H2_REQUEST, 157) \
+    X(M_H2_READ, 158) \
+    X(M_H2_CLOSE, 159) \
+    /* host: fs 164..203 (POSIX filesystem; synchronous, fd-based variants) */ \
+    X(M_FS_READ_FILE, 164) \
+    X(M_FS_READ_FILE_BYTES, 165) \
+    X(M_FS_WRITE_FILE, 166) \
+    X(M_FS_APPEND_FILE, 167) \
+    X(M_FS_EXISTS, 168) \
+    X(M_FS_STAT, 169) \
+    X(M_FS_LSTAT, 170) \
+    X(M_FS_ACCESS, 171) \
+    X(M_FS_MKDIR, 172) \
+    X(M_FS_MKDTEMP, 173) \
+    X(M_FS_READDIR, 174) \
+    X(M_FS_RMDIR, 175) \
+    X(M_FS_RM, 176) \
+    X(M_FS_UNLINK, 177) \
+    X(M_FS_RENAME, 178) \
+    X(M_FS_COPY_FILE, 179) \
+    X(M_FS_CP, 180) \
+    X(M_FS_REALPATH, 181) \
+    X(M_FS_READLINK, 182) \
+    X(M_FS_SYMLINK, 183) \
+    X(M_FS_LINK, 184) \
+    X(M_FS_CHMOD, 185) \
+    X(M_FS_CHOWN, 186) \
+    X(M_FS_LCHOWN, 187) \
+    X(M_FS_UTIMES, 188) \
+    X(M_FS_LUTIMES, 189) \
+    X(M_FS_TRUNCATE, 190) \
+    X(M_FS_OPEN, 191) \
+    X(M_FS_CLOSE, 192) \
+    X(M_FS_READ, 193) \
+    X(M_FS_READ_BYTES, 194) \
+    X(M_FS_WRITE, 195) \
+    X(M_FS_FSTAT, 196) \
+    X(M_FS_FSYNC, 197) \
+    X(M_FS_FDATASYNC, 198) \
+    X(M_FS_FTRUNCATE, 199) \
+    X(M_FS_FCHMOD, 200) \
+    X(M_FS_FCHOWN, 201) \
+    X(M_FS_FUTIMES, 202) \
+    X(M_FS_LSEEK, 203) \
+    /* extended surface 204..211 */ \
+    X(M_FS_STATFS, 204) \
+    X(M_FS_READV, 205) \
+    X(M_FS_WRITEV, 206) \
+    X(M_FS_GLOB, 207) \
+    X(M_FS_CONSTANTS, 208) \
+    X(M_FS_WATCH, 209) \
+    X(M_FS_WATCH_READ, 210) \
+    X(M_FS_WATCH_CLOSE, 211) \
+    /* scanning reads 281..282: a second fs block, because 164..254 is full */ \
+    X(M_FS_SCAN_LOAD, 281) \
+    X(M_FS_SCAN_RELEASE, 282) \
+    /* regexp methods 255..261 */ \
+    X(M_REGEX_TEST, 255) \
+    X(M_REGEX_EXEC, 256) \
+    X(M_REGEX_MATCH, 257) \
+    X(M_REGEX_MATCH_ALL, 258) \
+    X(M_REGEX_REPLACE, 259) \
+    X(M_REGEX_SPLIT, 260) \
+    X(M_REGEX_TOSTRING, 261) \
+    /* string helpers that accept a regexp 262..263 */ \
+    X(M_STR_MATCH, 262) \
+    X(M_STR_MATCH_ALL, 263) \
+    /* process and POSIX extras 212..226 */ \
+    X(M_FS_CWD, 212) \
+    X(M_FS_CHDIR, 213) \
+    X(M_FS_UMASK, 214) \
+    X(M_FS_SYNC, 215) \
+    X(M_FS_SYNCFS, 216) \
+    X(M_FS_FALLOCATE, 217) \
+    X(M_FS_MKFIFO, 218) \
+    X(M_FS_GETXATTR, 219) \
+    X(M_FS_SETXATTR, 220) \
+    X(M_FS_LISTXATTR, 221) \
+    X(M_FS_REMOVEXATTR, 222) \
+    X(M_FS_FGETXATTR, 223) \
+    X(M_FS_FSETXATTR, 224) \
+    X(M_FS_FLISTXATTR, 225) \
+    X(M_FS_FREMOVEXATTR, 226) \
+    /* directory handles 227 */ \
+    X(M_FS_OPENDIR, 227) \
+    /* asynchronous (promise-returning) forms 228..254 */ \
+    X(M_FS_ASYNC_MIN, 228) \
+    X(M_FS_READ_FILE_ASYNC, 228) \
+    X(M_FS_READ_FILE_BYTES_ASYNC, 229) \
+    X(M_FS_WRITE_FILE_ASYNC, 230) \
+    X(M_FS_APPEND_FILE_ASYNC, 231) \
+    X(M_FS_STAT_ASYNC, 232) \
+    X(M_FS_LSTAT_ASYNC, 233) \
+    X(M_FS_READDIR_ASYNC, 234) \
+    X(M_FS_MKDIR_ASYNC, 235) \
+    X(M_FS_MKDTEMP_ASYNC, 236) \
+    X(M_FS_UNLINK_ASYNC, 237) \
+    X(M_FS_RENAME_ASYNC, 238) \
+    X(M_FS_REALPATH_ASYNC, 239) \
+    X(M_FS_READLINK_ASYNC, 240) \
+    X(M_FS_CHMOD_ASYNC, 241) \
+    X(M_FS_TRUNCATE_ASYNC, 242) \
+    X(M_FS_OPEN_ASYNC, 243) \
+    X(M_FS_CLOSE_ASYNC, 244) \
+    X(M_FS_READ_ASYNC, 245) \
+    X(M_FS_READ_BYTES_ASYNC, 246) \
+    X(M_FS_WRITE_ASYNC, 247) \
+    X(M_FS_FSTAT_ASYNC, 248) \
+    X(M_FS_FSYNC_ASYNC, 249) \
+    X(M_FS_FTRUNCATE_ASYNC, 250) \
+    X(M_FS_STATFS_ASYNC, 251) \
+    X(M_FS_RM_ASYNC, 252) \
+    X(M_FS_ACCESS_ASYNC, 253) \
+    X(M_FS_COPY_FILE_ASYNC, 254) \
+    /* The last id in the async block: the synchronous ids 212..227 sit below it */ \
+    /* and the new fs block is above it, so routing has to test the top too. */ \
+    X(M_FS_ASYNC_MAX, 254) \
+    /* promise combinators added after the first ranges were fixed 264..266 */ \
+    X(M_PROMISE_ALL_SETTLED, 264) \
+    X(M_PROMISE_RACE, 265) \
+    X(M_PROMISE_ANY, 266) \
+    /* host extras 267..279: Date formatting, Object/Array statics, env */ \
+    X(M_DATE_PARSE, 267) \
+    X(M_DATE_TO_ISO, 268) \
+    X(M_DATE_UTC, 269) \
+    X(M_OBJ_KEYS, 270) \
+    X(M_OBJ_VALUES, 271) \
+    X(M_OBJ_ENTRIES, 272) \
+    X(M_OBJ_HASOWN, 273) \
+    X(M_OBJ_ASSIGN, 274) \
+    X(M_OBJ_FROM_ENTRIES, 275) \
+    X(M_ARR_ISARRAY, 276) \
+    X(M_ENV_GET, 277) \
+    X(M_ENV_HAS, 278) \
+    X(M_ENV_ALL, 279) \
+    X(M_ARR_FROM, 280) \
+    /* host: gzip 500..503 (compression and decompression) */ \
+    X(M_GZIP_COMPRESS, 500) \
+    X(M_GZIP_DECOMPRESS, 501) \
+    X(M_GZIP_MAX, 519) \
+    /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
+    /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
+    X(M_OS_MIN, 300) \
+    /* process identity, credentials, priority, limits */ \
+    X(M_OS_GETPID, 300) \
+    X(M_OS_GETPPID, 301) \
+    X(M_OS_GETPGRP, 302) \
+    X(M_OS_GETPGID, 303) \
+    X(M_OS_SETPGID, 304) \
+    X(M_OS_GETSID, 305) \
+    X(M_OS_SETSID, 306) \
+    X(M_OS_GETUID, 307) \
+    X(M_OS_GETEUID, 308) \
+    X(M_OS_GETGID, 309) \
+    X(M_OS_GETEGID, 310) \
+    X(M_OS_GETGROUPS, 311) \
+    X(M_OS_SETUID, 312) \
+    X(M_OS_SETEUID, 313) \
+    X(M_OS_SETGID, 314) \
+    X(M_OS_SETEGID, 315) \
+    X(M_OS_SETGROUPS, 316) \
+    X(M_OS_GETLOGIN, 317) \
+    X(M_OS_UNAME, 318) \
+    X(M_OS_HOSTNAME, 319) \
+    X(M_OS_CWD, 320) \
+    X(M_OS_CHDIR, 321) \
+    X(M_OS_UMASK, 322) \
+    X(M_OS_NICE, 323) \
+    X(M_OS_GETPRIORITY, 324) \
+    X(M_OS_SETPRIORITY, 325) \
+    X(M_OS_UPTIME, 326) \
+    X(M_OS_LOADAVG, 327) \
+    X(M_OS_TOTALMEM, 328) \
+    X(M_OS_FREEMEM, 329) \
+    X(M_OS_CPUS, 330) \
+    X(M_OS_AVAILABLE_PARALLELISM, 331) \
+    X(M_OS_CPU_USAGE, 332) \
+    X(M_OS_MEMORY_USAGE, 333) \
+    X(M_OS_RESOURCE_USAGE, 334) \
+    X(M_OS_TIMES, 335) \
+    X(M_OS_USER_INFO, 336) \
+    X(M_OS_NETWORK_INTERFACES, 337) \
+    X(M_OS_HRTIME, 338) \
+    X(M_OS_ENDIANNESS, 339) \
+    X(M_OS_TYPE, 340) \
+    X(M_OS_MACHINE, 341) \
+    X(M_OS_KERNEL_RELEASE, 342) \
+    X(M_OS_KERNEL_VERSION, 343) \
+    X(M_OS_SYSCONF, 344) \
+    X(M_OS_GETRLIMIT, 345) \
+    X(M_OS_SETRLIMIT, 346) \
+    X(M_OS_GETRUSAGE, 347) \
+    /* process control and signals */ \
+    X(M_OS_EXIT, 348) \
+    X(M_OS_ABORT, 349) \
+    X(M_OS_KILL, 350) \
+    X(M_OS_RAISE, 351) \
+    X(M_OS_SIGNAL, 352) \
+    X(M_OS_ON_SIGNAL, 353) \
+    X(M_OS_OFF_SIGNAL, 354) \
+    X(M_OS_PENDING_SIGNALS, 355) \
+    X(M_OS_SIGPROCMASK, 356) \
+    X(M_OS_ALARM, 357) \
+    X(M_OS_PAUSE, 358) \
+    X(M_OS_SET_EXIT_CODE, 359) \
+    /* environment */ \
+    X(M_OS_GETENV, 360) \
+    X(M_OS_SETENV, 361) \
+    X(M_OS_UNSETENV, 362) \
+    X(M_OS_CLEARENV, 363) \
+    X(M_OS_ENVIRON, 364) \
+    /* commands, children and descriptors */ \
+    X(M_OS_SYSTEM, 365) \
+    X(M_OS_POPEN, 366) \
+    X(M_OS_PCLOSE, 367) \
+    X(M_OS_EXEC_SYNC, 368) \
+    X(M_OS_EXEC_FILE_SYNC, 369) \
+    X(M_OS_SPAWN_SYNC, 370) \
+    X(M_OS_EXEC, 371) \
+    X(M_OS_EXEC_FILE, 372) \
+    X(M_OS_SPAWN, 373) \
+    X(M_OS_SPAWN_ATTACHED, 374) \
+    X(M_OS_FORK, 375) \
+    X(M_OS_EXECV, 376) \
+    X(M_OS_EXECVE, 377) \
+    X(M_OS_EXECVP, 378) \
+    X(M_OS_EXECVPE, 379) \
+    X(M_OS_EXECL, 380) \
+    X(M_OS_EXECLP, 381) \
+    X(M_OS_WAIT, 382) \
+    X(M_OS_WAITPID, 383) \
+    X(M_OS_PIPE, 384) \
+    X(M_OS_DUP, 385) \
+    X(M_OS_DUP2, 386) \
+    X(M_OS_CLOSE, 387) \
+    /* helpers */ \
+    X(M_OS_DECODE_STATUS, 388) \
+    X(M_OS_SETHOSTNAME, 389) \
+    X(M_OS_SET_TITLE, 390) \
+    X(M_OS_EMIT_WARNING, 391) \
+    X(M_OS_HRTIME_BIGINT, 392) \
+    X(M_OS_NEXT_TICK, 393) \
+    X(M_OS_ON_EXIT, 394) \
+    X(M_OS_ISATTY, 395) \
+    X(M_OS_TTYNAME, 396) \
+    X(M_OS_GETPWNAM, 397) \
+    X(M_OS_GETPWUID, 398) \
+    X(M_OS_GETGRNAM, 399) \
+    X(M_OS_GETGRGID, 400) \
+    X(M_OS_CONSTRAINED_MEMORY, 401) \
+    X(M_OS_AVAILABLE_MEMORY, 402) \
+    X(M_OS_LOAD_ENV_FILE, 403) \
+    X(M_OS_HOMEDIR, 404) \
+    X(M_OS_TMPDIR, 405) \
+    X(M_OS_MAX, 499) \
+    /* Added methods carry fixed ids that no range above covers, so inserting */ \
+    /* them never renumbers an id or a range bound. */ \
+    X(M_ARR_FLATMAP, 900) \
+    X(M_ARR_SPLICE, 901) \
+    X(M_ARR_COPYWITHIN, 902) \
+    X(M_PROMISE_FINALLY, 910) \
+    X(M_STR_SUBSTRING, 920) \
+    /* Math functions added after the 45..60 block was full. Fixed ids, so */ \
+    /* they never renumber anything. The block starts at 940, clear of */ \
+    /* M_FS_SCAN_FILES_ASYNC at 930, because a nineteen-entry run from 921 */ \
+    /* would have ended on top of it. */ \
+    X(M_MATH_ASIN, 940) \
+    X(M_MATH_ACOS, 941) \
+    X(M_MATH_ATAN, 942) \
+    X(M_MATH_ATAN2, 943) \
+    X(M_MATH_SINH, 944) \
+    X(M_MATH_COSH, 945) \
+    X(M_MATH_TANH, 946) \
+    X(M_MATH_ASINH, 947) \
+    X(M_MATH_ACOSH, 948) \
+    X(M_MATH_ATANH, 949) \
+    X(M_MATH_CBRT, 950) \
+    X(M_MATH_HYPOT, 951) \
+    X(M_MATH_LOG2, 952) \
+    X(M_MATH_LOG10, 953) \
+    X(M_MATH_LOG1P, 954) \
+    X(M_MATH_EXPM1, 955) \
+    X(M_MATH_FROUND, 956) \
+    X(M_MATH_IMUL, 957) \
+    X(M_MATH_CLZ32, 958) \
+    X(M_MATH_EXT_LAST, 958) \
+    X(M_FS_SCAN_FILES_ASYNC, 930) \
+    /* memory.stats(): allocation and collection counts, added after the */ \
+    /* memory range 99..107 was full. */ \
+    X(M_MEM_STATS, 960)
+
+#define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
-    // string methods 1..23
-    M_STR_UPPER = 1, M_STR_LOWER, M_STR_TRIM, M_STR_SLICE, M_STR_INCLUDES,
-    M_STR_STARTS, M_STR_ENDS, M_STR_INDEXOF, M_STR_SPLIT, M_STR_CHARAT,
-    M_STR_CHARCODE, M_STR_REPLACE, M_STR_REPEAT, M_STR_CONCAT, M_STR_AT,
-    M_STR_SUBSTR, M_STR_PADSTART, M_STR_PADEND, M_STR_TRIMSTART, M_STR_TRIMEND,
-    M_STR_LASTINDEXOF, M_STR_TOSTRING, M_STR_REPLACEALL,
-
-    // array methods 24..44
-    M_ARR_PUSH, M_ARR_POP, M_ARR_SHIFT, M_ARR_UNSHIFT, M_ARR_MAP, M_ARR_FILTER,
-    M_ARR_REDUCE, M_ARR_FOREACH, M_ARR_JOIN, M_ARR_INCLUDES, M_ARR_INDEXOF,
-    M_ARR_SLICE, M_ARR_CONCAT, M_ARR_SORT, M_ARR_REVERSE, M_ARR_FIND,
-    M_ARR_SOME, M_ARR_EVERY, M_ARR_AT, M_ARR_FLAT, M_ARR_FILL,
-
-    // host: Math 45..60
-    M_MATH_FLOOR, M_MATH_CEIL, M_MATH_ROUND, M_MATH_TRUNC, M_MATH_ABS,
-    M_MATH_SQRT, M_MATH_POW, M_MATH_MAX, M_MATH_MIN, M_MATH_RANDOM,
-    M_MATH_SIGN, M_MATH_LOG, M_MATH_EXP, M_MATH_SIN, M_MATH_COS, M_MATH_TAN,
-
-    // host: JSON, Date, Promise 61..66
-    M_JSON_STRINGIFY, M_JSON_PARSE, M_DATE_NOW, M_PROMISE_ALL,
-    M_PROMISE_RESOLVE, M_PROMISE_REJECT,
-
-    // coroutine methods 67..69
-    M_CORO_NEXT, M_CORO_SEND, M_CORO_RETURN,
-
-    // promise instance methods 70..71
-    M_PROMISE_THEN, M_PROMISE_CATCH,
-
-
-    // number methods 72..75
-    M_NUM_TOFIXED, M_NUM_TOSTRING, M_NUM_TOPRECISION, M_NUM_TOEXPONENTIAL,
-
-    // boolean methods 76
-    M_BOOL_TOSTRING,
-
-    // host: base64 77..80
-    M_BASE64_ENCODE, M_BASE64_DECODE, M_BASE64_ENCODE_URL, M_BASE64_DECODE_URL,
-
-    // host: crypto 81..94
-    M_CRYPTO_MD5, M_CRYPTO_SHA1, M_CRYPTO_SHA256, M_CRYPTO_SHA512, M_CRYPTO_HASH,
-    M_CRYPTO_HMAC, M_CRYPTO_PBKDF2, M_CRYPTO_RANDOM_BYTES, M_CRYPTO_RANDOM_HEX,
-    M_CRYPTO_RANDOM_INT, M_CRYPTO_UUID, M_CRYPTO_AES_ENCRYPT, M_CRYPTO_AES_DECRYPT,
-    M_CRYPTO_EQUAL,
-
-    // extended string methods 95..98 (Unicode-aware surface)
-    M_STR_BYTELENGTH, M_STR_CODEPOINTS, M_STR_CODEPOINTAT, M_STR_GRAPHEMES,
-
-    // host: memory 99..107
-    M_MEM_ALLOC, M_MEM_FREE, M_MEM_READ, M_MEM_WRITE, M_MEM_READ_STRING,
-    M_MEM_WRITE_STRING, M_MEM_SIZE, M_MEM_COLLECT, M_MEM_LIVE,
-
-    // host: net 108..131 (room reserved for more)
-    M_NET_LISTEN, M_NET_ACCEPT, M_NET_CONNECT, M_NET_SEND, M_NET_RECV,
-    M_NET_CLOSE, M_NET_LOCAL_PORT, M_NET_SET_TIMEOUT, M_NET_UDP_BIND,
-    M_NET_UDP_CONNECT, M_NET_UDP_SEND, M_NET_UDP_RECV, M_NET_RESOLVE,
-    M_NET_SHUTDOWN, M_NET_PEER_ADDRESS, M_NET_LOCAL_ADDRESS,
-    M_NET_SET_BROADCAST, M_NET_RESOLVE_MX, M_NET_RESOLVE_TXT, M_NET_RESOLVE_SRV,
-
-    // host: http 132..147
-    M_HTTP_REQUEST = 132, M_HTTP_GET, M_HTTP_POST, M_HTTP_LISTEN, M_HTTP_SERVE,
-    M_HTTP_SERVE_ONCE, M_HTTP_URL_ENCODE, M_HTTP_URL_DECODE, M_HTTP_PUT,
-    M_HTTP_PATCH, M_HTTP_DELETE, M_HTTP_HEAD,
-
-    // host: ws 148..155
-    M_WS_CONNECT = 148, M_WS_ACCEPT, M_WS_SEND, M_WS_SEND_BINARY, M_WS_RECV,
-    M_WS_PING, M_WS_CLOSE, M_WS_IS_OPEN,
-
-    // host: h2 156..163
-    M_H2_CONNECT = 156, M_H2_REQUEST, M_H2_READ, M_H2_CLOSE,
-
-    // host: fs 164..203 (POSIX filesystem; synchronous, fd-based variants)
-    M_FS_READ_FILE = 164, M_FS_READ_FILE_BYTES, M_FS_WRITE_FILE,
-    M_FS_APPEND_FILE, M_FS_EXISTS, M_FS_STAT, M_FS_LSTAT, M_FS_ACCESS,
-    M_FS_MKDIR, M_FS_MKDTEMP, M_FS_READDIR, M_FS_RMDIR, M_FS_RM,
-    M_FS_UNLINK, M_FS_RENAME, M_FS_COPY_FILE, M_FS_CP, M_FS_REALPATH,
-    M_FS_READLINK, M_FS_SYMLINK, M_FS_LINK, M_FS_CHMOD, M_FS_CHOWN,
-    M_FS_LCHOWN, M_FS_UTIMES, M_FS_LUTIMES, M_FS_TRUNCATE, M_FS_OPEN,
-    M_FS_CLOSE, M_FS_READ, M_FS_READ_BYTES, M_FS_WRITE, M_FS_FSTAT,
-    M_FS_FSYNC, M_FS_FDATASYNC, M_FS_FTRUNCATE, M_FS_FCHMOD, M_FS_FCHOWN,
-    M_FS_FUTIMES, M_FS_LSEEK,
-
-    // extended surface 204..211
-    M_FS_STATFS = 204, M_FS_READV, M_FS_WRITEV, M_FS_GLOB, M_FS_CONSTANTS,
-    M_FS_WATCH, M_FS_WATCH_READ, M_FS_WATCH_CLOSE,
-
-    // scanning reads 281..282: a second fs block, because 164..254 is full
-    M_FS_SCAN_LOAD = 281, M_FS_SCAN_RELEASE,
-
-    // regexp methods 255..261
-    M_REGEX_TEST = 255, M_REGEX_EXEC, M_REGEX_MATCH, M_REGEX_MATCH_ALL,
-    M_REGEX_REPLACE, M_REGEX_SPLIT, M_REGEX_TOSTRING,
-
-    // string helpers that accept a regexp 262..263
-    M_STR_MATCH = 262, M_STR_MATCH_ALL,
-
-    // process and POSIX extras 212..226
-    M_FS_CWD = 212, M_FS_CHDIR, M_FS_UMASK, M_FS_SYNC, M_FS_SYNCFS,
-    M_FS_FALLOCATE, M_FS_MKFIFO, M_FS_GETXATTR, M_FS_SETXATTR, M_FS_LISTXATTR,
-    M_FS_REMOVEXATTR, M_FS_FGETXATTR, M_FS_FSETXATTR, M_FS_FLISTXATTR,
-    M_FS_FREMOVEXATTR,
-
-    // directory handles 227
-    M_FS_OPENDIR = 227,
-
-    // asynchronous (promise-returning) forms 228..254
-    M_FS_ASYNC_MIN = 228,
-    M_FS_READ_FILE_ASYNC = 228, M_FS_READ_FILE_BYTES_ASYNC,
-    M_FS_WRITE_FILE_ASYNC, M_FS_APPEND_FILE_ASYNC, M_FS_STAT_ASYNC,
-    M_FS_LSTAT_ASYNC, M_FS_READDIR_ASYNC, M_FS_MKDIR_ASYNC,
-    M_FS_MKDTEMP_ASYNC, M_FS_UNLINK_ASYNC, M_FS_RENAME_ASYNC,
-    M_FS_REALPATH_ASYNC, M_FS_READLINK_ASYNC, M_FS_CHMOD_ASYNC,
-    M_FS_TRUNCATE_ASYNC, M_FS_OPEN_ASYNC, M_FS_CLOSE_ASYNC, M_FS_READ_ASYNC,
-    M_FS_READ_BYTES_ASYNC, M_FS_WRITE_ASYNC, M_FS_FSTAT_ASYNC, M_FS_FSYNC_ASYNC,
-    M_FS_FTRUNCATE_ASYNC, M_FS_STATFS_ASYNC, M_FS_RM_ASYNC, M_FS_ACCESS_ASYNC,
-    M_FS_COPY_FILE_ASYNC,
-    // The last id in the async block: the synchronous ids 212..227 sit below it
-    // and the new fs block is above it, so routing has to test the top too.
-    M_FS_ASYNC_MAX = 254,
-
-    // promise combinators added after the first ranges were fixed 264..266
-    M_PROMISE_ALL_SETTLED = 264, M_PROMISE_RACE, M_PROMISE_ANY,
-
-    // host extras 267..279: Date formatting, Object/Array statics, env
-    M_DATE_PARSE = 267, M_DATE_TO_ISO, M_DATE_UTC,
-    M_OBJ_KEYS, M_OBJ_VALUES, M_OBJ_ENTRIES, M_OBJ_HASOWN, M_OBJ_ASSIGN,
-    M_OBJ_FROM_ENTRIES, M_ARR_ISARRAY,
-    M_ENV_GET, M_ENV_HAS, M_ENV_ALL,
-    M_ARR_FROM = 280,
-
-    // host: gzip 500..503 (compression and decompression)
-    M_GZIP_COMPRESS = 500, M_GZIP_DECOMPRESS,
-    M_GZIP_MAX = 519,
-
-    // host: os 300..399. Process, system and command APIs: the C/POSIX
-    // process surface and the Node `process`, `os` and `child_process` shapes.
-    M_OS_MIN = 300,
-    // process identity, credentials, priority, limits
-    M_OS_GETPID = 300, M_OS_GETPPID, M_OS_GETPGRP, M_OS_GETPGID, M_OS_SETPGID,
-    M_OS_GETSID, M_OS_SETSID, M_OS_GETUID, M_OS_GETEUID, M_OS_GETGID,
-    M_OS_GETEGID, M_OS_GETGROUPS, M_OS_SETUID, M_OS_SETEUID, M_OS_SETGID,
-    M_OS_SETEGID, M_OS_SETGROUPS, M_OS_GETLOGIN, M_OS_UNAME, M_OS_HOSTNAME,
-    M_OS_CWD, M_OS_CHDIR, M_OS_UMASK, M_OS_NICE, M_OS_GETPRIORITY,
-    M_OS_SETPRIORITY, M_OS_UPTIME, M_OS_LOADAVG, M_OS_TOTALMEM, M_OS_FREEMEM,
-    M_OS_CPUS, M_OS_AVAILABLE_PARALLELISM, M_OS_CPU_USAGE, M_OS_MEMORY_USAGE,
-    M_OS_RESOURCE_USAGE, M_OS_TIMES, M_OS_USER_INFO, M_OS_NETWORK_INTERFACES,
-    M_OS_HRTIME, M_OS_ENDIANNESS, M_OS_TYPE, M_OS_MACHINE, M_OS_KERNEL_RELEASE,
-    M_OS_KERNEL_VERSION, M_OS_SYSCONF, M_OS_GETRLIMIT, M_OS_SETRLIMIT,
-    M_OS_GETRUSAGE,
-    // process control and signals
-    M_OS_EXIT, M_OS_ABORT, M_OS_KILL, M_OS_RAISE, M_OS_SIGNAL, M_OS_ON_SIGNAL,
-    M_OS_OFF_SIGNAL, M_OS_PENDING_SIGNALS, M_OS_SIGPROCMASK, M_OS_ALARM,
-    M_OS_PAUSE, M_OS_SET_EXIT_CODE,
-    // environment
-    M_OS_GETENV, M_OS_SETENV, M_OS_UNSETENV, M_OS_CLEARENV, M_OS_ENVIRON,
-    // commands, children and descriptors
-    M_OS_SYSTEM, M_OS_POPEN, M_OS_PCLOSE, M_OS_EXEC_SYNC, M_OS_EXEC_FILE_SYNC,
-    M_OS_SPAWN_SYNC, M_OS_EXEC, M_OS_EXEC_FILE, M_OS_SPAWN, M_OS_SPAWN_ATTACHED,
-    M_OS_FORK, M_OS_EXECV, M_OS_EXECVE, M_OS_EXECVP, M_OS_EXECVPE, M_OS_EXECL,
-    M_OS_EXECLP, M_OS_WAIT, M_OS_WAITPID, M_OS_PIPE, M_OS_DUP, M_OS_DUP2,
-    M_OS_CLOSE,
-    // helpers
-    M_OS_DECODE_STATUS, M_OS_SETHOSTNAME, M_OS_SET_TITLE, M_OS_EMIT_WARNING,
-    M_OS_HRTIME_BIGINT,
-    M_OS_NEXT_TICK, M_OS_ON_EXIT, M_OS_ISATTY, M_OS_TTYNAME, M_OS_GETPWNAM,
-    M_OS_GETPWUID, M_OS_GETGRNAM, M_OS_GETGRGID, M_OS_CONSTRAINED_MEMORY,
-    M_OS_AVAILABLE_MEMORY, M_OS_LOAD_ENV_FILE, M_OS_HOMEDIR, M_OS_TMPDIR,
-    M_OS_MAX = 499,
-
-    // Added methods carry fixed ids that no range above covers, so inserting
-    // them never renumbers an id or a range bound.
-    M_ARR_FLATMAP = 900, M_ARR_SPLICE, M_ARR_COPYWITHIN,
-    M_PROMISE_FINALLY = 910,
-    M_STR_SUBSTRING = 920,
-    // Math functions added after the 45..60 block was full. Fixed ids, so
-    // they never renumber anything. The block starts at 940, clear of
-    // M_FS_SCAN_FILES_ASYNC at 930, because a nineteen-entry run from 921
-    // would have ended on top of it.
-    M_MATH_ASIN = 940, M_MATH_ACOS, M_MATH_ATAN, M_MATH_ATAN2, M_MATH_SINH,
-    M_MATH_COSH, M_MATH_TANH, M_MATH_ASINH, M_MATH_ACOSH, M_MATH_ATANH,
-    M_MATH_CBRT, M_MATH_HYPOT, M_MATH_LOG2, M_MATH_LOG10, M_MATH_LOG1P,
-    M_MATH_EXPM1, M_MATH_FROUND, M_MATH_IMUL, M_MATH_CLZ32,
-    M_MATH_EXT_LAST = M_MATH_CLZ32,
-    M_FS_SCAN_FILES_ASYNC = 930,
-    // memory.stats(): allocation and collection counts, added after the
-    // memory range 99..107 was full.
-    M_MEM_STATS = 960,
+    TANDEM_HOST_ID_LIST(TANDEM_HOST_ID_DECL)
 };
+#undef TANDEM_HOST_ID_DECL
+
+// The name-to-id table, off by default so a translation unit that only needs the
+// ids does not carry it. tests/hostids.c defines TANDEM_HOST_IDS_NAMES and walks
+// it to prove no two entries share a value.
+#ifdef TANDEM_HOST_IDS_NAMES
+typedef struct { const char *name; int id; } TandemHostId;
+static const TandemHostId TANDEM_HOST_IDS[] = {
+#define TANDEM_HOST_ID_ROW(name, id) { #name, (int)(name) },
+    TANDEM_HOST_ID_LIST(TANDEM_HOST_ID_ROW)
+#undef TANDEM_HOST_ID_ROW
+};
+#define TANDEM_HOST_IDS_COUNT ((int)(sizeof TANDEM_HOST_IDS / sizeof TANDEM_HOST_IDS[0]))
+#endif
 
 #define M_STR_MIN 1
 #define M_STR_MAX 23
@@ -234,5 +525,33 @@ enum {
 #define M_HOST4_MAX 280
 #define M_GZIP_MIN 500
 #define M_GZIP_MAX 519
+
+
+// Each family bound names the id that sits on it, so a family that grows past
+// its range fails here rather than in routing, where the failure looks like a
+// wrong host method rather than a numbering mistake.
+_Static_assert(M_STR_MIN == M_STR_UPPER && M_STR_MAX == M_STR_REPLACEALL, "m_str must stay 1..23");
+_Static_assert(M_ARR_MIN == M_ARR_PUSH && M_ARR_MAX == M_ARR_FILL, "m_arr must stay 24..44");
+_Static_assert(M_HOST_MIN == M_MATH_FLOOR && M_HOST_MAX == M_PROMISE_REJECT, "m_host must stay 45..66");
+_Static_assert(M_CORO_MIN == M_CORO_NEXT && M_CORO_MAX == M_CORO_RETURN, "m_coro must stay 67..69");
+_Static_assert(M_PROMISE_MIN == M_PROMISE_THEN && M_PROMISE_MAX == M_PROMISE_CATCH, "m_promise must stay 70..71");
+_Static_assert(M_NUM_MIN == M_NUM_TOFIXED && M_NUM_MAX == M_NUM_TOEXPONENTIAL, "m_num must stay 72..75");
+_Static_assert(M_BOOL_MIN == M_BOOL_TOSTRING && M_BOOL_MAX == M_BOOL_TOSTRING, "m_bool must stay 76..76");
+_Static_assert(M_HOST2_MIN == M_BASE64_ENCODE && M_HOST2_MAX == M_CRYPTO_EQUAL, "m_host2 must stay 77..94");
+_Static_assert(M_STR2_MIN == M_STR_BYTELENGTH && M_STR2_MAX == M_STR_GRAPHEMES, "m_str2 must stay 95..98");
+_Static_assert(M_HOST3_MIN == M_MEM_ALLOC && M_HOST3_MAX == M_MEM_LIVE, "m_host3 must stay 99..107");
+// m_net runs 108..131 with the top of the range reserved for more ids.
+_Static_assert(M_NET_MIN == M_NET_LISTEN, "m_net must start at 108");
+// m_http runs 132..147 with the top of the range reserved for more ids.
+_Static_assert(M_HTTP_MIN == M_HTTP_REQUEST, "m_http must start at 132");
+_Static_assert(M_WS_MIN == M_WS_CONNECT && M_WS_MAX == M_WS_IS_OPEN, "m_ws must stay 148..155");
+// m_h2 runs 156..163 with the top of the range reserved for more ids.
+_Static_assert(M_H2_MIN == M_H2_CONNECT, "m_h2 must start at 156");
+_Static_assert(M_FS_MIN == M_FS_READ_FILE && M_FS_MAX == M_FS_COPY_FILE_ASYNC, "m_fs must stay 164..254");
+_Static_assert(M_REGEX_MIN == M_REGEX_TEST && M_REGEX_MAX == M_REGEX_TOSTRING, "m_regex must stay 255..261");
+_Static_assert(M_STR3_MIN == M_STR_MATCH && M_STR3_MAX == M_STR_MATCH_ALL, "m_str3 must stay 262..263");
+_Static_assert(M_PROMISE2_MIN == M_PROMISE_ALL_SETTLED && M_PROMISE2_MAX == M_PROMISE_ANY, "m_promise2 must stay 264..266");
+_Static_assert(M_HOST4_MIN == M_DATE_PARSE && M_HOST4_MAX == M_ARR_FROM, "m_host4 must stay 267..280");
+_Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS && M_GZIP_MAX == M_GZIP_MAX, "m_gzip must stay 500..519");
 
 #endif
