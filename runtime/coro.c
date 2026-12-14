@@ -102,6 +102,7 @@ typedef struct Cont {
     struct RaceState *race;
     int index;
     bool is_catch;
+    bool is_finally;
     struct Cont *link;
 } Cont;
 
@@ -133,6 +134,8 @@ struct Promise {
 };
 
 static Promise *unhandled = NULL;
+
+static void cont_finally(Cont *k, int state, Value value);
 
 static Value promise_value(Promise *p) { return ptr_value(p); }
 
@@ -201,6 +204,10 @@ static void settle(Promise *p, int state, Value value) {
                 break;
             }
             case CONT_CALLBACK: {
+                if (k->is_finally) {
+                    cont_finally(k, state, value);
+                    break;
+                }
                 if (state == 2 && !k->is_catch) {
                     tandem_promise_reject(promise_value(k->next), value);
                 } else {
@@ -296,6 +303,47 @@ void tandem_promise_reject(Value pv, Value v) {
     settle(p, 2, v);
 }
 
+// `finally(cb)`: cb runs on either outcome with no arguments and its value is
+// ignored; the original outcome continues, unless cb throws, which replaces it.
+static void cont_finally(Cont *k, int state, Value value) {
+    Promise *out = k->next;
+    tandem_call(k->fn, 0, NULL, 0, 0);
+    if (tandem_exception_flag) {
+        Value ex = tandem_exception_take();
+        tandem_promise_reject(promise_value(out), ex);
+        return;
+    }
+    if (state == 2) tandem_promise_reject(promise_value(out), value);
+    else tandem_promise_resolve(promise_value(out), value);
+}
+
+Value tandem_promise_finally(Value pv, Value fn) {
+    Promise *p = (Promise *)to_ptr(pv);
+    Value out = tandem_promise_new();
+    Cont *k = (Cont *)tandem_alloc(sizeof(Cont));
+    k->kind = CONT_CALLBACK;
+    k->coro = NULL;
+    k->fn = fn;
+    k->next = (Promise *)to_ptr(out);
+    k->all = NULL;
+    k->race = NULL;
+    k->index = 0;
+    k->is_catch = false;
+    k->is_finally = true;
+    k->link = p->conts;
+    p->conts = k;
+    p->handled = 1;
+    if (p->state != 0) {
+        int state = p->state;
+        Value value = p->value;
+        p->conts = NULL;
+        Cont *only = k;
+        only->link = NULL;
+        cont_finally(only, state, value);
+    }
+    return out;
+}
+
 Value tandem_promise_then(Value pv, Value fn, bool is_catch) {
     Promise *p = (Promise *)to_ptr(pv);
     Value out = tandem_promise_new();
@@ -307,6 +355,7 @@ Value tandem_promise_then(Value pv, Value fn, bool is_catch) {
     k->all = NULL;
     k->index = 0;
     k->is_catch = is_catch;
+    k->is_finally = false;
     k->link = p->conts;
     p->conts = k;
     p->handled = 1;

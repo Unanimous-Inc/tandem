@@ -381,6 +381,7 @@ static const MethodInfo CORO_METHODS[] = {
 static const MethodInfo PROMISE_INSTANCE_METHODS[] = {
     {"then", M_PROMISE_THEN, FAM_PROMISE, ret_promise_unknown, false},
     {"catch", M_PROMISE_CATCH, FAM_PROMISE, ret_promise_unknown, false},
+    {"finally", M_PROMISE_FINALLY, FAM_PROMISE, ret_promise_unknown, false},
     {NULL, 0, FAM_PROMISE, NULL, false},
 };
 

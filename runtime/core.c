@@ -1855,7 +1855,8 @@ static const MethodName coro_methods[] = {
 };
 
 static const MethodName promise_instance_methods[] = {
-    {"then", M_PROMISE_THEN}, {"catch", M_PROMISE_CATCH}, {NULL, 0},
+    {"then", M_PROMISE_THEN}, {"catch", M_PROMISE_CATCH},
+    {"finally", M_PROMISE_FINALLY}, {NULL, 0},
 };
 
 static const MethodName base64_methods[] = {
@@ -2324,8 +2325,10 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
     if (method_is_bool(method))
         return tandem_bool_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
                                   a[5]);
-    if (method_is_promise(method))
+    if (method_is_promise(method)) {
+        if (method == M_PROMISE_FINALLY) return tandem_promise_finally(recv, a[0]);
         return tandem_promise_then(recv, a[0], method == M_PROMISE_CATCH);
+    }
     fail_here("Type error: unknown method", line, col);
     return V_UNDEF;
 }

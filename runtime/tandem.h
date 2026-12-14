@@ -585,6 +585,7 @@ Value tandem_promise_new(void);
 void tandem_promise_resolve(Value p, Value v);
 void tandem_promise_reject(Value p, Value v);
 Value tandem_promise_then(Value p, Value fn, bool is_catch);
+Value tandem_promise_finally(Value p, Value fn);
 
 // ---- native worker pool --------------------------------------------------
 //
@@ -885,7 +886,7 @@ static inline bool method_is_regex(int id) {
 static inline bool method_is_coro(int id) {    return id >= M_CORO_MIN && id <= M_CORO_MAX;
 }
 static inline bool method_is_promise(int id) {
-    return id >= M_PROMISE_MIN && id <= M_PROMISE_MAX;
+    return (id >= M_PROMISE_MIN && id <= M_PROMISE_MAX) || id == M_PROMISE_FINALLY;
 }
 static inline bool method_is_num(int id) {
     return id >= M_NUM_MIN && id <= M_NUM_MAX;
