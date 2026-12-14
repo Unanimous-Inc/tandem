@@ -2708,43 +2708,50 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     return out;
 }
 
-// `a[i] = v` where `a` is a known array: the same bounds guard the read uses,
+// `a[i] = v` where `a` is a known array: the same domain guard the read uses,
 // with the general entry point kept as the slow path for a negative index, a
-// non-integer, an index past the end (which fills holes with undefined) or a
+// fractional index, an index past the end (which panics, as #39 made it) or a
 // receiver whose static type lies. A store used to go through the general
 // index-assign entry point on every iteration, which is the other half of a
 // table-filling loop's cost.
+//
+// The domain test is on the doubles, in that order: `0 <= index < length` needs
+// no integer conversion and is false for NaN and infinity, and only a value
+// that passes it is converted, because fptosi of a double outside the integer
+// range is poison.
 static void emit_array_store(IRGen *g, FnEmitter *f, const char *boxed, Val index_val,
                              Val value, Ty *idx_ty, int line, int col) {
     char *index = unbox(g, f, index_val, idx_ty, line, col);
-    char *i = tmp(f);
-    emit(f, "%s = fptosi double %s to i64", i, index);
-    char *as_double = tmp(f);
-    emit(f, "%s = sitofp i64 %s to double", as_double, i);
-    char *exact = tmp(f);
-    emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
-    char *non_negative = tmp(f);
-    emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
 
     char *arr = as_ptr(f, boxed);
     char *len_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
     char *len = tmp(f);
     emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-    char *len64 = tmp(f);
-    emit(f, "%s = zext i32 %s to i64", len64, len);
-    char *in_range = tmp(f);
-    emit(f, "%s = icmp ult i64 %s, %s", in_range, i, len64);
+    char *len_d = tmp(f);
+    emit(f, "%s = uitofp i32 %s to double", len_d, len);
+    char *non_negative = tmp(f);
+    emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
+    char *below = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
+    char *in_domain = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
 
-    char *ok1 = tmp(f);
-    emit(f, "%s = and i1 %s, %s", ok1, in_range, exact);
-    char *ok = tmp(f);
-    emit(f, "%s = and i1 %s, %s", ok, ok1, non_negative);
-
+    char *whole = label(f, "storewhole");
     char *inside = label(f, "storeinbounds");
-    char *outside = label(f, "storeoutofbounds");
+    char *slow = label(f, "storeslow");
     char *done = label(f, "storedone");
-    cond_br(f, ok, inside, outside);
+    cond_br(f, in_domain, whole, slow);
+
+    label_line(f, whole);
+    char *i = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", i, index);
+    char *as_double = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", as_double, i);
+    char *exact = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
+    cond_br(f, exact, inside, slow);
+
     label_line(f, inside);
     char *data_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
@@ -2754,7 +2761,8 @@ static void emit_array_store(IRGen *g, FnEmitter *f, const char *boxed, Val inde
     emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
     emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
     br(f, done);
-    label_line(f, outside);
+
+    label_line(f, slow);
     declare(g, "tandem_index_set", "void (i64, i64, i64, i32, i32)");
     emit(f, "call void @tandem_index_set(i64 %s, i64 %s, i64 %s, i32 %d, i32 %d)",
          boxed, box(f, index_val), box(f, value), line, col);
@@ -3208,7 +3216,9 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     char *sb = as_ptr(f, b);
     // The code point index has to be an integer inside the string, and both
     // strings have to be known ASCII: then the code-point index is the byte
-    // offset. Anything else takes the runtime call.
+    // offset. The domain tests come first, on the doubles, so that no double
+    // outside the integer range is ever converted. Anything else takes the
+    // runtime call.
     char *ok[8];
     int nok = 0;
     char *idx[2];
@@ -3218,24 +3228,18 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     str[0] = sa;
     str[1] = sb;
     for (int k = 0; k < 2; k++) {
-        char *i = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", i, idx[k]);
-        char *as_double = tmp(f);
-        emit(f, "%s = sitofp i64 %s to double", as_double, i);
-        char *exact = tmp(f);
-        emit(f, "%s = fcmp oeq double %s, %s", exact, idx[k], as_double);
-        char *not_nan = tmp(f);
-        emit(f, "%s = fcmp oeq double %s, %s", not_nan, idx[k], idx[k]);
-        char *non_negative = tmp(f);
-        emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k], double_lit(0));
         char *len_slot = tmp(f);
         emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, str[k], OFF_STR_LEN);
         char *len = tmp(f);
         emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-        char *len64 = tmp(f);
-        emit(f, "%s = zext i32 %s to i64", len64, len);
-        char *in_range = tmp(f);
-        emit(f, "%s = icmp ult i64 %s, %s", in_range, i, len64);
+        char *len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        char *non_negative = tmp(f);
+        emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k], double_lit(0));
+        char *below = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", below, idx[k], len_d);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
         char *cap_slot = tmp(f);
         emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, str[k], OFF_STR_CAP);
         char *cap = tmp(f);
@@ -3245,14 +3249,8 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         char *ascii = tmp(f);
         emit(f, "%s = icmp ne i32 %s, 0", ascii, ascii_bits);
         char *ok1 = tmp(f);
-        emit(f, "%s = and i1 %s, %s", ok1, in_range, exact);
-        char *ok2 = tmp(f);
-        emit(f, "%s = and i1 %s, %s", ok2, ok1, not_nan);
-        char *ok3 = tmp(f);
-        emit(f, "%s = and i1 %s, %s", ok3, ok2, non_negative);
-        char *ok4 = tmp(f);
-        emit(f, "%s = and i1 %s, %s", ok4, ok3, ascii);
-        ok[nok++] = ok4;
+        emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii);
+        ok[nok++] = ok1;
     }
     char *guard = tmp(f);
     emit(f, "%s = and i1 %s, %s", guard, ok[0], ok[1]);

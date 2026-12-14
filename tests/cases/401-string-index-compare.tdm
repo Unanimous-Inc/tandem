@@ -72,31 +72,27 @@ const xs: number[] = [10, 20, 30];
 xs[1] = 21;
 assert(xs[1] === 21 && xs.length === 3, "a store inside the length");
 
-xs[3] = 40;
-assert(xs.length === 4 && xs[3] === 40, "a store at the length extends the array");
-
-xs[6] = 70;
-assert(xs.length === 7 && xs[6] === 70, "a store past the end extends it further");
-assert(xs[4] === undefined && xs[5] === undefined, "and the gap is undefined");
-
-xs[-1] = 99;
-assert(xs.length === 7 && xs[0] === 10, "a negative index stores nothing");
-
-xs[1.5] = 22;
-assert(xs[1] === 22, "a fractional index stores at the code point below it");
+// A write outside 0..length-1 is a range panic, not an extension: case 253
+// pins that on its own, because one panic ends the program.
+xs[2] = 31;
+assert(xs[2] === 31 && xs.length === 3, "a store at the last index");
 
 // The same store from inside a loop, which is where the bounds check and the
-// general entry point used to sit on every iteration.
+// general entry point used to sit on every iteration. The array is filled by
+// push and rewritten by index: a write past the end is a range panic, not an
+// extension (case 253).
 const table: number[] = [];
-for (let i = 0; i < 64; i++) { table[i] = i * 2; }
+for (let i = 0; i < 64; i++) { table.push(i * 2); }
+for (let i = 0; i < table.length; i++) { table[i] = table[i] + 1; }
 let total = 0;
 for (let i = 0; i < table.length; i++) { total += table[i]; }
-assert(table.length === 64 && total === 4032, "sixty-four stores, all of them kept");
+assert(table.length === 64 && total === 4096, "sixty-four stores, all of them kept");
 
 // A table with rows, the shape the matrix benchmark fills.
 const rows: number[][] = [];
 for (let i = 0; i < 8; i++) {
   const row: number[] = [];
+  for (let j = 0; j < 8; j++) { row.push(0); }
   for (let j = 0; j < 8; j++) { row[j] = i * 8 + j; }
   rows.push(row);
 }
