@@ -73,9 +73,10 @@ identical in all three languages for a given row, so the comparison stands; the
 | `collection` | map, filter, map to strings and join; size on `argv`, 50,000 by default | one boxed value and one heap string per element, plus a join |
 
 `collection` is the million-element string/collection workload the brief asked
-for. Its default is 50,000 elements because Tandem does not finish a million
-(issue #44, and `docs/benchmark-results.md` has the curve); the suite passes the
-sizes it wants, and `--skip collection` leaves the workload out entirely. `nbody` stands in for the floating-point shapes (nbody rather than
+for: a million elements take about 100 ms, and `docs/benchmark-results.md` has
+the curve. Its default is 50,000 elements to keep
+`make bench` quick; the suite passes the sizes it wants, and `--skip collection`
+leaves the workload out entirely. `nbody` stands in for the floating-point shapes (nbody rather than
 spectral-norm because spectral-norm is dominated by one tight `sqrt` loop, which
 says less about a language; nbody keeps the split between loop arithmetic and
 field access). `bintree` is the recursion shape; `fib` already exists in the old

@@ -1,0 +1,30 @@
+// A loop that reads characters walks the string once, not once per character.
+//
+// `charCodeAt` and `.length` used to recompute their answer from byte zero on
+// every access, so a full left-to-right walk of n code points cost about n^2/2
+// steps (issue #44: the collection benchmark's own hash loop turned a
+// millisecond pipeline into minutes once the joined string passed 65,536
+// characters, which is where the "cliff" was reported).
+//
+// The bound below is a hang guard, not a benchmark: the per-access form needs
+// most of a minute for this string and the cached form a few milliseconds, so
+// any limit in between them separates the two by four orders of magnitude.
+//
+//! stdout: ^131072 code points, sum 31784960, [0-9.]+ ms$
+
+const N = 131072;
+// Two bytes per code point, so the ASCII shortcut cannot answer these: the
+// cached seek has to.
+const text = "éü".repeat(N / 2);
+
+let sum = 0;
+const t0 = Date.now();
+for (let i = 0; i < text.length; i++) {
+  sum += text.charCodeAt(i);
+}
+const ms = Date.now() - t0;
+
+assert(text.length === N, "one code point per repeated pair");
+assert(sum === 31784960, "every code point read exactly once");
+assert(ms < 2000, "a full walk of " + N + " code points took " + ms + " ms");
+println(N + " code points, sum " + sum + ", " + ms + " ms");
