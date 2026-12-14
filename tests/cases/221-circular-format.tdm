@@ -1,0 +1,36 @@
+// A value that contains itself prints as [Circular] instead of recursing
+// until the C stack runs out (the walk used to segfault here). The same guard
+// bounds the depth, so a chain longer than the path prints [...] rather than
+// overflowing the stack.
+//! stdout: ^A \{ b: \[Circular\], name: a \}$
+
+class A {
+  b: any = null;
+  name: string = "a";
+}
+
+const a = new A();
+a.b = a;
+println(String(a));
+
+const xs: any[] = [];
+xs.push(xs);
+println(xs);
+
+class Node {
+  next: Node | null = null;
+}
+
+const x = new Node();
+const y = new Node();
+x.next = y;
+y.next = x;
+println(String(x));
+
+let tail = new Node();
+for (let i = 0; i < 200; i++) {
+  const head = new Node();
+  head.next = tail;
+  tail = head;
+}
+println(String(tail).length > 0);

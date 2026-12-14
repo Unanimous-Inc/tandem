@@ -1,0 +1,11 @@
+// An assertion that formats a value containing itself reports the message
+// instead of crashing the process.
+//! expect: ^Assertion failed: A \{ b: \[Circular\] \}$
+
+class A {
+  b: any = null;
+}
+
+const a = new A();
+a.b = a;
+assert(false, a);

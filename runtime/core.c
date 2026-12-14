@@ -2141,8 +2141,53 @@ void tandem_buf_str(char **out, size_t *len, size_t *cap, const char *s) {
     tandem_buf_add(out, len, cap, s, strlen(s));
 }
 
+// A value may contain itself, directly or through other containers, and the
+// walk below follows those links recursively. The containers on the current
+// path are remembered so that one met a second time prints as [Circular]; the
+// same list bounds the depth, so a long chain cannot exhaust the C stack
+// either. Formatting is synchronous and runs to completion, or the path would
+// be left unbalanced.
+#define FORMAT_PATH_MAX 64
+
+static __thread const Obj *format_path[FORMAT_PATH_MAX];
+static __thread uint32_t format_path_len;
+
+static bool format_holds_values(const Obj *o) {
+    return o->tag == T_ARR || o->tag == T_INST || o->tag == T_OBJMAP ||
+           o->tag == T_RESULT;
+}
+
+static void format_value(Value v, char **out, size_t *len, size_t *cap,
+                         bool quoted_strings);
+
 void tandem_format(Value v, char **out, size_t *len, size_t *cap,
                    bool quoted_strings) {
+    if (!is_ptr(v)) {
+        format_value(v, out, len, cap, quoted_strings);
+        return;
+    }
+    const Obj *o = (const Obj *)to_ptr(v);
+    if (format_holds_values(o)) {
+        for (uint32_t i = 0; i < format_path_len; i++) {
+            if (format_path[i] == o) {
+                tandem_buf_str(out, len, cap, "[Circular]");
+                return;
+            }
+        }
+        if (format_path_len == FORMAT_PATH_MAX) {
+            tandem_buf_str(out, len, cap, "[...]");
+            return;
+        }
+        format_path[format_path_len++] = o;
+        format_value(v, out, len, cap, quoted_strings);
+        format_path_len--;
+        return;
+    }
+    format_value(v, out, len, cap, quoted_strings);
+}
+
+static void format_value(Value v, char **out, size_t *len, size_t *cap,
+                         bool quoted_strings) {
     if (is_num(v)) {
         char buf[64];
         tandem_format_double(to_double(v), buf, sizeof buf);
