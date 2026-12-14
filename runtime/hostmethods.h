@@ -464,7 +464,18 @@
     X(M_FS_SCAN_FILES_ASYNC, 930) \
     /* memory.stats(): allocation and collection counts, added after the */ \
     /* memory range 99..107 was full. */ \
-    X(M_MEM_STATS, 960)
+    X(M_MEM_STATS, 960) \
+    /* the path namespace: no family covered it, so it takes its own block */ \
+    X(M_PATH_JOIN, 970) \
+    X(M_PATH_RESOLVE, 971) \
+    X(M_PATH_BASENAME, 972) \
+    X(M_PATH_DIRNAME, 973) \
+    X(M_PATH_EXTNAME, 974) \
+    X(M_PATH_NORMALIZE, 975) \
+    X(M_PATH_RELATIVE, 976) \
+    X(M_PATH_ISABSOLUTE, 977) \
+    X(M_PATH_SEP, 978) \
+    X(M_PATH_DELIMITER, 979)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -552,6 +563,10 @@ _Static_assert(M_REGEX_MIN == M_REGEX_TEST && M_REGEX_MAX == M_REGEX_TOSTRING, "
 _Static_assert(M_STR3_MIN == M_STR_MATCH && M_STR3_MAX == M_STR_MATCH_ALL, "m_str3 must stay 262..263");
 _Static_assert(M_PROMISE2_MIN == M_PROMISE_ALL_SETTLED && M_PROMISE2_MAX == M_PROMISE_ANY, "m_promise2 must stay 264..266");
 _Static_assert(M_HOST4_MIN == M_DATE_PARSE && M_HOST4_MAX == M_ARR_FROM, "m_host4 must stay 267..280");
-_Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS && M_GZIP_MAX == M_GZIP_MAX, "m_gzip must stay 500..519");
+// m_gzip runs 500..503 with the rest of its range reserved for more ids.
+_Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS, "m_gzip must start at 500");
+// m_path is a block of its own, ten entries from 970.
+_Static_assert(M_PATH_SEP == 978 && M_PATH_DELIMITER == 979,
+               "the path block must stay 970..979");
 
 #endif

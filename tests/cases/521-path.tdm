@@ -1,0 +1,60 @@
+// path: the POSIX path namespace. Before this, every program that touched a
+// file concatenated strings and got `//` and trailing separators wrong.
+//
+//   //! stdout: path ok
+
+// join: one separator between parts, however they were written.
+assert(path.join("a", "b") === "a/b", "join two names");
+assert(path.join("a/", "b") === "a/b", "a trailing separator is not doubled");
+assert(path.join("a", "/b") === "a/b", "a leading separator is not doubled");
+assert(path.join("a", "b", "c") === "a/b/c", "three parts");
+assert(path.join("a", "..", "b") === "b", "a dot-dot cancels");
+assert(path.join("") === ".", "the empty path is the working directory");
+
+// normalize: collapse repeated separators and resolve dot segments.
+assert(path.normalize("a//b/./c") === "a/b/c", "repeated separators and dot");
+assert(path.normalize("a/b/../c") === "a/c", "dot-dot pops a segment");
+assert(path.normalize("/a/../..") === "/", "dot-dot above the root stops at it");
+assert(path.normalize("/a/b/") === "/a/b", "a trailing separator is dropped");
+assert(path.normalize("") === ".", "the empty path normalizes to the working directory");
+
+// basename, dirname, extname.
+assert(path.basename("/a/b/c.txt") === "c.txt", "basename of a file");
+assert(path.basename("/a/b/") === "b", "basename ignores a trailing separator");
+assert(path.basename("/") === "/", "basename of the root");
+assert(path.dirname("/a/b/c.txt") === "/a/b", "dirname of a file");
+assert(path.dirname("c.txt") === ".", "dirname of a bare name is the working directory");
+assert(path.dirname("/") === "/", "dirname of the root");
+assert(path.extname("/a/b/c.txt") === ".txt", "extname of a file");
+assert(path.extname("/a/b/c") === "", "no dot, no extension");
+assert(path.extname("/a/.bashrc") === "", "a dotfile has no extension");
+assert(path.extname("a/b.tar.gz") === ".gz", "the last dot wins");
+
+// isAbsolute and the two constants.
+assert(path.isAbsolute("/a") === true, "a leading separator is absolute");
+assert(path.isAbsolute("a") === false, "a bare name is not");
+assert(path.isAbsolute("") === false, "the empty path is not");
+assert(path.sep === "/", "sep");
+assert(path.delimiter === ":", "delimiter");
+
+// resolve: absolute input is normalized and returned; relative input is
+// resolved against the working directory, so the answer is absolute.
+assert(path.resolve("/a/b/../c") === "/a/c", "resolve normalizes an absolute path");
+const here = path.resolve(".");
+assert(path.isAbsolute(here) === true, "resolve of a relative path is absolute");
+assert(here.length > 0, "and not empty");
+assert(path.resolve(here, "x") === path.join(here, "x"), "resolve joins under a directory");
+
+// relative: the path from one directory to another, when both are given.
+assert(path.relative("/a/b", "/a/c") === "../c", "a sibling is one level up");
+assert(path.relative("/a/b", "/a/b") === ".", "a path relative to itself");
+assert(path.relative("/a", "/a/b/c") === "b/c", "a descendant");
+assert(path.relative("/a/b/c", "/a") === "../..", "an ancestor");
+
+// A path built by the namespace round-trips through it.
+const built = path.join(path.resolve("."), "sub", "file.txt");
+assert(path.basename(built) === "file.txt", "the basename of what join built");
+assert(path.extname(built) === ".txt", "and its extension");
+assert(path.isAbsolute(built) === true, "and it is still absolute");
+
+println("path ok");
