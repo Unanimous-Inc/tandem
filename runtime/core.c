@@ -2025,6 +2025,31 @@ static const MethodName crypto_methods[] = {
     {"aesDecrypt", M_CRYPTO_AES_DECRYPT}, {"equal", M_CRYPTO_EQUAL}, {NULL, 0},
 };
 
+static const MethodName log_methods[] = {
+    {"debug", M_LOG_DEBUG}, {"info", M_LOG_INFO}, {"warn", M_LOG_WARN},
+    {"error", M_LOG_ERROR}, {"setLevel", M_LOG_SET_LEVEL},
+    {"level", M_LOG_GET_LEVEL}, {"setFormat", M_LOG_SET_FORMAT},
+    {"setOutput", M_LOG_SET_OUTPUT}, {NULL, 0},
+};
+
+static const MethodName unicode_methods[] = {
+    {"normalize", M_UNICODE_NORMALIZE}, {"lower", M_UNICODE_LOWER},
+    {"upper", M_UNICODE_UPPER}, {"fold", M_UNICODE_FOLD},
+    {"equalFold", M_UNICODE_EQUAL_FOLD}, {"width", M_UNICODE_WIDTH},
+    {"truncate", M_UNICODE_TRUNCATE}, {NULL, 0},
+};
+
+static const MethodName sqlite_methods[] = {
+    {"open", M_SQLITE_OPEN}, {"close", M_SQLITE_CLOSE}, {"exec", M_SQLITE_EXEC},
+    {"prepare", M_SQLITE_PREPARE}, {"bind", M_SQLITE_BIND}, {"step", M_SQLITE_STEP},
+    {"column", M_SQLITE_COLUMN}, {"columnType", M_SQLITE_COLUMN_TYPE},
+    {"finalize", M_SQLITE_FINALIZE},
+    {"lastInsertRowid", M_SQLITE_LAST_INSERT_ROWID},
+    {"changes", M_SQLITE_CHANGES}, {"errmsg", M_SQLITE_ERRMSG},
+    {"available", M_SQLITE_AVAILABLE}, {"version", M_SQLITE_VERSION},
+    {NULL, 0},
+};
+
 static const MethodName memory_methods[] = {
     {"alloc", M_MEM_ALLOC}, {"free", M_MEM_FREE}, {"read", M_MEM_READ},
     {"write", M_MEM_WRITE}, {"readString", M_MEM_READ_STRING},
@@ -2245,6 +2270,9 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_GZIP) return lookup(gzip_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
+    if (recv == HOST_LOG) return lookup(log_methods, name);
+    if (recv == HOST_UNICODE) return lookup(unicode_methods, name);
+    if (recv == HOST_SQLITE) return lookup(sqlite_methods, name);
     if (recv == HOST_MEMORY) return lookup(memory_methods, name);
     if (recv == HOST_NET) return lookup(net_methods, name);
     if (recv == HOST_HTTP) return lookup(http_methods, name);

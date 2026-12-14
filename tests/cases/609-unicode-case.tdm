@@ -1,0 +1,22 @@
+//! stdout: ^unicode-case ok$
+// String.toLowerCase is per code point and ASCII-shaped; these are the full
+// Unicode mappings, where one character can become two and the fold is the
+// mapping that makes a caseless comparison possible.
+assert(unicode.upper("\u{DF}") === "SS");                 // sharp s
+assert(unicode.lower("\u{130}") === "i\u{307}");          // dotted capital I
+assert(unicode.lower("\u{3A3}") === "\u{3C3}");            // Greek capital sigma
+assert(unicode.fold("\u{DF}") === "ss");
+assert(unicode.fold("\u{3C2}") === "\u{3C3}");             // final sigma
+assert(unicode.fold("STRASSE") === unicode.fold("Stra\u{DF}e"));
+assert(unicode.equalFold("Stra\u{DF}e", "STRASSE"));
+// The dotted capital I folds to "i" plus a combining dot, so it does not equal
+// a plain "i" -- folding is a mapping, not an accent stripper.
+assert(unicode.fold("\u{130}") === "i\u{307}");
+assert(!unicode.equalFold("\u{130}", "i"));
+assert(!unicode.equalFold("a", "b"));
+assert(!unicode.equalFold("\u{E9}", "e"));
+// Folding is not normalization: a case-insensitive match still needs NFC.
+assert(unicode.equalFold(unicode.normalize("e\u{301}"), "E\u{E9}"));
+assert(unicode.upper("abc") === "ABC");
+assert(unicode.lower("ABC") === "abc");
+println("unicode-case ok");

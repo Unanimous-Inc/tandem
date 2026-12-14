@@ -1,0 +1,45 @@
+//! stdout: ^sqlite-basic ok$
+// The database surface end to end: DDL through exec, a row through a prepared
+// statement with a bound parameter, and a select that reads typed columns back.
+assert(sqlite.available(), "this Tandem build has no SQLite support");
+assert(sqlite.version().startsWith("3."), sqlite.version());
+
+const db = sqlite.open(":memory:");
+assert(sqlite.exec(db, "create table people (id integer primary key, name text, score real, note text)") === 0);
+assert(sqlite.exec(db, "insert into people (name, score, note) values ('ada', 9.5, null)") === 1);
+assert(sqlite.changes(db) === 1);
+assert(sqlite.lastInsertRowid(db) === 1);
+
+// A prepared insert with a bound parameter, run to completion: step() answers
+// false when there is no row left to read, which for an insert means it ran.
+const ins = sqlite.prepare(db, "insert into people (name, score) values (?, ?)");
+sqlite.bind(ins, 1, "grace");
+sqlite.bind(ins, 2, 10);
+assert(sqlite.step(ins) === false);
+sqlite.finalize(ins);
+assert(sqlite.changes(db) === 1);
+assert(sqlite.lastInsertRowid(db) === 2);
+
+// A bound select, one row, and the four types a column can answer.
+const q = sqlite.prepare(db, "select id, name, score, note from people where name = ? order by id");
+sqlite.bind(q, 1, "ada");
+assert(sqlite.step(q) === true);
+assert(sqlite.column(q, 0) === 1);
+assert(sqlite.column(q, 1) === "ada");
+assert(sqlite.column(q, 2) === 9.5);
+assert(sqlite.column(q, 3) === null);
+assert(sqlite.columnType(q, 0) === "integer");
+assert(sqlite.columnType(q, 1) === "text");
+assert(sqlite.columnType(q, 2) === "float");
+assert(sqlite.columnType(q, 3) === "null");
+assert(sqlite.step(q) === false);
+sqlite.finalize(q);
+
+// A statement that matches nothing answers no row at all, not an error.
+const none = sqlite.prepare(db, "select id from people where name = ?");
+sqlite.bind(none, 1, "nobody");
+assert(sqlite.step(none) === false);
+sqlite.finalize(none);
+
+sqlite.close(db);
+println("sqlite-basic ok");

@@ -61,6 +61,9 @@ enum {
     HOST_ENV = 32,
     HOST_OBJECT = 33,
     HOST_ARRAY = 34,
+    HOST_LOG = 35,
+    HOST_UNICODE = 36,
+    HOST_SQLITE = 37,
 };
 
 // ---- methods -------------------------------------------------------------

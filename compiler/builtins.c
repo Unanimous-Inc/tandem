@@ -414,6 +414,61 @@ static const MethodInfo CRYPTO_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// Structured logging: the four level methods share one implementation in the
+// runtime and differ only in the id, so the table is the whole surface.
+// Unicode text: normalization, case mapping and width. The string methods of
+// the same name that already exist are per-code-point; these are the ones that
+// need whole-text state (decomposition, folding, grapheme clusters).
+// The embedded database. Handles are numbers, so the result types are the
+// ordinary ones; `column` answers whatever the stored type is.
+// Structured logging: the four level methods share one implementation in the
+// runtime and differ only in the id, so the table is the whole surface.
+static const MethodInfo LOG_METHODS[] = {
+    {"debug", M_LOG_DEBUG, FAM_HOST, ret_undefined, false},
+    {"info", M_LOG_INFO, FAM_HOST, ret_undefined, false},
+    {"warn", M_LOG_WARN, FAM_HOST, ret_undefined, false},
+    {"error", M_LOG_ERROR, FAM_HOST, ret_undefined, false},
+    {"setLevel", M_LOG_SET_LEVEL, FAM_HOST, ret_undefined, false},
+    {"level", M_LOG_GET_LEVEL, FAM_HOST, ret_string, false},
+    {"setFormat", M_LOG_SET_FORMAT, FAM_HOST, ret_undefined, false},
+    {"setOutput", M_LOG_SET_OUTPUT, FAM_HOST, ret_undefined, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// Unicode text: normalization, case mapping and width. The string methods of
+// the same name that already exist are per-code-point; these are the ones that
+// need whole-text state (decomposition, folding, grapheme clusters).
+static const MethodInfo UNICODE_METHODS[] = {
+    {"normalize", M_UNICODE_NORMALIZE, FAM_HOST, ret_string, false},
+    {"lower", M_UNICODE_LOWER, FAM_HOST, ret_string, false},
+    {"upper", M_UNICODE_UPPER, FAM_HOST, ret_string, false},
+    {"fold", M_UNICODE_FOLD, FAM_HOST, ret_string, false},
+    {"equalFold", M_UNICODE_EQUAL_FOLD, FAM_HOST, ret_boolean, false},
+    {"width", M_UNICODE_WIDTH, FAM_HOST, ret_number, false},
+    {"truncate", M_UNICODE_TRUNCATE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// The embedded database. Handles are numbers, so the result types are the
+// ordinary ones; `column` answers whatever the stored type is.
+static const MethodInfo SQLITE_METHODS[] = {
+    {"open", M_SQLITE_OPEN, FAM_HOST, ret_number, false},
+    {"close", M_SQLITE_CLOSE, FAM_HOST, ret_undefined, false},
+    {"exec", M_SQLITE_EXEC, FAM_HOST, ret_number, false},
+    {"prepare", M_SQLITE_PREPARE, FAM_HOST, ret_number, false},
+    {"bind", M_SQLITE_BIND, FAM_HOST, ret_undefined, false},
+    {"step", M_SQLITE_STEP, FAM_HOST, ret_boolean, false},
+    {"column", M_SQLITE_COLUMN, FAM_HOST, ret_unknown, false},
+    {"columnType", M_SQLITE_COLUMN_TYPE, FAM_HOST, ret_string, false},
+    {"finalize", M_SQLITE_FINALIZE, FAM_HOST, ret_undefined, false},
+    {"lastInsertRowid", M_SQLITE_LAST_INSERT_ROWID, FAM_HOST, ret_number, false},
+    {"changes", M_SQLITE_CHANGES, FAM_HOST, ret_number, false},
+    {"errmsg", M_SQLITE_ERRMSG, FAM_HOST, ret_string, false},
+    {"available", M_SQLITE_AVAILABLE, FAM_HOST, ret_boolean, false},
+    {"version", M_SQLITE_VERSION, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 // Manual memory: explicit allocation and release, checked at run time.
 static const MethodInfo MEMORY_METHODS[] = {
     {"alloc", M_MEM_ALLOC, FAM_HOST, ret_object, false},
@@ -800,6 +855,9 @@ static const HostInfo HOSTS[] = {
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
+    {"log", HOST_LOG, LOG_METHODS, NULL, false},
+    {"unicode", HOST_UNICODE, UNICODE_METHODS, NULL, false},
+    {"sqlite", HOST_SQLITE, SQLITE_METHODS, NULL, true},
     {"net", HOST_NET, NET_METHODS, NULL, false},
     {"http", HOST_HTTP, HTTP_METHODS, NULL, false},
     {"ws", HOST_WS, WS_METHODS, NULL, false},
@@ -820,7 +878,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, OS_METHODS,
-    OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
+    OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, LOG_METHODS, UNICODE_METHODS, SQLITE_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {
