@@ -43,4 +43,9 @@ for (let i = 0; i < parts.length; i++) {
   if (parts[i] !== String(i) + "xxx") wrong += 1;
 }
 
+// The stress-only counters exist so the lookup that carries this fix can be
+// re-measured without rebuilding a harness: this workload is what drives it.
+const stats = memory.stats();
+if (stats.blockLookups <= 0 || stats.blockLookupScan < stats.blockLookups) ok = false;
+
 println(ok && wrong === 0 ? "ok" : "bad len=" + String(parts.length) + " wrong=" + String(wrong));

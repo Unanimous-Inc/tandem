@@ -1,0 +1,18 @@
+// A program's own SIGSEGV handler does not cost it the overflow report: the
+// runtime keeps the guard's action installed and forwards only a signal a
+// process sent, so a recursion that runs off the stack still names the statement
+// and exits 1 instead of looping in the handler. The base case is far past any
+// stack this fits (5,000,000 frames are not 8 MB) and exists so the recursion
+// cannot be folded into a loop and make the case vacuous. Without the fix this
+// program never reports and never exits, which is what the run's timeout is for.
+//! expect: Stack overflow$
+
+os.onSignal(os.SIGSEGV, (sig: number): void => {
+  println("handler " + String(sig));
+});
+
+fn down(n: number): number {
+  return n > 5000000 ? 0 : down(n + 1) + n;
+}
+
+println(down(0));

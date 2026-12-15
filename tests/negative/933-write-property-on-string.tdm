@@ -1,0 +1,8 @@
+//! expect: Property 'nope' does not exist on string
+//! names: Property 'nope' does not exist on string
+//! line: 8
+// The read side of this rule is tests/cases/906-910. The write side went
+// through analyze_assign, which resolves a member target itself, so the store
+// compiled and then died with "cannot set property 'nope' on string".
+const s = "x";
+s.nope = 2;

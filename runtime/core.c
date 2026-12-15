@@ -30,6 +30,11 @@ typedef struct Chunk {
     char *base;
     size_t size;
     size_t used;
+    // One bit per eight-byte slot of the chunk, set where a block header
+    // begins. It is what lets block_of find the block holding an interior
+    // pointer without walking every block in front of it.
+    uint64_t *starts;
+    size_t start_words;
 } Chunk;
 
 // Every allocation starts with one of these; the payload follows.
@@ -84,6 +89,12 @@ static size_t stat_alloc_bytes = 0; // payload bytes handed out, all time
 static size_t stat_gc_runs = 0;
 static size_t stat_gc_freed_bytes = 0; // payload bytes reclaimed by sweeps
 static size_t stat_live_peak = 0;
+// What the interior-pointer lookup did: how often it ran, and how many bitmap
+// words those lookups read. Counted only under TANDEM_GC_STRESS, where the
+// collector runs on every allocation and the lookup is the thing being
+// measured; `memory.stats()` reports both.
+static size_t stat_block_lookups = 0;
+static size_t stat_block_scan = 0;
 static Block **mark_stack = NULL;
 static size_t mark_len = 0, mark_cap = 0;
 
@@ -131,6 +142,29 @@ static size_t chunk_used(Chunk *c) {
     return c == chunks ? (size_t)(arena_ptr - c->base) : c->used;
 }
 
+static Chunk *chunk_holding(const char *p) {
+    for (Chunk *c = chunks; c; c = c->next)
+        if (p >= c->base && p < c->base + c->size) return c;
+    return NULL;
+}
+
+// Records that a block header begins at `q`. Bits are never cleared: a block
+// start outlives the block, and the header's magic word decides liveness when
+// the slot is looked up, so a freed slot costs one wasted check and never a
+// wrong block.
+//
+// That holds because this allocator never merges neighbouring free blocks: a
+// freed block is reused at its own start or split, and both halves of a split
+// begin a block, so no dead start is ever left inside a live block where a
+// lookup would stop on it first. Coalescing would break the invariant and
+// silently resurrect the bug this index exists to fix.
+static void note_block_start(Chunk *c, const char *q) {
+    if (!c || !c->starts) return;
+    size_t slot = (size_t)(q - c->base) / 8u;
+    if (slot / 64u >= c->start_words) return;
+    c->starts[slot / 64u] |= (uint64_t)1 << (slot % 64u);
+}
+
 // The header of the block that `p` points into, or NULL when `p` does not
 // address a live block. The magic word makes a random stack value unlikely to
 // validate as a header.
@@ -153,28 +187,36 @@ static Block *block_of(uintptr_t p) {
             if (b->size == 0 || (b->size & 7u) || p + b->size > end) return NULL;
             return b;
         }
-        // Not a payload start: walk this chunk's blocks for the one holding p.
-        // Only reached for an address inside some chunk, which the test above
-        // has already established, so the walk is off every ordinary word on a
-        // stack or in a block.
-        char *q = (char *)base;
-        size_t used = chunk_used(c);
-        while ((size_t)(q - (char *)base) < used) {
-            Block *cb = (Block *)q;
-            size_t csize = cb->size;
-            if (csize == 0 || (csize & 7u) ||
-                (size_t)(q + sizeof(Block) + csize - (char *)base) > used)
-                return NULL; // a layout this collector did not write: give up
-            char *pstart = q + sizeof(Block);
-            if (p >= (uintptr_t)pstart && p < (uintptr_t)pstart + csize) {
-                // Inside a block: live keeps the whole object, freed keeps
-                // nothing, and marking a freed block would be a use of
-                // memory the free list may already have handed out.
-                return cb->magic == (BLOCK_MAGIC ^ cb->size) ? cb : NULL;
-            }
-            q += sizeof(Block) + csize;
+        // Not a payload start. No live block begins inside another, so the
+        // nearest recorded start at or below the one this block could have --
+        // p minus the header -- is the block that holds p, and a start that is
+        // no longer live is rejected by its magic word below. The bitmap is
+        // searched a whole word at a time, so a lookup costs the distance to
+        // that start in 512-byte words, not the number of blocks in front of
+        // it: walking the chunk block by block charged every interior pointer
+        // for the whole chunk under TANDEM_GC_STRESS, which collects on every
+        // allocation.
+        if (!c->starts) return NULL;
+        size_t slot = (size_t)(p - base) / 8u - sizeof(Block) / 8u;
+        size_t widest = slot / 64u, w = widest;
+        uint64_t word = c->starts[w] &
+                        (slot % 64u == 63u ? ~(uint64_t)0
+                                           : ((uint64_t)1 << (slot % 64u + 1u)) - 1u);
+        while (word == 0 && w > 0) word = c->starts[--w];
+        if (gc_stress) {
+            stat_block_lookups++;
+            stat_block_scan += widest - w + 1;
         }
-        return NULL;
+        if (word == 0) return NULL;
+        char *start = c->base + ((w * 64u + (size_t)(63 - __builtin_clzll(word))) * 8u);
+        Block *cb = (Block *)start;
+        // Inside a block: live keeps the whole object, freed keeps nothing, and
+        // marking a freed block would be a use of memory the free list may
+        // already have handed out.
+        if (cb->magic != (BLOCK_MAGIC ^ cb->size)) return NULL;
+        if (cb->size == 0 || (cb->size & 7u)) return NULL;
+        if (p >= (uintptr_t)start + sizeof(Block) + cb->size) return NULL;
+        return cb;
     }
     return NULL;
 }
@@ -349,6 +391,8 @@ Value tandem_mem_stats(void) {
     tandem_objmap_set(o, "gcFreed", from_double((double)stat_gc_freed_bytes));
     tandem_objmap_set(o, "live", from_double((double)gc_live));
     tandem_objmap_set(o, "peak", from_double((double)stat_live_peak));
+    tandem_objmap_set(o, "blockLookups", from_double((double)stat_block_lookups));
+    tandem_objmap_set(o, "blockLookupScan", from_double((double)stat_block_scan));
     return o;
 }
 
@@ -367,10 +411,20 @@ static void arena_new_chunk(size_t want) {
         }
     }
     Chunk *c = (Chunk *)malloc(sizeof(Chunk));
+    if (!c) {
+        fprintf(stderr, "Tandem: out of memory\n");
+        exit(1);
+    }
     c->next = chunks;
     c->base = (char *)mem;
     c->size = size;
     c->used = 0;
+    c->start_words = (size / 8u + 63u) / 64u;
+    c->starts = (uint64_t *)calloc(c->start_words, sizeof(uint64_t));
+    if (!c->starts) {
+        fprintf(stderr, "Tandem: out of memory\n");
+        exit(1);
+    }
     chunks = c;
     arena_ptr = c->base;
     arena_end = c->base + size;
@@ -397,6 +451,7 @@ static void *free_take(size_t want) {
                     int rc = gc_size_class(rest->size);
                     rf->next = free_lists[rc];
                     free_lists[rc] = rf;
+                    note_block_start(chunk_holding((char *)rest), (char *)rest);
                     b->size = (uint32_t)want;
                 }
                 b->mark = 0;
@@ -431,6 +486,7 @@ void *tandem_alloc(size_t size) {
         if (cur) cur->used = used;
     }
     Block *b = (Block *)arena_ptr;
+    note_block_start(chunks, (char *)b);
     b->size = (uint32_t)size;
     b->mark = 0;
     b->magic = BLOCK_MAGIC ^ b->size;

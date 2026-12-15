@@ -63,7 +63,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 383 cases, then the tooling checks
+make test        # 386 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -612,6 +612,14 @@ growing. `memory.collect()` forces a collection and `memory.liveBytes()`
 reports the live set after the last one; `TANDEM_GC_OFF=1` disables collection
 and `TANDEM_GC_STRESS=1` collects on every allocation (useful for shaking out
 root bugs).
+
+`memory.stats()` reports the counters behind that: `allocs`, `bytes`,
+`gcRuns`, `gcFreed`, `live` and `peak`, cumulative for the process. Its last
+two fields, `blockLookups` and `blockLookupScan`, count the interior-pointer
+lookup in the collector -- how often an address inside a block had to be
+resolved, and how many words the block index was read to do it. Those two are
+populated only under `TANDEM_GC_STRESS=1`; outside it they read zero, which
+means *not measured*, never *no interior pointers*.
 
 For explicit control there is a manual memory API:
 

@@ -1,0 +1,8 @@
+//! expect: 'g' expects at least 1 argument but got 0
+//! names: 'g' expects at least 1 argument but got 0
+//! line: 8
+// A function held in a variable was called with nothing: the arity was only
+// checked where the callee was a declared function, so this compiled and died
+// with "parameter 'a' of anonymous function expects number but got undefined".
+const g = (a: number) => a;
+g();

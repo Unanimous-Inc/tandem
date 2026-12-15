@@ -127,6 +127,23 @@ handler replaces the default action (so `SIGINT` no longer ends the program
 unless the handler does). A registered handler does not keep the program
 alive by itself.
 
+`SIGSEGV` and `SIGBUS` are the exception to "installing a handler replaces the
+default action". The runtime handles both itself to report a stack overflow, and
+that action stays installed for the whole life of the program; `os.onSignal` on
+either one *chains* your handler behind it rather than replacing it:
+
+- a recursion that runs off the stack still reports
+  `Stack overflow: file:line:col` and exits 1, whether or not you installed a
+  handler — the report is the contract, and an overflow never continues;
+- a signal a process sends (`os.raise(SIGSEGV)`, `os.kill(os.pid, SIGSEGV)`) is
+  not a fault, so it reaches your handler and the program carries on;
+- a genuine fault the runtime cannot explain still ends the process, because a
+  fault is not something a handler can make recoverable.
+
+`os.offSignal(SIGSEGV)` (or `os.signal(SIGSEGV, "default")`) detaches your
+handler; `os.signal(SIGSEGV, "ignore")` is refused with an error, since ignoring
+the signal would silently retire the overflow report.
+
 Signal arguments are numbers or names (`"SIGTERM"`, case-insensitive).
 `os.kill(pid, sig)` sends (`sig` 0 only checks existence), `os.raise(sig)`
 sends to the current process, `os.pendingSignals()` lists blocked pending
