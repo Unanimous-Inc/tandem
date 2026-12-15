@@ -39,6 +39,11 @@ assert(again.gcRuns >= post.gcRuns, "collections only go up");
 let sum = 0;
 for (let i = 0; i < xs.length; i++) { sum += xs[i]; }
 assert(sum === 399980000, "the array survived the collection");
+
+// The interior-pointer lookup counters are stress-only: they cost nothing and
+// read zero unless TANDEM_GC_STRESS is set, which case 900 covers.
+assert(before.blockLookups === 0, "the lookup is not counted outside GC stress");
+assert(again.blockLookupScan === 0, "and its scan count is zero too");
 assert(xs.length === 20000, "and kept its length");
 
 println("mem-stats ok");
