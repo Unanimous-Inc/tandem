@@ -657,6 +657,12 @@ void tandem_buf_str(char **out, size_t *len, size_t *cap, const char *s);
 // every other thread that can fault (the worker pool's threads do) calls it as
 // it starts: the alternate signal stack and the stack bounds are per thread.
 void tandem_install_stack_guard(void);
+// The SIGSEGV and SIGBUS actions stay the guard's for the program's whole life,
+// because it is what knows whether a fault is a stack overflow. os.onSignal
+// registers its Tandem handler here instead of replacing them: the guard reports
+// an overflow, forwards a signal a process sent to this handler, and lets a
+// genuine fault end the process. NULL clears it.
+void tandem_guard_set_user_handler(void (*fn)(int sig));
 void tandem_format_instance(Value v, char **out, size_t *len, size_t *cap,
                             bool quoted_strings);
 void tandem_format_class(Value v, char **out, size_t *len, size_t *cap);
