@@ -847,15 +847,19 @@ static void merge_sort(Value *data, Value *tmp, size_t n, Value cmp,
     size_t mid = n / 2;
     merge_sort(data, tmp, mid, cmp, use_cmp);
     merge_sort(data + mid, tmp + mid, n - mid, cmp, use_cmp);
+    // The comparator is called with the right-hand element first, so "the left
+    // one is smaller" is a positive result. A tie has to keep the left element:
+    // the merge is what makes the sort stable, and taking the right one on a
+    // tie reverses every run of equal keys.
     size_t i = 0, j = mid, k = 0;
     while (i < mid && j < n) {
         bool take_left;
         if (use_cmp) {
             Value r = call2(cmp, data[j], data[i]);
-            take_left = is_num(r) ? to_double(r) > 0 : false;
+            take_left = is_num(r) ? to_double(r) >= 0 : false;
         } else {
             take_left = tandem_str_cmp(tandem_str_from_value(data[j]),
-                                       tandem_str_from_value(data[i])) > 0;
+                                       tandem_str_from_value(data[i])) >= 0;
         }
         tmp[k++] = take_left ? data[i++] : data[j++];
     }
