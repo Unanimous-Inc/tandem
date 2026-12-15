@@ -1,0 +1,7 @@
+//! expect: return value of the constructor of class 'C' is discarded
+//! names: return value of the constructor of class 'C' is discarded
+//! line: 6
+// `new C()` gives back the instance it built, so a value returned from a
+// constructor could never be read. It compiled and the value vanished.
+class C { constructor() { return 1; } }
+println("ok");
