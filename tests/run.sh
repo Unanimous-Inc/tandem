@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Test suite for the native compiler.
+# Test suite for the native compiler. **This file is the one implementation of
+# the case contract:** what a directive means, and how a result is decided, lives
+# here because this is what CI runs. `tandem test` is a caller of it (see
+# compiler/testrun.c), so the two entry points cannot answer differently; when
+# it had a second implementation of its own they disagreed about anchoring and
+# line matching, and 56 cases failed locally that CI called green.
 #
 #   ./tests/run.sh              every case
 #   ./tests/run.sh FILE...      selected cases

@@ -4,6 +4,9 @@
 #   ./tests/tooling.sh            every check
 #   ./tests/tooling.sh fmt        only the groups whose name contains "fmt"
 #
+#   ./tests/tooling.sh --check-case-count   print the documented case counts
+#   ./tests/tooling.sh --write-case-count   rewrite them from the tree
+#
 # Unlike tests/cases, these are shell-driven assertions on the tool commands
 # themselves: `tandem fmt`, `tandem lint`, `tandem check`, `tandem repl` and
 # `tandem pkg`. A group is skipped when its command does not exist yet, so the
@@ -28,6 +31,7 @@ trap 'rm -rf "$work"' EXIT
 pass=0
 fail=0
 skip=0
+
 filter=${1:-}
 
 ok() {
@@ -52,10 +56,141 @@ wanted() {
     esac
 }
 
+# ---------------------------------------------------------------- case count
+#
+# The number of .tdm files in tests/cases is documented in six places across
+# README.md and MANIFESTO.md, and every PR that adds a case used to have to edit
+# all six by hand. With several crews adding cases at once those lines conflicted
+# inside the time CI takes to run, and each conflict cost a merge, a rebuild and
+# another CI run to resolve.
+#
+# So the comparison is a gate on main only. On a pull request -- and locally --
+# the same comparison runs and prints the exact lines that main will want, but it
+# does not fail: a case-adding PR does not have to touch the documents at all.
+# Main's own push run is still strict, so the documents cannot stay stale for
+# longer than one run, and `--write-case-count` makes fixing them mechanical
+# instead of a hand edit.
+
+# The number of case files in the tree.
+case_count() {
+    ( cd "$root" && ls tests/cases/*.tdm 2>/dev/null | wc -l | tr -d ' ' )
+}
+
+# case_count_places: one "doc:line:value" per documented place, discovered the
+# same way the check always found them, so a new phrasing in the documents is
+# picked up here rather than missed by a hardcoded list.
+case_count_places() {
+    local doc
+    for doc in README.md MANIFESTO.md; do
+        [ -f "$root/$doc" ] || continue
+        awk -v doc="$doc" '
+            {
+                if (match($0, /[0-9]+ (test )?cases/)) {
+                    v = substr($0, RSTART, RLENGTH)
+                    sub(/ (test )?cases/, "", v)
+                    printf "%s:%d:%s\n", doc, NR, v
+                    next
+                }
+                if ($0 ~ /Test cases/) {
+                    n = split($0, cell, "|")
+                    for (i = 1; i <= n; i++) {
+                        v = cell[i]
+                        gsub(/[^0-9]/, "", v)
+                        if (v != "") { printf "%s:%d:%s\n", doc, NR, v; break }
+                    }
+                }
+            }' "$root/$doc"
+    done
+}
+
+# case_count_write N: rewrite every documented place to N, in place.
+case_count_write() {
+    local want=$1 doc tmp
+    for doc in README.md MANIFESTO.md; do
+        [ -f "$root/$doc" ] || continue
+        tmp="$work/$(basename "$doc").count"
+        awk -v want="$want" '
+            {
+                if (match($0, /[0-9]+ (test )?cases/)) {
+                    s = substr($0, RSTART, RLENGTH)
+                    tail = s
+                    sub(/^[0-9]+/, "", tail)
+                    $0 = substr($0, 1, RSTART - 1) want tail substr($0, RSTART + RLENGTH)
+                    print
+                    next
+                }
+                if ($0 ~ /Test cases/) {
+                    n = split($0, cell, "|")
+                    for (i = 2; i <= n; i++) {
+                        if (cell[i] ~ /Test cases/) { cell[i + 1] = " " want " "; break }
+                    }
+                    out = cell[1]
+                    for (i = 2; i <= n; i++) out = out "|" cell[i]
+                    print out
+                    next
+                }
+                print
+            }' "$root/$doc" >"$tmp" && cmp -s "$tmp" "$root/$doc" || cp "$tmp" "$root/$doc"
+    done
+}
+
+# case_count_stale N: prints the places whose number is not N; returns 1 when
+# there is at least one.
+case_count_stale() {
+    local want=$1 stale=0 doc line value
+    while IFS=: read -r doc line value; do
+        [ -n "$doc" ] || continue
+        if [ "$value" != "$want" ]; then
+            printf '%s:%s says %s\n' "$doc" "$line" "$value"
+            stale=1
+        fi
+    done <<<"$(case_count_places)"
+    return "$stale"
+}
+
+# print_case_count_places N: what a non-strict run tells the author.
+print_case_count_places() {
+    local want=$1 doc line value
+    while IFS=: read -r doc line value; do
+        [ -n "$doc" ] || continue
+        [ "$value" = "$want" ] || printf '        %s:%s wants %s\n' "$doc" "$line" "$want"
+    done <<<"$(case_count_places)"
+}
+
+# A push to main is the gate. A pull request, or a run on someone's machine,
+# reports without failing -- see the note above.
+case_count_is_strict() {
+    [ "${TANDEM_CASE_COUNT_STRICT:-}" = "1" ] && return 0
+    [ "${GITHUB_EVENT_NAME:-}" = "push" ] && [ "${GITHUB_REF:-}" = "refs/heads/main" ]
+}
+
 # has_command NAME: does this build have the subcommand?
 has_command() {
     "$tandem" "$1" --help >/dev/null 2>&1
 }
+
+case "$(basename "$0") $*" in
+    *" --write-case-count"*)
+        n=$(case_count)
+        case_count_write "$n"
+        printf 'case-count: %s places set to %s (tests/cases holds %s files)\n' \
+            "$(case_count_places | wc -l | tr -d ' ')" "$n" "$n"
+        exit 0
+        ;;
+    *" --check-case-count"*)
+        n=$(case_count)
+        if stale=$(case_count_stale "$n"); then
+            printf 'case-count: %s places agree with %s case files\n' \
+                "$(case_count_places | wc -l | tr -d ' ')" "$n"
+            exit 0
+        fi
+        printf 'case-count: tests/cases holds %s files; these disagree:\n%s\n' "$n" "$stale"
+        printf 'run ./tests/tooling.sh --write-case-count to fix them\n'
+        exit 1
+        ;;
+esac
+
+filter=${1:-}
 
 # ---------------------------------------------------------------- formatter
 
@@ -851,6 +986,49 @@ TDM
             bad test-anchored "an anchored directive did not match its own output: $(tr '\n' '|' <"$work/anchor.out")"
         fi
 
+        # The directive is matched line by line, as `grep -E` in tests/run.sh
+        # does: an anchor at the end means the end of any line, not only the
+        # last one, so the output the case is looking for may be anywhere in it.
+        cat >"$work/anchor/multiline.tdm" <<'TDM'
+//! stdout: ^second line$
+println("first line");
+println("second line");
+TDM
+        if "$tandem" test "$work/anchor/multiline.tdm" >"$work/anchor-multi.out" 2>&1; then
+            ok test-anchored-multiline
+        else
+            bad test-anchored-multiline "an anchored directive did not match the last line of a two-line output: $(tr '\n' '|' <"$work/anchor-multi.out")"
+        fi
+
+        # The two entry points are one implementation, and this is the check
+        # that keeps it that way: the same named set through `tandem test` and
+        # through tests/run.sh has to produce the same per-case verdicts.
+        cat >"$work/anchor/passes.tdm" <<'TDM'
+//! stdout: ^passes ok$
+println("passes ok");
+TDM
+        cat >"$work/anchor/fails.tdm" <<'TDM'
+//! expect: Assertion failed
+assert(false, "expected");
+TDM
+        (
+            cd "$root" &&
+                "$tandem" test "$work/anchor/passes.tdm" "$work/anchor/fails.tdm" 2>&1 |
+                grep -E '^(ok|FAIL)' | awk '{print $1, $2}' | sort
+        ) >"$work/via-tandem.txt"
+        (
+            cd "$root" &&
+                ./tests/run.sh "$work/anchor/passes.tdm" "$work/anchor/fails.tdm" 2>&1 |
+                grep -E '^(ok|FAIL)' | awk '{print $1, $2}' | sort
+        ) >"$work/via-script.txt"
+        if [ ! -s "$work/via-tandem.txt" ] || [ ! -s "$work/via-script.txt" ]; then
+            bad test-one-implementation "an entry point reported nothing: tandem=[$(tr '\n' '|' <"$work/via-tandem.txt")] script=[$(tr '\n' '|' <"$work/via-script.txt")]"
+        elif cmp -s "$work/via-tandem.txt" "$work/via-script.txt"; then
+            ok test-one-implementation
+        else
+            bad test-one-implementation "$(diff -u "$work/via-script.txt" "$work/via-tandem.txt" | tr '\n' '|')"
+        fi
+
         # An anchored directive the program does not satisfy must still fail, so
         # the check above cannot pass by matching nothing.
         cat >"$work/anchor/wrong.tdm" <<'TDM'
@@ -886,7 +1064,7 @@ fi
 # checked, because the table is the one a reader trusts and the one a script
 # cannot see.
 if wanted case-count; then
-    cases=$(cd "$root" && ls tests/cases/*.tdm 2>/dev/null | wc -l)
+    cases=$(case_count)
     if [ "$cases" -eq 0 ]; then
         bad case-count "found no .tdm files under tests/cases"
     else
@@ -925,10 +1103,19 @@ if wanted case-count; then
             done <<<"$hits"
         done
         if [ -n "$low" ] || [ -n "$high" ]; then
-            msg="tests/cases holds $cases programs."
-            [ -n "$low" ] && msg="$msg Cases were added without bumping the count:$low"
-            [ -n "$high" ] && msg="$msg Cases were removed without lowering the count:$high"
-            bad case-count "$msg update each of those places to $cases"
+            if case_count_is_strict; then
+                msg="tests/cases holds $cases programs."
+                [ -n "$low" ] && msg="$msg Cases were added without bumping the count:$low"
+                [ -n "$high" ] && msg="$msg Cases were removed without lowering the count:$high"
+                bad case-count "$msg run ./tests/tooling.sh --write-case-count"
+            else
+                # A pull request does not have to touch the documents; main's own
+                # push run is the gate. Name the places anyway, so a red main run
+                # is never the first anyone hears of it.
+                printf 'note  case-count: tests/cases holds %s files; main will want these rewritten:\n' "$cases"
+                print_case_count_places "$cases"
+                ok "case-count ($cases cases, not enforced off main)"
+            fi
         else
             ok "case-count ($cases cases)"
         fi
