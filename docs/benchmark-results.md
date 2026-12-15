@@ -45,6 +45,19 @@ measurable amount of work. All three languages get the same N in a given row.
 
 `tandem/Python` below 1.0 means Tandem is faster.
 
+How these ratios were taken, and how far to trust them: the table above is
+`benchmarks/bench.sh` on this tree's compiler, `cc -O2` for C, and the fastest
+of seven runs, which keeps a scheduling hiccup out of a row but says nothing
+about the machine's load. A ratio is the most load-sensitive kind of number
+here, because Tandem and the C reference are not scheduled alike, and measuring
+the capability benchmarks on a *busy* box makes the gap look **smaller** than it
+is: on `beasted` at load 6.6, `nbody` measured 2.0x and `bintree` 1.4x, while at
+load 3.0 the same pairs measure **2.24x** and **1.70x** on medians of nine
+interleaved runs (`onCpu` 99% and 94% of wall, so neither row was descheduled).
+Both figures sit above the stated C bars of 1.2x and 1.1x, so those bars are
+aspirational at these sizes rather than met, and any future row should carry the
+load average and the CPU share beside it.
+
 ## What the numbers say
 
 **Tandem is close to C on loops that do not allocate, and falls away wherever the
