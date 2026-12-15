@@ -520,6 +520,7 @@
     X(M_PROCESS_SIGNAL_NUMBER, 1008) \
     X(M_PROCESS_STDOUT_WRITE, 1009) \
     X(M_PROCESS_STDERR_WRITE, 1010) \
+    X(M_PROCESS_POLL, 1011) \
     X(M_PROCESS_MAX, 1029) \
     /* host: dns 1030..1039. Names to addresses and addresses back to names. */ \
     X(M_DNS_MIN, 1030) \
