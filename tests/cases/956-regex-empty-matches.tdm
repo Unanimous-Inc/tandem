@@ -1,0 +1,59 @@
+// Zero-length matches in replace and split.
+//
+// A zero-length match still counts: its replacement text is inserted and its
+// callback runs. What must not happen is the scan standing still (the same
+// empty match forever) or the output skipping the character the match sat
+// next to. `split` differs from `replace`: an empty separator match does not
+// produce an empty part, it just means "no separator here".
+//
+// Every expected string is node's answer for the same expression.
+
+// A global replace with an empty match between every character keeps the
+// characters: the match contributes replacement text, not a skipped byte.
+assert("abc".replace(/(?:)/g, "-") === "-a-b-c-");
+assert("aaa".replace(/a*/g, "-") === "--");
+
+// A single replace of an empty match inserts at the match position and keeps
+// the rest of the subject intact.
+assert("abc".replace(/x?/, "-") === "-abc");
+assert("aab".replace(/a*/, "-") === "-b");
+
+// An empty match next to a non-empty one, both in the same pass.
+assert("abcbb".replace(/b*/g, "-") === "-a--c--");
+
+// The empty subject still gets its one empty match replaced.
+assert("".replace(/(?:)/g, "-") === "-");
+
+// The callback runs once per empty match and sees the position it sat at.
+assert("abc".replace(/(?:)/g, (m, off) => "<" + off + ">") === "<0>a<1>b<2>c<3>");
+
+// Positive twin: captures and offsets for ordinary matches are unchanged.
+assert("a1b2".replace(/(\d)/g, "[$1]") === "a[1]b[2]");
+assert("abc".replace(/b/, (m, off, input) => m + "@" + off) === "ab@1c");
+
+// A zero-width separator splits into characters, not into one part.
+assert("abc".split(/(?:)/).join(",") === "a,b,c");
+assert("abc".split(/(?:)/).length === 3);
+assert("abc".split(/x?/).join(",") === "a,b,c");
+assert("abc".split(/(?:)/, 2).join(",") === "a,b");
+
+// The empty subject: nothing to split when the separator matches it, one empty
+// part when it does not. The first of these used to run off the end of the
+// subject, because the tail copy started one past the last byte.
+assert("".split(/(?:)/).length === 0);
+assert("".split(/x/).length === 1);
+assert("".split(/x/)[0] === "");
+
+// Positive twins: ordinary separators, captures and limits are unchanged.
+assert("test".split(/t/).join(",") === ",es,");
+assert("a,b".split(/,/).join(",") === "a,b");
+assert("a1b2".split(/(\d)/).join(",") === "a,1,b,2,");
+assert("a1".split(/(\d)/).join(",") === "a,1,");
+assert("a1b2c".split(/(\d)/, 3).join(",") === "a,1,b");
+assert("aXbX".split(/X/).join(",") === "a,b,");
+
+// A separator that matches empty on one side of a real character: the empty
+// match is not a split point, the capture is still reported.
+assert("x".split(/(x)?/).join(",") === ",x,");
+
+println("regex empty matches ok");
