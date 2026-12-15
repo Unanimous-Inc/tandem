@@ -967,12 +967,11 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
             }
             return true;
         }
-        if (ty->k == TY_ARRAY) {
-            for (int i = 0; i < ann->as.tuple.n; i++) {
-                if (!ann_is_subtype(ty->elem, ann->as.tuple.elems[i])) return false;
-            }
-            return true;
-        }
+        // An array's length is not part of its type, so a `number[]` cannot be
+        // shown to be a `[number, number]`: it may hold two elements or none,
+        // and the element type says nothing about how many. A tuple *literal*
+        // satisfies a tuple annotation by way of check_array_literal, which
+        // counts its elements; there is no other array-shaped value that can.
         return false;
     }
     if (ann->kind == ANN_NAMED) {

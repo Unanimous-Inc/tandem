@@ -63,7 +63,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 388 cases, then the tooling checks
+make test        # 391 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
