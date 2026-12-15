@@ -1,0 +1,15 @@
+//! ref: 937-string-split-limit.js
+// The limit argument of String.prototype.split, through both runtimes.
+println("two=" + "a-b-c".split("-", 2).join(","));
+println("one=" + "a-b-c".split("-", 1).join(","));
+println("three=" + "a,b,c,d".split(",", 3).join(","));
+println("zero=" + "a-b-c".split("-", 0).length);
+println("neg=" + "a-b-c".split("-", -1).join(","));
+println("frac=" + "a-b-c".split("-", 2.9).join(","));
+println("past=" + "a-b".split("-", 10).join(","));
+println("emptysep=" + "abc".split("", 2).join(","));
+println("emptysep1=" + "abc".split("", 1).join(","));
+println("nosep=" + "abc".split(undefined, 2).join(","));
+println("nosep0=" + "abc".split(undefined, 0).length);
+println("unlimited=" + "a-b-c".split("-").join(","));
+println("emptystr=" + "".split("-", 2).length);
