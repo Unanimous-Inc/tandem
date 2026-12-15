@@ -1,0 +1,33 @@
+//! stdout: ^tofixed ties ok$
+// toFixed rounds a tie away from zero. It used to leave that to snprintf, which
+// rounds a tie to even, so (2.5).toFixed(0) came out "2" where node gives "3".
+//
+// The interesting half is what must NOT change: 1.005 and 2.675 are not ties at
+// the requested precision, because their doubles are a little below the decimal
+// they look like. A fix that adds a half to the value before formatting turns
+// those into "1.01" and "2.68", which is why the assertions below pin both the
+// ties and the values that only look like ties.
+
+assert((2.5).toFixed(0) === "3", "2.5 -> " + (2.5).toFixed(0));
+assert((0.5).toFixed(0) === "1", "0.5 -> " + (0.5).toFixed(0));
+assert((1.5).toFixed(0) === "2", "1.5 -> " + (1.5).toFixed(0));
+assert((-2.5).toFixed(0) === "-3", "-2.5 -> " + (-2.5).toFixed(0));
+assert((-1.5).toFixed(0) === "-2", "-1.5 -> " + (-1.5).toFixed(0));
+assert((-0.5).toFixed(0) === "-1", "-0.5 -> " + (-0.5).toFixed(0));
+
+// Ties at a non-zero precision.
+assert((0.125).toFixed(2) === "0.13", "0.125 -> " + (0.125).toFixed(2));
+assert((0.375).toFixed(2) === "0.38", "0.375 -> " + (0.375).toFixed(2));
+
+// Not ties, despite looking like them in decimal.
+assert((1.005).toFixed(2) === "1.00", "1.005 -> " + (1.005).toFixed(2));
+assert((2.675).toFixed(2) === "2.67", "2.675 -> " + (2.675).toFixed(2));
+assert((1.45).toFixed(1) === "1.4", "1.45 -> " + (1.45).toFixed(1));
+
+// Ordinary rounding and the digit count still behave.
+assert((2.4).toFixed(0) === "2", "2.4 -> " + (2.4).toFixed(0));
+assert((2.6).toFixed(0) === "3", "2.6 -> " + (2.6).toFixed(0));
+assert((1).toFixed(3) === "1.000", "1 at 3 -> " + (1).toFixed(3));
+assert((0.5).toFixed(3) === "0.500", "0.5 at 3 -> " + (0.5).toFixed(3));
+
+println("tofixed ties ok");

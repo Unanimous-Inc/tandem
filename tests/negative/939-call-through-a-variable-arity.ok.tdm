@@ -1,0 +1,3 @@
+//! stdout: ^1$
+const g = (a: number) => a;
+println(g(1));

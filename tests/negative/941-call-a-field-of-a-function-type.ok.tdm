@@ -1,0 +1,3 @@
+//! stdout: ^5$
+fn apply(cb: (n: number) => number) { return cb(5); }
+println(apply((n: number) => n));
