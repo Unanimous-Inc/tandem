@@ -1484,6 +1484,13 @@ static Value json_string(JsonParser *jp) {
         if (c == '\\') {
             char e = *jp->p++;
             switch (e) {
+                // The nine escapes RFC 8259 defines. `"`, `\\` and `/` used to
+                // fall through to the default below, which happened to give the
+                // right answer; they are named here because the default no
+                // longer accepts anything.
+                case '"': c = '"'; break;
+                case '\\': c = '\\'; break;
+                case '/': c = '/'; break;
                 case 'n': c = '\n'; break;
                 case 't': c = '\t'; break;
                 case 'r': c = '\r'; break;
@@ -1517,7 +1524,16 @@ static Value json_string(JsonParser *jp) {
                     json_str_push(&buf, &len, &cap, cp);
                     continue;
                 }
-                default: c = e; break;
+                default: {
+                    // Anything else was taken as the character after the
+                    // backslash, so `\q` read as `q` in a document JavaScript
+                    // refuses (`Bad escaped character in JSON`). Point at the
+                    // character, not at the backslash before it.
+                    jp->p--;
+                    json_fail(jp, "an escaped character JSON does not define");
+                    free(buf);
+                    return V_UNDEF;
+                }
             }
         }
         if (len + 2 > cap) {
