@@ -1,0 +1,60 @@
+//! stdout: ^void return discards a value$
+// A callback declared `(n: number) => void` accepts a function that produces a
+// value: the value is dropped at the call site, so the ordinary spelling of a
+// builder callback -- `each((n) => n * 2)` -- works. Before this, every one of
+// these was a compile error, which meant a library's own README example did not
+// compile.
+//
+// `undefined` spelled out is a different word and keeps the strict comparison:
+// that half is in tests/negative/953, because it has to fail to compile.
+const each = (cb: (n: number) => void): void => {
+  cb(1);
+  cb(2);
+};
+
+const seen: number[] = [];
+const annotated: number[] = [];
+const through: number[] = [];
+
+const double = (n: number): number => n * 2;
+
+each(
+  (n) => {
+    seen.push(n * 2);
+    return n * 2;
+  }
+);
+each(
+  (n: number): number => {
+    annotated.push(n * 2);
+    return n * 2;
+  }
+);
+each(double);
+each((n: number) => through.push(n * 2));
+
+assert(seen.length === 2, "an expression-bodied callback returning a value did not run");
+assert(annotated.length === 2, "an annotated callback returning a value did not run");
+assert(through.length === 2, "a callback with no return type did not run");
+
+// `void` is a statement about what the caller uses, not a rewrite of the callee:
+// the function still runs and still returns what it returns, and the code that
+// called through the void alias simply has nothing to read.
+let bumps = 0;
+const bump: () => void = () => {
+  bumps++;
+  return 42;
+};
+bump();
+bump();
+assert(bumps === 2, "a value-returning function behind a void alias did not run");
+
+// A callback that returns nothing is still the plain case, and a named function
+// that returns something is now as assignable as an arrow.
+const quiet = (n: number): void => {
+  through.push(n);
+};
+each(quiet);
+assert(through.length === 4, "a void-returning callback stopped working");
+
+println("void return discards a value");

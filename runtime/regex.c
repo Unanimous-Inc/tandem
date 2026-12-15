@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_GROUPS 32
+#define MAX_GROUPS REGEX_MAX_GROUPS
 #define MAX_CAPS (MAX_GROUPS + 1)
 
 // ---- pattern tree --------------------------------------------------------
@@ -1063,7 +1063,11 @@ static void free_names(RParse *rp) {
     rp->nnames = 0;
 }
 
-static bool regex_parse(const Regex *re, RNode **root, int *ngroups) {
+// Parses the pattern. `names`, when given, receives a map of capture name to
+// capture number (undefined when the pattern names no capture); the caller
+// keeps it on the object, and a search that only needs the tree passes NULL.
+static bool regex_parse(const Regex *re, RNode **root, int *ngroups,
+                        Value *names) {
     RParse rp = {as_str(re->source)->data, 0, NULL, {NULL}, {0}, 0};
     if (!parse_alt(&rp, root)) {
         rnode_free(*root);
@@ -1079,6 +1083,16 @@ static bool regex_parse(const Regex *re, RNode **root, int *ngroups) {
         return false;
     }
     *ngroups = rp.ngroups;
+    if (names) {
+        *names = V_UNDEF;
+        if (rp.nnames > 0) {
+            Value map = tandem_objmap_new();
+            for (int i = 0; i < rp.nnames; i++)
+                tandem_objmap_set(map, rp.names[i],
+                                  from_double((double)rp.name_group[i]));
+            *names = map;
+        }
+    }
     free_names(&rp);
     return true;
 }
@@ -1088,7 +1102,7 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
                       bool anchored, Run *run) {
     RNode *root = NULL;
     int ngroups = 0;
-    if (!regex_parse(re, &root, &ngroups)) return false;
+    if (!regex_parse(re, &root, &ngroups, NULL)) return false;
     if (start > len) start = len;
 
     Match m;
@@ -1168,7 +1182,7 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
 
     RNode *root = NULL;
     int ngroups = 0;
-    if (!regex_parse(re, &root, &ngroups)) {
+    if (!regex_parse(re, &root, &ngroups, &re->names)) {
         char buf[512];
         snprintf(buf, sizeof buf, "Syntax error: invalid regular expression /%s/",
                  as_str(pattern)->data);
@@ -1183,24 +1197,45 @@ static Value run_match_string(const char *s, const Run *run) {
     return tandem_str_new(s + run->start, run->end - run->start);
 }
 
+static Value capture_at(const char *str, const Run *run, int g) {
+    if (g >= MAX_CAPS || run->caps[2 * g] < 0) return V_UNDEF;
+    return tandem_str_new(str + run->caps[2 * g],
+                          (size_t)(run->caps[2 * g + 1] - run->caps[2 * g]));
+}
+
+// The named captures as an object, or undefined when the pattern names none,
+// which is what JavaScript reports and what makes `m.groups.x` a real lookup.
+static Value groups_object(const Regex *re, const char *str, const Run *run) {
+    if (re->names == V_UNDEF) return V_UNDEF;
+    ObjMap *names = (ObjMap *)to_ptr(re->names);
+    Value out = tandem_objmap_new();
+    for (uint32_t i = 0; i < names->len; i++) {
+        int g = (int)to_double(names->vals[i]);
+        tandem_objmap_set(out, names->keys[i], capture_at(str, run, g));
+    }
+    return out;
+}
+
+// The object a match produces. JavaScript keys the whole match and every
+// capture by number -- m[0], m[1] -- reports their count as length, and puts
+// the named captures in a `groups` object, undefined when nothing is named.
+// `match` and `groupCount` are Tandem's own spelling of the first entry and of
+// captures-1 and stay for code already written against them.
 static Value exec_object(const Regex *re, const char *str, size_t len,
                              const Run *run) {
     Value o = tandem_objmap_new();
-    tandem_objmap_set(o, "match", run_match_string(str, run));
+    char key[16];
+    tandem_objmap_set(o, "0", run_match_string(str, run));
+    for (int gi = 1; gi <= re->ngroups; gi++) {
+        snprintf(key, sizeof key, "%d", gi);
+        tandem_objmap_set(o, key, capture_at(str, run, gi));
+    }
+    tandem_objmap_set(o, "length", from_double((double)re->ngroups + 1));
     tandem_objmap_set(o, "index", from_double((double)run->start));
     tandem_objmap_set(o, "input", tandem_str_new(str, len));
-    tandem_objmap_set(o, "groups", tandem_array_new(0));
-    Value groups = tandem_objmap_get(o, "groups", 0, 0);
-    for (int gi = 1; gi <= re->ngroups; gi++) {
-        if (gi >= MAX_CAPS || run->caps[2 * gi] < 0)
-            tandem_array_push(groups, V_UNDEF);
-        else
-            tandem_array_push(groups, tandem_str_new(
-                                         str + run->caps[2 * gi],
-                                         (size_t)(run->caps[2 * gi + 1] -
-                                                  run->caps[2 * gi])));
-    }
+    tandem_objmap_set(o, "groups", groups_object(re, str, run));
     tandem_objmap_set(o, "groupCount", from_double((double)re->ngroups));
+    tandem_objmap_set(o, "match", run_match_string(str, run));
     return o;
 }
 
@@ -1389,6 +1424,11 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
             }
             argv[n++] = from_double((double)run.start);
             argv[n++] = sv;
+            // JavaScript appends the named captures as a last argument, only
+            // when the pattern has some, so a callback that reads its last
+            // parameter reads the groups rather than the offset.
+            Value named = groups_object(re, s->data, &run);
+            if (named != V_UNDEF && n < 63) argv[n++] = named;
             Value got = tandem_call(replv, n, argv, 0, 0);
             if (tandem_exception_flag) {
                 free(out);
