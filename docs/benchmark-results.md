@@ -66,9 +66,12 @@ inner loop touches a string per iteration or allocates per element.**
 - `nbody` is Tandem's best result: 197.1 ms against C's 82.8 ms over a million
   steps, 2.4x, and 40x faster than Python. The inner loop is arithmetic on class
   fields with one `Math.sqrt`; nothing is boxed and nothing is allocated.
-- `bintree` is 1.6x C and 6x Python at depth 16. One node per element is a chain
-  of correlated allocations the collector handles well, unlike a million
-  independent strings.
+- `bintree` was 1.6x C and 6x Python at depth 16, and is now **1.1x C** on the
+  suite's default shape (76.5 ms against 70.3 ms, load 2.6): the allocator's
+  free-list walk was two instructions doing 25 empty-list probes per node, and
+  removing them with a non-empty-class mask took 29% off the benchmark. One node
+  per element is a chain of correlated allocations the collector handles well,
+  unlike a million independent strings.
 - `levenshtein-batch` is 2.79x Python: the row DP itself is not the problem.
 - At 8 and 32 characters Tandem beats Python (0.35x and 0.29x on the rows
   implementation) because Python's per-call overhead dominates there. The

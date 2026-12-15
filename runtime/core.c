@@ -59,6 +59,10 @@ typedef struct FreeBlock {
 // starts at the first class that can hold it.
 #define GC_SIZE_CLASSES 32
 static FreeBlock *free_lists[GC_SIZE_CLASSES];
+// Which of those lists are not empty. A small request that misses its exact
+// bin has to look in the classes too, and without this it probes every class
+// from the cutover to 31 one empty list at a time -- 25 loads on a hot path.
+static uint32_t free_class_mask = 0;
 
 // A class covers a range of sizes, so a request for the largest size in a
 // class had to walk every block at the smallest size in that class before it
@@ -94,6 +98,7 @@ static void free_push(Block *b) {
         int c = gc_size_class(b->size);
         fb->next = free_lists[c];
         free_lists[c] = fb;
+        free_class_mask |= (uint32_t)1 << c;
     }
 }
 
@@ -472,13 +477,17 @@ static void *free_take(size_t want) {
     }
     int first = want <= GC_EXACT_MAX ? gc_size_class(GC_EXACT_MAX + 8)
                                      : gc_size_class(want);
-    for (int c = first; c < GC_SIZE_CLASSES; c++) {
+    uint32_t mask = free_class_mask & (~(uint32_t)0 << first);
+    while (mask) {
+        int c = __builtin_ctz(mask);
+        mask &= mask - 1;
         FreeBlock **pp = &free_lists[c];
         while (*pp) {
             FreeBlock *fb = *pp;
             Block *b = (Block *)((char *)fb - sizeof(Block));
             if (b->size >= want) {
                 *pp = fb->next;
+                if (!*pp) free_class_mask &= ~((uint32_t)1 << c);
                 size_t extra = b->size - want;
                 if (extra >= sizeof(Block) + 8) {
                     Block *rest = (Block *)((char *)fb + want);
