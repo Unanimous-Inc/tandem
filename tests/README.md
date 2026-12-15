@@ -35,6 +35,20 @@ Blocks in use:
 A new suite takes the next free block above the ones in use and adds its row
 here. Within a suite, take the next free number at the end; do not renumber.
 
+## The documented case count
+
+`tests/cases` holds one `.tdm` file per case, and the total is written in six
+places across README.md and MANIFESTO.md. `./tests/tooling.sh --check-case-count`
+compares them with the tree and fails when they disagree, on any branch;
+`--write-case-count` rewrites all six from the tree.
+
+The check cannot see a merge. Two pull requests can each be consistent with
+their own tree and disagree once both land, because the second one's count was
+written before the first one's cases arrived. So a case-adding pull request
+recounts after it merges `main` in — the writer takes a second to run and is the
+whole fix — and a branch that merges a base with new cases in it recounts again
+before it is ready.
+
 ## Directives
 
 `tests/run.sh`:
