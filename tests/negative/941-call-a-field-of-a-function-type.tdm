@@ -1,0 +1,8 @@
+//! expect: argument 1 of 'cb' expects number but got string
+//! names: argument 1 of 'cb' expects number but got string
+//! line: 7
+// A callback parameter is a function value too: the annotation on its type
+// was used for the result type of the call and never for its arguments. The
+// diagnostic names the parameter that is called, because that is the callee.
+fn apply(cb: (n: number) => number) { return cb("x"); }
+println(apply((n: number) => n));

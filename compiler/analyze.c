@@ -1716,11 +1716,20 @@ static char *fn_label(FnNode *fn) {
 static Ty *fn_type(FnNode *fn) {
     int n = fn->params.len;
     Ty **params = n ? (Ty **)arena_alloc(sizeof(Ty *) * (size_t)n) : NULL;
+    TypeAnn **anns = n ? (TypeAnn **)arena_alloc(sizeof(TypeAnn *) * (size_t)n) : NULL;
     for (int i = 0; i < n; i++) {
         TypeAnn *ann = fn->params.data[i]->ann;
         params[i] = ann ? ann_to_ty(ann) : NULL;
+        anns[i] = ann;
     }
-    return ty_fn(params, n, fn->info->retTy, fn->isGenerator, fn->isAsync);
+    Ty *t = ty_fn(params, n, fn->info->retTy, fn->isGenerator, fn->isAsync);
+    // The annotations travel with the type: a call through a variable then
+    // checks its arguments against the same declarations a direct call uses,
+    // and the arity comes from the parameters the function actually has.
+    t->paramAnns = anns;
+    t->minArgs = fn->info->minArgs;
+    t->maxArgs = fn->info->maxArgs;
+    return t;
 }
 
 static Ty *ret_ty_of(Analyzer *A, FnNode *fn) {
@@ -3426,6 +3435,41 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         }
     }
 
+    // A `new Map<K, V>()` instance: the methods that take a key are typed from
+    // the declaration, so `m.get(1)` on a `Map<string, ...>` is a compile-time
+    // mistake instead of a missing entry. Every other member stays dynamic.
+    if (ot->k == TY_OBJECT && ot->mapKeyAnn) {
+        int nparams = 0;
+        Ty *ret = T_unknown;
+        if (strcmp(prop, "get") == 0) {
+            nparams = 1;
+            Ty *options[2] = {ot->mapValAnn ? ann_to_ty(ot->mapValAnn) : T_unknown,
+                              T_undefined};
+            ret = ty_union(options, 2);
+        } else if (strcmp(prop, "has") == 0 || strcmp(prop, "delete") == 0) {
+            nparams = 1;
+            ret = T_boolean;
+        } else if (strcmp(prop, "set") == 0 && ot->mapValAnn) {
+            nparams = 2;
+            ret = ot;
+        }
+        if (nparams) {
+            TypeAnn **anns = (TypeAnn **)arena_alloc(sizeof(TypeAnn *) * 2);
+            Ty **params = (Ty **)arena_alloc(sizeof(Ty *) * 2);
+            anns[0] = ot->mapKeyAnn;
+            params[0] = ann_to_ty(ot->mapKeyAnn);
+            anns[1] = ot->mapValAnn;
+            params[1] = ot->mapValAnn ? ann_to_ty(ot->mapValAnn) : NULL;
+            Ty *ft = ty_fn(params, nparams, ret, false, false);
+            ft->paramAnns = anns;
+            ft->minArgs = nparams;
+            ft->maxArgs = nparams;
+            e->as.member.memberKind = MK_DYNAMIC;
+            e->t = ft;
+            return e;
+        }
+    }
+
     if (ot->k == TY_OBJECT &&
         !(object->kind == N_NAME && object->as.name.sym &&
           object->as.name.sym->kind == SYM_HOST)) {
@@ -3554,6 +3598,37 @@ static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spr
         char *what = str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
         args->data[i] = check(A, args->data[i], p->ann, what, line, col);
     }
+}
+
+// A call through a value: a variable holding a function, a callback parameter,
+// a method whose type is a function type. It gets the same treatment as a
+// direct call, from the signature the value's type carries. A type with no
+// signature (a `typeof` check, a host method) has min 0 and max unbounded and
+// goes through untouched.
+static void check_value_call(Analyzer *A, Ty *ft, NodeVec *args, bool has_spread,
+                             const char *what, int line, int col) {
+    if (!ft || ft->k != TY_FN || has_spread) return;
+    if (args->len < ft->minArgs || args->len > ft->maxArgs)
+        compile_error(line, col, "%s",
+                      arity_message(what, ft->minArgs, ft->maxArgs, args->len));
+    for (int i = 0; i < ft->nparams && i < args->len; i++) {
+        TypeAnn *want = ft->paramAnns ? ft->paramAnns[i] : NULL;
+        if (!want) continue;
+        // An explicit undefined is how a caller skips an optional parameter.
+        Ty *at = args->data[i]->t ? args->data[i]->t : T_unknown;
+        if (at->k == TY_UNDEFINED) continue;
+        args->data[i] =
+            check(A, args->data[i], want, str_fmt("argument %d of %s", i + 1, what),
+                  line, col);
+    }
+}
+
+// What to call a value that is being called, in a diagnostic.
+static char *callee_label(Node *callee) {
+    if (callee->kind == N_NAME && callee->as.name.sym)
+        return str_fmt("'%s'", callee->as.name.sym->name);
+    if (callee->kind == N_MEMBER) return str_fmt("'%s'", callee->as.member.prop);
+    return arena_strdup("this function");
 }
 
 static bool has_named_args(NodeVec *args) {
@@ -3821,6 +3896,8 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             compile_error(e->line, e->col, "Type error: %s is not a function",
                           ty_name(ct));
         if (ct->k == TY_FN) {
+            check_value_call(A, ct, args, has_spread, callee_label(callee), e->line,
+                             e->col);
             e->t = ct->gen ? T_coroutine : ct->async ? ty_promise(ct->ret) : ct->ret;
         } else {
             e->t = T_unknown;
@@ -3907,6 +3984,8 @@ static Node *analyze_call(Analyzer *A, Node *e) {
     }
     if (ct->k != TY_UNKNOWN && ct->k != TY_FN && ct->k != TY_OBJECT)
         compile_error(e->line, e->col, "Type error: %s is not a function", ty_name(ct));
+    if (ct->k == TY_FN)
+        check_value_call(A, ct, args, has_spread, callee_label(callee), e->line, e->col);
     if (ct->k == TY_FN && ct->gen) e->t = T_coroutine;
     else if (ct->k == TY_FN && ct->async) e->t = ty_promise(ct->ret);
     else if (ct->k == TY_FN) e->t = ct->ret;
@@ -3928,6 +4007,13 @@ static Node *analyze_new(Analyzer *A, Node *e) {
         if (strcmp(host, "Map") == 0 || strcmp(host, "Set") == 0 ||
             strcmp(host, "URLSearchParams") == 0) {
             reject_named_args(&e->as.newExpr.args, e->line, e->col);
+            // `new Map<string, number>()` keeps the two annotations so its
+            // methods can check their key and value; a bare `new Map()` states
+            // nothing and every member stays dynamic.
+            if (strcmp(host, "Map") == 0 && e->as.newExpr.targs.len == 2) {
+                e->t = ty_map(e->as.newExpr.targs.data[0], e->as.newExpr.targs.data[1]);
+                return e;
+            }
             e->t = T_object;
             return e;
         }
