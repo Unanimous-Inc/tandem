@@ -187,14 +187,14 @@ name  = "geometry"
 entry = "main.tdm"
 MANIFEST
         cp "$work/clean/a.tdm" "$work/manifest/a.tdm"
-        cp "$work/manifest/package.tdm" "$work/manifest/before.tdm"
+        cp "$work/manifest/package.tdm" "$work/manifest.before.tdm"
         if ! "$tandem" fmt --check "$work/manifest" 2>"$work/manifest.err"; then
             bad fmt-skips-manifest "check failed on a tree whose only manifest is a package.tdm: $(tr '\n' ' ' <"$work/manifest.err")"
         elif [ -s "$work/manifest.err" ]; then
             bad fmt-skips-manifest "check reported the manifest: $(tr '\n' ' ' <"$work/manifest.err")"
         else
             "$tandem" fmt "$work/manifest" >/dev/null 2>&1
-            if cmp -s "$work/manifest/package.tdm" "$work/manifest/before.tdm"; then
+            if cmp -s "$work/manifest/package.tdm" "$work/manifest.before.tdm"; then
                 ok fmt-skips-manifest
             else
                 bad fmt-skips-manifest "rewrote the package manifest"
