@@ -2254,6 +2254,27 @@ static Value log_emit(int level, Value msg, Value fields) {
     return V_UNDEF;
 }
 
+// zlib's level argument: 0 is stored blocks, 9 is the longest search, and 6
+// is zlib's own default. A bad level throws like a bad body does, because
+// gzip.decompress's panic predates catchable errors and these do not repeat it.
+static int zlib_level(Value v, const char *name) {
+    if (v == V_UNDEF) return 6;
+    char buf[160];
+    if (!is_num(v)) {
+        snprintf(buf, sizeof buf, "Type error: %s level expects a number", name);
+        tandem_throw(tandem_error_new(buf));
+        return 6;
+    }
+    double d = to_double(v);
+    if (!(d >= 0 && d <= 9) || d != (double)(int)d) {
+        snprintf(buf, sizeof buf,
+                 "Range error: %s level must be an integer from 0 to 9", name);
+        tandem_throw(tandem_error_new(buf));
+        return 6;
+    }
+    return (int)d;
+}
+
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
@@ -2726,6 +2747,53 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             size_t n = 0;
             if (!tandem_gzip_inflate((const unsigned char *)s->data, s->len, &out, &n))
                 tandem_panic("Type error: gzip.decompress got invalid gzip input", 0, 0);
+            Value r = tandem_str_new((const char *)out, n);
+            free(out);
+            return r;
+        }
+
+        // zlib: raw DEFLATE and the zlib container around the same encoder.
+        case M_ZLIB_DEFLATE:
+        case M_ZLIB_DEFLATE_RAW: {
+            bool wrap = id == M_ZLIB_DEFLATE;
+            const char *name = wrap ? "zlib.deflate" : "zlib.deflateRaw";
+            Str *s = str_arg(a0);
+            int level = zlib_level(a1, name);
+            unsigned char *out = NULL;
+            size_t n = 0;
+            bool ok = wrap
+                          ? tandem_zlib_deflate((const unsigned char *)s->data, s->len,
+                                                level, &out, &n)
+                          : tandem_deflate_raw((const unsigned char *)s->data, s->len,
+                                               level, &out, &n);
+            if (!ok) {
+                char buf[160];
+                snprintf(buf, sizeof buf, "%s: could not compress the input", name);
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
+            }
+            Value r = tandem_str_new((const char *)out, n);
+            free(out);
+            return r;
+        }
+        case M_ZLIB_INFLATE:
+        case M_ZLIB_INFLATE_RAW: {
+            bool wrap = id == M_ZLIB_INFLATE;
+            const char *name = wrap ? "zlib.inflate" : "zlib.inflateRaw";
+            Str *s = str_arg(a0);
+            unsigned char *out = NULL;
+            size_t n = 0;
+            bool ok = wrap
+                          ? tandem_zlib_inflate((const unsigned char *)s->data, s->len, &out, &n)
+                          : tandem_inflate_raw((const unsigned char *)s->data, s->len, &out, &n);
+            if (!ok) {
+                char buf[160];
+                snprintf(buf, sizeof buf,
+                         "%s: the input is not a valid %s stream", name,
+                         wrap ? "zlib" : "DEFLATE");
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
+            }
             Value r = tandem_str_new((const char *)out, n);
             free(out);
             return r;

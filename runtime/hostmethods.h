@@ -318,6 +318,14 @@
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
     X(M_GZIP_MAX, 519) \
+    /* wave two, in the block reserved for it: zlib is the DEFLATE encoder the */ \
+    /* gzip container already uses, exposed as raw DEFLATE and as the zlib */ \
+    /* container (RFC 1950). Fixed ids, so nothing here renumbers an id. */ \
+    X(M_ZLIB_DEFLATE, 1150) \
+    X(M_ZLIB_INFLATE, 1151) \
+    X(M_ZLIB_DEFLATE_RAW, 1152) \
+    X(M_ZLIB_INFLATE_RAW, 1153) \
+    X(M_ZLIB_MAX, 1159) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -616,6 +624,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_HOST4_MAX 280
 #define M_GZIP_MIN 500
 #define M_GZIP_MAX 519
+#define M_ZLIB_MIN 1150
+#define M_ZLIB_MAX 1159
 
 #define M_PROCESS_MIN 1000
 #define M_PROCESS_MAX 1029
@@ -656,6 +666,9 @@ _Static_assert(M_PROMISE2_MIN == M_PROMISE_ALL_SETTLED && M_PROMISE2_MAX == M_PR
 _Static_assert(M_HOST4_MIN == M_DATE_PARSE && M_HOST4_MAX == M_ARR_FROM, "m_host4 must stay 267..280");
 // m_gzip runs 500..503 with the rest of its range reserved for more ids.
 _Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS, "m_gzip must start at 500");
+// wave two's zlib block occupies 1150..1159; streams take 1160..1179.
+_Static_assert(M_ZLIB_MIN == M_ZLIB_DEFLATE && M_ZLIB_MAX == 1159,
+               "m_zlib must stay 1150..1159");
 // m_url is a block of its own, six entries from 980.
 _Static_assert(M_URL_PARSE == 980 && M_URL_SEARCH_PARAMS == 986,
                "the url block must stay 980..986");

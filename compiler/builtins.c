@@ -409,6 +409,15 @@ static const MethodInfo GZIP_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// zlib: the container forms of the DEFLATE encoder gzip already uses.
+static const MethodInfo ZLIB_METHODS[] = {
+    {"deflate", M_ZLIB_DEFLATE, FAM_HOST, ret_string, false},
+    {"inflate", M_ZLIB_INFLATE, FAM_HOST, ret_string, false},
+    {"deflateRaw", M_ZLIB_DEFLATE_RAW, FAM_HOST, ret_string, false},
+    {"inflateRaw", M_ZLIB_INFLATE_RAW, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -936,6 +945,7 @@ static const HostInfo HOSTS[] = {
     {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS, false},
     {"base64", HOST_BASE64, BASE64_METHODS, NULL, false},
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
+    {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -963,7 +973,7 @@ static const HostInfo HOSTS[] = {
 static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
-    PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
+    PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, ZLIB_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
     STDERR_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS,

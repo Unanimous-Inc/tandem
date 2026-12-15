@@ -913,7 +913,7 @@ const same = await import(name);                   // specifier from a value
 `clearTimeout`/`clearInterval`, `Number`, `String`, `Boolean`,
 `parseInt(text, radix?)`, and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
-`gzip`, `crypto`, `memory`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
+`gzip`, `zlib`, `crypto`, `memory`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus the `env` object and the
 `argv` array. `process` is the program seen from the inside: its arguments, its
 streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes.
@@ -933,6 +933,8 @@ const s = new Set([1, 2, 2]);  // add, has, delete, clear, values, forEach, size
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
 base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
 gzip.compress(text)      // gzip bytes; gzip.decompress reverses it
+zlib.deflate(text, level?)    // RFC 1950 bytes; zlib.inflate reverses it
+zlib.deflateRaw(text, level?)  // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
 crypto.sha256("abc")     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data)                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength)   // hex
@@ -945,6 +947,13 @@ crypto.equal(a, b)      // constant-time comparison
 The hashes, HMAC, PBKDF2 and AES-256-GCM are implemented in the runtime
 (`runtime/crypto.c`), with no external library; `runtime/crypto.c` also
 builds on its own as a self-test against the published vectors.
+
+`zlib.deflate` writes a zlib stream (RFC 1950: two header bytes, DEFLATE, an
+Adler-32 trailer) and `zlib.deflateRaw` writes the DEFLATE stream alone, with
+no header at all; `gzip.compress` keeps writing exactly the gzip bytes it
+always has. `level` is 0 (stored blocks) through 9 (the longest search), and 6
+by default. Both `inflate` forms verify the trailer they have and throw on a
+corrupt or truncated stream rather than handing back a prefix of the plaintext.
 
 #### `Date`
 
