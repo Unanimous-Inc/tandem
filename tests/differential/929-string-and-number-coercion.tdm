@@ -1,0 +1,13 @@
+//! ref: 929-string-and-number-coercion.js
+// The coercions a script relies on without writing one: parseInt and
+// parseFloat, and concatenation with a string on either side.
+//
+// Arithmetic coercion is deliberately absent. "3" * 2 is 6 in JavaScript and
+// a compile error here, which is a language decision rather than a difference
+// in behaviour; tests/negative/918 asserts the rejection.
+println("parse=" + parseInt("12abc"));
+println("parse-radix=" + parseInt("ff", 16));
+println("parse-space=" + parseInt("  42  "));
+println("parsefloat=" + parseFloat("3.5rest"));
+println("concat=" + ("1" + 2));
+println("concat2=" + (1 + "2"));

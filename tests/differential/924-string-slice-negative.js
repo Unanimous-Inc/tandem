@@ -1,0 +1,9 @@
+const s = "abcdef";
+console.log("tail=" + s.slice(-3));
+console.log("head=" + s.slice(0, 2));
+console.log("mid=" + s.slice(1, -1));
+console.log("all=" + s.slice(-100));
+console.log("none=" + s.slice(4, 2));
+console.log("sub=" + s.substring(4, 2));
+console.log("subneg=" + s.substring(-2, 2));
+console.log("substr=" + s.substr(-3, 2));

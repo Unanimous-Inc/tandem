@@ -1,0 +1,5 @@
+//! stdout: ^1$
+interface I { a: number; b: number; }
+class C implements I { a: number = 1; b: number = 2; }
+const c: I = new C();
+println(c.a);

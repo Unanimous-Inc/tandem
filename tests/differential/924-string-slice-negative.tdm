@@ -1,0 +1,10 @@
+//! ref: 924-string-slice-negative.js
+const s = "abcdef";
+println("tail=" + s.slice(-3));
+println("head=" + s.slice(0, 2));
+println("mid=" + s.slice(1, -1));
+println("all=" + s.slice(-100));
+println("none=" + s.slice(4, 2));
+println("sub=" + s.substring(4, 2));
+println("subneg=" + s.substring(-2, 2));
+println("substr=" + s.substr(-3, 2));

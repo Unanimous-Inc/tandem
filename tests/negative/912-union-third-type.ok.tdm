@@ -1,0 +1,4 @@
+//! stdout: ^ok$
+let v: number | string = 1;
+v = "two";
+if (v === "two") println("ok");

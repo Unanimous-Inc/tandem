@@ -1,0 +1,3 @@
+//! stdout: ^3$
+fn f(): [number, number] { return [1, 2]; }
+println(f()[0] + f()[1]);

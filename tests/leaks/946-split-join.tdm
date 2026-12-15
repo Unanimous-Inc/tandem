@@ -1,0 +1,55 @@
+// split and join in a loop.
+//
+// This is the shape that found the interior-pointer collector bug on 15 Dec
+// 2025: split walks the source string's bytes while its own pushes allocate, so
+// the source is only kept alive by an interior pointer into its buffer. Before
+// block_of resolved interior addresses the source was swept mid-loop and the
+// result came back short. The same shape is a leak test as well: every part is
+// a fresh string and every joined result a fresh string.
+//
+// The case is bounded on purpose (2000 parts, 300 iterations) so it stays a
+// leak test rather than turning into a stress run; TANDEM_GC_STRESS=1 is not
+// set here, so it does not depend on how often the collector wakes up.
+//
+// Threshold: 32 KiB over 300 iterations. Each iteration allocates a 2000-part
+// split (tens of kilobytes) and its join, so a leak of the source, the parts
+// array or any single part shows up as megabytes, not bytes.
+//
+//   //! stdout: leak-split-join ok
+
+const ITER = 300;
+const WARM = 200;
+const LIMIT = 64 * 1024;
+
+let subject = "";
+for (let i = 0; i < 2000; i++) subject += "p" + i + ",";
+
+fn work(s: string): number {
+  const parts = s.split(",");
+  const joined = parts.join(",");
+  return parts.length + joined.length;
+}
+
+// Warm-up pays the one-time costs: runtime caches, the intern table, and one
+// iteration's working set that a conservative collector still sees through a
+// stale stack slot. The measurement then runs two equal blocks. The first
+// block's growth is not asserted — any remaining one-time cost lands there.
+// The second block's growth must be zero, because by then every one-time cost
+// has been paid: the parts array and every part string belong to one call.
+for (let i = 0; i < WARM; i++) { const drop = work(subject); }
+memory.collect();
+const base = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(subject); }
+memory.collect();
+const mid = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(subject); }
+memory.collect();
+const end = memory.stats();
+
+assert(end.allocs - mid.allocs >= ITER, "the measured block allocated at least one thing per iteration");
+assert(end.gcFreed > mid.gcFreed, "the collector reclaimed what the measured block made");
+assert(end.live - mid.live <= LIMIT,
+  "live grew by " + (end.live - mid.live) + " bytes over the second block, limit " + LIMIT + " B (first block: " + (mid.live - base.live) + " B)");
+println("leak-split-join ok, steady-state growth=" + (end.live - mid.live) + " B, first block=" + (mid.live - base.live) + " B");

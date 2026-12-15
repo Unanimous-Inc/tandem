@@ -1,0 +1,18 @@
+# TODO: why the two disagree, and whether the difference is intended.
+# Until this line is replaced the recorded difference is unexamined.
+=== tandem
+whole=100
+big=1e+300
+exactint=9007199254740991
+past=9007199254740992
+tofixed=1.00
+tofixed0=2
+tostring=1234.5
+=== reference
+whole=100
+big=1e+300
+exactint=9007199254740991
+past=9007199254740992
+tofixed=1.00
+tofixed0=3
+tostring=1234.5

@@ -1,0 +1,48 @@
+// Closures created and discarded in a loop.
+//
+// A closure keeps an environment alive, so a closure that outlives its own
+// loop — through an uncollected cell or a stale callback registration — is a
+// leak with a distinctive shape: the whole captured frame stays reachable.
+//
+// Threshold: 16 KiB over 2000 iterations. Each closure captures a number and a
+// short string, so a leaked one per iteration exceeds 100 KB.
+//
+//   //! stdout: leak-closures ok
+
+const ITER = 2000;
+const WARM = 200;
+const LIMIT = 16 * 1024;
+
+fn make(k: number): fn {
+  const label = "c" + k;
+  return (): number => k + label.length;
+}
+
+fn work(k: number): number {
+  const f = make(k);
+  return f();
+}
+
+// Warm-up pays the one-time costs: runtime caches, the intern table, and one
+// iteration's working set that a conservative collector still sees through a
+// stale stack slot. The measurement then runs two equal blocks. The first
+// block's growth is not asserted — any remaining one-time cost lands there.
+// The second block's growth must be zero, because by then every one-time cost
+// has been paid: a closure that is not stored anywhere is unreachable as soon as it returns.
+for (let i = 0; i < WARM; i++) { const drop = work(i); }
+memory.collect();
+const base = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const mid = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const end = memory.stats();
+
+assert(end.allocs - mid.allocs >= ITER, "the measured block allocated at least one thing per iteration");
+assert(end.gcFreed > mid.gcFreed, "the collector reclaimed what the measured block made");
+assert(end.live - mid.live <= LIMIT,
+  "live grew by " + (end.live - mid.live) + " bytes over the second block, limit " + LIMIT + " B (first block: " + (mid.live - base.live) + " B)");
+println("leak-closures ok, steady-state growth=" + (end.live - mid.live) + " B, first block=" + (mid.live - base.live) + " B");

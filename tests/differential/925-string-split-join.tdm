@@ -1,0 +1,12 @@
+//! ref: 925-string-split-join.js
+// A round trip must return the original string, including the awkward inputs:
+// no separator at all, an empty separator, and a leading or trailing separator
+// that has to survive as an empty field.
+const parts = "a,b,,c".split(",");
+println("count=" + parts.length);
+println("joined=" + parts.join("|"));
+println("roundtrip=" + ("a,b,,c".split(",").join(",") === "a,b,,c"));
+println("chars=" + "abc".split("").join("-"));
+println("none=" + "abc".split(",").length);
+println("edges=" + ",lead".split(",").length + "," + "trail,".split(",").length);
+println("empty=" + "".split(",").length);
