@@ -171,6 +171,14 @@ typedef struct {
     bool used;
     pid_t pid;
     int out_fd, err_fd;
+    // A UTF-8 character can straddle two pipe reads, so up to three bytes of an
+    // unfinished sequence wait here for the next poll. Nothing else is kept:
+    // what the program does not take stays in the pipe, and the child blocks.
+    char out_tail[4], err_tail[4];
+    int out_tail_len, err_tail_len;
+    bool out_eof, err_eof;
+    bool exited;
+    int status;
 } Child;
 
 static Child *children;
@@ -184,9 +192,20 @@ static Child *child_take(pid_t pid) {
 }
 
 static Child *child_add(pid_t pid, int out_fd, int err_fd) {
+    // The read ends are non-blocking from the start: poll must never wait, and
+    // wait() sets the flag itself as well.
+    for (int i = 0; i < 2; i++) {
+        int fd = i == 0 ? out_fd : err_fd;
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
     for (size_t i = 0; i < children_len; i++) {
         if (!children[i].used) {
-            children[i] = (Child){true, pid, out_fd, err_fd};
+            children[i] = (Child){0};
+            children[i].used = true;
+            children[i].pid = pid;
+            children[i].out_fd = out_fd;
+            children[i].err_fd = err_fd;
             return &children[i];
         }
     }
@@ -197,7 +216,11 @@ static Child *child_add(pid_t pid, int out_fd, int err_fd) {
         children = grown;
         children_cap = cap;
     }
-    children[children_len] = (Child){true, pid, out_fd, err_fd};
+    children[children_len] = (Child){0};
+    children[children_len].used = true;
+    children[children_len].pid = pid;
+    children[children_len].out_fd = out_fd;
+    children[children_len].err_fd = err_fd;
     return &children[children_len++];
 }
 
@@ -395,6 +418,89 @@ static void drain(int fd, Buf *into) {
     }
 }
 
+// How much of `p` is whole UTF-8. An unfinished sequence at the end (up to
+// three bytes of one character) is held back for the next call, so a chunk a
+// program inspects on its own is never half a character. Bytes that are not
+// UTF-8 at all are passed through rather than held forever.
+static size_t utf8_prefix_len(const char *p, size_t n) {
+    size_t back = 0;
+    for (size_t i = n; i > 0 && back < 4; back++) {
+        unsigned char c = (unsigned char)p[i - 1];
+        if ((c & 0xC0) != 0x80) {  // a lead byte, or ASCII
+            size_t need = c < 0x80 ? 1
+                          : (c & 0xE0) == 0xC0 ? 2
+                          : (c & 0xF0) == 0xE0 ? 3
+                          : (c & 0xF8) == 0xF0 ? 4
+                                               : 0;
+            if (need == 0) return n;
+            return (n - (i - 1)) >= need ? n : i - 1;
+        }
+        i--;
+    }
+    return n;
+}
+
+// Takes what the pipe holds right now, up to `max` bytes, and appends the part
+// that is whole UTF-8. At end of stream the tail is flushed as it stands: those
+// bytes are the child's, and swallowing them would lose output.
+static void poll_stream(Child *c, int which, long max, Buf *into) {
+    int *fd = which == 0 ? &c->out_fd : &c->err_fd;
+    char *tail = which == 0 ? c->out_tail : c->err_tail;
+    int *tail_len = which == 0 ? &c->out_tail_len : &c->err_tail_len;
+    bool *eof = which == 0 ? &c->out_eof : &c->err_eof;
+
+    Buf raw = {0};
+    if (*tail_len > 0) {
+        buf_add(&raw, tail, (size_t)*tail_len);
+        *tail_len = 0;
+    }
+    long got = 0;
+    while (*fd >= 0 && !*eof && got < max) {
+        char chunk[8192];
+        size_t want = sizeof chunk;
+        if ((long)want > max - got) want = (size_t)(max - got);
+        ssize_t n = read(*fd, chunk, want);
+        if (n > 0) {
+            buf_add(&raw, chunk, (size_t)n);
+            got += (long)n;
+            continue;
+        }
+        if (n == 0) {
+            *eof = true;
+        } else if (errno == EINTR) {
+            continue;
+        } else if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            *eof = true;  // a read error ends the stream, as it does in wait
+        } else {
+            break;
+        }
+        close_quietly(*fd);
+        *fd = -1;
+    }
+    size_t keep = *eof ? raw.len : utf8_prefix_len(raw.data ? raw.data : "", raw.len);
+    if (keep) buf_add(into, raw.data, keep);
+    if (raw.len > keep) {
+        memcpy(tail, raw.data + keep, raw.len - keep);
+        *tail_len = (int)(raw.len - keep);
+    }
+    free(raw.data);
+}
+
+// Reaps the child if it has finished, without waiting. `exited` and `status`
+// outlive the poll so wait() can still report the status once.
+static void poll_reap(Child *c) {
+    if (c->exited) return;
+    int status = 0;
+    pid_t got = waitpid(c->pid, &status, WNOHANG);
+    if (got == c->pid) {
+        c->exited = true;
+        c->status = status;
+    } else if (got < 0 && errno != EINTR) {
+        c->exited = true;
+        c->status = 0;
+    }
+}
+
 static void proc_wait(pid_t pid, Buf *out, Buf *err, int *status_out) {
     Child *c = child_take(pid);
     if (!c) {
@@ -440,13 +546,30 @@ static void proc_wait(pid_t pid, Buf *out, Buf *err, int *status_out) {
             }
         }
     }
+    // Bytes a poll held back as half a character belong to this stream too, so
+    // they go in front of what wait read: poll and wait mix byte-exact.
+    for (int i = 0; i < 2; i++) {
+        int *tail_len = i == 0 ? &c->out_tail_len : &c->err_tail_len;
+        if (*tail_len <= 0) continue;
+        Buf merged = {0};
+        buf_add(&merged, i == 0 ? c->out_tail : c->err_tail, (size_t)*tail_len);
+        Buf *src = i == 0 ? out : err;
+        if (src->len) buf_add(&merged, src->data, src->len);
+        free(src->data);
+        *src = merged;
+        *tail_len = 0;
+    }
     c->used = false;
 
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
-            status = 0;
-            break;
+    // A poll may have reaped the child already; its status is the answer then.
+    int status = c->status;
+    if (!c->exited) {
+        status = 0;
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) {
+                status = 0;
+                break;
+            }
         }
     }
     *status_out = status;
@@ -702,6 +825,55 @@ static Value proc_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             free(out.data);
             free(err.data);
             return result;
+        }
+        case M_PROCESS_POLL: {
+            proc_need(argc, 1, "process.poll");
+            pid_t pid = (pid_t)proc_int(a0, "process.poll pid");
+            long max = 65536;
+            if (argc > 1 && a1 != V_UNDEF && a1 != V_NULL) {
+                long want = proc_int(a1, "process.poll maxBytes");
+                if (want <= 0)
+                    proc_raise(
+                        "Range error: process.poll maxBytes must be positive "
+                        "(process.wait reads the rest)");
+                max = want;
+            }
+            Child *c = child_take(pid);
+            if (!c) {
+                char buf[128];
+                snprintf(buf, sizeof buf, "Error: process.poll: no child with pid %d",
+                         (int)pid);
+                proc_raise(buf);
+            }
+            Buf out = {0}, err = {0};
+            poll_stream(c, 0, max, &out);
+            poll_stream(c, 1, max, &err);
+            poll_reap(c);
+
+            Value o = tandem_objmap_new();
+            tandem_objmap_set(o, "stdout",
+                              tandem_str_new(out.data ? out.data : "", out.len));
+            tandem_objmap_set(o, "stderr",
+                              tandem_str_new(err.data ? err.data : "", err.len));
+            free(out.data);
+            free(err.data);
+            if (!c->exited) {
+                tandem_objmap_set(o, "code", V_UNDEF);
+                tandem_objmap_set(o, "signal", V_UNDEF);
+            } else if (WIFSIGNALED(c->status)) {
+                const char *name = tandem_os_signal_name(WTERMSIG(c->status));
+                tandem_objmap_set(o, "code", V_UNDEF);
+                tandem_objmap_set(o, "signal", tandem_str_new(name, strlen(name)));
+            } else {
+                tandem_objmap_set(o, "code",
+                                  from_double((double)(WIFEXITED(c->status)
+                                                           ? WEXITSTATUS(c->status)
+                                                           : 0)));
+                tandem_objmap_set(o, "signal", V_UNDEF);
+            }
+            tandem_objmap_set(o, "done",
+                              (c->exited && c->out_eof && c->err_eof) ? V_TRUE : V_FALSE);
+            return o;
         }
         case M_PROCESS_WAIT: {
             proc_need(argc, 1, "process.wait");

@@ -1,0 +1,12 @@
+console.log("keys=" + Object.keys({ 2: "b", 1: "a", x: "c" }).join(","));
+console.log("values=" + Object.values({ 2: "b", 1: "a", x: "c" }).join(","));
+console.log("entry=" + Object.entries({ 2: "b", 1: "a" })[0][0]);
+console.log("mixed=" + Object.keys({ b: 1, 10: 2, 2: 3 }).join(","));
+console.log("leading=" + Object.keys({ "01": 1, "1": 2 }).join(","));
+console.log("exponent=" + Object.keys({ "1e2": 1, "100": 2 }).join(","));
+console.log("negative=" + Object.keys({ "-1": 1, "0": 2 }).join(","));
+console.log("lastindex=" + Object.keys({ "4294967295": 1, "0": 2 }).join(","));
+console.log("json=" + JSON.stringify({ 2: "b", 1: "a" }));
+console.log("jsonmixed=" + JSON.stringify({ b: 1, 10: 2 }));
+console.log("stringkeys=" + Object.keys({ b: 2, a: 1 }).join(","));
+console.log("empty=" + Object.keys({}).length);
