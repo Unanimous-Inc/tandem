@@ -469,7 +469,6 @@
     /* memory.stats(): allocation and collection counts, added after the */ \
     /* memory range 99..107 was full. */ \
     X(M_MEM_STATS, 960) \
-
     /* the path namespace: no family covered it, so it takes its own block */ \
     X(M_PATH_JOIN, 970) \
     X(M_PATH_RESOLVE, 971) \
