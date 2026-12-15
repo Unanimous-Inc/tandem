@@ -21,7 +21,7 @@
 // ---- small helpers --------------------------------------------------------
 
 // A generic function with a constraint: any numeric type in, the same out.
-fn clamp<Textendsnumber>(value: T, lo: T, hi: T): T {
+fn clamp<T extends number>(value: T, lo: T, hi: T): T {
   if (value < lo) {
     return lo;
   }
