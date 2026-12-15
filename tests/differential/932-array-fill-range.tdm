@@ -1,0 +1,16 @@
+//! ref: 932-array-fill-range.js
+// Array.prototype.fill(value, start, end): the same expressions through
+// Tandem and node. The range used to be ignored, so every bounded fill was a
+// whole-array fill.
+const identity = () => {
+  const a = [1, 2];
+  return a.fill(9) === a;
+};
+println("range=" + [1, 2, 3, 4].fill(0, 1, 3).join(","));
+println("negstart=" + [1, 2, 3, 4].fill(9, -2).join(","));
+println("negend=" + [1, 2, 3, 4].fill(9, 1, -1).join(","));
+println("pastend=" + [1, 2].fill(0, 5).join(","));
+println("empty-range=" + [1, 2, 3].fill(0, 2, 1).join(","));
+println("whole=" + [1, 2, 3].fill(0).join(","));
+println("empty=" + [].fill(1).length);
+println("returns-self=" + identity());
