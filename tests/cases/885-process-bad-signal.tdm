@@ -1,2 +1,2 @@
-//! expect: process.kill signal: unknown signal 'SIGBOGUS'
+//! expect: Uncaught exception: 'Error: process.kill signal: unknown signal
 process.kill(os.pid, "SIGBOGUS");

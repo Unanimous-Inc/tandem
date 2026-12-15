@@ -1,0 +1,62 @@
+// A failure on this surface is a Tandem exception, not an exit: a program that
+// starts an optional child, or collects a pid it no longer has, catches it and
+// carries on.
+
+// A program that cannot be started raises at spawn with Node's message.
+let missing = "";
+try {
+  process.spawn("/definitely/not/here", []);
+} catch (e) {
+  missing = String(e);
+}
+assert(missing === "Error: spawn /definitely/not/here ENOENT");
+
+// A file that exists but cannot be executed is the other half of that.
+let notExec = "";
+try {
+  process.spawn("/etc/passwd", []);
+} catch (e) {
+  notExec = String(e);
+}
+assert(notExec === "Error: spawn /etc/passwd EACCES");
+
+// Waiting on a pid this process never started names the pid.
+let unknown = "";
+try {
+  process.wait(2147483646);
+} catch (e) {
+  unknown = String(e);
+}
+assert(unknown === "Error: process.wait: no child with pid 2147483646");
+
+// So does signalling one that is gone.
+let noProcess = "";
+try {
+  process.kill(2147483646, "SIGTERM");
+} catch (e) {
+  noProcess = String(e);
+}
+assert(noProcess === "Error: kill ESRCH");
+
+// A caught failure leaves the surface usable: the next child starts and is
+// collected as usual, and the exit status still arrives.
+const pid = process.spawn("sh", ["-c", "printf after; exit 4"]);
+const r = process.wait(pid);
+assert(r.code === 4);
+assert(r.stdout === "after");
+assert(r.signal === null);
+
+// An exception raised inside an async function is caught there, and the
+// coroutine goes on to finish its work instead of failing.
+let inAsync = "";
+const run = (async (): void => {
+  try {
+    process.spawn("/definitely/not/here", []);
+    inAsync = "no error";
+  } catch (e) {
+    inAsync = String(e);
+  }
+})();
+await run;
+assert(inAsync === "Error: spawn /definitely/not/here ENOENT");
+println("process error catch ok");

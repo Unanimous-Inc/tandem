@@ -17,6 +17,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,36 +27,85 @@
 
 #include "tandem.h"
 
-static void proc_panic(const char *what, const char *detail) {
-    char buf[512];
-    snprintf(buf, sizeof buf, "%s: %s", what, detail);
-    tandem_panic(buf, 0, 0);
+// ---- errors --------------------------------------------------------------
+//
+// A failure here is a Tandem exception, not a process exit: a program that
+// starts an optional child, or collects a pid it no longer has, has to be able
+// to catch the failure and carry on, exactly as it can with fs and os. The C
+// helpers below park the message and jump back to the boundary in
+// tandem_process_method; `proc_jmp` is null only if one is reached before that
+// boundary exists, where the old hard failure is the honest fallback.
+
+static __thread jmp_buf *proc_jmp;
+
+static void proc_raise(const char *msg) {
+    tandem_throw(tandem_str_new(msg, strlen(msg)));
+    if (proc_jmp) longjmp(*proc_jmp, 1);
+    tandem_panic(msg, 0, 0);
 }
 
-static void proc_fail(const char *what, int err) {
+// Node's name for an errno, which is what its child-process errors carry
+// ("spawn /x ENOENT"), so a program that reads a message gets the same word.
+static const char *proc_errno_name(int e) {
+    switch (e) {
+        case ENOENT: return "ENOENT";
+        case EACCES: return "EACCES";
+        case EPERM: return "EPERM";
+        case ENOTDIR: return "ENOTDIR";
+        case ENOEXEC: return "ENOEXEC";
+        case E2BIG: return "E2BIG";
+        case ELOOP: return "ELOOP";
+        case ENOMEM: return "ENOMEM";
+        case EMFILE: return "EMFILE";
+        case ENFILE: return "ENFILE";
+        case EAGAIN: return "EAGAIN";
+        case EINVAL: return "EINVAL";
+        case ESRCH: return "ESRCH";
+        case EINTR: return "EINTR";
+        case ETXTBSY: return "ETXTBSY";
+        case EFAULT: return "EFAULT";
+        case EIO: return "EIO";
+        default: return "EIO";
+    }
+}
+
+// `Error: <call> <CODE>` is Node's shape for a failed syscall on a child
+// ("kill ESRCH"), so a program that reads the message gets the same words.
+static void proc_fail_code(const char *what, int err) {
     char buf[512];
-    snprintf(buf, sizeof buf, "%s: %s", what, strerror(err));
-    tandem_panic(buf, 0, 0);
+    snprintf(buf, sizeof buf, "Error: %s %s", what, proc_errno_name(err));
+    proc_raise(buf);
 }
 
 static void proc_need(int argc, int want, const char *what) {
-    if (argc < want)
-        tandem_arity_error(what, want, 6, argc, 0, 0);
+    if (argc >= want) return;
+    char buf[192];
+    snprintf(buf, sizeof buf, "'%s' expects at least %d argument%s but got %d",
+             what, want, want == 1 ? "" : "s", argc);
+    proc_raise(buf);
 }
 
 static Str *proc_str(Value v, const char *what) {
     if (!is_str(v)) {
         char buf[256];
-        snprintf(buf, sizeof buf, "%s expects a string", what);
-        tandem_panic(buf, 0, 0);
+        snprintf(buf, sizeof buf, "Type error: %s expects a string", what);
+        proc_raise(buf);
     }
     return as_str(v);
 }
 
 static long proc_int(Value v, const char *what) {
-    double d = tandem_to_number(v, what, 0, 0);
-    if (!(d == d) || d < -2147483648.0 || d > 2147483647.0)
-        tandem_panic("process: the number is out of range", 0, 0);
+    if (!is_num(v)) {
+        char buf[256];
+        snprintf(buf, sizeof buf, "Type error: %s expects a number", what);
+        proc_raise(buf);
+    }
+    double d = to_double(v);
+    if (!(d == d) || d < -2147483648.0 || d > 2147483647.0) {
+        char buf[256];
+        snprintf(buf, sizeof buf, "Range error: %s is out of range", what);
+        proc_raise(buf);
+    }
     return (long)d;
 }
 
@@ -179,7 +229,7 @@ static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd) {
         close_quietly(status_pipe[0]);
         close_quietly(status_pipe[1]);
         sv_free(argv);
-        proc_fail("process.spawn", err);
+        proc_fail_code("spawn", err);
     }
 
     fflush(NULL);
@@ -193,7 +243,7 @@ static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd) {
         close_quietly(status_pipe[0]);
         close_quietly(status_pipe[1]);
         sv_free(argv);
-        proc_fail("process.spawn", err);
+        proc_fail_code("spawn", err);
     }
     if (pid == 0) {
         // Child: wires its own descriptors and execs. Nothing here allocates a
@@ -237,8 +287,8 @@ static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd) {
         close_quietly(out_pipe[0]);
         close_quietly(err_pipe[0]);
         char buf[512];
-        snprintf(buf, sizeof buf, "process.spawn: %s: %s", cmd, strerror(child_err));
-        tandem_panic(buf, 0, 0);
+        snprintf(buf, sizeof buf, "Error: spawn %s %s", cmd, proc_errno_name(child_err));
+        proc_raise(buf);
     }
     child_add(pid, out_pipe[0], err_pipe[0]);
     return pid;
@@ -265,8 +315,8 @@ static void proc_wait(pid_t pid, Buf *out, Buf *err, int *status_out) {
     Child *c = child_take(pid);
     if (!c) {
         char buf[128];
-        snprintf(buf, sizeof buf, "process.wait: no child with pid %d", (int)pid);
-        tandem_panic(buf, 0, 0);
+        snprintf(buf, sizeof buf, "Error: process.wait: no child with pid %d", (int)pid);
+        proc_raise(buf);
     }
     struct pollfd fds[2] = {
         {c->out_fd, POLLIN, 0},
@@ -290,7 +340,7 @@ static void proc_wait(pid_t pid, Buf *out, Buf *err, int *status_out) {
             close_quietly(c->out_fd);
             close_quietly(c->err_fd);
             c->used = false;
-            proc_fail("process.wait", err);
+            proc_fail_code("process.wait", err);
         }
         for (int i = 0; i < 2; i++) {
             if (fds[i].fd < 0) continue;
@@ -360,8 +410,9 @@ static int proc_signal(Value v, const char *what) {
     if (is_num(v)) return (int)proc_int(v, what);
     if (!is_str(v)) {
         char buf[256];
-        snprintf(buf, sizeof buf, "%s expects a signal name or number", what);
-        tandem_panic(buf, 0, 0);
+        snprintf(buf, sizeof buf, "Type error: %s expects a signal name or number",
+                 what);
+        proc_raise(buf);
     }
     Str *s = as_str(v);
     char name[64];
@@ -369,9 +420,9 @@ static int proc_signal(Value v, const char *what) {
     Value table = tandem_os_signal_constants();
     if (!tandem_objmap_has(table, name)) {
         char buf[256];
-        snprintf(buf, sizeof buf, "%s: unknown signal '%.*s'", what,
+        snprintf(buf, sizeof buf, "Error: %s: unknown signal '%.*s'", what,
                  (int)(s->len < 60 ? s->len : 60), s->data);
-        tandem_panic(buf, 0, 0);
+        proc_raise(buf);
     }
     return (int)tandem_to_number(tandem_objmap_get(table, name, 0, 0), what, 0, 0);
 }
@@ -434,15 +485,15 @@ static Value proc_write_stream(int fd, const char *what, int argc, Value a0) {
         ssize_t n = write(fd, s->data + off, s->len - off);
         if (n < 0) {
             if (errno == EINTR) continue;
-            proc_fail(what, errno);
+            proc_fail_code(what, errno);
         }
         off += (size_t)n;
     }
     return from_double((double)off);
 }
 
-Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
-                            Value a3, Value a4, Value a5) {
+static Value proc_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                           Value a3, Value a4, Value a5) {
     switch (id) {
         case M_PROCESS_STDOUT_WRITE:
             return proc_write_stream(1, "process.stdout.write", argc, a0);
@@ -464,7 +515,7 @@ Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             proc_need(argc, 1, "process.kill");
             pid_t pid = (pid_t)proc_int(a0, "process.kill pid");
             int sig = argc > 1 ? proc_signal(a1, "process.kill signal") : SIGTERM;
-            if (kill(pid, sig) != 0) proc_fail("process.kill", errno);
+            if (kill(pid, sig) != 0) proc_fail_code("kill", errno);
             return V_TRUE;
         }
         case M_PROCESS_SIGNAL_NAME: {
@@ -477,7 +528,7 @@ Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_PROCESS_SIGNAL_NUMBER: {
             proc_need(argc, 1, "process.signalNumber");
             if (!is_str(a0))
-                tandem_panic("process.signalNumber expects a signal name", 0, 0);
+                proc_raise("Type error: process.signalNumber expects a signal name");
             char name[64];
             proc_signal_key(as_str(a0), name);
             Value table = tandem_os_signal_constants();
@@ -502,7 +553,7 @@ Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                 sv_push_copy(&argv, cmd->data, cmd->len);
                 if (argc > 1 && a1 != V_UNDEF && a1 != V_NULL) {
                     if (!is_arr(a1))
-                        tandem_panic("process.spawn arguments must be an array", 0, 0);
+                        proc_raise("Type error: process.spawn arguments must be an array");
                     Arr *list = as_arr(a1);
                     for (size_t i = 0; i < list->len; i++) {
                         Str *text = proc_str(list->data[i], "process.spawn argument");
@@ -529,9 +580,9 @@ Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                             continue;
                         char buf[160];
                         snprintf(buf, sizeof buf,
-                                 "process.spawn does not support the '%s' option",
+                                 "Error: process.spawn does not support the '%s' option",
                                  PROC_UNSUPPORTED_OPTIONS[i]);
-                        tandem_panic(buf, 0, 0);
+                        proc_raise(buf);
                     }
                 }
             }
@@ -562,7 +613,23 @@ Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return result;
         }
         default:
-            tandem_panic("Type error: unknown process method", 0, 0);
+            proc_raise("Type error: unknown process method");
             return V_UNDEF;
     }
+}
+
+Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5) {
+    // The host-method boundary is also the exception boundary: an error raised
+    // anywhere below it is parked as a Tandem exception and returns here.
+    jmp_buf buf;
+    jmp_buf *prev = proc_jmp;
+    proc_jmp = &buf;
+    if (setjmp(buf) != 0) {
+        proc_jmp = prev;
+        return V_UNDEF;
+    }
+    Value out = proc_dispatch(id, argc, a0, a1, a2, a3, a4, a5);
+    proc_jmp = prev;
+    return out;
 }
