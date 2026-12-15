@@ -851,6 +851,20 @@ TDM
             bad test-anchored "an anchored directive did not match its own output: $(tr '\n' '|' <"$work/anchor.out")"
         fi
 
+        # The directive is matched line by line, as `grep -E` in tests/run.sh
+        # does: an anchor at the end means the end of any line, not only the
+        # last one, so the output the case is looking for may be anywhere in it.
+        cat >"$work/anchor/multiline.tdm" <<'TDM'
+//! stdout: ^second line$
+println("first line");
+println("second line");
+TDM
+        if "$tandem" test "$work/anchor/multiline.tdm" >"$work/anchor-multi.out" 2>&1; then
+            ok test-anchored-multiline
+        else
+            bad test-anchored-multiline "an anchored directive did not match the last line of a two-line output: $(tr '\n' '|' <"$work/anchor-multi.out")"
+        fi
+
         # An anchored directive the program does not satisfy must still fail, so
         # the check above cannot pass by matching nothing.
         cat >"$work/anchor/wrong.tdm" <<'TDM'
