@@ -1,0 +1,79 @@
+// strings: `length` is the same number however the value is reached.
+//
+// The compiler answers `.length` on a string whose type it knows with
+// `tandem_str_cp_length`, the code-point count. A member read on a dynamic
+// value went through `tandem_member_get`, which returned the byte count, so the
+// same text measured 5 through a `string` and 6 through an `any` -- two answers
+// to one question, and neither of them a byte count JavaScript would give. The
+// value never differed; only the accessor did.
+//
+//   //! stdout: string-length-either-path ok
+
+// A parameter is the least avoidable way to hold a value as a dynamic one: an
+// annotation on a literal can be folded away, an argument cannot.
+fn count(v: any): number {
+  return v.length;
+}
+
+const text = "héllo";
+const typed: string = text;
+const dynamic: any = text;
+
+assert(typed.length === 5, "the typed path: " + String(typed.length));
+assert(dynamic.length === 5, "the dynamic path: " + String(dynamic.length));
+assert(count(text) === 5, "through a parameter: " + String(count(text)));
+
+// The same number, not merely a number: both sides are asked the same question.
+assert(
+  typed.length === dynamic.length,
+  "the two paths agree"
+);
+assert(typed.length === count(text), "and a parameter agrees with both");
+
+// A string reached through a member, an index and a parse is the same string.
+const box: any = { s: text };
+assert(box.s.length === 5, "through a member: " + String(box.s.length));
+const list: any = [text];
+assert(list[0].length === 5, "through an index: " + String(list[0].length));
+const parsed: any = JSON.parse("\"héllo\"");
+assert(parsed.length === 5, "a parsed string: " + String(parsed.length));
+assert(parsed === text, "and it is the same text");
+
+// The text itself is not what changed: the value compares equal on both paths.
+assert(
+  dynamic === typed,
+  "the value is unchanged"
+);
+
+// Text with no character above ASCII reads the same either way, so the fix is
+// not a change of units for the common case.
+assert(
+  count("hello") === 5,
+  "ascii through a parameter"
+);
+assert(count("") === 0, "the empty string");
+assert(count(text + "!") === 6, "a longer string: " + String(count(text + "!")));
+
+// A character above the basic plane is one code point, and a decomposed accent
+// is two, on both paths.
+assert(
+  count("\u{1F600}") === ("\u{1F600}" as string).length,
+  "one astral character"
+);
+assert(count("\u{1F600}") === 1, "counted as one: " + String(count("\u{1F600}")));
+assert(count("e\u{301}") === ("e\u{301}" as string).length, "a combining mark");
+assert(count("e\u{301}") === 2, "counted as two: " + String(count("e\u{301}")));
+
+// The count of a built string holds after further building, on both paths.
+let grown: any = "é";
+grown += "é";
+assert(grown.length === 2, "two built characters: " + String(grown.length));
+assert(count(grown) === 2, "and through a parameter");
+
+// Arrays are untouched by this: their `length` is the element count on both
+// paths, and a tuple's too.
+const arr: any = [1, 2, 3];
+assert(arr.length === 3, "an array through an any");
+assert(count(arr) === 3, "an array through a parameter");
+
+println("string-length-either-path ok");
