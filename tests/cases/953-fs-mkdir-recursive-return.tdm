@@ -1,0 +1,47 @@
+// fs.mkdir(recursive) answers the first directory it created, as Node does:
+// a string, or undefined when every part of the path was already there.
+const dir = fs.mkdtemp("/tmp/tandem-mkdir-return-");
+
+// The whole tree is new, so the first component made is the answer.
+assert(fs.mkdir(dir + "/a/b/c", { recursive: true }) === dir + "/a");
+assert(fs.stat(dir + "/a").isDirectory === true);
+assert(fs.stat(dir + "/a/b/c").isDirectory === true);
+
+// Nothing to create is undefined, not the path.
+assert(fs.mkdir(dir + "/a/b/c", { recursive: true }) === undefined);
+
+// Only the tail is new: the answer starts where the existing tree ends.
+assert(fs.mkdir(dir + "/a/b/c/d/e", { recursive: true }) === dir + "/a/b/c/d");
+
+// A relative path answers in the form it was given.
+const start = fs.cwd();
+fs.chdir(dir);
+assert(fs.mkdir("rel/x/y", { recursive: true }) === "rel");
+assert(fs.mkdir("rel/x/y", { recursive: true }) === undefined);
+fs.chdir(start);
+
+// A single new component answers itself, and a plain mkdir answers nothing.
+assert(fs.mkdir(dir + "/single", { recursive: true }) === dir + "/single");
+assert(fs.mkdir(dir + "/plain") === undefined);
+
+// The mode still applies to the parts that are made.
+assert(fs.mkdir(dir + "/moded/inner", { recursive: true, mode: 0o700 }) === dir + "/moded");
+assert((fs.stat(dir + "/moded").mode & 0o777) === 0o700);
+assert((fs.stat(dir + "/moded/inner").mode & 0o777) === 0o700);
+
+// The error twin: a plain mkdir on an existing directory is EEXIST, and
+// nothing is created by an attempt that fails.
+let caught = "";
+try {
+  fs.mkdir(dir + "/plain");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught === "Error: EEXIST: File exists, mkdir '" + dir + "/plain'");
+const names = fs.readdir(dir);
+names.sort();
+assert(names.join(",") === "a,moded,plain,rel,single");
+
+fs.rm(dir, { recursive: true, force: true });
+assert(fs.exists(dir) === false);
+println("mkdir recursive return ok");
