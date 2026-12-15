@@ -2501,8 +2501,12 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     }
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
+        // The same answer the typed path gives: the number of code points, not
+        // of bytes. A member read on a dynamic value used to report the byte
+        // count, so "héllo".length was 5 when the compiler knew the type and 6
+        // when it did not, which is two answers to one question.
         if (o->tag == T_STR && strcmp(name, "length") == 0)
-            return from_double((double)((Str *)o)->len);
+            return from_double(tandem_str_cp_len((Str *)o));
         if (o->tag == T_ARR && strcmp(name, "length") == 0)
             return from_double((double)((Arr *)o)->len);
         if (o->tag == T_CORO && strcmp(name, "done") == 0)
