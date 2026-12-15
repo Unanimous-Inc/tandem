@@ -1324,10 +1324,26 @@ static Value regex_match_all(Regex *re, Value strv) {
     return out;
 }
 
-// Expands $&, $1..$99, $`, $' and $$ in a replacement string.
+// The capture number a `$<name>` refers to, or -1.
+static int named_group(const Regex *re, const char *name, size_t len) {
+    if (re->names == V_UNDEF || len == 0) return -1;
+    ObjMap *names = (ObjMap *)to_ptr(re->names);
+    for (uint32_t i = 0; i < names->len; i++) {
+        const char *key = names->keys[i];
+        if (strlen(key) == len && memcmp(key, name, len) == 0)
+            return (int)to_double(names->vals[i]);
+    }
+    return -1;
+}
+
+// Expands $$, $&, $`, $', $1..$99 and $<name> in a replacement string. A
+// reference to a capture the pattern does not have stays literal, a reference
+// to a group that did not take part is empty, and $0 is literal because the
+// groups are numbered from one.
 static void expand_replacement(const char *str, size_t slen, const Run *run,
-                               int ngroups, const char *repl, size_t rlen,
+                               const Regex *re, const char *repl, size_t rlen,
                                char **out, size_t *olen, size_t *ocap) {
+    int ngroups = re->ngroups;
     for (size_t i = 0; i < rlen; i++) {
         if (repl[i] != '$' || i + 1 >= rlen) {
             tandem_buf_add(out, olen, ocap, repl + i, 1);
@@ -1347,19 +1363,40 @@ static void expand_replacement(const char *str, size_t slen, const Run *run,
             size_t rest = slen - run->end;
             tandem_buf_add(out, olen, ocap, str + run->end, rest);
             i++;
+        } else if (c == '<' && re->names != V_UNDEF) {
+            // $<name>. Without a closing bracket the `$` is literal, and a
+            // name the pattern does not define substitutes nothing.
+            size_t end = i + 2;
+            while (end < rlen && repl[end] != '>') end++;
+            if (end >= rlen) {
+                tandem_buf_add(out, olen, ocap, repl + i, 1);
+                continue;
+            }
+            int g = named_group(re, repl + i + 2, end - (i + 2));
+            if (g > 0 && g < MAX_CAPS && run->caps[2 * g] >= 0)
+                tandem_buf_add(out, olen, ocap, str + run->caps[2 * g],
+                               (size_t)(run->caps[2 * g + 1] - run->caps[2 * g]));
+            i = end;
         } else if (c >= '0' && c <= '9') {
-            int g = c - '0';
-            size_t used = 2;
+            // Two digits win when they name a group the pattern has; `$0` never
+            // does, so the text stays as written.
+            int g = -1;
+            size_t used = 0;
             if (i + 2 < rlen && repl[i + 2] >= '0' && repl[i + 2] <= '9') {
-                int two = g * 10 + (repl[i + 2] - '0');
-                if (two <= ngroups) {
+                int two = (c - '0') * 10 + (repl[i + 2] - '0');
+                if (two >= 1 && two <= ngroups) {
                     g = two;
                     used = 3;
                 }
             }
-            if (g <= ngroups && g < MAX_CAPS && run->caps[2 * g] >= 0) {
-                tandem_buf_add(out, olen, ocap, str + run->caps[2 * g],
-                               (size_t)(run->caps[2 * g + 1] - run->caps[2 * g]));
+            if (g < 0 && c >= '1' && (c - '0') <= ngroups) {
+                g = c - '0';
+                used = 2;
+            }
+            if (g > 0 && used) {
+                if (g < MAX_CAPS && run->caps[2 * g] >= 0)
+                    tandem_buf_add(out, olen, ocap, str + run->caps[2 * g],
+                                   (size_t)(run->caps[2 * g + 1] - run->caps[2 * g]));
                 i += used - 1;
             } else {
                 tandem_buf_add(out, olen, ocap, repl + i, 1);
@@ -1438,8 +1475,8 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
             tandem_buf_add(&out, &olen, &ocap, as_str(text)->data,
                            as_str(text)->len);
         } else {
-            expand_replacement(s->data, s->len, &run, re->ngroups, r->data,
-                               r->len, &out, &olen, &ocap);
+            expand_replacement(s->data, s->len, &run, re, r->data, r->len,
+                               &out, &olen, &ocap);
         }
         written = run.end;
         search = run.end > run.start
