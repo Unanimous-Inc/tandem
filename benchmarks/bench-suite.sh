@@ -22,6 +22,15 @@
 #   * "elapsed" is the program's own monotonic timer wrapped around the
 #     workload only -- not process start-up, input generation or printing;
 #   * the load average is recorded before and after every workload;
+#   * every run names its toolchain -- both C compilers, CPython, the Tandem
+#     commit and its dirty state, the cores and the kernel -- on one line that
+#     is written to stdout, to the Markdown above the table and to
+#     results/<stamp>.meta, and every CSV row carries the run stamp, so a row
+#     pasted into a document cannot arrive without the compiler that made it.
+#     A row without a compiler version is not a row: on 16 December the
+#     published Levenshtein rows were two days and up to 300x stale, and the
+#     bintree C column moved 21.5 ms -> 40.6 ms with the same `cc -O2` and the
+#     same C source;
 #   * the result line each program prints is compared across the three
 #     languages, and a mismatch fails the suite: a fast wrong answer is not a
 #     benchmark result.
@@ -65,6 +74,30 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 csv=$results/$stamp.csv
 bad=0
 
+# The toolchain is part of the measurement, so it is captured before any build
+# and printed with the table rather than left to whoever copies the numbers.
+first_line() { head -n 1 2>/dev/null; }
+cc_id=$("$cc" --version 2>/dev/null | first_line)
+[ -n "$cc_id" ] || cc_id="$cc (version unknown)"
+clang_id=$(command -v clang >/dev/null 2>&1 && clang --version 2>/dev/null | first_line)
+[ -n "$clang_id" ] || clang_id="clang: not installed"
+py_id=$("$py" -VV 2>&1 | first_line)
+[ -n "$py_id" ] || py_id="$py (version unknown)"
+cores=$(nproc)
+kernel=$(uname -sr)
+tandem_sha=$(git -C "$root" rev-parse HEAD 2>/dev/null)
+if [ -z "$tandem_sha" ]; then
+    tandem_sha=unknown
+elif git -C "$root" status --porcelain --untracked-files=no 2>/dev/null | grep -q .; then
+    tandem_sha=$tandem_sha"-dirty"
+else
+    tandem_sha=$tandem_sha"-clean"
+fi
+load_start=$(awk '{print $1}' /proc/loadavg)
+toolchain="c compiler: $cc_id | clang: $clang_id | python: $py_id | tandem: $tandem_sha | $cores cores | $kernel | load $load_start at start"
+printf '%s\n' "$toolchain" >"$results/$stamp.meta"
+printf 'toolchain: %s\n' "$toolchain"
+
 # argv for each timed size, "|"-separated; empty means run the program's own
 # defaults. The Levenshtein sizes repeat the same pair so that every size is
 # about a second of work on the slowest implementation instead of a rounding
@@ -76,7 +109,7 @@ sizes_for() {
         levenshtein-batch)  echo "" ;;
         nbody)              echo "200000|1000000" ;;
         bintree)            echo "14 2|16 4" ;;
-        collection)         echo "20000|50000" ;;
+        collection)         echo "20000|50000|100000|200000|1000000" ;;
     esac
 }
 
@@ -127,7 +160,7 @@ for name in $workloads; do
 done
 [ "$bad" = 0 ] || exit 1
 
-echo "name,size,lang,cold_ms,min_ms,median_ms,mean_ms,reps,load_before,load_after" >"$csv"
+echo "name,size,lang,cold_ms,min_ms,median_ms,mean_ms,reps,load_before,load_after,run" >"$csv"
 
 for name in $workloads; do
     if [ -n "$only" ]; then
@@ -206,9 +239,9 @@ for name in $workloads; do
             mean=$(awk '{s+=$1} END {if (NR) printf "%.3f", s/NR}' "$work/rep")
             median=$(awk '{a[NR]=$1} END {if (NR) printf "%.3f", (NR % 2) ? a[(NR+1)/2] : (a[NR/2]+a[NR/2+1])/2}' "$work/rep-sorted")
             load_after=$(awk '{print $1}' /proc/loadavg)
-            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$name" "$label" \
+            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$name" "$label" \
                 "$label_lang" "$cold" "$min" "$median" "$mean" "$reps" \
-                "$load_before" "$load_after" >>"$csv"
+                "$load_before" "$load_after" "$stamp" >>"$csv"
 
             case $label_lang in
                 tandem) results_tdm=$min line_tdm=$line ;;
@@ -239,8 +272,11 @@ md=$results/$stamp.md
 {
     echo "# Benchmarks: tandem vs C (-O2) vs Python 3"
     echo
-    echo "Run $stamp, $(nproc) cores, load $(awk '{print $1}' /proc/loadavg) at end."
+    echo "Run $stamp, load $(awk '{print $1}' /proc/loadavg) at end."
     echo
+    echo "$toolchain"
+    echo
+    echo "Paste this line with the table. A row without a compiler version is not a row."
     echo "| workload | size | tandem ms | C ms | C push ms | Python ms | tandem/C | tandem/C push | tandem/Python | C/Python |"
     echo "|---|---|---|---|---|---|---|---|---|---|"
     awk -F, '
