@@ -774,6 +774,49 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
 // ---- number and boolean methods -----------------------------------------
 
+// C rounds a tie to even, so "%.0f" of 2.5 is "2". ECMAScript rounds a tie away
+// from zero, so (2.5).toFixed(0) is "3" and (-2.5).toFixed(0) is "-3". The two
+// agree on everything that is not an exact tie -- (1.005).toFixed(2) is "1.00"
+// on both sides, because the double really is 1.00499999999999989 -- which is
+// why this looks for a tie instead of adding a half to the value.
+//
+// `whole` is floor(d * 10^digits), computed in long double so that an exact tie
+// is exactly representable; a double whose scaled value has a fractional part
+// of one half is never large enough for long double to lose the fraction.
+static size_t format_fixed_rounded(long double whole, int digits, char *buf,
+                                   size_t cap) {
+    char ints[64];
+    int n = snprintf(ints, sizeof ints, "%.0Lf", whole);
+    if (n < 0 || (size_t)n >= sizeof ints) return 0;
+    const char *sign = "";
+    const char *ip = ints;
+    if (ints[0] == '-') { sign = "-"; ip = ints + 1; n--; }
+    size_t ilen = (size_t)n;
+    size_t need = 1 + (ilen > (size_t)digits ? ilen + 1 : (size_t)digits + 2);
+    if (need > cap) return 0;
+    size_t at = 0;
+    for (const char *c = sign; *c; c++) buf[at++] = *c;
+    if (digits == 0) {
+        memcpy(buf + at, ip, ilen);
+        at += ilen;
+    } else if (ilen > (size_t)digits) {
+        size_t head = ilen - (size_t)digits;
+        memcpy(buf + at, ip, head);
+        at += head;
+        buf[at++] = '.';
+        memcpy(buf + at, ip + head, (size_t)digits);
+        at += (size_t)digits;
+    } else {
+        buf[at++] = '0';
+        buf[at++] = '.';
+        for (size_t z = ilen; z < (size_t)digits; z++) buf[at++] = '0';
+        memcpy(buf + at, ip, ilen);
+        at += ilen;
+    }
+    buf[at] = 0;
+    return at;
+}
+
 Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     double d = is_num(self) ? to_double(self)
@@ -784,7 +827,15 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             double digits = argc >= 1 ? arg_number(a0, 0) : 0;
             if (digits < 0) digits = 0;
             if (digits > 100) digits = 100;
-            snprintf(buf, sizeof buf, "%.*f", (int)digits, d);
+            int places = (int)digits;
+            long double scaled = (long double)d * powl(10.0L, (long double)places);
+            long double whole = floorl(scaled);
+            if (scaled - whole == 0.5L) {
+                long double up = d > 0 ? whole + 1.0L : whole;
+                size_t written = format_fixed_rounded(up, places, buf, sizeof buf);
+                if (written) return tandem_str_new(buf, written);
+            }
+            snprintf(buf, sizeof buf, "%.*f", places, d);
             return tandem_str_new(buf, strlen(buf));
         }
         case M_NUM_TOSTRING: {
