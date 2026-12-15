@@ -1471,6 +1471,15 @@ static Value json_string(JsonParser *jp) {
     size_t cap = 32, len = 0;
     char *buf = (char *)malloc(cap);
     while (*jp->p && *jp->p != '"') {
+        // RFC 8259 does not allow a control character inside a string, raw: it
+        // has to be escaped. Accepting one meant a document that no other
+        // parser reads was taken as valid, and the value carried a newline
+        // that the caller could not have written.
+        if ((unsigned char)*jp->p < 0x20) {
+            json_fail(jp, "a control character in a string must be escaped");
+            free(buf);
+            return V_UNDEF;
+        }
         char c = *jp->p++;
         if (c == '\\') {
             char e = *jp->p++;
@@ -1482,6 +1491,10 @@ static Value json_string(JsonParser *jp) {
                 case 'f': c = '\f'; break;
                 case 'u': {
                     unsigned unit = json_hex4(jp);
+                    if (tandem_exception_flag) {
+                        free(buf);
+                        return V_UNDEF;
+                    }
                     unsigned cp = unit;
                     // A high surrogate followed by a low one is one character
                     // above U+FFFF. A lone surrogate is not a pair, and
@@ -1492,6 +1505,10 @@ static Value json_string(JsonParser *jp) {
                         const char *save = jp->p;
                         jp->p += 2;
                         unsigned lo = json_hex4(jp);
+                        if (tandem_exception_flag) {
+                            free(buf);
+                            return V_UNDEF;
+                        }
                         if (lo >= 0xdc00 && lo <= 0xdfff)
                             cp = 0x10000u + ((unit - 0xd800u) << 10) + (lo - 0xdc00u);
                         else
@@ -1533,7 +1550,14 @@ static Value json_value(JsonParser *jp) {
             return arr;
         }
         for (;;) {
-            tandem_array_push(arr, json_value(jp));
+            // `json_fail` records the exception and returns; it does not unwind,
+            // so the loop that called into the parser has to stop here. Without
+            // this, the message from the element itself is overwritten by the
+            // "expected a comma" that follows it, and the reader is told about
+            // the token after the one that was wrong.
+            Value item = json_value(jp);
+            if (tandem_exception_flag) return V_UNDEF;
+            tandem_array_push(arr, item);
             json_skip(jp);
             if (*jp->p == ',') {
                 jp->p++;
@@ -1574,6 +1598,7 @@ static Value json_value(JsonParser *jp) {
                 return V_UNDEF;
             }
             Value key = json_string(jp);
+            if (tandem_exception_flag) return V_UNDEF;
             json_skip(jp);
             if (*jp->p != ':') {
                 json_fail(jp, "expected a colon after a key");
@@ -1581,6 +1606,7 @@ static Value json_value(JsonParser *jp) {
             }
             jp->p++;
             Value v = json_value(jp);
+            if (tandem_exception_flag) return V_UNDEF;
             tandem_objmap_set(obj, as_str(key)->data, v);
             json_skip(jp);
             if (*jp->p == ',') {
