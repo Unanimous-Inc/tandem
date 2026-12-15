@@ -421,6 +421,11 @@ static void after_token(Fmt *f, const TokenVec *toks, int i) {
             Frame fr = top(f) ? f->frames.data[--f->frames.len] : (Frame){FR_PAREN, 0, 0, false, false};
             f->expect_expr = false;
             f->pending = (c == ')' && fr.kind == FR_CONTROL) ? BR_SPACE : BR_NONE;
+            // An empty `[]` closes a type, not an indexing expression:
+            // `fn f(): number[] {` opens a block. Nothing else can follow a
+            // `[]` with a brace.
+            if (c == ']' && fr.kind == FR_ARRAY && is_punc(prev, "["))
+                f->type_close = true;
         } else if (c == '{') {
             Frame fr;
             memset(&fr, 0, sizeof fr);

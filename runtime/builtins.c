@@ -1191,7 +1191,7 @@ static void hash_algo(Value v, TandemHash *out, const char *what) {
 }
 
 static void json_write(Value v, char **out, size_t *len, size_t *cap,
-                       bool *ok);
+                       bool *ok, int indent, int depth);
 
 static void json_buf(char **out, size_t *len, size_t *cap, const char *s,
                      size_t n) {
@@ -1206,8 +1206,16 @@ static void json_buf(char **out, size_t *len, size_t *cap, const char *s,
     (*out)[*len] = 0;
 }
 
-static void json_write(Value v, char **out, size_t *len, size_t *cap,
-                       bool *ok) {
+// A line break and the indentation for a nesting level, or nothing at all when
+// the caller asked for the compact form.
+static void json_break(char **out, size_t *len, size_t *cap, int indent, int depth) {
+    if (indent <= 0) return;
+    json_buf(out, len, cap, "\n", 1);
+    for (int i = 0; i < indent * depth; i++) json_buf(out, len, cap, " ", 1);
+}
+
+static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
+                       int indent, int depth) {
     if (is_num(v)) {
         double d = to_double(v);
         if (d != d || d == (double)INFINITY || d == -(double)INFINITY) {
@@ -1252,9 +1260,11 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
         json_buf(out, len, cap, "[", 1);
         for (uint32_t i = 0; i < arr->len; i++) {
             if (i) json_buf(out, len, cap, ",", 1);
-            json_write(arr->data[i], out, len, cap, ok);
+            json_break(out, len, cap, indent, depth + 1);
+            json_write(arr->data[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
+        if (arr->len) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "]", 1);
         return;
     }
@@ -1267,15 +1277,17 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
         json_buf(out, len, cap, "{", 1);
         for (uint32_t i = 0; i < m->len; i++) {
             if (i) json_buf(out, len, cap, ",", 1);
+            json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             for (const char *k = m->keys[i]; *k; k++) {
                 if (*k == '"' || *k == '\\') json_buf(out, len, cap, "\\", 1);
                 json_buf(out, len, cap, k, 1);
             }
-            json_buf(out, len, cap, "\":", 2);
-            json_write(m->vals[i], out, len, cap, ok);
+            json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
+            json_write(m->vals[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
+        if (m->len) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
     }
@@ -1285,12 +1297,14 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
         json_buf(out, len, cap, "{", 1);
         for (uint32_t i = 0; i < c->nfields; i++) {
             if (i) json_buf(out, len, cap, ",", 1);
+            json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             json_buf(out, len, cap, c->fields[i], strlen(c->fields[i]));
-            json_buf(out, len, cap, "\":", 2);
-            json_write(inst->fields[i], out, len, cap, ok);
+            json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
+            json_write(inst->fields[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
+        if (c->nfields) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
     }
@@ -1299,7 +1313,30 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
 
 typedef struct {
     const char *p;
+    const char *start; // so a failure can say where in the text it happened
 } JsonParser;
+
+// A JSON failure with a position. JSON.parse throws where the text stopped
+// being JSON, as JavaScript does, so a malformed config can be caught and
+// reported with the line and column that broke it. Throwing only parks the
+// exception, so every caller returns at once and the parser stops reading.
+static void json_fail(const JsonParser *jp, const char *what) {
+    size_t offset = (size_t)(jp->p - jp->start);
+    size_t line = 1, column = 1;
+    for (size_t i = 0; i < offset; i++) {
+        if (jp->start[i] == '\n') {
+            line++;
+            column = 1;
+        } else {
+            column++;
+        }
+    }
+    char buf[256];
+    snprintf(buf, sizeof buf,
+             "SyntaxError: JSON.parse: %s at line %zu, column %zu (offset %zu)",
+             what, line, column, offset);
+    tandem_throw(tandem_error_new(buf));
+}
 
 static void json_skip(JsonParser *jp) {
     while (*jp->p == ' ' || *jp->p == '\t' || *jp->p == '\n' || *jp->p == '\r')
@@ -1337,7 +1374,12 @@ static Value json_string(JsonParser *jp) {
         }
         buf[len++] = c;
     }
-    if (*jp->p == '"') jp->p++;
+    if (*jp->p != '"') {
+        json_fail(jp, "unterminated string");
+        free(buf);
+        return V_UNDEF;
+    }
+    jp->p++;
     Value out = tandem_str_new(buf, len);
     free(buf);
     return out;
@@ -1366,7 +1408,8 @@ static Value json_value(JsonParser *jp) {
                 jp->p++;
                 return arr;
             }
-            tandem_panic("Syntax error: malformed JSON array", 0, 0);
+            json_fail(jp, "expected a comma or a closing bracket in an array");
+            return V_UNDEF;
         }
     }
     if (strncmp(jp->p, "true", 4) == 0) {
@@ -1391,12 +1434,16 @@ static Value json_value(JsonParser *jp) {
         }
         for (;;) {
             json_skip(jp);
-            if (*jp->p != '"')
-                tandem_panic("Syntax error: malformed JSON object", 0, 0);
+            if (*jp->p != '"') {
+                json_fail(jp, "expected a quoted key in an object");
+                return V_UNDEF;
+            }
             Value key = json_string(jp);
             json_skip(jp);
-            if (*jp->p != ':')
-                tandem_panic("Syntax error: malformed JSON object", 0, 0);
+            if (*jp->p != ':') {
+                json_fail(jp, "expected a colon after a key");
+                return V_UNDEF;
+            }
             jp->p++;
             Value v = json_value(jp);
             tandem_objmap_set(obj, as_str(key)->data, v);
@@ -1409,13 +1456,16 @@ static Value json_value(JsonParser *jp) {
                 jp->p++;
                 return obj;
             }
-            tandem_panic("Syntax error: malformed JSON object", 0, 0);
+            json_fail(jp, "expected a comma or a closing brace in an object");
+            return V_UNDEF;
         }
     }
     char *end = NULL;
     double d = strtod(jp->p, &end);
     if (end == jp->p) {
-        tandem_panic("Syntax error: malformed JSON", 0, 0);
+        if (!*jp->p) json_fail(jp, "unexpected end of input");
+        else json_fail(jp, "unexpected character");
+        return V_UNDEF;
     }
     jp->p = end;
     return from_double(d);
@@ -2315,10 +2365,19 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
         // JSON
         case M_JSON_STRINGIFY: {
+            // JSON.stringify(value, null, indent): the spacer is the third
+            // argument, as in JavaScript. A number is the width in spaces; a
+            // string spacer is accepted for its length. The second argument is
+            // the replacer, which this runtime does not support and ignores.
+            int indent = 0;
+            if (argc >= 3 && is_num(a2)) indent = (int)to_double(a2);
+            else if (argc >= 2 && is_num(a1)) indent = (int)to_double(a1);
+            if (indent < 0) indent = 0;
+            if (indent > 8) indent = 8;
             char *buf = NULL;
             size_t len = 0, cap = 0;
             bool ok = true;
-            json_write(a0, &buf, &len, &cap, &ok);
+            json_write(a0, &buf, &len, &cap, &ok, indent, 0);
             if (!ok) {
                 free(buf);
                 return V_UNDEF;
@@ -2329,9 +2388,14 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_JSON_PARSE: {
             Value src = tandem_str_from_value(a0);
-            JsonParser jp = {as_str(src)->data};
+            JsonParser jp = {as_str(src)->data, as_str(src)->data};
             Value out = json_value(&jp);
+            if (tandem_exception_flag) return V_UNDEF;
             json_skip(&jp);
+            if (*jp.p) {
+                json_fail(&jp, "unexpected content after the value");
+                return V_UNDEF;
+            }
             return out;
         }
 
