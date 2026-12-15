@@ -212,12 +212,92 @@ static int close_quietly(int fd) {
     return rc;
 }
 
+// The environment object becomes the "K=V" list the child sees. Node's rules
+// apply: a value is stringified, and an `undefined`/`null` value drops the
+// variable rather than sending the word "undefined" to the child.
+static StrVec proc_envp_from_value(Value env) {
+    StrVec sv = {0};
+    if (!is_objmap(env)) {
+        proc_raise("Type error: process.spawn env expects an object");
+        return sv;
+    }
+    ObjMap *o = (ObjMap *)to_ptr(env);
+    for (uint32_t i = 0; i < o->len; i++) {
+        Value v = o->vals[i];
+        if (v == V_UNDEF || v == V_NULL) continue;
+        Value text = is_str(v) ? v : tandem_str_from_value(v);
+        Str *t = as_str(text);
+        size_t klen = strlen(o->keys[i]);
+        char *entry = (char *)malloc(klen + 1 + t->len + 1);
+        if (!entry) tandem_panic("process: out of memory", 0, 0);
+        memcpy(entry, o->keys[i], klen);
+        entry[klen] = '=';
+        memcpy(entry + klen + 1, t->data, t->len);
+        entry[klen + 1 + t->len] = 0;
+        sv_push(&sv, entry);
+    }
+    // An empty object is an empty environment, not an inherited one: the child
+    // has to receive a list, or `envp->v == NULL` would mean "inherit".
+    if (!sv.v) {
+        sv.v = (char **)malloc(sizeof *sv.v);
+        if (!sv.v) tandem_panic("process: out of memory", 0, 0);
+        sv.v[0] = NULL;
+        sv.cap = 1;
+    }
+    return sv;
+}
+
+// execvpe(3) resolves a bare program against the *caller's* PATH, but Node
+// resolves a child against the PATH in the environment it was given, so
+// `spawn("tool", [], { env: { PATH: "/opt/bin" } })` finds /opt/bin/tool. This
+// searches the child's own list, and falls back to execvp's default path when
+// that list carries no PATH at all.
+static void proc_exec_child(const char *cmd, char **argv, char **envp) {
+    if (!envp) {
+        execvp(cmd, argv);
+        return;
+    }
+    if (strchr(cmd, '/')) {
+        execve(cmd, argv, envp);
+        return;
+    }
+    const char *path = "/bin:/usr/bin";
+    for (char **e = envp; *e; e++) {
+        if (!strncmp(*e, "PATH=", 5)) {
+            path = *e + 5;
+            break;
+        }
+    }
+    // execvp's own rule: report EACCES (or ENOEXEC) if a candidate existed but
+    // could not be run, and ENOENT only when no candidate existed at all.
+    int saved = ENOENT;
+    const char *at = path;
+    for (;;) {
+        const char *end = strchr(at, ':');
+        size_t n = end ? (size_t)(end - at) : strlen(at);
+        char candidate[4096];
+        size_t need = n + (n ? 1 : 0) + strlen(cmd) + 1;
+        if (need <= sizeof candidate) {
+            if (n) snprintf(candidate, sizeof candidate, "%.*s/%s", (int)n, at, cmd);
+            else snprintf(candidate, sizeof candidate, "%s", cmd);
+            execve(candidate, argv, envp);
+            if (saved == ENOENT &&
+                (errno == EACCES || errno == ENOEXEC || errno == ENOTDIR))
+                saved = errno;
+        }
+        if (!end) break;
+        at = end + 1;
+    }
+    errno = saved;
+}
+
 // Builds the argv the child will see and starts it. Returns the pid; on a
 // failed exec the child reports errno back through a close-on-exec pipe, so
 // the failure arrives here instead of as an exit status of 127.
 // `argv` is the child's argv, argv[0] included; this takes it over and frees
 // it before returning.
-static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd) {
+static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd,
+                        StrVec *envp) {
     int out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1}, status_pipe[2] = {-1, -1};
     if (pipe2(out_pipe, O_CLOEXEC) != 0 || pipe2(err_pipe, O_CLOEXEC) != 0 ||
         pipe2(status_pipe, O_CLOEXEC) != 0) {
@@ -229,6 +309,7 @@ static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd) {
         close_quietly(status_pipe[0]);
         close_quietly(status_pipe[1]);
         sv_free(argv);
+        if (envp) sv_free(envp);
         proc_fail_code("spawn", err);
     }
 
@@ -243,6 +324,7 @@ static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd) {
         close_quietly(status_pipe[0]);
         close_quietly(status_pipe[1]);
         sv_free(argv);
+        if (envp) sv_free(envp);
         proc_fail_code("spawn", err);
     }
     if (pid == 0) {
@@ -261,7 +343,7 @@ static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd) {
             (void)ignored;
             _exit(127);
         }
-        execvp(cmd, argv->v);
+        proc_exec_child(cmd, argv->v, envp ? envp->v : NULL);
         int err = errno;
         ssize_t ignored = write(status_pipe[1], &err, sizeof err);
         (void)ignored;
@@ -286,10 +368,12 @@ static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd) {
         }
         close_quietly(out_pipe[0]);
         close_quietly(err_pipe[0]);
+        if (envp) sv_free(envp);
         char buf[512];
         snprintf(buf, sizeof buf, "Error: spawn %s %s", cmd, proc_errno_name(child_err));
         proc_raise(buf);
     }
+    if (envp) sv_free(envp);
     child_add(pid, out_pipe[0], err_pipe[0]);
     return pid;
 }
@@ -468,9 +552,9 @@ Value tandem_process_stream_prop(Value self, const char *name) {
 }
 
 // The spawn options Node has that this one does not honour. `os.spawn` and
-// `os.exec` take them for programs that need env, stdin or a timeout.
+// `os.exec` take them for programs that need stdin, a shell or a timeout.
 static const char *const PROC_UNSUPPORTED_OPTIONS[] = {
-    "env", "input", "shell", "stdio", "inherit", "detached",
+    "input", "shell", "stdio", "inherit", "detached",
     "timeout", "maxBuffer", "truncate", "uid", "gid", NULL,
 };
 
@@ -544,6 +628,8 @@ static Value proc_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             StrVec argv = {0};
             const char *cwd = NULL;
             char cwd_buf[4096];
+            StrVec envp = {0};
+            bool with_env = false;
             if (id == M_PROCESS_EXEC) {
                 // The convenience form runs one shell command line.
                 sv_push_copy(&argv, "/bin/sh", 7);
@@ -565,6 +651,20 @@ static Value proc_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
                     // honours. A key it cannot honour is named rather than
                     // ignored, so a program never believes it set an
                     // environment or a timeout that went nowhere.
+                    if (tandem_objmap_has(a2, "env")) {
+                        Value env = tandem_objmap_get(a2, "env", 0, 0);
+                        if (env != V_UNDEF && env != V_NULL) {
+                            // Checked before anything is built from it, so the
+                            // argv list is released with the error.
+                            if (!is_objmap(env)) {
+                                sv_free(&argv);
+                                proc_raise(
+                                    "Type error: process.spawn env expects an object");
+                            }
+                            envp = proc_envp_from_value(env);
+                            with_env = true;
+                        }
+                    }
                     if (tandem_objmap_has(a2, "cwd")) {
                         Str *dir = proc_str(tandem_objmap_get(a2, "cwd", 0, 0),
                                             "process.spawn cwd");
@@ -582,12 +682,14 @@ static Value proc_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
                         snprintf(buf, sizeof buf,
                                  "Error: process.spawn does not support the '%s' option",
                                  PROC_UNSUPPORTED_OPTIONS[i]);
+                        sv_free(&argv);
+                        if (with_env) sv_free(&envp);
                         proc_raise(buf);
                     }
                 }
             }
             pid_t pid = proc_spawn(id == M_PROCESS_EXEC ? "/bin/sh" : cmd->data, &argv,
-                                   cwd);
+                                   cwd, with_env ? &envp : NULL);
             (void)a3;
             (void)a4;
             (void)a5;
