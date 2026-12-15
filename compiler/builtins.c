@@ -894,6 +894,7 @@ static const PropInfo OS_PROPS[] = {
     {"SIGTERM", prop_number},
     {"SIGKILL", prop_number},
     {"SIGSEGV", prop_number},
+    {"SIGBUS", prop_number},
     {"SIGCHLD", prop_number},
     {"SIGPIPE", prop_number},
     {"SIGHUP", prop_number},

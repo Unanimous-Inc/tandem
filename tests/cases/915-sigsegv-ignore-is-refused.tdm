@@ -1,0 +1,15 @@
+// Ignoring SIGSEGV would silently retire the overflow report, so the runtime
+// refuses it and says why. "default" is still allowed: it detaches the Tandem
+// handler and leaves the guard reporting overflows.
+//! stdout: ^default 0$
+
+let refused = "";
+try {
+  os.signal(os.SIGSEGV, "ignore");
+} catch (e) {
+  refused = String(e);
+}
+assert(refused.includes("stack overflow"));
+
+const previous = os.signal(os.SIGSEGV, "default");
+println("default " + String(previous));

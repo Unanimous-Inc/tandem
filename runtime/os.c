@@ -1033,6 +1033,9 @@ Value tandem_os_prop(const char *name) {
 #ifdef SIGSEGV
     if (!strcmp(name, "SIGSEGV")) return from_double((double)SIGSEGV);
 #endif
+#ifdef SIGBUS
+    if (!strcmp(name, "SIGBUS")) return from_double((double)SIGBUS);
+#endif
 #ifdef SIGCHLD
     if (!strcmp(name, "SIGCHLD")) return from_double((double)SIGCHLD);
 #endif

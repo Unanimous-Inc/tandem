@@ -1,0 +1,18 @@
+// SIGBUS takes the same path as SIGSEGV: the runtime keeps the action to classify
+// an unexplained fault, and a signal a process sends reaches the Tandem handler
+// and the program carries on.
+//! stdout: ^handler 7$
+
+let got = 0;
+os.onSignal(os.SIGBUS, (sig: number): void => {
+  got = sig;
+});
+
+os.raise(os.SIGBUS);
+let waited = 0;
+while (got === 0 && waited < 2000) {
+  await delay(5);
+  waited += 5;
+}
+assert(got === os.SIGBUS);
+println("handler " + String(got));
