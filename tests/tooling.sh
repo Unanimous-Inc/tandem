@@ -156,6 +156,48 @@ TDM
             bad fmt-literals "changed: $(diff -u "$work/lit.orig.tdm" "$work/lit.tdm" | head -n 20 | tr '\n' '|')"
         fi
 
+        # A type that ends in `[]` is a type, not an indexing expression, so
+        # the brace after it opens the body. The object-literal return type, the
+        # `{}`-typed parameter and the arrow's object return are the siblings
+        # that already worked; they are here so a change in the brace rule has
+        # to keep them working.
+        cat >"$work/retarr.tdm" <<'TDM'
+fn f(): number[] { return [1]; }
+fn g(): number[][] {
+  return [[1]];
+}
+fn h(x: number): string[] {
+  return [String(x)];
+}
+fn p(): Point { return { x: 1, y: 2 }; }
+fn q(box: { x: number }): number { return box.x; }
+const arrow = (): { n: number } => ({ n: 1 });
+TDM
+        "$tandem" fmt "$work/retarr.tdm" 2>/dev/null
+        cat >"$work/retarr.want.tdm" <<'TDM'
+fn f(): number[] {
+  return [1];
+}
+fn g(): number[][] {
+  return [[1]];
+}
+fn h(x: number): string[] {
+  return [String(x)];
+}
+fn p(): Point {
+  return { x: 1, y: 2 };
+}
+fn q(box: { x: number }): number {
+  return box.x;
+}
+const arrow = (): { n: number } => ({ n: 1 });
+TDM
+        if cmp -s "$work/retarr.tdm" "$work/retarr.want.tdm"; then
+            ok fmt-array-return-type
+        else
+            bad fmt-array-return-type "got: $(tr '\n' '|' <"$work/retarr.tdm")"
+        fi
+
         # A file that does not tokenise is not a Tandem source, so it is named
         # and skipped rather than counted as badly formatted -- but it is never
         # written to. `--strict` is the caller that insists every file parses.

@@ -68,12 +68,14 @@ typedef uint64_t Value;
 #define HOST_ARRAY    (TAG_IMM | 34ULL)
 #define HOST_PATH     (TAG_IMM | 35ULL)
 #define HOST_URL      (TAG_IMM | 36ULL)
+
 // The program's own namespace, and its two standard output streams, which
 // carry a write method of their own.
 #define HOST_PROCESS  (TAG_IMM | 39ULL)
 #define HOST_STDOUT   (TAG_IMM | 40ULL)
 #define HOST_STDERR   (TAG_IMM | 41ULL)
 #define HOST_DNS      (TAG_IMM | 42ULL)
+#define HOST_LOG      (TAG_IMM | 43ULL)
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
@@ -741,8 +743,10 @@ static inline bool method_is_host(int id) {
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
            (id >= M_GZIP_MIN && id <= M_GZIP_MAX) ||
+
            (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
            (id >= M_DNS_MIN && id <= M_DNS_MAX) ||
+           (id >= M_LOG_MIN && id <= M_LOG_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
            (id >= M_MATH_ASIN && id <= M_MATH_EXT_LAST);
 }

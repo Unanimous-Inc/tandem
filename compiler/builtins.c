@@ -450,6 +450,20 @@ static const MethodInfo CRYPTO_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// Structured logging: the four level methods share one implementation in the
+// runtime and differ only in the id, so the table is the whole surface.
+static const MethodInfo LOG_METHODS[] = {
+    {"debug", M_LOG_DEBUG, FAM_HOST, ret_undefined, false},
+    {"info", M_LOG_INFO, FAM_HOST, ret_undefined, false},
+    {"warn", M_LOG_WARN, FAM_HOST, ret_undefined, false},
+    {"error", M_LOG_ERROR, FAM_HOST, ret_undefined, false},
+    {"setLevel", M_LOG_SET_LEVEL, FAM_HOST, ret_undefined, false},
+    {"level", M_LOG_GET_LEVEL, FAM_HOST, ret_string, false},
+    {"setFormat", M_LOG_SET_FORMAT, FAM_HOST, ret_undefined, false},
+    {"setOutput", M_LOG_SET_OUTPUT, FAM_HOST, ret_undefined, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 // Manual memory: explicit allocation and release, checked at run time.
 static const MethodInfo URL_METHODS[] = {
     {"parse", M_URL_PARSE, FAM_HOST, ret_object, false},
@@ -886,6 +900,7 @@ static const HostInfo HOSTS[] = {
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
+    {"log", HOST_LOG, LOG_METHODS, NULL, false},
     {"net", HOST_NET, NET_METHODS, NULL, false},
     {"http", HOST_HTTP, HTTP_METHODS, NULL, false},
     {"ws", HOST_WS, WS_METHODS, NULL, false},
@@ -909,8 +924,8 @@ static const MethodInfo *const ALL_TABLES[] = {
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
-    URL_METHODS, OS_METHODS, PROCESS_METHODS, STDOUT_METHODS, STDERR_METHODS,
-    OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
+    URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
+    STDERR_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {

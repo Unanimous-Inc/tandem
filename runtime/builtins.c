@@ -12,6 +12,7 @@
 #include <time.h>
 #include <ctype.h>
 #include <unistd.h>
+#include <errno.h>
 #include <sys/ioctl.h>
 
 // ---- helpers ------------------------------------------------------------
@@ -1190,7 +1191,7 @@ static void hash_algo(Value v, TandemHash *out, const char *what) {
 }
 
 static void json_write(Value v, char **out, size_t *len, size_t *cap,
-                       bool *ok);
+                       bool *ok, int indent, int depth);
 
 static void json_buf(char **out, size_t *len, size_t *cap, const char *s,
                      size_t n) {
@@ -1205,8 +1206,16 @@ static void json_buf(char **out, size_t *len, size_t *cap, const char *s,
     (*out)[*len] = 0;
 }
 
-static void json_write(Value v, char **out, size_t *len, size_t *cap,
-                       bool *ok) {
+// A line break and the indentation for a nesting level, or nothing at all when
+// the caller asked for the compact form.
+static void json_break(char **out, size_t *len, size_t *cap, int indent, int depth) {
+    if (indent <= 0) return;
+    json_buf(out, len, cap, "\n", 1);
+    for (int i = 0; i < indent * depth; i++) json_buf(out, len, cap, " ", 1);
+}
+
+static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
+                       int indent, int depth) {
     if (is_num(v)) {
         double d = to_double(v);
         if (d != d || d == (double)INFINITY || d == -(double)INFINITY) {
@@ -1251,9 +1260,11 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
         json_buf(out, len, cap, "[", 1);
         for (uint32_t i = 0; i < arr->len; i++) {
             if (i) json_buf(out, len, cap, ",", 1);
-            json_write(arr->data[i], out, len, cap, ok);
+            json_break(out, len, cap, indent, depth + 1);
+            json_write(arr->data[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
+        if (arr->len) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "]", 1);
         return;
     }
@@ -1266,15 +1277,17 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
         json_buf(out, len, cap, "{", 1);
         for (uint32_t i = 0; i < m->len; i++) {
             if (i) json_buf(out, len, cap, ",", 1);
+            json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             for (const char *k = m->keys[i]; *k; k++) {
                 if (*k == '"' || *k == '\\') json_buf(out, len, cap, "\\", 1);
                 json_buf(out, len, cap, k, 1);
             }
-            json_buf(out, len, cap, "\":", 2);
-            json_write(m->vals[i], out, len, cap, ok);
+            json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
+            json_write(m->vals[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
+        if (m->len) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
     }
@@ -1284,12 +1297,14 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
         json_buf(out, len, cap, "{", 1);
         for (uint32_t i = 0; i < c->nfields; i++) {
             if (i) json_buf(out, len, cap, ",", 1);
+            json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             json_buf(out, len, cap, c->fields[i], strlen(c->fields[i]));
-            json_buf(out, len, cap, "\":", 2);
-            json_write(inst->fields[i], out, len, cap, ok);
+            json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
+            json_write(inst->fields[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
+        if (c->nfields) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
     }
@@ -1298,7 +1313,30 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap,
 
 typedef struct {
     const char *p;
+    const char *start; // so a failure can say where in the text it happened
 } JsonParser;
+
+// A JSON failure with a position. JSON.parse throws where the text stopped
+// being JSON, as JavaScript does, so a malformed config can be caught and
+// reported with the line and column that broke it. Throwing only parks the
+// exception, so every caller returns at once and the parser stops reading.
+static void json_fail(const JsonParser *jp, const char *what) {
+    size_t offset = (size_t)(jp->p - jp->start);
+    size_t line = 1, column = 1;
+    for (size_t i = 0; i < offset; i++) {
+        if (jp->start[i] == '\n') {
+            line++;
+            column = 1;
+        } else {
+            column++;
+        }
+    }
+    char buf[256];
+    snprintf(buf, sizeof buf,
+             "SyntaxError: JSON.parse: %s at line %zu, column %zu (offset %zu)",
+             what, line, column, offset);
+    tandem_throw(tandem_error_new(buf));
+}
 
 static void json_skip(JsonParser *jp) {
     while (*jp->p == ' ' || *jp->p == '\t' || *jp->p == '\n' || *jp->p == '\r')
@@ -1336,7 +1374,12 @@ static Value json_string(JsonParser *jp) {
         }
         buf[len++] = c;
     }
-    if (*jp->p == '"') jp->p++;
+    if (*jp->p != '"') {
+        json_fail(jp, "unterminated string");
+        free(buf);
+        return V_UNDEF;
+    }
+    jp->p++;
     Value out = tandem_str_new(buf, len);
     free(buf);
     return out;
@@ -1365,7 +1408,8 @@ static Value json_value(JsonParser *jp) {
                 jp->p++;
                 return arr;
             }
-            tandem_panic("Syntax error: malformed JSON array", 0, 0);
+            json_fail(jp, "expected a comma or a closing bracket in an array");
+            return V_UNDEF;
         }
     }
     if (strncmp(jp->p, "true", 4) == 0) {
@@ -1390,12 +1434,16 @@ static Value json_value(JsonParser *jp) {
         }
         for (;;) {
             json_skip(jp);
-            if (*jp->p != '"')
-                tandem_panic("Syntax error: malformed JSON object", 0, 0);
+            if (*jp->p != '"') {
+                json_fail(jp, "expected a quoted key in an object");
+                return V_UNDEF;
+            }
             Value key = json_string(jp);
             json_skip(jp);
-            if (*jp->p != ':')
-                tandem_panic("Syntax error: malformed JSON object", 0, 0);
+            if (*jp->p != ':') {
+                json_fail(jp, "expected a colon after a key");
+                return V_UNDEF;
+            }
             jp->p++;
             Value v = json_value(jp);
             tandem_objmap_set(obj, as_str(key)->data, v);
@@ -1408,13 +1456,16 @@ static Value json_value(JsonParser *jp) {
                 jp->p++;
                 return obj;
             }
-            tandem_panic("Syntax error: malformed JSON object", 0, 0);
+            json_fail(jp, "expected a comma or a closing brace in an object");
+            return V_UNDEF;
         }
     }
     char *end = NULL;
     double d = strtod(jp->p, &end);
     if (end == jp->p) {
-        tandem_panic("Syntax error: malformed JSON", 0, 0);
+        if (!*jp->p) json_fail(jp, "unexpected end of input");
+        else json_fail(jp, "unexpected character");
+        return V_UNDEF;
     }
     jp->p = end;
     return from_double(d);
@@ -1786,6 +1837,183 @@ NATIVE(date_utc) {
     return from_double(date_from_tm(&tm, true));
 }
 
+// ---- formatting -----------------------------------------------------------
+//
+// A pattern is literal text with the tokens below replaced from the calendar
+// the caller asked for; every other character is copied through, so the
+// pattern reads as the output does. There is no locale and no month names:
+// the same pattern gives the same bytes on every machine, which is what a log
+// line or a file name needs. `Z` is the numeric offset (+05:30), not the UTC
+// designator, so `format("YYYY-MM-DDTHH:mm:ssZ")` is valid ISO 8601 in any
+// zone; use formatUtc for a Z-suffixed form.
+
+enum {
+    DATE_TOK_FULL_YEAR,
+    DATE_TOK_SHORT_YEAR,
+    DATE_TOK_MONTH,
+    DATE_TOK_DAY,
+    DATE_TOK_HOUR,
+    DATE_TOK_MINUTE,
+    DATE_TOK_SECOND,
+    DATE_TOK_MILLIS,
+    DATE_TOK_OFFSET_COLON,
+    DATE_TOK_OFFSET_PLAIN,
+};
+
+typedef struct {
+    const char *name;
+    int kind;
+} DateToken;
+
+// Longest token first wherever two share a first letter, so YYYY is one token
+// and ZZ is not read as Z followed by Z.
+static const DateToken DATE_TOKENS[] = {
+    {"YYYY", DATE_TOK_FULL_YEAR},  {"SSS", DATE_TOK_MILLIS},
+    {"YY", DATE_TOK_SHORT_YEAR},   {"MM", DATE_TOK_MONTH},
+    {"DD", DATE_TOK_DAY},          {"HH", DATE_TOK_HOUR},
+    {"mm", DATE_TOK_MINUTE},       {"ss", DATE_TOK_SECOND},
+    {"ZZ", DATE_TOK_OFFSET_PLAIN}, {"Z", DATE_TOK_OFFSET_COLON},
+    {NULL, 0},
+};
+
+// Minutes east of UTC: Karachi answers 330, which formats as +05:30. The UTC
+// view is zero by definition and does not consult the platform's zone.
+static int date_offset_minutes(const struct tm *tm, time_t sec, bool utc) {
+    if (utc) return 0;
+    struct tm copy = *tm;
+    return (int)((timegm(&copy) - sec) / 60);
+}
+
+static void date_append_token(char **out, size_t *len, size_t *cap, int kind,
+                              const struct tm *tm, int millis, int offset) {
+    char buf[16];
+    int east = offset < 0 ? -offset : offset;
+    switch (kind) {
+        case DATE_TOK_FULL_YEAR:
+            snprintf(buf, sizeof buf, "%04d", tm->tm_year + 1900);
+            break;
+        case DATE_TOK_SHORT_YEAR:
+            snprintf(buf, sizeof buf, "%02d", (tm->tm_year + 1900) % 100);
+            break;
+        case DATE_TOK_MONTH: snprintf(buf, sizeof buf, "%02d", tm->tm_mon + 1); break;
+        case DATE_TOK_DAY: snprintf(buf, sizeof buf, "%02d", tm->tm_mday); break;
+        case DATE_TOK_HOUR: snprintf(buf, sizeof buf, "%02d", tm->tm_hour); break;
+        case DATE_TOK_MINUTE: snprintf(buf, sizeof buf, "%02d", tm->tm_min); break;
+        case DATE_TOK_SECOND: snprintf(buf, sizeof buf, "%02d", tm->tm_sec); break;
+        case DATE_TOK_MILLIS: snprintf(buf, sizeof buf, "%03d", millis); break;
+        case DATE_TOK_OFFSET_COLON:
+            snprintf(buf, sizeof buf, "%c%02d:%02d", offset < 0 ? '-' : '+',
+                     east / 60, east % 60);
+            break;
+        case DATE_TOK_OFFSET_PLAIN:
+            snprintf(buf, sizeof buf, "%c%02d%02d", offset < 0 ? '-' : '+',
+                     east / 60, east % 60);
+            break;
+        default: return;
+    }
+    tandem_buf_str(out, len, cap, buf);
+}
+
+// The instance's calendar under `pattern`. An unparseable date answers the
+// string JavaScript's toString gives for it, so a caller can print one.
+static Value date_format_with(Value self, Value pattern, bool utc) {
+    if (!is_str(pattern)) {
+        tandem_throw(tandem_error_new("Date.format expects a string pattern"));
+        return V_UNDEF;
+    }
+    double ms = date_ms(self);
+    if (ms != ms) return tandem_str_new("Invalid Date", 12);
+    struct tm tm = date_tm(ms, utc);
+    int offset = date_offset_minutes(&tm, (time_t)date_floor_sec(ms), utc);
+    int millis = date_fraction(ms);
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    for (const char *p = as_str(pattern)->data; *p;) {
+        int kind = -1;
+        size_t width = 0;
+        for (const DateToken *t = DATE_TOKENS; t->name; t++) {
+            size_t n = strlen(t->name);
+            if (strncmp(p, t->name, n) != 0) continue;
+            kind = t->kind;
+            width = n;
+            break;
+        }
+        if (kind < 0) {
+            tandem_buf_add(&out, &len, &cap, p, 1);
+            p++;
+            continue;
+        }
+        date_append_token(&out, &len, &cap, kind, &tm, millis, offset);
+        p += width;
+    }
+    Value s = tandem_str_new(out ? out : "", len);
+    free(out);
+    return s;
+}
+
+NATIVE(date_format) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return date_format_with(self, a0, false);
+}
+
+NATIVE(date_format_utc) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return date_format_with(self, a0, true);
+}
+
+// ---- clocks and durations -------------------------------------------------
+//
+// Date.now and Date.monotonicMs answer different questions. The wall clock
+// jumps when the machine's time is corrected, which makes a measured duration
+// wrong by that jump; CLOCK_MONOTONIC never goes backwards and has no epoch
+// worth printing, so the pair is: measure with monotonicMs, print with
+// duration, or read a calendar instant with now.
+NATIVE(date_monotonic_ms) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return from_double((double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6);
+}
+
+// Milliseconds elapsed since `start` on the wall clock, for timestamps that
+// came from Date.now.
+NATIVE(date_since) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double start = tandem_to_number(a0, "Date.since", 0, 0);
+    return from_double(date_now_ms() - start);
+}
+
+// A duration as text: the two largest units that are not zero, so 90 000 ms
+// reads "1m 30s" instead of "0d 0h 1m 30s 0ms". Under a second it keeps
+// milliseconds, which is what a timing loop prints.
+static Value date_duration_text(double ms) {
+    if (ms != ms) return tandem_str_new("NaN", 3);
+    bool neg = ms < 0;
+    if (neg) ms = -ms;
+    long long total = (long long)(ms + 0.5);
+    long long d = total / 86400000LL;
+    total %= 86400000LL;
+    long long h = total / 3600000LL;
+    total %= 3600000LL;
+    long long m = total / 60000LL;
+    total %= 60000LL;
+    long long s = total / 1000LL;
+    long long frac = total % 1000LL;
+    char buf[64];
+    int n;
+    if (d) n = snprintf(buf, sizeof buf, "%s%lldd %lldh", neg ? "-" : "", d, h);
+    else if (h) n = snprintf(buf, sizeof buf, "%s%lldh %lldm", neg ? "-" : "", h, m);
+    else if (m) n = snprintf(buf, sizeof buf, "%s%lldm %llds", neg ? "-" : "", m, s);
+    else if (s) n = snprintf(buf, sizeof buf, "%s%lld.%03llds", neg ? "-" : "", s, frac);
+    else n = snprintf(buf, sizeof buf, "%s%lldms", neg ? "-" : "", frac);
+    return tandem_str_new(buf, (size_t)n);
+}
+
+NATIVE(date_duration) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return date_duration_text(tandem_to_number(a0, "Date.duration", 0, 0));
+}
+
 void tandem_date_init(void) {
     static const char *date_fields[] = {"time"};
     tandem_Date_class = tandem_class_new("Date", V_UNDEF, 1, date_fields, 0, NULL);
@@ -1801,6 +2029,12 @@ void tandem_date_init(void) {
                             date_native((void *)date_to_iso_static, 0, 1), METHOD_STATIC);
     tandem_class_add_method(tandem_Date_class, "iso",
                             date_native((void *)date_to_iso_static, 0, 1), METHOD_STATIC);
+    tandem_class_add_method(tandem_Date_class, "monotonicMs",
+                            date_native((void *)date_monotonic_ms, 0, 0), METHOD_STATIC);
+    tandem_class_add_method(tandem_Date_class, "duration",
+                            date_native((void *)date_duration, 1, 1), METHOD_STATIC);
+    tandem_class_add_method(tandem_Date_class, "since",
+                            date_native((void *)date_since, 1, 1), METHOD_STATIC);
 
     tandem_class_add_method(tandem_Date_class, "getTime",
                             date_native((void *)date_get_time, 0, 0), METHOD_INSTANCE);
@@ -1847,6 +2081,122 @@ void tandem_date_init(void) {
                             date_native((void *)date_to_iso, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toString",
                             date_native((void *)date_to_iso, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "format",
+                            date_native((void *)date_format, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "formatUtc",
+                            date_native((void *)date_format_utc, 1, 1), METHOD_INSTANCE);
+}
+
+// ---- log ------------------------------------------------------------------
+//
+// Structured logging with a threshold: four levels, a text form and a JSON
+// line form, and stderr as the default sink so a program's stdout stays the
+// program's output. The timestamp is always UTC ISO 8601 with milliseconds --
+// one shape, so lines from different machines sort and compare -- and a fields
+// object becomes key=value in the text form and extra members in the JSON
+// form, which is what a collector reads.
+//
+// The threshold and the form are read from TANDEM_LOG and TANDEM_LOG_FORMAT
+// once, on the first line, so a run or a debugger session can turn debug lines
+// on without a code change; setLevel and setFormat override them afterwards.
+
+enum { LOG_DEBUG = 0, LOG_INFO = 1, LOG_WARN = 2, LOG_ERROR = 3 };
+
+static const char *const LOG_LEVEL_NAMES[] = {"debug", "info", "warn", "error"};
+static const char *const LOG_LEVEL_TAGS[] = {"DEBUG", "INFO", "WARN", "ERROR"};
+
+typedef struct {
+    int level;
+    bool json;
+    FILE *out;
+    bool configured;
+} LogState;
+
+static LogState g_log = {LOG_INFO, false, NULL, false};
+
+static int log_parse_level(const char *name) {
+    for (int i = 0; i < 4; i++)
+        if (strcmp(name, LOG_LEVEL_NAMES[i]) == 0) return i;
+    return -1;
+}
+
+static void log_ensure(void) {
+    if (g_log.configured) return;
+    g_log.configured = true;
+    g_log.level = LOG_INFO;
+    g_log.json = false;
+    g_log.out = stderr;
+    const char *env = getenv("TANDEM_LOG");
+    if (env && *env) {
+        int level = log_parse_level(env);
+        if (level >= 0) g_log.level = level;
+    }
+    env = getenv("TANDEM_LOG_FORMAT");
+    if (env && strcmp(env, "json") == 0) g_log.json = true;
+}
+
+static void log_timestamp(char *buf, size_t cap) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm tm;
+    gmtime_r(&ts.tv_sec, &tm);
+    int n = (int)strftime(buf, cap, "%Y-%m-%dT%H:%M:%S", &tm);
+    snprintf(buf + n, cap - (size_t)n, ".%03ldZ", ts.tv_nsec / 1000000L);
+}
+
+// The members of a fields object in insertion order. json_write decides how a
+// value prints, so a string is quoted and a nested object or array stays valid
+// JSON in both forms.
+static void log_fields(Value fields, bool json, char **out, size_t *len,
+                       size_t *cap) {
+    if (!is_objmap(fields)) return;
+    ObjMap *m = (ObjMap *)to_ptr(fields);
+    for (uint32_t i = 0; i < m->len; i++) {
+        if (json) tandem_buf_str(out, len, cap, ",\"");
+        else tandem_buf_str(out, len, cap, " ");
+        for (const char *k = m->keys[i]; *k; k++) {
+            if (json && (*k == '"' || *k == '\\')) tandem_buf_str(out, len, cap, "\\");
+            tandem_buf_add(out, len, cap, k, 1);
+        }
+        tandem_buf_str(out, len, cap, json ? "\":" : "=");
+        bool ok = true;
+        json_write(m->vals[i], out, len, cap, &ok, 0, 0);
+    }
+}
+
+static Value log_emit(int level, Value msg, Value fields) {
+    log_ensure();
+    if (level < g_log.level) return V_UNDEF;
+    // A message is any value, rendered the way print renders it: a log call is
+    // not the place to make a caller stringify its own error object.
+    if (!is_str(msg)) msg = tandem_str_from_value(msg);
+    char ts[40];
+    log_timestamp(ts, sizeof ts);
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    if (g_log.json) {
+        tandem_buf_str(&out, &len, &cap, "{\"time\":\"");
+        tandem_buf_str(&out, &len, &cap, ts);
+        tandem_buf_str(&out, &len, &cap, "\",\"level\":\"");
+        tandem_buf_str(&out, &len, &cap, LOG_LEVEL_NAMES[level]);
+        tandem_buf_str(&out, &len, &cap, "\",\"msg\":");
+        bool ok = true;
+        json_write(msg, &out, &len, &cap, &ok, 0, 0);
+        log_fields(fields, true, &out, &len, &cap);
+        tandem_buf_str(&out, &len, &cap, "}\n");
+    } else {
+        tandem_buf_str(&out, &len, &cap, ts);
+        tandem_buf_str(&out, &len, &cap, " ");
+        tandem_buf_str(&out, &len, &cap, LOG_LEVEL_TAGS[level]);
+        tandem_buf_str(&out, &len, &cap, " ");
+        tandem_buf_add(&out, &len, &cap, as_str(msg)->data, as_str(msg)->len);
+        log_fields(fields, false, &out, &len, &cap);
+        tandem_buf_str(&out, &len, &cap, "\n");
+    }
+    fwrite(out, 1, len, g_log.out);
+    fflush(g_log.out);
+    free(out);
+    return V_UNDEF;
 }
 
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
@@ -1854,6 +2204,76 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
     Value a[6] = {a0, a1, a2, a3, a4, a5};
 
     switch (id) {
+        // log
+        case M_LOG_DEBUG: return log_emit(LOG_DEBUG, a0, a1);
+        case M_LOG_INFO: return log_emit(LOG_INFO, a0, a1);
+        case M_LOG_WARN: return log_emit(LOG_WARN, a0, a1);
+        case M_LOG_ERROR: return log_emit(LOG_ERROR, a0, a1);
+        case M_LOG_GET_LEVEL: {
+            log_ensure();
+            const char *name = LOG_LEVEL_NAMES[g_log.level];
+            return tandem_str_new(name, strlen(name));
+        }
+        case M_LOG_SET_LEVEL: {
+            if (!is_str(a0)) {
+                tandem_throw(tandem_error_new("log.setLevel expects a level name"));
+                return V_UNDEF;
+            }
+            int level = log_parse_level(as_str(a0)->data);
+            if (level < 0) {
+                char buf[160];
+                snprintf(buf, sizeof buf,
+                         "log.setLevel expects debug, info, warn or error but got '%s'",
+                         as_str(a0)->data);
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
+            }
+            log_ensure();
+            g_log.level = level;
+            return V_UNDEF;
+        }
+        case M_LOG_SET_FORMAT: {
+            if (is_str(a0) && strcmp(as_str(a0)->data, "text") == 0) {
+                log_ensure();
+                g_log.json = false;
+                return V_UNDEF;
+            }
+            if (is_str(a0) && strcmp(as_str(a0)->data, "json") == 0) {
+                log_ensure();
+                g_log.json = true;
+                return V_UNDEF;
+            }
+            tandem_throw(tandem_error_new("log.setFormat expects json or text"));
+            return V_UNDEF;
+        }
+        case M_LOG_SET_OUTPUT: {
+            if (!is_str(a0)) {
+                tandem_throw(tandem_error_new("log.setOutput expects stderr, stdout or a path"));
+                return V_UNDEF;
+            }
+            const char *target = as_str(a0)->data;
+            log_ensure();
+            if (strcmp(target, "stderr") == 0) {
+                g_log.out = stderr;
+                return V_UNDEF;
+            }
+            if (strcmp(target, "stdout") == 0) {
+                g_log.out = stdout;
+                return V_UNDEF;
+            }
+            FILE *f = fopen(target, "a");
+            if (!f) {
+                char buf[256];
+                snprintf(buf, sizeof buf, "log.setOutput cannot open '%s': %s",
+                         target, strerror(errno));
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
+            }
+            if (g_log.out && g_log.out != stderr && g_log.out != stdout)
+                fclose(g_log.out);
+            g_log.out = f;
+            return V_UNDEF;
+        }
         // Math
         case M_MATH_FLOOR: return from_double(floor(tandem_to_number(a0, "Math.floor", 0, 0)));
         case M_MATH_CEIL: return from_double(ceil(tandem_to_number(a0, "Math.ceil", 0, 0)));
@@ -1945,10 +2365,19 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
         // JSON
         case M_JSON_STRINGIFY: {
+            // JSON.stringify(value, null, indent): the spacer is the third
+            // argument, as in JavaScript. A number is the width in spaces; a
+            // string spacer is accepted for its length. The second argument is
+            // the replacer, which this runtime does not support and ignores.
+            int indent = 0;
+            if (argc >= 3 && is_num(a2)) indent = (int)to_double(a2);
+            else if (argc >= 2 && is_num(a1)) indent = (int)to_double(a1);
+            if (indent < 0) indent = 0;
+            if (indent > 8) indent = 8;
             char *buf = NULL;
             size_t len = 0, cap = 0;
             bool ok = true;
-            json_write(a0, &buf, &len, &cap, &ok);
+            json_write(a0, &buf, &len, &cap, &ok, indent, 0);
             if (!ok) {
                 free(buf);
                 return V_UNDEF;
@@ -1959,9 +2388,14 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_JSON_PARSE: {
             Value src = tandem_str_from_value(a0);
-            JsonParser jp = {as_str(src)->data};
+            JsonParser jp = {as_str(src)->data, as_str(src)->data};
             Value out = json_value(&jp);
+            if (tandem_exception_flag) return V_UNDEF;
             json_skip(&jp);
+            if (*jp.p) {
+                json_fail(&jp, "unexpected content after the value");
+                return V_UNDEF;
+            }
             return out;
         }
 
