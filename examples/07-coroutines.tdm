@@ -3,7 +3,10 @@
 
 fn* counter(limit: number) {
   let i = 0;
-  while (i < limit) { yield i; i++; }
+  while (i < limit) {
+    yield i;
+    i++;
+  }
 }
 
 const c = counter(3);
@@ -13,7 +16,9 @@ println("finished?", c.done);
 
 // for-of drives a coroutine to completion
 const seen = [];
-for (const v of counter(5)) { seen.push(v); }
+for (const v of counter(5)) {
+  seen.push(v);
+}
 println("collected:", seen);
 
 // yield* delegates to another coroutine
@@ -25,7 +30,7 @@ fn* evens(limit: number) {
 
 fn* labelled(limit: number) {
   yield "start";
-  yield* evens(limit);
+  yield * evens(limit);
   yield "end";
 }
 println("delegated:", [...labelled(8)]);
@@ -50,7 +55,10 @@ println("closing:", acc.send(undefined));
 // An endless coroutine is fine as long as you stop pulling from it.
 fn* naturals() {
   let n = 1;
-  while (true) { yield n; n++; }
+  while (true) {
+    yield n;
+    n++;
+  }
 }
 
 fn take(source: fn, count: number): number[] {
