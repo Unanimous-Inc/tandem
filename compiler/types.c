@@ -1020,13 +1020,12 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
         if (want && have && !ann_is_subtype(have, want)) return false;
         if (want && !have) return false;
     }
-    if (ann->as.fn.ret && !ann_return_void(ann->as.fn.ret) &&
-        !ann_is_subtype(ty->ret, ann->as.fn.ret))
-        return false;
     // A `void` return discards whatever the function produces, so a function
     // that returns something satisfies it: `(n) => n * 2` is a
     // `(n: number) => void`. `undefined` spelled out is a value type and keeps
-    // the strict comparison, which is the difference between the two words.
+    // the strict comparison, which is the difference between the two words --
+    // and the two spellings are one `Ty` (both are `T_undefined` in
+    // `ann_to_ty`), so this distinction lives entirely in the annotation.
     if (ann->as.fn.ret && !ann_return_void(ann->as.fn.ret) &&
         !ann_is_subtype(ty->ret, ann->as.fn.ret))
         return false;
