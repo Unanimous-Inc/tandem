@@ -1,0 +1,68 @@
+// Backtracking across a group boundary.
+//
+// A quantified or alternated subexpression must be able to give characters
+// back to whatever follows it, even when what follows lives outside its own
+// group. Every expected value here is node's answer for the same pattern and
+// input: the match text, the index, and every capture, with "u" for a group
+// that did not participate.
+//
+// These were all null or false before the matcher was rewritten to pass a
+// continuation down out of the group.
+
+// The match text, the index and the captures, joined: "aa|a" is a first
+// capture of "aa" and a second of "a".
+fn got(m): string {
+    if (m === null) return "null";
+    let parts = [m.match, "@" + m.index];
+    for (let i = 0; i < m.groupCount; i++) {
+        const g = m.groups[i];
+        parts.push(g === undefined ? "u" : g);
+    }
+    return parts.join("|");
+}
+
+// A group whose quantifier has to shorten for the rest of the pattern.
+assert(got(/(a+)(a+)/.exec("aaa")) === "aaa|@0|aa|a");
+assert(got(/^(.*)(,.*)$/.exec("a,b,c")) === "a,b,c|@0|a,b|,c");
+
+// An alternation inside a group that has to try its second branch.
+assert(got(/(ab|a)(bc)/.exec("abc")) === "abc|@0|a|bc");
+assert(got(/(foo|foobar)baz/.exec("foobarbaz")) === "foobarbaz|@0|foobar");
+
+// The second group's quantifier needs the first group to have stopped early.
+assert(got(/(a+)(a+b)/.exec("aaab")) === "aaab|@0|aa|ab");
+assert(got(/(a*)(a*b)/.exec("aaab")) === "aaab|@0|aaa|b");
+
+// A capture between two others, one of them optional.
+assert(got(/(x?)(a+)(a+b)/.exec("aaab")) === "aaab|@0||aa|ab");
+
+// A lazy quantifier inside a group that has to grow past its first attempt.
+assert(got(/^([a-z]+?)([0-9]+)$/.exec("abc12")) === "abc12|@0|abc|12");
+assert(got(/(a*?)(b)/.exec("ab")) === "ab|@0|a|b");
+
+// Three common shapes with no captures at all: a non-capturing group, a
+// backreference, and a lazily quantified whole group.
+assert(got(/(?:a+)(?:a+b)/.exec("aaab")) === "aaab|@0");
+assert(got(/(.*),(.*)/.exec("a,b,c")) === "a,b,c|@0|a,b|c");
+assert(got(/([a-z]+)@([a-z]+)\.([a-z]+)/.exec("user@mail.example")) ===
+       "user@mail.example|@0|user|mail|example");
+
+// Nested groups repeat, and the last iteration's captures are the ones kept.
+assert(got(/((a)(b))+/.exec("abab")) === "abab|@0|ab|a|b");
+
+// The shapes that already worked keep working: a repeat that is the last thing
+// in its group, and a repeat whose group is the last thing in the pattern.
+assert(got(/(a+)b/.exec("aaab")) === "aaab|@0|aaa");
+assert(got(/(\w+)(?:\s+(\w+))?/.exec("one two")) === "one two|@0|one|two");
+
+// Backtracking out of a group that is inside a lookahead still leaves the
+// lookahead's own captures set, and the index is where the match starts.
+assert(got(/(?=\d)(\d+)/.exec("x42")) === "42|@1|42");
+assert(got(/(?:(?=(a))a)+/.exec("aaa")) === "aaa|@0|a");
+
+// A pattern that cannot match still cannot match: the rewrite must not turn
+// these into matches by trying a shorter group.
+assert(/(a+)(a+b)/.test("aaac") === false);
+assert(/(ab|a)(cd)/.test("abc") === false);
+
+println("regex backtracking ok");
