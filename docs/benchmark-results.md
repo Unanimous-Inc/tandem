@@ -205,7 +205,37 @@ ten times over, cost 1.06-1.84 us each — three to five times a single spawn, n
 the hundred my contaminated first table claimed. Whatever the burst costs, it is
 paid later, by the timer path, which is the row above.
 
-**Always-on shadow-stack stack traces are affordable.** One push and one pop,
+**Always-on shadow-stack frames, measured as shipped.** A frame is five words on
+the coroutine's stack written by `tandem_frame_push` and cleared by
+`tandem_frame_pop`, two calls per named function. Interleaved runs of the same
+benchmark on the same loaded box, minimum of six:
+
+| shape | without frames | with frames | difference |
+|---|---|---|---|
+| recursive `fib(35)`, 14.9M calls | 0.0079 - 0.0136 us/call | 0.0120 - 0.0203 us/call | +4.5 ns/call, 1.3 - 1.7x |
+| `async` spawn + `await`, 50,000 per run | 0.172 - 0.247 us | 0.158 - 0.306 us | inside run-to-run noise |
+
+So the cost per call is about 4.5 ns, which is **under 3% of an async round trip
+but 1.3-1.7x of a plain call** whose absolute cost is 8-13 ns. Call-heavy
+compute code is where that ratio is visible; the async path, which is what the
+feature is for, cannot see it.
+
+The two call-heavy capability benchmarks do not move, which is the number that
+decides whether the per-call cost is affordable:
+
+| benchmark | baseline | with frames | ratio to C, before -> after |
+|---|---|---|---|
+| `bintree` | 116.4 ms | 114.3 ms | 1.4x -> 1.4x |
+| `nbody` | 367.8 ms | 367.5 ms | 2.0x -> 2.0x |
+
+Their hot loops allocate nothing and their calls dominate, so if the frame were
+going to cost anything visible it would show here. It does not: both changes are
+inside the run-to-run noise of this box. The five words per frame therefore stay
+on the stack and there is no need to emit the stores inline instead of calling
+`tandem_frame_push` and `tandem_frame_pop` — that remains the option to reach for
+if a future benchmark does move.
+
+**The estimate this replaced.** One push and one pop,
 measured as two calls into a global, is 0.006-0.017 us: about **11% of a generator
 yield+resume round trip** (0.072 us) and about **2.3% of an async spawn-and-await**
 (0.344 us). That is an upper bound twice over — a real prologue can inline both

@@ -1074,10 +1074,13 @@ extern Value tandem_exception_value;
 // Generated code stores the span at every statement and the file at every
 // function entry, so a panic or an uncaught exception can name the statement
 // that raised it.
-// The assert trace: one frame per function in flight, pushed by generated
-// code in programs that call assert.
-void tandem_frame_push(const char *name);
-void tandem_frame_pop(void);
+typedef struct Frame Frame;
+
+// The shadow stack: one frame per function in flight, pushed by generated
+// code. The frame lives in the function's own stack slot and the chain hangs
+// off the running coroutine, so a suspended coroutine keeps its own frames.
+void tandem_frame_push(Frame *f, const char *name);
+void tandem_frame_pop(Frame *f);
 size_t tandem_frame_trace(char *buf, size_t cap);
 
 extern int tandem_here_line;
@@ -1125,6 +1128,7 @@ struct Coro {
     Promise *next_promise; // an async generator's pending next() promise
     Coro *resumer;
     Coro *next;
+    Frame *frame_top; // the innermost frame this coroutine is inside
 };
 
 extern Coro *tandem_current_coro;

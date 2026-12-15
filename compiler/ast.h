@@ -1059,7 +1059,6 @@ typedef struct {
     // The program calls `assert` somewhere, so every function keeps a frame
     // for the path an assertion failure reports. Programs that never assert
     // pay nothing.
-    bool usesAssert;
 } Analyzed;
 
 void analyze(Program *prog, Analyzed *out);
