@@ -93,9 +93,56 @@ Error: spawn /etc/passwd EACCES
 The errno word is the one Node uses, so a program that matches on `ENOENT`
 keeps working.
 
+### `process.poll(pid, maxBytes?)`
+
+Takes whatever a running child has written so far, without blocking, so a
+program can follow a long command while it works:
+
+```tandem
+const pid = process.spawn("grep", ["-rn", "TODO", "src"]);
+for (;;) {
+  const p = process.poll(pid);
+  process.stdout.write(p.stdout);
+  process.stderr.write(p.stderr);
+  if (p.done) { println("exit " + String(p.code)); break; }
+  await delay(10);
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `stdout`, `stderr` | The bytes that were readable now: whole characters only, up to `maxBytes` each (default 65536). |
+| `code`, `signal` | Set once the child has exited, `undefined` before that. |
+| `done` | `true` when both streams have reached end of file. |
+
+`done` is the end of the *output*, which can come later than the exit: a
+grandchild that inherited the pipes keeps them open. A program that only wants
+the status can stop at `code !== undefined`; one that wants every byte waits for
+`done`.
+
+The reader being slower than the child is not an error and not a buffer: what a
+call does not take stays in the pipe, the pipe fills, and the child blocks in
+its next `write(2)` — the same backpressure Node's streams apply. Nothing is
+dropped, and the runtime keeps nothing beyond the current call, so a slow reader
+cannot grow the heap. A program that stops polling altogether therefore parks
+the child until the pipe is drained or the child is killed; that is correct, and
+it is worth knowing because from outside it looks like a hang.
+
+`maxBytes` must be positive — `0` is refused with a `Range error` rather than
+silently becoming an unbounded read, because `process.wait` is the call that
+waits for everything. A multi-byte character that straddles two reads is never
+torn: up to three bytes of an unfinished sequence wait for the next call, so
+every chunk is whole UTF-8 on its own.
+
+`poll` and `wait` mix: bytes one takes are not handed out by the other. Once
+`poll` has seen `done`, `wait` answers the status with empty streams and the
+handle is released; a `poll` after `wait` raises `Error: process.poll: no child
+with pid N`.
+
 ### `process.wait(pid)`
 
-Blocks until that child exits, draining both streams, and returns:
+Blocks until that child exits, draining both streams (from wherever a `poll`
+left off), and returns:
 
 ```tandem
 { code: number | null, signal: string | null, stdout: string, stderr: string }
