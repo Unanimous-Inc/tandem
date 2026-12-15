@@ -1,0 +1,28 @@
+//! stdout: ^cba$
+// reduceRight folds from the last element backwards. Like reduce it walks
+// (accumulator, value, array), takes an initial value as its second argument,
+// refuses an empty array with no initial value, and leaves the array alone.
+const words: string[] = ["a", "b", "c"];
+const joined = words.reduceRight((acc: string, w: string): string => acc + w, "");
+assert(joined === "cba");
+assert(words.reduceRight((acc: string, w: string): string => acc + w) === "cba");
+assert(words.join("") === "abc");
+
+// The visit order really is backwards.
+const seen: string[] = [];
+words.reduceRight((acc: string, w: string): string => {
+  seen.push(w);
+  return acc;
+}, "");
+assert(seen.join(",") === "c,b,a");
+
+// An accumulator of a different type from the elements is allowed, as in reduce.
+const lengths = words.reduceRight((acc: number, w: string): number => acc + w.length, 0);
+assert(lengths === 3);
+
+// With an initial value an empty array folds to it; without one, the panic is
+// the same one reduce raises (case 884 covers it).
+const empty: string[] = [];
+assert(empty.reduceRight((acc: string, w: string): string => acc + w, "seed") === "seed");
+
+println("cba");

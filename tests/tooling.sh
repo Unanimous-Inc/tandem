@@ -156,15 +156,49 @@ TDM
             bad fmt-literals "changed: $(diff -u "$work/lit.orig.tdm" "$work/lit.tdm" | head -n 20 | tr '\n' '|')"
         fi
 
-        # A file that does not tokenise is refused rather than mangled.
+        # A file that does not tokenise is not a Tandem source, so it is named
+        # and skipped rather than counted as badly formatted -- but it is never
+        # written to. `--strict` is the caller that insists every file parses.
         printf 'const s = "unterminated;\n' >"$work/broken.tdm"
         cp "$work/broken.tdm" "$work/broken.orig.tdm"
-        if "$tandem" fmt "$work/broken.tdm" 2>/dev/null; then
-            bad fmt-refuses "exited 0 on a file that does not lex"
-        elif cmp -s "$work/broken.tdm" "$work/broken.orig.tdm"; then
-            ok fmt-refuses
+        if ! "$tandem" fmt "$work/broken.tdm" 2>"$work/broken.err"; then
+            bad fmt-skips-broken "exited non-zero on a file that does not lex"
+        elif ! cmp -s "$work/broken.tdm" "$work/broken.orig.tdm"; then
+            bad fmt-skips-broken "wrote to a file that does not lex"
+        elif ! grep -q "skipped: not a Tandem source" "$work/broken.err"; then
+            bad fmt-skips-broken "no skip message: $(tr '\n' ' ' <"$work/broken.err")"
         else
-            bad fmt-refuses "wrote to a file that does not lex"
+            ok fmt-skips-broken
+        fi
+        if "$tandem" fmt --strict "$work/broken.tdm" 2>"$work/strict.err"; then
+            bad fmt-strict-refuses "--strict exited 0 on a file that does not lex"
+        elif ! cmp -s "$work/broken.tdm" "$work/broken.orig.tdm"; then
+            bad fmt-strict-refuses "wrote to a file that does not lex"
+        else
+            ok fmt-strict-refuses
+        fi
+
+        # `package.tdm` is a package manifest, not a source: never formatted,
+        # never reported, and left byte for byte as it was.
+        mkdir -p "$work/manifest"
+        cat >"$work/manifest/package.tdm" <<'MANIFEST'
+# A package manifest, key/value rather than Tandem.
+name  = "geometry"
+entry = "main.tdm"
+MANIFEST
+        cp "$work/clean/a.tdm" "$work/manifest/a.tdm"
+        cp "$work/manifest/package.tdm" "$work/manifest.before.tdm"
+        if ! "$tandem" fmt --check "$work/manifest" 2>"$work/manifest.err"; then
+            bad fmt-skips-manifest "check failed on a tree whose only manifest is a package.tdm: $(tr '\n' ' ' <"$work/manifest.err")"
+        elif [ -s "$work/manifest.err" ]; then
+            bad fmt-skips-manifest "check reported the manifest: $(tr '\n' ' ' <"$work/manifest.err")"
+        else
+            "$tandem" fmt "$work/manifest" >/dev/null 2>&1
+            if cmp -s "$work/manifest/package.tdm" "$work/manifest.before.tdm"; then
+                ok fmt-skips-manifest
+            else
+                bad fmt-skips-manifest "rewrote the package manifest"
+            fi
         fi
 
         # Formatting is a fixed point over the whole corpus. The three cases

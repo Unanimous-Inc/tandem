@@ -1,0 +1,19 @@
+//! env: TANDEM_DYNAMIC_CALL=value
+// A method call the compiler cannot resolve statically goes through the
+// per-site inline cache with whatever the receiver happens to be. A host
+// object, a number and a string are not heap objects, so the cache must not
+// read an object header from them before it knows the receiver is one.
+const host: any = env;
+assert(host.get("TANDEM_DYNAMIC_CALL") === "value");
+assert(host.has("TANDEM_DYNAMIC_CALL") === true);
+
+// A number receiver is a raw double, not a tagged pointer at all.
+const n: any = 1.5;
+assert(n.toFixed(1) === "1.5");
+assert(n.toFixed(0) === "2");
+
+// A host object with a method table, called through the same dynamic path.
+const math: any = Math;
+assert(math.floor(2.7) === 2);
+assert(math.sqrt(9) === 3);
+println("dynamic host call ok");

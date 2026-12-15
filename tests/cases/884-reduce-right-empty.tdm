@@ -1,0 +1,6 @@
+//! expect: Reduce of empty array with no initial value
+// reduceRight on an empty array with no initial value ends the program with the
+// same panic reduce raises, rather than handing back undefined.
+const empty: number[] = [];
+empty.reduceRight((acc: number, v: number): number => acc + v);
+println("unreachable");

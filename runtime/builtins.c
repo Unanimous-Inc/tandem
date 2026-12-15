@@ -947,6 +947,46 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             return V_UNDEF;
         }
+        case M_ARR_FINDINDEX: {
+            for (long i = 0; i < len; i++) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return from_double((double)i);
+            }
+            return from_double(-1);
+        }
+        case M_ARR_FINDLAST: {
+            for (long i = len - 1; i >= 0; i--) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return item;
+            }
+            return V_UNDEF;
+        }
+        case M_ARR_FINDLASTINDEX: {
+            for (long i = len - 1; i >= 0; i--) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return from_double((double)i);
+            }
+            return from_double(-1);
+        }
+        case M_ARR_REDUCERIGHT: {
+            Value acc;
+            long i = len - 1;
+            if (argc >= 2) {
+                acc = a1;
+            } else {
+                if (len == 0)
+                    tandem_panic("Reduce of empty array with no initial value", 0,
+                                 0);
+                acc = arr->data[i];
+                i--;
+            }
+            for (; i >= 0; i--)
+                acc = call3(a0, acc, arr->data[i], self);
+            return acc;
+        }
         case M_ARR_SOME:
         case M_ARR_EVERY: {
             bool every = id == M_ARR_EVERY;
@@ -2180,6 +2220,44 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_PATH_SEP: return tandem_str_new("/", 1);
         case M_PATH_DELIMITER: return tandem_str_new(":", 1);
+
+        // url
+        case M_URL_PARSE: {
+            Str *sp = str_arg(a0);
+            return tandem_url_parse_value(sp->data);
+        }
+        case M_URL_FORMAT: {
+            char *out = tandem_url_format_value(a0);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_ENCODE: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_encode(sp->data, true);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_ENCODE_COMPONENT: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_encode(sp->data, false);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_SEARCH_PARAMS: {
+            Str *sp = str_arg(a0);
+            return tandem_params_new(sp->data);
+        }
+        case M_URL_DECODE:
+        case M_URL_DECODE_COMPONENT: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_decode(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
 
         // gzip
         case M_GZIP_COMPRESS: {
