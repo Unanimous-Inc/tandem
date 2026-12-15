@@ -21,24 +21,65 @@
 #include <stdlib.h>
 #include <string.h>
 
+// The count of significant digits in a %g or %e result, ignoring the sign, the
+// point, the exponent and any leading zero ("0.1" has one).
+static inline int tandem_numfmt_digit_count(const char *p) {
+    int seen = 0, k = 0;
+    for (; *p && *p != 'e' && *p != 'E'; p++) {
+        if (*p < '0' || *p > '9') continue;
+        if (!seen && *p == '0') continue;
+        seen = 1;
+        k++;
+    }
+    return k;
+}
+
 // The shortest decimal that parses back to `d`, split into the two things
 // Number::toString needs: k significant digits in `digits`, and n such that the
-// value is 0.digits x 10^n. Returns false if no precision in [15, 17]
-// round-trips, which cannot happen for a finite double.
+// value is 0.digits x 10^n.
+//
+// The bound comes from the 15/16/17 precision search that has always been here,
+// and then shorter forms are tried, because that bound is only an upper one:
+// the smallest subnormal's exact value is 4.94065645841247e-324 and every
+// sixteen-digit form of it is longer than "5e-324", so a search that only ever
+// asks for 15, 16 or 17 digits cannot find it. "k digits round-trips" is
+// monotone in k -- more digits move the decimal closer to `d` without leaving
+// its rounding interval -- so the shorter length is found by binary search, and
+// the common case costs one extra probe that fails.
+// Returns false when no length up to 17 round-trips, which cannot happen for a
+// finite double but leaves the caller a defined way out.
 static inline bool tandem_numfmt_shortest(double d, char *digits, int *k_out, int *n_out) {
     char buf[40];
-    bool round_trips = false;
-    for (int prec = 15; prec <= 17; prec++) {
+    const char *src = buf;
+    int best = 0;
+    for (int prec = 15; prec <= 17 && !best; prec++) {
         snprintf(buf, sizeof buf, "%.*g", prec, d);
-        if (strtod(buf, NULL) == d) {
-            round_trips = true;
-            break;
+        if (strtod(buf, NULL) == d) best = tandem_numfmt_digit_count(buf);
+    }
+    if (!best) return false;
+    if (best > 1) {
+        char shorter[40];
+        snprintf(shorter, sizeof shorter, "%.*e", best - 2, d);
+        if (strtod(shorter, NULL) == d) {
+            int lo = 1, hi = best - 2, found = best - 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) / 2;
+                snprintf(shorter, sizeof shorter, "%.*e", mid - 1, d);
+                if (strtod(shorter, NULL) == d) {
+                    found = mid;
+                    hi = mid - 1;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            snprintf(shorter, sizeof shorter, "%.*e", found - 1, d);
+            src = shorter;
         }
     }
-    if (!round_trips) return false;
-    int k = 0, intdigits = 0, exp10 = 0;
+    // The digit run and the exponent, from either shape: "1.25e-07" or "0.125".
+    int k = 0, intdigits = 0, exp10 = 0, zeros = 0;
     bool seen_point = false;
-    for (const char *p = buf; *p; p++) {
+    for (const char *p = src; *p; p++) {
         if (*p >= '0' && *p <= '9') {
             digits[k++] = *p;
             if (!seen_point) intdigits++;
@@ -49,7 +90,6 @@ static inline bool tandem_numfmt_shortest(double d, char *digits, int *k_out, in
             break;
         }
     }
-    int zeros = 0;
     while (zeros < k - 1 && digits[zeros] == '0') zeros++;
     if (zeros) memmove(digits, digits + zeros, (size_t)(k - zeros));
     k -= zeros;

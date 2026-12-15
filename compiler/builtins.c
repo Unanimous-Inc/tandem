@@ -52,6 +52,14 @@ static Ty *ret_string_or_undefined(Ty *self, Ty **args, int nargs) {
     return ty_union(options, 2);
 }
 
+static Ty *ret_string_or_null(Ty *self, Ty **args, int nargs) {
+    (void)self;
+    (void)args;
+    (void)nargs;
+    Ty *options[2] = {T_string, T_null};
+    return ty_union(options, 2);
+}
+
 static Ty *ret_promise_unknown(Ty *self, Ty **args, int nargs) {
     (void)self;
     (void)args;
@@ -414,6 +422,27 @@ static const MethodInfo DNS_METHODS[] = {
     {"lookupAsync", M_DNS_LOOKUP_ASYNC, FAM_HOST, ret_promise_unknown, false},
     {"reverse", M_DNS_REVERSE, FAM_HOST, ret_string_array, false},
     {"reverseAsync", M_DNS_REVERSE_ASYNC, FAM_HOST, ret_promise_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// stream: chunked reads and writes over a file descriptor. A handle is a
+// number, so one can be stored, passed and closed like a descriptor.
+static const MethodInfo STREAM_METHODS[] = {
+    {"reader", M_STREAM_READER, FAM_HOST, ret_number, false},
+    {"writer", M_STREAM_WRITER, FAM_HOST, ret_number, false},
+    {"read", M_STREAM_READ, FAM_HOST, ret_string_or_null, false},
+    {"write", M_STREAM_WRITE, FAM_HOST, ret_number, false},
+    {"flush", M_STREAM_FLUSH, FAM_HOST, ret_number, false},
+    {"close", M_STREAM_CLOSE, FAM_HOST, ret_undefined, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// zlib: the container forms of the DEFLATE encoder gzip already uses.
+static const MethodInfo ZLIB_METHODS[] = {
+    {"deflate", M_ZLIB_DEFLATE, FAM_HOST, ret_string, false},
+    {"inflate", M_ZLIB_INFLATE, FAM_HOST, ret_string, false},
+    {"deflateRaw", M_ZLIB_DEFLATE_RAW, FAM_HOST, ret_string, false},
+    {"inflateRaw", M_ZLIB_INFLATE_RAW, FAM_HOST, ret_string, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -945,6 +974,8 @@ static const HostInfo HOSTS[] = {
     {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS, false},
     {"base64", HOST_BASE64, BASE64_METHODS, NULL, false},
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
+    {"stream", HOST_STREAM, STREAM_METHODS, NULL, false},
+    {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -973,7 +1004,8 @@ static const HostInfo HOSTS[] = {
 static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
-    PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
+    PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, ZLIB_METHODS, STREAM_METHODS,
+    CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
     STDERR_METHODS, DNS_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS,

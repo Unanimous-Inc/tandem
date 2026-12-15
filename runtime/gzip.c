@@ -1,19 +1,21 @@
-// Tandem runtime: gzip / DEFLATE decompression (RFC 1951 and RFC 1952).
+// Tandem runtime: DEFLATE (RFC 1951) with the gzip (RFC 1952) and zlib
+// (RFC 1950) containers.
 //
-// A self-contained inflater: canonical Huffman decoding with the fixed and
-// dynamic code trees, stored blocks, and LZ77 back-references. There is no
-// zlib dependency; the runtime links nothing for this.
+// A self-contained inflater and deflater: canonical Huffman coding with the
+// fixed and dynamic code trees, stored blocks, and LZ77 back-references. There
+// is no zlib dependency; the runtime links nothing for this.
 //
-// The output is a plain malloc'd buffer, and the gzip CRC32 and length
-// trailer are verified, so a corrupt body fails instead of producing
-// garbage.
+// The output is a plain malloc'd buffer. Every container that carries a
+// checksum -- gzip's CRC32, zlib's Adler-32 -- is verified on the way in, so a
+// corrupt body fails instead of producing garbage. Raw DEFLATE carries no
+// checksum and no header, which is the point: the caller frames it.
 
 #include "tandem.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-#define GZIP_MAX_OUTPUT ((size_t)256 << 20)
+#define DEFLATE_MAX_OUTPUT ((size_t)256 << 20)
 
 typedef struct {
     unsigned char *data;
@@ -22,7 +24,7 @@ typedef struct {
 } Out;
 
 static bool out_push(Out *o, unsigned char byte) {
-    if (o->len == GZIP_MAX_OUTPUT) return false;
+    if (o->len == DEFLATE_MAX_OUTPUT) return false;
     if (o->len == o->cap) {
         size_t cap = o->cap ? o->cap * 2 : 4096;
         unsigned char *grown = (unsigned char *)realloc(o->data, cap);
@@ -323,9 +325,13 @@ bool tandem_gzip_inflate(const unsigned char *in, size_t len, unsigned char **ou
 // ---- compression ---------------------------------------------------------
 //
 // A fixed-Huffman DEFLATE encoder (RFC 1951) over a greedy LZ77 matcher with
-// hash chains, wrapped in a gzip container (RFC 1952). Fixed codes keep the
-// encoder small and simple; the window is the DEFLATE maximum of 32 KiB and
-// the output is one block, so a whole input is compressed in one pass.
+// hash chains. Fixed codes keep the encoder small and simple; the window is
+// the DEFLATE maximum of 32 KiB and the output is one block, so a whole input
+// is compressed in one pass.
+//
+// The level is the effort knob. 0 writes stored blocks, and 1..9 lengthen the
+// hash-chain search; 6 is the length the gzip container has always used, so
+// gzip output does not change now that the encoder takes a level.
 
 typedef struct {
     unsigned char *data;
@@ -426,12 +432,26 @@ static bool put_match(BitOut *w, size_t length, size_t distance) {
 #define DEFLATE_MAX_MATCH 258
 #define DEFLATE_HASH_BITS 15
 #define DEFLATE_HASH_SIZE (1u << DEFLATE_HASH_BITS)
-#define DEFLATE_MAX_CHAIN 48
 #define DEFLATE_WMASK (DEFLATE_WINDOW - 1u)
+
+// The chain length the gzip container has always searched. Keeping it on the
+// same level is what makes this encoder's gzip bytes unchanged.
+#define DEFLATE_GZIP_LEVEL 6
 
 static uint32_t hash3(const unsigned char *p) {
     uint32_t h = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
     return (h * 2654435761u) >> (32 - DEFLATE_HASH_BITS);
+}
+
+// How far down a hash chain each level searches before it settles for the best
+// match it has. More searching costs time and finds longer matches; the table
+// is increasing so a higher level is never worse in principle, and index 6 is
+// the pre-level constant.
+static unsigned level_chain(int level) {
+    static const unsigned chains[10] = {0, 2, 3, 4, 8, 16, 48, 64, 96, 128};
+    if (level < 1) level = 1;
+    if (level > 9) level = 9;
+    return chains[level];
 }
 
 static void put_le32(unsigned char *p, uint32_t v) {
@@ -441,99 +461,245 @@ static void put_le32(unsigned char *p, uint32_t v) {
     p[3] = (unsigned char)((v >> 24) & 0xFF);
 }
 
-bool tandem_gzip_deflate(const unsigned char *in, size_t len, unsigned char **out,
-                         size_t *out_len) {
-    if (len > 0x7FFFFFFFu) return false; // positions are int32_t
-    uint32_t crc = crc32_of(in, len);
+// Level 0: one final block per 64 KiB of stored bytes, byte aligned as the
+// format requires. The output is larger than the input by five bytes per
+// block; that is what DEFLATE means by "no compression".
+static bool deflate_stored(const unsigned char *in, size_t len, BitOut *w) {
+    size_t pos = 0;
+    do {
+        size_t chunk = len - pos > 65535u ? 65535u : len - pos;
+        if (!bw_bits(w, pos + chunk == len ? 1u : 0u, 1)) return false; // BFINAL
+        if (!bw_bits(w, 0, 2)) return false;                            // BTYPE stored
+        int pad = (8 - (w->bitcnt & 7)) & 7;
+        if (pad && !bw_bits(w, 0, pad)) return false;
+        if (!bw_bits(w, (uint32_t)(chunk & 0xFFFFu), 16)) return false;  // LEN
+        if (!bw_bits(w, (uint32_t)(~chunk & 0xFFFFu), 16)) return false; // NLEN
+        for (size_t i = 0; i < chunk; i++)
+            if (!bw_byte(w, in[pos + i])) return false;
+        pos += chunk;
+    } while (pos < len);
+    return true;
+}
 
-    int32_t *head = (int32_t *)malloc(DEFLATE_HASH_SIZE * sizeof *head);
-    int32_t *prev = (int32_t *)malloc(DEFLATE_WINDOW * sizeof *prev);
+// The DEFLATE stream itself, with no container around it: no header, no
+// checksum, no trailer.
+static bool deflate_raw(const unsigned char *in, size_t len, int level,
+                        unsigned char **out, size_t *out_len) {
+    if (len > 0x7FFFFFFFu) return false; // positions are int32_t
     BitOut w = {NULL, 0, 0, 0, 0, false};
-    if (!head || !prev) {
+
+    if (level <= 0) {
+        if (!deflate_stored(in, len, &w)) {
+            free(w.data);
+            return false;
+        }
+    } else {
+        int32_t *head = (int32_t *)malloc(DEFLATE_HASH_SIZE * sizeof *head);
+        int32_t *prev = (int32_t *)malloc(DEFLATE_WINDOW * sizeof *prev);
+        if (!head || !prev) {
+            free(head);
+            free(prev);
+            return false;
+        }
+        for (size_t i = 0; i < DEFLATE_HASH_SIZE; i++) head[i] = -1;
+        for (size_t i = 0; i < DEFLATE_WINDOW; i++) prev[i] = -1;
+
+        unsigned max_chain = level_chain(level);
+
+        // One final block in fixed-Huffman mode.
+        bool ok = bw_bits(&w, 1, 1) && bw_bits(&w, 1, 2);
+
+        size_t pos = 0;
+        while (ok && pos < len) {
+            size_t best_len = 0, best_dist = 0;
+            if (len - pos >= DEFLATE_MIN_MATCH) {
+                uint32_t h = hash3(in + pos);
+                int32_t cand = head[h];
+                prev[pos & DEFLATE_WMASK] = cand;
+                head[h] = (int32_t)pos;
+
+                size_t most = len - pos < DEFLATE_MAX_MATCH ? len - pos : DEFLATE_MAX_MATCH;
+                unsigned chain = max_chain;
+                while (cand >= 0 && chain-- > 0) {
+                    size_t dist = pos - (size_t)cand;
+                    if (dist > DEFLATE_WINDOW) break;
+                    // Only worth measuring when it can beat the best match found.
+                    if (best_len < most && in[cand + best_len] == in[pos + best_len]) {
+                        size_t l = 0;
+                        while (l < most && in[cand + l] == in[pos + l]) l++;
+                        if (l > best_len) {
+                            best_len = l;
+                            best_dist = dist;
+                        }
+                    }
+                    if (best_len >= most) break;
+                    cand = prev[cand & DEFLATE_WMASK];
+                }
+            }
+
+            if (best_len >= DEFLATE_MIN_MATCH) {
+                ok = put_match(&w, best_len, best_dist);
+                // Register the positions the match covers so later ones can reach
+                // them; the walk above is greedy, so they were never hashed.
+                for (size_t i = 1; i < best_len && len - (pos + i) >= DEFLATE_MIN_MATCH; i++) {
+                    size_t at = pos + i;
+                    uint32_t h = hash3(in + at);
+                    prev[at & DEFLATE_WMASK] = head[h];
+                    head[h] = (int32_t)at;
+                }
+                pos += best_len;
+            } else {
+                ok = put_symbol(&w, in[pos]);
+                pos++;
+            }
+        }
+
+        if (ok) ok = put_symbol(&w, 256); // end of block
         free(head);
         free(prev);
+        if (!ok) {
+            free(w.data);
+            return false;
+        }
+    }
+
+    if (w.bitcnt > 0) {
+        if (!bw_byte(&w, (unsigned char)(w.bitbuf & 0xFFu))) {
+            free(w.data);
+            return false;
+        }
+    }
+    *out = w.data;
+    *out_len = w.len;
+    return true;
+}
+
+bool tandem_deflate_raw(const unsigned char *in, size_t len, int level,
+                        unsigned char **out, size_t *out_len) {
+    if (level < 0 || level > 9) return false;
+    return deflate_raw(in, len, level, out, out_len);
+}
+
+bool tandem_inflate_raw(const unsigned char *in, size_t len,
+                        unsigned char **out, size_t *out_len) {
+    Out o = {NULL, 0, 0};
+    Bits b = {in, len, 0, 0, 0};
+    if (!inflate_raw(&b, &o)) {
+        free(o.data);
         return false;
     }
-    for (size_t i = 0; i < DEFLATE_HASH_SIZE; i++) head[i] = -1;
-    for (size_t i = 0; i < DEFLATE_WINDOW; i++) prev[i] = -1;
+    *out = o.data;
+    *out_len = o.len;
+    return true;
+}
 
-    // One final block in fixed-Huffman mode.
-    bool ok = bw_bits(&w, 1, 1) && bw_bits(&w, 1, 2);
+// ---- gzip container (RFC 1952) -------------------------------------------
 
-    size_t pos = 0;
-    while (ok && pos < len) {
-        size_t best_len = 0, best_dist = 0;
-        if (len - pos >= DEFLATE_MIN_MATCH) {
-            uint32_t h = hash3(in + pos);
-            int32_t cand = head[h];
-            prev[pos & DEFLATE_WMASK] = cand;
-            head[h] = (int32_t)pos;
+bool tandem_gzip_deflate(const unsigned char *in, size_t len, unsigned char **out,
+                         size_t *out_len) {
+    uint32_t crc = crc32_of(in, len);
+    unsigned char *def = NULL;
+    size_t def_len = 0;
+    if (!deflate_raw(in, len, DEFLATE_GZIP_LEVEL, &def, &def_len)) return false;
 
-            size_t most = len - pos < DEFLATE_MAX_MATCH ? len - pos : DEFLATE_MAX_MATCH;
-            unsigned chain = DEFLATE_MAX_CHAIN;
-            while (cand >= 0 && chain-- > 0) {
-                size_t dist = pos - (size_t)cand;
-                if (dist > DEFLATE_WINDOW) break;
-                // Only worth measuring when it can beat the best match found.
-                if (best_len < most && in[cand + best_len] == in[pos + best_len]) {
-                    size_t l = 0;
-                    while (l < most && in[cand + l] == in[pos + l]) l++;
-                    if (l > best_len) {
-                        best_len = l;
-                        best_dist = dist;
-                    }
-                }
-                if (best_len >= most) break;
-                cand = prev[cand & DEFLATE_WMASK];
-            }
-        }
-
-        if (best_len >= DEFLATE_MIN_MATCH) {
-            ok = put_match(&w, best_len, best_dist);
-            // Register the positions the match covers so later ones can reach
-            // them; the walk above is greedy, so they were never hashed.
-            for (size_t i = 1; i < best_len && len - (pos + i) >= DEFLATE_MIN_MATCH; i++) {
-                size_t at = pos + i;
-                uint32_t h = hash3(in + at);
-                prev[at & DEFLATE_WMASK] = head[h];
-                head[h] = (int32_t)at;
-            }
-            pos += best_len;
-        } else {
-            ok = put_symbol(&w, in[pos]);
-            pos++;
-        }
+    size_t total = 10 + def_len + 8;
+    unsigned char *buf = (unsigned char *)malloc(total);
+    if (!buf) {
+        free(def);
+        return false;
     }
-
-    if (ok) ok = put_symbol(&w, 256); // end of block
-    if (ok && w.bitcnt > 0) ok = bw_byte(&w, (unsigned char)(w.bitbuf & 0xFFu));
-
-    unsigned char *buf = NULL;
-    size_t total = 0;
-    if (ok) {
-        total = 10 + w.len + 8;
-        buf = (unsigned char *)malloc(total);
-        if (!buf) {
-            ok = false;
-        } else {
-            buf[0] = 0x1F; // magic
-            buf[1] = 0x8B;
-            buf[2] = 8;    // DEFLATE
-            buf[3] = 0;    // no extra fields
-            put_le32(buf + 4, 0); // no modification time
-            buf[8] = 0;    // no extra flags
-            buf[9] = 255;  // unknown OS
-            if (w.len) memcpy(buf + 10, w.data, w.len);
-            put_le32(buf + 10 + w.len, crc);
-            put_le32(buf + 14 + w.len, (uint32_t)(len & 0xFFFFFFFFu));
-        }
-    }
-
-    free(head);
-    free(prev);
-    free(w.data);
-    if (!ok) return false;
+    buf[0] = 0x1F; // magic
+    buf[1] = 0x8B;
+    buf[2] = 8;    // DEFLATE
+    buf[3] = 0;    // no extra fields
+    put_le32(buf + 4, 0); // no modification time
+    buf[8] = 0;    // no extra flags
+    buf[9] = 255;  // unknown OS
+    if (def_len) memcpy(buf + 10, def, def_len);
+    put_le32(buf + 10 + def_len, crc);
+    put_le32(buf + 14 + def_len, (uint32_t)(len & 0xFFFFFFFFu));
+    free(def);
     *out = buf;
     *out_len = total;
+    return true;
+}
+
+// ---- zlib container (RFC 1950) -------------------------------------------
+//
+// Two header bytes, the raw DEFLATE stream, then Adler-32 of the plaintext
+// big-endian. CMF 0x78 is DEFLATE with the 32 KiB window; FLEVEL records the
+// level and FCHECK pads the pair to a multiple of 31, which is how a decoder
+// recognises a zlib header at all.
+
+static uint32_t adler32_of(const unsigned char *data, size_t len) {
+    uint32_t s1 = 1, s2 = 0;
+    for (size_t i = 0; i < len; i++) {
+        s1 += data[i];
+        if (s1 >= 65521u) s1 -= 65521u;
+        s2 += s1;
+        if (s2 >= 65521u) s2 -= 65521u;
+    }
+    return (s2 << 16) | s1;
+}
+
+static unsigned char zlib_flg(int level) {
+    static const unsigned char flevel[10] = {0, 0, 1, 1, 1, 1, 2, 3, 3, 3};
+    unsigned flg = (unsigned)flevel[level] << 6;
+    unsigned rem = ((0x78u << 8) | flg) % 31u;
+    if (rem) flg += 31u - rem;
+    return (unsigned char)flg;
+}
+
+bool tandem_zlib_deflate(const unsigned char *in, size_t len, int level,
+                         unsigned char **out, size_t *out_len) {
+    if (level < 0 || level > 9) return false;
+    unsigned char *def = NULL;
+    size_t def_len = 0;
+    if (!deflate_raw(in, len, level, &def, &def_len)) return false;
+
+    size_t total = 2 + def_len + 4;
+    unsigned char *buf = (unsigned char *)malloc(total);
+    if (!buf) {
+        free(def);
+        return false;
+    }
+    uint32_t sum = adler32_of(in, len);
+    buf[0] = 0x78;
+    buf[1] = zlib_flg(level);
+    if (def_len) memcpy(buf + 2, def, def_len);
+    buf[2 + def_len] = (unsigned char)(sum >> 24);
+    buf[3 + def_len] = (unsigned char)((sum >> 16) & 0xFF);
+    buf[4 + def_len] = (unsigned char)((sum >> 8) & 0xFF);
+    buf[5 + def_len] = (unsigned char)(sum & 0xFF);
+    free(def);
+    *out = buf;
+    *out_len = total;
+    return true;
+}
+
+bool tandem_zlib_inflate(const unsigned char *in, size_t len, unsigned char **out,
+                         size_t *out_len) {
+    if (len < 6) return false;
+    unsigned cmf = in[0], flg = in[1];
+    if ((cmf & 0x0Fu) != 8) return false;             // DEFLATE, not some other method
+    if ((cmf >> 4) > 7) return false;                 // window larger than 32 KiB
+    if (((cmf << 8) | flg) % 31u != 0) return false;  // FCHECK
+    if (flg & 0x20u) return false;                    // preset dictionary: unsupported
+
+    size_t end = len - 4;
+    Out o = {NULL, 0, 0};
+    Bits b = {in + 2, end - 2, 0, 0, 0};
+    bool ok = inflate_raw(&b, &o);
+    if (ok) {
+        uint32_t want = ((uint32_t)in[end] << 24) | ((uint32_t)in[end + 1] << 16) |
+                        ((uint32_t)in[end + 2] << 8) | (uint32_t)in[end + 3];
+        ok = adler32_of(o.data, o.len) == want;
+    }
+    if (!ok) {
+        free(o.data);
+        return false;
+    }
+    *out = o.data;
+    *out_len = o.len;
     return true;
 }
