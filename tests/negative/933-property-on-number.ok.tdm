@@ -1,0 +1,3 @@
+//! stdout: ^1.00$
+const n = 1;
+println(n.toFixed(2));

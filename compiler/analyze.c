@@ -3279,6 +3279,19 @@ static Node *enum_name_lookup(Analyzer *A, Node *value, EnumDecl *decl) {
     return idx;
 }
 
+// A primitive has no properties beyond the ones its own type declares: a
+// number and a boolean box to no object at all, and a string to a value whose
+// only members are its methods and `length`. Reading or writing a name on one
+// is therefore a mistake the checker can see, not a dynamic lookup. `?.` is
+// exempt: an optional access on a primitive evaluates to undefined.
+static void check_primitive_member(Ty *ot, const char *prop, bool optional, int line,
+                                   int col) {
+    if (optional) return;
+    if (ot->k != TY_NUMBER && ot->k != TY_STRING && ot->k != TY_BOOLEAN) return;
+    compile_error(line, col, "Property '%s' does not exist on type %s", prop,
+                  ty_name(ot));
+}
+
 static Node *analyze_member(Analyzer *A, Node *e) {
     Node *object = analyze_expr(A, e->as.member.object);
     e->as.member.object = object;
@@ -3499,6 +3512,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         e->t = T_unknown;
         return e;
     }
+    check_primitive_member(ot, prop, e->as.member.optional, e->line, e->col);
     e->as.member.memberKind = MK_DYNAMIC;
     e->t = T_unknown;
     return e;
@@ -4203,6 +4217,8 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         target->as.member.memberKind = MK_DYNAMIC;
         target->t = ann_to_ty(im->ann);
     } else {
+        check_primitive_member(ot, prop, target->as.member.optional, e->line,
+                               e->col);
         target->as.member.memberKind = MK_DYNAMIC;
         target->t = T_unknown;
     }

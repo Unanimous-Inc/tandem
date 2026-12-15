@@ -1,0 +1,3 @@
+//! stdout: ^xx$
+const s = "x";
+println(s + "x");

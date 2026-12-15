@@ -1,0 +1,7 @@
+//! expect: Property 'nope' does not exist on type string
+//! names: Property 'nope' does not exist on type string
+//! line: 7
+// Calling a method a string does not have was one step later than reading
+// the same missing property, and failed the same way at run time.
+const s = "x";
+s.nope();
