@@ -66,12 +66,14 @@ typedef uint64_t Value;
 #define HOST_ENV      (TAG_IMM | 32ULL)
 #define HOST_OBJECT   (TAG_IMM | 33ULL)
 #define HOST_ARRAY    (TAG_IMM | 34ULL)
+#define HOST_PATH     (TAG_IMM | 35ULL)
+#define HOST_URL      (TAG_IMM | 36ULL)
 // The program's own namespace, and its two standard output streams, which
 // carry a write method of their own.
-#define HOST_PROCESS  (TAG_IMM | 35ULL)
-#define HOST_STDOUT   (TAG_IMM | 36ULL)
-#define HOST_STDERR   (TAG_IMM | 37ULL)
-#define HOST_DNS      (TAG_IMM | 38ULL)
+#define HOST_PROCESS  (TAG_IMM | 39ULL)
+#define HOST_STDOUT   (TAG_IMM | 40ULL)
+#define HOST_STDERR   (TAG_IMM | 41ULL)
+#define HOST_DNS      (TAG_IMM | 42ULL)
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
@@ -304,14 +306,19 @@ typedef struct {
 } Inst;
 
 // A plain object produced by an object literal or JSON.parse: an insertion-
-// ordered string-keyed map.
+// ordered string-keyed map, with a hash index over the entries so a lookup does
+// not scan them.
 typedef struct {
-    Obj h;         // 0
-    uint32_t len;  // 8
-    uint32_t cap;  // 12
-    char **keys;   // 16
-    Value *vals;   // 24
+    Obj h;          // 0
+    uint32_t len;   // 8
+    uint32_t cap;   // 12
+    char **keys;    // 16
+    Value *vals;    // 24
     uint64_t *tags; // 32: key_tag() of each key, so a lookup compares words
+    // Open-addressed index from a key's hash to its position in keys/vals, or
+    // -1 for an empty slot. Insertion order stays in keys/vals.
+    int32_t *slots;  // 40
+    uint32_t slot_cap; // 48
 } ObjMap;
 
 Value tandem_objmap_new(void);
@@ -718,7 +725,7 @@ static inline bool method_is_str(int id) {
 }
 static inline bool method_is_arr(int id) {
     return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||
-           (id >= M_ARR_FLATMAP && id <= M_ARR_COPYWITHIN);
+           (id >= M_ARR_FLATMAP && id <= M_ARR_REDUCERIGHT);
 }
 static inline bool method_is_host(int id) {
     return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
@@ -763,8 +770,10 @@ extern Value tandem_argv_value;
 
 // The built-in Map and Set classes, created at start-up.
 extern Value tandem_Map_class;
+extern Value tandem_Params_class;
 extern Value tandem_Set_class;
 void tandem_maps_init(void);
+Value tandem_params_new(const char *text);
 
 // The built-in `Error` class (see tandem_errors_init), and the two questions
 // the rest of the runtime asks about an instance of it: is this one, and what
@@ -826,6 +835,38 @@ Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                             Value a3, Value a4, Value a5);
 Value tandem_process_prop(const char *name);
 Value tandem_process_stream_prop(Value self, const char *name);
+
+
+// path: the POSIX path namespace. Each returns a malloc'd string the caller
+// frees after copying it into a Value.
+char *tandem_path_normalize(const char *path);
+char *tandem_path_join(int n, const char *const *parts);
+char *tandem_path_resolve(int n, const char *const *parts);
+char *tandem_path_basename(const char *path);
+char *tandem_path_dirname(const char *path);
+char *tandem_path_extname(const char *path);
+char *tandem_path_relative(const char *from, const char *to);
+bool tandem_path_is_absolute(const char *path);
+
+// url: split, join and percent-encode a URI reference. Every string in UrlParts
+// is malloc'd; split fills it, join reads it, clear releases it.
+typedef struct {
+    char *scheme;   // without the ':'
+    char *userinfo; // without the '@'
+    char *host;
+    char *port;     // decimal text, empty when absent
+    char *path;
+    char *query;    // without the '?'
+    char *fragment; // without the '#'
+} UrlParts;
+
+bool tandem_url_split(const char *s, UrlParts *u);
+char *tandem_url_join(const UrlParts *u);
+void tandem_url_parts_clear(UrlParts *u);
+char *tandem_url_encode(const char *s, bool keep_reserved);
+char *tandem_url_decode(const char *s);
+Value tandem_url_parse_value(const char *s);
+char *tandem_url_format_value(Value obj);
 void tandem_os_set_prop(const char *name, Value v, int line, int col);
 void tandem_os_run_exit_handlers(void);
 // main() hands the process arguments to the os host object and reads back the

@@ -233,6 +233,10 @@ static const MethodInfo ARR_METHODS[] = {
     {"flatMap", M_ARR_FLATMAP, FAM_ARR, ret_mapped_flat, true},
     {"splice", M_ARR_SPLICE, FAM_ARR, ret_unknown_array, false},
     {"copyWithin", M_ARR_COPYWITHIN, FAM_ARR, ret_elem, false},
+    {"findIndex", M_ARR_FINDINDEX, FAM_ARR, ret_number, true},
+    {"findLast", M_ARR_FINDLAST, FAM_ARR, ret_elem_or_undefined, true},
+    {"findLastIndex", M_ARR_FINDLASTINDEX, FAM_ARR, ret_number, true},
+    {"reduceRight", M_ARR_REDUCERIGHT, FAM_ARR, ret_unknown, true},
     {NULL, 0, FAM_ARR, NULL, false},
 };
 
@@ -447,6 +451,31 @@ static const MethodInfo CRYPTO_METHODS[] = {
 };
 
 // Manual memory: explicit allocation and release, checked at run time.
+static const MethodInfo URL_METHODS[] = {
+    {"parse", M_URL_PARSE, FAM_HOST, ret_object, false},
+    {"format", M_URL_FORMAT, FAM_HOST, ret_string, false},
+    {"encode", M_URL_ENCODE, FAM_HOST, ret_string, false},
+    {"decode", M_URL_DECODE, FAM_HOST, ret_string, false},
+    {"encodeComponent", M_URL_ENCODE_COMPONENT, FAM_HOST, ret_string, false},
+    {"decodeComponent", M_URL_DECODE_COMPONENT, FAM_HOST, ret_string, false},
+    {"searchParams", M_URL_SEARCH_PARAMS, FAM_HOST, ret_object, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+static const MethodInfo PATH_METHODS[] = {
+    {"join", M_PATH_JOIN, FAM_HOST, ret_string, false},
+    {"resolve", M_PATH_RESOLVE, FAM_HOST, ret_string, false},
+    {"basename", M_PATH_BASENAME, FAM_HOST, ret_string, false},
+    {"dirname", M_PATH_DIRNAME, FAM_HOST, ret_string, false},
+    {"extname", M_PATH_EXTNAME, FAM_HOST, ret_string, false},
+    {"normalize", M_PATH_NORMALIZE, FAM_HOST, ret_string, false},
+    {"relative", M_PATH_RELATIVE, FAM_HOST, ret_string, false},
+    {"isAbsolute", M_PATH_ISABSOLUTE, FAM_HOST, ret_boolean, false},
+    {"sep", M_PATH_SEP, FAM_HOST, ret_string, false},
+    {"delimiter", M_PATH_DELIMITER, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo MEMORY_METHODS[] = {
     {"alloc", M_MEM_ALLOC, FAM_HOST, ret_object, false},
     {"free", M_MEM_FREE, FAM_HOST, ret_undefined, false},
@@ -862,6 +891,8 @@ static const HostInfo HOSTS[] = {
     {"ws", HOST_WS, WS_METHODS, NULL, false},
     {"h2", HOST_H2, H2_METHODS, NULL, false},
     {"fs", HOST_FS, FS_METHODS, FS_PROPS, false},
+    {"path", HOST_PATH, PATH_METHODS, NULL, false},
+    {"url", HOST_URL, URL_METHODS, NULL, false},
     {"os", HOST_OS, OS_METHODS, OS_PROPS, false},
     {"process", HOST_PROCESS, PROCESS_METHODS, PROCESS_PROPS, false},
     {"Object", HOST_OBJECT, OBJECT_METHODS, NULL, false},
@@ -877,8 +908,8 @@ static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
-    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, OS_METHODS,
-    PROCESS_METHODS, STDOUT_METHODS, STDERR_METHODS,
+    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
+    URL_METHODS, OS_METHODS, PROCESS_METHODS, STDOUT_METHODS, STDERR_METHODS,
     OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
 };
 

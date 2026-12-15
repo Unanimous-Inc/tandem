@@ -2229,6 +2229,22 @@ static const MethodName os_methods[] = {
     {NULL, 0},
 };
 
+static const MethodName path_methods[] = {
+    {"join", M_PATH_JOIN}, {"resolve", M_PATH_RESOLVE},
+    {"basename", M_PATH_BASENAME}, {"dirname", M_PATH_DIRNAME},
+    {"extname", M_PATH_EXTNAME}, {"normalize", M_PATH_NORMALIZE},
+    {"relative", M_PATH_RELATIVE}, {"isAbsolute", M_PATH_ISABSOLUTE},
+    {"sep", M_PATH_SEP}, {"delimiter", M_PATH_DELIMITER}, {NULL, 0},
+};
+
+static const MethodName url_methods[] = {
+    {"parse", M_URL_PARSE}, {"format", M_URL_FORMAT},
+    {"encode", M_URL_ENCODE}, {"decode", M_URL_DECODE},
+    {"encodeComponent", M_URL_ENCODE_COMPONENT},
+    {"decodeComponent", M_URL_DECODE_COMPONENT},
+    {"searchParams", M_URL_SEARCH_PARAMS}, {NULL, 0},
+};
+
 static const MethodName regex_methods[] = {
     {"test", M_REGEX_TEST}, {"exec", M_REGEX_EXEC}, {"match", M_REGEX_MATCH},
     {"matchAll", M_REGEX_MATCH_ALL}, {"replace", M_REGEX_REPLACE},
@@ -2267,6 +2283,8 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_WS) return lookup(ws_methods, name);
     if (recv == HOST_H2) return lookup(h2_methods, name);
     if (recv == HOST_FS) return lookup(fs_methods, name);
+    if (recv == HOST_PATH) return lookup(path_methods, name);
+    if (recv == HOST_URL) return lookup(url_methods, name);
     if (recv == HOST_OS) return lookup(os_methods, name);
     if (recv == HOST_PROCESS) return lookup(process_methods, name);
     if (recv == HOST_STDOUT) return lookup(stdout_methods, name);
@@ -2305,6 +2323,12 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     if (obj == HOST_TERMINAL) return tandem_terminal_prop(name, line, col);
     if (obj == HOST_FS) return tandem_fs_prop(name);
     if (obj == HOST_OS) return tandem_os_prop(name);
+    if (obj == HOST_PATH) {
+        // The two constants, as properties rather than calls: JS composes
+        // paths with path.sep and splits search paths with path.delimiter.
+        if (strcmp(name, "sep") == 0) return tandem_str_new("/", 1);
+        if (strcmp(name, "delimiter") == 0) return tandem_str_new(":", 1);
+    }
     if (obj == HOST_PROCESS) return tandem_process_prop(name);
     if (obj == HOST_STDOUT || obj == HOST_STDERR)
         return tandem_process_stream_prop(obj, name);

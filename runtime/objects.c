@@ -586,6 +586,8 @@ Value tandem_objmap_new(void) {
     o->keys = NULL;
     o->vals = NULL;
     o->tags = NULL;
+    o->slots = NULL;
+    o->slot_cap = 0;
     return ptr_value(o);
 }
 
@@ -605,11 +607,50 @@ static uint64_t key_tag(const char *key) {
     return tag;
 }
 
-static int objmap_find_tagged(const ObjMap *o, uint64_t tag, const char *key) {
-    for (uint32_t i = 0; i < o->len; i++) {
-        if (o->tags[i] == tag && strcmp(o->keys[i], key) == 0) return (int)i;
+// The hash a key is filed under. FNV-1a over the whole key, because the
+// eight-byte tag is only a cheap pre-filter inside a probe: two keys that share
+// their first eight bytes must still land where their full text says.
+static uint64_t objmap_hash(const char *key) {
+    uint64_t h = 1469598103934665603ULL;
+    for (const unsigned char *p = (const unsigned char *)key; *p; p++) {
+        h ^= (uint64_t)*p;
+        h *= 1099511628211ULL;
     }
-    return -1;
+    return h;
+}
+
+static void objmap_index_refill(ObjMap *o) {
+    if (!o->slots) return;
+    memset(o->slots, 0xff, sizeof(int32_t) * o->slot_cap);
+    uint32_t mask = o->slot_cap - 1;
+    for (uint32_t i = 0; i < o->len; i++) {
+        uint32_t at = (uint32_t)objmap_hash(o->keys[i]) & mask;
+        while (o->slots[at] >= 0) at = (at + 1) & mask;
+        o->slots[at] = (int32_t)i;
+    }
+}
+
+static void objmap_index_reserve(ObjMap *o, uint32_t want) {
+    uint32_t cap = o->slot_cap ? o->slot_cap : 8;
+    // Two thirds full at most, so a probe that misses reaches an empty slot.
+    while ((uint64_t)want * 3 > (uint64_t)cap * 2) cap *= 2;
+    if (cap == o->slot_cap) return;
+    o->slots = (int32_t *)tandem_alloc(sizeof(int32_t) * cap);
+    memset(o->slots, 0xff, sizeof(int32_t) * cap);
+    o->slot_cap = cap;
+    objmap_index_refill(o);
+}
+
+static int objmap_find_tagged(const ObjMap *o, uint64_t tag, const char *key) {
+    if (!o->slots) return -1;
+    uint32_t mask = o->slot_cap - 1;
+    uint32_t at = (uint32_t)objmap_hash(key) & mask;
+    for (;;) {
+        int32_t pos = o->slots[at];
+        if (pos < 0) return -1;
+        if (o->tags[pos] == tag && strcmp(o->keys[pos], key) == 0) return (int)pos;
+        at = (at + 1) & mask;
+    }
 }
 
 static int objmap_find(const ObjMap *o, const char *key) {
@@ -646,6 +687,11 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
     size_t n = strlen(key) + 1;
     char *copy = (char *)tandem_alloc(n);
     memcpy(copy, key, n);
+    objmap_index_reserve(o, o->len + 1);
+    uint32_t mask = o->slot_cap - 1;
+    uint32_t slot = (uint32_t)objmap_hash(key) & mask;
+    while (o->slots[slot] >= 0) slot = (slot + 1) & mask;
+    o->slots[slot] = (int32_t)o->len;
     o->keys[o->len] = copy;
     o->vals[o->len] = v;
     o->tags[o->len] = tag;
@@ -674,6 +720,7 @@ bool tandem_objmap_delete(Value obj, const char *key) {
         o->tags[i] = o->tags[i + 1];
     }
     o->len--;
+    objmap_index_refill(o);
     return true;
 }
 
@@ -1039,6 +1086,285 @@ static Value native_fn(void *code, int min, int max) {
                               (uint32_t)max);
 }
 
+// ---- URLSearchParams ------------------------------------------------------
+//
+// A list of key/value pairs, in order, with duplicates allowed: `a=1&a=2` reads
+// back as two entries. That is why it is an array and not a map, and it is why
+// `get` returns the first and `getAll` returns them all.
+//
+// It is reached as `url.searchParams(text)` rather than through `new`, so the
+// compiler needs no special case for the name: the constructor is a host
+// function that returns an instance, and its methods resolve at runtime like
+// any other native method.
+//
+// Encoding is application/x-www-form-urlencoded: a space is '+', and everything
+// that is not unreserved is percent-encoded.
+
+Value tandem_Params_class = 0;
+
+static Arr *params_pairs(Value self) { return as_arr(as_inst(self)->fields[0]); }
+
+static char *query_decode(const char *s) {
+    size_t n = strlen(s);
+    char *plus = (char *)malloc(n + 1);
+    if (!plus) abort();
+    for (size_t i = 0; i <= n; i++) plus[i] = s[i] == '+' ? ' ' : s[i];
+    char *out = tandem_url_decode(plus);
+    free(plus);
+    return out;
+}
+
+static char *query_encode(const char *s) {
+    char *enc = tandem_url_encode(s, false);
+    for (char *p = enc; *p; p++) {
+        if (p[0] == '%' && p[1] == '2' && p[2] == '0') {
+            p[0] = '+';
+            memmove(p + 1, p + 3, strlen(p + 3) + 1);
+        }
+    }
+    return enc;
+}
+
+static void params_add(Value self, const char *k, const char *v) {
+    Arr *pairs = params_pairs(self);
+    Value pair = tandem_array_new(2);
+    tandem_array_push(pair, tandem_str_new(k, strlen(k)));
+    tandem_array_push(pair, tandem_str_new(v, strlen(v)));
+    tandem_array_push(ptr_value(pairs), pair);
+}
+
+static bool params_same_key(Value a, Value b) {
+    if (a == b) return true;
+    if (is_str(a) && is_str(b)) return tandem_str_eq(a, b);
+    return false;
+}
+
+static void params_parse_into(Value self, const char *text) {
+    const char *p = text;
+    while (*p) {
+        const char *amp = strchr(p, '&');
+        size_t n = amp ? (size_t)(amp - p) : strlen(p);
+        if (n) {
+            const char *eq = memchr(p, '=', n);
+            size_t klen = eq ? (size_t)(eq - p) : n;
+            char *key = (char *)malloc(klen + 1);
+            if (!key) abort();
+            memcpy(key, p, klen);
+            key[klen] = '\0';
+            char *val = (char *)malloc(1);
+            if (!val) abort();
+            val[0] = '\0';
+            if (eq) {
+                size_t vlen = n - klen - 1;
+                free(val);
+                val = (char *)malloc(vlen + 1);
+                if (!val) abort();
+                memcpy(val, eq + 1, vlen);
+                val[vlen] = '\0';
+            }
+            char *dk = query_decode(key);
+            char *dv = query_decode(val);
+            params_add(self, dk, dv);
+            free(key);
+            free(val);
+            free(dk);
+            free(dv);
+        }
+        if (!amp) break;
+        p = amp + 1;
+    }
+}
+
+NATIVE(params_ctor) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    as_inst(self)->fields[0] = tandem_array_new(4);
+    if (is_str(a0)) params_parse_into(self, as_str(a0)->data);
+    return V_UNDEF;
+}
+
+NATIVE(params_append) {
+    (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value k = tandem_str_from_value(a0);
+    Value v = tandem_str_from_value(a1);
+    params_add(self, as_str(k)->data, as_str(v)->data);
+    return V_UNDEF;
+}
+
+NATIVE(params_get) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value key = tandem_str_from_value(a0);
+    Arr *pairs = params_pairs(self);
+    for (uint32_t i = 0; i < pairs->len; i++) {
+        Arr *pair = as_arr(pairs->data[i]);
+        if (params_same_key(pair->data[0], key)) return pair->data[1];
+    }
+    return V_UNDEF;
+}
+
+NATIVE(params_get_all) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value key = tandem_str_from_value(a0);
+    Arr *pairs = params_pairs(self);
+    Value out = tandem_array_new(2);
+    for (uint32_t i = 0; i < pairs->len; i++) {
+        Arr *pair = as_arr(pairs->data[i]);
+        if (params_same_key(pair->data[0], key)) tandem_array_push(out, pair->data[1]);
+    }
+    return out;
+}
+
+NATIVE(params_set) {
+    (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value key = tandem_str_from_value(a0);
+    Value val = tandem_str_from_value(a1);
+    Arr *pairs = params_pairs(self);
+    // The first entry keeps its place, which is what the standard says; every
+    // later one with the same key goes.
+    bool placed = false;
+    for (uint32_t i = 0; i < pairs->len;) {
+        Arr *pair = as_arr(pairs->data[i]);
+        if (params_same_key(pair->data[0], key)) {
+            if (!placed) {
+                pair->data[1] = val;
+                placed = true;
+                i++;
+                continue;
+            }
+            for (uint32_t j = i; j + 1 < pairs->len; j++)
+                pairs->data[j] = pairs->data[j + 1];
+            pairs->len--;
+            continue;
+        }
+        i++;
+    }
+    if (!placed) params_add(self, as_str(key)->data, as_str(val)->data);
+    return V_UNDEF;
+}
+
+NATIVE(params_delete) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value key = tandem_str_from_value(a0);
+    Arr *pairs = params_pairs(self);
+    for (uint32_t i = 0; i < pairs->len;) {
+        Arr *pair = as_arr(pairs->data[i]);
+        if (params_same_key(pair->data[0], key)) {
+            for (uint32_t j = i; j + 1 < pairs->len; j++)
+                pairs->data[j] = pairs->data[j + 1];
+            pairs->len--;
+            continue;
+        }
+        i++;
+    }
+    return V_UNDEF;
+}
+
+NATIVE(params_has) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value key = tandem_str_from_value(a0);
+    Arr *pairs = params_pairs(self);
+    for (uint32_t i = 0; i < pairs->len; i++) {
+        Arr *pair = as_arr(pairs->data[i]);
+        if (params_same_key(pair->data[0], key)) return V_TRUE;
+    }
+    return V_FALSE;
+}
+
+NATIVE(params_size) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return from_double((double)params_pairs(self)->len);
+}
+
+NATIVE(params_keys) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Arr *pairs = params_pairs(self);
+    Value out = tandem_array_new(pairs->len ? pairs->len : 2);
+    for (uint32_t i = 0; i < pairs->len; i++)
+        tandem_array_push(out, as_arr(pairs->data[i])->data[0]);
+    return out;
+}
+
+NATIVE(params_values) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Arr *pairs = params_pairs(self);
+    Value out = tandem_array_new(pairs->len ? pairs->len : 2);
+    for (uint32_t i = 0; i < pairs->len; i++)
+        tandem_array_push(out, as_arr(pairs->data[i])->data[1]);
+    return out;
+}
+
+NATIVE(params_entries) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Arr *pairs = params_pairs(self);
+    Value out = tandem_array_new(pairs->len ? pairs->len : 2);
+    for (uint32_t i = 0; i < pairs->len; i++) {
+        Arr *pair = as_arr(pairs->data[i]);
+        Value copy = tandem_array_new(2);
+        tandem_array_push(copy, pair->data[0]);
+        tandem_array_push(copy, pair->data[1]);
+        tandem_array_push(out, copy);
+    }
+    return out;
+}
+
+NATIVE(params_foreach) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Arr *pairs = params_pairs(self);
+    for (uint32_t i = 0; i < pairs->len; i++) {
+        Arr *pair = as_arr(pairs->data[i]);
+        Value args[2] = {pair->data[1], pair->data[0]};
+        tandem_call(a0, 2, args, 0, 0);
+    }
+    return V_UNDEF;
+}
+
+NATIVE(params_to_string) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Arr *pairs = params_pairs(self);
+    // Encoded first, so the buffer can be sized once: a pair is key=value&.
+    size_t total = 1;
+    char **keys = (char **)malloc((pairs->len ? pairs->len : 1) * sizeof(char *));
+    char **vals = (char **)malloc((pairs->len ? pairs->len : 1) * sizeof(char *));
+    if (!keys || !vals) abort();
+    for (uint32_t i = 0; i < pairs->len; i++) {
+        Arr *pair = as_arr(pairs->data[i]);
+        keys[i] = query_encode(as_str(pair->data[0])->data);
+        vals[i] = query_encode(as_str(pair->data[1])->data);
+        total += strlen(keys[i]) + strlen(vals[i]) + (i ? 2 : 1);
+    }
+    char *out = (char *)malloc(total);
+    if (!out) abort();
+    size_t at = 0;
+    for (uint32_t i = 0; i < pairs->len; i++) {
+        if (i) out[at++] = '&';
+        size_t kn = strlen(keys[i]);
+        memcpy(out + at, keys[i], kn);
+        at += kn;
+        out[at++] = '=';
+        size_t vn = strlen(vals[i]);
+        memcpy(out + at, vals[i], vn);
+        at += vn;
+        free(keys[i]);
+        free(vals[i]);
+    }
+    free(keys);
+    free(vals);
+    out[at] = '\0';
+    Value r = tandem_str_new(out, at);
+    free(out);
+    return r;
+}
+
+
+// url.searchParams(text): a fresh URLSearchParams holding the text's pairs.
+// This is the door the namespace uses, so no compiler special case for the
+// class name is needed.
+Value tandem_params_new(const char *text) {
+    Value inst = tandem_inst_new(tandem_Params_class);
+    as_inst(inst)->fields[0] = tandem_array_new(4);
+    if (text && *text) params_parse_into(inst, text);
+    return inst;
+}
+
 void tandem_maps_init(void) {
     static const char *map_fields[] = {"__data"};
     tandem_Map_class =
@@ -1085,6 +1411,36 @@ void tandem_maps_init(void) {
                             native_fn((void *)set_foreach, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "size", native_fn((void *)set_size, 0, 0),
                             METHOD_GETTER);
+
+    static const char *params_fields[] = {"__data"};
+    tandem_Params_class =
+        tandem_class_new("URLSearchParams", V_UNDEF, 1, params_fields, 0, NULL);
+    tandem_class_set_ctor(tandem_Params_class,
+                          native_fn((void *)params_ctor, 0, 1));
+    tandem_class_add_method(tandem_Params_class, "append",
+                            native_fn((void *)params_append, 2, 2), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "get",
+                            native_fn((void *)params_get, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "getAll",
+                            native_fn((void *)params_get_all, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "set",
+                            native_fn((void *)params_set, 2, 2), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "delete",
+                            native_fn((void *)params_delete, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "has",
+                            native_fn((void *)params_has, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "toString",
+                            native_fn((void *)params_to_string, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "keys",
+                            native_fn((void *)params_keys, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "values",
+                            native_fn((void *)params_values, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "entries",
+                            native_fn((void *)params_entries, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "forEach",
+                            native_fn((void *)params_foreach, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Params_class, "size",
+                            native_fn((void *)params_size, 0, 0), METHOD_GETTER);
 }
 
 // The method-resolution cache holds Values but is only a cache: a collection

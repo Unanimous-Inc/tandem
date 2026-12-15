@@ -947,6 +947,46 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             return V_UNDEF;
         }
+        case M_ARR_FINDINDEX: {
+            for (long i = 0; i < len; i++) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return from_double((double)i);
+            }
+            return from_double(-1);
+        }
+        case M_ARR_FINDLAST: {
+            for (long i = len - 1; i >= 0; i--) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return item;
+            }
+            return V_UNDEF;
+        }
+        case M_ARR_FINDLASTINDEX: {
+            for (long i = len - 1; i >= 0; i--) {
+                Value item = arr->data[i];
+                if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
+                    return from_double((double)i);
+            }
+            return from_double(-1);
+        }
+        case M_ARR_REDUCERIGHT: {
+            Value acc;
+            long i = len - 1;
+            if (argc >= 2) {
+                acc = a1;
+            } else {
+                if (len == 0)
+                    tandem_panic("Reduce of empty array with no initial value", 0,
+                                 0);
+                acc = arr->data[i];
+                i--;
+            }
+            for (; i >= 0; i--)
+                acc = call3(a0, acc, arr->data[i], self);
+            return acc;
+        }
         case M_ARR_SOME:
         case M_ARR_EVERY: {
             bool every = id == M_ARR_EVERY;
@@ -2040,6 +2080,117 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 tandem_panic("Type error: base64.decode got invalid input", 0, 0);
             }
             Value r = tandem_str_new((char *)out, (size_t)n);
+            free(out);
+            return r;
+        }
+
+        // path
+        case M_PATH_JOIN: {
+            // join(...parts): every argument, in order, with one separator.
+            const char *parts[8];
+            int n = 0;
+            Value args[6] = {a0, a1, a2, a3, a4, a5};
+            for (int i = 0; i < argc && i < 6; i++) {
+                Str *sp = str_arg(args[i]);
+                parts[n++] = sp->data;
+            }
+            if (n == 0) return tandem_str_new(".", 1);
+            char *out = tandem_path_join(n, parts);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_RESOLVE: {
+            const char *parts[8];
+            int n = 0;
+            Value args[6] = {a0, a1, a2, a3, a4, a5};
+            for (int i = 0; i < argc && i < 6; i++) {
+                Str *sp = str_arg(args[i]);
+                parts[n++] = sp->data;
+            }
+            if (n == 0) parts[n++] = ".";
+            char *out = tandem_path_resolve(n, parts);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_BASENAME: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_path_basename(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_DIRNAME: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_path_dirname(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_EXTNAME: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_path_extname(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_NORMALIZE: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_path_normalize(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_RELATIVE: {
+            Str *from = str_arg(a0);
+            Str *to = str_arg(a1);
+            char *out = tandem_path_relative(from->data, to->data);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_PATH_ISABSOLUTE: {
+            Str *sp = str_arg(a0);
+            return tandem_path_is_absolute(sp->data) ? V_TRUE : V_FALSE;
+        }
+        case M_PATH_SEP: return tandem_str_new("/", 1);
+        case M_PATH_DELIMITER: return tandem_str_new(":", 1);
+
+        // url
+        case M_URL_PARSE: {
+            Str *sp = str_arg(a0);
+            return tandem_url_parse_value(sp->data);
+        }
+        case M_URL_FORMAT: {
+            char *out = tandem_url_format_value(a0);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_ENCODE: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_encode(sp->data, true);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_ENCODE_COMPONENT: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_encode(sp->data, false);
+            Value r = tandem_str_new(out, strlen(out));
+            free(out);
+            return r;
+        }
+        case M_URL_SEARCH_PARAMS: {
+            Str *sp = str_arg(a0);
+            return tandem_params_new(sp->data);
+        }
+        case M_URL_DECODE:
+        case M_URL_DECODE_COMPONENT: {
+            Str *sp = str_arg(a0);
+            char *out = tandem_url_decode(sp->data);
+            Value r = tandem_str_new(out, strlen(out));
             free(out);
             return r;
         }

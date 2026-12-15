@@ -435,6 +435,10 @@
     X(M_ARR_FLATMAP, 900) \
     X(M_ARR_SPLICE, 901) \
     X(M_ARR_COPYWITHIN, 902) \
+    X(M_ARR_FINDINDEX, 903) \
+    X(M_ARR_FINDLAST, 904) \
+    X(M_ARR_FINDLASTINDEX, 905) \
+    X(M_ARR_REDUCERIGHT, 906) \
     X(M_PROMISE_FINALLY, 910) \
     X(M_STR_SUBSTRING, 920) \
     /* Math functions added after the 45..60 block was full. Fixed ids, so */ \
@@ -465,6 +469,26 @@
     /* memory.stats(): allocation and collection counts, added after the */ \
     /* memory range 99..107 was full. */ \
     X(M_MEM_STATS, 960) \
+
+    /* the path namespace: no family covered it, so it takes its own block */ \
+    X(M_PATH_JOIN, 970) \
+    X(M_PATH_RESOLVE, 971) \
+    X(M_PATH_BASENAME, 972) \
+    X(M_PATH_DIRNAME, 973) \
+    X(M_PATH_EXTNAME, 974) \
+    X(M_PATH_NORMALIZE, 975) \
+    X(M_PATH_RELATIVE, 976) \
+    X(M_PATH_ISABSOLUTE, 977) \
+    X(M_PATH_SEP, 978) \
+    X(M_PATH_DELIMITER, 979) \
+    /* the url namespace */ \
+    X(M_URL_PARSE, 980) \
+    X(M_URL_FORMAT, 981) \
+    X(M_URL_ENCODE, 982) \
+    X(M_URL_DECODE, 983) \
+    X(M_URL_ENCODE_COMPONENT, 984) \
+    X(M_URL_DECODE_COMPONENT, 985) \
+    X(M_URL_SEARCH_PARAMS, 986) \
     /* host: process 1000..1029. The program's own arguments and status, its */ \
     /* standard streams, and the children it starts. */ \
     X(M_PROCESS_MIN, 1000) \
@@ -578,7 +602,14 @@ _Static_assert(M_REGEX_MIN == M_REGEX_TEST && M_REGEX_MAX == M_REGEX_TOSTRING, "
 _Static_assert(M_STR3_MIN == M_STR_MATCH && M_STR3_MAX == M_STR_MATCH_ALL, "m_str3 must stay 262..263");
 _Static_assert(M_PROMISE2_MIN == M_PROMISE_ALL_SETTLED && M_PROMISE2_MAX == M_PROMISE_ANY, "m_promise2 must stay 264..266");
 _Static_assert(M_HOST4_MIN == M_DATE_PARSE && M_HOST4_MAX == M_ARR_FROM, "m_host4 must stay 267..280");
-_Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS && M_GZIP_MAX == M_GZIP_MAX, "m_gzip must stay 500..519");
+// m_gzip runs 500..503 with the rest of its range reserved for more ids.
+_Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS, "m_gzip must start at 500");
+// m_url is a block of its own, six entries from 980.
+_Static_assert(M_URL_PARSE == 980 && M_URL_SEARCH_PARAMS == 986,
+               "the url block must stay 980..986");
+// m_path is a block of its own, ten entries from 970.
+_Static_assert(M_PATH_SEP == 978 && M_PATH_DELIMITER == 979,
+               "the path block must stay 970..979");
 // m_process runs 1000..1029 with the top of the range reserved for more ids.
 _Static_assert(M_PROCESS_MIN == M_PROCESS_EXIT, "m_process must start at 1000");
 // m_dns runs 1030..1039 with the top of the range reserved for more ids.
