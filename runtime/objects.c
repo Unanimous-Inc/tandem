@@ -905,6 +905,68 @@ static bool tmap_delete(TMap *m, Value key) {
     return true;
 }
 
+// ---- own-property order --------------------------------------------------
+//
+// JavaScript lists an object's own keys as its array-index keys first, in
+// ascending numeric order, then every other key in insertion order. The
+// storage keeps insertion order only, so the order is computed where the keys
+// are read: Object.keys/values/entries and JSON.stringify are the whole of the
+// language's own-key enumeration and both use this.
+
+// An array index is a canonical decimal integer below 2^32-1: digits only, no
+// leading zero unless the key is "0" itself.
+static bool objmap_index_key(const char *k, uint32_t *out) {
+    if (!k || !*k) return false;
+    size_t digits = 0;
+    uint64_t v = 0;
+    for (const char *p = k; *p; p++) {
+        if (*p < '0' || *p > '9') return false;
+        v = v * 10 + (uint64_t)(*p - '0');
+        if (v > 4294967294ULL) return false;
+        digits++;
+    }
+    if (digits > 1 && k[0] == '0') return false;
+    *out = (uint32_t)v;
+    return true;
+}
+
+typedef struct {
+    uint32_t value;
+    uint32_t pos;
+} IndexKey;
+
+static int index_key_cmp(const void *a, const void *b) {
+    uint32_t x = ((const IndexKey *)a)->value;
+    uint32_t y = ((const IndexKey *)b)->value;
+    return x < y ? -1 : x > y;
+}
+
+// Writes o->len slot indices to order in enumeration order and returns it.
+uint32_t tandem_objmap_order(ObjMap *o, uint32_t *order) {
+    uint32_t n = 0;
+    IndexKey *idx = o->len ? (IndexKey *)malloc((size_t)o->len * sizeof(IndexKey))
+                           : NULL;
+    if (idx) {
+        for (uint32_t i = 0; i < o->len; i++) {
+            uint32_t v;
+            if (objmap_index_key(o->keys[i], &v)) {
+                idx[n].value = v;
+                idx[n].pos = i;
+                n++;
+            }
+        }
+        qsort(idx, n, sizeof(IndexKey), index_key_cmp);
+        for (uint32_t i = 0; i < n; i++) order[i] = idx[i].pos;
+        free(idx);
+    }
+    uint32_t w = n;
+    for (uint32_t i = 0; i < o->len; i++) {
+        uint32_t v;
+        if (!objmap_index_key(o->keys[i], &v)) order[w++] = i;
+    }
+    return w;
+}
+
 static TMap *map_store(Value self) { return as_tmap(as_inst(self)->fields[0]); }
 
 static Value map_collect(Value self, int mode) {
