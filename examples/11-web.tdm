@@ -6,13 +6,12 @@ const srv = http.listen(0);
 const port = net.localPort(srv);
 
 async fn serve(): string {
-  const hello = http.serveOnce(srv, (req) => {
-    return {
-      status: 200,
-      headers: { "content-type": "text/plain" },
-      body: "hello " + req.path,
-    };
-  });
+  const hello = http.serveOnce(
+    srv,
+    (req) => {
+      return { status: 200, headers: { "content-type": "text/plain" }, body: "hello " + req.path };
+    }
+  );
   const echo = http.serveOnce(srv, (req) => "you sent: " + req.body);
   return hello.statusText + " and " + echo.statusText;
 }

@@ -26,14 +26,21 @@ fn distanceRows(a: string, b: string): number {
   const n = b.length;
   let prev: number[] = [];
   let cur: number[] = [];
-  for (let j = 0; j <= n; j++) { prev.push(j); cur.push(0); }
+  for (let j = 0; j <= n; j++) {
+    prev.push(j);
+    cur.push(0);
+  }
   let best: number;
   for (let i = 1; i <= m; i++) {
     cur[0] = i;
     for (let j = 1; j <= n; j++) {
       best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
-      if (prev[j] + 1 < best) { best = prev[j] + 1; }
-      if (cur[j - 1] + 1 < best) { best = cur[j - 1] + 1; }
+      if (prev[j] + 1 < best) {
+        best = prev[j] + 1;
+      }
+      if (cur[j - 1] + 1 < best) {
+        best = cur[j - 1] + 1;
+      }
       cur[j] = best;
     }
     const swap = prev;
@@ -44,8 +51,10 @@ fn distanceRows(a: string, b: string): number {
 }
 
 assert(distanceRows("kitten", "sitting") === 3, "kitten/sitting must be 3");
-assert(distanceRows(makeString(64, SEED_A), makeString(64, SEED_B)) === 36,
-       "seeded 64-character pair must be 36");
+assert(
+  distanceRows(makeString(64, SEED_A), makeString(64, SEED_B)) === 36,
+  "seeded 64-character pair must be 36"
+);
 
 const len = argv.length > 0 ? parseInt(argv[0], 10) : 128;
 const pairs = argv.length > 1 ? parseInt(argv[1], 10) : 32;
@@ -59,7 +68,9 @@ for (let i = 0; i < pairs; i++) {
 
 const __t0 = Date.now();
 let total = 0;
-for (let i = 0; i < pairs; i++) { total += distanceRows(as[i], bs[i]); }
+for (let i = 0; i < pairs; i++) {
+  total += distanceRows(as[i], bs[i]);
+}
 const __ms = Date.now() - __t0;
 
 println("levenshtein-batch len=" + len + " pairs=" + pairs + " total=" + total);

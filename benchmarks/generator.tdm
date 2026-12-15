@@ -1,7 +1,10 @@
 const __t0 = Date.now();
 fn* naturals() {
   let n = 1;
-  while (true) { yield n; n++; }
+  while (true) {
+    yield n;
+    n++;
+  }
 }
 let total = 0;
 let count = 0;

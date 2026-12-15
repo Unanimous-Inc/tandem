@@ -5,14 +5,20 @@ fn add(a: number, b: number): number {
 println("add(2, 3) =", add(2, 3));
 
 // A single-line function is the same thing on one line
-fn double(n: number): number { return n * 2; }
+fn double(n: number): number {
+  return n * 2;
+}
 println("double(21) =", double(21));
 
 // Arrow functions: expression body, or a block body
 const mul = (a: number, b: number): number => a * b;
 const describe = (n: number): string => {
-  if (n < 0) { return "negative"; }
-  if (n === 0) { return "zero"; }
+  if (n < 0) {
+    return "negative";
+  }
+  if (n === 0) {
+    return "zero";
+  }
   return "positive";
 };
 println(mul(6, 7), describe(-1), describe(0), describe(1));
@@ -32,7 +38,9 @@ fn tag(label: string, suffix?: string): string {
 
 fn total(...values: number[]): number {
   let sum = 0;
-  for (const v of values) { sum += v; }
+  for (const v of values) {
+    sum += v;
+  }
   return sum;
 }
 
@@ -41,13 +49,18 @@ println(tag("a"), tag("a", "b"));
 println(total(1, 2, 3), total(...[4, 5, 6]));
 
 // Functions are values
-fn apply(f: fn, value: number): number { return f(value); }
+fn apply(f: fn, value: number): number {
+  return f(value);
+}
 println("apply(double, 5) =", apply(double, 5));
 
 // Closures keep their environment alive
 fn makeCounter(): fn {
   let count = 0;
-  return () => { count++; return count; };
+  return () => {
+    count++;
+    return count;
+  };
 }
 const next = makeCounter();
 println("counter:", next(), next(), next());
