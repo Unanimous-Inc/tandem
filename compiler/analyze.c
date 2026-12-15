@@ -3746,6 +3746,11 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             // the program has no other reason to check for one, the call's
             // result would be read as if the call had succeeded.
             if (info && info->family == FAM_HOST) A->hasThrow = true;
+            int min = method_min_args(callee->as.member.methodId);
+            if (!has_spread && args->len < min)
+                compile_error(e->line, e->col, "%s",
+                              arity_message(str_fmt("'%s'", callee->as.member.prop),
+                                            min, INT_MAX, args->len));
             e->as.call.methodId = callee->as.member.methodId;
             Node *object = callee->as.member.object;
             // Element-preserving mutations are checked against the array's
