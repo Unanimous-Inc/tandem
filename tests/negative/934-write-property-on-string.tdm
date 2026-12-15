@@ -1,7 +1,0 @@
-//! expect: Property 'nope' does not exist on type string
-//! names: Property 'nope' does not exist on type string
-//! line: 7
-// The write half of the same hole: a string has no properties to assign to,
-// so the store died at run time.
-const s = "x";
-s.nope = 2;

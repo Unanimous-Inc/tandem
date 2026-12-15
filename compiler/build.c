@@ -9,10 +9,11 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "guard.c", NULL,
+    "guard.c", "unicode.c", NULL,
 };
 static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmethods.h", "crypto.h",
                                                "unicode_tables.h",
+                                               "unicode_norm_tables.h",
                                                "hpack_tables.h", NULL};
 
 static char *g_runtime_dir = NULL;

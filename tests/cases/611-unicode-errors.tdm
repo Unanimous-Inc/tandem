@@ -1,0 +1,20 @@
+//! stdout: ^unicode-errors ok$
+// The form is one of four names or the call fails, rather than quietly
+// choosing one: a normalization nobody asked for is worse than an error.
+try {
+  unicode.normalize("abc", "NFX");
+  assert(false, "unreachable");
+} catch (e) {
+  assert(e instanceof Error);
+  assert(String(e).includes("NFC, NFD, NFKC or NFKD"), String(e));
+}
+try {
+  unicode.normalize("abc", 5);
+  assert(false, "unreachable");
+} catch (e) {
+  assert(e instanceof Error);
+  assert(String(e).includes("NFKC"), String(e));
+}
+// A missing form is NFC, not an error.
+assert(unicode.normalize("e\u{301}") === "\u{e9}");
+println("unicode-errors ok");

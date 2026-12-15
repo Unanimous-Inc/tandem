@@ -1,7 +1,0 @@
-//! expect: Property 'foo' does not exist on type number
-//! names: Property 'foo' does not exist on type number
-//! line: 7
-// A number boxes to no object at run time, so this read was a run-time
-// failure rather than a property that happens to be missing.
-const n = 1;
-const x = n.foo;

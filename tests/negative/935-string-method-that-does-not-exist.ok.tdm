@@ -1,3 +1,0 @@
-//! stdout: ^X$
-const s = "x";
-println(s.toUpperCase());

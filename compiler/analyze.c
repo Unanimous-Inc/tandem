@@ -290,11 +290,11 @@ static void declare_builtins(Resolver *R, Scope *root) {
     static const char *const HOST_NAMES[] = {"Math", "JSON", "Promise",
                                              "terminal", "base64", "gzip",
                                              "crypto",
-                                             "memory", "log", "net", "http",
-                                             "ws", "h2", "fs", "os", "path",
-                                             "url", "process", "Object", "Array",
-                                             "env", "argv", "Map", "Set",
-                                             "URLSearchParams", NULL};
+                                             "memory", "log", "unicode", "net",
+                                             "http", "ws", "h2", "fs", "os",
+                                             "path", "url", "process", "Object",
+                                             "Array", "env", "argv", "Map",
+                                             "Set", "URLSearchParams", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
         Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
         s->hostName = arena_strdup(HOST_NAMES[i]);
@@ -2484,8 +2484,17 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
         Node *init = analyze_expr(A, st->as.decl.init);
         if (init->kind == N_FN) init->as.fnExpr.fn->boundSym = sym;
         char *what = str_fmt("'%s'", sym->name);
-        if (!st->as.decl.enumTable)
-            init = check(A, init, st->as.decl.ann, what, st->line, st->col);
+        if (!st->as.decl.enumTable) {
+            Node *checked = check(A, init, st->as.decl.ann, what, st->line, st->col);
+            // Checking an expression whose type is still `unknown` decides
+            // nothing, and the node it returns has its type settled: on the
+            // next pass the check is not run again, so an assignment like
+            // `const s: string = c.m()` -- where `c` gains its type later in
+            // the pass -- stayed silently accepted. Keep the plain expression
+            // instead, and let the pass that knows the receiver's type check it
+            // for real.
+            if (!init->t || init->t->k != TY_UNKNOWN) init = checked;
+        }
         st->as.decl.init = init;
         vec_push(sym->writes, init->t ? init->t : T_unknown);
         if (!sym->seedTy && init->t) sym->seedTy = init->t;
@@ -3279,17 +3288,15 @@ static Node *enum_name_lookup(Analyzer *A, Node *value, EnumDecl *decl) {
     return idx;
 }
 
-// A primitive has no properties beyond the ones its own type declares: a
-// number and a boolean box to no object at all, and a string to a value whose
-// only members are its methods and `length`. Reading or writing a name on one
-// is therefore a mistake the checker can see, not a dynamic lookup. `?.` is
-// exempt: an optional access on a primitive evaluates to undefined.
-static void check_primitive_member(Ty *ot, const char *prop, bool optional, int line,
-                                   int col) {
-    if (optional) return;
+// A primitive has a fixed set of members and the method table is the whole of
+// it, so a name that missed is not a dynamic lookup: reading or writing it
+// reaches a number or a string with no such slot. `unknown` and objects without
+// a shape keep the dynamic path, which is what interop needs. `?.` is no
+// exemption: the receiver of `n?.foo` is a number, not null, so the access is
+// attempted and fails at run time exactly as `n.foo` does.
+static void check_primitive_member(Ty *ot, const char *prop, int line, int col) {
     if (ot->k != TY_NUMBER && ot->k != TY_STRING && ot->k != TY_BOOLEAN) return;
-    compile_error(line, col, "Property '%s' does not exist on type %s", prop,
-                  ty_name(ot));
+    compile_error(line, col, "Property '%s' does not exist on %s", prop, ty_name(ot));
 }
 
 static Node *analyze_member(Analyzer *A, Node *e) {
@@ -3512,7 +3519,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         e->t = T_unknown;
         return e;
     }
-    check_primitive_member(ot, prop, e->as.member.optional, e->line, e->col);
+    check_primitive_member(ot, prop, e->line, e->col);
     e->as.member.memberKind = MK_DYNAMIC;
     e->t = T_unknown;
     return e;
@@ -4217,8 +4224,7 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         target->as.member.memberKind = MK_DYNAMIC;
         target->t = ann_to_ty(im->ann);
     } else {
-        check_primitive_member(ot, prop, target->as.member.optional, e->line,
-                               e->col);
+        check_primitive_member(ot, prop, e->line, e->col);
         target->as.member.memberKind = MK_DYNAMIC;
         target->t = T_unknown;
     }

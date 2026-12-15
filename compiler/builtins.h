@@ -69,6 +69,7 @@ enum {
     HOST_STDERR = 41,
     HOST_DNS = 42,
     HOST_LOG = 43,
+    HOST_UNICODE = 45,
 };
 
 // ---- methods -------------------------------------------------------------

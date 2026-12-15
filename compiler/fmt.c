@@ -504,7 +504,11 @@ static void before_token(Fmt *f, const TokenVec *toks, int i) {
 
     // Two words would fuse without a space.
     if (f->pending == BR_NONE && starts_word(t) && !f->prev_unary) {
-        bool hug = f->type_angle > 0;
+        // Inside `<...>` a word hugs the bracket that opened the list, which is
+        // what makes `Box<number>` one token run. Two words in a row are still
+        // two words: a constrained type parameter is `T extends number`, and
+        // hugging there produced `Textendsnumber`, which no longer parsed.
+        bool hug = f->type_angle > 0 && !(prev && starts_word(prev));
         hug = hug || (prev && ((prev->type == TOK_PUNC &&
                               (prev->text[0] == '(' || prev->text[0] == '[' ||
                                prev->text[0] == '.' || prev->text[0] == '?')) ||

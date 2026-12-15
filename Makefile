@@ -55,8 +55,12 @@ test-gc:
 test-pool-tsan:
 	TSAN=1 ./tests/pool-tests.sh
 
+# The examples run; the demos only build. They are the largest programs in the
+# tree and nothing else compiles them, which is how a formatter change that
+# fused a type parameter's words reached main with both demos broken.
 examples: bin/tandem
 	./examples/run-all.sh
+	./demos/build-all.sh
 
 bench: bin/tandem
 	./benchmarks/bench.sh
