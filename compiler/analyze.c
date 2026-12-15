@@ -2381,6 +2381,18 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
         case N_RETURN: {
             FnNode *fn = A->fnStack.len ? A->fnStack.data[A->fnStack.len - 1] : NULL;
             if (st->as.ret.arg) {
+                // A constructor gives back the instance it built and a setter
+                // gives back nothing, so a value returned from either has no
+                // place to go: the program can never read it.
+                if (fn && fn->isCtor)
+                    compile_error(st->line, st->col,
+                                  "Type error: return value of the constructor of class '%s' "
+                                  "is discarded",
+                                  fn->owner ? fn->owner->name : "");
+                if (fn && fn->isSetter)
+                    compile_error(st->line, st->col,
+                                  "Type error: return value of setter '%s' is discarded",
+                                  fn->name);
                 Node *arg = analyze_expr(A, st->as.ret.arg);
                 if (fn && fn->ret) {
                     char *what = str_fmt("return value of %s", fn_label(fn));
