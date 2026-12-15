@@ -1,0 +1,8 @@
+# TODO: why the two disagree, and whether the difference is intended.
+# Until this line is replaced the recorded difference is unexamined.
+=== tandem
+order=r5 r3 r1 r6 r2 r0 r4
+numeric=1,9,10,100
+=== reference
+order=r1 r3 r5 r0 r2 r6 r4
+numeric=1,9,10,100

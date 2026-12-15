@@ -1,0 +1,10 @@
+//! ref: 920-remainder-of-negatives.js
+// JavaScript's % is the remainder with the dividend's sign; Python's is the
+// floored modulus. Tandem claims JavaScript semantics, so node is the
+// reference and the two must agree sign for sign.
+println("7%2=" + (7 % 2));
+println("-7%2=" + (-7 % 2));
+println("7%-2=" + (7 % -2));
+println("-7%-2=" + (-7 % -2));
+println("5.5%2=" + (5.5 % 2));
+println("-5.5%2=" + (-5.5 % 2));

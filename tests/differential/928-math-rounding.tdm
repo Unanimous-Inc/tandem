@@ -1,0 +1,10 @@
+//! ref: 928-math-rounding.js
+// Math.round rounds half towards +Infinity, not away from zero, so -0.5 gives
+// -0 and -1.5 gives -1.
+println("round-neg-half=" + Math.round(-0.5));
+println("round-neg-1.5=" + Math.round(-1.5));
+println("round-2.5=" + Math.round(2.5));
+println("floor-neg=" + Math.floor(-1.2));
+println("ceil-neg=" + Math.ceil(-1.2));
+println("trunc-neg=" + Math.trunc(-1.7));
+println("abs-negzero=" + Math.abs(-0));

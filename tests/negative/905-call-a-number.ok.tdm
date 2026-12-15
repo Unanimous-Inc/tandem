@@ -1,0 +1,4 @@
+//! stdout: ^1$
+const n = 1;
+fn n2(x: number): number { return x; }
+println(n2(n));

@@ -1,0 +1,4 @@
+//! stdout: ^3$
+const a: number[] = [1, 2];
+a.push(3);
+println(a.length);

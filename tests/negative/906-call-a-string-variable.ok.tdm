@@ -1,0 +1,4 @@
+//! stdout: ^xy$
+let s: string = "x";
+fn join2(a: string): string { return a + "y"; }
+println(join2(s));

@@ -1,0 +1,8 @@
+//! ref: 927-number-to-string.js
+println("whole=" + 100.0);
+println("big=" + 1e300);
+println("exactint=" + 9007199254740991);
+println("past=" + 9007199254740993);
+println("tofixed=" + (1.005).toFixed(2));
+println("tofixed0=" + (2.5).toFixed(0));
+println("tostring=" + (1234.5).toString());

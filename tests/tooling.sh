@@ -865,6 +865,76 @@ TDM
     fi
 fi
 
+# -------------------------------------------------------------- case count
+#
+# The number of programs under tests/cases is quoted in README.md and
+# MANIFESTO.md, and four crews add cases to this repo, so the quoted number
+# drifts low every time somebody forgets it. The tree is the authority here:
+# this counts `tests/cases/*.tdm` and holds every "N cases" claim in those two
+# documents to that count, naming each place to edit rather than the first.
+#
+# The count is top-level `tests/cases/*.tdm` only, never recursive: the helpers
+# under `tests/cases/lib/` are support files, not cases, which is also how the
+# MANIFESTO describes them. A recursive glob would pin the wrong number and make
+# the first new helper look like a regression.
+#
+# The tree count is used and not the number `tests/run.sh` prints at the end,
+# because run.sh runs the same glob -- the two are equal by construction. If
+# they ever differ, that is a bug in the runner, not something to encode here.
+#
+# Both prose ("383 cases") and the summary table (`| Test cases | 383 |`) are
+# checked, because the table is the one a reader trusts and the one a script
+# cannot see.
+if wanted case-count; then
+    cases=$(cd "$root" && ls tests/cases/*.tdm 2>/dev/null | wc -l)
+    if [ "$cases" -eq 0 ]; then
+        bad case-count "found no .tdm files under tests/cases"
+    else
+        low=""
+        high=""
+        for doc in README.md MANIFESTO.md; do
+            [ -f "$root/$doc" ] || continue
+            hits=$(awk '
+                {
+                    if (match($0, /[0-9]+ (test )?cases/)) {
+                        s = substr($0, RSTART, RLENGTH)
+                        sub(/ (test )?cases/, "", s)
+                        printf "%d:%s\n", NR, s
+                        next
+                    }
+                    if ($0 ~ /Test cases/) {
+                        n = split($0, cell, "|")
+                        for (i = 1; i <= n; i++) {
+                            gsub(/[^0-9]/, "", cell[i])
+                            if (cell[i] != "") {
+                                printf "%d:%s\n", NR, cell[i]
+                                break
+                            }
+                        }
+                    }
+                }' "$root/$doc")
+            while IFS= read -r hit; do
+                [ -n "$hit" ] || continue
+                line=${hit%%:*}
+                claimed=${hit#*:}
+                if [ "$claimed" -lt "$cases" ]; then
+                    low="$low $doc:$line says $claimed;"
+                elif [ "$claimed" -gt "$cases" ]; then
+                    high="$high $doc:$line says $claimed;"
+                fi
+            done <<<"$hits"
+        done
+        if [ -n "$low" ] || [ -n "$high" ]; then
+            msg="tests/cases holds $cases programs."
+            [ -n "$low" ] && msg="$msg Cases were added without bumping the count:$low"
+            [ -n "$high" ] && msg="$msg Cases were removed without lowering the count:$high"
+            bad case-count "$msg update each of those places to $cases"
+        else
+            ok "case-count ($cases cases)"
+        fi
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'

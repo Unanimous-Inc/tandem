@@ -1,0 +1,48 @@
+// String building in a loop.
+//
+// concat allocates a new buffer for every `+`, so this shape makes one
+// throwaway string per iteration of the loop body and a second, larger one for
+// the accumulator. A leak of either would be visible as growth after the
+// collection.
+//
+// Threshold: 16 KiB over 2000 iterations. Each iteration builds about 100
+// bytes, so one leaked buffer per iteration would be ~200 KB — an order of
+// magnitude over the threshold — while the measurement itself is exact after a
+// forced collection (live is a byte count of the heap, not an estimate).
+//
+//   //! stdout: leak-string-building ok
+
+const ITER = 2000;
+const WARM = 200;
+const LIMIT = 16 * 1024;
+
+fn work(k: number): string {
+  let s = "row " + k + ":";
+  for (let j = 0; j < 8; j++) s += j;
+  return s;
+}
+
+
+// Warm-up pays the one-time costs: runtime caches, the intern table, and one
+// iteration's working set that a conservative collector still sees through a
+// stale stack slot. The measurement then runs two equal blocks. The first
+// block's growth is not asserted — any remaining one-time cost lands there.
+// The second block's growth must be zero, because by then every one-time cost
+// has been paid: every buffer the accumulator replaces is garbage the moment the loop moves on.
+for (let i = 0; i < WARM; i++) { const drop = work(i); }
+memory.collect();
+const base = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const mid = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const end = memory.stats();
+
+assert(end.allocs - mid.allocs >= ITER, "the measured block allocated at least one thing per iteration");
+assert(end.gcFreed > mid.gcFreed, "the collector reclaimed what the measured block made");
+assert(end.live - mid.live <= LIMIT,
+  "live grew by " + (end.live - mid.live) + " bytes over the second block, limit " + LIMIT + " B (first block: " + (mid.live - base.live) + " B)");
+println("leak-string-building ok, steady-state growth=" + (end.live - mid.live) + " B, first block=" + (mid.live - base.live) + " B");

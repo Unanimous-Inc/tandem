@@ -1,0 +1,6 @@
+//! expect: Type error: cannot compare number with string
+//! names: cannot compare number with string
+//! line: 6
+const a = 1;
+const b = "x";
+if (a < b) { println("less"); }

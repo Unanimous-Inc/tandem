@@ -1,0 +1,4 @@
+//! stdout: ^4$
+const nope = 3;
+let a = nope + 1;
+println(a);
