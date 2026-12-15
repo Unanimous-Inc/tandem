@@ -578,10 +578,13 @@ Value tandem_promise_race_pair(Value a, Value b) {
 
 // ---- timers -------------------------------------------------------------
 
-// A timer waits on one of two things. `delay` parks a promise; `setTimeout`
-// and `setInterval` hold a callback to run on the scheduler's stack when the
-// timer is due. One heap serves both, so the loop has one clock and one exit
-// test.
+// A timer comes due to do one of three things. `delay` resolves a parked
+// promise; `setTimeout` and `setInterval` hold a callback value to run on the
+// scheduler's stack; a `tick` calls back into C, which is what a polling
+// watcher needs: it re-arms itself instead of completing, and it is
+// `keepalive = false` so that a watcher alone does not hold the program open
+// (see tandem_run). One heap serves all three, so the loop has one clock and
+// one exit test.
 typedef struct {
     double deadline;
     double interval;   // 0 for a one-shot timer
@@ -589,11 +592,16 @@ typedef struct {
     Value fn;          // V_UNDEF for a `delay` timer
     Value args;        // V_UNDEF, or an array of callback arguments
     Promise *promise;  // NULL for a callback timer
+    void (*tick)(void *);
+    void *data;
+    bool keepalive;
 } Timer;
 
 static Timer *timers = NULL;
 static size_t timer_count = 0, timer_cap = 0;
 static long next_timer_id = 1;
+// How many of the timers would keep the program running on their own.
+static size_t timer_keepalive = 0;
 
 static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
                         Value self);
@@ -622,6 +630,7 @@ static void timer_push(Timer t) {
         timer_cap = timer_cap ? timer_cap * 2 : 16;
         timers = (Timer *)realloc(timers, timer_cap * sizeof(Timer));
     }
+    if (t.keepalive) timer_keepalive++;
     size_t i = timer_count++;
     timers[i] = t;
     while (i > 0) {
@@ -636,6 +645,7 @@ static void timer_push(Timer t) {
 
 static Timer timer_pop(void) {
     Timer top = timers[0];
+    if (top.keepalive) timer_keepalive--;
     timers[0] = timers[--timer_count];
     timer_sift_down(0);
     return top;
@@ -648,6 +658,8 @@ static void timer_cancel(long id) {
     for (size_t i = 0; i < timer_count; i++)
         if (timers[i].id != id) timers[j++] = timers[i];
     if (j == timer_count) return;
+    for (size_t i = j; i < timer_count; i++)
+        if (timers[i].keepalive) timer_keepalive--;
     timer_count = j;
     for (size_t i = timer_count / 2; i-- > 0;) timer_sift_down(i);
 }
@@ -661,6 +673,9 @@ Value tandem_promise_delay(double ms) {
     t.fn = V_UNDEF;
     t.args = V_UNDEF;
     t.promise = (Promise *)to_ptr(pv);
+    t.tick = NULL;
+    t.data = NULL;
+    t.keepalive = true;
     timer_push(t);
     return pv;
 }
@@ -710,12 +725,33 @@ Value tandem_timer_schedule(Value fn, double ms, Value args, bool repeat) {
     t.fn = fn;
     t.args = args;
     t.promise = NULL;
+    t.tick = NULL;
+    t.data = NULL;
+    t.keepalive = true;
     timer_push(t);
     return from_double((double)t.id);
 }
 
 void tandem_timer_clear(double id) {
     if (id >= 1) timer_cancel((long)id);
+}
+
+// A timer that calls `tick(data)` when it comes due and does not complete. The
+// caller re-arms it from inside the tick. With `keepalive` false it keeps the
+// program running long enough to fire only while something else is pending, so
+// a watcher alone does not hold the process open.
+void tandem_timer_tick(double ms, void (*tick)(void *), void *data, bool keepalive) {
+    Timer t;
+    t.deadline = now_ms() + (ms < 0 ? 0 : ms);
+    t.interval = 0;
+    t.id = 0;
+    t.fn = V_UNDEF;
+    t.args = V_UNDEF;
+    t.promise = NULL;
+    t.tick = tick;
+    t.data = data;
+    t.keepalive = keepalive;
+    timer_push(t);
 }
 
 // ---- descriptor waits ---------------------------------------------------
@@ -1177,6 +1213,10 @@ static void fire_timers(void) {
     double now = now_ms();
     while (timer_count > 0 && timers[0].deadline <= now) {
         Timer t = timer_pop();
+        if (t.tick) {
+            t.tick(t.data);
+            continue;
+        }
         if (t.promise) {
             tandem_promise_resolve(ptr_value(t.promise), V_UNDEF);
             continue;
@@ -1290,7 +1330,9 @@ void tandem_run(void) {
             resume_from_scheduler(c);
             continue;
         }
-        if (timer_count > 0 || fd_waiters || tandem_pool_pending()) {
+        // Timers that only poll something else do not keep the program alive:
+        // with nothing left to wait for, the loop ends and they are dropped.
+        if (timer_keepalive > 0 || fd_waiters || tandem_pool_pending()) {
             poll_waiters();
             continue;
         }

@@ -1,0 +1,20 @@
+//! stdout: ^watchfile unwatch ok$
+// `fs.unwatchFile` stops the polling: a change after it calls nothing back.
+const path = "/tmp/tandem-watch-871.txt";
+fs.writeFile(path, "a");
+
+let hits = 0;
+fs.watchFile(path, () => {
+  hits = hits + 1;
+}, 20);
+await delay(60);
+
+fs.unwatchFile(path);
+fs.writeFile(path, "bb");
+await delay(150);
+assert(hits === 0);
+
+// Unwatching a path nobody watches is not an error.
+fs.unwatchFile("/tmp/tandem-watch-871-not-watched.txt");
+fs.unlink(path);
+println("watchfile unwatch ok");

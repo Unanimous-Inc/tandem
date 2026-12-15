@@ -201,6 +201,43 @@ for (let i = 0; i < 100; i++) {
 fs.watchClose(w);
 ```
 
+`fs.watchFile(path, callback, interval?)` is the portable half: it re-stats the
+path every `interval` milliseconds (1000 by default) and calls back only when
+something about the file changed -- its identity (`dev`/`ino`, so a file
+replaced by a rename counts), its `size`, or its modification time. It returns
+`undefined`.
+
+The callback receives the stat object the poll just read, the same shape
+`fs.stat` returns, or `undefined` when the file is not there:
+
+```tandem
+fs.watchFile("conf.tdm", (s) => {
+  if (s === undefined) { println("conf.tdm is gone"); return; }
+  println("conf.tdm changed, " + String(s.size) + " bytes");
+}, 500);
+// later, when the program is done watching:
+fs.unwatchFile("conf.tdm");
+```
+
+A file that disappears is a change, and so is one that comes back after being
+deleted: the callback sees `undefined` and then a stat again. A path that has
+not changed calls back for nothing. `fs.unwatchFile(path)` stops the polling
+(and a path nobody watches is not an error); watching the same path twice
+replaces the earlier entry, as in Node, so there is one entry per path.
+
+Two rules follow from how the poll runs. It is a timer on the coroutine
+scheduler rather than a thread, so the callback is called from the scheduler's
+own pass and cannot `await`; a callback that needs to wait can start a
+coroutine. And a watcher is **not** a reason for the program to keep running:
+with nothing else pending (no other `delay`, socket, worker job or runnable
+coroutine) the program ends at its last statement, so polls happen only while
+something else holds the loop open -- a server, a socket, or a `while` loop
+with `await delay(...)`. A program whose whole purpose is to watch has to keep
+itself alive that way.
+
+An exception raised inside the callback has no `try` around it, so it ends the
+program the way an uncaught exception does.
+
 ## Constants
 
 `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`,
@@ -266,5 +303,7 @@ Callback-style overloads (`fs.readFile(path, cb)`) are not provided.
   and the process's own user/permissions boundary for isolation.
 
 Not implemented: Node's `FSWatcher`/`Dir`/`FileHandle` objects, streams
-(`createReadStream`/`createWriteStream`), callback-style overloads,
-`watchFile` polling, brace expansion in `glob`, and `openAsBlob`.
+(`createReadStream`/`createWriteStream`), callback-style overloads, brace
+expansion in `glob`, and `openAsBlob`. `fs.watchFile` is the polling watcher
+above; Node's `{ persistent, interval }` options object is not taken -- the
+interval is the third argument.

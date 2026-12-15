@@ -231,6 +231,9 @@
     /* scanning reads 281..282: a second fs block, because 164..254 is full */ \
     X(M_FS_SCAN_LOAD, 281) \
     X(M_FS_SCAN_RELEASE, 282) \
+    /* the polling watcher 283..284, in the same second fs block */ \
+    X(M_FS_WATCH_FILE, 283) \
+    X(M_FS_UNWATCH_FILE, 284) \
     /* regexp methods 255..261 */ \
     X(M_REGEX_TEST, 255) \
     X(M_REGEX_EXEC, 256) \
@@ -550,6 +553,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_H2_MAX 163
 #define M_FS_MIN 164
 #define M_FS_MAX 254
+#define M_FS2_MIN 281
+#define M_FS2_MAX 284
 #define M_REGEX_MIN 255
 #define M_REGEX_MAX 261
 #define M_STR3_MIN 262

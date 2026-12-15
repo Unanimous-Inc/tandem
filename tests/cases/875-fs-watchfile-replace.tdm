@@ -1,0 +1,24 @@
+//! stdout: ^watchfile replace ok$
+// A second watcher for the same path replaces the first, the way it does in
+// Node: one entry per path, not a list.
+const path = "/tmp/tandem-watch-875.txt";
+fs.writeFile(path, "a");
+
+let first = 0;
+let second = 0;
+fs.watchFile(path, () => {
+  first = first + 1;
+}, 20);
+fs.watchFile(path, () => {
+  second = second + 1;
+}, 20);
+await delay(60);
+
+fs.writeFile(path, "bb");
+await delay(150);
+assert(first === 0);
+assert(second === 1);
+
+fs.unwatchFile(path);
+fs.unlink(path);
+println("watchfile replace ok");
