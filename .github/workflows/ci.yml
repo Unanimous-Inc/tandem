@@ -1,11 +1,16 @@
 name: CI
 
 on:
+  # `README.md` and `MANIFESTO.md` are not ignored although they are markdown:
+  # they carry the documented case count, which the suite checks against
+  # `tests/cases`, and a count repair is a commit that touches nothing else. With
+  # `**/*.md` in this list such a repair started no run, so a red case-count on
+  # main could not be cleared by the commit that fixes it.
   push:
     branches: [main]
-    paths-ignore: ['**/*.md', 'docs/**', '.github/ISSUE_TEMPLATE/**', 'LICENSE']
+    paths-ignore: ['docs/**', '.github/ISSUE_TEMPLATE/**', 'LICENSE']
   pull_request:
-    paths-ignore: ['**/*.md', 'docs/**', '.github/ISSUE_TEMPLATE/**', 'LICENSE']
+    paths-ignore: ['docs/**', '.github/ISSUE_TEMPLATE/**', 'LICENSE']
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
