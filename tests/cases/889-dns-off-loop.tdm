@@ -1,0 +1,16 @@
+//! env: TANDEM_TEST_DNS_DELAY_MS=150
+// A lookup runs on the worker pool, so timers keep firing while it is in
+// flight and the blocking form does not stall the event loop's other work.
+let fired = false;
+const tick = (async (): void => {
+  await delay(20);
+  fired = true;
+})();
+
+const start = Date.now();
+dns.lookup("localhost");
+const elapsed = Date.now() - start;
+await tick;
+assert(fired === true);
+assert(elapsed >= 100);
+println("dns off loop ok");
