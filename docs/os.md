@@ -127,6 +127,16 @@ handler replaces the default action (so `SIGINT` no longer ends the program
 unless the handler does). A registered handler does not keep the program
 alive by itself.
 
+**The mask is inherited, and a blocked signal is not delivered.** A signal mask
+belongs to the process (per thread), inherited from whatever launched the
+program, and `os.onSignal` does not change it: a supervisor that blocks the USR
+signals produces a program that cannot receive them however many handlers it
+installs. `os.raise` and `os.kill` on a blocked signal leave it *pending* rather
+than running the handler — `os.pendingSignals()` is how to see that, and
+`os.sigprocmask("unblock", [sig])` is how to lift it. A test that raises a
+signal and waits for a handler is therefore testing the launcher's mask as much
+as the runtime, and has to start from a mask it chose.
+
 `SIGSEGV` and `SIGBUS` are the exception to "installing a handler replaces the
 default action". The runtime handles both itself to report a stack overflow, and
 that action stays installed for the whole life of the program; `os.onSignal` on
