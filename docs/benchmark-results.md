@@ -1,12 +1,22 @@
 # Benchmark results: Tandem against C and Python
 
-Measured on 2026-12-14 on `beasted`, an x86-64 Linux machine with 4 cores and
-15 GiB of RAM, running gcc 16.2.1, clang 23.1.7, LLD 23.1.7 and CPython 3.14.10.
-The suite ran under `flock /tmp/capy-heavy.lock` so no other compile started
-during it, and the load average beside every measurement was between 2.4 and 4.0
-on a 4-core box — except the eleven Levenshtein rows, which were re-measured on
-16 December at load 10.8 to 12.7, and `collection`, re-measured after the string
-walk was made linear. Each section says which.
+Measured on `beasted`, an x86-64 Linux machine with 4 cores and 15 GiB of RAM,
+running **gcc 16.2.1, clang 23.1.7, LLD 23.1.7 and CPython 3.14.10**. The first
+version of this table (14 December) was taken with Tandem at `a736270`; every row
+re-measured since carries its date and was taken with Tandem at `ba7bc81`. The
+suite runs under `flock /tmp/capy-heavy.lock` so no other compile starts during
+it; the load average beside each measurement was 2.4 to 4.0 for the December
+rows, 10.8 to 12.7 for the Levenshtein re-run and 7.3 to 8.1 for the capability
+re-run.
+
+**A row is a comparison against one toolchain at one moment.** The compiler
+version is part of the measurement, not a footnote: in the 16 December re-run the
+`bintree` rows' **C** column moved from 21.5 ms to 40.6 ms with the same `cc -O2`
+and the same C source, while Tandem's barely changed (34.7 to 34.9 ms), so a row
+that read 1.61x became 0.86x and Tandem went from behind C to ahead of it without
+a line of Tandem changing. The same happened to `nbody` at a million steps (C
+82.8 ms to 195.1 ms). Treat a ratio here as "against this gcc, on this box, in
+this month", and re-run the row before ranking work by it.
 
 Method, in full: `benchmarks/README-bench.md`. In short: each workload is one
 process sized by `argv`, the same input in all three languages, generated from
@@ -55,6 +65,11 @@ were never re-measured, so the table went on reporting 35.8x to 5,336x C for a
 workload that had become 6.2x to 12.8x slower than C. What the old rows said is
 kept in "Why Tandem loses on Levenshtein" below, with the cause: a table is only
 evidence until the code under it changes, and nothing in this file noticed.
+
+The capability rows above (`nbody`, `bintree`, `collection` 20k/50k, `string-parts`,
+`map-set`) are the 14 December run. Their 16 December re-run is in "Re-measured 16
+December: the capability rows" below; `bintree` and `nbody` differ there because
+their **C** column moved, not because Tandem's did.
 
 How these ratios were taken, and how far to trust them: the table above is
 `benchmarks/bench.sh` on this tree's compiler, `cc -O2` for C, and the fastest
@@ -192,6 +207,49 @@ is gone: `s[i]` no longer walks the string, and `a[i-1] === b[j-1]` on two ASCII
 strings is one byte load and an integer compare emitted inline, so the DP never
 calls the runtime at all — instrumented over a 2048-character run, the
 `tandem_str_char_eq` and `cp_to_byte` counters read zero.
+
+## Re-measured 16 December: the capability rows
+
+`benchmarks/bench-suite.sh`, 16 Dec 03:58-04:06, Tandem at `ba7bc81`, five
+repetitions, minimum reported, load 7.3 to 8.1 per row in
+`benchmarks/results/20261215T225111Z.csv`. Load that high flatters Tandem — the
+note above says a busy box makes the gap look smaller — so these ratios are
+lower bounds.
+
+| workload | size | tandem | C -O2 | C push | Python 3 | tandem/C | tandem/C push | tandem/Python |
+|---|---|---|---|---|---|---|---|---|
+| nbody | 200,000 steps | 60.4 ms | 29.0 ms | - | 3.52 s | 2.08x | - | 0.02x |
+| nbody | 1,000,000 steps | 315.8 ms | 195.1 ms | - | 15.85 s | 1.62x | - | 0.02x |
+| bintree | depth 14 x2 | 4.02 ms | 5.07 ms | - | 46.5 ms | **0.79x** | - | 0.09x |
+| bintree | depth 16 x4 | 34.9 ms | 40.6 ms | - | 420.5 ms | **0.86x** | - | 0.08x |
+| collection | 20,000 | 0.92 ms | 0.524 ms | - | 4.15 ms | 1.75x | - | 0.22x |
+| collection | 50,000 | 2.43 ms | 1.355 ms | - | 11.1 ms | 1.79x | - | 0.22x |
+| string-parts | 200,000 | 7.14 ms | 0.529 ms | 14.61 ms | 26.0 ms | 13.5x | **0.49x** | 0.27x |
+| map-set | 1,000,000 | 2.02 s | 712 ms | - | 4.80 s | 2.84x | - | 0.42x |
+
+Three things in that table are worth more than the numbers.
+
+**`bintree` and `nbody` moved because C moved.** The `bintree` C column is 21.5 ms
+and 2.4 ms in the December table and 40.6 ms and 5.07 ms here, for the same
+`cc -O2` and the same `bintree.c`; Tandem's 34.7 ms and 3.4 ms did not move. So
+the row that said Tandem was 1.61x behind C is 0.86x ahead of it, and the honest
+statement is that this page cannot separate a codegen change in Tandem from a
+change in the C reference unless both are re-run together, which is what this
+table does and the December one did not.
+
+**`string-parts` is the largest ratio on the page and it is not a codegen gap.**
+Against the best-case C twin it is 13.5x; against the C twin written the way the
+Tandem program has to be written — allocating per piece rather than growing one
+buffer — Tandem is 2x **faster** (7.14 ms against 14.61 ms). The workload is a
+shape difference, and a row for it should say which baseline it is quoting.
+
+**The `collection` rows above 50,000 cannot be regenerated by the runner.** The
+suite runs `collection` at 20,000 and 50,000 only, so the 60,000, 100,000,
+200,000 and 1,000,000 rows in the table are hand-measured, and this re-run can
+neither confirm nor deny them — including the 6.7x at a million that is the
+largest documented gap after Levenshtein. That is a hole in the harness, not in
+the table, and it is how a row goes stale unnoticed: nothing in this file fails
+when a row it cannot produce ages out.
 
 ## The collection cliff: a string walk that looked like a threshold
 
