@@ -1,0 +1,70 @@
+// Allocation sizes across the free-list class boundaries. The size class is a
+// bit-scan now instead of a shift loop, and a wrong class would hand out a block
+// that is too small -- so this allocates at every size around each power of two,
+// keeps some alive while it frees others, and checks that every byte came back
+// intact.
+//
+//   //! stdout: alloc-classes ok
+
+// A string of a given length with a deterministic body, so a truncated block
+// shows up as a wrong length or a wrong character.
+fn fill(n: number): string {
+  let out = "";
+  for (let i = 0; i < n; i++) {
+    out += String.fromCharCode(97 + (i % 26));
+  }
+  return out;
+}
+
+fn check(s: string, n: number): void {
+  if (s.length !== n) {
+    println("wrong length: " + s.length + " wanted " + n);
+    throw new Error("length");
+  }
+  for (let i = 0; i < n; i++) {
+    const c = s.charCodeAt(i);
+    if (c !== 97 + (i % 26)) {
+      println("wrong byte at " + i + " for length " + n);
+      throw new Error("content");
+    }
+  }
+}
+
+// Every size from 1 to 96 sits on or beside a class edge (16, 32, 64).
+const kept: string[] = [];
+const sizes: number[] = [];
+for (let n = 1; n <= 96; n++) {
+  const s = fill(n);
+  check(s, n);
+  kept.push(s);
+  sizes.push(n);
+}
+
+// Free a strided half of the same sizes, then allocate again so the free lists
+// are reused across classes while the kept strings stay live.
+for (let n = 2; n <= 96; n += 3) {
+  const s = fill(n + 8);
+  check(s, n + 8);
+}
+
+// The kept strings must be intact after all that churn: a reused block that was
+// too small would have overwritten one of them.
+for (let i = 0; i < kept.length; i++) {
+  check(kept[i], sizes[i]);
+}
+
+// Arrays and objects take the same allocator with different sizes.
+const rows: number[][] = [];
+for (let n = 1; n <= 40; n++) {
+  const row: number[] = [];
+  for (let i = 0; i < n; i++) row.push(i * 3);
+  rows.push(row);
+}
+let sum = 0;
+for (let i = 0; i < rows.length; i++) {
+  if (rows[i].length !== i + 1) throw new Error("row length");
+  for (let j = 0; j < rows[i].length; j++) sum += rows[i][j];
+}
+assert(sum === 31980, "the rows survived the churn");
+
+println("alloc-classes ok");

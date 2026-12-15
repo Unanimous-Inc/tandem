@@ -1,8 +1,9 @@
 //! stdout: ^watchfile alone ok$
 // A watcher on its own is not a reason to keep running. This program registers
 // one and ends, so the watcher never fires and "watcher fired" is not printed.
-// If the timer ever becomes keepalive again, this case hangs instead of
-// failing, which is the property being tested.
+// If the timer ever becomes keepalive again, this case does not finish: the
+// runner's watchdog stops it at TANDEM_TEST_TIMEOUT and reports `exit status
+// 124`, so the property shows up as a failure rather than a suite that hangs.
 const path = "/tmp/tandem-watch-873.txt";
 fs.writeFile(path, "x");
 fs.watchFile(path, () => {

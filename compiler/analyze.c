@@ -3700,6 +3700,45 @@ static void check_value_call(Analyzer *A, Ty *ft, NodeVec *args, bool has_spread
     }
 }
 
+// Does an argument of static type `t` fit one letter of a method signature?
+// The letters come from what the runtime actually accepts (`arg_str`,
+// `arg_bytes`), so a mismatch here is a call that cannot work.
+static bool sig_accepts(Ty *t, char kind) {
+    if (!t) return true;
+    if (t->k == TY_UNKNOWN || t->k == TY_PARAM || t->k == TY_NEVER) return true;
+    if (t->k == TY_UNION) {
+        for (int i = 0; i < t->noptions; i++)
+            if (sig_accepts(t->options[i], kind)) return true;
+        return false;
+    }
+    switch (kind) {
+        case 's': return t->k == TY_STRING;
+        case 'n': return t->k == TY_NUMBER || t->k == TY_ENUM;
+        case 'b': return t->k == TY_BOOLEAN;
+        case 'a': return t->k == TY_ARRAY || t->k == TY_TUPLE;
+        case 'o':
+            return t->k == TY_OBJECT || t->k == TY_CLASS || t->k == TY_INTERFACE;
+        case 'f': return t->k == TY_FN;
+        case 'd': return t->k == TY_STRING || t->k == TY_ARRAY || t->k == TY_TUPLE;
+        case 'p': return t->k == TY_STRING || t->k == TY_NUMBER;
+        default: return true;
+    }
+}
+
+static const char *sig_expects(char kind) {
+    switch (kind) {
+        case 's': return "a string";
+        case 'n': return "a number";
+        case 'b': return "a boolean";
+        case 'a': return "an array";
+        case 'o': return "an object";
+        case 'f': return "a function";
+        case 'd': return "a string or an array of bytes";
+        case 'p': return "a path or a descriptor";
+        default: return "a value";
+    }
+}
+
 // What to call a value that is being called, in a diagnostic.
 static char *callee_label(Node *callee) {
     if (callee->kind == N_NAME && callee->as.name.sym)
@@ -3916,11 +3955,23 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             // the program has no other reason to check for one, the call's
             // result would be read as if the call had succeeded.
             if (info && info->family == FAM_HOST) A->hasThrow = true;
-            int min = method_min_args(callee->as.member.methodId);
-            if (!has_spread && args->len < min)
-                compile_error(e->line, e->col, "%s",
-                              arity_message(str_fmt("'%s'", callee->as.member.prop),
-                                            min, INT_MAX, args->len));
+            const MethodArity *arity = method_arity(callee->as.member.methodId);
+            if (arity && !has_spread) {
+                if (args->len < arity->min || args->len > arity->max)
+                    compile_error(e->line, e->col, "%s",
+                                  arity_message(str_fmt("'%s'", callee->as.member.prop),
+                                                arity->min, arity->max, args->len));
+                for (int i = 0; arity->sig && arity->sig[i] && i < args->len; i++) {
+                    Node *arg = args->data[i];
+                    if (arg->kind == N_SPREAD) break;
+                    Ty *at = arg->t ? arg->t : T_unknown;
+                    if (sig_accepts(at, arity->sig[i])) continue;
+                    compile_error(arg->line, arg->col,
+                                  "argument %d of '%s' expects %s but got %s", i + 1,
+                                  callee->as.member.prop, sig_expects(arity->sig[i]),
+                                  ty_name(at));
+                }
+            }
             e->as.call.methodId = callee->as.member.methodId;
             Node *object = callee->as.member.object;
             // Element-preserving mutations are checked against the array's
