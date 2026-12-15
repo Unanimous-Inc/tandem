@@ -106,6 +106,20 @@ struct Ty {
     TypeParam *tp;
     Ty **targs;
     int ntargs;
+    // TY_FN: the annotations the parameters were declared with, and the count
+    // of arguments the type accepts. Carrying the annotations is what lets a
+    // call through a value check its arguments exactly as a direct call does,
+    // run-time check included. `maxArgs == INT_MAX` with `minArgs == 0` means
+    // the signature is not known (`typeof x === "function"`, a host method)
+    // and nothing is checked.
+    TypeAnn **paramAnns;
+    int minArgs;
+    int maxArgs;
+    // TY_OBJECT built by `new Map<K, V>()`: the annotations its methods check
+    // their arguments against. A bare `new Map()` leaves both NULL and every
+    // member stays dynamic.
+    TypeAnn *mapKeyAnn;
+    TypeAnn *mapValAnn;
 };
 
 extern Ty *T_unknown;
@@ -123,6 +137,7 @@ Ty *ty_array(Ty *elem);
 Ty *ty_tuple(Ty **elems, int n);
 Ty *ty_promise(Ty *of);
 Ty *ty_fn(Ty **params, int nparams, Ty *ret, bool gen, bool async);
+Ty *ty_map(TypeAnn *key, TypeAnn *val);
 Ty *ty_union(Ty **options, int n);
 Ty *ty_class(ClassDecl *cls);
 Ty *ty_interface(IfaceDecl *iface);
