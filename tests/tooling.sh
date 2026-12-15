@@ -1181,17 +1181,21 @@ fi
 # at all, and a name that really is unknown still exits 2 rather than running a
 # zero-check tally that reads like a pass.
 if wanted case-count-flags; then
-    if out=$("$here/tooling.sh" --check-case-count 2>&1); then
-        case "$out" in
-            *"no check group matches"*)
-                bad case-count-flags "--check-case-count answered with the guard's message: $out"
-                ;;
-            *)
-                ok "case-count-flags (--check-case-count answers instead of the guard)"
-                ;;
-        esac
+    # Exit 0 and exit 1 are both answers from a working flag: 1 is "the
+    # documents disagree with the tree", which is the count gate's business, not
+    # this group's. Accepting only exit 0 made this a second copy of that gate
+    # and had it fail on drift it does not own -- main at b77c275, where the
+    # documents were stale for a reason that had nothing to do with dispatch.
+    "$here/tooling.sh" --check-case-count >"$work/count-check.out" 2>&1
+    rc=$?
+    if grep -q 'no check group matches' "$work/count-check.out"; then
+        bad case-count-flags "--check-case-count answered with the guard's message: $(tr '\n' ' ' <"$work/count-check.out")"
+    elif [ "$rc" != 0 ] && [ "$rc" != 1 ]; then
+        bad case-count-flags "--check-case-count exited $rc: neither 0 (agrees) nor 1 (disagrees)"
+    elif ! grep -q 'case-count: ' "$work/count-check.out"; then
+        bad case-count-flags "--check-case-count printed no count line: $(tr '\n' ' ' <"$work/count-check.out")"
     else
-        bad case-count-flags "--check-case-count exited nonzero on a tree whose count agrees: $out"
+        ok "case-count-flags (--check-case-count answers instead of the guard)"
     fi
 
     "$here/tooling.sh" --not-a-group >"$work/guard.err" 2>&1
