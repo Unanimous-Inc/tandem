@@ -12,7 +12,7 @@
 //
 // The -g build emits the runtime as IR a second time, in its own cache
 // directory, so this is the slowest case in the suite from a cold cache -- over
-two minutes on a loaded runner, which is why it asks for a longer watchdog than
+// two minutes on a loaded runner, which is why it asks for a longer watchdog than
 // the runner's default.
 
 const dir = os.tmpdir();
