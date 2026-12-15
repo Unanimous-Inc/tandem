@@ -35,23 +35,29 @@ static int is_sentinel(const char *name) {
     return 0;
 }
 
-// How many rows TANDEM_HOST_TAG_LIST holds. Adding a host object bumps this
-// number and its row in the same commit. Deleting a row and its macro together
-// leaves every remaining check happy — there is no row left to assert against —
-// so the count is the only thing that notices the list got shorter.
-#define HOST_TAG_COUNT 28
+// The floor: the host tag list may not get shorter than this. A floor rather
+// than an exact count, because an exact count has to be bumped by every PR that
+// adds a host, and that is a line two concurrent namespaces both edit.
+//
+// What the floor does and does not catch: while the list holds exactly this
+// many rows, it catches a row and its macro removed together, since nothing
+// else would notice. Once the list has grown past it, it no longer does — so
+// the guarantee moved to `tests/hostids.txt`, the checked-in manifest of every
+// name and value that this file's `--print` mode produces and the `ids` tooling
+// check compares. A pair that disappears or changes fails there, and that is
+// the check which actually holds "no id moves".
+#define HOST_TAG_MIN 28
 
 // Tags are named HOST_*, and two of them sharing a number is the bug this
 // whole file exists for. The list is small and ordered, so the O(n^2) walk the
 // method ids use is fine here too.
 static int check_host_tags(void) {
     int problems = 0;
-    if (TANDEM_HOST_TAGS_COUNT != HOST_TAG_COUNT) {
+    if (TANDEM_HOST_TAGS_COUNT < HOST_TAG_MIN) {
         fprintf(stderr,
-                "hostids: the host tag list holds %d rows and should hold %d: a "
-                "row and its macro were removed together, or a new host was "
-                "added without bumping HOST_TAG_COUNT\n",
-                TANDEM_HOST_TAGS_COUNT, HOST_TAG_COUNT);
+                "hostids: the host tag list holds %d rows and must hold at least "
+                "%d: a row and its macro were removed together\n",
+                TANDEM_HOST_TAGS_COUNT, HOST_TAG_MIN);
         problems++;
     }
     for (int i = 0; i < TANDEM_HOST_TAGS_COUNT; i++) {
@@ -74,7 +80,26 @@ static int check_host_tags(void) {
     return problems;
 }
 
-int main(void) {
+// --print writes the manifest the `ids` tooling check compares against: every
+// name with its value, in list order, sections marked with a leading `#`. It is
+// generated here rather than written by hand, so the manifest cannot describe a
+// tree that never existed, and it is checked in rather than computed from the
+// tree, so that a moved id fails instead of moving with the code.
+static void print_manifest(void) {
+    printf("# host method ids\n");
+    for (int i = 0; i < TANDEM_HOST_IDS_COUNT; i++)
+        printf("%s %d\n", TANDEM_HOST_IDS[i].name, TANDEM_HOST_IDS[i].id);
+    printf("# host tags\n");
+    for (int i = 0; i < TANDEM_HOST_TAGS_COUNT; i++)
+        printf("%s %llu\n", TANDEM_HOST_TAGS[i].name,
+               (unsigned long long)(TANDEM_HOST_TAGS[i].tag & 0x0000FFFFFFFFFFFFULL));
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "--print") == 0) {
+        print_manifest();
+        return 0;
+    }
     int problems = check_host_tags();
     for (int i = 0; i < TANDEM_HOST_IDS_COUNT; i++) {
         const TandemHostId *a = &TANDEM_HOST_IDS[i];

@@ -928,10 +928,72 @@ if wanted ids; then
         bad hostids-build "$(tr '\n' '|' <"$work/hostids.err")"
     elif ! out=$("$work/hostids" 2>&1); then
         bad hostids-unique "$(printf '%s' "$out" | tr '\n' '|')"
+    elif ! "$work/hostids" --print >"$work/manifest.now" 2>&1; then
+        bad hostids-manifest "hostids --print failed: $(tr '\n' '|' <"$work/manifest.now")"
+    elif ! diff -u "$root/tests/hostids.txt" "$work/manifest.now" >"$work/manifest.diff" 2>&1; then
+        # The manifest is the guarantee that no id moves: uniqueness alone lets a
+        # renumber pass, and the numbers are first-come with other people's code
+        # and cases depending on them. A new id appends its line here in the same
+        # commit; an existing line never changes.
+        bad hostids-manifest "an id was added, removed or renumbered -- add the new pair to tests/hostids.txt, never renumber an existing one: $(grep -E '^[-+][A-Z]' "$work/manifest.diff" | head -6 | tr '\n' ' ')"
     else
         ok hostids-unique
+        ok hostids-manifest
     fi
 
+fi
+
+# ------------------------------------------------------------- family merge
+#
+# The property a namespace PR actually needs, stated as the merge that used to
+# cost five cycles: adding a family, and adding a method to an existing family,
+# must not edit a line the other one edits. C needs some line to name each
+# family, so this cannot be true by construction; what it can be is checked, by
+# running the merge. Two copies of the two files -- one carrying a new family
+# end to end, one carrying a new method on the string family -- are merged with
+# `git merge-file`, and the result must carry both additions with no conflict.
+#
+# A second pair is merged as a negative control: two new families, each
+# appending a row at the tail of the same list, must conflict. Without that, a
+# clean first merge would prove only that the check does nothing.
+if wanted family-merge; then
+    dir=$work/family
+    mkdir -p "$dir"
+    cp "$root/runtime/hostmethods.h" "$dir/base.h"
+    cp "$root/compiler/builtins.c" "$dir/base.c"
+
+    # A namespace PR: one row in the id list, one table in ALL_TABLES.
+    awk '{ print } /X\(M_SQLITE_VERSION, 1113\)/ { print "    X(M_SYNTHA_FIRST, 1200) \\" }' \
+        "$dir/base.h" >"$dir/ns.h"
+    awk '{ print } /SQLITE_METHODS, NULL,/ { print "    SYNTHA_METHODS," }' \
+        "$dir/base.c" >"$dir/ns.c"
+
+    # A feature PR on an existing family: one row inside the string region, one
+    # row in the string method table.
+    awk '{ print } /X\(M_STR_REPLACEALL, 23\)/ { print "    X(M_STR_SYNTH, 1201) \\" }' \
+        "$dir/base.h" >"$dir/feat.h"
+    awk '{ print } /M_STR_REPLACEALL, FAM_STR/ { print "    {\"synthetic\", M_STR_SYNTH, FAM_STR, ret_string, false}," }' \
+        "$dir/base.c" >"$dir/feat.c"
+
+    if ! git merge-file -p "$dir/ns.h" "$dir/base.h" "$dir/feat.h" >"$dir/merged.h" 2>"$dir/merge.err"; then
+        bad family-merge "a new family and a new string method conflict in runtime/hostmethods.h: $(tr '\n' ' ' <"$dir/merge.err")"
+    elif ! git merge-file -p "$dir/ns.c" "$dir/base.c" "$dir/feat.c" >"$dir/merged.c" 2>"$dir/merge.err"; then
+        bad family-merge "a new family and a new string method conflict in compiler/builtins.c: $(tr '\n' ' ' <"$dir/merge.err")"
+    elif ! grep -q M_SYNTHA_FIRST "$dir/merged.h" || ! grep -q M_STR_SYNTH "$dir/merged.h" ||
+        ! grep -q SYNTHA_METHODS "$dir/merged.c" || ! grep -q '"synthetic"' "$dir/merged.c"; then
+        bad family-merge "the merge was clean but lost one of the two additions"
+    else
+        ok family-merge
+    fi
+
+    # Negative control: two new families, both appending at the tail.
+    awk '{ print } /X\(M_SQLITE_VERSION, 1113\)/ { print "    X(M_SYNTHB_FIRST, 1202) \\" }' \
+        "$dir/base.h" >"$dir/ns2.h"
+    if git merge-file -p "$dir/ns.h" "$dir/base.h" "$dir/ns2.h" >"$dir/merged2.h" 2>/dev/null; then
+        bad family-merge "two new families merged cleanly, so this check cannot see a tail conflict"
+    else
+        ok "family-merge (two new families do conflict, as the check should see)"
+    fi
 fi
 
 # ------------------------------------------------------------ id list shape
