@@ -5,7 +5,7 @@ and `pkg`. They are small on purpose. Each one answers a question the compiler
 already knows the answer to, without making the reader wait for a build.
 
 ```
-bin/tandem fmt   [--check] <file-or-dir>...
+bin/tandem fmt   [--check] [--strict] <file-or-dir>...
 bin/tandem lint  [--deny]  <file-or-dir>...
 bin/tandem check <file.tdm>
 bin/tandem repl
@@ -70,9 +70,32 @@ exits 1 naming each file that would change, which is what a CI step wants.
 bin/tandem fmt --check src/      # exit 1 lists the files that are not canonical
 ```
 
-A file that does not tokenise (an unterminated string, say) is refused with the
-compiler's own diagnostic and left untouched; the formatter never writes a file
-it could not read completely.
+### What the formatter owns
+
+The formatter owns **Tandem sources**. Two things are therefore not its
+business, and the rule for both lives here rather than in three places:
+
+- **`package.tdm` is a manifest, not a source.** It is key/value
+  (`name = "geometry"`), read by `tandem pkg`, and the directory walk that
+  `fmt`, `lint` and `check` share skips it by name. The name belongs to the
+  manifest, so a Tandem source cannot take it.
+- **A file that does not parse is skipped, not failed.** A source that does not
+  tokenise — an unterminated string, an unexpected character — has no canonical
+  layout because it is not a program, and this tree deliberately keeps cases
+  that are *about* parse errors. Such a file is named on stderr with the
+  compiler's own diagnostic and the words `(skipped: not a Tandem source)`, it
+  is never written to, and it does not change the exit status. A CI step wants
+  `--check` to fail on layout, not on the existence of negative fixtures:
+
+```sh
+bin/tandem fmt --check .          # 0 when every source is canonical, 1 when one would change
+bin/tandem fmt --check --strict . # 2 as well, if any path does not parse
+```
+
+`--strict` is for the caller who knows every file in the tree is a program and
+wants an unparseable one to be an error. `tandem fmt` without `--check` follows
+the same rule: it formats what it can, names what it skipped, and still never
+writes a file it could not read completely.
 
 `tandem fmt` is deliberately not configurable. There is one style, it is the
 one the tree is written in, and there is no table of options to disagree about.

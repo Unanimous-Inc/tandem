@@ -57,6 +57,7 @@ bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
 bin/tandem fmt   examples/                        # rewrite sources canonically
 bin/tandem fmt --check examples/                  # exit 1 if any file would change
+bin/tandem fmt --check --strict .                 # also 2 if any path does not parse
 bin/tandem lint  examples/                        # warnings: unused, unreachable, ...
 bin/tandem check examples/01-hello.tdm            # typecheck only, write nothing
 bin/tandem repl                                   # a line at a time, :quit leaves

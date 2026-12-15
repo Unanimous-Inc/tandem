@@ -681,7 +681,7 @@ static char *read_text(const char *path, size_t *out_len) {
 
 // Formats one file. Returns 0 when it is already canonical (or was rewritten),
 // 1 when --check found work to do, 2 on a read or write error.
-static int format_file(const char *path, bool check) {
+static int format_file(const char *path, bool check, bool strict) {
     size_t len = 0;
     char *source = read_text(path, &len);
     if (!source) {
@@ -693,12 +693,28 @@ static int format_file(const char *path, bool check) {
     ErrFrame frame;
     if (ERR_TRY(frame)) {
         ERR_END(frame);
+        // The formatter owns Tandem sources. A file that does not lex is not
+        // one -- the tree keeps cases that are *about* parse errors, and a
+        // package manifest is key/value, not Tandem -- so it is named and
+        // skipped rather than counted as badly formatted. `--strict` makes it
+        // an error for callers that know every file should parse.
+        if (strict) {
+            if (g_err_line > 0)
+                fprintf(stderr, "%s:%d:%d: %s\n", path, g_err_line, g_err_col,
+                        g_err_msg);
+            else
+                fprintf(stderr, "%s: %s\n", path, g_err_msg);
+            free(out.data);
+            return 2;
+        }
         if (g_err_line > 0)
-            fprintf(stderr, "%s:%d:%d: %s\n", path, g_err_line, g_err_col, g_err_msg);
+            fprintf(stderr, "%s:%d:%d: %s (skipped: not a Tandem source)\n", path,
+                    g_err_line, g_err_col, g_err_msg);
         else
-            fprintf(stderr, "%s: %s\n", path, g_err_msg);
+            fprintf(stderr, "%s: %s (skipped: not a Tandem source)\n", path,
+                    g_err_msg);
         free(out.data);
-        return 2;
+        return 0;
     }
     g_err_file = path;
     format_source(source, &out);
@@ -729,6 +745,16 @@ static int format_file(const char *path, bool check) {
 static bool has_tdm_extension(const char *path) {
     size_t n = strlen(path);
     return n > 4 && strcmp(path + n - 4, ".tdm") == 0;
+}
+
+// `package.tdm` is a package manifest -- `name = "geometry"` and friends, read
+// by `tandem pkg` -- rather than a Tandem source, so the formatter, `lint` and
+// `check` all leave it alone. The name is the manifest's, so a Tandem source
+// cannot use it.
+static bool is_package_manifest(const char *path) {
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    return strcmp(base, "package.tdm") == 0;
 }
 
 static int compare_names(const void *a, const void *b) {
@@ -778,7 +804,7 @@ static int collect(const char *path, StrVec *files, int depth) {
         if (S_ISDIR(cs.st_mode)) {
             int rc = collect(child, files, depth + 1);
             if (rc == 2) status = 2;
-        } else if (has_tdm_extension(child)) {
+        } else if (has_tdm_extension(child) && !is_package_manifest(child)) {
             vec_push(*files, child);
         }
     }
@@ -794,10 +820,16 @@ static const char *FMT_USAGE =
     "\n"
     "Options\n"
     "  --check       write nothing; exit 1 if any file is not formatted\n"
-    "  -h, --help    show this message\n";
+    "  --strict      a file that does not parse is an error, not a skip\n"
+    "  -h, --help    show this message\n"
+    "\n"
+    "A file that does not parse is reported and skipped: the formatter owns\n"
+    "Tandem sources, and the tree keeps cases that are about parse errors.\n"
+    "`package.tdm` is a package manifest rather than a source and is always\n"
+    "skipped.\n";
 
 int fmt_command(int argc, char **argv) {
-    bool check = false;
+    bool check = false, strict = false;
     StrVec files;
     memset(&files, 0, sizeof files);
     int status = 0;
@@ -805,6 +837,8 @@ int fmt_command(int argc, char **argv) {
         const char *arg = argv[i];
         if (strcmp(arg, "--check") == 0) {
             check = true;
+        } else if (strcmp(arg, "--strict") == 0) {
+            strict = true;
         } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             fputs(FMT_USAGE, stdout);
             return 0;
@@ -821,7 +855,7 @@ int fmt_command(int argc, char **argv) {
     }
     bool dirty = false;
     for (int i = 0; i < files.len; i++) {
-        int rc = format_file(files.data[i], check);
+        int rc = format_file(files.data[i], check, strict);
         if (rc == 1) dirty = true;
         if (rc == 2 && status == 0) status = 2;
     }
