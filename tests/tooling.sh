@@ -770,6 +770,42 @@ if wanted ids; then
     fi
 fi
 
+# --------------------------------------------------------------- test runner
+
+# `tandem test` is the command users are told to run, and it has to agree with
+# the runner CI uses. It did not: a captured stream ends in a newline and the
+# directives anchor with `$`, so every `//! stdout: ^x$` case failed against the
+# output "x" -- a whole-suite verdict that was wrong in one direction, in favour
+# of failure. These two checks keep the two runners together.
+if wanted test; then
+    if ! "$tandem" test "$work/absent.tdm" 2>&1 | grep -q '^FAIL'; then
+        skip_group test "no test command"
+    else
+        mkdir -p "$work/anchor"
+        cat >"$work/anchor/anchored.tdm" <<'TDM'
+//! stdout: ^anchored ok$
+println("anchored ok");
+TDM
+        if "$tandem" test "$work/anchor/anchored.tdm" >"$work/anchor.out" 2>&1; then
+            ok test-anchored
+        else
+            bad test-anchored "an anchored directive did not match its own output: $(tr '\n' '|' <"$work/anchor.out")"
+        fi
+
+        # An anchored directive the program does not satisfy must still fail, so
+        # the check above cannot pass by matching nothing.
+        cat >"$work/anchor/wrong.tdm" <<'TDM'
+//! stdout: ^not what is printed$
+println("something else");
+TDM
+        if "$tandem" test "$work/anchor/wrong.tdm" >"$work/anchor-wrong.out" 2>&1; then
+            bad test-anchor-negative "an unsatisfied anchored directive reported a pass"
+        else
+            ok test-anchor-negative
+        fi
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'

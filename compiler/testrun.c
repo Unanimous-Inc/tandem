@@ -129,12 +129,26 @@ static void parse_case(const char *path, Case *c) {
     fclose(f);
 }
 
+// A captured stream ends in a newline, and every directive that anchors at the
+// end of the output means the end of its last line: `^ok$` has to match the
+// program that printed "ok\n". `tests/run.sh`, which is what CI runs, compares
+// the same way, so the two runners cannot disagree about a case.
 static bool matches(const char *pattern, const char *text) {
     if (!pattern) return true;
+    const char *src = text ? text : "";
+    size_t n = strlen(src);
+    while (n > 0 && (src[n - 1] == '\n' || src[n - 1] == '\r')) n--;
+    char *trimmed = (char *)malloc(n + 1);
+    if (!trimmed) return false;
+    memcpy(trimmed, src, n);
+    trimmed[n] = '\0';
     regex_t re;
-    if (regcomp(&re, pattern, REG_EXTENDED) != 0) return false;
-    bool ok = regexec(&re, text ? text : "", 0, NULL, 0) == 0;
-    regfree(&re);
+    bool ok = false;
+    if (regcomp(&re, pattern, REG_EXTENDED) == 0) {
+        ok = regexec(&re, trimmed, 0, NULL, 0) == 0;
+        regfree(&re);
+    }
+    free(trimmed);
     return ok;
 }
 
