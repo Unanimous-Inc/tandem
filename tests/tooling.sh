@@ -865,6 +865,35 @@ TDM
             bad test-anchored-multiline "an anchored directive did not match the last line of a two-line output: $(tr '\n' '|' <"$work/anchor-multi.out")"
         fi
 
+        # The two entry points are one implementation, and this is the check
+        # that keeps it that way: the same named set through `tandem test` and
+        # through tests/run.sh has to produce the same per-case verdicts.
+        cat >"$work/anchor/passes.tdm" <<'TDM'
+//! stdout: ^passes ok$
+println("passes ok");
+TDM
+        cat >"$work/anchor/fails.tdm" <<'TDM'
+//! expect: Assertion failed
+assert(false, "expected");
+TDM
+        (
+            cd "$root" &&
+                "$tandem" test "$work/anchor/passes.tdm" "$work/anchor/fails.tdm" 2>&1 |
+                grep -E '^(ok|FAIL)' | awk '{print $1, $2}' | sort
+        ) >"$work/via-tandem.txt"
+        (
+            cd "$root" &&
+                ./tests/run.sh "$work/anchor/passes.tdm" "$work/anchor/fails.tdm" 2>&1 |
+                grep -E '^(ok|FAIL)' | awk '{print $1, $2}' | sort
+        ) >"$work/via-script.txt"
+        if [ ! -s "$work/via-tandem.txt" ] || [ ! -s "$work/via-script.txt" ]; then
+            bad test-one-implementation "an entry point reported nothing: tandem=[$(tr '\n' '|' <"$work/via-tandem.txt")] script=[$(tr '\n' '|' <"$work/via-script.txt")]"
+        elif cmp -s "$work/via-tandem.txt" "$work/via-script.txt"; then
+            ok test-one-implementation
+        else
+            bad test-one-implementation "$(diff -u "$work/via-script.txt" "$work/via-tandem.txt" | tr '\n' '|')"
+        fi
+
         # An anchored directive the program does not satisfy must still fail, so
         # the check above cannot pass by matching nothing.
         cat >"$work/anchor/wrong.tdm" <<'TDM'
