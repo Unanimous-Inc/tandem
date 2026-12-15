@@ -9,8 +9,15 @@
 //
 //   //! stdout: leak-generator-churn ok
 
-const ITER = 500;
-const WARM = 200;
+// TANDEM_LEAK_SCALE divides the iteration counts. Stress mode sets it, because
+// in that mode every allocation triggers a collection and every collection
+// walks the whole heap, so one iteration costs thousands of times more than it
+// does here: map churn at a thousand iterations does not finish in minutes.
+// The blocks stay equal, so the measurement is the same measurement.
+const SCALE_TEXT = env.get("TANDEM_LEAK_SCALE");
+const SCALE = SCALE_TEXT === undefined ? 1 : parseInt(SCALE_TEXT);
+const ITER = 500 / SCALE;
+const WARM = 200 / SCALE;
 const LIMIT = 32 * 1024;
 
 fn* count(n: number): any {
