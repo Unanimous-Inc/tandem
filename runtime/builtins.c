@@ -2160,7 +2160,7 @@ static void log_fields(Value fields, bool json, char **out, size_t *len,
         }
         tandem_buf_str(out, len, cap, json ? "\":" : "=");
         bool ok = true;
-        json_write(m->vals[i], out, len, cap, &ok);
+        json_write(m->vals[i], out, len, cap, &ok, 0, 0);
     }
 }
 
@@ -2181,7 +2181,7 @@ static Value log_emit(int level, Value msg, Value fields) {
         tandem_buf_str(&out, &len, &cap, LOG_LEVEL_NAMES[level]);
         tandem_buf_str(&out, &len, &cap, "\",\"msg\":");
         bool ok = true;
-        json_write(msg, &out, &len, &cap, &ok);
+        json_write(msg, &out, &len, &cap, &ok, 0, 0);
         log_fields(fields, true, &out, &len, &cap);
         tandem_buf_str(&out, &len, &cap, "}\n");
     } else {
