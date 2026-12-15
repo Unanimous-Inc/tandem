@@ -1,0 +1,68 @@
+// The shape of a match result.
+//
+// JavaScript keys the whole match and every capture by number, reports their
+// count as `length`, and puts the *named* captures in a `groups` object that is
+// undefined when the pattern names none. Tandem reported the captures only as
+// an array under `groups`, so ported code reading m[1] or m.groups.year got
+// undefined -- silently -- and `groups` was an array where JavaScript has an
+// object. Every expected value here is node's for the same pattern and input.
+
+// The whole match is m[0] and the captures follow; length counts them all.
+fn parts(m): string {
+    if (m === null) return "null";
+    let out = [];
+    for (let i = 0; i < m.length; i++) {
+        out.push(m[i] === undefined ? "u" : m[i]);
+    }
+    return m.length + ":" + out.join("|");
+}
+
+assert(parts(/(\d)([a-z])/.exec("x1a")) === "3:1a|1|a");
+assert(/(\d)([a-z])/.exec("x1a").index === 1);
+assert(/(\d)([a-z])/.exec("x1a").input === "x1a");
+assert(/x/.exec("x").length === 1);
+
+// A group that did not participate is undefined, not a missing slot.
+assert(parts(/(a)?(b)/.exec("b")) === "3:b|u|b");
+
+// No names: groups is undefined, exactly as node reports it.
+assert(/(\w)/.exec("a").groups === undefined);
+assert(/(\w)/.exec("a")[1] === "a");
+
+// Names: groups is an object, keyed by name.
+const named = /(?<y>\d{4})-(?<m>\d{2})/.exec("on 2024-05");
+assert(named.groups.y === "2024");
+assert(named.groups.m === "05");
+assert(named[1] === "2024" && named[2] === "05");
+assert(/(?<word>\w+)\s+\k<word>/.exec("hey hey").groups.word === "hey");
+
+// A named group that did not participate reads as undefined, and the names
+// that did take part are still there.
+const partial = /(?<a>x)?(?<b>y)/.exec("y");
+assert(partial.groups.a === undefined);
+assert(partial.groups.b === "y");
+
+// String.prototype.match returns the same object shape.
+const viaMatch = "a1b2".match(/(\d)([a-z])/);
+assert(viaMatch[0] === "1b" && viaMatch[1] === "1" && viaMatch[2] === "b");
+assert(viaMatch.length === 3 && viaMatch.index === 1);
+
+// matchAll yields the same shape per match.
+const all = /(\w)(\d)/g.matchAll("a1 b2");
+assert(all[1][0] === "b2" && all[1][1] === "b" && all[1][2] === "2");
+assert(all[1].length === 3 && all[1].index === 3);
+assert("a1".matchAll(/(?<w>\w)(?<d>\d)/g)[0].groups.w === "a");
+
+// A replace callback gets the groups object as a last argument, and only when
+// the pattern names something: six arguments against five.
+assert("a1".replace(/(?<w>[a-z])(?<d>\d)/, (...args) => String(args.length)) === "6");
+assert("a1".replace(/([a-z])(\d)/, (...args) => String(args.length)) === "5");
+assert("a1".replace(/(?<w>[a-z])(?<d>\d)/,
+                     (...args) => args[5].w + "/" + args[5].d) === "a/1");
+
+// Tandem's own spelling keeps working: `match` is m[0] and `groupCount` is
+// captures-1.
+const twins = /(a)(b)/.exec("ab");
+assert(twins.match === twins[0] && twins.groupCount === 2);
+
+println("regex match shape ok");
