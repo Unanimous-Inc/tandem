@@ -15,16 +15,66 @@
 #                         to the repository root
 #
 # With no directive the program must compile and exit with status 0.
+#
+# Every case program runs in its own session under a watchdog
+# (TANDEM_TEST_TIMEOUT, 60 s by default) and is killed by process *group*, never
+# by pid: a case that forks leaves grandchildren, and a case that hangs would
+# otherwise outlive the run as an orphan -- which is what happened on a shared
+# host where two of these binaries spun at half a core each for hours. The
+# runner's exit trap kills any group still alive, so a killed runner cleans up
+# too. A hanging case is therefore a timeout: exit status 124 and a FAIL line,
+# not a suite that never finishes.
+CASE_TIMEOUT=${TANDEM_TEST_TIMEOUT:-60}
+CASE_GROUPS=()
+
+cleanup_groups() {
+    local pg
+    for pg in ${CASE_GROUPS[@]+"${CASE_GROUPS[@]}"}; do
+        kill -TERM -- "-$pg" 2>/dev/null
+    done
+}
+trap cleanup_groups EXIT
+trap 'cleanup_groups; exit 130' INT
+trap 'cleanup_groups; exit 143' TERM HUP
 
 # Runs a case's binary from the repository root (so relative paths in a case
-# resolve) with the environment its directive asks for.
+# resolve) with the environment its directive asks for. Each run is its own
+# session (`setsid`), so the pid it is started with is also the process group to
+# kill on the way out, and `timeout --foreground` bounds it: --foreground keeps
+# the child in that group rather than a group of its own, which is what makes a
+# forked grandchild die with the case.
+#
+# The wrapper runs as the session leader with the runner's pid as $1 and watches
+# it: when the runner goes away -- including by SIGKILL, which leaves no trap to
+# run -- it kills its own group. That is the leak this closes: the parent died,
+# nothing cleaned up, and the case's program kept spinning for hours.
+PROG_WRAPPER='
+runner=$1; shift
+( while kill -0 "$runner" 2>/dev/null; do sleep 1; done; kill -TERM -- -$$ 2>/dev/null ) &
+exec "$@"
+'
+
 run_prog() {
-    local prog=$1 out=$2 err=$3
+    local prog=$1 out=$2 err=$3 pg rc
     if [ -n "${PROG_ENVS:-}" ]; then
-        ( cd "$root" && env $PROG_ENVS "$prog" >"$out" 2>"$err" )
+        ( cd "$root" && exec setsid bash -c "$PROG_WRAPPER" _ "$$" \
+            timeout --foreground --kill-after=2 -s TERM "$CASE_TIMEOUT" \
+            env $PROG_ENVS "$prog" ) >"$out" 2>"$err" &
     else
-        ( cd "$root" && "$prog" >"$out" 2>"$err" )
+        ( cd "$root" && exec setsid bash -c "$PROG_WRAPPER" _ "$$" \
+            timeout --foreground --kill-after=2 -s TERM "$CASE_TIMEOUT" "$prog" ) >"$out" 2>"$err" &
     fi
+    pg=$!
+    CASE_GROUPS+=("$pg")
+    wait "$pg"
+    rc=$?
+    kill -TERM -- "-$pg" 2>/dev/null
+    local keep=() g
+    for g in ${CASE_GROUPS[@]+"${CASE_GROUPS[@]}"}; do
+        [ "$g" = "$pg" ] || keep+=("$g")
+    done
+    CASE_GROUPS=(${keep[@]+"${keep[@]}"})
+    return "$rc"
 }
 
 set -u
@@ -92,13 +142,24 @@ run_case() {
 }
 
 if [ "${1:-}" = "--one" ]; then
+    if [ -z "${RESULTS:-}" ]; then
+        # No parent to file a result with, so this prints its own line and exits
+        # with its own status.
+        RESULTS=$(mktemp -d)
+        trap 'rm -rf "$RESULTS"; cleanup_groups' EXIT
+        run_case "$2"
+        result=$RESULTS/*
+        printf '%s\n' "$(cat $result)"
+        [ "$(cut -f1 $result)" = ok ]
+        exit
+    fi
     run_case "$2"
     exit 0
 fi
 
 export RESULTS
 RESULTS=$(mktemp -d)
-trap 'rm -rf "$RESULTS"' EXIT
+trap 'rm -rf "$RESULTS"; cleanup_groups' EXIT
 
 if [ $# -gt 0 ]; then
     files=("$@")
@@ -106,8 +167,17 @@ else
     files=("$here"/cases/*.tdm)
 fi
 
+# Eight compiles at once on a four-core box is why a local suite looks like a
+# load spike, and it makes every case slower than it needs to be. When another
+# project's CI is on this machine, one case at a time is the only polite number.
+jobs=${TANDEM_TEST_JOBS:-8}
+if [ -e /tmp/capy-ci-active ] && [ "$jobs" -gt 1 ]; then
+    jobs=1
+    printf 'tests: /tmp/capy-ci-active is present, so one case at a time\n'
+fi
+
 printf '%s\n' "${files[@]}" |
-    xargs -P "${TANDEM_TEST_JOBS:-8}" -I{} "$0" --one {}
+    xargs -P "$jobs" -I{} "$0" --one {}
 
 pass=0
 fail=0
