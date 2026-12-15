@@ -137,3 +137,17 @@ source tree, not a saved binary and a moving one.
 means Tandem took four times as long. A row where Tandem is slower than both is
 a fact about the runtime and is reported as found; the reasons the current
 build shows are collected at the bottom of `docs/benchmark-results.md`.
+
+## Not in the comparison: `coro.tdm`
+
+`coro.tdm` is not a Tandem-vs-C workload and has no `.c` partner, so `bench.sh`
+and `bench-suite.sh` skip it. It measures the *language's own* operations —
+coroutine spawn, `yield`/resume, `await` on a resolved result, the scheduler's
+`suspend` path, a 10k fan-out, and the timer heap — each as microseconds per
+operation and as a ratio to a plain function call measured in the same run.
+
+    ./bin/tandem run benchmarks/coro.tdm
+
+The results, and the two things they changed, are in `docs/benchmark-results.md`
+("Coroutine, await and timer costs"). Run it three times and read the range: on a
+shared box the fan-out row moves by more than 2x between runs.

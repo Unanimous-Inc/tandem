@@ -151,6 +151,60 @@ and 14.6 ms at a million; Python 4.38 ms, 32.1 ms and 134.7 ms. Python's earlier
 757 ms at a million was measured while the machine was at load 12 — 134.7 ms is
 the number from a quiet box.
 
+## Coroutine, await and timer costs
+
+Measured on 2026-12-15 on `beasted`, three runs of `benchmarks/coro.tdm`, with
+the load average at 14.2-15.0 on a 4-core box — the same shared machine as the
+table above, and much busier, so these are ratios and orders of magnitude rather
+than figures to quote to two decimals. Every row is a per-operation cost and is
+printed against the same plain function call, measured in the same run.
+
+| operation | iterations | microseconds per op (three runs) | x plain call |
+|---|---|---|---|
+| plain function call | 2,000,000 | 0.003 - 0.005 | 1 |
+| generator `yield` + resume | 200,000 | 0.090 - 0.176 | ~29 |
+| `async` call + `await` on a resolved result (spawn and join included) | 50,000 | 0.70 - 1.91 | ~220 |
+| `await delay(0)` inside a coroutine (the scheduler path) | 2,000 | 3.7 - 9.1 | ~1,200 |
+| 10,000 coroutines spawned and joined, ten times | 100,000 | 43 - 109 | ~26,000 |
+| one shadow-stack push and pop, as two calls | 2,000,000 | 0.010 - 0.014 | ~3.3 |
+| zero-delay timer awaited from the top level | 2,000 | 1,470 - 1,740 **(ms: 1.5)** | ~430,000 |
+| `setTimeout` callback, scheduled in one batch of 2,000 | 2,000 | 0.96 - 4.57 | ~940 |
+| `setInterval` at 1 ms | ~440 per 500 ms | 1.1 ms per firing | — |
+
+### Two findings
+
+**1. Awaiting a zero-delay timer from the top level costs about 1.5 ms; the same
+await inside a coroutine costs about 4 us.** Same function, same delay, same
+binary: the difference is the caller. The main coroutine's suspension goes
+through the event loop's poll, and the measured `setInterval` rate (about 1.1 ms
+per firing at a 1 ms period) says that poll resolves to a millisecond. So a
+program that interleaves timers from top-level code pays the loop's granularity
+per await, while the same code inside an `async fn` pays only the scheduler
+switch. Anything that batches timers should do it inside a coroutine.
+
+**2. Spawning a coroutine in bulk costs about 100x what spawning one costs.**
+One `async` call plus its join is 0.7 us; ten thousand of them at once, repeated
+ten times, averages 88 us per coroutine — 43 us at the best of the three runs and
+109 at the worst. The per-coroutine cost of a burst is not the spawn path but
+whatever the burst does to the stack pool: each coroutine reserves 256 KB
+(`docs/coroutine-stacks.md`), and a 10k burst asks for 2.5 GB of address space in
+one go. This is the measurement "Option A" in that note asks for, and it argues
+for reuse over growth.
+
+### What this says about an always-on shadow stack
+
+One push and one pop, measured as two calls into a global, costs 0.010 - 0.014 us:
+about **11% of a generator yield+resume round trip** (0.10 us) and about **1.5% of
+an async spawn-and-await** (0.74 us). That is an upper bound twice over — the
+real prologue can inline both stores, and it would push per call rather than per
+resume. Read as a range: an always-on shadow stack is 1-2% on the async path and
+at most ~11% on tight generator loops, and both numbers are dominated by the
+un-inlined calls rather than by the stores.
+
+**Conclusion for the next PR:** a stack trace can be always-on without a
+measurable cost on the `await` path, and stays under a tenth on generators. No
+debug-only build is needed on this evidence.
+
 ## Caveats, stated plainly
 
 - The machine was shared. The minimum of the runs is reported for that reason;

@@ -1,0 +1,171 @@
+// Coroutine, await and timer costs, per operation, each as a ratio to a plain
+// function call. Nothing here asserts behaviour: it measures, and it prints
+// enough (iteration count, total ms) that a rerun can be checked rather than
+// trusted.
+//
+//   bin/tandem run benchmarks/coro.tdm
+//
+// The ratios are the point. A microsecond per operation means nothing without
+// the call it is being compared to, and the call is the same one in every row.
+
+const N_CALL = 2000000;
+const N_YIELD = 200000;
+const N_AWAIT = 50000;
+const N_SUSPEND = 2000;
+const FAN_OUT = 10000;
+const FAN_ROUNDS = 10;
+const N_TIMER = 2000;
+
+fn bump(x: number): number {
+  return x + 1;
+}
+
+// The two cheapest things a shadow stack would do per call: one store on the
+// way in, one on the way out. Measured as calls so the number is an upper
+// bound -- the real implementation can inline both.
+let shadow = 0;
+fn shadowPush(): void {
+  shadow++;
+}
+fn shadowPop(): void {
+  shadow--;
+}
+
+fn* tally(n: number) {
+  let i = 0;
+  while (i < n) {
+    yield i;
+    i++;
+  }
+}
+
+async fn instant(x: number): number {
+  return x;
+}
+
+async fn afterDelay(ms: number): number {
+  await delay(ms);
+  return ms;
+}
+
+async fn awaitLoop(n: number): number {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    total += await instant(i);
+  }
+  return total;
+}
+
+async fn suspendLoop(n: number): number {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    total += await afterDelay(0);
+  }
+  return total;
+}
+
+fn report(name: string, iters: number, ms: number, base: number): void {
+  const us = (ms * 1000) / iters;
+  let ratio = 0;
+  if (base > 0) ratio = us / base;
+  println(
+    name + "\t" + String(iters) + "\t" + ms.toFixed(1) + "\t" + us.toFixed(3) + "\t" + ratio.toFixed(1)
+  );
+}
+
+// ---- the baseline: a plain function call --------------------------------
+let acc = 0;
+let t0 = Date.monotonicMs();
+for (let i = 0; i < N_CALL; i++) {
+  acc = bump(acc);
+}
+const callMs = Date.monotonicMs() - t0;
+const callUs = (callMs * 1000) / N_CALL;
+
+report("plain call", N_CALL, callMs, callUs);
+
+// ---- suspend and resume: one generator yield round trip -----------------
+t0 = Date.monotonicMs();
+let seen = 0;
+for (const v of tally(N_YIELD)) {
+  seen += v;
+}
+report("generator yield+resume", N_YIELD, Date.monotonicMs() - t0, callUs);
+
+// ---- spawn: an async function called and awaited with no suspension -----
+// This is the common case in ordinary code -- `await` on something that is
+// already done -- and it includes the coroutine's creation and its join.
+t0 = Date.monotonicMs();
+seen = await awaitLoop(N_AWAIT);
+report("async spawn + resolved await", N_AWAIT, Date.monotonicMs() - t0, callUs);
+
+// ---- real suspension: the scheduler path ---------------------------------
+t0 = Date.monotonicMs();
+let suspended = await suspendLoop(N_SUSPEND);
+report("await delay(0) (scheduler)", N_SUSPEND, Date.monotonicMs() - t0, callUs);
+
+// ---- fan-out: 10k coroutines spawned and joined, ten times ---------------
+t0 = Date.monotonicMs();
+let fanTotal = 0;
+for (let r = 0; r < FAN_ROUNDS; r++) {
+  const ps = [];
+  for (let i = 0; i < FAN_OUT; i++) {
+    ps.push(instant(i));
+  }
+  const done = await Promise.all(ps);
+  fanTotal += done.length;
+}
+report("spawn+join, 10k x 10", FAN_OUT * FAN_ROUNDS, Date.monotonicMs() - t0, callUs);
+
+// ---- one shadow-stack push and pop per operation ------------------------
+t0 = Date.monotonicMs();
+for (let i = 0; i < N_CALL; i++) {
+  shadowPush();
+  shadowPop();
+}
+const shadowMs = Date.monotonicMs() - t0;
+report("shadow push+pop (2 calls)", N_CALL, shadowMs, callUs);
+
+// ---- timers -------------------------------------------------------------
+// A zero-delay timer scheduled and awaited on its own, one per iteration.
+t0 = Date.monotonicMs();
+let ticks = 0;
+for (let i = 0; i < N_TIMER; i++) {
+  ticks += await afterDelay(0);
+}
+report("timer round trip (one at a time)", N_TIMER, Date.monotonicMs() - t0, callUs);
+
+// The same timers scheduled in one batch, so the heap's insertion cost is
+// separate from the loop's dispatch cost.
+let fired = 0;
+t0 = Date.monotonicMs();
+for (let i = 0; i < N_TIMER; i++) {
+  setTimeout(
+    (): void => {
+      fired++;
+    },
+    0
+  );
+}
+while (fired < N_TIMER) {
+  await delay(1);
+}
+report("setTimeout callback (batched)", N_TIMER, Date.monotonicMs() - t0, callUs);
+
+// An interval firing against the clock: this one reports how often it can
+// actually fire, so a surprise in the heap shows up as a wrong rate.
+let beats = 0;
+const handle = setInterval(
+  (): void => {
+    beats++;
+  },
+  1
+);
+t0 = Date.monotonicMs();
+await delay(500);
+clearInterval(handle);
+report("setInterval firing (1 ms)", beats, Date.monotonicMs() - t0, callUs);
+
+println(
+  "checks\t" + String(acc) + "\t" + String(seen) + "\t" + String(suspended) + "\t" + String(fanTotal) + "\t" + String(ticks) + "\t" + String(fired) + "\t" + String(beats) + "\t" + String(shadow)
+);
