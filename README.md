@@ -72,9 +72,9 @@ bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
 described in [`docs/tooling.md`](docs/tooling.md).
 
-The suite is one `.tdm` program per case, several hundred of them. The total is
-stated once, in MANIFESTO's case for the language, and written there by
-`./tests/tooling.sh --write-case-count`, never by hand; see
+The suite is one `.tdm` program per case, several hundred of them. Nothing stores
+the total: `./tests/tooling.sh --case-count` prints it from the tree, and
+`--check-case-count` holds the documents to the floor they claim; see
 [tests/README.md](tests/README.md).
 
 `-O0` … `-O3` selects the optimisation level (default `-O3`); `--keep` leaves

@@ -37,31 +37,31 @@ here. Within a suite, take the next free number at the end; do not renumber.
 
 ## The documented case count
 
-`tests/cases` holds one `.tdm` file per case, and the total is written in one
-place -- the evidence bullet in MANIFESTO.md -- inside a marker a machine
-rewrites:
+`tests/cases` holds one `.tdm` file per case, and nothing in the repository
+stores how many there are. The tree is the count: `./tests/tooling.sh
+--case-count` prints it, and `--check-case-count` checks the one claim the
+documents do make about the suite's size.
+
+That claim is a floor, not a total — the evidence bullet in MANIFESTO.md:
 
 ```
-<!--case-count-->420<!--/case-count-->
+<!--case-count-floor-->400<!--/case-count-floor-->
 ```
 
-`./tests/tooling.sh --check-case-count` compares the marker with the tree and
-fails when it disagrees, on any branch; `--write-case-count` rewrites it from
-the tree and changes nothing else. It used to be five places across README.md
-and MANIFESTO.md, and copies of a directory listing drifted from each other as
-well as from the tree after every second case-adding merge. One place can only
-drift from the tree, and the writer closes that.
+`--check-case-count` fails when the tree holds fewer cases than the floor, when
+the floor is missing or is not a number, and when a document states an exact
+count again (`<!--case-count-->N<!--/case-count-->`). An exact count is now a
+failure in itself, on any branch.
 
-The check cannot see a merge. Two pull requests can each be consistent with
-their own tree and disagree once both land, because the second one's count was
-written before the first one's cases arrived. So a case-adding pull request
-recounts after it merges `main` in — the writer takes a second to run and is the
-whole fix — and a branch that merges a base with new cases in it recounts again
-before it is ready.
-
-**Recount in the same commit as the merge, before pushing.** The merge is
-already a reviewable unit that carries the cases; a count in a commit of its own
-costs another run and another wait for one changed number.
+It used to be the opposite: an exact count in one place, rewritten by
+`--write-case-count`, and every case-adding pull request had to bump it. That is
+a number a person has to remember to change, and the merge defeats it — two pull
+requests can each bump it correctly from their own base, and once both land main
+holds both cases and states the older number. It went red four times in one
+night that way, in a place no pull request could repair, twice from the same
+merge window. A floor removes the number that was being bumped, so a
+case-adding pull request now changes no document at all, and the check still
+fails if the documents ever claim more cases than the tree holds.
 
 ## Host ids
 

@@ -5,8 +5,8 @@
 #   ./tests/tooling.sh fmt        only the groups whose name contains "fmt";
 #                                 a name that matches no group is an error
 #
-#   ./tests/tooling.sh --check-case-count   print the documented case counts
-#   ./tests/tooling.sh --write-case-count   rewrite them from the tree
+#   ./tests/tooling.sh --case-count         print how many cases the tree holds
+#   ./tests/tooling.sh --check-case-count   check the documents' claim about it
 #
 # Unlike tests/cases, these are shell-driven assertions on the tool commands
 # themselves: `tandem fmt`, `tandem lint`, `tandem check`, `tandem repl` and
@@ -68,7 +68,7 @@ known_groups() {
 # a gate ran because of it, so an unrecognised name fails here, before anything
 # runs, and prints no tally at all.
 case "$filter" in
-    "" | --write-case-count | --check-case-count)
+    "" | --case-count | --check-case-count)
         # No filter, or one of the two count flags: answered further down, after
         # the helpers that count the tree exist.
         ;;
@@ -84,126 +84,100 @@ esac
 
 # ---------------------------------------------------------------- case count
 #
-# The number of .tdm files in tests/cases is written in five places across
-# README.md and MANIFESTO.md, inside markers a machine can find and rewrite:
+# The suite's size is a fact about the tree, not a number anyone maintains: every
+# `.tdm` file under tests/cases is a case, and `--case-count` prints how many
+# there are. The documents therefore store no exact count.
 #
-#     <!--case-count-->415<!--/case-count-->
+# They used to. A marker in MANIFESTO.md held it, and every case-adding PR had to
+# bump that marker. That is a number a person has to remember to change, and two
+# PRs that each bumped it correctly from their own base produce a main that holds
+# both cases and states the older number: main went red four times in one night,
+# in a place no pull request could repair, once twice in the same merge window.
 #
-# The prose around a marker never carries the number, so nothing has to be read
-# to know where the count lives and nothing outside a marker can drift. Before
-# the markers, the places were *discovered* by two awk patterns -- "N cases" in
-# prose, and the `| Test cases | N |` row -- which meant a reworded sentence
-# silently dropped a place out of the check and nothing noticed. The check now
-# asserts the number of markers too, so a place that disappears is a failure
-# rather than a quieter check.
+# What the documents carry instead is a claim a case-adding PR never touches and
+# a removal can break, in exactly one place:
 #
-# The comparison is a gate everywhere: a pull request whose count is stale fails
-# here, before it merges, and a case-adding PR therefore has to run
-# `--write-case-count`, which rewrites the markers mechanically. It used to fail
-# only on a push to main, on the theory that main's own run would catch a stale
-# count. It does not: main goes red *after* the merge, where no pull request can
-# carry the fix, and several did exactly that in one night. The count is a fact
-# about the tree, so the tree's own check is where it belongs.
+#     <!--case-count-floor-->400<!--/case-count-floor-->
+#
+# The check compares that claim against the tree and fails when the tree holds
+# fewer cases than the documents say it does. Stating an exact count again is
+# itself a failure: the shape that let a stored number drift is gone, and putting
+# one back is caught on the branch rather than on main afterwards.
 
 # The number of case files in the tree.
 case_count() {
     ( cd "$root" && ls tests/cases/*.tdm 2>/dev/null | wc -l | tr -d ' ' )
 }
 
-# The markers, and how many of them the documents are expected to hold. One
-# place: the evidence bullet in MANIFESTO. It used to be five, across README and
-# MANIFESTO, and six copies of a directory listing drifted from each other as
-# well as from the tree after every second case-adding merge; a claim worth
-# stating once is worth stating once. This number is asserted by the case-count
-# group, so a marker that disappears takes a check with it instead of shrinking
-# the check silently.
-#
-#     <!--case-count-->420<!--/case-count-->
-case_count_markers_expected() { echo 1; }
+# How many floor markers the documents are expected to hold. One: the evidence
+# bullet in MANIFESTO.md. A marker that disappears takes its check with it, so
+# the number of places is asserted rather than assumed.
+case_count_floor_markers_expected() { echo 1; }
 
-# case_count_places: one "doc:line:value" per marker, in file order. A line may
-# hold more than one marker; either way the value is what sits between the two
-# comment markers and nothing else.
-case_count_places() {
-    local doc
+# case_count_marker_places TAG: one "doc:line:value" per marker of that name, in
+# file order. A line may hold more than one marker; either way the value is what
+# sits between the two comment markers and nothing else.
+case_count_marker_places() {
+    local tag=$1 doc opening="<!--"$1"-->" closing="<!--/"$1"-->"
     for doc in README.md MANIFESTO.md; do
         [ -f "$root/$doc" ] || continue
-        awk -v doc="$doc" '
+        awk -v doc="$doc" -v opening="$opening" -v closing="$closing" '
             {
                 line = $0
-                while ((i = index(line, "<!--case-count-->")) > 0) {
-                    rest = substr(line, i + length("<!--case-count-->"))
-                    j = index(rest, "<!--/case-count-->")
+                while ((i = index(line, opening)) > 0) {
+                    rest = substr(line, i + length(opening))
+                    j = index(rest, closing)
                     if (j == 0) break
                     printf "%s:%d:%s\n", doc, NR, substr(rest, 1, j - 1)
-                    line = substr(rest, j + length("<!--/case-count-->"))
+                    line = substr(rest, j + length(closing))
                 }
             }' "$root/$doc"
     done
 }
 
-# case_count_write N: rewrite the value inside every marker to N, in place, and
-# leave every other byte of the file alone. The rewrite is idempotent: when the
-# count already agrees the file is written to a temporary and compared, so the
-# working tree stays clean and an empty diff stays empty.
-case_count_write() {
-    local want=$1 doc tmp
-    for doc in README.md MANIFESTO.md; do
-        [ -f "$root/$doc" ] || continue
-        tmp="$work/$(basename "$doc").count"
-        awk -v want="$want" '
-            {
-                line = $0; out = ""
-                while ((i = index(line, "<!--case-count-->")) > 0) {
-                    out = out substr(line, 1, i - 1 + length("<!--case-count-->")) want
-                    rest = substr(line, i + length("<!--case-count-->"))
-                    j = index(rest, "<!--/case-count-->")
-                    if (j == 0) { out = out rest; line = ""; break }
-                    out = out "<!--/case-count-->"
-                    line = substr(rest, j + length("<!--/case-count-->"))
-                }
-                print out line
-            }' "$root/$doc" >"$tmp" && cmp -s "$tmp" "$root/$doc" || cp "$tmp" "$root/$doc"
-    done
-}
+# case_count_floor_places: the documented floor, with the line it is stated on.
+case_count_floor_places() { case_count_marker_places case-count-floor; }
 
-# case_count_stale N: prints the places whose number is not N; returns 1 when
-# there is at least one.
-case_count_stale() {
-    local want=$1 stale=0 doc line value
-    while IFS=: read -r doc line value; do
-        [ -n "$doc" ] || continue
-        if [ "$value" != "$want" ]; then
-            printf '%s:%s says %s\n' "$doc" "$line" "$value"
-            stale=1
-        fi
-    done <<<"$(case_count_places)"
-    return "$stale"
-}
-
-# has_command NAME: does this build have the subcommand?
-has_command() {
-    "$tandem" "$1" --help >/dev/null 2>&1
-}
+# case_count_exact_places: any exact-count marker left in the documents. These
+# must not exist: see the note above. A document that still holds one is stating
+# a number the tree can drift from.
+case_count_exact_places() { case_count_marker_places case-count; }
 
 case "$(basename "$0") $*" in
-    *" --write-case-count"*)
-        n=$(case_count)
-        case_count_write "$n"
-        printf 'case-count: %s places set to %s (tests/cases holds %s files)\n' \
-            "$(case_count_places | wc -l | tr -d ' ')" "$n" "$n"
+    *" --case-count"*)
+        printf 'case-count: tests/cases holds %s files\n' "$(case_count)"
         exit 0
         ;;
     *" --check-case-count"*)
-        n=$(case_count)
-        if stale=$(case_count_stale "$n"); then
-            printf 'case-count: %s places agree with %s case files\n' \
-                "$(case_count_places | wc -l | tr -d ' ')" "$n"
-            exit 0
+        cases=$(case_count)
+        exact=$(case_count_exact_places)
+        places=$(case_count_floor_places)
+        found=$(printf '%s' "$places" | grep -c . || true)
+        if [ -n "$exact" ]; then
+            printf 'case-count: an exact count is stored again:\n%s\n' "$exact"
+            printf 'the count is derived from the tree; state a floor instead (see tests/README.md)\n'
+            exit 1
         fi
-        printf 'case-count: tests/cases holds %s files; these disagree:\n%s\n' "$n" "$stale"
-        printf 'run ./tests/tooling.sh --write-case-count to fix them\n'
-        exit 1
+        if [ "$found" != "$(case_count_floor_markers_expected)" ]; then
+            printf 'case-count: the documents state the suite size in %s places, expected %s\n' \
+                "$found" "$(case_count_floor_markers_expected)"
+            exit 1
+        fi
+        IFS=: read -r doc line claimed <<<"$places"
+        case "$claimed" in
+            '' | *[!0-9]*)
+                printf 'case-count: %s:%s states no number (%s)\n' "$doc" "$line" "$claimed"
+                exit 1
+                ;;
+        esac
+        if [ "$cases" -lt "$claimed" ]; then
+            printf 'case-count: tests/cases holds %s files, fewer than the %s %s:%s claims\n' \
+                "$cases" "$claimed" "$doc" "$line"
+            exit 1
+        fi
+        printf 'case-count: %s cases in tests/cases, documented floor %s at %s:%s\n' \
+            "$cases" "$claimed" "$doc" "$line"
+        exit 0
         ;;
 esac
 
@@ -1137,51 +1111,39 @@ fi
 # because run.sh runs the same glob -- the two are equal by construction. If
 # they ever differ, that is a bug in the runner, not something to encode here.
 #
-# Both prose ("383 cases") and the summary table (`| Test cases | 383 |`) are
-# checked, because the table is the one a reader trusts and the one a script
-# cannot see.
+# Three ways for this to fail, and only the third is about the number:
+#   - the tree holds no cases at all;
+#   - a document states an exact count again, which is the shape that drifted;
+#   - the tree holds fewer cases than the one documented floor claims.
 if wanted case-count; then
     cases=$(case_count)
-    expected=$(case_count_markers_expected)
-    places=$(case_count_places)
+    exact=$(case_count_exact_places)
+    places=$(case_count_floor_places)
+    expected=$(case_count_floor_markers_expected)
     found=$(printf '%s' "$places" | grep -c . || true)
+    floor=""
     if [ "$cases" -eq 0 ]; then
         bad case-count "found no .tdm files under tests/cases"
+    elif [ -n "$exact" ]; then
+        bad case-count "an exact count is stored again ($(printf '%s' "$exact" | tr '\n' ' ')) -- the count is derived from the tree; state a floor (\`<!--case-count-floor-->N<!--/case-count-floor-->\`)"
     elif [ "$found" != "$expected" ]; then
-        # A marker that disappears takes its check with it. The count of places
-        # is therefore a fact to assert, not a number to report: the documents
-        # are supposed to mark five, and four markers would pass every other
-        # check in this group while checking one place less.
-        bad case-count "the documents mark $found places, expected $expected (\`<!--case-count-->N<!--/case-count-->\`)"
+        # A marker that disappears takes its check with it, so the number of
+        # places is asserted rather than assumed.
+        bad case-count "the documents state the suite size in $found places, expected $expected (\`<!--case-count-floor-->N<!--/case-count-floor-->\`)"
     else
-        low=""
-        high=""
-        while IFS=: read -r doc line claimed; do
-            [ -n "$doc" ] || continue
-            case "$claimed" in
-                '' | *[!0-9]*)
-                    low="$low $doc:$line is not a number ($claimed);"
-                    continue
-                    ;;
-            esac
-            if [ "$claimed" -lt "$cases" ]; then
-                low="$low $doc:$line says $claimed;"
-            elif [ "$claimed" -gt "$cases" ]; then
-                high="$high $doc:$line says $claimed;"
-            fi
-        done <<<"$places"
-        # A branch that merges a base with new cases has to recount in the same
-        # commit as the merge: two PRs can each be right for their own tree and
-        # wrong together, and no check on one PR can see the union. See
-        # tests/README.md.
-        if [ -n "$low" ] || [ -n "$high" ]; then
-            msg="tests/cases holds $cases programs."
-            [ -n "$low" ] && msg="$msg Cases were added without bumping the count:$low"
-            [ -n "$high" ] && msg="$msg Cases were removed without lowering the count:$high"
-            bad case-count "$msg run ./tests/tooling.sh --write-case-count"
-        else
-            ok "case-count ($cases cases)"
-        fi
+        IFS=: read -r doc line floor <<<"$places"
+        case "$floor" in
+            '' | *[!0-9]*)
+                bad case-count "$doc:$line states no number ($floor)"
+                ;;
+            *)
+                if [ "$cases" -lt "$floor" ]; then
+                    bad case-count "tests/cases holds $cases programs, fewer than the $floor $doc:$line claims"
+                else
+                    ok "case-count ($cases cases, documented floor $floor)"
+                fi
+                ;;
+        esac
     fi
 fi
 
@@ -1219,71 +1181,79 @@ if wanted case-numbers; then
     fi
 fi
 
-# ------------------------------------------------------- the case-count writer
+# ------------------------------------------------------- the count claim
 #
-# `--write-case-count` is the only supported way to move the documented count, and
-# it sat unreachable below the unknown-filter guard for its whole life (#146), so
-# every count since was either hand-edited or left stale. A helper with no test is
-# how that stayed dead, so this runs it for real: a sandbox tree whose markers
-# disagree with its cases, and the two flags held to what they promise.
-#
-# Idempotency is asserted here too, not assumed. The writer is the thing a
-# case-adding PR runs, and a writer that rewrites a line it did not need to touch
-# makes an empty diff look like a change -- which is how a "nothing to do" run
-# silently becomes a commit nobody reviewed.
-if wanted case-count-writer; then
-    sandbox=$work/count-root
-    mkdir -p "$sandbox/tests" "$sandbox/bin"
-    ln -s "$root/tests/cases" "$sandbox/tests/cases"
-    ln -s "$tandem" "$sandbox/bin/tandem"
-    cp "$here/tooling.sh" "$sandbox/tests/tooling.sh"
+# The documents make one claim about the suite's size, and this runs the check
+# against a sandbox tree four ways: the claim broken, the claim absent, the shape
+# that used to drift reintroduced, and the claim honest. Without the fourth, a
+# check that fails on everything would pass all three of the others.
+if wanted case-count-claim; then
+    sandbox=$work/count-claim
     cases=$(case_count)
-    wrong=$((cases - 7))
-    {
-        printf 'make test        # the case suite, then the tooling checks\n'
-        printf '\nThe suite is <!--case-count-->%s<!--/case-count--> cases, one program each.\n' "$wrong"
-    } >"$sandbox/README.md"
-    {
-        printf '5. **A body of evidence.** <!--case-count-->%s<!--/case-count--> test cases, 13 examples\n' "$wrong"
-        printf '\nThe suite is <!--case-count-->%s<!--/case-count--> cases. Each one is a program.\n' "$wrong"
-        printf '\n<!--case-count-->%s<!--/case-count--> cases, each a program\n' "$wrong"
-        printf '\n| Test cases | <!--case-count-->%s<!--/case-count--> |\n' "$wrong"
-    } >"$sandbox/MANIFESTO.md"
+    floor_ok=$((cases - 7))
+    floor_high=$((cases + 7))
 
+    # claim_doc FLOOR [EXACT]: a sandbox whose MANIFESTO states FLOOR, and whose
+    # README states an old exact count too when EXACT is given.
+    claim_doc() {
+        rm -rf "$sandbox"
+        mkdir -p "$sandbox/tests" "$sandbox/bin"
+        ln -s "$root/tests/cases" "$sandbox/tests/cases"
+        ln -s "$tandem" "$sandbox/bin/tandem"
+        cp "$here/tooling.sh" "$sandbox/tests/tooling.sh"
+        printf 'make test        # the case suite, then the tooling checks\n' >"$sandbox/README.md"
+        [ -n "${2:-}" ] && printf '\nThe suite is <!--case-count-->%s<!--/case-count--> cases.\n' "$2" >>"$sandbox/README.md"
+        {
+            printf '5. **A body of evidence.** More than '
+            [ -n "$1" ] && printf '<!--case-count-floor-->%s<!--/case-count-floor-->' "$1"
+            printf ' test cases, 13 examples\n'
+        } >"$sandbox/MANIFESTO.md"
+    }
+
+    # A leftover exact marker is a failure whatever the floor says.
+    claim_doc "$floor_ok" $((cases - 3))
     if docs=$(bash "$sandbox/tests/tooling.sh" --check-case-count 2>&1); then
-        bad case-count-writer "a stale count passed the check: $docs"
-    elif ! printf '%s' "$docs" | grep -q "says $wrong"; then
-        bad case-count-writer "the check named no stale place: $docs"
-    elif ! out=$(bash "$sandbox/tests/tooling.sh" --write-case-count 2>&1) ||
-        ! printf '%s' "$out" | grep -q "5 places set to $cases"; then
-        bad case-count-writer "the writer did not set five places to $cases: $out"
-    elif ! bash "$sandbox/tests/tooling.sh" --check-case-count >/dev/null 2>&1; then
-        bad case-count-writer "the count was still stale after the writer ran"
-    elif grep -qE "(^|[^0-9])$wrong([^0-9]|$)" "$sandbox/README.md" "$sandbox/MANIFESTO.md"; then
-        bad case-count-writer "a marked place still holds the old number"
+        bad case-count-claim "an exact count passed the check: $docs"
+    elif ! printf '%s' "$docs" | grep -q 'exact count is stored again'; then
+        bad case-count-claim "the check did not name the exact marker: $docs"
+    # A floor the tree cannot meet is a failure, and the message names both.
     else
-        ok case-count-writer
-    fi
-
-    # Running it again on a tree that already agrees must change nothing, byte
-    # for byte, in either document.
-    before=$(cat "$sandbox/README.md" "$sandbox/MANIFESTO.md" | cksum)
-    bash "$sandbox/tests/tooling.sh" --write-case-count >/dev/null 2>&1
-    after=$(cat "$sandbox/README.md" "$sandbox/MANIFESTO.md" | cksum)
-    if [ "$before" = "$after" ]; then
-        ok "case-count-writer (a second run changes nothing)"
-    else
-        bad case-count-writer "a second run rewrote the documents: $before -> $after"
+        claim_doc "$floor_high"
+        if docs=$(bash "$sandbox/tests/tooling.sh" --check-case-count 2>&1); then
+            bad case-count-claim "a floor above the tree passed: $docs"
+        elif ! printf '%s' "$docs" | grep -q "fewer than the $floor_high"; then
+            bad case-count-claim "the message did not name the claim: $docs"
+        # A document with no claim at all is a failure: the check cannot silently
+        # have nothing to check.
+        else
+            claim_doc ""
+            if docs=$(bash "$sandbox/tests/tooling.sh" --check-case-count 2>&1); then
+                bad case-count-claim "a document with no claim passed: $docs"
+            elif ! printf '%s' "$docs" | grep -q 'state the suite size in 0 places'; then
+                bad case-count-claim "the message did not name the missing claim: $docs"
+            # And an honest floor passes, so the three failures above mean
+            # something.
+            else
+                claim_doc "$floor_ok"
+                if ! out=$(bash "$sandbox/tests/tooling.sh" --check-case-count 2>&1); then
+                    bad case-count-claim "an honest floor failed: $out"
+                elif ! printf '%s' "$out" | grep -q "documented floor $floor_ok"; then
+                    bad case-count-claim "the honest run reported no floor: $out"
+                else
+                    ok case-count-claim
+                fi
+            fi
+        fi
     fi
 fi
 
 # --------------------------------------------------- the count flags answer
 #
-# `--check-case-count` and `--write-case-count` are modes of this script, not
-# names of groups. For their whole life the unknown-group guard ran before their
-# dispatch, so both answered `no check group matches "--check-case-count"` and
-# exited 2, and every drift was repaired by hand while the command that exists
-# to repair it said it did not exist. The dispatch now sits above the guard.
+# `--case-count` and `--check-case-count` are modes of this script, not names of
+# groups. For their whole life the unknown-group guard ran before their dispatch,
+# so the check answered `no check group matches "--check-case-count"` and exited
+# 2, and every drift was repaired by hand while the command that exists to report
+# it said it did not exist. The dispatch now sits above the guard.
 #
 # What is left to hold is the pair of properties that conflict: the flags answer
 # at all, and a name that really is unknown still exits 2 rather than running a
@@ -1301,6 +1271,14 @@ if wanted case-count-flags; then
         bad case-count-flags "--check-case-count printed no count line: $(tr '\n' ' ' <"$work/count-check.out")"
     else
         ok "case-count-flags (--check-case-count answers instead of the guard)"
+    fi
+
+    "$here/tooling.sh" --case-count >"$work/count-print.out" 2>&1
+    rc=$?
+    if [ "$rc" != 0 ] || ! grep -qx "case-count: tests/cases holds $(case_count) files" "$work/count-print.out"; then
+        bad case-count-flags "--case-count did not print the tree number (exit $rc): $(tr '\n' ' ' <"$work/count-print.out")"
+    else
+        ok "case-count-flags (--case-count prints the number the tree holds)"
     fi
 
     "$here/tooling.sh" --not-a-group >"$work/guard.err" 2>&1
