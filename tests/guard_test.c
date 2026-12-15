@@ -12,11 +12,12 @@
 // overflow ends the process with _exit(1), which is the behaviour the Tandem
 // cases 242, 243 and 244 depend on.
 //
-// The first case is the one that can only be driven from C. The guard's chain
-// path needs a SIGSEGV handler installed *before* the guard, so that the guard
-// captures it as the previous action and calls it for a fault that is not a
-// stack overflow; a Tandem program cannot install one, because os.onSignal
-// replaces the guard's action rather than chaining to it.
+// The first case is the one that can only be driven from C: it needs a SIGSEGV
+// handler installed *before* the guard, so that the guard captures it as the
+// previous action and calls it for a fault that is not a stack overflow. A
+// Tandem program's `os.onSignal` no longer replaces the guard's action -- it
+// registers with the guard (tandem_guard_set_user_handler) and gets only a
+// signal a process sent, which cases 912 and 913 drive from Tandem itself.
 
 #define _GNU_SOURCE
 #include "../runtime/tandem.h"

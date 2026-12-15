@@ -1,0 +1,20 @@
+// A signal a process sends (raise, kill) is not a fault: with a SIGSEGV handler
+// installed, os.raise(SIGSEGV) still reaches it, the handler runs as a coroutine
+// on the loop, and the program carries on. The overflow report and this handler
+// coexist because the runtime keeps the SIGSEGV action and only classifies.
+//! stdout: ^handler 11$
+
+let got = 0;
+os.onSignal(os.SIGSEGV, (sig: number): void => {
+  got = sig;
+});
+
+os.raise(os.SIGSEGV);
+assert(got === 0);
+let waited = 0;
+while (got === 0 && waited < 2000) {
+  await delay(5);
+  waited += 5;
+}
+assert(got === os.SIGSEGV);
+println("handler " + String(got));

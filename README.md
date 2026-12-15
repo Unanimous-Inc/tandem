@@ -64,7 +64,7 @@ bin/tandem repl                                   # a line at a time, :quit leav
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
 
-make test        # 388 cases, then the tooling checks
+make test        # 390 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour

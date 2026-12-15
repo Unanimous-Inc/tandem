@@ -1149,6 +1149,26 @@ static int os_signal_from_value(Value v, const char *what, bool allow_zero) {
     return 0;
 }
 
+// The stack guard owns the SIGSEGV and SIGBUS actions for the program's whole
+// life (runtime/guard.c). A Tandem handler for either one is registered with the
+// guard, which forwards a signal a process sent and reports an overflow itself,
+// so installing a handler can no longer cost the program its overflow report.
+static bool os_guard_owns(int sig) {
+#ifdef SIGBUS
+    if (sig == SIGBUS) return true;
+#endif
+    return sig == SIGSEGV;
+}
+
+static void os_guard_handler_sync(void) {
+    bool any = false;
+#ifdef SIGBUS
+    any = os_sig_handlers[SIGBUS] != 0;
+#endif
+    if (os_sig_handlers[SIGSEGV] != 0) any = true;
+    tandem_guard_set_user_handler(any ? os_signal_handler : NULL);
+}
+
 static Value os_on_signal_value(int sig, Value fn) {
     if (sig <= 0 || sig >= NSIG)
         os_raise_msg("Range error: invalid signal number");
@@ -1156,6 +1176,12 @@ static Value os_on_signal_value(int sig, Value fn) {
         os_raise_msg("Type error: os.onSignal expects a function");
     if (sig == SIGKILL || sig == SIGSTOP) os_fail("sigaction", EINVAL);
     os_signal_init();
+    if (os_guard_owns(sig)) {
+        double previous = os_sig_handlers[sig] != 0 ? 2 : 0;
+        os_sig_handlers[sig] = fn;
+        os_guard_handler_sync();
+        return from_double(previous);
+    }
     os_sig_handlers[sig] = fn;
     struct sigaction sa, old;
     memset(&sa, 0, sizeof sa);
@@ -1173,6 +1199,10 @@ static Value os_off_signal_value(int sig) {
         os_raise_msg("Range error: invalid signal number");
     os_sig_handlers[sig] = 0;
     if (sig == SIGKILL || sig == SIGSTOP) return V_UNDEF;
+    if (os_guard_owns(sig)) {
+        os_guard_handler_sync();
+        return V_UNDEF;
+    }
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = SIG_DFL;
@@ -1209,6 +1239,18 @@ static Value os_signal_value(int sig, Value action) {
     } else {
         os_raise_msg(
             "Type error: os.signal expects 'default', 'ignore', 0, 1 or a function");
+    }
+    if (os_guard_owns(sig)) {
+        // The action is the guard's, so "default" is the only disposition that
+        // can be honoured: it clears the Tandem handler and the guard reports
+        // an overflow again. Ignoring SIGSEGV would silently retire that.
+        if (sa.sa_handler == SIG_IGN)
+            os_raise_msg(
+                "Range error: the runtime keeps SIGSEGV and SIGBUS to report a stack overflow");
+        double previous = os_sig_handlers[sig] != 0 ? 2 : 0;
+        os_sig_handlers[sig] = 0;
+        os_guard_handler_sync();
+        return from_double(previous);
     }
     if (sigaction(sig, &sa, &old) != 0) os_fail("sigaction", errno);
     os_sig_handlers[sig] = 0;
