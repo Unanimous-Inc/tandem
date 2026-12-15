@@ -53,7 +53,10 @@ fn classify(kind: string, rows: Row[]): string {
 | Indentation | two spaces per level |
 | Statement | one per line; `;` on the same line |
 | Block braces | on the head line, contents on their own lines |
-| Object literal | inline: `{ a: 1, b: 2 }`, empty `{}` |
+| Object literal | one line when it fits, else one member per line |
+| Array literal | one line when it fits, else one element per line |
+| Empty literal | always inline: `{}`, `[]` |
+| Trailing comma | never kept, inline or broken |
 | Generic arguments | tight: `Box<number>`, `map<U>(f)` |
 | Operators | spaces around a binary operator, none after a prefix one |
 | Comma, semicolon, colon, `.`, `?.` | tight before, space after (colon in an object or an annotation is tight before) |
@@ -61,6 +64,35 @@ fn classify(kind: string, rows: Row[]): string {
 | Comments | kept in place: a trailing `//` stays on its line |
 | Blank lines | kept, runs collapsed to one |
 | End of file | exactly one newline |
+
+### The line budget
+
+A literal — an array or an object — is printed on one line when it fits in
+**100 columns measured at its own indentation**, and one element per line
+otherwise: the opening bracket stays where it starts, elements sit at indent +
+1, and the closing bracket gets its own line at the opening bracket's
+indentation.
+
+```tdm
+const small = [1, 2, 3];          // fits: one line
+
+const palette: Paint[] = [        // does not fit: one entry per line
+  { name: "sea", light: 24, dark: 18 },
+  { name: "foam", light: 231, dark: 195 },
+];
+```
+
+The rule is recursive and local: a nested literal is decided at its own indent,
+so a broken array of small objects keeps each object inline. It never breaks
+inside an element — an element longer than the budget stays on one line — and
+an empty literal is always `[]` or `{}`. A trailing comma is never kept.
+
+The width is measured by printing the literal with the printer's own spacing
+rules into a scratch buffer, not by estimating it, so the budget cannot drift
+from what the printer actually emits. One consequence is not about width at
+all: a literal containing a comment or a block cannot be inline, so it measures
+as over budget and breaks — which is also the layout that keeps the comment
+where it was.
 
 Formatting is a **fixed point**: the output of one run is canonical, so a
 second run changes nothing. `--check` is built on that: it writes nothing and
