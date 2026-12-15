@@ -2898,6 +2898,15 @@ static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int
     // true for `[number, number]` there.
     if (value->kind == N_ARRAY && check_array_literal(A, value, ann, what, line, col))
         return value;
+    // An array value cannot satisfy a tuple annotation: the length is not part
+    // of the array's type, so the checker knows the elements are right and
+    // nothing about how many there are. A literal was counted above; a spread
+    // or a variable is refused here rather than left to a wrong read.
+    if (ann->kind == ANN_TUPLE && value->kind != N_ARRAY && t->k == TY_ARRAY)
+        compile_error(line, col,
+                      "Type error: %s expects %s but got %s: an array's length is not "
+                      "part of its type",
+                      what, ann_to_string(ann), ty_name(t));
     if (ann_is_subtype(t, ann)) return value;
     if (ann_is_disjoint(t, ann))
         compile_error(line, col, "Type error: %s expects %s but got %s", what,

@@ -1,0 +1,8 @@
+//! expect: an array's length is not part of its type
+//! names: an array's length is not part of its type
+//! line: 8
+// The same rule through a parameter: the annotation is on the function, and
+// the argument is a variable of array type.
+fn sum(p: [number, number]): number { return p[0] + p[1]; }
+const a: number[] = [1, 2];
+println(sum(a));
