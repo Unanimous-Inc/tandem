@@ -47,11 +47,45 @@ typedef uint64_t Value;
 #define V_NULL  (TAG_IMM | 2ULL)
 #define V_UNDEF (TAG_IMM | 3ULL)
 
+// The host tags: the immediate value that names a host object. One list is the
+// record of which number belongs to which object, so two objects cannot take
+// the same one -- the failure mode is a call arriving at the wrong dispatcher,
+// which compiles and looks like a wrong answer rather than an error. The
+// numbers below are asserted against these macros and walked for duplicates by
+// tests/hostids.c.
+//
+// Taken: 16-30, 32-36, 39-43. Free: 19 (was Date, retired when Date became a
+// class), 31, 37, 38, 44-63. A new object takes a number from the free list and
+// adds its row here in the same commit.
+#define TANDEM_HOST_TAG_LIST(X) \
+    X(HOST_MATH, 16) \
+    X(HOST_JSON, 17) \
+    X(HOST_PROMISE, 18) \
+    X(HOST_TERMINAL, 20) \
+    X(HOST_BASE64, 21) \
+    X(HOST_CRYPTO, 22) \
+    X(HOST_MEMORY, 23) \
+    X(HOST_NET, 24) \
+    X(HOST_HTTP, 25) \
+    X(HOST_WS, 26) \
+    X(HOST_H2, 27) \
+    X(HOST_FS, 28) \
+    X(HOST_OS, 29) \
+    X(HOST_GZIP, 30) \
+    X(HOST_ENV, 32) \
+    X(HOST_OBJECT, 33) \
+    X(HOST_ARRAY, 34) \
+    X(HOST_PATH, 35) \
+    X(HOST_URL, 36) \
+    X(HOST_PROCESS, 39) \
+    X(HOST_STDOUT, 40) \
+    X(HOST_STDERR, 41) \
+    X(HOST_DNS, 42) \
+    X(HOST_LOG, 43)
+
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
 #define HOST_PROMISE  (TAG_IMM | 18ULL)
-// 19 was the Date host object, retired when Date became a class; the slot
-// stays unused so no later host object takes it.
 #define HOST_TERMINAL (TAG_IMM | 20ULL)
 #define HOST_BASE64   (TAG_IMM | 21ULL)
 #define HOST_CRYPTO   (TAG_IMM | 22ULL)
@@ -76,6 +110,27 @@ typedef uint64_t Value;
 #define HOST_STDERR   (TAG_IMM | 41ULL)
 #define HOST_DNS      (TAG_IMM | 42ULL)
 #define HOST_LOG      (TAG_IMM | 43ULL)
+
+// The list and the macros must agree, or the record of who owns a number is
+// wrong in the one file everyone reads.
+#define TANDEM_HOST_TAG_ASSERT(name, num) \
+    _Static_assert(((name) & MASK48) == (uint64_t)(num), \
+                   #name " does not carry the number in TANDEM_HOST_TAG_LIST");
+TANDEM_HOST_TAG_LIST(TANDEM_HOST_TAG_ASSERT)
+#undef TANDEM_HOST_TAG_ASSERT
+
+#ifdef TANDEM_HOST_TAGS_NAMES
+typedef struct {
+    const char *name;
+    uint64_t tag;
+} TandemHostTag;
+static const TandemHostTag TANDEM_HOST_TAGS[] = {
+#define TANDEM_HOST_TAG_ROW(name, num) {#name, (uint64_t)(name)},
+    TANDEM_HOST_TAG_LIST(TANDEM_HOST_TAG_ROW)
+#undef TANDEM_HOST_TAG_ROW
+};
+enum { TANDEM_HOST_TAGS_COUNT = (int)(sizeof TANDEM_HOST_TAGS / sizeof TANDEM_HOST_TAGS[0]) };
+#endif
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }

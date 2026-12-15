@@ -741,10 +741,16 @@ TDM
         fi
     fi
 
-    # The host and method ids themselves: no two names may share a value, or a
-    # call dispatches to whatever else holds that number. This is the check that
-    # would have caught a nineteen-entry run walking onto an id another family
-    # had already claimed.
+fi
+
+# ---------------------------------------------------------------------- ids
+#
+# The host and method ids, and the host tags: no two names may share a number,
+# or a call dispatches to whatever else holds it. This is the check that would
+# have caught a nineteen-entry run walking onto an id another family had
+# already claimed, and it walks the tag list in runtime/tandem.h the same way.
+
+if wanted ids; then
     if ! ${CC:-cc} -std=c11 -I "$root/runtime" "$root/tests/hostids.c" \
             -o "$work/hostids" >"$work/hostids.err" 2>&1; then
         bad hostids-build "$(tr '\n' '|' <"$work/hostids.err")"
@@ -753,6 +759,7 @@ TDM
     else
         ok hostids-unique
     fi
+
 fi
 
 # ------------------------------------------------------------ id list shape
