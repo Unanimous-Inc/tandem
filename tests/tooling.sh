@@ -63,17 +63,6 @@ known_groups() {
     sed -n 's/^if wanted \([a-z0-9-]*\); then$/\1/p' "$0" | sort -u
 }
 
-# A filter that matches no group would run no checks, and the tally would say
-# "0/0 passed", which reads exactly like a pass. Someone will eventually believe
-# a gate ran because of it, so an unrecognised name fails here, before anything
-# runs, and prints no tally at all.
-if [ -n "$filter" ] && ! known_groups | grep -qF -- "$filter"; then
-    printf 'tests/tooling.sh: no check group matches "%s"\n' "$filter" >&2
-    printf 'known groups: %s\n' "$(known_groups | tr '\n' ' ' | sed 's/ $//')" >&2
-    printf 'run ./tests/tooling.sh with no argument for every check\n' >&2
-    exit 2
-fi
-
 # ---------------------------------------------------------------- case count
 #
 # The number of .tdm files in tests/cases is documented in six places across
@@ -182,6 +171,25 @@ case_count_is_strict() {
     [ "${GITHUB_EVENT_NAME:-}" = "push" ] && [ "${GITHUB_REF:-}" = "refs/heads/main" ]
 }
 
+# Did the push this run belongs to change tests/cases?
+#
+# A main push that touched no case file must not be failed for drift it did not
+# create. Once the documents are stale, every later merge carries the same red,
+# and the commit that would fix it is a docs edit -- which ci.yml path-ignores
+# (`**/*.md`), so it starts no CI run and the red stays until some unrelated
+# code push comes along. That is a gate that cannot be cleared by the fix it
+# asks for, so the strict comparison answers for its own push: a push that
+# changed case files is held to the count, and one that changed none reports the
+# drift without failing.
+#
+# When the answer cannot be read -- a local run, or TANDEM_CASE_COUNT_STRICT=1
+# with no event payload -- the gate keeps its old meaning and drift fails.
+case_count_push_touched_cases() {
+    local ev=${GITHUB_EVENT_PATH:-}
+    [ -n "$ev" ] && [ -r "$ev" ] || return 0
+    grep -q -- 'tests/cases/' "$ev"
+}
+
 # has_command NAME: does this build have the subcommand?
 has_command() {
     "$tandem" "$1" --help >/dev/null 2>&1
@@ -208,7 +216,22 @@ case "$(basename "$0") $*" in
         ;;
 esac
 
-filter=${1:-}
+# The flags above are modes, not group names: they are handled before this
+# guard, which is why `--check-case-count` and `--write-case-count` answer at
+# all. Until that moved, both answered "no check group matches" and exit 2,
+# because their names are not groups and the guard ran first -- so the
+# mechanical fix the case-count gate advertises had never once run.
+#
+# A filter that matches no group would run no checks, and the tally would say
+# "0/0 passed", which reads exactly like a pass. Someone will eventually believe
+# a gate ran because of it, so an unrecognised name fails here, before anything
+# runs, and prints no tally at all.
+if [ -n "$filter" ] && ! known_groups | grep -qF -- "$filter"; then
+    printf 'tests/tooling.sh: no check group matches "%s"\n' "$filter" >&2
+    printf 'known groups: %s\n' "$(known_groups | tr '\n' ' ' | sed 's/ $//')" >&2
+    printf 'run ./tests/tooling.sh with no argument for every check\n' >&2
+    exit 2
+fi
 
 # ---------------------------------------------------------------- formatter
 
@@ -1121,11 +1144,19 @@ if wanted case-count; then
             done <<<"$hits"
         done
         if [ -n "$low" ] || [ -n "$high" ]; then
-            if case_count_is_strict; then
+            if case_count_is_strict && case_count_push_touched_cases; then
                 msg="tests/cases holds $cases programs."
                 [ -n "$low" ] && msg="$msg Cases were added without bumping the count:$low"
                 [ -n "$high" ] && msg="$msg Cases were removed without lowering the count:$high"
                 bad case-count "$msg run ./tests/tooling.sh --write-case-count"
+            elif case_count_is_strict; then
+                # Left over from an earlier push: report it, do not fail the run
+                # for it. The next case-adding push rewrites the places as part
+                # of its own bump anyway, and a docs-only fix could not clear
+                # the red here because it starts no CI run.
+                printf 'note  case-count: tests/cases holds %s files; stale from an earlier push, and this push changed no case file:\n' "$cases"
+                print_case_count_places "$cases"
+                ok "case-count ($cases cases, drift from an earlier push)"
             else
                 # A pull request does not have to touch the documents; main's own
                 # push run is the gate. Name the places anyway, so a red main run
@@ -1137,6 +1168,64 @@ if wanted case-count; then
         else
             ok "case-count ($cases cases)"
         fi
+    fi
+fi
+
+# ------------------------------------------------------ case-count tooling
+#
+# `--check-case-count` and `--write-case-count` are modes of this script, not
+# names of groups, and for as long as they existed the unknown-group guard ran
+# before their dispatch: both answered `no check group matches
+# "--check-case-count"` and exited 2, so the mechanical fix the case-count gate
+# tells authors to run had never run once. Every count drift was fixed by hand
+# while the command that exists to fix it said it did not exist.
+#
+# This group runs both modes against a throwaway tree whose documents are
+# deliberately wrong, and checks that an unknown name still exits 2 -- the guard
+# is the thing that must keep working once the dispatch is above it.
+if wanted case-count-flags; then
+    fake=$work/count-root
+    mkdir -p "$fake/tests/cases" "$fake/bin"
+    cp "$root/tests/tooling.sh" "$fake/tests/tooling.sh"
+    ln -s "$tandem" "$fake/bin/tandem"
+    for n in 1 2 3; do : >"$fake/tests/cases/$n-case.tdm"; done
+    printf 'The suite holds 99 cases today.\n\n| Test cases | 99 |\n' >"$fake/README.md"
+    printf 'The suite holds 99 cases today.\n\n| Test cases | 99 |\n' >"$fake/MANIFESTO.md"
+
+    if out=$("$fake/tests/tooling.sh" --check-case-count 2>&1); then
+        bad case-count-flags "--check-case-count passed on a tree whose documents name 99 cases and that holds 3"
+    elif printf '%s' "$out" | grep -q 'holds 3 files' &&
+        printf '%s' "$out" | grep -q 'README.md' &&
+        printf '%s' "$out" | grep -q 'MANIFESTO.md'; then
+        ok "case-count-flags (check names every stale place and exits 1)"
+    else
+        bad case-count-flags "--check-case-count said: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$fake/tests/tooling.sh" --write-case-count 2>&1); then
+        ok "case-count-flags (write exits 0)"
+    else
+        bad case-count-flags "--write-case-count said: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if grep -q 'holds 3 cases' "$fake/README.md" && grep -q '| Test cases | 3 |' "$fake/README.md"; then
+        ok "case-count-flags (the rewrite lands in the prose and the table)"
+    else
+        bad case-count-flags "README.md after the rewrite: $(tr '\n' ' ' <"$fake/README.md")"
+    fi
+
+    if "$fake/tests/tooling.sh" --check-case-count >/dev/null 2>&1; then
+        ok "case-count-flags (check agrees once the documents are rewritten)"
+    else
+        bad case-count-flags "check still disagrees after --write-case-count"
+    fi
+
+    "$fake/tests/tooling.sh" --not-a-group >"$work/guard.err" 2>&1
+    rc=$?
+    if [ "$rc" = 2 ] && grep -q 'no check group matches' "$work/guard.err"; then
+        ok "case-count-flags (an unknown group still exits 2)"
+    else
+        bad case-count-flags "an unknown group exited $rc: $(tr '\n' ' ' <"$work/guard.err")"
     fi
 fi
 
