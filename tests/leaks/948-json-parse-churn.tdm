@@ -1,0 +1,61 @@
+// A JSON.parse loop: every iteration builds a whole MESSAGE_CREATE tree of
+// objects and strings and drops it. Nothing survives, so after a forced
+// collection the live set must not depend on how many iterations ran. This is
+// what a gateway client does on every event, a few thousand times an hour.
+//
+// This case also covers the collector's block identification under stress. Each
+// parse allocates object map slot tables -- int32 key indices, -1 for empty --
+// and one of them used to be read as a coroutine because its slot 0 happened to
+// hold index 5, T_CORO's value: the collector then scanned a stack that was
+// never there and the program died with SIGSEGV. Under TANDEM_LEAK_STRESS the
+// collector runs on every allocation, so the tables are examined immediately
+// and the defect shows up inside the warm-up rather than after three thousand
+// parses (tests/cases/982 is the functional half of the same report).
+//
+// Threshold: 64 KiB over 1000 iterations, which measured 10,568 B (load 6.4)
+// on both blocks -- one-time retention by the conservative stack scan, and 10
+// bytes an iteration if it were per-iteration growth, which the identical first
+// block rules out. One iteration holds about 4 KB of parsed objects at its peak
+// and drops all of it, so a leak of the frame per iteration would be 4 MB over
+// the measured block: sixty times the threshold, on a number that is exact
+// after a forced collection.
+//
+//   //! stdout: leak-json-parse-churn ok
+
+import { messageFrame } from "../cases/lib/message-frame.tdm";
+
+// TANDEM_LEAK_SCALE divides the iteration counts: in stress mode every
+// allocation collects and every collection walks the heap.
+const SCALE_TEXT = env.get("TANDEM_LEAK_SCALE");
+const SCALE = SCALE_TEXT === undefined ? 1 : parseInt(SCALE_TEXT);
+const ITER = 1000 / SCALE;
+const WARM = 100 / SCALE;
+const LIMIT = 64 * 1024;
+
+const doc = messageFrame();
+assert(doc.length === 4108, "the frame is the payload the crash was reported with, " + String(doc.length) + " bytes");
+
+fn work(k: number): number {
+  const parsed: any = JSON.parse(doc);
+  return parsed.embeds[0].fields[k % 8].name.length + String(parsed.id).length;
+}
+
+// Warm-up pays the one-time costs -- the parser's own scratch, the shallow
+// caches -- so the two measured blocks differ only by their iteration count.
+for (let i = 0; i < WARM; i++) { const drop = work(i); }
+memory.collect();
+const base = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const mid = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const end = memory.stats();
+
+assert(end.allocs - mid.allocs >= ITER * 4, "the measured block allocated the parsed tree every iteration");
+assert(end.gcFreed > mid.gcFreed, "the collector reclaimed what the measured block made");
+assert(end.live - mid.live <= LIMIT,
+  "live grew by " + (end.live - mid.live) + " bytes over the second block, limit " + LIMIT + " B (first block: " + (mid.live - base.live) + " B)");
+println("leak-json-parse-churn ok, steady-state growth=" + (end.live - mid.live) + " B, first block=" + (mid.live - base.live) + " B");
