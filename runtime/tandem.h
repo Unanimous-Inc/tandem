@@ -817,6 +817,9 @@ bool tandem_wait_fd(int fd, int events);
 bool tandem_wait_fd_ms(int fd, int events, double timeout_ms);
 Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
+// The `dns` host object (runtime/net.c): names to addresses and back.
+Value tandem_dns_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
 Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                          Value a3, Value a4, Value a5);
 Value tandem_ws_method(uint32_t id, int argc, Value a0, Value a1, Value a2,

@@ -407,6 +407,14 @@ static const MethodInfo GZIP_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+static const MethodInfo DNS_METHODS[] = {
+    {"lookup", M_DNS_LOOKUP, FAM_HOST, ret_string_array, false},
+    {"lookupAsync", M_DNS_LOOKUP_ASYNC, FAM_HOST, ret_promise_unknown, false},
+    {"reverse", M_DNS_REVERSE, FAM_HOST, ret_string_array, false},
+    {"reverseAsync", M_DNS_REVERSE_ASYNC, FAM_HOST, ret_promise_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -912,6 +920,7 @@ static const HostInfo HOSTS[] = {
     {"url", HOST_URL, URL_METHODS, NULL, false},
     {"os", HOST_OS, OS_METHODS, OS_PROPS, false},
     {"process", HOST_PROCESS, PROCESS_METHODS, PROCESS_PROPS, false},
+    {"dns", HOST_DNS, DNS_METHODS, NULL, false},
     {"Object", HOST_OBJECT, OBJECT_METHODS, NULL, false},
     {"Array", HOST_ARRAY, ARRAY_STATIC_METHODS, NULL, false},
     {"env", HOST_ENV, ENV_METHODS, NULL, true},
@@ -928,7 +937,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
-    STDERR_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
+    STDERR_METHODS, DNS_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {

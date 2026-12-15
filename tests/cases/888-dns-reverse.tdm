@@ -1,0 +1,12 @@
+// Addresses back to names.
+const names = dns.reverse("127.0.0.1");
+assert(Array.isArray(names) === true);
+assert(names.length >= 1);
+assert(typeof names[0] === "string");
+assert(names[0].length > 0);
+
+// ::1 is loopback too, and the reverse of an address with no name is an error
+// rather than an empty list, which is what distinguishes the two.
+const v6 = await dns.reverseAsync("::1");
+assert(Array.isArray(v6) === true);
+println("dns reverse ok");

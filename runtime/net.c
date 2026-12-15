@@ -895,6 +895,221 @@ static Value dns_lookup(Value namev, int type) {
     return out;
 }
 
+// ---- the dns namespace ---------------------------------------------------
+//
+// dns.lookup turns a name into every address the resolver knows for it, and
+// dns.reverse turns an address back into names. Both run on the worker pool,
+// as the MX/TXT/SRV lookups above do: a resolver can spend seconds on one
+// query, and the event loop keeps running while it does. The blocking form
+// waits for the same job the promise form returns, so each query is written
+// once.
+
+#define DNS_MAX_ANSWERS 32
+
+typedef struct {
+    char *query;
+    bool reverse;
+    Value promise;
+    int refs;
+    int rc;                     // 0, or the getaddrinfo/getnameinfo code
+    int count;
+    bool finished;              // the callback ran, so the fields above are set
+    char *found[DNS_MAX_ANSWERS];
+} HostJob;
+
+static void host_job_release(HostJob *r) {
+    if (--r->refs > 0) return;
+    for (int i = 0; i < r->count; i++) free(r->found[i]);
+    free(r->query);
+    free(r);
+}
+
+static void host_job_lookup(HostJob *r) {
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    int rc = getaddrinfo(r->query, NULL, &hints, &res);
+    if (rc != 0) {
+        r->rc = rc;
+        return;
+    }
+    for (struct addrinfo *ai = res; ai && r->count < DNS_MAX_ANSWERS;
+         ai = ai->ai_next) {
+        char text[INET6_ADDRSTRLEN];
+        if (getnameinfo(ai->ai_addr, ai->ai_addrlen, text, sizeof text, NULL, 0,
+                        NI_NUMERICHOST) == 0)
+            r->found[r->count++] = strdup(text);
+    }
+    freeaddrinfo(res);
+}
+
+static void host_job_reverse(HostJob *r) {
+    struct sockaddr_in in4;
+    struct sockaddr_in6 in6;
+    struct sockaddr *sa = NULL;
+    socklen_t len = 0;
+    memset(&in4, 0, sizeof in4);
+    memset(&in6, 0, sizeof in6);
+    if (inet_pton(AF_INET, r->query, &in4.sin_addr) == 1) {
+        in4.sin_family = AF_INET;
+        sa = (struct sockaddr *)&in4;
+        len = sizeof in4;
+    } else if (inet_pton(AF_INET6, r->query, &in6.sin6_addr) == 1) {
+        in6.sin6_family = AF_INET6;
+        sa = (struct sockaddr *)&in6;
+        len = sizeof in6;
+    } else {
+        // Not an address at all: getnameinfo has no way to say that.
+        r->rc = EAI_NONAME;
+        return;
+    }
+    char host[NI_MAXHOST];
+    int rc = getnameinfo(sa, len, host, sizeof host, NULL, 0, NI_NAMEREQD);
+    if (rc != 0) {
+        r->rc = rc;
+        return;
+    }
+    r->found[r->count++] = strdup(host);
+}
+
+static const char *host_error_name(int rc);
+
+static void host_job_run(void *arg) {
+    HostJob *r = (HostJob *)arg;
+    // Test hook, as for the record lookups: makes the query slow on purpose
+    // so a program can prove it kept running while the resolver worked.
+    const char *delay = getenv("TANDEM_TEST_DNS_DELAY_MS");
+    if (delay && *delay) {
+        long ms = strtol(delay, NULL, 10);
+        if (ms > 0) {
+            struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
+            nanosleep(&ts, NULL);
+        }
+    }
+    if (r->reverse) host_job_reverse(r);
+    else host_job_lookup(r);
+}
+
+// The failure text both forms report: the resolver's code, the locale's
+// description of it, and the name that failed. The code is the part that does
+// not change with LANG, so it leads.
+static void host_job_message(HostJob *r, const char *what, char *out, size_t cap) {
+    snprintf(out, cap, "%s: %s: %s, %.200s", what, host_error_name(r->rc),
+             gai_strerror(r->rc), r->query);
+}
+
+// Runs on the event-loop thread, so building the array here is what lets the
+// promise form resolve with the addresses themselves.
+static void host_job_done(void *arg) {
+    HostJob *r = (HostJob *)arg;
+    r->finished = true;
+    if (r->rc != 0) {
+        char message[460];
+        host_job_message(r, r->reverse ? "dns.reverse" : "dns.lookup", message,
+                         sizeof message);
+        tandem_promise_reject(r->promise, tandem_error_new(message));
+    } else {
+        Value out = tandem_array_new(4);
+        for (int i = 0; i < r->count; i++)
+            tandem_array_push(out,
+                              tandem_str_new(r->found[i], strlen(r->found[i])));
+        tandem_promise_resolve(r->promise, out);
+    }
+    host_job_release(r);
+}
+
+// The name for a resolver failure. The codes are the EAI_* ones, which the
+// C library reports as small negative numbers on Linux; naming them keeps the
+// error readable across locales, where the text is translated.
+static const char *host_error_name(int rc) {
+    switch (rc) {
+#ifdef EAI_NONAME
+        case EAI_NONAME: return "EAI_NONAME";
+#endif
+#ifdef EAI_AGAIN
+        case EAI_AGAIN: return "EAI_AGAIN";
+#endif
+#ifdef EAI_FAIL
+        case EAI_FAIL: return "EAI_FAIL";
+#endif
+#ifdef EAI_NODATA
+        case EAI_NODATA: return "EAI_NODATA";
+#endif
+#ifdef EAI_MEMORY
+        case EAI_MEMORY: return "EAI_MEMORY";
+#endif
+#ifdef EAI_SYSTEM
+        case EAI_SYSTEM: return "EAI_SYSTEM";
+#endif
+        default: return "EAI_FAIL";
+    }
+}
+
+static Value dns_query(Value namev, bool reverse, bool as_promise) {
+    const char *what = reverse ? "dns.reverse" : "dns.lookup";
+    Str *name = str_arg(namev);
+    HostJob *r = (HostJob *)calloc(1, sizeof *r);
+    if (!r) tandem_panic("out of memory", 0, 0);
+    r->query = strdup(name->data);
+    if (!r->query) {
+        free(r);
+        tandem_panic("out of memory", 0, 0);
+    }
+    r->reverse = reverse;
+    r->refs = 2; // this frame and the completion callback
+    r->promise = tandem_promise_new();
+    TandemPoolJob job = {host_job_run, host_job_done, r, r->promise};
+    tandem_pool_submit_wait(TANDEM_POOL_BLOCKING, &job);
+    if (as_promise) return r->promise;
+
+    // The promise form resolves with the addresses themselves, so the wait's
+    // own result says nothing here; the job records whether it ran.
+    Value out = tandem_array_new(4);
+    (void)await_job(r->promise);
+    if (!r->finished) {
+        host_job_release(r);
+        net_panic(what, "the resolver did not answer in time");
+    }
+    if (r->rc != 0) {
+        // Reached only if the rejection above did not raise for this caller;
+        // the message is the same one the promise form carries.
+        char message[460];
+        host_job_message(r, what, message, sizeof message);
+        host_job_release(r);
+        tandem_panic(message, 0, 0);
+    }
+    for (int i = 0; i < r->count; i++)
+        tandem_array_push(out, tandem_str_new(r->found[i], strlen(r->found[i])));
+    host_job_release(r);
+    return out;
+}
+
+Value tandem_dns_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5) {
+    (void)a1;
+    (void)a2;
+    (void)a3;
+    (void)a4;
+    (void)a5;
+    switch (id) {
+        case M_DNS_LOOKUP:
+        case M_DNS_LOOKUP_ASYNC:
+        case M_DNS_REVERSE:
+        case M_DNS_REVERSE_ASYNC:
+            if (argc < 1)
+                tandem_arity_error(id == M_DNS_REVERSE || id == M_DNS_REVERSE_ASYNC
+                                       ? "dns.reverse"
+                                       : "dns.lookup",
+                                   1, 1, argc, 0, 0);
+            return dns_query(a0, id == M_DNS_REVERSE || id == M_DNS_REVERSE_ASYNC,
+                             id == M_DNS_LOOKUP_ASYNC || id == M_DNS_REVERSE_ASYNC);
+        default:
+            tandem_panic("Type error: unknown dns method", 0, 0);
+            return V_UNDEF;
+    }
+}
+
 // ---- TLS through the system OpenSSL --------------------------------------
 //
 // HTTPS requests verify the peer certificate against the system trust store

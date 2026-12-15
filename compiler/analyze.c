@@ -292,7 +292,8 @@ static void declare_builtins(Resolver *R, Scope *root) {
                                              "crypto",
                                              "memory", "log", "net", "http",
                                              "ws", "h2", "fs", "os", "path",
-                                             "url", "process", "Object", "Array",
+                                             "url", "process", "dns", "Object",
+                                             "Array",
                                              "env", "argv", "Map", "Set",
                                              "URLSearchParams", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
