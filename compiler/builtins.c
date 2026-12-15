@@ -660,6 +660,8 @@ static const MethodInfo FS_METHODS[] = {
     {"watch", M_FS_WATCH, FAM_HOST, ret_number, false},
     {"watchRead", M_FS_WATCH_READ, FAM_HOST, ret_unknown_array, false},
     {"watchClose", M_FS_WATCH_CLOSE, FAM_HOST, ret_undefined, false},
+    {"watchFile", M_FS_WATCH_FILE, FAM_HOST, ret_undefined, false},
+    {"unwatchFile", M_FS_UNWATCH_FILE, FAM_HOST, ret_undefined, false},
     {"cwd", M_FS_CWD, FAM_HOST, ret_string, false},
     {"getcwd", M_FS_CWD, FAM_HOST, ret_string, false},
     {"chdir", M_FS_CHDIR, FAM_HOST, ret_undefined, false},
@@ -916,6 +918,7 @@ static const HostInfo HOSTS[] = {
     {"argv", -1, NULL, NULL, false},
     {"Map", -1, NULL, NULL, true},
     {"Set", -1, NULL, NULL, true},
+    {"URLSearchParams", -1, NULL, NULL, true},
     {NULL, 0, NULL, NULL, false},
 };
 

@@ -1,0 +1,21 @@
+//! stdout: ^date-format-errors ok$
+// The pattern is a string or nothing: a number reaches the native method when
+// the static type does not stop it, and the error it raises is catchable.
+const d = new Date(0);
+const loose: any = d;
+try {
+  loose.format(5);
+  assert(false, "unreachable");
+} catch (e) {
+  assert(e instanceof Error);
+  assert(String(e).includes("Date.format expects a string pattern"));
+}
+try {
+  loose.formatUtc(null);
+  assert(false, "unreachable");
+} catch (e) {
+  assert(e instanceof Error);
+  assert(String(e).includes("Date.format expects a string pattern"));
+}
+assert(Date.duration(1500) === "1.500s");
+println("date-format-errors ok");

@@ -1,0 +1,23 @@
+//! stdout: ^watchfile interval ok$
+// The third argument is the poll interval: a 300 ms watcher over a file that
+// changes every 30 ms fires at most once per tick, not once per change. The
+// bound is what distinguishes polling from an event stream.
+const path = "/tmp/tandem-watch-874.txt";
+fs.writeFile(path, "0");
+
+let hits = 0;
+fs.watchFile(path, () => {
+  hits = hits + 1;
+}, 300);
+
+const start = Date.now();
+while (Date.now() - start < 950) {
+  fs.writeFile(path, String(Date.now()));
+  await delay(30);
+}
+assert(hits >= 1);
+assert(hits <= 4);
+
+fs.unwatchFile(path);
+fs.unlink(path);
+println("watchfile interval ok");

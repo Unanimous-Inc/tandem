@@ -1,0 +1,40 @@
+//! stdout: ^log-levels ok$
+// The threshold is the contract: a line below it is never written, so a debug
+// line in a hot loop costs a comparison. The text form is one line per record,
+// and the record is: UTC timestamp, level, message, then key=value fields.
+const dir = fs.mkdtemp("/tmp/tandem-log-levels-");
+const file = dir + "/out.log";
+log.setOutput(file);
+log.debug("dropped");
+log.info("hello", { n: 1, ok: true });
+log.warn("careful");
+log.error("bad", { code: "E42" });
+
+// A level set at run time wins over the default threshold.
+log.setLevel("debug");
+log.debug("shown now");
+
+const lines = fs.readFile(file).trimEnd().split("\n");
+assert(lines.length === 4, "lines " + String(lines.length));
+
+const first = lines[0].split(" ");
+assert(first.length === 5, "fields " + String(first.length));
+assert(first[0].length === 24, "timestamp " + first[0]);
+assert(first[0].endsWith("Z"), first[0]);
+assert(first[1] === "INFO");
+assert(first[2] === "hello");
+assert(first[3] === "n=1", first[3]);
+assert(first[4] === "ok=true", first[4]);
+
+assert(lines[1].endsWith(" WARN careful"), lines[1]);
+assert(lines[2].endsWith(" ERROR bad code=\"E42\""), lines[2]);
+assert(lines[3].endsWith(" DEBUG shown now"), lines[3]);
+
+// Reading the level back, and a level that hides everything below warn.
+log.setLevel("warn");
+assert(log.level() === "warn");
+log.setOutput("stdout");
+log.info("quiet");
+println("log-levels ok");
+
+fs.rm(dir, { recursive: true, force: true });

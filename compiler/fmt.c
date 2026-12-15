@@ -27,6 +27,7 @@ typedef struct {
     int ternary;   // `?`s waiting for their `:` in this frame
     bool empty;    // nothing between the brackets
     bool do_body;  // the block of a `do`, whose `while` stays on the line
+    bool broken;   // a literal that did not fit the line budget: one per line
 } Frame;
 
 VEC_DECL(FrameVec, Frame);
@@ -49,6 +50,7 @@ typedef struct {
     int case_body;     // indentation of the statements under the current case
     bool switch_brace; // the next `{` opens a switch body
     bool do_brace;     // the next `{` opens a `do` body
+    bool measuring;    // printing a literal to measure it; never break one
 } Fmt;
 
 // ---- small token helpers -------------------------------------------------
@@ -252,6 +254,95 @@ static Frame *enclosing_switch(Fmt *f) {
     return NULL;
 }
 
+// The column budget for one line. A literal that fits on one line at its own
+// indentation is printed inline; one that does not is printed one element per
+// line. See `docs/tooling.md`.
+#define FMT_BUDGET 100
+
+// The index of the bracket that closes the one at `open_i`, or -1.
+static int match_close(const TokenVec *toks, int open_i) {
+    int depth = 0;
+    for (int i = open_i; i < toks->len; i++) {
+        const Token *t = &toks->data[i];
+        if (t->type != TOK_PUNC) continue;
+        char c = t->text[0];
+        if (c == '(' || c == '[' || c == '{') depth++;
+        else if (c == ')' || c == ']' || c == '}') {
+            if (--depth == 0) return i;
+        }
+    }
+    return -1;
+}
+
+static void before_token(Fmt *f, const TokenVec *toks, int i);
+static void after_token(Fmt *f, const TokenVec *toks, int i);
+static void push_frame(Fmt *f, int kind);
+static void put_token(Fmt *f, const Token *t);
+static void print_template(Fmt *f, const TokenVec *toks, int *pi);
+static void literal_decide(Fmt *f, const TokenVec *toks, int open_i, const Token *next);
+
+// How wide the literal at `open_i` would be printed inline at `indent` columns.
+// It is measured by printing it: the printer's own spacing rules decide the
+// width, so the answer cannot drift from what the printer would actually emit.
+// A comment or a block inside makes an inline form impossible, so the result is
+// reported as too wide.
+static size_t literal_inline_width(const Fmt *outer, const TokenVec *toks, int open_i,
+                                   int close_i, int indent) {
+    Buf scratch;
+    buf_init(&scratch);
+    Fmt g;
+    memset(&g, 0, sizeof g);
+    g.src = outer->src;
+    g.out = &scratch;
+    g.at_line_start = false;
+    g.measuring = true;
+    g.indent = 0;
+    push_frame(&g, FR_BLOCK);
+    size_t width = 0;
+    for (int i = open_i; i <= close_i; i++) {
+        const Token *t = &toks->data[i];
+        if (t->type == TOK_COMMENT) {
+            free(scratch.data);
+            return (size_t)FMT_BUDGET + 1;
+        }
+        if (is_punc(t, ",") && i + 1 <= close_i &&
+            (is_punc(&toks->data[i + 1], "]") || is_punc(&toks->data[i + 1], "}")))
+            continue; // the printer drops a trailing comma; do not measure one
+        before_token(&g, toks, i);
+        if (t->type == TOK_TPL_START) {
+            int j = i;
+            print_template(&g, toks, &j);
+            i = j;
+        } else {
+            put_token(&g, t);
+            after_token(&g, toks, i);
+        }
+        if (g.pending >= BR_NEWLINE) {
+            free(scratch.data);
+            return (size_t)FMT_BUDGET + 1;
+        }
+    }
+    width = scratch.len + (size_t)indent * 2;
+    free(scratch.data);
+    return width;
+}
+
+// Decides how the literal opened at `open_i` is laid out. Empty literals and
+// literals that fit the budget stay on one line; the rest are one element per
+// line, and everything nested inside them is decided the same way at its own
+// indentation.
+static void literal_decide(Fmt *f, const TokenVec *toks, int open_i, const Token *next) {
+    Frame *fr = top(f);
+    if (!fr || f->measuring) return;
+    if (next && (is_punc(next, "]") || is_punc(next, "}"))) return; // `[]`, `{}`
+    int close = match_close(toks, open_i);
+    if (close < 0) return;
+    if (literal_inline_width(f, toks, open_i, close, f->indent) <= FMT_BUDGET) return;
+    fr->broken = true;
+    f->indent++;
+    f->pending = BR_NEWLINE;
+}
+
 static void push_frame(Fmt *f, int kind) {
     Frame fr;
     memset(&fr, 0, sizeof fr);
@@ -309,6 +400,18 @@ static bool adjacent_angles(const Token *prev, const Token *t) {
 static void before_token(Fmt *f, const TokenVec *toks, int i) {
     const Token *t = &toks->data[i];
     const Token *prev = code_prev(toks, i);
+    // A broken literal closes on its own line, at the opening bracket's
+    // indentation, so the break has to be taken before the bracket is written
+    // and the "no space before a closer" rule must not cancel it.
+    bool broken_close = false;
+    if (is_punc(t, "]") || is_punc(t, "}")) {
+        Frame *fr = top(f);
+        if (fr && fr->broken && !f->measuring) {
+            if (f->indent > 0) f->indent--;
+            f->pending = BR_NEWLINE;
+            broken_close = true;
+        }
+    }
 
     if (is_punc(t, "}")) {
         Frame *fr = top(f);
@@ -320,7 +423,9 @@ static void before_token(Fmt *f, const TokenVec *toks, int i) {
         }
     } else if (t->type == TOK_PUNC) {
         char c = t->text[0];
-        if (c == ',' || c == ';' || c == ')' || c == ']' || c == '.') {
+        if (broken_close) {
+            // the closer of a broken literal keeps the break above
+        } else if (c == ',' || c == ';' || c == ')' || c == ']' || c == '.') {
             f->pending = BR_NONE;
         } else if (c == '?') {
             const Token *n = next_code(toks, i);
@@ -414,13 +519,17 @@ static void after_token(Fmt *f, const TokenVec *toks, int i) {
             f->expect_expr = true;
             f->pending = BR_NONE;
         } else if (c == '[') {
+            bool literal = !ends_operand(prev);
             push_frame(f, FR_ARRAY);
             f->expect_expr = true;
             f->pending = BR_NONE;
+            if (literal) literal_decide(f, toks, i, next);
         } else if (c == ')' || c == ']') {
-            Frame fr = top(f) ? f->frames.data[--f->frames.len] : (Frame){FR_PAREN, 0, 0, false, false};
+            bool was_measuring_line = f->measuring;
+            Frame fr = top(f) ? f->frames.data[--f->frames.len] : (Frame){FR_PAREN, 0, 0, false, false, false};
             f->expect_expr = false;
             f->pending = (c == ')' && fr.kind == FR_CONTROL) ? BR_SPACE : BR_NONE;
+            if (c == ']' && fr.broken && !was_measuring_line) f->pending = BR_NEWLINE;
             // An empty `[]` closes a type, not an indexing expression:
             // `fn f(): number[] {` opens a block. Nothing else can follow a
             // `[]` with a brace.
@@ -442,14 +551,18 @@ static void after_token(Fmt *f, const TokenVec *toks, int i) {
                 f->pending = fr.empty ? BR_NONE : BR_NEWLINE;
             } else {
                 f->pending = fr.empty ? BR_NONE : BR_SPACE;
+                literal_decide(f, toks, i, next);
             }
         } else if (c == '}') {
             Frame fr = top(f) ? f->frames.data[--f->frames.len]
-                              : (Frame){FR_BLOCK, 0, 0, false, false};
+                              : (Frame){FR_BLOCK, 0, 0, false, false, false};
             f->expect_expr = false;
             f->in_case = false;
-            if (fr.kind == FR_OBJECT) f->pending = BR_NONE;
-            else f->pending = brace_tail(toks, i, fr.do_body);
+            if (fr.kind == FR_OBJECT) {
+                f->pending = fr.broken ? BR_NEWLINE : BR_NONE;
+            } else {
+                f->pending = brace_tail(toks, i, fr.do_body);
+            }
         } else if (c == ';') {
             Frame *fr = top(f);
             bool in_header = fr && (fr->kind == FR_PAREN || fr->kind == FR_CONTROL ||
@@ -458,7 +571,8 @@ static void after_token(Fmt *f, const TokenVec *toks, int i) {
             f->expect_expr = true;
             f->in_case = false;
         } else if (c == ',') {
-            f->pending = BR_SPACE;
+            Frame *fr = top(f);
+            f->pending = fr && fr->broken ? BR_NEWLINE : BR_SPACE;
             f->expect_expr = true;
         } else if (c == '.') {
             f->pending = BR_NONE;
@@ -645,6 +759,13 @@ void format_source(const char *source, Buf *out) {
         if (t->type == TOK_COMMENT) {
             print_comment(&f, &toks, i);
             continue;
+        }
+        // A literal never keeps its trailing comma: `[a, b,]` prints `[a, b]`,
+        // and the broken form does not end an element with one either.
+        if (is_punc(t, ",") && i + 1 < toks.len &&
+            (is_punc(&toks.data[i + 1], "]") || is_punc(&toks.data[i + 1], "}"))) {
+            Frame *fr = top(&f);
+            if (fr && (fr->kind == FR_ARRAY || fr->kind == FR_OBJECT)) continue;
         }
         before_token(&f, &toks, i);
         if (t->type == TOK_TPL_START) {

@@ -156,6 +156,81 @@ TDM
             bad fmt-literals "changed: $(diff -u "$work/lit.orig.tdm" "$work/lit.tdm" | head -n 20 | tr '\n' '|')"
         fi
 
+        # A literal that fits the 100-column budget stays on one line; one that
+        # does not is printed one element per line, closer on its own line.
+        # The budget is measured at the literal's own indentation.
+        s95=$(printf 'x%.0s' $(seq 1 95))
+        s97=$(printf 'x%.0s' $(seq 1 97))
+        printf 'const fits = ["%s"];\nconst wraps = ["%s"];\n' "$s95" "$s97" >"$work/budget.tdm"
+        "$tandem" fmt "$work/budget.tdm" 2>/dev/null
+        if grep -q '^const fits = \["' "$work/budget.tdm" &&
+            grep -q '^const wraps = \[$' "$work/budget.tdm"; then
+            ok fmt-width-budget
+        else
+            bad fmt-width-budget "99 columns should stay inline and 101 should wrap: $(head -c 60 "$work/budget.tdm")"
+        fi
+
+        # A nested literal is decided at its own indent: the parent breaks and
+        # the children stay inline.
+        cat >"$work/nested.tdm" <<'TDM'
+const rows = [{ id: 1, name: "alpha" }, { id: 2, name: "beta" }, { id: 3, name: "gamma" }, { id: 4, name: "delta" }];
+TDM
+        "$tandem" fmt "$work/nested.tdm" 2>/dev/null
+        if grep -q "^const rows = \[$" "$work/nested.tdm" &&
+            grep -q '^  { id: 1, name: "alpha" },$' "$work/nested.tdm" &&
+            grep -q '^\];$' "$work/nested.tdm"; then
+            ok fmt-width-nested
+        else
+            bad fmt-width-nested "got: $(tr '\n' '|' <"$work/nested.tdm")"
+        fi
+
+        # An empty literal is always inline, a trailing comma never survives,
+        # and an element longer than the budget is never broken inside.
+        long=$(printf 'y%.0s' $(seq 1 140))
+        cat >"$work/edges.tdm" <<TDM
+const emptyA = [];
+const emptyB = {};
+const trailing = [1, 2, 3,];
+const trailingObj = { a: 1, b: 2, };
+const single = ["$long"];
+TDM
+        "$tandem" fmt "$work/edges.tdm" 2>/dev/null
+        if grep -q '^const emptyA = \[\];$' "$work/edges.tdm" &&
+            grep -q '^const emptyB = {};$' "$work/edges.tdm" &&
+            grep -q '^const trailing = \[1, 2, 3\];$' "$work/edges.tdm" &&
+            grep -q '^const trailingObj = { a: 1, b: 2 };$' "$work/edges.tdm" &&
+            grep -q "^  \"$long\"$" "$work/edges.tdm"; then
+            ok fmt-width-edges
+        else
+            bad fmt-width-edges "got: $(tr '\n' '|' <"$work/edges.tdm")"
+        fi
+
+        # A comment inside a literal cannot be inline, so the literal breaks and
+        # the comment keeps its own line. This is the one rule decided by
+        # something other than width.
+        cat >"$work/inlinecomment.tdm" <<'TDM'
+const xs = [1, 2, // note
+3];
+TDM
+        "$tandem" fmt "$work/inlinecomment.tdm" 2>/dev/null
+        if grep -q '^const xs = \[$' "$work/inlinecomment.tdm" &&
+            grep -q '^  2, // note$' "$work/inlinecomment.tdm" &&
+            grep -q '^\];$' "$work/inlinecomment.tdm"; then
+            ok fmt-width-comment
+        else
+            bad fmt-width-comment "got: $(tr '\n' '|' <"$work/inlinecomment.tdm")"
+        fi
+
+        # Formatting an over-budget literal twice changes nothing the second
+        # time, and the whole width fixture set is a fixed point.
+        cp "$work/budget.tdm" "$work/budget.once.tdm"
+        "$tandem" fmt "$work/budget.tdm" 2>/dev/null
+        if cmp -s "$work/budget.tdm" "$work/budget.once.tdm"; then
+            ok fmt-width-idempotent
+        else
+            bad fmt-width-idempotent "a second run changed the layout"
+        fi
+
         # A type that ends in `[]` is a type, not an indexing expression, so
         # the brace after it opens the body. The object-literal return type, the
         # `{}`-typed parameter and the arrow's object return are the siblings

@@ -539,10 +539,16 @@ static bool is_string_expr(Node *n) { return n && n->t && n->t->k == TY_STRING; 
 // analyser's own type for such a variable is usually not `string`, because it
 // cannot decide what `string + number` produces; that is why this pass exists.
 
-static void mark_string_appends(Node *n);
+static void mark_string_appends(Node *n, bool value_used);
 
 static void mark_string_appends_vec(NodeVec *v) {
-    for (int i = 0; i < v->len; i++) mark_string_appends(v->data[i]);
+    for (int i = 0; i < v->len; i++) mark_string_appends(v->data[i], true);
+}
+
+// The elements of a block are statements, so a self-append at the top of one
+// has its result discarded and can grow its buffer in place.
+static void mark_string_appends_stmts(NodeVec *v) {
+    for (int i = 0; i < v->len; i++) mark_string_appends(v->data[i], false);
 }
 
 // True for `target = target + value`, which is also how the analyser has
@@ -557,7 +563,7 @@ static bool is_self_append(Node *assign) {
     return left->kind == N_NAME && left->as.name.sym == target->as.name.sym;
 }
 
-static void mark_string_appends(Node *n) {
+static void mark_string_appends(Node *n, bool value_used) {
     if (!n) return;
     if (n->kind == N_DECL && n->as.decl.sym && is_string_expr(n->as.decl.init))
         n->as.decl.sym->strAppendInit = true;
@@ -565,7 +571,10 @@ static void mark_string_appends(Node *n) {
         n->as.assign.target->as.name.sym) {
         Sym *sym = n->as.assign.target->as.name.sym;
         if (is_self_append(n)) {
-            sym->strAppendSeen = true;
+            // `s = s + e` used as a value hands the same buffer to whatever
+            // reads the result, and growing it later would change that too.
+            if (value_used) sym->strAppendOk = false;
+            else sym->strAppendSeen = true;
         } else if (!is_string_expr(n->as.assign.value)) {
             sym->strAppendOk = false;
         }
@@ -573,105 +582,105 @@ static void mark_string_appends(Node *n) {
     switch (n->kind) {
         case N_BLOCK:
         case N_ARRAY:
-            mark_string_appends_vec(&n->as.block.items);
+            mark_string_appends_stmts(&n->as.block.items);
             break;
-        case N_EXPR_STMT: mark_string_appends(n->as.exprStmt.expr); break;
-        case N_DECL: mark_string_appends(n->as.decl.init); break;
+        case N_EXPR_STMT: mark_string_appends(n->as.exprStmt.expr, false); break;
+        case N_DECL: mark_string_appends(n->as.decl.init, true); break;
         case N_IF:
-            mark_string_appends(n->as.ifs.cond);
-            mark_string_appends(n->as.ifs.then);
-            mark_string_appends(n->as.ifs.els);
+            mark_string_appends(n->as.ifs.cond, true);
+            mark_string_appends(n->as.ifs.then, false);
+            mark_string_appends(n->as.ifs.els, false);
             break;
         case N_WHILE:
-            mark_string_appends(n->as.whileLoop.cond);
-            mark_string_appends(n->as.whileLoop.body);
+            mark_string_appends(n->as.whileLoop.cond, true);
+            mark_string_appends(n->as.whileLoop.body, false);
             break;
         case N_DO_WHILE:
-            mark_string_appends(n->as.doWhile.body);
-            mark_string_appends(n->as.doWhile.cond);
+            mark_string_appends(n->as.doWhile.body, false);
+            mark_string_appends(n->as.doWhile.cond, true);
             break;
         case N_FOR:
-            mark_string_appends(n->as.forLoop.init);
-            mark_string_appends(n->as.forLoop.cond);
-            mark_string_appends(n->as.forLoop.update);
-            mark_string_appends(n->as.forLoop.body);
+            mark_string_appends(n->as.forLoop.init, false);
+            mark_string_appends(n->as.forLoop.cond, true);
+            mark_string_appends(n->as.forLoop.update, false);
+            mark_string_appends(n->as.forLoop.body, false);
             break;
         case N_FOR_OF:
-            mark_string_appends(n->as.forOf.iter);
-            mark_string_appends(n->as.forOf.body);
+            mark_string_appends(n->as.forOf.iter, true);
+            mark_string_appends(n->as.forOf.body, false);
             break;
         case N_SWITCH:
-            mark_string_appends(n->as.switchStmt.disc);
+            mark_string_appends(n->as.switchStmt.disc, true);
             for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
                 Node *clause = n->as.switchStmt.cases.data[i];
-                mark_string_appends(clause->as.caseClause.test);
+                mark_string_appends(clause->as.caseClause.test, true);
                 for (int k = 0; k < clause->as.caseClause.body.len; k++)
-                    mark_string_appends(clause->as.caseClause.body.data[k]);
+                    mark_string_appends(clause->as.caseClause.body.data[k], false);
             }
             break;
-        case N_RETURN: mark_string_appends(n->as.ret.arg); break;
-        case N_THROW: mark_string_appends(n->as.throwStmt.arg); break;
-        case N_DEFER: mark_string_appends(n->as.deferStmt.body); break;
+        case N_RETURN: mark_string_appends(n->as.ret.arg, true); break;
+        case N_THROW: mark_string_appends(n->as.throwStmt.arg, true); break;
+        case N_DEFER: mark_string_appends(n->as.deferStmt.body, false); break;
         case N_TRY:
-            mark_string_appends(n->as.tryStmt.body);
-            mark_string_appends(n->as.tryStmt.handler);
-            mark_string_appends(n->as.tryStmt.finalizer);
+            mark_string_appends(n->as.tryStmt.body, false);
+            mark_string_appends(n->as.tryStmt.handler, false);
+            mark_string_appends(n->as.tryStmt.finalizer, false);
             break;
         case N_BINARY:
-            mark_string_appends(n->as.binary.left);
-            mark_string_appends(n->as.binary.right);
+            mark_string_appends(n->as.binary.left, true);
+            mark_string_appends(n->as.binary.right, true);
             break;
         case N_LOGICAL:
-            mark_string_appends(n->as.logical.left);
-            mark_string_appends(n->as.logical.right);
+            mark_string_appends(n->as.logical.left, true);
+            mark_string_appends(n->as.logical.right, true);
             break;
-        case N_UNARY: mark_string_appends(n->as.unary.arg); break;
-        case N_POSTFIX: mark_string_appends(n->as.postfix.arg); break;
+        case N_UNARY: mark_string_appends(n->as.unary.arg, true); break;
+        case N_POSTFIX: mark_string_appends(n->as.postfix.arg, true); break;
         case N_TERNARY:
-            mark_string_appends(n->as.ternary.cond);
-            mark_string_appends(n->as.ternary.then);
-            mark_string_appends(n->as.ternary.els);
+            mark_string_appends(n->as.ternary.cond, true);
+            mark_string_appends(n->as.ternary.then, true);
+            mark_string_appends(n->as.ternary.els, true);
             break;
         case N_ASSIGN:
-            mark_string_appends(n->as.assign.target);
-            mark_string_appends(n->as.assign.value);
+            mark_string_appends(n->as.assign.target, true);
+            mark_string_appends(n->as.assign.value, true);
             break;
         case N_CALL:
-            mark_string_appends(n->as.call.callee);
+            mark_string_appends(n->as.call.callee, true);
             mark_string_appends_vec(&n->as.call.args);
             break;
-        case N_MEMBER: mark_string_appends(n->as.member.object); break;
+        case N_MEMBER: mark_string_appends(n->as.member.object, true); break;
         case N_INDEX:
-            mark_string_appends(n->as.index.object);
-            mark_string_appends(n->as.index.index);
+            mark_string_appends(n->as.index.object, true);
+            mark_string_appends(n->as.index.index, true);
             break;
-        case N_SPREAD: mark_string_appends(n->as.spread.arg); break;
-        case N_BORROW: mark_string_appends(n->as.borrow.expr); break;
-        case N_OPT_CHAIN: mark_string_appends(n->as.optChain.expr); break;
-        case N_AS: mark_string_appends(n->as.asExpr.expr); break;
-        case N_IMPORT_EXPR: mark_string_appends(n->as.importExpr.spec); break;
+        case N_SPREAD: mark_string_appends(n->as.spread.arg, true); break;
+        case N_BORROW: mark_string_appends(n->as.borrow.expr, true); break;
+        case N_OPT_CHAIN: mark_string_appends(n->as.optChain.expr, true); break;
+        case N_AS: mark_string_appends(n->as.asExpr.expr, true); break;
+        case N_IMPORT_EXPR: mark_string_appends(n->as.importExpr.spec, true); break;
         case N_TEMPLATE: mark_string_appends_vec(&n->as.templateLit.parts); break;
         case N_OBJECT: mark_string_appends_vec(&n->as.objectLit.values); break;
         case N_NEW: mark_string_appends_vec(&n->as.newExpr.args); break;
         case N_SUPER_CALL: mark_string_appends_vec(&n->as.superCall.args); break;
-        case N_AWAIT: mark_string_appends(n->as.awaitExpr.arg); break;
-        case N_YIELD: mark_string_appends(n->as.yieldExpr.arg); break;
-        case N_CHECK: mark_string_appends(n->as.check.expr); break;
+        case N_AWAIT: mark_string_appends(n->as.awaitExpr.arg, true); break;
+        case N_YIELD: mark_string_appends(n->as.yieldExpr.arg, true); break;
+        case N_CHECK: mark_string_appends(n->as.check.expr, true); break;
         case N_INSTANCEOF:
-            mark_string_appends(n->as.instanceOf.value);
-            mark_string_appends(n->as.instanceOf.clsExpr);
+            mark_string_appends(n->as.instanceOf.value, true);
+            mark_string_appends(n->as.instanceOf.clsExpr, true);
             break;
-        case N_FN: mark_string_appends(n->as.fnExpr.fn->body); break;
-        case N_FN_DECL: mark_string_appends(n->as.fnDecl.fn->body); break;
+        case N_FN: mark_string_appends(n->as.fnExpr.fn->body, false); break;
+        case N_FN_DECL: mark_string_appends(n->as.fnDecl.fn->body, false); break;
         case N_CLASS_DECL: {
             ClassDecl *cls = n->as.classDecl.cls;
             for (int i = 0; i < cls->fields.len; i++)
-                mark_string_appends(cls->fields.data[i]->init);
+                mark_string_appends(cls->fields.data[i]->init, true);
             for (int i = 0; i < cls->statics.len; i++)
-                mark_string_appends(cls->statics.data[i]->init);
+                mark_string_appends(cls->statics.data[i]->init, true);
             for (int i = 0; i < cls->methods.len; i++)
-                mark_string_appends(cls->methods.data[i]->body);
-            if (cls->ctor) mark_string_appends(cls->ctor->body);
+                mark_string_appends(cls->methods.data[i]->body, false);
+            if (cls->ctor) mark_string_appends(cls->ctor->body, false);
             break;
         }
         default: break;
@@ -690,7 +699,7 @@ static void mark_program_string_appends(Analyzed *a) {
     }
     for (int i = 0; i < prog->modules.len; i++) {
         Module *m = prog->modules.data[i];
-        for (int j = 0; j < m->body.len; j++) mark_string_appends(m->body.data[j]);
+        for (int j = 0; j < m->body.len; j++) mark_string_appends(m->body.data[j], false);
     }
     for (int i = 0; i < a->syms.len; i++) {
         Sym *s = a->syms.data[i];
@@ -4148,14 +4157,16 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             if (sym->kind == SYM_HOST) {
                 if (strcmp(sym->hostName, "argv") == 0 ||
                     strcmp(sym->hostName, "Map") == 0 ||
-                    strcmp(sym->hostName, "Set") == 0) {
+                    strcmp(sym->hostName, "Set") == 0 ||
+                    strcmp(sym->hostName, "URLSearchParams") == 0) {
                     // These are real runtime values in globals, not immediates:
-                    // argv is filled in by main, Map and Set are classes made
-                    // at start-up.
+                    // argv is filled in by main, Map, Set and URLSearchParams
+                    // are classes made at start-up.
                     const char *global =
                         strcmp(sym->hostName, "argv") == 0 ? "@tandem_argv_value"
                         : strcmp(sym->hostName, "Map") == 0 ? "@tandem_Map_class"
-                                                           : "@tandem_Set_class";
+                        : strcmp(sym->hostName, "Set") == 0 ? "@tandem_Set_class"
+                                                           : "@tandem_Params_class";
                     add_external_global_once(g, global);
                     char *v = tmp(f);
                     emit(f, "%s = load i64, ptr %s, align 8", v, global);

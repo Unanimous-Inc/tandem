@@ -1,0 +1,65 @@
+// The in-place string append is only sound while the buffer belongs to one
+// variable. A self-append used as a *value* -- pushed into an array, stored in a
+// field, handed to a function -- gives that same buffer a second owner, and
+// growing it afterwards would rewrite the string the other owner is holding.
+//
+// So the assignment must produce a fresh string, exactly as it did before the
+// append was amortised: the result is a snapshot, not a view.
+//
+//   //! stdout: append-escape ok
+
+// Pushed into an array.
+let a = "ab";
+const arr: any[] = [];
+arr.push(a = a + "cd");
+a += "ef";
+assert(String(a) === "abcdef", "the variable grew");
+assert(String(arr[0]) === "abcd", "the snapshot did not grow with it");
+
+// Stored in an object field.
+let b = "ab";
+const o: any = { v: "" };
+o.v = (b += "cd");
+b += "ef";
+assert(String(b) === "abcdef", "the variable grew");
+assert(String(o.v) === "abcd", "the field kept the value it was given");
+
+// Passed to a function that keeps it.
+fn keep(x: any): any { return x; }
+let c = "ab";
+const held = keep(c += "cd");
+c += "ef";
+assert(String(c) === "abcdef", "the variable grew");
+assert(String(held) === "abcd", "the caller's copy did not");
+
+// Declared from the result of the append.
+let d = "ab";
+let e = (d += "cd");
+d += "ef";
+assert(String(d) === "abcdef", "the variable grew");
+assert(String(e) === "abcd", "the copy did not");
+
+// Returned from a function.
+fn grow(s: string): string {
+  s += "!";
+  return s;
+}
+let f = "tail";
+const returned = grow(f);
+f += "?";
+assert(String(returned) === "tail!", "the returned string is its own value");
+assert(String(f) === "tail?", "and the argument is untouched");
+
+// The shape the optimisation exists for still builds the same string, and a
+// read after the loop sees all of it.
+let built = "";
+for (let i = 0; i < 1000; i++) {
+  built += "x";
+}
+assert(built.length === 1000, "the loop built the whole string");
+const snapshot = built;
+built += "y";
+assert(snapshot.length === 1000, "the read took a snapshot");
+assert(built.length === 1001, "and the variable kept growing");
+
+println("append-escape ok");
