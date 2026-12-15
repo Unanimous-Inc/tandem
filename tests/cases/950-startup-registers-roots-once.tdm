@@ -1,0 +1,16 @@
+//! stdout: ^startup registers its roots once$
+// Start-up registers the roots the collector cannot see for itself: the static
+// caches, the built-in class objects, and one scan function for the coroutine
+// stacks. It used to run twice -- `main` called `tandem_init()` and rebuilt
+// `argv` a second time -- which registered every one of those again, rebuilt
+// Map/Set/Error/Date a second time and leaked the first set, and re-seeded
+// `srand`. None of that is visible from a program, which is why it survived.
+//
+// The numbers are what one start-up registers for this program: a doubling
+// shows up here as exactly twice them. The `roots` count is this program's,
+// because a program's own globals register with it too; `rootScans` is not, so
+// it is the one that says "start-up ran once".
+const stats = memory.stats();
+assert(stats.rootScans === 1, "start-up registered " + stats.rootScans + " root scans, not 1");
+assert(stats.roots === 15, "start-up registered " + stats.roots + " root ranges, not 15");
+println("startup registers its roots once");

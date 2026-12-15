@@ -424,6 +424,12 @@ Value tandem_mem_stats(void) {
     tandem_objmap_set(o, "peak", from_double((double)stat_live_peak));
     tandem_objmap_set(o, "blockLookups", from_double((double)stat_block_lookups));
     tandem_objmap_set(o, "blockLookupScan", from_double((double)stat_block_scan));
+    // How many root registrations start-up made: a slot range per static cache
+    // and per `--keep`d global, plus one scan function per subsystem. Doubling
+    // one of them costs a second mark pass over the same words, which is
+    // invisible until something counts.
+    tandem_objmap_set(o, "roots", from_double((double)nroot_ranges));
+    tandem_objmap_set(o, "rootScans", from_double((double)nroot_fns));
     return o;
 }
 
