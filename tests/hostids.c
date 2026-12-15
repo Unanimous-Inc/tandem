@@ -15,6 +15,13 @@
 #define TANDEM_HOST_IDS_NAMES
 #include "hostmethods.h"
 
+// The host tags are a second, older space with the same hazard: two objects on
+// one number sends a call to the wrong dispatcher, and the language has no way
+// to complain. `TANDEM_HOST_TAG_LIST` in runtime/tandem.h is the record; this
+// walks it.
+#define TANDEM_HOST_TAGS_NAMES
+#include "tandem.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -28,8 +35,33 @@ static int is_sentinel(const char *name) {
     return 0;
 }
 
-int main(void) {
+// Tags are named HOST_*, and two of them sharing a number is the bug this
+// whole file exists for. The list is small and ordered, so the O(n^2) walk the
+// method ids use is fine here too.
+static int check_host_tags(void) {
     int problems = 0;
+    for (int i = 0; i < TANDEM_HOST_TAGS_COUNT; i++) {
+        const TandemHostTag *a = &TANDEM_HOST_TAGS[i];
+        uint64_t num = a->tag & 0x0000FFFFFFFFFFFFULL;
+        if (num < 16) {
+            fprintf(stderr, "hostids: %s has tag %llu, below the host range\n",
+                    a->name, (unsigned long long)num);
+            problems++;
+        }
+        for (int j = i + 1; j < TANDEM_HOST_TAGS_COUNT; j++) {
+            const TandemHostTag *b = &TANDEM_HOST_TAGS[j];
+            if ((a->tag & 0x0000FFFFFFFFFFFFULL) == (b->tag & 0x0000FFFFFFFFFFFFULL)) {
+                fprintf(stderr, "hostids: %s and %s share host tag %llu\n", a->name,
+                        b->name, (unsigned long long)num);
+                problems++;
+            }
+        }
+    }
+    return problems;
+}
+
+int main(void) {
+    int problems = check_host_tags();
     for (int i = 0; i < TANDEM_HOST_IDS_COUNT; i++) {
         const TandemHostId *a = &TANDEM_HOST_IDS[i];
         if (a->id < 1) {
@@ -51,6 +83,7 @@ int main(void) {
                 problems == 1 ? "" : "s");
         return 1;
     }
-    printf("hostids ok: %d ids, no value shared\n", TANDEM_HOST_IDS_COUNT);
+    printf("hostids ok: %d ids and %d host tags, no value shared\n",
+           TANDEM_HOST_IDS_COUNT, TANDEM_HOST_TAGS_COUNT);
     return 0;
 }
