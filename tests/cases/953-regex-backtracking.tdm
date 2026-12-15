@@ -13,9 +13,9 @@
 // capture of "aa" and a second of "a".
 fn got(m): string {
     if (m === null) return "null";
-    let parts = [m.match, "@" + m.index];
-    for (let i = 0; i < m.groupCount; i++) {
-        const g = m.groups[i];
+    let parts = [m[0], "@" + m.index];
+    for (let i = 1; i < m.length; i++) {
+        const g = m[i];
         parts.push(g === undefined ? "u" : g);
     }
     return parts.join("|");
