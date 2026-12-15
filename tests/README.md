@@ -49,6 +49,11 @@ recounts after it merges `main` in — the writer takes a second to run and is t
 whole fix — and a branch that merges a base with new cases in it recounts again
 before it is ready.
 
+**Recount in the same commit as the merge, before pushing.** A separate commit
+that only moves the count cannot re-run CI, because `ci.yml` ignores `**/*.md`
+paths, so the branch would sit with a number no run has ever checked and the
+fleet would trade one post-merge red for another.
+
 ## Directives
 
 `tests/run.sh`:

@@ -1111,6 +1111,9 @@ if wanted case-count; then
                 fi
             done <<<"$hits"
         done
+        # A branch that merges a base with new cases has to recount in the same
+        # commit as the merge: a later commit that only moves the count re-runs
+        # no CI, because ci.yml ignores `**/*.md` paths. See tests/README.md.
         if [ -n "$low" ] || [ -n "$high" ]; then
             msg="tests/cases holds $cases programs."
             [ -n "$low" ] && msg="$msg Cases were added without bumping the count:$low"
