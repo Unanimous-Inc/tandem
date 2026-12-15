@@ -419,6 +419,17 @@ static const MethodInfo CRYPTO_METHODS[] = {
 };
 
 // Manual memory: explicit allocation and release, checked at run time.
+static const MethodInfo URL_METHODS[] = {
+    {"parse", M_URL_PARSE, FAM_HOST, ret_object, false},
+    {"format", M_URL_FORMAT, FAM_HOST, ret_string, false},
+    {"encode", M_URL_ENCODE, FAM_HOST, ret_string, false},
+    {"decode", M_URL_DECODE, FAM_HOST, ret_string, false},
+    {"encodeComponent", M_URL_ENCODE_COMPONENT, FAM_HOST, ret_string, false},
+    {"decodeComponent", M_URL_DECODE_COMPONENT, FAM_HOST, ret_string, false},
+    {"searchParams", M_URL_SEARCH_PARAMS, FAM_HOST, ret_object, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PATH_METHODS[] = {
     {"join", M_PATH_JOIN, FAM_HOST, ret_string, false},
     {"resolve", M_PATH_RESOLVE, FAM_HOST, ret_string, false},
@@ -824,6 +835,7 @@ static const HostInfo HOSTS[] = {
     {"h2", HOST_H2, H2_METHODS, NULL, false},
     {"fs", HOST_FS, FS_METHODS, FS_PROPS, false},
     {"path", HOST_PATH, PATH_METHODS, NULL, false},
+    {"url", HOST_URL, URL_METHODS, NULL, false},
     {"os", HOST_OS, OS_METHODS, OS_PROPS, false},
     {"Object", HOST_OBJECT, OBJECT_METHODS, NULL, false},
     {"Array", HOST_ARRAY, ARRAY_STATIC_METHODS, NULL, false},
@@ -838,7 +850,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
-    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS, OS_METHODS,
+    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS, URL_METHODS, OS_METHODS,
     OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
 };
 
