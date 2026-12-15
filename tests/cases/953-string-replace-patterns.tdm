@@ -1,0 +1,48 @@
+// replace and replaceAll expand JavaScript's replacement patterns.
+//
+// The replacement used to be copied literally, so `$&` printed as `$&`, and
+// replaceAll refused an empty search instead of inserting at every boundary.
+// Values are what `node -e` answers for the same expressions.
+
+// ---- the four patterns ----
+assert("abc".replace("b", "$&$&") === "abbc"); // $& is the match
+assert("abc".replace("b", "$$") === "a$c"); // $$ is one dollar sign
+assert("abc".replace("b", "[$`]") === "a[a]c"); // $` is the text before
+assert("abc".replace("b", "[$']") === "a[c]c"); // $' is the text after
+assert("abc".replace("b", "$$$&") === "a$bc"); // and they combine
+
+// A string search has no capture groups, so $1 stays literal.
+assert("abc".replace("b", "$1") === "a$1c");
+
+// The whole subject as the match: both context patterns are empty.
+assert("abc".replace("abc", "$`|$'") === "|");
+
+// ---- replace affects the first match only ----
+assert("aaa".replace("a", "$'") === "aaaa");
+assert("abc".replace("x", "y") === "abc"); // no match, unchanged
+
+// ---- an empty search inserts ----
+assert("ab".replace("", "-") === "-ab");
+assert("ab".replace("", "[$']") === "[ab]ab");
+assert("".replace("", "x") === "x");
+
+// ---- replaceAll: every match, patterns expanded per match ----
+assert("a-a".replaceAll("a", "$$") === "$-$");
+assert("a-a".replaceAll("a", "$&$&") === "aa-aa");
+assert("abc".replaceAll("abc", "$`|$'") === "|");
+assert("abc".replaceAll("b", "[$`|$']") === "a[a|c]c");
+assert("aaa".replaceAll("a", "$'") === "aaa");
+assert("aaa".replaceAll("aa", "b") === "ba"); // matches do not overlap
+assert("abcdef".replaceAll("cd", "$$&") === "ab$&ef");
+assert("a.a.a".replaceAll(".", "!") === "a!a!a"); // a string, not a pattern
+
+// An empty search inserts at every code-point boundary, including the end.
+assert("ab".replaceAll("", "-") === "-a-b-");
+assert("".replaceAll("", "x") === "x");
+assert("😀a".replaceAll("", "-") === "-😀-a-");
+
+// Positive twin: a plain replacement with no patterns is unchanged.
+assert("hello world".replace("world", "there") === "hello there");
+assert("a-b-c".replaceAll("-", "+") === "a+b+c");
+
+println("replace patterns ok");
