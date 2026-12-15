@@ -35,11 +35,25 @@ static int is_sentinel(const char *name) {
     return 0;
 }
 
+// How many rows TANDEM_HOST_TAG_LIST holds. Adding a host object bumps this
+// number and its row in the same commit. Deleting a row and its macro together
+// leaves every remaining check happy — there is no row left to assert against —
+// so the count is the only thing that notices the list got shorter.
+#define HOST_TAG_COUNT 20
+
 // Tags are named HOST_*, and two of them sharing a number is the bug this
 // whole file exists for. The list is small and ordered, so the O(n^2) walk the
 // method ids use is fine here too.
 static int check_host_tags(void) {
     int problems = 0;
+    if (TANDEM_HOST_TAGS_COUNT != HOST_TAG_COUNT) {
+        fprintf(stderr,
+                "hostids: the host tag list holds %d rows and should hold %d: a "
+                "row and its macro were removed together, or a new host was "
+                "added without bumping HOST_TAG_COUNT\n",
+                TANDEM_HOST_TAGS_COUNT, HOST_TAG_COUNT);
+        problems++;
+    }
     for (int i = 0; i < TANDEM_HOST_TAGS_COUNT; i++) {
         const TandemHostTag *a = &TANDEM_HOST_TAGS[i];
         uint64_t num = a->tag & 0x0000FFFFFFFFFFFFULL;
