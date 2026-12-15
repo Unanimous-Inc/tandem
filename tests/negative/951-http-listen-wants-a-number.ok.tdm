@@ -1,0 +1,5 @@
+//! stdout: ^ok$
+fn serveLater() {
+  return http.listen(0);
+}
+println("ok");
