@@ -2961,6 +2961,248 @@ static bool math_is_global(Node *n) {
     }
 }
 
+// ---- a bound held in a name -----------------------------------------------
+//
+// `for (let i = 0; i < a.length; i++)` is not the only way to write that loop;
+// people also write `const n = a.length;` above it and compare against `n`,
+// which stopped the proof at the bound even though it is the same fact. The
+// pass below records, on the name, which array it is the length of -- but only
+// when nothing afterwards can make the two disagree.
+
+// True when this subtree can change `bound` or `arr`: an assignment to either,
+// an increment, a write through a subscript or a property, or a call that
+// receives one of them. Reading either one is free. A closure defined nearby
+// counts too, because it can run later and it is not tracked.
+static bool writes_bound_or_array_vec(NodeVec *v, Sym *bound, Sym *arr);
+
+static bool writes_bound_or_array(Node *n, Sym *bound, Sym *arr) {
+    if (!n) return false;
+    switch (n->kind) {
+        case N_ASSIGN: {
+            Node *t = n->as.assign.target;
+            if (t && t->kind == N_NAME && (t->as.name.sym == bound || t->as.name.sym == arr))
+                return true;
+            if (t && (t->kind == N_INDEX || t->kind == N_MEMBER)) {
+                Node *o = t->kind == N_INDEX ? t->as.index.object : t->as.member.object;
+                if (o && o->kind == N_NAME && o->as.name.sym == arr) return true;
+            }
+            return writes_bound_or_array(t, bound, arr) ||
+                   writes_bound_or_array(n->as.assign.value, bound, arr);
+        }
+        case N_POSTFIX:
+            if (n->as.postfix.arg && n->as.postfix.arg->kind == N_NAME &&
+                (n->as.postfix.arg->as.name.sym == bound ||
+                 n->as.postfix.arg->as.name.sym == arr))
+                return true;
+            return writes_bound_or_array(n->as.postfix.arg, bound, arr);
+        case N_UNARY:
+            if ((n->as.unary.op == OP_INC || n->as.unary.op == OP_DEC) &&
+                n->as.unary.arg && n->as.unary.arg->kind == N_NAME &&
+                (n->as.unary.arg->as.name.sym == bound ||
+                 n->as.unary.arg->as.name.sym == arr))
+                return true;
+            return writes_bound_or_array(n->as.unary.arg, bound, arr);
+        case N_CALL: {
+            // A method call can grow, shrink or empty the array, and a plain
+            // call can be handed either one and keep it.
+            Node *callee = n->as.call.callee;
+            if (callee && callee->kind == N_MEMBER) {
+                Node *o = callee->as.member.object;
+                if (o && o->kind == N_NAME && (o->as.name.sym == arr || o->as.name.sym == bound))
+                    return true;
+            }
+            for (int i = 0; i < n->as.call.args.len; i++) {
+                Node *a = n->as.call.args.data[i];
+                if (a && a->kind == N_NAME && (a->as.name.sym == arr || a->as.name.sym == bound))
+                    return true;
+            }
+            return writes_bound_or_array(callee, bound, arr) ||
+                   writes_bound_or_array_vec(&n->as.call.args, bound, arr);
+        }
+        case N_NEW:
+            for (int i = 0; i < n->as.newExpr.args.len; i++) {
+                Node *a = n->as.newExpr.args.data[i];
+                if (a && a->kind == N_NAME && (a->as.name.sym == arr || a->as.name.sym == bound))
+                    return true;
+            }
+            return writes_bound_or_array_vec(&n->as.newExpr.args, bound, arr);
+        case N_BLOCK:
+        case N_ARRAY: return writes_bound_or_array_vec(&n->as.block.items, bound, arr);
+        case N_EXPR_STMT: return writes_bound_or_array(n->as.exprStmt.expr, bound, arr);
+        case N_DECL: return writes_bound_or_array(n->as.decl.init, bound, arr);
+        case N_IF:
+            return writes_bound_or_array(n->as.ifs.cond, bound, arr) ||
+                   writes_bound_or_array(n->as.ifs.then, bound, arr) ||
+                   writes_bound_or_array(n->as.ifs.els, bound, arr);
+        case N_WHILE:
+            return writes_bound_or_array(n->as.whileLoop.cond, bound, arr) ||
+                   writes_bound_or_array(n->as.whileLoop.body, bound, arr);
+        case N_DO_WHILE:
+            return writes_bound_or_array(n->as.doWhile.body, bound, arr) ||
+                   writes_bound_or_array(n->as.doWhile.cond, bound, arr);
+        case N_FOR:
+            return writes_bound_or_array(n->as.forLoop.init, bound, arr) ||
+                   writes_bound_or_array(n->as.forLoop.cond, bound, arr) ||
+                   writes_bound_or_array(n->as.forLoop.update, bound, arr) ||
+                   writes_bound_or_array(n->as.forLoop.body, bound, arr);
+        case N_FOR_OF:
+            return writes_bound_or_array(n->as.forOf.iter, bound, arr) ||
+                   writes_bound_or_array(n->as.forOf.body, bound, arr);
+        case N_SWITCH:
+            if (writes_bound_or_array(n->as.switchStmt.disc, bound, arr)) return true;
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                if (writes_bound_or_array(clause->as.caseClause.test, bound, arr)) return true;
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    if (writes_bound_or_array(clause->as.caseClause.body.data[k], bound, arr))
+                        return true;
+            }
+            return false;
+        case N_RETURN: return writes_bound_or_array(n->as.ret.arg, bound, arr);
+        case N_THROW: return writes_bound_or_array(n->as.throwStmt.arg, bound, arr);
+        case N_TRY:
+            return writes_bound_or_array(n->as.tryStmt.body, bound, arr) ||
+                   writes_bound_or_array(n->as.tryStmt.handler, bound, arr) ||
+                   writes_bound_or_array(n->as.tryStmt.finalizer, bound, arr);
+        case N_DEFER: return writes_bound_or_array(n->as.deferStmt.body, bound, arr);
+        case N_BINARY:
+            return writes_bound_or_array(n->as.binary.left, bound, arr) ||
+                   writes_bound_or_array(n->as.binary.right, bound, arr);
+        case N_LOGICAL:
+            return writes_bound_or_array(n->as.logical.left, bound, arr) ||
+                   writes_bound_or_array(n->as.logical.right, bound, arr);
+        case N_TERNARY:
+            return writes_bound_or_array(n->as.ternary.cond, bound, arr) ||
+                   writes_bound_or_array(n->as.ternary.then, bound, arr) ||
+                   writes_bound_or_array(n->as.ternary.els, bound, arr);
+        case N_MEMBER: return writes_bound_or_array(n->as.member.object, bound, arr);
+        case N_INDEX:
+            return writes_bound_or_array(n->as.index.object, bound, arr) ||
+                   writes_bound_or_array(n->as.index.index, bound, arr);
+        case N_SPREAD: return writes_bound_or_array(n->as.spread.arg, bound, arr);
+        case N_BORROW: return writes_bound_or_array(n->as.borrow.expr, bound, arr);
+        case N_OPT_CHAIN: return writes_bound_or_array(n->as.optChain.expr, bound, arr);
+        case N_AS: return writes_bound_or_array(n->as.asExpr.expr, bound, arr);
+        case N_TEMPLATE: return writes_bound_or_array_vec(&n->as.templateLit.parts, bound, arr);
+        case N_OBJECT: return writes_bound_or_array_vec(&n->as.objectLit.values, bound, arr);
+        case N_SUPER_CALL: return writes_bound_or_array_vec(&n->as.superCall.args, bound, arr);
+        case N_AWAIT: return writes_bound_or_array(n->as.awaitExpr.arg, bound, arr);
+        case N_YIELD: return writes_bound_or_array(n->as.yieldExpr.arg, bound, arr);
+        case N_CHECK: return writes_bound_or_array(n->as.check.expr, bound, arr);
+        case N_INSTANCEOF:
+            return writes_bound_or_array(n->as.instanceOf.value, bound, arr) ||
+                   writes_bound_or_array(n->as.instanceOf.clsExpr, bound, arr);
+        // A nested function can be called later and change either one.
+        case N_FN: return true;
+        case N_FN_DECL: return true;
+        case N_CLASS_DECL: return true;
+        default: return false;
+    }
+}
+
+static bool writes_bound_or_array_vec(NodeVec *v, Sym *bound, Sym *arr) {
+    for (int i = 0; i < v->len; i++)
+        if (writes_bound_or_array(v->data[i], bound, arr)) return true;
+    return false;
+}
+
+// Records `const n = a.length` on `n`, for every body in the program. A body
+// whose array or name is written anywhere after that line keeps no proof, and
+// then the loop that compares against the name is emitted with its checks.
+static void mark_length_bounds(Node *body);
+
+static void mark_length_bounds_fn_body(FnNode *fn) {
+    if (fn && fn->body) mark_length_bounds(fn->body);
+}
+
+static void mark_length_bounds_walk(Node *n) {
+    if (!n) return;
+    switch (n->kind) {
+        case N_FN: mark_length_bounds_fn_body(n->as.fnExpr.fn); return;
+        case N_FN_DECL: mark_length_bounds_fn_body(n->as.fnDecl.fn); return;
+        case N_CLASS_DECL: {
+            ClassDecl *cls = n->as.classDecl.cls;
+            for (int i = 0; i < cls->methods.len; i++) mark_length_bounds_fn_body(cls->methods.data[i]);
+            mark_length_bounds_fn_body(cls->ctor);
+            return;
+        }
+        default: break;
+    }
+    // The forms a statement can take, walked for nested functions only.
+    switch (n->kind) {
+        case N_BLOCK:
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                mark_length_bounds_walk(n->as.block.items.data[i]);
+            break;
+        case N_EXPR_STMT: mark_length_bounds_walk(n->as.exprStmt.expr); break;
+        case N_DECL: mark_length_bounds_walk(n->as.decl.init); break;
+        case N_ASSIGN: mark_length_bounds_walk(n->as.assign.value); break;
+        case N_IF:
+            mark_length_bounds_walk(n->as.ifs.then);
+            mark_length_bounds_walk(n->as.ifs.els);
+            break;
+        case N_WHILE: mark_length_bounds_walk(n->as.whileLoop.body); break;
+        case N_DO_WHILE: mark_length_bounds_walk(n->as.doWhile.body); break;
+        case N_FOR:
+            mark_length_bounds_walk(n->as.forLoop.init);
+            mark_length_bounds_walk(n->as.forLoop.body);
+            break;
+        case N_FOR_OF: mark_length_bounds_walk(n->as.forOf.body); break;
+        case N_SWITCH:
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    mark_length_bounds_walk(clause->as.caseClause.body.data[k]);
+            }
+            break;
+        case N_TRY:
+            mark_length_bounds_walk(n->as.tryStmt.body);
+            mark_length_bounds_walk(n->as.tryStmt.handler);
+            mark_length_bounds_walk(n->as.tryStmt.finalizer);
+            break;
+        case N_DEFER: mark_length_bounds_walk(n->as.deferStmt.body); break;
+        default: break;
+    }
+}
+
+static void mark_length_bounds_items(NodeVec *items) {
+    for (int i = 0; i < items->len; i++) {
+        Node *item = items->data[i];
+        if (item->kind != N_DECL || !item->as.decl.sym || !item->as.decl.init) continue;
+        Node *init = item->as.decl.init;
+        if (init->kind != N_MEMBER || init->as.member.lengthOf != 2) continue;
+        Node *obj = init->as.member.object;
+        if (!obj || obj->kind != N_NAME || !obj->as.name.sym) continue;
+        Sym *arr = obj->as.name.sym;
+        if (arr == item->as.decl.sym) continue;
+        if (writes_bound_or_array_vec(items, item->as.decl.sym, arr)) continue;
+        item->as.decl.sym->lenOfArray = arr;
+    }
+}
+
+// A function body is a block; a module body is the block's statement list, so
+// the two entry points differ only in where the statements come from.
+static void mark_length_bounds(Node *body) {
+    if (!body) return;
+    if (body->kind == N_BLOCK || body->kind == N_ARRAY) mark_length_bounds_items(&body->as.block.items);
+    mark_length_bounds_walk(body);
+}
+
+static void mark_length_bounds_vec(NodeVec *v) {
+    mark_length_bounds_items(v);
+    for (int i = 0; i < v->len; i++) mark_length_bounds_walk(v->data[i]);
+}
+
+static void mark_program_length_bounds(Analyzed *a) {
+    for (int i = 0; i < a->syms.len; i++) a->syms.data[i]->lenOfArray = NULL;
+    Program *prog = a->prog;
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        mark_length_bounds_vec(&m->body);
+    }
+}
+
 // The loop variable `var` satisfies lo <= var < arr.length at the top of the
 // body, and no access to arr in the body can invalidate that.
 static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop) {
@@ -2982,15 +3224,22 @@ static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop) {
     Node *right = cond->as.binary.right;
     if (!left || left->kind != N_NAME || left->as.name.sym != init->as.decl.sym)
         return;
-    if (!right || right->kind != N_MEMBER || right->as.member.lengthOf != 2) return;
-    Node *arr = right->as.member.object;
-    if (!arr || arr->kind != N_NAME || !arr->as.name.sym) return;
+    Sym *arr_sym = NULL;
+    if (right && right->kind == N_MEMBER && right->as.member.lengthOf == 2) {
+        Node *obj = right->as.member.object;
+        if (obj && obj->kind == N_NAME) arr_sym = obj->as.name.sym;
+    } else if (right && right->kind == N_NAME && right->as.name.sym &&
+               right->as.name.sym->lenOfArray) {
+        // `const n = a.length` above the loop: the same bound, proven earlier.
+        arr_sym = right->as.name.sym->lenOfArray;
+    }
+    if (!arr_sym) return;
     if (!math_is_global(f->fn ? f->fn->body : NULL)) return;
     unsigned flags = 0;
-    scan_fact(loop->as.forLoop.body, init->as.decl.sym, arr->as.name.sym, &flags);
+    scan_fact(loop->as.forLoop.body, init->as.decl.sym, arr_sym, &flags);
     if (flags) return;
     f->facts[f->nfacts].var = init->as.decl.sym;
-    f->facts[f->nfacts].arr = arr->as.name.sym;
+    f->facts[f->nfacts].arr = arr_sym;
     f->facts[f->nfacts].lo = (long)start;
     f->nfacts++;
 }
@@ -4572,6 +4821,7 @@ static void build_module(IRGen *g, Analyzed *a) {
     Program *prog = a->prog;
     module_init_order(prog);
     mark_program_string_appends(a);
+    mark_program_length_bounds(a);
 
     for (int i = 0; i < prog->initOrder.len; i++) {
         Module *m = prog->initOrder.data[i];
