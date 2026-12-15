@@ -137,3 +137,30 @@ source tree, not a saved binary and a moving one.
 means Tandem took four times as long. A row where Tandem is slower than both is
 a fact about the runtime and is reported as found; the reasons the current
 build shows are collected at the bottom of `docs/benchmark-results.md`.
+
+## Not in the comparison: coroutine costs
+
+`coro.tdm` is not a Tandem-vs-C workload and has no `.c` partner, so `bench.sh`
+and `bench-suite.sh` skip it. It measures the *language's own* operations —
+coroutine spawn, `yield`/resume, `await` on a resolved result, the scheduler's
+suspend path, a 10k fan-out, and the timer heap — each as microseconds per
+operation and as a ratio to a plain function call measured the same way.
+
+    ./benchmarks/coro-cost.sh                 every shape, three runs each
+    ./benchmarks/coro-cost.sh timer fanout    selected shapes
+
+**One shape per process, deliberately.** `coro.tdm` takes a shape name on `argv`
+and the driver runs each in its own process, three times. The first version of
+this benchmark measured every shape in one run, put the timer rows after a 10k
+fan-out, and reported a timer round trip 300x higher than a fresh process does —
+the rows were measuring each other's aftermath. `burst-effect` measures that
+effect on purpose rather than avoiding it: it runs the same timer loop before and
+after a burst in one process.
+
+`tandem run` does not forward arguments to the program, so a single shape is
+measured by building once and running the binary:
+
+    bin/tandem build benchmarks/coro.tdm -o /tmp/coro && /tmp/coro timer
+
+Results, and the correction above, are in `docs/benchmark-results.md`
+("Coroutine, await and timer costs").
