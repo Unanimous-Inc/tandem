@@ -18,7 +18,8 @@
 void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 int emit_assembly(const char *path, const char *opt, Buf *out);
-int run_source(const char *path, const char *opt, bool keep, bool debug);
+int run_source(const char *path, const char *opt, bool keep, bool debug, int prog_argc,
+               char **prog_argv);
 int fmt_command(int argc, char **argv);
 int check_source(const char *path);
 int lint_command(int argc, char **argv);
@@ -31,7 +32,8 @@ static const char *USAGE =
     "Usage: tandem <command> [options] <file.tdm>\n"
     "\n"
     "Commands\n"
-    "  run      compile to a native binary and run it\n"
+    "  run      compile to a native binary and run it, passing any arguments\n"
+    "           after the file to the program (`tandem run app.tdm -- a b`)\n"
     "  build    compile to a native binary\n"
     "  ir       print the LLVM IR\n"
     "  asm      print the assembly clang would produce\n"
@@ -66,13 +68,36 @@ static struct {
     const char *opt;
     bool keep;
     bool debug;
-} opts = {NULL, NULL, NULL, "-O3", false, false};
+    // The program's own arguments, after the file (or after `--`), for `run`.
+    char **prog_argv;
+    int prog_argc;
+} opts = {NULL, NULL, NULL, "-O3", false, false, NULL, 0};
 
 // Returns an exit status, or -1 to continue.
 static int parse_args(int argc, char **argv) {
     opts.command = argc > 1 ? argv[1] : NULL;
+    bool forwards = opts.command && strcmp(opts.command, "run") == 0;
+    bool end_of_options = false;
     for (int i = 2; i < argc; i++) {
         const char *arg = argv[i];
+        if (!end_of_options && strcmp(arg, "--") == 0) {
+            if (!forwards) {
+                fprintf(stderr, "tandem: -- is only meaningful for `run`\n\n%s", USAGE);
+                return 2;
+            }
+            end_of_options = true;
+            continue;
+        }
+        // Once the file is known, `run` forwards the rest untouched: a program's
+        // own `-g` or `--keep` is the program's, not the driver's.
+        if (opts.file && forwards) {
+            opts.prog_argv[opts.prog_argc++] = argv[i];
+            continue;
+        }
+        if (end_of_options) {
+            opts.file = arg;
+            continue;
+        }
         if (strcmp(arg, "-o") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "tandem: -o needs a path\n\n%s", USAGE);
@@ -160,6 +185,10 @@ int main(int argc, char **argv) {
         return test_command(argc - 2, argv + 2);
     }
 
+    // At most argc - 2 arguments can belong to the program, and one slot past
+    // the last keeps argv NULL-terminated for execvp.
+    opts.prog_argv = calloc((size_t)argc + 1, sizeof(char *));
+    if (!opts.prog_argv) fatal_error("out of memory");
     int early = parse_args(argc, argv);
     if (early >= 0) return early;
     // A package directory stands for its entry module. Resolved before the
@@ -201,7 +230,7 @@ int main(int argc, char **argv) {
         status = build(file, target, opt, keep, debug);
         if (status != 0) fprintf(stderr, "tandem: clang failed\n");
     } else if (strcmp(command, "run") == 0) {
-        status = run_source(file, opt, keep, debug);
+        status = run_source(file, opt, keep, debug, opts.prog_argc, opts.prog_argv);
     } else {
         ERR_END(top);
         fprintf(stderr, "Unknown command '%s'\n\n%s", command, USAGE);

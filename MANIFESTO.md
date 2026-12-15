@@ -77,7 +77,7 @@ The rest of this document says what that bet commits us to.
    its signals, regular expressions, and the worker pool.
 4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
    `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** 393 test cases, 13 example programs, 6 benchmarks
+5. **A body of evidence.** 396 test cases, 13 example programs, 6 benchmarks
    paired against hand-written C, two demos, and two table generators.
    Without these, the first four are only intentions.
 
@@ -306,7 +306,7 @@ ordinary, joyful programs, its type system is a museum piece.
 
 Every feature is expected to arrive with a test that proves it works and,
 where it can fail, a test that proves it fails for the right reason. The suite
-is 393 cases. Each case is a `.tdm` program compiled with `-O1` and run from
+is 396 cases. Each case is a `.tdm` program compiled with `-O1` and run from
 the repository root, judged by directives at the top of the file:
 
 ```tandem
@@ -1294,7 +1294,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-393 cases, each a program — one for every `tests/cases/*.tdm`. The support
+396 cases, each a program — one for every `tests/cases/*.tdm`. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1533,7 +1533,7 @@ We will keep the demos.
 | Header lines (compiler, `.h`) | 1,218 |
 | Header lines (runtime, `.h`) | 3,572 |
 | Header lines, total | 4,790 |
-| Test cases | 393 |
+| Test cases | 396 |
 | Example programs | 13 |
 | Benchmarks (each paired with C) | 6 |
 | Demos | 2 |
@@ -1545,7 +1545,7 @@ We will keep the demos.
 ```sh
 make                  # build bin/tandem
 make -j               # build the ten translation units in parallel
-make test             # 393 cases
+make test             # 396 cases
 make examples         # all thirteen example programs
 make bench            # native Tandem against hand-written C
 make clean            # remove bin/ and the object files
