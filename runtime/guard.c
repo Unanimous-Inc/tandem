@@ -38,6 +38,9 @@
 
 static struct sigaction guard_prev_segv;
 static struct sigaction guard_prev_bus;
+// A Tandem handler installed with os.onSignal, called for a signal a process
+// sent (kill, raise) rather than a fault. See tandem_guard_set_user_handler.
+static void (*guard_user_handler)(int);
 static pthread_once_t guard_once = PTHREAD_ONCE_INIT;
 static pthread_key_t guard_thread_key;
 static bool guard_key_ready;
@@ -139,6 +142,13 @@ static void guard_chain(int sig, siginfo_t *info, void *context) {
     raise(sig);
 }
 
+// The runtime keeps the only SIGSEGV action installed for the program's whole
+// life, because it is the one that knows whether a fault is a stack overflow.
+// os.onSignal therefore hands its Tandem handler here instead of replacing the
+// action: the guard classifies first and forwards a delivered signal (a
+// process sent it, so there is nothing to recover from) to the handler.
+void tandem_guard_set_user_handler(void (*fn)(int)) { guard_user_handler = fn; }
+
 static void guard_fault(int sig, siginfo_t *info, void *context) {
     // A fault inside the chain is the previous handler's to sort out; this
     // frame does not own the flag and must not clear it on the way out.
@@ -154,6 +164,15 @@ static void guard_fault(int sig, siginfo_t *info, void *context) {
     sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext.sp;
 #endif
     if (is_overflow((uintptr_t)info->si_addr, sp)) report_overflow();
+    // si_code <= 0 means a process sent this signal rather than the kernel
+    // raising it on a memory fault: the program's own handler gets it and the
+    // program carries on, the way it does for SIGUSR1. A fault the guard
+    // cannot explain is not recoverable and still ends the process.
+    if (guard_user_handler && info && info->si_code <= 0) {
+        guard_thread.busy = false;
+        guard_user_handler(sig);
+        return;
+    }
     guard_chain(sig, info, context);
     // The previous handler returned, so the program carries on and the next
     // fault is this handler's to classify again. Only a fault that ends the
