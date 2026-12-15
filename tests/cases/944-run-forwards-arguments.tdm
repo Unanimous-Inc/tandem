@@ -1,10 +1,16 @@
 //! env: ROOT=$ROOT
 //! stdout: ^run forwards arguments$
+//! timeout: 180
 // `argv` is, by the language's own contract, the arguments the program was
 // called with -- so `tandem run` has to carry them, or a script cannot see the
 // flags it was started with and has to be built and run by hand instead. That
 // workaround is what found this: benchmarks/coro-cost.sh builds a binary only to
 // pass a shape name.
+//
+// Three `tandem run` invocations and one `tandem build` means four compiler runs
+// from a cold cache, which at TANDEM_TEST_JOBS=8 on a loaded box outlives the
+// runner's 60 s watchdog, so this case asks for its own longer one. 180 s is
+// generous for four compiles and still turns a genuine hang into a failure.
 //
 // The case runs one program three ways and holds them to the same answer: the
 // two `tandem run` shapes have to agree with the built binary given the same
