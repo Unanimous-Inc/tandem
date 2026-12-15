@@ -229,12 +229,14 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
 
     // `Date` is one number: milliseconds since the epoch. The getters are all
     // zero-argument (the local set reads through the platform's timezone, the
-    // UTC set reads `gmtime_r`), and the statics are the four entry points that
-    // used to hang off the host object.
+    // UTC set reads `gmtime_r`). The statics are the four entry points that
+    // used to hang off the host object, plus the two clocks and the duration
+    // formatter that turn a measurement into text.
     static const NativeFieldSpec DATE_FIELDS[] = {{"time", PRIM_NUMBER}};
     static const char *const DATE_CTOR[] = {"args"};
     static const char *const PARSE[] = {"text"};
     static const char *const MS[] = {"ms"};
+    static const char *const PATTERN[] = {"pattern"};
     static const char *const UTC[] = {"year", "month", "day", "hour", "minute",
                                       "second"};
     static const NativeMethodSpec DATE_METHODS[] = {
@@ -243,6 +245,9 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"UTC", PRIM_NUMBER, true, {UTC, 6, 1, false}},
         {"toISOString", PRIM_STRING, true, {MS, 1, 0, false}},
         {"iso", PRIM_STRING, true, {MS, 1, 0, false}},
+        {"monotonicMs", PRIM_NUMBER, true, {NULL, 0, 0, false}},
+        {"duration", PRIM_STRING, true, {MS, 1, 1, false}},
+        {"since", PRIM_NUMBER, true, {MS, 1, 1, false}},
         {"getTime", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getTimezoneOffset", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
@@ -263,6 +268,8 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"getUTCMilliseconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"toISOString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
+        {"format", PRIM_STRING, false, {PATTERN, 1, 1, false}},
+        {"formatUtc", PRIM_STRING, false, {PATTERN, 1, 1, false}},
     };
     static const NativeClassSpec DATE = {
         "Date", "tandem_Date_class", DATE_FIELDS, 1, {DATE_CTOR, 1, 0, true},
