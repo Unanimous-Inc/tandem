@@ -4,7 +4,9 @@ Measured on 2026-12-14 on `beasted`, an x86-64 Linux machine with 4 cores and
 15 GiB of RAM, running gcc 16.2.1, clang 23.1.7, LLD 23.1.7 and CPython 3.14.10.
 The suite ran under `flock /tmp/capy-heavy.lock` so no other compile started
 during it, and the load average beside every measurement was between 2.4 and 4.0
-on a 4-core box.
+on a 4-core box — except the eleven Levenshtein rows, which were re-measured on
+16 December at load 10.8 to 12.7, and `collection`, re-measured after the string
+walk was made linear. Each section says which.
 
 Method, in full: `benchmarks/README-bench.md`. In short: each workload is one
 process sized by `argv`, the same input in all three languages, generated from
@@ -16,17 +18,17 @@ the runner fails a row if the three implementations print different results.
 
 | workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python |
 |---|---|---|---|---|---|---|
-| levenshtein-matrix | 8 x4000 | 20.8 ms | 0.361 ms | 59.3 ms | 57.6x | 0.35x |
-| levenshtein-matrix | 32 x300 | 45.0 ms | 0.365 ms | 61.4 ms | 123x | 0.73x |
-| levenshtein-matrix | 128 x20 | 121.9 ms | 0.401 ms | 54.6 ms | 304x | 2.23x |
-| levenshtein-matrix | 512 | 356.5 ms | 0.696 ms | 56.7 ms | 512x | 6.29x |
-| levenshtein-matrix | 2048 | 20.83 s | 10.8 ms | 1.17 s | 1921x | 17.9x |
-| levenshtein-rows | 8 x4000 | 14.4 ms | 0.402 ms | 48.8 ms | 35.8x | 0.29x |
-| levenshtein-rows | 32 x300 | 43.5 ms | 0.337 ms | 50.8 ms | 129x | 0.86x |
-| levenshtein-rows | 128 x20 | 140.9 ms | 0.369 ms | 52.8 ms | 382x | 2.67x |
-| levenshtein-rows | 512 | 412.8 ms | 0.275 ms | 49.3 ms | 1501x | 8.38x |
-| levenshtein-rows | 2048 | 27.49 s | 5.2 ms | 1.06 s | 5336x | 26.0x |
-| levenshtein-batch | 32 pairs x128 | 233.4 ms | 0.568 ms | 83.7 ms | 411x | 2.79x |
+| levenshtein-matrix | 8 x4000 | 4.57 ms | 0.393 ms | 60.3 ms | 11.6x | 0.08x |
+| levenshtein-matrix | 32 x300 | 3.78 ms | 0.348 ms | 54.8 ms | 10.9x | 0.07x |
+| levenshtein-matrix | 128 x20 | 4.17 ms | 0.465 ms | 52.8 ms | 8.97x | 0.08x |
+| levenshtein-matrix | 512 | 2.92 ms | 0.886 ms | 82.8 ms | 3.30x | 0.04x |
+| levenshtein-matrix | 2048 | 84.3 ms | 6.57 ms | 1.16 s | 12.8x | 0.07x |
+| levenshtein-rows | 8 x4000 | 2.61 ms | 0.419 ms | 49.2 ms | 6.24x | 0.05x |
+| levenshtein-rows | 32 x300 | 2.94 ms | 0.372 ms | 50.4 ms | 7.91x | 0.06x |
+| levenshtein-rows | 128 x20 | 2.67 ms | 0.375 ms | 50.6 ms | 7.13x | 0.05x |
+| levenshtein-rows | 512 | 2.15 ms | 0.307 ms | 50.3 ms | 7.01x | 0.04x |
+| levenshtein-rows | 2048 | 48.4 ms | 5.43 ms | 949.5 ms | 8.91x | 0.05x |
+| levenshtein-batch | 32 pairs x128 | 4.10 ms | 0.584 ms | 83.1 ms | 7.03x | 0.05x |
 | nbody | 200,000 steps | 36.1 ms | 16.4 ms | 1.77 s | 2.19x | 0.02x |
 | nbody | 1,000,000 steps | 197.1 ms | 82.8 ms | 8.00 s | 2.38x | 0.02x |
 | bintree | depth 14 x2 | 3.4 ms | 2.4 ms | 24.3 ms | 1.40x | 0.14x |
@@ -45,11 +47,14 @@ measurable amount of work. All three languages get the same N in a given row.
 
 `tandem/Python` below 1.0 means Tandem is faster.
 
-**The eleven Levenshtein rows are not current numbers.** They are the pre-fix
-measurement, kept as the record of why the string-indexing work was worth doing:
-taken on 14 Dec before #45, #47 and #50 landed hours later. Read them as history.
-The re-measured rows are in "Why Tandem loses on Levenshtein" below, and the
-current ratios are 3.3x to 12.8x C rather than 36x to 5,336x.
+**The eleven Levenshtein rows were replaced on 16 December, and the numbers they
+held for two days were wrong by up to 300x.** The old rows were measured on 14
+Dec at 21:06, a minute before #45 gave strings an O(1) index and twenty minutes
+before #47 stopped materialising two one-character strings per comparison. They
+were never re-measured, so the table went on reporting 35.8x to 5,336x C for a
+workload that had become 6.2x to 12.8x slower than C. What the old rows said is
+kept in "Why Tandem loses on Levenshtein" below, with the cause: a table is only
+evidence until the code under it changes, and nothing in this file noticed.
 
 How these ratios were taken, and how far to trust them: the table above is
 `benchmarks/bench.sh` on this tree's compiler, `cc -O2` for C, and the fastest
@@ -152,27 +157,31 @@ and the ns/cell table above are the *pre-fix* measurement and are kept as the
 record of why the work was worth doing; the collection rows below were
 re-measured afterwards.
 
-Re-measured on 16 December on the same box, `benchmarks/bench-suite.sh --only
-levenshtein`, three repetitions (five for the batch row), minimum reported, load
-10.8 to 12.7 recorded beside each row in the CSV. The C column here against the
-one above is the check on conditions, and it holds for nine of the eleven rows
-(within 16%); the matrix 512 and matrix 2048 rows differ by 27% and 39% C
-against C, which is this box's noise floor at load 12 and the reason the
-Tandem-to-C ratio in each row matters more than the absolute figure:
+### Re-measured on 16 December, and what the old rows said
 
-| workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python |
-|---|---|---|---|---|---|---|
-| levenshtein-matrix | 8 x4000 | 4.57 ms | 0.393 ms | 60.3 ms | 11.6x | 0.08x |
-| levenshtein-matrix | 32 x300 | 3.78 ms | 0.348 ms | 54.8 ms | 10.9x | 0.07x |
-| levenshtein-matrix | 128 x20 | 4.17 ms | 0.465 ms | 52.8 ms | 8.97x | 0.08x |
-| levenshtein-matrix | 512 | 2.92 ms | 0.886 ms | 82.8 ms | 3.30x | 0.04x |
-| levenshtein-matrix | 2048 | 84.3 ms | 6.57 ms | 1.16 s | 12.8x | 0.07x |
-| levenshtein-rows | 8 x4000 | 2.61 ms | 0.419 ms | 49.2 ms | 6.24x | 0.05x |
-| levenshtein-rows | 32 x300 | 2.94 ms | 0.372 ms | 50.4 ms | 7.91x | 0.06x |
-| levenshtein-rows | 128 x20 | 2.67 ms | 0.375 ms | 50.6 ms | 7.13x | 0.05x |
-| levenshtein-rows | 512 | 2.15 ms | 0.307 ms | 50.3 ms | 7.01x | 0.04x |
-| levenshtein-rows | 2048 | 48.4 ms | 5.43 ms | 949.5 ms | 8.91x | 0.05x |
-| levenshtein-batch | 32 pairs x128 | 4.10 ms | 0.584 ms | 83.1 ms | 7.03x | 0.05x |
+The rows in the table above now come from a run on this box on 16 Dec:
+`benchmarks/bench-suite.sh --only levenshtein`, three repetitions (five for the
+batch row), minimum reported, load 10.8 to 12.7 recorded beside each row in the
+CSV. The C column reproduces the pre-fix C column to within 16% on nine of the
+eleven rows — the matrix 512 and 2048 rows differ by 27% and 39% C against C,
+which is this box's noise floor at load 12 — so the conditions are comparable and
+the Tandem columns are what moved.
+
+What the eleven rows said for two days, and the ratios a reader took from them:
+
+| workload | size | tandem then | tandem/C then | tandem now | tandem/C now |
+|---|---|---|---|---|---|
+| levenshtein-rows | 8 x4000 | 14.4 ms | 35.8x | 2.61 ms | 6.24x |
+| levenshtein-rows | 32 x300 | 43.5 ms | 129x | 2.94 ms | 7.91x |
+| levenshtein-rows | 128 x20 | 140.9 ms | 382x | 2.67 ms | 7.13x |
+| levenshtein-rows | 512 | 412.8 ms | 1,501x | 2.15 ms | 7.01x |
+| levenshtein-rows | 2048 | 27.49 s | 5,336x | 48.4 ms | 8.91x |
+| levenshtein-matrix | 8 x4000 | 20.8 ms | 57.6x | 4.57 ms | 11.6x |
+| levenshtein-matrix | 32 x300 | 45.0 ms | 123x | 3.78 ms | 10.9x |
+| levenshtein-matrix | 128 x20 | 121.9 ms | 304x | 4.17 ms | 8.97x |
+| levenshtein-matrix | 512 | 356.5 ms | 512x | 2.92 ms | 3.30x |
+| levenshtein-matrix | 2048 | 20.83 s | 1,921x | 84.3 ms | 12.8x |
+| levenshtein-batch | 32 pairs x128 | 233.4 ms | 411x | 4.10 ms | 7.03x |
 
 Cost per DP cell, from that run: Tandem 20 to 26 ns at every length from 8 to
 2048 against C's 1.2 ns. Flat, which is what the fix was for; the remaining gap
