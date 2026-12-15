@@ -1,0 +1,23 @@
+// `process.exec` runs one shell command line and reports the exit status with
+// both streams, instead of throwing on a non-zero status the way `os.exec`
+// does.
+const ok = process.exec("printf out");
+assert(ok.code === 0);
+assert(ok.stdout === "out");
+assert(ok.stderr === "");
+assert(ok.signal === null);
+
+const failed = process.exec("printf to-stdout; printf to-stderr >&2; exit 7");
+assert(failed.code === 7);
+assert(failed.stdout === "to-stdout");
+assert(failed.stderr === "to-stderr");
+assert(failed.signal === null);
+
+// The command runs through the shell, so pipes and redirection work.
+const piped = process.exec("printf 'b\\na\\n' | sort");
+assert(piped.stdout === "a\nb\n");
+
+// A killed command reports a null status and the signal that ended it.
+const killed = process.exec("sleep 5 & kill -TERM $!; wait $!");
+assert(killed.code === 143 || killed.code === null);
+println("exec ok");

@@ -1,0 +1,24 @@
+//! stdout: ^written-2$
+// `process.stdout.write` and `process.stderr.write` emit output without the
+// host printing it, and share the buffer with `print`.
+const a = process.stdout.write("written-1\n");
+assert(a === 10);
+print("written-");
+const b = process.stdout.write("2\n");
+assert(b === 2);
+
+// Nothing of the diagnostics reaches stdout.
+const e = process.stderr.write("diagnostic\n");
+assert(e === 11);
+
+// A stream is also readable: the descriptor is the C one.
+assert(process.stdout.fd === 1);
+assert(process.stderr.fd === 2);
+
+// A write through a dynamic receiver reaches the same descriptor. This is the
+// path that used to dereference the host tag as if it were an object.
+let pump: any = process;
+pump.stderr.write("dynamic\n");
+assert(pump.stdout.fd === 1);
+
+println("streams ok");

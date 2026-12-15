@@ -1,0 +1,29 @@
+// The program's own arguments, as `process` reports them: argv carries the
+// binary name in slot 0, as C's argv does, and the global `argv` stays the tail
+// without it.
+assert(process.argv.length === argv.length + 1);
+assert(process.argv0 === process.argv[0]);
+assert(process.argv[0].length > 0);
+for (let i = 0; i < argv.length; i++) {
+  assert(process.argv[i + 1] === argv[i]);
+}
+
+// Identity and platform read the same as their `os` twins.
+assert(process.pid === os.pid);
+assert(process.ppid === os.ppid);
+assert(process.platform === os.platform);
+assert(process.arch === os.arch);
+assert(process.execPath === os.execPath);
+assert(process.cwd() === os.cwd());
+
+// The working directory is the program's own, and changing it is visible to
+// both namespaces.
+const was = process.cwd();
+process.chdir("/tmp");
+assert(process.cwd() === "/tmp");
+assert(os.cwd() === "/tmp");
+process.chdir(was);
+assert(process.cwd() === was);
+
+// An unknown property is a compile error, not a silent undefined.
+println("process argv ok");

@@ -1,0 +1,4 @@
+//! expect: process.spawn: /definitely/not/here: No such file or directory
+// A program that cannot be started is reported when it is started, not as a
+// child that exits 127, and the failed child is reaped before the error.
+process.spawn("/definitely/not/here", []);

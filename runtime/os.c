@@ -432,6 +432,8 @@ static const char *os_signal_name(int sig) {
     }
 }
 
+const char *tandem_os_signal_name(int sig) { return os_signal_name(sig); }
+
 // ---- process metadata values -------------------------------------------
 
 static Value os_uname_object(void) {
@@ -693,9 +695,9 @@ static Value os_hrtime_bigint_value(void) {
         os_obj_num((obj), #name, (double)(name));                              \
     } while (0)
 
-static Value os_constants_object(void) {
-    Value c = tandem_objmap_new();
-
+// The SIG* name-to-number map, shared by `os.constants.signals` and
+// `process.signals` so both report the same names.
+static Value os_signals_object(void) {
     Value signals = tandem_objmap_new();
 #ifdef SIGHUP
     OS_CONST_SIGNAL(signals, SIGHUP);
@@ -790,7 +792,14 @@ static Value os_constants_object(void) {
 #ifdef SIGSYS
     OS_CONST_SIGNAL(signals, SIGSYS);
 #endif
-    tandem_objmap_set(c, "signals", signals);
+    return signals;
+}
+
+Value tandem_os_signal_constants(void) { return os_signals_object(); }
+
+static Value os_constants_object(void) {
+    Value c = tandem_objmap_new();
+    tandem_objmap_set(c, "signals", os_signals_object());
 
     Value errno_obj = tandem_objmap_new();
 #ifdef E2BIG

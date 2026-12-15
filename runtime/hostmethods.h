@@ -491,6 +491,28 @@
     X(M_URL_ENCODE_COMPONENT, 984) \
     X(M_URL_DECODE_COMPONENT, 985) \
     X(M_URL_SEARCH_PARAMS, 986) \
+    /* host: process 1000..1029. The program's own arguments and status, its */ \
+    /* standard streams, and the children it starts. */ \
+    X(M_PROCESS_MIN, 1000) \
+    X(M_PROCESS_EXIT, 1000) \
+    X(M_PROCESS_CWD, 1001) \
+    X(M_PROCESS_CHDIR, 1002) \
+    X(M_PROCESS_KILL, 1003) \
+    X(M_PROCESS_SPAWN, 1004) \
+    X(M_PROCESS_WAIT, 1005) \
+    X(M_PROCESS_EXEC, 1006) \
+    X(M_PROCESS_SIGNAL_NAME, 1007) \
+    X(M_PROCESS_SIGNAL_NUMBER, 1008) \
+    X(M_PROCESS_STDOUT_WRITE, 1009) \
+    X(M_PROCESS_STDERR_WRITE, 1010) \
+    X(M_PROCESS_MAX, 1029) \
+    /* host: dns 1030..1039. Names to addresses and addresses back to names. */ \
+    X(M_DNS_MIN, 1030) \
+    X(M_DNS_LOOKUP, 1030) \
+    X(M_DNS_LOOKUP_ASYNC, 1031) \
+    X(M_DNS_REVERSE, 1032) \
+    X(M_DNS_REVERSE_ASYNC, 1033) \
+    X(M_DNS_MAX, 1039) \
     /* host: log 1040..1059: structured logging, four levels with a */ \
     /* threshold, a text form and a JSON line form, stderr by default. The */ \
     /* block is pre-allocated per family so two threads adding host */ \
@@ -565,6 +587,11 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_HOST4_MAX 280
 #define M_GZIP_MIN 500
 #define M_GZIP_MAX 519
+
+#define M_PROCESS_MIN 1000
+#define M_PROCESS_MAX 1029
+#define M_DNS_MIN 1030
+#define M_DNS_MAX 1039
 #define M_LOG_MIN 1040
 #define M_LOG_MAX 1059
 
@@ -602,6 +629,11 @@ _Static_assert(M_URL_PARSE == 980 && M_URL_SEARCH_PARAMS == 986,
 // m_path is a block of its own, ten entries from 970.
 _Static_assert(M_PATH_SEP == 978 && M_PATH_DELIMITER == 979,
                "the path block must stay 970..979");
+
+// m_process runs 1000..1029 with the top of the range reserved for more ids.
+_Static_assert(M_PROCESS_MIN == M_PROCESS_EXIT, "m_process must start at 1000");
+// m_dns runs 1030..1039 with the top of the range reserved for more ids.
+_Static_assert(M_DNS_MIN == M_DNS_LOOKUP, "m_dns must start at 1030");
 // The log block starts on its first id, so a later family cannot
 // be numbered over it.
 _Static_assert(M_LOG_MIN == M_LOG_DEBUG, "m_log must start at 1040");
