@@ -1,5 +1,6 @@
 //! env: ROOT=$ROOT
 //! stdout: ^debug info: runtime only$
+//! timeout: 300
 // `tandem build -g` carries the runtime's source locations into the binary,
 // so gdb can say which line of runtime/core.c a program died on. Without the
 // flag there is nothing to say, and that half matters as much: a plain build
@@ -10,7 +11,9 @@
 // and the PR body has the gdb transcript this was checked against.
 //
 // The -g build emits the runtime as IR a second time, in its own cache
-// directory, so this is the slowest case in the suite from a cold cache.
+// directory, so this is the slowest case in the suite from a cold cache -- over
+two minutes on a loaded runner, which is why it asks for a longer watchdog than
+// the runner's default.
 
 const dir = os.tmpdir();
 const src = dir + "/tandem-debug-" + os.getpid() + ".tdm";

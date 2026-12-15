@@ -13,6 +13,7 @@
 #   //! stdout: <regex>    stdout must match
 #   //! env: NAME=value    extra environment for the program; $ROOT expands
 #                         to the repository root
+#   //! timeout: <secs>    watchdog limit for this case; it is slow by design
 #
 # With no directive the program must compile and exit with status 0.
 #
@@ -55,14 +56,14 @@ exec "$@"
 '
 
 run_prog() {
-    local prog=$1 out=$2 err=$3 pg rc
+    local prog=$1 out=$2 err=$3 pg rc limit=${case_limit:-$CASE_TIMEOUT}
     if [ -n "${PROG_ENVS:-}" ]; then
         ( cd "$root" && exec setsid bash -c "$PROG_WRAPPER" _ "$$" \
-            timeout --foreground --kill-after=2 -s TERM "$CASE_TIMEOUT" \
+            timeout --foreground --kill-after=2 -s TERM "$limit" \
             env $PROG_ENVS "$prog" ) >"$out" 2>"$err" &
     else
         ( cd "$root" && exec setsid bash -c "$PROG_WRAPPER" _ "$$" \
-            timeout --foreground --kill-after=2 -s TERM "$CASE_TIMEOUT" "$prog" ) >"$out" 2>"$err" &
+            timeout --foreground --kill-after=2 -s TERM "$limit" "$prog" ) >"$out" 2>"$err" &
     fi
     pg=$!
     CASE_GROUPS+=("$pg")
@@ -88,11 +89,15 @@ if [ ! -x "$tandem" ]; then
 fi
 
 run_case() {
-    local file=$1 name work expect want_stdout status detail built rc
+    local file=$1 name work expect want_stdout want_timeout status detail built rc
     name=$(basename "$file" .tdm)
     work=$(mktemp -d)
     expect=$(sed -n 's|^//! expect: ||p' "$file" | head -n 1)
     want_stdout=$(sed -n 's|^//! stdout: ||p' "$file" | head -n 1)
+    # A case that is legitimately slow from a cold cache says so; everything else
+    # gets the hang detector.
+    want_timeout=$(sed -n 's|^//! timeout: ||p' "$file" | head -n 1)
+    case_limit=${want_timeout:-$CASE_TIMEOUT}
     PROG_ENVS=$(sed -n 's|^//! env: ||p' "$file" | head -n 1)
     PROG_ENVS=${PROG_ENVS//\$ROOT/$root}
     status=ok
