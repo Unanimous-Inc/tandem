@@ -29,8 +29,10 @@ fn hashText(text: string): number {
 // Pinned small case: the same pipeline over five elements. 2 -> 7, 9 -> 28 and
 // 16 -> 49 survive the filter; 4 -> 13 and 21 -> 64 do not.
 const small = [2, 4, 9, 16, 21].map(x => x * 3 + 1).filter(x => x % 7 === 0);
-assert(small.length === 3 && small[0] === 7 && small[1] === 28 && small[2] === 49,
-       "the small pipeline keeps 7, 28 and 49");
+assert(
+  small.length === 3 && small[0] === 7 && small[1] === 28 && small[2] === 49,
+  "the small pipeline keeps 7, 28 and 49"
+);
 assert(hashText("abc") === 1677554, "the rolling hash of \"abc\"");
 
 // A million by default: the size this program was written for, and what it now
@@ -46,8 +48,11 @@ let joined = parts.join(",");
 const __ms = Date.now() - __t0;
 
 let sum = 0;
-for (let i = 0; i < kept.length; i++) { sum += kept[i]; }
+for (let i = 0; i < kept.length; i++) {
+  sum += kept[i];
+}
 
-println("collection n=" + N + " kept=" + kept.length + " sum=" + sum +
-        " length=" + joined.length + " hash=" + hashText(joined));
+println(
+  "collection n=" + N + " kept=" + kept.length + " sum=" + sum + " length=" + joined.length + " hash=" + hashText(joined)
+);
 println("elapsed: " + __ms + " ms");

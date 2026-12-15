@@ -1,8 +1,12 @@
 // if / else if / else
 fn classify(n: number): string {
-  if (n < 0) { return "negative"; }
-  else if (n === 0) { return "zero"; }
-  else { return "positive"; }
+  if (n < 0) {
+    return "negative";
+  } else if (n === 0) {
+    return "zero";
+  } else {
+    return "positive";
+  }
 }
 println(classify(-5), classify(0), classify(5));
 
@@ -13,30 +17,44 @@ println(parity(4), parity(7));
 // while
 let n = 5;
 let countdown = "";
-while (n > 0) { countdown += n + " "; n--; }
+while (n > 0) {
+  countdown += n + " ";
+  n--;
+}
 println("countdown:", countdown + "liftoff");
 
 // do-while runs its body at least once
 let attempts = 0;
-do { attempts++; } while (attempts < 3);
+do {
+  attempts++;
+} while (attempts < 3);
 println("attempts:", attempts);
 
 // for with a counter
 let sum = 0;
-for (let i = 1; i <= 10; i++) { sum += i; }
+for (let i = 1; i <= 10; i++) {
+  sum += i;
+}
 println("1..10 sums to", sum);
 
 // for-of over an array and over a string
-for (const word of ["alpha", "beta", "gamma"]) { print(word + " "); }
+for (const word of ["alpha", "beta", "gamma"]) {
+  print(word + " ");
+}
 println("");
-for (const ch of "Tandem") { print(ch + "-"); }
+for (const ch of "Tandem") {
+  print(ch + "-");
+}
 println("");
 
 // break and continue
 let firstBig = -1;
 for (let i = 1; i < 100; i++) {
   if (i % 2 === 0) continue;
-  if (i * i > 50) { firstBig = i; break; }
+  if (i * i > 50) {
+    firstBig = i;
+    break;
+  }
 }
 println("first odd square above 50:", firstBig);
 

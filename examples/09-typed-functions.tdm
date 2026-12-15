@@ -18,7 +18,9 @@ const increment = (n: number): number => n + 1;
 println("applyTwice(increment, 10) =", applyTwice(increment, 10));
 
 // The bare type `fn` accepts any function
-fn kindOf(f: fn): string { return "a function"; }
+fn kindOf(f: fn): string {
+  return "a function";
+}
 println(kindOf(increment), kindOf(area));
 
 // Types on arrow functions, with the parameters inferred from the target type
@@ -26,16 +28,16 @@ const format: (label: string, value: number) => string = (label, value) => label
 println(format("score", 42));
 
 // An array of functions
-const ops: ((a: number, b: number) => number)[] = [
-  (a, b) => a + b,
-  (a, b) => a - b,
-  (a, b) => a * b,
-];
-for (const op of ops) { print(op(8, 2), " "); }
+const ops: ((a: number, b: number) => number)[] = [(a, b) => a + b, (a, b) => a - b, (a, b) => a * b];
+for (const op of ops) {
+  print(op(8, 2), " ");
+}
 println("");
 
 // void means "returns nothing"
-fn log(message: string): void { println("log:", message); }
+fn log(message: string): void {
+  println("log:", message);
+}
 log("typed functions keep their promises");
 
 // A wrong type stops the program with a position, for example:

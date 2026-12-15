@@ -27,19 +27,29 @@ fn distance(a: string, b: string): number {
   const d: number[][] = [];
   for (let i = 0; i <= m; i++) {
     const row: number[] = [];
-    for (let j = 0; j <= n; j++) { row.push(0); }
+    for (let j = 0; j <= n; j++) {
+      row.push(0);
+    }
     d.push(row);
   }
-  for (let i = 0; i <= m; i++) { d[i][0] = i; }
-  for (let j = 0; j <= n; j++) { d[0][j] = j; }
+  for (let i = 0; i <= m; i++) {
+    d[i][0] = i;
+  }
+  for (let j = 0; j <= n; j++) {
+    d[0][j] = j;
+  }
   for (let i = 1; i <= m; i++) {
     const prev = d[i - 1];
     const cur = d[i];
     let best: number;
     for (let j = 1; j <= n; j++) {
       best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
-      if (prev[j] + 1 < best) { best = prev[j] + 1; }
-      if (cur[j - 1] + 1 < best) { best = cur[j - 1] + 1; }
+      if (prev[j] + 1 < best) {
+        best = prev[j] + 1;
+      }
+      if (cur[j - 1] + 1 < best) {
+        best = cur[j - 1] + 1;
+      }
       cur[j] = best;
     }
   }
@@ -50,10 +60,14 @@ assert(distance("kitten", "sitting") === 3, "kitten/sitting must be 3");
 assert(distance("book", "back") === 2, "book/back must be 2");
 assert(distance("", "") === 0, "two empty strings must be 0");
 assert(distance("", "abc") === 3, "empty against three characters must be 3");
-assert(distance(makeString(64, SEED_A), makeString(64, SEED_B)) === 36,
-       "seeded 64-character pair must be 36");
-assert(distance(makeString(64, SEED_A), makeString(64, SEED_A)) === 0,
-       "a string against itself must be 0");
+assert(
+  distance(makeString(64, SEED_A), makeString(64, SEED_B)) === 36,
+  "seeded 64-character pair must be 36"
+);
+assert(
+  distance(makeString(64, SEED_A), makeString(64, SEED_A)) === 0,
+  "a string against itself must be 0"
+);
 
 const n = argv.length > 0 ? parseInt(argv[0], 10) : 512;
 const rounds = argv.length > 1 ? parseInt(argv[1], 10) : 1;
@@ -62,9 +76,12 @@ const b = makeString(n, SEED_B);
 
 const __t0 = Date.now();
 let total = 0;
-for (let r = 0; r < rounds; r++) { total += distance(a, b); }
+for (let r = 0; r < rounds; r++) {
+  total += distance(a, b);
+}
 const __ms = Date.now() - __t0;
 
-println("levenshtein-matrix n=" + n + " rounds=" + rounds +
-        " distance=" + (total / rounds) + " total=" + total);
+println(
+  "levenshtein-matrix n=" + n + " rounds=" + rounds + " distance=" + (total / rounds) + " total=" + total
+);
 println("elapsed: " + __ms + " ms");
