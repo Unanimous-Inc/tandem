@@ -8,8 +8,11 @@ const file = dir + "/out.log";
 // The default is info on stderr, before anything is set.
 assert(log.level() === "info");
 
+// The namespace is reachable through `any` too: a dynamic member call must
+// find the method through the host's own table, not just through the checker.
+const loose: any = log;
 try {
-  log.setLevel("loud");
+  loose.setLevel("loud");
   assert(false, "unreachable");
 } catch (e) {
   assert(e instanceof Error);
@@ -17,7 +20,7 @@ try {
 }
 
 try {
-  log.setFormat("xml");
+  loose.setFormat("xml");
   assert(false, "unreachable");
 } catch (e) {
   assert(e instanceof Error);

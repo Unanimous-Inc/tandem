@@ -1,0 +1,274 @@
+// Tandem runtime: the `url` namespace.
+//
+// Splitting and joining a URI reference, and percent-encoding. This is RFC 3986
+// as programs actually use it: the five components, the authority split into
+// userinfo, host and port, and the two encoders (one that keeps the reserved
+// characters, one that does not).
+//
+// A relative reference is legal input: "/a/b?x=1" splits into an empty scheme
+// and host with path "/a/b", which is what a Location header looks like.
+
+#include "tandem.h"
+
+#include <ctype.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char *dup_range(const char *s, size_t n) {
+    char *out = (char *)malloc(n + 1);
+    if (!out) abort();
+    memcpy(out, s, n);
+    out[n] = '\0';
+    return out;
+}
+
+void tandem_url_parts_clear(UrlParts *u) {
+    free(u->scheme);
+    free(u->userinfo);
+    free(u->host);
+    free(u->port);
+    free(u->path);
+    free(u->query);
+    free(u->fragment);
+    memset(u, 0, sizeof *u);
+}
+
+// Splits a URI reference. Returns false only for input that cannot be a
+// reference at all: a ']' without its '[' in the authority, or a port that is
+// not a number.
+bool tandem_url_split(const char *s, UrlParts *u) {
+    memset(u, 0, sizeof *u);
+    u->scheme = strdup("");
+    u->userinfo = strdup("");
+    u->host = strdup("");
+    u->port = strdup("");
+    u->path = strdup("");
+    u->query = strdup("");
+    u->fragment = strdup("");
+    if (!u->scheme || !u->userinfo || !u->host || !u->port || !u->path ||
+        !u->query || !u->fragment)
+        abort();
+
+    const char *p = s;
+    // scheme: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":" and it has to come
+    // before any '/', '?' or '#' to be a scheme rather than part of a path.
+    const char *colon = strchr(p, ':');
+    const char *first_delim = p + strcspn(p, "/?#");
+    if (colon && colon < first_delim) {
+        bool ok = isalpha((unsigned char)p[0]) != 0;
+        for (const char *q = p; ok && q < colon; q++) {
+            unsigned char c = (unsigned char)*q;
+            if (!isalnum(c) && c != '+' && c != '-' && c != '.') ok = false;
+        }
+        if (ok) {
+            free(u->scheme);
+            u->scheme = dup_range(p, (size_t)(colon - p));
+            p = colon + 1;
+        }
+    }
+
+    if (p[0] == '/' && p[1] == '/') {
+        p += 2;
+        const char *authority_end = p + strcspn(p, "/?#");
+        const char *at = NULL;
+        for (const char *q = p; q < authority_end; q++) {
+            if (*q == '@') at = q;
+        }
+        if (at) {
+            free(u->userinfo);
+            u->userinfo = dup_range(p, (size_t)(at - p));
+            p = at + 1;
+        }
+        const char *host_start = p, *host_end;
+        if (p < authority_end && *p == '[') {
+            const char *close = memchr(p, ']', (size_t)(authority_end - p));
+            if (!close) return false;
+            free(u->host);
+            u->host = dup_range(p, (size_t)(close - p + 1));
+            host_start = close + 1;
+            host_end = authority_end;
+            p = close + 1;
+        } else {
+            const char *c = memchr(p, ':', (size_t)(authority_end - p));
+            host_end = c ? c : authority_end;
+            free(u->host);
+            u->host = dup_range(host_start, (size_t)(host_end - host_start));
+            p = host_end;
+        }
+        if (p < authority_end && *p == ':') {
+            const char *port_start = ++p;
+            while (p < authority_end && isdigit((unsigned char)*p)) p++;
+            if (p != authority_end) return false;
+            free(u->port);
+            u->port = dup_range(port_start, (size_t)(p - port_start));
+        } else if (p != authority_end) {
+            return false;
+        }
+    }
+
+    const char *frag = strchr(p, '#');
+    const char *before_frag = frag ? frag : p + strlen(p);
+    const char *qmark = memchr(p, '?', (size_t)(before_frag - p));
+    const char *path_end = qmark ? qmark : before_frag;
+    free(u->path);
+    u->path = dup_range(p, (size_t)(path_end - p));
+    if (qmark) {
+        free(u->query);
+        u->query = dup_range(qmark + 1, (size_t)(before_frag - qmark - 1));
+    }
+    if (frag) {
+        free(u->fragment);
+        u->fragment = dup_range(frag + 1, strlen(frag + 1));
+    }
+    return true;
+}
+
+// Rebuilds the reference from its parts. An empty component contributes
+// nothing, so a parsed-then-formatted URL is stable.
+char *tandem_url_join(const UrlParts *u) {
+    size_t total = strlen(u->scheme) + strlen(u->userinfo) + strlen(u->host) +
+                   strlen(u->port) + strlen(u->path) + strlen(u->query) +
+                   strlen(u->fragment) + 16;
+    char *out = (char *)malloc(total);
+    if (!out) abort();
+    size_t at = 0;
+    if (u->scheme[0]) at += (size_t)snprintf(out + at, total - at, "%s:", u->scheme);
+    if (u->host[0] || u->userinfo[0] || u->port[0]) {
+        at += (size_t)snprintf(out + at, total - at, "//");
+        if (u->userinfo[0]) at += (size_t)snprintf(out + at, total - at, "%s@", u->userinfo);
+        at += (size_t)snprintf(out + at, total - at, "%s", u->host);
+        if (u->port[0]) at += (size_t)snprintf(out + at, total - at, ":%s", u->port);
+    }
+    at += (size_t)snprintf(out + at, total - at, "%s", u->path);
+    if (u->query[0]) at += (size_t)snprintf(out + at, total - at, "?%s", u->query);
+    if (u->fragment[0]) at += (size_t)snprintf(out + at, total - at, "#%s", u->fragment);
+    out[at] = '\0';
+    return out;
+}
+
+static bool is_unreserved(unsigned char c) {
+    return isalnum(c) || c == '-' || c == '.' || c == '_' || c == '~';
+}
+
+// The reserved characters of RFC 3986 section 2.2. `keep_reserved` is the
+// difference between encodeURI (keeps them, so the URL still means what it
+// meant) and encodeURIComponent (encodes them, so a value can sit inside one).
+static bool is_reserved(unsigned char c) {
+    return strchr(":/?#[]@!$&'()*+,;=", c) != NULL;
+}
+
+char *tandem_url_encode(const char *s, bool keep_reserved) {
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n * 3 + 1);
+    if (!out) abort();
+    static const char hex[] = "0123456789ABCDEF";
+    size_t at = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (is_unreserved(c) || (keep_reserved && is_reserved(c))) {
+            out[at++] = (char)c;
+        } else {
+            out[at++] = '%';
+            out[at++] = hex[c >> 4];
+            out[at++] = hex[c & 15];
+        }
+    }
+    out[at] = '\0';
+    return out;
+}
+
+// Decodes %XX. A '%' that is not followed by two hex digits is kept as it is
+// rather than treated as an error, which is what every URL parser in practice
+// does and is the difference between a program that copes and one that throws
+// on a stray '%' in a query string.
+char *tandem_url_decode(const char *s) {
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n + 1);
+    if (!out) abort();
+    size_t at = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '%' && i + 2 < n && isxdigit((unsigned char)s[i + 1]) &&
+            isxdigit((unsigned char)s[i + 2])) {
+            char hex[3] = {s[i + 1], s[i + 2], 0};
+            out[at++] = (char)strtol(hex, NULL, 16);
+            i += 2;
+        } else {
+            out[at++] = s[i];
+        }
+    }
+    out[at] = '\0';
+    return out;
+}
+
+// ---- the Value-level surface -------------------------------------------
+
+static char *field_dup(Value obj, const char *key, const char *fallback) {
+    if (!tandem_objmap_has(obj, key)) return strdup(fallback);
+    Value v = tandem_objmap_get(obj, key, 0, 0);
+    if (!is_str(v)) return strdup(fallback);
+    return strdup(as_str(v)->data);
+}
+
+// url.parse(text): the components as an object. The two separators that are
+// part of the component in the serialised form (":" after the scheme, "?" and
+// "#" before the query and fragment) are kept in the fields, because a program
+// that reassembles a URL from them expects to paste them back.
+Value tandem_url_parse_value(const char *s) {
+    UrlParts u;
+    if (!tandem_url_split(s, &u))
+        tandem_panic("Type error: url.parse got a malformed URL", 0, 0);
+    Value o = tandem_objmap_new();
+    char *href = tandem_url_join(&u);
+    tandem_objmap_set(o, "href", tandem_str_new(href, strlen(href)));
+    free(href);
+    // A relative reference has no scheme, and ":" is not an empty scheme.
+    size_t pn = strlen(u.scheme) + 2;
+    char *proto = (char *)malloc(pn);
+    if (!proto) abort();
+    if (u.scheme[0]) snprintf(proto, pn, "%s:", u.scheme); else proto[0] = 0;
+    tandem_objmap_set(o, "protocol", tandem_str_new(proto, strlen(proto)));
+    free(proto);
+    tandem_objmap_set(o, "host", tandem_str_new(u.host, strlen(u.host)));
+    tandem_objmap_set(o, "hostname", tandem_str_new(u.host, strlen(u.host)));
+    tandem_objmap_set(o, "port", tandem_str_new(u.port, strlen(u.port)));
+    tandem_objmap_set(o, "pathname", tandem_str_new(u.path, strlen(u.path)));
+    size_t qn = strlen(u.query) + 2;
+    char *search = (char *)malloc(qn);
+    if (!search) abort();
+    if (u.query[0]) snprintf(search, qn, "?%s", u.query); else search[0] = 0;
+    tandem_objmap_set(o, "search", tandem_str_new(search, strlen(search)));
+    free(search);
+    size_t fn = strlen(u.fragment) + 2;
+    char *hash = (char *)malloc(fn);
+    if (!hash) abort();
+    if (u.fragment[0]) snprintf(hash, fn, "#%s", u.fragment); else hash[0] = 0;
+    tandem_objmap_set(o, "hash", tandem_str_new(hash, strlen(hash)));
+    free(hash);
+    tandem_objmap_set(o, "userinfo", tandem_str_new(u.userinfo, strlen(u.userinfo)));
+    tandem_url_parts_clear(&u);
+    return o;
+}
+
+// url.format(object): the inverse, accepting the fields url.parse produces and
+// tolerating a protocol written with or without its ':' and a search written
+// with or without its '?'.
+char *tandem_url_format_value(Value obj) {
+    UrlParts u;
+    u.scheme = field_dup(obj, "protocol", "");
+    u.userinfo = field_dup(obj, "userinfo", "");
+    u.host = field_dup(obj, "host", "");
+    u.port = field_dup(obj, "port", "");
+    u.path = field_dup(obj, "pathname", "");
+    u.query = field_dup(obj, "search", "");
+    u.fragment = field_dup(obj, "hash", "");
+    if (!u.scheme || !u.userinfo || !u.host || !u.port || !u.path || !u.query ||
+        !u.fragment)
+        abort();
+    size_t n = strlen(u.scheme);
+    if (n && u.scheme[n - 1] == ':') u.scheme[n - 1] = 0;
+    if (u.query[0] == '?') memmove(u.query, u.query + 1, strlen(u.query));
+    if (u.fragment[0] == '#') memmove(u.fragment, u.fragment + 1, strlen(u.fragment));
+    char *out = tandem_url_join(&u);
+    tandem_url_parts_clear(&u);
+    return out;
+}

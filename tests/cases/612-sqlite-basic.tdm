@@ -42,4 +42,16 @@ assert(sqlite.step(none) === false);
 sqlite.finalize(none);
 
 sqlite.close(db);
+
+// The same surface through `any`, for a handle that lost its static type.
+const loose: any = sqlite;
+const other = loose.open(":memory:");
+assert(loose.exec(other, "create table x (n integer)") === 0);
+assert(loose.exec(other, "insert into x (n) values (7)") === 1);
+const row = loose.prepare(other, "select n from x");
+assert(loose.step(row) === true);
+assert(loose.column(row, 0) === 7);
+loose.finalize(row);
+loose.close(other);
+
 println("sqlite-basic ok");

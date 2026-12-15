@@ -2037,6 +2037,17 @@ static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char
     char *slow = label(f, "icslow");
     char *done = label(f, "icdone");
 
+    // The receiver is read through a pointer only after it is known to be one:
+    // a host object (Math, fs, process) and a number are tagged immediates, and
+    // loading their header would dereference the tag itself.
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, recv);
+    char *isptr = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %d", isptr, hi, (int)(TAG_PTR >> 48));
+    char *tagged = label(f, "ictag");
+    cond_br(f, isptr, tagged, slow);
+
+    label_line(f, tagged);
     char *p = as_ptr(f, recv);
     char *tag = tmp(f);
     emit(f, "%s = load i32, ptr %s, align 4", tag, p);

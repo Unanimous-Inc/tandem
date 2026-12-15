@@ -17,4 +17,11 @@ assert(unicode.truncate("\u{3053}\u{3093}\u{306B}\u{3061}\u{306F}", 5) === "\u{3
 assert(unicode.truncate("e\u{301}x", 1) === "e\u{301}");
 assert(unicode.truncate("e\u{301}x", 2) === "e\u{301}x");
 
+// Through `any` the same methods come from the runtime's own table, which is
+// the path a value that lost its static type takes.
+const loose: any = unicode;
+assert(loose.width("\u{3053}\u{3093}") === 4);
+assert(loose.normalize("e\u{301}") === "\u{e9}");
+assert(loose.truncate("hello", 2) === "he");
+
 println("unicode-width ok");

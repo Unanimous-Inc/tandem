@@ -291,7 +291,7 @@ static void declare_builtins(Resolver *R, Scope *root) {
                                              "terminal", "base64", "gzip",
                                              "crypto",
                                              "memory", "log", "unicode", "sqlite", "net", "http", "ws",
-                                             "h2", "fs", "os", "Object", "Array",
+                                             "h2", "fs", "os", "path", "url", "Object", "Array",
                                              "env", "argv", "Map", "Set", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
         Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
