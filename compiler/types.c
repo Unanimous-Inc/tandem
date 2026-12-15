@@ -924,6 +924,12 @@ static bool obj_satisfies_iface(Ty *obj, IfaceDecl *iface) {
 }
 
 // Can every value of static type `ty` satisfy the annotation?
+// Is this annotation the word `void`? Not `undefined`, which is a value type
+// and compares strictly: `void` says the value is dropped at the call site.
+static bool ann_return_void(TypeAnn *ann) {
+    return ann && ann->kind == ANN_PRIM && ann->as.prim == PRIM_VOID;
+}
+
 bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
     if (!ann) return true;
     if (ann->kind == ANN_PRIM) return prim_matches(ty, ann->as.prim) == MATCH_YES;
@@ -1014,7 +1020,15 @@ bool ann_is_subtype(Ty *ty, TypeAnn *ann) {
         if (want && have && !ann_is_subtype(have, want)) return false;
         if (want && !have) return false;
     }
-    if (ann->as.fn.ret && !ann_is_subtype(ty->ret, ann->as.fn.ret)) return false;
+    // A `void` return discards whatever the function produces, so a function
+    // that returns something satisfies it: `(n) => n * 2` is a
+    // `(n: number) => void`. `undefined` spelled out is a value type and keeps
+    // the strict comparison, which is the difference between the two words --
+    // and the two spellings are one `Ty` (both are `T_undefined` in
+    // `ann_to_ty`), so this distinction lives entirely in the annotation.
+    if (ann->as.fn.ret && !ann_return_void(ann->as.fn.ret) &&
+        !ann_is_subtype(ty->ret, ann->as.fn.ret))
+        return false;
     return true;
 }
 
@@ -1137,7 +1151,12 @@ bool ann_is_disjoint(Ty *ty, TypeAnn *ann) {
         Ty *have = ty->params[i];
         if (want && have && ann_is_disjoint(have, want)) return true;
     }
-    if (ann->as.fn.ret && ann_is_disjoint(ty->ret, ann->as.fn.ret)) return true;
+    // A `void` return discards the value, so a function returning something is
+    // not *provably* wrong here either -- otherwise a callback that returns a
+    // number is rejected as a type error rather than accepted.
+    if (ann->as.fn.ret && !ann_return_void(ann->as.fn.ret) &&
+        ann_is_disjoint(ty->ret, ann->as.fn.ret))
+        return true;
     return false;
 }
 

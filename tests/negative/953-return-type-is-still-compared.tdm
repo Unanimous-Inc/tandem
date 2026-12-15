@@ -1,0 +1,10 @@
+//! expect: expects \(number\) => string but got function
+//! names: expects (number) => string but got function
+//! line: 9
+// The other half of the `void` rule: a `void` return discards a value, but a
+// return the caller *does* use is still compared exactly. Accepting a
+// number-returning function where a string is required would make the rule
+// "anything goes", and the library that needed the void case would lose the
+// check that keeps its own callbacks honest.
+const show: (n: number) => string = (n: number): number => n;
+println(show(1));
