@@ -140,9 +140,11 @@ either one *chains* your handler behind it rather than replacing it:
 - a genuine fault the runtime cannot explain still ends the process, because a
   fault is not something a handler can make recoverable.
 
-`os.offSignal(SIGSEGV)` (or `os.signal(SIGSEGV, "default")`) detaches your
-handler; `os.signal(SIGSEGV, "ignore")` is refused with an error, since ignoring
-the signal would silently retire the overflow report.
+`os.offSignal(SIGSEGV)` (or `os.signal(SIGSEGV, "default")`, same for `SIGBUS`)
+detaches your handler, and the program is then in the state it started in: a
+process-sent `SIGSEGV` no longer reaches a callback, and the guard reports an
+overflow on its own. `os.signal(SIGSEGV, "ignore")` is refused with an error,
+since ignoring the signal would silently retire the overflow report.
 
 Signal arguments are numbers or names (`"SIGTERM"`, case-insensitive).
 `os.kill(pid, sig)` sends (`sig` 0 only checks existence), `os.raise(sig)`
