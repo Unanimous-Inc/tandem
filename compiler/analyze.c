@@ -2822,10 +2822,61 @@ static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
 
 // ---- expressions ---------------------------------------------------------
 
+// An array literal written where an array or tuple type is expected is checked
+// element by element. Its own type is the union of its elements, so against
+// `number[]` the general test below can only answer "maybe" and the mistake
+// would wait for the run-time check; against a tuple it cannot say anything at
+// all. Every element is in front of us here. Returns true when the literal
+// satisfies the annotation, and false when it is not a literal of that shape
+// (a spread element leaves its slot unknown), leaving the general test to run.
+static bool check_array_literal(Analyzer *A, Node *value, TypeAnn *ann,
+                                const char *what, int line, int col) {
+    int n = value->as.block.items.len;
+    bool exact = true;
+    if (ann->kind == ANN_TUPLE) {
+        if (n != ann->as.tuple.n)
+            compile_error(line, col,
+                          "Type error: %s expects %s but got %d elements", what,
+                          ann_to_string(ann), n);
+        for (int i = 0; i < n; i++) {
+            Node *el = value->as.block.items.data[i];
+            TypeAnn *want = ann->as.tuple.elems[i];
+            if (el->kind == N_SPREAD || !want) {
+                exact = false;
+                continue;
+            }
+            value->as.block.items.data[i] =
+                check(A, el, want, str_fmt("element %d of %s", i + 1, what), el->line,
+                      el->col);
+        }
+        return exact;
+    }
+    if (ann->kind == ANN_ARRAY) {
+        for (int i = 0; i < n; i++) {
+            Node *el = value->as.block.items.data[i];
+            if (el->kind == N_SPREAD) {
+                exact = false;
+                continue;
+            }
+            value->as.block.items.data[i] =
+                check(A, el, ann->as.array.of, str_fmt("element %d of %s", i + 1, what),
+                      el->line, el->col);
+        }
+        return exact;
+    }
+    return false;
+}
+
 static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int line,
                    int col) {
     if (!ann) return value;
     Ty *t = value->t ? value->t : T_unknown;
+    // A literal is checked before the general test, not after it: its own type
+    // is the union of its elements, which the tuple rule below reads as an
+    // array that might have the right number of them, so `[1, 2, 3]` returns
+    // true for `[number, number]` there.
+    if (value->kind == N_ARRAY && check_array_literal(A, value, ann, what, line, col))
+        return value;
     if (ann_is_subtype(t, ann)) return value;
     if (ann_is_disjoint(t, ann))
         compile_error(line, col, "Type error: %s expects %s but got %s", what,
