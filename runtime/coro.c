@@ -1354,13 +1354,10 @@ int main(int argc, char **argv) {
     tandem_install_stack_guard();
     tandem_os_set_argv(argc, argv);
     tandem_init();
-    // The arguments after the program name, for the `argv` global.
-    tandem_argv_value = tandem_array_new(argc > 1 ? (size_t)(argc - 1) : 4);
-    for (int i = 1; i < argc; i++)
-        tandem_array_push(tandem_argv_value,
-                          tandem_str_new(argv[i], strlen(argv[i])));
-    tandem_init();
-    // The arguments after the program name, for the `argv` global.
+    // The arguments after the program name, for the `argv` global. `tandem_init`
+    // has already registered this slot as a root, so the array built here is
+    // reachable; start-up runs once, and registering the same roots twice would
+    // only make every collection scan them twice.
     tandem_argv_value = tandem_array_new(argc > 1 ? (size_t)(argc - 1) : 4);
     for (int i = 1; i < argc; i++)
         tandem_array_push(tandem_argv_value,

@@ -621,6 +621,12 @@ resolved, and how many words the block index was read to do it. Those two are
 populated only under `TANDEM_GC_STRESS=1`; outside it they read zero, which
 means *not measured*, never *no interior pointers*.
 
+`roots` and `rootScans` report the root registrations start-up made: the static
+slot ranges the collector marks (`roots`, including the program's own globals)
+and the scan functions it calls for things like the coroutine stacks
+(`rootScans`). They are the counts that would double if start-up ever ran twice
+without the roots it registered in between being thrown away.
+
 For explicit control there is a manual memory API:
 
 ```tandem
