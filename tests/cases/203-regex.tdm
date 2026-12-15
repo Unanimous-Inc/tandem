@@ -13,8 +13,11 @@ const m = /^(foo|bar)-(\d+)$/.exec("bar-42");
 assert(m !== null);
 assert(m.match === "bar-42");
 assert(m.index === 0);
-assert(m.groups[0] === "bar");
-assert(m.groups[1] === "42");
+assert(m[0] === "bar-42");
+assert(m[1] === "bar");
+assert(m[2] === "42");
+assert(m.length === 3);
+assert(m.groups === undefined);
 
 assert(/^[a-z]+$/i.test("Hello") === true);
 assert(/[^0-9]/.test("a") === true);
@@ -56,7 +59,7 @@ assert("foo bar".match(/\w+/g).join("|") === "foo|bar");
 assert("a1 b2".match(/\d/).match === "1");
 const all = /(\w)(\d)/g.matchAll("a1 b2");
 assert(all.length === 2);
-assert(all[1].groups[1] === "2");
+assert(all[1][2] === "2");
 
 // replaceAll needs a global regex and rejects otherwise.
 assert("a-a".replaceAll(/-/g, "+") === "a+a");
@@ -88,7 +91,8 @@ assert(/(?<=a+)b/.test("aaab") === true);
 
 // Named groups and named backreferences.
 const named = /(?<word>\w+)\s+\k<word>/.exec("hey hey");
-assert(named !== null && named.groups[0] === "hey");
+assert(named !== null && named.groups.word === "hey");
+assert(named[1] === "hey" && named[0] === "hey hey");
 assert(/(?<x>a)\k<x>/.test("aa") === true);
 
 // Unicode property escapes match whole code points.

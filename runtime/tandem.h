@@ -243,12 +243,20 @@ _Static_assert(OFF_STR_CPLEN == offsetof(Str, cplen), "Str.cplen moved");
 _Static_assert(STR_HEADER_BYTES == offsetof(Str, data), "Str.data moved");
 _Static_assert(OFF_STR_DATA == offsetof(Str, data), "Str.data moved");
 
-// A regular expression object: the source text, its flags and the last
-// global/sticky match offset.
+// The captures one pattern may name. The matcher's own limit is the same
+// number: a name has to have a capture to point at.
+#define REGEX_MAX_GROUPS 32
+
+// A regular expression object: the source text, its flags, the last
+// global/sticky match offset, and the capture names, as a map of name to
+// capture number (undefined when the pattern names none). The map is a Value
+// so the collector traces it with the object; the parser's own name table is
+// malloc'd and never escapes the parse.
 typedef struct {
     Obj h;
     Value source; // string
     Value flags;  // string
+    Value names;  // objmap name -> capture number, or undefined
     int lastIndex;
     int ngroups;
     bool global, ignore_case, multiline, dotall, sticky, unicode;
