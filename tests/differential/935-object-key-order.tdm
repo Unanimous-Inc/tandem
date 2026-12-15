@@ -1,0 +1,14 @@
+//! ref: 935-object-key-order.js
+// Own-key enumeration order: array-index keys ascending, then insertion order.
+println("keys=" + Object.keys({ 2: "b", 1: "a", x: "c" }).join(","));
+println("values=" + Object.values({ 2: "b", 1: "a", x: "c" }).join(","));
+println("entry=" + Object.entries({ 2: "b", 1: "a" })[0][0]);
+println("mixed=" + Object.keys({ b: 1, 10: 2, 2: 3 }).join(","));
+println("leading=" + Object.keys({ "01": 1, "1": 2 }).join(","));
+println("exponent=" + Object.keys({ "1e2": 1, "100": 2 }).join(","));
+println("negative=" + Object.keys({ "-1": 1, "0": 2 }).join(","));
+println("lastindex=" + Object.keys({ "4294967295": 1, "0": 2 }).join(","));
+println("json=" + JSON.stringify({ 2: "b", 1: "a" }));
+println("jsonmixed=" + JSON.stringify({ b: 1, 10: 2 }));
+println("stringkeys=" + Object.keys({ b: 2, a: 1 }).join(","));
+println("empty=" + Object.keys({}).length);

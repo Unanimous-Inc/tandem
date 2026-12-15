@@ -2103,7 +2103,10 @@ static const MethodName arr_methods[] = {
     {"reverse", M_ARR_REVERSE}, {"find", M_ARR_FIND}, {"some", M_ARR_SOME},
     {"every", M_ARR_EVERY}, {"at", M_ARR_AT}, {"flat", M_ARR_FLAT},
     {"fill", M_ARR_FILL}, {"flatMap", M_ARR_FLATMAP},
-    {"splice", M_ARR_SPLICE}, {"copyWithin", M_ARR_COPYWITHIN}, {NULL, 0},
+    {"splice", M_ARR_SPLICE}, {"copyWithin", M_ARR_COPYWITHIN},
+    {"findIndex", M_ARR_FINDINDEX}, {"findLast", M_ARR_FINDLAST},
+    {"findLastIndex", M_ARR_FINDLASTINDEX}, {"reduceRight", M_ARR_REDUCERIGHT},
+    {NULL, 0},
 };
 
 static const MethodName math_methods[] = {
