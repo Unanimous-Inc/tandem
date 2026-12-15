@@ -1,0 +1,7 @@
+//! expect: element 2 of 't' expects string but got number
+//! names: element 2 of 't' expects string but got number
+//! line: 6
+// The right number of elements with the wrong type in one of them: the
+// annotation was satisfied by the literal's union of element types.
+const t: [number, string] = [1, 2];
+println(t[0]);

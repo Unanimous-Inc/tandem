@@ -1,0 +1,6 @@
+//! expect: Property 'foo' does not exist on number
+//! names: Property 'foo' does not exist on number
+//! line: 6
+// The same store on a number, which boxes to no object at all.
+const n = 1;
+n.foo = 2;
