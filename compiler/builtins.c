@@ -466,6 +466,20 @@ static const MethodInfo LOG_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// Unicode text: normalization, case mapping and width. The string methods of
+// the same name that already exist are per-code-point; these are the ones that
+// need whole-text state (decomposition, folding, grapheme clusters).
+static const MethodInfo UNICODE_METHODS[] = {
+    {"normalize", M_UNICODE_NORMALIZE, FAM_HOST, ret_string, false},
+    {"lower", M_UNICODE_LOWER, FAM_HOST, ret_string, false},
+    {"upper", M_UNICODE_UPPER, FAM_HOST, ret_string, false},
+    {"fold", M_UNICODE_FOLD, FAM_HOST, ret_string, false},
+    {"equalFold", M_UNICODE_EQUAL_FOLD, FAM_HOST, ret_boolean, false},
+    {"width", M_UNICODE_WIDTH, FAM_HOST, ret_number, false},
+    {"truncate", M_UNICODE_TRUNCATE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 // Manual memory: explicit allocation and release, checked at run time.
 static const MethodInfo URL_METHODS[] = {
     {"parse", M_URL_PARSE, FAM_HOST, ret_object, false},
@@ -905,6 +919,7 @@ static const HostInfo HOSTS[] = {
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
+    {"unicode", HOST_UNICODE, UNICODE_METHODS, NULL, false},
     {"net", HOST_NET, NET_METHODS, NULL, false},
     {"http", HOST_HTTP, HTTP_METHODS, NULL, false},
     {"ws", HOST_WS, WS_METHODS, NULL, false},
@@ -930,7 +945,8 @@ static const MethodInfo *const ALL_TABLES[] = {
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
-    STDERR_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
+    STDERR_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS,
+    UNICODE_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {
