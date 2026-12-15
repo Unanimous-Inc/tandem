@@ -326,6 +326,13 @@
     X(M_ZLIB_DEFLATE_RAW, 1152) \
     X(M_ZLIB_INFLATE_RAW, 1153) \
     X(M_ZLIB_MAX, 1159) \
+    X(M_STREAM_READER, 1160) \
+    X(M_STREAM_WRITER, 1161) \
+    X(M_STREAM_READ, 1162) \
+    X(M_STREAM_WRITE, 1163) \
+    X(M_STREAM_FLUSH, 1164) \
+    X(M_STREAM_CLOSE, 1165) \
+    X(M_STREAM_MAX, 1179) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -626,6 +633,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_GZIP_MAX 519
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
+#define M_STREAM_MIN 1160
+#define M_STREAM_MAX 1179
 
 #define M_PROCESS_MIN 1000
 #define M_PROCESS_MAX 1029
@@ -669,6 +678,8 @@ _Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS, "m_gzip must start at 500");
 // wave two's zlib block occupies 1150..1159; streams take 1160..1179.
 _Static_assert(M_ZLIB_MIN == M_ZLIB_DEFLATE && M_ZLIB_MAX == 1159,
                "m_zlib must stay 1150..1159");
+_Static_assert(M_STREAM_MIN == M_STREAM_READER && M_STREAM_MAX == 1179,
+               "m_stream must stay 1160..1179");
 // m_url is a block of its own, six entries from 980.
 _Static_assert(M_URL_PARSE == 980 && M_URL_SEARCH_PARAMS == 986,
                "the url block must stay 980..986");

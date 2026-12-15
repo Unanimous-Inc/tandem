@@ -63,7 +63,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 391 cases, then the tooling checks
+make test        # 392 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -913,7 +913,7 @@ const same = await import(name);                   // specifier from a value
 `clearTimeout`/`clearInterval`, `Number`, `String`, `Boolean`,
 `parseInt(text, radix?)`, and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
-`gzip`, `zlib`, `crypto`, `memory`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
+`gzip`, `zlib`, `stream`, `crypto`, `memory`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus the `env` object and the
 `argv` array. `process` is the program seen from the inside: its arguments, its
 streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes.
@@ -954,6 +954,42 @@ no header at all; `gzip.compress` keeps writing exactly the gzip bytes it
 always has. `level` is 0 (stored blocks) through 9 (the longest search), and 6
 by default. Both `inflate` forms verify the trailer they have and throw on a
 corrupt or truncated stream rather than handing back a prefix of the plaintext.
+
+#### `stream`
+
+Every other read in the runtime is whole-buffer: `fs.readFile` allocates the
+whole file and an HTTP body arrives as one string. `stream` is the chunked
+alternative over a file descriptor. A handle is an opaque number, and the
+descriptor stays the caller's to close.
+
+```tandem
+const fd = fs.open("large.bin", fs.O_RDONLY);
+const reader = stream.reader(fd, 65536);   // chunk size; 64 KiB by default
+let chunk = stream.read(reader);           // one chunk per read(2), null at EOF
+while (chunk !== null) {
+  consume(chunk);
+  chunk = stream.read(reader);
+}
+stream.close(reader);
+fs.close(fd);
+
+const out = fs.open("copy.bin", fs.O_WRONLY + fs.O_CREAT + fs.O_TRUNC, 0o644);
+const writer = stream.writer(out, 8192);   // bytes held before a flush
+stream.write(writer, "hello ");
+stream.write(writer, "world");             // still buffered
+assert(stream.flush(writer) === 11);       // written out; returns the count
+stream.close(writer);                      // flushes whatever is left
+fs.close(out);
+```
+
+- `read` returns whatever one `read(2)` produced, so a pipe or socket chunk can
+  be shorter than the buffer. `null` is the only end-of-file signal; a failure
+  is thrown, never reported as a short or empty chunk.
+- `write` buffers a string and returns how many bytes it accepted; it flushes
+  once the buffer is full. `flush` returns the number of bytes it wrote, and
+  `close` flushes before it releases the handle.
+- There is no piping, no backpressure protocol and no Node `Stream` class:
+  a reader is a buffer size, a descriptor and a position.
 
 #### `Date`
 

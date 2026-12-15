@@ -2104,6 +2104,12 @@ static const MethodName gzip_methods[] = {
     {"compress", M_GZIP_COMPRESS}, {"decompress", M_GZIP_DECOMPRESS}, {NULL, 0},
 };
 
+static const MethodName stream_methods[] = {
+    {"reader", M_STREAM_READER}, {"writer", M_STREAM_WRITER},
+    {"read", M_STREAM_READ}, {"write", M_STREAM_WRITE},
+    {"flush", M_STREAM_FLUSH}, {"close", M_STREAM_CLOSE}, {NULL, 0},
+};
+
 static const MethodName zlib_methods[] = {
     {"deflate", M_ZLIB_DEFLATE}, {"inflate", M_ZLIB_INFLATE},
     {"deflateRaw", M_ZLIB_DEFLATE_RAW}, {"inflateRaw", M_ZLIB_INFLATE_RAW},
@@ -2395,6 +2401,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_PROMISE) return lookup(promise_methods, name);
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_GZIP) return lookup(gzip_methods, name);
+    if (recv == HOST_STREAM) return lookup(stream_methods, name);
     if (recv == HOST_ZLIB) return lookup(zlib_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
     if (recv == HOST_LOG) return lookup(log_methods, name);

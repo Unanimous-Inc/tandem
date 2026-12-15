@@ -84,7 +84,8 @@ typedef uint64_t Value;
     X(HOST_LOG, 43) \
     X(HOST_UNICODE, 45) \
     X(HOST_SQLITE, 46) \
-    X(HOST_ZLIB, 47)
+    X(HOST_ZLIB, 47) \
+    X(HOST_STREAM, 48)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -116,6 +117,7 @@ typedef uint64_t Value;
 #define HOST_UNICODE  (TAG_IMM | 45ULL)
 #define HOST_SQLITE   (TAG_IMM | 46ULL)
 #define HOST_ZLIB     (TAG_IMM | 47ULL)
+#define HOST_STREAM   (TAG_IMM | 48ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -576,6 +578,11 @@ bool tandem_zlib_deflate(const unsigned char *in, size_t len, int level,
 bool tandem_zlib_inflate(const unsigned char *in, size_t len,
                          unsigned char **out, size_t *out_len);
 
+// stream: chunked I/O over a file descriptor (runtime/stream.c). A handle is a
+// small positive number the caller passes back to read, write, flush or close.
+Value tandem_stream_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                           Value a3, Value a4, Value a5);
+
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -796,6 +803,7 @@ _Static_assert(M_OS_MAX == 499, "M_OS_MAX moved");
 _Static_assert(M_GZIP_COMPRESS == 500, "M_GZIP_COMPRESS moved");
 _Static_assert(M_GZIP_MAX == 519, "M_GZIP_MAX moved");
 _Static_assert(M_ZLIB_DEFLATE == 1150, "M_ZLIB_DEFLATE moved");
+_Static_assert(M_STREAM_READER == 1160, "M_STREAM_READER moved");
 
 // A range of the method table's own for additions that would otherwise
 // renumber every id after them and every range bound with them.
@@ -827,6 +835,7 @@ static inline bool method_is_host(int id) {
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
            (id >= M_GZIP_MIN && id <= M_GZIP_MAX) ||
            (id >= M_ZLIB_MIN && id <= M_ZLIB_MAX) ||
+           (id >= M_STREAM_MIN && id <= M_STREAM_MAX) ||
 
            (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
            (id >= M_DNS_MIN && id <= M_DNS_MAX) ||

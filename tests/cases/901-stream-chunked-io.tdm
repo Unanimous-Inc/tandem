@@ -1,0 +1,227 @@
+// stream: a chunked reader and a buffered writer over a file descriptor.
+// The payload is binary -- every byte value, NULs included -- and larger than
+// every buffer the test uses, so a reader that returns one chunk and a writer
+// that loses its tail both fail here.
+
+const dir = fs.mkdtemp("/tmp/tandem-stream-");
+
+// One of every byte value as raw bytes, so the file holds NULs and byte
+// sequences no UTF-8 decoder would produce.
+const unit = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f\x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff";
+let payload = "";
+for (let k = 0; k < 300; k++) payload += unit;   // 76800 bytes
+payload += "abcd";                               // 76804, not a multiple of 4096
+const total = payload.byteLength();
+assert(total === 76804);
+
+const path = dir + "/payload.bin";
+fs.writeFile(path, payload);
+assert(fs.stat(path).size === total);
+
+// ---- the reader ----
+const fd = fs.open(path, fs.O_RDONLY);
+const reader = stream.reader(fd, 4096);
+
+let rebuilt = "";
+let chunks = 0;
+let lastLen = 0;
+let chunk = stream.read(reader);
+while (chunk !== null) {
+  chunks++;
+  assert(chunk !== "");                 // null is the only end-of-file signal
+  assert(chunk.byteLength() <= 4096);
+  lastLen = chunk.byteLength();
+  rebuilt += chunk;
+  chunk = stream.read(reader);
+}
+assert(chunks === 19);                  // 18 full chunks and a tail of 3076
+assert(lastLen === 3076);
+assert(rebuilt === payload);
+assert(rebuilt.byteLength() === total);
+
+// A second read after EOF is still EOF, not an error and not the old chunk.
+assert(stream.read(reader) === null);
+stream.close(reader);
+fs.close(fd);
+
+// The default chunk size needs no argument.
+const fd0 = fs.open(path, fs.O_RDONLY);
+const plain = stream.reader(fd0);
+assert(stream.read(plain).byteLength() === 65536);   // the default chunk is 64 KiB
+assert(stream.read(plain).byteLength() === total - 65536);
+assert(stream.read(plain) === null);
+stream.close(plain);
+fs.close(fd0);
+
+// ---- the writer ----
+const out = dir + "/copy.bin";
+const wfd = fs.open(out, fs.O_WRONLY + fs.O_CREAT + fs.O_TRUNC, 0o644);
+const writer = stream.writer(wfd, 8192);
+
+assert(stream.write(writer, "hello ") === 6);
+assert(stream.write(writer, "world") === 5);
+assert(fs.stat(out).size === 0);            // both writes are still buffered
+assert(stream.flush(writer) === 11);        // returns the bytes it wrote out
+assert(fs.stat(out).size === 11);
+
+// More than the buffer holds: it flushes as it fills and keeps the tail.
+assert(stream.write(writer, payload) === total);
+const partial = fs.stat(out).size;
+assert(partial > 11 && partial < 11 + total);
+assert(partial === 11 + total - (total % 8192));
+
+// Nothing is lost: close flushes the tail.
+stream.close(writer);
+assert(fs.stat(out).size === 11 + total);
+assert(fs.readFile(out) === "hello world" + payload);
+
+// A handle is single-purpose.
+assert(fs.write(wfd, "!") === 1);
+fs.close(wfd);
+
+// ---- error paths ----
+let caught = "";
+
+caught = "";
+try {
+  stream.reader(-1);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("needs a file descriptor >= 0"), caught);
+
+caught = "";
+try {
+  stream.reader(fs.open(path, fs.O_RDONLY), 0);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("buffer size must be 1.."), caught);
+
+caught = "";
+try {
+  stream.writer(fs.open(path, fs.O_RDONLY), 17 * 1024 * 1024);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("buffer size must be 1.."), caught);
+
+caught = "";
+try {
+  stream.reader("not a descriptor");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("expects a file descriptor"), caught);
+
+caught = "";
+try {
+  stream.read(0);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not open"), caught);
+
+caught = "";
+try {
+  stream.read(9999);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not open"), caught);
+
+// A reader cannot be written to and a writer cannot be read from.
+const rfd = fs.open(path, fs.O_RDONLY);
+const r = stream.reader(rfd, 16);
+const wf2 = fs.open(out, fs.O_WRONLY);
+const w = stream.writer(wf2, 16);
+
+caught = "";
+try {
+  stream.read(w);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("needs a reader handle"), caught);
+
+caught = "";
+try {
+  stream.write(r, "x");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("needs a writer handle"), caught);
+
+caught = "";
+try {
+  stream.flush(r);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("needs a writer handle"), caught);
+
+// A closed handle is gone: using it or closing it again is an error.
+stream.close(r);
+caught = "";
+try {
+  stream.read(r);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not open"), caught);
+
+caught = "";
+try {
+  stream.close(r);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not open"), caught);
+
+caught = "";
+try {
+  stream.close(w);
+  stream.close(w);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not open"), caught);
+fs.close(rfd);
+fs.close(wf2);
+
+// A descriptor closed under a handle reports EBADF instead of looking like EOF.
+const gone = fs.open(path, fs.O_RDONLY);
+const orphan = stream.reader(gone, 16);
+fs.close(gone);
+caught = "";
+try {
+  stream.read(orphan);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("EBADF"), caught);
+stream.close(orphan);
+
+// The handle table is bounded, and says so instead of failing later.
+const keep = fs.open(path, fs.O_RDONLY);
+const held = [];
+for (let i = 0; i < 64; i++) held.push(stream.reader(keep, 16));
+caught = "";
+try {
+  stream.reader(keep, 16);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("already open"), caught);
+for (const h of held) stream.close(h);
+fs.close(keep);
+
+// The slots are reusable once released.
+const again = fs.open(path, fs.O_RDONLY);
+const reuse = stream.reader(again, 4096);
+assert(stream.read(reuse) !== null);
+stream.close(reuse);
+fs.close(again);
+
+fs.rm(dir, { recursive: true, force: true });
+println("stream ok");

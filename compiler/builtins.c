@@ -52,6 +52,14 @@ static Ty *ret_string_or_undefined(Ty *self, Ty **args, int nargs) {
     return ty_union(options, 2);
 }
 
+static Ty *ret_string_or_null(Ty *self, Ty **args, int nargs) {
+    (void)self;
+    (void)args;
+    (void)nargs;
+    Ty *options[2] = {T_string, T_null};
+    return ty_union(options, 2);
+}
+
 static Ty *ret_promise_unknown(Ty *self, Ty **args, int nargs) {
     (void)self;
     (void)args;
@@ -406,6 +414,18 @@ static const MethodInfo BASE64_METHODS[] = {
 static const MethodInfo GZIP_METHODS[] = {
     {"compress", M_GZIP_COMPRESS, FAM_HOST, ret_string, false},
     {"decompress", M_GZIP_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// stream: chunked reads and writes over a file descriptor. A handle is a
+// number, so one can be stored, passed and closed like a descriptor.
+static const MethodInfo STREAM_METHODS[] = {
+    {"reader", M_STREAM_READER, FAM_HOST, ret_number, false},
+    {"writer", M_STREAM_WRITER, FAM_HOST, ret_number, false},
+    {"read", M_STREAM_READ, FAM_HOST, ret_string_or_null, false},
+    {"write", M_STREAM_WRITE, FAM_HOST, ret_number, false},
+    {"flush", M_STREAM_FLUSH, FAM_HOST, ret_number, false},
+    {"close", M_STREAM_CLOSE, FAM_HOST, ret_undefined, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -945,6 +965,7 @@ static const HostInfo HOSTS[] = {
     {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS, false},
     {"base64", HOST_BASE64, BASE64_METHODS, NULL, false},
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
+    {"stream", HOST_STREAM, STREAM_METHODS, NULL, false},
     {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
