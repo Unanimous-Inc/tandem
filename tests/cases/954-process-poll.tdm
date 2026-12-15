@@ -1,0 +1,103 @@
+// Reading a child's output while it runs: `poll` takes what the pipes hold now
+// and leaves the rest, so the child blocks when the reader is slower instead of
+// the runtime buffering it or dropping it.
+const slow = process.spawn("sh", ["-c", "printf one; sleep 1; printf two"]);
+
+// The first line arrives while the child is still running, and `code` is
+// undefined at that moment: that is the proof it was read live, not after exit.
+let head = "";
+for (let i = 0; i < 2000; i++) {
+  const p = process.poll(slow);
+  if (p.stdout.length > 0) {
+    head += p.stdout;
+    assert(p.code === undefined);
+    assert(p.done === false);
+    break;
+  }
+  await delay(5);
+}
+assert(head === "one");
+
+// The rest arrives, then the status, then the stream is finished.
+let rest = "";
+let finished = false;
+for (let i = 0; i < 2000; i++) {
+  const p = process.poll(slow);
+  rest += p.stdout;
+  if (p.done) {
+    finished = true;
+    assert(p.code === 0);
+    assert(p.signal === undefined);
+    break;
+  }
+  await delay(5);
+}
+assert(finished === true);
+assert(head + rest === "onetwo");
+
+// A child that fills one stream cannot wedge the other: both are drained on
+// every call, and more than a pipe's worth on each arrives whole.
+const big = process.spawn("sh", ["-c", "seq 1 20000; seq 1 20000 >&2"]);
+let out = "";
+let err = "";
+let bigDone = false;
+while (!bigDone) {
+  const p = process.poll(big);
+  out += p.stdout;
+  err += p.stderr;
+  bigDone = p.done;
+}
+assert(out.split("\n").length === 20001);
+assert(err.split("\n").length === 20001);
+
+// After a poll has seen the end, wait answers the status with no bytes left to
+// give, and the handle is then gone.
+const after = process.wait(big);
+assert(after.code === 0);
+assert(after.stdout === "");
+assert(after.stderr === "");
+
+// poll and wait mix without replaying or losing a byte.
+const split = process.spawn("sh", ["-c", "printf abc; sleep 0.2; printf def"]);
+await delay(100);
+const firstPart = process.poll(split).stdout;
+const secondPart = process.wait(split).stdout;
+assert(firstPart + secondPart === "abcdef");
+
+// A character split across two reads is held back rather than torn in half:
+// with an odd byte cap every chunk is still a whole number of two-byte
+// characters, and the concatenation is the exact text.
+const many = "é".repeat(20000);
+const unicode = process.spawn("sh", ["-c", "printf %s '" + many + "'"]);
+let text = "";
+let unicodeDone = false;
+while (!unicodeDone) {
+  const p = process.poll(unicode, 4095);
+  assert(p.stdout.byteLength() % 2 === 0);
+  text += p.stdout;
+  unicodeDone = p.done;
+}
+assert(text === many);
+assert(text.byteLength() === many.byteLength());
+
+// The error twins: a handle this process never started, and a cap that would
+// turn poll into the unbounded read `wait` already is.
+let unknown = "";
+try {
+  process.poll(2147483646);
+} catch (e) {
+  unknown = String(e);
+}
+assert(unknown === "Error: process.poll: no child with pid 2147483646");
+
+const spare = process.spawn("true", []);
+let zero = "";
+try {
+  process.poll(spare, 0);
+} catch (e) {
+  zero = String(e);
+}
+assert(zero ===
+       "Range error: process.poll maxBytes must be positive (process.wait reads the rest)");
+process.wait(spare);
+println("process poll ok");
