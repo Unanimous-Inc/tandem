@@ -1,0 +1,31 @@
+// A backreference to a group that did not take part.
+//
+// JavaScript reads a backreference whose group never matched as the empty
+// string, so `/(a)?\1b/` still matches "b". Tandem failed the match instead,
+// which turned a pattern that is meant to be permissive into one that silently
+// finds nothing -- and `replace` then left the input untouched. Every expected
+// value here is node's for the same pattern and input.
+
+// The optional group is skipped and the reference matches nothing.
+assert(/(a)?\1b/.test("b"));
+assert(/(a)?\1b/.test("ab"));
+assert(/(a)?\1\1b/.test("b"));
+
+// The match is real: it carries the text, an index, and an undefined capture.
+const m = /(a)?\1b/.exec("b");
+assert(m !== null && m[0] === "b" && m.index === 0);
+assert(m[1] === undefined);
+
+// A group that did match still has to repeat exactly.
+assert(/(a)?\1b/.test("aab"));
+assert("ab".match(/(a)?\1b/).index === 1);
+
+// replace sees the same match, with the skipped capture empty.
+assert("b".replace(/(a)?\1b/, "[$1]") === "[]");
+assert("ab".replace(/(a)?\1b/, "[$1]") === "a[]");
+assert("aab".replace(/(a)?\1b/, "X") === "X");
+
+// A named reference follows the same rule.
+assert(/(?<q>a)?\k<q>b/.test("b"));
+assert("b".replace(/(?<q>a)?\k<q>b/, "<$<q>>") === "<>");
+assert("aab".replace(/(?<q>a)?\k<q>b/, "X") === "X");

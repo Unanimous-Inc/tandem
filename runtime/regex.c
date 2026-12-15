@@ -979,9 +979,12 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
         }
         case RN_BACKREF: {
             int g = n->group;
-            if (g < 0 || 2 * g + 1 >= m->ncaps || m->caps[2 * g] < 0 ||
-                m->caps[2 * g + 1] < 0)
+            if (g < 0 || 2 * g + 1 >= m->ncaps) break;
+            if (m->caps[2 * g] < 0 || m->caps[2 * g + 1] < 0) {
+                // A group that did not take part matches the empty string.
+                ok = m_resume(m, k, pos, out);
                 break;
+            }
             size_t a = (size_t)m->caps[2 * g], b = (size_t)m->caps[2 * g + 1];
             size_t len = b - a;
             if (pos + len > m->len) break;
