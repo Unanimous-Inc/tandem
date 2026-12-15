@@ -37,10 +37,18 @@ here. Within a suite, take the next free number at the end; do not renumber.
 
 ## The documented case count
 
-`tests/cases` holds one `.tdm` file per case, and the total is written in six
-places across README.md and MANIFESTO.md. `./tests/tooling.sh --check-case-count`
-compares them with the tree and fails when they disagree, on any branch;
-`--write-case-count` rewrites all six from the tree.
+`tests/cases` holds one `.tdm` file per case, and the total is written in five
+places across README.md and MANIFESTO.md, inside markers a machine rewrites:
+
+```
+<!--case-count-->415<!--/case-count-->
+```
+
+`./tests/tooling.sh --check-case-count` compares every marker with the tree and
+fails when they disagree, on any branch; `--write-case-count` rewrites the
+markers from the tree and changes nothing else. No prose carries the number, so
+there is nothing to hand-edit and nothing outside a marker that can drift, and
+the check fails if the number of markers itself changes.
 
 The check cannot see a merge. Two pull requests can each be consistent with
 their own tree and disagree once both land, because the second one's count was
@@ -49,10 +57,9 @@ recounts after it merges `main` in — the writer takes a second to run and is t
 whole fix — and a branch that merges a base with new cases in it recounts again
 before it is ready.
 
-**Recount in the same commit as the merge, before pushing.** A separate commit
-that only moves the count cannot re-run CI, because `ci.yml` ignores `**/*.md`
-paths, so the branch would sit with a number no run has ever checked and the
-fleet would trade one post-merge red for another.
+**Recount in the same commit as the merge, before pushing.** The merge is
+already a reviewable unit that carries the cases; a count in a commit of its own
+costs another run and another wait for one changed number.
 
 ## Directives
 
