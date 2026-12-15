@@ -4,6 +4,10 @@
 
 #include <math.h>
 
+// The runtime formatter, shared so that a folded literal and a printed value
+// cannot disagree about notation.
+#include "../runtime/numfmt.h"
+
 // ---- arena ---------------------------------------------------------------
 
 typedef struct Chunk {
@@ -90,10 +94,7 @@ void tandem_format_number(double d, char *buf, size_t cap) {
         snprintf(buf, cap, "%.0f", d);
         return;
     }
-    for (int prec = 15; prec <= 17; prec++) {
-        snprintf(buf, cap, "%.*g", prec, d);
-        if (strtod(buf, NULL) == d) return;
-    }
+    tandem_numfmt(d, buf, cap);
 }
 
 // ---- text buffers --------------------------------------------------------
