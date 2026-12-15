@@ -1086,13 +1086,22 @@ size_t tandem_utf8_encode(uint32_t cp, char *out) {
     return 4;
 }
 
-// The byte offset one code point before `i`, for a walk that comes from the
-// end of the string. A continuation byte is never a lead byte, so stepping back
-// over at most three of them finds the previous character's first byte.
-static size_t utf8_step_back(const char *s, size_t i) {
-    size_t j = i - 1;
-    while (j > 0 && ((unsigned char)s[j] & 0xC0) == 0x80) j--;
-    return j;
+// The byte offset one code point before `i`, for a walk that comes from the end
+// of the string.
+//
+// The forward walk advances by utf8_len_at, which treats a malformed sequence as
+// single bytes, so this has to be its exact inverse rather than a guess from the
+// lead byte: skipping continuation bytes reads a valid sequence backwards and a
+// malformed one forwards-and-backwards differently, and the two answers diverge
+// on the first byte of a gzipped body or any other non-text string. A character
+// is at most four bytes, so one of the four positions before `i` is where the
+// forward walk came from, and the earliest such position is that one.
+static size_t utf8_step_back(const char *s, size_t len, size_t i) {
+    size_t first = i > 4 ? i - 4 : 0;
+    for (size_t k = first; k < i; k++) {
+        if (k + utf8_len_at(s, len, k) == i) return k;
+    }
+    return i - 1; // i is not a code point boundary; step one byte, as a walk would
 }
 
 // The byte offset of code point `index`, or len when it is past the end.
@@ -1146,7 +1155,7 @@ static size_t cp_to_byte(Str *s, double index) {
     }
     if (have_back && back_cp - want < want - fwd_cp) {
         while (back_cp > want) {
-            back_byte = utf8_step_back(s->data, back_byte);
+            back_byte = utf8_step_back(s->data, s->len, back_byte);
             back_cp--;
         }
         if (s->cap)
