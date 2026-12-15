@@ -299,3 +299,23 @@ directory too and use the entry module. To give the load order a meaning in a
 language that compiles whole programs, the driver generates a module that
 imports each package's entry in resolved order and then the program's own, so
 module initialisers run dependencies-first.
+
+## `tandem run` — the program's own arguments
+
+`argv` is the arguments the program was called with, so `tandem run` carries
+them like any other launcher: everything after the script path belongs to the
+program, and the driver stops reading its own options there.
+
+```
+tandem run app.tdm                    # argv is []
+tandem run app.tdm --verbose in.txt   # argv is ["--verbose", "in.txt"]
+tandem run -O1 app.tdm -- a b         # argv is ["a", "b"], built at -O1
+```
+
+A `--` separator is accepted and means the same thing more explicitly: the
+driver's own options end there. Both shapes leave the program reading exactly
+what a built binary given the same arguments would read — `process.argv[0]` is
+the executable's path and `process.argv` is `argv` with that path in front, as
+[`process.argv`'s own contract](process.md) says. Nothing is inspected or
+rewritten on the way: a program's `-g` is the program's, not the compiler's, so
+`tandem run app.tdm -g` forwards `-g` and does not turn on debug info.
