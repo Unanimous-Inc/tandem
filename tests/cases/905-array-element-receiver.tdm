@@ -1,0 +1,10 @@
+//! expect: 's' expects string but got number
+class C {
+  m(): number {
+    return 1;
+  }
+}
+
+const arr = [new C()];
+const s: string = arr[0].m();
+println(s);
