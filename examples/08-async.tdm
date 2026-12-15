@@ -20,7 +20,9 @@ println("parallel:", await Promise.all(pending));
 // first success.
 async fn maybe(id: number, ms: number, fail: boolean): string {
   await delay(ms);
-  if (fail) { throw "failed-" + id; }
+  if (fail) {
+    throw "failed-" + id;
+  }
   return "ok-" + id;
 }
 println("allSettled:", await Promise.allSettled([maybe(1, 1, false), maybe(2, 2, true)]));

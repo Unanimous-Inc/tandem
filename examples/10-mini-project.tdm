@@ -4,15 +4,14 @@
 // Coroutine: an endless stream of ids
 fn* idGenerator(prefix: string) {
   let n = 1;
-  while (true) { yield prefix + "-" + n; n++; }
+  while (true) {
+    yield prefix + "-" + n;
+    n++;
+  }
 }
 
 // Catalogue rows are [name, price]
-const catalogue: any[] = [
-  ["book", 12],
-  ["pen", 2],
-  ["lamp", 30],
-];
+const catalogue: any[] = [["book", 12], ["pen", 2], ["lamp", 30]];
 
 fn findItem(name: string): any {
   for (const item of catalogue) {
@@ -41,11 +40,7 @@ async fn processOrder(id: string, items: string[]): string {
 }
 
 const ids = idGenerator("order");
-const orders = [
-  ["book", "pen"],
-  ["lamp", "lamp", "pen"],
-  ["pen", "mug"],
-];
+const orders = [["book", "pen"], ["lamp", "lamp", "pen"], ["pen", "mug"]];
 
 const receipts = [];
 for (const items of orders) {
@@ -53,7 +48,9 @@ for (const items of orders) {
 }
 
 println("receipts");
-for (const receipt of receipts) { println("  " + receipt); }
+for (const receipt of receipts) {
+  println("  " + receipt);
+}
 
 // Array pipeline over the same data
 const prices = catalogue.map(item => item[1]);

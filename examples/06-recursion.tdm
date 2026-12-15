@@ -34,6 +34,10 @@ fn hanoi(n: number, from: string, to: string, via: string): number {
 println("moves for 10 discs:", hanoi(10, "A", "C", "B"));
 
 // Mutual recursion works because function declarations are hoisted.
-fn isEven(n: number): boolean { return n === 0 ? true : isOdd(n - 1); }
-fn isOdd(n: number): boolean { return n === 0 ? false : isEven(n - 1); }
+fn isEven(n: number): boolean {
+  return n === 0 ? true : isOdd(n - 1);
+}
+fn isOdd(n: number): boolean {
+  return n === 0 ? false : isEven(n - 1);
+}
 println("isEven(10):", isEven(10), "isOdd(7):", isOdd(7));

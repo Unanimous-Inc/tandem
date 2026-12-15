@@ -1,5 +1,7 @@
 // The os host object: the process, the system and commands.
-println("pid " + os.pid + " on " + os.platform + "/" + os.arch);
+println(
+  "pid " + os.pid + " on " + os.platform + "/" + os.arch
+);
 println("kernel " + os.kernelRelease() + " (" + os.type() + ")");
 println("cpus " + os.cpus().length + ", memory " + os.totalmem() + " bytes");
 

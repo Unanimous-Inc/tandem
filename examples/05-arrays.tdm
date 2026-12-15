@@ -6,7 +6,10 @@ nums.push(11);
 println("after push:", nums);
 
 // The usual array methods work, and take Tandem functions as callbacks.
-println("doubled:", nums.map(n => n * 2));
+println(
+  "doubled:",
+  nums.map(n => n * 2)
+);
 println("bigger than 5:", nums.filter(n => n > 5));
 println("sum:", nums.reduce((a, b) => a + b, 0));
 println("max:", Math.max(...nums));

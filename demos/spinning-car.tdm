@@ -21,9 +21,13 @@
 // ---- small helpers --------------------------------------------------------
 
 // A generic function with a constraint: any numeric type in, the same out.
-fn clamp<T extends number>(value: T, lo: T, hi: T): T {
-  if (value < lo) { return lo; }
-  if (value > hi) { return hi; }
+fn clamp<Textendsnumber>(value: T, lo: T, hi: T): T {
+  if (value < lo) {
+    return lo;
+  }
+  if (value > hi) {
+    return hi;
+  }
   return value;
 }
 
@@ -53,8 +57,8 @@ const V = CAMERA / (Math.sin(TILT) * SCALE_Y);
 const FRAMES = 2000;
 const FRAME_MS = 40;
 const START_ANGLE = 0.7;
-const SPIN = 0.085;          // turntable radians per frame
-const WHEEL_SPIN = 0.6;      // wheel radians per frame
+const SPIN = 0.085; // turntable radians per frame
+const WHEEL_SPIN = 0.6; // wheel radians per frame
 const RAMP = " .:-=+*#%@";
 const RAMP_N = RAMP.length;
 const RESET = "\e[0m";
@@ -106,7 +110,7 @@ const PAINTS: Paint[] = [
   { name: "body2", light: 233, dark: 232 },
   { name: "white", light: 231, dark: 252 },
   { name: "sun", light: 220, dark: 178 },
-  { name: "bull", light: 196, dark: 124 },
+  { name: "bull", light: 196, dark: 124 }
 ];
 
 const GROUND = 0;
@@ -133,8 +137,12 @@ class Palette {
   private lightCells: string[] = [];
   private darkCells: string[] = [];
 
-  constructor(light: number[], dark: number[], ramp: string,
-              ink: (code: number, glyph: string) => string) {
+  constructor(
+    light: number[],
+    dark: number[],
+    ramp: string,
+    ink: (code: number, glyph: string) => string
+  ) {
     for (let p = 0; p < light.length; p++) {
       for (let s = 0; s < ramp.length; s++) {
         this.lightCells.push(ink(light[p], ramp[s]));
@@ -143,8 +151,12 @@ class Palette {
     }
   }
 
-  get light(): string[] { return this.lightCells; }
-  get dark(): string[] { return this.darkCells; }
+  get light(): string[] {
+    return this.lightCells;
+  }
+  get dark(): string[] {
+    return this.darkCells;
+  }
 }
 
 const partLight: number[] = [];
@@ -153,8 +165,12 @@ for (let p = 0; p < PAINTS.length; p++) {
   partLight.push(PAINTS[p].light);
   partDark.push(PAINTS[p].dark);
 }
-const palette = new Palette(partLight, partDark, RAMP,
-  (code: number, glyph: string): string => `\e[38;5;${code}m${glyph}`);
+const palette = new Palette(
+  partLight,
+  partDark,
+  RAMP,
+  (code: number, glyph: string): string => `\e[38;5;${code}m${glyph}`
+);
 const cellLight = palette.light;
 const cellDark = palette.dark;
 
@@ -172,11 +188,15 @@ class Grid<T> {
     this.width = width;
     this.height = height;
     this.data = [];
-    for (let i = 0; i < width * height; i++) { this.data.push(fill); }
+    for (let i = 0; i < width * height; i++) {
+      this.data.push(fill);
+    }
   }
 
   clear(fill: T): void {
-    for (let i = 0; i < this.data.length; i++) { this.data[i] = fill; }
+    for (let i = 0; i < this.data.length; i++) {
+      this.data[i] = fill;
+    }
   }
 }
 
@@ -194,7 +214,9 @@ class Vec3 {
   }
 }
 
-fn vec(x: number, y: number, z: number): Vec3 { return new Vec3(x, y, z); }
+fn vec(x: number, y: number, z: number): Vec3 {
+  return new Vec3(x, y, z);
+}
 
 interface Decal {
   text: string;
@@ -228,8 +250,12 @@ class Mesh {
   decals: Decal[] = [];
   motifs: Motif[] = [];
 
-  get pointCount(): number { return this.px.length; }
-  get quadCount(): number { return this.qa.length; }
+  get pointCount(): number {
+    return this.px.length;
+  }
+  get quadCount(): number {
+    return this.qa.length;
+  }
 
   private vertex(x: number, y: number, z: number, wheel: number): number {
     this.px.push(x);
@@ -256,8 +282,17 @@ class Mesh {
   }
 
   // A box whose front and back may differ in width and height.
-  taper(cx: number, cy: number, cz: number, wf: number, wb: number,
-        hf: number, hb: number, len: number, part: number): void {
+  taper(
+    cx: number,
+    cy: number,
+    cz: number,
+    wf: number,
+    wb: number,
+    hf: number,
+    hb: number,
+    len: number,
+    part: number
+  ): void {
     const zf = cz + len;
     const zb = cz - len;
     const f0 = this.point(cx - wf, cy - hf, zf);
@@ -276,13 +311,18 @@ class Mesh {
     this.quad(b0, b1, f1, f0, part);
   }
 
-  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number,
-      part: number): void {
+  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, part: number): void {
     this.taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
   }
 
   // A wheel: tread, sidewalls, and a spoked rim so the spin is visible.
-  wheel(cx: number, cy: number, cz: number, r: number, halfW: number): void {
+  wheel(
+    cx: number,
+    cy: number,
+    cz: number,
+    r: number,
+    halfW: number
+  ): void {
     const w = this.wheelX.length;
     this.wheelX.push(cx);
     this.wheelY.push(cy);
@@ -303,17 +343,17 @@ class Mesh {
       const o1 = this.wpoint(w, cx + halfW, cy + r * c0, cz + r * s0);
       const o2 = this.wpoint(w, cx + halfW, cy + r * c1, cz + r * s1);
       const o3 = this.wpoint(w, cx - halfW, cy + r * c1, cz + r * s1);
-      this.quad(o0, o1, o2, o3, TYRE);                       // tread
+      this.quad(o0, o1, o2, o3, TYRE); // tread
 
       const i0 = this.wpoint(w, cx + halfW, cy + RIM_R * c0, cz + RIM_R * s0);
       const i1 = this.wpoint(w, cx + halfW, cy + RIM_R * c1, cz + RIM_R * s1);
-      this.quad(i0, o1, o2, i1, TYRE);                       // outer sidewall
-      this.quad(centre, i0, i1, centre, i % 2 === 0 ? RIM : RIM2);  // rim spoke
+      this.quad(i0, o1, o2, i1, TYRE); // outer sidewall
+      this.quad(centre, i0, i1, centre, i % 2 === 0 ? RIM : RIM2); // rim spoke
 
       const j0 = this.wpoint(w, cx - halfW, cy + RIM_R * c0, cz + RIM_R * s0);
       const j1 = this.wpoint(w, cx - halfW, cy + RIM_R * c1, cz + RIM_R * s1);
-      this.quad(j0, o0, o3, j1, TYRE);                       // inner sidewall
-      this.quad(hub, j0, j1, hub, DARK);                     // inner face
+      this.quad(j0, o0, o3, j1, TYRE); // inner sidewall
+      this.quad(hub, j0, j1, hub, DARK); // inner face
     }
   }
 
@@ -328,12 +368,14 @@ class Mesh {
   }
 
   // Generator methods: `yield*` delegates to another coroutine.
-  *indices(n: number) {
-    for (let i = 0; i < n; i++) { yield i; }
+  * indices(n: number) {
+    for (let i = 0; i < n; i++) {
+      yield i;
+    }
   }
 
-  *quads() {
-    yield* this.indices(this.quadCount);
+  * quads() {
+    yield * this.indices(this.quadCount);
   }
 
   validate(): void {
@@ -356,7 +398,9 @@ abstract class SceneObject {
 
   abstract build(mesh: Mesh): void;
 
-  describe(): string { return this.kind; }
+  describe(): string {
+    return this.kind;
+  }
 }
 
 // The turntable: a disc of triangles under the car.
@@ -384,7 +428,9 @@ class Turntable extends SceneObject {
     }
   }
 
-  describe(): string { return super.describe() + ` r=${this.radius}`; }
+  describe(): string {
+    return super.describe() + ` r=${this.radius}`;
+  }
 }
 
 // The car: bodywork first, then the paint and the wordmarks.
@@ -404,78 +450,335 @@ class RaceCar extends SceneObject {
     this.livery(mesh);
   }
 
-  describe(): string { return super.describe() + `: ${this.team.car}`; }
+  describe(): string {
+    return super.describe() + `: ${this.team.car}`;
+  }
 
   private sponsor(index: number): string {
     return index < this.sponsors.length ? this.sponsors[index] : "";
   }
 
   // z runs from the rear wing to the nose, y is up, x is across.
-  private bodywork(mesh: Mesh): void {
-    mesh.box(0, 0.045, -0.15, 0.78, 0.02, 1.95, DARK);          // floor
-    mesh.box(-0.78, 0.10, 0.20, 0.015, 0.06, 1.20, DARK);       // floor fences
-    mesh.box(0.78, 0.10, 0.20, 0.015, 0.06, 1.20, DARK);
-    mesh.taper(0, 0.30, 0.15, 0.20, 0.44, 0.12, 0.22, 1.75, BODY);      // chassis
-    mesh.taper(0, 0.16, -0.10, 0.26, 0.48, 0.06, 0.09, 1.50, BODY2);    // lower body
-    mesh.taper(0, 0.20, 2.10, 0.07, 0.18, 0.05, 0.11, 0.45, BODY);      // nose
-    mesh.box(0, 0.17, 2.58, 0.06, 0.035, 0.05, ACCENT);         // nose tip
-    mesh.box(-0.14, 0.26, 2.00, 0.02, 0.02, 0.09, DARK);        // camera pods
-    mesh.box(0.14, 0.26, 2.00, 0.02, 0.02, 0.09, DARK);
-    mesh.box(0, 0.06, 2.45, 0.88, 0.022, 0.22, BODY);           // front wing
-    mesh.box(0, 0.13, 2.36, 0.82, 0.018, 0.11, ACCENT);         // front wing flap
-    mesh.box(-0.88, 0.15, 2.42, 0.018, 0.11, 0.22, ACCENT);     // front endplates
-    mesh.box(0.88, 0.15, 2.42, 0.018, 0.11, 0.22, ACCENT);
-    mesh.box(-0.56, 0.29, -0.25, 0.22, 0.17, 0.78, BODY);       // sidepods
-    mesh.box(0.56, 0.29, -0.25, 0.22, 0.17, 0.78, BODY);
-    mesh.box(-0.56, 0.30, 0.55, 0.17, 0.11, 0.03, DARK);        // sidepod inlets
-    mesh.box(0.56, 0.30, 0.55, 0.17, 0.11, 0.03, DARK);
-    mesh.taper(0, 0.54, -0.95, 0.20, 0.10, 0.28, 0.16, 0.75, BODY);     // engine cover
-    mesh.box(0, 0.70, -0.28, 0.09, 0.06, 0.06, DARK);           // airbox
-    mesh.box(0, 0.60, 0.42, 0.20, 0.03, 0.30, DARK);            // halo
-    mesh.box(0, 0.56, 0.72, 0.03, 0.06, 0.03, DARK);            // halo pillar
-    mesh.box(0, 0.52, 0.12, 0.11, 0.11, 0.13, HELMET);          // helmet
-    mesh.box(-0.44, 0.52, 0.60, 0.07, 0.03, 0.04, ACCENT);      // mirrors
-    mesh.box(0.44, 0.52, 0.60, 0.07, 0.03, 0.04, ACCENT);
-    mesh.box(0, 0.80, -2.22, 0.52, 0.03, 0.15, BODY);           // rear wing
-    mesh.box(0, 0.90, -2.30, 0.50, 0.02, 0.09, ACCENT);         // rear wing flap
-    mesh.box(-0.52, 0.58, -2.22, 0.018, 0.26, 0.16, BODY);      // rear endplates
-    mesh.box(0.52, 0.58, -2.22, 0.018, 0.26, 0.16, BODY);
-    mesh.box(0, 0.50, -2.10, 0.03, 0.20, 0.05, DARK);           // wing pylon
-    mesh.box(0, 0.10, -2.05, 0.45, 0.06, 0.18, DARK);           // diffuser
-    mesh.box(0, 0.38, -2.05, 0.05, 0.05, 0.10, METAL);          // exhaust
-    mesh.box(0, 0.30, -2.28, 0.04, 0.05, 0.02, RAINLIGHT);      // rain light
-    mesh.box(-0.42, 0.30, 1.50, 0.30, 0.015, 0.03, METAL);      // front suspension
-    mesh.box(0.42, 0.30, 1.50, 0.30, 0.015, 0.03, METAL);
+  private bodywork(
+    mesh: Mesh
+  ): void {
+    mesh.box(0, 0.045, -0.15, 0.78, 0.02, 1.95, DARK); // floor
+    mesh.box(
+      -0.78,
+      0.10,
+      0.20,
+      0.015,
+      0.06,
+      1.20,
+      DARK
+    ); // floor fences
+    mesh.box(
+      0.78,
+      0.10,
+      0.20,
+      0.015,
+      0.06,
+      1.20,
+      DARK
+    );
+    mesh.taper(0, 0.30, 0.15, 0.20, 0.44, 0.12, 0.22, 1.75, BODY); // chassis
+    mesh.taper(
+      0,
+      0.16,
+      -0.10,
+      0.26,
+      0.48,
+      0.06,
+      0.09,
+      1.50,
+      BODY2
+    ); // lower body
+    mesh.taper(
+      0,
+      0.20,
+      2.10,
+      0.07,
+      0.18,
+      0.05,
+      0.11,
+      0.45,
+      BODY
+    ); // nose
+    mesh.box(
+      0,
+      0.17,
+      2.58,
+      0.06,
+      0.035,
+      0.05,
+      ACCENT
+    ); // nose tip
+    mesh.box(
+      -0.14,
+      0.26,
+      2.00,
+      0.02,
+      0.02,
+      0.09,
+      DARK
+    ); // camera pods
+    mesh.box(
+      0.14,
+      0.26,
+      2.00,
+      0.02,
+      0.02,
+      0.09,
+      DARK
+    );
+    mesh.box(0, 0.06, 2.45, 0.88, 0.022, 0.22, BODY); // front wing
+    mesh.box(
+      0,
+      0.13,
+      2.36,
+      0.82,
+      0.018,
+      0.11,
+      ACCENT
+    ); // front wing flap
+    mesh.box(
+      -0.88,
+      0.15,
+      2.42,
+      0.018,
+      0.11,
+      0.22,
+      ACCENT
+    ); // front endplates
+    mesh.box(
+      0.88,
+      0.15,
+      2.42,
+      0.018,
+      0.11,
+      0.22,
+      ACCENT
+    );
+    mesh.box(-0.56, 0.29, -0.25, 0.22, 0.17, 0.78, BODY); // sidepods
+    mesh.box(
+      0.56,
+      0.29,
+      -0.25,
+      0.22,
+      0.17,
+      0.78,
+      BODY
+    );
+    mesh.box(-0.56, 0.30, 0.55, 0.17, 0.11, 0.03, DARK); // sidepod inlets
+    mesh.box(
+      0.56,
+      0.30,
+      0.55,
+      0.17,
+      0.11,
+      0.03,
+      DARK
+    );
+    mesh.taper(0, 0.54, -0.95, 0.20, 0.10, 0.28, 0.16, 0.75, BODY); // engine cover
+    mesh.box(
+      0,
+      0.70,
+      -0.28,
+      0.09,
+      0.06,
+      0.06,
+      DARK
+    ); // airbox
+    mesh.box(
+      0,
+      0.60,
+      0.42,
+      0.20,
+      0.03,
+      0.30,
+      DARK
+    ); // halo
+    mesh.box(
+      0,
+      0.56,
+      0.72,
+      0.03,
+      0.06,
+      0.03,
+      DARK
+    ); // halo pillar
+    mesh.box(
+      0,
+      0.52,
+      0.12,
+      0.11,
+      0.11,
+      0.13,
+      HELMET
+    ); // helmet
+    mesh.box(
+      -0.44,
+      0.52,
+      0.60,
+      0.07,
+      0.03,
+      0.04,
+      ACCENT
+    ); // mirrors
+    mesh.box(
+      0.44,
+      0.52,
+      0.60,
+      0.07,
+      0.03,
+      0.04,
+      ACCENT
+    );
+    mesh.box(0, 0.80, -2.22, 0.52, 0.03, 0.15, BODY); // rear wing
+    mesh.box(
+      0,
+      0.90,
+      -2.30,
+      0.50,
+      0.02,
+      0.09,
+      ACCENT
+    ); // rear wing flap
+    mesh.box(
+      -0.52,
+      0.58,
+      -2.22,
+      0.018,
+      0.26,
+      0.16,
+      BODY
+    ); // rear endplates
+    mesh.box(
+      0.52,
+      0.58,
+      -2.22,
+      0.018,
+      0.26,
+      0.16,
+      BODY
+    );
+    mesh.box(0, 0.50, -2.10, 0.03, 0.20, 0.05, DARK); // wing pylon
+    mesh.box(
+      0,
+      0.10,
+      -2.05,
+      0.45,
+      0.06,
+      0.18,
+      DARK
+    ); // diffuser
+    mesh.box(
+      0,
+      0.38,
+      -2.05,
+      0.05,
+      0.05,
+      0.10,
+      METAL
+    ); // exhaust
+    mesh.box(
+      0,
+      0.30,
+      -2.28,
+      0.04,
+      0.05,
+      0.02,
+      RAINLIGHT
+    ); // rain light
+    mesh.box(
+      -0.42,
+      0.30,
+      1.50,
+      0.30,
+      0.015,
+      0.03,
+      METAL
+    ); // front suspension
+    mesh.box(
+      0.42,
+      0.30,
+      1.50,
+      0.30,
+      0.015,
+      0.03,
+      METAL
+    );
     mesh.box(-0.42, 0.18, 1.50, 0.30, 0.015, 0.03, METAL);
     mesh.box(0.42, 0.18, 1.50, 0.30, 0.015, 0.03, METAL);
-    mesh.box(-0.42, 0.32, -1.60, 0.28, 0.015, 0.03, METAL);     // rear suspension
-    mesh.box(0.42, 0.32, -1.60, 0.28, 0.015, 0.03, METAL);
+    mesh.box(-0.42, 0.32, -1.60, 0.28, 0.015, 0.03, METAL); // rear suspension
+    mesh.box(
+      0.42,
+      0.32,
+      -1.60,
+      0.28,
+      0.015,
+      0.03,
+      METAL
+    );
     mesh.box(-0.42, 0.18, -1.60, 0.28, 0.015, 0.03, METAL);
     mesh.box(0.42, 0.18, -1.60, 0.28, 0.015, 0.03, METAL);
-    mesh.wheel(-0.76, 0.33, 1.50, 0.33, 0.15);                  // wheels
-    mesh.wheel(0.76, 0.33, 1.50, 0.33, 0.15);
+    mesh.wheel(-0.76, 0.33, 1.50, 0.33, 0.15); // wheels
+    mesh.wheel(
+      0.76,
+      0.33,
+      1.50,
+      0.33,
+      0.15
+    );
     mesh.wheel(-0.74, 0.36, -1.60, 0.36, 0.19);
     mesh.wheel(0.74, 0.36, -1.60, 0.36, 0.19);
   }
 
   private livery(mesh: Mesh): void {
-    mesh.taper(0, 0.30, 0.15, 0.207, 0.447, 0.018, 0.018, 1.75, ACCENT);   // white band
-    mesh.taper(0, 0.60, -0.95, 0.207, 0.107, 0.018, 0.018, 0.75, ACCENT);  // cover band
+    mesh.taper(0, 0.30, 0.15, 0.207, 0.447, 0.018, 0.018, 1.75, ACCENT); // white band
+    mesh.taper(
+      0,
+      0.60,
+      -0.95,
+      0.207,
+      0.107,
+      0.018,
+      0.018,
+      0.75,
+      ACCENT
+    ); // cover band
 
     // the logo on the engine cover: a white-outlined sun between two bulls
-    mesh.motif(vec(0, 0.786, -0.64), vec(0.16, 0, 0), vec(0, 0.008, 0.075), 1.0, WHITE);
+    mesh.motif(
+      vec(0, 0.786, -0.64),
+      vec(0.16, 0, 0),
+      vec(0, 0.008, 0.075),
+      1.0,
+      WHITE
+    );
     mesh.motif(vec(0, 0.790, -0.62), vec(0.06, 0, 0), vec(0, 0.007, 0.06), 1.0, SUN);
     mesh.motif(vec(-0.09, 0.784, -0.66), vec(0.055, 0, 0), vec(0, 0.004, 0.038), 1.0, BULL);
     mesh.motif(vec(0.09, 0.784, -0.66), vec(0.055, 0, 0), vec(0, 0.004, 0.038), 1.0, BULL);
 
     // race number on the nose
-    mesh.decal(String(this.team.number), vec(-1.5 * U, 0.288, 1.95),
-               vec(U, 0, 0), vec(0, -0.012, V), WHITE);
+    mesh.decal(
+      String(this.team.number),
+      vec(-1.5 * U, 0.288, 1.95),
+      vec(U, 0, 0),
+      vec(0, -0.012, V),
+      WHITE
+    );
 
     // Wordmarks on the turntable. The bodywork panels are only a few rows tall
     // at terminal resolution, so the readable logos go on the floor around the
     // car; each one reads from the side it sits on.
-    mesh.decal(this.team.name, vec(-16 * U, 0.004, 2.9), vec(U, 0, 0), vec(0, 0, V), WHITE);
+    mesh.decal(
+      this.team.name,
+      vec(-16 * U, 0.004, 2.9),
+      vec(U, 0, 0),
+      vec(0, 0, V),
+      WHITE
+    );
     mesh.decal(this.sponsor(0), vec(12 * U, 0.004, -2.9), vec(-U, 0, 0), vec(0, 0, -V), WHITE);
     mesh.decal(this.sponsor(1), vec(-2.9, 0.004, -8 * U), vec(0, 0, U), vec(-V, 0, 0), WHITE);
     mesh.decal(this.sponsor(2), vec(2.9, 0.004, 14 * U), vec(0, 0, -U), vec(V, 0, 0), WHITE);
@@ -489,34 +792,66 @@ class RaceCar extends SceneObject {
 class Font {
   static chars: string = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -";
   static rows: string[] = [
-    ".#.#.#####.##.#", "##.#.###.#.###.", ".###..#..#...##", "##.#.##.##.###.",
-    "####..##.#..###", "####..##.#..#..", ".###..#.##.#.##", "#.##.#####.##.#",
-    "###.#..#..#.###", "..#..#..##.#.#.", "#.##.###.#.##.#", "#..#..#..#..###",
-    "#.########.##.#", "##.#.##.##.##.#", ".#.#.##.##.#.#.", "##.#.###.#..#..",
-    ".#.#.##.####.##", "##.#.###.#.##.#", ".###...#...###.", "###.#..#..#..#.",
-    "#.##.##.##.####", "#.##.##.##.#.#.", "#.##.########.#", "#.##.#.#.#.##.#",
-    "#.##.#.#..#..#.", "###..#.#.#..###", "####.##.##.####", ".#.##..#..#.###",
-    "##...#.#.#..###", "##...#.#...###.", "#.##.####..#..#", "####..##...###.",
-    ".###..####.####", "###..#.#..#..#.", "####.#####.####", "####.####..###.",
-    "...............", "......###......",
+    ".#.#.#####.##.#",
+    "##.#.###.#.###.",
+    ".###..#..#...##",
+    "##.#.##.##.###.",
+    "####..##.#..###",
+    "####..##.#..#..",
+    ".###..#.##.#.##",
+    "#.##.#####.##.#",
+    "###.#..#..#.###",
+    "..#..#..##.#.#.",
+    "#.##.###.#.##.#",
+    "#..#..#..#..###",
+    "#.########.##.#",
+    "##.#.##.##.##.#",
+    ".#.#.##.##.#.#.",
+    "##.#.###.#..#..",
+    ".#.#.##.####.##",
+    "##.#.###.#.##.#",
+    ".###...#...###.",
+    "###.#..#..#..#.",
+    "#.##.##.##.####",
+    "#.##.##.##.#.#.",
+    "#.##.########.#",
+    "#.##.#.#.#.##.#",
+    "#.##.#.#..#..#.",
+    "###..#.#.#..###",
+    "####.##.##.####",
+    ".#.##..#..#.###",
+    "##...#.#.#..###",
+    "##...#.#...###.",
+    "#.##.####..#..#",
+    "####..##...###.",
+    ".###..####.####",
+    "###..#.#..#..#.",
+    "####.#####.####",
+    "####.####..###.",
+    "...............",
+    "......###......"
   ];
 
   static glyph(ch: string): number {
     let found = -1;
     for (let i = 0; i < Font.chars.length; i++) {
-      if (Font.chars[i] === ch) { found = i; break; }
+      if (Font.chars[i] === ch) {
+        found = i;
+        break;
+      }
     }
     return found;
   }
 
-  static pattern(g: number): string { return Font.rows[g]; }
+  static pattern(g: number): string {
+    return Font.rows[g];
+  }
 }
 
 // ---- the renderer ---------------------------------------------------------
 
 interface RenderTarget {
-  plot(x: number, y: number, z: number, part: number, shade: number,
-       bias: number): void;
+  plot(x: number, y: number, z: number, part: number, shade: number, bias: number): void;
 }
 
 class Renderer implements RenderTarget {
@@ -549,7 +884,9 @@ class Renderer implements RenderTarget {
       this.sy.push(0);
       this.sd.push(0);
     }
-    for (let x = 0; x < w; x++) { this.line.push(" "); }
+    for (let x = 0; x < w; x++) {
+      this.line.push(" ");
+    }
   }
 
   private transform(angle: number, spin: number): void {
@@ -596,7 +933,9 @@ class Renderer implements RenderTarget {
     const w = 1 / dist;
     const ix = Math.floor(W / 2 + xr * w * SCALE_X);
     const iy = Math.floor(H / 2 - yr * w * SCALE_Y + 1);
-    if (ix < 0 || ix >= W || iy < 0 || iy >= H) { return; }
+    if (ix < 0 || ix >= W || iy < 0 || iy >= H) {
+      return;
+    }
     const k = iy * W + ix;
     const depth = this.depth.data;
     const part = this.part.data;
@@ -609,7 +948,13 @@ class Renderer implements RenderTarget {
   }
 
   // Rasterise one triangle, dithering the brightness per cell.
-  private tri(a: number, b: number, c: number, p: number, lum: number): void {
+  private tri(
+    a: number,
+    b: number,
+    c: number,
+    p: number,
+    lum: number
+  ): void {
     const ax = this.sx[a];
     const ay = this.sy[a];
     const bx = this.sx[b];
@@ -621,13 +966,23 @@ class Renderer implements RenderTarget {
     let maxX = Math.floor(Math.max(ax, Math.max(bx, cx)));
     let minY = Math.floor(Math.min(ay, Math.min(by, cy)));
     let maxY = Math.floor(Math.max(ay, Math.max(by, cy)));
-    if (minX < 0) { minX = 0; }
-    if (maxX > W - 1) { maxX = W - 1; }
-    if (minY < 0) { minY = 0; }
-    if (maxY > H - 1) { maxY = H - 1; }
+    if (minX < 0) {
+      minX = 0;
+    }
+    if (maxX > W - 1) {
+      maxX = W - 1;
+    }
+    if (minY < 0) {
+      minY = 0;
+    }
+    if (maxY > H - 1) {
+      maxY = H - 1;
+    }
 
     const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-    if (Math.abs(area) < 0.000001) { return; }
+    if (Math.abs(area) < 0.000001) {
+      return;
+    }
     const inv = 1 / area;
     // the turntable stays flat; only the car is dithered
     const dither = p === GROUND || p === SHADOW || p === GRID ? 0 : 0.85;
@@ -645,7 +1000,9 @@ class Renderer implements RenderTarget {
         const w0 = ((bx - qx) * (cy - py) - (by - py) * (cx - qx)) * inv;
         const w1 = ((cx - qx) * (ay - py) - (cy - py) * (ax - qx)) * inv;
         const w2 = 1 - w0 - w1;
-        if (w0 < 0 || w1 < 0 || w2 < 0) { continue; }
+        if (w0 < 0 || w1 < 0 || w2 < 0) {
+          continue;
+        }
         const d = w0 * sd[a] + w1 * sd[b] + w2 * sd[c];
         const k = iy * W + ix;
         if (d < depth[k]) {
@@ -655,8 +1012,12 @@ class Renderer implements RenderTarget {
           const weave = (p === BODY || p === BODY2) && (ix + iy) % 2 === 0 ? 0.05 : 0;
           const v = (lum + weave) * (RAMP_N - 1) + (BAYER[row * 4 + (ix % 4)] / 16 - 0.5) * dither;
           let s = Math.floor(v + 0.5);
-          if (s < 0) { s = 0; }
-          if (s > RAMP_N - 1) { s = RAMP_N - 1; }
+          if (s < 0) {
+            s = 0;
+          }
+          if (s > RAMP_N - 1) {
+            s = RAMP_N - 1;
+          }
           shade[k] = s;
         }
       }
@@ -664,7 +1025,8 @@ class Renderer implements RenderTarget {
   }
 
   // Paint the wordmarks and motifs onto the bodywork.
-  private drawDecals(): void {
+  private drawDecals(
+  ): void {
     for (const d of this.mesh.decals) {
       let col = 0;
       for (let c = 0; c < d.text.length; c++) {
@@ -673,13 +1035,19 @@ class Renderer implements RenderTarget {
           const rows = Font.pattern(g);
           for (let r = 0; r < 5; r++) {
             for (let k = 0; k < 3; k++) {
-              if (rows[r * 3 + k] !== "#") { continue; }
+              if (rows[r * 3 + k] !== "#") {
+                continue;
+              }
               const fu = col + k + 0.5;
               const fv = r + 0.5;
-              this.plot(d.origin.x + d.u.x * fu + d.v.x * fv,
-                        d.origin.y + d.u.y * fu + d.v.y * fv,
-                        d.origin.z + d.u.z * fu + d.v.z * fv,
-                        d.part, 9, 0.05);
+              this.plot(
+                d.origin.x + d.u.x * fu + d.v.x * fv,
+                d.origin.y + d.u.y * fu + d.v.y * fv,
+                d.origin.z + d.u.z * fu + d.v.z * fv,
+                d.part,
+                9,
+                0.05
+              );
             }
           }
         }
@@ -690,31 +1058,43 @@ class Renderer implements RenderTarget {
     for (const m of this.mesh.motifs) {
       for (let a = -m.radius; a <= m.radius; a += 0.02) {
         for (let b = -m.radius; b <= m.radius; b += 0.02) {
-          if (a * a + b * b > m.radius * m.radius) { continue; }
-          this.plot(m.origin.x + m.u.x * a + m.v.x * b,
-                    m.origin.y + m.u.y * a + m.v.y * b,
-                    m.origin.z + m.u.z * a + m.v.z * b,
-                    m.part, 8, 0.05);
+          if (a * a + b * b > m.radius * m.radius) {
+            continue;
+          }
+          this.plot(
+            m.origin.x + m.u.x * a + m.v.x * b,
+            m.origin.y + m.u.y * a + m.v.y * b,
+            m.origin.z + m.u.z * a + m.v.z * b,
+            m.part,
+            8,
+            0.05
+          );
         }
       }
     }
   }
 
   // The car's shadow on the turntable.
-  private drawShadow(): void {
+  private drawShadow(
+  ): void {
     for (let x = -1.25; x <= 1.25; x += 0.05) {
       for (let z = -2.85; z <= 2.85; z += 0.05) {
-        if ((x * x) / 1.5625 + (z * z) / 8.1225 > 1) { continue; }
+        if ((x * x) / 1.5625 + (z * z) / 8.1225 > 1) {
+          continue;
+        }
         this.plot(x, 0.001, z, SHADOW, 1, 0.02);
       }
     }
   }
 
   // Grid lines on the turntable.
-  private drawGrid(): void {
+  private drawGrid(
+  ): void {
     for (let g = -4; g <= 4; g++) {
       for (let t = -DISC_R; t <= DISC_R; t += 0.04) {
-        if (g * g + t * t > DISC_R * DISC_R) { continue; }
+        if (g * g + t * t > DISC_R * DISC_R) {
+          continue;
+        }
         this.plot(g, 0.002, t, GRID, 2, 0.03);
         this.plot(t, 0.002, g, GRID, 2, 0.03);
       }
@@ -779,8 +1159,12 @@ class Renderer implements RenderTarget {
       const hl = Math.sqrt(hx * hx + hy * hy + hz * hz);
       const sp = (nx * hx + ny * hy + nz * hz) / hl;
       let lum = 0.16 + 0.60 * (diff > 0 ? diff : 0) + (sp > 0 ? 0.5 * Math.pow(sp, 20) : 0);
-      if (p === GROUND) { lum = 0; }
-      if (lum > 1) { lum = 1; }
+      if (p === GROUND) {
+        lum = 0;
+      }
+      if (lum > 1) {
+        lum = 1;
+      }
 
       this.tri(a, b, c, p, lum);
       this.tri(a, c, d, p, lum);
@@ -810,10 +1194,15 @@ class Renderer implements RenderTarget {
         // contours where the surface actually breaks: silhouettes and depth
         // steps, not paint or decals lying on the same surface
         let edge = false;
-        if (x + 1 < pw && (part[k + 1] < 0 || Math.abs(depth[k] - depth[k + 1]) > 0.3)) { edge = true; }
-        else if (y + 1 < ph && (part[k + pw] < 0 || Math.abs(depth[k] - depth[k + pw]) > 0.3)) { edge = true; }
-        else if (x > 0 && (part[k - 1] < 0 || Math.abs(depth[k] - depth[k - 1]) > 0.3)) { edge = true; }
-        else if (y > 0 && (part[k - pw] < 0 || Math.abs(depth[k] - depth[k - pw]) > 0.3)) { edge = true; }
+        if (x + 1 < pw && (part[k + 1] < 0 || Math.abs(depth[k] - depth[k + 1]) > 0.3)) {
+          edge = true;
+        } else if (y + 1 < ph && (part[k + pw] < 0 || Math.abs(depth[k] - depth[k + pw]) > 0.3)) {
+          edge = true;
+        } else if (x > 0 && (part[k - 1] < 0 || Math.abs(depth[k] - depth[k - 1]) > 0.3)) {
+          edge = true;
+        } else if (y > 0 && (part[k - pw] < 0 || Math.abs(depth[k] - depth[k - pw]) > 0.3)) {
+          edge = true;
+        }
         line[x] = edge ? cellDark[p * RAMP_N + (s > 3 ? 3 : s)] : cellLight[p * RAMP_N + s];
       }
       println(line.join("") + RESET);
@@ -834,7 +1223,9 @@ interface HudStats {
 // so the running value is a string.
 fn joined(...pieces: (string | number)[]): string {
   let out = "";
-  for (const piece of pieces) { out = out + piece; }
+  for (const piece of pieces) {
+    out = out + piece;
+  }
   return out;
 }
 
@@ -849,7 +1240,9 @@ class Hud {
 
   private pad(n: number, width: number): string {
     let s = `${n}`;
-    while (s.length < width) { s = `0${s}`; }
+    while (s.length < width) {
+      s = `0${s}`;
+    }
     return s;
   }
 
@@ -858,12 +1251,18 @@ class Hud {
     // method's scope, and turns itself into text through toString.
     class Bar {
       cells: string[] = [];
-      add(filled: boolean): void { this.cells.push(filled ? "#" : "-"); }
-      toString(): string { return this.cells.join(""); }
+      add(filled: boolean): void {
+        this.cells.push(filled ? "#" : "-");
+      }
+      toString(): string {
+        return this.cells.join("");
+      }
     }
     const out = new Bar();
     const filled = Math.floor((speed - 240) / 12);
-    for (let i = 0; i < 14; i++) { out.add(i < filled); }
+    for (let i = 0; i < 14; i++) {
+      out.add(i < filled);
+    }
     return String(out);
   }
 
@@ -878,8 +1277,18 @@ class Hud {
   render(frame: number): string {
     const s = this.stats(frame);
     const pieces: (string | number)[] = [
-      "  MAX VERSTAPPEN  #", this.team.number, "  ", this.team.car,
-      "  2026   [", s.bar, "] ", s.speed, " km/h  G", s.gear, "  LAP ", s.lap,
+      "  MAX VERSTAPPEN  #",
+      this.team.number,
+      "  ",
+      this.team.car,
+      "  2026   [",
+      s.bar,
+      "] ",
+      s.speed,
+      " km/h  G",
+      s.gear,
+      "  LAP ",
+      s.lap
     ];
     const text = joined(...pieces);
     return text.length > this.width ? text.slice(0, this.width) : text;
@@ -891,7 +1300,9 @@ class Hud {
 // An async generator: it may await and yield in the same body, and
 // `for await` drives it.
 async fn* frames(limit: number) {
-  if (limit <= 0) { return; }
+  if (limit <= 0) {
+    return;
+  }
   let i = 0;
   do {
     yield i;
@@ -927,19 +1338,31 @@ class Director {
 class ManualCell {
   private buf: any;
 
-  constructor(size: number) { this.buf = memory.alloc(size); }
+  constructor(size: number) {
+    this.buf = memory.alloc(size);
+  }
 
-  get size(): number { return memory.size(this.buf); }
+  get size(): number {
+    return memory.size(this.buf);
+  }
 
-  put(offset: number, byte: number): void { memory.write(this.buf, offset, byte); }
+  put(offset: number, byte: number): void {
+    memory.write(this.buf, offset, byte);
+  }
 
-  get(offset: number): number { return memory.read(this.buf, offset); }
+  get(offset: number): number {
+    return memory.read(this.buf, offset);
+  }
 
-  release(): void { memory.free(this.buf); }
+  release(): void {
+    memory.free(this.buf);
+  }
 }
 
 fn describeError(err: unknown): string {
-  if (typeof err === "string") { return err; }
+  if (typeof err === "string") {
+    return err;
+  }
   return JSON.stringify(err);
 }
 
@@ -964,7 +1387,9 @@ fn preflight(): void {
 
 // ---- animate --------------------------------------------------------------
 
-print("\e[?25l");
+print(
+  "\e[?25l"
+);
 print("\e[2J");
 
 let sceneLabel = "empty";
@@ -973,10 +1398,7 @@ try {
   preflight();
 
   const mesh = new Mesh();
-  const scene: SceneObject[] = [
-    new Turntable(DISC_R, DISC_N),
-    new RaceCar(RED_BULL, SPONSORS),
-  ];
+  const scene: SceneObject[] = [new Turntable(DISC_R, DISC_N), new RaceCar(RED_BULL, SPONSORS)];
   const labels: string[] = [];
   for (const object of scene) {
     object.build(mesh);
@@ -995,6 +1417,8 @@ try {
   println(JSON.stringify({ demo: "spinning-car", scene: sceneLabel, error: describeError(err) }));
 } finally {
   // Always leave the terminal usable, even after an error mid-frame.
-  print("\e[?25h");
+  print(
+    "\e[?25h"
+  );
   println("");
 }

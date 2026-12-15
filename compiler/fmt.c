@@ -327,17 +327,52 @@ static size_t literal_inline_width(const Fmt *outer, const TokenVec *toks, int o
     return width;
 }
 
-// Decides how the literal opened at `open_i` is laid out. Empty literals and
-// literals that fit the budget stay on one line; the rest are one element per
-// line, and everything nested inside them is decided the same way at its own
-// indentation.
+// Decides how the bracketed group opened at `open_i` is laid out: a literal or
+// an argument list. Empty groups and groups that fit the budget stay on one
+// line; the rest go one item per line, and everything nested inside them is
+// decided the same way at its own indentation.
+// Where the expression a call is applied to begins: `a.b.c(`, `f<T>(`,
+// `new C(`. Counting the callee is what makes the budget apply to the whole
+// call rather than to the argument list alone.
+static int group_head_start(const TokenVec *toks, int open_i) {
+    int i = open_i - 1;
+    while (i >= 0) {
+        const Token *t = &toks->data[i];
+        if (t->type == TOK_COMMENT) {
+            i--;
+            continue;
+        }
+        if (t->type == TOK_NAME || is_punc(t, ".") || is_punc(t, ")") ||
+            is_punc(t, "]")) {
+            i--;
+            continue;
+        }
+        if (is_op(t, ">")) { // `f<T>(`: skip back over the type arguments
+            int depth = 0;
+            for (; i >= 0; i--) {
+                const Token *u = &toks->data[i];
+                if (is_op(u, ">")) depth++;
+                else if (is_op(u, "<") && --depth == 0) {
+                    i--;
+                    break;
+                }
+            }
+            continue;
+        }
+        if (t->type == TOK_KW && strcmp(t->text, "new") == 0) return i;
+        break;
+    }
+    return i + 1;
+}
+
 static void literal_decide(Fmt *f, const TokenVec *toks, int open_i, const Token *next) {
     Frame *fr = top(f);
     if (!fr || f->measuring) return;
     if (next && (is_punc(next, "]") || is_punc(next, "}"))) return; // `[]`, `{}`
     int close = match_close(toks, open_i);
     if (close < 0) return;
-    if (literal_inline_width(f, toks, open_i, close, f->indent) <= FMT_BUDGET) return;
+    int head = fr->kind == FR_PAREN ? group_head_start(toks, open_i) : open_i;
+    if (literal_inline_width(f, toks, head, close, f->indent) <= FMT_BUDGET) return;
     fr->broken = true;
     f->indent++;
     f->pending = BR_NEWLINE;
@@ -404,7 +439,7 @@ static void before_token(Fmt *f, const TokenVec *toks, int i) {
     // indentation, so the break has to be taken before the bracket is written
     // and the "no space before a closer" rule must not cancel it.
     bool broken_close = false;
-    if (is_punc(t, "]") || is_punc(t, "}")) {
+    if (is_punc(t, "]") || is_punc(t, "}") || is_punc(t, ")")) {
         Frame *fr = top(f);
         if (fr && fr->broken && !f->measuring) {
             if (f->indent > 0) f->indent--;
@@ -515,9 +550,15 @@ static void after_token(Fmt *f, const TokenVec *toks, int i) {
     case TOK_PUNC: {
         char c = t->text[0];
         if (c == '(') {
-            push_frame(f, is_control_kw(prev) ? FR_CONTROL : FR_PAREN);
+            bool control = is_control_kw(prev);
+            push_frame(f, control ? FR_CONTROL : FR_PAREN);
             f->expect_expr = true;
             f->pending = BR_NONE;
+            // A call's argument list and a function's parameter list follow the
+            // line budget too; `if (…)`, `while (…)` and grouping parentheses
+            // are out of scope (docs/tooling.md).
+            if (!control && (ends_operand(prev) || is_kw(prev, "fn")))
+                literal_decide(f, toks, i, next);
         } else if (c == '[') {
             bool literal = !ends_operand(prev);
             push_frame(f, FR_ARRAY);
@@ -529,6 +570,9 @@ static void after_token(Fmt *f, const TokenVec *toks, int i) {
             Frame fr = top(f) ? f->frames.data[--f->frames.len] : (Frame){FR_PAREN, 0, 0, false, false, false};
             f->expect_expr = false;
             f->pending = (c == ')' && fr.kind == FR_CONTROL) ? BR_SPACE : BR_NONE;
+            // A broken argument list ends with `)` and the token after it keeps
+            // its own rule: `;` starts a new line, `:` stays on the closer's
+            // line for a wrapped parameter list, `{` opens the body.
             if (c == ']' && fr.broken && !was_measuring_line) f->pending = BR_NEWLINE;
             // An empty `[]` closes a type, not an indexing expression:
             // `fn f(): number[] {` opens a block. Nothing else can follow a
@@ -765,7 +809,9 @@ void format_source(const char *source, Buf *out) {
         if (is_punc(t, ",") && i + 1 < toks.len &&
             (is_punc(&toks.data[i + 1], "]") || is_punc(&toks.data[i + 1], "}"))) {
             Frame *fr = top(&f);
-            if (fr && (fr->kind == FR_ARRAY || fr->kind == FR_OBJECT)) continue;
+            if (fr && (fr->kind == FR_ARRAY || fr->kind == FR_OBJECT ||
+                       (fr->kind == FR_PAREN && fr->broken)))
+                continue;
         }
         before_token(&f, &toks, i);
         if (t->type == TOK_TPL_START) {
