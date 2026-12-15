@@ -82,10 +82,24 @@ const palette: Paint[] = [        // does not fit: one entry per line
 ];
 ```
 
-The rule is recursive and local: a nested literal is decided at its own indent,
-so a broken array of small objects keeps each object inline. It never breaks
-inside an element — an element longer than the budget stays on one line — and
-an empty literal is always `[]` or `{}`. A trailing comma is never kept.
+A **call's argument list and a function's parameter list** follow the same
+rule, and the callee counts towards the width, so it is the whole call
+(`nbodyStep(...)`, `new Body(...)`, `obj.m(...)`) that has to fit:
+
+```tdm
+const inner = outer(
+  inner(1, 2),      // this one fits at its own indent, so it stays inline
+  inner(3, 4),
+  inner(5, 6),
+  15
+);
+```
+
+The rule is recursive and local: a nested literal or call is decided at its own
+indent, so a broken array of small objects keeps each object inline. It never
+breaks inside an element or an argument — one longer than the budget stays on
+one line — and an empty literal is always `[]` or `{}`. A trailing comma is
+never kept.
 
 The width is measured by printing the literal with the printer's own spacing
 rules into a scratch buffer, not by estimating it, so the budget cannot drift
@@ -93,6 +107,29 @@ from what the printer actually emits. One consequence is not about width at
 all: a literal containing a comment or a block cannot be inline, so it measures
 as over budget and breaks — which is also the layout that keeps the comment
 where it was.
+
+### What the budget does not cover
+
+Four things are out of scope, measured on this tree (28 files, 14 lines over
+100 columns, longest 124) so they are decisions rather than oversights:
+
+- **Control-flow heads** — `if (…)`, `while (…)`, `for (…)`. Previously the
+  longest line in the tree, a four-clause `if`, at 124 columns. Nothing
+  prevents wrapping them; nobody has decided how a condition should break, and
+  a head is not a comma list. A fixture asserts they do *not* wrap so the limit
+  is pinned rather than implied.
+- **Operator chains** — 3 lines, all string concatenation in benchmark output,
+  at 103-121 columns. Where a `+` chain breaks is a different decision from
+  where a comma list breaks, and it is not taken yet.
+- **Template literal text** — 1 line at 115. The text of a template is copied
+  from the source and never reflowed: a formatter that reflows string content
+  is a formatter that changes what a program prints.
+- **A long prefix before a construct that fits** — 6 lines, e.g.
+  `const p2 = mesh.point(…)` at 111 columns where the call itself is 92. The
+  budget is measured at the construct's own indentation, so anything written
+  before it on the line — an assignment, a type annotation — is not counted.
+  This is a consequence of where the measurement starts, not a bug, and it is
+  the price of a rule that is cheap to state and to test.
 
 Formatting is a **fixed point**: the output of one run is canonical, so a
 second run changes nothing. `--check` is built on that: it writes nothing and

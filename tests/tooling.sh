@@ -231,6 +231,40 @@ TDM
             bad fmt-width-idempotent "a second run changed the layout"
         fi
 
+        # A call's argument list and a function's parameter list follow the
+        # same budget, and the callee counts towards the width.
+        cat >"$work/calls.tdm" <<'TDM'
+const small = short(1, 2);
+const wide = nbodyStep(solarSystem(), 0.01, 100, true, "label", 42, 3.5, false, "another", 7, 8, 9);
+const nested = outer(inner(1, 2), inner(3, 4), inner(5, 6), inner(7, 8), inner(9, 10), inner(11, 12), inner(13, 14), 15);
+fn many(a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number): void {
+  println(a);
+}
+TDM
+        "$tandem" fmt "$work/calls.tdm" 2>/dev/null
+        if grep -q '^const small = short(1, 2);$' "$work/calls.tdm" &&
+            grep -q '^const wide = nbodyStep(solarSystem(), 0.01, 100, true, "label", 42, 3.5, false, "another", 7, 8, 9);$' "$work/calls.tdm" &&
+            grep -q '^const nested = outer($' "$work/calls.tdm" &&
+            grep -q '^  inner(1, 2),$' "$work/calls.tdm" &&
+            grep -q '^);$' "$work/calls.tdm" &&
+            grep -q '^fn many($' "$work/calls.tdm" &&
+            grep -q '^  a: number,$' "$work/calls.tdm" &&
+            grep -q '^): void {$' "$work/calls.tdm"; then
+            ok fmt-width-calls
+        else
+            bad fmt-width-calls "got: $(tr '\n' '|' <"$work/calls.tdm")"
+        fi
+
+        # Out of scope on purpose: a control-flow head is never wrapped, and a
+        # test asserts it rather than leaving the limit implied.
+        printf 'if (alpha === beta && gamma !== delta && epsilon === zeta) {\n  println("x");\n}\n' >"$work/control.tdm"
+        "$tandem" fmt "$work/control.tdm" 2>/dev/null
+        if grep -q '^if (alpha === beta && gamma !== delta && epsilon === zeta) {$' "$work/control.tdm"; then
+            ok fmt-width-control-head
+        else
+            bad fmt-width-control-head "got: $(tr '\n' '|' <"$work/control.tdm")"
+        fi
+
         # A type that ends in `[]` is a type, not an indexing expression, so
         # the brace after it opens the body. The object-literal return type, the
         # `{}`-typed parameter and the arrow's object return are the siblings
