@@ -39,6 +39,14 @@ typedef enum {
     RN_REPEAT,
 } RKind;
 
+// A \p{...} escape folded into a character class: the class's byte set cannot
+// hold a code-point property, so the class keeps the property tables beside it.
+typedef struct {
+    const uint32_t (*ranges)[2];
+    int nranges;
+    bool neg;
+} RProp;
+
 typedef struct RNode RNode;
 
 struct RNode {
@@ -46,6 +54,8 @@ struct RNode {
     RNode **kids;
     int nkids, cap;
     unsigned char cls[32]; // 256-bit set for RN_CLASS
+    RProp *props; // RN_CLASS properties, matched by code point
+    int nprops;
     int ch;
     int group; // capture index, or backreference number
     char *name; // named backreference
@@ -91,6 +101,7 @@ static void rnode_free(RNode *n) {
     if (!n) return;
     for (int i = 0; i < n->nkids; i++) rnode_free(n->kids[i]);
     free(n->kids);
+    free(n->props);
     free(n->name);
     free(n);
 }
@@ -183,6 +194,18 @@ static bool prop_lookup(const char *name, size_t len, const uint32_t (**ranges)[
         {"Upper", "Uppercase"}, {"Lower", "Lowercase"}, {"Hex", "Hex_Digit"},
         {NULL, NULL},
     };
+    // `\p{gc=Nd}` and `\p{General_Category=Nd}` name the same tables as `\p{Nd}`.
+    static const char gc_prefix[] = "gc=";
+    static const char gc_long[] = "General_Category=";
+    if (len > sizeof gc_prefix - 1 &&
+        !memcmp(name, gc_prefix, sizeof gc_prefix - 1)) {
+        name += sizeof gc_prefix - 1;
+        len -= sizeof gc_prefix - 1;
+    } else if (len > sizeof gc_long - 1 &&
+               !memcmp(name, gc_long, sizeof gc_long - 1)) {
+        name += sizeof gc_long - 1;
+        len -= sizeof gc_long - 1;
+    }
     char buf[64];
     if (len == 0 || len >= sizeof buf) return false;
     memcpy(buf, name, len);
@@ -377,9 +400,25 @@ static RNode *parse_escape(RParse *rp, bool in_class, int *lit, bool *is_lit) {
     }
 }
 
+typedef struct {
+    RProp *items;
+    int len, cap;
+} RPropList;
+
+static void prop_list_push(RPropList *l, RProp p) {
+    if (l->len == l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 4;
+        l->items = (RProp *)realloc(l->items, (size_t)l->cap * sizeof *l->items);
+    }
+    l->items[l->len++] = p;
+}
+
+// One class member. A property escape is not a byte set, so it is handed back
+// through the `prop` fields for the class to keep beside its set.
 static bool parse_class_atom(RParse *rp, unsigned char *set, int *single,
-                             bool *has_single) {
+                             bool *has_single, RProp *prop, bool *has_prop) {
     *has_single = false;
+    *has_prop = false;
     int c = (unsigned char)*rp->p;
     if (c == '\\') {
         rp->p++;
@@ -398,10 +437,10 @@ static bool parse_class_atom(RParse *rp, unsigned char *set, int *single,
                         set_bit(set, n->kids[k]->ch);
                 }
             } else if (n->kind == RN_PROPERTY) {
-                rnode_free(n);
-                parse_error(rp, "Unicode property escapes are not supported "
-                                "inside character classes");
-                return false;
+                prop->ranges = n->ranges;
+                prop->nranges = n->nranges;
+                prop->neg = n->neg;
+                *has_prop = true;
             }
             rnode_free(n);
             return true;
@@ -420,6 +459,7 @@ static bool parse_class_atom(RParse *rp, unsigned char *set, int *single,
 static RNode *parse_class(RParse *rp) {
     unsigned char set[32];
     memset(set, 0, sizeof set);
+    RPropList props = {NULL, 0, 0};
     rp->p++; // '['
     bool neg = false;
     if (*rp->p == '^') {
@@ -435,17 +475,38 @@ static RNode *parse_class(RParse *rp) {
         first = false;
         int lo = 0;
         bool has_lo = false;
-        if (!parse_class_atom(rp, set, &lo, &has_lo)) return NULL;
+        RProp prop;
+        bool has_prop = false;
+        if (!parse_class_atom(rp, set, &lo, &has_lo, &prop, &has_prop)) {
+            free(props.items);
+            return NULL;
+        }
+        if (has_prop) {
+            if (rp->p[0] == '-' && rp->p[1] && rp->p[1] != ']') {
+                free(props.items);
+                parse_error(rp, "invalid character class range");
+                return NULL;
+            }
+            prop_list_push(&props, prop);
+            continue;
+        }
         if (has_lo && rp->p[0] == '-' && rp->p[1] && rp->p[1] != ']') {
             rp->p++;
             int hi = 0;
             bool has_hi = false;
-            if (!parse_class_atom(rp, set, &hi, &has_hi)) return NULL;
+            RProp hi_prop;
+            bool hi_is_prop = false;
+            if (!parse_class_atom(rp, set, &hi, &has_hi, &hi_prop, &hi_is_prop)) {
+                free(props.items);
+                return NULL;
+            }
             if (!has_hi) {
+                free(props.items);
                 parse_error(rp, "invalid character class range");
                 return NULL;
             }
             if (lo > hi) {
+                free(props.items);
                 parse_error(rp, "character class range out of order");
                 return NULL;
             }
@@ -455,11 +516,15 @@ static RNode *parse_class(RParse *rp) {
         }
     }
     if (*rp->p != ']') {
+        free(props.items);
         parse_error(rp, "unterminated character class");
         return NULL;
     }
     rp->p++;
-    return class_node(set, neg);
+    RNode *n = class_node(set, neg);
+    n->props = props.items;
+    n->nprops = props.len;
+    return n;
 }
 
 static RNode *parse_atom(RParse *rp) {
@@ -732,15 +797,6 @@ static bool byte_eq(const Match *m, int a, int b) {
     return tolower(a) == tolower(b);
 }
 
-static bool class_match(const Match *m, RNode *n, int c) {
-    bool hit = get_bit(n->cls, c);
-    if (!hit && m->icase) {
-        int lo = tolower(c), up = toupper(c);
-        hit = get_bit(n->cls, lo) || get_bit(n->cls, up);
-    }
-    return n->neg ? !hit : hit;
-}
-
 static bool is_word(int c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
            (c >= 'A' && c <= 'Z') || c == '_';
@@ -796,8 +852,46 @@ static bool range_has(const uint32_t (*ranges)[2], int count, uint32_t cp) {
     return false;
 }
 
+// The repeat fast path advances one byte per atom, so a class that carries a
+// property -- and can match a whole code point -- takes the general one.
 static bool simple_atom(const RNode *n) {
-    return n->kind == RN_CHAR || n->kind == RN_ANY || n->kind == RN_CLASS;
+    return n->kind == RN_CHAR || n->kind == RN_ANY ||
+           (n->kind == RN_CLASS && n->nprops == 0);
+}
+
+static bool prop_has(const RProp *p, uint32_t cp, bool icase) {
+    bool hit = range_has(p->ranges, p->nranges, cp);
+    if (!hit && icase && cp < 128)
+        hit = range_has(p->ranges, p->nranges,
+                        (uint32_t)(islower((int)cp) ? toupper((int)cp)
+                                                    : tolower((int)cp)));
+    return p->neg ? !hit : hit;
+}
+
+// Does the class match the character at `pos`, and how many bytes is that
+// character? A class with a property in it matches whole code points, so a
+// stray continuation byte is not one and the class does not match there.
+static bool class_match_at(const Match *m, RNode *n, size_t pos, int *nbytes) {
+    int b = (unsigned char)m->s[pos];
+    bool hit = get_bit(n->cls, b);
+    if (!hit && m->icase) {
+        int lo = tolower(b), up = toupper(b);
+        hit = get_bit(n->cls, lo) || get_bit(n->cls, up);
+    }
+    *nbytes = 1;
+    if (n->nprops) {
+        int nb = 0;
+        uint32_t cp = utf8_decode_at(m->s, m->len, pos, &nb);
+        if (nb == 1 && (cp & 0xC0) == 0x80) return false;
+        *nbytes = nb; // a negated class matches the whole code point too
+        for (int i = 0; i < n->nprops; i++) {
+            if (prop_has(&n->props[i], cp, m->icase)) {
+                hit = true;
+                break;
+            }
+        }
+    }
+    return n->neg ? !hit : hit;
 }
 
 static bool atom_at(Match *m, RNode *n, size_t pos) {
@@ -805,7 +899,8 @@ static bool atom_at(Match *m, RNode *n, size_t pos) {
     int c = m->s[pos];
     if (n->kind == RN_CHAR) return byte_eq(m, n->ch, c);
     if (n->kind == RN_ANY) return m->dotall || (c != '\n' && c != '\r');
-    return class_match(m, n, c);
+    int nbytes = 1;
+    return class_match_at(m, n, pos, &nbytes);
 }
 
 // Continues with whatever must follow the node just matched, at `pos`.
@@ -951,10 +1046,12 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
                 (m->dotall || (m->s[pos] != '\n' && m->s[pos] != '\r')))
                 ok = m_resume(m, k, pos + 1, out);
             break;
-        case RN_CLASS:
-            if (pos < m->len && class_match(m, n, m->s[pos]))
-                ok = m_resume(m, k, pos + 1, out);
+        case RN_CLASS: {
+            int nbytes = 1;
+            if (pos < m->len && class_match_at(m, n, pos, &nbytes))
+                ok = m_resume(m, k, pos + (size_t)nbytes, out);
             break;
+        }
         case RN_GROUP:
             ok = m_group(m, n, pos, k, out);
             break;
