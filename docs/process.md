@@ -69,8 +69,16 @@ runtime holds, its stdin is `/dev/null`, and nothing blocks until `wait`.
 | `cwd` | The child's working directory. |
 
 A program that cannot be started — a missing file, no execute permission —
-raises at `spawn` with the reason, after the failed child has been reaped. It is
-not reported as a child that exited 127.
+raises at `spawn` with Node's message for the same failure, after the failed
+child has been reaped. It is not reported as a child that exited 127:
+
+```
+Error: spawn /definitely/not/here ENOENT
+Error: spawn /etc/passwd EACCES
+```
+
+The errno word is the one Node uses, so a program that matches on `ENOENT`
+keeps working.
 
 ### `process.wait(pid)`
 
@@ -86,7 +94,7 @@ together, so a child that fills one stream while writing the other cannot
 wedge itself.
 
 A pid this process never started, or one that has already been waited on,
-raises `process.wait: no child with pid N` rather than hanging.
+raises `Error: process.wait: no child with pid N` rather than hanging.
 
 Children are reaped by `wait`; a program that exits without waiting leaves its
 children to the kernel, and a program that starts many children should wait on
@@ -116,6 +124,25 @@ a program must run without a shell.
 | `process.signalNumber(name)` | `number` or `undefined` | Accepts `"SIGTERM"`, `"sigterm"` or `"term"`. |
 | `process.signals` | `object` | The name-to-number map, the same one as `os.constants.signals`. |
 
-`process.kill` raises on a failure — `No such process`, or
-`unknown signal 'SIGBOGUS'` — and `process.signals` covers the signals this
-system defines, not a fixed list.
+`process.kill` raises on a failure — `Error: kill ESRCH` for a pid that is
+gone, or `Error: unknown signal 'SIGBOGUS'` for a name this system does not
+define — and `process.signals` covers the signals this system defines, not a
+fixed list.
+
+## Errors
+
+Every failure on this surface is a Tandem exception, exactly as it is in `fs`
+and `os`: a program that starts an optional child, or collects a pid it no
+longer has, catches it and carries on. Nothing here ends the program by
+itself, and nothing here leaves a child unreaped — a failed `spawn` reaps the
+child before it raises.
+
+```tandem
+try {
+  const pid = process.spawn("git", ["status"]);
+  const r = process.wait(pid);
+  print(r.stdout);
+} catch (e) {
+  println("no git here: " + String(e));
+}
+```
