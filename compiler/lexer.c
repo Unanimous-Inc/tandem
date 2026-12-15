@@ -127,6 +127,14 @@ static void lex_escape(Lexer *lx, Buf *b) {
         case 'n': buf_char(b, '\n'); return;
         case 't': buf_char(b, '\t'); return;
         case 'r': buf_char(b, '\r'); return;
+        // The three control escapes JavaScript has and this table did not. An
+        // unknown escape keeps its character (which is right: `"\q"` is `q` in
+        // JavaScript), so before these were named, `"\b"` was the letter `b`
+        // and `"\f"` the letter `f` -- a backspace that every program written
+        // in another language would disagree about.
+        case 'b': buf_char(b, '\b'); return;
+        case 'f': buf_char(b, '\f'); return;
+        case 'v': buf_char(b, '\v'); return;
         case '0': buf_char(b, '\0'); return;
         case 'e': buf_char(b, '\x1b'); return;
         case 'x': {
