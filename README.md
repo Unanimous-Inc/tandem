@@ -72,7 +72,7 @@ bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
 described in [`docs/tooling.md`](docs/tooling.md).
 
-The suite is <!--case-count-->417<!--/case-count--> cases, one `.tdm` program
+The suite is <!--case-count-->419<!--/case-count--> cases, one `.tdm` program
 each. That number is written by `./tests/tooling.sh --write-case-count`, never
 by hand; see [tests/README.md](tests/README.md).
 
