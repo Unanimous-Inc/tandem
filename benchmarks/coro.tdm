@@ -1,12 +1,21 @@
 // Coroutine, await and timer costs, per operation, each as a ratio to a plain
-// function call. Nothing here asserts behaviour: it measures, and it prints
-// enough (iteration count, total ms) that a rerun can be checked rather than
-// trusted.
+// function call. Nothing here asserts behaviour: it measures one shape per run
+// and prints the iteration count and the total so a rerun can be checked rather
+// than trusted.
 //
-//   bin/tandem run benchmarks/coro.tdm
+//   ./benchmarks/coro-cost.sh              every shape, three runs each
+//   bin/tandem build benchmarks/coro.tdm -o /tmp/coro && /tmp/coro timer
 //
-// The ratios are the point. A microsecond per operation means nothing without
-// the call it is being compared to, and the call is the same one in every row.
+// `tandem run` does not forward the arguments, so a single shape is measured by
+// building once and running the binary: the shape name is `argv[0]`, and no
+// argument lists the shapes.
+//
+// One shape per process is deliberate. The first version of this file measured
+// every shape in one run and reported a timer round trip at 1.5 ms; the same
+// loop in a fresh process costs 4 us. The rows were contaminating each other --
+// a 10k coroutine burst leaves ten thousand pooled stacks behind and the next
+// row inherits them -- so the only honest layout is one shape per process, and
+// the one sequential row is the one that exists to measure that effect.
 
 const N_CALL = 2000000;
 const N_YIELD = 200000;
@@ -20,9 +29,6 @@ fn bump(x: number): number {
   return x + 1;
 }
 
-// The two cheapest things a shadow stack would do per call: one store on the
-// way in, one on the way out. Measured as calls so the number is an upper
-// bound -- the real implementation can inline both.
 let shadow = 0;
 fn shadowPush(): void {
   shadow++;
@@ -48,7 +54,23 @@ async fn afterDelay(ms: number): number {
   return ms;
 }
 
-async fn awaitLoop(n: number): number {
+async fn callBaseline(n: number): number {
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    acc = bump(acc);
+  }
+  return acc;
+}
+
+async fn yieldRoundTrips(n: number): number {
+  let seen = 0;
+  for (const v of tally(n)) {
+    seen += v;
+  }
+  return seen;
+}
+
+async fn spawnAndAwait(n: number): number {
   let total = 0;
   for (let i = 0; i < n; i++) {
     total += await instant(i);
@@ -56,7 +78,7 @@ async fn awaitLoop(n: number): number {
   return total;
 }
 
-async fn suspendLoop(n: number): number {
+async fn suspendAndResume(n: number): number {
   let total = 0;
   for (let i = 0; i < n; i++) {
     total += await afterDelay(0);
@@ -64,108 +86,135 @@ async fn suspendLoop(n: number): number {
   return total;
 }
 
-fn report(name: string, iters: number, ms: number, base: number): void {
+async fn fanOut(rounds: number, each: number): number {
+  let total = 0;
+  for (let r = 0; r < rounds; r++) {
+    const ps = [];
+    for (let i = 0; i < each; i++) {
+      ps.push(instant(i));
+    }
+    const done = await Promise.all(ps);
+    total += done.length;
+  }
+  return total;
+}
+
+fn report(name: string, iters: number, ms: number, baseUs: number): void {
   const us = (ms * 1000) / iters;
   let ratio = 0;
-  if (base > 0) ratio = us / base;
+  if (baseUs > 0) ratio = us / baseUs;
   println(
     name + "\t" + String(iters) + "\t" + ms.toFixed(1) + "\t" + us.toFixed(3) + "\t" + ratio.toFixed(1)
   );
 }
 
-// ---- the baseline: a plain function call --------------------------------
-let acc = 0;
-let t0 = Date.monotonicMs();
-for (let i = 0; i < N_CALL; i++) {
-  acc = bump(acc);
+// The baseline every other row is divided by, measured in the same process.
+async fn callMicros(): number {
+  const t = Date.monotonicMs();
+  await callBaseline(N_CALL);
+  return ((Date.monotonicMs() - t) * 1000) / N_CALL;
 }
-const callMs = Date.monotonicMs() - t0;
-const callUs = (callMs * 1000) / N_CALL;
 
-report("plain call", N_CALL, callMs, callUs);
+const mode = argv.length > 0 ? argv[0] : "list";
 
-// ---- suspend and resume: one generator yield round trip -----------------
-t0 = Date.monotonicMs();
-let seen = 0;
-for (const v of tally(N_YIELD)) {
-  seen += v;
-}
-report("generator yield+resume", N_YIELD, Date.monotonicMs() - t0, callUs);
-
-// ---- spawn: an async function called and awaited with no suspension -----
-// This is the common case in ordinary code -- `await` on something that is
-// already done -- and it includes the coroutine's creation and its join.
-t0 = Date.monotonicMs();
-seen = await awaitLoop(N_AWAIT);
-report("async spawn + resolved await", N_AWAIT, Date.monotonicMs() - t0, callUs);
-
-// ---- real suspension: the scheduler path ---------------------------------
-t0 = Date.monotonicMs();
-let suspended = await suspendLoop(N_SUSPEND);
-report("await delay(0) (scheduler)", N_SUSPEND, Date.monotonicMs() - t0, callUs);
-
-// ---- fan-out: 10k coroutines spawned and joined, ten times ---------------
-t0 = Date.monotonicMs();
-let fanTotal = 0;
-for (let r = 0; r < FAN_ROUNDS; r++) {
-  const ps = [];
-  for (let i = 0; i < FAN_OUT; i++) {
-    ps.push(instant(i));
+if (mode === "call") {
+  const t = Date.monotonicMs();
+  const acc = await callBaseline(N_CALL);
+  const ms = Date.monotonicMs() - t;
+  report("plain call", N_CALL, ms, (ms * 1000) / N_CALL);
+  println("check\t" + String(acc));
+} else if (mode === "yield") {
+  const base = await callMicros();
+  const t = Date.monotonicMs();
+  const seen = await yieldRoundTrips(N_YIELD);
+  report("generator yield+resume", N_YIELD, Date.monotonicMs() - t, base);
+  println("check\t" + String(seen));
+} else if (mode === "spawn") {
+  const base = await callMicros();
+  const t = Date.monotonicMs();
+  const total = await spawnAndAwait(N_AWAIT);
+  report("async spawn + resolved await", N_AWAIT, Date.monotonicMs() - t, base);
+  println("check\t" + String(total));
+} else if (mode === "suspend") {
+  const base = await callMicros();
+  const t = Date.monotonicMs();
+  const total = await suspendAndResume(N_SUSPEND);
+  report("await delay(0) in a coroutine", N_SUSPEND, Date.monotonicMs() - t, base);
+  println("check\t" + String(total));
+} else if (mode === "fanout") {
+  const base = await callMicros();
+  const t = Date.monotonicMs();
+  const total = await fanOut(FAN_ROUNDS, FAN_OUT);
+  report("spawn+join, 10k at once x10", FAN_OUT * FAN_ROUNDS, Date.monotonicMs() - t, base);
+  println("check\t" + String(total));
+} else if (mode === "shadow") {
+  const base = await callMicros();
+  const t = Date.monotonicMs();
+  for (let i = 0; i < N_CALL; i++) {
+    shadowPush();
+    shadowPop();
   }
-  const done = await Promise.all(ps);
-  fanTotal += done.length;
-}
-report("spawn+join, 10k x 10", FAN_OUT * FAN_ROUNDS, Date.monotonicMs() - t0, callUs);
-
-// ---- one shadow-stack push and pop per operation ------------------------
-t0 = Date.monotonicMs();
-for (let i = 0; i < N_CALL; i++) {
-  shadowPush();
-  shadowPop();
-}
-const shadowMs = Date.monotonicMs() - t0;
-report("shadow push+pop (2 calls)", N_CALL, shadowMs, callUs);
-
-// ---- timers -------------------------------------------------------------
-// A zero-delay timer scheduled and awaited on its own, one per iteration.
-t0 = Date.monotonicMs();
-let ticks = 0;
-for (let i = 0; i < N_TIMER; i++) {
-  ticks += await afterDelay(0);
-}
-report("timer round trip (one at a time)", N_TIMER, Date.monotonicMs() - t0, callUs);
-
-// The same timers scheduled in one batch, so the heap's insertion cost is
-// separate from the loop's dispatch cost.
-let fired = 0;
-t0 = Date.monotonicMs();
-for (let i = 0; i < N_TIMER; i++) {
-  setTimeout(
+  report("shadow push+pop (2 calls)", N_CALL, Date.monotonicMs() - t, base);
+  println("check\t" + String(shadow));
+} else if (mode === "timer") {
+  const base = await callMicros();
+  const t = Date.monotonicMs();
+  let ticks = 0;
+  for (let i = 0; i < N_TIMER; i++) {
+    ticks += await afterDelay(0);
+  }
+  report("timer round trip, one at a time", N_TIMER, Date.monotonicMs() - t, base);
+  println("check\t" + String(ticks));
+} else if (mode === "timeout") {
+  const base = await callMicros();
+  let fired = 0;
+  const t = Date.monotonicMs();
+  for (let i = 0; i < N_TIMER; i++) {
+    setTimeout(
+      (): void => {
+        fired++;
+      },
+      0
+    );
+  }
+  while (fired < N_TIMER) {
+    await delay(1);
+  }
+  report("setTimeout callback, batched", N_TIMER, Date.monotonicMs() - t, base);
+  println("check\t" + String(fired));
+} else if (mode === "interval") {
+  const base = await callMicros();
+  let beats = 0;
+  const handle = setInterval(
     (): void => {
-      fired++;
+      beats++;
     },
-    0
+    1
   );
+  const t = Date.monotonicMs();
+  await delay(500);
+  const ms = Date.monotonicMs() - t;
+  clearInterval(handle);
+  report("setInterval at 1 ms", beats, ms, base);
+  println("check\t" + String(beats));
+} else if (mode === "burst-effect") {
+  // The one sequential row: the same timer loop before and after a burst, in
+  // one process, because that difference is the measurement.
+  const base = await callMicros();
+  let t = Date.monotonicMs();
+  let before = 0;
+  for (let i = 0; i < N_TIMER; i++) {
+    before += await afterDelay(0);
+  }
+  report("timer round trip before a burst", N_TIMER, Date.monotonicMs() - t, base);
+  await fanOut(FAN_ROUNDS, FAN_OUT);
+  t = Date.monotonicMs();
+  let after = 0;
+  for (let i = 0; i < N_TIMER; i++) {
+    after += await afterDelay(0);
+  }
+  report("timer round trip after a burst", N_TIMER, Date.monotonicMs() - t, base);
+  println("check\t" + String(before) + "\t" + String(after));
+} else {
+  println("shapes: call yield spawn suspend fanout shadow timer timeout interval burst-effect");
 }
-while (fired < N_TIMER) {
-  await delay(1);
-}
-report("setTimeout callback (batched)", N_TIMER, Date.monotonicMs() - t0, callUs);
-
-// An interval firing against the clock: this one reports how often it can
-// actually fire, so a surprise in the heap shows up as a wrong rate.
-let beats = 0;
-const handle = setInterval(
-  (): void => {
-    beats++;
-  },
-  1
-);
-t0 = Date.monotonicMs();
-await delay(500);
-clearInterval(handle);
-report("setInterval firing (1 ms)", beats, Date.monotonicMs() - t0, callUs);
-
-println(
-  "checks\t" + String(acc) + "\t" + String(seen) + "\t" + String(suspended) + "\t" + String(fanTotal) + "\t" + String(ticks) + "\t" + String(fired) + "\t" + String(beats) + "\t" + String(shadow)
-);

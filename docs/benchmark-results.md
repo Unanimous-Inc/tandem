@@ -153,57 +153,72 @@ the number from a quiet box.
 
 ## Coroutine, await and timer costs
 
-Measured on 2026-12-15 on `beasted`, three runs of `benchmarks/coro.tdm`, with
-the load average at 14.2-15.0 on a 4-core box — the same shared machine as the
-table above, and much busier, so these are ratios and orders of magnitude rather
-than figures to quote to two decimals. Every row is a per-operation cost and is
-printed against the same plain function call, measured in the same run.
+Measured on 2026-12-15 on `beasted`, by `benchmarks/coro-cost.sh`: **one shape per
+process**, three runs each, load average 18.5 on a 4-core box. Every row is a
+per-operation cost divided by a plain function call measured the same way.
 
-| operation | iterations | microseconds per op (three runs) | x plain call |
+| operation | iterations | microseconds per op (min - max of 3) | x plain call |
 |---|---|---|---|
-| plain function call | 2,000,000 | 0.003 - 0.005 | 1 |
-| generator `yield` + resume | 200,000 | 0.090 - 0.176 | ~29 |
-| `async` call + `await` on a resolved result (spawn and join included) | 50,000 | 0.70 - 1.91 | ~220 |
-| `await delay(0)` inside a coroutine (the scheduler path) | 2,000 | 3.7 - 9.1 | ~1,200 |
-| 10,000 coroutines spawned and joined, ten times | 100,000 | 43 - 109 | ~26,000 |
-| one shadow-stack push and pop, as two calls | 2,000,000 | 0.010 - 0.014 | ~3.3 |
-| zero-delay timer awaited from the top level | 2,000 | 1,470 - 1,740 **(ms: 1.5)** | ~430,000 |
-| `setTimeout` callback, scheduled in one batch of 2,000 | 2,000 | 0.96 - 4.57 | ~940 |
-| `setInterval` at 1 ms | ~440 per 500 ms | 1.1 ms per firing | — |
+| plain function call | 2,000,000 | 0.003 | 1 |
+| generator `yield` + resume | 200,000 | 0.043 - 0.111 | ~24 |
+| `async` call + `await` on a resolved result (spawn and join) | 50,000 | 0.332 - 0.353 | ~115 |
+| `await delay(0)` inside a coroutine | 2,000 | 1.51 - 1.59 | ~520 |
+| 10,000 coroutines spawned and joined, ten times | 100,000 | 1.06 - 1.84 | ~420 |
+| one shadow-stack push and pop, as two calls | 2,000,000 | 0.006 - 0.017 | ~2.7 |
+| zero-delay timer awaited from the top level | 2,000 | 4.33 - 5.24 | ~1,570 |
+| `setTimeout` callback, batched 2,000 at a time | 2,000 | 5.62 - 5.97 | ~1,990 |
+| `setInterval` at 1 ms | ~440 per 500 ms | 1,150 - 1,191 | clock-bound |
 
-### Two findings
+### The row that is the finding: a burst slows the timer path afterwards
 
-**1. Awaiting a zero-delay timer from the top level costs about 1.5 ms; the same
-await inside a coroutine costs about 4 us.** Same function, same delay, same
-binary: the difference is the caller. The main coroutine's suspension goes
-through the event loop's poll, and the measured `setInterval` rate (about 1.1 ms
-per firing at a 1 ms period) says that poll resolves to a millisecond. So a
-program that interleaves timers from top-level code pays the loop's granularity
-per await, while the same code inside an `async fn` pays only the scheduler
-switch. Anything that batches timers should do it inside a coroutine.
+`burst-effect` measures the same timer loop twice in one process, with a 10k
+coroutine burst between:
 
-**2. Spawning a coroutine in bulk costs about 100x what spawning one costs.**
-One `async` call plus its join is 0.7 us; ten thousand of them at once, repeated
-ten times, averages 88 us per coroutine — 43 us at the best of the three runs and
-109 at the worst. The per-coroutine cost of a burst is not the spawn path but
-whatever the burst does to the stack pool: each coroutine reserves 256 KB
-(`docs/coroutine-stacks.md`), and a 10k burst asks for 2.5 GB of address space in
-one go. This is the measurement "Option A" in that note asks for, and it argues
-for reuse over growth.
+| | min | max |
+|---|---|---|
+| timer round trip before a burst | 1.86 us | 4.71 us |
+| timer round trip after a burst | 75.0 us | 207.3 us |
 
-### What this says about an always-on shadow stack
+**A 10k coroutine fan-out leaves the process 20-110x slower on the timer path**,
+in the same process, from nothing but the burst, and it does not recover between
+two consecutive post-burst loops. This is the finding that came out of the first
+version of this benchmark being wrong. Two candidate mechanisms are worth testing
+first, and both are cheap: per-allocation work that walks a chunk list the burst
+made long (`block_of`, `chunk_holding`), or a free list the burst made long
+(`free_take`). The measurements that separate them are whether the slowdown
+scales with the number of coroutines in the burst, and whether a collect or an
+idle before the timer loop removes it.
 
-One push and one pop, measured as two calls into a global, costs 0.010 - 0.014 us:
-about **11% of a generator yield+resume round trip** (0.10 us) and about **1.5% of
-an async spawn-and-await** (0.74 us). That is an upper bound twice over — the
-real prologue can inline both stores, and it would push per call rather than per
-resume. Read as a range: an always-on shadow stack is 1-2% on the async path and
-at most ~11% on tight generator loops, and both numbers are dominated by the
-un-inlined calls rather than by the stores.
+### What the numbers say about the questions that prompted them
 
-**Conclusion for the next PR:** a stack trace can be always-on without a
-measurable cost on the `await` path, and stays under a tenth on generators. No
-debug-only build is needed on this evidence.
+**Spawn and resume are cheap; suspension is not.** `yield`+resume is ~24 calls,
+an `async` call and its join ~115, and a scheduler suspension (`await delay(0)` in
+a coroutine) ~520. The step from 115 to 520 is the event loop, not the coroutine.
+
+**A burst is not per-coroutine expensive.** 10,000 coroutines spawned and joined,
+ten times over, cost 1.06-1.84 us each — three to five times a single spawn, not
+the hundred my contaminated first table claimed. Whatever the burst costs, it is
+paid later, by the timer path, which is the row above.
+
+**Always-on shadow-stack stack traces are affordable.** One push and one pop,
+measured as two calls into a global, is 0.006-0.017 us: about **11% of a generator
+yield+resume round trip** (0.072 us) and about **2.3% of an async spawn-and-await**
+(0.344 us). That is an upper bound twice over — a real prologue can inline both
+stores, and it would push per call rather than per resume — so read it as a range:
+between ~0 and those percentages, with them measured.
+
+### One correction kept on the record
+
+The first version of this section reported a zero-delay timer awaited from the
+top level at 1.5 **ms** against 4 us inside a coroutine, and called it a property
+of the caller. It was not: the benchmark measured every shape in one process and
+put the timer rows after a 10k fan-out, so they inherited the burst's aftermath.
+In a fresh process the same loop is 4.3 us. The file is now one shape per process
+so that cannot recur, and `burst-effect` exists to measure the effect on purpose.
+The trap is worth naming: **a row is only valid if it is measured in the same
+state as the row it is compared to — conditions, allocation history and pool
+state included.** These rows were in the same process and still measured
+different states.
 
 ## Caveats, stated plainly
 
