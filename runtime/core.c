@@ -59,6 +59,10 @@ typedef struct FreeBlock {
 // starts at the first class that can hold it.
 #define GC_SIZE_CLASSES 32
 static FreeBlock *free_lists[GC_SIZE_CLASSES];
+// Which of those lists are not empty. A small request that misses its exact
+// bin has to look in the classes too, and without this it probes every class
+// from the cutover to 31 one empty list at a time -- 25 loads on a hot path.
+static uint32_t free_class_mask = 0;
 
 // A class covers a range of sizes, so a request for the largest size in a
 // class had to walk every block at the smallest size in that class before it
@@ -94,6 +98,7 @@ static void free_push(Block *b) {
         int c = gc_size_class(b->size);
         fb->next = free_lists[c];
         free_lists[c] = fb;
+        free_class_mask |= (uint32_t)1 << c;
     }
 }
 
@@ -478,13 +483,17 @@ static void *free_take(size_t want) {
     }
     int first = want <= GC_EXACT_MAX ? gc_size_class(GC_EXACT_MAX + 8)
                                      : gc_size_class(want);
-    for (int c = first; c < GC_SIZE_CLASSES; c++) {
+    uint32_t mask = free_class_mask & (~(uint32_t)0 << first);
+    while (mask) {
+        int c = __builtin_ctz(mask);
+        mask &= mask - 1;
         FreeBlock **pp = &free_lists[c];
         while (*pp) {
             FreeBlock *fb = *pp;
             Block *b = (Block *)((char *)fb - sizeof(Block));
             if (b->size >= want) {
                 *pp = fb->next;
+                if (!*pp) free_class_mask &= ~((uint32_t)1 << c);
                 size_t extra = b->size - want;
                 if (extra >= sizeof(Block) + 8) {
                     Block *rest = (Block *)((char *)fb + want);
@@ -1495,43 +1504,57 @@ void tandem_where_exception(FILE *to) {
 // across an exception that unwinds through its own function. Programs that
 // never assert emit neither call.
 
-typedef struct {
+// A frame of the shadow stack. Generated code allocates one in the function's
+// own frame and hands it here, so the chain lives on the coroutine's stack:
+// a suspended coroutine keeps exactly the frames it is inside, and no other
+// coroutine can walk into them. The head is per coroutine, not per thread,
+// because coroutines interleave.
+struct Frame {
     const char *name;
     const char *file;
     int line;
     int col;
-} FrameEntry;
+    Frame *prev;
+};
 
-#define TANDEM_FRAME_MAX 64
+// For code that is not running in a coroutine: the entry point's own callers.
+static _Thread_local Frame *g_frame_top;
 
-static _Thread_local FrameEntry g_frames[TANDEM_FRAME_MAX];
-static _Thread_local int g_frame_top;
-
-void tandem_frame_push(const char *name) {
-    if (g_frame_top >= TANDEM_FRAME_MAX) return;
-    FrameEntry *e = &g_frames[g_frame_top++];
-    e->name = name;
-    e->file = tandem_here_file;
-    e->line = tandem_here_line;
-    e->col = tandem_here_col;
+static Frame **frame_head(void) {
+    return tandem_current_coro ? &tandem_current_coro->frame_top : &g_frame_top;
 }
 
-void tandem_frame_pop(void) {
-    if (g_frame_top > 0) g_frame_top--;
+void tandem_frame_push(Frame *f, const char *name) {
+    f->name = name;
+    f->file = tandem_here_file;
+    f->line = tandem_here_line;
+    f->col = tandem_here_col;
+    Frame **head = frame_head();
+    f->prev = *head;
+    *head = f;
+}
+
+void tandem_frame_pop(Frame *f) {
+    Frame **head = frame_head();
+    // Anchored: a pop that is not the head would truncate a chain that is not
+    // its own -- silently, since the next trace would simply be shorter. Every
+    // path generated today is balanced, so this can only fire if a frame
+    // outlives the coroutine that pushed it.
+    assert(*head == f);
+    if (*head == f) *head = f->prev;
 }
 
 // "\n  at name (file:line:col)" for every function in flight, innermost
 // first. Returns what it wrote, so a caller can append it to a message.
 size_t tandem_frame_trace(char *buf, size_t cap) {
     size_t used = 0;
-    for (int i = g_frame_top - 1; i >= 0 && used + 1 < cap; i--) {
-        const FrameEntry *e = &g_frames[i];
-        const char *name = e->name ? e->name : "anonymous";
-        const char *file = e->file ? e->file : "tandem";
+    for (Frame *f = *frame_head(); f && used + 1 < cap; f = f->prev) {
+        const char *name = f->name ? f->name : "anonymous";
+        const char *file = f->file ? f->file : "tandem";
         int n;
-        if (e->line > 0)
+        if (f->line > 0)
             n = snprintf(buf + used, cap - used, "\n  at %s (%s:%d:%d)", name, file,
-                         e->line, e->col);
+                         f->line, f->col);
         else
             n = snprintf(buf + used, cap - used, "\n  at %s", name);
         if (n < 0) break;
@@ -2143,6 +2166,18 @@ static const MethodName gzip_methods[] = {
     {"compress", M_GZIP_COMPRESS}, {"decompress", M_GZIP_DECOMPRESS}, {NULL, 0},
 };
 
+static const MethodName stream_methods[] = {
+    {"reader", M_STREAM_READER}, {"writer", M_STREAM_WRITER},
+    {"read", M_STREAM_READ}, {"write", M_STREAM_WRITE},
+    {"flush", M_STREAM_FLUSH}, {"close", M_STREAM_CLOSE}, {NULL, 0},
+};
+
+static const MethodName zlib_methods[] = {
+    {"deflate", M_ZLIB_DEFLATE}, {"inflate", M_ZLIB_INFLATE},
+    {"deflateRaw", M_ZLIB_DEFLATE_RAW}, {"inflateRaw", M_ZLIB_INFLATE_RAW},
+    {NULL, 0},
+};
+
 static const MethodName process_methods[] = {
     {"exit", M_PROCESS_EXIT}, {"cwd", M_PROCESS_CWD},
     {"chdir", M_PROCESS_CHDIR}, {"kill", M_PROCESS_KILL},
@@ -2198,6 +2233,12 @@ static const MethodName memory_methods[] = {
     {"write", M_MEM_WRITE}, {"readString", M_MEM_READ_STRING},
     {"writeString", M_MEM_WRITE_STRING}, {"size", M_MEM_SIZE},
     {"collect", M_MEM_COLLECT}, {"liveBytes", M_MEM_LIVE}, {"stats", M_MEM_STATS},
+    {NULL, 0},
+};
+
+static const MethodName dns_methods[] = {
+    {"lookup", M_DNS_LOOKUP}, {"lookupAsync", M_DNS_LOOKUP_ASYNC},
+    {"reverse", M_DNS_REVERSE}, {"reverseAsync", M_DNS_REVERSE_ASYNC},
     {NULL, 0},
 };
 
@@ -2428,12 +2469,15 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_PROMISE) return lookup(promise_methods, name);
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_GZIP) return lookup(gzip_methods, name);
+    if (recv == HOST_STREAM) return lookup(stream_methods, name);
+    if (recv == HOST_ZLIB) return lookup(zlib_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
     if (recv == HOST_LOG) return lookup(log_methods, name);
     if (recv == HOST_UNICODE) return lookup(unicode_methods, name);
     if (recv == HOST_SQLITE) return lookup(sqlite_methods, name);
     if (recv == HOST_MEMORY) return lookup(memory_methods, name);
     if (recv == HOST_NET) return lookup(net_methods, name);
+    if (recv == HOST_DNS) return lookup(dns_methods, name);
     if (recv == HOST_HTTP) return lookup(http_methods, name);
     if (recv == HOST_WS) return lookup(ws_methods, name);
     if (recv == HOST_H2) return lookup(h2_methods, name);
@@ -2493,8 +2537,12 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     }
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
+        // The same answer the typed path gives: the number of code points, not
+        // of bytes. A member read on a dynamic value used to report the byte
+        // count, so "héllo".length was 5 when the compiler knew the type and 6
+        // when it did not, which is two answers to one question.
         if (o->tag == T_STR && strcmp(name, "length") == 0)
-            return from_double((double)((Str *)o)->len);
+            return from_double(tandem_str_cp_len((Str *)o));
         if (o->tag == T_ARR && strcmp(name, "length") == 0)
             return from_double((double)((Arr *)o)->len);
         if (o->tag == T_CORO && strcmp(name, "done") == 0)

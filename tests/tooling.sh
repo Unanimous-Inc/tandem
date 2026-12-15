@@ -67,12 +67,20 @@ known_groups() {
 # "0/0 passed", which reads exactly like a pass. Someone will eventually believe
 # a gate ran because of it, so an unrecognised name fails here, before anything
 # runs, and prints no tally at all.
-if [ -n "$filter" ] && ! known_groups | grep -qF -- "$filter"; then
-    printf 'tests/tooling.sh: no check group matches "%s"\n' "$filter" >&2
-    printf 'known groups: %s\n' "$(known_groups | tr '\n' ' ' | sed 's/ $//')" >&2
-    printf 'run ./tests/tooling.sh with no argument for every check\n' >&2
-    exit 2
-fi
+case "$filter" in
+    "" | --write-case-count | --check-case-count)
+        # No filter, or one of the two count flags: answered further down, after
+        # the helpers that count the tree exist.
+        ;;
+    *)
+        if ! known_groups | grep -qF -- "$filter"; then
+            printf 'tests/tooling.sh: no check group matches "%s"\n' "$filter" >&2
+            printf 'known groups: %s\n' "$(known_groups | tr '\n' ' ' | sed 's/ $//')" >&2
+            printf 'run ./tests/tooling.sh with no argument for every check\n' >&2
+            exit 2
+        fi
+        ;;
+esac
 
 # ---------------------------------------------------------------- case count
 #
@@ -207,8 +215,6 @@ case "$(basename "$0") $*" in
         exit 1
         ;;
 esac
-
-filter=${1:-}
 
 # ---------------------------------------------------------------- formatter
 

@@ -45,6 +45,19 @@ measurable amount of work. All three languages get the same N in a given row.
 
 `tandem/Python` below 1.0 means Tandem is faster.
 
+How these ratios were taken, and how far to trust them: the table above is
+`benchmarks/bench.sh` on this tree's compiler, `cc -O2` for C, and the fastest
+of seven runs, which keeps a scheduling hiccup out of a row but says nothing
+about the machine's load. A ratio is the most load-sensitive kind of number
+here, because Tandem and the C reference are not scheduled alike, and measuring
+the capability benchmarks on a *busy* box makes the gap look **smaller** than it
+is: on `beasted` at load 6.6, `nbody` measured 2.0x and `bintree` 1.4x, while at
+load 3.0 the same pairs measure **2.24x** and **1.70x** on medians of nine
+interleaved runs (`onCpu` 99% and 94% of wall, so neither row was descheduled).
+Both figures sit above the stated C bars of 1.2x and 1.1x, so those bars are
+aspirational at these sizes rather than met, and any future row should carry the
+load average and the CPU share beside it.
+
 ## What the numbers say
 
 **Tandem is close to C on loops that do not allocate, and falls away wherever the
@@ -53,9 +66,12 @@ inner loop touches a string per iteration or allocates per element.**
 - `nbody` is Tandem's best result: 197.1 ms against C's 82.8 ms over a million
   steps, 2.4x, and 40x faster than Python. The inner loop is arithmetic on class
   fields with one `Math.sqrt`; nothing is boxed and nothing is allocated.
-- `bintree` is 1.6x C and 6x Python at depth 16. One node per element is a chain
-  of correlated allocations the collector handles well, unlike a million
-  independent strings.
+- `bintree` was 1.6x C and 6x Python at depth 16, and is now **1.1x C** on the
+  suite's default shape (76.5 ms against 70.3 ms, load 2.6): the allocator's
+  free-list walk was two instructions doing 25 empty-list probes per node, and
+  removing them with a non-empty-class mask took 29% off the benchmark. One node
+  per element is a chain of correlated allocations the collector handles well,
+  unlike a million independent strings.
 - `levenshtein-batch` is 2.79x Python: the row DP itself is not the problem.
 - At 8 and 32 characters Tandem beats Python (0.35x and 0.29x on the rows
   implementation) because Python's per-call overhead dominates there. The
@@ -205,7 +221,37 @@ ten times over, cost 1.06-1.84 us each — three to five times a single spawn, n
 the hundred my contaminated first table claimed. Whatever the burst costs, it is
 paid later, by the timer path, which is the row above.
 
-**Always-on shadow-stack stack traces are affordable.** One push and one pop,
+**Always-on shadow-stack frames, measured as shipped.** A frame is five words on
+the coroutine's stack written by `tandem_frame_push` and cleared by
+`tandem_frame_pop`, two calls per named function. Interleaved runs of the same
+benchmark on the same loaded box, minimum of six:
+
+| shape | without frames | with frames | difference |
+|---|---|---|---|
+| recursive `fib(35)`, 14.9M calls | 0.0079 - 0.0136 us/call | 0.0120 - 0.0203 us/call | +4.5 ns/call, 1.3 - 1.7x |
+| `async` spawn + `await`, 50,000 per run | 0.172 - 0.247 us | 0.158 - 0.306 us | inside run-to-run noise |
+
+So the cost per call is about 4.5 ns, which is **under 3% of an async round trip
+but 1.3-1.7x of a plain call** whose absolute cost is 8-13 ns. Call-heavy
+compute code is where that ratio is visible; the async path, which is what the
+feature is for, cannot see it.
+
+The two call-heavy capability benchmarks do not move, which is the number that
+decides whether the per-call cost is affordable:
+
+| benchmark | baseline | with frames | ratio to C, before -> after |
+|---|---|---|---|
+| `bintree` | 116.4 ms | 114.3 ms | 1.4x -> 1.4x |
+| `nbody` | 367.8 ms | 367.5 ms | 2.0x -> 2.0x |
+
+Their hot loops allocate nothing and their calls dominate, so if the frame were
+going to cost anything visible it would show here. It does not: both changes are
+inside the run-to-run noise of this box. The five words per frame therefore stay
+on the stack and there is no need to emit the stores inline instead of calling
+`tandem_frame_push` and `tandem_frame_pop` — that remains the option to reach for
+if a future benchmark does move.
+
+**The estimate this replaced.** One push and one pop,
 measured as two calls into a global, is 0.006-0.017 us: about **11% of a generator
 yield+resume round trip** (0.072 us) and about **2.3% of an async spawn-and-await**
 (0.344 us). That is an upper bound twice over — a real prologue can inline both

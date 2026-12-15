@@ -9,6 +9,7 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
+    "stream.c",
     "guard.c", "unicode.c", "sqlite.c", NULL,
 };
 static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmethods.h", "crypto.h",
@@ -663,7 +664,8 @@ int emit_assembly(const char *path, const char *opt, Buf *out) {
 
 // Compile and run. The binary lives in a temporary directory that is removed
 // afterwards; the program's exit status is returned.
-int run_source(const char *path, const char *opt, bool keep, bool debug) {
+int run_source(const char *path, const char *opt, bool keep, bool debug, int prog_argc,
+               char **prog_argv) {
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp) tmp = "/tmp";
     char *dir = str_fmt("%s/tandem-XXXXXX", tmp);
@@ -671,8 +673,14 @@ int run_source(const char *path, const char *opt, bool keep, bool debug) {
     char *binary = str_fmt("%s/prog", dir);
     int status = build(path, binary, opt, keep, debug);
     if (status == 0) {
-        char *argv[] = {binary, NULL};
-        status = run(argv);
+        // The program's arguments are its own from the first one on, and the
+        // binary takes argv[0], exactly as it would when run by hand.
+        char **child = calloc((size_t)prog_argc + 2, sizeof(char *));
+        if (!child) fatal_error("out of memory");
+        child[0] = binary;
+        for (int i = 0; i < prog_argc; i++) child[i + 1] = prog_argv[i];
+        status = run(child);
+        free(child);
     }
     // Remove the binary and anything it left next to it.
     unlink(binary);

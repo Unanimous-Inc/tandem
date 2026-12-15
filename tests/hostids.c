@@ -39,7 +39,7 @@ static int is_sentinel(const char *name) {
 // number and its row in the same commit. Deleting a row and its macro together
 // leaves every remaining check happy — there is no row left to assert against —
 // so the count is the only thing that notices the list got shorter.
-#define HOST_TAG_COUNT 24
+#define HOST_TAG_COUNT 28
 
 // Tags are named HOST_*, and two of them sharing a number is the bug this
 // whole file exists for. The list is small and ordered, so the O(n^2) walk the

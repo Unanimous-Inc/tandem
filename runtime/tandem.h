@@ -6,7 +6,7 @@
 //   immediate top 16 bits 0x7FF9, low 48 bits: 0 false, 1 true, 2 null,
 //             3 undefined, 16 Math, 17 JSON, 18 Promise, 19 Date,
 //             20 terminal, 21 base64, 22 crypto, 23 memory, 24 net, 25 http,
-//             26 ws, 27 h2, 28 fs, 29 os
+//             26 ws, 27 h2, 28 fs, 29 os, 30 gzip, 47 zlib
 //   pointer   top 16 bits 0x7FFA, low 48 bits: heap address
 //
 // Tandem functions use one calling convention:
@@ -54,9 +54,9 @@ typedef uint64_t Value;
 // numbers below are asserted against these macros and walked for duplicates by
 // tests/hostids.c.
 //
-// Taken: 16-30, 32-36, 39-43. Free: 19 (was Date, retired when Date became a
-// class), 31, 37, 38, 44-63. A new object takes a number from the free list and
-// adds its row here in the same commit.
+// Taken: 16-30, 32-36, 39-43, 45, 47. Free: 19 (was Date, retired when Date
+// became a class), 31, 37, 38, 44, 46, 48-63. A new object takes a number from
+// the free list and adds its row here in the same commit.
 #define TANDEM_HOST_TAG_LIST(X) \
     X(HOST_MATH, 16) \
     X(HOST_JSON, 17) \
@@ -81,7 +81,11 @@ typedef uint64_t Value;
     X(HOST_STDOUT, 40) \
     X(HOST_STDERR, 41) \
     X(HOST_DNS, 42) \
-    X(HOST_LOG, 43)
+    X(HOST_LOG, 43) \
+    X(HOST_UNICODE, 45) \
+    X(HOST_SQLITE, 46) \
+    X(HOST_ZLIB, 47) \
+    X(HOST_STREAM, 48)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -112,6 +116,8 @@ typedef uint64_t Value;
 #define HOST_LOG      (TAG_IMM | 43ULL)
 #define HOST_UNICODE  (TAG_IMM | 45ULL)
 #define HOST_SQLITE   (TAG_IMM | 46ULL)
+#define HOST_ZLIB     (TAG_IMM | 47ULL)
+#define HOST_STREAM   (TAG_IMM | 48ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -557,6 +563,26 @@ bool tandem_gzip_inflate(const unsigned char *in, size_t len,
 bool tandem_gzip_deflate(const unsigned char *in, size_t len,
                          unsigned char **out, size_t *out_len);
 
+// Raw DEFLATE (RFC 1951), with no header and no checksum, and the zlib
+// container (RFC 1950) around the same stream. `level` is 0 (stored blocks) to
+// 9 (longest hash-chain search); 6 is what the gzip container uses. Every
+// function returns false on a bad level or a malformed input and leaves *out
+// untouched.
+bool tandem_deflate_raw(const unsigned char *in, size_t len, int level,
+                        unsigned char **out, size_t *out_len);
+bool tandem_inflate_raw(const unsigned char *in, size_t len,
+                        unsigned char **out, size_t *out_len);
+bool tandem_zlib_deflate(const unsigned char *in, size_t len, int level,
+                         unsigned char **out, size_t *out_len);
+// The zlib header and Adler-32 trailer are verified, so a corrupt body fails.
+bool tandem_zlib_inflate(const unsigned char *in, size_t len,
+                         unsigned char **out, size_t *out_len);
+
+// stream: chunked I/O over a file descriptor (runtime/stream.c). A handle is a
+// small positive number the caller passes back to read, write, flush or close.
+Value tandem_stream_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                           Value a3, Value a4, Value a5);
+
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -776,6 +802,8 @@ _Static_assert(M_OS_MIN == 300, "M_OS_MIN moved");
 _Static_assert(M_OS_MAX == 499, "M_OS_MAX moved");
 _Static_assert(M_GZIP_COMPRESS == 500, "M_GZIP_COMPRESS moved");
 _Static_assert(M_GZIP_MAX == 519, "M_GZIP_MAX moved");
+_Static_assert(M_ZLIB_DEFLATE == 1150, "M_ZLIB_DEFLATE moved");
+_Static_assert(M_STREAM_READER == 1160, "M_STREAM_READER moved");
 
 // A range of the method table's own for additions that would otherwise
 // renumber every id after them and every range bound with them.
@@ -806,6 +834,8 @@ static inline bool method_is_host(int id) {
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
            (id >= M_GZIP_MIN && id <= M_GZIP_MAX) ||
+           (id >= M_ZLIB_MIN && id <= M_ZLIB_MAX) ||
+           (id >= M_STREAM_MIN && id <= M_STREAM_MAX) ||
 
            (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
            (id >= M_DNS_MIN && id <= M_DNS_MAX) ||
@@ -891,6 +921,9 @@ enum {
 bool tandem_wait_fd(int fd, int events);
 bool tandem_wait_fd_ms(int fd, int events, double timeout_ms);
 Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
+// The `dns` host object (runtime/net.c): names to addresses and back.
+Value tandem_dns_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
 Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                          Value a3, Value a4, Value a5);
@@ -1074,10 +1107,13 @@ extern Value tandem_exception_value;
 // Generated code stores the span at every statement and the file at every
 // function entry, so a panic or an uncaught exception can name the statement
 // that raised it.
-// The assert trace: one frame per function in flight, pushed by generated
-// code in programs that call assert.
-void tandem_frame_push(const char *name);
-void tandem_frame_pop(void);
+typedef struct Frame Frame;
+
+// The shadow stack: one frame per function in flight, pushed by generated
+// code. The frame lives in the function's own stack slot and the chain hangs
+// off the running coroutine, so a suspended coroutine keeps its own frames.
+void tandem_frame_push(Frame *f, const char *name);
+void tandem_frame_pop(Frame *f);
 size_t tandem_frame_trace(char *buf, size_t cap);
 
 extern int tandem_here_line;
@@ -1125,6 +1161,7 @@ struct Coro {
     Promise *next_promise; // an async generator's pending next() promise
     Coro *resumer;
     Coro *next;
+    Frame *frame_top; // the innermost frame this coroutine is inside
 };
 
 extern Coro *tandem_current_coro;

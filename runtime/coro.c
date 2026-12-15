@@ -895,6 +895,7 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
 
     c->stack = stack_alloc(stack_size);
     c->stack_size = stack_size;
+    c->frame_top = NULL;
 
     // Initial frame: six saved registers and a return address that lands in
     // coro_entry. The top is placed at 8 mod 16 so the entry sees the same

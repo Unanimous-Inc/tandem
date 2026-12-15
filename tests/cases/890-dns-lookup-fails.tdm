@@ -1,0 +1,4 @@
+//! expect: dns.lookup: EAI_NONAME
+// A name that cannot resolve is an error naming the resolver's code, not an
+// empty array that reads like "no addresses".
+dns.lookup("no-such-host.invalid");

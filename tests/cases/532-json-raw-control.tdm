@@ -1,0 +1,84 @@
+// json: a control character inside a string has to be escaped.
+//
+// RFC 8259 gives the control characters U+0000 to U+001F no raw form inside a
+// string; they must be written as an escape. `JSON.parse` took a raw one, so a
+// document that no other parser will read was accepted, and the string it
+// produced carried a newline the writer of the document could not have written.
+// JavaScript rejects it too: `JSON.parse('"a\nb"')` throws
+// `SyntaxError: Bad control character in string literal in JSON at position 3`.
+//
+// Outside a string those same characters are whitespace between tokens and stay
+// legal, which is what the second half of this case pins.
+//
+//   //! stdout: json-raw-control ok
+
+fn bad(text: string): string {
+  try {
+    JSON.parse(text);
+  } catch (e) {
+    return String(e);
+  }
+  return "no error";
+}
+
+const bs = String.fromCharCode(92);
+const nl = String.fromCharCode(10);
+const tab = String.fromCharCode(9);
+const cr = String.fromCharCode(13);
+const vt = String.fromCharCode(11);
+
+// --- rejected inside a string ---------------------------------------------
+
+assert(
+  bad("[\"a" + nl + "b\"]").indexOf("a control character in a string must be escaped") >= 0,
+  "a raw newline: " + bad("[\"a" + nl + "b\"]")
+);
+// The failure points at the character, not at the start of the string.
+assert(
+  bad("[\"a" + nl + "b\"]").endsWith("at line 1, column 4 (offset 3)"),
+  "and it names where: " + bad("[\"a" + nl + "b\"]")
+);
+assert(bad("[\"a" + tab + "b\"]").indexOf("must be escaped") >= 0, "a raw tab");
+assert(bad("[\"a" + cr + "b\"]").indexOf("must be escaped") >= 0, "a raw carriage return");
+assert(bad("[\"a" + vt + "b\"]").indexOf("must be escaped") >= 0, "a raw vertical tab");
+
+// The same rule for a key, and for a string at the top level of a document.
+assert(
+  bad("{\"a" + tab + "\":1}").indexOf("must be escaped") >= 0,
+  "a key"
+);
+assert(bad("\"a" + nl + "b\"").indexOf("must be escaped") >= 0, "a top-level string");
+assert(bad("\"" + String.fromCharCode(1) + "\"").indexOf("must be escaped") >= 0, "U+0001");
+
+// A failure on the second line names the second line, with the column counted
+// from the start of it.
+const two = "[\"ok\"," + nl + "\"a" + nl + "b\"]";
+assert(bad(two).indexOf("must be escaped") >= 0, "on a later line");
+assert(bad(two).endsWith("at line 2, column 3 (offset 9)"), "and it names that line: " + bad(two));
+
+// --- still legal -----------------------------------------------------------
+
+// The escaped forms are the way to write those characters, and they work.
+assert(
+  JSON.parse("[\"a" + bs + "nb\"]")[0] === "a\nb",
+  "an escaped newline"
+);
+assert(JSON.parse("[\"a" + bs + "tb\"]")[0] === "a\tb", "an escaped tab");
+assert(JSON.parse("[\"a" + bs + "u0009b\"]")[0] === "a\tb", "an escaped tab by code point");
+const withNul = JSON.parse("\"a" + bs + "u0000b\"") as string;
+assert(withNul.length === 3, "an escaped NUL is kept");
+
+// Between tokens, the whitespace controls are still whitespace.
+assert(
+  JSON.parse("[" + nl + "1," + tab + "2" + cr + nl + "]").length === 2,
+  "whitespace between tokens"
+);
+assert(JSON.parse(" 1" + nl) === 1, "whitespace around a value");
+
+// A plain ASCII string with nothing to escape is untouched.
+assert(
+  JSON.parse("\"abc\"") === "abc",
+  "a plain string"
+);
+
+println("json-raw-control ok");
