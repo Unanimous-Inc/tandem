@@ -1,0 +1,5 @@
+//! stdout: ^ok$
+// The positive twin: a function whose return matches the declared one, so the
+// check above is about the mismatch and not about the declaration itself.
+const show: (n: number) => string = (n: number): string => String(n);
+println("ok");
