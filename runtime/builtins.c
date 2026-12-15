@@ -1169,7 +1169,13 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return out;
         }
         case M_ARR_FILL: {
-            for (long i = 0; i < len; i++) arr->data[i] = a0;
+            // fill(value, start, end): both ends take slice-style indices and
+            // clamp, so a negative start counts from the end and a start past
+            // the end writes nothing.
+            long start = argc >= 2 ? clamp_index(arg_number(a1, 0), len) : 0;
+            long end =
+                argc >= 3 ? clamp_index(arg_number(a2, (double)len), len) : len;
+            for (long i = start; i < end; i++) arr->data[i] = a0;
             return self;
         }
         case M_ARR_FLATMAP: {

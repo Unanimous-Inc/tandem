@@ -62,11 +62,24 @@ Starts `cmd` with `args` and returns the child's pid as its handle. The program
 keeps running: the child's stdout and stderr are captured into pipes the
 runtime holds, its stdin is `/dev/null`, and nothing blocks until `wait`.
 
-`options` carries one key:
+`options` carries two keys:
 
 | Option | Meaning |
 |---|---|
 | `cwd` | The child's working directory. |
+| `env` | The child's complete environment, as an object. It *replaces* the inherited one, so `{}` gives the child an empty environment; `undefined` values drop the variable and numbers are stringified. |
+
+The program is looked up on the `PATH` in the environment the child was given,
+which is Node's rule: `process.spawn("tool", [], { env: { PATH: "/opt/bin" } })`
+finds `/opt/bin/tool` even when this process has no such directory on its own
+`PATH`. An `env` that is not an object raises
+`Type error: process.spawn env expects an object`.
+
+```tandem
+const pid = process.spawn("git", ["rev-parse", "HEAD"], {
+  env: { PATH: "/usr/bin:/bin", GIT_TERMINAL_PROMPT: "0" },
+});
+```
 
 A program that cannot be started — a missing file, no execute permission —
 raises at `spawn` with Node's message for the same failure, after the failed
@@ -113,7 +126,9 @@ if (r.code === 1) println("no matches");
 The `os` shapes remain for the cases they cover better: `os.spawnSync` when
 there is nothing to do while the child runs, `os.spawn`/`os.exec` (promises, on
 the worker pool) when the wait should be an `await`, and `os.execFileSync` when
-a program must run without a shell.
+a program must run without a shell. `os.spawn`'s `env` replaces the environment
+too, but it resolves a bare program against *this* process's `PATH`, where
+`process.spawn` resolves it against the child's.
 
 ## Signals
 

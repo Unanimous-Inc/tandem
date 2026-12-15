@@ -1,0 +1,58 @@
+// `process.spawn` takes Node's `env` option: the child's complete environment,
+// which replaces the inherited one. The reference answers below are what
+// `spawnSync` prints for the same four cases.
+const dir = fs.mkdtemp("/tmp/tandem-spawn-env-");
+
+// A variable named in `env` reaches the child.
+const named = process.spawn("sh", ["-c", "printf %s \"$PROBE_VAR\""],
+                            { env: { PROBE_VAR: "yes" } });
+assert(process.wait(named).stdout === "yes");
+
+// The environment is replaced, not extended: a child given `{}` sees nothing,
+// and one given a single key sees exactly that key.
+const empty = process.spawn("env", [], { env: {} });
+assert(process.wait(empty).stdout === "");
+const one = process.spawn("env", [], { env: { ONE: "1" } });
+assert(process.wait(one).stdout === "ONE=1\n");
+
+// Node's value rules: an undefined value drops the variable, and a number is
+// stringified rather than sent as the word "undefined".
+const dropped = process.spawn("sh", ["-c", "printf %s \"${GONE-unset}\""],
+                              { env: { GONE: undefined } });
+assert(process.wait(dropped).stdout === "unset");
+const numeric = process.spawn("sh", ["-c", "printf %s \"$N\""], { env: { N: 42 } });
+assert(process.wait(numeric).stdout === "42");
+
+// A bare program is found on the PATH the child was given, not the parent's.
+fs.writeFile(dir + "/probetool", "#!/bin/sh\nprintf found\n", 0o755);
+fs.chmod(dir + "/probetool", 0o755);
+const viaPath = process.spawn("probetool", [], { env: { PATH: dir } });
+assert(process.wait(viaPath).stdout === "found");
+
+// The positive twin of that: with no `env` the child inherits the parent's,
+// so the same binary is not on the PATH this process has.
+let notFound = "";
+try {
+  process.spawn("probetool", []);
+} catch (e) {
+  notFound = String(e);
+}
+assert(notFound === "Error: spawn probetool ENOENT");
+
+// `env` and `cwd` work together.
+const both = process.spawn("sh", ["-c", "printf %s \"$WHERE-$(pwd)\""],
+                           { cwd: dir, env: { WHERE: "set" } });
+const r = process.wait(both);
+assert(r.stdout === "set-" + dir);
+
+// And an `env` that is not an object is the error path, not a silent ignore.
+let bad = "";
+try {
+  process.spawn("true", [], { env: 5 });
+} catch (e) {
+  bad = String(e);
+}
+assert(bad === "Type error: process.spawn env expects an object");
+
+fs.rm(dir, { recursive: true, force: true });
+println("spawn env ok");
