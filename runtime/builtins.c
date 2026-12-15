@@ -1389,16 +1389,23 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
     }
     if (o->tag == T_OBJMAP) {
         ObjMap *m = (ObjMap *)o;
+        uint32_t *order = m->len ? (uint32_t *)malloc((size_t)m->len *
+                                                      sizeof(uint32_t))
+                                 : NULL;
+        uint32_t n = order ? tandem_objmap_order(m, order) : 0;
         json_buf(out, len, cap, "{", 1);
-        for (uint32_t i = 0; i < m->len; i++) {
-            if (i) json_buf(out, len, cap, ",", 1);
+        for (uint32_t j = 0; j < m->len; j++) {
+            uint32_t i = j < n ? order[j] : j;
+            if (j) json_buf(out, len, cap, ",", 1);
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             json_escape_str(out, len, cap, m->keys[i], strlen(m->keys[i]));
             json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
             json_write(m->vals[i], out, len, cap, ok, indent, depth + 1);
-            if (!*ok) return;
+            if (!*ok) break;
         }
+        free(order);
+        if (!*ok) return;
         if (m->len) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
@@ -1700,7 +1707,12 @@ static Value object_enumerate(Value v, int mode) {
     Value out = tandem_array_new(8);
     if (is_objmap(v)) {
         ObjMap *o = (ObjMap *)to_ptr(v);
-        for (uint32_t i = 0; i < o->len; i++) {
+        uint32_t *order = o->len ? (uint32_t *)malloc((size_t)o->len *
+                                                      sizeof(uint32_t))
+                                 : NULL;
+        uint32_t n = order ? tandem_objmap_order(o, order) : 0;
+        for (uint32_t j = 0; j < o->len; j++) {
+            uint32_t i = j < n ? order[j] : j;
             Value k = tandem_str_new(o->keys[i], strlen(o->keys[i]));
             if (mode == 0) tandem_array_push(out, k);
             else if (mode == 1) tandem_array_push(out, o->vals[i]);
@@ -1711,6 +1723,7 @@ static Value object_enumerate(Value v, int mode) {
                 tandem_array_push(out, pair);
             }
         }
+        free(order);
     } else if (is_inst(v)) {
         Inst *inst = as_inst(v);
         Class *c = as_class(inst->klass);

@@ -37,18 +37,20 @@ here. Within a suite, take the next free number at the end; do not renumber.
 
 ## The documented case count
 
-`tests/cases` holds one `.tdm` file per case, and the total is written in five
-places across README.md and MANIFESTO.md, inside markers a machine rewrites:
+`tests/cases` holds one `.tdm` file per case, and the total is written in one
+place -- the evidence bullet in MANIFESTO.md -- inside a marker a machine
+rewrites:
 
 ```
-<!--case-count-->415<!--/case-count-->
+<!--case-count-->420<!--/case-count-->
 ```
 
-`./tests/tooling.sh --check-case-count` compares every marker with the tree and
-fails when they disagree, on any branch; `--write-case-count` rewrites the
-markers from the tree and changes nothing else. No prose carries the number, so
-there is nothing to hand-edit and nothing outside a marker that can drift, and
-the check fails if the number of markers itself changes.
+`./tests/tooling.sh --check-case-count` compares the marker with the tree and
+fails when it disagrees, on any branch; `--write-case-count` rewrites it from
+the tree and changes nothing else. It used to be five places across README.md
+and MANIFESTO.md, and copies of a directory listing drifted from each other as
+well as from the tree after every second case-adding merge. One place can only
+drift from the tree, and the writer closes that.
 
 The check cannot see a merge. Two pull requests can each be consistent with
 their own tree and disagree once both land, because the second one's count was

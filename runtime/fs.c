@@ -1021,8 +1021,13 @@ static void write_file_value(const char *path, Value data, Value opts,
 
 // ---- directories ---------------------------------------------------------
 
-static int mkdir_one(const char *part, mode_t mode) {
-    if (mkdir(part, mode) == 0) return 0;
+// `created` says which half of "no error" happened: the directory was made, or
+// it was already there and is a directory.
+static int mkdir_one(const char *part, mode_t mode, bool *created) {
+    if (mkdir(part, mode) == 0) {
+        if (created) *created = true;
+        return 0;
+    }
     if (errno == EEXIST) {
         struct stat st;
         if (stat(part, &st) == 0 && S_ISDIR(st.st_mode)) return 0;
@@ -1031,7 +1036,11 @@ static int mkdir_one(const char *part, mode_t mode) {
     return errno;
 }
 
-static void mkdir_p(const char *path, mode_t mode) {
+// Recursive creation answers the first directory the call actually made, as
+// Node does, or NULL when every part of the path already existed. The answer is
+// a plain C string because this runs on the worker pool too, where a Tandem
+// value cannot be built; the caller converts and frees it.
+static char *mkdir_p(const char *path, mode_t mode) {
     size_t len = strlen(path);
     char *copy = (char *)malloc(len + 1);
     if (!copy) fs_fail("mkdir", path, ENOMEM);
@@ -1041,16 +1050,41 @@ static void mkdir_p(const char *path, mode_t mode) {
     while (len > 1 && copy[len - 1] == '/') copy[--len] = 0;
 
     int err = 0;
-    for (char *p = copy + 1; *p; p++) {
+    char *first = NULL;
+    for (char *p = copy + 1; *p && !err; p++) {
         if (*p != '/') continue;
         *p = 0;
-        err = mkdir_one(copy, mode);
+        bool made = false;
+        err = mkdir_one(copy, mode, &made);
+        if (!err && made && !first) {
+            first = (char *)malloc(strlen(copy) + 1);
+            if (!first) {
+                *p = '/';
+                free(copy);
+                fs_fail("mkdir", path, ENOMEM);
+            }
+            strcpy(first, copy);
+        }
         *p = '/';
-        if (err) break;
     }
-    if (!err) err = mkdir_one(copy, mode);
+    if (!err) {
+        bool made = false;
+        err = mkdir_one(copy, mode, &made);
+        if (!err && made && !first) {
+            first = (char *)malloc(strlen(copy) + 1);
+            if (!first) {
+                free(copy);
+                fs_fail("mkdir", path, ENOMEM);
+            }
+            strcpy(first, copy);
+        }
+    }
     free(copy);
-    if (err) fs_fail("mkdir", path, err);
+    if (err) {
+        free(first);
+        fs_fail("mkdir", path, err);
+    }
+    return first;
 }
 
 // How a directory listing is asked for: bare names, an object per entry, or
@@ -2100,7 +2134,7 @@ static void fs_job_run(void *arg) {
             break;
         }
         case M_FS_MKDIR_ASYNC:
-            if (j->flag) mkdir_p(j->path, j->mode);
+            if (j->flag) free(mkdir_p(j->path, j->mode));
             else if (mkdir(j->path, j->mode) != 0) fs_fail("mkdir", j->path, errno);
             break;
         case M_FS_MKDTEMP_ASYNC: {
@@ -2684,9 +2718,14 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
                 mode = arg_mode(opt_get(opts, "mode"), "fs.mkdir mode", 0777);
             else if (is_num(opts))
                 mode = arg_mode(opts, "fs.mkdir mode", 0777);
-            if (recursive)
-                mkdir_p(path, mode);
-            else if (mkdir(path, mode) != 0)
+            if (recursive) {
+                char *first = mkdir_p(path, mode);
+                if (!first) return V_UNDEF;
+                Value out = str_value(first, strlen(first));
+                free(first);
+                return out;
+            }
+            if (mkdir(path, mode) != 0)
                 fs_fail("mkdir", path, errno);
             return V_UNDEF;
         }
