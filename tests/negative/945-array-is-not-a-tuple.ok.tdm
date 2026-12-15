@@ -1,0 +1,4 @@
+//! stdout: ^2$
+const t: [number, number] = [1, 2];
+const a: number[] = t;
+println(a.length);
