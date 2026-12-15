@@ -2,7 +2,8 @@
 # Tooling tests: the commands that are not "compile a program".
 #
 #   ./tests/tooling.sh            every check
-#   ./tests/tooling.sh fmt        only the groups whose name contains "fmt"
+#   ./tests/tooling.sh fmt        only the groups whose name contains "fmt";
+#                                 a name that matches no group is an error
 #
 #   ./tests/tooling.sh --check-case-count   print the documented case counts
 #   ./tests/tooling.sh --write-case-count   rewrite them from the tree
@@ -55,6 +56,23 @@ wanted() {
         *) return 1 ;;
     esac
 }
+
+# The group names, read from this file so the list cannot go stale: every group
+# is an `if wanted NAME; then` block below.
+known_groups() {
+    sed -n 's/^if wanted \([a-z0-9-]*\); then$/\1/p' "$0" | sort -u
+}
+
+# A filter that matches no group would run no checks, and the tally would say
+# "0/0 passed", which reads exactly like a pass. Someone will eventually believe
+# a gate ran because of it, so an unrecognised name fails here, before anything
+# runs, and prints no tally at all.
+if [ -n "$filter" ] && ! known_groups | grep -qF -- "$filter"; then
+    printf 'tests/tooling.sh: no check group matches "%s"\n' "$filter" >&2
+    printf 'known groups: %s\n' "$(known_groups | tr '\n' ' ' | sed 's/ $//')" >&2
+    printf 'run ./tests/tooling.sh with no argument for every check\n' >&2
+    exit 2
+fi
 
 # ---------------------------------------------------------------- case count
 #

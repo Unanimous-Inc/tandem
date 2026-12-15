@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include "tandem.h"
 #include "unicode_tables.h"
+#include "numfmt.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -775,11 +776,7 @@ static size_t format_double_len(double d, char *buf, size_t cap) {
         snprintf(buf, cap, "%.0f", d);
         return strlen(buf);
     }
-    for (int prec = 15; prec <= 17; prec++) {
-        snprintf(buf, cap, "%.*g", prec, d);
-        if (strtod(buf, NULL) == d) return strlen(buf);
-    }
-    return strlen(buf);
+    return tandem_numfmt(d, buf, cap);
 }
 
 void tandem_format_double(double d, char *buf, size_t cap) {
