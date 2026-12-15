@@ -45,6 +45,12 @@ measurable amount of work. All three languages get the same N in a given row.
 
 `tandem/Python` below 1.0 means Tandem is faster.
 
+**The eleven Levenshtein rows are not current numbers.** They are the pre-fix
+measurement, kept as the record of why the string-indexing work was worth doing:
+taken on 14 Dec before #45, #47 and #50 landed hours later. Read them as history.
+The re-measured rows are in "Why Tandem loses on Levenshtein" below, and the
+current ratios are 3.3x to 12.8x C rather than 36x to 5,336x.
+
 How these ratios were taken, and how far to trust them: the table above is
 `benchmarks/bench.sh` on this tree's compiler, `cc -O2` for C, and the fastest
 of seven runs, which keeps a scheduling hiccup out of a row but says nothing
@@ -79,12 +85,16 @@ inner loop touches a string per iteration or allocates per element.**
   54.2 ms. One node per element is a chain of correlated allocations the
   collector handles well, unlike a million independent strings.
 
-- `levenshtein-batch` is 2.79x Python: the row DP itself is not the problem.
-- At 8 and 32 characters Tandem beats Python (0.35x and 0.29x on the rows
-  implementation) because Python's per-call overhead dominates there. The
-  crossover is around 32 characters.
-- At 2048 characters Tandem is 17.9x (matrix) and 26.0x (rows) slower than
-  Python, and about 2,000x and 5,300x slower than C.
+- `levenshtein-batch` is 0.05x Python — Tandem is 20x faster — and 7.0x C: the
+  row DP itself was never the problem.
+- At 8 and 32 characters Tandem beats Python by 20x and 17x on the rows
+  implementation (0.05x and 0.06x). There is no crossover left to find: after
+  #45 and #47 Tandem is ahead of Python at every size in the suite, and the
+  Python side of those old rows was dominated by pre-fix string indexing.
+- At 2048 characters Tandem is 0.07x (matrix) and 0.05x (rows) Python — 14x and
+  20x faster — and 12.8x and 8.9x slower than C. That last ratio is the
+  instruction-level gap that remains once the algorithm is the same in both:
+  about 20 ns per DP cell against C's 1.2 ns.
 
 The constructor check is worth a note on method. The profile put `tandem_is` at
 19% of `bintree`'s samples, and removing it bought 38% of the wall time; the same
@@ -141,6 +151,38 @@ rescanning, and 48e3cd0 (#50) caches the code-point count. The Levenshtein rows
 and the ns/cell table above are the *pre-fix* measurement and are kept as the
 record of why the work was worth doing; the collection rows below were
 re-measured afterwards.
+
+Re-measured on 16 December on the same box, `benchmarks/bench-suite.sh --only
+levenshtein`, three repetitions (five for the batch row), minimum reported, load
+10.8 to 12.7 recorded beside each row in the CSV. The C column here against the
+one above is the check on conditions, and it holds for nine of the eleven rows
+(within 16%); the matrix 512 and matrix 2048 rows differ by 27% and 39% C
+against C, which is this box's noise floor at load 12 and the reason the
+Tandem-to-C ratio in each row matters more than the absolute figure:
+
+| workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python |
+|---|---|---|---|---|---|---|
+| levenshtein-matrix | 8 x4000 | 4.57 ms | 0.393 ms | 60.3 ms | 11.6x | 0.08x |
+| levenshtein-matrix | 32 x300 | 3.78 ms | 0.348 ms | 54.8 ms | 10.9x | 0.07x |
+| levenshtein-matrix | 128 x20 | 4.17 ms | 0.465 ms | 52.8 ms | 8.97x | 0.08x |
+| levenshtein-matrix | 512 | 2.92 ms | 0.886 ms | 82.8 ms | 3.30x | 0.04x |
+| levenshtein-matrix | 2048 | 84.3 ms | 6.57 ms | 1.16 s | 12.8x | 0.07x |
+| levenshtein-rows | 8 x4000 | 2.61 ms | 0.419 ms | 49.2 ms | 6.24x | 0.05x |
+| levenshtein-rows | 32 x300 | 2.94 ms | 0.372 ms | 50.4 ms | 7.91x | 0.06x |
+| levenshtein-rows | 128 x20 | 2.67 ms | 0.375 ms | 50.6 ms | 7.13x | 0.05x |
+| levenshtein-rows | 512 | 2.15 ms | 0.307 ms | 50.3 ms | 7.01x | 0.04x |
+| levenshtein-rows | 2048 | 48.4 ms | 5.43 ms | 949.5 ms | 8.91x | 0.05x |
+| levenshtein-batch | 32 pairs x128 | 4.10 ms | 0.584 ms | 83.1 ms | 7.03x | 0.05x |
+
+Cost per DP cell, from that run: Tandem 20 to 26 ns at every length from 8 to
+2048 against C's 1.2 ns. Flat, which is what the fix was for; the remaining gap
+is per-instruction (boxed doubles, bounds tests, arithmetic the optimiser cannot
+fold), not algorithmic. A second run on the same box at load 2.3 to 4.4 agreed
+within 10% on every Tandem row. The O(n) per cell that the pre-fix table shows
+is gone: `s[i]` no longer walks the string, and `a[i-1] === b[j-1]` on two ASCII
+strings is one byte load and an integer compare emitted inline, so the DP never
+calls the runtime at all — instrumented over a 2048-character run, the
+`tandem_str_char_eq` and `cp_to_byte` counters read zero.
 
 ## The collection cliff: a string walk that looked like a threshold
 
@@ -313,3 +355,7 @@ different states.
   box the workload took 3.06 s of process time at 20,000 elements, 20.9 s at
   50,000 and more than 60 s at 60,000 — the figures this table used to report as
   "did not complete".
+- The eleven `levenshtein` rows are the same kind of figure and have *not* been
+  replaced: they are the pre-fix measurement of a quadratic the runtime no
+  longer has, and they are kept as the record of why the fix was worth making.
+  Their current numbers are in "Why Tandem loses on Levenshtein".
