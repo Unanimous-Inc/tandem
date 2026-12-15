@@ -1,0 +1,36 @@
+//! expect: Type error: parameter 'n' of 'constructor' expects Node but got Other
+// A constructor's annotated parameters are checked at the site that builds the
+// object, where the argument types are known. A construction through a callee
+// the checker cannot resolve (`new cls(v)` on an `any`) has no such site, so a
+// program that contains one keeps every constructor's own parameter check --
+// and it is what refuses the wrong object here.
+class Node {
+  tag: string;
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+}
+
+class Other {
+  tag: string;
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+}
+
+class Holder {
+  n: Node;
+  constructor(n: Node) {
+    this.n = n;
+  }
+}
+
+fn throughAny(cls: any, v: any): any {
+  return new cls(v);
+}
+
+const ok = new Holder(new Node("a"));
+assert(ok.n.tag === "a", "the typed site still builds " + ok.n.tag);
+
+// No check at this site: the callee is a value, not a class name.
+throughAny(Holder, new Other("b"));

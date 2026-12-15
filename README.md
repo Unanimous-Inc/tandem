@@ -63,7 +63,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 411 cases, then the tooling checks
+make test        # 414 cases, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -620,12 +620,6 @@ lookup in the collector -- how often an address inside a block had to be
 resolved, and how many words the block index was read to do it. Those two are
 populated only under `TANDEM_GC_STRESS=1`; outside it they read zero, which
 means *not measured*, never *no interior pointers*.
-
-`roots` and `rootScans` report the root registrations start-up made: the static
-slot ranges the collector marks (`roots`, including the program's own globals)
-and the scan functions it calls for things like the coroutine stacks
-(`rootScans`). They are the counts that would double if start-up ever ran twice
-without the roots it registered in between being thrown away.
 
 For explicit control there is a manual memory API:
 
