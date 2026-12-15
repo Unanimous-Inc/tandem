@@ -1056,9 +1056,6 @@ typedef struct {
     IntVec classIds;
     IntVec ifaceIds;
     bool hasThrow;
-    // The program calls `assert` somewhere, so every function keeps a frame
-    // for the path an assertion failure reports. Programs that never assert
-    // pay nothing.
 } Analyzed;
 
 void analyze(Program *prog, Analyzed *out);

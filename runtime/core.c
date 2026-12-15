@@ -1521,7 +1521,12 @@ void tandem_frame_push(Frame *f, const char *name) {
 
 void tandem_frame_pop(Frame *f) {
     Frame **head = frame_head();
-    *head = f->prev;
+    // Anchored: a pop that is not the head would truncate a chain that is not
+    // its own -- silently, since the next trace would simply be shorter. Every
+    // path generated today is balanced, so this can only fire if a frame
+    // outlives the coroutine that pushed it.
+    assert(*head == f);
+    if (*head == f) *head = f->prev;
 }
 
 // "\n  at name (file:line:col)" for every function in flight, innermost
