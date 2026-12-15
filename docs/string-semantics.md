@@ -10,6 +10,28 @@ methods count **code points**; `byteLength()`, `codePoints()`, `codePointAt(i)`
 and `graphemes()` expose the byte/code-point/grapheme views
 (`runtime/core.c`).
 
+## Converting a value to a string
+
+`String(v)`, an interpolation, `"x" + v`, the join an array does over its
+elements, and a message built by concatenating into an `Error` all go through
+one conversion (`tandem_str_from_value` in `runtime/core.c`), so they cannot
+disagree with each other.
+
+A value that carries a `toString` answers for itself: a class method, or a
+function-valued `toString` property on a plain object. The rule is:
+
+- The method is used, and a string result is the conversion.
+- A result that is not a string is converted again, the way JavaScript coerces
+  a `toString` result. `{ toString: () => 42 }` prints `42`.
+- No `toString` is not an error: the value keeps its representation, the form
+  it prints as in the REPL and as a field inside another value.
+- A `toString` that comes back to the value it is converting stops at the
+  cycle and prints `[Circular]` instead of looping.
+
+`print`/`println` are not part of this: they are the inspection printer and
+show the representation, so `println(obj)` displays the object's fields even
+when the object has a `toString`.
+
 ## Costs
 
 - `s.length` is O(1) for an ASCII string and O(bytes) otherwise.

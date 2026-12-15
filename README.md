@@ -409,7 +409,9 @@ line`);
 Backtick strings interpolate `${ … }` (any expression, nested templates
 included), keep newlines, and understand the same escapes as ordinary
 strings, plus `` \` `` and `\$`: `\n`, `\t`, `\r`, `\0`, `\e`, `\xNN`,
-`\uNNNN`, `\u{NNNNNN}` and `\\`.
+`\uNNNN`, `\u{NNNNNN}` and `\\`. An interpolated value converts to text the
+same way `String(v)` and `"x" + v` do, including an object's own `toString`;
+`docs/string-semantics.md` states the rule.
 
 ### Coroutines
 
