@@ -32,6 +32,7 @@ test: bin/tandem
 	./tests/run.sh
 	./tests/tooling.sh
 	./tests/guard-tests.sh
+	./tests/gc-tests.sh
 
 # The tooling checks on their own: fmt, lint, check, repl, pkg.
 test-tools: bin/tandem
@@ -45,6 +46,11 @@ test-pool:
 # alternate stack on a worker thread, neither reachable from a Tandem case.
 test-guard:
 	./tests/guard-tests.sh
+
+# The collector's pointer test: an interior pointer retains its block, and a
+# pointer into a freed block does not resurrect it.
+test-gc:
+	./tests/gc-tests.sh
 
 test-pool-tsan:
 	TSAN=1 ./tests/pool-tests.sh
@@ -60,4 +66,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-pool test-pool-tsan test-guard examples bench clean
+.PHONY: all test test-tools test-pool test-pool-tsan test-guard test-gc examples bench clean

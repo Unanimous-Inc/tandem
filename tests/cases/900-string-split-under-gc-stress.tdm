@@ -1,0 +1,46 @@
+//! env: TANDEM_GC_STRESS=1
+//! stdout: ok
+//
+// A large string split while its own pushes allocate, read back with a direct
+// index. Under GC stress every push collects, so a collection lands inside the
+// split loop; the loop's only live reference to the source string is a pointer
+// into its payload (s->data), and a collector that accepts only payload-start
+// addresses treats that as no reference at all and sweeps the source out from
+// under the loop. The split then stops finding separators partway and returns a
+// short array, which the direct index reports as a garbage length (issue #73;
+// the fix is the interior-pointer rule in runtime/core.c block_of).
+//
+// The class and the join are what make it reliable: they allocate enough
+// between the join and the split for the collection to land inside the loop.
+// The iteration below is the shape that always passed and must keep passing.
+
+class Box {
+  n: number;
+  constructor(n: number) { this.n = n; }
+  toString(): string {
+    let pad = "";
+    for (let i = 0; i < 3; i++) pad = pad + "x";
+    return String(this.n) + pad;
+  }
+}
+
+const items: Box[] = [];
+for (let i = 0; i < 5000; i++) items.push(new Box(i));
+
+const text = String(items);
+const parts = text.split(",");
+
+let ok = parts.length === 5000;
+if (parts[0] !== "0xxx") ok = false;
+if (parts[1] !== "1xxx") ok = false;
+// The reported symptom: a direct index into an array that lost its tail. On the
+// unfixed collector this is a range panic at length 513.
+if (parts[2500] !== "2500xxx") ok = false;
+if (parts[4999] !== "4999xxx") ok = false;
+
+let wrong = 0;
+for (let i = 0; i < parts.length; i++) {
+  if (parts[i] !== String(i) + "xxx") wrong += 1;
+}
+
+println(ok && wrong === 0 ? "ok" : "bad len=" + String(parts.length) + " wrong=" + String(wrong));
