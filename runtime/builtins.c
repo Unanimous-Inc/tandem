@@ -55,6 +55,45 @@ static Value substr(Str *s, long start, long end) {
     return tandem_str_new(s->data + start, (size_t)(end - start));
 }
 
+// ---- trimming ------------------------------------------------------------
+// JavaScript trims its WhiteSpace and LineTerminator code points. C's isspace()
+// covers the ASCII half only, which left U+00A0 and the Unicode space
+// separators in place, so a string that looks empty still was not.
+static bool trim_space(uint32_t cp) {
+    switch (cp) {
+        case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x20:
+        case 0xA0: case 0x1680: case 0x2028: case 0x2029: case 0x202F:
+        case 0x205F: case 0x3000: case 0xFEFF:
+            return true;
+        default:
+            return cp >= 0x2000 && cp <= 0x200A;
+    }
+}
+
+static long trim_start(Str *s) {
+    size_t i = 0;
+    while (i < s->len) {
+        size_t next = i;
+        uint32_t cp = tandem_utf8_next(s->data, s->len, &next);
+        if (!trim_space(cp)) break;
+        i = next;
+    }
+    return (long)i;
+}
+
+// The end of the text from `from`, with trailing spaces removed: the end of the
+// last non-space code point, so a multi-byte space is cut at its own start.
+static long trim_end(Str *s, long from) {
+    size_t i = (size_t)from, end = (size_t)from;
+    while (i < s->len) {
+        size_t next = i;
+        uint32_t cp = tandem_utf8_next(s->data, s->len, &next);
+        if (!trim_space(cp)) end = next;
+        i = next;
+    }
+    return (long)end;
+}
+
 // ---- code-point helpers for the string methods ---------------------------
 // Strings are UTF-8; positions in the string methods count code points. These
 // delegate to the runtime's two lookups so that a method and a subscript agree
@@ -474,10 +513,11 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_str_new(buf, at);
         }
         case M_STR_TRIM: {
-            long start = 0, end = len;
-            while (start < end && isspace((unsigned char)s->data[start])) start++;
-            while (end > start && isspace((unsigned char)s->data[end - 1])) end--;
-            return substr(s, start, end);
+            // JavaScript trims WhiteSpace and LineTerminator, which is not the
+            // C set: it includes U+00A0 and the Unicode space separators, so a
+            // form value that looks empty to a reader is empty here too.
+            long start = trim_start(s);
+            return substr(s, start, trim_end(s, start));
         }
         case M_STR_SLICE: {
             long cplen = (long)cp_length(s);
@@ -686,14 +726,10 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_str_new(buf, total);
         }
         case M_STR_TRIMSTART: {
-            long start = 0;
-            while (start < len && isspace((unsigned char)s->data[start])) start++;
-            return substr(s, start, len);
+            return substr(s, trim_start(s), len);
         }
         case M_STR_TRIMEND: {
-            long end = len;
-            while (end > 0 && isspace((unsigned char)s->data[end - 1])) end--;
-            return substr(s, 0, end);
+            return substr(s, 0, trim_end(s, 0));
         }
         case M_STR_LASTINDEXOF: {
             Value needle = tandem_str_from_value(a0);
