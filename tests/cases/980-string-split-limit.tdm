@@ -1,0 +1,35 @@
+// String.prototype.split honours its limit argument.
+//
+// The second argument was ignored, so a caller that asked for the first two
+// fields got every field: "a-b-c".split("-", 2) answered a,b,c where node
+// answers a,b. The limit is ToUint32, so a negative count wraps to the full
+// 32-bit range and a fraction truncates. Expected values are node's.
+
+// ---- a limit keeps the leading pieces ----
+assert("a-b-c".split("-", 2).join(",") === "a,b");
+assert("a-b-c".split("-", 1).join(",") === "a");
+assert("a,b,c,d".split(",", 3).join(",") === "a,b,c");
+assert("aaa".split("a", 3).join("|") === "||");
+
+// ---- a limit of zero yields nothing ----
+assert("a-b-c".split("-", 0).length === 0);
+assert("abc".split(undefined, 0).length === 0);
+assert("".split("-", 2).length === 1); // one empty piece, not zero
+
+// ---- ToUint32, not a plain clamp ----
+assert("a-b-c".split("-", -1).join(",") === "a,b,c"); // wraps to 2^32-1
+assert("a-b-c".split("-", 2.9).join(",") === "a,b"); // truncates
+assert("a-b".split("-", 10).join(",") === "a,b"); // past the end is harmless
+
+// ---- the empty separator takes the same limit ----
+assert("abc".split("", 2).join(",") === "a,b");
+assert("abc".split("", 1).join(",") === "a");
+
+// ---- a missing separator takes it too ----
+assert("abc".split(undefined, 2).join(",") === "abc");
+
+// Positive twin: no limit still returns every piece.
+assert("a-b-c".split("-").join(",") === "a,b,c");
+assert("abc".split("").join(",") === "a,b,c");
+
+println("string split limit ok");

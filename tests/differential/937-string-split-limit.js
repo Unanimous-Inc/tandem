@@ -1,0 +1,13 @@
+console.log("two=" + "a-b-c".split("-", 2).join(","));
+console.log("one=" + "a-b-c".split("-", 1).join(","));
+console.log("three=" + "a,b,c,d".split(",", 3).join(","));
+console.log("zero=" + "a-b-c".split("-", 0).length);
+console.log("neg=" + "a-b-c".split("-", -1).join(","));
+console.log("frac=" + "a-b-c".split("-", 2.9).join(","));
+console.log("past=" + "a-b".split("-", 10).join(","));
+console.log("emptysep=" + "abc".split("", 2).join(","));
+console.log("emptysep1=" + "abc".split("", 1).join(","));
+console.log("nosep=" + "abc".split(undefined, 2).join(","));
+console.log("nosep0=" + "abc".split(undefined, 0).length);
+console.log("unlimited=" + "a-b-c".split("-").join(","));
+console.log("emptystr=" + "".split("-", 2).length);

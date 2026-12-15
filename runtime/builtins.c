@@ -32,6 +32,16 @@ static double arg_number(Value v, double dflt) {
     return dflt;
 }
 
+// split's limit is ToUint32 of its argument: a negative count wraps to the
+// full 32-bit range rather than to zero, and a fraction truncates.
+static uint64_t split_limit_arg(Value v) {
+    double d = tandem_to_number(v, "split limit", 0, 0);
+    if (!isfinite(d) || d == 0) return 0;
+    double m = fmod(trunc(d), 4294967296.0);
+    if (m < 0) m += 4294967296.0;
+    return (uint64_t)m;
+}
+
 // JS substring-style clamping: a negative or NaN index means zero.
 static long clamp_end_index(double d, long len) {
     if (d != d) return 0;
@@ -580,7 +590,14 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX)
                 return tandem_regex_method(M_REGEX_SPLIT, a0, argc, self, a1,
                                            V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+            // The limit is ToUint32, like every other JavaScript limit: a
+            // negative value wraps to the full 32-bit range rather than to
+            // zero, and a fraction truncates.
+            uint64_t limit = 0xFFFFFFFFULL;
+            if (argc >= 2 && a1 != V_UNDEF) limit = split_limit_arg(a1);
             Value out = tandem_array_new(8);
+            Arr *o = as_arr(out);
+            if (limit == 0) return out;
             if (argc < 1 || a0 == V_UNDEF) {
                 tandem_array_push(out, self);
                 return out;
@@ -589,7 +606,7 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Str *n = as_str(sep);
             if (n->len == 0) {
                 size_t i = 0;
-                while (i < s->len) {
+                while (i < s->len && o->len < limit) {
                     size_t start = i;
                     tandem_utf8_next(s->data, s->len, &i);
                     tandem_array_push(out, tandem_str_new(s->data + start, i - start));
@@ -597,7 +614,7 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return out;
             }
             long start = 0;
-            for (;;) {
+            while (o->len < limit) {
                 const char *hit = tandem_find_bytes(s->data + start,
                                                     (size_t)(len - start), n->data,
                                                     n->len);
@@ -606,7 +623,7 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 tandem_array_push(out, substr(s, start, at));
                 start = at + (long)n->len;
             }
-            tandem_array_push(out, substr(s, start, len));
+            if (o->len < limit) tandem_array_push(out, substr(s, start, len));
             return out;
         }
         case M_STR_CHARAT: {
