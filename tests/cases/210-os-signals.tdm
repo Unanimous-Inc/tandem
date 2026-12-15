@@ -1,4 +1,10 @@
 // Signal dispositions, masks and event-loop delivered handlers.
+//
+// The signal mask is inherited from the process that launched this one, and a
+// raise on a blocked signal is pending rather than delivered (docs/os.md), so
+// the case starts from a mask it chose instead of testing its launcher: some
+// supervisors block the USR signals in their children.
+os.sigprocmask("unblock", [os.SIGUSR1]);
 os.signal(os.SIGUSR2, "ignore");
 assert(os.signal(os.SIGUSR2, "default") === 1);
 assert(os.signal(os.SIGUSR2, "ignore") === 0);
@@ -26,6 +32,28 @@ while (got === 0 && waited < 2000) {
   waited += 5;
 }
 assert(got === os.SIGUSR1);
+os.offSignal(os.SIGUSR1);
+
+// A raise with the signal blocked is pending, not delivered: no handler runs,
+// `pendingSignals` reports it, and lifting the mask delivers it. The block
+// below pins the same thing for a signal without a handler; this one also pins
+// that the handler runs afterwards.
+let blocked = 0;
+os.onSignal(os.SIGUSR1, (sig: number): void => {
+  blocked = sig;
+});
+os.sigprocmask("block", [os.SIGUSR1]);
+os.raise(os.SIGUSR1);
+await delay(10);
+assert(blocked === 0, "the handler ran while the signal was blocked");
+assert(os.pendingSignals().includes(os.SIGUSR1), "a blocked raise is pending");
+os.sigprocmask("unblock", [os.SIGUSR1]);
+let waitedBlocked = 0;
+while (blocked === 0 && waitedBlocked < 2000) {
+  await delay(5);
+  waitedBlocked += 5;
+}
+assert(blocked === os.SIGUSR1, "delivered once the mask was lifted");
 os.offSignal(os.SIGUSR1);
 
 // A blocked signal stays pending until the mask is lifted.
