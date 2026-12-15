@@ -97,7 +97,7 @@ The `stat` object has `dev`, `ino`, `mode`, `nlink`, `uid`, `gid`, `rdev`,
 
 | Call | Returns | Notes |
 |---|---|---|
-| `fs.mkdir(path, options?)` | `undefined` | `options` is `recursive` (boolean), a mode number, or `{ recursive, mode }`. Recursive creation makes parents and accepts an existing directory; otherwise an existing path is an error. |
+| `fs.mkdir(path, options?)` | `string` or `undefined` | `options` is `recursive` (boolean), a mode number, or `{ recursive, mode }`. Recursive creation makes parents and accepts an existing directory; otherwise an existing path is an error. With `recursive` the call answers the first directory it created, or `undefined` when the whole path was already there, as Node does. |
 | `fs.mkdtemp(prefix)` | `string` | Appends six random characters to `prefix` and creates the directory. |
 | `fs.readdir(pathOrFd, options?)` | `string[]` or object[] | `options` is `withFileTypes` (boolean) or `{ withFileTypes }`. Entries are `{ name, type, isFile, isDirectory, isSymbolicLink }`; `.` and `..` are omitted. Given a directory descriptor it reads from the descriptor's current offset. |
 | `fs.opendir(path)` | `number` | Opens a directory as a descriptor (`O_DIRECTORY`); use `fs.readdir(fd)`, `fs.fstat(fd)` and `fs.close(fd)`.
