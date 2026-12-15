@@ -63,6 +63,11 @@ enum {
     HOST_ARRAY = 34,
     HOST_PATH = 35,
     HOST_URL = 36,
+
+    HOST_PROCESS = 39,
+    HOST_STDOUT = 40,
+    HOST_STDERR = 41,
+    HOST_DNS = 42,
     HOST_LOG = 43,
     HOST_UNICODE = 45,
 };

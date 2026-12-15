@@ -68,6 +68,13 @@ typedef uint64_t Value;
 #define HOST_ARRAY    (TAG_IMM | 34ULL)
 #define HOST_PATH     (TAG_IMM | 35ULL)
 #define HOST_URL      (TAG_IMM | 36ULL)
+
+// The program's own namespace, and its two standard output streams, which
+// carry a write method of their own.
+#define HOST_PROCESS  (TAG_IMM | 39ULL)
+#define HOST_STDOUT   (TAG_IMM | 40ULL)
+#define HOST_STDERR   (TAG_IMM | 41ULL)
+#define HOST_DNS      (TAG_IMM | 42ULL)
 #define HOST_LOG      (TAG_IMM | 43ULL)
 #define HOST_UNICODE  (TAG_IMM | 45ULL)
 
@@ -737,6 +744,9 @@ static inline bool method_is_host(int id) {
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||
            (id >= M_GZIP_MIN && id <= M_GZIP_MAX) ||
+
+           (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
+           (id >= M_DNS_MIN && id <= M_DNS_MAX) ||
            (id >= M_LOG_MIN && id <= M_LOG_MAX) ||
            (id >= M_UNICODE_MIN && id <= M_UNICODE_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
@@ -825,6 +835,17 @@ Value tandem_fs_prop(const char *name);
 Value tandem_os_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);
 Value tandem_os_prop(const char *name);
+// Signal names and the os.constants.signals map, so `process` reports the same
+// names `os` accepts.
+const char *tandem_os_signal_name(int sig);
+Value tandem_os_signal_constants(void);
+// The `process` host object (runtime/process.c): the program's arguments and
+// status, its streams, and the children it starts.
+Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5);
+Value tandem_process_prop(const char *name);
+Value tandem_process_stream_prop(Value self, const char *name);
+
 
 // path: the POSIX path namespace. Each returns a malloc'd string the caller
 // frees after copying it into a Value.

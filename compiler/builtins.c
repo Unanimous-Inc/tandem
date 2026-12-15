@@ -16,6 +16,13 @@ RET_CONST(ret_boolean, T_boolean)
 RET_CONST(ret_undefined, T_undefined)
 RET_CONST(ret_unknown, T_unknown)
 RET_CONST(ret_object, T_object)
+static Ty *ret_number_undefined(Ty *self, Ty **args, int nargs) {
+    (void)self;
+    (void)args;
+    (void)nargs;
+    Ty *options[2] = {T_number, T_undefined};
+    return ty_union(options, 2);
+}
 static Ty *ret_string_array(Ty *self, Ty **args, int nargs) {
     (void)self;
     (void)args;
@@ -397,6 +404,31 @@ static const MethodInfo BASE64_METHODS[] = {
 static const MethodInfo GZIP_METHODS[] = {
     {"compress", M_GZIP_COMPRESS, FAM_HOST, ret_string, false},
     {"decompress", M_GZIP_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+static const MethodInfo PROCESS_METHODS[] = {
+    {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
+    {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
+    {"chdir", M_PROCESS_CHDIR, FAM_HOST, ret_undefined, false},
+    {"kill", M_PROCESS_KILL, FAM_HOST, ret_boolean, false},
+    {"spawn", M_PROCESS_SPAWN, FAM_HOST, ret_number, false},
+    {"wait", M_PROCESS_WAIT, FAM_HOST, ret_object, false},
+    {"exec", M_PROCESS_EXEC, FAM_HOST, ret_object, false},
+    {"signalName", M_PROCESS_SIGNAL_NAME, FAM_HOST, ret_string_or_undefined, false},
+    {"signalNumber", M_PROCESS_SIGNAL_NUMBER, FAM_HOST, ret_number_undefined, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// process.stdout and process.stderr are one method each; they are registered
+// so a typed program sees them, and the runtime answers them on the same tags.
+static const MethodInfo STDOUT_METHODS[] = {
+    {"write", M_PROCESS_STDOUT_WRITE, FAM_HOST, ret_number, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+static const MethodInfo STDERR_METHODS[] = {
+    {"write", M_PROCESS_STDERR_WRITE, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -807,6 +839,31 @@ static const MethodInfo OS_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// The program's own view of itself. Everything here is the same reading as its
+// `os` twin; stdout and stderr are the two objects that carry `write`.
+static const PropInfo PROCESS_PROPS[] = {
+    {"pid", prop_number},
+    {"ppid", prop_number},
+    {"argv", prop_string_array},
+    {"argv0", prop_string},
+    {"execPath", prop_string},
+    {"execArgv", prop_string_array},
+    {"platform", prop_string},
+    {"arch", prop_string},
+    {"env", prop_object},
+    {"release", prop_string},
+    {"version", prop_string},
+    {"versions", prop_object},
+    {"title", prop_string},
+    {"exitCode", prop_number},
+    {"signals", prop_object},
+    {"stdout", prop_object},
+    {"stderr", prop_object},
+    {"devNull", prop_string},
+    {"EOL", prop_string},
+    {NULL, NULL},
+};
+
 static const PropInfo OS_PROPS[] = {
     {"pid", prop_number},
     {"ppid", prop_number},
@@ -869,6 +926,7 @@ static const HostInfo HOSTS[] = {
     {"path", HOST_PATH, PATH_METHODS, NULL, false},
     {"url", HOST_URL, URL_METHODS, NULL, false},
     {"os", HOST_OS, OS_METHODS, OS_PROPS, false},
+    {"process", HOST_PROCESS, PROCESS_METHODS, PROCESS_PROPS, false},
     {"Object", HOST_OBJECT, OBJECT_METHODS, NULL, false},
     {"Array", HOST_ARRAY, ARRAY_STATIC_METHODS, NULL, false},
     {"env", HOST_ENV, ENV_METHODS, NULL, true},
@@ -883,8 +941,10 @@ static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
-    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS, URL_METHODS, OS_METHODS,
-    OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, LOG_METHODS, UNICODE_METHODS, NULL,
+    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
+    URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
+    STDERR_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS,
+    UNICODE_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {

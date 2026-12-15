@@ -2048,6 +2048,22 @@ static const MethodName gzip_methods[] = {
     {"compress", M_GZIP_COMPRESS}, {"decompress", M_GZIP_DECOMPRESS}, {NULL, 0},
 };
 
+static const MethodName process_methods[] = {
+    {"exit", M_PROCESS_EXIT}, {"cwd", M_PROCESS_CWD},
+    {"chdir", M_PROCESS_CHDIR}, {"kill", M_PROCESS_KILL},
+    {"spawn", M_PROCESS_SPAWN}, {"wait", M_PROCESS_WAIT},
+    {"exec", M_PROCESS_EXEC}, {"signalName", M_PROCESS_SIGNAL_NAME},
+    {"signalNumber", M_PROCESS_SIGNAL_NUMBER}, {NULL, 0},
+};
+
+static const MethodName stdout_methods[] = {
+    {"write", M_PROCESS_STDOUT_WRITE}, {NULL, 0},
+};
+
+static const MethodName stderr_methods[] = {
+    {"write", M_PROCESS_STDERR_WRITE}, {NULL, 0},
+};
+
 static const MethodName crypto_methods[] = {
     {"md5", M_CRYPTO_MD5}, {"sha1", M_CRYPTO_SHA1}, {"sha256", M_CRYPTO_SHA256},
     {"sha512", M_CRYPTO_SHA512}, {"hash", M_CRYPTO_HASH}, {"hmac", M_CRYPTO_HMAC},
@@ -2318,6 +2334,9 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_PATH) return lookup(path_methods, name);
     if (recv == HOST_URL) return lookup(url_methods, name);
     if (recv == HOST_OS) return lookup(os_methods, name);
+    if (recv == HOST_PROCESS) return lookup(process_methods, name);
+    if (recv == HOST_STDOUT) return lookup(stdout_methods, name);
+    if (recv == HOST_STDERR) return lookup(stderr_methods, name);
     if (recv == HOST_OBJECT) return lookup(object_methods, name);
     if (recv == HOST_ARRAY) return lookup(array_static_methods, name);
     if (recv == HOST_ENV) return lookup(env_methods, name);
@@ -2358,6 +2377,9 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
         if (strcmp(name, "sep") == 0) return tandem_str_new("/", 1);
         if (strcmp(name, "delimiter") == 0) return tandem_str_new(":", 1);
     }
+    if (obj == HOST_PROCESS) return tandem_process_prop(name);
+    if (obj == HOST_STDOUT || obj == HOST_STDERR)
+        return tandem_process_stream_prop(obj, name);
     if (obj == HOST_MATH) {
         double c;
         if (math_constant(name, &c)) return from_double(c);

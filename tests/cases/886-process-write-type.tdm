@@ -1,0 +1,3 @@
+//! expect: process.stdout.write expects a string
+// A stream write is not a coercion: anything but a string is an error.
+(process.stdout as any).write(42);

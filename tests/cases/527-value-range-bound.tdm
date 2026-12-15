@@ -1,0 +1,97 @@
+// A loop bound held in a name is the same fact as a bound written `a.length`,
+// and the bounds-elision proof should accept it:
+//
+//   const n = a.length;
+//   for (let i = 0; i < n; i++) total += a[i];   // no bounds test needed
+//
+// The proof is only worth having if it is refused everywhere it does not hold,
+// so every shape below that could go wrong is here beside the ones that work.
+//
+//   //! stdout: value-range ok
+
+// The plain shape, at module level.
+const a = [1, 2, 3, 4, 5];
+const n = a.length;
+let sum = 0;
+for (let i = 0; i < n; i++) {
+  sum += a[i];
+}
+assert(sum === 15, "module-level bound");
+
+// The same shape inside a function, where the name is a local.
+fn total(xs: number[]): number {
+  const m = xs.length;
+  let s = 0;
+  for (let i = 0; i < m; i++) {
+    s += xs[i];
+  }
+  return s;
+}
+assert(total([1, 2, 3]) === 6, "function-local bound");
+assert(total([]) === 0, "an empty array gives an empty loop");
+
+// An offset below the index still has to clear zero: i starts at 1, so i - 1
+// is never negative.
+const b = [10, 20, 30, 40];
+const k = b.length;
+let shifted = 0;
+for (let i = 1; i < k; i++) {
+  shifted += b[i - 1];
+}
+assert(shifted === 60, "a shifted read under the same bound");
+
+// Two arrays, two names, one nested loop: each proof has to be its own.
+const rows = [1, 2, 3];
+const cols = [10, 20];
+const rn = rows.length;
+const cn = cols.length;
+let grid = 0;
+for (let i = 0; i < rn; i++) {
+  for (let j = 0; j < cn; j++) {
+    grid += rows[i] * cols[j];
+  }
+}
+assert(grid === 180, "nested proofs");
+
+// The name is reassigned inside the loop, so the proof must be dropped -- and
+// the loop must still compute the right answer, just with checks.
+const c = [1, 2, 3, 4];
+let m = c.length;
+let checked = 0;
+for (let i = 0; i < m; i++) {
+  checked += c[i];
+  m = c.length;
+}
+assert(checked === 10, "a bound that is written inside the loop");
+
+// An array that is written through in the body keeps its checks, and its
+// length is still the truth.
+const d = [0, 0, 0, 0];
+const dn = d.length;
+for (let i = 0; i < dn; i++) {
+  d[i] = i * i;
+}
+assert(d[3] === 9, "writing through the array");
+
+// Strings of text rather than numbers, to show the proof is not about numeric
+// arrays.
+const words = ["a", "bb", "ccc"];
+const wn = words.length;
+let chars = 0;
+for (let i = 0; i < wn; i++) {
+  chars += words[i].length;
+}
+assert(chars === 6, "an array of strings");
+
+// The array is grown before the loop: the name still holds the old length, so
+// the loop runs over the prefix and every read is inside it.
+const e = [1, 2];
+const en = e.length;
+e.push(3);
+let prefix = 0;
+for (let i = 0; i < en; i++) {
+  prefix += e[i];
+}
+assert(prefix === 3, "a bound taken before the array grew");
+
+println("value-range ok");

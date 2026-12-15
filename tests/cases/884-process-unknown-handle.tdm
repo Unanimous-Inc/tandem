@@ -1,0 +1,3 @@
+//! expect: process.wait: no child with pid 2147483646
+// Waiting on a pid this process never started is an error, not a hang.
+process.wait(2147483646);

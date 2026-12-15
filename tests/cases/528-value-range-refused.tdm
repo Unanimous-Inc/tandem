@@ -1,0 +1,18 @@
+//! expect: array index .* is out of bounds
+// The bound is a name, and the array shrank after the name was given its value.
+// The proof must be refused -- the read at index 2 of a two-element array is a
+// range error, not a stale slot.
+//
+// If the elision were applied here, this program would read past the end and
+// print a number instead of failing, so the case fails on a wrong answer rather
+// than on a crash: the expected range error is the proof that no elision
+// happened.
+const a = [1, 2, 3, 4];
+const n = a.length;
+a.pop();
+a.pop();
+let s = 0;
+for (let i = 0; i < n; i++) {
+  s += a[i];
+}
+println("read past the end: " + s);

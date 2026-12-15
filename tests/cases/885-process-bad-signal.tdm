@@ -1,0 +1,2 @@
+//! expect: process.kill signal: unknown signal 'SIGBOGUS'
+process.kill(os.pid, "SIGBOGUS");

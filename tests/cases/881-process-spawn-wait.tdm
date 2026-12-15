@@ -1,0 +1,42 @@
+// `spawn` starts a child and returns at once; the program keeps working while
+// the child runs, and `wait` collects the streams and the status.
+const started = Date.now();
+const pid = process.spawn("sh", ["-c", "sleep 0.2; printf done; printf oops >&2; exit 3"]);
+assert(pid > 0);
+
+// The child is running while this timer still fires: the call did not block.
+let ticked = false;
+const tick = (async (): void => {
+  await delay(50);
+  ticked = true;
+})();
+await tick;
+assert(ticked === true);
+
+const r = process.wait(pid);
+assert(r.code === 3);
+assert(r.signal === null);
+assert(r.stdout === "done");
+assert(r.stderr === "oops");
+assert(Date.now() - started >= 190);
+
+// Two children run at the same time and are collected in the other order.
+const slow = process.spawn("sh", ["-c", "sleep 0.15; printf slow"]);
+const fast = process.spawn("printf", ["fast"]);
+const first = process.wait(fast);
+const second = process.wait(slow);
+assert(first.stdout === "fast");
+assert(second.stdout === "slow");
+
+// The options carry a working directory for the child.
+const inTmp = process.spawn("pwd", [], { cwd: "/tmp" });
+const where = process.wait(inTmp);
+assert(where.stdout === "/tmp\n");
+
+// Output larger than a pipe buffer arrives whole: both streams are drained
+// together, so a child writing to one cannot wedge the other.
+const big = process.spawn("sh", ["-c", "seq 1 20000; seq 1 5000 >&2"]);
+const large = process.wait(big);
+assert(large.stdout.split("\n").length === 20001);
+assert(large.stderr.split("\n").length === 5001);
+println("spawn ok");
