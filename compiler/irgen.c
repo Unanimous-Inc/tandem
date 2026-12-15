@@ -4148,14 +4148,16 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             if (sym->kind == SYM_HOST) {
                 if (strcmp(sym->hostName, "argv") == 0 ||
                     strcmp(sym->hostName, "Map") == 0 ||
-                    strcmp(sym->hostName, "Set") == 0) {
+                    strcmp(sym->hostName, "Set") == 0 ||
+                    strcmp(sym->hostName, "URLSearchParams") == 0) {
                     // These are real runtime values in globals, not immediates:
-                    // argv is filled in by main, Map and Set are classes made
-                    // at start-up.
+                    // argv is filled in by main, Map, Set and URLSearchParams
+                    // are classes made at start-up.
                     const char *global =
                         strcmp(sym->hostName, "argv") == 0 ? "@tandem_argv_value"
                         : strcmp(sym->hostName, "Map") == 0 ? "@tandem_Map_class"
-                                                           : "@tandem_Set_class";
+                        : strcmp(sym->hostName, "Set") == 0 ? "@tandem_Set_class"
+                                                           : "@tandem_Params_class";
                     add_external_global_once(g, global);
                     char *v = tmp(f);
                     emit(f, "%s = load i64, ptr %s, align 8", v, global);

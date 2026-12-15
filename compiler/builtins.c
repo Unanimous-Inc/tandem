@@ -858,6 +858,7 @@ static const HostInfo HOSTS[] = {
     {"argv", -1, NULL, NULL, false},
     {"Map", -1, NULL, NULL, true},
     {"Set", -1, NULL, NULL, true},
+    {"URLSearchParams", -1, NULL, NULL, true},
     {NULL, 0, NULL, NULL, false},
 };
 

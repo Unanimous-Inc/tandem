@@ -292,7 +292,7 @@ static void declare_builtins(Resolver *R, Scope *root) {
                                              "crypto",
                                              "memory", "log", "net", "http", "ws",
                                              "h2", "fs", "os", "path", "url", "Object", "Array",
-                                             "env", "argv", "Map", "Set", NULL};
+                                             "env", "argv", "Map", "Set", "URLSearchParams", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
         Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
         s->hostName = arena_strdup(HOST_NAMES[i]);
@@ -3902,7 +3902,8 @@ static Node *analyze_new(Analyzer *A, Node *e) {
     if (callee->kind == N_NAME && callee->as.name.sym &&
         callee->as.name.sym->kind == SYM_HOST) {
         const char *host = callee->as.name.sym->hostName;
-        if (strcmp(host, "Map") == 0 || strcmp(host, "Set") == 0) {
+        if (strcmp(host, "Map") == 0 || strcmp(host, "Set") == 0 ||
+            strcmp(host, "URLSearchParams") == 0) {
             reject_named_args(&e->as.newExpr.args, e->line, e->col);
             e->t = T_object;
             return e;
@@ -4604,7 +4605,8 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             bool builtin_class =
                 cls_sym && cls_sym->kind == SYM_HOST &&
                 (strcmp(cls_sym->hostName, "Map") == 0 ||
-                 strcmp(cls_sym->hostName, "Set") == 0);
+                 strcmp(cls_sym->hostName, "Set") == 0 ||
+                 strcmp(cls_sym->hostName, "URLSearchParams") == 0);
             if (!cls_sym || (cls_sym->kind != SYM_CLASS && !builtin_class))
                 compile_error(e->line, e->col,
                               "'instanceof' expects a class on the right-hand side");
