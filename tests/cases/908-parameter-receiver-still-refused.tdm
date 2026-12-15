@@ -1,0 +1,13 @@
+//! expect: 's' expects string but got number
+class C {
+  m(): number {
+    return 1;
+  }
+}
+
+fn g(c: C) {
+  const s: string = c.m();
+  println(s);
+}
+
+g(new C());

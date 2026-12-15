@@ -2484,8 +2484,17 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
         Node *init = analyze_expr(A, st->as.decl.init);
         if (init->kind == N_FN) init->as.fnExpr.fn->boundSym = sym;
         char *what = str_fmt("'%s'", sym->name);
-        if (!st->as.decl.enumTable)
-            init = check(A, init, st->as.decl.ann, what, st->line, st->col);
+        if (!st->as.decl.enumTable) {
+            Node *checked = check(A, init, st->as.decl.ann, what, st->line, st->col);
+            // Checking an expression whose type is still `unknown` decides
+            // nothing, and the node it returns has its type settled: on the
+            // next pass the check is not run again, so an assignment like
+            // `const s: string = c.m()` -- where `c` gains its type later in
+            // the pass -- stayed silently accepted. Keep the plain expression
+            // instead, and let the pass that knows the receiver's type check it
+            // for real.
+            if (!init->t || init->t->k != TY_UNKNOWN) init = checked;
+        }
         st->as.decl.init = init;
         vec_push(sym->writes, init->t ? init->t : T_unknown);
         if (!sym->seedTy && init->t) sym->seedTy = init->t;
