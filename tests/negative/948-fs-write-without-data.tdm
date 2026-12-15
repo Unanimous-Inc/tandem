@@ -1,0 +1,7 @@
+//! expect: 'writeFileSync' expects at least 2 arguments but got 1
+//! names: 'writeFileSync' expects at least 2 arguments but got 1
+//! line: 6
+// A write with a path and no payload: the runtime refuses it, and a truncated
+// or empty file is the kind of mistake worth refusing before it runs.
+fs.writeFileSync("/tmp/tc-fs-948.txt");
+println("ok");
