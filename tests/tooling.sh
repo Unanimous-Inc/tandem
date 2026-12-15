@@ -110,13 +110,16 @@ case_count() {
     ( cd "$root" && ls tests/cases/*.tdm 2>/dev/null | wc -l | tr -d ' ' )
 }
 
-# The markers, and how many of them the documents are expected to hold. Two
-# documents, five places: the count is quoted once in README and four times in
-# MANIFESTO. This number is asserted by the case-count group, so a marker that
-# disappears takes a check with it instead of shrinking the check silently.
+# The markers, and how many of them the documents are expected to hold. One
+# place: the evidence bullet in MANIFESTO. It used to be five, across README and
+# MANIFESTO, and six copies of a directory listing drifted from each other as
+# well as from the tree after every second case-adding merge; a claim worth
+# stating once is worth stating once. This number is asserted by the case-count
+# group, so a marker that disappears takes a check with it instead of shrinking
+# the check silently.
 #
-#     <!--case-count-->415<!--/case-count-->
-case_count_markers_expected() { echo 5; }
+#     <!--case-count-->420<!--/case-count-->
+case_count_markers_expected() { echo 1; }
 
 # case_count_places: one "doc:line:value" per marker, in file order. A line may
 # hold more than one marker; either way the value is what sits between the two
@@ -1179,6 +1182,40 @@ if wanted case-count; then
         else
             ok "case-count ($cases cases)"
         fi
+    fi
+fi
+
+# ---------------------------------------------------- case-number uniqueness
+#
+# A case is identified by its suite and its number -- `cases/952`, never the
+# filename alone -- so two files sharing a number make every later reference to
+# that case ambiguous while the filenames stay distinct and nothing fails. The
+# count check cannot see it: two files are still two programs. It happened three
+# times in one night (twice at 952, once at 953) before anyone noticed, so the
+# numbers get a check of their own.
+#
+# On a collision the message names every file in the group and prints the next
+# free number, because the person who hits this needs that number immediately
+# and working it out by hand is what cost the round trips this check prevents.
+if wanted case-numbers; then
+    case_numbers=$(ls "$root"/tests/cases/*.tdm 2>/dev/null | sed 's|.*/||' |
+                   sed -n 's/^\([0-9][0-9]*\)-.*/\1/p' | sort)
+    duplicates=$(printf '%s\n' "$case_numbers" | uniq -d)
+    if [ -n "$duplicates" ]; then
+        msg=""
+        while IFS= read -r n; do
+            [ -n "$n" ] || continue
+            count=$(printf '%s\n' "$case_numbers" | grep -cx "$n")
+            names=$(ls "$root"/tests/cases/"$n"-*.tdm 2>/dev/null | sed 's|.*/||' |
+                    tr '\n' ' ')
+            [ -n "$msg" ] && msg="$msg; "
+            msg="$msg$n names $count cases (${names% })"
+        done <<<"$duplicates"
+        highest=$(printf '%s\n' "$case_numbers" | sort -n | tail -1)
+        free=$(printf '%03d' $((10#$highest + 1)))
+        bad case-numbers "$msg. Next free number: $free"
+    else
+        ok "case-numbers ($(printf '%s\n' "$case_numbers" | grep -c .) distinct)"
     fi
 fi
 

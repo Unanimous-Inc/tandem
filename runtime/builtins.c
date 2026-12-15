@@ -65,6 +65,45 @@ static Value substr(Str *s, long start, long end) {
     return tandem_str_new(s->data + start, (size_t)(end - start));
 }
 
+// ---- trimming ------------------------------------------------------------
+// JavaScript trims its WhiteSpace and LineTerminator code points. C's isspace()
+// covers the ASCII half only, which left U+00A0 and the Unicode space
+// separators in place, so a string that looks empty still was not.
+static bool trim_space(uint32_t cp) {
+    switch (cp) {
+        case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x20:
+        case 0xA0: case 0x1680: case 0x2028: case 0x2029: case 0x202F:
+        case 0x205F: case 0x3000: case 0xFEFF:
+            return true;
+        default:
+            return cp >= 0x2000 && cp <= 0x200A;
+    }
+}
+
+static long trim_start(Str *s) {
+    size_t i = 0;
+    while (i < s->len) {
+        size_t next = i;
+        uint32_t cp = tandem_utf8_next(s->data, s->len, &next);
+        if (!trim_space(cp)) break;
+        i = next;
+    }
+    return (long)i;
+}
+
+// The end of the text from `from`, with trailing spaces removed: the end of the
+// last non-space code point, so a multi-byte space is cut at its own start.
+static long trim_end(Str *s, long from) {
+    size_t i = (size_t)from, end = (size_t)from;
+    while (i < s->len) {
+        size_t next = i;
+        uint32_t cp = tandem_utf8_next(s->data, s->len, &next);
+        if (!trim_space(cp)) end = next;
+        i = next;
+    }
+    return (long)end;
+}
+
 // ---- code-point helpers for the string methods ---------------------------
 // Strings are UTF-8; positions in the string methods count code points. These
 // delegate to the runtime's two lookups so that a method and a subscript agree
@@ -484,10 +523,11 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_str_new(buf, at);
         }
         case M_STR_TRIM: {
-            long start = 0, end = len;
-            while (start < end && isspace((unsigned char)s->data[start])) start++;
-            while (end > start && isspace((unsigned char)s->data[end - 1])) end--;
-            return substr(s, start, end);
+            // JavaScript trims WhiteSpace and LineTerminator, which is not the
+            // C set: it includes U+00A0 and the Unicode space separators, so a
+            // form value that looks empty to a reader is empty here too.
+            long start = trim_start(s);
+            return substr(s, start, trim_end(s, start));
         }
         case M_STR_SLICE: {
             long cplen = (long)cp_length(s);
@@ -703,14 +743,10 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_str_new(buf, total);
         }
         case M_STR_TRIMSTART: {
-            long start = 0;
-            while (start < len && isspace((unsigned char)s->data[start])) start++;
-            return substr(s, start, len);
+            return substr(s, trim_start(s), len);
         }
         case M_STR_TRIMEND: {
-            long end = len;
-            while (end > 0 && isspace((unsigned char)s->data[end - 1])) end--;
-            return substr(s, 0, end);
+            return substr(s, 0, trim_end(s, 0));
         }
         case M_STR_LASTINDEXOF: {
             Value needle = tandem_str_from_value(a0);
@@ -1370,16 +1406,23 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
     }
     if (o->tag == T_OBJMAP) {
         ObjMap *m = (ObjMap *)o;
+        uint32_t *order = m->len ? (uint32_t *)malloc((size_t)m->len *
+                                                      sizeof(uint32_t))
+                                 : NULL;
+        uint32_t n = order ? tandem_objmap_order(m, order) : 0;
         json_buf(out, len, cap, "{", 1);
-        for (uint32_t i = 0; i < m->len; i++) {
-            if (i) json_buf(out, len, cap, ",", 1);
+        for (uint32_t j = 0; j < m->len; j++) {
+            uint32_t i = j < n ? order[j] : j;
+            if (j) json_buf(out, len, cap, ",", 1);
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             json_escape_str(out, len, cap, m->keys[i], strlen(m->keys[i]));
             json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
             json_write(m->vals[i], out, len, cap, ok, indent, depth + 1);
-            if (!*ok) return;
+            if (!*ok) break;
         }
+        free(order);
+        if (!*ok) return;
         if (m->len) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
@@ -1681,7 +1724,12 @@ static Value object_enumerate(Value v, int mode) {
     Value out = tandem_array_new(8);
     if (is_objmap(v)) {
         ObjMap *o = (ObjMap *)to_ptr(v);
-        for (uint32_t i = 0; i < o->len; i++) {
+        uint32_t *order = o->len ? (uint32_t *)malloc((size_t)o->len *
+                                                      sizeof(uint32_t))
+                                 : NULL;
+        uint32_t n = order ? tandem_objmap_order(o, order) : 0;
+        for (uint32_t j = 0; j < o->len; j++) {
+            uint32_t i = j < n ? order[j] : j;
             Value k = tandem_str_new(o->keys[i], strlen(o->keys[i]));
             if (mode == 0) tandem_array_push(out, k);
             else if (mode == 1) tandem_array_push(out, o->vals[i]);
@@ -1692,6 +1740,7 @@ static Value object_enumerate(Value v, int mode) {
                 tandem_array_push(out, pair);
             }
         }
+        free(order);
     } else if (is_inst(v)) {
         Inst *inst = as_inst(v);
         Class *c = as_class(inst->klass);

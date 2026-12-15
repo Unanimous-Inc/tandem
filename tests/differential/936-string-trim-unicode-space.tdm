@@ -1,0 +1,20 @@
+//! ref: 936-string-trim-unicode-space.js
+// The WhiteSpace set trim, trimStart and trimEnd remove, through both runtimes.
+println("ascii=" + "  x  ".trim());
+println("start=" + "  x  ".trimStart() + "|");
+println("end=" + "|" + "  x  ".trimEnd());
+println("nbsp=" + "\u00a0x\u00a0".trim());
+println("nbsp-start=" + "\u00a0x\u00a0".trimStart() + "|");
+println("nbsp-end=" + "|" + "\u00a0x\u00a0".trimEnd());
+println("em=" + "\u2003x\u2003".trim());
+println("hair=" + "\u200ax".trim());
+println("ideo=" + "\u3000x".trim());
+println("ogham=" + "\u1680x".trim());
+println("nnbsp=" + "\u202fx".trim());
+println("math=" + "\u205fx".trim());
+println("bom=" + "\ufeffx".trim());
+println("lsep=" + "\u2028x".trim());
+println("interior=" + "a\u00a0b".trim());
+println("zwsp=" + "x\u200b".trim());
+println("empty=" + " \u00a0 ".trim().length);
+println("tabs=" + "\t\n x \r\n".trim());

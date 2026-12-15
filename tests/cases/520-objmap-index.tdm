@@ -41,13 +41,14 @@ assert(p["abcdefgh1"] === 1 && p["abcdefgh2"] === 2 && p["abcdefgh3"] === 3,
 assert(p["abcdefgh"] === undefined, "a prefix of them is not a key");
 assert(Object.keys(p).length === 3, "three entries, not one");
 
-// Numeric-looking string keys are still strings, and still distinct from each
-// other in whatever order they were set.
+// Keys that look numeric are array indices, so JavaScript lists them in
+// ascending order however they were inserted; the map still stores insertion
+// order and everything above this line depends on that.
 const q: any = {};
 q["10"] = "ten";
 q["9"] = "nine";
 assert(q["10"] === "ten" && q["9"] === "nine", "string keys that look numeric");
-assert(Object.keys(q).join(",") === "10,9", "insertion order, not numeric order");
+assert(Object.keys(q).join(",") === "9,10", "index keys ascending");
 
 // An empty object and a fresh key on it still work after all of the above.
 const r: any = {};

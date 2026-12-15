@@ -1,0 +1,52 @@
+// Object.keys/values/entries and JSON.stringify use JavaScript's own-key order.
+//
+// An object's array-index keys come first, ascending, and only then the other
+// keys in insertion order. The storage keeps insertion order, so every
+// enumeration used to answer with that, and a program that serialised an
+// object got a different string from node. Expected values are node's.
+
+// ---- integer-like keys sort ahead of the rest ----
+assert(Object.keys({ 2: "b", 1: "a", x: "c" }).join(",") === "1,2,x");
+assert(Object.values({ 2: "b", 1: "a", x: "c" }).join(",") === "a,b,c");
+assert(Object.entries({ 2: "b", 1: "a" })[0][0] === "1");
+assert(Object.entries({ 2: "b", 1: "a" })[1][1] === "b");
+assert(Object.keys({ b: 1, 10: 2, 2: 3 }).join(",") === "2,10,b");
+
+// ---- an index is a canonical integer, not just any digits ----
+assert(Object.keys({ "01": 1, "1": 2 }).join(",") === "1,01"); // leading zero
+assert(Object.keys({ "1e2": 1, "100": 2 }).join(",") === "100,1e2");
+assert(Object.keys({ "-1": 1, "0": 2 }).join(",") === "0,-1");
+
+// 2^32-1 is past the last array index, so it keeps insertion order; 2^32-2 is
+// still an index.
+assert(Object.keys({ "4294967295": 1, "0": 2 }).join(",") === "0,4294967295");
+assert(Object.keys({ "4294967294": 1, "0": 2 }).join(",") === "0,4294967294");
+
+// ---- JSON.stringify follows the same order ----
+assert(JSON.stringify({ 2: "b", 1: "a" }) === '{"1":"a","2":"b"}');
+assert(JSON.stringify({ b: 1, 10: 2 }) === '{"10":2,"b":1}');
+
+// ---- the source of the keys does not matter ----
+assert(Object.keys(Object.fromEntries([[2, "b"], [1, "a"]])).join(",") === "1,2");
+assert(Object.keys(JSON.parse('{"2":"b","1":"a","x":"c"}')).join(",") === "1,2,x");
+assert(Object.keys([5, 6]).join(",") === "0,1");
+assert(Object.keys({}).length === 0);
+
+// Positive twin: string keys keep insertion order, as case 216 asserts.
+assert(Object.keys({ b: 2, a: 1 }).join(",") === "b,a");
+assert(Object.values({ b: 2, a: 1 }).join(",") === "2,1");
+
+// A method the runtime could not bind before is now an ordinary function
+// value: findIndex, findLast, findLastIndex and reduceRight were in the
+// compiler's method list but missing from the runtime's name table.
+const findIndex = [1, 2, 3].findIndex;
+assert(typeof findIndex === "function");
+assert(findIndex(v => v > 1) === 1);
+const findLast = [1, 2, 3].findLast;
+assert(findLast(v => v < 3) === 2);
+const findLastIndex = [1, 2, 3].findLastIndex;
+assert(findLastIndex(v => v < 3) === 1);
+const reduceRight = [1, 2, 3].reduceRight;
+assert(reduceRight((acc, v) => acc + String(v), "") === "321");
+
+println("object key order ok");
