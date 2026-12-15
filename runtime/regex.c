@@ -1335,6 +1335,18 @@ static void expand_replacement(const char *str, size_t slen, const Run *run,
     }
 }
 
+// Where a zero-length match lets the next search start. A zero-length match
+// still has to be reported (its replacement text is inserted, its callback
+// runs), but the scan must move on or the same empty match is found forever.
+// Unicode mode steps a whole code point, the way AdvanceStringIndex steps a
+// surrogate pair; otherwise a byte is the unit the matcher works in.
+static size_t advance_at(const char *s, size_t len, size_t at, bool unicode) {
+    if (at >= len || !unicode) return at + 1;
+    int nb = 0;
+    utf8_decode_at((const unsigned char *)s, len, at, &nb);
+    return at + (size_t)nb;
+}
+
 static Value regex_replace(Regex *re, Value strv, Value replv) {
     Value sv = arg_string(strv, "replace");
     bool fn_repl = false;
@@ -1352,11 +1364,17 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
 
     char *out = NULL;
     size_t olen = 0, ocap = 0;
-    size_t at = 0;
-    while (at <= s->len) {
+    // `written` is how much of the subject the output has consumed; `search` is
+    // where the next match may start. They differ only after an empty match,
+    // where the output stays put and the search steps over one character.
+    size_t written = 0;
+    size_t search = 0;
+    for (;;) {
+        if (search > s->len) break;
         Run run;
-        if (!regex_run(re, s->data, s->len, at, false, &run)) break;
-        tandem_buf_add(&out, &olen, &ocap, s->data + at, run.start - at);
+        if (!regex_run(re, s->data, s->len, search, false, &run)) break;
+        tandem_buf_add(&out, &olen, &ocap, s->data + written,
+                       run.start - written);
         if (fn_repl) {
             Value argv[64];
             int n = 0;
@@ -1383,11 +1401,13 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
             expand_replacement(s->data, s->len, &run, re->ngroups, r->data,
                                r->len, &out, &olen, &ocap);
         }
-        at = run.end > run.start ? run.end : run.end + 1;
+        written = run.end;
+        search = run.end > run.start
+                     ? run.end
+                     : advance_at(s->data, s->len, run.end, re->unicode);
         if (!re->global) break;
-        if (run.start == run.end && at > s->len) break;
     }
-    if (at <= s->len) tandem_buf_add(&out, &olen, &ocap, s->data + at, s->len - at);
+    tandem_buf_add(&out, &olen, &ocap, s->data + written, s->len - written);
     Value result = tandem_str_new(out ? out : "", olen);
     free(out);
     return result;
@@ -1401,15 +1421,32 @@ static Value regex_split(Regex *re, Value strv, Value limv) {
     if (limit < 0) limit = LONG_MAX;
     Value out = tandem_array_new(4);
     if (limit == 0) return out;
-    size_t at = 0;
-    while (at <= s->len) {
+    size_t size = s->len;
+    if (size == 0) {
+        // An empty subject splits into nothing when the separator matches it,
+        // and into one empty string when it does not.
         Run run;
-        if (!regex_run(re, s->data, s->len, at, false, &run)) break;
-        if (run.end == run.start && run.start == at) {
-            at++;
+        if (regex_run(re, s->data, size, 0, true, &run)) return out;
+        tandem_array_push(out, tandem_str_new("", 0));
+        return out;
+    }
+    // The separator is looked for as if it were sticky: a match has to start
+    // exactly at the scan position. `p` is where the part being built starts
+    // and `q` is where the separator may start, so a zero-length match at the
+    // start of the current part is skipped rather than producing an empty part.
+    size_t p = 0, q = 0;
+    while (q < size) {
+        Run run;
+        if (!regex_run(re, s->data, size, q, true, &run)) {
+            q = advance_at(s->data, size, q, re->unicode);
             continue;
         }
-        tandem_array_push(out, tandem_str_new(s->data + at, run.start - at));
+        size_t e = run.end;
+        if (e == p) {
+            q = advance_at(s->data, size, q, re->unicode);
+            continue;
+        }
+        tandem_array_push(out, tandem_str_new(s->data + p, q - p));
         if ((long)tandem_array_length(out) >= limit) return out;
         for (int gi = 1; gi <= re->ngroups; gi++) {
             if (gi >= MAX_CAPS || run.caps[2 * gi] < 0)
@@ -1421,10 +1458,10 @@ static Value regex_split(Regex *re, Value strv, Value limv) {
                                                           run.caps[2 * gi])));
             if ((long)tandem_array_length(out) >= limit) return out;
         }
-        at = run.end;
-        if (run.start == run.end) at++;
+        p = e;
+        q = p;
     }
-    tandem_array_push(out, tandem_str_new(s->data + at, s->len - at));
+    tandem_array_push(out, tandem_str_new(s->data + p, size - p));
     return out;
 }
 
