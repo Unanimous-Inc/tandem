@@ -1,0 +1,39 @@
+//! env: TZ=Asia/Karachi
+//! stdout: ^date-format ok$
+// format() is a pattern of literal text and calendar tokens, read from the
+// caller's zone; formatUtc() reads the same instant at Greenwich. The pattern
+// table is the whole surface: these are the tokens it defines.
+const d = new Date(1577934245678); // 2020-01-02T03:04:05.678Z
+
+assert(d.formatUtc("YYYY-MM-DDTHH:mm:ss.SSS") === "2020-01-02T03:04:05.678");
+assert(d.format("YYYY-MM-DDTHH:mm:ss.SSS") === "2020-01-02T08:04:05.678");
+
+// The offset is numeric in both spellings, so a pattern with Z is ISO 8601 in
+// any zone and the same pattern still round-trips through Date.parse.
+assert(d.format("YYYY-MM-DDTHH:mm:ssZ") === "2020-01-02T08:04:05+05:00");
+assert(d.format("ZZ") === "+0500");
+assert(d.formatUtc("Z") === "+00:00");
+assert(Date.parse(d.format("YYYY-MM-DDTHH:mm:ssZ")) === 1577934245000);
+
+assert(d.format("DD/MM/YY") === "02/01/20");
+
+// Anything that is not a token is copied through, letter by letter.
+assert(d.formatUtc("year YYYY, day DD") === "year 2020, day 02");
+// A run of letters longer than a token is that token plus literal text.
+assert(d.formatUtc("Y YYYY YYYYY") === "Y 2020 2020Y");
+
+// A calendar reading built from components formats the same way the getters
+// report it.
+const local = new Date(2026, 0, 2, 3, 4, 5);
+assert(local.format("YYYY-MM-DD HH:mm:ss") === "2026-01-02 03:04:05");
+assert(local.formatUtc("HH:mm:ss") === "22:04:05");
+
+// An unparseable date prints the string toString gives, so a log line does not
+// fail on it.
+assert(new Date(Date.parse("not a date")).format("YYYY") === "Invalid Date");
+
+// A method is a value and a bound one still formats.
+const fmt = d.formatUtc;
+assert(fmt("YYYY") === "2020");
+
+println("date-format ok");
