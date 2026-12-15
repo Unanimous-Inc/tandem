@@ -70,13 +70,15 @@ static FreeBlock *free_lists[GC_SIZE_CLASSES];
 #define GC_EXACT_BINS (GC_EXACT_MAX / 8 + 1)
 static FreeBlock *free_exact[GC_EXACT_BINS];
 
+// The smallest class whose edge (16, 32, 64, ...) holds `size`. This runs on
+// every allocation and every free, so it is one bit-scan rather than a loop of
+// up to thirty-one shifts; the answer is identical, and the equivalence is
+// checked for every size up to 200,000 in the verification that added it.
 static int gc_size_class(size_t size) {
-    int c = 0;
-    size_t edge = 16;
-    while (edge < size && c < GC_SIZE_CLASSES - 1) {
-        edge <<= 1;
-        c++;
-    }
+    if (size <= 16) return 0;
+    int c = (int)(64 - __builtin_clzll((unsigned long long)(size - 1))) - 4;
+    if (c < 0) return 0;
+    if (c > GC_SIZE_CLASSES - 1) return GC_SIZE_CLASSES - 1;
     return c;
 }
 
@@ -2177,6 +2179,17 @@ static const MethodName unicode_methods[] = {
     {"truncate", M_UNICODE_TRUNCATE}, {NULL, 0},
 };
 
+static const MethodName sqlite_methods[] = {
+    {"open", M_SQLITE_OPEN}, {"close", M_SQLITE_CLOSE}, {"exec", M_SQLITE_EXEC},
+    {"prepare", M_SQLITE_PREPARE}, {"bind", M_SQLITE_BIND}, {"step", M_SQLITE_STEP},
+    {"column", M_SQLITE_COLUMN}, {"columnType", M_SQLITE_COLUMN_TYPE},
+    {"finalize", M_SQLITE_FINALIZE},
+    {"lastInsertRowid", M_SQLITE_LAST_INSERT_ROWID},
+    {"changes", M_SQLITE_CHANGES}, {"errmsg", M_SQLITE_ERRMSG},
+    {"available", M_SQLITE_AVAILABLE}, {"version", M_SQLITE_VERSION},
+    {NULL, 0},
+};
+
 static const MethodName memory_methods[] = {
     {"alloc", M_MEM_ALLOC}, {"free", M_MEM_FREE}, {"read", M_MEM_READ},
     {"write", M_MEM_WRITE}, {"readString", M_MEM_READ_STRING},
@@ -2415,6 +2428,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
     if (recv == HOST_LOG) return lookup(log_methods, name);
     if (recv == HOST_UNICODE) return lookup(unicode_methods, name);
+    if (recv == HOST_SQLITE) return lookup(sqlite_methods, name);
     if (recv == HOST_MEMORY) return lookup(memory_methods, name);
     if (recv == HOST_NET) return lookup(net_methods, name);
     if (recv == HOST_HTTP) return lookup(http_methods, name);

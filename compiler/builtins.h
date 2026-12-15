@@ -70,6 +70,7 @@ enum {
     HOST_DNS = 42,
     HOST_LOG = 43,
     HOST_UNICODE = 45,
+    HOST_SQLITE = 46,
 };
 
 // ---- methods -------------------------------------------------------------
@@ -82,10 +83,18 @@ enum {
 typedef struct {
     int id;
     int min;
+    int max;           // INT_MAX when the runtime ignores extras
+    const char *sig;   // one char per argument, or NULL when untyped:
+                       //   s string        n number       b boolean
+                       //   a array         o object       f function
+                       //   d string or an array of bytes (a write payload)
+                       //   p a path or a descriptor number (fs.readdir)
 } MethodArity;
 
-// The number of arguments a method requires before it can do anything.
-int method_min_args(int id);
+// What a method requires of its arguments, or NULL when the table says
+// nothing about it. Absence is not permission: it means this table has no
+// entry yet, and the call is left to the run time.
+const MethodArity *method_arity(int id);
 
 // Array method ids the code generator special-cases; must match the enum in
 // runtime/tandem.h.

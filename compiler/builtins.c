@@ -480,6 +480,26 @@ static const MethodInfo UNICODE_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// The embedded database. Handles are numbers, so the result types are the
+// ordinary ones; `column` answers whatever the stored type is.
+static const MethodInfo SQLITE_METHODS[] = {
+    {"open", M_SQLITE_OPEN, FAM_HOST, ret_number, false},
+    {"close", M_SQLITE_CLOSE, FAM_HOST, ret_undefined, false},
+    {"exec", M_SQLITE_EXEC, FAM_HOST, ret_number, false},
+    {"prepare", M_SQLITE_PREPARE, FAM_HOST, ret_number, false},
+    {"bind", M_SQLITE_BIND, FAM_HOST, ret_undefined, false},
+    {"step", M_SQLITE_STEP, FAM_HOST, ret_boolean, false},
+    {"column", M_SQLITE_COLUMN, FAM_HOST, ret_unknown, false},
+    {"columnType", M_SQLITE_COLUMN_TYPE, FAM_HOST, ret_string, false},
+    {"finalize", M_SQLITE_FINALIZE, FAM_HOST, ret_undefined, false},
+    {"lastInsertRowid", M_SQLITE_LAST_INSERT_ROWID, FAM_HOST, ret_number, false},
+    {"changes", M_SQLITE_CHANGES, FAM_HOST, ret_number, false},
+    {"errmsg", M_SQLITE_ERRMSG, FAM_HOST, ret_string, false},
+    {"available", M_SQLITE_AVAILABLE, FAM_HOST, ret_boolean, false},
+    {"version", M_SQLITE_VERSION, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 // Manual memory: explicit allocation and release, checked at run time.
 static const MethodInfo URL_METHODS[] = {
     {"parse", M_URL_PARSE, FAM_HOST, ret_object, false},
@@ -920,6 +940,7 @@ static const HostInfo HOSTS[] = {
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
     {"unicode", HOST_UNICODE, UNICODE_METHODS, NULL, false},
+    {"sqlite", HOST_SQLITE, SQLITE_METHODS, NULL, true},
     {"net", HOST_NET, NET_METHODS, NULL, false},
     {"http", HOST_HTTP, HTTP_METHODS, NULL, false},
     {"ws", HOST_WS, WS_METHODS, NULL, false},
@@ -946,7 +967,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
     STDERR_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS,
-    UNICODE_METHODS, NULL,
+    UNICODE_METHODS, SQLITE_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {
@@ -978,15 +999,40 @@ const MethodInfo *method_for_type(Ty *t, const char *name) {
 // is why the count is checked here.
 
 static const MethodArity METHOD_ARITIES[] = {
-    {M_ARR_PUSH, 1},
-    {M_ARR_UNSHIFT, 1},
+    {M_ARR_PUSH, 1, INT_MAX, NULL},
+    {M_ARR_UNSHIFT, 1, INT_MAX, NULL},
+
+    // ---- the fs read/write paths ----------------------------------------
+    //
+    // The runtime states each of these itself, with a hard `fs_need` or an
+    // `arg_path`, and raises when a call breaks it. A call that cannot work
+    // is refused here instead; the arity and the argument kinds below are
+    // read off runtime/fs.c, not guessed.
+    {M_FS_READ_FILE, 1, INT_MAX, "s"},
+    {M_FS_READ_FILE_BYTES, 1, INT_MAX, "s"},
+    {M_FS_WRITE_FILE, 2, INT_MAX, "sd"},
+    {M_FS_APPEND_FILE, 2, INT_MAX, "sd"},
+    {M_FS_EXISTS, 1, INT_MAX, "s"},
+    {M_FS_STAT, 1, INT_MAX, "s"},
+    {M_FS_LSTAT, 1, INT_MAX, "s"},
+    {M_FS_ACCESS, 1, INT_MAX, "s"},
+    {M_FS_MKDIR, 1, INT_MAX, "s"},
+    {M_FS_READDIR, 1, INT_MAX, "p"},
+    {M_FS_UNLINK, 1, INT_MAX, "s"},
+    {M_FS_RMDIR, 1, INT_MAX, "s"},
+    {M_FS_REALPATH, 1, INT_MAX, "s"},
+    {M_FS_READLINK, 1, INT_MAX, "s"},
+    {M_FS_RENAME, 2, INT_MAX, "ss"},
+    {M_FS_COPY_FILE, 2, INT_MAX, "ss"},
+    {M_FS_SYMLINK, 2, INT_MAX, "ss"},
+    {M_FS_RM, 1, INT_MAX, "s"},
 };
 
-int method_min_args(int id) {
+const MethodArity *method_arity(int id) {
     int n = (int)(sizeof METHOD_ARITIES / sizeof METHOD_ARITIES[0]);
     for (int i = 0; i < n; i++)
-        if (METHOD_ARITIES[i].id == id) return METHOD_ARITIES[i].min;
-    return 0;
+        if (METHOD_ARITIES[i].id == id) return &METHOD_ARITIES[i];
+    return NULL;
 }
 
 const MethodInfo *method_by_id(int id) {
