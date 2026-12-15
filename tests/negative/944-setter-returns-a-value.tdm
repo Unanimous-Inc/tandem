@@ -1,0 +1,6 @@
+//! expect: return value of setter 'x' is discarded
+//! names: return value of setter 'x' is discarded
+//! line: 5
+// A setter has no result at all, so its return value has nowhere to go.
+class C { n = 0; set x(v: number) { return v; } }
+println("ok");

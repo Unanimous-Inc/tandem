@@ -3,6 +3,8 @@
 // These describe what the compiler can prove about an expression. `unknown`
 // means "could be anything", `never` means "no value at all".
 
+#include <limits.h>
+
 #include "ast.h"
 
 static Ty ty_unknown_v = {.k = TY_UNKNOWN};
@@ -90,6 +92,19 @@ Ty *ty_fn(Ty **params, int nparams, Ty *ret, bool gen, bool async) {
     t->ret = ret;
     t->gen = gen;
     t->async = async;
+    // A type built without a signature says nothing about how many arguments
+    // the call takes, so it accepts any: `fn_type` and annotation-built types
+    // tighten these two to the count they know.
+    t->maxArgs = INT_MAX;
+    return t;
+}
+
+// A `new Map<K, V>()` instance. It is a plain object at run time; the two
+// annotations are what let `get`, `set`, `has` and `delete` check their key.
+Ty *ty_map(TypeAnn *key, TypeAnn *val) {
+    Ty *t = ty_new(TY_OBJECT);
+    t->mapKeyAnn = key;
+    t->mapValAnn = val;
     return t;
 }
 

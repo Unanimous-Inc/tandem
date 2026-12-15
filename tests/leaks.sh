@@ -15,6 +15,9 @@
 #
 #   //! stdout: <regex>   printed output must match
 #
+# Each case is run under `timeout` (TANDEM_LEAK_TIMEOUT, 300s by default) so a
+# case that does not terminate fails as that case rather than wedging the run.
+#
 # Why a separate runner: tests/run.sh compiles each case at -O1 and runs it,
 # which these cases also need, but they are also slow in a way the functional
 # suite is not (millions of allocations each) and they are the cases most likely
@@ -35,6 +38,17 @@
 # the collector runs constantly cannot be growing between collections either.
 # It is also slower and it exercises every free path in the runtime, so it is a
 # separate target (make test-leaks-stress) rather than the default.
+#
+# How much slower is worth writing down, because it was measured: under stress
+# every collection walks the whole heap (block_of scanning every chunk for every
+# word is audit item 3), so an iteration costs thousands of times more. The two
+# shapes with the most allocations per iteration -- map/set churn and split/join
+# -- do not finish in two minutes at their ordinary iteration count. They do not
+# hang, they are paying the collector's own per-collection cost.
+#
+# So stress mode divides the iteration counts by TANDEM_LEAK_SCALE (default 20).
+# The blocks stay equal to each other, which is what the measurement compares,
+# so the leak signal is unchanged and the run finishes.
 #
 # TANDEM_GC_STRESS was unsafe before the collector learned to resolve interior
 # pointers (15 Dec 2025, block_of in runtime/core.c): a collection could free an
@@ -61,7 +75,8 @@ run_case() {
     detail=""
     want_stdout=$(sed -n 's|^//! stdout: ||p' "$file" | head -n 1)
     PROG_ENVS=""
-    [ "${TANDEM_LEAK_STRESS:-}" = "1" ] && PROG_ENVS="TANDEM_GC_STRESS=1"
+    [ "${TANDEM_LEAK_STRESS:-}" = "1" ] &&
+        PROG_ENVS="TANDEM_GC_STRESS=1 TANDEM_LEAK_SCALE=${TANDEM_LEAK_SCALE:-20}"
 
     if ! "$tandem" build "$file" -o "$work/prog" -O1 >"$work/build.out" 2>"$work/build.err"; then
         printf '%s\t%s\t%s\n' fail "$name" \
@@ -70,7 +85,7 @@ run_case() {
         return
     fi
 
-    if ( cd "$root" && env $PROG_ENVS "$work/prog" >"$work/out" 2>"$work/err" ); then
+    if ( cd "$root" && timeout "${TANDEM_LEAK_TIMEOUT:-300}" env $PROG_ENVS "$work/prog" >"$work/out" 2>"$work/err" ); then
         rc=0
     else
         rc=$?
