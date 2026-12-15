@@ -111,6 +111,7 @@ typedef uint64_t Value;
 #define HOST_DNS      (TAG_IMM | 42ULL)
 #define HOST_LOG      (TAG_IMM | 43ULL)
 #define HOST_UNICODE  (TAG_IMM | 45ULL)
+#define HOST_SQLITE   (TAG_IMM | 46ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -810,6 +811,7 @@ static inline bool method_is_host(int id) {
            (id >= M_DNS_MIN && id <= M_DNS_MAX) ||
            (id >= M_LOG_MIN && id <= M_LOG_MAX) ||
            (id >= M_UNICODE_MIN && id <= M_UNICODE_MAX) ||
+           (id >= M_SQLITE_MIN && id <= M_SQLITE_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
            (id >= M_MATH_ASIN && id <= M_MATH_EXT_LAST);
 }
@@ -833,6 +835,12 @@ Value tandem_builtin(int id);
 // The unicode namespace, in runtime/unicode.c: normalization, case mapping and
 // display width. Called from the host-method switch with the host id.
 Value tandem_unicode_method(uint32_t id, int argc, Value a0, Value a1);
+
+// The sqlite namespace, in runtime/sqlite.c. `available` is false in a build
+// where libsqlite3 was not found, and every other call answers an Error.
+Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+bool tandem_sqlite_available(void);
+
 Value tandem_bound_new(Value recv, uint32_t method);
 
 // The command-line arguments after the program name, as a string array.

@@ -9,7 +9,7 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "guard.c", "unicode.c", NULL,
+    "guard.c", "unicode.c", "sqlite.c", NULL,
 };
 static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmethods.h", "crypto.h",
                                                "numfmt.h",
@@ -214,6 +214,37 @@ static char *cache_root(void) {
     return str_fmt("/tmp/tandem-cache-%d", (int)getuid());
 }
 
+// Whether this machine can build against the system SQLite. One probe, cached
+// for the life of the compiler process: a tiny program that includes the header
+// and links the library. When it fails, runtime/sqlite.c compiles against its
+// stubs and every other program still builds.
+static bool have_sqlite(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached == 1;
+    cached = 0;
+    char *root = cache_root();
+    mkdir_p(root);
+    // Unique per process: the test runner compiles several cases at once, and a
+    // shared probe path lets one process unlink the binary another is running,
+    // which reads as "no SQLite" and silently builds the stubs.
+    char *src = str_fmt("%s/sqlite-probe-%d.c", root, (int)getpid());
+    char *bin = str_fmt("%s/sqlite-probe-%d", root, (int)getpid());
+    static const char probe[] =
+        "#include <sqlite3.h>\n"
+        "int main(void) { return sqlite3_libversion_number() > 0 ? 0 : 1; }\n";
+    FILE *f = fopen(src, "wb");
+    if (f) {
+        fwrite(probe, 1, sizeof probe - 1, f);
+        fclose(f);
+        char *argv[] = {(char *)cc_name(), src, (char *)"-lsqlite3", (char *)"-o",
+                        bin, NULL};
+        if (run_quiet(argv) == 0) cached = 1;
+        unlink(src);
+        unlink(bin);
+    }
+    return cached == 1;
+}
+
 // Compile the runtime once per source hash; returns the object paths joined
 // by spaces, ready to be spliced into a clang command line.
 //
@@ -252,6 +283,8 @@ static char *runtime_objects(void) {
     }
     hash_bytes(&h, "runtime-v3", 10);
     hash_bytes(&h, runtime_level, strlen(runtime_level));
+    const char *sqlite_key = have_sqlite() ? "sqlite=1" : "sqlite=0";
+    hash_bytes(&h, sqlite_key, strlen(sqlite_key));
 
     char *root = cache_root();
     mkdir_p(root);
@@ -268,9 +301,20 @@ static char *runtime_objects(void) {
         if (access(obj, F_OK) == 0) continue;
         char *tmp = str_fmt("%s.%d", obj, (int)getpid());
         char *src = str_fmt("%s/%s", dir, name);
-        char *argv[] = {(char *)cc_name(), (char *)runtime_level, (char *)"-c",
-                        (char *)"-fno-strict-aliasing", (char *)"-pthread",
-                        (char *)"-I", (char *)dir, src, (char *)"-o", tmp, NULL};
+        char *argv[16];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)runtime_level;
+        argv[n++] = (char *)"-c";
+        argv[n++] = (char *)"-fno-strict-aliasing";
+        argv[n++] = (char *)"-pthread";
+        if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
+        argv[n++] = (char *)"-I";
+        argv[n++] = (char *)dir;
+        argv[n++] = src;
+        argv[n++] = (char *)"-o";
+        argv[n++] = tmp;
+        argv[n] = NULL;
         if (run(argv) != 0) {
             unlink(tmp);
             fatal_error("failed to compile runtime/%s", name);
@@ -312,6 +356,8 @@ static const char *runtime_ir(bool debug) {
     // A -g build needs IR that still has the runtime's source locations, so
     // the flag is part of the cache key and each variant is built once.
     hash_bytes(&h, debug ? "runtime-v4-g" : "runtime-v4", debug ? 13 : 10);
+    const char *sqlite_key = have_sqlite() ? "sqlite=1" : "sqlite=0";
+    hash_bytes(&h, sqlite_key, strlen(sqlite_key));
 
     char *root = cache_root();
     mkdir_p(root);
@@ -341,6 +387,7 @@ static const char *runtime_ir(bool debug) {
         argv[n++] = (char *)"-emit-llvm";
         if (debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-fno-strict-aliasing";
+        if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
         argv[n++] = (char *)"-pthread";
         argv[n++] = (char *)"-I";
         argv[n++] = (char *)dir;
@@ -562,6 +609,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         argv[n++] = (char *)"-pthread";
         argv[n++] = (char *)"-lm";
         argv[n++] = (char *)"-ldl";
+        if (have_sqlite()) argv[n++] = (char *)"-lsqlite3";
         argv[n] = NULL;
         status = run(argv);
     }
