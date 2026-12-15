@@ -12,6 +12,7 @@
 #include <time.h>
 #include <ctype.h>
 #include <unistd.h>
+#include <errno.h>
 #include <sys/ioctl.h>
 
 // ---- helpers ------------------------------------------------------------
@@ -2036,11 +2037,193 @@ void tandem_date_init(void) {
                             date_native((void *)date_format_utc, 1, 1), METHOD_INSTANCE);
 }
 
+// ---- log ------------------------------------------------------------------
+//
+// Structured logging with a threshold: four levels, a text form and a JSON
+// line form, and stderr as the default sink so a program's stdout stays the
+// program's output. The timestamp is always UTC ISO 8601 with milliseconds --
+// one shape, so lines from different machines sort and compare -- and a fields
+// object becomes key=value in the text form and extra members in the JSON
+// form, which is what a collector reads.
+//
+// The threshold and the form are read from TANDEM_LOG and TANDEM_LOG_FORMAT
+// once, on the first line, so a run or a debugger session can turn debug lines
+// on without a code change; setLevel and setFormat override them afterwards.
+
+enum { LOG_DEBUG = 0, LOG_INFO = 1, LOG_WARN = 2, LOG_ERROR = 3 };
+
+static const char *const LOG_LEVEL_NAMES[] = {"debug", "info", "warn", "error"};
+static const char *const LOG_LEVEL_TAGS[] = {"DEBUG", "INFO", "WARN", "ERROR"};
+
+typedef struct {
+    int level;
+    bool json;
+    FILE *out;
+    bool configured;
+} LogState;
+
+static LogState g_log = {LOG_INFO, false, NULL, false};
+
+static int log_parse_level(const char *name) {
+    for (int i = 0; i < 4; i++)
+        if (strcmp(name, LOG_LEVEL_NAMES[i]) == 0) return i;
+    return -1;
+}
+
+static void log_ensure(void) {
+    if (g_log.configured) return;
+    g_log.configured = true;
+    g_log.level = LOG_INFO;
+    g_log.json = false;
+    g_log.out = stderr;
+    const char *env = getenv("TANDEM_LOG");
+    if (env && *env) {
+        int level = log_parse_level(env);
+        if (level >= 0) g_log.level = level;
+    }
+    env = getenv("TANDEM_LOG_FORMAT");
+    if (env && strcmp(env, "json") == 0) g_log.json = true;
+}
+
+static void log_timestamp(char *buf, size_t cap) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm tm;
+    gmtime_r(&ts.tv_sec, &tm);
+    int n = (int)strftime(buf, cap, "%Y-%m-%dT%H:%M:%S", &tm);
+    snprintf(buf + n, cap - (size_t)n, ".%03ldZ", ts.tv_nsec / 1000000L);
+}
+
+// The members of a fields object in insertion order. json_write decides how a
+// value prints, so a string is quoted and a nested object or array stays valid
+// JSON in both forms.
+static void log_fields(Value fields, bool json, char **out, size_t *len,
+                       size_t *cap) {
+    if (!is_objmap(fields)) return;
+    ObjMap *m = (ObjMap *)to_ptr(fields);
+    for (uint32_t i = 0; i < m->len; i++) {
+        if (json) tandem_buf_str(out, len, cap, ",\"");
+        else tandem_buf_str(out, len, cap, " ");
+        for (const char *k = m->keys[i]; *k; k++) {
+            if (json && (*k == '"' || *k == '\\')) tandem_buf_str(out, len, cap, "\\");
+            tandem_buf_add(out, len, cap, k, 1);
+        }
+        tandem_buf_str(out, len, cap, json ? "\":" : "=");
+        bool ok = true;
+        json_write(m->vals[i], out, len, cap, &ok);
+    }
+}
+
+static Value log_emit(int level, Value msg, Value fields) {
+    log_ensure();
+    if (level < g_log.level) return V_UNDEF;
+    // A message is any value, rendered the way print renders it: a log call is
+    // not the place to make a caller stringify its own error object.
+    if (!is_str(msg)) msg = tandem_str_from_value(msg);
+    char ts[40];
+    log_timestamp(ts, sizeof ts);
+    char *out = NULL;
+    size_t len = 0, cap = 0;
+    if (g_log.json) {
+        tandem_buf_str(&out, &len, &cap, "{\"time\":\"");
+        tandem_buf_str(&out, &len, &cap, ts);
+        tandem_buf_str(&out, &len, &cap, "\",\"level\":\"");
+        tandem_buf_str(&out, &len, &cap, LOG_LEVEL_NAMES[level]);
+        tandem_buf_str(&out, &len, &cap, "\",\"msg\":");
+        bool ok = true;
+        json_write(msg, &out, &len, &cap, &ok);
+        log_fields(fields, true, &out, &len, &cap);
+        tandem_buf_str(&out, &len, &cap, "}\n");
+    } else {
+        tandem_buf_str(&out, &len, &cap, ts);
+        tandem_buf_str(&out, &len, &cap, " ");
+        tandem_buf_str(&out, &len, &cap, LOG_LEVEL_TAGS[level]);
+        tandem_buf_str(&out, &len, &cap, " ");
+        tandem_buf_add(&out, &len, &cap, as_str(msg)->data, as_str(msg)->len);
+        log_fields(fields, false, &out, &len, &cap);
+        tandem_buf_str(&out, &len, &cap, "\n");
+    }
+    fwrite(out, 1, len, g_log.out);
+    fflush(g_log.out);
+    free(out);
+    return V_UNDEF;
+}
+
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
 
     switch (id) {
+        // log
+        case M_LOG_DEBUG: return log_emit(LOG_DEBUG, a0, a1);
+        case M_LOG_INFO: return log_emit(LOG_INFO, a0, a1);
+        case M_LOG_WARN: return log_emit(LOG_WARN, a0, a1);
+        case M_LOG_ERROR: return log_emit(LOG_ERROR, a0, a1);
+        case M_LOG_GET_LEVEL: {
+            log_ensure();
+            const char *name = LOG_LEVEL_NAMES[g_log.level];
+            return tandem_str_new(name, strlen(name));
+        }
+        case M_LOG_SET_LEVEL: {
+            if (!is_str(a0)) {
+                tandem_throw(tandem_error_new("log.setLevel expects a level name"));
+                return V_UNDEF;
+            }
+            int level = log_parse_level(as_str(a0)->data);
+            if (level < 0) {
+                char buf[160];
+                snprintf(buf, sizeof buf,
+                         "log.setLevel expects debug, info, warn or error but got '%s'",
+                         as_str(a0)->data);
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
+            }
+            log_ensure();
+            g_log.level = level;
+            return V_UNDEF;
+        }
+        case M_LOG_SET_FORMAT: {
+            if (is_str(a0) && strcmp(as_str(a0)->data, "text") == 0) {
+                log_ensure();
+                g_log.json = false;
+                return V_UNDEF;
+            }
+            if (is_str(a0) && strcmp(as_str(a0)->data, "json") == 0) {
+                log_ensure();
+                g_log.json = true;
+                return V_UNDEF;
+            }
+            tandem_throw(tandem_error_new("log.setFormat expects json or text"));
+            return V_UNDEF;
+        }
+        case M_LOG_SET_OUTPUT: {
+            if (!is_str(a0)) {
+                tandem_throw(tandem_error_new("log.setOutput expects stderr, stdout or a path"));
+                return V_UNDEF;
+            }
+            const char *target = as_str(a0)->data;
+            log_ensure();
+            if (strcmp(target, "stderr") == 0) {
+                g_log.out = stderr;
+                return V_UNDEF;
+            }
+            if (strcmp(target, "stdout") == 0) {
+                g_log.out = stdout;
+                return V_UNDEF;
+            }
+            FILE *f = fopen(target, "a");
+            if (!f) {
+                char buf[256];
+                snprintf(buf, sizeof buf, "log.setOutput cannot open '%s': %s",
+                         target, strerror(errno));
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
+            }
+            if (g_log.out && g_log.out != stderr && g_log.out != stdout)
+                fclose(g_log.out);
+            g_log.out = f;
+            return V_UNDEF;
+        }
         // Math
         case M_MATH_FLOOR: return from_double(floor(tandem_to_number(a0, "Math.floor", 0, 0)));
         case M_MATH_CEIL: return from_double(ceil(tandem_to_number(a0, "Math.ceil", 0, 0)));

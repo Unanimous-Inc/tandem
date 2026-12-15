@@ -487,7 +487,19 @@
     X(M_URL_DECODE, 983) \
     X(M_URL_ENCODE_COMPONENT, 984) \
     X(M_URL_DECODE_COMPONENT, 985) \
-    X(M_URL_SEARCH_PARAMS, 986)
+    X(M_URL_SEARCH_PARAMS, 986) \
+    /* host: log 1040..1059: structured logging, four levels with a */ \
+    /* threshold, a text form and a JSON line form, stderr by default. The */ \
+    /* block is pre-allocated per family so two threads adding host */ \
+    /* namespaces never collide. */ \
+    X(M_LOG_DEBUG, 1040) \
+    X(M_LOG_INFO, 1041) \
+    X(M_LOG_WARN, 1042) \
+    X(M_LOG_ERROR, 1043) \
+    X(M_LOG_SET_LEVEL, 1044) \
+    X(M_LOG_GET_LEVEL, 1045) \
+    X(M_LOG_SET_FORMAT, 1046) \
+    X(M_LOG_SET_OUTPUT, 1047)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -548,6 +560,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_HOST4_MAX 280
 #define M_GZIP_MIN 500
 #define M_GZIP_MAX 519
+#define M_LOG_MIN 1040
+#define M_LOG_MAX 1059
 
 
 // Each family bound names the id that sits on it, so a family that grows past
@@ -583,5 +597,8 @@ _Static_assert(M_URL_PARSE == 980 && M_URL_SEARCH_PARAMS == 986,
 // m_path is a block of its own, ten entries from 970.
 _Static_assert(M_PATH_SEP == 978 && M_PATH_DELIMITER == 979,
                "the path block must stay 970..979");
+// The log block starts on its first id, so a later family cannot
+// be numbered over it.
+_Static_assert(M_LOG_MIN == M_LOG_DEBUG, "m_log must start at 1040");
 
 #endif
