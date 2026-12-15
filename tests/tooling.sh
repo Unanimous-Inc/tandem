@@ -307,6 +307,31 @@ TDM
             bad fmt-array-return-type "got: $(tr '\n' '|' <"$work/retarr.tdm")"
         fi
 
+        # A constrained type parameter is three words in a row inside `<...>`,
+        # and every word in a type-argument list hugs its predecessor. That is
+        # right for `Box<number>` and wrong for `T extends number`: hugging both
+        # produced `Textendsnumber`, which no longer parses. A whole-tree pass
+        # of that shape left two demos that could not compile, and the fixed
+        # point could not see it, because the broken text was its own output.
+        # The format is asserted *and* the result is fed back to the compiler:
+        # text that is canonically formatted and does not parse is the failure
+        # that got through, so the bytes alone are not enough.
+        cat >"$work/generic.tdm" <<'TDM'
+fn clamp<T extends number>(value: T, lo: T, hi: T): T {
+  return value;
+}
+
+println(String(clamp(5, 1, 10)));
+TDM
+        "$tandem" fmt "$work/generic.tdm" 2>/dev/null
+        if grep -q '^fn clamp<T extends number>(value: T, lo: T, hi: T): T {$' "$work/generic.tdm" &&
+            grep -q '^  return value;$' "$work/generic.tdm" &&
+            "$tandem" check "$work/generic.tdm" >/dev/null 2>&1; then
+            ok fmt-generic-constraint
+        else
+            bad fmt-generic-constraint "got: $(tr '\n' '|' <"$work/generic.tdm")"
+        fi
+
         # A file that does not tokenise is not a Tandem source, so it is named
         # and skipped rather than counted as badly formatted -- but it is never
         # written to. `--strict` is the caller that insists every file parses.
