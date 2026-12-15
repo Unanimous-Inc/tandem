@@ -290,12 +290,11 @@ static void declare_builtins(Resolver *R, Scope *root) {
     static const char *const HOST_NAMES[] = {"Math", "JSON", "Promise",
                                              "terminal", "base64", "gzip",
                                              "crypto",
-                                             "memory", "log", "net", "http",
-                                             "ws", "h2", "fs", "os", "path",
-                                             "url", "process", "dns", "Object",
-                                             "Array",
-                                             "env", "argv", "Map", "Set",
-                                             "URLSearchParams", NULL};
+                                             "memory", "log", "unicode", "net",
+                                             "http", "ws", "h2", "fs", "os",
+                                             "path", "url", "process", "dns",
+                                             "Object", "Array", "env", "argv",
+                                             "Map", "Set", "URLSearchParams", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
         Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
         s->hostName = arena_strdup(HOST_NAMES[i]);
@@ -2485,8 +2484,17 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
         Node *init = analyze_expr(A, st->as.decl.init);
         if (init->kind == N_FN) init->as.fnExpr.fn->boundSym = sym;
         char *what = str_fmt("'%s'", sym->name);
-        if (!st->as.decl.enumTable)
-            init = check(A, init, st->as.decl.ann, what, st->line, st->col);
+        if (!st->as.decl.enumTable) {
+            Node *checked = check(A, init, st->as.decl.ann, what, st->line, st->col);
+            // Checking an expression whose type is still `unknown` decides
+            // nothing, and the node it returns has its type settled: on the
+            // next pass the check is not run again, so an assignment like
+            // `const s: string = c.m()` -- where `c` gains its type later in
+            // the pass -- stayed silently accepted. Keep the plain expression
+            // instead, and let the pass that knows the receiver's type check it
+            // for real.
+            if (!init->t || init->t->k != TY_UNKNOWN) init = checked;
+        }
         st->as.decl.init = init;
         vec_push(sym->writes, init->t ? init->t : T_unknown);
         if (!sym->seedTy && init->t) sym->seedTy = init->t;
@@ -3500,6 +3508,13 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         e->t = T_unknown;
         return e;
     }
+    // A primitive has a fixed set of members and the method table above is the
+    // whole of it, so a name that missed is not a dynamic lookup: reading it
+    // reaches a number or a string with no such slot. `unknown` and objects
+    // without a shape keep the dynamic path, which is what interop needs.
+    if (ot->k == TY_NUMBER || ot->k == TY_STRING || ot->k == TY_BOOLEAN)
+        compile_error(e->line, e->col, "Property '%s' does not exist on %s", prop,
+                      ty_name(ot));
     e->as.member.memberKind = MK_DYNAMIC;
     e->t = T_unknown;
     return e;
@@ -3749,6 +3764,11 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             // the program has no other reason to check for one, the call's
             // result would be read as if the call had succeeded.
             if (info && info->family == FAM_HOST) A->hasThrow = true;
+            int min = method_min_args(callee->as.member.methodId);
+            if (!has_spread && args->len < min)
+                compile_error(e->line, e->col, "%s",
+                              arity_message(str_fmt("'%s'", callee->as.member.prop),
+                                            min, INT_MAX, args->len));
             e->as.call.methodId = callee->as.member.methodId;
             Node *object = callee->as.member.object;
             // Element-preserving mutations are checked against the array's

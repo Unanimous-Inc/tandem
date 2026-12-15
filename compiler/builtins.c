@@ -144,8 +144,10 @@ static Ty *b_string(void) { return T_string; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
 
 const BuiltinInfo BUILTINS[] = {
-    {"print", B_PRINT, 0, INT_MAX, b_undefined},
-    {"println", B_PRINTLN, 0, INT_MAX, b_undefined},
+    // Printing writes the values it is given, so one is required: a call with
+    // none is `println("")` misspelt rather than a different program.
+    {"print", B_PRINT, 1, INT_MAX, b_undefined},
+    {"println", B_PRINTLN, 1, INT_MAX, b_undefined},
     {"delay", B_DELAY, 1, 1, b_promise},
     {"assert", B_ASSERT, 1, 2, b_boolean},
     {"Number", B_NUMBER, 1, 1, b_number},
@@ -469,6 +471,20 @@ static const MethodInfo LOG_METHODS[] = {
     {"level", M_LOG_GET_LEVEL, FAM_HOST, ret_string, false},
     {"setFormat", M_LOG_SET_FORMAT, FAM_HOST, ret_undefined, false},
     {"setOutput", M_LOG_SET_OUTPUT, FAM_HOST, ret_undefined, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// Unicode text: normalization, case mapping and width. The string methods of
+// the same name that already exist are per-code-point; these are the ones that
+// need whole-text state (decomposition, folding, grapheme clusters).
+static const MethodInfo UNICODE_METHODS[] = {
+    {"normalize", M_UNICODE_NORMALIZE, FAM_HOST, ret_string, false},
+    {"lower", M_UNICODE_LOWER, FAM_HOST, ret_string, false},
+    {"upper", M_UNICODE_UPPER, FAM_HOST, ret_string, false},
+    {"fold", M_UNICODE_FOLD, FAM_HOST, ret_string, false},
+    {"equalFold", M_UNICODE_EQUAL_FOLD, FAM_HOST, ret_boolean, false},
+    {"width", M_UNICODE_WIDTH, FAM_HOST, ret_number, false},
+    {"truncate", M_UNICODE_TRUNCATE, FAM_HOST, ret_string, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -911,6 +927,7 @@ static const HostInfo HOSTS[] = {
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
+    {"unicode", HOST_UNICODE, UNICODE_METHODS, NULL, false},
     {"net", HOST_NET, NET_METHODS, NULL, false},
     {"http", HOST_HTTP, HTTP_METHODS, NULL, false},
     {"ws", HOST_WS, WS_METHODS, NULL, false},
@@ -937,7 +954,8 @@ static const MethodInfo *const ALL_TABLES[] = {
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
-    STDERR_METHODS, DNS_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS, ENV_METHODS, NULL,
+    STDERR_METHODS, DNS_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS,
+    ENV_METHODS, UNICODE_METHODS, NULL,
 };
 
 static const MethodInfo *find_in(const MethodInfo *table, const char *name) {
@@ -959,6 +977,25 @@ const MethodInfo *method_for_type(Ty *t, const char *name) {
         case TY_PROMISE: return find_in(PROMISE_INSTANCE_METHODS, name);
         default: return NULL;
     }
+}
+
+// ---- arity ---------------------------------------------------------------
+//
+// `push()` and `unshift()` append the values they are given, so a call with
+// no arguments is a mistake rather than a no-op: it reads as "append this"
+// with nothing to append. Their runtime bodies accept the empty list, which
+// is why the count is checked here.
+
+static const MethodArity METHOD_ARITIES[] = {
+    {M_ARR_PUSH, 1},
+    {M_ARR_UNSHIFT, 1},
+};
+
+int method_min_args(int id) {
+    int n = (int)(sizeof METHOD_ARITIES / sizeof METHOD_ARITIES[0]);
+    for (int i = 0; i < n; i++)
+        if (METHOD_ARITIES[i].id == id) return METHOD_ARITIES[i].min;
+    return 0;
 }
 
 const MethodInfo *method_by_id(int id) {

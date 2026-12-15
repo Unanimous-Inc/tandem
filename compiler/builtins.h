@@ -69,9 +69,23 @@ enum {
     HOST_STDERR = 41,
     HOST_DNS = 42,
     HOST_LOG = 43,
+    HOST_UNICODE = 45,
 };
 
 // ---- methods -------------------------------------------------------------
+
+// The few methods whose body has no meaning without an argument. Everything
+// else in the method tables takes whatever its runtime body accepts -- the C
+// builtins read their arguments defensively and treat a missing one as
+// undefined -- so listing those here would invent an arity the runtime does
+// not enforce.
+typedef struct {
+    int id;
+    int min;
+} MethodArity;
+
+// The number of arguments a method requires before it can do anything.
+int method_min_args(int id);
 
 // Array method ids the code generator special-cases; must match the enum in
 // runtime/tandem.h.

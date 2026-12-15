@@ -307,6 +307,31 @@ TDM
             bad fmt-array-return-type "got: $(tr '\n' '|' <"$work/retarr.tdm")"
         fi
 
+        # A constrained type parameter is three words in a row inside `<...>`,
+        # and every word in a type-argument list hugs its predecessor. That is
+        # right for `Box<number>` and wrong for `T extends number`: hugging both
+        # produced `Textendsnumber`, which no longer parses. A whole-tree pass
+        # of that shape left two demos that could not compile, and the fixed
+        # point could not see it, because the broken text was its own output.
+        # The format is asserted *and* the result is fed back to the compiler:
+        # text that is canonically formatted and does not parse is the failure
+        # that got through, so the bytes alone are not enough.
+        cat >"$work/generic.tdm" <<'TDM'
+fn clamp<T extends number>(value: T, lo: T, hi: T): T {
+  return value;
+}
+
+println(String(clamp(5, 1, 10)));
+TDM
+        "$tandem" fmt "$work/generic.tdm" 2>/dev/null
+        if grep -q '^fn clamp<T extends number>(value: T, lo: T, hi: T): T {$' "$work/generic.tdm" &&
+            grep -q '^  return value;$' "$work/generic.tdm" &&
+            "$tandem" check "$work/generic.tdm" >/dev/null 2>&1; then
+            ok fmt-generic-constraint
+        else
+            bad fmt-generic-constraint "got: $(tr '\n' '|' <"$work/generic.tdm")"
+        fi
+
         # A file that does not tokenise is not a Tandem source, so it is named
         # and skipped rather than counted as badly formatted -- but it is never
         # written to. `--strict` is the caller that insists every file parses.
@@ -741,10 +766,16 @@ TDM
         fi
     fi
 
-    # The host and method ids themselves: no two names may share a value, or a
-    # call dispatches to whatever else holds that number. This is the check that
-    # would have caught a nineteen-entry run walking onto an id another family
-    # had already claimed.
+fi
+
+# ---------------------------------------------------------------------- ids
+#
+# The host and method ids, and the host tags: no two names may share a number,
+# or a call dispatches to whatever else holds it. This is the check that would
+# have caught a nineteen-entry run walking onto an id another family had
+# already claimed, and it walks the tag list in runtime/tandem.h the same way.
+
+if wanted ids; then
     if ! ${CC:-cc} -std=c11 -I "$root/runtime" "$root/tests/hostids.c" \
             -o "$work/hostids" >"$work/hostids.err" 2>&1; then
         bad hostids-build "$(tr '\n' '|' <"$work/hostids.err")"
@@ -753,6 +784,7 @@ TDM
     else
         ok hostids-unique
     fi
+
 fi
 
 # ------------------------------------------------------------ id list shape
@@ -794,6 +826,42 @@ if wanted ids; then
         ok ids-continuation
     else
         bad ids-continuation "$(printf '%s' "$out" | tr '\n' '|')"
+    fi
+fi
+
+# --------------------------------------------------------------- test runner
+
+# `tandem test` is the command users are told to run, and it has to agree with
+# the runner CI uses. It did not: a captured stream ends in a newline and the
+# directives anchor with `$`, so every `//! stdout: ^x$` case failed against the
+# output "x" -- a whole-suite verdict that was wrong in one direction, in favour
+# of failure. These two checks keep the two runners together.
+if wanted test; then
+    if ! "$tandem" test "$work/absent.tdm" 2>&1 | grep -q '^FAIL'; then
+        skip_group test "no test command"
+    else
+        mkdir -p "$work/anchor"
+        cat >"$work/anchor/anchored.tdm" <<'TDM'
+//! stdout: ^anchored ok$
+println("anchored ok");
+TDM
+        if "$tandem" test "$work/anchor/anchored.tdm" >"$work/anchor.out" 2>&1; then
+            ok test-anchored
+        else
+            bad test-anchored "an anchored directive did not match its own output: $(tr '\n' '|' <"$work/anchor.out")"
+        fi
+
+        # An anchored directive the program does not satisfy must still fail, so
+        # the check above cannot pass by matching nothing.
+        cat >"$work/anchor/wrong.tdm" <<'TDM'
+//! stdout: ^not what is printed$
+println("something else");
+TDM
+        if "$tandem" test "$work/anchor/wrong.tdm" >"$work/anchor-wrong.out" 2>&1; then
+            bad test-anchor-negative "an unsatisfied anchored directive reported a pass"
+        else
+            ok test-anchor-negative
+        fi
     fi
 fi
 

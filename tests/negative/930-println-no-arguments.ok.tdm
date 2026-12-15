@@ -1,0 +1,2 @@
+//! stdout: ^hello$
+println("hello");

@@ -2204,6 +2204,15 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
     Value a[6] = {a0, a1, a2, a3, a4, a5};
 
     switch (id) {
+        // unicode: one entry point for the namespace, in runtime/unicode.c
+        case M_UNICODE_NORMALIZE:
+        case M_UNICODE_LOWER:
+        case M_UNICODE_UPPER:
+        case M_UNICODE_FOLD:
+        case M_UNICODE_EQUAL_FOLD:
+        case M_UNICODE_WIDTH:
+        case M_UNICODE_TRUNCATE:
+            return tandem_unicode_method(id, argc, a0, a1);
         // log
         case M_LOG_DEBUG: return log_emit(LOG_DEBUG, a0, a1);
         case M_LOG_INFO: return log_emit(LOG_INFO, a0, a1);

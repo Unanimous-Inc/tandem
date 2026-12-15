@@ -1,0 +1,43 @@
+//! stdout: ^unicode-normalize ok$
+// Two renderings of the same text are different bytes until one of them is
+// normalized, which is the whole reason this namespace exists: the composed
+// "é" (U+00E9) and "e" plus U+0301 look alike and compare unequal.
+const composed = "\u{e9}";
+const decomposed = "e\u{301}";
+assert(composed !== decomposed);
+assert(unicode.normalize(decomposed) === composed);
+assert(unicode.normalize(composed, "NFD") === decomposed);
+assert(unicode.normalize(decomposed, "NFC") === composed);
+
+// Canonical ordering: the combining classes put the ring below before the
+// acute even though the input has them the other way round.
+const unordered = "a\u{301}\u{325}";
+assert(unicode.normalize(unordered, "NFD") === "a\u{325}\u{301}");
+
+// Composition keeps going while a pair exists: A plus a ring above composes to
+// the angstrom sign, and an acute sign right after it composes again, because
+// neither mark is blocked by another of equal class.
+assert(unicode.normalize("A\u{30A}", "NFC") === "\u{c5}");
+assert(unicode.normalize("A\u{30A}\u{301}", "NFC") === "\u{1FA}");
+// Canonical ordering puts the below-dot (class 220) before the two above marks
+// (class 230), so the dot is what composes with the A; the other two marks have
+// no precomposed form above that letter and stay behind.
+const twice = "A\u{30A}\u{301}\u{323}";
+const composedTwice: string = unicode.normalize(twice, "NFC");
+assert(composedTwice === "\u{1EA0}\u{30A}\u{301}");
+
+// Hangul is composed and decomposed algorithmically.
+assert(unicode.normalize("\u{AC01}", "NFD") === "\u{1100}\u{1161}\u{11A8}");
+assert(unicode.normalize("\u{1100}\u{1161}\u{11A8}", "NFC") === "\u{AC01}");
+
+// Compatibility forms fold the presentation variants: the ligature "fi" and
+// the fullwidth digit 4 are their plain selves under NFKC, and stay as they
+// are under NFC.
+assert(unicode.normalize("\u{FB01}", "NFKC") === "fi");
+assert(unicode.normalize("\u{FB01}", "NFC") === "\u{FB01}");
+assert(unicode.normalize("\u{FF14}", "NFKD") === "4");
+
+// A string with nothing to normalize comes back unchanged.
+assert(unicode.normalize("plain ascii") === "plain ascii");
+assert(unicode.normalize("") === "");
+println("unicode-normalize ok");
