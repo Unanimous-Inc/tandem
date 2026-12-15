@@ -694,6 +694,48 @@ TDM
     fi
 fi
 
+# ------------------------------------------------------------ id list shape
+#
+# The host method ids are one macro continuation. A blank line inside it, or a
+# line that lost its trailing backslash while a conflict was resolved, ends the
+# list at that point: every id below the break disappears, and the error that
+# follows names an unrelated id (`M_OS_TMPDIR undeclared`) rather than the line
+# that broke. Resolving a conflict in runtime/hostmethods.h is exactly where
+# that happens, and it is invisible in review. This runs before anything
+# compiles the header, because a broken list is what stops the compile.
+if wanted ids; then
+    if out=$(awk '
+        /^#define TANDEM_HOST_ID_LIST/ { inside = 1; next }
+        /^#define TANDEM_HOST_ID_DECL/ { inside = 0; next }
+        inside { line[++n] = $0; at[n] = NR }
+        END {
+            rc = 0
+            # Blank lines after the final entry separate the list from the enum
+            # and are fine; a blank line before it is a dropped continuation.
+            last = 0
+            for (i = 1; i <= n; i++)
+                if (line[i] !~ /^[ \t]*$/) last = i
+            for (i = 1; i <= last; i++) {
+                if (line[i] ~ /^[ \t]*$/) {
+                    printf "line %d is blank: a continuation was dropped inside the id list\n", at[i]
+                    rc = 1
+                } else if (i < last && line[i] !~ /\\$/) {
+                    printf "line %d does not end in a backslash: a continuation was dropped inside the id list\n", at[i]
+                    rc = 1
+                }
+            }
+            if (last < 100) {
+                printf "the id list holds %d entries, which is too few to be the whole list\n", last
+                rc = 1
+            }
+            exit rc
+        }' "$root/runtime/hostmethods.h" 2>&1); then
+        ok ids-continuation
+    else
+        bad ids-continuation "$(printf '%s' "$out" | tr '\n' '|')"
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
