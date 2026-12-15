@@ -83,8 +83,19 @@ clang_id=$(command -v clang >/dev/null 2>&1 && clang --version 2>/dev/null | fir
 [ -n "$clang_id" ] || clang_id="clang: not installed"
 py_id=$("$py" -VV 2>&1 | first_line)
 [ -n "$py_id" ] || py_id="$py (version unknown)"
-cores=$(nproc)
+cpu_model=$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo)
+threads=$(nproc)
+cores=$(awk -F: '/^core id/{print $2}' /proc/cpuinfo | sort -u | wc -l)
+[ "$cores" -ge 1 ] 2>/dev/null || cores=$threads
 kernel=$(uname -sr)
+governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)
+turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null)
+[ -n "$turbo" ] && turbo="no_turbo=$turbo" || turbo="turbo state unknown"
+# The package temperature, from lm-sensors when it is installed. A benchmark
+# that runs after a fifteen-minute build on the same box is measuring the
+# thermal state of the CPU as much as the code.
+package_temp() { sensors 2>/dev/null | grep -E '^(Package id 0|Tctl|Tdie)' | head -n 1 | sed -n 's/.*: *+\([0-9.]*\)°C.*/\1/p'; }
+temp_start=$(package_temp)
 tandem_sha=$(git -C "$root" rev-parse HEAD 2>/dev/null)
 if [ -z "$tandem_sha" ]; then
     tandem_sha=unknown
@@ -94,7 +105,8 @@ else
     tandem_sha=$tandem_sha"-clean"
 fi
 load_start=$(awk '{print $1}' /proc/loadavg)
-toolchain="c compiler: $cc_id | clang: $clang_id | python: $py_id | tandem: $tandem_sha | $cores cores | $kernel | load $load_start at start"
+thermal="${governor:-unknown governor}, $turbo${temp_start:+, package ${temp_start}C}"
+toolchain="c compiler: $cc_id | clang: $clang_id | python: $py_id | tandem: $tandem_sha | $threads threads on $cores cores, $cpu_model | $kernel | $thermal | load $load_start at start"
 printf '%s\n' "$toolchain" >"$results/$stamp.meta"
 printf 'toolchain: %s\n' "$toolchain"
 
@@ -268,11 +280,12 @@ for name in $workloads; do
 done
 
 # Markdown table from the CSV
+temp_end=$(package_temp)
 md=$results/$stamp.md
 {
     echo "# Benchmarks: tandem vs C (-O2) vs Python 3"
     echo
-    echo "Run $stamp, load $(awk '{print $1}' /proc/loadavg) at end."
+    echo "Run $stamp. At end: load $(awk '{print $1}' /proc/loadavg), ${governor:-unknown governor}, $turbo${temp_end:+, package ${temp_end}C}."
     echo
     echo "$toolchain"
     echo

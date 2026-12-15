@@ -120,16 +120,26 @@ Results land in `benchmarks/results/<timestamp>.csv` and `.md`, with
 language) with cold, min, median, mean, reps, the load average either side and
 the run stamp; the Markdown file is the table below.
 
-**Every run names its toolchain.** Before the first build the runner records
-the C compiler the suite builds with (`$cc --version`; `cc` is gcc here), clang if it is installed, CPython (`python3 -VV`),
-the Tandem commit and whether that tree was dirty, the core count, the kernel
-and the load average, and prints it three times: on stdout as it starts, as the
-line directly above the Markdown table, and into `<timestamp>.meta`. The last
-column of every CSV row is the run stamp that names it. Copy the toolchain line
-with the table — a row without a compiler version is not a row. The reason is
-in `docs/benchmark-results.md`: the published Levenshtein rows were two days
-stale and up to 300x wrong, and the `bintree` C column moved 21.5 ms to 40.6 ms
-between two runs of the same `cc -O2` and the same C source.
+**Every run names its toolchain and the state of the machine.** Before the
+first build the runner records the C compiler the suite builds with
+(`$cc --version`; `cc` is gcc here), clang if it is installed, CPython
+(`python3 -VV`), the Tandem commit and whether that tree was dirty, the CPU
+model with its thread and core counts, the kernel, the frequency governor, the
+turbo state, the package temperature and the load average. It prints that one
+line three times: on stdout as it starts, as the line directly above the
+Markdown table, and into `<timestamp>.meta`; the Markdown header adds the same
+thermal and load state at the end of the run. The last column of every CSV row
+is the run stamp that names it. Copy the toolchain line with the table — a row
+without a compiler version is not a row.
+
+Both halves of that line earned their place. The published Levenshtein rows were
+two days stale and up to 300x wrong. And `benchmarks/bintree.c` measures 21.5 ms
+on one run and 40.6 ms on another with the same `cc -O2` and the same source:
+fifty samples inside one process range from 3.9 ms to 25 ms per round, while
+`CLOCK_PROCESS_CPUTIME_ID` says each round only cost 0.98 ms of CPU. This box is
+an i7-7600U — two cores, four threads — and any wall-clock benchmark on it is
+measuring what share of the clock it got. Record the machine, or the number is
+not comparable with last week's.
 
 Sizes are the runner's, not the document's: every collection size the published
 table shows — 20,000, 50,000, 100,000, 200,000 and 1,000,000 — is in
