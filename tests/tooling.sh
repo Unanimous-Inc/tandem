@@ -396,6 +396,33 @@ MANIFEST
 fi
 
 
+# ----------------------------------------------------------- formatted tree
+
+# The group above proves the rules on scratch files. This one proves the tree the
+# compiler ships with is the formatter's own output, so a hand-wrapped edit
+# cannot land in a reviewed checkout. It is separate so `--check` on the corpus
+# can be read (and skipped) on its own.
+if wanted fmt-tree; then
+    if [ ! -x "$tandem" ]; then
+        bad fmt-tree "build first (make)"
+    elif ! has_command fmt; then
+        bad fmt-tree "this build has no fmt command"
+    elif ! count=$(cd "$root" && find examples demos benchmarks -name '*.tdm' 2>/dev/null | wc -l); [ "$count" -eq 0 ]; then
+        bad fmt-tree "found no .tdm files under examples demos benchmarks"
+    else
+        if out=$(cd "$root" && "$tandem" fmt --check examples demos benchmarks 2>&1); then
+            ok "fmt-tree ($count files canonical)"
+        else
+            n=$(printf '%s\n' "$out" | grep -c 'not formatted')
+            listed=$(printf '%s\n' "$out" | grep 'not formatted' | head -n 10 | tr '\n' ' ')
+            more=""
+            [ "$n" -gt 10 ] && more=" and $((n - 10)) more"
+            bad fmt-tree "$n files not canonical (run: bin/tandem fmt examples demos benchmarks): $listed$more"
+        fi
+    fi
+fi
+
+
 # ------------------------------------------------------------- diagnostics
 
 if wanted check; then
