@@ -153,9 +153,12 @@ static char *slurp(const char *path) {
     return buf;
 }
 
-// Runs a binary, keeping at most a little of each stream and the exit status.
-static int run_capture(const char *bin, char *env, char **out_text,
-                       char **err_text) {
+// Builds and runs one case in a child process, keeping a little of each stream
+// and the exit status. The compiler reports a type or syntax error by exiting,
+// so a build in the parent process would take the whole run down with it and
+// the cases after it would never be reported.
+static int build_and_run(const char *path, const char *bin, char *env,
+                         char **out_text, char **err_text) {
     char out_tmpl[] = "/tmp/tandem-test-out-XXXXXX";
     char err_tmpl[] = "/tmp/tandem-test-err-XXXXXX";
     int out_fd = mkstemp(out_tmpl);
@@ -167,6 +170,7 @@ static int run_capture(const char *bin, char *env, char **out_text,
         dup2(err_fd, 2);
         close(out_fd);
         close(err_fd);
+        if (build(path, bin, "-O2", false, false) != 0) _exit(1);
         if (env) {
             char *eq = strchr(env, '=');
             if (eq) {
@@ -204,40 +208,35 @@ static bool run_case(const char *path, char *detail, size_t detail_len) {
         return false;
     }
     close(fd);
+    char *out = NULL, *err = NULL;
+    int status = build_and_run(path, bin, c.env, &out, &err);
     bool ok = false;
-    if (build(path, bin, "-O2", false, false) != 0) {
-        // A compile failure counts as the program failing, which is what an
-        // `expect:` case wants.
-        if (c.expect) ok = true;
-        else snprintf(detail, detail_len, "compile failed");
-    } else {
-        char *out = NULL, *err = NULL;
-        int status = run_capture(bin, c.env, &out, &err);
-        bool want_fail = c.expect != NULL || c.want_exit > 0;
-        if (want_fail) {
-            if (c.expect && !matches(c.expect, err))
-                snprintf(detail, detail_len, "stderr did not match /%s/: %s",
-                         c.expect, err ? err : "");
-            else if (c.want_exit > 0 && status != c.want_exit)
-                snprintf(detail, detail_len, "exit %d, wanted %d", status, c.want_exit);
-            else if (status == 0 && !c.expect)
-                snprintf(detail, detail_len, "exit 0, wanted a failure");
-            else
-                ok = true;
-        } else if (status != 0) {
-            snprintf(detail, detail_len, "exit status %d: %s", status, err ? err : "");
-        } else if (c.stdout_re && !matches(c.stdout_re, out)) {
-            snprintf(detail, detail_len, "stdout did not match /%s/: %s", c.stdout_re,
-                     out ? out : "");
-        } else if (c.stderr_re && !matches(c.stderr_re, err)) {
-            snprintf(detail, detail_len, "stderr did not match /%s/: %s", c.stderr_re,
+    bool want_fail = c.expect != NULL || c.want_exit > 0;
+    if (want_fail) {
+        // A case that fails to compile fails with the compiler's message on
+        // stderr, which is what an `expect:` case matches against.
+        if (c.expect && !matches(c.expect, err))
+            snprintf(detail, detail_len, "stderr did not match /%s/: %s", c.expect,
                      err ? err : "");
-        } else {
+        else if (c.want_exit > 0 && status != c.want_exit)
+            snprintf(detail, detail_len, "exit %d, wanted %d", status, c.want_exit);
+        else if (status == 0 && !c.expect)
+            snprintf(detail, detail_len, "exit 0, wanted a failure");
+        else
             ok = true;
-        }
-        free(out);
-        free(err);
+    } else if (status != 0) {
+        snprintf(detail, detail_len, "exit status %d: %s", status, err ? err : "");
+    } else if (c.stdout_re && !matches(c.stdout_re, out)) {
+        snprintf(detail, detail_len, "stdout did not match /%s/: %s", c.stdout_re,
+                 out ? out : "");
+    } else if (c.stderr_re && !matches(c.stderr_re, err)) {
+        snprintf(detail, detail_len, "stderr did not match /%s/: %s", c.stderr_re,
+                 err ? err : "");
+    } else {
+        ok = true;
     }
+    free(out);
+    free(err);
     unlink(bin);
     free(c.expect);
     free(c.stdout_re);
