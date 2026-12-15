@@ -1,0 +1,42 @@
+// trim, trimStart and trimEnd use JavaScript's WhiteSpace set, not C's.
+//
+// isspace() covers the ASCII half only, so U+00A0 and the Unicode space
+// separators survived a trim: a value that looks empty to a reader was not
+// empty to the language. Expected values are node's.
+
+// ---- the ASCII set still goes ----
+assert("  x  ".trim() === "x");
+assert("\t\n x \r\n".trim() === "x");
+assert("  x  ".trimStart() === "x  ");
+assert("  x  ".trimEnd() === "  x");
+
+// ---- the Unicode spaces go too ----
+assert("\u00a0x\u00a0".trim() === "x"); // no-break space
+assert("\u00a0x\u00a0".trimStart() === "x\u00a0");
+assert("\u00a0x\u00a0".trimEnd() === "\u00a0x");
+assert("\u2003x\u2003".trim() === "x"); // em space
+assert("\u200ax".trim() === "x"); // hair space, the end of the 2000-200a run
+assert("\u3000x".trim() === "x"); // ideographic space
+assert("\u1680x".trim() === "x"); // ogham space mark
+assert("\u202fx".trim() === "x"); // narrow no-break space
+assert("\u205fx".trim() === "x"); // medium mathematical space
+assert("\ufeffx".trim() === "x"); // byte-order mark
+assert("\u2028x".trim() === "x"); // line separator
+assert("\u2029x".trim() === "x"); // paragraph separator
+
+// ---- and nothing else does ----
+assert("a\u00a0b".trim() === "a\u00a0b"); // an interior space is content
+assert("x\u200b".trim() === "x\u200b"); // zero-width space is not WhiteSpace
+assert("é".trim() === "é");
+
+// ---- empty and all-space ----
+assert("".trim() === "");
+assert("   ".trim() === "");
+assert(" \u00a0 ".trim() === "");
+assert(" \u00a0 ".trim().length === 0);
+assert("".trimStart() === "" && "".trimEnd() === "");
+
+// Positive twin: a normal sentence is untouched apart from its edges.
+assert("  hello world  ".trim() === "hello world");
+
+println("string trim whitespace ok");

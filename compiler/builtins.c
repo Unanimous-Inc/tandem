@@ -453,6 +453,7 @@ static const MethodInfo PROCESS_METHODS[] = {
     {"kill", M_PROCESS_KILL, FAM_HOST, ret_boolean, false},
     {"spawn", M_PROCESS_SPAWN, FAM_HOST, ret_number, false},
     {"wait", M_PROCESS_WAIT, FAM_HOST, ret_object, false},
+    {"poll", M_PROCESS_POLL, FAM_HOST, ret_object, false},
     {"exec", M_PROCESS_EXEC, FAM_HOST, ret_object, false},
     {"signalName", M_PROCESS_SIGNAL_NAME, FAM_HOST, ret_string_or_undefined, false},
     {"signalNumber", M_PROCESS_SIGNAL_NUMBER, FAM_HOST, ret_number_undefined, false},

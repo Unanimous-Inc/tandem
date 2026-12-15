@@ -679,6 +679,30 @@ static bool parse_alt(RParse *rp, RNode **out) {
 }
 
 // ---- matcher -------------------------------------------------------------
+//
+// The matcher is continuation-passing. Every match of a node is given the
+// continuation that must match after it, so a quantified or alternated node
+// can hand a position back to a continuation that lives in any *enclosing*
+// group, not only in its own sequence. Before this, the "rest of the pattern"
+// was a (sequence, index) pair belonging to the immediate parent sequence:
+// /(a+)(a+)/ could not match "aaa", because the first group's repeat had
+// nowhere to hand back the third "a" -- its own sequence was finished, and the
+// parent's continuation was invisible from inside the group.
+
+typedef struct RCont RCont;
+
+enum { RC_SEQ, RC_GROUP, RC_REPEAT };
+
+struct RCont {
+    int kind;
+    RNode *seq;   // RC_SEQ: the sequence to continue
+    int next;     // RC_SEQ: index within that sequence
+    int group;    // RC_GROUP: capture whose end this frame records
+    RNode *rep;   // RC_REPEAT: the repeat to keep iterating
+    int count;    // RC_REPEAT: iterations already taken
+    size_t start; // RC_REPEAT: where the last iteration began
+    RCont *up;
+};
 
 typedef struct {
     const unsigned char *s;
@@ -689,10 +713,11 @@ typedef struct {
     int depth;
 } Match;
 
-static bool m_node(Match *m, RNode *n, size_t pos, size_t *out);
-static bool m_seq(Match *m, RNode *seq, int i, size_t pos, size_t *out);
-static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RNode *seq,
-                     int next, size_t *out);
+static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out);
+static bool m_resume(Match *m, RCont *k, size_t pos, size_t *out);
+static bool m_seq(Match *m, RNode *seq, int i, size_t pos, RCont *k, size_t *out);
+static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RCont *k,
+                     size_t *out);
 
 static void save_caps(const Match *m, int *saved) {
     memcpy(saved, m->caps, sizeof(int) * (size_t)m->ncaps);
@@ -783,24 +808,36 @@ static bool atom_at(Match *m, RNode *n, size_t pos) {
     return class_match(m, n, c);
 }
 
-static bool m_group(Match *m, RNode *n, size_t pos, size_t *out) {
-    int g = n->group;
-    int old_start = g >= 0 && 2 * g < m->ncaps ? m->caps[2 * g] : -1;
-    int old_end = g >= 0 && 2 * g + 1 < m->ncaps ? m->caps[2 * g + 1] : -1;
-    if (g >= 0 && 2 * g + 1 < m->ncaps) m->caps[2 * g] = (int)pos;
-    if (!m_node(m, n->kids[0], pos, out)) {
-        if (g >= 0 && 2 * g + 1 < m->ncaps) {
-            m->caps[2 * g] = old_start;
-            m->caps[2 * g + 1] = old_end;
-        }
-        return false;
+// Continues with whatever must follow the node just matched, at `pos`.
+static bool m_resume(Match *m, RCont *k, size_t pos, size_t *out) {
+    if (!k) {
+        *out = pos;
+        return true;
     }
-    if (g >= 0 && 2 * g + 1 < m->ncaps) m->caps[2 * g + 1] = (int)*out;
-    return true;
+    switch (k->kind) {
+        case RC_SEQ:
+            return m_seq(m, k->seq, k->next, pos, k->up, out);
+        case RC_GROUP: {
+            int g = k->group;
+            int old_end = 2 * g + 1 < m->ncaps ? m->caps[2 * g + 1] : -1;
+            if (2 * g + 1 < m->ncaps) m->caps[2 * g + 1] = (int)pos;
+            if (m_resume(m, k->up, pos, out)) return true;
+            if (2 * g + 1 < m->ncaps) m->caps[2 * g + 1] = old_end;
+            return false;
+        }
+        case RC_REPEAT:
+            // An iteration that consumed nothing cannot be repeated: one empty
+            // pass already proved there is nothing here to consume.
+            if (pos == k->start) return m_resume(m, k->up, pos, out);
+            return m_repeat(m, k->rep, k->count, pos, k->up, out);
+    }
+    return false;
 }
 
-static bool m_repeat_simple(Match *m, RNode *rep, size_t pos, RNode *seq,
-                            int next, size_t *out) {
+// A plain atom repeated: the skips do not recurse, so a long string does not
+// build a long stack of repeat frames.
+static bool m_repeat_simple(Match *m, RNode *rep, size_t pos, RCont *k,
+                            size_t *out) {
     size_t start = pos;
     size_t count = 0;
     while (count < (size_t)rep->max && atom_at(m, rep->kids[0], pos)) {
@@ -810,18 +847,83 @@ static bool m_repeat_simple(Match *m, RNode *rep, size_t pos, RNode *seq,
     if (count < (size_t)rep->min) return false;
     if (rep->greedy) {
         for (size_t take = count;; take--) {
-            if (m_seq(m, seq, next, start + take, out)) return true;
+            if (m_resume(m, k, start + take, out)) return true;
             if (take <= (size_t)rep->min) break;
         }
     } else {
         for (size_t take = (size_t)rep->min; take <= count; take++) {
-            if (m_seq(m, seq, next, start + take, out)) return true;
+            if (m_resume(m, k, start + take, out)) return true;
         }
     }
     return false;
 }
 
-static bool m_node(Match *m, RNode *n, size_t pos, size_t *out) {
+static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RCont *k,
+                     size_t *out) {
+    if (simple_atom(rep->kids[0])) return m_repeat_simple(m, rep, pos, k, out);
+
+    if (rep->greedy) {
+        if (count < rep->max) {
+            int saved[2 * MAX_CAPS];
+            save_caps(m, saved);
+            RCont frame = {RC_REPEAT, NULL, 0, -1, rep, count + 1, pos, k};
+            if (m_match(m, rep->kids[0], pos, &frame, out)) return true;
+            restore_caps(m, saved);
+        }
+        if (count >= rep->min) return m_resume(m, k, pos, out);
+        return false;
+    }
+    if (count >= rep->min && m_resume(m, k, pos, out)) return true;
+    if (count < rep->max) {
+        int saved[2 * MAX_CAPS];
+        save_caps(m, saved);
+        RCont frame = {RC_REPEAT, NULL, 0, -1, rep, count + 1, pos, k};
+        if (m_match(m, rep->kids[0], pos, &frame, out)) return true;
+        restore_caps(m, saved);
+    }
+    return false;
+}
+
+static bool m_group(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
+    int g = n->group;
+    int old_start = g >= 0 && 2 * g < m->ncaps ? m->caps[2 * g] : -1;
+    int old_end = g >= 0 && 2 * g + 1 < m->ncaps ? m->caps[2 * g + 1] : -1;
+    if (g >= 0 && 2 * g + 1 < m->ncaps) m->caps[2 * g] = (int)pos;
+    RCont frame = {RC_GROUP, NULL, 0, g, NULL, 0, 0, k};
+    if (m_match(m, n->kids[0], pos, &frame, out)) return true;
+    if (g >= 0 && 2 * g + 1 < m->ncaps) {
+        m->caps[2 * g] = old_start;
+        m->caps[2 * g + 1] = old_end;
+    }
+    return false;
+}
+
+static bool m_look(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
+    int initial[2 * MAX_CAPS];
+    save_caps(m, initial);
+    bool hit = false;
+    if (n->behind) {
+        // Try every start whose match ends exactly here.
+        for (size_t start = pos + 1; start-- > 0;) {
+            int saved[2 * MAX_CAPS];
+            save_caps(m, saved);
+            size_t end = 0;
+            if (m_match(m, n->kids[0], start, NULL, &end) && end == pos) {
+                hit = true;
+                break;
+            }
+            restore_caps(m, saved);
+        }
+    } else {
+        size_t ignored = 0;
+        hit = m_match(m, n->kids[0], pos, NULL, &ignored);
+    }
+    if (n->neg || !hit) restore_caps(m, initial);
+    if (n->neg ? !hit : hit) return m_resume(m, k, pos, out);
+    return false;
+}
+
+static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
     if (m->depth++ > 10000) {
         m->depth--;
         return false;
@@ -832,60 +934,47 @@ static bool m_node(Match *m, RNode *n, size_t pos, size_t *out) {
             int saved[2 * MAX_CAPS];
             for (int i = 0; i < n->nkids && !ok; i++) {
                 save_caps(m, saved);
-                if (!m_node(m, n->kids[i], pos, out)) restore_caps(m, saved);
+                if (!m_match(m, n->kids[i], pos, k, out)) restore_caps(m, saved);
                 else ok = true;
             }
             break;
         }
         case RN_SEQ:
-            ok = m_seq(m, n, 0, pos, out);
+            ok = m_seq(m, n, 0, pos, k, out);
             break;
         case RN_CHAR:
-            if (pos < m->len && byte_eq(m, n->ch, m->s[pos])) {
-                *out = pos + 1;
-                ok = true;
-            }
+            if (pos < m->len && byte_eq(m, n->ch, m->s[pos]))
+                ok = m_resume(m, k, pos + 1, out);
             break;
         case RN_ANY:
             if (pos < m->len &&
-                (m->dotall || (m->s[pos] != '\n' && m->s[pos] != '\r'))) {
-                *out = pos + 1;
-                ok = true;
-            }
+                (m->dotall || (m->s[pos] != '\n' && m->s[pos] != '\r')))
+                ok = m_resume(m, k, pos + 1, out);
             break;
         case RN_CLASS:
-            if (pos < m->len && class_match(m, n, m->s[pos])) {
-                *out = pos + 1;
-                ok = true;
-            }
+            if (pos < m->len && class_match(m, n, m->s[pos]))
+                ok = m_resume(m, k, pos + 1, out);
             break;
         case RN_GROUP:
-            ok = m_group(m, n, pos, out);
+            ok = m_group(m, n, pos, k, out);
             break;
         case RN_BOL:
             if (pos == 0 || (m->multiline && (m->s[pos - 1] == '\n' ||
-                                             m->s[pos - 1] == '\r'))) {
-                *out = pos;
-                ok = true;
-            }
+                                             m->s[pos - 1] == '\r')))
+                ok = m_resume(m, k, pos, out);
             break;
         case RN_EOL:
             if (pos == m->len ||
                 (m->multiline &&
-                 (m->s[pos] == '\n' || m->s[pos] == '\r'))) {
-                *out = pos;
-                ok = true;
-            }
+                 (m->s[pos] == '\n' || m->s[pos] == '\r')))
+                ok = m_resume(m, k, pos, out);
             break;
         case RN_WORDB: {
             bool before = pos > 0 && is_word(m->s[pos - 1]);
             bool after = pos < m->len && is_word(m->s[pos]);
             bool boundary = before != after;
             if (n->neg) boundary = !boundary;
-            if (boundary) {
-                *out = pos;
-                ok = true;
-            }
+            if (boundary) ok = m_resume(m, k, pos, out);
             break;
         }
         case RN_BACKREF: {
@@ -903,10 +992,7 @@ static bool m_node(Match *m, RNode *n, size_t pos, size_t *out) {
                     break;
                 }
             }
-            if (same) {
-                *out = pos + len;
-                ok = true;
-            }
+            if (same) ok = m_resume(m, k, pos + len, out);
             break;
         }
         case RN_PROPERTY: {
@@ -921,103 +1007,26 @@ static bool m_node(Match *m, RNode *n, size_t pos, size_t *out) {
                                                                    : tolower((int)cp)));
                 }
                 if (n->neg) hit = !hit;
-                if (hit) {
-                    *out = pos + (size_t)nb;
-                    ok = true;
-                }
+                if (hit) ok = m_resume(m, k, pos + (size_t)nb, out);
             }
             break;
         }
-        case RN_LOOK: {
-            int initial[2 * MAX_CAPS];
-            save_caps(m, initial);
-            bool hit = false;
-            if (n->behind) {
-                // Try every start whose match ends exactly here.
-                for (size_t start = pos + 1; start-- > 0;) {
-                    int saved[2 * MAX_CAPS];
-                    save_caps(m, saved);
-                    size_t end = 0;
-                    if (m_node(m, n->kids[0], start, &end) && end == pos) {
-                        hit = true;
-                        break;
-                    }
-                    restore_caps(m, saved);
-                }
-            } else {
-                size_t ignored = 0;
-                hit = m_node(m, n->kids[0], pos, &ignored);
-            }
-            if (n->neg || !hit) restore_caps(m, initial);
-            if (n->neg ? !hit : hit) {
-                *out = pos;
-                ok = true;
-            }
+        case RN_LOOK:
+            ok = m_look(m, n, pos, k, out);
             break;
-        }
         case RN_REPEAT:
-            ok = m_repeat(m, n, 0, pos, NULL, 0, out);
+            ok = m_repeat(m, n, 0, pos, k, out);
             break;
     }
     m->depth--;
     return ok;
 }
 
-static bool m_seq(Match *m, RNode *seq, int i, size_t pos, size_t *out) {
-    if (!seq) {
-        *out = pos;
-        return true;
-    }
-    if (i >= seq->nkids) {
-        *out = pos;
-        return true;
-    }
-    RNode *term = seq->kids[i];
-    if (term->kind == RN_REPEAT)
-        return m_repeat(m, term, 0, pos, seq, i + 1, out);
-    size_t next;
-    if (!m_node(m, term, pos, &next)) return false;
-    return m_seq(m, seq, i + 1, next, out);
-}
-
-static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RNode *seq,
-                     int next, size_t *out) {
-    if (seq && simple_atom(rep->kids[0]))
-        return m_repeat_simple(m, rep, pos, seq, next, out);
-
-    if (count < rep->min) {
-        int saved[2 * MAX_CAPS];
-        save_caps(m, saved);
-        size_t np;
-        if (m_node(m, rep->kids[0], pos, &np) &&
-            m_repeat(m, rep, count + 1, np, seq, next, out))
-            return true;
-        restore_caps(m, saved);
-        return false;
-    }
-    int saved[2 * MAX_CAPS];
-    save_caps(m, saved);
-    if (rep->greedy) {
-        if (count < rep->max) {
-            size_t np;
-            if (m_node(m, rep->kids[0], pos, &np) &&
-                (np != pos || count < rep->min) &&
-                m_repeat(m, rep, count + 1, np, seq, next, out))
-                return true;
-            restore_caps(m, saved);
-        }
-        return seq ? m_seq(m, seq, next, pos, out) : (*out = pos, true);
-    }
-    if (seq && m_seq(m, seq, next, pos, out)) return true;
-    if (count < rep->max) {
-        size_t np;
-        if (m_node(m, rep->kids[0], pos, &np) &&
-            (np != pos || count < rep->min) &&
-            m_repeat(m, rep, count + 1, np, seq, next, out))
-            return true;
-        restore_caps(m, saved);
-    }
-    return false;
+static bool m_seq(Match *m, RNode *seq, int i, size_t pos, RCont *k,
+                  size_t *out) {
+    if (!seq || i >= seq->nkids) return m_resume(m, k, pos, out);
+    RCont frame = {RC_SEQ, seq, i + 1, -1, NULL, 0, 0, k};
+    return m_match(m, seq->kids[i], pos, &frame, out);
 }
 
 // ---- running a pattern ---------------------------------------------------
@@ -1110,7 +1119,7 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
         for (int i = 0; i < m.ncaps; i++) m.caps[i] = -1;
         m.depth = 0;
         size_t end;
-        if (m_node(&m, root, at, &end)) {
+        if (m_match(&m, root, at, NULL, &end)) {
             run->ok = true;
             run->start = at;
             run->end = end;
@@ -1361,6 +1370,18 @@ static void expand_replacement(const char *str, size_t slen, const Run *run,
     }
 }
 
+// Where a zero-length match lets the next search start. A zero-length match
+// still has to be reported (its replacement text is inserted, its callback
+// runs), but the scan must move on or the same empty match is found forever.
+// Unicode mode steps a whole code point, the way AdvanceStringIndex steps a
+// surrogate pair; otherwise a byte is the unit the matcher works in.
+static size_t advance_at(const char *s, size_t len, size_t at, bool unicode) {
+    if (at >= len || !unicode) return at + 1;
+    int nb = 0;
+    utf8_decode_at((const unsigned char *)s, len, at, &nb);
+    return at + (size_t)nb;
+}
+
 static Value regex_replace(Regex *re, Value strv, Value replv) {
     Value sv = arg_string(strv, "replace");
     bool fn_repl = false;
@@ -1378,11 +1399,17 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
 
     char *out = NULL;
     size_t olen = 0, ocap = 0;
-    size_t at = 0;
-    while (at <= s->len) {
+    // `written` is how much of the subject the output has consumed; `search` is
+    // where the next match may start. They differ only after an empty match,
+    // where the output stays put and the search steps over one character.
+    size_t written = 0;
+    size_t search = 0;
+    for (;;) {
+        if (search > s->len) break;
         Run run;
-        if (!regex_run(re, s->data, s->len, at, false, &run)) break;
-        tandem_buf_add(&out, &olen, &ocap, s->data + at, run.start - at);
+        if (!regex_run(re, s->data, s->len, search, false, &run)) break;
+        tandem_buf_add(&out, &olen, &ocap, s->data + written,
+                       run.start - written);
         if (fn_repl) {
             Value argv[64];
             int n = 0;
@@ -1414,11 +1441,13 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
             expand_replacement(s->data, s->len, &run, re->ngroups, r->data,
                                r->len, &out, &olen, &ocap);
         }
-        at = run.end > run.start ? run.end : run.end + 1;
+        written = run.end;
+        search = run.end > run.start
+                     ? run.end
+                     : advance_at(s->data, s->len, run.end, re->unicode);
         if (!re->global) break;
-        if (run.start == run.end && at > s->len) break;
     }
-    if (at <= s->len) tandem_buf_add(&out, &olen, &ocap, s->data + at, s->len - at);
+    tandem_buf_add(&out, &olen, &ocap, s->data + written, s->len - written);
     Value result = tandem_str_new(out ? out : "", olen);
     free(out);
     return result;
@@ -1432,15 +1461,32 @@ static Value regex_split(Regex *re, Value strv, Value limv) {
     if (limit < 0) limit = LONG_MAX;
     Value out = tandem_array_new(4);
     if (limit == 0) return out;
-    size_t at = 0;
-    while (at <= s->len) {
+    size_t size = s->len;
+    if (size == 0) {
+        // An empty subject splits into nothing when the separator matches it,
+        // and into one empty string when it does not.
         Run run;
-        if (!regex_run(re, s->data, s->len, at, false, &run)) break;
-        if (run.end == run.start && run.start == at) {
-            at++;
+        if (regex_run(re, s->data, size, 0, true, &run)) return out;
+        tandem_array_push(out, tandem_str_new("", 0));
+        return out;
+    }
+    // The separator is looked for as if it were sticky: a match has to start
+    // exactly at the scan position. `p` is where the part being built starts
+    // and `q` is where the separator may start, so a zero-length match at the
+    // start of the current part is skipped rather than producing an empty part.
+    size_t p = 0, q = 0;
+    while (q < size) {
+        Run run;
+        if (!regex_run(re, s->data, size, q, true, &run)) {
+            q = advance_at(s->data, size, q, re->unicode);
             continue;
         }
-        tandem_array_push(out, tandem_str_new(s->data + at, run.start - at));
+        size_t e = run.end;
+        if (e == p) {
+            q = advance_at(s->data, size, q, re->unicode);
+            continue;
+        }
+        tandem_array_push(out, tandem_str_new(s->data + p, q - p));
         if ((long)tandem_array_length(out) >= limit) return out;
         for (int gi = 1; gi <= re->ngroups; gi++) {
             if (gi >= MAX_CAPS || run.caps[2 * gi] < 0)
@@ -1452,10 +1498,10 @@ static Value regex_split(Regex *re, Value strv, Value limv) {
                                                           run.caps[2 * gi])));
             if ((long)tandem_array_length(out) >= limit) return out;
         }
-        at = run.end;
-        if (run.start == run.end) at++;
+        p = e;
+        q = p;
     }
-    tandem_array_push(out, tandem_str_new(s->data + at, s->len - at));
+    tandem_array_push(out, tandem_str_new(s->data + p, size - p));
     return out;
 }
 
