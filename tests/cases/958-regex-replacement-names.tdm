@@ -1,0 +1,41 @@
+// Named references and $0 in a replacement string.
+//
+// A replacement is more than $1..$99: JavaScript also expands `$<name>` for a
+// named capture, and leaves `$0` alone because the groups are numbered from
+// one. Tandem expanded neither, so `$<name>` came out as the literal text and
+// `$0` -- which JavaScript keeps as-is -- was rewritten with the whole match.
+// Every expected value here is node's for the same pattern, replacement and
+// input.
+
+// $<name> substitutes the named capture, in any order.
+assert("a1".replace(/(?<w>[a-z])(?<d>\d)/, "$<d>$<w>") === "1a");
+assert("on 2024-05".replace(/(?<y>\d{4})-(?<m>\d{2})/, "<m=$<m> y=$<y>>") === "on <m=05 y=2024>");
+
+// A name the pattern does not define substitutes nothing, and the rest of the
+// replacement is still expanded.
+assert("a1".replace(/(?<w>[a-z])(?<d>\d)/, "[$<zz>]") === "[]");
+assert("a1".replace(/(?<w>[a-z])(?<d>\d)/, "$<w>[$<zz>]$<d>") === "a[]1");
+
+// A named group that did not take part is empty, not the literal text.
+assert("ab".replace(/(x)?(?<n>b)/, "[$1][$<n>]") === "a[][b]");
+
+// Without any named group in the pattern there is nothing to expand: $<...>
+// stays exactly as written, name-like text and all.
+assert("abc".replace(/b/, "[$<x>]") === "a[$<x>]c");
+assert("abc".replace(/(b)/, "[$<x>]") === "a[$<x>]c");
+
+// An unterminated $< is literal from the $ on.
+assert("abc".replace(/b/, "[$<x>") === "a[$<x>c");
+assert("abc".replace(/(?<x>b)/, "$<x") === "a$<xc");
+
+// $0 is literal, because captures start at 1.
+assert("abc".replace(/b/, "[$0]") === "a[$0]c");
+assert("abc".replace(/(b)/, "[$0][$1]") === "a[$0][b]c");
+
+// Two digits win only when they name a group the pattern has; $01 does not.
+assert("abc".replace(/(b)/, "[$01]") === "a[b]c");
+assert("abc".replace(/b/, "[$01]") === "a[$01]c");
+
+// The rest of the replacement language still holds around a named reference.
+assert("abc".replace(/(?<m>b)/, "[$`][$&][$']") === "a[a][b][c]c");
+assert("abc".replace(/(?<m>b)/, "$$$<m>") === "a$bc");
