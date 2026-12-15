@@ -1,4 +1,4 @@
-# Array callbacks: what `reduce` and `reduceRight` do not receive
+# Array callbacks: what `reduce` and `reduceRight` do not receive 
 
 Status: **implemented.** This note exists because the array surface is
 inconsistent about callback arguments in exactly one place, on purpose.
