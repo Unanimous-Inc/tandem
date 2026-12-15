@@ -978,15 +978,40 @@ const MethodInfo *method_for_type(Ty *t, const char *name) {
 // is why the count is checked here.
 
 static const MethodArity METHOD_ARITIES[] = {
-    {M_ARR_PUSH, 1},
-    {M_ARR_UNSHIFT, 1},
+    {M_ARR_PUSH, 1, INT_MAX, NULL},
+    {M_ARR_UNSHIFT, 1, INT_MAX, NULL},
+
+    // ---- the fs read/write paths ----------------------------------------
+    //
+    // The runtime states each of these itself, with a hard `fs_need` or an
+    // `arg_path`, and raises when a call breaks it. A call that cannot work
+    // is refused here instead; the arity and the argument kinds below are
+    // read off runtime/fs.c, not guessed.
+    {M_FS_READ_FILE, 1, INT_MAX, "s"},
+    {M_FS_READ_FILE_BYTES, 1, INT_MAX, "s"},
+    {M_FS_WRITE_FILE, 2, INT_MAX, "sd"},
+    {M_FS_APPEND_FILE, 2, INT_MAX, "sd"},
+    {M_FS_EXISTS, 1, INT_MAX, "s"},
+    {M_FS_STAT, 1, INT_MAX, "s"},
+    {M_FS_LSTAT, 1, INT_MAX, "s"},
+    {M_FS_ACCESS, 1, INT_MAX, "s"},
+    {M_FS_MKDIR, 1, INT_MAX, "s"},
+    {M_FS_READDIR, 1, INT_MAX, "p"},
+    {M_FS_UNLINK, 1, INT_MAX, "s"},
+    {M_FS_RMDIR, 1, INT_MAX, "s"},
+    {M_FS_REALPATH, 1, INT_MAX, "s"},
+    {M_FS_READLINK, 1, INT_MAX, "s"},
+    {M_FS_RENAME, 2, INT_MAX, "ss"},
+    {M_FS_COPY_FILE, 2, INT_MAX, "ss"},
+    {M_FS_SYMLINK, 2, INT_MAX, "ss"},
+    {M_FS_RM, 1, INT_MAX, "s"},
 };
 
-int method_min_args(int id) {
+const MethodArity *method_arity(int id) {
     int n = (int)(sizeof METHOD_ARITIES / sizeof METHOD_ARITIES[0]);
     for (int i = 0; i < n; i++)
-        if (METHOD_ARITIES[i].id == id) return METHOD_ARITIES[i].min;
-    return 0;
+        if (METHOD_ARITIES[i].id == id) return &METHOD_ARITIES[i];
+    return NULL;
 }
 
 const MethodInfo *method_by_id(int id) {
