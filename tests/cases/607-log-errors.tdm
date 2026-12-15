@@ -1,0 +1,46 @@
+//! stdout: ^log-errors ok$
+// Every setting is checked, and a wrong one is a catchable Error naming the
+// values that would have worked -- not a silent fallback, because a logger
+// that quietly ignores its configuration is a logger that loses lines.
+const dir = fs.mkdtemp("/tmp/tandem-log-errors-");
+const file = dir + "/out.log";
+
+// The default is info on stderr, before anything is set.
+assert(log.level() === "info");
+
+// The namespace is reachable through `any` too: a dynamic member call must
+// find the method through the host's own table, not just through the checker.
+const loose: any = log;
+try {
+  loose.setLevel("loud");
+  assert(false, "unreachable");
+} catch (e) {
+  assert(e instanceof Error);
+  assert(String(e).includes("debug, info, warn or error"), String(e));
+}
+
+try {
+  loose.setFormat("xml");
+  assert(false, "unreachable");
+} catch (e) {
+  assert(e instanceof Error);
+  assert(String(e).includes("json or text"), String(e));
+}
+
+try {
+  log.setOutput("/tandem-nonexistent-dir/out.log");
+  assert(false, "unreachable");
+} catch (e) {
+  assert(e instanceof Error);
+  assert(String(e).includes("cannot open"), String(e));
+}
+
+// The logger still works after each of those: none of them left it half set.
+log.setOutput(file);
+log.setLevel("debug");
+log.debug("still here");
+assert(log.level() === "debug");
+assert(fs.readFile(file).includes(" DEBUG still here"), "after errors");
+
+println("log-errors ok");
+fs.rm(dir, { recursive: true, force: true });

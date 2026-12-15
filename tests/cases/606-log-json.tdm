@@ -1,0 +1,47 @@
+//! env: TANDEM_LOG=debug TANDEM_LOG_FORMAT=json
+//! stdout: ^log-json ok$
+// The JSON form is one object per line, so a collector parses each line whole.
+// The environment sets both the threshold and the form before the first line,
+// which is how a run turns debug logging on without a code change.
+const dir = fs.mkdtemp("/tmp/tandem-log-json-");
+const file = dir + "/out.jsonl";
+log.setOutput(file);
+
+log.debug("first", { user: "ada", n: 2 });
+log.info("second");
+log.warn("say \"hi\"", { k: "a b" });
+
+const raw = fs.readFile(file);
+const lines = raw.trimEnd().split("\n");
+assert(lines.length === 3, "lines " + String(lines.length));
+assert(lines[0].startsWith("{\"time\":\""), lines[0]);
+assert(lines[0].includes("\"level\":\"debug\",\"msg\":\"first\",\"user\":\"ada\",\"n\":2}"), lines[0]);
+
+const first: any = JSON.parse(lines[0]);
+assert(first.level === "debug");
+assert(first.msg === "first");
+assert(first.user === "ada");
+assert(first.n === 2);
+assert(typeof first.time === "string");
+assert(first.time.endsWith("Z"));
+
+const second: any = JSON.parse(lines[1]);
+assert(second.level === "info");
+assert(second.msg === "second");
+
+// A quote in the message and a space in a field survive the round trip,
+// because the value goes through the same encoder JSON.stringify uses.
+const third: any = JSON.parse(lines[2]);
+assert(third.msg === "say \"hi\"");
+assert(third.k === "a b");
+
+// The form is a setting, not a mode: switching back to text is one call.
+log.setFormat("text");
+log.error("plain");
+const last = fs.readFile(file).trimEnd().split("\n");
+assert(last.length === 4, "lines " + String(last.length));
+assert(last[3].endsWith(" ERROR plain"), last[3]);
+assert(!last[3].startsWith("{"), last[3]);
+
+println("log-json ok");
+fs.rm(dir, { recursive: true, force: true });

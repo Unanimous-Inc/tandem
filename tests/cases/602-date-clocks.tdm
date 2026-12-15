@@ -1,0 +1,39 @@
+//! stdout: ^date-clocks ok$
+// Two clocks, for two questions. monotonicMs never goes backwards and has no
+// epoch worth printing; now is the calendar instant. since() subtracts a
+// timestamp the wall clock produced, and duration() turns either measurement
+// into text.
+assert(Date.monotonicMs() > 0);
+
+const first = Date.monotonicMs();
+const second = Date.monotonicMs();
+assert(second >= first);
+
+// A measured span is never negative and is far below a minute for this loop.
+const start = Date.monotonicMs();
+let sum = 0;
+for (let i = 0; i < 10000; i++) sum += i;
+assert(sum === 49995000);
+const span = Date.monotonicMs() - start;
+assert(span >= 0);
+assert(span < 60000);
+
+// since() is the wall-clock difference: a timestamp in the past has elapsed,
+// one in the future has not.
+const then = Date.now();
+assert(Date.since(then) >= 0);
+assert(Date.since(then + 60000) < 0);
+
+// The two largest units that are not zero, and milliseconds under a second.
+assert(Date.duration(0) === "0ms");
+assert(Date.duration(999) === "999ms");
+assert(Date.duration(1000) === "1.000s");
+assert(Date.duration(1500) === "1.500s");
+assert(Date.duration(65000) === "1m 5s");
+assert(Date.duration(3661000) === "1h 1m");
+assert(Date.duration(90000000) === "1d 1h");
+assert(Date.duration(89999999) === "1d 0h");
+assert(Date.duration(-1500) === "-1.500s");
+assert(Date.duration(Date.parse("not a date")) === "NaN");
+
+println("date-clocks ok");
