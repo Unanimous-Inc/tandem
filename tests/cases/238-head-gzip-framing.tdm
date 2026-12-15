@@ -40,6 +40,7 @@ fn exchange(method: string, path: string): string {
 
 const get = exchange("GET", "/big");
 const head = exchange("HEAD", "/big");
+const at = get.indexOf("\r\n\r\n");
 assert(header(get, "content-encoding") === "gzip");
 assert(header(head, "content-encoding") === "gzip");
 assert(header(head, "content-length") === header(get, "content-length"));
@@ -47,7 +48,7 @@ assert(header(head, "content-length") === header(get, "content-length"));
 const getBody = get.substring(get.indexOf("\r\n\r\n") + 4);
 assert(getBody.length === -1, "DIAG cp=" + getBody.length + " bytes=" + getBody.byteLength()
        + " cl=[" + header(get, "content-length") + "] boundary_cp=" + at
-       + " get_cp=" + get.length + " get_bytes=" + get.byteLength());
+       + " get_cp=" + get.length + " head_cl=[" + header(head, "content-length") + "]");
 assert(getBody.length < body.length);
 assert(gzip.decompress(getBody) === body);
 assert(head.substring(head.indexOf("\r\n\r\n") + 4) === "");
