@@ -312,6 +312,11 @@ struct Sym {
     bool strAppendSeen; // some `s = s + e` writes to it
     bool strAppendOk;   // every write is that pattern or a string
     bool strAppendInit; // declared with a string initialiser
+    // `const n = a.length`, when nothing in the body can change n or a after
+    // that line: the symbol then stands for a proven loop bound and an index
+    // compared against it is in range for `a`. Set by mark_program_length_bounds
+    // in irgen.c; NULL when the proof does not hold.
+    Sym *lenOfArray;
     // The type of a symbol's declaration initialiser, kept so the first
     // analysis pass can start from it. See seed_symbol_types in analyze.c.
     Ty *seedTy;
