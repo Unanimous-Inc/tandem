@@ -3499,6 +3499,13 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         e->t = T_unknown;
         return e;
     }
+    // A primitive has a fixed set of members and the method table above is the
+    // whole of it, so a name that missed is not a dynamic lookup: reading it
+    // reaches a number or a string with no such slot. `unknown` and objects
+    // without a shape keep the dynamic path, which is what interop needs.
+    if (ot->k == TY_NUMBER || ot->k == TY_STRING || ot->k == TY_BOOLEAN)
+        compile_error(e->line, e->col, "Property '%s' does not exist on %s", prop,
+                      ty_name(ot));
     e->as.member.memberKind = MK_DYNAMIC;
     e->t = T_unknown;
     return e;
