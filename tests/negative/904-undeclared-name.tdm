@@ -1,0 +1,6 @@
+//! expect: Undefined variable 'nope'
+//! names: Undefined variable 'nope'
+//! line: 6
+// A name that is not bound anywhere must be refused by the analyzer. Resolving
+// it at run time instead would turn every typo into a crash in the field.
+let a = nope + 1;

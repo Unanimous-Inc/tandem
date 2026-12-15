@@ -1,0 +1,12 @@
+//! ref: 923-string-index-negative.js
+// Out-of-range indexing is the interesting half: JS yields undefined, and a
+// language that panics instead is making a deliberate different choice.
+const s = "hello";
+println("zero=" + s[0]);
+println("last=" + s[4]);
+let neg: any = s[-1];
+println("minus1=" + (neg === undefined ? "undefined" : neg));
+let neg5: any = s[-5];
+println("minus5=" + (neg5 === undefined ? "undefined" : neg5));
+let past: any = s[9];
+println("past=" + (past === undefined ? "undefined" : past));

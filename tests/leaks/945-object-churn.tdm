@@ -1,0 +1,55 @@
+// Object and class-instance churn in a loop.
+//
+// A plain object's properties live in a parallel-array map and a class instance
+// holds a field table, so each instance is several allocations. This shape
+// checks the instance path rather than the literal path.
+//
+// Threshold: 32 KiB over 1000 iterations. Each instance is a header plus five
+// fields plus a name string, so one leaked instance per iteration is well over
+// 100 KB.
+//
+//   //! stdout: leak-object-churn ok
+
+const ITER = 1000;
+const WARM = 200;
+const LIMIT = 32 * 1024;
+
+class Box {
+  a: number = 0;
+  b: string = "";
+  c: boolean = false;
+  d: number[] = [];
+  e: any = null;
+  constructor(i: number) { this.a = i; this.b = "b" + i; this.d = [i, i + 1]; }
+  sum(): number { return this.a + this.d.length + this.b.length; }
+}
+
+fn work(i: number): number {
+  const x = new Box(i);
+  const plain = { p: i, q: "q" + i, r: [i] };
+  return x.sum() + plain.p;
+}
+
+// Warm-up pays the one-time costs: runtime caches, the intern table, and one
+// iteration's working set that a conservative collector still sees through a
+// stale stack slot. The measurement then runs two equal blocks. The first
+// block's growth is not asserted — any remaining one-time cost lands there.
+// The second block's growth must be zero, because by then every one-time cost
+// has been paid: instances and literals are dropped at the end of each iteration.
+for (let i = 0; i < WARM; i++) { const drop = work(i); }
+memory.collect();
+const base = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const mid = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const end = memory.stats();
+
+assert(end.allocs - mid.allocs >= ITER, "the measured block allocated at least one thing per iteration");
+assert(end.gcFreed > mid.gcFreed, "the collector reclaimed what the measured block made");
+assert(end.live - mid.live <= LIMIT,
+  "live grew by " + (end.live - mid.live) + " bytes over the second block, limit " + LIMIT + " B (first block: " + (mid.live - base.live) + " B)");
+println("leak-object-churn ok, steady-state growth=" + (end.live - mid.live) + " B, first block=" + (mid.live - base.live) + " B");

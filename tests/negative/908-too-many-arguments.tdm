@@ -1,0 +1,5 @@
+//! expect: 'f' expects at most 1 argument but got 2
+//! names: at most 1 argument
+//! line: 5
+fn f(a: number) { return a; }
+f(1, 2);

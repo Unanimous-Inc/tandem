@@ -1,0 +1,14 @@
+//! ref: 926-sort-stability.js
+// Sorting by one key with ties in the data: a stable sort keeps the ties in
+// insertion order, so the printed sequence ids expose the algorithm.
+class Row { k: number = 0; id: string = ""; constructor(k: number, id: string) { this.k = k; this.id = id; } }
+const rows: Row[] = [];
+const keys = [2, 1, 2, 1, 3, 1, 2];
+for (let i = 0; i < keys.length; i++) rows.push(new Row(keys[i], "r" + i));
+rows.sort((a: Row, b: Row) => a.k - b.k);
+let order = "";
+for (const r of rows) order += r.id + " ";
+println("order=" + order.trim());
+const nums = [10, 9, 1, 100];
+nums.sort((a: number, b: number) => a - b);
+println("numeric=" + nums.join(","));

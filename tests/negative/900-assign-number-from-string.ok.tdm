@@ -1,0 +1,4 @@
+//! stdout: ^x=2$
+let x: number = 1;
+x = 2;
+println("x=" + x);

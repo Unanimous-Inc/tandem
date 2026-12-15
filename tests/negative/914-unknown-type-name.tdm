@@ -1,0 +1,4 @@
+//! expect: Unknown type 'Foo'
+//! names: Unknown type 'Foo'
+//! line: 4
+let x: Foo = 1;

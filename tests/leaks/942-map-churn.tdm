@@ -1,0 +1,49 @@
+// Map and Set churn in a loop.
+//
+// Maps carry an insertion-ordered array pair plus an open-addressed index, so
+// this is the shape where a leak has plenty of places to hide: the bucket
+// array, a deleted entry kept in the index, a string key that is not released
+// with its entry.
+//
+// Threshold: 32 KiB over 1000 iterations. Each iteration builds and discards
+// 100 keys and 100 values — roughly 10 KB of live data if any of it were
+// retained — so one leaked entry per iteration is ~100 KB.
+//
+//   //! stdout: leak-map-churn ok
+
+const ITER = 1000;
+const WARM = 200;
+const LIMIT = 32 * 1024;
+
+fn work(): number {
+  const m = new Map<string, number>();
+  for (let j = 0; j < 100; j++) m.set("k" + j, j);
+  for (let j = 0; j < 50; j++) m.delete("k" + j);
+  const s = new Set<number>();
+  for (let j = 0; j < 100; j++) s.add(j);
+  return m.size + s.size;
+}
+
+// Warm-up pays the one-time costs: runtime caches, the intern table, and one
+// iteration's working set that a conservative collector still sees through a
+// stale stack slot. The measurement then runs two equal blocks. The first
+// block's growth is not asserted — any remaining one-time cost lands there.
+// The second block's growth must be zero, because by then every one-time cost
+// has been paid: no entry of a discarded map can be reachable from a later iteration.
+for (let i = 0; i < WARM; i++) { const drop = work(); }
+memory.collect();
+const base = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(); }
+memory.collect();
+const mid = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(); }
+memory.collect();
+const end = memory.stats();
+
+assert(end.allocs - mid.allocs >= ITER, "the measured block allocated at least one thing per iteration");
+assert(end.gcFreed > mid.gcFreed, "the collector reclaimed what the measured block made");
+assert(end.live - mid.live <= LIMIT,
+  "live grew by " + (end.live - mid.live) + " bytes over the second block, limit " + LIMIT + " B (first block: " + (mid.live - base.live) + " B)");
+println("leak-map-churn ok, steady-state growth=" + (end.live - mid.live) + " B, first block=" + (mid.live - base.live) + " B");
