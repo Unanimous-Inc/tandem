@@ -1484,6 +1484,13 @@ static Value json_string(JsonParser *jp) {
         if (c == '\\') {
             char e = *jp->p++;
             switch (e) {
+                // The nine escapes RFC 8259 defines. `"`, `\\` and `/` used to
+                // fall through to the default below, which happened to give the
+                // right answer; they are named here because the default no
+                // longer accepts anything.
+                case '"': c = '"'; break;
+                case '\\': c = '\\'; break;
+                case '/': c = '/'; break;
                 case 'n': c = '\n'; break;
                 case 't': c = '\t'; break;
                 case 'r': c = '\r'; break;
@@ -1517,7 +1524,16 @@ static Value json_string(JsonParser *jp) {
                     json_str_push(&buf, &len, &cap, cp);
                     continue;
                 }
-                default: c = e; break;
+                default: {
+                    // Anything else was taken as the character after the
+                    // backslash, so `\q` read as `q` in a document JavaScript
+                    // refuses (`Bad escaped character in JSON`). Point at the
+                    // character, not at the backslash before it.
+                    jp->p--;
+                    json_fail(jp, "an escaped character JSON does not define");
+                    free(buf);
+                    return V_UNDEF;
+                }
             }
         }
         if (len + 2 > cap) {
@@ -3137,6 +3153,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         default:
             if (id >= M_NET_MIN && id <= M_NET_MAX)
                 return tandem_net_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_DNS_MIN && id <= M_DNS_MAX)
+                return tandem_dns_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_HTTP_MIN && id <= M_HTTP_MAX)
                 return tandem_http_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_WS_MIN && id <= M_WS_MAX)

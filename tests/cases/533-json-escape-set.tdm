@@ -1,0 +1,79 @@
+// json: an escape RFC 8259 does not define is refused.
+//
+// The parser's escape switch ended in `default: c = e;`, so a backslash before
+// any other character stood for that character: `\q` read as `q`, `\'` as `'`,
+// `\0` as `0`. No other parser reads those documents, and JavaScript throws on
+// every one of them: `JSON.parse('"\\q"')` is
+// `SyntaxError: Bad escaped character in JSON at position 2`.
+//
+// RFC 8259 defines exactly nine escapes -- `" \\ / b f n r t` and `uXXXX` -- and
+// those are the only ones the reader takes now.
+//
+//   //! stdout: json-escape-unknown ok
+
+fn bad(text: string): string {
+  try {
+    JSON.parse(text);
+  } catch (e) {
+    return String(e);
+  }
+  return "no error";
+}
+
+const bs = String.fromCharCode(92);
+
+// --- refused ---------------------------------------------------------------
+
+assert(
+  bad("\"" + bs + "q\"").indexOf("an escaped character JSON does not define") >= 0,
+  "an unknown letter: " + bad("\"" + bs + "q\"")
+);
+// The failure names the escaped character, not the backslash before it.
+assert(
+  bad("\"" + bs + "q\"").endsWith("at line 1, column 3 (offset 2)"),
+  "and where it is: " + bad("\"" + bs + "q\"")
+);
+assert(bad("\"" + bs + "v\"").indexOf("does not define") >= 0, "a vertical tab escape is not JSON");
+assert(bad("\"" + bs + "0\"").indexOf("does not define") >= 0, "a NUL escape is not JSON");
+assert(bad("\"" + bs + "'\"").indexOf("does not define") >= 0, "a single quote");
+assert(bad("\"" + bs + "x41\"").indexOf("does not define") >= 0, "a \\x escape");
+
+// A trailing backslash at the end of the document is a refusal too, not a read
+// past the end.
+assert(
+  bad("\"abc" + bs).indexOf("does not define") >= 0,
+  "a backslash with nothing after it"
+);
+
+// Inside a container the refusal from the string is the message that reaches
+// the caller.
+assert(
+  bad("[\"" + bs + "q\"]").indexOf("does not define") >= 0,
+  "in an array"
+);
+assert(bad("{\"k\":\"" + bs + "q\"}").indexOf("does not define") >= 0, "in an object");
+
+// --- still read ------------------------------------------------------------
+
+// The nine escapes RFC 8259 defines all still work.
+assert(
+  JSON.parse("\"a" + bs + "\"b\"") === "a\"b",
+  "a quote"
+);
+assert(JSON.parse("\"a" + bs + bs + "b\"") === "a" + bs + "b", "a backslash");
+assert(JSON.parse("\"a" + bs + "/b\"") === "a/b", "a solidus");
+assert(JSON.parse("\"a" + bs + "bb\"") === "a" + String.fromCharCode(8) + "b", "a backspace");
+assert(JSON.parse("\"a" + bs + "fb\"") === "a" + String.fromCharCode(12) + "b", "a form feed");
+assert(JSON.parse("\"a" + bs + "nb\"") === "a\nb", "a newline");
+assert(JSON.parse("\"a" + bs + "rb\"") === "a\rb", "a carriage return");
+assert(JSON.parse("\"a" + bs + "tb\"") === "a\tb", "a tab");
+assert(JSON.parse("\"a" + bs + "u0041b\"") === "aAb", "a code point");
+
+// A backslash that is itself escaped is a backslash, not the start of an escape
+// the reader would then refuse.
+assert(
+  JSON.parse("\"" + bs + bs + "q\"") === bs + "q",
+  "an escaped backslash before a letter"
+);
+
+println("json-escape-unknown ok");

@@ -1,0 +1,21 @@
+// Names to addresses: the blocking form returns every address the resolver
+// knows for the name, in the resolver's order.
+const local = dns.lookup("localhost");
+assert(Array.isArray(local) === true);
+assert(local.length >= 1);
+let looped = false;
+for (const addr of local) {
+  assert(typeof addr === "string");
+  assert(addr.length > 0);
+  if (addr === "127.0.0.1" || addr === "::1") looped = true;
+}
+assert(looped === true);
+
+// A numeric address is its own answer, and needs no resolver.
+const literal = dns.lookup("127.0.0.1");
+assert(literal.length === 1 && literal[0] === "127.0.0.1");
+
+// The promise form answers the same question.
+const same = await dns.lookupAsync("localhost");
+assert(same.length === local.length);
+println("dns lookup ok");

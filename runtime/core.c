@@ -2221,6 +2221,12 @@ static const MethodName memory_methods[] = {
     {NULL, 0},
 };
 
+static const MethodName dns_methods[] = {
+    {"lookup", M_DNS_LOOKUP}, {"lookupAsync", M_DNS_LOOKUP_ASYNC},
+    {"reverse", M_DNS_REVERSE}, {"reverseAsync", M_DNS_REVERSE_ASYNC},
+    {NULL, 0},
+};
+
 static const MethodName net_methods[] = {
     {"listen", M_NET_LISTEN}, {"accept", M_NET_ACCEPT},
     {"connect", M_NET_CONNECT}, {"send", M_NET_SEND}, {"recv", M_NET_RECV},
@@ -2456,6 +2462,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_SQLITE) return lookup(sqlite_methods, name);
     if (recv == HOST_MEMORY) return lookup(memory_methods, name);
     if (recv == HOST_NET) return lookup(net_methods, name);
+    if (recv == HOST_DNS) return lookup(dns_methods, name);
     if (recv == HOST_HTTP) return lookup(http_methods, name);
     if (recv == HOST_WS) return lookup(ws_methods, name);
     if (recv == HOST_H2) return lookup(h2_methods, name);
