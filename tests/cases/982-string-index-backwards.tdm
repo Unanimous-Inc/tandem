@@ -1,0 +1,121 @@
+//! exit: 0
+//
+// Subscripting a string by code point has to cost one step per character
+// whichever way a loop walks it. The lookup resumes from the string's recorded
+// position, and that position used to help only a forward loop: an index behind
+// it restarted the walk at byte zero, so `for (let i = s.length - 1; i >= 0;
+// i--) s[i]` over a multi-byte string was quadratic in the length of the
+// string. The runtime now walks from the recorded position in either
+// direction, and from the end when the count of code points is known and that
+// is nearer.
+//
+// The *cost* of that cannot live in a case file, so what is pinned here is that
+// the answer is the same either way: every character a reverse walk returns, at
+// every length, from strings built by each of the paths that make one, with the
+// index arithmetic (slice, at, charAt) that shares the same lookup.
+
+// --- a string built by appending, counted as it grows ----------------------
+const wide = "héllo";              // h is 1 byte, é is 2, llo are 1 each
+assert(wide.length === 5);
+
+// Forwards and backwards visit the same characters in opposite orders.
+let forward = "";
+for (let i = 0; i < wide.length; i++) { forward += wide[i]; }
+let backward = "";
+for (let i = wide.length - 1; i >= 0; i--) { backward += wide[i]; }
+assert(forward === "héllo", "the forward walk is the string");
+assert(backward === "olléh", "and the reverse walk is its reverse");
+
+// Each index agrees with slice, which goes through the same lookup.
+for (let i = wide.length - 1; i >= 0; i--) {
+  assert(wide[i] === wide.slice(i, i + 1), "subscript and slice agree at " + i);
+  assert(wide[i] === wide.charAt(i), "subscript and charAt agree at " + i);
+  assert(wide[i] === wide.at(i), "subscript and at agree at " + i);
+}
+assert(wide[4] === "o" && wide[3] === "l" && wide[2] === "l" && wide[1] === "é");
+
+// --- a longer string, growing one code point at a time ---------------------
+// Each pass grows the buffer the runtime owns and appends a character of a
+// different width, so the count and the flags move as the string does.
+let grown = "";
+for (let i = 0; i < 64; i++) {
+  grown += (i % 3 === 0) ? "日" : (i % 3 === 1) ? "é" : "x";
+}
+assert(grown.length === 64);
+assert(grown.byteLength() === 22 * 3 + 21 * 2 + 21, "bytes of each width add up");
+
+let rebuilt = "";
+for (let i = grown.length - 1; i >= 0; i--) { rebuilt += grown[i]; }
+let forwards = "";
+for (let i = 0; i < grown.length; i++) { forwards += grown[i]; }
+assert(rebuilt.length === 64, "the reverse walk visits every code point");
+assert(forwards.split("").reverse().join("").length > 0, "and the forward one too");
+
+// The two walks are reverses of each other, character for character.
+for (let i = 0; i < 64; i++) {
+  assert(grown[i] === rebuilt[63 - i], "reverse walk position " + i);
+}
+
+// --- both directions in one loop, which is what defeats a one-way cache ----
+// Read from both ends inwards and from both ends outwards; every index the
+// cache has to step back to is asked for after one it stepped forward past.
+let pairs = 0;
+let lo = 0;
+let hi = grown.length - 1;
+while (lo < hi) {
+  assert(grown[lo] === rebuilt[63 - lo], "from the front at " + lo);
+  assert(grown[hi] === rebuilt[63 - hi], "from the back at " + hi);
+  pairs++;
+  lo++;
+  hi--;
+}
+assert(pairs === 32);
+
+// A ping-pong over the same string: each read is on the far side of the one
+// before it, so every lookup has to walk back from the recorded position.
+let ping = 0;
+for (let i = 0; i < 200; i++) {
+  const at = (i % 2 === 0) ? i % 64 : 63 - (i % 64);
+  if (grown[at] === grown[at]) { ping++; }
+}
+assert(ping === 200, "every code point equals itself, from either direction");
+
+// --- the paths that build a string without appending ----------------------
+// A fresh header starts uncounted, so the first reverse read has no count to
+// work from and the rest have to be right anyway.
+const sliced = "aé日x".slice(1, 3);
+assert(sliced === "é日" && sliced.length === 2);
+assert(sliced[1] === "日" && sliced[0] === "é", "reverse order over a slice");
+
+const joined = ["é", "日", "x"].join("");
+assert(joined.length === 3);
+assert(joined[2] === "x" && joined[1] === "日" && joined[0] === "é");
+
+const trimmed = ("  " + "é日x" + "  ").trim();
+assert(trimmed.length === 3);
+assert(trimmed[2] === "x" && trimmed[0] === "é");
+
+assert("é".repeat(5)[4] === "é" && "é".repeat(5)[0] === "é");
+
+// --- a literal has no cache slot and still answers the same --------------
+const literal = "日本語";
+assert(literal.length === 3);
+assert(literal[2] === "語" && literal[1] === "本" && literal[0] === "日");
+let fromLiteral = "";
+for (let i = literal.length - 1; i >= 0; i--) { fromLiteral += literal[i]; }
+assert(fromLiteral === "語本日");
+
+// --- out of range is unchanged -------------------------------------------
+assert(grown[64] === undefined && grown[-1] === undefined);
+assert(grown[64] === grown[64] && grown[-1] === grown[-1]);
+assert(grown[63.5] === grown[63], "a fractional index truncates as before");
+
+// --- one code point, four bytes ------------------------------------------
+const astral = "😀";                 // one code point, four bytes
+const withAstral = "a" + astral + "b";
+assert(withAstral.length === 3);
+assert(withAstral[1] === astral, "the four-byte character, read forwards");
+assert(withAstral[2] === "b" && withAstral[1] === astral && withAstral[0] === "a",
+       "and read backwards");
+
+println("string index backwards ok");

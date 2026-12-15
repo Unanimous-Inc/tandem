@@ -209,15 +209,17 @@ a range panic, and `push`/`unshift` are how an array is appended to.
 named groups, alternation, anchors, word boundaries, greedy and lazy
 quantifiers, backreferences (numbered and `\k<name>`), lookahead and
 lookbehind, and Unicode property escapes such as `\p{L}`, `\p{Lu}` and
-`\p{White_Space}`. Matching is byte-oriented (exact for ASCII); property
-escapes decode whole code points. Unicode property escapes inside `[...]`,
-script properties (`\p{Script=...}`) and the `d`/`v` flags are not supported.
+`\p{White_Space}`, alone or inside a class such as `[\p{L}\p{N}]`. A class
+that holds a property matches whole code points; `\p{gc=Lu}` and
+`\p{General_Category=Lu}` name the same tables as `\p{Lu}`. Matching is
+otherwise byte-oriented (exact for ASCII). Script properties
+(`\p{Script=...}`) and the `d`/`v` flags are not supported.
 
 ```tandem
 const date = /^(\d{4})-(\d{2})-(\d{2})$/;
 if (date.test("2026-12-11")) {
   const m = date.exec("2026-12-11");
-  println(m.groups[0], m.groups[1], m.groups[2]);
+  println(m[0], m[1], m[2]);
 }
 "a1 b2".replace(/(\w)(\d)/g, "$2$1");   // "1a 2b"
 "a-b-c".split(/-/);                     // ["a", "b", "c"]
