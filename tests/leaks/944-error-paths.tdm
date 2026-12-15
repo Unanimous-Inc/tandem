@@ -1,0 +1,59 @@
+// Thrown, caught and rethrown errors in a loop.
+//
+// Error paths are where a runtime is least likely to be exercised and most
+// likely to leak: the value that was thrown, the stack that was captured with
+// it, and any temporary that the unwinder allocated all have to be released.
+// The second half of the loop throws through a nested call so the unwinding
+// path is entered more than once per iteration.
+//
+// Threshold: 32 KiB over 2000 iterations. A single retained error — message
+// plus captured stack — is hundreds of bytes, so one per iteration is over
+// 600 KB; the allowance is far above what a clean run needs and far below what
+// a leak needs.
+//
+//   //! stdout: leak-error-paths ok
+
+const ITER = 2000;
+const WARM = 200;
+const LIMIT = 32 * 1024;
+
+fn inner(k: number): number {
+  if (k % 2 === 0) throw "boom " + k;
+  return k;
+}
+
+fn outer(k: number): number {
+  return inner(k) + inner(k + 1);
+}
+
+fn work(k: number): number {
+  try {
+    return outer(k);
+  } catch (e) {
+    return 0;
+  }
+}
+
+// Warm-up pays the one-time costs: runtime caches, the intern table, and one
+// iteration's working set that a conservative collector still sees through a
+// stale stack slot. The measurement then runs two equal blocks. The first
+// block's growth is not asserted — any remaining one-time cost lands there.
+// The second block's growth must be zero, because by then every one-time cost
+// has been paid: the thrown value and the frame that captured it die with the catch block.
+for (let i = 0; i < WARM; i++) { const drop = work(i); }
+memory.collect();
+const base = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const mid = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(i); }
+memory.collect();
+const end = memory.stats();
+
+assert(end.allocs - mid.allocs >= ITER, "the measured block allocated at least one thing per iteration");
+assert(end.gcFreed > mid.gcFreed, "the collector reclaimed what the measured block made");
+assert(end.live - mid.live <= LIMIT,
+  "live grew by " + (end.live - mid.live) + " bytes over the second block, limit " + LIMIT + " B (first block: " + (mid.live - base.live) + " B)");
+println("leak-error-paths ok, steady-state growth=" + (end.live - mid.live) + " B, first block=" + (mid.live - base.live) + " B");

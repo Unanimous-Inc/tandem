@@ -1,0 +1,16 @@
+//! ref: 931-unpaired-number-formatting.py
+// A third opinion on the values themselves rather than on how they print.
+//
+// Printing a double from two languages compares two formatters, so this case
+// prints booleans instead: each line states an identity that holds for a
+// correctly-rounded libm, and both sides compute it. python3 is the reference
+// because it is independent of the C library Tandem is linked against, so a
+// disagreement here is a real difference in a numeric result rather than a
+// difference in style.
+println("pow-exact=" + (Math.pow(2, 53) === 9007199254740992));
+println("sqrt2=" + (Math.abs(Math.sqrt(2) * Math.sqrt(2) - 2) < 1e-15));
+println("pi-cos=" + (Math.abs(Math.cos(Math.PI) + 1) < 1e-15));
+println("log-e=" + (Math.log(Math.E) === 1));
+println("hypot=" + (Math.hypot(3, 4) === 5));
+println("cbrt=" + (Math.cbrt(27) === 3));
+println("expm1=" + (Math.abs(Math.expm1(1) - (Math.E - 1)) < 1e-15));

@@ -1,0 +1,70 @@
+# Tests
+
+Five suites, one per kind of question. `make test` runs the first three; the
+last three have their own targets because they answer narrower questions and
+are slower or noisier.
+
+| suite | runner | what it proves |
+| --- | --- | --- |
+| cases | `tests/run.sh` | programs do what they say |
+| tooling | `tests/tooling.sh` | `tandem fmt`, `lint`, `check`, `repl`, `pkg` |
+| guard | `tests/guard-tests.sh` | the stack-overflow guard's C paths |
+| negative | `tests/negative.sh` | the compiler **refuses** bad programs, at compile time |
+| differential | `tests/differential.sh` | Tandem and a reference language agree, or differ on the record |
+| leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
+| pool | `tests/pool-tests.sh` | the worker pool's C interface (`make test-pool`) |
+
+## Numbering
+
+Case files are numbered from 001 up. Numbers are allocated **per suite**: the
+number orders the files inside its own directory and identifies the case in the
+runner's output. Two files in different directories may share a number, so a
+case is named by its suite and number together (`negative/900`, `cases/900`),
+never by the number alone.
+
+Blocks in use:
+
+| block | owner |
+| --- | --- |
+| 001-899 | `tests/cases`, the functional suite |
+| 900-899 | `tests/cases`, later additions (the collector stress cases start at 900) |
+| 900-919 | `tests/negative` |
+| 920-939 | `tests/differential` |
+| 940-959 | `tests/leaks` |
+
+A new suite takes the next free block above the ones in use and adds its row
+here. Within a suite, take the next free number at the end; do not renumber.
+
+## Directives
+
+`tests/run.sh`:
+
+    //! expect: <regex>    the program must fail and stderr must match
+    //! stdout: <regex>    stdout must match
+    //! env: NAME=value    extra environment ($ROOT expands to the repo root)
+
+`tests/negative.sh` adds the two directives that make a negative case mean
+something:
+
+    //! names: <text>     the matching diagnostic line must contain this
+    //! line: <n>         the diagnostic must be reported at line n
+
+and requires a positive twin, `<case>.ok.tdm`, which must compile and exit 0.
+
+`tests/differential.sh` compares a case's stdout against `<case>.js` (node) or
+`<case>.py` (python3); a disagreement has to be recorded in
+`<case>.divergence`, in the format the runner documents at the top.
+
+`tests/leaks.sh` cases assert on `memory.stats()` themselves and need no
+directive beyond an optional `//! stdout:`.
+
+## Why negative cases are separate
+
+`tests/run.sh` accepts *either* a build failure or a runtime failure for an
+`//! expect:` case. That is the right rule for the functional suite, which cares
+that the program does not produce wrong answers. It is the wrong rule for a
+type-checker test: a check that moves from the analyzer into the interpreter
+still fails the program, still prints a similar message, and still passes. The
+negative suite asserts what the functional suite cannot — that the program never
+compiles, that no binary is produced, that the message names the thing that is
+wrong, and that the corrected program is accepted.

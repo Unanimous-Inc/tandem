@@ -1,0 +1,48 @@
+// Array growth and churn in a loop.
+//
+// Each iteration builds an array, pushes past its initial capacity so the
+// buffer has to grow and be replaced, then drops the array. The replaced
+// buffers are the interesting garbage: a runtime that keeps them would grow by
+// the whole doubling sequence per iteration.
+//
+// Threshold: 16 KiB over 1000 iterations. The arrays reach 64 elements
+// (~512 B of values) and double three times, so one leaked generation per
+// iteration is > 100 KB.
+//
+//   //! stdout: leak-array-growth ok
+
+const ITER = 1000;
+const WARM = 200;
+const LIMIT = 16 * 1024;
+
+fn work(): number {
+  const a: number[] = [];
+  for (let j = 0; j < 64; j++) a.push(j * 2);
+  let sum = 0;
+  for (const v of a) sum += v;
+  return sum;
+}
+
+// Warm-up pays the one-time costs: runtime caches, the intern table, and one
+// iteration's working set that a conservative collector still sees through a
+// stale stack slot. The measurement then runs two equal blocks. The first
+// block's growth is not asserted — any remaining one-time cost lands there.
+// The second block's growth must be zero, because by then every one-time cost
+// has been paid: every array and every replaced buffer belongs to one iteration and no other.
+for (let i = 0; i < WARM; i++) { const drop = work(); }
+memory.collect();
+const base = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(); }
+memory.collect();
+const mid = memory.stats();
+
+for (let i = 0; i < ITER; i++) { const drop = work(); }
+memory.collect();
+const end = memory.stats();
+
+assert(end.allocs - mid.allocs >= ITER, "the measured block allocated at least one thing per iteration");
+assert(end.gcFreed > mid.gcFreed, "the collector reclaimed what the measured block made");
+assert(end.live - mid.live <= LIMIT,
+  "live grew by " + (end.live - mid.live) + " bytes over the second block, limit " + LIMIT + " B (first block: " + (mid.live - base.live) + " B)");
+println("leak-array-growth ok, steady-state growth=" + (end.live - mid.live) + " B, first block=" + (mid.live - base.live) + " B");

@@ -1,0 +1,6 @@
+//! expect: Cannot assign to method 'm' of class 'C'
+//! names: Cannot assign to method 'm'
+//! line: 6
+class C { m(): number { return 1; } }
+const c = new C();
+c.m = 2;

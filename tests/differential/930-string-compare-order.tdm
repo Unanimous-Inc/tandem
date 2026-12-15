@@ -1,0 +1,10 @@
+//! ref: 930-string-compare-order.js
+// Comparison is by UTF-16 code unit in JS and by code point in a UTF-8
+// language; the two differ above the BMP, which is exactly where a differential
+// test earns its keep.
+println("a<b=" + ("a" < "b"));
+println("A<a=" + ("A" < "a"));
+println("ab<abc=" + ("ab" < "abc"));
+println("z<aa=" + ("z" < "aa"));
+println("es=" + ("e" < "f"));
+println("long=" + ("apple" < "banana"));

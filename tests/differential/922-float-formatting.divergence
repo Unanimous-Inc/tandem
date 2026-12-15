@@ -1,0 +1,20 @@
+# TODO: why the two disagree, and whether the difference is intended.
+# Until this line is replaced the recorded difference is unexamined.
+=== tandem
+sum=0.30000000000000004
+third=0.3333333333333333
+big=1e+21
+small=1e-07
+tenth=0.1
+intfloat=1
+negzero=0
+hundredths=2.675
+=== reference
+sum=0.30000000000000004
+third=0.3333333333333333
+big=1e+21
+small=1e-7
+tenth=0.1
+intfloat=1
+negzero=0
+hundredths=2.675

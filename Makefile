@@ -32,10 +32,31 @@ test: bin/tandem
 	./tests/run.sh
 	./tests/tooling.sh
 	./tests/guard-tests.sh
+	./tests/negative.sh
+	./tests/differential.sh
 
 # The tooling checks on their own: fmt, lint, check, repl, pkg.
 test-tools: bin/tandem
 	./tests/tooling.sh
+
+# Programs the type-checker must refuse, each paired with a twin it must accept.
+test-negative: bin/tandem
+	./tests/negative.sh
+
+# The same computation through Tandem and a reference interpreter.
+test-differential: bin/tandem
+	./tests/differential.sh
+
+# Bounded allocation in a loop must not grow the live set. Separate from `test`
+# because each case allocates millions of objects and would dominate the run.
+test-leaks: bin/tandem
+	./tests/leaks.sh
+
+# The same cases with the collector running after every allocation. Stronger,
+# slower, and the only mode in which a mistake in the collector itself shows up
+# as a leak rather than as a wrong answer.
+test-leaks-stress: bin/tandem
+	TANDEM_LEAK_STRESS=1 ./tests/leaks.sh
 
 # The worker-pool unit tests drive the pool directly from a C main thread.
 test-pool:
@@ -60,4 +81,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-pool test-pool-tsan test-guard examples bench clean
+.PHONY: all test test-tools test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard examples bench clean

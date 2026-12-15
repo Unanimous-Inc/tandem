@@ -1,0 +1,5 @@
+//! expect: Type error: parameter 'a' of 'f' expects number but got string
+//! names: parameter 'a' of 'f'
+//! line: 5
+fn f(a: number) { return a; }
+f("x");

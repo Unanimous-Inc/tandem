@@ -1,0 +1,5 @@
+//! expect: Type error: expected a number for '-' but got string
+//! names: expected a number for '-'
+//! line: 5
+const s = "a";
+const n = s - 1;
