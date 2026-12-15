@@ -1,0 +1,5 @@
+//! stdout: ^ok$
+fn serveLater(fd) {
+  http.serve(fd, (req) => "ok");
+}
+println("ok");

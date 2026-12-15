@@ -1026,6 +1026,40 @@ static const MethodArity METHOD_ARITIES[] = {
     {M_FS_COPY_FILE, 2, INT_MAX, "ss"},
     {M_FS_SYMLINK, 2, INT_MAX, "ss"},
     {M_FS_RM, 1, INT_MAX, "s"},
+
+    // ---- the http request and serve paths -------------------------------
+    //
+    // http is deliberately looser than fs at the run time, and the table
+    // says only what runtime/net.c actually refuses:
+    //
+    //   * every positional here goes through `str_arg`, which is
+    //     `tandem_str_from_value` -- a number, a boolean or an array is
+    //     stringified, never rejected. So `http.get(1)` fetches "1" and is
+    //     left alone: no `s` letters on the url, method, body or headers.
+    //   * a request with a missing url becomes the literal "undefined" and
+    //     then fails at the url parser, so the counts below are the arities
+    //     whose absence cannot work.
+    //   * `resolve_port` panics unless the port is already a number, which
+    //     is why `listen` has an `n`.
+    //   * the serve descriptor goes through `num_arg(v, -1)` and an accept
+    //     on -1 fails, and the handler goes through `tandem_call`, which
+    //     panics "is not a function": `n` and `f` for `serve`/`serveOnce`.
+    //   * the options object is not checked at all. `http_options` ignores
+    //     anything that is not an object map, coerces a known key and
+    //     ignores an unknown one, so any letter here would refuse calls the
+    //     run time honours.
+    {M_HTTP_REQUEST, 2, INT_MAX, NULL},
+    {M_HTTP_GET, 1, INT_MAX, NULL},
+    {M_HTTP_POST, 1, INT_MAX, NULL},
+    {M_HTTP_PUT, 1, INT_MAX, NULL},
+    {M_HTTP_PATCH, 1, INT_MAX, NULL},
+    {M_HTTP_DELETE, 1, INT_MAX, NULL},
+    {M_HTTP_HEAD, 1, INT_MAX, NULL},
+    {M_HTTP_LISTEN, 1, INT_MAX, "n"},
+    {M_HTTP_SERVE, 2, INT_MAX, "nf"},
+    {M_HTTP_SERVE_ONCE, 2, INT_MAX, "nf"},
+    {M_HTTP_URL_ENCODE, 1, INT_MAX, NULL},
+    {M_HTTP_URL_DECODE, 1, INT_MAX, NULL},
 };
 
 const MethodArity *method_arity(int id) {

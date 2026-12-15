@@ -1,0 +1,10 @@
+//! expect: 'get' expects at least 1 argument but got 0
+//! names: 'get' expects at least 1 argument but got 0
+//! line: 8
+// A request with no url reads its first argument as undefined, stringifies
+// that to "undefined" and dies at the url parser. The count is checked here,
+// and the run time's own coercion of what is left is left alone.
+fn fetchLater() {
+  return http.get();
+}
+println("later");
