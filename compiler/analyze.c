@@ -3339,6 +3339,17 @@ static Node *enum_name_lookup(Analyzer *A, Node *value, EnumDecl *decl) {
     return idx;
 }
 
+// A primitive has a fixed set of members and the method table is the whole of
+// it, so a name that missed is not a dynamic lookup: reading or writing it
+// reaches a number or a string with no such slot. `unknown` and objects without
+// a shape keep the dynamic path, which is what interop needs. `?.` is no
+// exemption: the receiver of `n?.foo` is a number, not null, so the access is
+// attempted and fails at run time exactly as `n.foo` does.
+static void check_primitive_member(Ty *ot, const char *prop, int line, int col) {
+    if (ot->k != TY_NUMBER && ot->k != TY_STRING && ot->k != TY_BOOLEAN) return;
+    compile_error(line, col, "Property '%s' does not exist on %s", prop, ty_name(ot));
+}
+
 static Node *analyze_member(Analyzer *A, Node *e) {
     Node *object = analyze_expr(A, e->as.member.object);
     e->as.member.object = object;
@@ -3559,13 +3570,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         e->t = T_unknown;
         return e;
     }
-    // A primitive has a fixed set of members and the method table above is the
-    // whole of it, so a name that missed is not a dynamic lookup: reading it
-    // reaches a number or a string with no such slot. `unknown` and objects
-    // without a shape keep the dynamic path, which is what interop needs.
-    if (ot->k == TY_NUMBER || ot->k == TY_STRING || ot->k == TY_BOOLEAN)
-        compile_error(e->line, e->col, "Property '%s' does not exist on %s", prop,
-                      ty_name(ot));
+    check_primitive_member(ot, prop, e->line, e->col);
     e->as.member.memberKind = MK_DYNAMIC;
     e->t = T_unknown;
     return e;
@@ -4270,6 +4275,7 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         target->as.member.memberKind = MK_DYNAMIC;
         target->t = ann_to_ty(im->ann);
     } else {
+        check_primitive_member(ot, prop, e->line, e->col);
         target->as.member.memberKind = MK_DYNAMIC;
         target->t = T_unknown;
     }
