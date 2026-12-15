@@ -464,7 +464,29 @@
     X(M_FS_SCAN_FILES_ASYNC, 930) \
     /* memory.stats(): allocation and collection counts, added after the */ \
     /* memory range 99..107 was full. */ \
-    X(M_MEM_STATS, 960)
+    X(M_MEM_STATS, 960) \
+    /* host: process 1000..1029. The program's own arguments and status, its */ \
+    /* standard streams, and the children it starts. */ \
+    X(M_PROCESS_MIN, 1000) \
+    X(M_PROCESS_EXIT, 1000) \
+    X(M_PROCESS_CWD, 1001) \
+    X(M_PROCESS_CHDIR, 1002) \
+    X(M_PROCESS_KILL, 1003) \
+    X(M_PROCESS_SPAWN, 1004) \
+    X(M_PROCESS_WAIT, 1005) \
+    X(M_PROCESS_EXEC, 1006) \
+    X(M_PROCESS_SIGNAL_NAME, 1007) \
+    X(M_PROCESS_SIGNAL_NUMBER, 1008) \
+    X(M_PROCESS_STDOUT_WRITE, 1009) \
+    X(M_PROCESS_STDERR_WRITE, 1010) \
+    X(M_PROCESS_MAX, 1029) \
+    /* host: dns 1030..1039. Names to addresses and addresses back to names. */ \
+    X(M_DNS_MIN, 1030) \
+    X(M_DNS_LOOKUP, 1030) \
+    X(M_DNS_LOOKUP_ASYNC, 1031) \
+    X(M_DNS_REVERSE, 1032) \
+    X(M_DNS_REVERSE_ASYNC, 1033) \
+    X(M_DNS_MAX, 1039)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -525,6 +547,10 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_HOST4_MAX 280
 #define M_GZIP_MIN 500
 #define M_GZIP_MAX 519
+#define M_PROCESS_MIN 1000
+#define M_PROCESS_MAX 1029
+#define M_DNS_MIN 1030
+#define M_DNS_MAX 1039
 
 
 // Each family bound names the id that sits on it, so a family that grows past
@@ -553,5 +579,9 @@ _Static_assert(M_STR3_MIN == M_STR_MATCH && M_STR3_MAX == M_STR_MATCH_ALL, "m_st
 _Static_assert(M_PROMISE2_MIN == M_PROMISE_ALL_SETTLED && M_PROMISE2_MAX == M_PROMISE_ANY, "m_promise2 must stay 264..266");
 _Static_assert(M_HOST4_MIN == M_DATE_PARSE && M_HOST4_MAX == M_ARR_FROM, "m_host4 must stay 267..280");
 _Static_assert(M_GZIP_MIN == M_GZIP_COMPRESS && M_GZIP_MAX == M_GZIP_MAX, "m_gzip must stay 500..519");
+// m_process runs 1000..1029 with the top of the range reserved for more ids.
+_Static_assert(M_PROCESS_MIN == M_PROCESS_EXIT, "m_process must start at 1000");
+// m_dns runs 1030..1039 with the top of the range reserved for more ids.
+_Static_assert(M_DNS_MIN == M_DNS_LOOKUP, "m_dns must start at 1030");
 
 #endif

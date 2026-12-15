@@ -1,0 +1,23 @@
+// Signal names, numbers and a kill by pid.
+assert(process.signalNumber("SIGTERM") === os.SIGTERM);
+assert(process.signalNumber("sigterm") === os.SIGTERM);
+assert(process.signalNumber("term") === os.SIGTERM);
+assert(process.signalName(os.SIGKILL) === "SIGKILL");
+assert(process.signalName(os.SIGTERM) === "SIGTERM");
+assert(process.signals.SIGTERM === os.SIGTERM);
+assert(process.signals.SIGKILL === os.SIGKILL);
+
+// An unknown name resolves to nothing rather than throwing.
+assert(process.signalNumber("SIGNOPE") === undefined);
+assert(process.signalName(0) === null || process.signalName(0) === "SIGUNKNOWN");
+
+// A child killed through `process.kill` reports the signal and no status.
+const pid = process.spawn("sleep", ["5"]);
+process.kill(pid, "SIGKILL");
+const r = process.wait(pid);
+assert(r.code === null);
+assert(r.signal === "SIGKILL");
+
+// kill(pid, 0) only checks that the process exists.
+assert(process.kill(process.pid, 0) === true);
+println("signals ok");
