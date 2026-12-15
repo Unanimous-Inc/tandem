@@ -151,6 +151,80 @@ and 14.6 ms at a million; Python 4.38 ms, 32.1 ms and 134.7 ms. Python's earlier
 757 ms at a million was measured while the machine was at load 12 — 134.7 ms is
 the number from a quiet box.
 
+## Coroutine, await and timer costs
+
+Measured on 2026-12-15 on `beasted`, by `benchmarks/coro-cost.sh`: **one shape per
+process**, three runs each, load average 18.5 on a 4-core box. Every row is a
+per-operation cost divided by a plain function call measured the same way.
+
+| operation | iterations | microseconds per op (min - max of 3) | x plain call |
+|---|---|---|---|
+| plain function call | 2,000,000 | 0.003 | 1 |
+| generator `yield` + resume | 200,000 | 0.043 - 0.111 | ~24 |
+| `async` call + `await` on a resolved result (spawn and join) | 50,000 | 0.332 - 0.353 | ~115 |
+| `await delay(0)` inside a coroutine | 2,000 | 1.51 - 1.59 | ~520 |
+| 10,000 coroutines spawned and joined, ten times | 100,000 | 1.06 - 1.84 | ~420 |
+| one shadow-stack push and pop, as two calls | 2,000,000 | 0.006 - 0.017 | ~2.7 |
+| zero-delay timer awaited from the top level | 2,000 | 4.33 - 5.24 | ~1,570 |
+| `setTimeout` callback, batched 2,000 at a time | 2,000 | 5.62 - 5.97 | ~1,990 |
+| `setInterval` at 1 ms | ~440 per 500 ms | 1,150 - 1,191 | clock-bound |
+
+### The row that is the finding: a burst slows the timer path afterwards
+
+`burst-effect` measures the same timer loop twice in one process, with a 10k
+coroutine burst between:
+
+| | min | max |
+|---|---|---|
+| timer round trip before a burst | 1.86 us | 4.71 us |
+| timer round trip after a burst | 75.0 us | 207.3 us |
+
+**A 10k coroutine fan-out leaves the process 20-110x slower on the timer path**,
+in the same process, from nothing but the burst, and it does not recover between
+two consecutive post-burst loops. This is the finding that came out of the first
+version of this benchmark being wrong, and it is issue #143. Two candidate mechanisms are worth testing
+first, and both are cheap: per-allocation work that walks a chunk list the burst
+made long (`block_of`, `chunk_holding`), or a free list the burst made long
+(`free_take`). The measurements that separate them are whether the slowdown
+scales with the number of coroutines in the burst, and whether a collect or an
+idle before the timer loop removes it.
+
+### What the numbers say about the questions that prompted them
+
+**Suspension is the cost, not spawning.** In order: `yield`+resume is **~24
+plain calls**, an `async` call and its join **~115**, and a scheduler suspension
+(`await delay(0)` in a coroutine) **~520**. Creating a coroutine and running it to
+completion is cheap; leaving the scheduler and coming back is what costs, by a
+factor of four over the spawn it cancels out. Anyone writing server-shaped code
+should read that ordering as where to look, and it would have been invisible in
+the first version of this table, where the contaminated timer row dominated
+everything.
+
+**A burst is not per-coroutine expensive.** 10,000 coroutines spawned and joined,
+ten times over, cost 1.06-1.84 us each — three to five times a single spawn, not
+the hundred my contaminated first table claimed. Whatever the burst costs, it is
+paid later, by the timer path, which is the row above.
+
+**Always-on shadow-stack stack traces are affordable.** One push and one pop,
+measured as two calls into a global, is 0.006-0.017 us: about **11% of a generator
+yield+resume round trip** (0.072 us) and about **2.3% of an async spawn-and-await**
+(0.344 us). That is an upper bound twice over — a real prologue can inline both
+stores, and it would push per call rather than per resume — so read it as a range:
+between ~0 and those percentages, with them measured.
+
+### One correction kept on the record
+
+The first version of this section reported a zero-delay timer awaited from the
+top level at 1.5 **ms** against 4 us inside a coroutine, and called it a property
+of the caller. It was not: the benchmark measured every shape in one process and
+put the timer rows after a 10k fan-out, so they inherited the burst's aftermath.
+In a fresh process the same loop is 4.3 us. The file is now one shape per process
+so that cannot recur, and `burst-effect` exists to measure the effect on purpose.
+The trap is worth naming: **a row is only valid if it is measured in the same
+state as the row it is compared to — conditions, allocation history and pool
+state included.** These rows were in the same process and still measured
+different states.
+
 ## Caveats, stated plainly
 
 - The machine was shared. The minimum of the runs is reported for that reason;
