@@ -65,7 +65,6 @@ enum {
     HOST_URL = 36,
     HOST_LOG = 43,
     HOST_UNICODE = 45,
-    HOST_SQLITE = 46,
 };
 
 // ---- methods -------------------------------------------------------------

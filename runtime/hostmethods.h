@@ -510,25 +510,7 @@
     X(M_UNICODE_FOLD, 1083) \
     X(M_UNICODE_EQUAL_FOLD, 1084) \
     X(M_UNICODE_WIDTH, 1085) \
-    X(M_UNICODE_TRUNCATE, 1086) \
-    /* host: sqlite 1100..1149. The embedded database: open/close, exec for */ \
-    /* the DDL and one-shot statements, prepare/bind/step/finalize for the */ \
-    /* rest, and typed column reads. The system libsqlite3 is linked when the */ \
-    /* machine has it; without it, every call answers an Error that says so. */ \
-    X(M_SQLITE_OPEN, 1100) \
-    X(M_SQLITE_CLOSE, 1101) \
-    X(M_SQLITE_EXEC, 1102) \
-    X(M_SQLITE_PREPARE, 1103) \
-    X(M_SQLITE_BIND, 1104) \
-    X(M_SQLITE_STEP, 1105) \
-    X(M_SQLITE_COLUMN, 1106) \
-    X(M_SQLITE_COLUMN_TYPE, 1107) \
-    X(M_SQLITE_FINALIZE, 1108) \
-    X(M_SQLITE_LAST_INSERT_ROWID, 1109) \
-    X(M_SQLITE_CHANGES, 1110) \
-    X(M_SQLITE_ERRMSG, 1111) \
-    X(M_SQLITE_AVAILABLE, 1112) \
-    X(M_SQLITE_VERSION, 1113)
+    X(M_UNICODE_TRUNCATE, 1086)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -593,8 +575,6 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_LOG_MAX 1059
 #define M_UNICODE_MIN 1080
 #define M_UNICODE_MAX 1099
-#define M_SQLITE_MIN 1100
-#define M_SQLITE_MAX 1149
 
 
 // Each family bound names the id that sits on it, so a family that grows past
@@ -630,10 +610,9 @@ _Static_assert(M_URL_PARSE == 980 && M_URL_SEARCH_PARAMS == 986,
 // m_path is a block of its own, ten entries from 970.
 _Static_assert(M_PATH_SEP == 978 && M_PATH_DELIMITER == 979,
                "the path block must stay 970..979");
-// The log, unicode and sqlite blocks each start on their first id, so a later
+// The log and unicode blocks each start on their first id, so a later
 // family cannot be numbered over them.
 _Static_assert(M_LOG_MIN == M_LOG_DEBUG, "m_log must start at 1040");
 _Static_assert(M_UNICODE_MIN == M_UNICODE_NORMALIZE, "m_unicode must start at 1080");
-_Static_assert(M_SQLITE_MIN == M_SQLITE_OPEN, "m_sqlite must start at 1100");
 
 #endif

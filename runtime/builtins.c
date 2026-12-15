@@ -2213,22 +2213,6 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_UNICODE_WIDTH:
         case M_UNICODE_TRUNCATE:
             return tandem_unicode_method(id, argc, a0, a1);
-        // sqlite: one entry point for the namespace, in runtime/sqlite.c
-        case M_SQLITE_OPEN:
-        case M_SQLITE_CLOSE:
-        case M_SQLITE_EXEC:
-        case M_SQLITE_PREPARE:
-        case M_SQLITE_BIND:
-        case M_SQLITE_STEP:
-        case M_SQLITE_COLUMN:
-        case M_SQLITE_COLUMN_TYPE:
-        case M_SQLITE_FINALIZE:
-        case M_SQLITE_LAST_INSERT_ROWID:
-        case M_SQLITE_CHANGES:
-        case M_SQLITE_ERRMSG:
-        case M_SQLITE_AVAILABLE:
-        case M_SQLITE_VERSION:
-            return tandem_sqlite_method(id, argc, a0, a1, a2);
         // log
         case M_LOG_DEBUG: return log_emit(LOG_DEBUG, a0, a1);
         case M_LOG_INFO: return log_emit(LOG_INFO, a0, a1);
