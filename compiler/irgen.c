@@ -89,7 +89,9 @@ typedef struct {
     char *pendingLabel; // a label waiting for the loop it names
     StrVec catchLabels; // innermost handler last
     char *unwindLabel;  // lazily created: an exception leaves the function
-    bool framePushed;   // this function pushed an assert-trace frame
+    bool framePushed;   // this function pushed a trace frame
+    char *frameSlot;    // its alloca, which `pop` hands back
+    int frameCount;     // names the alloca
     FnFinally *finallies;
     int nfinallies;
     int capFinallies;
@@ -235,7 +237,8 @@ static void ret(FnEmitter *f, const char *value) {
     if (f->terminated) return;
     // Every exit runs through here, including the unwind block, so the frame
     // an assertion failure walks stays balanced.
-    if (f->framePushed) emit(f, "call void @tandem_frame_pop()");
+    if (f->framePushed)
+        emit(f, "call void @tandem_frame_pop(ptr %s)", f->frameSlot);
     emit(f, "ret i64 %s", value);
     f->terminated = true;
 }
@@ -993,16 +996,21 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
         emit(f, "store ptr @%s, ptr @tandem_here_file, align 8",
              msg_const(g, fn->mod->path));
 
-    // A program that asserts keeps a shadow stack of the functions in flight:
-    // the entry records the call site the caller just stored, so a failed
-    // assertion can print the path that reached it.
-    if (g->a->usesAssert && fn->name) {
+    // Every named function keeps a frame in a shadow stack: the entry records
+    // the call site the caller just stored, so an assertion failure or an
+    // `Error`'s `stack` can print the path that reached it. The frame lives in
+    // this function's own stack slot, which is what makes the chain belong to
+    // the coroutine that is running rather than to the thread.
+    if (fn->name) {
         // Synthesised functions (the entry point, a module initialiser, a
         // field-initialiser body) have no source name and no call site worth
         // printing, so they keep no frame.
-        declare(g, "tandem_frame_push", "void (ptr)");
-        declare(g, "tandem_frame_pop", "void ()");
-        emit(f, "call void @tandem_frame_push(ptr @%s)", msg_const(g, fn->name));
+        declare(g, "tandem_frame_push", "void (ptr, ptr)");
+        declare(g, "tandem_frame_pop", "void (ptr)");
+        char *slot = alloca_(f, "[5 x i64]", str_fmt("frame%d", f->frameCount++));
+        emit(f, "call void @tandem_frame_push(ptr %s, ptr @%s)", slot,
+             msg_const(g, fn->name));
+        f->frameSlot = slot;
         f->framePushed = true;
     }
 

@@ -1,0 +1,55 @@
+//! stdout: ^error-stack-pool-tasks ok$
+// Two tasks whose work is in flight on two worker-pool threads at the same
+// time, each building an error and reading its trace. The trace belongs to the
+// coroutine that made it: neither may name the other's function.
+//
+// Tandem code never runs on a pool thread (docs/worker-pool.md), so the chain
+// head follows the coroutine exactly as it does for any other suspension; this
+// case pins that down rather than leaving it to the TSAN run.
+const dir = fs.mkdtemp("/tmp/tandem-stack-pool-");
+const a = dir + "/a.txt";
+const b = dir + "/b.txt";
+fs.writeFile(a, "a");
+fs.writeFile(b, "b");
+
+fn makeError(tag: string): string {
+  try {
+    throw new Error(tag);
+  } catch (err) {
+    return err.stack;
+  }
+}
+
+async fn taskA(path: string): string {
+  const text = await fs.readFileAsync(path);
+  return makeError("from A") + "|" + text;
+}
+
+async fn taskB(path: string): string {
+  const text = await fs.readFileAsync(path);
+  return makeError("from B") + "|" + text;
+}
+
+const results = await Promise.all([taskA(a), taskB(b)]);
+const ra = results[0];
+const rb = results[1];
+assert(ra.endsWith("|a"));
+assert(rb.endsWith("|b"));
+assert(ra.includes("at makeError ("));
+assert(rb.includes("at makeError ("));
+assert(ra.includes("at taskA ("));
+assert(rb.includes("at taskB ("));
+assert(!ra.includes("taskB"));
+assert(!rb.includes("taskA"));
+
+// The pool is busy with both reads again while the errors are made, and each
+// trace still names only its own task: no frame from the previous pair was left
+// behind for the next pair to inherit. (Not compared by text -- a frame records
+// its caller's call site, so the two rounds are made from different lines.)
+const again = await Promise.all([taskA(a), taskB(b)]);
+assert(again[0].includes("at taskA ("));
+assert(again[1].includes("at taskB ("));
+assert(!again[0].includes("taskB"));
+assert(!again[1].includes("taskA"));
+fs.rmSync(dir, { recursive: true, force: true });
+println("error-stack-pool-tasks ok");

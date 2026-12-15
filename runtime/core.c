@@ -1489,43 +1489,57 @@ void tandem_where_exception(FILE *to) {
 // across an exception that unwinds through its own function. Programs that
 // never assert emit neither call.
 
-typedef struct {
+// A frame of the shadow stack. Generated code allocates one in the function's
+// own frame and hands it here, so the chain lives on the coroutine's stack:
+// a suspended coroutine keeps exactly the frames it is inside, and no other
+// coroutine can walk into them. The head is per coroutine, not per thread,
+// because coroutines interleave.
+struct Frame {
     const char *name;
     const char *file;
     int line;
     int col;
-} FrameEntry;
+    Frame *prev;
+};
 
-#define TANDEM_FRAME_MAX 64
+// For code that is not running in a coroutine: the entry point's own callers.
+static _Thread_local Frame *g_frame_top;
 
-static _Thread_local FrameEntry g_frames[TANDEM_FRAME_MAX];
-static _Thread_local int g_frame_top;
-
-void tandem_frame_push(const char *name) {
-    if (g_frame_top >= TANDEM_FRAME_MAX) return;
-    FrameEntry *e = &g_frames[g_frame_top++];
-    e->name = name;
-    e->file = tandem_here_file;
-    e->line = tandem_here_line;
-    e->col = tandem_here_col;
+static Frame **frame_head(void) {
+    return tandem_current_coro ? &tandem_current_coro->frame_top : &g_frame_top;
 }
 
-void tandem_frame_pop(void) {
-    if (g_frame_top > 0) g_frame_top--;
+void tandem_frame_push(Frame *f, const char *name) {
+    f->name = name;
+    f->file = tandem_here_file;
+    f->line = tandem_here_line;
+    f->col = tandem_here_col;
+    Frame **head = frame_head();
+    f->prev = *head;
+    *head = f;
+}
+
+void tandem_frame_pop(Frame *f) {
+    Frame **head = frame_head();
+    // Anchored: a pop that is not the head would truncate a chain that is not
+    // its own -- silently, since the next trace would simply be shorter. Every
+    // path generated today is balanced, so this can only fire if a frame
+    // outlives the coroutine that pushed it.
+    assert(*head == f);
+    if (*head == f) *head = f->prev;
 }
 
 // "\n  at name (file:line:col)" for every function in flight, innermost
 // first. Returns what it wrote, so a caller can append it to a message.
 size_t tandem_frame_trace(char *buf, size_t cap) {
     size_t used = 0;
-    for (int i = g_frame_top - 1; i >= 0 && used + 1 < cap; i--) {
-        const FrameEntry *e = &g_frames[i];
-        const char *name = e->name ? e->name : "anonymous";
-        const char *file = e->file ? e->file : "tandem";
+    for (Frame *f = *frame_head(); f && used + 1 < cap; f = f->prev) {
+        const char *name = f->name ? f->name : "anonymous";
+        const char *file = f->file ? f->file : "tandem";
         int n;
-        if (e->line > 0)
+        if (f->line > 0)
             n = snprintf(buf + used, cap - used, "\n  at %s (%s:%d:%d)", name, file,
-                         e->line, e->col);
+                         f->line, f->col);
         else
             n = snprintf(buf + used, cap - used, "\n  at %s", name);
         if (n < 0) break;

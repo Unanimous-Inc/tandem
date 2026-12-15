@@ -9,6 +9,35 @@ generator/async coroutine, with a stack pool that never shrinks
 (`runtime/coro.c`). `yield` and `await` are calls into the runtime, not
 compiler-generated state machines.
 
+## What an error's stack contains
+
+`Error.stack`, and every panic or failed assertion, is the error's text, then
+the construction site as `<file>:<line>:<col>`, then one line per function in
+flight:
+
+```
+AppError: below zero
+  at /tmp/app.tdm:5:15
+  at constructor (/tmp/app.tdm:5:15)
+  at inner (/tmp/app.tdm:13:3)
+  at outer (/tmp/app.tdm:18:3)
+```
+
+Each line names the function and the call site the *caller* was at, innermost
+first, and the last frame is the coroutine that was running. Every named
+function keeps a frame whether or not the program calls `assert`, so a trace is
+available in any program.
+
+The chain hangs off the running coroutine, not off the thread: each frame
+lives in the function's own stack slot and the head is a field of the `Coro`,
+so a suspended coroutine keeps exactly the frames it is inside and its trace
+never names another coroutine's functions. Two coroutines suspended in the same
+`await` therefore produce two separate traces.
+
+A frame costs five words of the coroutine's stack, which is what a deep
+recursion now pays per call; see `docs/benchmark-results.md` for the measured
+cost.
+
 ## Costs
 
 - Address space is cheap but not free: one coroutine per connection at

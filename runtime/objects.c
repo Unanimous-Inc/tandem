@@ -1503,9 +1503,8 @@ Value tandem_error_stack(Value v) {
 }
 
 // The stack: "Name: message", then the construction site, then every frame the
-// runtime can name. Generated code keeps its shadow stack of call sites only
-// in programs that use `assert` (see tandem_frame_push), so a program without
-// one gets the site alone; a trace for every program is its own backlog item.
+// runtime can name. Every named function keeps a frame (see tandem_frame_push),
+// so this is the whole path that reached the construction site.
 static Value error_stack(Value self) {
     Value head = tandem_error_to_string(self);
     char *buf = NULL;

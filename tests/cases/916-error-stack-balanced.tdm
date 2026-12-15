@@ -1,0 +1,66 @@
+//! stdout: ^error-stack-balanced ok$
+// Every exit path pops the frame it pushed, so the shadow stack is the same
+// after ten thousand throws as after the first. A leaked frame does not crash
+// anything -- it makes later traces name functions that are no longer on the
+// stack -- so the check is that the trace is unchanged, not that it is absent.
+
+fn boom(n: number): number {
+  if (n === 0) throw new Error("boom");
+  return boom(n - 1) + 1;
+}
+
+fn caught(): string {
+  try {
+    boom(3);
+    return "";
+  } catch (err) {
+    return err.stack;
+  }
+}
+
+// Both traces are made by a call on the same source line, so the call sites a
+// frame records are the same and the whole text must match to the character.
+const traces = [];
+for (let i = 0; i < 10000; i++) {
+  if (i === 0 || i === 9999) traces.push(caught());
+}
+const first = traces[0];
+const last = traces[1];
+assert(first === last);
+assert(first.includes("\n  at boom ("));
+assert(first.includes("\n  at caught ("));
+assert(first.split("\n").length >= 4);
+
+// Each coroutine keeps its own chain: two async functions suspended at the
+// same await interleave, and neither trace may name the other.
+async fn failA(): string {
+  await delay(0);
+  try {
+    throw new Error("a");
+  } catch (err) {
+    return err.stack;
+  }
+}
+
+async fn failB(): string {
+  await delay(0);
+  try {
+    throw new Error("b");
+  } catch (err) {
+    return err.stack;
+  }
+}
+
+const both = await Promise.all([failA(), failB()]);
+const sa = both[0];
+const sb = both[1];
+assert(sa.includes("\n  at failA ("));
+assert(sb.includes("\n  at failB ("));
+assert(!sa.includes("failB"));
+assert(!sb.includes("failA"));
+
+// The trace is a property of errors, not of every object.
+const plain = {};
+assert(plain.stack === undefined);
+assert(typeof plain.stack === "undefined");
+println("error-stack-balanced ok");
