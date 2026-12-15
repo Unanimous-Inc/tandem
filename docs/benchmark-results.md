@@ -66,18 +66,43 @@ inner loop touches a string per iteration or allocates per element.**
 - `nbody` is Tandem's best result: 197.1 ms against C's 82.8 ms over a million
   steps, 2.4x, and 40x faster than Python. The inner loop is arithmetic on class
   fields with one `Math.sqrt`; nothing is boxed and nothing is allocated.
-- `bintree` was 1.6x C and 6x Python at depth 16, and is now **1.1x C** on the
-  suite's default shape (76.5 ms against 70.3 ms, load 2.6): the allocator's
-  free-list walk was two instructions doing 25 empty-list probes per node, and
-  removing them with a non-empty-class mask took 29% off the benchmark. One node
-  per element is a chain of correlated allocations the collector handles well,
-  unlike a million independent strings.
+- `bintree` was 1.6x C and 6x Python at depth 16, and is now **0.73x C** on the
+  suite's default shape: 54.2 ms against C's 73.8 ms on medians of nine
+  interleaved runs at load 5.24 (`onCpu` 98% of wall for Tandem, 81% for C, so
+  neither side was descheduled; the same protocol at load 2.5 gave 53.3 against
+  71.6 ms, so the ratio does not depend on which load it was taken at). Two
+  things went, in this order. The allocator's free-list walk was two instructions
+  doing 25 empty-list probes per node, and removing them with a non-empty-class
+  mask took 29% off the benchmark, 116.4 ms to 85.9 ms. Then the constructor
+  stopped re-checking the parameters its call sites had already proved -- two
+  `tandem_is` calls per node, 2.1M per run -- for a further 1.6x, 86.6 ms to
+  54.2 ms. One node per element is a chain of correlated allocations the
+  collector handles well, unlike a million independent strings.
+
 - `levenshtein-batch` is 2.79x Python: the row DP itself is not the problem.
 - At 8 and 32 characters Tandem beats Python (0.35x and 0.29x on the rows
   implementation) because Python's per-call overhead dominates there. The
   crossover is around 32 characters.
 - At 2048 characters Tandem is 17.9x (matrix) and 26.0x (rows) slower than
   Python, and about 2,000x and 5,300x slower than C.
+
+The constructor check is worth a note on method. The profile put `tandem_is` at
+19% of `bintree`'s samples, and removing it bought 38% of the wall time; the same
+thing happened to the allocator mask the day before. **A sample share is a lower
+bound on what removing a cost buys**, because the instruction being removed is
+also in the way of the code around it: a check in an inlined prologue splits the
+hot block and costs more than its own cycles. The rule the change implements is
+all-or-nothing per program, which is the honest price of not walking construction
+sites: a constructor's parameter checks are dropped only when no construction
+anywhere in the program went through a callee the checker could not resolve, so
+one `new cls(v)` on an `any` keeps every constructor's prologue check. A large
+application that decodes JSON, and so constructs through a value, will most
+likely keep all of them. That is the safe side of the trade, not a bug.
+
+One benchmark moved the other way and it is not work: `objects` measured 27.6 to
+30.5 ms, but a copy of it with one unused function added -- built with the same
+compiler -- runs faster than both at 24.9 ms, so that benchmark is layout
+sensitive by more than the size of this change.
 
 ## Why Tandem loses on Levenshtein
 

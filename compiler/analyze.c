@@ -1683,6 +1683,7 @@ typedef struct {
     int ctxCap;
     Module *mod;
     bool hasThrow; // the program can raise: throw/try/await, or a host call
+    bool hasDynamicNew; // an object is built through a callee the checker cannot resolve
     NarrowVec narrows; // flow-sensitive refinements of variable types
 } Analyzer;
 
@@ -4199,6 +4200,7 @@ static Node *analyze_new(Analyzer *A, Node *e) {
         return e;
     }
     e->as.newExpr.dynamic = true;
+    A->hasDynamicNew = true;
     e->t = T_unknown;
     return e;
 }
@@ -5503,4 +5505,5 @@ void analyze(Program *prog, Analyzed *out) {
     out->functions = A.functions;
     out->syms = R.syms;
     out->hasThrow = A.hasThrow;
+    out->hasDynamicNew = A.hasDynamicNew;
 }

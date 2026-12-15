@@ -1,0 +1,41 @@
+//! stdout: ^ctor-check-super-forward ok$
+// A subclass forwarding its own annotated parameter to `super(...)` is checked
+// once, at the site that built the subclass: the construction sites here are all
+// provable, so neither constructor checks again. What this case pins down is
+// that dropping those checks keeps the values the parameters carried.
+class Link {
+  next: Link | null;
+  label: string;
+  constructor(next: Link | null, label: string) {
+    this.next = next;
+    this.label = label;
+  }
+}
+
+class Tail extends Link {
+  constructor(next: Link | null) {
+    super(next, "tail");
+  }
+}
+
+class Head extends Link {
+  constructor(next: Link | null) {
+    super(next, "head");
+  }
+}
+
+const tail = new Tail(null);
+const head = new Head(tail);
+assert(head.next === tail, "head.next");
+assert(tail.next === null, "tail.next");
+assert(head.label === "head", "head label " + head.label);
+assert(tail.label === "tail", "tail label " + tail.label);
+
+let count = 0;
+let p: Link | null = head;
+while (p !== null) {
+  count = count + 1;
+  p = p.next;
+}
+assert(count === 2, "walk " + String(count));
+println("ctor-check-super-forward ok");

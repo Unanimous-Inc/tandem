@@ -1,0 +1,32 @@
+//! stdout: ^ctor-check-null-only ok$
+// The shape a tree walk writes: every leaf passes `null` for the two
+// class-typed children and every inner node passes a value it just built, so
+// every construction site is provable and the constructor does not check its
+// parameters again. The tree is here so those sites are exercised, not just
+// compiled.
+class Box {
+  item: number;
+  left: Box | null;
+  right: Box | null;
+  constructor(item: number, left: Box | null, right: Box | null) {
+    this.item = item;
+    this.left = left;
+    this.right = right;
+  }
+}
+
+fn total(b: Box | null): number {
+  if (b === null) return 0;
+  return b.item + total(b.left) + total(b.right);
+}
+
+fn build(depth: number): Box {
+  if (depth === 0) return new Box(1, null, null);
+  return new Box(1, build(depth - 1), build(depth - 1));
+}
+
+const root = build(10);
+assert(total(root) === 2047, "total " + String(total(root)));
+assert(total(root.left) === 1023, "left " + String(total(root.left)));
+assert(total(new Box(5, null, null)) === 5, "leaf");
+println("ctor-check-null-only ok");
