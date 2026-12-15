@@ -110,13 +110,16 @@ case_count() {
     ( cd "$root" && ls tests/cases/*.tdm 2>/dev/null | wc -l | tr -d ' ' )
 }
 
-# The markers, and how many of them the documents are expected to hold. Two
-# documents, five places: the count is quoted once in README and four times in
-# MANIFESTO. This number is asserted by the case-count group, so a marker that
-# disappears takes a check with it instead of shrinking the check silently.
+# The markers, and how many of them the documents are expected to hold. One
+# place: the evidence bullet in MANIFESTO. It used to be five, across README and
+# MANIFESTO, and six copies of a directory listing drifted from each other as
+# well as from the tree after every second case-adding merge; a claim worth
+# stating once is worth stating once. This number is asserted by the case-count
+# group, so a marker that disappears takes a check with it instead of shrinking
+# the check silently.
 #
-#     <!--case-count-->415<!--/case-count-->
-case_count_markers_expected() { echo 5; }
+#     <!--case-count-->420<!--/case-count-->
+case_count_markers_expected() { echo 1; }
 
 # case_count_places: one "doc:line:value" per marker, in file order. A line may
 # hold more than one marker; either way the value is what sits between the two
