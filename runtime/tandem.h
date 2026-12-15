@@ -391,6 +391,7 @@ void tandem_objmap_set(Value obj, const char *key, Value v);
 Value tandem_objmap_get(Value obj, const char *key, int line, int col);
 bool tandem_objmap_has(Value obj, const char *key);
 bool tandem_objmap_delete(Value obj, const char *key);
+uint32_t tandem_objmap_order(ObjMap *o, uint32_t *order);
 void tandem_objmap_spread(Value target, Value source, int line, int col);
 Value tandem_delete_member(Value obj, const char *name, int line, int col);
 Value tandem_delete_index(Value obj, Value index, int line, int col);
