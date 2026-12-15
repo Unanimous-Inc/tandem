@@ -182,7 +182,7 @@ coroutine burst between:
 **A 10k coroutine fan-out leaves the process 20-110x slower on the timer path**,
 in the same process, from nothing but the burst, and it does not recover between
 two consecutive post-burst loops. This is the finding that came out of the first
-version of this benchmark being wrong. Two candidate mechanisms are worth testing
+version of this benchmark being wrong, and it is issue #143. Two candidate mechanisms are worth testing
 first, and both are cheap: per-allocation work that walks a chunk list the burst
 made long (`block_of`, `chunk_holding`), or a free list the burst made long
 (`free_take`). The measurements that separate them are whether the slowdown
@@ -191,9 +191,14 @@ idle before the timer loop removes it.
 
 ### What the numbers say about the questions that prompted them
 
-**Spawn and resume are cheap; suspension is not.** `yield`+resume is ~24 calls,
-an `async` call and its join ~115, and a scheduler suspension (`await delay(0)` in
-a coroutine) ~520. The step from 115 to 520 is the event loop, not the coroutine.
+**Suspension is the cost, not spawning.** In order: `yield`+resume is **~24
+plain calls**, an `async` call and its join **~115**, and a scheduler suspension
+(`await delay(0)` in a coroutine) **~520**. Creating a coroutine and running it to
+completion is cheap; leaving the scheduler and coming back is what costs, by a
+factor of four over the spawn it cancels out. Anyone writing server-shaped code
+should read that ordering as where to look, and it would have been invisible in
+the first version of this table, where the contaminated timer row dominated
+everything.
 
 **A burst is not per-coroutine expensive.** 10,000 coroutines spawned and joined,
 ten times over, cost 1.06-1.84 us each — three to five times a single spawn, not
