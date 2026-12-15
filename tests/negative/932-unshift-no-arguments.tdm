@@ -1,0 +1,7 @@
+//! expect: 'unshift' expects at least 1 argument but got 0
+//! names: 'unshift' expects at least 1 argument
+//! line: 7
+// `unshift` has the same contract as `push` at the other end of the array:
+// it inserts what it is given, so a bare call is the same missing argument.
+const a: number[] = [1];
+a.unshift();

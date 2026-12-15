@@ -1,0 +1,7 @@
+//! expect: 'push' expects at least 1 argument but got 0
+//! names: 'push' expects at least 1 argument
+//! line: 7
+// An array `push` appends the values it is given. With none it returned the
+// length and changed nothing, hiding a call whose argument went missing.
+const a: number[] = [];
+a.push();

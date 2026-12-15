@@ -144,8 +144,10 @@ static Ty *b_string(void) { return T_string; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
 
 const BuiltinInfo BUILTINS[] = {
-    {"print", B_PRINT, 0, INT_MAX, b_undefined},
-    {"println", B_PRINTLN, 0, INT_MAX, b_undefined},
+    // Printing writes the values it is given, so one is required: a call with
+    // none is `println("")` misspelt rather than a different program.
+    {"print", B_PRINT, 1, INT_MAX, b_undefined},
+    {"println", B_PRINTLN, 1, INT_MAX, b_undefined},
     {"delay", B_DELAY, 1, 1, b_promise},
     {"assert", B_ASSERT, 1, 2, b_boolean},
     {"Number", B_NUMBER, 1, 1, b_number},
@@ -950,6 +952,25 @@ const MethodInfo *method_for_type(Ty *t, const char *name) {
         case TY_PROMISE: return find_in(PROMISE_INSTANCE_METHODS, name);
         default: return NULL;
     }
+}
+
+// ---- arity ---------------------------------------------------------------
+//
+// `push()` and `unshift()` append the values they are given, so a call with
+// no arguments is a mistake rather than a no-op: it reads as "append this"
+// with nothing to append. Their runtime bodies accept the empty list, which
+// is why the count is checked here.
+
+static const MethodArity METHOD_ARITIES[] = {
+    {M_ARR_PUSH, 1},
+    {M_ARR_UNSHIFT, 1},
+};
+
+int method_min_args(int id) {
+    int n = (int)(sizeof METHOD_ARITIES / sizeof METHOD_ARITIES[0]);
+    for (int i = 0; i < n; i++)
+        if (METHOD_ARITIES[i].id == id) return METHOD_ARITIES[i].min;
+    return 0;
 }
 
 const MethodInfo *method_by_id(int id) {
