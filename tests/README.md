@@ -61,6 +61,23 @@ before it is ready.
 already a reviewable unit that carries the cases; a count in a commit of its own
 costs another run and another wait for one changed number.
 
+## Host ids
+
+`runtime/hostmethods.h` is the single list of host method ids and host tags, and
+`tests/hostids.txt` is the manifest of every `(name, id)` pair it holds. The `ids`
+tooling check compiles `tests/hostids.c` and compares `--print` against that file,
+so **adding an id means appending its line to the manifest in the same commit**,
+and changing an existing line means renumbering something another thread's code
+may already depend on. Ids are first-come: take the next free number at the end of
+your family's block and leave the rest alone.
+
+The `family-merge` check exists for the other half of the same file. A namespace
+PR appends a family, a feature PR appends a method, and in C both have to name
+something in a shared list — so the check runs the merge (`git merge-file` on two
+throwaway copies) and requires it clean, with a negative control proving that two
+new families appending at the same tail still conflict. If a change makes that
+first merge conflict, the check fails rather than the next pair of PRs.
+
 ## Directives
 
 `tests/run.sh`:

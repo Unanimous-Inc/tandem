@@ -589,53 +589,59 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define TANDEM_HOST_IDS_COUNT ((int)(sizeof TANDEM_HOST_IDS / sizeof TANDEM_HOST_IDS[0]))
 #endif
 
-#define M_STR_MIN 1
-#define M_STR_MAX 23
-#define M_ARR_MIN 24
-#define M_ARR_MAX 44
-#define M_HOST_MIN 45
-#define M_HOST_MAX 66
-#define M_CORO_MIN 67
-#define M_CORO_MAX 69
-#define M_PROMISE_MIN 70
-#define M_PROMISE_MAX 71
-#define M_NUM_MIN 72
-#define M_NUM_MAX 75
-#define M_BOOL_MIN 76
-#define M_BOOL_MAX 76
-#define M_HOST2_MIN 77
-#define M_HOST2_MAX 94
-#define M_STR2_MIN 95
-#define M_STR2_MAX 98
-#define M_HOST3_MIN 99
-#define M_HOST3_MAX 107
+// Every family bound either names an id that sits on it, or -- when no id is
+// numbered at that value -- is the reserved top of the family's range, left for
+// the first-come id allocator to fill later. The alias form is load-bearing: a define
+// that restates a number can disagree with the id it is supposed to bound, and
+// then the range check at the foot of this file is checking a coincidence. An
+// alias cannot disagree. It also means growing a family never edits a number
+// here, only the family's own rows.
+#define M_STR_MIN M_STR_UPPER
+#define M_STR_MAX M_STR_REPLACEALL
+#define M_ARR_MIN M_ARR_PUSH
+#define M_ARR_MAX M_ARR_FILL
+#define M_HOST_MIN M_MATH_FLOOR
+#define M_HOST_MAX M_PROMISE_REJECT
+#define M_CORO_MIN M_CORO_NEXT
+#define M_CORO_MAX M_CORO_RETURN
+#define M_PROMISE_MIN M_PROMISE_THEN
+#define M_PROMISE_MAX M_PROMISE_CATCH
+#define M_NUM_MIN M_NUM_TOFIXED
+#define M_NUM_MAX M_NUM_TOEXPONENTIAL
+#define M_BOOL_MIN M_BOOL_TOSTRING
+#define M_BOOL_MAX M_BOOL_TOSTRING
+#define M_HOST2_MIN M_BASE64_ENCODE
+#define M_HOST2_MAX M_CRYPTO_EQUAL
+#define M_STR2_MIN M_STR_BYTELENGTH
+#define M_STR2_MAX M_STR_GRAPHEMES
+#define M_HOST3_MIN M_MEM_ALLOC
+#define M_HOST3_MAX M_MEM_LIVE
 #define M_NET_MIN 108
 #define M_NET_MAX 131
 #define M_HTTP_MIN 132
 #define M_HTTP_MAX 147
-#define M_WS_MIN 148
-#define M_WS_MAX 155
+#define M_WS_MIN M_WS_CONNECT
+#define M_WS_MAX M_WS_IS_OPEN
 #define M_H2_MIN 156
 #define M_H2_MAX 163
-#define M_FS_MIN 164
-#define M_FS_MAX 254
+#define M_FS_MIN M_FS_READ_FILE
+#define M_FS_MAX M_FS_COPY_FILE_ASYNC
 #define M_FS2_MIN 281
 #define M_FS2_MAX 284
-#define M_REGEX_MIN 255
-#define M_REGEX_MAX 261
-#define M_STR3_MIN 262
-#define M_STR3_MAX 263
-#define M_PROMISE2_MIN 264
-#define M_PROMISE2_MAX 266
-#define M_HOST4_MIN 267
-#define M_HOST4_MAX 280
+#define M_REGEX_MIN M_REGEX_TEST
+#define M_REGEX_MAX M_REGEX_TOSTRING
+#define M_STR3_MIN M_STR_MATCH
+#define M_STR3_MAX M_STR_MATCH_ALL
+#define M_PROMISE2_MIN M_PROMISE_ALL_SETTLED
+#define M_PROMISE2_MAX M_PROMISE_ANY
+#define M_HOST4_MIN M_DATE_PARSE
+#define M_HOST4_MAX M_ARR_FROM
 #define M_GZIP_MIN 500
 #define M_GZIP_MAX 519
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160
 #define M_STREAM_MAX 1179
-
 #define M_PROCESS_MIN 1000
 #define M_PROCESS_MAX 1029
 #define M_DNS_MIN 1030
@@ -646,7 +652,6 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_UNICODE_MAX 1099
 #define M_SQLITE_MIN 1100
 #define M_SQLITE_MAX 1149
-
 
 // Each family bound names the id that sits on it, so a family that grows past
 // its range fails here rather than in routing, where the failure looks like a
