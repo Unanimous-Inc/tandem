@@ -949,7 +949,13 @@ static void bind_params(IRGen *g, FnEmitter *f, FnNode *fn) {
             arg = phi;
         }
 
-        for (int i = 0; i < info->entryChecks.len; i++) {
+        // A constructor's annotated parameters are checked at every one of its
+        // own `new` sites, where the argument types are known, so the callee's
+        // check is a second one and redundant -- unless some construction in
+        // this program went through a callee the checker could not resolve, in
+        // which case no site could vouch for it and the check stays here.
+        bool ctor_checked_at_sites = fn->isCtor && !g->a->hasDynamicNew;
+        for (int i = 0; i < info->entryChecks.len && !ctor_checked_at_sites; i++) {
             if (info->entryChecks.data[i] != p) continue;
             Node chk;
             memset(&chk, 0, sizeof chk);

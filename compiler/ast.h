@@ -1056,6 +1056,10 @@ typedef struct {
     IntVec classIds;
     IntVec ifaceIds;
     bool hasThrow;
+    // Somewhere in the program an object is built through a callee the checker
+    // could not resolve (`new cls(...)` on a value), so a constructor's own
+    // parameters must still be checked: no call site can vouch for it.
+    bool hasDynamicNew;
 } Analyzed;
 
 void analyze(Program *prog, Analyzed *out);
