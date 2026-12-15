@@ -47,6 +47,7 @@ typedef struct {
     sqlite3_stmt *stmt;
     int db;
     bool open;
+    bool done; // the last step reached SQLITE_DONE, so a bind starts a new pass
 } SqlStmt;
 
 static SqlDb g_dbs[SQLITE_MAX_DB];
@@ -185,6 +186,14 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
         case M_SQLITE_BIND: {
             sqlite3_stmt *stmt = stmt_of(a0, "sqlite.bind");
             if (!stmt) return V_UNDEF;
+            double handle = tandem_to_number(a0, "sqlite.bind", 0, 0);
+            // Binding after the last row is how a prepared statement is reused
+            // for a second pass; SQLite needs a reset first, and a bind is the
+            // first call of that pass.
+            if (g_stmts[(int)handle - 1].done) {
+                sqlite3_reset(stmt);
+                g_stmts[(int)handle - 1].done = false;
+            }
             double index = tandem_to_number(a1, "sqlite.bind", 0, 0);
             Value v = argc > 2 ? a2 : V_UNDEF;
             int rc;
@@ -219,8 +228,15 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
             sqlite3_stmt *stmt = stmt_of(a0, "sqlite.step");
             if (!stmt) return V_UNDEF;
             int rc = sqlite3_step(stmt);
-            if (rc == SQLITE_ROW) return V_TRUE;
-            if (rc == SQLITE_DONE) return V_FALSE;
+            int handle = (int)tandem_to_number(a0, "sqlite.step", 0, 0);
+            if (rc == SQLITE_ROW) {
+                g_stmts[handle - 1].done = false;
+                return V_TRUE;
+            }
+            if (rc == SQLITE_DONE) {
+                g_stmts[handle - 1].done = true;
+                return V_FALSE;
+            }
             {
                 char msg[400];
                 snprintf(msg, sizeof msg, "sqlite.step: %s",

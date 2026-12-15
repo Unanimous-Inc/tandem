@@ -19,10 +19,12 @@ assert(unicode.normalize(unordered, "NFD") === "a\u{325}\u{301}");
 // neither mark is blocked by another of equal class.
 assert(unicode.normalize("A\u{30A}", "NFC") === "\u{c5}");
 assert(unicode.normalize("A\u{30A}\u{301}", "NFC") === "\u{1FA}");
-// A third mark has no precomposed form to reach, so it stays behind.
+// Canonical ordering puts the below-dot (class 220) before the two above marks
+// (class 230), so the dot is what composes with the A; the other two marks have
+// no precomposed form above that letter and stay behind.
 const twice = "A\u{30A}\u{301}\u{323}";
 const composedTwice: string = unicode.normalize(twice, "NFC");
-assert(composedTwice === "\u{1FA}\u{323}");
+assert(composedTwice === "\u{1EA0}\u{30A}\u{301}");
 
 // Hangul is composed and decomposed algorithmically.
 assert(unicode.normalize("\u{AC01}", "NFD") === "\u{1100}\u{1161}\u{11A8}");
