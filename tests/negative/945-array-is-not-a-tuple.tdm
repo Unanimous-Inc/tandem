@@ -1,0 +1,9 @@
+//! expect: an array's length is not part of its type
+//! names: an array's length is not part of its type
+//! line: 8
+// A `number[]` satisfied `[number, number]` with no check at all: the element
+// types agree, and nothing looked at how many elements there were. A variable
+// of array type is now refused; a tuple literal is counted, not assumed.
+const a: number[] = [1, 2];
+const t: [number, number] = a;
+println(t[0]);

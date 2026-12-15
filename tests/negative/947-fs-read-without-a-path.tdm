@@ -1,0 +1,7 @@
+//! expect: 'readFileSync' expects at least 1 argument but got 0
+//! names: 'readFileSync' expects at least 1 argument but got 0
+//! line: 6
+// `fs.readFileSync()` with no argument was a run-time "fs_need" failure: the
+// runtime states the arity itself, and now so does the checker.
+const data = fs.readFileSync();
+println(data.length);

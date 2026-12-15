@@ -1,0 +1,3 @@
+//! stdout: ^hi$
+fs.writeFileSync("/tmp/tc-fs-948.txt", "hi");
+println(fs.readFileSync("/tmp/tc-fs-948.txt"));

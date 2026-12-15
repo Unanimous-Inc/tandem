@@ -42,6 +42,16 @@ here. Within a suite, take the next free number at the end; do not renumber.
     //! expect: <regex>    the program must fail and stderr must match
     //! stdout: <regex>    stdout must match
     //! env: NAME=value    extra environment ($ROOT expands to the repo root)
+    //! timeout: <secs>    watchdog limit for this case, if it needs longer
+
+Each case program runs in its own session under a watchdog, and is killed by
+process group rather than by pid, so a case that hangs or forks cannot outlive
+the run: a hang is `exit status 124` and a `FAIL` line, not a suite that never
+finishes. `TANDEM_TEST_TIMEOUT` sets the limit (60 s by default), and a case
+that is slow by design raises it for itself with `//! timeout:`. `TANDEM_TEST_JOBS`
+sets the parallelism (8 by default), which drops to one, with a line saying so,
+when `/tmp/capy-ci-active` exists because another project's CI is on the same
+machine.
 
 `tests/negative.sh` adds the two directives that make a negative case mean
 something:
