@@ -1,0 +1,75 @@
+// json: the depth of `JSON.stringify` and the position `JSON.parse` reports.
+// Before this, `JSON.stringify(v, null, 2)` ignored the spacer and returned the
+// compact form, and a malformed document said only "malformed JSON" -- which is
+// useless when the text came from a file the reader has never seen.
+//
+//   //! stdout: json-depth ok
+
+// Without a spacer the output is compact, exactly as before.
+assert(JSON.stringify({ a: 1 }) === '{"a":1}', "no spacer is compact");
+assert(JSON.stringify({ a: 1 }, null) === '{"a":1}', "a null replacer is compact");
+assert(JSON.stringify({ a: 1 }, null, 0) === '{"a":1}', "a zero spacer is compact");
+
+// A number spacer indents each nesting level by that many spaces.
+const doc = { a: 1, b: [1, 2] };
+const two = `{
+  "a": 1,
+  "b": [
+    1,
+    2
+  ]
+}`;
+assert(JSON.stringify(doc, null, 2) === two, "two spaces per level");
+
+// Nested objects step in and back out one level at a time.
+const nested = { a: { b: { c: 1 } } };
+const deep = `{
+  "a": {
+    "b": {
+      "c": 1
+    }
+  }
+}`;
+assert(JSON.stringify(nested, null, 2) === deep, "three levels of nesting");
+
+// The spacer is clamped to the eight spaces JavaScript uses as its ceiling.
+assert(JSON.stringify([1], null, 20) === "[\n        1\n]", "a wide spacer is clamped to eight");
+
+// An empty container stays on one line, as in JavaScript.
+assert(JSON.stringify([], null, 2) === "[]", "an empty array does not open up");
+assert(JSON.stringify({}, null, 2) === "{}", "an empty object does not open up");
+
+// A nested empty container sits on its own indented line.
+assert(JSON.stringify({ a: [] }, null, 2) === `{\n  "a": []\n}`, "an empty child line");
+
+// Strings and keys are escaped the same way in both forms.
+assert(JSON.stringify({ "k\"": "v\n" }, null, 2) === `{\n  "k\\"": "v\\n"\n}`, "escapes inside the pretty form");
+
+// JSON.parse throws where the text stopped being JSON, with a position.
+fn bad(text: string): string {
+  try {
+    JSON.parse(text);
+  } catch (e) {
+    return String(e);
+  }
+  return "no error";
+}
+
+assert(bad("{\"a\":1,}").endsWith("at line 1, column 8 (offset 7)"), "a trailing comma in an object");
+assert(bad("[1 2]").indexOf("expected a comma or a closing bracket in an array") >= 0, "an array with no comma");
+assert(bad("[1,2,]").indexOf("unexpected character") >= 0, "a trailing comma in an array");
+assert(bad("{\"a\" 1}").indexOf("expected a colon after a key") >= 0, "a key with no colon");
+assert(bad("{\"a\":1 \"b\":2}").indexOf("expected a comma or a closing brace in an object") >= 0, "an object with no comma");
+assert(bad("\"unterminated").indexOf("unterminated string") >= 0, "a string that never closes");
+assert(bad("").indexOf("unexpected end of input") >= 0, "the empty document");
+assert(bad("{} []").indexOf("unexpected content after the value") >= 0, "two documents in one");
+
+// The line and column count from the start of the document, so a failure on
+// the third line names the third line.
+const lines = "{\n  \"a\": 1,\n  \"b\": @\n}";
+assert(bad(lines).endsWith("at line 3, column 8 (offset 19)"), "a failure on the third line");
+
+// A well-formed document is still parsed.
+assert(JSON.stringify(JSON.parse(two)) === JSON.stringify(doc), "the pretty form parses back");
+
+println("json-depth ok");
