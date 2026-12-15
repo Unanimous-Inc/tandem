@@ -1261,6 +1261,36 @@ static void json_buf(char **out, size_t *len, size_t *cap, const char *s,
     (*out)[*len] = 0;
 }
 
+// Escapes a string's body for JSON, without the surrounding quotes. RFC 8259
+// makes exactly two characters mandatory -- `"` and `\` -- and requires the
+// control characters U+0000 to U+001F to be escaped; everything else, including
+// every non-ASCII character, is written as it stands. Before this, a newline and
+// a tab went out raw, the escape set was partial, and a `\u` escape on the way
+// in was dropped for a `?`, so the round trip through Tandem hid all of it.
+static void json_escape_str(char **out, size_t *len, size_t *cap, const char *s,
+                            size_t n) {
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        switch (c) {
+            case '"': json_buf(out, len, cap, "\\\"", 2); break;
+            case '\\': json_buf(out, len, cap, "\\\\", 2); break;
+            case '\b': json_buf(out, len, cap, "\\b", 2); break;
+            case '\f': json_buf(out, len, cap, "\\f", 2); break;
+            case '\n': json_buf(out, len, cap, "\\n", 2); break;
+            case '\r': json_buf(out, len, cap, "\\r", 2); break;
+            case '\t': json_buf(out, len, cap, "\\t", 2); break;
+            default:
+                if (c < 0x20) {
+                    char esc[6] = {'\\', 'u', '0', '0', hex[c >> 4], hex[c & 0x0f]};
+                    json_buf(out, len, cap, esc, 6);
+                } else {
+                    json_buf(out, len, cap, (const char *)&c, 1);
+                }
+        }
+    }
+}
+
 // A line break and the indentation for a nesting level, or nothing at all when
 // the caller asked for the compact form.
 static void json_break(char **out, size_t *len, size_t *cap, int indent, int depth) {
@@ -1294,19 +1324,7 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
     if (o->tag == T_STR) {
         Str *s = (Str *)o;
         json_buf(out, len, cap, "\"", 1);
-        for (uint32_t i = 0; i < s->len; i++) {
-            char c = s->data[i];
-            if (c == '"' || c == '\\') {
-                json_buf(out, len, cap, "\\", 1);
-                json_buf(out, len, cap, &c, 1);
-            } else if (c == '\n') {
-                json_buf(out, len, cap, "\\n", 2);
-            } else if (c == '\t') {
-                json_buf(out, len, cap, "\\t", 2);
-            } else {
-                json_buf(out, len, cap, &c, 1);
-            }
-        }
+        json_escape_str(out, len, cap, s->data, s->len);
         json_buf(out, len, cap, "\"", 1);
         return;
     }
@@ -1334,10 +1352,7 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
             if (i) json_buf(out, len, cap, ",", 1);
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
-            for (const char *k = m->keys[i]; *k; k++) {
-                if (*k == '"' || *k == '\\') json_buf(out, len, cap, "\\", 1);
-                json_buf(out, len, cap, k, 1);
-            }
+            json_escape_str(out, len, cap, m->keys[i], strlen(m->keys[i]));
             json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
             json_write(m->vals[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
@@ -1354,7 +1369,7 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
             if (i) json_buf(out, len, cap, ",", 1);
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
-            json_buf(out, len, cap, c->fields[i], strlen(c->fields[i]));
+            json_escape_str(out, len, cap, c->fields[i], strlen(c->fields[i]));
             json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
             json_write(inst->fields[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
@@ -1400,11 +1415,71 @@ static void json_skip(JsonParser *jp) {
 
 static Value json_value(JsonParser *jp);
 
+// Four hex digits of a `\\u` escape. A digit that is not hex is a syntax
+// error where it stands, which is what JSON.parse in JavaScript reports too.
+static unsigned json_hex4(JsonParser *jp) {
+    unsigned v = 0;
+    for (int i = 0; i < 4; i++) {
+        unsigned char d = (unsigned char)jp->p[i];
+        unsigned nib;
+        if (d >= '0' && d <= '9') nib = d - '0';
+        else if (d >= 'a' && d <= 'f') nib = d - 'a' + 10;
+        else if (d >= 'A' && d <= 'F') nib = d - 'A' + 10;
+        else {
+            json_fail(jp, "a \\u escape needs four hex digits");
+            return 0;
+        }
+        v = v * 16 + nib;
+    }
+    jp->p += 4;
+    return v;
+}
+
+// Appends one code point to the string being built, as UTF-8.
+static void json_str_push(char **buf, size_t *len, size_t *cap, unsigned cp) {
+    unsigned char out[4];
+    size_t n;
+    if (cp < 0x80) {
+        out[0] = (unsigned char)cp;
+        n = 1;
+    } else if (cp < 0x800) {
+        out[0] = (unsigned char)(0xc0 | (cp >> 6));
+        out[1] = (unsigned char)(0x80 | (cp & 0x3f));
+        n = 2;
+    } else if (cp < 0x10000) {
+        out[0] = (unsigned char)(0xe0 | (cp >> 12));
+        out[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3f));
+        out[2] = (unsigned char)(0x80 | (cp & 0x3f));
+        n = 3;
+    } else {
+        out[0] = (unsigned char)(0xf0 | (cp >> 18));
+        out[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3f));
+        out[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3f));
+        out[3] = (unsigned char)(0x80 | (cp & 0x3f));
+        n = 4;
+    }
+    if (*len + n + 1 > *cap) {
+        while (*len + n + 1 > *cap) *cap *= 2;
+        *buf = (char *)realloc(*buf, *cap);
+    }
+    memcpy(*buf + *len, out, n);
+    *len += n;
+}
+
 static Value json_string(JsonParser *jp) {
     jp->p++; // opening quote
     size_t cap = 32, len = 0;
     char *buf = (char *)malloc(cap);
     while (*jp->p && *jp->p != '"') {
+        // RFC 8259 does not allow a control character inside a string, raw: it
+        // has to be escaped. Accepting one meant a document that no other
+        // parser reads was taken as valid, and the value carried a newline
+        // that the caller could not have written.
+        if ((unsigned char)*jp->p < 0x20) {
+            json_fail(jp, "a control character in a string must be escaped");
+            free(buf);
+            return V_UNDEF;
+        }
         char c = *jp->p++;
         if (c == '\\') {
             char e = *jp->p++;
@@ -1415,10 +1490,32 @@ static Value json_string(JsonParser *jp) {
                 case 'b': c = '\b'; break;
                 case 'f': c = '\f'; break;
                 case 'u': {
-                    // keep it simple: skip the escape, emit '?'
-                    jp->p += 4;
-                    c = '?';
-                    break;
+                    unsigned unit = json_hex4(jp);
+                    if (tandem_exception_flag) {
+                        free(buf);
+                        return V_UNDEF;
+                    }
+                    unsigned cp = unit;
+                    // A high surrogate followed by a low one is one character
+                    // above U+FFFF. A lone surrogate is not a pair, and
+                    // JavaScript keeps it rather than rejecting the document,
+                    // so it is written back out as the code point it is.
+                    if (unit >= 0xd800 && unit <= 0xdbff && jp->p[0] == '\\' &&
+                        jp->p[1] == 'u') {
+                        const char *save = jp->p;
+                        jp->p += 2;
+                        unsigned lo = json_hex4(jp);
+                        if (tandem_exception_flag) {
+                            free(buf);
+                            return V_UNDEF;
+                        }
+                        if (lo >= 0xdc00 && lo <= 0xdfff)
+                            cp = 0x10000u + ((unit - 0xd800u) << 10) + (lo - 0xdc00u);
+                        else
+                            jp->p = save; // not a pair: leave the second escape for the next turn
+                    }
+                    json_str_push(&buf, &len, &cap, cp);
+                    continue;
                 }
                 default: c = e; break;
             }
@@ -1453,7 +1550,14 @@ static Value json_value(JsonParser *jp) {
             return arr;
         }
         for (;;) {
-            tandem_array_push(arr, json_value(jp));
+            // `json_fail` records the exception and returns; it does not unwind,
+            // so the loop that called into the parser has to stop here. Without
+            // this, the message from the element itself is overwritten by the
+            // "expected a comma" that follows it, and the reader is told about
+            // the token after the one that was wrong.
+            Value item = json_value(jp);
+            if (tandem_exception_flag) return V_UNDEF;
+            tandem_array_push(arr, item);
             json_skip(jp);
             if (*jp->p == ',') {
                 jp->p++;
@@ -1494,6 +1598,7 @@ static Value json_value(JsonParser *jp) {
                 return V_UNDEF;
             }
             Value key = json_string(jp);
+            if (tandem_exception_flag) return V_UNDEF;
             json_skip(jp);
             if (*jp->p != ':') {
                 json_fail(jp, "expected a colon after a key");
@@ -1501,6 +1606,7 @@ static Value json_value(JsonParser *jp) {
             }
             jp->p++;
             Value v = json_value(jp);
+            if (tandem_exception_flag) return V_UNDEF;
             tandem_objmap_set(obj, as_str(key)->data, v);
             json_skip(jp);
             if (*jp->p == ',') {
@@ -2276,6 +2382,27 @@ static Value log_emit(int level, Value msg, Value fields) {
     return V_UNDEF;
 }
 
+// zlib's level argument: 0 is stored blocks, 9 is the longest search, and 6
+// is zlib's own default. A bad level throws like a bad body does, because
+// gzip.decompress's panic predates catchable errors and these do not repeat it.
+static int zlib_level(Value v, const char *name) {
+    if (v == V_UNDEF) return 6;
+    char buf[160];
+    if (!is_num(v)) {
+        snprintf(buf, sizeof buf, "Type error: %s level expects a number", name);
+        tandem_throw(tandem_error_new(buf));
+        return 6;
+    }
+    double d = to_double(v);
+    if (!(d >= 0 && d <= 9) || d != (double)(int)d) {
+        snprintf(buf, sizeof buf,
+                 "Range error: %s level must be an integer from 0 to 9", name);
+        tandem_throw(tandem_error_new(buf));
+        return 6;
+    }
+    return (int)d;
+}
+
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
@@ -2753,6 +2880,53 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return r;
         }
 
+        // zlib: raw DEFLATE and the zlib container around the same encoder.
+        case M_ZLIB_DEFLATE:
+        case M_ZLIB_DEFLATE_RAW: {
+            bool wrap = id == M_ZLIB_DEFLATE;
+            const char *name = wrap ? "zlib.deflate" : "zlib.deflateRaw";
+            Str *s = str_arg(a0);
+            int level = zlib_level(a1, name);
+            unsigned char *out = NULL;
+            size_t n = 0;
+            bool ok = wrap
+                          ? tandem_zlib_deflate((const unsigned char *)s->data, s->len,
+                                                level, &out, &n)
+                          : tandem_deflate_raw((const unsigned char *)s->data, s->len,
+                                               level, &out, &n);
+            if (!ok) {
+                char buf[160];
+                snprintf(buf, sizeof buf, "%s: could not compress the input", name);
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
+            }
+            Value r = tandem_str_new((const char *)out, n);
+            free(out);
+            return r;
+        }
+        case M_ZLIB_INFLATE:
+        case M_ZLIB_INFLATE_RAW: {
+            bool wrap = id == M_ZLIB_INFLATE;
+            const char *name = wrap ? "zlib.inflate" : "zlib.inflateRaw";
+            Str *s = str_arg(a0);
+            unsigned char *out = NULL;
+            size_t n = 0;
+            bool ok = wrap
+                          ? tandem_zlib_inflate((const unsigned char *)s->data, s->len, &out, &n)
+                          : tandem_inflate_raw((const unsigned char *)s->data, s->len, &out, &n);
+            if (!ok) {
+                char buf[160];
+                snprintf(buf, sizeof buf,
+                         "%s: the input is not a valid %s stream", name,
+                         wrap ? "zlib" : "DEFLATE");
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
+            }
+            Value r = tandem_str_new((const char *)out, n);
+            free(out);
+            return r;
+        }
+
         // crypto: hashes
         case M_CRYPTO_MD5: {
             Str *s = str_arg(a0);
@@ -2975,6 +3149,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_fs_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_OS_MIN && id <= M_OS_MAX)
                 return tandem_os_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_STREAM_MIN && id <= M_STREAM_MAX)
+                return tandem_stream_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX)
                 return tandem_process_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);

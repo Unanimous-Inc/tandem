@@ -1,0 +1,14 @@
+//! expect: ^  at make \(.*917-error-stack-without-assert\.tdm:[0-9]+:[0-9]+\)$
+// The shadow stack is always on: this program never calls `assert` and still
+// gets a named frame for the function that made the error and for the one that
+// called it. The uncaught report prints every frame in flight, so the expected
+// message here is the innermost one.
+fn make(): Error {
+  return new Error("no assert here");
+}
+
+fn wrap(): Error {
+  return make();
+}
+
+throw wrap();

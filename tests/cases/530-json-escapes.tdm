@@ -1,0 +1,131 @@
+// json: what `JSON.parse` and `JSON.stringify` do with escapes.
+//
+// `JSON.parse` used to drop a `\uXXXX` escape and put a `?` in its place, so a
+// document holding `é` and a document holding anything else above ASCII read
+// back as the same text. `JSON.stringify` escaped only `"` and `\`, so a string
+// with a newline in it produced a document no other parser would read -- and the
+// round trip through Tandem hid that, because Tandem was the only reader.
+//
+// The writer escapes exactly what RFC 8259 asks for and nothing more: `"`, `\`,
+// and the control characters U+0000 to U+001F, using `\n \t \r \b \f` where a
+// short form exists and `\u00XX` where it does not. Everything else, ASCII or
+// not, goes out as it stands. The reader decodes `\uXXXX`, joins a surrogate
+// pair into the one character it names, and keeps a lone surrogate exactly as
+// the document wrote it, which is what JavaScript does.
+//
+//   //! stdout: json-escapes ok
+
+fn bad(text: string): string {
+  try {
+    JSON.parse(text);
+  } catch (e) {
+    return String(e);
+  }
+  return "no error";
+}
+
+// The characters this case needs, built from their code points so that the
+// source lexer's escape set is not part of what is being tested.
+const bs = String.fromCharCode(92);
+const backspace = String.fromCharCode(8);
+const formfeed = String.fromCharCode(12);
+
+// --- writing ---------------------------------------------------------------
+
+// A quote, a backslash, all five short control forms, one control character
+// with no short form, a solidus that must stay bare, and a non-ASCII letter.
+const input = "a\"b" + bs + "c\nd\te\rf" + backspace + "g" + formfeed + "h" + String.fromCharCode(1) + "/é";
+const want = "\"a" + bs + "\"b" + bs + bs + "c" + bs + "n" + "d" + bs + "t" + "e" + bs + "r" + "f" + bs + "b" + "g" + bs + "f" + "h" + bs + "u0001/é\"";
+const got = JSON.stringify(input);
+assert(got === want, "the escape text: " + got);
+
+// The two characters that used to leak out raw are gone, and the document is
+// one line of text.
+assert(
+  got.indexOf("\n") < 0,
+  "no raw newline in the output"
+);
+assert(got.indexOf("\t") < 0, "no raw tab in the output");
+
+// The escapes are no wider than they need to be: a space, a solidus, a letter
+// above ASCII and U+007F all stay as they are.
+assert(
+  JSON.stringify("/") === "\"/\"",
+  "a solidus stays bare"
+);
+assert(JSON.stringify("é") === "\"é\"", "a non-ASCII letter stays bare");
+assert(JSON.stringify(" ") === "\" \"", "a space stays bare");
+assert(
+  JSON.stringify(String.fromCharCode(127)) === "\"" + String.fromCharCode(127) + "\"",
+  "U+007F is not a control character here"
+);
+assert(JSON.stringify("") === "\"\"", "the empty string");
+
+// An object key is escaped the same way, in both directions.
+const keyed = JSON.parse("{\"a\\nb\":1}");
+assert(JSON.stringify(keyed) === "{\"a" + bs + "nb\":1}", "a key: " + JSON.stringify(keyed));
+
+// --- reading ---------------------------------------------------------------
+
+// A `\u` escape is the character it names, not a placeholder.
+const eaten: string = JSON.parse("\"\\u00e9\"");
+assert(eaten === "é", "a \\u escape is the character it names");
+assert(eaten.length === 1, "and it is one character");
+assert(eaten !== "?", "and it is not a placeholder");
+assert(JSON.parse("\"caf\\u00e9\"") === "café", "an escape inside a word");
+assert(JSON.parse("{\"\\u00e9\":1}")["é"] === 1, "an escape in a key");
+
+// Upper and lower case hex digits are the same character.
+assert(
+  JSON.parse("\"\\u00E9\"") === "é",
+  "capital hex digits"
+);
+assert(JSON.parse("\"\\u0041\\u0042\"") === "AB", "two escapes in a row");
+
+// A surrogate pair is the one character above U+FFFF that it names, and it is
+// written back out as itself rather than as two escapes or two replacements.
+const smile = "\u{1F600}";
+const paired: string = JSON.parse("\"\\ud83d\\ude00\"");
+assert(paired === smile, "a surrogate pair is one character");
+// A Tandem string is a sequence of code points, so the pair is one of them.
+assert(
+  paired.length === 1,
+  "counted as one character"
+);
+assert(paired.charCodeAt(0) === 0x1f600, "and read back as the character it names");
+assert(JSON.stringify(paired) === "\"" + smile + "\"", "and written as it stands");
+
+// A lone surrogate is not an error: JavaScript keeps it, so Tandem keeps it.
+const lone = String.fromCharCode(0xd800);
+const loneHigh: string = JSON.parse("\"\\ud800\"");
+assert(loneHigh === lone, "a lone high surrogate is kept");
+assert(JSON.parse("\"\\ud800A\"") === lone + "A", "a lone surrogate beside a letter");
+assert(JSON.parse("\"\\ud800\\u0041\"") === lone + "A", "a lone surrogate before another escape");
+assert(JSON.parse("\"\\udc00\"") === String.fromCharCode(0xdc00), "a lone low surrogate is kept");
+assert(JSON.stringify(lone) === "\"" + lone + "\"", "and written back out as it stands");
+
+// An escape that is not four hex digits is a syntax error where it stands,
+// rather than four characters of skipping and a `?`.
+assert(
+  bad("[\"\\u00zz\"]").indexOf("four hex digits") >= 0,
+  "a \\u escape that is not hex"
+);
+assert(bad("[\"\\u12\"]").indexOf("four hex digits") >= 0, "a \\u escape cut short");
+
+// The ordinary escapes still decode.
+assert(
+  JSON.parse("\"a\\tb\"") === "a\tb",
+  "a tab"
+);
+assert(JSON.parse("\"a\\nb\"") === "a\nb", "a newline");
+assert(JSON.parse("\"a\\/b\"") === "a/b", "an escaped solidus");
+assert(JSON.parse("\"a\\\"b\"") === "a\"b", "an escaped quote");
+assert(JSON.parse("\"a" + bs + bs + "b\"") === "a" + bs + "b", "an escaped backslash");
+
+// What the writer produces is what the reader takes back, character for
+// character, including the parts that used to be destroyed.
+for (const text of [input, "é", smile, lone, "a\tb\nc\rd"]) {
+  assert(JSON.parse(JSON.stringify(text)) === text, "a round trip of " + JSON.stringify(text));
+}
+
+println("json-escapes ok");
