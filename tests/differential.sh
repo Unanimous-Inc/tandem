@@ -176,7 +176,7 @@ else
 fi
 
 printf '%s\n' "${files[@]}" |
-    xargs -P "${TANDEM_DIFF_JOBS:-4}" -I{} "$0" --one {}
+    xargs -P "${TANDEM_DIFF_JOBS:-2}" -I{} "$0" --one {}
 
 pass=0
 fail=0
