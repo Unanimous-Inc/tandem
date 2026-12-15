@@ -4,10 +4,12 @@
 #define _GNU_SOURCE
 #include "tandem.h"
 #include "unicode_tables.h"
+#include "numfmt.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <assert.h>
 #include <unistd.h>
 #include <setjmp.h>
 #include <limits.h>
@@ -58,6 +60,17 @@ typedef struct FreeBlock {
 #define GC_SIZE_CLASSES 32
 static FreeBlock *free_lists[GC_SIZE_CLASSES];
 
+// A class covers a range of sizes, so a request for the largest size in a
+// class had to walk every block at the smallest size in that class before it
+// could fall through: a 64-byte allocation over a list of 48-byte blocks,
+// thousands of nodes long, on the path every `await` takes. Small blocks are
+// therefore binned by their exact size, which makes a hit one index lookup
+// and a miss one empty check, and the classes stay for the large sizes where
+// a list can hold blocks of many sizes.
+#define GC_EXACT_MAX 1024
+#define GC_EXACT_BINS (GC_EXACT_MAX / 8 + 1)
+static FreeBlock *free_exact[GC_EXACT_BINS];
+
 // The smallest class whose edge (16, 32, 64, ...) holds `size`. This runs on
 // every allocation and every free, so it is one bit-scan rather than a loop of
 // up to thirty-one shifts; the answer is identical, and the equivalence is
@@ -68,6 +81,20 @@ static int gc_size_class(size_t size) {
     if (c < 0) return 0;
     if (c > GC_SIZE_CLASSES - 1) return GC_SIZE_CLASSES - 1;
     return c;
+}
+
+static void free_push(Block *b) {
+    FreeBlock *fb = (FreeBlock *)((char *)b + sizeof(Block));
+    if (b->size <= GC_EXACT_MAX) {
+        size_t bin = b->size / 8;
+        assert(bin < GC_EXACT_BINS);
+        fb->next = free_exact[bin];
+        free_exact[bin] = fb;
+    } else {
+        int c = gc_size_class(b->size);
+        fb->next = free_lists[c];
+        free_lists[c] = fb;
+    }
 }
 
 static Chunk *chunks = NULL;
@@ -309,10 +336,7 @@ static void sweep(void) {
                 stat_gc_freed_bytes += b->size;
                 // Invalidate the magic so stale pointers cannot mark it later.
                 b->magic = 0;
-                FreeBlock *fb = (FreeBlock *)(p + sizeof(Block));
-                int c = gc_size_class(b->size);
-                fb->next = free_lists[c];
-                free_lists[c] = fb;
+                free_push(b);
             }
             p += sizeof(Block) + b->size;
         }
@@ -434,7 +458,21 @@ static void arena_new_chunk(size_t want) {
 
 // Reuses a freed block, splitting it when the remainder is worth keeping.
 static void *free_take(size_t want) {
-    for (int c = gc_size_class(want); c < GC_SIZE_CLASSES; c++) {
+    if (want <= GC_EXACT_MAX) {
+        size_t bin = want / 8;
+        assert(bin < GC_EXACT_BINS);
+        FreeBlock *fb = free_exact[bin];
+        if (fb) {
+            free_exact[bin] = fb->next;
+            Block *b = (Block *)((char *)fb - sizeof(Block));
+            b->mark = 0;
+            b->magic = BLOCK_MAGIC ^ b->size;
+            return fb;
+        }
+    }
+    int first = want <= GC_EXACT_MAX ? gc_size_class(GC_EXACT_MAX + 8)
+                                     : gc_size_class(want);
+    for (int c = first; c < GC_SIZE_CLASSES; c++) {
         FreeBlock **pp = &free_lists[c];
         while (*pp) {
             FreeBlock *fb = *pp;
@@ -449,10 +487,7 @@ static void *free_take(size_t want) {
                     // Free like a swept block: magic 0 keeps the next
                     // collection from pushing it onto a free list again.
                     rest->magic = 0;
-                    FreeBlock *rf = (FreeBlock *)((char *)rest + sizeof(Block));
-                    int rc = gc_size_class(rest->size);
-                    rf->next = free_lists[rc];
-                    free_lists[rc] = rf;
+                    free_push(rest);
                     note_block_start(chunk_holding((char *)rest), (char *)rest);
                     b->size = (uint32_t)want;
                 }
@@ -775,11 +810,7 @@ static size_t format_double_len(double d, char *buf, size_t cap) {
         snprintf(buf, cap, "%.0f", d);
         return strlen(buf);
     }
-    for (int prec = 15; prec <= 17; prec++) {
-        snprintf(buf, cap, "%.*g", prec, d);
-        if (strtod(buf, NULL) == d) return strlen(buf);
-    }
-    return strlen(buf);
+    return tandem_numfmt(d, buf, cap);
 }
 
 void tandem_format_double(double d, char *buf, size_t cap) {

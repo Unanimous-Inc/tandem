@@ -1,0 +1,9 @@
+//! expect: 'serve' expects at least 2 arguments but got 1
+//! names: 'serve' expects at least 2 arguments but got 1
+//! line: 7
+// The handler is called through `tandem_call`, so a serve with no handler
+// has nothing to call and is refused before it can accept a connection.
+fn serveLater(fd) {
+  http.serve(fd);
+}
+println("later");

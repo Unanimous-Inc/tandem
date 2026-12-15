@@ -1,0 +1,9 @@
+//! stdout: ^ok$
+// The url goes through `str_arg`, which is `tandem_str_from_value`: a number
+// is stringified and fetched, not refused. `http.get(1)` is legal here on
+// purpose, and this line is the guard against a stricter check creeping in.
+fn fetchLater() {
+  http.get("http://127.0.0.1:1/");
+  http.get(1);
+}
+println("ok");

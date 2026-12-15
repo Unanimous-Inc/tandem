@@ -12,6 +12,7 @@ static const char *const RUNTIME_SOURCES[] = {
     "guard.c", "unicode.c", "sqlite.c", NULL,
 };
 static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmethods.h", "crypto.h",
+                                               "numfmt.h",
                                                "unicode_tables.h",
                                                "unicode_norm_tables.h",
                                                "hpack_tables.h", NULL};

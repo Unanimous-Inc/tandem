@@ -1,0 +1,78 @@
+//! stdout: exponent padding ok
+// C's %g writes a two-digit exponent ("1e-07"); ECMAScript does not, and node
+// prints "1e-7". The printer builds its answer with %.*g inside a round-trip
+// loop, so the pad travelled into the string.
+//
+// Two things have to hold. The literals below are what node prints: exponents
+// that need no pad at all (1e-7, 1e-21, 1.5e-9), one that is already three
+// digits (1e-100), the positive side (1e21), and a value that must stay in
+// decimal form (1e7 is 10000000, not 1e7). And whatever the printer emits has
+// to parse back to the same double, which the padding never had a right to
+// break in the first place.
+
+const values: number[] = [1e-5, 1e-6, 1e-7, 1e-21, 1.5e-9, 1e-100, 1e21, 1.5e300, 1e7];
+const want: string[] = [
+  "0.00001",
+  "0.000001",
+  "1e-7",
+  "1e-21",
+  "1.5e-9",
+  "1e-100",
+  "1e+21",
+  "1.5e+300",
+  "10000000",
+];
+
+// String(x)
+for (let i = 0; i < values.length; i++) {
+  const got = String(values[i]);
+  assert(got === want[i], "String(" + values[i] + ") = " + got + ", want " + want[i]);
+}
+
+// println(x): the write path formats the number directly rather than going
+// through String, so it is a separate call site.
+println(1e-5);
+println(1e-7);
+println(1.5e-9);
+println(1e-100);
+println(1e7);
+
+// Concatenation, which is how interpolation spells itself here: tandem has no
+// template literals, so "x=" + n is the path a formatter fix could miss. Both
+// of its forms are here, because they run different code: a literal is folded
+// by the compiler and a variable is formatted by the runtime, and the two were
+// separate copies of the same formatter until this fix.
+assert("pad=" + 1e-7 === "pad=1e-7", "concat small -> pad=" + 1e-7);
+let notFolded = 1e-7;
+assert("pad=" + notFolded === "pad=1e-7", "concat runtime small -> pad=" + notFolded);
+let alsoNotFolded = 1e-5;
+assert("pad=" + alsoNotFolded === "pad=0.00001", "concat runtime tiny -> pad=" + alsoNotFolded);
+assert("pad=" + 1e-100 === "pad=1e-100", "concat deep -> pad=" + 1e-100);
+assert("big=" + 1e21 === "big=1e+21", "concat big -> big=" + 1e21);
+assert("int=" + 1e7 === "int=10000000", "concat int -> int=" + 1e7);
+
+// The property that actually matters: the printed form parses back to the same
+// double, including the shortest subnormal and values on both sides of the
+// exponent switch.
+const roundtrip: number[] = [
+  1e-7,
+  1e-21,
+  1.5e-9,
+  1e-100,
+  1e21,
+  1e7,
+  0.1 + 0.2,
+  1 / 3,
+  2.675,
+  5e-324,
+  1.7976931348623157e308,
+  -1e-7,
+  -0,
+];
+for (let i = 0; i < roundtrip.length; i++) {
+  const x = roundtrip[i];
+  const back = Number(String(x));
+  assert(back === x, "round-trip " + x + " -> " + String(x) + " -> " + back);
+}
+
+println("exponent padding ok");

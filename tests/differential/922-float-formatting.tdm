@@ -1,11 +1,14 @@
 //! ref: 922-float-formatting.js
 // The shortest round-tripping form, which is what both a JS engine and a
 // hand-written printer have to agree on: 0.1+0.2 is not 0.3, 1/3 has no exact
-// form, and the exponents switch over at 1e21 and 1e-7.
+// form, and the notation switches to an exponent at 1e21 and below 1e-6, which
+// is why 1e-5 and 1e-6 must stay decimal while 1e-7 does not.
 println("sum=" + (0.1 + 0.2));
 println("third=" + (1 / 3));
 println("big=" + 1e21);
 println("small=" + 1e-7);
+println("tiny=" + 1e-5);
+println("tinier=" + 1e-6);
 println("tenth=" + 0.1);
 println("intfloat=" + 1.0);
 println("negzero=" + (-0));

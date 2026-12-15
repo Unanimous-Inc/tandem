@@ -1,0 +1,50 @@
+//! stdout: ^math-cbrt-exact ok$
+// A cube root is a value whose cube is the input, so a perfect cube gives the
+// exact integer back. The C library's cbrt, as this toolchain lowers it, is one
+// ulp high on 27 (3.0000000000000004); node and python both answer 3, and so
+// does this. The argument is passed in ways the compiler cannot fold, because a
+// literal is the case an optimiser is most likely to answer for itself.
+
+fn root_of(x: number): number {
+  return Math.cbrt(x);
+}
+
+assert(Math.cbrt(27) === 3, "cbrt(27) " + String(Math.cbrt(27)));
+assert(Math.cbrt(-27) === -3, "cbrt(-27) " + String(Math.cbrt(-27)));
+assert(Math.cbrt(8) === 2, "cbrt(8)");
+assert(Math.cbrt(-8) === -2, "cbrt(-8)");
+assert(Math.cbrt(64) === 4, "cbrt(64)");
+assert(Math.cbrt(125) === 5, "cbrt(125)");
+assert(Math.cbrt(1e9) === 1000, "cbrt(1e9)");
+
+// Through a parameter, so the value reaches the function as a runtime number.
+assert(root_of(27) === 3, "cbrt through a parameter");
+assert(root_of(-27) === -3, "cbrt(-27) through a parameter");
+
+// Through an array read, which is neither a literal at the call site nor a
+// constant the analyser can replace.
+const cubes = [27, -27, 64, 1000, 1e9];
+const expected = [3, -3, 4, 10, 1000];
+for (let i = 0; i < cubes.length; i++) {
+  const got = Math.cbrt(cubes[i]);
+  assert(got === expected[i], "cbrt(" + String(cubes[i]) + ") " + String(got));
+}
+
+// A value that is not a perfect cube keeps the library's answer to within a
+// rounding error, so the correction only ever removes the last-bit noise.
+assert(Math.abs(Math.cbrt(2) - 1.2599210498948732) < 1e-15, "cbrt(2)");
+assert(Math.abs(Math.cbrt(10) - 2.154434690031884) < 1e-15, "cbrt(10)");
+assert(Math.abs(Math.cbrt(-10) + 2.154434690031884) < 1e-15, "cbrt(-10)");
+
+// Zero and the infinities pass through: there is no nearer candidate to find,
+// and the cube of every candidate is the same infinity for a huge input.
+assert(Math.cbrt(0) === 0, "cbrt(0)");
+assert(Math.cbrt(-0) === 0, "cbrt(-0)");
+assert(Math.cbrt(1e400) * 2 === 1e400, "cbrt of infinity");
+assert(Math.cbrt(-1e400) * 2 === -1e400, "cbrt of negative infinity");
+assert(String(Math.cbrt(parseFloat("NaN"))) === "NaN", "cbrt of NaN");
+
+// The input is not modified: the same value twice gives the same answer.
+assert(Math.cbrt(27) === Math.cbrt(27), "cbrt is stable");
+
+println("math-cbrt-exact ok");

@@ -2219,6 +2219,28 @@ static void log_fields(Value fields, bool json, char **out, size_t *len,
     }
 }
 
+// clang lowers its own cbrt builtin and answers 3.0000000000000004 for
+// cbrt(27), where gcc and the reference implementations answer 3. The contract
+// is "the cube root", so take the candidate whose cube is closest to the input:
+// for a perfect cube that is the exact integer, and for anything else it is
+// within one ulp of the library's answer. A cube that overflows is infinite for
+// every candidate and they tie, so `r` stands -- stated because a tie broken by
+// nextafter order would be arbitrary and silent.
+static double nearest_cube_root(double x) {
+    double r = cbrt(x);
+    double best = r;
+    double best_err = fabs(r * r * r - x);
+    for (int i = 0; i < 2; i++) {
+        double c = nextafter(r, i == 0 ? -INFINITY : INFINITY);
+        double err = fabs(c * c * c - x);
+        if (err < best_err) {
+            best_err = err;
+            best = c;
+        }
+    }
+    return best;
+}
+
 static Value log_emit(int level, Value msg, Value fields) {
     log_ensure();
     if (level < g_log.level) return V_UNDEF;
@@ -2395,7 +2417,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_MATH_ATANH:
             return from_double(atanh(tandem_to_number(a0, "Math.atanh", 0, 0)));
         case M_MATH_CBRT:
-            return from_double(cbrt(tandem_to_number(a0, "Math.cbrt", 0, 0)));
+            return from_double(nearest_cube_root(tandem_to_number(a0, "Math.cbrt", 0, 0)));
         case M_MATH_HYPOT: {
             double sum = 0;
             for (int i = 0; i < argc && i < 6; i++) {
