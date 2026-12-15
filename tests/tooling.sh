@@ -1168,6 +1168,41 @@ if wanted case-count-writer; then
     fi
 fi
 
+# --------------------------------------------------- the count flags answer
+#
+# `--check-case-count` and `--write-case-count` are modes of this script, not
+# names of groups. For their whole life the unknown-group guard ran before their
+# dispatch, so both answered `no check group matches "--check-case-count"` and
+# exited 2, and every drift was repaired by hand while the command that exists
+# to repair it said it did not exist. The guard now names them, and the writer
+# has its own group above.
+#
+# What is left to hold is the pair of properties that conflict: the flags answer
+# at all, and a name that really is unknown still exits 2 rather than running a
+# zero-check tally that reads like a pass.
+if wanted case-count-flags; then
+    if out=$("$here/tooling.sh" --check-case-count 2>&1); then
+        case "$out" in
+            *"no check group matches"*)
+                bad case-count-flags "--check-case-count answered with the guard's message: $out"
+                ;;
+            *)
+                ok "case-count-flags (--check-case-count answers instead of the guard)"
+                ;;
+        esac
+    else
+        bad case-count-flags "--check-case-count exited nonzero on a tree whose count agrees: $out"
+    fi
+
+    "$here/tooling.sh" --not-a-group >"$work/guard.err" 2>&1
+    rc=$?
+    if [ "$rc" = 2 ] && grep -q 'no check group matches' "$work/guard.err"; then
+        ok "case-count-flags (an unknown group still exits 2)"
+    else
+        bad case-count-flags "an unknown group exited $rc: $(tr '\n' ' ' <"$work/guard.err")"
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
