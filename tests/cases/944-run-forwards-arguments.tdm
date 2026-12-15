@@ -1,0 +1,76 @@
+//! env: ROOT=$ROOT
+//! stdout: ^run forwards arguments$
+// `argv` is, by the language's own contract, the arguments the program was
+// called with -- so `tandem run` has to carry them, or a script cannot see the
+// flags it was started with and has to be built and run by hand instead. That
+// workaround is what found this: benchmarks/coro-cost.sh builds a binary only to
+// pass a shape name.
+//
+// The case runs one program three ways and holds them to the same answer: the
+// two `tandem run` shapes have to agree with the built binary given the same
+// arguments, so the driver forwards what the program would have got anyway
+// rather than inventing its own shape.
+const dir = os.tmpdir();
+const src = dir + "/tandem-run-argv-" + os.getpid() + ".tdm";
+const bin = src + ".bin";
+fs.writeFileSync(
+  src,
+  "println(\"count=\" + argv.length);\n" +
+    "for (let i = 0; i < argv.length; i++) println(\"arg=\" + i + \":\" + argv[i]);\n" +
+    "println(\"slots=\" + process.argv.length);\n" +
+    "println(\"zero=\" + process.argv[0]);\n",
+);
+
+const tandem = os.getenv("ROOT") + "/bin/tandem";
+const want = "count=3\narg=0:a\narg=1:b\narg=2:-g\nslots=4";
+
+// argv[0] is a path in a temporary directory that differs run to run, so it is
+// checked for its shape once and left out of the comparisons.
+const withoutArgv0 = (text: string): string => {
+  const lines: string[] = [];
+  for (const line of text.split("\n")) {
+    if (line !== "" && !line.startsWith("zero=")) lines.push(line);
+  }
+  return lines.join("\n");
+};
+
+// Everything after the file belongs to the program, including what looks like
+// a driver option: `-g` here is the program's, not `tandem run`'s.
+const plain = os.spawnSync(tandem, ["run", src, "a", "b", "-g"]);
+assert(plain.status === 0, "tandem run failed: " + plain.stderr);
+assert(plain.stdout.startsWith(want), "tandem run forwarded: " + plain.stdout);
+assert(plain.stdout.includes("zero=/"),
+       "run gave the program no path as argv[0]: " + plain.stdout);
+
+// `--` says where the driver's own options stop, so a program can be given a
+// file name or a flag that the driver would otherwise claim.
+const separated = os.spawnSync(tandem, ["run", src, "--", "a", "b", "-g"]);
+assert(separated.status === 0, "tandem run -- failed: " + separated.stderr);
+assert(withoutArgv0(separated.stdout) === withoutArgv0(plain.stdout),
+       "-- changed the arguments: " + separated.stdout);
+
+// A driver option before the file is still the driver's, and costs the program
+// nothing.
+const opted = os.spawnSync(tandem, ["run", "-O1", src, "a", "b", "-g"]);
+assert(opted.status === 0, "tandem run -O1 failed: " + opted.stderr);
+assert(withoutArgv0(opted.stdout) === withoutArgv0(plain.stdout),
+       "-O1 changed the arguments: " + opted.stdout);
+
+// No arguments at all is the shape that always worked, and it still does.
+const none = os.spawnSync(tandem, ["run", src]);
+assert(none.status === 0, "tandem run with no arguments failed: " + none.stderr);
+assert(none.stdout.startsWith("count=0\n"), "bare run saw arguments: " + none.stdout);
+
+// The built binary is the reference: `run` has to match it, not the other way
+// round. argv[0] is the binary's own path in both cases, so it is named here
+// rather than compared.
+assert(os.spawnSync(tandem, ["build", src, "-o", bin]).status === 0, "build failed");
+const built = os.spawnSync(bin, ["a", "b", "-g"]);
+assert(built.status === 0, "built binary failed: " + built.stderr);
+assert(withoutArgv0(built.stdout) === want,
+       "the binary disagrees with tandem run: " + built.stdout);
+assert(built.stdout.includes("zero=" + bin), "binary argv[0] is not its path");
+
+fs.unlinkSync(src);
+fs.unlinkSync(bin);
+println("run forwards arguments");
