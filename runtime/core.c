@@ -1086,26 +1086,76 @@ size_t tandem_utf8_encode(uint32_t cp, char *out) {
     return 4;
 }
 
+// The byte offset one code point before `i`, for a walk that comes from the
+// end of the string. A continuation byte is never a lead byte, so stepping back
+// over at most three of them finds the previous character's first byte.
+static size_t utf8_step_back(const char *s, size_t i) {
+    size_t j = i - 1;
+    while (j > 0 && ((unsigned char)s[j] & 0xC0) == 0x80) j--;
+    return j;
+}
+
 // The byte offset of code point `index`, or len when it is past the end.
 //
 // An ASCII string needs no search: its byte offset is its code-point index.
-// Otherwise the walk starts from this string's last lookup when that lookup is
-// behind the one being asked for, which is what makes `for (i = 0; i < n; i++)
-// s[i]` linear in the length of the string rather than quadratic.
+// Otherwise the walk resumes from the nearest position already known -- this
+// string's last lookup, which the walk can follow forwards or backwards, or
+// the end of the string when the count of code points is recorded and that is
+// nearer. Either direction then costs one step per character passed, which is
+// what keeps `for (i = 0; i < n; i++) s[i]` and `for (i = n; i--; ) s[i]`
+// linear in the length of the string rather than quadratic.
 static size_t cp_to_byte(Str *s, double index) {
     if (index <= 0) return 0;
     size_t want = (size_t)index;
     if (s->cap & STR_ASCII) return want < s->len ? want : s->len;
 
-    size_t n = 0, i = 0;
+    // The nearest known code-point position at or before the one asked for,
+    // and the nearest one at or after it. A walk starts at whichever of the
+    // two is fewer steps away.
+    size_t fwd_cp = 0, fwd_byte = 0;
+    size_t back_cp = 0, back_byte = 0;
+    bool have_back = false;
     uint64_t cached = atomic_load_explicit(&s->seek, memory_order_relaxed);
     if (s->cap && cached) {
         size_t cached_cp = (size_t)(cached >> 32), cached_byte = (size_t)(cached & 0xFFFFFFFFu);
-        if (cached_cp <= want && cached_byte <= s->len) {
-            n = cached_cp;
-            i = cached_byte;
+        if (cached_byte <= s->len) {
+            if (cached_cp <= want) {
+                fwd_cp = cached_cp;
+                fwd_byte = cached_byte;
+            } else {
+                back_cp = cached_cp;
+                back_byte = cached_byte;
+                have_back = true;
+            }
         }
     }
+    if (s->cplen != STR_CPLEN_UNKNOWN) {
+        size_t total = s->cplen;
+        if (want >= total) {
+            if (s->cap)
+                atomic_store_explicit(&s->seek,
+                                      ((uint64_t)total << 32) | (uint64_t)s->len,
+                                      memory_order_relaxed);
+            return s->len;
+        }
+        if (!have_back || total - want < back_cp - want) {
+            back_cp = total;
+            back_byte = s->len;
+            have_back = true;
+        }
+    }
+    if (have_back && back_cp - want < want - fwd_cp) {
+        while (back_cp > want) {
+            back_byte = utf8_step_back(s->data, back_byte);
+            back_cp--;
+        }
+        if (s->cap)
+            atomic_store_explicit(&s->seek,
+                                  ((uint64_t)back_cp << 32) | (uint64_t)back_byte,
+                                  memory_order_relaxed);
+        return back_byte;
+    }
+    size_t n = fwd_cp, i = fwd_byte;
     while (i < s->len && n < want) {
         i += utf8_len_at(s->data, s->len, i);
         n++;
