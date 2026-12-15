@@ -223,8 +223,11 @@ static bool have_sqlite(void) {
     cached = 0;
     char *root = cache_root();
     mkdir_p(root);
-    char *src = str_fmt("%s/sqlite-probe.c", root);
-    char *bin = str_fmt("%s/sqlite-probe", root);
+    // Unique per process: the test runner compiles several cases at once, and a
+    // shared probe path lets one process unlink the binary another is running,
+    // which reads as "no SQLite" and silently builds the stubs.
+    char *src = str_fmt("%s/sqlite-probe-%d.c", root, (int)getpid());
+    char *bin = str_fmt("%s/sqlite-probe-%d", root, (int)getpid());
     static const char probe[] =
         "#include <sqlite3.h>\n"
         "int main(void) { return sqlite3_libversion_number() > 0 ? 0 : 1; }\n";
