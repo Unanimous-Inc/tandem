@@ -1,0 +1,2 @@
+//! expect: Property 'foo' does not exist on number
+const n = 1; n.foo;
