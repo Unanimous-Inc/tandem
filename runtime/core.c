@@ -131,18 +131,50 @@ static size_t chunk_used(Chunk *c) {
     return c == chunks ? (size_t)(arena_ptr - c->base) : c->used;
 }
 
-// The header of the block whose payload starts at `p`, or NULL when `p` is not
-// a payload address. The magic word makes a random stack value unlikely to
-// validate as one.
+// The header of the block that `p` points into, or NULL when `p` does not
+// address a live block. The magic word makes a random stack value unlikely to
+// validate as a header.
+//
+// `p` need not be a payload start. Conservative roots include any pointer into
+// a payload, and C code in this runtime holds those routinely: `str->data`,
+// `arr->data + i`, a formatted buffer plus an offset. When such a pointer is
+// the only reference to an object -- `String.prototype.split` walking `s->data`
+// across the allocations of its own result is the case that found this -- a
+// lookup that only accepts payload starts reports the object as unreachable and
+// the sweep frees it under the loop still reading it. So an address inside a
+// block resolves to that block, exactly as a payload start does.
 static Block *block_of(uintptr_t p) {
     for (Chunk *c = chunks; c; c = c->next) {
         uintptr_t base = (uintptr_t)c->base;
         uintptr_t end = base + chunk_used(c);
         if (p < base + sizeof(Block) || p >= end) continue;
         Block *b = (Block *)(p - sizeof(Block));
-        if (b->magic != (BLOCK_MAGIC ^ b->size)) return NULL;
-        if (b->size == 0 || (b->size & 7u) || p + b->size > end) return NULL;
-        return b;
+        if (b->magic == (BLOCK_MAGIC ^ b->size)) {
+            if (b->size == 0 || (b->size & 7u) || p + b->size > end) return NULL;
+            return b;
+        }
+        // Not a payload start: walk this chunk's blocks for the one holding p.
+        // Only reached for an address inside some chunk, which the test above
+        // has already established, so the walk is off every ordinary word on a
+        // stack or in a block.
+        char *q = (char *)base;
+        size_t used = chunk_used(c);
+        while ((size_t)(q - (char *)base) < used) {
+            Block *cb = (Block *)q;
+            size_t csize = cb->size;
+            if (csize == 0 || (csize & 7u) ||
+                (size_t)(q + sizeof(Block) + csize - (char *)base) > used)
+                return NULL; // a layout this collector did not write: give up
+            char *pstart = q + sizeof(Block);
+            if (p >= (uintptr_t)pstart && p < (uintptr_t)pstart + csize) {
+                // Inside a block: live keeps the whole object, freed keeps
+                // nothing, and marking a freed block would be a use of
+                // memory the free list may already have handed out.
+                return cb->magic == (BLOCK_MAGIC ^ cb->size) ? cb : NULL;
+            }
+            q += sizeof(Block) + csize;
+        }
+        return NULL;
     }
     return NULL;
 }
