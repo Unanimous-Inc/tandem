@@ -551,25 +551,11 @@ void tandem_format_class(Value v, char **out, size_t *len, size_t *cap) {
     tandem_buf_str(out, len, cap, "]");
 }
 
-// String(instance): a user-defined toString() wins; otherwise the fields.
-Value tandem_str_from_instance(Value v) {
-    static bool busy = false;
+// The toString an instance answers String() with, or V_UNDEF when its class
+// does not define one.
+Value tandem_inst_tostring_method(Value v) {
     Inst *inst = as_inst(v);
-    Value method = resolve(inst->klass, "toString")->method;
-    if (method != V_UNDEF && !busy) {
-        busy = true;
-        Value argv[1] = {V_UNDEF};
-        Value r = tandem_invoke(v, method, 0, argv, 0, 0);
-        busy = false;
-        if (is_str(r)) return r;
-        return tandem_str_from_value(r);
-    }
-    char *buf = NULL;
-    size_t len = 0, cap = 0;
-    tandem_format(v, &buf, &len, &cap, false);
-    Value out = tandem_str_new(buf ? buf : "", len);
-    free(buf);
-    return out;
+    return resolve(inst->klass, "toString")->method;
 }
 
 // ---- plain object maps ---------------------------------------------------

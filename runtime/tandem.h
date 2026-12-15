@@ -683,7 +683,7 @@ Value tandem_obj_bound(Value obj, const char *name);
 Value tandem_obj_method(Value obj, const char *name);
 Value tandem_method_closure(Value self, const char *name);
 const char *tandem_class_name_of(Value v);
-Value tandem_str_from_instance(Value v);
+Value tandem_inst_tostring_method(Value v);
 Value tandem_terminal_prop(const char *name, int line, int col);
 void tandem_buf_add(char **out, size_t *len, size_t *cap, const char *s, size_t n);
 void tandem_buf_str(char **out, size_t *len, size_t *cap, const char *s);
