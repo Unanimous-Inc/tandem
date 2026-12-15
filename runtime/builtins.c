@@ -1261,6 +1261,36 @@ static void json_buf(char **out, size_t *len, size_t *cap, const char *s,
     (*out)[*len] = 0;
 }
 
+// Escapes a string's body for JSON, without the surrounding quotes. RFC 8259
+// makes exactly two characters mandatory -- `"` and `\` -- and requires the
+// control characters U+0000 to U+001F to be escaped; everything else, including
+// every non-ASCII character, is written as it stands. Before this, a newline and
+// a tab went out raw, the escape set was partial, and a `\u` escape on the way
+// in was dropped for a `?`, so the round trip through Tandem hid all of it.
+static void json_escape_str(char **out, size_t *len, size_t *cap, const char *s,
+                            size_t n) {
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        switch (c) {
+            case '"': json_buf(out, len, cap, "\\\"", 2); break;
+            case '\\': json_buf(out, len, cap, "\\\\", 2); break;
+            case '\b': json_buf(out, len, cap, "\\b", 2); break;
+            case '\f': json_buf(out, len, cap, "\\f", 2); break;
+            case '\n': json_buf(out, len, cap, "\\n", 2); break;
+            case '\r': json_buf(out, len, cap, "\\r", 2); break;
+            case '\t': json_buf(out, len, cap, "\\t", 2); break;
+            default:
+                if (c < 0x20) {
+                    char esc[6] = {'\\', 'u', '0', '0', hex[c >> 4], hex[c & 0x0f]};
+                    json_buf(out, len, cap, esc, 6);
+                } else {
+                    json_buf(out, len, cap, (const char *)&c, 1);
+                }
+        }
+    }
+}
+
 // A line break and the indentation for a nesting level, or nothing at all when
 // the caller asked for the compact form.
 static void json_break(char **out, size_t *len, size_t *cap, int indent, int depth) {
@@ -1294,19 +1324,7 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
     if (o->tag == T_STR) {
         Str *s = (Str *)o;
         json_buf(out, len, cap, "\"", 1);
-        for (uint32_t i = 0; i < s->len; i++) {
-            char c = s->data[i];
-            if (c == '"' || c == '\\') {
-                json_buf(out, len, cap, "\\", 1);
-                json_buf(out, len, cap, &c, 1);
-            } else if (c == '\n') {
-                json_buf(out, len, cap, "\\n", 2);
-            } else if (c == '\t') {
-                json_buf(out, len, cap, "\\t", 2);
-            } else {
-                json_buf(out, len, cap, &c, 1);
-            }
-        }
+        json_escape_str(out, len, cap, s->data, s->len);
         json_buf(out, len, cap, "\"", 1);
         return;
     }
@@ -1334,10 +1352,7 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
             if (i) json_buf(out, len, cap, ",", 1);
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
-            for (const char *k = m->keys[i]; *k; k++) {
-                if (*k == '"' || *k == '\\') json_buf(out, len, cap, "\\", 1);
-                json_buf(out, len, cap, k, 1);
-            }
+            json_escape_str(out, len, cap, m->keys[i], strlen(m->keys[i]));
             json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
             json_write(m->vals[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
@@ -1354,7 +1369,7 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
             if (i) json_buf(out, len, cap, ",", 1);
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
-            json_buf(out, len, cap, c->fields[i], strlen(c->fields[i]));
+            json_escape_str(out, len, cap, c->fields[i], strlen(c->fields[i]));
             json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
             json_write(inst->fields[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
@@ -1400,6 +1415,57 @@ static void json_skip(JsonParser *jp) {
 
 static Value json_value(JsonParser *jp);
 
+// Four hex digits of a `\\u` escape. A digit that is not hex is a syntax
+// error where it stands, which is what JSON.parse in JavaScript reports too.
+static unsigned json_hex4(JsonParser *jp) {
+    unsigned v = 0;
+    for (int i = 0; i < 4; i++) {
+        unsigned char d = (unsigned char)jp->p[i];
+        unsigned nib;
+        if (d >= '0' && d <= '9') nib = d - '0';
+        else if (d >= 'a' && d <= 'f') nib = d - 'a' + 10;
+        else if (d >= 'A' && d <= 'F') nib = d - 'A' + 10;
+        else {
+            json_fail(jp, "a \\u escape needs four hex digits");
+            return 0;
+        }
+        v = v * 16 + nib;
+    }
+    jp->p += 4;
+    return v;
+}
+
+// Appends one code point to the string being built, as UTF-8.
+static void json_str_push(char **buf, size_t *len, size_t *cap, unsigned cp) {
+    unsigned char out[4];
+    size_t n;
+    if (cp < 0x80) {
+        out[0] = (unsigned char)cp;
+        n = 1;
+    } else if (cp < 0x800) {
+        out[0] = (unsigned char)(0xc0 | (cp >> 6));
+        out[1] = (unsigned char)(0x80 | (cp & 0x3f));
+        n = 2;
+    } else if (cp < 0x10000) {
+        out[0] = (unsigned char)(0xe0 | (cp >> 12));
+        out[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3f));
+        out[2] = (unsigned char)(0x80 | (cp & 0x3f));
+        n = 3;
+    } else {
+        out[0] = (unsigned char)(0xf0 | (cp >> 18));
+        out[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3f));
+        out[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3f));
+        out[3] = (unsigned char)(0x80 | (cp & 0x3f));
+        n = 4;
+    }
+    if (*len + n + 1 > *cap) {
+        while (*len + n + 1 > *cap) *cap *= 2;
+        *buf = (char *)realloc(*buf, *cap);
+    }
+    memcpy(*buf + *len, out, n);
+    *len += n;
+}
+
 static Value json_string(JsonParser *jp) {
     jp->p++; // opening quote
     size_t cap = 32, len = 0;
@@ -1415,10 +1481,24 @@ static Value json_string(JsonParser *jp) {
                 case 'b': c = '\b'; break;
                 case 'f': c = '\f'; break;
                 case 'u': {
-                    // keep it simple: skip the escape, emit '?'
-                    jp->p += 4;
-                    c = '?';
-                    break;
+                    unsigned unit = json_hex4(jp);
+                    unsigned cp = unit;
+                    // A high surrogate followed by a low one is one character
+                    // above U+FFFF. A lone surrogate is not a pair, and
+                    // JavaScript keeps it rather than rejecting the document,
+                    // so it is written back out as the code point it is.
+                    if (unit >= 0xd800 && unit <= 0xdbff && jp->p[0] == '\\' &&
+                        jp->p[1] == 'u') {
+                        const char *save = jp->p;
+                        jp->p += 2;
+                        unsigned lo = json_hex4(jp);
+                        if (lo >= 0xdc00 && lo <= 0xdfff)
+                            cp = 0x10000u + ((unit - 0xd800u) << 10) + (lo - 0xdc00u);
+                        else
+                            jp->p = save; // not a pair: leave the second escape for the next turn
+                    }
+                    json_str_push(&buf, &len, &cap, cp);
+                    continue;
                 }
                 default: c = e; break;
             }
