@@ -63,7 +63,7 @@ bin/tandem check examples/01-hello.tdm            # typecheck only, write nothin
 bin/tandem repl                                   # a line at a time, :quit leaves
 bin/tandem pkg   examples/packages/geometry       # a local package and its load order
 
-make test        # 415 cases, then the tooling checks
+make test        # the case suite, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
@@ -71,6 +71,10 @@ bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 
 The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
 described in [`docs/tooling.md`](docs/tooling.md).
+
+The suite is <!--case-count-->415<!--/case-count--> cases, one `.tdm` program
+each. That number is written by `./tests/tooling.sh --write-case-count`, never
+by hand; see [tests/README.md](tests/README.md).
 
 `-O0` … `-O3` selects the optimisation level (default `-O3`); `--keep` leaves
 the generated `.ll` next to the binary. `-g` puts the runtime's debug
