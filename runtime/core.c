@@ -89,6 +89,12 @@ static size_t stat_alloc_bytes = 0; // payload bytes handed out, all time
 static size_t stat_gc_runs = 0;
 static size_t stat_gc_freed_bytes = 0; // payload bytes reclaimed by sweeps
 static size_t stat_live_peak = 0;
+// What the interior-pointer lookup did: how often it ran, and how many bitmap
+// words those lookups read. Counted only under TANDEM_GC_STRESS, where the
+// collector runs on every allocation and the lookup is the thing being
+// measured; `memory.stats()` reports both.
+static size_t stat_block_lookups = 0;
+static size_t stat_block_scan = 0;
 static Block **mark_stack = NULL;
 static size_t mark_len = 0, mark_cap = 0;
 
@@ -146,6 +152,12 @@ static Chunk *chunk_holding(const char *p) {
 // start outlives the block, and the header's magic word decides liveness when
 // the slot is looked up, so a freed slot costs one wasted check and never a
 // wrong block.
+//
+// That holds because this allocator never merges neighbouring free blocks: a
+// freed block is reused at its own start or split, and both halves of a split
+// begin a block, so no dead start is ever left inside a live block where a
+// lookup would stop on it first. Coalescing would break the invariant and
+// silently resurrect the bug this index exists to fix.
 static void note_block_start(Chunk *c, const char *q) {
     if (!c || !c->starts) return;
     size_t slot = (size_t)(q - c->base) / 8u;
@@ -186,14 +198,16 @@ static Block *block_of(uintptr_t p) {
         // allocation.
         if (!c->starts) return NULL;
         size_t slot = (size_t)(p - base) / 8u - sizeof(Block) / 8u;
-        size_t w = slot / 64u;
+        size_t widest = slot / 64u, w = widest;
         uint64_t word = c->starts[w] &
                         (slot % 64u == 63u ? ~(uint64_t)0
                                            : ((uint64_t)1 << (slot % 64u + 1u)) - 1u);
-        while (word == 0) {
-            if (w == 0) return NULL;
-            word = c->starts[--w];
+        while (word == 0 && w > 0) word = c->starts[--w];
+        if (gc_stress) {
+            stat_block_lookups++;
+            stat_block_scan += widest - w + 1;
         }
+        if (word == 0) return NULL;
         char *start = c->base + ((w * 64u + (size_t)(63 - __builtin_clzll(word))) * 8u);
         Block *cb = (Block *)start;
         // Inside a block: live keeps the whole object, freed keeps nothing, and
@@ -377,6 +391,8 @@ Value tandem_mem_stats(void) {
     tandem_objmap_set(o, "gcFreed", from_double((double)stat_gc_freed_bytes));
     tandem_objmap_set(o, "live", from_double((double)gc_live));
     tandem_objmap_set(o, "peak", from_double((double)stat_live_peak));
+    tandem_objmap_set(o, "blockLookups", from_double((double)stat_block_lookups));
+    tandem_objmap_set(o, "blockLookupScan", from_double((double)stat_block_scan));
     return o;
 }
 
