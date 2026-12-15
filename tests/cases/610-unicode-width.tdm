@@ -1,0 +1,27 @@
+//! stdout: ^unicode-width ok$
+// Width is what a terminal needs: two columns for an East Asian wide
+// character, none for a combining mark or a format character, one otherwise.
+assert(unicode.width("abc") === 3);
+assert(unicode.width("") === 0);
+assert(unicode.width("\u{3053}\u{3093}\u{306B}\u{3061}\u{306F}") === 10);
+assert(unicode.width("e\u{301}") === 1);
+assert(unicode.width("\u{FF14}") === 2);
+assert(unicode.width("a\tb") === 2);
+
+// Truncation cuts on a grapheme cluster and never mid-character, so a base
+// letter keeps its marks and a wide character is never halved.
+assert(unicode.truncate("hello", 3) === "hel");
+assert(unicode.truncate("hello", 0) === "");
+assert(unicode.truncate("hello", 99) === "hello");
+assert(unicode.truncate("\u{3053}\u{3093}\u{306B}\u{3061}\u{306F}", 5) === "\u{3053}\u{3093}");
+assert(unicode.truncate("e\u{301}x", 1) === "e\u{301}");
+assert(unicode.truncate("e\u{301}x", 2) === "e\u{301}x");
+
+// Through `any` the same methods come from the runtime's own table, which is
+// the path a value that lost its static type takes.
+const loose: any = unicode;
+assert(loose.width("\u{3053}\u{3093}") === 4);
+assert(loose.normalize("e\u{301}") === "\u{e9}");
+assert(loose.truncate("hello", 2) === "he");
+
+println("unicode-width ok");

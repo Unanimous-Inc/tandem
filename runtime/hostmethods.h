@@ -502,7 +502,18 @@
     X(M_LOG_SET_LEVEL, 1044) \
     X(M_LOG_GET_LEVEL, 1045) \
     X(M_LOG_SET_FORMAT, 1046) \
-    X(M_LOG_SET_OUTPUT, 1047)
+    X(M_LOG_SET_OUTPUT, 1047) \
+    /* host: unicode 1080..1099. Normalization (NFC/NFD/NFKC/NFKD), the full */ \
+    /* case mappings and folding, and a display width with a grapheme-safe */ \
+    /* truncate. Tandem strings are UTF-8 with no normalization anywhere, so */ \
+    /* equal-looking text is not equal until something asks for these. */ \
+    X(M_UNICODE_NORMALIZE, 1080) \
+    X(M_UNICODE_LOWER, 1081) \
+    X(M_UNICODE_UPPER, 1082) \
+    X(M_UNICODE_FOLD, 1083) \
+    X(M_UNICODE_EQUAL_FOLD, 1084) \
+    X(M_UNICODE_WIDTH, 1085) \
+    X(M_UNICODE_TRUNCATE, 1086)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -567,6 +578,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_GZIP_MAX 519
 #define M_LOG_MIN 1040
 #define M_LOG_MAX 1059
+#define M_UNICODE_MIN 1080
+#define M_UNICODE_MAX 1099
 
 
 // Each family bound names the id that sits on it, so a family that grows past
@@ -602,8 +615,9 @@ _Static_assert(M_URL_PARSE == 980 && M_URL_SEARCH_PARAMS == 986,
 // m_path is a block of its own, ten entries from 970.
 _Static_assert(M_PATH_SEP == 978 && M_PATH_DELIMITER == 979,
                "the path block must stay 970..979");
-// The log block starts on its first id, so a later family cannot
-// be numbered over it.
+// The log and unicode blocks each start on their first id, so a later
+// family cannot be numbered over them.
 _Static_assert(M_LOG_MIN == M_LOG_DEBUG, "m_log must start at 1040");
+_Static_assert(M_UNICODE_MIN == M_UNICODE_NORMALIZE, "m_unicode must start at 1080");
 
 #endif

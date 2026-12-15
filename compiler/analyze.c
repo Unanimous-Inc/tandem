@@ -290,7 +290,7 @@ static void declare_builtins(Resolver *R, Scope *root) {
     static const char *const HOST_NAMES[] = {"Math", "JSON", "Promise",
                                              "terminal", "base64", "gzip",
                                              "crypto",
-                                             "memory", "log", "net", "http", "ws",
+                                             "memory", "log", "unicode", "net", "http", "ws",
                                              "h2", "fs", "os", "path", "url", "Object", "Array",
                                              "env", "argv", "Map", "Set", "URLSearchParams", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
