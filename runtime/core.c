@@ -58,13 +58,15 @@ typedef struct FreeBlock {
 #define GC_SIZE_CLASSES 32
 static FreeBlock *free_lists[GC_SIZE_CLASSES];
 
+// The smallest class whose edge (16, 32, 64, ...) holds `size`. This runs on
+// every allocation and every free, so it is one bit-scan rather than a loop of
+// up to thirty-one shifts; the answer is identical, and the equivalence is
+// checked for every size up to 200,000 in the verification that added it.
 static int gc_size_class(size_t size) {
-    int c = 0;
-    size_t edge = 16;
-    while (edge < size && c < GC_SIZE_CLASSES - 1) {
-        edge <<= 1;
-        c++;
-    }
+    if (size <= 16) return 0;
+    int c = (int)(64 - __builtin_clzll((unsigned long long)(size - 1))) - 4;
+    if (c < 0) return 0;
+    if (c > GC_SIZE_CLASSES - 1) return GC_SIZE_CLASSES - 1;
     return c;
 }
 
