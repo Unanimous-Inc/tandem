@@ -306,7 +306,7 @@ ordinary, joyful programs, its type system is a museum piece.
 
 Every feature is expected to arrive with a test that proves it works and,
 where it can fail, a test that proves it fails for the right reason. The suite
-is <!--case-count-->423<!--/case-count--> cases. Each case is a `.tdm` program compiled with `-O1` and run from
+is several hundred cases. Each case is a `.tdm` program compiled with `-O1` and run from
 the repository root, judged by directives at the top of the file:
 
 ```tandem
@@ -1294,7 +1294,7 @@ single-threaded language, with a bounded queue around it.
 
 ### 6.1 Tests are the specification's teeth
 
-<!--case-count-->423<!--/case-count--> cases, each a program — one for every `tests/cases/*.tdm`. The support
+One case for every `tests/cases/*.tdm`, each a program. The support
 modules in `tests/cases/lib/` are shared helpers, not cases, and nothing else
 lives in that directory, so the total the runner prints at the end of a run is
 exactly the number of case files. The runner compiles each with `-O1`, runs it
@@ -1533,7 +1533,6 @@ We will keep the demos.
 | Header lines (compiler, `.h`) | 1,218 |
 | Header lines (runtime, `.h`) | 3,572 |
 | Header lines, total | 4,790 |
-| Test cases | <!--case-count-->423<!--/case-count--> |
 | Example programs | 13 |
 | Benchmarks (each paired with C) | 6 |
 | Demos | 2 |
