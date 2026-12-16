@@ -316,13 +316,7 @@ class Mesh {
   }
 
   // A wheel: tread, sidewalls, and a spoked rim so the spin is visible.
-  wheel(
-    cx: number,
-    cy: number,
-    cz: number,
-    r: number,
-    halfW: number
-  ): void {
+  wheel(cx: number, cy: number, cz: number, r: number, halfW: number): void {
     const w = this.wheelX.length;
     this.wheelX.push(cx);
     this.wheelY.push(cy);
@@ -459,303 +453,59 @@ class RaceCar extends SceneObject {
   }
 
   // z runs from the rear wing to the nose, y is up, x is across.
-  private bodywork(
-    mesh: Mesh
-  ): void {
+  private bodywork(mesh: Mesh): void {
     mesh.box(0, 0.045, -0.15, 0.78, 0.02, 1.95, DARK); // floor
-    mesh.box(
-      -0.78,
-      0.10,
-      0.20,
-      0.015,
-      0.06,
-      1.20,
-      DARK
-    ); // floor fences
-    mesh.box(
-      0.78,
-      0.10,
-      0.20,
-      0.015,
-      0.06,
-      1.20,
-      DARK
-    );
+    mesh.box(-0.78, 0.10, 0.20, 0.015, 0.06, 1.20, DARK); // floor fences
+    mesh.box(0.78, 0.10, 0.20, 0.015, 0.06, 1.20, DARK);
     mesh.taper(0, 0.30, 0.15, 0.20, 0.44, 0.12, 0.22, 1.75, BODY); // chassis
-    mesh.taper(
-      0,
-      0.16,
-      -0.10,
-      0.26,
-      0.48,
-      0.06,
-      0.09,
-      1.50,
-      BODY2
-    ); // lower body
-    mesh.taper(
-      0,
-      0.20,
-      2.10,
-      0.07,
-      0.18,
-      0.05,
-      0.11,
-      0.45,
-      BODY
-    ); // nose
-    mesh.box(
-      0,
-      0.17,
-      2.58,
-      0.06,
-      0.035,
-      0.05,
-      ACCENT
-    ); // nose tip
-    mesh.box(
-      -0.14,
-      0.26,
-      2.00,
-      0.02,
-      0.02,
-      0.09,
-      DARK
-    ); // camera pods
-    mesh.box(
-      0.14,
-      0.26,
-      2.00,
-      0.02,
-      0.02,
-      0.09,
-      DARK
-    );
+    mesh.taper(0, 0.16, -0.10, 0.26, 0.48, 0.06, 0.09, 1.50, BODY2); // lower body
+    mesh.taper(0, 0.20, 2.10, 0.07, 0.18, 0.05, 0.11, 0.45, BODY); // nose
+    mesh.box(0, 0.17, 2.58, 0.06, 0.035, 0.05, ACCENT); // nose tip
+    mesh.box(-0.14, 0.26, 2.00, 0.02, 0.02, 0.09, DARK); // camera pods
+    mesh.box(0.14, 0.26, 2.00, 0.02, 0.02, 0.09, DARK);
     mesh.box(0, 0.06, 2.45, 0.88, 0.022, 0.22, BODY); // front wing
-    mesh.box(
-      0,
-      0.13,
-      2.36,
-      0.82,
-      0.018,
-      0.11,
-      ACCENT
-    ); // front wing flap
-    mesh.box(
-      -0.88,
-      0.15,
-      2.42,
-      0.018,
-      0.11,
-      0.22,
-      ACCENT
-    ); // front endplates
-    mesh.box(
-      0.88,
-      0.15,
-      2.42,
-      0.018,
-      0.11,
-      0.22,
-      ACCENT
-    );
+    mesh.box(0, 0.13, 2.36, 0.82, 0.018, 0.11, ACCENT); // front wing flap
+    mesh.box(-0.88, 0.15, 2.42, 0.018, 0.11, 0.22, ACCENT); // front endplates
+    mesh.box(0.88, 0.15, 2.42, 0.018, 0.11, 0.22, ACCENT);
     mesh.box(-0.56, 0.29, -0.25, 0.22, 0.17, 0.78, BODY); // sidepods
-    mesh.box(
-      0.56,
-      0.29,
-      -0.25,
-      0.22,
-      0.17,
-      0.78,
-      BODY
-    );
+    mesh.box(0.56, 0.29, -0.25, 0.22, 0.17, 0.78, BODY);
     mesh.box(-0.56, 0.30, 0.55, 0.17, 0.11, 0.03, DARK); // sidepod inlets
-    mesh.box(
-      0.56,
-      0.30,
-      0.55,
-      0.17,
-      0.11,
-      0.03,
-      DARK
-    );
+    mesh.box(0.56, 0.30, 0.55, 0.17, 0.11, 0.03, DARK);
     mesh.taper(0, 0.54, -0.95, 0.20, 0.10, 0.28, 0.16, 0.75, BODY); // engine cover
-    mesh.box(
-      0,
-      0.70,
-      -0.28,
-      0.09,
-      0.06,
-      0.06,
-      DARK
-    ); // airbox
-    mesh.box(
-      0,
-      0.60,
-      0.42,
-      0.20,
-      0.03,
-      0.30,
-      DARK
-    ); // halo
-    mesh.box(
-      0,
-      0.56,
-      0.72,
-      0.03,
-      0.06,
-      0.03,
-      DARK
-    ); // halo pillar
-    mesh.box(
-      0,
-      0.52,
-      0.12,
-      0.11,
-      0.11,
-      0.13,
-      HELMET
-    ); // helmet
-    mesh.box(
-      -0.44,
-      0.52,
-      0.60,
-      0.07,
-      0.03,
-      0.04,
-      ACCENT
-    ); // mirrors
-    mesh.box(
-      0.44,
-      0.52,
-      0.60,
-      0.07,
-      0.03,
-      0.04,
-      ACCENT
-    );
+    mesh.box(0, 0.70, -0.28, 0.09, 0.06, 0.06, DARK); // airbox
+    mesh.box(0, 0.60, 0.42, 0.20, 0.03, 0.30, DARK); // halo
+    mesh.box(0, 0.56, 0.72, 0.03, 0.06, 0.03, DARK); // halo pillar
+    mesh.box(0, 0.52, 0.12, 0.11, 0.11, 0.13, HELMET); // helmet
+    mesh.box(-0.44, 0.52, 0.60, 0.07, 0.03, 0.04, ACCENT); // mirrors
+    mesh.box(0.44, 0.52, 0.60, 0.07, 0.03, 0.04, ACCENT);
     mesh.box(0, 0.80, -2.22, 0.52, 0.03, 0.15, BODY); // rear wing
-    mesh.box(
-      0,
-      0.90,
-      -2.30,
-      0.50,
-      0.02,
-      0.09,
-      ACCENT
-    ); // rear wing flap
-    mesh.box(
-      -0.52,
-      0.58,
-      -2.22,
-      0.018,
-      0.26,
-      0.16,
-      BODY
-    ); // rear endplates
-    mesh.box(
-      0.52,
-      0.58,
-      -2.22,
-      0.018,
-      0.26,
-      0.16,
-      BODY
-    );
+    mesh.box(0, 0.90, -2.30, 0.50, 0.02, 0.09, ACCENT); // rear wing flap
+    mesh.box(-0.52, 0.58, -2.22, 0.018, 0.26, 0.16, BODY); // rear endplates
+    mesh.box(0.52, 0.58, -2.22, 0.018, 0.26, 0.16, BODY);
     mesh.box(0, 0.50, -2.10, 0.03, 0.20, 0.05, DARK); // wing pylon
-    mesh.box(
-      0,
-      0.10,
-      -2.05,
-      0.45,
-      0.06,
-      0.18,
-      DARK
-    ); // diffuser
-    mesh.box(
-      0,
-      0.38,
-      -2.05,
-      0.05,
-      0.05,
-      0.10,
-      METAL
-    ); // exhaust
-    mesh.box(
-      0,
-      0.30,
-      -2.28,
-      0.04,
-      0.05,
-      0.02,
-      RAINLIGHT
-    ); // rain light
-    mesh.box(
-      -0.42,
-      0.30,
-      1.50,
-      0.30,
-      0.015,
-      0.03,
-      METAL
-    ); // front suspension
-    mesh.box(
-      0.42,
-      0.30,
-      1.50,
-      0.30,
-      0.015,
-      0.03,
-      METAL
-    );
+    mesh.box(0, 0.10, -2.05, 0.45, 0.06, 0.18, DARK); // diffuser
+    mesh.box(0, 0.38, -2.05, 0.05, 0.05, 0.10, METAL); // exhaust
+    mesh.box(0, 0.30, -2.28, 0.04, 0.05, 0.02, RAINLIGHT); // rain light
+    mesh.box(-0.42, 0.30, 1.50, 0.30, 0.015, 0.03, METAL); // front suspension
+    mesh.box(0.42, 0.30, 1.50, 0.30, 0.015, 0.03, METAL);
     mesh.box(-0.42, 0.18, 1.50, 0.30, 0.015, 0.03, METAL);
     mesh.box(0.42, 0.18, 1.50, 0.30, 0.015, 0.03, METAL);
     mesh.box(-0.42, 0.32, -1.60, 0.28, 0.015, 0.03, METAL); // rear suspension
-    mesh.box(
-      0.42,
-      0.32,
-      -1.60,
-      0.28,
-      0.015,
-      0.03,
-      METAL
-    );
+    mesh.box(0.42, 0.32, -1.60, 0.28, 0.015, 0.03, METAL);
     mesh.box(-0.42, 0.18, -1.60, 0.28, 0.015, 0.03, METAL);
     mesh.box(0.42, 0.18, -1.60, 0.28, 0.015, 0.03, METAL);
     mesh.wheel(-0.76, 0.33, 1.50, 0.33, 0.15); // wheels
-    mesh.wheel(
-      0.76,
-      0.33,
-      1.50,
-      0.33,
-      0.15
-    );
+    mesh.wheel(0.76, 0.33, 1.50, 0.33, 0.15);
     mesh.wheel(-0.74, 0.36, -1.60, 0.36, 0.19);
     mesh.wheel(0.74, 0.36, -1.60, 0.36, 0.19);
   }
 
   private livery(mesh: Mesh): void {
     mesh.taper(0, 0.30, 0.15, 0.207, 0.447, 0.018, 0.018, 1.75, ACCENT); // white band
-    mesh.taper(
-      0,
-      0.60,
-      -0.95,
-      0.207,
-      0.107,
-      0.018,
-      0.018,
-      0.75,
-      ACCENT
-    ); // cover band
+    mesh.taper(0, 0.60, -0.95, 0.207, 0.107, 0.018, 0.018, 0.75, ACCENT); // cover band
 
     // the logo on the engine cover: a white-outlined sun between two bulls
-    mesh.motif(
-      vec(0, 0.786, -0.64),
-      vec(0.16, 0, 0),
-      vec(0, 0.008, 0.075),
-      1.0,
-      WHITE
-    );
+    mesh.motif(vec(0, 0.786, -0.64), vec(0.16, 0, 0), vec(0, 0.008, 0.075), 1.0, WHITE);
     mesh.motif(vec(0, 0.790, -0.62), vec(0.06, 0, 0), vec(0, 0.007, 0.06), 1.0, SUN);
     mesh.motif(vec(-0.09, 0.784, -0.66), vec(0.055, 0, 0), vec(0, 0.004, 0.038), 1.0, BULL);
     mesh.motif(vec(0.09, 0.784, -0.66), vec(0.055, 0, 0), vec(0, 0.004, 0.038), 1.0, BULL);
@@ -772,13 +522,7 @@ class RaceCar extends SceneObject {
     // Wordmarks on the turntable. The bodywork panels are only a few rows tall
     // at terminal resolution, so the readable logos go on the floor around the
     // car; each one reads from the side it sits on.
-    mesh.decal(
-      this.team.name,
-      vec(-16 * U, 0.004, 2.9),
-      vec(U, 0, 0),
-      vec(0, 0, V),
-      WHITE
-    );
+    mesh.decal(this.team.name, vec(-16 * U, 0.004, 2.9), vec(U, 0, 0), vec(0, 0, V), WHITE);
     mesh.decal(this.sponsor(0), vec(12 * U, 0.004, -2.9), vec(-U, 0, 0), vec(0, 0, -V), WHITE);
     mesh.decal(this.sponsor(1), vec(-2.9, 0.004, -8 * U), vec(0, 0, U), vec(-V, 0, 0), WHITE);
     mesh.decal(this.sponsor(2), vec(2.9, 0.004, 14 * U), vec(0, 0, -U), vec(V, 0, 0), WHITE);
@@ -948,13 +692,7 @@ class Renderer implements RenderTarget {
   }
 
   // Rasterise one triangle, dithering the brightness per cell.
-  private tri(
-    a: number,
-    b: number,
-    c: number,
-    p: number,
-    lum: number
-  ): void {
+  private tri(a: number, b: number, c: number, p: number, lum: number): void {
     const ax = this.sx[a];
     const ay = this.sy[a];
     const bx = this.sx[b];
@@ -1025,8 +763,7 @@ class Renderer implements RenderTarget {
   }
 
   // Paint the wordmarks and motifs onto the bodywork.
-  private drawDecals(
-  ): void {
+  private drawDecals(): void {
     for (const d of this.mesh.decals) {
       let col = 0;
       for (let c = 0; c < d.text.length; c++) {
@@ -1075,8 +812,7 @@ class Renderer implements RenderTarget {
   }
 
   // The car's shadow on the turntable.
-  private drawShadow(
-  ): void {
+  private drawShadow(): void {
     for (let x = -1.25; x <= 1.25; x += 0.05) {
       for (let z = -2.85; z <= 2.85; z += 0.05) {
         if ((x * x) / 1.5625 + (z * z) / 8.1225 > 1) {
@@ -1088,8 +824,7 @@ class Renderer implements RenderTarget {
   }
 
   // Grid lines on the turntable.
-  private drawGrid(
-  ): void {
+  private drawGrid(): void {
     for (let g = -4; g <= 4; g++) {
       for (let t = -DISC_R; t <= DISC_R; t += 0.04) {
         if (g * g + t * t > DISC_R * DISC_R) {
@@ -1387,9 +1122,7 @@ fn preflight(): void {
 
 // ---- animate --------------------------------------------------------------
 
-print(
-  "\e[?25l"
-);
+print("\e[?25l");
 print("\e[2J");
 
 let sceneLabel = "empty";
@@ -1417,8 +1150,6 @@ try {
   println(JSON.stringify({ demo: "spinning-car", scene: sceneLabel, error: describeError(err) }));
 } finally {
   // Always leave the terminal usable, even after an error mid-frame.
-  print(
-    "\e[?25h"
-  );
+  print("\e[?25h");
   println("");
 }

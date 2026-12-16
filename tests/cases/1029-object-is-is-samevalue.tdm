@@ -13,18 +13,14 @@ assert(Object.is(-0, -0) === true);
 assert(Object.is(0, 0) === true);
 
 // Numbers compare by value, strings by their bytes.
-assert(
-  Object.is(1, 1) === true
-);
+assert(Object.is(1, 1) === true);
 assert(Object.is(1, 2) === false);
 assert(Object.is(1, "1") === false);
 assert(Object.is("a", "a") === true);
 assert(Object.is("a", "b") === false);
 
 // Two fresh objects are different values even when they look alike.
-assert(
-  Object.is({}, {}) === false
-);
+assert(Object.is({}, {}) === false);
 assert(Object.is([], []) === false);
 const o = { a: 1 };
 assert(Object.is(o, o) === true);
@@ -33,9 +29,7 @@ const xs = [1];
 assert(Object.is(xs, xs) === true);
 
 // The singletons are each their own value.
-assert(
-  Object.is(null, null) === true
-);
+assert(Object.is(null, null) === true);
 assert(Object.is(undefined, undefined) === true);
 assert(Object.is(null, undefined) === false);
 assert(Object.is(true, true) === true);

@@ -24,10 +24,7 @@ assert(dynamic.length === 5, "the dynamic path: " + String(dynamic.length));
 assert(count(text) === 5, "through a parameter: " + String(count(text)));
 
 // The same number, not merely a number: both sides are asked the same question.
-assert(
-  typed.length === dynamic.length,
-  "the two paths agree"
-);
+assert(typed.length === dynamic.length, "the two paths agree");
 assert(typed.length === count(text), "and a parameter agrees with both");
 
 // A string reached through a member, an index and a parse is the same string.
@@ -40,26 +37,17 @@ assert(parsed.length === 5, "a parsed string: " + String(parsed.length));
 assert(parsed === text, "and it is the same text");
 
 // The text itself is not what changed: the value compares equal on both paths.
-assert(
-  dynamic === typed,
-  "the value is unchanged"
-);
+assert(dynamic === typed, "the value is unchanged");
 
 // Text with no character above ASCII reads the same either way, so the fix is
 // not a change of units for the common case.
-assert(
-  count("hello") === 5,
-  "ascii through a parameter"
-);
+assert(count("hello") === 5, "ascii through a parameter");
 assert(count("") === 0, "the empty string");
 assert(count(text + "!") === 6, "a longer string: " + String(count(text + "!")));
 
 // A character above the basic plane is one code point, and a decomposed accent
 // is two, on both paths.
-assert(
-  count("\u{1F600}") === ("\u{1F600}" as string).length,
-  "one astral character"
-);
+assert(count("\u{1F600}") === ("\u{1F600}" as string).length, "one astral character");
 assert(count("\u{1F600}") === 1, "counted as one: " + String(count("\u{1F600}")));
 assert(count("e\u{301}") === ("e\u{301}" as string).length, "a combining mark");
 assert(count("e\u{301}") === 2, "counted as two: " + String(count("e\u{301}")));

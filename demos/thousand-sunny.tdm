@@ -300,15 +300,7 @@ class Mesh {
   }
 
   // A vertical cylinder: masts, posts, the crow's nest.
-  cylinderY(
-    x: number,
-    y0: number,
-    y1: number,
-    z: number,
-    r: number,
-    n: number,
-    part: number
-  ): void {
+  cylinderY(x: number, y0: number, y1: number, z: number, r: number, n: number, part: number): void {
     const low: number[] = [];
     const high: number[] = [];
     for (let i = 0; i < n; i++) {
@@ -325,15 +317,7 @@ class Mesh {
   }
 
   // A horizontal cylinder along x: cannon barrels.
-  cylinderX(
-    x0: number,
-    x1: number,
-    y: number,
-    z: number,
-    r: number,
-    n: number,
-    part: number
-  ): void {
+  cylinderX(x0: number, x1: number, y: number, z: number, r: number, n: number, part: number): void {
     const back: number[] = [];
     const front: number[] = [];
     for (let i = 0; i < n; i++) {
@@ -355,14 +339,7 @@ class Mesh {
   }
 
   // A filled disc in the plane spanned by u and v.
-  disc(
-    origin: Vec3,
-    u: Vec3,
-    v: Vec3,
-    r: number,
-    n: number,
-    part: number
-  ): void {
+  disc(origin: Vec3, u: Vec3, v: Vec3, r: number, n: number, part: number): void {
     const centre = this.point(origin.x, origin.y, origin.z);
     const ring: number[] = [];
     for (let i = 0; i < n; i++) {
@@ -381,15 +358,7 @@ class Mesh {
   }
 
   // An annulus: the wheel rim, the crow's nest ring.
-  ring(
-    origin: Vec3,
-    u: Vec3,
-    v: Vec3,
-    r0: number,
-    r1: number,
-    n: number,
-    part: number
-  ): void {
+  ring(origin: Vec3, u: Vec3, v: Vec3, r0: number, r1: number, n: number, part: number): void {
     const inner: number[] = [];
     const outer: number[] = [];
     for (let i = 0; i < n; i++) {
@@ -418,15 +387,7 @@ class Mesh {
   }
 
   // A latitude/longitude sphere: the lion's head, the mikan fruit.
-  sphere(
-    cx: number,
-    cy: number,
-    cz: number,
-    r: number,
-    lat: number,
-    lon: number,
-    part: number
-  ): void {
+  sphere(cx: number, cy: number, cz: number, r: number, lat: number, lon: number, part: number): void {
     const rows: number[][] = [];
     for (let i = 0; i <= lat; i++) {
       const phi = (i / lat) * PI;
@@ -674,9 +635,7 @@ class ThousandSunny extends SceneObject {
   }
 
   // Half-beam at t in [0, 1] from stern to bow.
-  private beam(
-    t: number
-  ): number {
+  private beam(t: number): number {
     if (t < 0.5) {
       return 1.10 + 0.20 * (t / 0.5);
     }
@@ -780,15 +739,7 @@ class ThousandSunny extends SceneObject {
   private masts(mesh: Mesh): void {
     const deck = this.deckY;
     // foremast and the big white sail
-    mesh.cylinderY(
-      0,
-      deck,
-      3.45,
-      0.80,
-      0.075,
-      8,
-      WOOD
-    );
+    mesh.cylinderY(0, deck, 3.45, 0.80, 0.075, 8, WOOD);
     mesh.ring(vec(0, 2.55, 0.80), vec(1, 0, 0), vec(0, 0, 1), 0.20, 0.34, 10, WOOD2);
     mesh.box(0, 3.00, 0.80, 1.36, 0.035, 0.035, WOOD2);
     mesh.box(0, 1.30, 0.80, 1.32, 0.030, 0.030, WOOD2);
@@ -803,15 +754,7 @@ class ThousandSunny extends SceneObject {
     }
 
     // mainmast and the red sail
-    mesh.cylinderY(
-      0,
-      deck,
-      3.15,
-      -0.95,
-      0.07,
-      8,
-      WOOD
-    );
+    mesh.cylinderY(0, deck, 3.15, -0.95, 0.07, 8, WOOD);
     mesh.box(0, 2.68, -0.95, 1.00, 0.030, 0.030, WOOD2);
     mesh.box(0, 1.35, -0.95, 0.96, 0.028, 0.028, WOOD2);
     mesh.sail(-0.92, 0.92, 1.42, 2.62, -0.90, 0.24, 3, 3, SAILRED);
@@ -858,14 +801,7 @@ class ThousandSunny extends SceneObject {
     }
 
     // flat face and muzzle read better than shaded spheres at this size
-    mesh.disc(
-      vec(0, cy, cz + 0.28),
-      vec(1, 0, 0),
-      vec(0, 1, 0),
-      0.65,
-      14,
-      FACE
-    );
+    mesh.disc(vec(0, cy, cz + 0.28), vec(1, 0, 0), vec(0, 1, 0), 0.65, 14, FACE);
     mesh.disc(vec(0, cy - 0.17, cz + 0.34), vec(1, 0, 0), vec(0, 1, 0), 0.34, 12, FACE2);
     mesh.disc(vec(-0.50, cy + 0.55, cz + 0.22), vec(1, 0, 0), vec(0, 1, 0), 0.18, 8, FACE);
     mesh.disc(vec(0.50, cy + 0.55, cz + 0.22), vec(1, 0, 0), vec(0, 1, 0), 0.18, 8, FACE);
@@ -1111,8 +1047,7 @@ class Renderer implements RenderTarget {
   }
 
   // A dark reflection under the hull.
-  private drawShadow(
-  ): void {
+  private drawShadow(): void {
     for (let x = -1.1; x <= 1.1; x += 0.06) {
       for (let z = -3.0; z <= 3.0; z += 0.06) {
         if ((x * x) / 1.21 + (z * z) / 9.0 > 1) {
@@ -1388,9 +1323,7 @@ fn describeError(err: unknown): string {
 
 // ---- animate --------------------------------------------------------------
 
-print(
-  "\e[?25l"
-);
+print("\e[?25l");
 print("\e[2J");
 
 let sceneLabel = "empty";

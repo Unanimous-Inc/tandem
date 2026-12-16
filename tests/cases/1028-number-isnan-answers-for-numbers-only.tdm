@@ -10,9 +10,7 @@ assert(Number.isNaN(parseFloat("NaN")) === true);
 assert(Number.isNaN(0 / 0) === true);
 
 // A string, an object and undefined are each their own kind of value.
-assert(
-  Number.isNaN("NaN") === false
-);
+assert(Number.isNaN("NaN") === false);
 assert(Number.isNaN(undefined) === false);
 assert(Number.isNaN(null) === false);
 assert(Number.isNaN(true) === false);
@@ -20,9 +18,7 @@ assert(Number.isNaN({}) === false);
 assert(Number.isNaN([]) === false);
 
 // Every other number is not NaN, including the infinities.
-assert(
-  Number.isNaN(1) === false
-);
+assert(Number.isNaN(1) === false);
 assert(Number.isNaN(-0) === false);
 assert(Number.isNaN(1 / 0) === false);
 assert(Number.isNaN(-1 / 0) === false);
