@@ -45,9 +45,19 @@ as a sanity check on that claim.
   so it is the closest thing to the workload's own cost. The mean and the median
   are printed beside it; when they are far from the minimum, the box was busy
   and the row should be read as a range, not a figure.
-- **load average** is recorded before and after every workload and lands in the
-  CSV. The suite is meant to be run under `flock /tmp/capy-heavy.lock` so no
-  other compile starts mid-measurement.
+- **the CPU share is the number that decides whether a ratio means anything,
+  and load average does not measure it.** Load average counts runnable work; the
+  share of the wall clock the process actually held a CPU is a different, much
+  smaller number on a contended box. On `beasted` (Intel i7-7600U, 2 cores, 4
+  threads) `bintree` at depth 16 held a CPU for 0.98 ms out of every 6.35 ms of
+  wall time — a share of **0.15** — while the load average read 3.5 and
+  `/proc/stat` steal was 0.0. Under that much interference a 20 ms row reads 22
+  ms or 41 ms on the same binary, and a pair whose true gap is under ~2x cannot
+  be ordered at all. So: **the suite's ratios are lower bounds, and only an
+  interleaved comparison (the languages measured run by run, as
+  `benchmarks/bench.sh` does, with each side's CPU share printed beside it) is
+  load-independent.** The load average is still recorded before and after every
+  workload and lands in the CSV; it is context, not a validity check.
 - **the result lines are compared** across the three languages. A mismatch
   fails the suite: these numbers are only interesting if all three programs
   actually did the same work.
