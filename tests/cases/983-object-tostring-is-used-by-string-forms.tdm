@@ -1,0 +1,82 @@
+// A plain object's own `toString` decides what the string forms produce. The
+// three implicit conversions -- `String(obj)`, an interpolation and `"x" + obj`
+// -- go through one conversion, so they agree with each other and with the
+// method the object carries.
+//
+// This is silent wrong behaviour rather than a crash: a caller that compares
+// `String(color)` against two words the object's `toString` returns got the
+// debug form instead, matched neither, and took the wrong branch.
+const name = "tandem";
+const named = { name: name, toString: (): string => "named:" + name };
+
+assert(String(named) === "named:tandem", "String() ignored the object's toString");
+assert(`${named}` === "named:tandem", "an interpolation ignored the object's toString");
+assert("x" + named === "xnamed:tandem", "concatenation ignored the object's toString");
+
+// One conversion behind all three: a `toString` that counts is called once per
+// conversion and the three forms agree in what they see.
+let calls = 0;
+const counted = {
+  toString: (): string => {
+    calls = calls + 1;
+    return "call " + String(calls);
+  } };
+assert(String(counted) === "call 1", "String() did not call toString");
+assert(`${counted}` === "call 2", "an interpolation did not call toString");
+assert("" + counted === "call 3", "concatenation did not call toString");
+
+// No `toString` is not an error: the object keeps the representation it has
+// always printed, and the three forms still agree on it.
+const plain = { a: 1, b: "two" };
+const shown = String(plain);
+assert(shown === `${plain}`, "String() and an interpolation disagree without a toString");
+assert(shown === plain + "", "String() and concatenation disagree without a toString");
+assert(shown.indexOf("a") >= 0 && shown.indexOf("two") >= 0, "the representation lost a field");
+
+// A `toString` result that is not a string is converted again, so a numeric
+// result prints its digits rather than becoming the number's identity.
+const numeric = { toString: () => 42 };
+assert(String(numeric) === "42", "a non-string toString result was not converted again");
+assert(`${numeric}` === "42", "an interpolation of a non-string toString result differs");
+assert(numeric + "" === "42", "concatenation of a non-string toString result differs");
+
+// A class method behaves the same way, so the two spellings agree.
+class Color {
+  hex: string;
+  constructor(hex: string) {
+    this.hex = hex;
+  }
+  toString(): string {
+    return "color:" + this.hex;
+  }
+}
+
+class Blank {
+  tag: string;
+  constructor(tag: string) {
+    this.tag = tag;
+  }
+}
+
+const red = new Color("ff0000");
+assert(String(red) === "color:ff0000", "a class toString stopped being used by String()");
+assert(`${red}` === "color:ff0000", "a class toString stopped being used by interpolation");
+assert(red + "" === "color:ff0000", "a class toString stopped being used by concatenation");
+
+const blank = new Blank("b");
+assert(String(blank) === `${blank}`, "a class without a toString disagrees between forms");
+assert(String(blank).indexOf("b") >= 0, "a class without a toString lost its field");
+
+// Text built from a value somewhere else goes through the same conversion: an
+// error message assembled with `+`, and the join an array does. `println` is
+// not one of these -- it is the inspection printer and shows the object.
+const err = new Error("bad " + named);
+assert(err.message === "bad named:tandem", "an error message ignored the object's toString");
+assert(String([named, numeric]) === "named:tandem,42", "an array join ignored toString");
+
+// A toString that renders the object it belongs to terminates: the object is
+// already being converted, so it prints as circular rather than looping.
+const loop = { toString: (): string => "{" + String(loop) + "}" };
+assert(String(loop) === "{[Circular]}", "a self-rendering toString did not stop at the cycle");
+
+println("object toString is used by the string forms");

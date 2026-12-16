@@ -77,7 +77,7 @@ The rest of this document says what that bet commits us to.
    its signals, regular expressions, and the worker pool.
 4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
    `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** <!--case-count-->430<!--/case-count--> test cases, 13 example programs, 6 benchmarks
+5. **A body of evidence.** <!--case-count-->432<!--/case-count--> test cases, 13 example programs, 6 benchmarks
    paired against hand-written C, two demos, and two table generators.
    Without these, the first four are only intentions.
 

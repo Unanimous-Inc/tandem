@@ -699,6 +699,7 @@ static Str *str_alloc(size_t len, size_t cap) {
 }
 
 static size_t format_double_len(double d, char *buf, size_t cap);
+static bool is_callable(Value v);
 
 Value tandem_str_new(const char *data, size_t len) {
     Str *s = str_alloc(len, len);
@@ -899,6 +900,40 @@ static bool format_path_push(const Obj *o) {
 
 static void format_path_pop(void) { format_path_len--; }
 
+// The inspection form of a value: what it prints as when it has no toString of
+// its own to answer with.
+static Value str_of_representation(Value v) {
+    char *buf = NULL;
+    size_t len = 0, cap = 0;
+    tandem_format(v, &buf, &len, &cap, false);
+    Value s = tandem_str_new(buf ? buf : "", len);
+    free(buf);
+    return s;
+}
+
+// A value's own toString, when it has one: a class method on an instance, or a
+// function-valued `toString` property of a plain object. False means there is
+// nothing to call, so the caller prints the representation instead.
+//
+// The value stays on the conversion path while the method runs and while its
+// result is converted, so a toString that comes back to the value it belongs
+// to reports the cycle rather than looping forever.
+static bool str_from_own_tostring(Value v, Value method, Value *out) {
+    if (!is_callable(method)) return false;
+    if (!format_path_push((Obj *)to_ptr(v))) return false;
+    Value argv[1] = {V_UNDEF};
+    // A class method is handed the instance as its receiver; a plain object's
+    // toString is an ordinary function value, which is called the way any other
+    // function value is, so a closure still sees what it captured.
+    Value r = is_inst(v) ? tandem_invoke(v, method, 0, argv, 0, 0)
+                         : tandem_call(method, 0, argv, 0, 0);
+    // A string result stands on its own; anything else is converted again, the
+    // way JavaScript coerces a toString result that is not a string.
+    *out = is_str(r) ? r : tandem_str_from_value(r);
+    format_path_pop();
+    return true;
+}
+
 Value tandem_str_from_value(Value v) {
     if (is_str(v)) return v;
     if (is_num(v)) return tandem_str_from_double(to_double(v));
@@ -971,24 +1006,20 @@ Value tandem_str_from_value(Value v) {
                 snprintf(name, sizeof name, "[class %s]", tandem_class_name_of(v));
                 return tandem_str_new(name, strlen(name));
             }
-            case T_INST:
-                return tandem_str_from_instance(v);
+            case T_INST: {
+                Value out;
+                if (str_from_own_tostring(v, tandem_inst_tostring_method(v), &out))
+                    return out;
+                return str_of_representation(v);
+            }
             case T_OBJMAP: {
-                char *buf = NULL;
-                size_t len = 0, cap = 0;
-                tandem_format(v, &buf, &len, &cap, false);
-                Value s = tandem_str_new(buf ? buf : "", len);
-                free(buf);
-                return s;
+                Value out;
+                Value method = tandem_objmap_get(v, "toString", 0, 0);
+                if (str_from_own_tostring(v, method, &out)) return out;
+                return str_of_representation(v);
             }
-            case T_REGEX: {
-                char *buf = NULL;
-                size_t len = 0, cap = 0;
-                tandem_format(v, &buf, &len, &cap, false);
-                Value s = tandem_str_new(buf ? buf : "", len);
-                free(buf);
-                return s;
-            }
+            case T_REGEX:
+                return str_of_representation(v);
             default:
                 return tandem_str_new("[object Object]", 15);
         }

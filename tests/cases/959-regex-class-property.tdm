@@ -1,0 +1,50 @@
+// Unicode property escapes inside a character class.
+//
+// `\p{...}` worked on its own but a class that held one was refused at compile
+// time -- "Unicode property escapes are not supported inside character
+// classes" -- so the natural spellings, `[\p{L}]` and `[^\p{L}]`, would not
+// build at all. A class is a 256-bit byte set and a property is a set of code
+// points, so a class now keeps its properties beside the byte set and matches
+// whole code points. `\p{gc=...}` and `\p{General_Category=...}` name the same
+// tables as the bare category. Every expected value here is node's for the
+// same pattern, flags and input; the patterns carry `u` because node requires
+// it for a property escape.
+
+// A property alone in a class, and the class scanning a whole code point.
+assert("aΩb".replace(/[\p{L}]+/gu, "X") === "X");
+assert("aΩbΩ".replace(/[\p{L}]+/gu, "X") === "X");
+assert("aΩ1b".replace(/[\p{L}\p{N}]+/gu, "_") === "_");
+
+// Negation is over the union of the set and the properties.
+assert("Ω1".replace(/[^\p{L}]/gu, "#") === "Ω#");
+assert("Ω1，#".replace(/[^\p{L}\p{N}]/gu, "") === "Ω1");
+
+// A byte set and a property in the same class.
+assert("x-y".replace(/[\p{L}-]+/gu, "_") === "_");
+assert("a1 b".replace(/[\p{L}\p{N} ]+/gu, "_") === "_");
+
+// A negated property inside a class, and a doubly negated class.
+assert("ab!".replace(/[\P{L}]+/gu, "_") === "ab_");
+assert("abz".replace(/[^\P{L}]/gu, "_") === "___");
+
+// The general-category prefix names the same tables as the bare category.
+assert("a1".replace(/[\p{gc=Nd}]/gu, "N") === "aN");
+assert("a1".replace(/[\p{General_Category=Nd}]/gu, "N") === "aN");
+assert("Ω".replace(/\p{gc=L}/gu, "L") === "L");
+assert("a1B".replace(/[\p{gc=Lu}]/gu, "U") === "a1U");
+
+// The class matches where a match starts inside a string, and the match
+// carries the whole code point it ended on.
+assert("1aΩ".replace(/[\p{L}]+/gu, "L") === "1L");
+const m = /[\p{L}]+/u.exec("1aΩ");
+assert(m.index === 1 && m[0] === "aΩ");
+
+// Split and a bare class behave the same way.
+assert("aΩbΩ".split(/[\p{L}]+/u).length === 2);
+assert("aΩ1b".split(/[\p{N}]/u).length === 2);
+assert("Ω".replace(/[\p{L}]/gu, "L") === "L");
+assert("Ω".replace(/[^\p{L}]/gu, "#") === "Ω");
+
+// A class with a property also works where a single character is tested.
+assert("aΩb".replace(/(?<=[\p{L}])b/gu, "B") === "aΩB");
+assert("aΩb".replace(/[\p{L}](?=b)/gu, "_") === "a_b");
