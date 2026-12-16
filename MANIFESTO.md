@@ -77,8 +77,10 @@ The rest of this document says what that bet commits us to.
    its signals, regular expressions, and the worker pool.
 4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
    `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** <!--case-count-->436<!--/case-count--> test cases, 13 example programs, 6 benchmarks
-   paired against hand-written C, two demos, and two table generators.
+5. **A body of evidence.** More than <!--case-count-floor-->400<!--/case-count-floor--> test cases, 13 example programs, 6 benchmarks
+   paired against hand-written C, two demos, and two table generators. Every
+   `.tdm` program under `tests/cases` is a case; `./tests/tooling.sh
+   --case-count` prints the exact number from the tree.
    Without these, the first four are only intentions.
 
 ---
