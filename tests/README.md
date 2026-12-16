@@ -27,13 +27,30 @@ Blocks in use:
 | block | owner |
 | --- | --- |
 | 001-899 | `tests/cases`, the functional suite |
-| 900-899 | `tests/cases`, later additions (the collector stress cases start at 900) |
+| 900-999 | `tests/cases`, later additions (the collector stress cases start at 900) |
+| 1000-1009 | `tests/cases`, regex work |
+| 1010-1019 | `tests/cases`, the Array/Object/String parity work |
+| 1020-1049 | `tests/cases`, the feature wave |
+| 1050-1069 | `tests/cases`, the next new thread |
 | 900-919 | `tests/negative` |
 | 920-939 | `tests/differential` |
 | 940-959 | `tests/leaks` |
 
 A new suite takes the next free block above the ones in use and adds its row
 here. Within a suite, take the next free number at the end; do not renumber.
+
+**The blocks are a tie-break between crews working at once, nothing more.** They
+do not change the rule above: within your suite you still take the next free
+number at the end. What they stop is two threads each doing exactly that at the
+same moment, both correct against `origin/main`, and colliding once both land —
+which happened three times on 16 Dec (two `984`s, two `987`s nearly, and a `993`
+claimed by a PR that was already open), and each time it was repaired by a third
+thread while everyone else waited.
+
+So: take the next number inside your block, in order, gaps notwithstanding. When
+a block runs out, take the next unclaimed block above the highest allocated here
+and add its row in the same pull request. Numbers below 1000 are history —
+allocated before the blocks existed, not renumbered, and not to be reused.
 
 ## The documented case count
 
