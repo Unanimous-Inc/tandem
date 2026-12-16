@@ -3,7 +3,7 @@
 // Tandem has no tagged templates, so the call form is the one that can be
 // written here: the template arrives as an object whose `raw` is the array of
 // literal chunks. Expected values are node's, and the printed lines are
-// compared against node by 951-string-raw.
+// compared against node by 953-string-raw.
 
 // ---- one chunk between each substitution ----
 assert(String.raw({ raw: ["a", "b", "c"] }, 1, 2) === "a1b2c");
