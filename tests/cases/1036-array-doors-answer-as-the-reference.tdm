@@ -1,0 +1,106 @@
+// The array doors that answer exactly as the reference does: lastIndexOf,
+// toString, and the three ES2023 copies plus `with`. Every expected value here
+// was read from node for the same expression.
+//
+// `toString` is the join, so it inherits the rule join already has: an element
+// that is nullish is an empty field, not the word. That is why
+// `[1, [2, 3], null, undefined].toString()` is "1,2,3,," and not
+// "1,2,3,null,undefined".
+
+// ---- lastIndexOf: indexOf read backwards ----
+assert([1, 2, 1].lastIndexOf(1) === 2);
+assert([1, 2, 1].lastIndexOf(1, 1) === 0);
+assert([1, 2, 1].lastIndexOf(1, -9) === -1);
+assert([1, 2, 1].lastIndexOf(1, 99) === 2);
+assert([1, 2, 1].lastIndexOf(1, 1.9) === 0);
+assert([1, 2].lastIndexOf(5) === -1);
+assert([1, "1"].lastIndexOf(1) === 0);
+assert([1, 2, 1].lastIndexOf(1, 0 / 0) === 0);
+
+// null equals only null, which is where a claim about this one can go wrong:
+// it finds nothing in an array of numbers and the element in an array of nulls.
+assert([1, 2, 1].lastIndexOf(null) === -1);
+assert([null].lastIndexOf(null) === 0);
+assert([null, 1].lastIndexOf(null) === 0);
+
+// ---- toString: the join, and nothing else ----
+assert([].toString() === "");
+assert([1, 2, 3].toString() === "1,2,3");
+assert([1, [2, 3], null, undefined].toString() === "1,2,3,,");
+assert([[1, 2], [3]].toString() === "1,2,3");
+assert([1, 2, 3].toString() === [1, 2, 3].join(","));
+
+// ---- toReversed: a copy, so the original keeps its order ----
+const ascending = [1, 2, 3];
+assert(ascending.toReversed().join(",") === "3,2,1");
+assert(ascending.join(",") === "1,2,3");
+assert([].toReversed().length === 0);
+assert([1].toReversed().join(",") === "1");
+
+// ---- toSorted: a copy, default order is the string order ----
+const unsorted = [3, 1, 2];
+assert(unsorted.toSorted((a, b) => a - b).join(",") === "1,2,3");
+assert(unsorted.join(",") === "3,1,2");
+assert([10, 9, 1].toSorted().join(",") === "1,10,9");
+assert([3, 1].toSorted().join(",") === "1,3");
+
+class Ranked {
+  k: number;
+  v: string;
+  constructor(k: number, v: string) {
+    this.k = k;
+    this.v = v;
+  }
+}
+const ties = [new Ranked(1, "a"), new Ranked(1, "b"), new Ranked(0, "c")];
+assert(ties.toSorted((a, b) => a.k - b.k).map((r) => r.v).join("") === "cab");
+
+// ---- toSpliced: the array splice would leave behind ----
+assert([1, 2, 3].toSpliced(1, 1, 9).join(",") === "1,9,3");
+assert([1, 2, 3].toSpliced(1, 0, 9).join(",") === "1,9,2,3");
+assert([1, 2, 3].toSpliced(-1).join(",") === "1,2");
+assert([1, 2, 3].toSpliced().join(",") === "1,2,3");
+assert([1, 2, 3].toSpliced(0, 0).join(",") === "1,2,3");
+assert([1, 2, 3].toSpliced(1, undefined).join(",") === "1,2,3");
+const spliced = [1, 2, 3];
+assert(spliced.toSpliced(0, 1).join(",") === "2,3");
+assert(spliced.join(",") === "1,2,3");
+
+// ---- splice: the argument count decides how much it takes ----
+// A call with no arguments deletes nothing. Reading its deleteCount as "the
+// rest of the array" emptied the array a program only meant to copy.
+const untouched = [1, 2, 3];
+assert(untouched.splice().length === 0);
+assert(untouched.length === 3);
+assert(untouched.join(",") === "1,2,3");
+const fromOne = [1, 2, 3];
+assert(fromOne.splice(1).join(",") === "2,3");
+assert(fromOne.join(",") === "1");
+const explicitUndefined = [1, 2, 3];
+assert(explicitUndefined.splice(1, undefined).length === 0);
+assert(explicitUndefined.length === 3);
+
+// ---- with: one element replaced in a copy ----
+assert([1, 2, 3].with(1, 9).join(",") === "1,9,3");
+assert([1, 2, 3].with(-1, 9).join(",") === "1,2,9");
+assert([1, 2, 3].with(1.9, 9).join(",") === "1,9,3");
+assert([1, 2, 3].with(0 / 0, 9).join(",") === "9,2,3");
+const kept = [1, 2, 3];
+assert(kept.with(0, 9).join(",") === "9,2,3");
+assert(kept.join(",") === "1,2,3");
+
+// An index with no element behind it throws rather than answering undefined.
+// The message carries the reference's text; the error's own name is "Error"
+// here and "RangeError" there, the same divergence case 1027 records.
+fn caught(f: () => number[]): string {
+  try {
+    let bad = f();
+    return "no throw, length " + bad.length;
+  } catch (e) {
+    return e.message;
+  }
+}
+assert(caught(() => [1, 2, 3].with(3, 9)) === "RangeError: Invalid index : 3");
+assert(caught(() => [1, 2, 3].with(-4, 9)) === "RangeError: Invalid index : -4");
+
+println("array doors ok");

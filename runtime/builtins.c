@@ -696,6 +696,17 @@ Value tandem_b_isnan(Value self, int argc, Value a0, Value a1, Value a2,
     return d != d ? V_TRUE : V_FALSE;
 }
 
+// Number.isSafeInteger: an integer the double format can hold exactly, which
+// stops at 2^53-1.
+Value tandem_b_issafeinteger(Value self, int argc, Value a0, Value a1,
+                             Value a2, Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    if (!is_num(a0)) return V_FALSE;
+    double d = to_double(a0);
+    if (!isfinite(d) || d != trunc(d)) return V_FALSE;
+    return fabs(d) <= 9007199254740991.0 ? V_TRUE : V_FALSE;
+}
+
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
     return tandem_truthy(a0) ? V_TRUE : V_FALSE;
@@ -773,6 +784,18 @@ static uint32_t cp_to_lower(uint32_t cp) {
     if (cp >= 0x410 && cp <= 0x42F) return cp + 32;
     if (cp >= 0x400 && cp <= 0x40F) return cp + 80;
     return cp;
+}
+
+// A lone surrogate -- a code point in D800..DFFF -- is what makes a string
+// ill formed in the reference. Tandem's strings are UTF-8 and can still hold
+// one (String.fromCharCode(0xD800) keeps it), so this is a real scan.
+static bool str_has_lone_surrogate(Str *s) {
+    size_t i = 0;
+    while (i < s->len) {
+        uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+        if (cp >= 0xD800 && cp <= 0xDFFF) return true;
+    }
+    return false;
 }
 
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
@@ -1147,6 +1170,38 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 id == M_STR_MATCH ? M_REGEX_MATCH : M_REGEX_MATCH_ALL, a0, 1,
                 self, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
         }
+        case M_STR_NORMALIZE:
+            return tandem_str_normalize(self, a0);
+        case M_STR_ISWELLFORMED:
+            return str_has_lone_surrogate(s) ? V_FALSE : V_TRUE;
+        case M_STR_TOWELLFORMED: {
+            if (!str_has_lone_surrogate(s)) return self;
+            // Each lone surrogate becomes U+FFFD, as the reference writes it.
+            char *out = (char *)malloc(s->len * 3 + 1);
+            size_t at = 0, i = 0;
+            while (i < s->len) {
+                size_t before = i;
+                uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+                if (cp >= 0xD800 && cp <= 0xDFFF) {
+                    at += tandem_utf8_encode(0xFFFD, out + at);
+                } else {
+                    size_t n = i - before;
+                    memcpy(out + at, s->data + before, n);
+                    at += n;
+                }
+            }
+            Value res = tandem_str_new(out, at);
+            free(out);
+            return res;
+        }
+        case M_STR_TRIMLEFT:
+            return tandem_str_method(M_STR_TRIMSTART, self, 0, V_UNDEF, V_UNDEF,
+                                     V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+        case M_STR_TRIMRIGHT:
+            return tandem_str_method(M_STR_TRIMEND, self, 0, V_UNDEF, V_UNDEF,
+                                     V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+        case M_STR_VALUEOF:
+            return self;
         case M_STR_SEARCH: {
             // A string pattern is a regular expression here, as it is in the
             // reference: "a.b".search(".") finds a dot because "." matches
@@ -1518,6 +1573,40 @@ Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv) {
     }
 }
 
+// The join, shared by Array#join and Array#toString: the separator defaults to
+// a comma, and an element that is nullish is an empty field rather than the
+// word (tandem_join_item).
+static Value array_join_with(Value self, Value sep_arg, int argc) {
+    Arr *arr = as_arr(self);
+    long len = (long)arr->len;
+    const char *sep = ",";
+    size_t sep_len = 1;
+    if (argc >= 1 && sep_arg != V_UNDEF) {
+        Value sep_value = tandem_str_from_value(sep_arg);
+        sep = as_str(sep_value)->data;
+        sep_len = as_str(sep_value)->len;
+    }
+    size_t total = 0;
+    for (long i = 0; i < len; i++) {
+        Value sv = tandem_join_item(arr->data[i]);
+        total += as_str(sv)->len + sep_len;
+    }
+    char *buf = (char *)tandem_alloc(total + 1);
+    size_t at = 0;
+    for (long i = 0; i < len; i++) {
+        if (i) {
+            memcpy(buf + at, sep, sep_len);
+            at += sep_len;
+        }
+        Value sv = tandem_join_item(arr->data[i]);
+        Str *str = as_str(sv);
+        memcpy(buf + at, str->data, str->len);
+        at += str->len;
+    }
+    buf[at] = 0;
+    return tandem_str_new(buf, at);
+}
+
 Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     Arr *arr = as_arr(self);
@@ -1653,35 +1742,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             return every ? V_TRUE : V_FALSE;
         }
-        case M_ARR_JOIN: {
-            const char *sep = ",";
-            size_t sep_len = 1;
-            Value sep_value = V_UNDEF;
-            if (argc >= 1 && a0 != V_UNDEF) {
-                sep_value = tandem_str_from_value(a0);
-                sep = as_str(sep_value)->data;
-                sep_len = as_str(sep_value)->len;
-            }
-            size_t total = 0;
-            for (long i = 0; i < len; i++) {
-                Value sv = tandem_join_item(arr->data[i]);
-                total += as_str(sv)->len + sep_len;
-            }
-            char *buf = (char *)tandem_alloc(total + 1);
-            size_t at = 0;
-            for (long i = 0; i < len; i++) {
-                if (i) {
-                    memcpy(buf + at, sep, sep_len);
-                    at += sep_len;
-                }
-                Value sv = tandem_join_item(arr->data[i]);
-                Str *str = as_str(sv);
-                memcpy(buf + at, str->data, str->len);
-                at += str->len;
-            }
-            buf[at] = 0;
-            return tandem_str_new(buf, at);
-        }
+        case M_ARR_JOIN: return array_join_with(self, a0, argc);
         case M_ARR_INCLUDES: {
             long from = argc >= 2 ? array_search_start(a1, len) : 0;
             for (long i = from; i < len; i++)
@@ -1783,7 +1844,16 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (start < 0) start += len;
             if (start < 0) start = 0;
             if (start > len) start = len;
-            long del = argc >= 2 ? (long)to_double(a1) : len - start;
+            // The argument count decides, not the value: splice() and
+            // toSpliced() with no arguments delete nothing, a lone start
+            // deletes from there to the end, and an explicit undefined
+            // deleteCount is zero. Reading argc >= 2 alone emptied the array
+            // that an argument-less splice() was meant to leave alone.
+            long del;
+            if (argc == 0) del = 0;
+            else if (argc >= 2 && a1 != V_UNDEF) del = (long)to_double(a1);
+            else if (argc >= 2) del = 0;
+            else del = len - start;
             if (del < 0) del = 0;
             if (start + del > len) del = len - start;
             long ins = argc > 2 ? (argc - 2 < 4 ? argc - 2 : 4) : 0;
@@ -1805,6 +1875,105 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             for (long i = 0; i < ins; i++) arr->data[start + i] = a[i + 2];
             arr->len = (uint32_t)newlen;
             return removed;
+        }
+        case M_ARR_LASTINDEXOF: {
+            // The indexOf arm read backwards: fromIndex counts from the end when
+            // it is negative, and past the last element clamps to it.
+            long from = len - 1;
+            if (argc >= 2) {
+                double d = arg_number(a1, (double)(len - 1));
+                // ToIntegerOrInfinity: NaN is +0, so the search starts there
+                // and goes backwards to nothing but index zero.
+                if (d != d) d = 0;
+                if (d < 0) {
+                    from = (long)d + len;
+                    if (from < 0) return from_double(-1);
+                } else {
+                    from = (long)d < len - 1 ? (long)d : len - 1;
+                }
+            }
+            for (long i = from; i >= 0; i--)
+                if (tandem_strict_eq(arr->data[i], a0))
+                    return from_double((double)i);
+            return from_double(-1);
+        }
+        case M_ARR_TOSTRING: {
+            // Array.prototype.toString is the join: an empty array is the empty
+            // string, and a nullish element is an empty field.
+            return array_join_with(self, V_UNDEF, 0);
+        }
+        case M_ARR_TOREVERSED: {
+            Value out = tandem_array_new((size_t)len);
+            for (long i = len - 1; i >= 0; i--) tandem_array_push(out, arr->data[i]);
+            return out;
+        }
+        case M_ARR_TOSORTED: {
+            Value out = tandem_array_new((size_t)len);
+            for (long i = 0; i < len; i++) tandem_array_push(out, arr->data[i]);
+            Arr *o = as_arr(out);
+            if (o->len >= 2) {
+                Value *tmp =
+                    (Value *)tandem_alloc((size_t)o->len * sizeof(Value));
+                merge_sort(o->data, tmp, (size_t)o->len, a0,
+                           argc >= 1 && a0 != V_UNDEF);
+            }
+            return out;
+        }
+        case M_ARR_TOSPLICED: {
+            // No argument means start at zero with nothing deleted from the
+            // front, which for an empty deleteCount is the array itself.
+            double first =
+                argc >= 1 && a0 != V_UNDEF
+                    ? tandem_to_number(a0, "toSpliced", 0, 0)
+                    : 0;
+            if (first != first) first = 0;
+            long start = (long)first;
+            if (start < 0) start += len;
+            if (start < 0) start = 0;
+            if (start > len) start = len;
+            // The argument count decides, not the value: splice() and
+            // toSpliced() with no arguments delete nothing, a lone start
+            // deletes from there to the end, and an explicit undefined
+            // deleteCount is zero. Reading argc >= 2 alone emptied the array
+            // that an argument-less splice() was meant to leave alone.
+            long del;
+            if (argc == 0) del = 0;
+            else if (argc >= 2 && a1 != V_UNDEF) del = (long)to_double(a1);
+            else if (argc >= 2) del = 0;
+            else del = len - start;
+            if (del < 0) del = 0;
+            if (start + del > len) del = len - start;
+            long ins = argc > 2 ? (argc - 2 < 4 ? argc - 2 : 4) : 0;
+
+            Value out = tandem_array_new((size_t)(len - del + ins));
+            for (long i = 0; i < start; i++) tandem_array_push(out, arr->data[i]);
+            for (long i = 0; i < ins; i++) tandem_array_push(out, a[i + 2]);
+            for (long i = start + del; i < len; i++)
+                tandem_array_push(out, arr->data[i]);
+            return out;
+        }
+        case M_ARR_WITH: {
+            // One element replaced in a copy, with the index going through the
+            // same negative arithmetic as at(), and a RangeError rather than an
+            // undefined where there is no element to replace.
+            double d = arg_number(a0, 0);
+            double given = d;
+            if (d != d) d = 0; // ToIntegerOrInfinity: NaN is +0, not an error
+            long i = (long)d;
+            if (i < 0) i += len;
+            if (i < 0 || i >= len) {
+                // The reference's text, spacing and all: "Invalid index : 3",
+                // with the index as it was written rather than normalised.
+                char why[96];
+                snprintf(why, sizeof why, "RangeError: Invalid index : %g",
+                         given);
+                tandem_throw(tandem_error_new(why));
+                return V_UNDEF;
+            }
+            Value out = tandem_array_new((size_t)len);
+            for (long k = 0; k < len; k++)
+                tandem_array_push(out, k == i ? a1 : arr->data[k]);
+            return out;
         }
         case M_ARR_COPYWITHIN: {
             long to = (long)to_double(a0);

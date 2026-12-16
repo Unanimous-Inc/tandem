@@ -2934,6 +2934,11 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
+        case B_ISSAFEINTEGER:
+            code = (void *)tandem_b_issafeinteger;
+            min_args = 1;
+            max_args = 1;
+            break;
         case B_SETTIMEOUT:
             code = (void *)tandem_b_settimeout_mem;
             flags = FN_BUILTIN | FN_MEM;
