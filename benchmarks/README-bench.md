@@ -28,23 +28,38 @@ as a sanity check on that claim.
 
 ## How the numbers are taken
 
-- **cold** — the first run of that binary after it was built. Its pages are not
-  in the page cache yet and, for Python, the script has not been read yet.
-- **warm** — one discarded run of the same binary, then `--reps` measured runs
-  (default 5). Warm here means the operating system has the executable, the
-  Python source and the shared libraries in the page cache; it does **not** mean
-  a warm JIT, because none of the three has one. For Tandem it also means the
-  binary is already built: the compiler's own throughput is not part of the
-  runtime figure. The build is timed separately by `time make` if you want it.
+- **the languages are interleaved, not blocked.** One round runs tandem, C,
+  C-push and Python back to back on the same input; the round repeats `--reps`
+  times (default 5). Four numbers in a row were therefore taken within a second
+  or two of each other, under the same contention — which is the only way a ratio
+  survives a shared machine. A suite that measures tandem for a minute and then
+  Python for a minute is comparing two different machines.
+- **cold** — round 0, the first run of each binary after it was built, one per
+  language. Its pages are not in the page cache yet and, for Python, the script
+  has not been read yet.
+- **warm** — round 1 is discarded, then rounds 2..`--reps`+1 are measured. Warm
+  here means the operating system has the executable, the Python source and the
+  shared libraries in the page cache; it does **not** mean a warm JIT, because
+  none of the three has one. For Tandem it also means the binary is already
+  built: the compiler's own throughput is not part of the runtime figure. The
+  build is timed separately by `time make` if you want it.
 - **a measurement that does not finish is recorded as such**, with the time it
   was given: `collection` in Tandem does not complete at 60,000 elements within
   30 seconds, and the table says that instead of a timeout dressed up as a
   number. Every run is capped, so one workload cannot hold the machine.
-- **the headline number is the minimum** of the measured runs. On a box that
-  other work shares, the minimum is the run least disturbed by something else,
-  so it is the closest thing to the workload's own cost. The mean and the median
-  are printed beside it; when they are far from the minimum, the box was busy
-  and the row should be read as a range, not a figure.
+- **the headline number is the minimum** of that language's measured rounds.
+  On a box that other work shares, the minimum is the round least disturbed by
+  something else, so it is the closest thing to the workload's own cost. The
+  mean and the median are printed beside it; when they are far from the minimum,
+  the box was busy and the row should be read as a range, not a figure.
+- **each row carries the CPU share of the round that produced its minimum** —
+  the process's own CPU time divided by its wall time, read from bash's
+  `TIMEFORMAT`. That column is an instruction, not decoration:
+  **if both sides held 90% or more of a CPU, the ratio is a measurement; if
+  either is much below, the ratio is a direction.** `bintree` at 0.98x with
+  Tandem at 0.83 and C at 0.94 means Tandem's side is the inflated one;
+  `string-parts` at 14x with C at 0.33 means the reverse. The wall-clock number
+  cannot tell you which of those you are looking at; the share can.
 - **the CPU share is the number that decides whether a ratio means anything,
   and load average does not measure it.** Load average counts runnable work; the
   share of the wall clock the process actually held a CPU is a different, much
@@ -58,9 +73,12 @@ as a sanity check on that claim.
   `benchmarks/bench.sh` does, with each side's CPU share printed beside it) is
   load-independent.** The load average is still recorded before and after every
   workload and lands in the CSV; it is context, not a validity check.
-- **the result lines are compared** across the three languages. A mismatch
-  fails the suite: these numbers are only interesting if all three programs
-  actually did the same work.
+- **the result lines are compared** across the three languages **and across
+  rounds**: a mismatch, or a program that answers differently from one round to
+  the next, fails the suite with a nonzero exit. Interleaving changed the timing
+  method and deliberately did not weaken this: a fast wrong answer is still not
+  a benchmark result. (Verifying that gate needs care — see the `$?` note at the
+  end of this file.)
 
 ## The workloads
 
@@ -127,8 +145,9 @@ runner, which is the check that the big inputs agree.
 
 Results land in `benchmarks/results/<timestamp>.csv` and `.md`, with
 `<timestamp>.meta` beside them. The CSV has one row per (workload, size,
-language) with cold, min, median, mean, reps, the load average either side and
-the run stamp; the Markdown file is the table below.
+language) with cold, min, median, mean, reps, the load average either side, the
+CPU share of each minimum and the run stamp; the Markdown file is the table
+below, generated from the same CSV.
 
 **Every run names its toolchain and the state of the machine.** Before the
 first build the runner records the C compiler the suite builds with
@@ -150,6 +169,12 @@ fifty samples inside one process range from 3.9 ms to 25 ms per round, while
 an i7-7600U — two cores, four threads — and any wall-clock benchmark on it is
 measuring what share of the clock it got. Record the machine, or the number is
 not comparable with last week's.
+
+**A benchmark suite is a claim about a machine**, so the machine and its
+interference belong in the output, not in the reader's assumptions — that is what
+the stamp, the interleaved rounds and the CPU-share column are for. Anyone adding
+a workload gets all three for free by writing `<name>.tdm`, `<name>.c` and
+`<name>.py` that print the same result line and take their size from `argv`.
 
 Sizes are the runner's, not the document's: every collection size the published
 table shows — 20,000, 50,000, 100,000, 200,000 and 1,000,000 — is in
@@ -201,3 +226,17 @@ measured by building once and running the binary:
 
 Results, and the correction above, are in `docs/benchmark-results.md`
 ("Coroutine, await and timer costs").
+
+## Verifying that the correctness gate still fails
+
+The suite exits nonzero when the three implementations disagree, and that is the
+one property interleaving must not have softened. Testing it is easy to get
+wrong: `./bench-suite.sh --only string-parts | tail -5; echo $?` reports the exit
+status of `tail`, not of the suite, so a deliberately broken twin looks like a
+pass. Capture the status directly, or turn on `pipefail`:
+
+    ./benchmarks/bench-suite.sh --only string-parts > /tmp/out 2>&1; echo "exit=$?"
+    grep 'result lines differ' /tmp/out
+
+With one character of `string-parts.py`'s printed hash changed, that prints
+`exit=1` and `string-parts default: result lines differ`.

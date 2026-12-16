@@ -615,20 +615,41 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
             if (n->len == 0) return V_TRUE;
-            if (n->len > s->len) return V_FALSE;
-            long limit = (long)s->len - (long)n->len;
+            double cplen = cp_length(s);
+            if (id == M_STR_ENDS) {
+                // endsWith takes an end position, not a start: the needle has
+                // to finish there, so the search window is [0, end).
+                double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, cplen)
+                                                        : cplen;
+                size_t end =
+                    byte_of_cp(s, (double)clamp_end_index(p, (long)cplen));
+                if (n->len > end) return V_FALSE;
+                return memcmp(s->data + end - n->len, n->data, n->len) == 0
+                           ? V_TRUE
+                           : V_FALSE;
+            }
+            // startsWith and includes take a start position.
+            double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, 0) : 0;
+            size_t from = byte_of_cp(s, (double)clamp_end_index(p, (long)cplen));
+            size_t left = s->len - from;
             if (id == M_STR_STARTS)
-                return memcmp(s->data, n->data, n->len) == 0 ? V_TRUE : V_FALSE;
-            if (id == M_STR_ENDS)
-                return memcmp(s->data + limit, n->data, n->len) == 0 ? V_TRUE
-                                                                     : V_FALSE;
-            return tandem_find_bytes(s->data, s->len, n->data, n->len) ? V_TRUE
-                                                                      : V_FALSE;
+                return (n->len <= left &&
+                        memcmp(s->data + from, n->data, n->len) == 0)
+                           ? V_TRUE
+                           : V_FALSE;
+            return tandem_find_bytes(s->data + from, left, n->data, n->len)
+                       ? V_TRUE
+                       : V_FALSE;
         }
         case M_STR_INDEXOF: {
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
-            const char *hit = tandem_find_bytes(s->data, s->len, n->data, n->len);
+            double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, 0) : 0;
+            long from = clamp_end_index(p, (long)cp_length(s));
+            if (n->len == 0) return from_double((double)from);
+            size_t sb = byte_of_cp(s, (double)from);
+            const char *hit =
+                tandem_find_bytes(s->data + sb, s->len - sb, n->data, n->len);
             if (!hit) return from_double(-1);
             return from_double(cp_of_byte(s, (size_t)(hit - s->data)));
         }
@@ -797,20 +818,28 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_STR_LASTINDEXOF: {
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
-            if (n->len > s->len) return from_double(-1);
-            const char *hit = NULL;
-            const char *at = s->data;
-            size_t left = s->len;
-            for (;;) {
-                const char *next = tandem_find_bytes(at, left, n->data, n->len);
-                if (!next) break;
-                hit = next;
-                size_t used = (size_t)(next - s->data) + 1;
-                at = s->data + used;
-                left = s->len - used;
+            double cplen = cp_length(s);
+            double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, cplen) : cplen;
+            long from = clamp_end_index(p, (long)cplen);
+            if (n->len == 0) return from_double((double)from);
+            // A match that starts at code point i ends at i + the needle's
+            // length, so cutting the haystack at min(len, from + needle) keeps
+            // exactly the matches whose start is at or before `from`.
+            long end_cp = from + (long)cp_length(n);
+            if (end_cp > (long)cplen) end_cp = (long)cplen;
+            if (end_cp <= 0) return from_double(-1);
+            size_t endb = byte_of_cp(s, (double)end_cp);
+            size_t at = 0;
+            long best = -1;
+            while (at + n->len <= endb) {
+                const char *hit =
+                    tandem_find_bytes(s->data + at, endb - at, n->data, n->len);
+                if (!hit) break;
+                best = (long)(hit - s->data);
+                at = (size_t)best + 1;
             }
-            if (!hit) return from_double(-1);
-            return from_double(cp_of_byte(s, (size_t)(hit - s->data)));
+            if (best < 0) return from_double(-1);
+            return from_double(cp_of_byte(s, (size_t)best));
         }
         case M_STR_TOSTRING:
             return self;
