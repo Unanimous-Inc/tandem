@@ -311,6 +311,30 @@ static Value uni_truncate(Value text, double cols) {
     return tandem_str_new(s, at);
 }
 
+// NFC by default, as the reference's String#normalize is. A form that is not
+// one of the four is a RangeError there, and the text is the reference's own.
+Value tandem_str_normalize(Value text, Value form_arg) {
+    int form = UNI_NFC;
+    if (form_arg != V_UNDEF) {
+        if (!is_str(form_arg))
+            tandem_throw(tandem_error_new(
+                "RangeError: The normalization form should be one of NFC, NFD, "
+                "NFKC, NFKD."));
+        else {
+            const char *f = as_str(form_arg)->data;
+            if (strcmp(f, "NFC") == 0) form = UNI_NFC;
+            else if (strcmp(f, "NFD") == 0) form = UNI_NFD;
+            else if (strcmp(f, "NFKC") == 0) form = UNI_NFKC;
+            else if (strcmp(f, "NFKD") == 0) form = UNI_NFKD;
+            else
+                tandem_throw(tandem_error_new(
+                    "RangeError: The normalization form should be one of NFC, "
+                    "NFD, NFKC, NFKD."));
+        }
+    }
+    return uni_normalize(text, form);
+}
+
 // ---- the host surface -----------------------------------------------------
 
 Value tandem_unicode_method(uint32_t id, int argc, Value a0, Value a1) {
@@ -322,30 +346,8 @@ Value tandem_unicode_method(uint32_t id, int argc, Value a0, Value a1) {
         return V_UNDEF;
     }
     switch (id) {
-        case M_UNICODE_NORMALIZE: {
-            int form = UNI_NFC;
-            if (argc > 1 && a1 != V_UNDEF) {
-                if (!is_str(a1)) {
-                    tandem_throw(tandem_error_new(
-                        "unicode.normalize expects NFC, NFD, NFKC or NFKD"));
-                    return V_UNDEF;
-                }
-                const char *f = as_str(a1)->data;
-                if (strcmp(f, "NFC") == 0) form = UNI_NFC;
-                else if (strcmp(f, "NFD") == 0) form = UNI_NFD;
-                else if (strcmp(f, "NFKC") == 0) form = UNI_NFKC;
-                else if (strcmp(f, "NFKD") == 0) form = UNI_NFKD;
-                else {
-                    char msg[160];
-                    snprintf(msg, sizeof msg,
-                             "unicode.normalize expects NFC, NFD, NFKC or NFKD but "
-                             "got '%s'", f);
-                    tandem_throw(tandem_error_new(msg));
-                    return V_UNDEF;
-                }
-            }
-            return uni_normalize(text, form);
-        }
+        case M_UNICODE_NORMALIZE:
+            return tandem_str_normalize(text, argc > 1 ? a1 : V_UNDEF);
         case M_UNICODE_LOWER:
             return uni_map_case(text, uni_lower, TABLE_COUNT(uni_lower), uni_lower_pool);
         case M_UNICODE_UPPER:

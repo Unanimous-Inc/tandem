@@ -897,6 +897,38 @@ static bool simple_atom(const Match *m, const RNode *n) {
     return n->kind == RN_CLASS && n->nprops == 0;
 }
 
+// The code point a character folds to under simple case folding, or itself.
+static uint32_t fold_of(uint32_t cp) {
+    int lo = 0, hi = (int)(sizeof unicode_folds / sizeof unicode_folds[0]) - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (cp < unicode_folds[mid].cp) hi = mid - 1;
+        else if (cp > unicode_folds[mid].cp) lo = mid + 1;
+        else return unicode_folds[mid].fold;
+    }
+    return cp;
+}
+
+// Does any member of `cp`'s folding class fall inside the set? JavaScript
+// compares canonicalized code points, so under `i` a `\p{Lu}` set also holds the
+// lowercase members of its letters -- `ï` included, not just ASCII.
+static bool fold_in_range(const uint32_t (*ranges)[2], int count, uint32_t cp) {
+    uint32_t f = fold_of(cp);
+    if (range_has(ranges, count, f)) return true;
+    int n = (int)(sizeof unicode_folds_by_result /
+                  sizeof unicode_folds_by_result[0]);
+    int lo = 0, hi = n - 1, first = -1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (unicode_folds_by_result[mid].fold < f) lo = mid + 1;
+        else { first = mid; hi = mid - 1; }
+    }
+    if (first < 0) return false;
+    for (int i = first; i < n && unicode_folds_by_result[i].fold == f; i++)
+        if (range_has(ranges, count, unicode_folds_by_result[i].cp)) return true;
+    return false;
+}
+
 // JavaScript's line terminators are LF, CR, U+2028 and U+2029; `^` and `$` count
 // every one of them under `m`, not just the two ASCII bytes.
 static bool terminator_ends_at(const Match *m, size_t pos) {
@@ -917,10 +949,7 @@ static bool terminator_starts_at(const Match *m, size_t pos) {
 
 static bool prop_has(const RProp *p, uint32_t cp, bool icase) {
     bool hit = range_has(p->ranges, p->nranges, cp);
-    if (!hit && icase && cp < 128)
-        hit = range_has(p->ranges, p->nranges,
-                        (uint32_t)(islower((int)cp) ? toupper((int)cp)
-                                                    : tolower((int)cp)));
+    if (!hit && icase) hit = fold_in_range(p->ranges, p->nranges, cp);
     return p->neg ? !hit : hit;
 }
 
@@ -1165,15 +1194,9 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
             uint32_t cp = 0;
             int nb = 0;
             if (pos < m->len && char_at(m, pos, &cp, &nb)) {
-                bool hit = range_has(n->ranges, n->nranges, cp);
-                if (!hit && m->icase) {
-                    if (cp < 128)
-                        hit = range_has(n->ranges, n->nranges,
-                                        (uint32_t)(islower((int)cp) ? toupper((int)cp)
-                                                                   : tolower((int)cp)));
-                }
-                if (n->neg) hit = !hit;
-                if (hit) ok = m_resume(m, k, pos + (size_t)nb, out);
+                RProp p = {n->ranges, n->nranges, n->neg};
+                if (prop_has(&p, cp, m->icase))
+                    ok = m_resume(m, k, pos + (size_t)nb, out);
             }
             break;
         }

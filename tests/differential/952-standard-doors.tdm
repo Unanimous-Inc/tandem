@@ -1,0 +1,44 @@
+//! ref: 952-standard-doors.js
+// The standard doors that are meant to answer as the reference does, printed
+// side by side with it.
+println("lastIndexOf:", [1, 2, 1].lastIndexOf(1), [1, 2, 1].lastIndexOf(1, 1));
+println("lastIndexOf-edge:", [1, 2, 1].lastIndexOf(1, -9), [1, 2, 1].lastIndexOf(1, 99));
+println("lastIndexOf-null:", [1, 2, 1].lastIndexOf(null), [null, 1].lastIndexOf(null));
+println("toString:", [1, [2, 3], null, undefined].toString());
+println("toString-empty:", [].toString(), "|", [1, 2, 3].toString());
+println("toReversed:", [3, 1, 2].toReversed().join(","));
+println("toSorted-default:", [10, 9, 1].toSorted().join(","));
+println("toSorted-cmp:", [3, 1, 2].toSorted((a, b) => a - b).join(","));
+println("toSpliced:", [1, 2, 3].toSpliced(1, 1, 9).join(","));
+println("toSpliced-drop:", [1, 2, 3].toSpliced(-1).join(","));
+println("toSpliced-none:", [1, 2, 3].toSpliced().join(","));
+println("with:", [1, 2, 3].with(1, 9).join(","), [1, 2, 3].with(-1, 9).join(","));
+println("with-coerced:", [1, 2, 3].with(1.9, 9).join(","), [1, 2, 3].with(0 / 0, 9).join(","));
+const kept = [1, 2, 3];
+const copy = kept.toReversed();
+println("copies:", kept.join(","), copy.join(","));
+const plain = [1, 2, 3];
+println("splice-none:", plain.splice().length, plain.length);
+const tail = [1, 2, 3];
+println("splice-one:", tail.splice(1).join(","), tail.join(","));
+println("normalize:", "a\u0301".normalize("NFC").length, "a\u0301".normalize("NFD").length);
+println("normalize-default:", "a\u0301".normalize() === "á");
+println("normalize-nfkc:", "ﬁ".normalize("NFKC").length);
+println("well-formed:", "abc".isWellFormed(), "😀".isWellFormed());
+println("lone-surrogate:", String.fromCharCode(0xD800).isWellFormed());
+println("to-well-formed:", (String.fromCharCode(0xD800) + "a").toWellFormed().codePointAt(0));
+println(
+  "trim-aliases:",
+  " a ".trimLeft() === " a ".trimStart(),
+  " a ".trimRight() === " a ".trimEnd()
+);
+println("valueOf:", "a".valueOf(), "".valueOf() === "");
+println("globals:", NaN !== NaN, Infinity === 1 / 0);
+println("number-parse:", Number.parseInt("0x10"), Number.parseFloat("1.5abc"));
+println(
+  "safe-integer:",
+  Number.isSafeInteger(9007199254740991),
+  Number.isSafeInteger(9007199254740992)
+);
+println("constants:", Number.EPSILON, Number.MAX_SAFE_INTEGER, Number.MIN_VALUE);
+println("constants-2:", Number.MAX_VALUE, 1 + Number.EPSILON / 2 === 1);

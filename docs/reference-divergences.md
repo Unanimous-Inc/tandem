@@ -1,0 +1,127 @@
+# Names this runtime does not have, and why
+
+A door can be missing for two reasons, and only one of them is a gap. If a name
+would answer exactly as the reference does, it belongs in the table rows and a
+case — that is what `Object.is`, `Array.of`, `String#search` and the rest of
+`docs/` worth of doors are. If it would answer *differently*, adding it under
+the reference's name is how a divergence gets discovered by a user instead of
+by us.
+
+This note is the second list: every name considered and deliberately not added,
+one section per group, with what the reference answers and what this runtime
+answers instead. Read it before "fixing" any of them by copying the name.
+
+Each section states a behaviour, not an opinion: the point is that the *value*
+a program computes would differ, so a compatibility name would be a lie.
+
+## Collation
+
+`String#localeCompare`, `String#toLocaleUpperCase`, `String#toLocaleLowerCase`,
+`Array#toLocaleString`.
+
+The reference's `localeCompare` is collation, not comparison: it is not `<`.
+Same input, two different answers:
+
+| Expression | The reference | This runtime |
+| --- | --- | --- |
+| `"a".localeCompare("B")` | `-1` | `"a" < "B"` is `false` |
+| `"ä".localeCompare("z")` | `-1` | `"ä" < "z"` is `false` |
+| `"i".toLocaleUpperCase()` | `"I"` (default locale) | `"i".toUpperCase()` is `"I"` — but a Turkish locale makes it `"İ"` |
+
+So `localeCompare` cannot be spelled with the operators this language has, and
+a name that returned code point order would sort `"B"` before `"a"` where the
+reference sorts `"a"` first. `toLocaleUpperCase`/`toLocaleLowerCase` are
+locale-tailored in the reference and have no locale here; `toLocaleString` on
+an array delegates to each element's `toLocaleString`, which for a number
+groups digits and inserts separators.
+
+What to do if one of these is needed: decide the collation first, then add a
+function whose name says which one it is (`compareCodepoints`,
+`sortByLocale("en")`), never the reference's name with different behaviour.
+
+## Object integrity
+
+`Object.freeze`, `Object.seal`, `Object.preventExtensions`, `Object.isFrozen`,
+`Object.isSealed`, `Object.isExtensible`.
+
+The return values would be right and the behaviour wrong. In the reference a
+frozen object refuses a write (`o.a = 2` leaves `1`, or throws in strict mode)
+and `Object.isFrozen(o)` answers `true`; here an object accepts writes after
+`freeze`, so the pair `freeze` + `isFrozen` would be `isFrozen` lying about a
+guarantee the runtime does not enforce. A program that reads "frozen" as
+"cannot change" would be silently wrong.
+
+These become addable the day the runtime can mark an object read-only, and not
+before. Until then an immutable value is one the program does not expose.
+
+## Prototypes
+
+`Object.create`, `Object.getPrototypeOf`, `Object.setPrototypeOf`, and the
+`__proto__` that goes with them.
+
+There is no prototype chain to expose: `Object.keys`, `Object.entries` and
+`Object.getOwnPropertyNames` answer for a value's own fields, and class
+instances have a declared shape rather than a chain of objects. The reference
+answers `Object.getPrototypeOf({}) === Object.prototype` with `true` and
+`Object.getPrototypeOf(Object.create(null))` with `null`; neither value exists
+here.
+
+## Property descriptors
+
+`Object.defineProperty`, `Object.getOwnPropertyDescriptor`,
+`Object.getOwnPropertyDescriptors`.
+
+Every field of an object and of a class instance is enumerable here, so
+`Object.keys` and `Object.getOwnPropertyNames` are the same list — that
+equivalence is what case 1032 pins. A descriptor would have to report
+`{enumerable: true, writable: true, configurable: true}` for everything, and
+`Object.defineProperty(o, "x", {value: 1, enumerable: false})` could not be
+honoured: the reference then hides `x` from `Object.keys` (`[1, 0, 1]` for the
+value, key count and name count) and this runtime has no hidden field.
+
+## Iteration
+
+`Array#entries`, `Array#keys`, `Array#values`, `Map#entries` and the rest of the
+iterator surface.
+
+These return iterator objects. `T_ITER` exists in the runtime and `for..of`
+uses it (`tandem_iter_begin` in `runtime/core.c`), but no *value* a program can
+name has that tag: an iterator returned from a method could not be stored,
+passed, or written in a type annotation. The user-class iteration protocol is
+the open decision behind rank 4 of the audit, and these three names wait on it
+rather than on a table row.
+
+## Grouping
+
+`Object.groupBy`, `Map.groupBy`.
+
+The reference's `Object.groupBy` returns a **null-prototype** object and
+`Map.groupBy` a `Map`; `Map` exists here, so the second is a small function.
+The first would have to return this runtime's object type, which has a
+prototype-ish behaviour of its own and string keys, so
+`Object.groupBy([1, 2, 3], x => x % 2 ? "odd" : "even")` would answer
+`{odd: [1, 3], even: [2]}` in both — and then differ for a numeric key, because
+the reference keeps the raw value as a Map key while an object key is a string
+here.
+
+## Instance forms
+
+`obj.hasOwnProperty(k)`, `obj.isPrototypeOf(k)`, `obj.propertyIsEnumerable(k)`.
+
+`Object.hasOwn` exists and answers the same question for this runtime's values.
+The instance forms need a method table on object and instance values that does
+not exist today; they are a decision about that table, not a door.
+
+## Already decided elsewhere
+
+These are divergences that already have a home, listed so this note is not read
+as the whole list:
+
+- String positions and lengths count **code points**, so `"😀a".indexOf("a")`
+  is `1` where the reference answers `2`. See `docs/string-semantics.md`.
+- An error's *name* lives in its message: `RangeError: ...` is the message, and
+  `e.name` is `"Error"` for every runtime-thrown error. Case 1027 records it.
+- There is no coercion, so the whole class of reference globals that coerce
+  (`isNaN("abc")`, `Number("")`) has no counterpart. `Number.isNaN` and
+  `Number.isFinite` answer for numbers only, and their bare names are
+  deliberately undefined.
