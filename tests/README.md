@@ -33,7 +33,7 @@ Blocks in use:
 | 1020-1049 | `tests/cases`, the feature wave |
 | 1050-1069 | `tests/cases`, the next new thread |
 | 900-919 | `tests/negative` |
-| 920-939 | `tests/differential` |
+| 920-947 | `tests/differential` |
 | 940-959 | `tests/leaks` |
 
 A new suite takes the next free block above the ones in use and adds its row
