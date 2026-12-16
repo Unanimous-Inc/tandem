@@ -225,21 +225,40 @@ static Value call2(Value fn, Value a, Value b) {
 
 // ---- core builtins ------------------------------------------------------
 
+// print and println take any number of arguments. The compiler has a fast path
+// that passes six slots for a call written with six or fewer, and routes a
+// longer call through the argv convention -- so both forms land here, and both
+// have to print every argument. The slot form used to stop at six while `argc`
+// said seven, which dropped the rest without a word.
+static Value print_args(int argc, const Value *argv, bool newline) {
+    for (int i = 0; i < argc; i++) {
+        if (i) fputc(' ', stdout);
+        write_value(argv[i], false);
+    }
+    if (newline) fputc('\n', stdout);
+    return V_UNDEF;
+}
+
 Value tandem_b_print(Value self, int argc, Value a0, Value a1, Value a2,
                      Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
-    for (int i = 0; i < argc && i < 6; i++) {
-        if (i) fputc(' ', stdout);
-        write_value(a[i], false);
-    }
-    return V_UNDEF;
+    return print_args(argc < 6 ? argc : 6, a, false);
 }
 
 Value tandem_b_println(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
-    tandem_b_print(self, argc, a0, a1, a2, a3, a4, a5);
-    fputc('\n', stdout);
-    return V_UNDEF;
+    Value a[6] = {a0, a1, a2, a3, a4, a5};
+    return print_args(argc < 6 ? argc : 6, a, true);
+}
+
+Value tandem_b_print_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return print_args(argc, argv, false);
+}
+
+Value tandem_b_println_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return print_args(argc, argv, true);
 }
 
 Value tandem_b_delay(Value self, int argc, Value a0, Value a1, Value a2,
@@ -1152,6 +1171,31 @@ static void merge_sort(Value *data, Value *tmp, size_t n, Value cmp,
     while (i < mid) tmp[k++] = data[i++];
     while (j < n) tmp[k++] = data[j++];
     memcpy(data, tmp, n * sizeof(Value));
+}
+
+// push and unshift are the two array methods declared to take any number of
+// arguments. A call with more than six goes through the argv convention, so the
+// six-slot body below cannot serve it; this takes the whole array instead and
+// returns V_UNDEF when the method is not one of them.
+Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv) {
+    Arr *arr = as_arr(self);
+    switch (id) {
+        case M_ARR_PUSH:
+            for (int i = 0; i < argc; i++) tandem_array_push(self, argv[i]);
+            return from_double((double)arr->len);
+        case M_ARR_UNSHIFT: {
+            if (argc > 0) {
+                long len = (long)arr->len;
+                for (long i = len - 1; i >= 0; i--)
+                    tandem_array_set(self, (double)(i + argc), arr->data[i]);
+                for (int i = 0; i < argc; i++)
+                    tandem_array_set(self, (double)i, argv[i]);
+            }
+            return from_double((double)arr->len);
+        }
+        default:
+            return V_UNDEF;
+    }
 }
 
 Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,

@@ -1,0 +1,8 @@
+//! ref: 939-print-variadic-arguments.js
+// print/println with more than six arguments, and push/unshift past six.
+println("n7:", "a", "b", "c", "d", "e", "f", "g");
+println(1, 2, 3, 4, 5, 6, 7, 8);
+println("six:", 1, 2, 3, 4, 5, 6);
+println("push=", [1].push(2, 3, 4, 5, 6, 7, 8));
+println("unshift=", [9].unshift(1, 2, 3, 4, 5, 6, 7));
+println("len=", [1, 2].push(3), [1, 2].unshift(0));

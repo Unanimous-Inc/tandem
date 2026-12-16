@@ -1,0 +1,30 @@
+// print, println, push and unshift take any number of arguments.
+//
+// The call convention carries six argument slots with `argc` saying how many
+// were written; all four of these stopped at six and dropped the rest without a
+// word. Expected values are node's. The printed forms are compared against node
+// by the differential pair that sits with this case.
+
+// ---- push and unshift take every element ----
+let xs: number[] = [1];
+assert(xs.push(2, 3, 4, 5, 6, 7, 8) === 8);
+assert(xs.length === 8);
+assert(xs[6] === 7);
+assert(xs[7] === 8);
+
+let ys: number[] = [9];
+assert(ys.unshift(1, 2, 3, 4, 5, 6, 7) === 8);
+assert(ys.length === 8);
+assert(ys[0] === 1);
+assert(ys[6] === 7);
+assert(ys[7] === 9);
+
+// ---- and six is still six ----
+assert([1].push(2, 3, 4, 5, 6, 7) === 7);
+assert([1].unshift(2, 3, 4, 5, 6, 7) === 7);
+
+// ---- print and println alone, with nothing after them ----
+print("");
+println("");
+print("x");
+println("y");
