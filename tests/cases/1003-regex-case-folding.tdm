@@ -1,0 +1,40 @@
+// Case-insensitive matching folds the whole code point, not just ASCII.
+//
+// `i` folded with the C library's tolower/toupper, so a property matched its
+// uppercase members against ASCII text and stopped there: `[\p{Lu}]` under `i`
+// matched "A" but not "ï", although JavaScript folds both sides and matches.
+// For anyone matching names -- `[\p{Lu}][\p{Ll}]+` over a person's name -- that
+// is a silently wrong branch, not a missing feature. Folding now comes from the
+// UCD's CaseFolding.txt through tools/gen_unicode.py. Every expected value here
+// is node's for the same pattern and input.
+
+// A property under `i` holds both cases of its letters.
+assert(/\p{Lu}/iu.test("ï"));
+assert(/\p{Lu}/iu.test("a"));
+assert(/\p{Lu}/iu.test("A"));
+assert(/\p{Lu}/iu.test("Ω"));
+assert(/\p{Lu}/iu.test("ω"));
+assert(/\p{Ll}/iu.test("Ï"));
+assert(/\p{Ll}/iu.test("Ω"));
+
+// A negated class folds the same way, so a lowercase letter is not "not upper".
+assert(!/[^\p{Lu}]/iu.test("ï"));
+assert(/[^\p{Lu}]/iu.test("1"));
+
+// The whole string folds, not only its ASCII part.
+assert("Ünïcode".replace(/[\p{Lu}]/giu, "C") === "CCCCCCC");
+assert("ΑΒγδ".replace(/[\p{Lu}]/giu, "_") === "____");
+
+// Without `i` nothing folds: a property means exactly its category.
+assert(!/\p{Lu}/u.test("ï"));
+assert(!/\p{Lu}/u.test("a"));
+assert(!/\p{Ll}/u.test("Ï"));
+
+// The ASCII behaviour that already worked is unchanged.
+assert(/[a-z]/i.test("A"));
+assert("aA".replace(/a/gi, "_") === "__");
+assert(/[\p{Lu}]/iu.test("A"));
+
+// A property inside a class folds with the same rule.
+assert("ïÏ".replace(/[\p{Lu}]+/giu, "_") === "_");
+assert("aAïÏ".replace(/[\p{Ll}]+/giu, "_") === "_");
