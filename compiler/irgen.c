@@ -3268,9 +3268,8 @@ static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop) {
     Node *cond = loop->as.forLoop.cond;
     Node *update = loop->as.forLoop.update;
     if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
-    if (!init->as.decl.init || init->as.decl.init->kind != N_NUM) return;
-    double start = init->as.decl.init->as.num.value;
-    if (!(start >= 0) || start != (double)(long)start) return;
+    Node *start = init->as.decl.init;
+    if (!start) return;
     if (!update || update->kind != N_POSTFIX || update->as.postfix.op != OP_INC)
         return;
     if (!update->as.postfix.arg || update->as.postfix.arg->kind != N_NAME ||
@@ -3291,13 +3290,50 @@ static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop) {
         arr_sym = right->as.name.sym->lenOfArray;
     }
     if (!arr_sym) return;
+    long lo = 0;
+    if (start->kind == N_NUM) {
+        double v = start->as.num.value;
+        if (!(v >= 0) || v != (double)(long)v) return;
+        lo = (long)v;
+    } else if (start->kind == N_BINARY && (start->as.binary.op == OP_ADD ||
+                                           start->as.binary.op == OP_SUB)) {
+        // `for (let j = i + 1; j < a.length; j++)` -- the upper triangle of a
+        // matrix, the pair sweep in nbody, every loop that starts where the
+        // enclosing one left off. `i + k` is not a literal, so this used to stop
+        // at the bound and the body's `a[j]` paid the whole range test on every
+        // access. The enclosing loop is the one that makes it provable: if `i`
+        // satisfies lo <= i < a.length and cannot move inside that body (which
+        // is what puts its fact on the stack, and this loop is inside it), then
+        // `j = i + k` starts k slots further along and is in range too. Both are
+        // doubles holding whole numbers here, and a whole number below 2^31 plus
+        // a whole k is exact in a double, so the arithmetic between them cannot
+        // move `j` off the integers the bound talks about.
+        Node *src = start->as.binary.left;
+        Node *off_node = start->as.binary.right;
+        if (!src || src->kind != N_NAME || !src->as.name.sym) return;
+        if (!off_node || off_node->kind != N_NUM) return;
+        double k = off_node->as.num.value;
+        if (k != (double)(long)k) return;
+        long off = start->as.binary.op == OP_ADD ? (long)k : -(long)k;
+        bool inherited = false;
+        for (int i = f->nfacts - 1; i >= 0; i--) {
+            if (f->facts[i].var != src->as.name.sym) continue;
+            if (f->facts[i].arr != arr_sym) break;
+            lo = f->facts[i].lo + off;
+            inherited = true;
+            break;
+        }
+        if (!inherited || lo < 0) return;
+    } else {
+        return;
+    }
     if (!math_is_global(f->fn ? f->fn->body : NULL)) return;
     unsigned flags = 0;
     scan_fact(loop->as.forLoop.body, init->as.decl.sym, arr_sym, &flags);
     if (flags) return;
     f->facts[f->nfacts].var = init->as.decl.sym;
     f->facts[f->nfacts].arr = arr_sym;
-    f->facts[f->nfacts].lo = (long)start;
+    f->facts[f->nfacts].lo = lo;
     f->nfacts++;
 }
 
