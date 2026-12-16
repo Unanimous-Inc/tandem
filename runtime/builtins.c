@@ -3319,6 +3319,32 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             return out;
         }
+        case M_OBJ_GROUPBY: {
+            // The reference walks any iterable; an array is what Tandem has, and
+            // a non-array is an empty result rather than a panic. Keys are the
+            // callback's answers as property keys, and each bucket keeps the
+            // items in the order they arrived.
+            Value out = tandem_objmap_new();
+            if (!is_arr(a0)) return out;
+            Arr *items = as_arr(a0);
+            for (uint32_t i = 0; i < items->len; i++) {
+                Value item = items->data[i];
+                // The reference calls the callback with the element and its
+                // index only: a third argument here would be a difference, not
+                // a kindness.
+                Value key = call3(a1, item, from_double((double)i), V_UNDEF);
+                if (tandem_exception_flag) return V_UNDEF;
+                Value name = tandem_str_from_value(key);
+                const char *k = as_str(name)->data;
+                Value bucket = tandem_objmap_get(out, k, 0, 0);
+                if (!is_arr(bucket)) {
+                    bucket = tandem_array_new(4);
+                    tandem_objmap_set(out, k, bucket);
+                }
+                tandem_array_push(bucket, item);
+            }
+            return out;
+        }
         case M_ARR_ISARRAY:
             return is_arr(a0) ? V_TRUE : V_FALSE;
         case M_ARR_OF: {
