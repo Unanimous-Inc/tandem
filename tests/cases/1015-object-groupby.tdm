@@ -1,6 +1,6 @@
 // Object.groupBy: the callback's answer names the bucket, and each bucket keeps
 // the items in the order they arrived. Expected values are node's, and the
-// printed lines are compared against node by 952-object-groupby.
+// printed lines are compared against node by 954-object-groupby.
 
 // ---- the ordinary case: a string key groups the odd and even numbers ----
 const parity = Object.groupBy([1, 2, 3, 4, 5], (n: number): string => (n % 2 === 0 ? "even" : "odd"));

@@ -1,4 +1,4 @@
-//! ref: 952-object-groupby.js
+//! ref: 954-object-groupby.js
 // Object.groupBy: the callback's answer names the bucket, and buckets keep the
 // items in arrival order.
 println(JSON.stringify(Object.groupBy([1, 2, 3, 4, 5], (n: number): string => (n % 2 === 0 ? "even" : "odd"))));
