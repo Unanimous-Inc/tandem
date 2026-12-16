@@ -226,6 +226,15 @@ static bool prop_lookup(const char *name, size_t len, const uint32_t (**ranges)[
     return false;
 }
 
+// `\s` in JavaScript is WhiteSpace -- Unicode's White_Space plus U+FEFF -- and
+// the four line terminators, which is more than ASCII and more than Tandem used
+// to match. The ASCII members are in this table too, so `\s` needs no byte set.
+static const uint32_t js_space_ranges[][2] = {
+    {0x9, 0xD},       {0x20, 0x20},     {0xA0, 0xA0},    {0x1680, 0x1680},
+    {0x2000, 0x200A}, {0x2028, 0x2029}, {0x202F, 0x202F},
+    {0x205F, 0x205F}, {0x3000, 0x3000}, {0xFEFF, 0xFEFF},
+};
+
 // Reads one escape; the backslash has already been consumed. Returns a node
 // for sets and zero-width escapes, or NULL with *lit set for a plain byte.
 static RNode *parse_escape(RParse *rp, bool in_class, int *lit, bool *is_lit) {
@@ -254,21 +263,19 @@ static RNode *parse_escape(RParse *rp, bool in_class, int *lit, bool *is_lit) {
                 if (!w) set_bit(set, i);
             }
             return class_node(set, false);
-        case 's':
-            set_bit(set, ' ');
-            set_bit(set, '\t');
-            set_bit(set, '\n');
-            set_bit(set, '\r');
-            set_bit(set, '\f');
-            set_bit(set, '\v');
-            return class_node(set, false);
-        case 'S':
-            for (int i = 0; i < 256; i++) {
-                if (i != ' ' && i != '\t' && i != '\n' && i != '\r' &&
-                    i != '\f' && i != '\v')
-                    set_bit(set, i);
-            }
-            return class_node(set, false);
+        case 's': {
+            RNode *n = rnode_new(RN_PROPERTY);
+            n->ranges = js_space_ranges;
+            n->nranges = (int)(sizeof js_space_ranges / sizeof js_space_ranges[0]);
+            return n;
+        }
+        case 'S': {
+            RNode *n = rnode_new(RN_PROPERTY);
+            n->ranges = js_space_ranges;
+            n->nranges = (int)(sizeof js_space_ranges / sizeof js_space_ranges[0]);
+            n->neg = true;
+            return n;
+        }
         case 'b':
             if (in_class) {
                 *lit = 8;
@@ -774,7 +781,7 @@ typedef struct {
     size_t len;
     int caps[2 * MAX_CAPS];
     int ncaps;
-    bool icase, dotall, multiline;
+    bool icase, dotall, multiline, unicode;
     int depth;
 } Match;
 
@@ -841,6 +848,14 @@ static uint32_t utf8_decode_at(const unsigned char *s, size_t len, size_t at,
     return cp;
 }
 
+// The code point that a match starting at `pos` sees, or false when `pos` is a
+// stray continuation byte: a property, and a dot under `u`, match characters,
+// so they never match the middle of one.
+static bool char_at(const Match *m, size_t pos, uint32_t *cp, int *nbytes) {
+    *cp = utf8_decode_at(m->s, m->len, pos, nbytes);
+    return !(*nbytes == 1 && (*cp & 0xC0) == 0x80);
+}
+
 static bool range_has(const uint32_t (*ranges)[2], int count, uint32_t cp) {
     int lo = 0, hi = count - 1;
     while (lo <= hi) {
@@ -852,11 +867,13 @@ static bool range_has(const uint32_t (*ranges)[2], int count, uint32_t cp) {
     return false;
 }
 
-// The repeat fast path advances one byte per atom, so a class that carries a
-// property -- and can match a whole code point -- takes the general one.
-static bool simple_atom(const RNode *n) {
-    return n->kind == RN_CHAR || n->kind == RN_ANY ||
-           (n->kind == RN_CLASS && n->nprops == 0);
+// The repeat fast path advances one byte per atom, so an atom that can match a
+// whole code point -- a dot under `u`, or a class that carries a property --
+// takes the general one.
+static bool simple_atom(const Match *m, const RNode *n) {
+    if (n->kind == RN_CHAR) return true;
+    if (n->kind == RN_ANY) return !m->unicode;
+    return n->kind == RN_CLASS && n->nprops == 0;
 }
 
 static bool prop_has(const RProp *p, uint32_t cp, bool icase) {
@@ -880,9 +897,9 @@ static bool class_match_at(const Match *m, RNode *n, size_t pos, int *nbytes) {
     }
     *nbytes = 1;
     if (n->nprops) {
+        uint32_t cp = 0;
         int nb = 0;
-        uint32_t cp = utf8_decode_at(m->s, m->len, pos, &nb);
-        if (nb == 1 && (cp & 0xC0) == 0x80) return false;
+        if (!char_at(m, pos, &cp, &nb)) return false;
         *nbytes = nb; // a negated class matches the whole code point too
         for (int i = 0; i < n->nprops; i++) {
             if (prop_has(&n->props[i], cp, m->icase)) {
@@ -955,7 +972,8 @@ static bool m_repeat_simple(Match *m, RNode *rep, size_t pos, RCont *k,
 
 static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RCont *k,
                      size_t *out) {
-    if (simple_atom(rep->kids[0])) return m_repeat_simple(m, rep, pos, k, out);
+    if (simple_atom(m, rep->kids[0]))
+        return m_repeat_simple(m, rep, pos, k, out);
 
     if (rep->greedy) {
         if (count < rep->max) {
@@ -1041,11 +1059,21 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
             if (pos < m->len && byte_eq(m, n->ch, m->s[pos]))
                 ok = m_resume(m, k, pos + 1, out);
             break;
-        case RN_ANY:
-            if (pos < m->len &&
-                (m->dotall || (m->s[pos] != '\n' && m->s[pos] != '\r')))
-                ok = m_resume(m, k, pos + 1, out);
+        case RN_ANY: {
+            if (pos >= m->len) break;
+            if (!m->unicode) {
+                if (m->dotall || (m->s[pos] != '\n' && m->s[pos] != '\r'))
+                    ok = m_resume(m, k, pos + 1, out);
+                break;
+            }
+            uint32_t cp = 0;
+            int nb = 0;
+            if (!char_at(m, pos, &cp, &nb)) break;
+            bool terminator =
+                cp == '\n' || cp == '\r' || cp == 0x2028 || cp == 0x2029;
+            if (m->dotall || !terminator) ok = m_resume(m, k, pos + (size_t)nb, out);
             break;
+        }
         case RN_CLASS: {
             int nbytes = 1;
             if (pos < m->len && class_match_at(m, n, pos, &nbytes))
@@ -1096,9 +1124,9 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
             break;
         }
         case RN_PROPERTY: {
-            if (pos < m->len) {
-                int nb = 0;
-                uint32_t cp = utf8_decode_at(m->s, m->len, pos, &nb);
+            uint32_t cp = 0;
+            int nb = 0;
+            if (pos < m->len && char_at(m, pos, &cp, &nb)) {
                 bool hit = range_has(n->ranges, n->nranges, cp);
                 if (!hit && m->icase) {
                     if (cp < 128)
@@ -1213,6 +1241,7 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
     m.icase = re->ignore_case;
     m.dotall = re->dotall;
     m.multiline = re->multiline;
+    m.unicode = re->unicode;
 
     bool found = false;
     for (size_t at = start; at <= len; at++) {
