@@ -312,6 +312,28 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
             char *buf = (char *)malloc((size_t)s->len + 1);
             memcpy(buf, s->data, s->len);
             buf[s->len] = 0;
+            // The empty string and a string of nothing but whitespace are
+            // zero, not NaN: `Number("")` is 0 in ECMAScript, and an empty
+            // form field is the case a program meets.
+            const char *p = buf;
+            while (*p && isspace((unsigned char)*p)) p++;
+            if (*p == 0) {
+                free(buf);
+                return from_double(0);
+            }
+            // `0b101` and `0o17` are literals, which strtod does not read for
+            // us the way it reads `0x10`.
+            if (p[0] == '0' && (p[1] == 'b' || p[1] == 'B' || p[1] == 'o' ||
+                                p[1] == 'O')) {
+                int base = (p[1] == 'b' || p[1] == 'B') ? 2 : 8;
+                char *end = NULL;
+                double d = (double)strtoull(p + 2, &end, base);
+                bool empty = end == p + 2;
+                while (end && isspace((unsigned char)*end)) end++;
+                bool ok = !empty && end && *end == 0;
+                free(buf);
+                return from_double(ok ? d : NAN);
+            }
             char *end = NULL;
             double d = strtod(buf, &end);
             while (end && isspace((unsigned char)*end)) end++;
@@ -1052,6 +1074,128 @@ static size_t format_fixed_rounded(long double whole, int digits, char *buf,
     return at;
 }
 
+// printf writes an exponent as at least two digits ("e+04"), the reference
+// writes it as it is ("e+4"), so the padding is dropped after the fact.
+// glibc's printf rounds half to even, and its long-double path cannot see a
+// half at the seventeenth digit, so the rounding these formatters need is done
+// on the exact decimal expansion: `(2.5).toPrecision(1)` is "3" here as it is
+// in the reference, and a value whose expansion ends ...6606 3 keeps ...6606.
+//
+// `digits` holds the value's digits with no point, `len` of them, and `keep` is
+// where it is cut. A carry out of the top grows the integer part by one, which
+// is what turns 9.99 into 10.0.
+static void round_decimal_digits(char *digits, size_t *len, size_t *keep,
+                                 size_t *int_len) {
+    if (*keep >= *len || digits[*keep] < '5') return;
+    size_t i = *keep;
+    for (;;) {
+        if (i == 0) {
+            memmove(digits + 1, digits, *len);
+            digits[0] = '1';
+            (*len)++;
+            (*int_len)++;
+            return;
+        }
+        i--;
+        if (digits[i] != '9') {
+            digits[i]++;
+            return;
+        }
+        digits[i] = '0';
+    }
+}
+
+// `a` is not negative. `frac` digits after the point, rounded from the exact
+// expansion. Returns the length written, or 0 when the buffer is too small.
+static size_t fixed_digits_half_up(double a, int frac, char *out, size_t cap) {
+    char tmp[768];
+    int n = snprintf(tmp, sizeof tmp, "%.*f", frac + 30, a);
+    if (n <= 0 || (size_t)n >= sizeof tmp) return 0;
+    char digits[768];
+    size_t len = 0;
+    size_t int_len = 0;
+    bool seen_point = false;
+    for (int i = 0; i < n; i++) {
+        if (tmp[i] == '.') {
+            seen_point = true;
+            int_len = len;
+            continue;
+        }
+        digits[len++] = tmp[i];
+    }
+    if (!seen_point) int_len = len;
+    size_t keep = int_len + (size_t)frac;
+    round_decimal_digits(digits, &len, &keep, &int_len);
+    size_t need = int_len + (frac > 0 ? (size_t)frac + 1 : 0) + 1;
+    if (need > cap) return 0;
+    size_t at = 0;
+    memcpy(out + at, digits, int_len);
+    at += int_len;
+    if (frac > 0) {
+        out[at++] = '.';
+        memcpy(out + at, digits + int_len, (size_t)frac);
+        at += frac;
+    }
+    out[at] = 0;
+    return at;
+}
+
+// The same rounding for the exponential form: one digit before the point,
+// `digits` after it, and the exponent written as it is ("1.23e+4").
+static size_t exponential_digits_half_up(double a, int digits, char *out,
+                                        size_t cap) {
+    char tmp[768];
+    int n = snprintf(tmp, sizeof tmp, "%.*e", digits + 30, a);
+    if (n <= 0 || (size_t)n >= sizeof tmp) return 0;
+    const char *e = strchr(tmp, 'e');
+    if (!e) return 0;
+    char sig[768];
+    size_t sl = 0;
+    for (const char *p = tmp; p < e; p++) {
+        if (*p != '.') sig[sl++] = *p;
+    }
+    int exp10 = atoi(e + 1);
+    size_t keep = (size_t)digits + 1;
+    size_t int_len = 1;
+    size_t len = sl;
+    round_decimal_digits(sig, &len, &keep, &int_len);
+    if (int_len > 1) {
+        // 9.99 rounded to 10.0: one more in front of the point.
+        exp10++;
+        sl = len;
+        memmove(sig + 1, sig + int_len - 1, sl - (int_len - 1));
+        sl = sl - (int_len - 1) + 1;
+    }
+    if (sl < (size_t)digits + 1) {
+        while (sl < (size_t)digits + 1) sig[sl++] = '0';
+    }
+    size_t at = 0;
+    if ((size_t)digits + 7 > cap) return 0;
+    out[at++] = sig[0];
+    if (digits > 0) {
+        out[at++] = '.';
+        memcpy(out + at, sig + 1, (size_t)digits);
+        at += (size_t)digits;
+    }
+    out[at++] = 'e';
+    int w = snprintf(out + at, cap - at, "%+d", exp10);
+    if (w <= 0) return 0;
+    at += (size_t)w;
+    out[at] = 0;
+    return at;
+}
+
+static size_t compact_exponent(char *buf) {
+    char *e = strchr(buf, 'e');
+    if (!e) return strlen(buf);
+    char *digits = e + 1;
+    if (*digits == '+' || *digits == '-') digits++;
+    char *first = digits;
+    while (*first == '0' && first[1] != 0) first++;
+    if (first != digits) memmove(digits, first, strlen(first) + 1);
+    return strlen(buf);
+}
+
 Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     double d = is_num(self) ? to_double(self)
@@ -1063,15 +1207,29 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (digits < 0) digits = 0;
             if (digits > 100) digits = 100;
             int places = (int)digits;
-            long double scaled = (long double)d * powl(10.0L, (long double)places);
-            long double whole = floorl(scaled);
-            if (scaled - whole == 0.5L) {
-                long double up = d > 0 ? whole + 1.0L : whole;
-                size_t written = format_fixed_rounded(up, places, buf, sizeof buf);
-                if (written) return tandem_str_new(buf, written);
+            // A number at or past 1e21 has no fixed spelling to give, so the
+            // reference hands back its own text, and a zero has no sign to
+            // keep: `(-0).toFixed(1)` is "0.0", not "-0.0".
+            if (fabs(d) >= 1e21) {
+                tandem_format_double(d, buf, sizeof buf);
+                return tandem_str_new(buf, strlen(buf));
             }
-            snprintf(buf, sizeof buf, "%.*f", places, d);
-            return tandem_str_new(buf, strlen(buf));
+            if (d == 0) {
+                snprintf(buf, sizeof buf, "%.*f", places, 0.0);
+                return tandem_str_new(buf, strlen(buf));
+            }
+            char body[768];
+            size_t written = fixed_digits_half_up(fabs(d), places, body,
+                                                  sizeof body);
+            if (!written) {
+                snprintf(buf, sizeof buf, "%.*f", places, d);
+                return tandem_str_new(buf, strlen(buf));
+            }
+            size_t at = 0;
+            if (d < 0) buf[at++] = '-';
+            memcpy(buf + at, body, written);
+            at += written;
+            return tandem_str_new(buf, at);
         }
         case M_NUM_TOSTRING: {
             double radix = argc >= 1 ? arg_number(a0, 10) : 10;
@@ -1101,15 +1259,59 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             double p = argc >= 1 ? arg_number(a0, 6) : 6;
             if (p < 1) p = 1;
             if (p > 100) p = 100;
-            snprintf(buf, sizeof buf, "%.*g", (int)p, d);
-            return tandem_str_new(buf, strlen(buf));
+            int prec = (int)p;
+            // A zero has no sign to print, negative or not: `(-0).toPrecision(2)`
+            // is "0.0", the same rule `toFixed` follows below.
+            if (d == 0) d = 0.0;
+            // The form is decided by the exponent, and both forms keep every
+            // significant digit: `(5).toPrecision(2)` is "5.0", which is the
+            // trailing zero `%g` would have dropped.
+            int exp10 = 0;
+            if (d != 0) {
+                char tmp[64];
+                snprintf(tmp, sizeof tmp, "%.*e", prec - 1, d);
+                const char *e = strchr(tmp, 'e');
+                if (e) exp10 = atoi(e + 1);
+            }
+            char body[768];
+            size_t written;
+            if (d == 0 || (exp10 >= -6 && exp10 < prec)) {
+                int decimals = prec - 1 - exp10;
+                if (decimals < 0) decimals = 0;
+                written = fixed_digits_half_up(fabs(d), decimals, body,
+                                               sizeof body);
+            } else {
+                written = exponential_digits_half_up(fabs(d), prec - 1, body,
+                                                     sizeof body);
+            }
+            if (!written) {
+                snprintf(buf, sizeof buf, "%.*g", prec, d);
+                return tandem_str_new(buf, strlen(buf));
+            }
+            size_t at = 0;
+            if (d < 0) buf[at++] = '-';
+            memcpy(buf + at, body, written);
+            at += written;
+            return tandem_str_new(buf, at);
         }
         case M_NUM_TOEXPONENTIAL: {
             double digits = argc >= 1 ? arg_number(a0, 6) : 6;
             if (digits < 0) digits = 0;
             if (digits > 100) digits = 100;
-            snprintf(buf, sizeof buf, "%.*e", (int)digits, d);
-            return tandem_str_new(buf, strlen(buf));
+            if (d == 0) d = 0.0;
+            char body[768];
+            size_t written = exponential_digits_half_up(fabs(d), (int)digits,
+                                                        body, sizeof body);
+            if (!written) {
+                snprintf(buf, sizeof buf, "%.*e", (int)digits, d);
+                size_t len = compact_exponent(buf);
+                return tandem_str_new(buf, len);
+            }
+            size_t at = 0;
+            if (d < 0) buf[at++] = '-';
+            memcpy(buf + at, body, written);
+            at += written;
+            return tandem_str_new(buf, at);
         }
         default:
             tandem_panic("Type error: unknown number method", 0, 0);
@@ -2106,10 +2308,12 @@ static Value date_native(void *code, int min, int max) {
                               (uint32_t)max);
 }
 
+// A time value is a whole number of milliseconds, so the fraction is dropped
+// here rather than leaking into every timestamp a program prints.
 static double date_now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+    return floor((double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6);
 }
 
 // The slot, read as the number the class stores.
@@ -2874,14 +3078,26 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             bool is_max = id == M_MATH_MAX;
             double best = is_max ? -(double)INFINITY : (double)INFINITY;
             bool any = false;
+            bool pos_zero = false, neg_zero = false;
             for (int i = 0; i < argc && i < 6; i++) {
                 double d = tandem_to_number(a[i], is_max ? "Math.max" : "Math.min",
                                             0, 0);
                 if (d != d) return from_double(NAN);
+                if (d == 0) {
+                    if (signbit(d)) neg_zero = true;
+                    else pos_zero = true;
+                }
                 if (!any || (is_max ? d > best : d < best)) best = d;
                 any = true;
             }
-            return from_double(any ? best : NAN);
+            // With no arguments the identity is the answer, which is what a
+            // fold over an empty array needs. Two zeros that compare equal keep
+            // the sign the reference picks: max prefers +0, min prefers -0.
+            if (best == 0) {
+                if (is_max) return from_double(neg_zero && !pos_zero ? -0.0 : 0.0);
+                return from_double(neg_zero ? -0.0 : 0.0);
+            }
+            return from_double(best);
         }
         case M_MATH_RANDOM:
             return from_double((double)rand() / ((double)RAND_MAX + 1.0));

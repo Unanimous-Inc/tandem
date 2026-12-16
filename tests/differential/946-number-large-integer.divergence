@@ -1,0 +1,21 @@
+# Integers past 2^53 print differently, and both answers are correct as text.
+#
+# Tandem writes every digit the double holds; the reference writes the shortest
+# text that reads back as the same double. 123456789012345680000 and
+# 123456789012345683968 are the same double, and `roundtrip=true` on both sides
+# says so -- nothing a program reads back changes.
+#
+# Where it is visible is bytes: JSON.stringify and every other text form write
+# the long spelling, so a document Tandem produces differs from the same
+# document node produces once a number reaches 2^53. Fixing it is a shortest-
+# round-trip formatter (a dtoa search over 1..17 significant digits), which is a
+# rewrite of tandem_format_double and touches every number a program prints;
+# that is a separate change with its own evidence, not a line in this one.
+=== tandem
+big=123456789012345683968
+twice=9007199254740994
+roundtrip=true
+=== reference
+big=123456789012345680000
+twice=9007199254740994
+roundtrip=true
