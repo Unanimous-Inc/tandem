@@ -1,0 +1,76 @@
+//! stdout: ^refused shapes ok$
+// The loops the bound proof has to refuse. Each one is a shape a program really
+// writes, and each would read the wrong slot -- or the right slot out of an array
+// that no longer exists -- if the proof got looser than it is. So this case is the
+// safety argument: it asserts the answers node gives, which are the answers the
+// checked path produces.
+//
+// Why each is refused, so a future edit that loosens the proof fails here:
+//   * writing the counter in the body breaks "one is added per iteration";
+//   * rebinding the array breaks "this length still describes this array";
+//   * letting the inner body write the array breaks it for the outer loop too,
+//     and the outer fact is what the inner one would inherit from;
+//   * a float index is not the counter, so the slot is not the one proved.
+
+// 1. the counter is written in the body
+const b: number[] = [10, 20, 30, 40];
+let w = 0;
+for (let i = 0; i < b.length; i++) {
+  w += b[i];
+  if (i === 1) i = i + 1;
+}
+assert(w === 70, "10 + 20, then the body skips 30, then 40");
+
+// 2. the array is rebound while the loop walks it
+let xs: number[] = [1, 2, 3, 4];
+let t = 0;
+for (let i = 0; i < xs.length; i++) {
+  t += xs[i];
+  if (i === 1) xs = [7, 8];
+}
+assert(t === 3, "1 + 2, then the shorter array ends the loop before slot 2");
+
+// 3. the inner body writes the array the outer bound came from
+const d: number[] = [5, 6, 7, 8];
+let m = 0;
+for (let i = 0; i < d.length; i++) {
+  for (let j = i + 1; j < d.length; j++) {
+    m += d[j];
+    d[j] = 0;
+  }
+}
+assert(m === 21, "6 + 7 + 8, then 7 + 8 + 0, then 8 + 0 + 0, then nothing");
+assert(d[3] === 0, "the body's writes are what the next pair of loops reads");
+
+// 4. the slot is indexed from a float, not from the counter
+const c: number[] = [1, 2, 3, 4, 5, 6];
+let f = 0;
+for (let i = 0; i < c.length; i++) f += c[(i / 2) | 0];
+assert(f === 12, "1+1+2+2+3+3, the halves truncated");
+
+// 5. the counter escapes into a closure
+let g = 0;
+for (let i = 0; i < c.length; i++) {
+  const h = () => i;
+  g += h();
+}
+assert(g === 15, "every closure sees its own iteration's value: 0+1+2+3+4+5");
+
+// 6. an inner counter that starts below the outer one, so nothing is inherited
+let down = 0;
+for (let i = 0; i < b.length; i++) {
+  for (let j = i - 1; j >= 0; j--) down += b[j];
+}
+assert(down === 100, "0, then 10, then 20+10, then 30+20+10");
+
+// 7. the outer bound is written in the body, so the inner inherits nothing
+const e: number[] = [1, 2, 3];
+let n = 0;
+let lim = e.length;
+for (let i = 0; i < lim; i++) {
+  for (let j = i + 1; j < lim; j++) n += e[j];
+  lim = lim;
+}
+assert(n === 8, "2+3, then 3, then nothing: lim reassigned to itself drops the proof");
+
+println("refused shapes ok");
