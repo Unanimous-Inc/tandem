@@ -803,6 +803,7 @@ enum {
     B_DECODEURI,
     B_DECODEURICOMPONENT,
     B_STRUCTUREDCLONE,
+    B_STRINGRAW,
 };
 
 // The ids themselves live in one file both sides include.
@@ -1077,6 +1078,7 @@ void tandem_format_double(double d, char *buf, size_t cap);
 // builtins, all with the Tandem calling convention
 Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv);
 Value tandem_b_print_mem(Value self, int argc, Value *argv);
+Value tandem_b_stringraw_mem(Value self, int argc, Value *argv);
 Value tandem_b_fromcharcode_mem(Value self, int argc, Value *argv);
 Value tandem_b_fromcodepoint_mem(Value self, int argc, Value *argv);
 Value tandem_b_settimeout_mem(Value self, int argc, Value *argv);

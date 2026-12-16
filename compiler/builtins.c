@@ -173,6 +173,7 @@ const BuiltinInfo BUILTINS[] = {
     {"parseFloat", B_PARSEFLOAT, 1, 1, b_number},
     // Static methods of String and Number, reachable as `String.fromCharCode`
     // and friends. They are ordinary builtin functions once resolved.
+    {"raw", B_STRINGRAW, 1, INT_MAX, b_string},
     {"fromCharCode", B_FROMCHARCODE, 0, INT_MAX, b_string},
     {"fromCodePoint", B_FROMCODEPOINT, 0, INT_MAX, b_string},
     {"isInteger", B_ISINTEGER, 1, 1, b_boolean},
