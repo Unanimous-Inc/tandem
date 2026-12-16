@@ -1,3 +1,6 @@
-//! expect: 'double' is already declared in this scope
+//! expect: 'double' is imported here, but this module already declares it
+// An import and a declaration of one name are one name in this scope. The
+// diagnostic names this file and this line: the clash is here, not in the
+// module that was imported (tests/negative/954 checks both).
 import { double } from "./lib/geometry.tdm";
 const double = 1;

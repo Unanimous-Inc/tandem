@@ -1,0 +1,15 @@
+//! stdout: ^module-local-names-stay-apart ok$
+// Names at a module's top level are that module's. scoped-one and scoped-two
+// each keep a private `menu` and a private `helper`; this file imports `menu`
+// from a third module that exports one. The import has to be the function, and
+// each module's own helper has to stay its own -- a flattened program that let
+// one module's private name win would make this file call a string, which is
+// the failure that reached us from a library's smoke aggregate.
+import { fromOne } from "./lib/scoped-one.tdm";
+import { fromTwo } from "./lib/scoped-two.tdm";
+import { menu } from "./lib/scoped-menu.tdm";
+
+assert(fromOne(1) === "one:1 / one's own menu", fromOne(1));
+assert(fromTwo(2) === "two:2 / two's own menu", fromTwo(2));
+assert(menu(3) === "menu:3", menu(3));
+println("module-local-names-stay-apart ok");

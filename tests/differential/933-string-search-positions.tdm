@@ -1,0 +1,22 @@
+//! ref: 933-string-search-positions.js
+// The position argument of the string search methods, through Tandem and node.
+println("idx1=" + "abcabc".indexOf("a", 1));
+println("idx3=" + "abcabc".indexOf("a", 4));
+println("idxneg=" + "abc".indexOf("a", -2));
+println("idxempty=" + "abc".indexOf("", 5));
+println("last3=" + "abcabc".lastIndexOf("a", 3));
+println("lastneg=" + "abcabc".lastIndexOf("a", -1));
+println("lastend=" + "abcabc".lastIndexOf("a", 10));
+println("lastempty=" + "abc".lastIndexOf("", 1));
+println("lastempty0=" + "abc".lastIndexOf(""));
+println("start1=" + "abc".startsWith("b", 1));
+println("start2=" + "abc".startsWith("b", 2));
+println("startneg=" + "abc".startsWith("a", -1));
+println("startempty=" + "abc".startsWith("", 10));
+println("end2=" + "abc".endsWith("b", 2));
+println("endneg=" + "abc".endsWith("abc", -1));
+println("endempty=" + "abc".endsWith("", 0));
+println("incl1=" + "abc".includes("a", 1));
+println("incl2=" + "abc".includes("c", 2));
+println("inclempty=" + "abc".includes("", 5));
+println("single=" + "aaa".indexOf("aa", 1));

@@ -72,9 +72,9 @@ bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
 The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
 described in [`docs/tooling.md`](docs/tooling.md).
 
-The suite is one `.tdm` program per case, several hundred of them. The total is
-stated once, in MANIFESTO's case for the language, and written there by
-`./tests/tooling.sh --write-case-count`, never by hand; see
+The suite is one `.tdm` program per case, several hundred of them. Nothing stores
+the total: `./tests/tooling.sh --case-count` prints it from the tree, and
+`--check-case-count` holds the documents to the floor they claim; see
 [tests/README.md](tests/README.md).
 
 `-O0` … `-O3` selects the optimisation level (default `-O3`); `--keep` leaves
@@ -913,6 +913,12 @@ const same = await import(name);                   // specifier from a value
   before the importing module's code runs. Imports may form cycles.
 - An imported binding is the exporting module's variable, not a copy: if a
   module increments an exported `let`, every importer sees the new value.
+- A name a module imports and a name it declares are one name in one scope, so
+  `import { area }` beside a `const area` is a compile error, and so is asking
+  two modules for the same name; `as` is how a module keeps both. Names a
+  module declares for itself are not in any other module's scope: two modules
+  may hold the same private name, and an import never resolves to one, so a
+  program that compiles cannot call a name it neither imported nor declared.
 - A module's top-level code may use `await`.
 
 ### Built-ins

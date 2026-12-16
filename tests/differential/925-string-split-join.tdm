@@ -2,6 +2,9 @@
 // A round trip must return the original string, including the awkward inputs:
 // no separator at all, an empty separator, and a leading or trailing separator
 // that has to survive as an empty field.
+//
+// A nullish element is an empty field too, at any depth: this is the join's
+// own conversion, so `String(null)` stays "null" while `[null]` joins to "".
 const parts = "a,b,,c".split(",");
 println("count=" + parts.length);
 println("joined=" + parts.join("|"));
@@ -10,3 +13,20 @@ println("chars=" + "abc".split("").join("-"));
 println("none=" + "abc".split(",").length);
 println("edges=" + ",lead".split(",").length + "," + "trail,".split(",").length);
 println("empty=" + "".split(",").length);
+
+// Nullish elements, the delimiters they sit between, and one level of nesting.
+const nil = null;
+const gone = undefined;
+println("mixed=[" + [1, [2, 3], nil, gone].join(",") + "]");
+println("str-null=[" + String([nil]) + "]");
+println("empty-array=[" + [].join() + "]");
+println("one-null=[" + [nil].join("-") + "]");
+println("two-null=[" + [nil, nil].join("-") + "]");
+println("nested=[" + [[1, 2], [3]].join(";") + "]");
+println("str-nested=[" + String([[1, 2], [3]]) + "]");
+println("deep=[" + [[nil]].join(";") + "]");
+println("gaps=[" + [nil, "a", gone, 1].join("|") + "]");
+println("nested-gaps=[" + [["a", nil], [nil, "b"]].join(";") + "]");
+println("null-string=" + String(nil));
+println("null-concat=" + ("x" + nil));
+println("undefined-string=" + String(gone));

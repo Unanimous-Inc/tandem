@@ -65,6 +65,65 @@ static Value substr(Str *s, long start, long end) {
     return tandem_str_new(s->data + start, (size_t)(end - start));
 }
 
+// ---- replacement-pattern expansion ---------------------------------------
+// A string replacement expands four patterns of its own: $$ is a literal $,
+// $& is the match, $` is the text before it and $' the text after it. There
+// are no capture groups behind a string search, so $1 and friends stay
+// literal, which is also what JavaScript does when the pattern has no groups.
+// The expansion is sized and then written by the same walk, so the two cannot
+// disagree about what counts as a pattern.
+static size_t subs_len(const Str *t, size_t before, size_t after, size_t mlen) {
+    size_t n = 0;
+    for (size_t i = 0; i < t->len; i++) {
+        if (t->data[i] == '$' && i + 1 < t->len) {
+            switch (t->data[i + 1]) {
+                case '$': n += 1; i++; continue;
+                case '&': n += mlen; i++; continue;
+                case '`': n += before; i++; continue;
+                case '\'': n += after; i++; continue;
+                default: break;
+            }
+        }
+        n++;
+    }
+    return n;
+}
+
+static size_t subs_write(char *out, const Str *t, const char *prefix,
+                         size_t before, const char *match, size_t mlen,
+                         size_t after) {
+    size_t w = 0;
+    for (size_t i = 0; i < t->len; i++) {
+        if (t->data[i] == '$' && i + 1 < t->len) {
+            switch (t->data[i + 1]) {
+                case '$':
+                    out[w++] = '$';
+                    i++;
+                    continue;
+                case '&':
+                    memcpy(out + w, match, mlen);
+                    w += mlen;
+                    i++;
+                    continue;
+                case '`':
+                    memcpy(out + w, prefix, before);
+                    w += before;
+                    i++;
+                    continue;
+                case '\'':
+                    memcpy(out + w, match + mlen, after);
+                    w += after;
+                    i++;
+                    continue;
+                default:
+                    break;
+            }
+        }
+        out[w++] = t->data[i];
+    }
+    return w;
+}
+
 // ---- trimming ------------------------------------------------------------
 // JavaScript trims its WhiteSpace and LineTerminator code points. C's isspace()
 // covers the ASCII half only, which left U+00A0 and the Unicode space
@@ -615,20 +674,41 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
             if (n->len == 0) return V_TRUE;
-            if (n->len > s->len) return V_FALSE;
-            long limit = (long)s->len - (long)n->len;
+            double cplen = cp_length(s);
+            if (id == M_STR_ENDS) {
+                // endsWith takes an end position, not a start: the needle has
+                // to finish there, so the search window is [0, end).
+                double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, cplen)
+                                                        : cplen;
+                size_t end =
+                    byte_of_cp(s, (double)clamp_end_index(p, (long)cplen));
+                if (n->len > end) return V_FALSE;
+                return memcmp(s->data + end - n->len, n->data, n->len) == 0
+                           ? V_TRUE
+                           : V_FALSE;
+            }
+            // startsWith and includes take a start position.
+            double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, 0) : 0;
+            size_t from = byte_of_cp(s, (double)clamp_end_index(p, (long)cplen));
+            size_t left = s->len - from;
             if (id == M_STR_STARTS)
-                return memcmp(s->data, n->data, n->len) == 0 ? V_TRUE : V_FALSE;
-            if (id == M_STR_ENDS)
-                return memcmp(s->data + limit, n->data, n->len) == 0 ? V_TRUE
-                                                                     : V_FALSE;
-            return tandem_find_bytes(s->data, s->len, n->data, n->len) ? V_TRUE
-                                                                      : V_FALSE;
+                return (n->len <= left &&
+                        memcmp(s->data + from, n->data, n->len) == 0)
+                           ? V_TRUE
+                           : V_FALSE;
+            return tandem_find_bytes(s->data + from, left, n->data, n->len)
+                       ? V_TRUE
+                       : V_FALSE;
         }
         case M_STR_INDEXOF: {
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
-            const char *hit = tandem_find_bytes(s->data, s->len, n->data, n->len);
+            double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, 0) : 0;
+            long from = clamp_end_index(p, (long)cp_length(s));
+            if (n->len == 0) return from_double((double)from);
+            size_t sb = byte_of_cp(s, (double)from);
+            const char *hit =
+                tandem_find_bytes(s->data + sb, s->len - sb, n->data, n->len);
             if (!hit) return from_double(-1);
             return from_double(cp_of_byte(s, (size_t)(hit - s->data)));
         }
@@ -689,21 +769,20 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Value to = tandem_str_from_value(a1);
             Str *f = as_str(from);
             Str *t = as_str(to);
-            if (f->len == 0 || f->len > s->len) return self;
+            if (f->len > s->len) return self;
             const char *first = tandem_find_bytes(s->data, s->len, f->data, f->len);
-            if (first) {
-                long i = (long)(first - s->data);
-                {
-                    size_t total = (size_t)i + t->len + (size_t)(len - i - (long)f->len);
-                    char *buf = (char *)tandem_alloc(total + 1);
-                    memcpy(buf, s->data, (size_t)i);
-                    memcpy(buf + i, t->data, t->len);
-                    memcpy(buf + i + t->len, s->data + i + f->len,
-                           (size_t)(len - i - (long)f->len));
-                    return tandem_str_new(buf, total);
-                }
-            }
-            return self;
+            if (!first) return self;
+            // An empty search matches at the start, so the replacement is
+            // inserted before the whole subject.
+            size_t at = (size_t)(first - s->data);
+            size_t after = (size_t)len - at - f->len;
+            size_t repl = subs_len(t, at, after, f->len);
+            size_t total = at + repl + after;
+            char *buf = (char *)tandem_alloc(total + 1);
+            memcpy(buf, s->data, at);
+            subs_write(buf + at, t, s->data, at, s->data + at, f->len, after);
+            memcpy(buf + at + repl, s->data + at + f->len, after);
+            return tandem_str_new(buf, total);
         }
         case M_STR_REPEAT: {
             double n = arg_number(a0, 0);
@@ -797,20 +876,28 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_STR_LASTINDEXOF: {
             Value needle = tandem_str_from_value(a0);
             Str *n = as_str(needle);
-            if (n->len > s->len) return from_double(-1);
-            const char *hit = NULL;
-            const char *at = s->data;
-            size_t left = s->len;
-            for (;;) {
-                const char *next = tandem_find_bytes(at, left, n->data, n->len);
-                if (!next) break;
-                hit = next;
-                size_t used = (size_t)(next - s->data) + 1;
-                at = s->data + used;
-                left = s->len - used;
+            double cplen = cp_length(s);
+            double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, cplen) : cplen;
+            long from = clamp_end_index(p, (long)cplen);
+            if (n->len == 0) return from_double((double)from);
+            // A match that starts at code point i ends at i + the needle's
+            // length, so cutting the haystack at min(len, from + needle) keeps
+            // exactly the matches whose start is at or before `from`.
+            long end_cp = from + (long)cp_length(n);
+            if (end_cp > (long)cplen) end_cp = (long)cplen;
+            if (end_cp <= 0) return from_double(-1);
+            size_t endb = byte_of_cp(s, (double)end_cp);
+            size_t at = 0;
+            long best = -1;
+            while (at + n->len <= endb) {
+                const char *hit =
+                    tandem_find_bytes(s->data + at, endb - at, n->data, n->len);
+                if (!hit) break;
+                best = (long)(hit - s->data);
+                at = (size_t)best + 1;
             }
-            if (!hit) return from_double(-1);
-            return from_double(cp_of_byte(s, (size_t)(hit - s->data)));
+            if (best < 0) return from_double(-1);
+            return from_double(cp_of_byte(s, (size_t)best));
         }
         case M_STR_TOSTRING:
             return self;
@@ -830,31 +917,59 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             Value to = tandem_str_from_value(a1);
             Str *f = as_str(from);
             Str *t = as_str(to);
-            if (f->len == 0 || f->len > s->len) return self;
-            size_t count = 0;
-            for (long i = 0; i + (long)f->len <= len;) {
-                if (memcmp(s->data + i, f->data, f->len) == 0) {
-                    count++;
-                    i += (long)f->len;
-                } else {
-                    i++;
+            if (f->len > s->len) return self;
+            size_t slen = (size_t)len;
+            size_t total = 0, i = 0;
+            if (f->len == 0) {
+                // An empty search matches at every code-point boundary,
+                // including the one past the last character.
+                for (;;) {
+                    total += subs_len(t, i, slen - i, 0);
+                    if (i == slen) break;
+                    size_t next = i;
+                    tandem_utf8_next(s->data, slen, &next);
+                    total += next - i;
+                    i = next;
                 }
+            } else {
+                while (i + f->len <= slen) {
+                    if (memcmp(s->data + i, f->data, f->len) == 0) {
+                        total += subs_len(t, i, slen - i - f->len, f->len);
+                        i += f->len;
+                    } else {
+                        total += 1;
+                        i++;
+                    }
+                }
+                total += slen - i;
             }
-            if (count == 0) return self;
-            size_t total = (size_t)len - count * f->len + count * t->len;
             char *buf = (char *)tandem_alloc(total + 1);
-            size_t at = 0;
-            for (long i = 0; i < len;) {
-                if (i + (long)f->len <= len &&
-                    memcmp(s->data + i, f->data, f->len) == 0) {
-                    memcpy(buf + at, t->data, t->len);
-                    at += t->len;
-                    i += (long)f->len;
-                } else {
-                    buf[at++] = s->data[i++];
+            size_t w = 0;
+            i = 0;
+            if (f->len == 0) {
+                for (;;) {
+                    w += subs_write(buf + w, t, s->data, i, s->data + i, 0, slen - i);
+                    if (i == slen) break;
+                    size_t next = i;
+                    tandem_utf8_next(s->data, slen, &next);
+                    memcpy(buf + w, s->data + i, next - i);
+                    w += next - i;
+                    i = next;
                 }
+            } else {
+                while (i + f->len <= slen) {
+                    if (memcmp(s->data + i, f->data, f->len) == 0) {
+                        w += subs_write(buf + w, t, s->data, i, s->data + i, f->len,
+                                        slen - i - f->len);
+                        i += f->len;
+                    } else {
+                        buf[w++] = s->data[i++];
+                    }
+                }
+                memcpy(buf + w, s->data + i, slen - i);
+                w += slen - i;
             }
-            return tandem_str_new(buf, at);
+            return tandem_str_new(buf, w);
         }
         case M_STR_MATCH:
         case M_STR_MATCH_ALL: {
@@ -1164,7 +1279,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             size_t total = 0;
             for (long i = 0; i < len; i++) {
-                Value sv = tandem_str_from_value(arr->data[i]);
+                Value sv = tandem_join_item(arr->data[i]);
                 total += as_str(sv)->len + sep_len;
             }
             char *buf = (char *)tandem_alloc(total + 1);
@@ -1174,7 +1289,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                     memcpy(buf + at, sep, sep_len);
                     at += sep_len;
                 }
-                Value sv = tandem_str_from_value(arr->data[i]);
+                Value sv = tandem_join_item(arr->data[i]);
                 Str *str = as_str(sv);
                 memcpy(buf + at, str->data, str->len);
                 at += str->len;

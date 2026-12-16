@@ -1,0 +1,55 @@
+// A nullish array element is an empty field in a join, at every depth. That is
+// the join's own rule, not the general conversion: `String(null)` is still
+// "null" and `"x" + null` is still "xnull", so the rule cannot live in
+// `tandem_str_from_value` without breaking both. `String(array)` is the join,
+// so it follows the same rule.
+//
+// This matters where a program builds a line of text out of fields, which is
+// what a CSV row is: a missing value used to write the word `null` into the
+// field, and the reader of that file saw four fields where the writer meant
+// three.
+const nil = null;
+const gone = undefined;
+
+// The rule, and the conversion it must not disturb.
+assert(
+  String([nil]) === "",
+  "a null element was not an empty field"
+);
+assert(String([gone]) === "", "an undefined element was not an empty field");
+assert(String(nil) === "null", "String(null) stopped being the word");
+assert(String(gone) === "undefined", "String(undefined) stopped being the word");
+assert("x" + nil === "xnull", "concatenating null stopped writing the word");
+
+// Mixed values, and the delimiters that sit between empty fields.
+assert(
+  [1, [2, 3], nil, gone].join(",") === "1,2,3,,",
+  "a mixed row lost its empty fields"
+);
+assert([nil, "a", gone, 1].join("|") === "|a||1", "an empty field was not left empty");
+assert([].join() === "", "an empty array did not join to nothing");
+assert([nil].join("-") === "", "one empty field gained a delimiter");
+assert([nil, nil].join("-") === "-", "two empty fields did not keep their delimiter");
+assert([nil, nil, nil].join("-") === "--", "three empty fields did not keep their delimiters");
+
+// A nested array is joined by the same rule, and contributes its own text
+// without the delimiters of the join around it.
+assert(
+  [[1, 2], [3]].join(";") === "1,2;3",
+  "a nested array did not join with commas"
+);
+assert(String([[1, 2], [3]]) === "1,2,3", "String(array) disagreed with the flattened join");
+assert([[nil]].join(";") === "", "a null inside a nested array was not empty");
+assert([["a", nil], [nil, "b"]].join(";") === "a,;,b", "a nested empty field lost its place");
+
+// The reason this is a defect: a row built field by field.
+const name = "ada";
+const note = nil;
+const count = 3;
+assert([name, note, count].join(",") === "ada,,3", "a row with a missing field carried a word");
+assert(
+  [name, note, count].join(",").split(",").length === 3,
+  "the row has the wrong number of fields"
+);
+
+println("a nullish element is an empty field in a join");

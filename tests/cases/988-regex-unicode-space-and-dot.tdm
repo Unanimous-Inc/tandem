@@ -1,0 +1,56 @@
+// `\s` is the Unicode whitespace set, and a dot under `u` is a code point.
+//
+// `\s` matched six ASCII bytes, so `\s` missed U+00A0, U+2028, U+FEFF and every
+// other space a real document contains -- and a tokenizer built on it splits
+// text differently from node. A dot under `u` consumed one byte, so `.` could
+// not match an astral character at all and stopped in the middle of any
+// multi-byte one. Every expected value here is node's for the same pattern and
+// input.
+
+// \s is WhiteSpace (Unicode's White_Space plus U+FEFF) and the four line
+// terminators -- with or without `u`, as in JavaScript.
+assert(/\s/.test("\u{00A0}"));
+assert(/\s/.test("\u{1680}"));
+assert(/\s/.test("\u{2000}"));
+assert(/\s/.test("\u{2028}"));
+assert(/\s/.test("\u{2029}"));
+assert(/\s/.test("\u{202F}"));
+assert(/\s/.test("\u{205F}"));
+assert(/\s/.test("\u{3000}"));
+assert(/\s/.test("\u{FEFF}"));
+assert(/\s/.test("\t") && /\s/.test("\n") && /\s/.test("\r"));
+assert(/[\s]/.test("\u{00A0}"));
+
+// Not whitespace in JavaScript: a zero-width space and NEL.
+assert(!/\s/.test("\u{200B}"));
+assert(!/\s/.test("\u{0085}"));
+
+// \S is its complement, and the two agree with a class.
+assert(!/\S/.test("\u{00A0}"));
+assert(!/\S/.test("\u{3000}"));
+assert(/\S/.test("a"));
+assert("a\u{00A0}b".split(/\s/).length === 2);
+assert("a\u{00A0}b".replace(/\s/g, "_") === "a_b");
+assert("a\u{00A0}b".replace(/[\s]/g, "_") === "a_b");
+assert("\u{00A0}".replace(/[^\S]/g, "W") === "W");
+assert("a\u{3000}b".replace(/[\s\S]/g, "x") === "xxx");
+
+// A dot under `u` takes a whole code point, astral ones included.
+assert("😀".match(/./gu).length === 1);
+assert("a😀b".replace(/./gu, "x") === "xxx");
+assert("😀😀".replace(/.{2}/gu, "X") === "X");
+assert("a😀".match(/^.$/u) === null);
+assert("😀".match(/^.$/u)[0] === "😀");
+
+// Under `u` a dot stops at all four line terminators, not just the ASCII two.
+assert(!/./u.test("\u{2028}"));
+assert(!/./u.test("\u{2029}"));
+assert(!/./u.test("\n"));
+assert(/./su.test("\u{2028}"));
+assert("a\nb".match(/./gu).length === 2);
+assert("a\u{2028}b".match(/./gu).length === 2);
+
+// The fast repeat path still matches one byte per atom where nothing changed.
+assert("abc".replace(/./g, "x") === "xxx");
+assert("abc".replace(/\s/g, "_") === "abc");
+assert("a b".replace(/\s+/g, "_") === "a_b");
