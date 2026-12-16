@@ -28,6 +28,15 @@ function-valued `toString` property on a plain object. The rule is:
 - A `toString` that comes back to the value it is converting stops at the
   cycle and prints `[Circular]` instead of looping.
 
+A join is the one place the rule differs, and it differs on purpose: a
+nullish element is an empty field, so `[1, null, 2].join(",")` is `"1,,2"` and
+`String([null])` is `""`, while `String(null)` is still `"null"` and
+`"x" + null` is `"xnull"`. `String(array)` is the join, so it follows the same
+rule, and the rule holds at every depth because a nested array is joined by
+the same path. This is `tandem_join_item` in `runtime/core.c`, deliberately
+separate from `tandem_str_from_value`: putting it in the conversion would
+change what `String(null)` means for everyone.
+
 `print`/`println` are not part of this: they are the inspection printer and
 show the representation, so `println(obj)` displays the object's fields even
 when the object has a `toString`.
