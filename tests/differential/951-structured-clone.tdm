@@ -1,0 +1,43 @@
+//! ref: 951-structured-clone.js
+// `structuredClone` against node, on the shapes the audit named: a cloned Date
+// that still answers as a date, a Map that still answers `get`, a Set that still
+// answers `has`, a class instance (node drops the prototype), a self-referential
+// object, `undefined` in an object and in an array, and the error a function
+// raises. The message of that error is the function's own source text in node,
+// which no runtime can print without keeping source, so the line names the error
+// class and the case asserts the message on the Tandem side.
+const d = new Date(1700000000000);
+const cd: any = structuredClone(d);
+println("date=" + String(cd instanceof Date) + " " + String(cd.getTime()) + " same=" + String((cd as any) === d));
+const m: any = new Map();
+m.set("k", { x: 1 });
+const cm: any = structuredClone(m);
+println("map=" + String(cm instanceof Map) + " get=" + String(cm.get("k").x) + " same=" + String(cm.get("k") === m.get("k")));
+const st: any = new Set();
+st.add(2);
+const cst: any = structuredClone(st);
+println("set=" + String(cst instanceof Set) + " has2=" + String(cst.has(2)));
+class Point {
+  a: number = 1;
+  m(): number { return 7; }
+}
+const p: any = new Point();
+const cp: any = structuredClone(p);
+println("inst a=" + String(cp.a) + " m=" + String(typeof cp.m));
+const cyc: any = { n: "r" };
+cyc.self = cyc;
+const cc: any = structuredClone(cyc);
+println("cycle=" + String(cc.self === cc) + " " + String(cc.self.n));
+const u: any = { a: undefined, b: [1, undefined] };
+const cu: any = structuredClone(u);
+println("undef keys=" + String(Object.keys(cu).length) + " arr=" + String(cu.b.length));
+try {
+  const f: any = (): number => 1;
+  structuredClone({ f: f });
+  println("fn=no throw");
+} catch (e) {
+  println("fn=" + String((e as any).name));
+}
+const deep: any = { list: [{ v: 1 }, { v: 2 }] };
+const cdeep: any = structuredClone(deep);
+println("deep=" + String(cdeep.list.length) + " " + String(cdeep.list[1].v) + " same=" + String(cdeep.list === deep.list));

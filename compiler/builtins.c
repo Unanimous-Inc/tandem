@@ -157,6 +157,7 @@ static Ty *b_boolean(void) { return T_boolean; }
 static Ty *b_number(void) { return T_number; }
 static Ty *b_string(void) { return T_string; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
+static Ty *b_any(void) { return T_unknown; }
 
 const BuiltinInfo BUILTINS[] = {
     // Printing writes the values it is given, so one is required: a call with
@@ -176,6 +177,7 @@ const BuiltinInfo BUILTINS[] = {
     {"fromCodePoint", B_FROMCODEPOINT, 0, INT_MAX, b_string},
     {"isInteger", B_ISINTEGER, 1, 1, b_boolean},
     {"isFinite", B_ISFINITE, 1, 1, b_boolean},
+    {"structuredClone", B_STRUCTUREDCLONE, 1, 1, b_any},
     // Number.isNaN, and the name is reachable only as a static: the global
     // `isNaN` of the reference coerces its argument and this language does not
     // coerce, so there is nothing for it to do that `x !== x` does not.

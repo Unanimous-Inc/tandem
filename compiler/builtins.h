@@ -31,6 +31,7 @@ enum {
     B_ENCODEURICOMPONENT,
     B_DECODEURI,
     B_DECODEURICOMPONENT,
+    B_STRUCTUREDCLONE,
 };
 
 typedef struct {
