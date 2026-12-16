@@ -1,0 +1,12 @@
+// One half of `module-local-names-stay-apart`: this module keeps a private
+// `menu` and a private `helper`, and exports a function that reads its own.
+// Neither name is exported, so neither is visible to an importer.
+const menu = "one's own menu";
+
+fn helper(n: number): string {
+  return "one:" + String(n);
+}
+
+export fn fromOne(n: number): string {
+  return helper(n) + " / " + menu;
+}

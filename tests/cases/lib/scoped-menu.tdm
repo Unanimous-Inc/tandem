@@ -1,0 +1,9 @@
+// The function `module-local-names-stay-apart` imports as `menu`, while
+// scoped-one and scoped-two each hold a private `menu` of their own.
+fn helper(n: number): string {
+  return "menu:" + String(n);
+}
+
+export fn menu(n: number): string {
+  return helper(n);
+}
