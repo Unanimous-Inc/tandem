@@ -1,0 +1,54 @@
+// String.raw: a template's raw text with the substitutions woven in.
+//
+// Tandem has no tagged templates, so the call form is the one that can be
+// written here: the template arrives as an object whose `raw` is the array of
+// literal chunks. Expected values are node's, and the printed lines are
+// compared against node by 951-string-raw.
+
+// ---- one chunk between each substitution ----
+assert(String.raw({ raw: ["a", "b", "c"] }, 1, 2) === "a1b2c");
+assert(String.raw({ raw: ["a", "b"] }, "x") === "axb");
+assert(String.raw({ raw: ["only"] }) === "only");
+assert(String.raw({ raw: [] }) === "");
+
+// ---- the raw text is raw: an escape stays the two characters it is written as
+assert(String.raw({ raw: ["a\\nb"] }) === "a\\nb");
+assert(String.raw({ raw: ["a\\nb"] }).length === 4);
+assert(String.raw({ raw: ["\\u0041"] }) === "\\u0041");
+
+// ---- chunks and substitutions are both stringified ----
+assert(String.raw({ raw: [1, null, true] }, "first", "second") === "1firstnullsecondtrue");
+assert(String.raw({ raw: ["v=", ""] }, 0.5) === "v=0.5");
+// A single chunk has no gap, so its substitution is dropped: the reference does
+// the same, and it is why `v=` above needs a chunk after the value.
+assert(String.raw({ raw: ["v="] }, 0.5) === "v=");
+assert(String.raw({ raw: ["", ""] }, 42) === "42");
+
+// ---- a substitution past the last gap is ignored ----
+assert(String.raw({ raw: ["a"] }, "x", "y") === "a");
+assert(String.raw({ raw: ["a", "b"] }, "x", "y", "z") === "axb");
+
+// ---- a template without a raw array is a throw the caller can catch ----
+let caught = "";
+try {
+  String.raw({});
+} catch (e) {
+  caught = String(e);
+}
+assert(caught === "Error: Type error: String.raw needs a template object whose raw is an array");
+
+// A raw that is present but not an array is the same TypeError: the reference
+// would accept any array-like, and an object without a length is not one.
+caught = "";
+try {
+  String.raw({ raw: "abc" });
+} catch (e) {
+  caught = String(e);
+}
+assert(caught === "Error: Type error: String.raw needs a template object whose raw is an array");
+
+// ---- the program survives both throws ----
+assert(String.raw({ raw: ["still", "here"] }, "-") === "still-here");
+
+println(String.raw({ raw: ["x\\ty", "\\z"] }, 7));
+println("len=" + String.raw({ raw: ["é", "ü"] }, "·").length);

@@ -1,0 +1,10 @@
+//! ref: 951-string-raw.js
+// String.raw in its call form: a template object whose raw is the array of
+// literal chunks, and the substitutions between them.
+println("three=" + String.raw({ raw: ["a", "b", "c"] }, 1, 2));
+println("one=" + String.raw({ raw: ["only"] }));
+println("escape=" + String.raw({ raw: ["a\\nb", "\\u0041"] }));
+println("mixed=" + String.raw({ raw: [1, null, true] }, "first", "second"));
+println("num=" + String.raw({ raw: ["v="] }, 0.5));
+println("extra=" + String.raw({ raw: ["a"] }, "x", "y"));
+println("empty=[" + String.raw({ raw: [] }) + "]");

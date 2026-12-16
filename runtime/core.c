@@ -2974,6 +2974,11 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
+        case B_STRINGRAW:
+            code = (void *)tandem_b_stringraw_mem;
+            flags = FN_BUILTIN | FN_MEM;
+            min_args = 1;
+            break;
         case B_STRUCTUREDCLONE:
             code = (void *)tandem_b_structuredclone;
             min_args = 1;
