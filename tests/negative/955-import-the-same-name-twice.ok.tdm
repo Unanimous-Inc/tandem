@@ -1,0 +1,6 @@
+//! stdout: ^ok$
+// The positive twin: both modules' `menu` imported under different names.
+import { menu } from "./lib/dup-name.tdm";
+import { menu as otherMenu } from "./lib/dup-name-two.tdm";
+
+println("ok");

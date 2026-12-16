@@ -1,0 +1,8 @@
+//! stdout: ^ok$
+// The positive twin: the same shape with the local renamed, so the error above
+// is about the clash and not about importing and declaring in one file.
+import { menu } from "./lib/dup-name.tdm";
+
+const localMenu = "not a function";
+
+println("ok");

@@ -1,0 +1,15 @@
+//! expect: is imported here, but this module already declares it
+//! names: 'menu' is imported here, but this module already declares it
+//! line: 11
+// A module's own declaration and an import of the same name are one name in one
+// scope, so this is an error and not a silent win for either side: if the local
+// won, `menu(2)` would be a call on a string, and the reader has no way to see
+// that from the call site.
+//
+// The diagnostic must name *this* file. It is this module's duplicate; naming
+// the file it imported would send someone looking in a library that is correct.
+import { menu } from "./lib/dup-name.tdm";
+
+const menu = "not a function";
+
+println(menu(2));

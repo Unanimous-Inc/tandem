@@ -913,6 +913,12 @@ const same = await import(name);                   // specifier from a value
   before the importing module's code runs. Imports may form cycles.
 - An imported binding is the exporting module's variable, not a copy: if a
   module increments an exported `let`, every importer sees the new value.
+- A name a module imports and a name it declares are one name in one scope, so
+  `import { area }` beside a `const area` is a compile error, and so is asking
+  two modules for the same name; `as` is how a module keeps both. Names a
+  module declares for itself are not in any other module's scope: two modules
+  may hold the same private name, and an import never resolves to one, so a
+  program that compiles cannot call a name it neither imported nor declared.
 - A module's top-level code may use `await`.
 
 ### Built-ins
