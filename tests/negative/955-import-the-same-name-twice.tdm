@@ -1,0 +1,10 @@
+//! expect: is imported here, but this module already declares it
+//! names: 'menu' is imported here, but this module already declares it
+//! line: 8
+// Two imports that ask for one name are also one name in one scope. Which
+// module's `menu` the call would mean is not something a reader can see, so the
+// second import is refused and `as` is the way to have both.
+import { menu } from "./lib/dup-name.tdm";
+import { menu } from "./lib/dup-name-two.tdm";
+
+println(menu(1));

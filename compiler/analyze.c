@@ -387,13 +387,21 @@ static void add_export(Module *m, const char *name, const char *local,
 
 static void bind_import(Scope *scope, const char *name, Sym *sym, int line, int col) {
     if (scope_lookup_local(scope, name))
-        compile_error(line, col, "'%s' is already declared in this scope", name);
+        compile_error(line, col,
+                      "'%s' is imported here, but this module already declares it: "
+                      "rename one of them",
+                      name);
     Binding binding = {arena_strdup(name), sym};
     strmap_put(&scope->index, name, scope->syms.len);
     vec_push(scope->syms, binding);
 }
 
 static void declare_module(Resolver *R, Module *m) {
+    // Errors raised while a module is being declared name that module's file,
+    // not whichever module happened to be resolved last: a duplicate in this
+    // file is this file's mistake.
+    R->mod = m;
+    g_err_file = m->path;
     Scope *scope = scope_new(R->prog->root, NULL, SCOPE_MODULE);
     scope->module = m;
     m->scope = scope;
@@ -473,6 +481,8 @@ static void declare_module(Resolver *R, Module *m) {
 // between modules: export_sym resolves what it needs on demand, so import
 // cycles are fine.
 static void link_module(Resolver *R, Module *m) {
+    R->mod = m;
+    g_err_file = m->path;
     for (int i = 0; i < m->exports.len; i++) {
         ExportSpec *spec = m->exports.data[i];
         if (spec->wildcard) continue;
