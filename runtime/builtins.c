@@ -42,6 +42,27 @@ static uint64_t split_limit_arg(Value v) {
     return (uint64_t)m;
 }
 
+// Where indexOf/includes start: ToIntegerOrInfinity, then a negative count
+// comes from the end, then clamp to [0, len].
+static long array_search_start(Value v, long len) {
+    double d = arg_number(v, 0);
+    if (d != d) return 0;
+    if (d <= -(double)len) return 0;
+    if (d >= (double)len) return len;
+    long i = (long)d;
+    return i < 0 ? i + len : i;
+}
+
+// SameValueZero: like ===, except that NaN matches NaN. includes uses it;
+// indexOf keeps strict equality, so a NaN is never found there.
+static bool same_value_zero(Value a, Value b) {
+    if (is_num(a) && is_num(b)) {
+        double x = to_double(a), y = to_double(b);
+        if (x != x && y != y) return true;
+    }
+    return tandem_strict_eq(a, b);
+}
+
 // JS substring-style clamping: a negative or NaN index means zero.
 static long clamp_end_index(double d, long len) {
     if (d != d) return 0;
@@ -1298,12 +1319,14 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_str_new(buf, at);
         }
         case M_ARR_INCLUDES: {
-            for (long i = 0; i < len; i++)
-                if (tandem_strict_eq(arr->data[i], a0)) return V_TRUE;
+            long from = argc >= 2 ? array_search_start(a1, len) : 0;
+            for (long i = from; i < len; i++)
+                if (same_value_zero(arr->data[i], a0)) return V_TRUE;
             return V_FALSE;
         }
         case M_ARR_INDEXOF: {
-            for (long i = 0; i < len; i++)
+            long from = argc >= 2 ? array_search_start(a1, len) : 0;
+            for (long i = from; i < len; i++)
                 if (tandem_strict_eq(arr->data[i], a0)) return from_double((double)i);
             return from_double(-1);
         }
@@ -1519,6 +1542,19 @@ static void json_break(char **out, size_t *len, size_t *cap, int indent, int dep
     for (int i = 0; i < indent * depth; i++) json_buf(out, len, cap, " ", 1);
 }
 
+// A value JSON has no form for: `undefined`, a function, a bound method, or a
+// class. JavaScript *skips* such a member in an object and writes `null` for it
+// in an array, because a hole is not a shorter array. Treating either one as a
+// failure of the whole walk -- which is what this did -- makes a config object
+// with one optional field unset stringify to `undefined`, and a request body
+// built from it sends nothing at all.
+static bool json_omitted(Value v) {
+    if (is_imm(v)) return imm_code(v) == 3; // undefined
+    if (!is_ptr(v)) return false;
+    uint32_t tag = ((Obj *)to_ptr(v))->tag;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_CLASS;
+}
+
 static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
                        int indent, int depth) {
     if (is_num(v)) {
@@ -1554,7 +1590,10 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
         for (uint32_t i = 0; i < arr->len; i++) {
             if (i) json_buf(out, len, cap, ",", 1);
             json_break(out, len, cap, indent, depth + 1);
-            json_write(arr->data[i], out, len, cap, ok, indent, depth + 1);
+            if (json_omitted(arr->data[i]))
+                json_buf(out, len, cap, "null", 4);
+            else
+                json_write(arr->data[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
         if (arr->len) json_break(out, len, cap, indent, depth);
@@ -1572,9 +1611,12 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
                                  : NULL;
         uint32_t n = order ? tandem_objmap_order(m, order) : 0;
         json_buf(out, len, cap, "{", 1);
+        bool first = true;
         for (uint32_t j = 0; j < m->len; j++) {
             uint32_t i = j < n ? order[j] : j;
-            if (j) json_buf(out, len, cap, ",", 1);
+            if (json_omitted(m->vals[i])) continue;
+            if (!first) json_buf(out, len, cap, ",", 1);
+            first = false;
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             json_escape_str(out, len, cap, m->keys[i], strlen(m->keys[i]));
@@ -1584,7 +1626,7 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
         }
         free(order);
         if (!*ok) return;
-        if (m->len) json_break(out, len, cap, indent, depth);
+        if (!first) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
     }
@@ -1592,8 +1634,11 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
         Inst *inst = (Inst *)o;
         Class *c = as_class(inst->klass);
         json_buf(out, len, cap, "{", 1);
+        bool first = true;
         for (uint32_t i = 0; i < c->nfields; i++) {
-            if (i) json_buf(out, len, cap, ",", 1);
+            if (json_omitted(inst->fields[i])) continue;
+            if (!first) json_buf(out, len, cap, ",", 1);
+            first = false;
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             json_escape_str(out, len, cap, c->fields[i], strlen(c->fields[i]));
@@ -1601,7 +1646,7 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
             json_write(inst->fields[i], out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
-        if (c->nfields) json_break(out, len, cap, indent, depth);
+        if (!first) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
     }
@@ -2852,6 +2897,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             else if (argc >= 2 && is_num(a1)) indent = (int)to_double(a1);
             if (indent < 0) indent = 0;
             if (indent > 8) indent = 8;
+            // A value with no JSON form is no document: node answers
+            // `undefined` for `JSON.stringify(undefined)` and for a function,
+            // and the declared result already admits it.
+            if (json_omitted(a0)) return V_UNDEF;
             char *buf = NULL;
             size_t len = 0, cap = 0;
             bool ok = true;

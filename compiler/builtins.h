@@ -102,12 +102,12 @@ typedef struct {
 // entry yet, and the call is left to the run time.
 const MethodArity *method_arity(int id);
 
-// Array method ids the code generator special-cases; must match the enum in
-// runtime/tandem.h.
+// Method ids the code generator special-cases; must match runtime/hostmethods.h.
 enum {
     CG_M_ARR_PUSH = 24,
     CG_M_ARR_UNSHIFT = 27,
     CG_M_ARR_FILL = 44,
+    CG_M_MATH_SQRT = 50,
     CG_M_MEM_ALLOC = 99,
     CG_M_MEM_FREE = 100,
     CG_M_MEM_READ = 101,

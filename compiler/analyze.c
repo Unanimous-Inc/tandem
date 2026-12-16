@@ -3390,6 +3390,16 @@ static void check_primitive_member(Ty *ot, const char *prop, int line, int col) 
     compile_error(line, col, "Property '%s' does not exist on %s", prop, ty_name(ot));
 }
 
+static void analyze_member_fn(Analyzer *A, ClassDecl *owner, FnNode *fn) {
+    // A method body reads `this.<field>` at the field's index, and the indices
+    // are assigned at the top of analyze_class. Analyzing a method before its
+    // class -- which a typed reference from another module can do -- used to
+    // read every field at index 0 and emit the body that way: a method whose
+    // sibling read the same field correctly. Analyze the class first.
+    if (owner) analyze_class(A, owner);
+    analyze_fn(A, fn);
+}
+
 static Node *analyze_member(Analyzer *A, Node *e) {
     Node *object = analyze_expr(A, e->as.member.object);
     e->as.member.object = object;
@@ -3447,14 +3457,14 @@ static Node *analyze_member(Analyzer *A, Node *e) {
                                     m.field ? field_ty(m.field) : T_unknown);
                 return e;
             case MEM_METHOD:
-                analyze_fn(A, m.fn);
+                analyze_member_fn(A, m.owner, m.fn);
                 e->as.member.memberKind = is_static ? MK_STATIC_METHOD : MK_METHOD;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
                 e->t = subst_member(ot, m.owner, fn_type(m.fn));
                 return e;
             case MEM_GETTER:
-                analyze_fn(A, m.fn);
+                analyze_member_fn(A, m.owner, m.fn);
                 e->as.member.memberKind = MK_GETTER;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
@@ -3471,7 +3481,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
                     compile_error(e->line, e->col,
                                   "Cannot call abstract method '%s' of class '%s' through super",
                                   prop, m.owner->name);
-                analyze_fn(A, m.fn);
+                analyze_member_fn(A, m.owner, m.fn);
                 e->as.member.memberKind = MK_ABSTRACT;
                 e->as.member.fn = m.fn;
                 e->as.member.owner = m.owner;
@@ -4393,7 +4403,7 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
                 }
                 break;
             case MEM_SETTER:
-                analyze_fn(A, m.fn);
+                analyze_member_fn(A, m.owner, m.fn);
                 target->as.member.memberKind = MK_SETTER;
                 target->as.member.fn = m.fn;
                 target->as.member.owner = m.owner;
