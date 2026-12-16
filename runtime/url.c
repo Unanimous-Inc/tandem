@@ -272,3 +272,150 @@ char *tandem_url_format_value(Value obj) {
     tandem_url_parts_clear(&u);
     return out;
 }
+
+// ---- the ECMAScript URI functions ---------------------------------------
+//
+// `encodeURIComponent` and `encodeURI` are not the escape above. ECMAScript
+// leaves the marks `- _ . ! ~ * ' ( )` bare, which the URL-internal encoder
+// escapes, and `encodeURI` alone keeps the characters that give a URI its
+// structure -- so the two sets are written out here rather than shared. A
+// program compares these against node, not against RFC 3986 alone, and a
+// caller cannot tell a subtly different set from a correct one.
+static bool uri_keeps(unsigned char c, bool component) {
+    if (isalnum(c)) return true;
+    if (strchr("-_.!~*'()", c) != NULL) return true;
+    // `[` and `]` are escaped by both, which is what ECMAScript does even
+    // though RFC 3986 counts them as reserved.
+    return !component && strchr(";/?:@&=+$,#", c) != NULL;
+}
+
+char *tandem_uri_encode(const char *s, bool component) {
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n * 3 + 1);
+    if (!out) abort();
+    static const char hex[] = "0123456789ABCDEF";
+    size_t at = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (uri_keeps(c, component)) {
+            out[at++] = (char)c;
+            continue;
+        }
+        out[at++] = '%';
+        out[at++] = hex[c >> 4];
+        out[at++] = hex[c & 15];
+    }
+    out[at] = '\0';
+    return out;
+}
+
+// The octet an escape stands for, or -1 when this is not a `%XX` with two hex
+// digits. `len` receives the escape's width so the caller can step over it.
+static int uri_escaped_octet(const char *s, size_t n, size_t i, size_t *len) {
+    if (s[i] != '%' || i + 2 >= n) return -1;
+    unsigned char h = (unsigned char)s[i + 1];
+    unsigned char l = (unsigned char)s[i + 2];
+    if (!isxdigit(h) || !isxdigit(l)) return -1;
+    char text[3] = {s[i + 1], s[i + 2], 0};
+    *len = 3;
+    return (int)strtol(text, NULL, 16);
+}
+
+// How many octets the lead of a multi-byte sequence claims, or 0 when it
+// cannot start one: the bounds reject overlong forms, surrogates and anything
+// past U+10FFFF, which is what ECMAScript's decoders report as malformed.
+static int uri_utf8_lead(unsigned char c, unsigned char *lo, unsigned char *hi) {
+    *lo = 0x80;
+    *hi = 0xBF;
+    if (c < 0x80) return 1;
+    if (c >= 0xC2 && c <= 0xDF) return 2;
+    if (c == 0xE0) {
+        *lo = 0xA0;
+        return 3;
+    }
+    if (c >= 0xE1 && c <= 0xEC) return 3;
+    if (c == 0xED) {
+        *hi = 0x9F;
+        return 3;
+    }
+    if (c >= 0xEE && c <= 0xEF) return 3;
+    if (c == 0xF0) {
+        *lo = 0x90;
+        return 4;
+    }
+    if (c >= 0xF1 && c <= 0xF3) return 4;
+    if (c == 0xF4) {
+        *hi = 0x8F;
+        return 4;
+    }
+    return 0;
+}
+
+static void uri_malformed(void) {
+    tandem_throw(tandem_error_new("URIError: URI malformed"));
+}
+
+// Decodes a run of escapes. `component` is decodeURIComponent, which decodes
+// every escape; decodeURI keeps the escapes of the characters that give a URI
+// its structure, exactly as they were written, so the URI still means what it
+// meant. A malformed escape, or escaped bytes that are not one UTF-8 sequence,
+// throws URIError and returns NULL: the caller has to return at once.
+//
+// `len` receives the decoded length, because `%00` is a legal escape and the
+// text it decodes to has a NUL in the middle.
+char *tandem_uri_decode(const char *s, bool component, size_t *len) {
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n + 1);
+    if (!out) abort();
+    size_t at = 0;
+    size_t i = 0;
+    while (i < n) {
+        if (s[i] != '%') {
+            out[at++] = s[i++];
+            continue;
+        }
+        size_t start = i;
+        size_t len = 0;
+        int lead = uri_escaped_octet(s, n, i, &len);
+        if (lead < 0) {
+            free(out);
+            uri_malformed();
+            return NULL;
+        }
+        unsigned char lo, hi;
+        int count = uri_utf8_lead((unsigned char)lead, &lo, &hi);
+        if (count == 0) {
+            free(out);
+            uri_malformed();
+            return NULL;
+        }
+        unsigned char bytes[4];
+        bytes[0] = (unsigned char)lead;
+        i += len;
+        for (int k = 1; k < count; k++) {
+            size_t clen = 0;
+            int c = uri_escaped_octet(s, n, i, &clen);
+            if (c < 0 || (unsigned char)c < lo || (unsigned char)c > hi) {
+                free(out);
+                uri_malformed();
+                return NULL;
+            }
+            bytes[k] = (unsigned char)c;
+            i += clen;
+            lo = 0x80;
+            hi = 0xBF;
+        }
+        if (!component && count == 1 && strchr(";/?:@&=+$,#", lead) != NULL) {
+            // decodeURI leaves the separators escaped, with their own hex
+            // digits, so `%2C` stays `%2C` and `%3f` stays `%3f`.
+            memcpy(out + at, s + start, i - start);
+            at += i - start;
+            continue;
+        }
+        memcpy(out + at, bytes, (size_t)count);
+        at += (size_t)count;
+    }
+    out[at] = '\0';
+    *len = at;
+    return out;
+}
