@@ -14,8 +14,14 @@
 # Method, in full, in benchmarks/README-bench.md. In short:
 #   * every workload is a separate process, sized by argv, so all three
 #     languages run the same input;
-#   * cold = the first run of that binary after the build;
-#     warm = one discarded run, then --reps measured runs;
+#   * the languages are interleaved: each round runs tandem, C and Python back
+#     to back, and the round is repeated --reps times. Three numbers in a row
+#     are therefore measured under the same contention, which is the only way a
+#     ratio survives a shared machine. Each run's CPU time is read beside its
+#     wall time and the share (cpu/wall) is printed with the row: a share well
+#     below 1 says the row measured the queue as much as the code;
+#   * cold = the first run of that binary after the build, one per language;
+#     warm = one discarded round, then --reps measured rounds;
 #   * the headline number is the minimum of the measured runs (least
 #     interference from the rest of the box); the mean and median are printed
 #     beside it so the spread is visible;
@@ -172,7 +178,7 @@ for name in $workloads; do
 done
 [ "$bad" = 0 ] || exit 1
 
-echo "name,size,lang,cold_ms,min_ms,median_ms,mean_ms,reps,load_before,load_after,run" >"$csv"
+echo "name,size,lang,cold_ms,min_ms,median_ms,mean_ms,reps,load_before,load_after,cpu_share,run" >"$csv"
 
 for name in $workloads; do
     if [ -n "$only" ]; then
@@ -194,77 +200,69 @@ for name in $workloads; do
         args=""
         [ "$spec" = "default" ] || args=$spec
 
-        results_tdm="" results_c="" results_py=""
-        line_tdm="" line_c="" line_py=""
-        results_cpush="" line_cpush=""
-
         langs="tdm c py"
         [ -f "$here/$name-push.c" ] && langs="tdm c cpush py"
-        for lang in $langs; do
-            case $lang in
-                tdm)   label_lang=tandem ;;
-                c)     label_lang=c ;;
-                cpush) label_lang=c-push ;;
-                py)    label_lang=python ;;
-            esac
-            case $label_lang in
-                tandem) bin=$work/$name-tdm ;;
-                c)      bin=$work/$name-c ;;
-                c-push) bin=$work/$name-cpush ;;
-                python) bin="$py $here/$name.py" ;;
-            esac
 
-            load_before=$(awk '{print $1}' /proc/loadavg)
-            # cold: the first run of this binary in this session
-            if [ "$label_lang" = python ]; then
-                out=$(run_bin $bin $args 2>"$work/err")
-            else
-                out=$(run_bin "$bin" $args 2>"$work/err")
-            fi
-            rc=$?
-            if [ $rc -ne 0 ]; then
-                echo "$name $spec $label_lang: run failed (exit $rc)" >&2
-                sed -n '1,5p' "$work/err" >&2
-                bad=1
-                continue
-            fi
-            cold=$(printf '%s\n' "$out" | parse_elapsed)
-            line=$(printf '%s\n' "$out" | parse_result)
+        unset cold_of min_of mean_of median_of share_of line_of
+        declare -A cold_of min_of mean_of median_of share_of line_of
 
-            # warm: one discarded run, then $reps measured
-            if [ "$label_lang" = python ]; then
-                run_bin $bin $args >/dev/null 2>&1
-            else
-                run_bin "$bin" $args >/dev/null 2>&1
-            fi
-            : >"$work/rep"
-            for _ in $(seq "$reps"); do
-                if [ "$label_lang" = python ]; then
-                    v=$(run_bin $bin $args 2>/dev/null | parse_elapsed)
-                else
-                    v=$(run_bin "$bin" $args 2>/dev/null | parse_elapsed)
+        lang_label() {
+            case $1 in
+                tdm) echo tandem ;; c) echo c ;; cpush) echo c-push ;; py) echo python ;;
+            esac
+        }
+        invoke() { # invoke <lang> <stdout> <stderr>
+            case $1 in
+                py)    timeout "$timeout_s" "$py" "$here/$name.py" $args >"$2" 2>"$3" ;;
+                tdm)   timeout "$timeout_s" "$work/$name-tdm" $args >"$2" 2>"$3" ;;
+                c)     timeout "$timeout_s" "$work/$name-c" $args >"$2" 2>"$3" ;;
+                cpush) timeout "$timeout_s" "$work/$name-cpush" $args >"$2" 2>"$3" ;;
+            esac
+        }
+
+        load_before=$(awk '{print $1}' /proc/loadavg)
+        rm -f "$work"/rep.*
+        # Round 0 is the cold run of each binary, round 1 is discarded as warm,
+        # rounds 2..reps+1 are measured. Every language runs inside every round,
+        # seconds apart, so the numbers in a row were taken under the same
+        # contention -- which is the only way a ratio on a shared box means
+        # anything. TIMEFORMAT gives each run's CPU time beside its wall time.
+        for round in $(seq 0 $((reps + 1))); do
+            for lang in $langs; do
+                label_lang=$(lang_label "$lang")
+                TIMEFORMAT='%R %U %S'
+                { time invoke "$lang" "$work/out" "$work/err"; } 2>"$work/time"
+                rc=$?
+                if [ $rc -ne 0 ]; then
+                    echo "$name $spec $label_lang: run failed (exit $rc)" >&2
+                    sed -n '1,5p' "$work/err" >&2
+                    bad=1
+                    break 2
                 fi
-                [ -n "$v" ] && printf '%s\n' "$v" >>"$work/rep"
+                wall=$(sed -n 's/^elapsed: \([0-9][0-9.]*\) ms$/\1/p' "$work/out" | tail -n 1)
+                line=$(grep -v '^elapsed:' "$work/out")
+                read -r real user sys <"$work/time"
+                if [ "$round" -eq 0 ]; then
+                    cold_of[$lang]=${wall:-0}
+                    line_of[$lang]=$line
+                elif [ "$round" -ge 2 ]; then
+                    share=$(awk -v u="$user" -v s="$sys" -v r="$real" 'BEGIN { if (r + 0 > 0) printf "%.2f", (u + s) / r; else print "-" }')
+                    [ -n "$wall" ] && printf '%s %s\n' "$wall" "$share" >>"$work/rep.$lang"
+                    # The correctness gate does not weaken: a row whose three
+                    # implementations disagree is still a hard failure, and so is
+                    # a program that answers differently from round to round.
+                    if [ "${line_of[$lang]:-}" != "$line" ]; then
+                        echo "$name $spec $label_lang: result line changed between rounds" >&2
+                        printf '  first: %s\n  now:   %s\n' "${line_of[$lang]:-}" "$line" >&2
+                        bad=1
+                    fi
+                fi
             done
-            sort -n "$work/rep" -o "$work/rep-sorted"
-            min=$(head -n 1 "$work/rep-sorted")
-            mean=$(awk '{s+=$1} END {if (NR) printf "%.3f", s/NR}' "$work/rep")
-            median=$(awk '{a[NR]=$1} END {if (NR) printf "%.3f", (NR % 2) ? a[(NR+1)/2] : (a[NR/2]+a[NR/2+1])/2}' "$work/rep-sorted")
-            load_after=$(awk '{print $1}' /proc/loadavg)
-            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$name" "$label" \
-                "$label_lang" "$cold" "$min" "$median" "$mean" "$reps" \
-                "$load_before" "$load_after" "$stamp" >>"$csv"
-
-            case $label_lang in
-                tandem) results_tdm=$min line_tdm=$line ;;
-                c) results_c=$min line_c=$line ;;
-                c-push) results_cpush=$min line_cpush=$line ;;
-                python) results_py=$min line_py=$line ;;
-            esac
         done
-        IFS='|'
 
-        if [ -n "${line_cpush:-}" ] && [ "$line_cpush" != "$line_tdm" ]; then
+        line_tdm=${line_of[tdm]:-} line_c=${line_of[c]:-} line_py=${line_of[py]:-}
+        line_cpush=${line_of[cpush]:-}
+        if [ -n "$line_cpush" ] && [ "$line_cpush" != "$line_tdm" ]; then
             echo "$name $spec: c-push result line differs from tandem" >&2
             printf '  tandem: %s\n  c-push: %s\n' "$line_tdm" "$line_cpush" >&2
             bad=1
@@ -274,6 +272,25 @@ for name in $workloads; do
             printf '  tandem: %s\n  c:      %s\n  python: %s\n' "$line_tdm" "$line_c" "$line_py" >&2
             bad=1
         fi
+
+        for lang in $langs; do
+            label_lang=$(lang_label "$lang")
+            sort -n "$work/rep.$lang" -o "$work/rep.$lang.sorted" 2>/dev/null
+            min=$(awk 'NR == 1 { print $1 }' "$work/rep.$lang.sorted" 2>/dev/null)
+            share=$(awk 'NR == 1 { print $2 }' "$work/rep.$lang.sorted" 2>/dev/null)
+            mean=$(awk '{s+=$1} END {if (NR) printf "%.3f", s/NR}' "$work/rep.$lang" 2>/dev/null)
+            median=$(awk '{a[NR]=$1} END {if (NR) printf "%.3f", (NR % 2) ? a[(NR+1)/2] : (a[NR/2]+a[NR/2+1])/2}' "$work/rep.$lang.sorted" 2>/dev/null)
+            load_after=$(awk '{print $1}' /proc/loadavg)
+            printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$name" "$label" \
+                "$label_lang" "${cold_of[$lang]:-}" "${min:--}" "${median:--}" "${mean:--}" \
+                "$reps" "$load_before" "$load_after" "${share:--}" "$stamp" >>"$csv"
+            case $label_lang in
+                tandem) results_tdm=$min ;;
+                c) results_c=$min ;;
+                c-push) results_cpush=$min ;;
+                python) results_py=$min ;;
+            esac
+        done
         printf '%-22s %-10s %s\n' "$name" "$label" "$line_c"
     done
     IFS=$old_ifs
@@ -290,10 +307,11 @@ md=$results/$stamp.md
     echo "$toolchain"
     echo
     echo "Paste this line with the table. A row without a compiler version is not a row."
-    echo "| workload | size | tandem ms | C ms | C push ms | Python ms | tandem/C | tandem/C push | tandem/Python | C/Python |"
-    echo "|---|---|---|---|---|---|---|---|---|---|"
+    echo "| workload | size | tandem ms | C ms | C push ms | Python ms | tandem/C | tandem/C push | tandem/Python | C/Python | CPU share t/c/cp/py |"
+    echo "|---|---|---|---|---|---|---|---|---|---|---|"
     awk -F, '
          function ratio(a, b) { if (a == "" || b == "" || b + 0 == 0) return "-"; return sprintf("%.2fx", a / b) }
+         function dash(v) { return (v == "") ? "-" : v }
          function num(v) {
              if (v == "") return "-";
              if (v + 0 >= 1000) return sprintf("%.2f s", v / 1000);
@@ -302,18 +320,19 @@ md=$results/$stamp.md
          }
          NR > 1 {
              key = $1 SUBSEP $2;
-             if ($3 == "tandem") t[key] = $5;
-             else if ($3 == "c") c[key] = $5;
-             else if ($3 == "c-push") cp[key] = $5;
-             else if ($3 == "python") p[key] = $5;
+             if ($3 == "tandem") { t[key] = $5; ts[key] = $11 }
+             else if ($3 == "c") { c[key] = $5; cs[key] = $11 }
+             else if ($3 == "c-push") { cp[key] = $5; cps[key] = $11 }
+             else if ($3 == "python") { p[key] = $5; ps[key] = $11 }
              order[key] = $1 "|" $2;
          }
          END {
              for (k in order) {
                  split(order[k], f, "|");
-                 printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", f[1], f[2],
+                 printf "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s/%s/%s/%s |\n", f[1], f[2],
                      num(t[k]), num(c[k]), num(cp[k]), num(p[k]), ratio(t[k], c[k]),
-                     ratio(t[k], cp[k]), ratio(t[k], p[k]), ratio(c[k], p[k]);
+                     ratio(t[k], cp[k]), ratio(t[k], p[k]), ratio(c[k], p[k]),
+                     dash(ts[k]), dash(cs[k]), dash(cps[k]), dash(ps[k]);
              }
          }' "$csv"
 } >"$md"
