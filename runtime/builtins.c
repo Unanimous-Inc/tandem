@@ -447,6 +447,19 @@ Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
     return from_double(v);
 }
 
+// The error a code point that is not one raises: the value spelled the way the
+// reference spells it, thrown so a caller can catch it.
+static void code_point_error(double d) {
+    char num[64];
+    if (d != d) snprintf(num, sizeof num, "NaN");
+    else if (d == (double)INFINITY) snprintf(num, sizeof num, "Infinity");
+    else if (d == -(double)INFINITY) snprintf(num, sizeof num, "-Infinity");
+    else tandem_format_double(d, num, sizeof num);
+    char why[128];
+    snprintf(why, sizeof why, "RangeError: Invalid code point %s", num);
+    tandem_throw(tandem_error_new(why));
+}
+
 // The code units of String.fromCharCode, or the code points of
 // String.fromCodePoint, encoded as one UTF-8 string.
 static Value code_units_string(int argc, Value *args, bool points) {
@@ -456,19 +469,26 @@ static Value code_units_string(int argc, Value *args, bool points) {
         double d = tandem_to_number(args[i], points ? "String.fromCodePoint"
                                                    : "String.fromCharCode",
                                     0, 0);
-        if (d != d) continue;
-        long cp = (long)d;
+        long cp;
         if (!points) {
-            cp &= 0xFFFF;
-        } else if (cp < 0 || cp > 0x10FFFF) {
+            // ToUint16: truncate toward zero, wrap into sixteen bits, and make
+            // a value that is not finite zero -- `String.fromCharCode(NaN)` is
+            // U+0000 in the reference, not nothing.
+            cp = isfinite(d) ? ((long)d & 0xFFFF) : 0;
+        } else if (d != d || d != floor(d)) {
+            // A value that is not a whole number is not a code point, and the
+            // reference refuses it rather than truncating: `fromCodePoint(1.5)`
+            // is an error, not the character for 1.
+            code_point_error(d);
+            free(out);
+            return V_UNDEF;
+        } else if ((cp = (long)d) < 0 || cp > 0x10FFFF) {
             // A code point the string cannot hold is a thrown error, not a
             // fatal one: a program that validates a computed value has to be
             // able to catch it, which is what `JSON.parse` does with its own
             // SyntaxError. The message carries the name as a prefix, the way
             // every runtime-thrown error here does.
-            char why[128];
-            snprintf(why, sizeof why, "RangeError: Invalid code point %ld", cp);
-            tandem_throw(tandem_error_new(why));
+            code_point_error(d);
             free(out);
             return V_UNDEF;
         }
