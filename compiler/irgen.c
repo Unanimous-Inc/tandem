@@ -51,7 +51,7 @@ typedef struct {
     int rep;
 } Val;
 
-enum { ST_ALLOCA, ST_CELL, ST_GLOBAL };
+enum { ST_ALLOCA, ST_CELL, ST_GLOBAL, ST_VALUE };
 
 // One try/finally being emitted. Exits inside the try record why they are
 // leaving in `reason` (0 normal, 2 return, 3 break, 4 continue) and jump to
@@ -69,8 +69,9 @@ typedef struct {
 
 typedef struct {
     int kind;
-    char *ptr; // alloca holding the value, or the holder of a boxed cell
-    int ty;    // representation of the value in an alloca
+    char *ptr; // alloca holding the value, the holder of a boxed cell, or the
+               // SSA register itself for ST_VALUE
+    int ty;    // representation of the value
 } Storage;
 
 typedef struct {
@@ -489,6 +490,17 @@ static void declare_storage(IRGen *g, FnEmitter *f, Sym *sym) {
         st->kind = ST_CELL;
         st->ptr = holder;
         st->ty = REP_I64;
+    } else if (sym->ty && sym->ty->k == TY_NUMBER && sym->isConst &&
+               sym->scope && sym->scope->kind == SCOPE_BLOCK) {
+        // A number that is written once, so it can live in a register for its
+        // whole life instead of a stack slot every read has to reload. That is
+        // safe for the collector by construction: a double holds no heap
+        // reference, so a register-resident double cannot hide a root from the
+        // C-stack scan the way a pointer in a register could. The slot comes
+        // from the declaration's store, which is the only write there is.
+        st->kind = ST_VALUE;
+        st->ty = REP_DOUBLE;
+        st->ptr = NULL;
     } else {
         st->kind = ST_ALLOCA;
         st->ty = sym->ty && sym->ty->k == TY_NUMBER ? REP_DOUBLE : REP_I64;
@@ -752,6 +764,10 @@ static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
         declare_storage(g, f, sym);
         st = (Storage *)imap_get(&f->storages, sym->id);
     }
+    if (st->kind == ST_VALUE) {
+        Val out = {st->ptr, st->ty};
+        return out;
+    }
     if (st->kind == ST_ALLOCA) {
         char *v = tmp(f);
         emit(f, "%s = load %s, ptr %s, align 8", v,
@@ -807,6 +823,12 @@ static void store_sym(IRGen *g, FnEmitter *f, Sym *sym, Val value, int line, int
     if (!st) {
         declare_storage(g, f, sym);
         st = (Storage *)imap_get(&f->storages, sym->id);
+    }
+    if (st->kind == ST_VALUE) {
+        // A `const` number local's only write is its declaration, so the value
+        // simply becomes this symbol's register for the rest of the function.
+        st->ptr = unbox(g, f, value, sym->ty, line, col);
+        return;
     }
     if (st->kind == ST_ALLOCA) {
         char *v = st->ty == REP_DOUBLE ? unbox(g, f, value, sym->ty, line, col)
@@ -1049,6 +1071,20 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
             st->ty = REP_I64;
             imap_put(&f->storages, sym->id, st);
         }
+    }
+
+    // A parameter's slot is written by the calling convention before any body
+    // code runs, so it keeps a stack slot: only a local whose single write is a
+    // declaration statement can live in a register instead.
+    for (int i = 0; i < fn->params.len; i++) {
+        Sym *ps = fn->params.data[i]->sym;
+        if (!ps || ps->captured || ps->needsGlobal) continue;
+        Storage *pst = (Storage *)arena_alloc(sizeof(Storage));
+        pst->kind = ST_ALLOCA;
+        pst->ty = ps->ty && ps->ty->k == TY_NUMBER ? REP_DOUBLE : REP_I64;
+        pst->ptr = alloca_(f, pst->ty == REP_DOUBLE ? "double" : "i64",
+                           str_fmt("v%d", ps->id));
+        imap_put(&f->storages, ps->id, pst);
     }
 
     bind_params(g, f, fn);
