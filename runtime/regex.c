@@ -888,6 +888,24 @@ static bool simple_atom(const Match *m, const RNode *n) {
     return n->kind == RN_CLASS && n->nprops == 0;
 }
 
+// JavaScript's line terminators are LF, CR, U+2028 and U+2029; `^` and `$` count
+// every one of them under `m`, not just the two ASCII bytes.
+static bool terminator_ends_at(const Match *m, size_t pos) {
+    if (pos == 0) return false;
+    unsigned char c = m->s[pos - 1];
+    if (c == '\n' || c == '\r') return true;
+    return pos >= 3 && m->s[pos - 3] == 0xE2 && m->s[pos - 2] == 0x80 &&
+           (c == 0xA8 || c == 0xA9);
+}
+
+static bool terminator_starts_at(const Match *m, size_t pos) {
+    if (pos >= m->len) return false;
+    unsigned char c = m->s[pos];
+    if (c == '\n' || c == '\r') return true;
+    return pos + 2 < m->len && c == 0xE2 && m->s[pos + 1] == 0x80 &&
+           (m->s[pos + 2] == 0xA8 || m->s[pos + 2] == 0xA9);
+}
+
 static bool prop_has(const RProp *p, uint32_t cp, bool icase) {
     bool hit = range_has(p->ranges, p->nranges, cp);
     if (!hit && icase && cp < 128)
@@ -1098,14 +1116,11 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
             ok = m_group(m, n, pos, k, out);
             break;
         case RN_BOL:
-            if (pos == 0 || (m->multiline && (m->s[pos - 1] == '\n' ||
-                                             m->s[pos - 1] == '\r')))
+            if (pos == 0 || (m->multiline && terminator_ends_at(m, pos)))
                 ok = m_resume(m, k, pos, out);
             break;
         case RN_EOL:
-            if (pos == m->len ||
-                (m->multiline &&
-                 (m->s[pos] == '\n' || m->s[pos] == '\r')))
+            if (pos == m->len || (m->multiline && terminator_starts_at(m, pos)))
                 ok = m_resume(m, k, pos, out);
             break;
         case RN_WORDB: {
@@ -1315,7 +1330,16 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
     re->h.tag = T_REGEX;
     re->h.size = sizeof(Regex);
     re->source = pattern;
-    re->flags = flags;
+    // JavaScript reports flags in its own order, not the order they were written.
+    char canonical[8];
+    int nc = 0;
+    if (g) canonical[nc++] = 'g';
+    if (i) canonical[nc++] = 'i';
+    if (m) canonical[nc++] = 'm';
+    if (s) canonical[nc++] = 's';
+    if (u) canonical[nc++] = 'u';
+    if (y) canonical[nc++] = 'y';
+    re->flags = tandem_str_new(canonical, (size_t)nc);
     re->global = g;
     re->ignore_case = i;
     re->multiline = m;

@@ -1,0 +1,44 @@
+// `^` and `$` count all four line terminators, and flags come back in order.
+//
+// Under `m`, JavaScript breaks a line at U+2028 and U+2029 as well as at LF and
+// CR, so `^` matched nothing after a paragraph separator in Tandem and every
+// line-anchored rewrite skipped the rest of such a document. And `flags`
+// reported the letters in the order they were written rather than
+// JavaScript's canonical order, so `String(re)` differed from node's.
+// Every expected value here is node's for the same pattern and input.
+
+// ^ and $ break at both separators under m.
+assert(/^b/m.test("a\u{2028}b"));
+assert(/a$/m.test("a\u{2028}b"));
+assert(/^b/m.test("a\u{2029}b"));
+assert(/a$/m.test("a\u{2029}b"));
+assert("a\u{2028}b".replace(/^/gm, "|") === "|a\u{2028}|b");
+assert("a\u{2028}b".replace(/$/gm, "|") === "a|\u{2028}b|");
+assert("a\u{2029}b".replace(/^/gm, "|") === "|a\u{2029}|b");
+
+// The ASCII terminators behave as they did.
+assert("a\nb".replace(/^/gm, "|") === "|a\n|b");
+assert("a\rb".replace(/^/gm, "|") === "|a\r|b");
+assert("a\nb".replace(/$/gm, "|") === "a|\nb|");
+
+// Without m, ^ and $ stay at the ends of the string.
+assert(!/^b/.test("a\u{2028}b"));
+assert(!/a$/.test("a\u{2028}b"));
+assert(/^a/.test("a\u{2028}b"));
+assert(/b$/.test("a\u{2028}b"));
+
+// Lines between separators are matched whole.
+assert("x\u{2028}y\u{2028}z".split(/^/m).length === 3);
+assert("x\u{2028}y\u{2028}z".replace(/^./gm, "_") === "_\u{2028}_\u{2028}_");
+
+// flags come back in JavaScript's order, whatever order they were written in.
+assert(/x/myig.flags === "gimy");
+assert(/x/ig.flags === "gi");
+assert(/x/gimsuy.flags === "gimsuy");
+assert(/x/usmig.flags === "gimsu");
+assert(/x/.flags === "");
+assert(/x/g.flags === "g");
+
+// The flag letters that are not set never appear, and toString round-trips.
+assert(/ab/yg.flags === "gy");
+assert(String(/a\/b/myig) === "/a\\/b/gimy");
