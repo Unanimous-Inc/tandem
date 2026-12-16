@@ -235,6 +235,14 @@ static const MethodInfo STR_METHODS[] = {
     {"codePoints", M_STR_CODEPOINTS, FAM_STR, ret_number_array, false},
     {"codePointAt", M_STR_CODEPOINTAT, FAM_STR, ret_number, false},
     {"graphemes", M_STR_GRAPHEMES, FAM_STR, ret_string_array, false},
+    {"normalize", M_STR_NORMALIZE, FAM_STR, ret_string, false},
+    {"isWellFormed", M_STR_ISWELLFORMED, FAM_STR, ret_boolean, false},
+    {"toWellFormed", M_STR_TOWELLFORMED, FAM_STR, ret_string, false},
+    // trimLeft and trimRight are the reference's deprecated aliases: same
+    // answers as trimStart and trimEnd, kept because reference code calls them.
+    {"trimLeft", M_STR_TRIMLEFT, FAM_STR, ret_string, false},
+    {"trimRight", M_STR_TRIMRIGHT, FAM_STR, ret_string, false},
+    {"valueOf", M_STR_VALUEOF, FAM_STR, ret_string, false},
     {NULL, 0, FAM_STR, NULL, false},
 };
 

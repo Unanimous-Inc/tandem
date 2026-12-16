@@ -707,6 +707,18 @@ static uint32_t cp_to_lower(uint32_t cp) {
     return cp;
 }
 
+// A lone surrogate -- a code point in D800..DFFF -- is what makes a string
+// ill formed in the reference. Tandem's strings are UTF-8 and can still hold
+// one (String.fromCharCode(0xD800) keeps it), so this is a real scan.
+static bool str_has_lone_surrogate(Str *s) {
+    size_t i = 0;
+    while (i < s->len) {
+        uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+        if (cp >= 0xD800 && cp <= 0xDFFF) return true;
+    }
+    return false;
+}
+
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     Str *s = as_str(self);
@@ -1079,6 +1091,38 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 id == M_STR_MATCH ? M_REGEX_MATCH : M_REGEX_MATCH_ALL, a0, 1,
                 self, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
         }
+        case M_STR_NORMALIZE:
+            return tandem_str_normalize(self, a0);
+        case M_STR_ISWELLFORMED:
+            return str_has_lone_surrogate(s) ? V_FALSE : V_TRUE;
+        case M_STR_TOWELLFORMED: {
+            if (!str_has_lone_surrogate(s)) return self;
+            // Each lone surrogate becomes U+FFFD, as the reference writes it.
+            char *out = (char *)malloc(s->len * 3 + 1);
+            size_t at = 0, i = 0;
+            while (i < s->len) {
+                size_t before = i;
+                uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+                if (cp >= 0xD800 && cp <= 0xDFFF) {
+                    at += tandem_utf8_encode(0xFFFD, out + at);
+                } else {
+                    size_t n = i - before;
+                    memcpy(out + at, s->data + before, n);
+                    at += n;
+                }
+            }
+            Value res = tandem_str_new(out, at);
+            free(out);
+            return res;
+        }
+        case M_STR_TRIMLEFT:
+            return tandem_str_method(M_STR_TRIMSTART, self, 0, V_UNDEF, V_UNDEF,
+                                     V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+        case M_STR_TRIMRIGHT:
+            return tandem_str_method(M_STR_TRIMEND, self, 0, V_UNDEF, V_UNDEF,
+                                     V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+        case M_STR_VALUEOF:
+            return self;
         case M_STR_SEARCH: {
             // A string pattern is a regular expression here, as it is in the
             // reference: "a.b".search(".") finds a dot because "." matches

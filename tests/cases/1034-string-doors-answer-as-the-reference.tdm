@@ -1,0 +1,71 @@
+// The string doors that answer exactly as the reference does: normalize,
+// isWellFormed, toWellFormed, the two trim aliases, and valueOf. Expected
+// values are node's for the same expression.
+//
+// A lone surrogate is the only thing that makes a string ill formed in the
+// reference, and Tandem can still hold one -- String.fromCharCode(0xD800)
+// keeps it -- so isWellFormed is a real scan here rather than a constant.
+
+// ---- normalize: NFC by default, and the four forms ----
+const decomposed = "a\u0301";
+assert(decomposed.length === 2);
+assert(decomposed.normalize("NFC").length === 1);
+assert(decomposed.normalize("NFC") === "á");
+assert(decomposed.normalize() === "á");
+assert(decomposed.normalize("NFD").length === 2);
+assert(decomposed.normalize("NFD") === decomposed);
+assert("abc".normalize("NFC") === "abc");
+assert("ﬁ".normalize("NFKC").length === 2);
+assert("Ａ".normalize("NFKD") === "A");
+
+// The namespace door answers the same, so neither can drift from the other.
+assert("a\u0301".normalize("NFC") === "a\u0301".normalize());
+
+// A form that is not one of the four is a RangeError, and the text below is
+// the reference's own. As in case 1027, the name lives in the message here.
+fn caught(f: string): string {
+  try {
+    let bad = "a".normalize(f);
+    return "no throw, " + bad;
+  } catch (e) {
+    return e.message;
+  }
+}
+assert(
+  caught("XX") === "RangeError: The normalization form should be one of NFC, NFD, NFKC, NFKD."
+);
+
+// ---- isWellFormed and toWellFormed ----
+assert("abc".isWellFormed() === true);
+assert("😀".isWellFormed() === true);
+assert("".isWellFormed() === true);
+assert("abc".toWellFormed() === "abc");
+assert("😀".toWellFormed() === "😀");
+
+const lone = String.fromCharCode(0xD800);
+assert(lone.length === 1);
+assert(lone.isWellFormed() === false);
+const mixed = String.fromCharCode(0xD800) + "a";
+assert(mixed.length === 2);
+assert(mixed.isWellFormed() === false);
+
+// Each lone surrogate becomes U+FFFD, which is what the reference writes.
+const fixed = mixed.toWellFormed();
+assert(fixed.length === 2);
+assert(fixed.codePointAt(0) === 0xFFFD);
+assert(fixed.codePointAt(1) === 97);
+assert(fixed.isWellFormed() === true);
+
+// ---- trimLeft and trimRight are the aliases ----
+assert(" a ".trimLeft() === "a ");
+assert(" a ".trimRight() === " a");
+assert("  ".trimLeft() === "");
+assert(" a ".trimLeft() === " a ".trimStart());
+assert(" a ".trimRight() === " a ".trimEnd());
+
+// ---- valueOf ----
+assert("a".valueOf() === "a");
+assert("".valueOf() === "");
+assert("a".valueOf() === "a");
+
+println("string doors ok");

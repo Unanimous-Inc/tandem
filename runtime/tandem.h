@@ -881,6 +881,9 @@ Value tandem_builtin(int id);
 // The unicode namespace, in runtime/unicode.c: normalization, case mapping and
 // display width. Called from the host-method switch with the host id.
 Value tandem_unicode_method(uint32_t id, int argc, Value a0, Value a1);
+// String#normalize, shared with the unicode namespace: NFC when no form is
+// given, and a RangeError with the reference's text for anything else.
+Value tandem_str_normalize(Value text, Value form);
 
 // The sqlite namespace, in runtime/sqlite.c. `available` is false in a build
 // where libsqlite3 was not found, and every other call answers an Error.

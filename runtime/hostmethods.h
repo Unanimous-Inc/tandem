@@ -471,6 +471,13 @@
     X(M_ARR_WITH, 913) \
     X(M_PROMISE_FINALLY, 910) \
     X(M_STR_SUBSTRING, 920) \
+    /* 921..929 are clear of M_FS_SCAN_FILES_ASYNC at 930. */ \
+    X(M_STR_NORMALIZE, 921) \
+    X(M_STR_ISWELLFORMED, 922) \
+    X(M_STR_TOWELLFORMED, 923) \
+    X(M_STR_TRIMLEFT, 924) \
+    X(M_STR_TRIMRIGHT, 925) \
+    X(M_STR_VALUEOF, 926) \
     /* Math functions added after the 45..60 block was full. Fixed ids, so */ \
     /* they never renumber anything. The block starts at 940, clear of */ \
     /* M_FS_SCAN_FILES_ASYNC at 930, because a nineteen-entry run from 921 */ \

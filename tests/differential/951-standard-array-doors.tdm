@@ -21,3 +21,15 @@ const plain = [1, 2, 3];
 println("splice-none:", plain.splice().length, plain.length);
 const tail = [1, 2, 3];
 println("splice-one:", tail.splice(1).join(","), tail.join(","));
+println("normalize:", "a\u0301".normalize("NFC").length, "a\u0301".normalize("NFD").length);
+println("normalize-default:", "a\u0301".normalize() === "á");
+println("normalize-nfkc:", "ﬁ".normalize("NFKC").length);
+println("well-formed:", "abc".isWellFormed(), "😀".isWellFormed());
+println("lone-surrogate:", String.fromCharCode(0xD800).isWellFormed());
+println("to-well-formed:", (String.fromCharCode(0xD800) + "a").toWellFormed().codePointAt(0));
+println(
+  "trim-aliases:",
+  " a ".trimLeft() === " a ".trimStart(),
+  " a ".trimRight() === " a ".trimEnd()
+);
+println("valueOf:", "a".valueOf(), "".valueOf() === "");
