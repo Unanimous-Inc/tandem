@@ -1,23 +1,3 @@
-**Every row in that table is one interleaved run on 16 December**:
-`benchmarks/results/20261216T011950Z.csv`, Tandem at `1385da9`, five repetitions
-of a round in which tandem, C and Python run back to back on the same input,
-load 4.7 to 5.0, package 75 °C, gcc 16.2.1, CPython 3.14.10. The suite interleaves
-because this box cannot be trusted across minutes; the earlier edition of this
-table measured the three languages in blocks and its `bintree` rows are the record
-of what that cost.
-
-**The last column is the share of the wall clock each side held a CPU in the
-round that produced its minimum**, Tandem first, then C. It decides how to read
-the ratio beside it:
-
-- **both sides 0.90 or more** — the ratio is a measurement;
-- **either 0.70 to 0.90** (marked ‡) — approximate, and the direction of the bias
-  is known: the side with the smaller share is the inflated one;
-- **either below 0.70** (marked †) — a direction, not a number. Two rows carry it,
-  and both would otherwise be quoted: `levenshtein-matrix` at 128 x20 reads
-  **26.09x** where the same code reads 8.61x one size down, and at 512 it reads
-  4.84x, purely because neither implementation held half a CPU through its rounds.
-
 # Benchmark results: Tandem against C and Python
 
 Measured on `beasted`, an x86-64 Linux machine with **two physical cores and four
@@ -93,6 +73,26 @@ the runner fails a row if the three implementations print different results.
 | collection | 1,000,000 | 38.2 ms | 17.1 ms | 208.7 ms | 2.23x | 0.18x | 0.97/0.97 |
 | string-parts | one run | 6.4 ms | 0.438 ms | 21.5 ms | 14.63x ‡ | 0.30x | 0.84/1.00 |
 | map-set | one run | 1.97 s | 632.5 ms | 3.52 s | 3.11x | 0.56x | 0.94/0.98 |
+
+**Every row in that table is one interleaved run on 16 December**:
+`benchmarks/results/20261216T011950Z.csv`, Tandem at `1385da9`, five repetitions
+of a round in which tandem, C and Python run back to back on the same input,
+load 4.7 to 5.0, package 75 °C, gcc 16.2.1, CPython 3.14.10. The suite interleaves
+because this box cannot be trusted across minutes; the earlier edition of this
+table measured the three languages in blocks and its `bintree` rows are the record
+of what that cost.
+
+**The last column is the share of the wall clock each side held a CPU in the
+round that produced its minimum**, Tandem first, then C. It decides how to read
+the ratio beside it:
+
+- **both sides 0.90 or more** — the ratio is a measurement;
+- **either 0.70 to 0.90** (marked ‡) — approximate, and the direction of the bias
+  is known: the side with the smaller share is the inflated one;
+- **either below 0.70** (marked †) — a direction, not a number. Two rows carry it,
+  and both would otherwise be quoted: `levenshtein-matrix` at 128 x20 reads
+  **26.09x** where the same code reads 8.61x one size down, and at 512 it reads
+  4.84x, purely because neither implementation held half a CPU through its rounds.
 
 Tandem is this tree's compiler; C is `cc -O2` (gcc 16.2.1 here); Python is
 CPython 3.14.10, no third-party packages. `x N` after a Levenshtein size is the
