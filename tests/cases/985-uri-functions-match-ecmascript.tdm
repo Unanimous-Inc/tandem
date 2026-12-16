@@ -22,10 +22,7 @@ assert(
   "encodeURIComponent kept a reserved character bare"
 );
 // Square brackets are reserved in RFC 3986 and escaped by both, as in node.
-assert(
-  encodeURI("[]") === "%5B%5D",
-  "encodeURI kept a bracket bare"
-);
+assert(encodeURI("[]") === "%5B%5D", "encodeURI kept a bracket bare");
 assert(encodeURIComponent("[]") === "%5B%5D", "encodeURIComponent kept a bracket bare");
 
 // The marks are the part a hand-rolled encoder usually gets wrong: they are
@@ -59,10 +56,7 @@ assert(nul.length === 2, "a decoded NUL was cut off");
 
 // decodeURI leaves the structure escapes alone, with their own hex digits, so
 // the URI it returns still means what it meant.
-assert(
-  decodeURI("%2C%3B%3F") === "%2C%3B%3F",
-  "decodeURI decoded a reserved escape"
-);
+assert(decodeURI("%2C%3B%3F") === "%2C%3B%3F", "decodeURI decoded a reserved escape");
 assert(decodeURI("%3f") === "%3f", "decodeURI changed the hex digits of a reserved escape");
 assert(decodeURIComponent("%2C%3B%3F") === ",;?", "decodeURIComponent kept a reserved escape");
 

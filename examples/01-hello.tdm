@@ -1,29 +1,18 @@
 // Tandem — first steps.
 // A line comment starts with //, a block comment with /* and ends with */.
 
-println(
-  "Hello, Tandem!"
-);
+println("Hello, Tandem!");
 
 /* println takes any number of values and separates them with a space. */
-println(
-  "2 + 3 * 4 =",
-  2 + 3 * 4
-);
+println("2 + 3 * 4 =", 2 + 3 * 4);
 println("7 / 2 =", 7 / 2, "and 7 % 2 =", 7 % 2);
 
 // print does not add a newline; \n is an escape like in JavaScript.
-print(
-  "no newline here"
-);
+print("no newline here");
 print(" ... and here\n");
 
 const name: string = "world";
 println("Hello, " + name + "!");
 
 // Strings know their length and can be indexed.
-println(
-  name.length,
-  name[0],
-  name.toUpperCase()
-);
+println(name.length, name[0], name.toUpperCase());

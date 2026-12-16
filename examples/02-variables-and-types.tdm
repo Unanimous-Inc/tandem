@@ -27,6 +27,4 @@ println(anything);
 //
 //   let n: number = "text";   -> Type error: 'n' expects number but got string (3:18)
 //   scores[1] = "oops";       -> Type error: array element expects number but got string (4:12)
-println(
-  "typed values stay in their lane"
-);
+println("typed values stay in their lane");

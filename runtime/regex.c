@@ -1445,6 +1445,18 @@ static Value regex_test(Regex *re, Value strv) {
     return hit ? V_TRUE : V_FALSE;
 }
 
+// String#search: where the first match starts, in code points, or -1. It
+// ignores lastIndex and does not move it, so a /g pattern is searched once from
+// the beginning.
+Value tandem_regex_search(Value rev, Value strv) {
+    Regex *re = (Regex *)to_ptr(rev);
+    Value sv = arg_string(strv, "search");
+    Str *s = as_str(sv);
+    Run run;
+    if (!run_at(re, s->data, s->len, 0, &run)) return from_double(-1);
+    return from_double(tandem_str_cp_index(s, run.start));
+}
+
 static Value regex_exec(Regex *re, Value strv) {
     Value sv = arg_string(strv, "exec");
     Str *s = as_str(sv);

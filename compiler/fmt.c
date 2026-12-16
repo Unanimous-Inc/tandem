@@ -338,10 +338,10 @@ static int group_head_start(const TokenVec *toks, int open_i) {
     int i = open_i - 1;
     while (i >= 0) {
         const Token *t = &toks->data[i];
-        if (t->type == TOK_COMMENT) {
-            i--;
-            continue;
-        }
+        // A comment is not part of the callee. Walking through one measured the
+        // call together with the comment above it, and since a comment makes the
+        // inline form impossible, every call under a comment was broken.
+        if (t->type == TOK_COMMENT) break;
         if (t->type == TOK_NAME || is_punc(t, ".") || is_punc(t, ")") ||
             is_punc(t, "]")) {
             i--;
@@ -430,6 +430,19 @@ static bool adjacent_angles(const Token *prev, const Token *t) {
            prev->col + (int)strlen(prev->text) == t->col;
 }
 
+// A keyword written after a `.` is a member name, not a keyword: `Array.of(3)`
+// calls a static whose name the lexer also knows from `for (x of y)`, and its
+// argument list hugs it the way any other call does.
+static bool kw_is_member_name(const TokenVec *toks, int i) {
+    int j = i - 1;
+    while (j >= 0 && toks->data[j].type == TOK_COMMENT) j--;
+    if (j < 0 || toks->data[j].type != TOK_KW) return false;
+    for (j = j - 1; j >= 0; j--)
+        if (toks->data[j].type != TOK_COMMENT)
+            return is_punc(&toks->data[j], ".");
+    return false;
+}
+
 // Everything that has to happen before a token's text is written: tighten the
 // break the previous token asked for, and settle a pending statement break.
 static void before_token(Fmt *f, const TokenVec *toks, int i) {
@@ -467,7 +480,9 @@ static void before_token(Fmt *f, const TokenVec *toks, int i) {
             if (is_punc(n, ":") || is_punc(n, ".") || is_punc(n, "[")) f->pending = BR_NONE;
             else if (f->pending < BR_SPACE) f->pending = BR_SPACE; // a ternary
         } else if (c == '(') {
-            if (ends_operand(prev) || is_kw(prev, "fn")) f->pending = BR_NONE;
+            if (ends_operand(prev) || is_kw(prev, "fn") ||
+                kw_is_member_name(toks, i))
+                f->pending = BR_NONE;
         } else if (c == '[') {
             if (ends_operand(prev)) f->pending = BR_NONE;
         } else if (c == ':') {

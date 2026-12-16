@@ -40,26 +40,17 @@ assert(bad("\"" + bs + "x41\"").indexOf("does not define") >= 0, "a \\x escape")
 
 // A trailing backslash at the end of the document is a refusal too, not a read
 // past the end.
-assert(
-  bad("\"abc" + bs).indexOf("does not define") >= 0,
-  "a backslash with nothing after it"
-);
+assert(bad("\"abc" + bs).indexOf("does not define") >= 0, "a backslash with nothing after it");
 
 // Inside a container the refusal from the string is the message that reaches
 // the caller.
-assert(
-  bad("[\"" + bs + "q\"]").indexOf("does not define") >= 0,
-  "in an array"
-);
+assert(bad("[\"" + bs + "q\"]").indexOf("does not define") >= 0, "in an array");
 assert(bad("{\"k\":\"" + bs + "q\"}").indexOf("does not define") >= 0, "in an object");
 
 // --- still read ------------------------------------------------------------
 
 // The nine escapes RFC 8259 defines all still work.
-assert(
-  JSON.parse("\"a" + bs + "\"b\"") === "a\"b",
-  "a quote"
-);
+assert(JSON.parse("\"a" + bs + "\"b\"") === "a\"b", "a quote");
 assert(JSON.parse("\"a" + bs + bs + "b\"") === "a" + bs + "b", "a backslash");
 assert(JSON.parse("\"a" + bs + "/b\"") === "a/b", "a solidus");
 assert(JSON.parse("\"a" + bs + "bb\"") === "a" + String.fromCharCode(8) + "b", "a backspace");
@@ -71,9 +62,6 @@ assert(JSON.parse("\"a" + bs + "u0041b\"") === "aAb", "a code point");
 
 // A backslash that is itself escaped is a backslash, not the start of an escape
 // the reader would then refuse.
-assert(
-  JSON.parse("\"" + bs + bs + "q\"") === bs + "q",
-  "an escaped backslash before a letter"
-);
+assert(JSON.parse("\"" + bs + bs + "q\"") === bs + "q", "an escaped backslash before a letter");
 
 println("json-escape-unknown ok");

@@ -72,10 +72,7 @@ assert(
 // `fromCharCode` is the other rule: it converts like ToUint16, so a fractional
 // value truncates, a negative one wraps, and a value that is not finite is
 // U+0000 rather than nothing at all.
-assert(
-  String.fromCharCode(1.5).charCodeAt(0) === 1,
-  "fromCharCode did not truncate"
-);
+assert(String.fromCharCode(1.5).charCodeAt(0) === 1, "fromCharCode did not truncate");
 assert(String.fromCharCode(0 - 1).charCodeAt(0) === 65535, "fromCharCode did not wrap");
 assert(String.fromCharCode(0 / 0).length === 1, "fromCharCode(NaN) produced no character");
 assert(String.fromCharCode(0 / 0).charCodeAt(0) === 0, "fromCharCode(NaN) was not U+0000");

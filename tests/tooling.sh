@@ -266,6 +266,37 @@ TDM
             bad fmt-comments "changed: $(diff -u "$work/c.orig.tdm" "$work/c.tdm" | head -n 20 | tr '\n' '|')"
         fi
 
+        # A keyword that is also a member name keeps its argument list hugging:
+        # `Array.of(1, 2)` is a call, while `for (const x of xs)` is a keyword.
+        cat >"$work/kw.tdm" <<'TDM'
+const xs = Array.of(1, 2);
+for (const x of xs) {
+  println(x);
+}
+TDM
+        cp "$work/kw.tdm" "$work/kw.orig.tdm"
+        "$tandem" fmt "$work/kw.tdm" 2>/dev/null
+        if cmp -s "$work/kw.tdm" "$work/kw.orig.tdm"; then
+            ok fmt-member-keyword
+        else
+            bad fmt-member-keyword "changed: $(diff -u "$work/kw.orig.tdm" "$work/kw.tdm" | head -n 20 | tr '\n' '|')"
+        fi
+
+        # A comment above a statement is not part of the call below it. Counting
+        # it as part of the callee made every call under a comment break.
+        cat >"$work/cm.tdm" <<'TDM'
+// The comment above this statement is longer than the line under it, and the
+// measurement used to include it.
+assert(f("a") === 1);
+TDM
+        cp "$work/cm.tdm" "$work/cm.orig.tdm"
+        "$tandem" fmt "$work/cm.tdm" 2>/dev/null
+        if cmp -s "$work/cm.tdm" "$work/cm.orig.tdm"; then
+            ok fmt-call-under-comment
+        else
+            bad fmt-call-under-comment "changed: $(diff -u "$work/cm.orig.tdm" "$work/cm.tdm" | head -n 20 | tr '\n' '|')"
+        fi
+
         # Literals are copied from the source: escapes keep their spelling,
         # and a regular expression or template is untouched.
         cat >"$work/lit.tdm" <<'TDM'

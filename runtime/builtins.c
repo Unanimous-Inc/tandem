@@ -618,6 +618,16 @@ Value tandem_b_isfinite(Value self, int argc, Value a0, Value a1, Value a2,
     return isfinite(to_double(a0)) ? V_TRUE : V_FALSE;
 }
 
+// Number.isNaN answers for numbers only: the string "abc" is not NaN, it is a
+// string, and no argument is coerced on the way in.
+Value tandem_b_isnan(Value self, int argc, Value a0, Value a1, Value a2,
+                     Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    if (!is_num(a0)) return V_FALSE;
+    double d = to_double(a0);
+    return d != d ? V_TRUE : V_FALSE;
+}
+
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
     return tandem_truthy(a0) ? V_TRUE : V_FALSE;
@@ -1068,6 +1078,19 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_regex_method(
                 id == M_STR_MATCH ? M_REGEX_MATCH : M_REGEX_MATCH_ALL, a0, 1,
                 self, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+        }
+        case M_STR_SEARCH: {
+            // A string pattern is a regular expression here, as it is in the
+            // reference: "a.b".search(".") finds a dot because "." matches
+            // anything, not because the dot is literal.
+            Value re = a0;
+            if (is_str(a0))
+                re = tandem_regex_new(a0, tandem_str_new("", 0), 0, 0);
+            else if (!(is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX))
+                tandem_panic(
+                    "Type error: search expects a string or a regular expression",
+                    0, 0);
+            return tandem_regex_search(re, self);
         }
         default:
             tandem_panic("Type error: unknown string method", 0, 0);
@@ -2972,6 +2995,19 @@ static int zlib_level(Value v, const char *name) {
     return (int)d;
 }
 
+// Object.is is SameValue: NaN equals itself, +0 and -0 are different values,
+// and everything else compares as === does.
+static bool same_value(Value a, Value b) {
+    if (is_num(a) && is_num(b)) {
+        double x = to_double(a), y = to_double(b);
+        if (x != x && y != y) return true;
+        if (x == 0 && y == 0) return signbit(x) == signbit(y);
+        return x == y;
+    }
+    if (is_str(a) && is_str(b)) return tandem_str_eq(a, b);
+    return a == b;
+}
+
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
@@ -3216,7 +3252,13 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         // Date
         // Object / Array statics
         case M_OBJ_KEYS:
+        case M_OBJ_GETOWNNAMES:
+            // Every field here is enumerable and already insertion ordered, so
+            // this is literally Object.keys. A program cannot tell them apart;
+            // the name exists so reference code that reaches for it runs.
             return object_enumerate(a0, 0);
+        case M_OBJ_IS:
+            return same_value(a0, a1) ? V_TRUE : V_FALSE;
         case M_OBJ_VALUES:
             return object_enumerate(a0, 1);
         case M_OBJ_ENTRIES:
@@ -3253,6 +3295,11 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_ISARRAY:
             return is_arr(a0) ? V_TRUE : V_FALSE;
+        case M_ARR_OF: {
+            Value out = tandem_array_new(8);
+            for (int i = 0; i < argc && i < 6; i++) tandem_array_push(out, a[i]);
+            return out;
+        }
         case M_ARR_FROM: {
             // An iterable contributes the units for-of walks (a string gives
             // its code points); anything else is read as an array-like

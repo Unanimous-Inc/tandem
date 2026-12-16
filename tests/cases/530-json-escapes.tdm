@@ -41,18 +41,12 @@ assert(got === want, "the escape text: " + got);
 
 // The two characters that used to leak out raw are gone, and the document is
 // one line of text.
-assert(
-  got.indexOf("\n") < 0,
-  "no raw newline in the output"
-);
+assert(got.indexOf("\n") < 0, "no raw newline in the output");
 assert(got.indexOf("\t") < 0, "no raw tab in the output");
 
 // The escapes are no wider than they need to be: a space, a solidus, a letter
 // above ASCII and U+007F all stay as they are.
-assert(
-  JSON.stringify("/") === "\"/\"",
-  "a solidus stays bare"
-);
+assert(JSON.stringify("/") === "\"/\"", "a solidus stays bare");
 assert(JSON.stringify("é") === "\"é\"", "a non-ASCII letter stays bare");
 assert(JSON.stringify(" ") === "\" \"", "a space stays bare");
 assert(
@@ -76,10 +70,7 @@ assert(JSON.parse("\"caf\\u00e9\"") === "café", "an escape inside a word");
 assert(JSON.parse("{\"\\u00e9\":1}")["é"] === 1, "an escape in a key");
 
 // Upper and lower case hex digits are the same character.
-assert(
-  JSON.parse("\"\\u00E9\"") === "é",
-  "capital hex digits"
-);
+assert(JSON.parse("\"\\u00E9\"") === "é", "capital hex digits");
 assert(JSON.parse("\"\\u0041\\u0042\"") === "AB", "two escapes in a row");
 
 // A surrogate pair is the one character above U+FFFF that it names, and it is
@@ -88,10 +79,7 @@ const smile = "\u{1F600}";
 const paired: string = JSON.parse("\"\\ud83d\\ude00\"");
 assert(paired === smile, "a surrogate pair is one character");
 // A Tandem string is a sequence of code points, so the pair is one of them.
-assert(
-  paired.length === 1,
-  "counted as one character"
-);
+assert(paired.length === 1, "counted as one character");
 assert(paired.charCodeAt(0) === 0x1f600, "and read back as the character it names");
 assert(JSON.stringify(paired) === "\"" + smile + "\"", "and written as it stands");
 
@@ -106,17 +94,11 @@ assert(JSON.stringify(lone) === "\"" + lone + "\"", "and written back out as it 
 
 // An escape that is not four hex digits is a syntax error where it stands,
 // rather than four characters of skipping and a `?`.
-assert(
-  bad("[\"\\u00zz\"]").indexOf("four hex digits") >= 0,
-  "a \\u escape that is not hex"
-);
+assert(bad("[\"\\u00zz\"]").indexOf("four hex digits") >= 0, "a \\u escape that is not hex");
 assert(bad("[\"\\u12\"]").indexOf("four hex digits") >= 0, "a \\u escape cut short");
 
 // The ordinary escapes still decode.
-assert(
-  JSON.parse("\"a\\tb\"") === "a\tb",
-  "a tab"
-);
+assert(JSON.parse("\"a\\tb\"") === "a\tb", "a tab");
 assert(JSON.parse("\"a\\nb\"") === "a\nb", "a newline");
 assert(JSON.parse("\"a\\/b\"") === "a/b", "an escaped solidus");
 assert(JSON.parse("\"a\\\"b\"") === "a\"b", "an escaped quote");

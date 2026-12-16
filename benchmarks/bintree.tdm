@@ -32,10 +32,7 @@ fn check(t: TreeNode | null): number {
 }
 
 // depth 4: 31 nodes; pinned so a wrong walk fails.
-assert(
-  check(bottomUp(4, 1)) === 186,
-  "depth-4 tree sums to 186"
-);
+assert(check(bottomUp(4, 1)) === 186, "depth-4 tree sums to 186");
 assert(check(null) === 0, "an empty tree sums to 0");
 
 const depth = argv.length > 0 ? parseInt(argv[0], 10) : 16;

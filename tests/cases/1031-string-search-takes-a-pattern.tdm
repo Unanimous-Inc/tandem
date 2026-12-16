@@ -1,0 +1,36 @@
+// String#search answers the position of the first match, or -1. Its argument
+// becomes a regular expression either way, so a string pattern is a pattern
+// and not a literal: "a.b".search(".") finds the a. The position counts code
+// points, as indexOf does here, which is the one place this differs from the
+// reference - node counts UTF-16 code units, so a character outside the basic
+// plane makes the two disagree. Expected values are node's otherwise.
+
+assert("abc".search("b") === 1);
+assert("abc".search("a") === 0);
+assert("abc".search("z") === -1);
+assert("abc".search("") === 0);
+assert("".search("") === 0);
+
+// A string pattern is not a literal: "." matches any character, and the
+// metacharacters work.
+assert("a.b".search(".") === 0);
+assert("abc".search(".") === 0);
+assert("abc".search("b.") === 1);
+assert("a1b2".search("[0-9]") === 1);
+assert("ab".search("^b") === -1);
+
+// A regular expression is used as it is, and search does not move lastIndex.
+assert("abc".search(/x/) === -1);
+assert("abc".search(/b/) === 1);
+assert("a1b2".search(/[0-9]/) === 1);
+assert("aXbX".search(/X/) === 1);
+
+// The position is a code point, so a two-unit character counts once.
+assert("😀a".search("a") === 1);
+assert("😀a".search("a") === "😀a".indexOf("a"));
+
+// A first match anywhere after the start still reports its own position.
+assert("xyz".search(/y/) === 1);
+assert("aaa".search(/a/) === 0);
+
+println("string search ok");
