@@ -1,0 +1,61 @@
+// A repetition resets the captures inside its own atom, and matchAll leaves
+// lastIndex alone.
+//
+// Two state bugs. A capture filled by one iteration of a repeat stayed filled
+// after a later iteration skipped it, so `/(?:(a)|b)+/` on "ab" answered with a
+// group 1 that the last iteration had not set -- and the same stale value
+// appeared through replace, split and matchAll, where it looked like the
+// pattern had matched something it had not. And `matchAll` zeroed the pattern's
+// lastIndex, so calling it twice, or after an exec, restarted from a different
+// place than node does. Every expected value here is node's.
+
+// The last participating iteration decides the capture; a skipped one clears it.
+const a = /(?:(a)|b)+/.exec("ab");
+assert(a[0] === "ab" && a[1] === undefined);
+const b = /(?:(a)|(b))+/.exec("ab");
+assert(b[0] === "ab" && b[1] === undefined && b[2] === "b");
+const c = /(?:(a)|b)+/.exec("bab");
+assert(c[0] === "bab" && c[1] === undefined);
+
+// A capture that the last iteration did take part in keeps its value.
+assert(/((a)|b)+/.exec("ab")[1] === "b");
+assert(/(a|(b))+/.exec("ab")[1] === "b");
+assert(/(a|(b))+/.exec("ab")[2] === "b");
+
+// The plain cases are unchanged by the reset.
+assert(/(a)+/.exec("aaa")[1] === "a");
+assert(/(\d)+/.exec("123")[1] === "3");
+assert(/(?:(\d),?)+/.exec("1,2")[1] === "2");
+assert(/(?:(a)|b)+?/.exec("ab")[0] === "a");
+assert(/(?:(a)|b)+?/.exec("ab")[1] === "a");
+assert(/(?:(a)|b){2}/.exec("ab")[1] === undefined);
+assert(/(a)(b)?/.exec("ac")[2] === undefined);
+
+// replace sees the same captures as exec.
+assert("ab".replace(/(?:(a)|b)+/, "<$1>") === "<>");
+
+// matchAll reports the captures of each match and leaves lastIndex where it was.
+const re = /a/g;
+re.lastIndex = 1;
+const first = "aa".matchAll(re);
+assert(first.length === 1 && first[0].index === 1);
+assert(re.lastIndex === 1);
+
+// Even an exec that moved lastIndex is left alone by matchAll.
+const r2 = /a/g;
+r2.exec("aaa");
+assert(r2.lastIndex === 1);
+const rest = "aaa".matchAll(r2);
+assert(rest.length === 2 && rest[0].index === 1);
+assert(r2.lastIndex === 1);
+
+// A lastIndex past the end finds nothing and stays put.
+const r3 = /a/g;
+r3.lastIndex = 5;
+assert("aaaa".matchAll(r3).length === 0);
+assert(r3.lastIndex === 5);
+
+// exec still advances it, as before.
+const r4 = /a/g;
+r4.exec("aaa");
+assert(r4.lastIndex === 1);

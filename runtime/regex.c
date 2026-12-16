@@ -794,6 +794,18 @@ static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RCont *k,
 static void save_caps(const Match *m, int *saved) {
     memcpy(saved, m->caps, sizeof(int) * (size_t)m->ncaps);
 }
+
+// A repetition resets the captures inside its own atom, so what a group ends up
+// holding is what its last participating iteration gave it -- JavaScript's rule,
+// and the reason `/(?:(a)|b)+/` on "ab" reports an undefined group 1.
+static void reset_atom_caps(Match *m, const RNode *n) {
+    if (!n) return;
+    if (n->kind == RN_GROUP && n->group >= 0 && 2 * n->group + 1 < m->ncaps) {
+        m->caps[2 * n->group] = -1;
+        m->caps[2 * n->group + 1] = -1;
+    }
+    for (int i = 0; i < n->nkids; i++) reset_atom_caps(m, n->kids[i]);
+}
 static void restore_caps(Match *m, const int *saved) {
     memcpy(m->caps, saved, sizeof(int) * (size_t)m->ncaps);
 }
@@ -979,6 +991,7 @@ static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RCont *k,
         if (count < rep->max) {
             int saved[2 * MAX_CAPS];
             save_caps(m, saved);
+            reset_atom_caps(m, rep->kids[0]);
             RCont frame = {RC_REPEAT, NULL, 0, -1, rep, count + 1, pos, k};
             if (m_match(m, rep->kids[0], pos, &frame, out)) return true;
             restore_caps(m, saved);
@@ -990,6 +1003,7 @@ static bool m_repeat(Match *m, RNode *rep, int count, size_t pos, RCont *k,
     if (count < rep->max) {
         int saved[2 * MAX_CAPS];
         save_caps(m, saved);
+        reset_atom_caps(m, rep->kids[0]);
         RCont frame = {RC_REPEAT, NULL, 0, -1, rep, count + 1, pos, k};
         if (m_match(m, rep->kids[0], pos, &frame, out)) return true;
         restore_caps(m, saved);
@@ -1449,7 +1463,7 @@ static Value regex_match_all(Regex *re, Value strv) {
         tandem_array_push(out, exec_object(re, s->data, s->len, &run));
         at = run.end > run.start ? run.end : run.end + 1;
     }
-    re->lastIndex = 0;
+    // `matchAll` leaves the pattern's own lastIndex where it found it.
     return out;
 }
 
