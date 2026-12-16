@@ -42,6 +42,27 @@ static uint64_t split_limit_arg(Value v) {
     return (uint64_t)m;
 }
 
+// Where indexOf/includes start: ToIntegerOrInfinity, then a negative count
+// comes from the end, then clamp to [0, len].
+static long array_search_start(Value v, long len) {
+    double d = arg_number(v, 0);
+    if (d != d) return 0;
+    if (d <= -(double)len) return 0;
+    if (d >= (double)len) return len;
+    long i = (long)d;
+    return i < 0 ? i + len : i;
+}
+
+// SameValueZero: like ===, except that NaN matches NaN. includes uses it;
+// indexOf keeps strict equality, so a NaN is never found there.
+static bool same_value_zero(Value a, Value b) {
+    if (is_num(a) && is_num(b)) {
+        double x = to_double(a), y = to_double(b);
+        if (x != x && y != y) return true;
+    }
+    return tandem_strict_eq(a, b);
+}
+
 // JS substring-style clamping: a negative or NaN index means zero.
 static long clamp_end_index(double d, long len) {
     if (d != d) return 0;
@@ -1298,12 +1319,14 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_str_new(buf, at);
         }
         case M_ARR_INCLUDES: {
-            for (long i = 0; i < len; i++)
-                if (tandem_strict_eq(arr->data[i], a0)) return V_TRUE;
+            long from = argc >= 2 ? array_search_start(a1, len) : 0;
+            for (long i = from; i < len; i++)
+                if (same_value_zero(arr->data[i], a0)) return V_TRUE;
             return V_FALSE;
         }
         case M_ARR_INDEXOF: {
-            for (long i = 0; i < len; i++)
+            long from = argc >= 2 ? array_search_start(a1, len) : 0;
+            for (long i = from; i < len; i++)
                 if (tandem_strict_eq(arr->data[i], a0)) return from_double((double)i);
             return from_double(-1);
         }

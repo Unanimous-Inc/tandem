@@ -1,0 +1,16 @@
+//! ref: 938-array-search-fromindex.js
+// Array indexOf/includes fromIndex and the NaN rule, through both runtimes.
+const nan = 0 / 0;
+println("idx1=" + [1, 2, 1].indexOf(1, 1));
+println("idx2=" + [1, 2].indexOf(2, 0));
+println("idxnone=" + [1, 2].indexOf(1, 1));
+println("idxneg=" + [1, 2, 3].indexOf(3, -1));
+println("idxclamp=" + [1, 2].indexOf(1, -5));
+println("idxpast=" + [1, 2].indexOf(1, 5));
+println("idxfrac=" + [1, 2, 3].indexOf(2, 1.9));
+println("incl1=" + [1, 2, 3].includes(1, 1));
+println("inclneg=" + [1, 2, 3].includes(3, -1));
+println("inclnan=" + [nan].includes(nan));
+println("idxnan=" + [nan].indexOf(nan));
+println("plain-idx=" + [1, 2].indexOf(1));
+println("plain-incl=" + [1, 2].includes(2));
