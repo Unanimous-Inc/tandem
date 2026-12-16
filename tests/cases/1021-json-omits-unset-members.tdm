@@ -1,0 +1,43 @@
+//! stdout: ^json-omits-unset-members ok$
+// A member with no JSON form is left out of an object and written as `null` in
+// an array. Before this, one such member anywhere in the value made the whole
+// call answer `undefined` -- so a config with an unset optional field
+// stringified to nothing, and a request body built from it sent nothing.
+const fnv = (): number => 1;
+assert(
+  JSON.stringify({ a: 1, b: undefined, c: 2 }) === '{"a":1,"c":2}',
+  "object member: " + JSON.stringify({ a: 1, b: undefined, c: 2 }),
+);
+assert(
+  JSON.stringify({ a: 1, f: fnv }) === '{"a":1}',
+  "function member: " + JSON.stringify({ a: 1, f: fnv }),
+);
+assert(JSON.stringify({ a: undefined }) === "{}", "only-unset member: " + JSON.stringify({ a: undefined }));
+assert(
+  JSON.stringify({ a: 1, c: { d: undefined, e: 3 } }) === '{"a":1,"c":{"e":3}}',
+  "nested: " + JSON.stringify({ a: 1, c: { d: undefined, e: 3 } }),
+);
+assert(JSON.stringify([1, undefined, 2]) === "[1,null,2]", "array hole: " + JSON.stringify([1, undefined, 2]));
+assert(JSON.stringify([1, fnv, undefined]) === "[1,null,null]", "array function: " + JSON.stringify([1, fnv, undefined]));
+assert(JSON.stringify([{ a: undefined }, 1]) === "[{},1]", "object in array: " + JSON.stringify([{ a: undefined }, 1]));
+const u: any = undefined;
+assert(String(JSON.stringify(u)) === "undefined", "top-level undefined: " + String(JSON.stringify(u)));
+assert(String(JSON.stringify(fnv)) === "undefined", "top-level function: " + String(JSON.stringify(fnv)));
+assert(
+  JSON.stringify({ a: undefined }, null, 2) === "{}",
+  "indented: " + JSON.stringify({ a: undefined }, null, 2),
+);
+assert(
+  JSON.stringify({ a: 1, b: undefined }, null, 2) === '{\n  "a": 1\n}',
+  "indented member: " + JSON.stringify({ a: 1, b: undefined }, null, 2),
+);
+class Box {
+  x: any;
+  y: any;
+  constructor(x: any, y: any) {
+    this.x = x;
+    this.y = y;
+  }
+}
+assert(JSON.stringify(new Box(1, undefined)) === '{"x":1}', "instance: " + JSON.stringify(new Box(1, undefined)));
+println("json-omits-unset-members ok");

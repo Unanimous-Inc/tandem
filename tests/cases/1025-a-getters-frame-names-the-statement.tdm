@@ -1,0 +1,15 @@
+//! expect: ^  at twice \(.*1025-a-getters-frame-names-the-statement\.tdm:14:[0-9]+\)$
+// A getter is a call, so the statement that read it keeps its span: the frame
+// `tandem_frame_push` records names the line the property was read on, not the
+// line before it. This is the invariant behind skipping the span stores on
+// statements that cannot call -- an observation of the span happens at a call.
+class Box {
+  n: number = 2;
+  get twice(): number {
+    const xs: number[] = [1];
+    return xs[this.n];
+  }
+}
+const b = new Box();
+const v = b.twice;
+println(v);

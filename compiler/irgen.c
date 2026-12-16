@@ -2221,6 +2221,12 @@ static bool expr_cannot_panic(Node *e) {
                 Sym *sym = t->as.name.sym;
                 return sym && !sym->needsGlobal;
             }
+            if (t->kind == N_MEMBER) {
+                // A field store is a write at a fixed slot, like the read.
+                if (t->as.member.optional || t->as.member.memberKind != MK_FIELD)
+                    return false;
+                return expr_cannot_panic(t->as.member.object);
+            }
             if (t->kind == N_INDEX && !t->as.index.optional && t->as.index.object->t) {
                 TyKind k = t->as.index.object->t->k;
                 return (k == TY_ARRAY || k == TY_TUPLE) && is_num_node(t->as.index.index) &&
@@ -2228,6 +2234,15 @@ static bool expr_cannot_panic(Node *e) {
                        expr_cannot_panic(t->as.index.index);
             }
             return false;
+        }
+        case N_MEMBER: {
+            // A field read is a load at the offset the checker already resolved:
+            // there is no lookup to fail. A getter, a method reference or a host
+            // property runs code, and an optional access can short-circuit, so
+            // those keep their span.
+            if (e->as.member.optional || e->as.member.memberKind != MK_FIELD)
+                return false;
+            return expr_cannot_panic(e->as.member.object);
         }
         default:
             return false;
@@ -2276,11 +2291,19 @@ static bool stmt_cannot_panic(Node *st) {
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
     DEPTH_GUARD(st->line, st->col);
     // emit_stmt_inner ignores statements after a terminator; the span store
-    // has to be skipped with them or it would land in a closed block. A
-    // statement that cannot panic does not need a span: the store is a write
-    // to memory the optimiser cannot see through, and in a hot loop it pins
-    // every load around it, which is what keeps a table-filling loop from
-    // being hoisted the way C's is.
+    // has to be skipped with them or it would land in a closed block.
+    //
+    // The span is written before the statements that can call, because every
+    // observation of it is at a call: `tandem_frame_push` snapshots it when a
+    // function is entered (so the frame names the call site), and a runtime
+    // panic with no span argument of its own reads it. A statement that cannot
+    // call is also a statement whose failure already carries its own line and
+    // column: `tandem_index_*`, `tandem_member_*` and the assignment stores are
+    // all handed the span as immediates. In a hot loop the store is a write to
+    // memory the optimiser cannot see through, and it pins every load around
+    // it. So: anything that starts panicking *without* a call and without an
+    // explicit span has to widen `expr_cannot_panic` back, or it will report
+    // the previous statement's line.
     if (!f->terminated && !stmt_cannot_panic(st)) emit_here(f, st->line, st->col);
     emit_stmt_inner(g, f, st);
     DEPTH_LEAVE();
@@ -2562,6 +2585,23 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             emit_chain_check(f, recv);
         const MethodInfo *info = method_by_id(e->as.call.methodId);
         MethodFamily family = info ? info->family : FAM_HOST;
+
+        // `Math.sqrt(n)` on a number the checker has already proved is a
+        // number: the intrinsic, not a call into the runtime. The call costs
+        // more than the arithmetic around it in a floating-point loop -- in
+        // nbody it was 28% of the whole benchmark. A `Math.sqrt(any)` keeps
+        // the call, because the runtime is what rejects a non-number.
+        if (e->as.call.methodId == CG_M_MATH_SQRT && !has_spread && args->len == 1 &&
+            args->data[0]->t && args->data[0]->t->k == TY_NUMBER) {
+            Val arg = emit_expr(g, f, args->data[0]);
+            char *x = unbox(g, f, arg, args->data[0]->t, e->line, e->col);
+            declare(g, "llvm.sqrt.f64", "double (double)");
+            char *v = tmp(f);
+            emit_call_here(f, e->line, e->col);
+            emit(f, "%s = call double @llvm.sqrt.f64(double %s)", v, x);
+            Val out = {v, REP_DOUBLE};
+            return out;
+        }
 
         // `arr.push(v)` on an array the compiler knows is an array: store
         // straight into the spare capacity and only call out to grow. This is
