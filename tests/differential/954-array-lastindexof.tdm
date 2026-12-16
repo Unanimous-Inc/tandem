@@ -3,9 +3,10 @@
 const a = [1, 2, 1, 2];
 println([a.lastIndexOf(2), a.lastIndexOf(1), a.lastIndexOf(9)].join(","));
 println([a.lastIndexOf(2, 1), a.lastIndexOf(2, 0), a.lastIndexOf(2, -2), a.lastIndexOf(2, -1), a.lastIndexOf(1, -100), a.lastIndexOf(1, 100)].join(","));
+const nan: number = Number("abc");
 const c = ["a", "b"];
-println([c.lastIndexOf("a", 1.9), c.lastIndexOf("b", -0.5), c.lastIndexOf("b", -1), c.lastIndexOf("a", NaN)].join(","));
-const b = [NaN, 0, -0];
-println([b.lastIndexOf(NaN), b.lastIndexOf(0)].join(","));
+println([c.lastIndexOf("a", 1.9), c.lastIndexOf("b", -0.5), c.lastIndexOf("b", -1), c.lastIndexOf("a", nan)].join(","));
+const b = [nan, 0, -0];
+println([b.lastIndexOf(nan), b.lastIndexOf(0)].join(","));
 const empty: number[] = [];
 println([empty.lastIndexOf(1), [1, 2].lastIndexOf(1)].join(","));

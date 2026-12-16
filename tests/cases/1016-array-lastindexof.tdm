@@ -26,11 +26,12 @@ assert(c.lastIndexOf("b", -0.5) === -1);
 assert(c.lastIndexOf("b", -1) === 1);
 
 // ---- NaN is never found: lastIndexOf is strict equality, not SameValueZero ----
-const b = [NaN, 0, -0];
-assert(b.lastIndexOf(NaN) === -1);
+const nan: number = Number("abc");
+const b = [nan, 0, -0];
+assert(b.lastIndexOf(nan) === -1);
 assert(b.lastIndexOf(0) === 2);
 const c2 = ["a", "b"];
-assert(c2.lastIndexOf("a", NaN) === 0);
+assert(c2.lastIndexOf("a", nan) === 0);
 
 // ---- an empty array answers -1 for any fromIndex ----
 const empty: number[] = [];
