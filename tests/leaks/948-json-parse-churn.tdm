@@ -10,7 +10,7 @@
 // never there and the program died with SIGSEGV. Under TANDEM_LEAK_STRESS the
 // collector runs on every allocation, so the tables are examined immediately
 // and the defect shows up inside the warm-up rather than after three thousand
-// parses (tests/cases/984 is the functional half of the same report).
+// parses (tests/cases/985 is the functional half of the same report).
 //
 // Threshold: 64 KiB over 1000 iterations, which measured 10,568 B (load 6.4)
 // on both blocks -- one-time retention by the conservative stack scan, and 10
