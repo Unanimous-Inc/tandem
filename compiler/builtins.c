@@ -173,15 +173,19 @@ const BuiltinInfo BUILTINS[] = {
     {"parseFloat", B_PARSEFLOAT, 1, 1, b_number},
     // Static methods of String and Number, reachable as `String.fromCharCode`
     // and friends. They are ordinary builtin functions once resolved.
+    {"raw", B_STRINGRAW, 1, INT_MAX, b_string},
     {"fromCharCode", B_FROMCHARCODE, 0, INT_MAX, b_string},
     {"fromCodePoint", B_FROMCODEPOINT, 0, INT_MAX, b_string},
-    {"isInteger", B_ISINTEGER, 1, 1, b_boolean},
-    {"isFinite", B_ISFINITE, 1, 1, b_boolean},
+    // These three are reachable only as Number statics. Their bare names are
+    // JavaScript globals with different rules -- `isFinite("1")` is true there
+    // and `isNaN("abc")` too, because both coerce -- so a global of that name
+    // here would answer differently and quietly. The dot cannot be typed as an
+    // identifier, which is what makes the name static-only.
+    {"Number.isInteger", B_ISINTEGER, 1, 1, b_boolean},
+    {"Number.isFinite", B_ISFINITE, 1, 1, b_boolean},
+    {"Number.isNaN", B_ISNAN, 1, 1, b_boolean},
+    {"Number.isSafeInteger", B_ISSAFEINTEGER, 1, 1, b_boolean},
     {"structuredClone", B_STRUCTUREDCLONE, 1, 1, b_any},
-    // Number.isNaN, and the name is reachable only as a static: the global
-    // `isNaN` of the reference coerces its argument and this language does not
-    // coerce, so there is nothing for it to do that `x !== x` does not.
-    {"isNaN", B_ISNAN, 1, 1, b_boolean},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
     {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},
@@ -237,6 +241,14 @@ static const MethodInfo STR_METHODS[] = {
     {"codePoints", M_STR_CODEPOINTS, FAM_STR, ret_number_array, false},
     {"codePointAt", M_STR_CODEPOINTAT, FAM_STR, ret_number, false},
     {"graphemes", M_STR_GRAPHEMES, FAM_STR, ret_string_array, false},
+    {"normalize", M_STR_NORMALIZE, FAM_STR, ret_string, false},
+    {"isWellFormed", M_STR_ISWELLFORMED, FAM_STR, ret_boolean, false},
+    {"toWellFormed", M_STR_TOWELLFORMED, FAM_STR, ret_string, false},
+    // trimLeft and trimRight are the reference's deprecated aliases: same
+    // answers as trimStart and trimEnd, kept because reference code calls them.
+    {"trimLeft", M_STR_TRIMLEFT, FAM_STR, ret_string, false},
+    {"trimRight", M_STR_TRIMRIGHT, FAM_STR, ret_string, false},
+    {"valueOf", M_STR_VALUEOF, FAM_STR, ret_string, false},
     {NULL, 0, FAM_STR, NULL, false},
 };
 
@@ -269,6 +281,14 @@ static const MethodInfo ARR_METHODS[] = {
     {"findLast", M_ARR_FINDLAST, FAM_ARR, ret_elem_or_undefined, true},
     {"findLastIndex", M_ARR_FINDLASTINDEX, FAM_ARR, ret_number, true},
     {"reduceRight", M_ARR_REDUCERIGHT, FAM_ARR, ret_unknown, true},
+    {"lastIndexOf", M_ARR_LASTINDEXOF, FAM_ARR, ret_number, false},
+    {"toString", M_ARR_TOSTRING, FAM_ARR, ret_string, false},
+    {"toReversed", M_ARR_TOREVERSED, FAM_ARR, ret_elem, false},
+    {"toSorted", M_ARR_TOSORTED, FAM_ARR, ret_elem, true},
+    // toSpliced and with are typed by the element, as fill is: the value they
+    // insert has to be one the array could already hold.
+    {"toSpliced", M_ARR_TOSPLICED, FAM_ARR, ret_elem, false},
+    {"with", M_ARR_WITH, FAM_ARR, ret_elem, false},
     {NULL, 0, FAM_ARR, NULL, false},
 };
 
@@ -394,6 +414,33 @@ static Ty *prop_object(void) { return T_object; }
 
 // Math constants, registered beside its methods: the runtime answers the same
 // four names when the object is read through `any`.
+// Number's constants. A wrong one is silent everywhere at once, which is why
+// each is pinned against the reference in a case.
+static const struct {
+    const char *name;
+    double value;
+} NUMBER_CONSTANTS[] = {
+    {"EPSILON", 2.220446049250313e-16},
+    {"MAX_SAFE_INTEGER", 9007199254740991.0},
+    {"MIN_SAFE_INTEGER", -9007199254740991.0},
+    {"MAX_VALUE", 1.7976931348623157e308},
+    {"MIN_VALUE", 5e-324},
+    {"NaN", 0.0 / 0.0},
+    {"POSITIVE_INFINITY", 1.0 / 0.0},
+    {"NEGATIVE_INFINITY", -1.0 / 0.0},
+    {NULL, 0.0},
+};
+
+bool number_constant(const char *name, double *out) {
+    for (int i = 0; NUMBER_CONSTANTS[i].name; i++) {
+        if (strcmp(NUMBER_CONSTANTS[i].name, name) == 0) {
+            *out = NUMBER_CONSTANTS[i].value;
+            return true;
+        }
+    }
+    return false;
+}
+
 static const PropInfo MATH_PROPS[] = {
     {"PI", prop_number}, {"E", prop_number}, {"LN2", prop_number},
     {"LN10", prop_number}, {"LOG2E", prop_number}, {"LOG10E", prop_number},

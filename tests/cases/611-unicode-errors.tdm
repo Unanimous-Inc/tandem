@@ -6,7 +6,10 @@ try {
   assert(false, "unreachable");
 } catch (e) {
   assert(e instanceof Error);
-  assert(String(e).includes("NFC, NFD, NFKC or NFKD"), String(e));
+  // The reference's own text: "The normalization form should be one of NFC,
+  // NFD, NFKC, NFKD." Tandem carries the name in the message and answers
+  // "Error" for e.name, as case 1027 records.
+  assert(String(e).includes("NFC, NFD, NFKC, NFKD"), String(e));
 }
 try {
   unicode.normalize("abc", 5);
