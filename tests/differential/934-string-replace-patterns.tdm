@@ -1,0 +1,21 @@
+//! ref: 934-string-replace-patterns.js
+// The replacement patterns of replace and replaceAll, through both runtimes.
+println("amp=" + "abc".replace("b", "$&$&"));
+println("dollar=" + "abc".replace("b", "$$"));
+println("before=" + "abc".replace("b", "[$`]"));
+println("after=" + "abc".replace("b", "[$']"));
+println("group=" + "abc".replace("b", "$1"));
+println("whole=" + "abc".replace("abc", "$`|$'"));
+println("first-only=" + "aaa".replace("a", "$'"));
+println("nomatch=" + "abc".replace("x", "y"));
+println("empty=" + "ab".replace("", "-"));
+println("empty-after=" + "ab".replace("", "[$']"));
+println("all-dollar=" + "a-a".replaceAll("a", "$$"));
+println("all-amp=" + "a-a".replaceAll("a", "$&$&"));
+println("all-context=" + "abc".replaceAll("b", "[$`|$']"));
+println("all-after=" + "aaa".replaceAll("a", "$'"));
+println("all-overlap=" + "aaa".replaceAll("aa", "b"));
+println("all-empty=" + "ab".replaceAll("", "-"));
+println("all-emptyself=" + "".replaceAll("", "x"));
+println("all-dot=" + "a.a.a".replaceAll(".", "!"));
+println("plain=" + "a-b-c".replaceAll("-", "+"));
