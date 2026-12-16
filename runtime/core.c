@@ -934,6 +934,17 @@ static bool str_from_own_tostring(Value v, Value method, Value *out) {
     return true;
 }
 
+// One element's text inside a join. A nullish element contributes an empty
+// field, which is deliberately not what `String(null)` makes of it: `[null]`
+// joins to "" while `String(null)` is "null", and `"x" + null` is "xnull".
+// The rule is the join's, so it stays here rather than in the conversion every
+// other string form uses -- and it applies at every depth, because a nested
+// array is joined by the same path.
+Value tandem_join_item(Value e) {
+    if (e == V_NULL || e == V_UNDEF) return tandem_str_new("", 0);
+    return tandem_str_from_value(e);
+}
+
 Value tandem_str_from_value(Value v) {
     if (is_str(v)) return v;
     if (is_num(v)) return tandem_str_from_double(to_double(v));
@@ -975,7 +986,7 @@ Value tandem_str_from_value(Value v) {
                 size_t at = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
                     Value e = a->data[i];
-                    Str *part = as_str(is_str(e) ? e : tandem_str_from_value(e));
+                    Str *part = as_str(is_str(e) ? e : tandem_join_item(e));
                     size_t need = at + (size_t)part->len + 2;
                     if (need > cap) {
                         size_t grown = cap;
@@ -2915,6 +2926,26 @@ Value tandem_builtin(int id) {
             break;
         case B_CLEARINTERVAL:
             code = (void *)tandem_b_clearinterval;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_ENCODEURI:
+            code = (void *)tandem_b_encodeuri;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_ENCODEURICOMPONENT:
+            code = (void *)tandem_b_encodeuricomponent;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_DECODEURI:
+            code = (void *)tandem_b_decodeuri;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_DECODEURICOMPONENT:
+            code = (void *)tandem_b_decodeuricomponent;
             min_args = 1;
             max_args = 1;
             break;

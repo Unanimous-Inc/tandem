@@ -392,6 +392,52 @@ static Value code_units_string(int argc, Value *args, bool points) {
     return v;
 }
 
+// The four URI functions. The encoder's argument converts the way every other
+// string form converts it; the decoders throw URIError on malformed text and
+// return at once, which is the one behaviour a caller validates input with.
+Value tandem_b_encodeuri(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Str *s = as_str(tandem_str_from_value(a0));
+    char *out = tandem_uri_encode(s->data, false);
+    Value r = tandem_str_new(out, strlen(out));
+    free(out);
+    return r;
+}
+
+Value tandem_b_encodeuricomponent(Value self, int argc, Value a0, Value a1,
+                                  Value a2, Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Str *s = as_str(tandem_str_from_value(a0));
+    char *out = tandem_uri_encode(s->data, true);
+    Value r = tandem_str_new(out, strlen(out));
+    free(out);
+    return r;
+}
+
+static Value uri_decode_result(const char *text, bool component) {
+    size_t len = 0;
+    char *out = tandem_uri_decode(text, component, &len);
+    if (!out) return V_UNDEF; // the decoders have thrown URIError
+    Value r = tandem_str_new(out, len);
+    free(out);
+    return r;
+}
+
+Value tandem_b_decodeuri(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Str *s = as_str(tandem_str_from_value(a0));
+    return uri_decode_result(s->data, false);
+}
+
+Value tandem_b_decodeuricomponent(Value self, int argc, Value a0, Value a1,
+                                  Value a2, Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    Str *s = as_str(tandem_str_from_value(a0));
+    return uri_decode_result(s->data, true);
+}
+
 Value tandem_b_fromcharcode(Value self, int argc, Value a0, Value a1, Value a2,
                             Value a3, Value a4, Value a5) {
     (void)self;
@@ -1118,7 +1164,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             size_t total = 0;
             for (long i = 0; i < len; i++) {
-                Value sv = tandem_str_from_value(arr->data[i]);
+                Value sv = tandem_join_item(arr->data[i]);
                 total += as_str(sv)->len + sep_len;
             }
             char *buf = (char *)tandem_alloc(total + 1);
@@ -1128,7 +1174,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                     memcpy(buf + at, sep, sep_len);
                     at += sep_len;
                 }
-                Value sv = tandem_str_from_value(arr->data[i]);
+                Value sv = tandem_join_item(arr->data[i]);
                 Str *str = as_str(sv);
                 memcpy(buf + at, str->data, str->len);
                 at += str->len;
