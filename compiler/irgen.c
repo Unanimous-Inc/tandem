@@ -2702,7 +2702,7 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
                                             "number", "string", "boolean",
                                             "parseint", "parsefloat",
                                             "fromcharcode", "fromcodepoint",
-                                            "isinteger", "isfinite",
+                                            "isinteger", "isfinite", "isnan",
                                             "settimeout", "setinterval",
                                             "cleartimeout", "clearinterval",
                                             "encodeuri", "encodeuricomponent",

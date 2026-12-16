@@ -3915,6 +3915,7 @@ static int static_builtin_id(int base, const char *prop) {
     if (base == B_NUMBER) {
         if (strcmp(prop, "isInteger") == 0) return B_ISINTEGER;
         if (strcmp(prop, "isFinite") == 0) return B_ISFINITE;
+        if (strcmp(prop, "isNaN") == 0) return B_ISNAN;
     }
     return 0;
 }

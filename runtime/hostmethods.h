@@ -314,6 +314,11 @@
     X(M_ENV_HAS, 278) \
     X(M_ENV_ALL, 279) \
     X(M_ARR_FROM, 280) \
+    /* host extras 285..299: Object.is, getOwnPropertyNames, Array.of, search */ \
+    X(M_OBJ_GETOWNNAMES, 285) \
+    X(M_OBJ_IS, 286) \
+    X(M_ARR_OF, 287) \
+    X(M_STR_SEARCH, 288) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
