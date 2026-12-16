@@ -1,0 +1,37 @@
+// Script properties: `\p{Script=Greek}` and its short form `\p{sc=Greek}`.
+//
+// A script is not a general category, and Python's unicodedata -- the source of
+// runtime/unicode_tables.h -- does not carry one, so `\p{Script=Greek}` aborted
+// at startup with "unknown Unicode property". Six scripts now come from the
+// UCD's Scripts.txt through tools/gen_unicode.py, and a script name works alone,
+// inside a class, and with the `sc=` prefix. Every expected value here is node's
+// for the same pattern and input.
+
+// The name, alone and with the short prefix.
+assert("ΑΒΓ".replace(/\p{Script=Greek}/gu, "G") === "GGG");
+assert("ΑΒΓ".replace(/\p{sc=Greek}/gu, "G") === "GGG");
+assert(/\p{Script=Greek}/u.test("Ω"));
+assert(!/\p{Script=Greek}/u.test("R"));
+assert(/\p{Script=Latin}/u.test("a"));
+assert(!/\p{Script=Latin}/u.test("Α"));
+assert(/\p{Script=Latin}/u.test("é"));
+
+// Inside a class, mixed with a byte set and with another script.
+assert("abcΑΒ".replace(/[\p{Script=Greek}]/gu, "G") === "abcGG");
+assert("aΑ1".replace(/[\p{Script=Greek}\d]/gu, "_") === "a__");
+assert("aΑЯ".replace(/[\p{Script=Greek}\p{Script=Cyrillic}]/gu, "_") === "a__");
+
+// One per script the table carries, and a negation over the same.
+assert(/\p{Script=Cyrillic}/u.test("Я"));
+assert(/\p{Script=Arabic}/u.test("ع"));
+assert(/\p{Script=Hebrew}/u.test("א"));
+assert(/\p{Script=Han}/u.test("漢"));
+assert(/\P{Script=Han}/u.test("a"));
+assert(!/\P{Script=Han}/u.test("漢"));
+
+// A script split finds the script's own characters and not the others.
+assert("aΑβc我".split(/\p{Script=Greek}+/u).length === 2);
+assert("aΑβc我".replace(/\p{Script=Greek}+/gu, "_") === "a_c我");
+
+// An unknown script is a compile error, not a silent non-match.
+// (Pinned by tests/negative/988-regex-unknown-script.tdm.)
