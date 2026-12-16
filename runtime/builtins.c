@@ -460,9 +460,16 @@ static Value code_units_string(int argc, Value *args, bool points) {
         long cp = (long)d;
         if (!points) {
             cp &= 0xFFFF;
-        } else if (cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
-            tandem_panic("Range error: invalid code point for String.fromCodePoint",
-                         0, 0);
+        } else if (cp < 0 || cp > 0x10FFFF) {
+            // A code point the string cannot hold is a thrown error, not a
+            // fatal one: a program that validates a computed value has to be
+            // able to catch it, which is what `JSON.parse` does with its own
+            // SyntaxError. The message carries the name as a prefix, the way
+            // every runtime-thrown error here does.
+            char why[128];
+            snprintf(why, sizeof why, "RangeError: Invalid code point %ld", cp);
+            tandem_throw(tandem_error_new(why));
+            free(out);
             return V_UNDEF;
         }
         char enc[4];
