@@ -1,0 +1,38 @@
+//! stdout: ^method-fields-read-their-own-slots ok$
+// A method body reads `this.<field>` at that field's index in its class's
+// layout, and those indices are assigned when the class is analyzed. A method
+// resolved from a class the analyzer reaches first was compiled before the
+// assignment, so every field it read resolved to index 0 and `this.id` answered
+// whatever the first field held -- in the methods reached early and not in their
+// siblings, which is what made it look like a wrong receiver.
+//
+// Early is declared before Target on purpose: analyzing Early.call resolves
+// Target.label, and that resolution is what used to analyze the method too
+// early. label and tag read the same field, so a fix that only reorders one
+// of them cannot pass this.
+class Early {
+  call(target: Target): string {
+    return target.label();
+  }
+}
+
+class Target {
+  first: any;
+  id: string;
+  constructor(first: any, id: string) {
+    this.first = first;
+    this.id = id;
+  }
+  label(): string {
+    return "label(" + this.id + ")";
+  }
+  tag(): string {
+    return "tag(" + this.id + ")";
+  }
+}
+
+const target: any = new Target({ tag: "not the id" }, "abc");
+assert(target.id === "abc", "field at the call site: " + target.id);
+assert(target.label() === "label(abc)", "label: " + target.label());
+assert(target.tag() === "tag(abc)", "tag: " + target.tag());
+println("method-fields-read-their-own-slots ok");
