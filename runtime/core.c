@@ -2831,6 +2831,12 @@ Value tandem_spread(Value v, int line, int col) {
 
 Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
                          int line, int col) {
+    // A method declared to take any number of arguments cannot be served by the
+    // six slots below, so a longer call goes to the argv form first.
+    if (argc > 6 && method_is_arr(method)) {
+        Value got = tandem_arr_method_many(method, recv, argc, argv);
+        if (got != V_UNDEF) return got;
+    }
     Value a[6];
     for (int i = 0; i < 6; i++) a[i] = i < argc ? argv[i] : V_UNDEF;
     if (method_is_str(method))
@@ -2889,9 +2895,12 @@ Value tandem_builtin(int id) {
     if (id <= 0 || id >= BUILTIN_CACHE) return V_UNDEF;
     if (builtin_cache[id] != 0) return builtin_cache[id];
     void *code = NULL;
-    uint32_t min_args = 0, max_args = 6;
+    uint32_t min_args = 0, max_args = 6, flags = FN_BUILTIN;
     switch (id) {
-        case B_PRINT: code = (void *)tandem_b_print; break;
+        case B_PRINT:
+            code = (void *)tandem_b_print_mem;
+            flags = FN_BUILTIN | FN_MEM;
+            break;
         case B_PARSEINT:
             code = (void *)tandem_b_parseint;
             min_args = 1;
@@ -2949,7 +2958,10 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
-        case B_PRINTLN: code = (void *)tandem_b_println; break;
+        case B_PRINTLN:
+            code = (void *)tandem_b_println_mem;
+            flags = FN_BUILTIN | FN_MEM;
+            break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
         case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;
         case B_NUMBER: code = (void *)tandem_b_number; min_args = 1; max_args = 1; break;
@@ -2957,7 +2969,7 @@ Value tandem_builtin(int id) {
         case B_BOOLEAN: code = (void *)tandem_b_boolean; min_args = 1; max_args = 1; break;
         default: return V_UNDEF;
     }
-    Value v = tandem_closure_new(code, max_args, FN_BUILTIN, 0, min_args, max_args);
+    Value v = tandem_closure_new(code, max_args, flags, 0, min_args, max_args);
     builtin_cache[id] = v;
     return v;
 }

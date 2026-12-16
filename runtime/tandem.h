@@ -1070,6 +1070,9 @@ Value tandem_dynamic_import(Value spec, const char *fromDir, const char **paths,
 void tandem_format_double(double d, char *buf, size_t cap);
 
 // builtins, all with the Tandem calling convention
+Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv);
+Value tandem_b_print_mem(Value self, int argc, Value *argv);
+Value tandem_b_println_mem(Value self, int argc, Value *argv);
 Value tandem_b_print(Value self, int argc, Value a0, Value a1, Value a2,
                      Value a3, Value a4, Value a5);
 Value tandem_b_println(Value self, int argc, Value a0, Value a1, Value a2,
