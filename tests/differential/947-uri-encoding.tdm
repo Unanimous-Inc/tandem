@@ -1,8 +1,8 @@
-//! ref: 938-uri-encoding.js
+//! ref: 947-uri-encoding.js
 // The URI functions against node, value for value. Both sides print the same
 // labelled lines, so one escape differing anywhere in the matrix fails the
 // run. The malformed cases print only that they threw: the two agree on the
-// throw and differ on the error's shape, which tests/cases/984 pins for Tandem.
+// throw and differ on the error's shape, which tests/cases/985 pins for Tandem.
 const showEncode = (label: string, text: string): void => {
   println(label + "=" + encodeURI(text));
 };

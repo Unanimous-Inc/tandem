@@ -1,0 +1,4 @@
+// The pair that got past the old check: two 938s in the differential block,
+// one from each of two threads. Kept as a fixture so the collision check has
+// something it must see, and left out of every real suite so the tree stays
+// green.

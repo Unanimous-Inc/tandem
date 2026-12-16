@@ -1,0 +1,15 @@
+//! ref: 943-toexponential-edges.js
+// toExponential: the exponent is written as it is, without the
+// two-digit padding printf gives it.
+println(
+  "int=" + (12345).toExponential(2) + "," + (12345).toExponential(0)
+);
+println("half=" + (0.5).toExponential(2) + "," + (-0.5).toExponential(1));
+println("tiny=" + (0.000001).toExponential(3));
+println("huge=" + (1.7976931348623157e308).toExponential(4));
+println("zero=" + (0).toExponential(2));
+
+// The same tie in the exponential form, and a carry that moves the exponent.
+println(
+  "tie=" + (2.5).toExponential(0) + "," + (0.5).toExponential(0) + "," + (9.99).toExponential(1)
+);

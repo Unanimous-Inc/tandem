@@ -1,0 +1,29 @@
+//! ref: 949-timer-arguments.js
+// setTimeout passes its extra arguments to the callback, and these two counts
+// agree with the reference: two extras arrive as two, four as four.
+//
+// The boundary is one past this file. With five extras the callback is called
+// with four, so a callback that declares five parameters fails with "expects at
+// least 5 arguments but got 4" -- the drop surfaces as an arity error rather
+// than as silence, but the reference passes five and six, so the table's 1..6
+// (fn, the delay, and four extras) is the limit rather than anything the
+// callback asked for. Not written as a line here because an uncatchable arity
+// panic is not something this harness can compare.
+setTimeout(
+  (a: string, b: string): void => {
+    println("two=[" + a + b + "]");
+  },
+  1,
+  "a",
+  "b"
+);
+setTimeout(
+  (a: string, b: string, c: string, d: string): void => {
+    println("four=[" + a + b + c + d + "]");
+  },
+  1,
+  "a",
+  "b",
+  "c",
+  "d"
+);

@@ -1164,25 +1164,77 @@ fi
 # On a collision the message names every file in the group and prints the next
 # free number, because the person who hits this needs that number immediately
 # and working it out by hand is what cost the round trips this check prevents.
+# The same rule applies to every suite, not just the case files: a number
+# identifies a case within its suite, so the differential block, the negative
+# tests and the leak programs each have their own sequence, and the same number
+# in two suites is not a collision. Two 938s did sit in the differential block
+# past a green run of this check while it only looked at tests/cases.
+#
+# case_numbers_duplicates DIR prints one line per collision, naming the suite,
+# the number and every file in it. DIR holds suites as its subdirectories, which
+# is `tests` for the real tree and a fixture directory for the control below.
+# A case is its stem: `938-uri-encoding.tdm` and `938-uri-encoding.js` are one
+# case in two files, and so are `900-name.tdm` and `900-name.ok.tdm`. A number
+# held by two different stems is the collision.
+case_numbers_duplicates() {
+    local dir=$1 suite stems n count names
+    for suite in "$dir"/*/; do
+        [ -d "$suite" ] || continue
+        stems=$(ls "$suite" 2>/dev/null | sed -n 's/^\([0-9][0-9]*\)-\(.*\)$/\1 \2/p' |
+                sed 's/\..*$//' | sort -u)
+        [ -n "$stems" ] || continue
+        for n in $(printf '%s\n' "$stems" | sed 's/ .*//' | sort | uniq -d); do
+            count=$(printf '%s\n' "$stems" | grep -c "^$n ")
+            names=$(ls "$suite$n"-* 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')
+            highest=$(printf '%s\n' "$stems" | sed 's/ .*//' | sort -n | tail -1)
+            free=$(printf '%03d' $((10#$highest + 1)))
+            printf '%s: %s names %s cases (%s). Next free in %s: %s\n' \
+                   "$(basename "$suite")" "$n" "$count" "${names% }" \
+                   "$(basename "$suite")" "$free"
+        done
+    done
+}
+
 if wanted case-numbers; then
-    case_numbers=$(ls "$root"/tests/cases/*.tdm 2>/dev/null | sed 's|.*/||' |
-                   sed -n 's/^\([0-9][0-9]*\)-.*/\1/p' | sort)
-    duplicates=$(printf '%s\n' "$case_numbers" | uniq -d)
-    if [ -n "$duplicates" ]; then
-        msg=""
-        while IFS= read -r n; do
-            [ -n "$n" ] || continue
-            count=$(printf '%s\n' "$case_numbers" | grep -cx "$n")
-            names=$(ls "$root"/tests/cases/"$n"-*.tdm 2>/dev/null | sed 's|.*/||' |
-                    tr '\n' ' ')
-            [ -n "$msg" ] && msg="$msg; "
-            msg="$msg$n names $count cases (${names% })"
-        done <<<"$duplicates"
-        highest=$(printf '%s\n' "$case_numbers" | sort -n | tail -1)
-        free=$(printf '%03d' $((10#$highest + 1)))
-        bad case-numbers "$msg. Next free number: $free"
+    collisions=$(case_numbers_duplicates "$root/tests")
+    if [ -n "$collisions" ]; then
+        msg=$(printf '%s' "$collisions" | tr '\n' '; ' | sed 's/; $//')
+        bad case-numbers "$msg"
     else
-        ok "case-numbers ($(printf '%s\n' "$case_numbers" | grep -c .) distinct)"
+        total=0
+        for suite in "$root"/tests/*/; do
+            [ -d "$suite" ] || continue
+            n=$(ls "$suite" 2>/dev/null | sed -n 's/^\([0-9][0-9]*\)-.*/\1/p' |
+                grep -c .)
+            total=$((total + n))
+        done
+        ok "case-numbers ($total distinct across $(ls -d "$root"/tests/*/ | \
+            wc -l | tr -d ' ') directories)"
+    fi
+fi
+
+# The control: the check has to fail on a fixture that holds two files with one
+# number, and pass once one of them is renumbered. The fixture mirrors the pair
+# that got past the old check -- two 938s in the differential block -- and lives
+# outside every real suite, so nothing here can turn the tree red.
+if wanted case-numbers-control; then
+    fixture=$root/tests/tooling/fixtures/case-numbers-938-uri-encoding
+    found=$(case_numbers_duplicates "$fixture")
+    if [ -z "$found" ]; then
+        bad case-numbers-control "the fixture's duplicate was not seen"
+    elif ! printf '%s' "$found" | grep -q 'differential: 938 names 2'; then
+        bad case-numbers-control "the message does not name the suite: $found"
+    else
+        ok "case-numbers-control (a duplicate in the fixture is named with its suite)"
+        copy=$work/case-numbers-copy
+        cp -r "$fixture" "$copy"
+        mv "$copy/differential/938-uri-encoding.tdm" \
+           "$copy/differential/947-uri-encoding.tdm"
+        if [ -n "$(case_numbers_duplicates "$copy")" ]; then
+            bad case-numbers-control "a renumbered fixture still reports a collision"
+        else
+            ok "case-numbers-control (renumbering one clears it)"
+        fi
     fi
 fi
 

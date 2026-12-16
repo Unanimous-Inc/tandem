@@ -1,0 +1,22 @@
+//! ref: 941-tofixed-edges.js
+// toFixed: the 1e21 boundary, the sign of a zero, the ties at
+// one digit, and the exact-expansion digits at seventeen.
+println(
+  "one=" + (1).toFixed(0)
+);
+println("tie=" + (0.5).toFixed(0) + "," + (2.5).toFixed(0) + "," + (-2.5).toFixed(0));
+println("binary-tie=" + (1.005).toFixed(2));
+println("zero=" + (0).toFixed(2) + "," + (-0).toFixed(1) + "," + (0).toFixed(0));
+println("huge=" + (1e21).toFixed(0) + "," + (1e22).toFixed(2) + "," + (-1e21).toFixed(1));
+println("small=" + (0.000001).toFixed(7));
+println("plain=" + (1234.5678).toFixed(2) + "," + (100).toFixed(3));
+
+// The reason this file exists. A tie detected by scaling in long double cannot
+// see a half at the seventeenth digit, so these rounded up by one in the last
+// place; the digits below are the double's exact expansion, rounded once.
+println(
+  "exact-a=" + (775765854.8373727).toFixed(10)
+);
+println("exact-b=" + (470.0208235719458).toFixed(16));
+println("exact-c=" + (470.02).toFixed(16));
+println("exact-d=" + (0.1).toFixed(20));
