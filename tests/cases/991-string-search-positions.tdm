@@ -1,0 +1,61 @@
+// String search methods honour their position argument.
+//
+// `startsWith`, `endsWith`, `includes`, `indexOf` and `lastIndexOf` used to
+// ignore everything after the needle, so a scanning loop that advanced its
+// position searched from zero every time. The expected values below are what
+// `node -e` answers for the same expressions.
+
+// ---- indexOf(searchString, position) ----
+assert("abcabc".indexOf("a", 1) === 3);
+assert("abcabc".indexOf("a", 3) === 3);
+assert("abcabc".indexOf("a", 4) === -1);
+assert("abc".indexOf("a", -2) === 0); // negative clamps to zero
+assert("aaa".indexOf("aa", 1) === 1);
+assert("abc".indexOf("", 5) === 3); // empty needle at the doubled end
+
+// ---- lastIndexOf(searchString, position) ----
+assert("abcabc".lastIndexOf("a", 3) === 3);
+assert("abcabc".lastIndexOf("a", 10) === 3); // past the end clamps
+assert("abcabc".lastIndexOf("a", -1) === 0);
+assert("abc".lastIndexOf("a", 0) === 0);
+assert("abc".lastIndexOf("bc", 1) === 1);
+assert("aaaa".lastIndexOf("aa", 1) === 1);
+assert("aaaa".lastIndexOf("aa", -1) === 0);
+assert("abc".lastIndexOf("") === 3);
+assert("abc".lastIndexOf("", 1) === 1);
+
+// ---- startsWith(searchString, position) ----
+assert("abc".startsWith("b", 1) === true);
+assert("abc".startsWith("c", 2) === true);
+assert("abc".startsWith("b", 2) === false);
+assert("abc".startsWith("a", -1) === true);
+assert("abc".startsWith("", 10) === true);
+
+// ---- endsWith(searchString, endPosition) ----
+assert("abc".endsWith("b", 2) === true);
+assert("abc".endsWith("c", 3) === true);
+assert("abc".endsWith("a", 1) === true);
+assert("abc".endsWith("ab", 1) === false);
+assert("abc".endsWith("abc", -1) === false); // end clamps to zero
+assert("abc".endsWith("", 0) === true);
+
+// ---- includes(searchString, position) ----
+assert("abc".includes("a", 1) === false);
+assert("abc".includes("c", 2) === true);
+assert("abc".includes("", 5) === true);
+
+// Positive twin: no position argument still searches from the start (or, for
+// endsWith and lastIndexOf, to the end).
+assert("abcabc".indexOf("a") === 0);
+assert("abcabc".lastIndexOf("a") === 3);
+assert("abc".startsWith("ab") === true);
+assert("abc".endsWith("bc") === true);
+assert("abc".includes("b") === true);
+
+// Positions are code-point indices, the model docs/string-semantics.md
+// documents: the astral character is one position, not two.
+assert("a😀b".indexOf("b", 2) === 2);
+assert("a😀b".lastIndexOf("b") === 2);
+assert("a😀b".startsWith("b", 2) === true);
+
+println("string search positions ok");
