@@ -216,6 +216,15 @@ static bool prop_lookup(const char *name, size_t len, const uint32_t (**ranges)[
             break;
         }
     }
+    // `\p{sc=Greek}` is `\p{Script=Greek}`: the registry names a script by its
+    // full property, so the short prefix is rewritten before the lookup.
+    if (!strncmp(buf, "sc=", 3)) {
+        char full[64];
+        if (strlen(buf + 3) + sizeof "Script=" >= sizeof full) return false;
+        strcpy(full, "Script=");
+        strcat(full, buf + 3);
+        strcpy(buf, full);
+    }
     for (size_t i = 0; i < sizeof unicode_props / sizeof unicode_props[0]; i++) {
         if (!strcmp(unicode_props[i].name, buf)) {
             *ranges = unicode_props[i].ranges;
