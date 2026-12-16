@@ -462,6 +462,13 @@
     X(M_ARR_FINDLAST, 904) \
     X(M_ARR_FINDLASTINDEX, 905) \
     X(M_ARR_REDUCERIGHT, 906) \
+    /* 910 is promise.finally, so this run skips it rather than renumber it. */ \
+    X(M_ARR_LASTINDEXOF, 907) \
+    X(M_ARR_TOSTRING, 908) \
+    X(M_ARR_TOREVERSED, 909) \
+    X(M_ARR_TOSORTED, 911) \
+    X(M_ARR_TOSPLICED, 912) \
+    X(M_ARR_WITH, 913) \
     X(M_PROMISE_FINALLY, 910) \
     X(M_STR_SUBSTRING, 920) \
     /* Math functions added after the 45..60 block was full. Fixed ids, so */ \

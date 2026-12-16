@@ -267,6 +267,14 @@ static const MethodInfo ARR_METHODS[] = {
     {"findLast", M_ARR_FINDLAST, FAM_ARR, ret_elem_or_undefined, true},
     {"findLastIndex", M_ARR_FINDLASTINDEX, FAM_ARR, ret_number, true},
     {"reduceRight", M_ARR_REDUCERIGHT, FAM_ARR, ret_unknown, true},
+    {"lastIndexOf", M_ARR_LASTINDEXOF, FAM_ARR, ret_number, false},
+    {"toString", M_ARR_TOSTRING, FAM_ARR, ret_string, false},
+    {"toReversed", M_ARR_TOREVERSED, FAM_ARR, ret_elem, false},
+    {"toSorted", M_ARR_TOSORTED, FAM_ARR, ret_elem, true},
+    // toSpliced and with are typed by the element, as fill is: the value they
+    // insert has to be one the array could already hold.
+    {"toSpliced", M_ARR_TOSPLICED, FAM_ARR, ret_elem, false},
+    {"with", M_ARR_WITH, FAM_ARR, ret_elem, false},
     {NULL, 0, FAM_ARR, NULL, false},
 };
 

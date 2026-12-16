@@ -1,0 +1,23 @@
+//! ref: 951-standard-array-doors.js
+// The array doors that are meant to answer as the reference does, printed side
+// by side with it.
+println("lastIndexOf:", [1, 2, 1].lastIndexOf(1), [1, 2, 1].lastIndexOf(1, 1));
+println("lastIndexOf-edge:", [1, 2, 1].lastIndexOf(1, -9), [1, 2, 1].lastIndexOf(1, 99));
+println("lastIndexOf-null:", [1, 2, 1].lastIndexOf(null), [null, 1].lastIndexOf(null));
+println("toString:", [1, [2, 3], null, undefined].toString());
+println("toString-empty:", [].toString(), "|", [1, 2, 3].toString());
+println("toReversed:", [3, 1, 2].toReversed().join(","));
+println("toSorted-default:", [10, 9, 1].toSorted().join(","));
+println("toSorted-cmp:", [3, 1, 2].toSorted((a, b) => a - b).join(","));
+println("toSpliced:", [1, 2, 3].toSpliced(1, 1, 9).join(","));
+println("toSpliced-drop:", [1, 2, 3].toSpliced(-1).join(","));
+println("toSpliced-none:", [1, 2, 3].toSpliced().join(","));
+println("with:", [1, 2, 3].with(1, 9).join(","), [1, 2, 3].with(-1, 9).join(","));
+println("with-coerced:", [1, 2, 3].with(1.9, 9).join(","), [1, 2, 3].with(0 / 0, 9).join(","));
+const kept = [1, 2, 3];
+const copy = kept.toReversed();
+println("copies:", kept.join(","), copy.join(","));
+const plain = [1, 2, 3];
+println("splice-none:", plain.splice().length, plain.length);
+const tail = [1, 2, 3];
+println("splice-one:", tail.splice(1).join(","), tail.join(","));
