@@ -1,0 +1,35 @@
+// Array indexOf and includes honour their fromIndex, and includes finds NaN.
+//
+// Both searched the whole array from zero, so a scan that advanced its
+// position re-found the earlier element, and includes could not find NaN
+// because it compared with strict equality. Expected values are node's.
+
+// ---- fromIndex ----
+assert([1, 2, 1].indexOf(1, 1) === 2);
+assert([1, 2].indexOf(2, 0) === 1);
+assert([1, 2].indexOf(1, 1) === -1);
+assert([1, 2, 3].indexOf(3, -1) === 2); // negative counts from the end
+assert([1, 2].indexOf(1, -5) === 0); // past the start clamps to zero
+assert([1, 2].indexOf(1, 5) === -1); // past the end finds nothing
+assert([1, 2, 3].indexOf(2, 1.9) === 1); // a fraction truncates
+assert([1, 2, 3].indexOf(2, "1") === 1); // a numeric string is a number
+assert(["a", "b"].indexOf("b", 1) === 1);
+
+assert([1, 2, 3].includes(1, 1) === false);
+assert([1, 2, 3].includes(3, -1) === true);
+assert([1, 2, 3].includes(1, -5) === true);
+assert([1, 2].includes(2, 5) === false);
+
+// ---- NaN: includes uses SameValueZero, indexOf strict equality ----
+const nan = 0 / 0;
+assert([nan].includes(nan) === true);
+assert([nan].indexOf(nan) === -1);
+assert([1, nan, 2].includes(nan, 1) === true);
+assert([1, nan, 2].indexOf(nan, 1) === -1);
+
+// Positive twin: no fromIndex still searches from the start.
+assert([1, 2].indexOf(1) === 0);
+assert([1, 2].indexOf(3) === -1);
+assert([1, 2].includes(2) === true);
+
+println("array search fromIndex ok");

@@ -1,0 +1,14 @@
+const nan = 0 / 0;
+console.log("idx1=" + [1, 2, 1].indexOf(1, 1));
+console.log("idx2=" + [1, 2].indexOf(2, 0));
+console.log("idxnone=" + [1, 2].indexOf(1, 1));
+console.log("idxneg=" + [1, 2, 3].indexOf(3, -1));
+console.log("idxclamp=" + [1, 2].indexOf(1, -5));
+console.log("idxpast=" + [1, 2].indexOf(1, 5));
+console.log("idxfrac=" + [1, 2, 3].indexOf(2, 1.9));
+console.log("incl1=" + [1, 2, 3].includes(1, 1));
+console.log("inclneg=" + [1, 2, 3].includes(3, -1));
+console.log("inclnan=" + [nan].includes(nan));
+console.log("idxnan=" + [nan].indexOf(nan));
+console.log("plain-idx=" + [1, 2].indexOf(1));
+console.log("plain-incl=" + [1, 2].includes(2));
