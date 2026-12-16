@@ -1,0 +1,18 @@
+//! ref: 942-toprecision-edges.js
+// toPrecision: trailing zeros are kept, and the form comes from
+// the exponent rather than from %g.
+println(
+  "five=" + (5).toPrecision(2) + "," + (5).toPrecision(1) + "," + (5).toPrecision(4)
+);
+println("zero=" + (0).toPrecision(2) + "," + (0).toPrecision(1));
+println("wide=" + (12345).toPrecision(3) + "," + (12345).toPrecision(6));
+println("small=" + (0.000012345).toPrecision(2) + "," + (0.00012345).toPrecision(2));
+println("negative=" + (-12345).toPrecision(3) + "," + (-0.5).toPrecision(1));
+println("max=" + (1.7976931348623157e308).toPrecision(4));
+println("tiny=" + (5e-324).toPrecision(3));
+println("plain=" + (3.14159).toPrecision(3) + "," + (100).toPrecision(2));
+
+// A tie rounds away from zero, not to even: printf would give "2" here.
+println(
+  "tie=" + (2.5).toPrecision(1) + "," + (3.5).toPrecision(1) + "," + (-2.5).toPrecision(1)
+);

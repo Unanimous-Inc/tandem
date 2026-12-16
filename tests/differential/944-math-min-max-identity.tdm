@@ -1,0 +1,12 @@
+//! ref: 944-math-min-max-identity.js
+// Math.min and Math.max with no arguments fold to their identity,
+// and two zeros that compare equal keep the sign the reference picks.
+println(
+  "min-empty=" + String(Math.min())
+);
+println("max-empty=" + String(Math.max()));
+println("min-signed=" + String(1 / Math.min(-0, 0)) + "," + String(1 / Math.min(0, -0)));
+println("max-signed=" + String(1 / Math.max(-0, 0)) + "," + String(1 / Math.max(0, -0)));
+println("nan=" + String(Math.min(0 / 0, 1)) + "," + String(Math.max(1, 0 / 0)));
+println("one=" + String(Math.min(3)) + "," + String(Math.max(3)));
+println("zero-only=" + String(1 / Math.max(-0, -0)) + "," + String(1 / Math.min(0, 0)));

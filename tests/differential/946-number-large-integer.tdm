@@ -1,0 +1,11 @@
+//! ref: 946-number-large-integer.js
+// Integers past 2^53: the reference prints the shortest text that reads
+// back as the same double, and Tandem prints every digit the double holds.
+// Recorded as a divergence, with both outputs, rather than matched here.
+// Integers past 2^53: the reference prints the shortest text that reads back
+// as the same double, and Tandem prints every digit the double holds.
+println(
+  "big=" + String(123456789012345680000)
+);
+println("twice=" + String(9007199254740994));
+println("roundtrip=" + String(Number(String(123456789012345680000)) === 123456789012345680000));
