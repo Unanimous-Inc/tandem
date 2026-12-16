@@ -1,0 +1,90 @@
+// `String.fromCodePoint` rejects a code point the string cannot hold by
+// throwing, so the caller can catch it — the same way `JSON.parse` raises its
+// SyntaxError. It used to be a fatal panic: the `catch` never ran and the
+// program died, which meant a program validating a computed value could not
+// survive its own validation.
+//
+// The surrogate range is accepted, as the reference accepts it and as
+// `String.fromCharCode` already did: `String.fromCodePoint(0xD800)` is a
+// one-code-point string of three bytes. Rejecting it here while accepting it
+// one function over was the second half of the same bug.
+//
+// Known divergence, recorded rather than implied: the reference's error is
+// `e.name === "RangeError"` with `e.message === "Invalid code point 1114112"`,
+// and Tandem's is `e.name === "Error"` with the name carried in the message,
+// `"RangeError: Invalid code point 1114112"`. Every runtime-thrown error in
+// Tandem has that shape — `JSON.parse` does the same with SyntaxError — so a
+// program that branches on `e.name` needs the Error type to gain real
+// subclasses. The message is compared here because the prefix is what a
+// `catch` can match today.
+
+const surrogate = String.fromCodePoint(55296);
+assert(surrogate.length === 1, "a surrogate code point was not one code point");
+assert(surrogate.byteLength() === 3, "a surrogate code point was not three bytes");
+assert(surrogate.charCodeAt(0) === 55296, "a surrogate code point did not round-trip");
+assert(String.fromCharCode(55296) === surrogate, "the two spellings disagreed on a surrogate");
+
+const astral = String.fromCodePoint(128512);
+assert(astral.length === 1, "an astral code point was more than one code point");
+assert(astral.charCodeAt(0) === 128512, "an astral code point did not round-trip");
+
+assert(String.fromCodePoint(65, 66) === "AB", "two code points did not concatenate");
+assert(String.fromCodePoint() === "", "no code points did not give the empty string");
+
+// Too big and negative both throw, and the program keeps running afterwards:
+// that is the property the fix is for.
+const threwFor = (code: string): string => {
+  try {
+    String.fromCodePoint(Number(code));
+    return "no throw";
+  } catch (e) {
+    return e.message;
+  }
+};
+
+assert(
+  threwFor("1114112") === "RangeError: Invalid code point 1114112",
+  "a code point past U+10FFFF did not throw the reference's message"
+);
+assert(
+  threwFor("-1") === "RangeError: Invalid code point -1",
+  "a negative code point did not throw the reference's message"
+);
+
+// A value that is not a whole number is not a code point. This used to be
+// accepted and truncated -- `(long)1.5` is 1, and NaN landed on whatever the
+// cast gave -- so a program passing a computed value that came out fractional
+// got a wrong character with no error at all.
+assert(
+  threwFor("1.5") === "RangeError: Invalid code point 1.5",
+  "a fractional code point was not refused"
+);
+assert(threwFor("NaN") === "RangeError: Invalid code point NaN", "NaN was not refused");
+assert(
+  threwFor("Infinity") === "RangeError: Invalid code point Infinity",
+  "Infinity was not refused"
+);
+assert(
+  threwFor("-Infinity") === "RangeError: Invalid code point -Infinity",
+  "-Infinity was not refused"
+);
+
+// `fromCharCode` is the other rule: it converts like ToUint16, so a fractional
+// value truncates, a negative one wraps, and a value that is not finite is
+// U+0000 rather than nothing at all.
+assert(
+  String.fromCharCode(1.5).charCodeAt(0) === 1,
+  "fromCharCode did not truncate"
+);
+assert(String.fromCharCode(0 - 1).charCodeAt(0) === 65535, "fromCharCode did not wrap");
+assert(String.fromCharCode(0 / 0).length === 1, "fromCharCode(NaN) produced no character");
+assert(String.fromCharCode(0 / 0).charCodeAt(0) === 0, "fromCharCode(NaN) was not U+0000");
+assert(String.fromCharCode(1 / 0).charCodeAt(0) === 0, "fromCharCode(Infinity) was not U+0000");
+
+// After both failures, conversion still works.
+assert(
+  String.fromCodePoint(65) === "A",
+  "the string functions stopped working after a caught error"
+);
+
+println("fromCodePoint throws what it cannot hold");
