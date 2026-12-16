@@ -2230,6 +2230,8 @@ static const MethodName arr_methods[] = {
     {"splice", M_ARR_SPLICE}, {"copyWithin", M_ARR_COPYWITHIN},
     {"findIndex", M_ARR_FINDINDEX}, {"findLast", M_ARR_FINDLAST},
     {"findLastIndex", M_ARR_FINDLASTINDEX}, {"reduceRight", M_ARR_REDUCERIGHT},
+    {"toReversed", M_ARR_TO_REVERSED}, {"toSorted", M_ARR_TO_SORTED},
+    {"toSpliced", M_ARR_TO_SPLICED},
     {NULL, 0},
 };
 

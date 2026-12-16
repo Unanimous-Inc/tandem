@@ -1,0 +1,40 @@
+// toReversed, toSorted and toSpliced answer with a copy and leave the receiver
+// exactly as it was. Expected values are node's, and the printed lines are
+// compared against node by 955-array-copy-methods.
+
+const a = [3, 1, 2];
+
+// ---- toReversed ----
+assert(a.toReversed().join(",") === "2,1,3");
+assert(a.toReversed().toReversed().join(",") === "3,1,2");
+assert(a.join(",") === "3,1,2");
+
+// ---- toSorted, with and without a comparator ----
+assert(a.toSorted().join(",") === "1,2,3");
+assert(a.toSorted((x: number, y: number): number => y - x).join(",") === "3,2,1");
+assert(a.join(",") === "3,1,2");
+assert(a.toSorted().length === 3);
+
+// ---- toSpliced: the same window splice computes, without touching the source ----
+assert(a.toSpliced(1, 1).join(",") === "3,2");
+assert(a.toSpliced(1, 0, 9, 8).join(",") === "3,9,8,1,2");
+assert(a.toSpliced(-1, 5).join(",") === "3,1");
+assert(a.toSpliced(0).length === 0);
+assert(a.toSpliced(100).join(",") === "3,1,2");
+assert(a.toSpliced(-100, 1).join(",") === "1,2");
+assert(a.join(",") === "3,1,2");
+
+// ---- the copies are new arrays: changing one does not reach the other ----
+const copy = a.toSorted();
+copy.push(99);
+assert(copy.length === 4);
+assert(a.length === 3);
+
+const empty: number[] = [];
+assert(empty.toReversed().length === 0);
+assert(empty.toSorted().length === 0);
+assert(empty.toSpliced(0, 0, 1).join(",") === "1");
+
+println(JSON.stringify([3, 1, 2].toReversed()), JSON.stringify([3, 1, 2].toSorted()));
+println(JSON.stringify([3, 1, 2].toSpliced(1, 1, 7)));
+println("source=" + [3, 1, 2].sort().join(","));

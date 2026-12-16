@@ -1694,6 +1694,50 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 if (tandem_strict_eq(arr->data[i], a0)) return from_double((double)i);
             return from_double(-1);
         }
+        case M_ARR_TO_REVERSED: {
+            Value out = tandem_array_new((size_t)len);
+            Arr *o = as_arr(out);
+            for (long i = 0; i < len; i++) o->data[i] = arr->data[len - 1 - i];
+            o->len = (uint32_t)len;
+            return out;
+        }
+        case M_ARR_TO_SORTED: {
+            // Copy first, then sort the copy: the receiver is left exactly as it
+            // was, which is the whole difference from sort.
+            Value out = tandem_array_new((size_t)len);
+            Arr *o = as_arr(out);
+            for (long i = 0; i < len; i++) o->data[i] = arr->data[i];
+            o->len = (uint32_t)len;
+            if (len >= 2) {
+                Value *tmp = (Value *)tandem_alloc((size_t)len * sizeof(Value));
+                bool use_cmp = argc >= 1 && a0 != V_UNDEF;
+                merge_sort(o->data, tmp, (size_t)len, a0, use_cmp);
+            }
+            return out;
+        }
+        case M_ARR_TO_SPLICED: {
+            // The same window splice computes, written into a fresh array. The
+            // insertion count stops at four because a method call carries six
+            // argument slots and the first two are the window, exactly as splice
+            // is bounded.
+            long start = (long)to_double(a0);
+            if (start < 0) start += len;
+            if (start < 0) start = 0;
+            if (start > len) start = len;
+            long del = argc >= 2 ? (long)to_double(a1) : len - start;
+            if (del < 0) del = 0;
+            if (start + del > len) del = len - start;
+            long ins = argc > 2 ? (argc - 2 < 4 ? argc - 2 : 4) : 0;
+            long newlen = len - del + ins;
+            Value out = tandem_array_new((size_t)newlen);
+            Arr *o = as_arr(out);
+            long w = 0;
+            for (long i = 0; i < start; i++) o->data[w++] = arr->data[i];
+            for (long i = 0; i < ins; i++) o->data[w++] = a[i + 2];
+            for (long i = start + del; i < len; i++) o->data[w++] = arr->data[i];
+            o->len = (uint32_t)newlen;
+            return out;
+        }
         case M_ARR_SLICE: {
             long start = clamp_index(arg_number(a0, 0), len);
             long end = argc >= 2 ? clamp_index(arg_number(a1, (double)len), len)

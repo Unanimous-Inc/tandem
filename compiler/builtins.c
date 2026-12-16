@@ -145,6 +145,14 @@ static Ty *ret_of(Ty *self, Ty **args, int nargs) {
 // Array.from keeps what it can prove about the source: an array or tuple
 // gives its element type, a string gives strings, and an array-like is read
 // through a dynamic length so its elements are unknown.
+// The copying methods answer with an array of the same element type, so a
+// `number[]` remains a `number[]` through toReversed, toSorted and toSpliced.
+static Ty *ret_copy_array(Ty *self, Ty **args, int nargs) {
+    (void)args;
+    (void)nargs;
+    return ty_array(elem_of(self));
+}
+
 static Ty *ret_from(Ty *self, Ty **args, int nargs) {
     Ty *src = nargs > 0 ? args[0] : NULL;
     return ty_array(elem_of(src ? src : self));
@@ -253,6 +261,10 @@ static const MethodInfo ARR_METHODS[] = {
     {"join", M_ARR_JOIN, FAM_ARR, ret_string, false},
     {"includes", M_ARR_INCLUDES, FAM_ARR, ret_boolean, false},
     {"indexOf", M_ARR_INDEXOF, FAM_ARR, ret_number, false},
+    // The copying methods answer with the same array type they were called on.
+    {"toReversed", M_ARR_TO_REVERSED, FAM_ARR, ret_copy_array, false},
+    {"toSorted", M_ARR_TO_SORTED, FAM_ARR, ret_copy_array, false},
+    {"toSpliced", M_ARR_TO_SPLICED, FAM_ARR, ret_copy_array, false},
     {"slice", M_ARR_SLICE, FAM_ARR, ret_elem, false},
     {"concat", M_ARR_CONCAT, FAM_ARR, ret_unknown_array, false},
     {"sort", M_ARR_SORT, FAM_ARR, ret_elem, true},

@@ -1,0 +1,10 @@
+//! ref: 955-array-copy-methods.js
+// toReversed, toSorted and toSpliced answer with a copy; the receiver is left
+// exactly as it was.
+const a = [3, 1, 2];
+println(JSON.stringify(a.toReversed()), JSON.stringify(a));
+println(JSON.stringify(a.toSorted()), JSON.stringify(a.toSorted((x: number, y: number): number => y - x)));
+println(JSON.stringify(a.toSpliced(1, 1)), JSON.stringify(a.toSpliced(1, 0, 9, 8)), JSON.stringify(a.toSpliced(-1, 5)));
+println(JSON.stringify(a));
+println(JSON.stringify(["b", "a", "c"].toSorted()), JSON.stringify([10, 9, 1].toSorted()));
+println(JSON.stringify([].toReversed()), JSON.stringify([1].toSpliced(0, 0, 2)));
