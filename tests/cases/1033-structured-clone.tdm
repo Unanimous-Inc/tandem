@@ -1,0 +1,68 @@
+//! stdout: ^structured clone ok$
+// `structuredClone` is a deep copy with node's answers: a Date stays a Date, a
+// Map and a Set stay containers with cloned contents, a class instance becomes a
+// plain object of its own fields (its prototype is not kept, so a method is not
+// reachable on the clone), `undefined` survives, a cycle stays a cycle, and a
+// function raises a catchable DataCloneError.
+//
+// A JSON round trip, the only deep copy a program could write before this,
+// turns the Date into a string, flattens the Map, drops `undefined` members and
+// returns `undefined` for any object holding one -- which is why this is a door
+// and not a convenience.
+const d = new Date(1700000000000);
+const cd: any = structuredClone(d);
+assert(cd instanceof Date, "a cloned Date is a Date");
+assert(cd.getTime() === 1700000000000, "a cloned Date keeps its time");
+assert((cd as any) !== d, "the clone is a different object");
+
+const m: any = new Map();
+m.set("k", { x: 1 });
+const cm: any = structuredClone(m);
+assert(cm instanceof Map, "a cloned Map is a Map");
+assert(cm.get("k").x === 1, "a cloned Map answers get");
+assert(cm.get("k") !== m.get("k"), "the Map's values are cloned too");
+
+const st: any = new Set();
+st.add("a");
+const cst: any = structuredClone(st);
+assert(cst instanceof Set && cst.has("a"), "a cloned Set still answers has");
+
+class Point {
+  a: number = 1;
+  m(): number { return 7; }
+}
+const p: any = new Point();
+const cp: any = structuredClone(p);
+assert(cp.a === 1, "an instance's field is copied");
+assert(typeof cp.m === "undefined", "an instance clones to a plain object");
+assert(!(cp instanceof Point), "the prototype is not kept");
+
+const cyc: any = { n: "root" };
+cyc.self = cyc;
+const cc: any = structuredClone(cyc);
+assert(cc.self === cc, "a cycle clones as a cycle");
+assert(cc.n === "root", "the cycle's own field is copied");
+
+const u: any = { a: undefined, b: [1, undefined] };
+const cu: any = structuredClone(u);
+assert(cu.a === undefined, "an undefined member survives");
+assert(cu.b.length === 2, "an undefined element keeps its slot");
+assert(structuredClone(5) === 5, "a number passes through");
+assert(structuredClone(null) === null, "null passes through");
+assert(structuredClone("s") === "s", "a string passes through");
+
+const deep: any = { list: [{ v: 1 }, { v: 2 }] };
+const cdeep: any = structuredClone(deep);
+assert(cdeep.list !== deep.list, "a nested array is a new array");
+assert(cdeep.list[1].v === 2, "a nested element is copied");
+assert(cdeep.list[1] !== deep.list[1], "a nested object is a new object");
+
+let caught = "";
+try {
+  const f: any = (): number => 1;
+  structuredClone({ f: f });
+} catch (e) {
+  caught = (e as any).name + ": " + (e as any).message;
+}
+assert(caught === "DataCloneError: a function could not be cloned.", "a function raises: " + caught);
+println("structured clone ok");

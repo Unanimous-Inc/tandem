@@ -1,4 +1,4 @@
-//! ref: 951-standard-doors.js
+//! ref: 952-standard-doors.js
 // The standard doors that are meant to answer as the reference does, printed
 // side by side with it.
 println("lastIndexOf:", [1, 2, 1].lastIndexOf(1), [1, 2, 1].lastIndexOf(1, 1));

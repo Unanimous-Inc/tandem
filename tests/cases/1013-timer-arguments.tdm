@@ -1,0 +1,70 @@
+// setTimeout and setInterval pass every argument after the delay.
+//
+// Both kept the four arguments their six-slot form had room for and dropped the
+// rest without a word, and the compiler refused a call written with more than
+// six arguments outright. A callback that declares five parameters therefore
+// failed with "expects at least 5 arguments but got 4". Expected values are
+// node's, and the printed lines are compared against node by
+// 941-timer-arguments.
+
+let got: string[] = [];
+
+// ---- two extras, four extras: the counts that already agreed ----
+setTimeout((a: string, b: string): void => {
+  got.push("two:[" + a + b + "]");
+}, 1, "a", "b");
+
+setTimeout((a: string, b: string, c: string, d: string): void => {
+  got.push("four:[" + a + b + c + d + "]");
+}, 1, "a", "b", "c", "d");
+
+// ---- the boundary: five extras, then seven ----
+setTimeout((a: string, b: string, c: string, d: string, e: string): void => {
+  got.push("five:[" + a + b + c + d + e + "]");
+}, 1, "a", "b", "c", "d", "e");
+
+// Past six the callback has to declare `...rest`: a name-parameter function
+// reads its arguments out of six saved registers, which is the whole language's
+// calling convention, so the seventh argument reaches a rest parameter and not
+// a seventh name.
+setTimeout((...rest: string[]): void => {
+  let joined = "";
+  for (let i = 0; i < rest.length; i++) joined += rest[i];
+  got.push("seven:[" + joined + "]");
+}, 1, "a", "b", "c", "d", "e", "f", "g");
+
+// ---- no extras at all ----
+setTimeout((): void => {
+  got.push("none:[]");
+}, 1);
+
+// ---- and every extra reaches the callback as its own argument, by value ----
+setTimeout((a: number, b: number, c: number, d: number, e: number, f: number): void => {
+  got.push("sum:" + (a + b + c + d + e + f));
+}, 1, 1, 2, 3, 4, 5, 6);
+
+await delay(80);
+
+assert(got.length === 6);
+assert(got.includes("two:[ab]"));
+assert(got.includes("four:[abcd]"));
+assert(got.includes("five:[abcde]"));
+assert(got.includes("seven:[abcdefg]"));
+assert(got.includes("none:[]"));
+assert(got.includes("sum:21"));
+
+// ---- setInterval carries them too ----
+let ticks = 0;
+let payload = "";
+const id = setInterval((a: string, b: string, c: string, d: string, e: string): void => {
+  ticks += 1;
+  payload = a + b + c + d + e;
+  if (ticks === 3) clearInterval(id);
+}, 1, "1", "2", "3", "4", "5");
+
+await delay(120);
+
+assert(ticks === 3);
+assert(payload === "12345");
+
+println("five+seven+interval ok");

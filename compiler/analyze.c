@@ -3939,6 +3939,7 @@ static Ty *solve_generic_call(FnNode *fn, NodeVec *args, TypeAnnVec *targs, int 
 // a static member of a builtin resolves to, or 0.
 static int static_builtin_id(int base, const char *prop) {
     if (base == B_STRING) {
+        if (strcmp(prop, "raw") == 0) return B_STRINGRAW;
         if (strcmp(prop, "fromCharCode") == 0) return B_FROMCHARCODE;
         if (strcmp(prop, "fromCodePoint") == 0) return B_FROMCODEPOINT;
     }

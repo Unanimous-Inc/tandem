@@ -1606,3 +1606,149 @@ void tandem_errors_init(void) {
                             native_fn((void *)error_to_string_method, 0, 0),
                             METHOD_INSTANCE);
 }
+
+// ---- structuredClone ------------------------------------------------------
+//
+// Node's algorithm for the value types this runtime has, and node's answers
+// where they differ from a JSON round trip:
+//
+//   - a class instance clones to a *plain object* of its own fields. T_INST
+//     carries the class and the clone must not, so the result is built as an
+//     object map: a method is not reachable on it, which is node's behaviour
+//     (`typeof clone.m === "undefined"`) rather than an accident of this code.
+//   - a Date clones as a Date holding the same millisecond count; a Map and a
+//     Set clone as containers with cloned keys and values.
+//   - a cycle survives, which is why the new container is registered in the
+//     visited table *before* its children are walked.
+//   - a function, or anything else with no clone, throws a catchable
+//     DataCloneError rather than returning a half-copied graph.
+typedef struct {
+    Value old;
+    Value neu;
+} CloneRec;
+
+typedef struct {
+    CloneRec *recs;
+    size_t len, cap;
+} CloneTab;
+
+// The table is malloc'd, not a collector root, and the half-built graph is
+// reachable only from it and from the C locals of this walk. That is safe for
+// one reason: the collector scans the C stack conservatively (core.c's
+// scan_stack_range, plus the setjmp spill of the callee-saved registers), so
+// every `out` under construction is a live local while its children are being
+// cloned, and cloning itself allocates -- which is what can trigger a
+// collection. Anything that ever walks a graph from a place where the parent is
+// not on the C stack has to register this table instead.
+
+static Value clone_not_clonable(CloneTab *t, const char *what) {
+    // tandem_throw unwinds past the caller's free(), so the table is dropped
+    // here: a failed clone must not leak the visited records.
+    if (t) {
+        free(t->recs);
+        t->recs = NULL;
+        t->len = t->cap = 0;
+    }
+    char buf[96];
+    snprintf(buf, sizeof buf, "%s could not be cloned.", what);
+    Value err = tandem_error_new(buf);
+    as_inst(err)->fields[1] = tandem_str_new("DataCloneError", 14);
+    tandem_throw(err);
+    return V_UNDEF;
+}
+
+static Value clone_lookup(CloneTab *t, Value old) {
+    for (size_t i = 0; i < t->len; i++)
+        if (t->recs[i].old == old) return t->recs[i].neu;
+    return V_UNDEF;
+}
+
+static void clone_register(CloneTab *t, Value old, Value neu) {
+    if (t->len == t->cap) {
+        t->cap = t->cap ? t->cap * 2 : 16;
+        t->recs = (CloneRec *)realloc(t->recs, t->cap * sizeof(CloneRec));
+    }
+    t->recs[t->len].old = old;
+    t->recs[t->len].neu = neu;
+    t->len++;
+}
+
+static Value clone_value(Value v, CloneTab *t) {
+    if (!is_ptr(v)) return v;
+    Obj *o = (Obj *)to_ptr(v);
+    if (o->tag == T_STR) return v;
+    Value seen = clone_lookup(t, v);
+    if (seen != V_UNDEF) return seen;
+    switch (o->tag) {
+        case T_ARR: {
+            Arr *a = (Arr *)o;
+            Value out = tandem_array_new(a->len ? a->len : 4);
+            clone_register(t, v, out);
+            for (uint32_t i = 0; i < a->len; i++)
+                tandem_array_push(out, clone_value(a->data[i], t));
+            return out;
+        }
+        case T_OBJMAP: {
+            ObjMap *m = (ObjMap *)o;
+            Value out = tandem_objmap_new();
+            clone_register(t, v, out);
+            for (uint32_t i = 0; i < m->len; i++)
+                tandem_objmap_set(out, m->keys[i], clone_value(m->vals[i], t));
+            return out;
+        }
+        case T_INST: {
+            Inst *inst = (Inst *)o;
+            Value cls = inst->klass;
+            if (cls == tandem_Date_class) {
+                Value out = tandem_inst_new(tandem_Date_class);
+                clone_register(t, v, out);
+                as_inst(out)->fields[0] = clone_value(inst->fields[0], t);
+                return out;
+            }
+            if (cls == tandem_Map_class || cls == tandem_Set_class) {
+                TMap *src = as_tmap(inst->fields[0]);
+                Value out = tandem_inst_new(cls);
+                clone_register(t, v, out);
+                TMap *dst = tmap_new();
+                as_inst(out)->fields[0] = ptr_value(dst);
+                for (uint32_t i = 0; i < src->len; i++) {
+                    if (cls == tandem_Map_class)
+                        tmap_put(dst, clone_value(src->keys[i], t),
+                                 clone_value(src->vals[i], t));
+                    else {
+                        // A Set stores its element in both halves of the
+                        // storage (see set_add); the clone goes in both, or
+                        // the value half would keep a pointer into the original.
+                        Value elem = clone_value(src->vals[i], t);
+                        tmap_put(dst, elem, elem);
+                    }
+                }
+                return out;
+            }
+            Class *c = as_class(cls);
+            Value out = tandem_objmap_new();
+            clone_register(t, v, out);
+            for (uint32_t i = 0; i < c->nfields; i++)
+                tandem_objmap_set(out, c->fields[i], clone_value(inst->fields[i], t));
+            return out;
+        }
+        case T_FN: return clone_not_clonable(t, "a function");
+        case T_BOUND:
+        case T_MBOUND: return clone_not_clonable(t, "a bound function");
+        case T_CLASS: return clone_not_clonable(t, "a class");
+        case T_CORO: return clone_not_clonable(t, "a coroutine");
+        case T_PROMISE: return clone_not_clonable(t, "a promise");
+        case T_REGEX: return clone_not_clonable(t, "a regular expression");
+        case T_MANUAL: return clone_not_clonable(t, "a memory buffer");
+        default: return clone_not_clonable(t, "this value");
+    }
+}
+
+Value tandem_b_structuredclone(Value self, int argc, Value a0, Value a1, Value a2,
+                               Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    CloneTab tab = {0};
+    Value out = clone_value(a0, &tab);
+    free(tab.recs);
+    return out;
+}

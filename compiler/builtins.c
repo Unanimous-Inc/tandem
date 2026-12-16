@@ -157,6 +157,7 @@ static Ty *b_boolean(void) { return T_boolean; }
 static Ty *b_number(void) { return T_number; }
 static Ty *b_string(void) { return T_string; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
+static Ty *b_any(void) { return T_unknown; }
 
 const BuiltinInfo BUILTINS[] = {
     // Printing writes the values it is given, so one is required: a call with
@@ -172,6 +173,7 @@ const BuiltinInfo BUILTINS[] = {
     {"parseFloat", B_PARSEFLOAT, 1, 1, b_number},
     // Static methods of String and Number, reachable as `String.fromCharCode`
     // and friends. They are ordinary builtin functions once resolved.
+    {"raw", B_STRINGRAW, 1, INT_MAX, b_string},
     {"fromCharCode", B_FROMCHARCODE, 0, INT_MAX, b_string},
     {"fromCodePoint", B_FROMCODEPOINT, 0, INT_MAX, b_string},
     // These three are reachable only as Number statics. Their bare names are
@@ -183,10 +185,11 @@ const BuiltinInfo BUILTINS[] = {
     {"Number.isFinite", B_ISFINITE, 1, 1, b_boolean},
     {"Number.isNaN", B_ISNAN, 1, 1, b_boolean},
     {"Number.isSafeInteger", B_ISSAFEINTEGER, 1, 1, b_boolean},
+    {"structuredClone", B_STRUCTUREDCLONE, 1, 1, b_any},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
-    {"setTimeout", B_SETTIMEOUT, 1, 6, b_number},
-    {"setInterval", B_SETINTERVAL, 1, 6, b_number},
+    {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},
+    {"setInterval", B_SETINTERVAL, 1, INT_MAX, b_number},
     {"clearTimeout", B_CLEARTIMEOUT, 1, 1, b_undefined},
     {"clearInterval", B_CLEARINTERVAL, 1, 1, b_undefined},
     // The four URI functions of ECMAScript. They are not the `url` namespace's

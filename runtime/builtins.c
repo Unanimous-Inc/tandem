@@ -267,19 +267,33 @@ Value tandem_b_delay(Value self, int argc, Value a0, Value a1, Value a2,
     return tandem_promise_delay(ms);
 }
 
-// The shared body of setTimeout and setInterval: arguments after the delay go
-// to the callback as its arguments.
-static Value timer_builtin(int argc, Value fn, Value ms, Value a2, Value a3,
-                           Value a4, Value a5, bool repeat) {
-    Value rest[4] = {a2, a3, a4, a5};
+// The shared body of setTimeout and setInterval: every argument after the delay
+// goes to the callback, however many there are.
+static Value timer_schedule(int argc, const Value *argv, bool repeat) {
     Value args = V_UNDEF;
     if (argc > 2) {
         int n = argc - 2;
-        if (n > 4) n = 4;
         args = tandem_array_new((size_t)n);
-        for (int i = 0; i < n; i++) tandem_array_push(args, rest[i]);
+        for (int i = 0; i < n; i++) tandem_array_push(args, argv[2 + i]);
     }
-    return tandem_timer_schedule(fn, arg_number(ms, 0), args, repeat);
+    return tandem_timer_schedule(argv[0], argc > 1 ? arg_number(argv[1], 0) : 0,
+                                 args, repeat);
+}
+
+static Value timer_builtin(int argc, Value fn, Value ms, Value a2, Value a3,
+                           Value a4, Value a5, bool repeat) {
+    Value rest[6] = {fn, ms, a2, a3, a4, a5};
+    return timer_schedule(argc < 6 ? argc : 6, rest, repeat);
+}
+
+Value tandem_b_settimeout_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return timer_schedule(argc, argv, false);
+}
+
+Value tandem_b_setinterval_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return timer_schedule(argc, argv, true);
 }
 
 Value tandem_b_settimeout(Value self, int argc, Value a0, Value a1, Value a2,
@@ -484,7 +498,7 @@ static void code_point_error(double d) {
 static Value code_units_string(int argc, Value *args, bool points) {
     char *out = NULL;
     size_t len = 0, cap = 0;
-    for (int i = 0; i < argc && i < 6; i++) {
+    for (int i = 0; i < argc; i++) {
         double d = tandem_to_number(args[i], points ? "String.fromCodePoint"
                                                    : "String.fromCharCode",
                                     0, 0);
@@ -590,14 +604,68 @@ Value tandem_b_fromcharcode(Value self, int argc, Value a0, Value a1, Value a2,
                             Value a3, Value a4, Value a5) {
     (void)self;
     Value args[6] = {a0, a1, a2, a3, a4, a5};
-    return code_units_string(argc, args, false);
+    return code_units_string(argc < 6 ? argc : 6, args, false);
 }
 
 Value tandem_b_fromcodepoint(Value self, int argc, Value a0, Value a1, Value a2,
                              Value a3, Value a4, Value a5) {
     (void)self;
     Value args[6] = {a0, a1, a2, a3, a4, a5};
-    return code_units_string(argc, args, true);
+    return code_units_string(argc < 6 ? argc : 6, args, true);
+}
+
+// Both statics take any number of arguments: a call written with more than six
+// goes through the argv convention and lands here instead of the slot form.
+Value tandem_b_fromcharcode_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return code_units_string(argc, argv, false);
+}
+
+Value tandem_b_fromcodepoint_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return code_units_string(argc, argv, true);
+}
+
+// String.raw: a template's raw text with the substitutions woven in. Tandem has
+// no tagged templates, so only the call form can be written here: the template
+// arrives as an object whose `raw` is the array of literal chunks. A missing or
+// non-array `raw` is the reference's TypeError, thrown rather than panicking so a
+// caller can catch it.
+static Value string_raw(int argc, Value *argv) {
+    if (argc < 1) {
+        tandem_throw(tandem_error_new("Type error: String.raw needs a template object"));
+        return V_UNDEF;
+    }
+    Value raw = tandem_obj_get_optional(argv[0], "raw", 0, 0);
+    if (!is_arr(raw)) {
+        tandem_throw(tandem_error_new(
+            "Type error: String.raw needs a template object whose raw is an array"));
+        return V_UNDEF;
+    }
+    Arr *chunks = as_arr(raw);
+    Value out = tandem_str_new("", 0);
+    for (size_t i = 0; i < chunks->len; i++) {
+        Value piece = tandem_str_from_value(chunks->data[i]);
+        out = tandem_str_append(&out, piece);
+        // One substitution sits between each pair of chunks: a chunk with no
+        // chunk after it has no gap, and a substitution past the last gap is
+        // ignored, as in the reference.
+        if (i + 1 < chunks->len && (int)i < argc - 1)
+            out = tandem_str_append(&out, argv[1 + (int)i]);
+    }
+    return out;
+}
+
+Value tandem_b_stringraw(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5) {
+    (void)self;
+    Value args[6] = {a0, a1, a2, a3, a4, a5};
+    return string_raw(argc < 6 ? argc : 6, args);
+}
+
+Value tandem_b_stringraw_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return string_raw(argc, argv);
 }
 
 // Number.isInteger and Number.isFinite: they answer for numbers only, and do
