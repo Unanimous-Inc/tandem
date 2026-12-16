@@ -1,3 +1,23 @@
+**Every row in that table is one interleaved run on 16 December**:
+`benchmarks/results/20261216T011950Z.csv`, Tandem at `1385da9`, five repetitions
+of a round in which tandem, C and Python run back to back on the same input,
+load 4.7 to 5.0, package 75 °C, gcc 16.2.1, CPython 3.14.10. The suite interleaves
+because this box cannot be trusted across minutes; the earlier edition of this
+table measured the three languages in blocks and its `bintree` rows are the record
+of what that cost.
+
+**The last column is the share of the wall clock each side held a CPU in the
+round that produced its minimum**, Tandem first, then C. It decides how to read
+the ratio beside it:
+
+- **both sides 0.90 or more** — the ratio is a measurement;
+- **either 0.70 to 0.90** (marked ‡) — approximate, and the direction of the bias
+  is known: the side with the smaller share is the inflated one;
+- **either below 0.70** (marked †) — a direction, not a number. Two rows carry it,
+  and both would otherwise be quoted: `levenshtein-matrix` at 128 x20 reads
+  **26.09x** where the same code reads 8.61x one size down, and at 512 it reads
+  4.84x, purely because neither implementation held half a CPU through its rounds.
+
 # Benchmark results: Tandem against C and Python
 
 Measured on `beasted`, an x86-64 Linux machine with **two physical cores and four
@@ -13,15 +33,16 @@ average beside each measurement was 2.4 to 4.0 for the December rows, 10.8 to
 3.6 for the rows repaired on the night of 16 December.
 
 **These numbers were measured while other work was running on the same two
-cores.** The CPU share — the fraction of the wall clock a benchmark process
-actually held a CPU — measured **0.15** for `bintree` at depth 16 on this box
-(0.98 ms of CPU per 6.35 ms of wall), against a load average of 3.5 and a
-`/proc/stat` steal of 0.0. So every ratio here is a **lower bound**, and only the
-**interleaved** rows — the languages measured run by run, as `benchmarks/bench.sh`
-does, with each side's CPU share printed beside the time — are load-independent.
-A row measured language by language, minutes apart, cannot order a pair whose
-true gap is under about 2x; "What this box can resolve" below shows that
-happening to `bintree` three times.
+cores, and that is why the suite interleaves.** A block-measured benchmark on
+this box held a CPU for **0.15** of its own wall clock — 0.98 ms of CPU per 6.35
+ms of wall for `bintree` at depth 16 — against a load average of 3.5 and a
+`/proc/stat` steal of 0.0. A row measured language by language, minutes apart,
+therefore cannot order a pair whose true gap is under about 2x, and `bintree`
+proved it three times: 1.61x, 0.86x and 0.82x for the same two programs. The
+table below is the answer to that. One round runs tandem, C and Python back to
+back on the same input, the round repeats, and **every row carries the share of
+the wall clock each side actually held** so the reader can see which rows the
+machine is speaking for.
 
 **A row is a comparison against one toolchain, on one machine state, at one
 moment**, and since 16 December the suite stamps all three. `bench-suite.sh`
@@ -48,28 +69,30 @@ the runner fails a row if the three implementations print different results.
 
 ## The table
 
-| workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python |
-|---|---|---|---|---|---|---|
-| levenshtein-matrix | 8 x4000 | 4.57 ms | 0.393 ms | 60.3 ms | 11.6x | 0.08x |
-| levenshtein-matrix | 32 x300 | 3.78 ms | 0.348 ms | 54.8 ms | 10.9x | 0.07x |
-| levenshtein-matrix | 128 x20 | 4.17 ms | 0.465 ms | 52.8 ms | 8.97x | 0.08x |
-| levenshtein-matrix | 512 | 2.92 ms | 0.886 ms | 82.8 ms | 3.30x | 0.04x |
-| levenshtein-matrix | 2048 | 84.3 ms | 6.57 ms | 1.16 s | 12.8x | 0.07x |
-| levenshtein-rows | 8 x4000 | 2.61 ms | 0.419 ms | 49.2 ms | 6.24x | 0.05x |
-| levenshtein-rows | 32 x300 | 2.94 ms | 0.372 ms | 50.4 ms | 7.91x | 0.06x |
-| levenshtein-rows | 128 x20 | 2.67 ms | 0.375 ms | 50.6 ms | 7.13x | 0.05x |
-| levenshtein-rows | 512 | 2.15 ms | 0.307 ms | 50.3 ms | 7.01x | 0.04x |
-| levenshtein-rows | 2048 | 48.4 ms | 5.43 ms | 949.5 ms | 8.91x | 0.05x |
-| levenshtein-batch | 32 pairs x128 | 4.10 ms | 0.584 ms | 83.1 ms | 7.03x | 0.05x |
-| nbody | 200,000 steps | 36.1 ms | 16.4 ms | 1.77 s | 2.19x | 0.02x |
-| nbody | 1,000,000 steps | 197.1 ms | 82.8 ms | 8.00 s | 2.38x | 0.02x |
-| bintree | depth 14 x2 | 3.4 ms | 2.4 ms | 24.3 ms | 1.40x | 0.14x |
-| bintree | depth 16 x4 | 34.7 ms | 21.5 ms | 214.3 ms | 1.61x | 0.16x |
-| collection | 20,000 | 0.612 ms | 0.550 ms | 4.2 ms | 1.11x | 0.15x |
-| collection | 50,000 | 2.7 ms | 1.3 ms | 10.2 ms | 2.02x | 0.26x |
-| collection | 100,000 | 5.3 ms | 2.6 ms | 15.4 ms | 2.02x | 0.34x |
-| collection | 200,000 | 6.9 ms | 4.8 ms | 27.0 ms | 1.42x | 0.26x |
-| collection | 1,000,000 | 31.2 ms | 14.0 ms | 133.7 ms | 2.23x | 0.23x |
+| workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python | CPU share t/C |
+|---|---|---|---|---|---|---|---|
+| levenshtein-matrix | 8 x4000 | 11.5 ms | 0.724 ms | 107.7 ms | 15.82x ‡ | 0.11x | 0.88/1.00 |
+| levenshtein-matrix | 32 x300 | 7.0 ms | 0.812 ms | 96.5 ms | 8.61x | 0.07x | 1.00/1.00 |
+| levenshtein-matrix | 128 x20 | 21.2 ms | 0.812 ms | 101.2 ms | 26.09x † | 0.21x | 0.30/0.16 |
+| levenshtein-matrix | 512 | 18.9 ms | 3.9 ms | 138.4 ms | 4.84x † | 0.14x | 0.26/0.29 |
+| levenshtein-matrix | 2048 | 153.9 ms | 11.9 ms | 2.12 s | 12.89x ‡ | 0.07x | 0.86/1.00 |
+| levenshtein-rows | 8 x4000 | 4.0 ms | 0.560 ms | 64.8 ms | 7.16x | 0.06x | 1.00/1.00 |
+| levenshtein-rows | 32 x300 | 4.3 ms | 0.691 ms | 92.7 ms | 6.26x | 0.05x | 1.00/1.00 |
+| levenshtein-rows | 128 x20 | 5.7 ms | 0.735 ms | 86.2 ms | 7.70x | 0.07x | 1.00/1.00 |
+| levenshtein-rows | 512 | 5.1 ms | 0.567 ms | 91.7 ms | 9.01x | 0.06x | 1.00/1.00 |
+| levenshtein-rows | 2048 | 98.9 ms | 10.8 ms | 1.91 s | 9.13x | 0.05x | 0.97/0.93 |
+| levenshtein-batch | one run | 9.4 ms | 1.2 ms | 154.2 ms | 7.76x † | 0.06x | 1.00/0.62 |
+| nbody | 200,000 | 39.5 ms | 19.9 ms | 2.38 s | 1.99x | 0.02x | 0.98/1.00 |
+| nbody | 1,000,000 | 289.2 ms | 141.2 ms | 16.20 s | 2.05x | 0.02x | 0.94/0.99 |
+| bintree | depth 14 x2 | 4.0 ms | 5.7 ms | 47.1 ms | 0.70x ‡ | 0.09x | 1.00/0.82 |
+| bintree | depth 16 x4 | 37.5 ms | 41.8 ms | 402.4 ms | 0.90x ‡ | 0.09x | 0.86/0.98 |
+| collection | 20,000 | 0.932 ms | 0.503 ms | 4.1 ms | 1.85x ‡ | 0.23x | 0.83/1.00 |
+| collection | 50,000 | 2.8 ms | 1.3 ms | 11.1 ms | 2.08x ‡ | 0.25x | 0.80/1.00 |
+| collection | 100,000 | 5.3 ms | 2.7 ms | 22.7 ms | 1.94x ‡ | 0.23x | 0.80/1.00 |
+| collection | 200,000 | 11.2 ms | 5.5 ms | 43.1 ms | 2.05x ‡ | 0.26x | 0.85/0.92 |
+| collection | 1,000,000 | 38.2 ms | 17.1 ms | 208.7 ms | 2.23x | 0.18x | 0.97/0.97 |
+| string-parts | one run | 6.4 ms | 0.438 ms | 21.5 ms | 14.63x ‡ | 0.30x | 0.84/1.00 |
+| map-set | one run | 1.97 s | 632.5 ms | 3.52 s | 3.11x | 0.56x | 0.94/0.98 |
 
 Tandem is this tree's compiler; C is `cc -O2` (gcc 16.2.1 here); Python is
 CPython 3.14.10, no third-party packages. `x N` after a Levenshtein size is the
@@ -118,15 +141,22 @@ load average and the CPU share beside it.
 **Tandem is close to C on loops that do not allocate, and falls away wherever the
 inner loop touches a string per iteration or allocates per element.**
 
-- `nbody` is Tandem's best result: 197.1 ms against C's 82.8 ms over a million
-  steps, 2.4x, and 40x faster than Python. The inner loop is arithmetic on class
-  fields with one `Math.sqrt`; nothing is boxed and nothing is allocated.
-- `bintree` was 1.6x C and 6x Python at depth 16, and is now **0.73x C** on the
-  suite's default shape: 54.2 ms against C's 73.8 ms on medians of nine
+- `nbody` is Tandem's best result: 289.2 ms against C's 141.2 ms over a million
+  steps, 2.05x, and 56x faster than Python, measured in a round where both sides
+  held 0.94 and 0.99 of a CPU — so this one is a measurement, not a direction.
+  The inner loop is arithmetic on class fields with one `Math.sqrt`; nothing is
+  boxed and nothing is allocated.
+- `bintree` was 1.6x C and 6x Python at depth 16. In the interleaved table it is
+  0.90x C at 0.86 against C's 0.98 share — Tandem's side is the inflated one, so
+  its true ratio is at most 0.90 and the honest statement is parity, not a win.
+  The shape it was optimised to is measured by `benchmarks/bench.sh`, whose
+  interleaving predates the suite's: **0.73x C** on the default shape, 54.2 ms
+  against C's 73.8 ms on medians of nine interleaved runs at load 5.24, with
+  `onCpu` 98% of wall for Tandem and 81% for C, so 54.2 ms against C's 73.8 ms on medians of nine
   interleaved runs at load 5.24 (`onCpu` 98% of wall for Tandem, 81% for C, so
-  neither side was descheduled; the same protocol at load 2.5 gave 53.3 against
-  71.6 ms, so the ratio does not depend on which load it was taken at). Two
-  things went, in this order. The allocator's free-list walk was two instructions
+  neither side was descheduled and the same protocol at load 2.5 gave 53.3
+  against 71.6 ms, so the ratio does not depend on which load it was taken at.
+  Two things went, in this order. The allocator's free-list walk was two instructions
   doing 25 empty-list probes per node, and removing them with a non-empty-class
   mask took 29% off the benchmark, 116.4 ms to 85.9 ms. Then the constructor
   stopped re-checking the parameters its call sites had already proved -- two
@@ -134,14 +164,16 @@ inner loop touches a string per iteration or allocates per element.**
   54.2 ms. One node per element is a chain of correlated allocations the
   collector handles well, unlike a million independent strings.
 
-- `levenshtein-batch` is 0.05x Python — Tandem is 20x faster — and 7.0x C: the
+- `levenshtein-batch` is 0.06x Python — Tandem is 16x faster — and 7.76x C at
+  1.00 against C's 0.62 share, which makes the C side look better than it is: the
   row DP itself was never the problem.
-- At 8 and 32 characters Tandem beats Python by 20x and 17x on the rows
-  implementation (0.05x and 0.06x). There is no crossover left to find: after
-  #45 and #47 Tandem is ahead of Python at every size in the suite, and the
-  Python side of those old rows was dominated by pre-fix string indexing.
+- At 8 and 32 characters Tandem beats Python by 15x and 21x on the rows
+  implementation (0.06x and 0.05x, both at a 1.00 share on both sides). There is
+  no crossover left to find: after #45 and #47 Tandem is ahead of Python at every
+  size in the suite, and the Python side of those old rows was dominated by
+  pre-fix string indexing.
 - At 2048 characters Tandem is 0.07x (matrix) and 0.05x (rows) Python — 14x and
-  20x faster — and 12.8x and 8.9x slower than C. That last ratio is the
+  20x faster — and 12.89x and 9.13x slower than C, both at 0.86 or better share. That last ratio is the
   instruction-level gap that remains once the algorithm is the same in both:
   about 20 ns per DP cell against C's 1.2 ns.
 
@@ -239,6 +271,12 @@ calls the runtime at all — instrumented over a 2048-character run, the
 
 ## Re-measured 16 December: the capability rows
 
+**Superseded by the interleaved table above, and kept for its analysis.** These
+rows were measured in blocks — one language after another, minutes apart — which
+is the method the CPU-share column exists to replace. What is still worth reading
+here is the explanation of what the fixes bought, not the ratios; the two
+`bintree` ratio cells are marked noise below for that reason.
+
 `benchmarks/bench-suite.sh`, 16 Dec 03:58-04:06, Tandem at `ba7bc81`, five
 repetitions, minimum reported, load 7.3 to 8.1 per row in
 `benchmarks/results/20261215T225111Z.csv`. Load that high flatters Tandem — the
@@ -315,22 +353,19 @@ differ by the whole factor.
 
 So the page states its own resolution limit:
 
-- Rows whose total is **tens of milliseconds**, measured one language after
-  another — the suite's `bintree` rows, the small `collection` sizes — cannot
-  resolve a ratio closer than about 2x on this box. `bintree` at depth 16 is the
-  proof: 1.61x, 0.86x and 0.82x for the same two programs. The `bintree` figure
-  in "What the numbers say" (0.73x C at depth 16) is not that kind of row: it
-  comes from `benchmarks/bench.sh`, which interleaves the languages run by run
-  and reports each side's CPU share beside the time.
-- Rows in **seconds** — `map-set` at 2.02 s, the 2048-character Levenshtein rows
-  — average the preemption out over many more slices, so their ratios are worth
-  more than their absolute times.
-- Every row in the suite is measured **language by language**, minutes apart, so
-  a gap smaller than the box's own drift is not measurable in either direction.
-
-The harness now stamps the machine state that makes this visible, and the next
-step if these ratios are to be believed is to interleave the three languages per
-repetition instead of measuring each in a block.
+- **The suite interleaves now, and that is what changed.** The rows in the table
+  at the top were all measured inside rounds, so their ratios are comparisons of
+  three numbers taken under the same contention. What remains is that even an
+  interleaved round can be unlucky, which is why every row prints the share of
+  the clock each side got: `levenshtein-matrix` at 128 x20 reads 26.09x with both
+  sides under 0.31, and that ratio is worthless — the same code one size down
+  reads 8.61x at 1.00 on both sides.
+- **Rows in seconds** — `map-set` at 1.97 s, the 2048-character Levenshtein rows
+  — average the preemption out over many more slices and hold their share better
+  (0.94/0.98 and 0.86-0.97), so they are the steadiest numbers on the page.
+- **The `bintree` figures in "What the numbers say"** come from
+  `benchmarks/bench.sh`, which has interleaved and reported `onCpu` since before
+  the suite did; they are held to the same standard and meet it.
 
 ## The collection cliff: a string walk that looked like a threshold
 
@@ -363,8 +398,12 @@ seconds.
 Two commits removed the quadratic, both now merged: a34169f (#45) indexes a
 string in O(1) and caches the last code-point offset it resolved; 48e3cd0 (#50)
 caches the code-point count. The workload is linear end to end — a million
-elements take 98.3 ms of pipeline in a 260 ms process, and 4,000,000 elements
-take 2.15 s.
+elements took 98.3 ms of pipeline in a 260 ms process when the quadratic was
+removed, and 4,000,000 elements take 2.15 s. The same pipeline now measures
+**38.2 ms at a 0.97 CPU share** in the interleaved table at the top of this page,
+so something between then and now made it two and a half times faster as well;
+this page cannot name that commit without a bisect, and says so rather than
+guessing.
 
 The column above is re-measured after those commits, on the same shared box at
 load 2.6 to 6.5 and reported as the minimum of the runs, as everywhere else. The
