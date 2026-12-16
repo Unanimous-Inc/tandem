@@ -1,22 +1,44 @@
 # Benchmark results: Tandem against C and Python
 
-Measured on `beasted`, an x86-64 Linux machine with 4 cores and 15 GiB of RAM,
-running **gcc 16.2.1, clang 23.1.7, LLD 23.1.7 and CPython 3.14.10**. The first
-version of this table (14 December) was taken with Tandem at `a736270`; every row
-re-measured since carries its date and was taken with Tandem at `ba7bc81`. The
-suite runs under `flock /tmp/capy-heavy.lock` so no other compile starts during
-it; the load average beside each measurement was 2.4 to 4.0 for the December
-rows, 10.8 to 12.7 for the Levenshtein re-run and 7.3 to 8.1 for the capability
-re-run.
+Measured on `beasted`, an x86-64 Linux machine with **two physical cores and four
+threads** (Intel Core i7-7600U, a 15 W mobile part) and 15 GiB of RAM, running
+**gcc 16.2.1, clang 23.1.7, LLD 23.1.7 and CPython 3.14.10**, with
+`scaling_governor=powersave`, `intel_pstate/no_turbo=0` and a package
+temperature of 74 to 78 °C through these runs. The first version of this table
+(14 December) was taken with Tandem at `a736270`; every row re-measured since
+carries its date and was taken with Tandem at `ba7bc81`. The suite runs under
+`flock /tmp/capy-heavy.lock` so no other compile starts during it; the load
+average beside each measurement was 2.4 to 4.0 for the December rows, 10.8 to
+12.7 for the Levenshtein re-run, 7.3 to 8.1 for the capability re-run and 2.5 to
+3.6 for the rows repaired on the night of 16 December.
 
-**A row is a comparison against one toolchain at one moment.** The compiler
-version is part of the measurement, not a footnote: in the 16 December re-run the
-`bintree` rows' **C** column moved from 21.5 ms to 40.6 ms with the same `cc -O2`
-and the same C source, while Tandem's barely changed (34.7 to 34.9 ms), so a row
-that read 1.61x became 0.86x and Tandem went from behind C to ahead of it without
-a line of Tandem changing. The same happened to `nbody` at a million steps (C
-82.8 ms to 195.1 ms). Treat a ratio here as "against this gcc, on this box, in
-this month", and re-run the row before ranking work by it.
+**These numbers were measured while other work was running on the same two
+cores.** The CPU share — the fraction of the wall clock a benchmark process
+actually held a CPU — measured **0.15** for `bintree` at depth 16 on this box
+(0.98 ms of CPU per 6.35 ms of wall), against a load average of 3.5 and a
+`/proc/stat` steal of 0.0. So every ratio here is a **lower bound**, and only the
+**interleaved** rows — the languages measured run by run, as `benchmarks/bench.sh`
+does, with each side's CPU share printed beside the time — are load-independent.
+A row measured language by language, minutes apart, cannot order a pair whose
+true gap is under about 2x; "What this box can resolve" below shows that
+happening to `bintree` three times.
+
+**A row is a comparison against one toolchain, on one machine state, at one
+moment**, and since 16 December the suite stamps all three. `bench-suite.sh`
+records the C compiler, clang, CPython, the Tandem commit with `-clean`/`-dirty`,
+the CPU model with its thread and core counts, the kernel, the frequency
+governor, the turbo state, the package temperature and the load average, and
+prints that line directly above the table it generates, with the same thermal
+and load state again at the end of the run. Copy the line with the table: a row
+that arrives without it is not a measurement.
+
+Both halves of that rule were bought with a wrong number on this page. The
+`bintree` rows' **C** column read 21.5 ms on 14 December, 40.6 ms on 16 December
+and 27.2 ms on the night of 16 December, with the same `cc -O2` and the same C
+source each time — "What this box can resolve" below measures that spread and
+finds it is the machine, not the compiler. And the eleven Levenshtein rows were
+two days stale and up to 300x wrong, because the code under them changed and
+nothing re-ran them.
 
 Method, in full: `benchmarks/README-bench.md`. In short: each workload is one
 process sized by `argv`, the same input in all three languages, generated from
@@ -43,12 +65,11 @@ the runner fails a row if the three implementations print different results.
 | nbody | 1,000,000 steps | 197.1 ms | 82.8 ms | 8.00 s | 2.38x | 0.02x |
 | bintree | depth 14 x2 | 3.4 ms | 2.4 ms | 24.3 ms | 1.40x | 0.14x |
 | bintree | depth 16 x4 | 34.7 ms | 21.5 ms | 214.3 ms | 1.61x | 0.16x |
-| collection | 20,000 | 1.11 ms | 0.709 ms | 4.38 ms | 1.57x | 0.25x |
-| collection | 50,000 | 2.95 ms | 0.928 ms | 8.48 ms | 3.18x | 0.35x |
-| collection | 60,000 | 3.44 ms | - | - | - | - |
-| collection | 100,000 | 6.04 ms | 4.34 ms | 32.1 ms | 1.39x | 0.19x |
-| collection | 200,000 | 11.79 ms | 3.11 ms | 28.1 ms | 3.79x | 0.42x |
-| collection | 1,000,000 | 98.3 ms | 14.6 ms | 134.7 ms | 6.7x | 0.73x |
+| collection | 20,000 | 0.612 ms | 0.550 ms | 4.2 ms | 1.11x | 0.15x |
+| collection | 50,000 | 2.7 ms | 1.3 ms | 10.2 ms | 2.02x | 0.26x |
+| collection | 100,000 | 5.3 ms | 2.6 ms | 15.4 ms | 2.02x | 0.34x |
+| collection | 200,000 | 6.9 ms | 4.8 ms | 27.0 ms | 1.42x | 0.26x |
+| collection | 1,000,000 | 31.2 ms | 14.0 ms | 133.7 ms | 2.23x | 0.23x |
 
 Tandem is this tree's compiler; C is `cc -O2` (gcc 16.2.1 here); Python is
 CPython 3.14.10, no third-party packages. `x N` after a Levenshtein size is the
@@ -66,10 +87,18 @@ workload that had become 6.2x to 12.8x slower than C. What the old rows said is
 kept in "Why Tandem loses on Levenshtein" below, with the cause: a table is only
 evidence until the code under it changes, and nothing in this file noticed.
 
-The capability rows above (`nbody`, `bintree`, `collection` 20k/50k, `string-parts`,
-`map-set`) are the 14 December run. Their 16 December re-run is in "Re-measured 16
-December: the capability rows" below; `bintree` and `nbody` differ there because
-their **C** column moved, not because Tandem's did.
+The `nbody`, `bintree`, `string-parts` and `map-set` rows above are the 14
+December run; their 16 December re-run is in "Re-measured 16 December: the
+capability rows" below, where `bintree` and `nbody` differ because **both**
+columns moved, neither program changed, and this box cannot separate the two —
+see "What this box can resolve". The five `collection` rows are neither: they
+are the 16 December night run, `benchmarks/results/20261215T233428Z.csv`, nine
+repetitions, load 4.6, package 76 °C, Tandem at `dc8cac9` — the first run in
+which the suite produced them itself, at every size the table shows. They
+replace the 60,000, 100,000, 200,000 and 1,000,000 rows this page carried from a
+by-hand measurement, and the million-element row they replace was the most wrong
+number on the page: **6.7x C where three runs now measure 2.23x, 2.36x and
+2.39x**.
 
 How these ratios were taken, and how far to trust them: the table above is
 `benchmarks/bench.sh` on this tree's compiler, `cc -O2` for C, and the fastest
@@ -220,22 +249,22 @@ lower bounds.
 |---|---|---|---|---|---|---|---|---|
 | nbody | 200,000 steps | 60.4 ms | 29.0 ms | - | 3.52 s | 2.08x | - | 0.02x |
 | nbody | 1,000,000 steps | 315.8 ms | 195.1 ms | - | 15.85 s | 1.62x | - | 0.02x |
-| bintree | depth 14 x2 | 4.02 ms | 5.07 ms | - | 46.5 ms | **0.79x** | - | 0.09x |
-| bintree | depth 16 x4 | 34.9 ms | 40.6 ms | - | 420.5 ms | **0.86x** | - | 0.08x |
-| collection | 20,000 | 0.92 ms | 0.524 ms | - | 4.15 ms | 1.75x | - | 0.22x |
-| collection | 50,000 | 2.43 ms | 1.355 ms | - | 11.1 ms | 1.79x | - | 0.22x |
+| bintree | depth 14 x2 | 4.02 ms | 5.07 ms | - | 46.5 ms | 0.79x (noise) | - | 0.09x |
+| bintree | depth 16 x4 | 34.9 ms | 40.6 ms | - | 420.5 ms | 0.86x (noise) | - | 0.08x |
 | string-parts | 200,000 | 7.14 ms | 0.529 ms | 14.61 ms | 26.0 ms | 13.5x | **0.49x** | 0.27x |
 | map-set | 1,000,000 | 2.02 s | 712 ms | - | 4.80 s | 2.84x | - | 0.42x |
 
 Three things in that table are worth more than the numbers.
 
-**`bintree` and `nbody` moved because C moved.** The `bintree` C column is 21.5 ms
-and 2.4 ms in the December table and 40.6 ms and 5.07 ms here, for the same
-`cc -O2` and the same `bintree.c`; Tandem's 34.7 ms and 3.4 ms did not move. So
-the row that said Tandem was 1.61x behind C is 0.86x ahead of it, and the honest
-statement is that this page cannot separate a codegen change in Tandem from a
-change in the C reference unless both are re-run together, which is what this
-table does and the December one did not.
+**`bintree` and `nbody` moved, and this box cannot say why.** The `bintree` C
+column is 21.5 ms and 2.4 ms in the December table, 40.6 ms and 5.07 ms here and
+27.2 ms in a third run, for the same `cc -O2` and the same `bintree.c`. Tandem's
+column moved too: 34.7, 34.9 and 22.2 ms. So this row has read 1.61x, 0.86x and
+0.82x against C without a line of either program changing, and the next section
+measures how large that spread is. **The `bintree` ratio in this table is not
+evidence of anything**, and neither is `nbody`'s at a million steps; the
+interleaved 0.73x figure further down is a different measurement and is held to
+a different standard.
 
 **`string-parts` is the largest ratio on the page and it is not a codegen gap.**
 Against the best-case C twin it is 13.5x; against the C twin written the way the
@@ -243,13 +272,65 @@ Tandem program has to be written — allocating per piece rather than growing on
 buffer — Tandem is 2x **faster** (7.14 ms against 14.61 ms). The workload is a
 shape difference, and a row for it should say which baseline it is quoting.
 
-**The `collection` rows above 50,000 cannot be regenerated by the runner.** The
-suite runs `collection` at 20,000 and 50,000 only, so the 60,000, 100,000,
-200,000 and 1,000,000 rows in the table are hand-measured, and this re-run can
-neither confirm nor deny them — including the 6.7x at a million that is the
-largest documented gap after Levenshtein. That is a hole in the harness, not in
-the table, and it is how a row goes stale unnoticed: nothing in this file fails
-when a row it cannot produce ages out.
+**`collection` above 50,000 had an owner-shaped hole, and it is filled.** Until
+16 December the suite ran `collection` at 20,000 and 50,000 only, so the 60,000,
+100,000, 200,000 and 1,000,000 rows were hand-measured and nothing in the repo
+could re-check them — including the 6.7x at a million, the largest documented gap
+after Levenshtein. `sizes_for` now produces all five sizes, and the hand-measured
+million-element row did not survive being made reproducible: **2.23x C, not
+6.7x** (3 runs: 2.23x, 2.36x, 2.39x). The 60,000 row is dropped rather than
+kept — no runner size produces it and it carried no C or Python number.
+
+The rule that fell out of both repairs: **do not publish a row the runner cannot
+produce.** A number with no command behind it has no owner, and the next
+afternoon it is wrong with nobody to notice.
+
+## What this box can resolve
+
+`beasted` is an i7-7600U: **two cores, two threads per core, four CPUs**, a 15 W
+mobile part. Load 3 to 6 from other threads is normal here, which means every
+wall-clock row on this page is a measurement of how much of the clock the process
+got, not only of what it did with it. That is measurable, and it was measured.
+
+Fifty samples of `bintree` at depth 16 inside one process, timing each round
+separately, run from 3.9 ms to 25 ms with a median of 6.6 ms — and they *drift*:
+the first rounds of a 3,000-round run are around 4 ms and the last are around 13
+ms. It is a continuum that moves within a single process, not two clusters, so it
+is not a codegen difference between two builds.
+
+Timing the same rounds on `CLOCK_PROCESS_CPUTIME_ID` beside `CLOCK_MONOTONIC`
+says where the rest of the wall clock goes: over 1,500 rounds the mean wall time
+was **6.35 ms** and the mean CPU time **0.98 ms**, a ratio of **0.15**, with
+1,391 of the 1,500 rounds between 0.1 and 0.2. The process held a CPU for a
+seventh of the wall clock it was being timed on.
+
+The obvious culprits are excluded. All four CPUs held 2855 to 3200 MHz
+throughout (`scaling_governor=powersave`, `intel_pstate/no_turbo=0`), the package
+sat at 74 to 78 °C, and `/proc/stat` reports **steal 0.0**, so this is not a
+shared hypervisor or a throttled CPU. Transparent huge pages are `always` but
+`AnonHugePages` stayed at 0 kB in every run, so page-size luck is not it either.
+It is contention: a single-threaded 20 ms benchmark on an SMT sibling of a box
+carrying load 3.5 gets preempted, and a run measured a few minutes apart can
+differ by the whole factor.
+
+So the page states its own resolution limit:
+
+- Rows whose total is **tens of milliseconds**, measured one language after
+  another — the suite's `bintree` rows, the small `collection` sizes — cannot
+  resolve a ratio closer than about 2x on this box. `bintree` at depth 16 is the
+  proof: 1.61x, 0.86x and 0.82x for the same two programs. The `bintree` figure
+  in "What the numbers say" (0.73x C at depth 16) is not that kind of row: it
+  comes from `benchmarks/bench.sh`, which interleaves the languages run by run
+  and reports each side's CPU share beside the time.
+- Rows in **seconds** — `map-set` at 2.02 s, the 2048-character Levenshtein rows
+  — average the preemption out over many more slices, so their ratios are worth
+  more than their absolute times.
+- Every row in the suite is measured **language by language**, minutes apart, so
+  a gap smaller than the box's own drift is not measurable in either direction.
+
+The harness now stamps the machine state that makes this visible, and the next
+step if these ratios are to be believed is to interleave the three languages per
+repetition instead of measuring each in a block.
 
 ## The collection cliff: a string walk that looked like a threshold
 
