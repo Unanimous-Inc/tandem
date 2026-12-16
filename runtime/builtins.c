@@ -626,6 +626,48 @@ Value tandem_b_fromcodepoint_mem(Value self, int argc, Value *argv) {
     return code_units_string(argc, argv, true);
 }
 
+// String.raw: a template's raw text with the substitutions woven in. Tandem has
+// no tagged templates, so only the call form can be written here: the template
+// arrives as an object whose `raw` is the array of literal chunks. A missing or
+// non-array `raw` is the reference's TypeError, thrown rather than panicking so a
+// caller can catch it.
+static Value string_raw(int argc, Value *argv) {
+    if (argc < 1) {
+        tandem_throw(tandem_error_new("Type error: String.raw needs a template object"));
+        return V_UNDEF;
+    }
+    Value raw = tandem_obj_get_optional(argv[0], "raw", 0, 0);
+    if (!is_arr(raw)) {
+        tandem_throw(tandem_error_new(
+            "Type error: String.raw needs a template object whose raw is an array"));
+        return V_UNDEF;
+    }
+    Arr *chunks = as_arr(raw);
+    Value out = tandem_str_new("", 0);
+    for (size_t i = 0; i < chunks->len; i++) {
+        Value piece = tandem_str_from_value(chunks->data[i]);
+        out = tandem_str_append(&out, piece);
+        // One substitution sits between each pair of chunks: a chunk with no
+        // chunk after it has no gap, and a substitution past the last gap is
+        // ignored, as in the reference.
+        if (i + 1 < chunks->len && (int)i < argc - 1)
+            out = tandem_str_append(&out, argv[1 + (int)i]);
+    }
+    return out;
+}
+
+Value tandem_b_stringraw(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5) {
+    (void)self;
+    Value args[6] = {a0, a1, a2, a3, a4, a5};
+    return string_raw(argc < 6 ? argc : 6, args);
+}
+
+Value tandem_b_stringraw_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return string_raw(argc, argv);
+}
+
 // Number.isInteger and Number.isFinite: they answer for numbers only, and do
 // not coerce a string the way Number() would.
 Value tandem_b_isinteger(Value self, int argc, Value a0, Value a1, Value a2,
