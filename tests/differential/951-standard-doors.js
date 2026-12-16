@@ -26,3 +26,8 @@ console.log("lone-surrogate:", String.fromCharCode(0xD800).isWellFormed());
 console.log("to-well-formed:", (String.fromCharCode(0xD800) + "a").toWellFormed().codePointAt(0));
 console.log("trim-aliases:", " a ".trimLeft() === " a ".trimStart(), " a ".trimRight() === " a ".trimEnd());
 console.log("valueOf:", "a".valueOf(), "".valueOf() === "");
+console.log("globals:", NaN !== NaN, Infinity === 1 / 0);
+console.log("number-parse:", Number.parseInt("0x10"), Number.parseFloat("1.5abc"));
+console.log("safe-integer:", Number.isSafeInteger(9007199254740991), Number.isSafeInteger(9007199254740992));
+console.log("constants:", Number.EPSILON, Number.MAX_SAFE_INTEGER, Number.MIN_VALUE);
+console.log("constants-2:", Number.MAX_VALUE, 1 + Number.EPSILON / 2 === 1);

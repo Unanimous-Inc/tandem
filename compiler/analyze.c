@@ -1363,9 +1363,24 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             return;
         case N_NAME: {
             Sym *sym = scope_lookup(scope, e->as.name.value);
-            if (!sym)
+            if (!sym) {
+                // The reference's two numeric globals, which this language had
+                // no name for: `0 / 0` and `1 / 0` produce the values but a
+                // program cannot say them. A declaration of either name in the
+                // user's own scope wins, because it is found above.
+                if (strcmp(e->as.name.value, "NaN") == 0 ||
+                    strcmp(e->as.name.value, "Infinity") == 0) {
+                    double value = strcmp(e->as.name.value, "NaN") == 0
+                                       ? 0.0 / 0.0
+                                       : 1.0 / 0.0;
+                    memset(&e->as, 0, sizeof e->as);
+                    e->kind = N_NUM;
+                    e->as.num.value = value;
+                    return;
+                }
                 compile_error(e->line, e->col, "Undefined variable '%s'",
                               e->as.name.value);
+            }
             if (sym->scope == scope && sym->declIdx > R->stmtIdx &&
                 sym->kind != SYM_FN && sym->kind != SYM_BUILTIN &&
                 sym->kind != SYM_HOST && sym->kind != SYM_CLASS &&
@@ -3413,6 +3428,21 @@ static Node *analyze_member(Analyzer *A, Node *e) {
     }
     const char *prop = e->as.member.prop;
 
+    // Number's constants are values the checker folds: `Number.MAX_SAFE_INTEGER`
+    // is a number literal by the time the program is generated, so there is no
+    // runtime table to get wrong.
+    if (object->kind == N_NAME && object->as.name.sym &&
+        object->as.name.sym->kind == SYM_BUILTIN &&
+        object->as.name.sym->builtinId == B_NUMBER) {
+        double value;
+        if (number_constant(prop, &value)) {
+            Node *lit = synth_node(A, N_NUM, e->line, e->col);
+            lit->as.num.value = value;
+            lit->t = T_number;
+            return lit;
+        }
+    }
+
     if (strcmp(prop, "length") == 0 &&
         (ot->k == TY_STRING || ot->k == TY_ARRAY || ot->k == TY_TUPLE)) {
         e->as.member.memberKind = MK_LENGTH;
@@ -3916,6 +3946,11 @@ static int static_builtin_id(int base, const char *prop) {
         if (strcmp(prop, "isInteger") == 0) return B_ISINTEGER;
         if (strcmp(prop, "isFinite") == 0) return B_ISFINITE;
         if (strcmp(prop, "isNaN") == 0) return B_ISNAN;
+        if (strcmp(prop, "isSafeInteger") == 0) return B_ISSAFEINTEGER;
+        // Number.parseInt and Number.parseFloat are the same functions as the
+        // globals here, which is what they are in the reference too.
+        if (strcmp(prop, "parseInt") == 0) return B_PARSEINT;
+        if (strcmp(prop, "parseFloat") == 0) return B_PARSEFLOAT;
     }
     return 0;
 }

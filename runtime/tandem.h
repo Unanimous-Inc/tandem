@@ -794,6 +794,7 @@ enum {
     B_ISINTEGER,
     B_ISFINITE,
     B_ISNAN,
+    B_ISSAFEINTEGER,
     B_SETTIMEOUT,
     B_SETINTERVAL,
     B_CLEARTIMEOUT,
@@ -1106,6 +1107,8 @@ Value tandem_b_isfinite(Value self, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
 Value tandem_b_isnan(Value self, int argc, Value a0, Value a1, Value a2,
                      Value a3, Value a4, Value a5);
+Value tandem_b_issafeinteger(Value self, int argc, Value a0, Value a1,
+                             Value a2, Value a3, Value a4, Value a5);
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5);
 Value tandem_b_settimeout(Value self, int argc, Value a0, Value a1, Value a2,

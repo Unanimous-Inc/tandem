@@ -628,6 +628,17 @@ Value tandem_b_isnan(Value self, int argc, Value a0, Value a1, Value a2,
     return d != d ? V_TRUE : V_FALSE;
 }
 
+// Number.isSafeInteger: an integer the double format can hold exactly, which
+// stops at 2^53-1.
+Value tandem_b_issafeinteger(Value self, int argc, Value a0, Value a1,
+                             Value a2, Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    if (!is_num(a0)) return V_FALSE;
+    double d = to_double(a0);
+    if (!isfinite(d) || d != trunc(d)) return V_FALSE;
+    return fabs(d) <= 9007199254740991.0 ? V_TRUE : V_FALSE;
+}
+
 Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
     return tandem_truthy(a0) ? V_TRUE : V_FALSE;

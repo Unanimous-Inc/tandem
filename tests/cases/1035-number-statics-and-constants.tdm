@@ -1,0 +1,67 @@
+// Number's parse functions and safety check, its eight constants, and the two
+// numeric globals the language had no name for. Expected values are node's.
+//
+// The constants are the part where a mistake is silent everywhere at once: a
+// MIN_VALUE of zero, or an EPSILON one bit off, makes an epsilon comparison
+// quietly false rather than reporting anything. Each is asserted here.
+
+// ---- NaN and Infinity are values a program can name ----
+assert(NaN !== NaN);
+assert(Number.isNaN(NaN) === true);
+assert(Infinity === 1 / 0);
+assert(Infinity > 0);
+assert(Number.NEGATIVE_INFINITY === -1 / 0);
+assert(Infinity === Number.POSITIVE_INFINITY);
+
+// A declaration of either name in the user's own scope wins over the global.
+fn shadowed(): number {
+  let NaN = 5;
+  return NaN;
+}
+assert(shadowed() === 5);
+assert(NaN !== NaN);
+
+// ---- Number.parseInt and Number.parseFloat are the global functions ----
+assert(Number.parseInt("0x10") === 16);
+assert(Number.parseInt(" 12px") === 12);
+assert(Number.parseInt("1.9") === 1);
+assert(Number.parseInt(1.9) === 1);
+assert(Number.parseInt("abc") !== Number.parseInt("abc"));
+assert(Number.parseFloat("1.5abc") === 1.5);
+assert(Number.parseFloat("  -2.5e3x") === -2500);
+
+// ---- Number.isSafeInteger stops at 2^53-1 ----
+assert(Number.isSafeInteger(0) === true);
+assert(Number.isSafeInteger(-1) === true);
+assert(Number.isSafeInteger(9007199254740991) === true);
+assert(Number.isSafeInteger(-9007199254740991) === true);
+assert(Number.isSafeInteger(9007199254740992) === false);
+assert(Number.isSafeInteger(1.5) === false);
+assert(Number.isSafeInteger(NaN) === false);
+assert(Number.isSafeInteger(Infinity) === false);
+assert(Number.isSafeInteger("1") === false);
+
+// ---- the constants, each against the reference's value ----
+assert(Number.EPSILON === 2.220446049250313e-16);
+assert(Number.MAX_SAFE_INTEGER === 9007199254740991);
+assert(Number.MIN_SAFE_INTEGER === -9007199254740991);
+assert(Number.MAX_VALUE === 1.7976931348623157e308);
+assert(Number.MIN_VALUE === 5e-324);
+assert(Number.POSITIVE_INFINITY === 1 / 0);
+assert(Number.NEGATIVE_INFINITY === -1 / 0);
+assert(Number.NaN !== Number.NaN);
+
+// The two ways a constant goes wrong are visible here: MIN_VALUE must be the
+// smallest subnormal rather than zero, and EPSILON must be the gap at 1.
+assert(Number.MIN_VALUE > 0);
+assert(Number.MIN_VALUE * 2 === 1e-323);
+assert(1 + Number.EPSILON > 1);
+assert(1 + Number.EPSILON / 2 === 1);
+
+// Arithmetic on the extremes lands where the reference's does.
+assert(Number.MAX_VALUE * 2 === Infinity);
+assert(-Number.MAX_VALUE * 2 === -Infinity);
+assert(Number.MAX_SAFE_INTEGER + 1 === Number.MAX_SAFE_INTEGER + 1);
+assert(Number.MAX_SAFE_INTEGER + 1 > Number.MAX_SAFE_INTEGER);
+
+println("number statics and constants ok");

@@ -23,6 +23,7 @@ enum {
     B_ISINTEGER,
     B_ISFINITE,
     B_ISNAN,
+    B_ISSAFEINTEGER,
     B_SETTIMEOUT,
     B_SETINTERVAL,
     B_CLEARTIMEOUT,
@@ -43,6 +44,11 @@ typedef struct {
 
 extern const BuiltinInfo BUILTINS[];
 extern const int N_BUILTINS;
+
+// Number's constants, which the checker folds to literals: they are values, not
+// calls, so no runtime id is involved. `Number.MIN_VALUE` is the smallest
+// positive subnormal (5e-324), which is C's DBL_TRUE_MIN and not DBL_MIN.
+bool number_constant(const char *name, double *out);
 
 // ---- host objects --------------------------------------------------------
 

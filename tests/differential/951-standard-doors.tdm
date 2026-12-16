@@ -1,6 +1,6 @@
-//! ref: 951-standard-array-doors.js
-// The array doors that are meant to answer as the reference does, printed side
-// by side with it.
+//! ref: 951-standard-doors.js
+// The standard doors that are meant to answer as the reference does, printed
+// side by side with it.
 println("lastIndexOf:", [1, 2, 1].lastIndexOf(1), [1, 2, 1].lastIndexOf(1, 1));
 println("lastIndexOf-edge:", [1, 2, 1].lastIndexOf(1, -9), [1, 2, 1].lastIndexOf(1, 99));
 println("lastIndexOf-null:", [1, 2, 1].lastIndexOf(null), [null, 1].lastIndexOf(null));
@@ -33,3 +33,12 @@ println(
   " a ".trimRight() === " a ".trimEnd()
 );
 println("valueOf:", "a".valueOf(), "".valueOf() === "");
+println("globals:", NaN !== NaN, Infinity === 1 / 0);
+println("number-parse:", Number.parseInt("0x10"), Number.parseFloat("1.5abc"));
+println(
+  "safe-integer:",
+  Number.isSafeInteger(9007199254740991),
+  Number.isSafeInteger(9007199254740992)
+);
+println("constants:", Number.EPSILON, Number.MAX_SAFE_INTEGER, Number.MIN_VALUE);
+println("constants-2:", Number.MAX_VALUE, 1 + Number.EPSILON / 2 === 1);
