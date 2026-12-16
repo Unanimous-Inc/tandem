@@ -1,0 +1,11 @@
+//! ref: 945-date-now.js
+// A time value is a whole number of milliseconds, and now() does not
+// go backwards.
+const first = Date.now();
+const second = Date.now();
+println("integer=" + String(first === Math.floor(first)));
+println("nondecreasing=" + String(second >= first));
+println("plausible=" + String(first > 1600000000000));
+const d = new Date(0);
+println("epoch=" + String(d.getTime()));
+println("stamp=" + String(new Date(0).toISOString()));

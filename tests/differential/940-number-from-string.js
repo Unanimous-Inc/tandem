@@ -1,0 +1,16 @@
+const show = (l, v) => { console.log(l + "=" + v); };
+show("empty", String(Number("")));
+show("space", String(Number(" ")));
+show("spaced", String(Number(" 12 ")));
+show("hex", String(Number("0x10")));
+show("binary", String(Number("0b101")));
+show("octal", String(Number("0o17")));
+show("exponent", String(Number("1e3")));
+show("suffix", String(Number("12px")));
+show("plus", String(Number("+5")));
+show("leadingdot", String(Number(".5")));
+show("infinity", String(Number("Infinity")));
+show("underscore", String(Number("1_000")));
+show("whitespace", String(Number("  \n42\t")));
+show("badhex", String(Number("0x")));
+show("badbinary", String(Number("0b2")));
