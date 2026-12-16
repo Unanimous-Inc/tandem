@@ -1,0 +1,36 @@
+// Array.of builds an array from its arguments, one element each, whatever they
+// are: Array.of(3) is the single element 3, and Array.of() is empty. There is
+// no Array(n) constructor here to contrast it with. Expected values are node's.
+
+assert(Array.of().length === 0);
+assert(Array.of(3).length === 1);
+assert(Array.of(3)[0] === 3);
+
+const one = Array.of(7);
+assert(one.length === 1);
+assert(one[0] === 7);
+
+const xs = Array.of(1, 2, 3);
+assert(xs.length === 3);
+assert(xs[0] === 1);
+assert(xs[1] === 2);
+assert(xs[2] === 3);
+assert(xs.join(",") === "1,2,3");
+
+// The element type comes from the first argument, so a string array is a
+// string array.
+const ss: string[] = Array.of("a");
+assert(ss.length === 1);
+assert(ss[0] === "a");
+assert(Array.of("x", "y").join("-") === "x-y");
+
+// No argument is read as anything else: undefined is an element, and an array
+// argument is one element rather than being spread.
+assert(Array.of(undefined).length === 1);
+assert(Array.of(undefined)[0] === undefined);
+const nested = Array.of([1, 2]);
+assert(nested.length === 1);
+const inner = nested[0];
+assert(inner.length === 2);
+
+println("array of ok");

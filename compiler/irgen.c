@@ -2702,11 +2702,12 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
                                             "number", "string", "boolean",
                                             "parseint", "parsefloat",
                                             "fromcharcode", "fromcodepoint",
-                                            "isinteger", "isfinite",
+                                            "isinteger", "isfinite", "isnan",
                                             "settimeout", "setinterval",
                                             "cleartimeout", "clearinterval",
                                             "encodeuri", "encodeuricomponent",
-                                            "decodeuri", "decodeuricomponent"};
+                                            "decodeuri", "decodeuricomponent",
+                                            "structuredclone"};
         // Indexed by builtin id, so a new id in compiler/builtins.h needs its
         // name here or the call names a symbol that does not exist.
         const char *fn_name = str_fmt("tandem_b_%s", NAMES[e->as.call.builtinId - 1]);

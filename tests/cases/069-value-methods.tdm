@@ -19,9 +19,7 @@ assert((1234.5678).toPrecision(6) === "1234.57");
 // The exponent is written as it is, without printf's two-digit padding: this
 // assertion used to expect "1.23e-06", which is the spelling node rejects
 // (`(0.000001234).toExponential(2)` is "1.23e-6").
-assert(
-  (0.000001234).toExponential(2) === "1.23e-6"
-);
+assert((0.000001234).toExponential(2) === "1.23e-6");
 assert((42).toString() === "42");
 
 assert(true.toString() === "true");

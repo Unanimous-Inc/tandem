@@ -12,20 +12,14 @@ const nil = null;
 const gone = undefined;
 
 // The rule, and the conversion it must not disturb.
-assert(
-  String([nil]) === "",
-  "a null element was not an empty field"
-);
+assert(String([nil]) === "", "a null element was not an empty field");
 assert(String([gone]) === "", "an undefined element was not an empty field");
 assert(String(nil) === "null", "String(null) stopped being the word");
 assert(String(gone) === "undefined", "String(undefined) stopped being the word");
 assert("x" + nil === "xnull", "concatenating null stopped writing the word");
 
 // Mixed values, and the delimiters that sit between empty fields.
-assert(
-  [1, [2, 3], nil, gone].join(",") === "1,2,3,,",
-  "a mixed row lost its empty fields"
-);
+assert([1, [2, 3], nil, gone].join(",") === "1,2,3,,", "a mixed row lost its empty fields");
 assert([nil, "a", gone, 1].join("|") === "|a||1", "an empty field was not left empty");
 assert([].join() === "", "an empty array did not join to nothing");
 assert([nil].join("-") === "", "one empty field gained a delimiter");
@@ -34,10 +28,7 @@ assert([nil, nil, nil].join("-") === "--", "three empty fields did not keep thei
 
 // A nested array is joined by the same rule, and contributes its own text
 // without the delimiters of the join around it.
-assert(
-  [[1, 2], [3]].join(";") === "1,2;3",
-  "a nested array did not join with commas"
-);
+assert([[1, 2], [3]].join(";") === "1,2;3", "a nested array did not join with commas");
 assert(String([[1, 2], [3]]) === "1,2,3", "String(array) disagreed with the flattened join");
 assert([[nil]].join(";") === "", "a null inside a nested array was not empty");
 assert([["a", nil], [nil, "b"]].join(";") === "a,;,b", "a nested empty field lost its place");

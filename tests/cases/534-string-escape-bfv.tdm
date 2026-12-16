@@ -17,28 +17,19 @@
 //   //! stdout: string-escape-bfv ok
 
 // The bytes, by number.
-assert(
-  "a\bb".length === 3,
-  "the length of a backspace string: " + String("a\bb".length)
-);
+assert("a\bb".length === 3, "the length of a backspace string: " + String("a\bb".length));
 assert("a\bb".charCodeAt(1) === 8, "a backspace: " + String("a\bb".charCodeAt(1)));
 assert("a\fb".charCodeAt(1) === 12, "a form feed: " + String("a\fb".charCodeAt(1)));
 assert("a\vb".charCodeAt(1) === 11, "a vertical tab: " + String("a\vb".charCodeAt(1)));
 
 // And against the encoder, so the number above is not the only witness.
-assert(
-  "a\bb" === "a" + String.fromCharCode(8) + "b",
-  "a backspace equals its code point"
-);
+assert("a\bb" === "a" + String.fromCharCode(8) + "b", "a backspace equals its code point");
 assert("a\fb" === "a" + String.fromCharCode(12) + "b", "a form feed equals its code point");
 assert("a\vb" === "a" + String.fromCharCode(11) + "b", "a vertical tab equals its code point");
 
 // The escapes that were already right are still right, so the table is checked
 // as a whole rather than one entry at a time.
-assert(
-  "a\nb".charCodeAt(1) === 10,
-  "a newline"
-);
+assert("a\nb".charCodeAt(1) === 10, "a newline");
 assert("a\tb".charCodeAt(1) === 9, "a tab");
 assert("a\rb".charCodeAt(1) === 13, "a carriage return");
 assert("a\0b".charCodeAt(1) === 0, "a NUL");
@@ -48,24 +39,15 @@ assert("a\u{1F600}b".charCodeAt(1) === 0x1f600, "a braced hex escape");
 
 // An escape JavaScript does not define is still the character itself, which is
 // what makes the three above a table entry and not a new rule.
-assert(
-  "\q" === "q",
-  "an undefined escape keeps its character"
-);
+assert("\q" === "q", "an undefined escape keeps its character");
 assert("\$" === "$", "and so does a punctuation escape");
 
 // The same rule in a template literal, which shares the escape lexer.
-assert(
-  `${"a\bb"}`.charCodeAt(1) === 8,
-  "a backspace in a template literal"
-);
+assert(`${"a\bb"}`.charCodeAt(1) === 8, "a backspace in a template literal");
 
 // A regex is lexed elsewhere, and `\b` there is a word boundary rather than a
 // backspace: this must still match, or the change reached the wrong lexer.
-assert(
-  /\bcat\b/.test("a cat here"),
-  "\\b is still a word boundary in a regex"
-);
+assert(/\bcat\b/.test("a cat here"), "\\b is still a word boundary in a regex");
 assert(!/\bcat\b/.test("concat"), "and does not match inside a word");
 
 // The two paths agree once the value reaches the JSON writer: the short escape

@@ -1,0 +1,39 @@
+// Object.is compares with SameValue, which differs from === exactly twice: NaN
+// equals itself, and +0 is a different value from -0. Everything else - a
+// string by its bytes, an object by its identity - answers as === does.
+// Expected values are node's.
+
+const nan = 0 / 0;
+
+assert(Object.is(nan, nan) === true);
+assert(nan === nan === false);
+assert(Object.is(0, -0) === false);
+assert(0 === -0 === true);
+assert(Object.is(-0, -0) === true);
+assert(Object.is(0, 0) === true);
+
+// Numbers compare by value, strings by their bytes.
+assert(Object.is(1, 1) === true);
+assert(Object.is(1, 2) === false);
+assert(Object.is(1, "1") === false);
+assert(Object.is("a", "a") === true);
+assert(Object.is("a", "b") === false);
+
+// Two fresh objects are different values even when they look alike.
+assert(Object.is({}, {}) === false);
+assert(Object.is([], []) === false);
+const o = { a: 1 };
+assert(Object.is(o, o) === true);
+assert(Object.is(o, { a: 1 }) === false);
+const xs = [1];
+assert(Object.is(xs, xs) === true);
+
+// The singletons are each their own value.
+assert(Object.is(null, null) === true);
+assert(Object.is(undefined, undefined) === true);
+assert(Object.is(null, undefined) === false);
+assert(Object.is(true, true) === true);
+assert(Object.is(true, false) === false);
+assert(Object.is(true, 1) === false);
+
+println("object is ok");
