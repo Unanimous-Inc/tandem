@@ -2929,6 +2929,11 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
+        case B_ISNAN:
+            code = (void *)tandem_b_isnan;
+            min_args = 1;
+            max_args = 1;
+            break;
         case B_SETTIMEOUT:
             code = (void *)tandem_b_settimeout_mem;
             flags = FN_BUILTIN | FN_MEM;
@@ -2966,6 +2971,11 @@ Value tandem_builtin(int id) {
             break;
         case B_DECODEURICOMPONENT:
             code = (void *)tandem_b_decodeuricomponent;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_STRUCTUREDCLONE:
+            code = (void *)tandem_b_structuredclone;
             min_args = 1;
             max_args = 1;
             break;

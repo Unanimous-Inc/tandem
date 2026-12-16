@@ -135,6 +135,13 @@ static Ty *ret_mapped(Ty *self, Ty **args, int nargs) {
     return ty_array(cb && cb->k == TY_FN ? cb->ret : T_unknown);
 }
 
+// Array.of builds an array from its arguments, so the element type is the
+// first of them when the checker knows it.
+static Ty *ret_of(Ty *self, Ty **args, int nargs) {
+    (void)self;
+    return ty_array(nargs > 0 && args[0] ? args[0] : T_unknown);
+}
+
 // Array.from keeps what it can prove about the source: an array or tuple
 // gives its element type, a string gives strings, and an array-like is read
 // through a dynamic length so its elements are unknown.
@@ -150,6 +157,7 @@ static Ty *b_boolean(void) { return T_boolean; }
 static Ty *b_number(void) { return T_number; }
 static Ty *b_string(void) { return T_string; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
+static Ty *b_any(void) { return T_unknown; }
 
 const BuiltinInfo BUILTINS[] = {
     // Printing writes the values it is given, so one is required: a call with
@@ -169,6 +177,11 @@ const BuiltinInfo BUILTINS[] = {
     {"fromCodePoint", B_FROMCODEPOINT, 0, INT_MAX, b_string},
     {"isInteger", B_ISINTEGER, 1, 1, b_boolean},
     {"isFinite", B_ISFINITE, 1, 1, b_boolean},
+    {"structuredClone", B_STRUCTUREDCLONE, 1, 1, b_any},
+    // Number.isNaN, and the name is reachable only as a static: the global
+    // `isNaN` of the reference coerces its argument and this language does not
+    // coerce, so there is nothing for it to do that `x !== x` does not.
+    {"isNaN", B_ISNAN, 1, 1, b_boolean},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
     {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},
@@ -218,6 +231,7 @@ static const MethodInfo STR_METHODS[] = {
     {"toString", M_STR_TOSTRING, FAM_STR, ret_string, false},
     {"replaceAll", M_STR_REPLACEALL, FAM_STR, ret_string, false},
     {"match", M_STR_MATCH, FAM_STR, ret_unknown, false},
+    {"search", M_STR_SEARCH, FAM_STR, ret_number, false},
     {"matchAll", M_STR_MATCH_ALL, FAM_STR, ret_unknown_array, false},
     {"byteLength", M_STR_BYTELENGTH, FAM_STR, ret_number, false},
     {"codePoints", M_STR_CODEPOINTS, FAM_STR, ret_number_array, false},
@@ -337,12 +351,20 @@ static const MethodInfo OBJECT_METHODS[] = {
     {"hasOwn", M_OBJ_HASOWN, FAM_HOST, ret_boolean, false},
     {"assign", M_OBJ_ASSIGN, FAM_HOST, ret_object, false},
     {"fromEntries", M_OBJ_FROM_ENTRIES, FAM_HOST, ret_object, false},
+    // In this runtime the own keys of a plain object are already insertion
+    // ordered and every field of a class instance is enumerable, so
+    // getOwnPropertyNames answers what Object.keys answers. It exists for
+    // compatibility with the reference, not because a program here can tell
+    // them apart.
+    {"getOwnPropertyNames", M_OBJ_GETOWNNAMES, FAM_HOST, ret_string_array, false},
+    {"is", M_OBJ_IS, FAM_HOST, ret_boolean, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
 static const MethodInfo ARRAY_STATIC_METHODS[] = {
     {"isArray", M_ARR_ISARRAY, FAM_HOST, ret_boolean, false},
     {"from", M_ARR_FROM, FAM_HOST, ret_from, false},
+    {"of", M_ARR_OF, FAM_HOST, ret_of, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
