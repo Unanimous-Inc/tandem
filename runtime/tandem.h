@@ -802,6 +802,7 @@ enum {
     B_ENCODEURICOMPONENT,
     B_DECODEURI,
     B_DECODEURICOMPONENT,
+    B_STRUCTUREDCLONE,
 };
 
 // The ids themselves live in one file both sides include.
@@ -1121,6 +1122,8 @@ Value tandem_b_decodeuri(Value self, int argc, Value a0, Value a1, Value a2,
                          Value a3, Value a4, Value a5);
 Value tandem_b_decodeuricomponent(Value self, int argc, Value a0, Value a1,
                                   Value a2, Value a3, Value a4, Value a5);
+Value tandem_b_structuredclone(Value self, int argc, Value a0, Value a1, Value a2,
+                               Value a3, Value a4, Value a5);
 Value tandem_bound_call(Value self, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
 

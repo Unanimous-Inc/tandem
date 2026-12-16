@@ -926,8 +926,8 @@ const same = await import(name);                   // specifier from a value
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `setTimeout(fn, ms, ...args)` and `setInterval(fn, ms, ...args)` with
 `clearTimeout`/`clearInterval`, `Number`, `String`, `Boolean`,
-`parseInt(text, radix?)`, `encodeURI`, `encodeURIComponent`, `decodeURI` and
-`decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
+`parseInt(text, radix?)`, `structuredClone`, `encodeURI`, `encodeURIComponent`, `decodeURI`
+and `decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
 `gzip`, `zlib`, `stream`, `crypto`, `memory`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
