@@ -1,0 +1,57 @@
+//! stdout: ^inner loop bound ok$
+// The shape the bound proof now reaches: an inner counter that starts where the
+// outer one is, `for (let j = i + 1; j < a.length; j++)`. The proof says `j` is in
+// range because the enclosing loop established `i` is, and `i + 1` is a whole
+// number of slots further along.
+//
+// The numbers are the closed forms, written out as the arithmetic a reader can
+// check by hand rather than as a copy of what the compiler produced.
+const a: number[] = [1, 2, 3, 4, 5];
+
+// sum over i < j of a[i] * a[j] = ((sum)^2 - sum of squares) / 2
+let tri = 0;
+for (let i = 0; i < a.length; i++) {
+  for (let j = i + 1; j < a.length; j++) tri += a[i] * a[j];
+}
+assert(tri === 85, "the upper-triangle product sum is ((15*15) - 55) / 2 = 85");
+
+// a two-slot offset: j starts past the near diagonal
+let off = 0;
+for (let i = 0; i < a.length; i++) {
+  for (let j = i + 2; j < a.length; j++) off += a[j];
+}
+assert(off === 26, "j = i + 2 sums a[2..4] once, a[3..4], then a[4]");
+
+// the outer bound held in a name, which the fact already follows
+const n = a.length;
+let named = 0;
+for (let i = 0; i < n; i++) {
+  for (let j = i + 1; j < n; j++) named += a[j];
+}
+assert(named === 40, "a[1..4] once, a[2..4], a[3..4], then a[4]: 14+12+9+5");
+
+// three levels: the innermost inherits from the middle, which inherited from the outer
+let cube = 0;
+for (let i = 0; i < a.length; i++) {
+  for (let j = i + 1; j < a.length; j++) {
+    for (let k = j + 1; k < a.length; k++) cube += 1;
+  }
+}
+assert(cube === 10, "three strictly increasing indices from five: C(5,3) = 10");
+
+// the counter still reads as an ordinary number inside the body
+let asValue = 0;
+for (let i = 0; i < a.length; i++) {
+  for (let j = i + 1; j < a.length; j++) asValue += j - i;
+}
+assert(asValue === 20, "10 pairs, and the index difference sums to 20");
+
+// and an empty inner range does nothing rather than reading slot 0
+const one: number[] = [7];
+let emptyInner = 0;
+for (let i = 0; i < one.length; i++) {
+  for (let j = i + 1; j < one.length; j++) emptyInner += one[j];
+}
+assert(emptyInner === 0, "the inner loop's first test is already false");
+
+println("inner loop bound ok");
