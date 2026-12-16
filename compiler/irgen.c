@@ -2563,6 +2563,23 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         const MethodInfo *info = method_by_id(e->as.call.methodId);
         MethodFamily family = info ? info->family : FAM_HOST;
 
+        // `Math.sqrt(n)` on a number the checker has already proved is a
+        // number: the intrinsic, not a call into the runtime. The call costs
+        // more than the arithmetic around it in a floating-point loop -- in
+        // nbody it was 28% of the whole benchmark. A `Math.sqrt(any)` keeps
+        // the call, because the runtime is what rejects a non-number.
+        if (e->as.call.methodId == CG_M_MATH_SQRT && !has_spread && args->len == 1 &&
+            args->data[0]->t && args->data[0]->t->k == TY_NUMBER) {
+            Val arg = emit_expr(g, f, args->data[0]);
+            char *x = unbox(g, f, arg, args->data[0]->t, e->line, e->col);
+            declare(g, "llvm.sqrt.f64", "double (double)");
+            char *v = tmp(f);
+            emit_call_here(f, e->line, e->col);
+            emit(f, "%s = call double @llvm.sqrt.f64(double %s)", v, x);
+            Val out = {v, REP_DOUBLE};
+            return out;
+        }
+
         // `arr.push(v)` on an array the compiler knows is an array: store
         // straight into the spare capacity and only call out to grow. This is
         // the inner loop of any program that fills an array.

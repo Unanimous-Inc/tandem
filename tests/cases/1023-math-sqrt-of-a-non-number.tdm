@@ -1,0 +1,6 @@
+//! expect: expected a number for Math.sqrt but got string
+// The intrinsic is only for an argument the checker has already proved is a
+// number. An `any` keeps the runtime call, because that call is what refuses a
+// string: answering NaN here would turn a type error into a wrong answer.
+const text: any = "4";
+println(Math.sqrt(text));

@@ -1,0 +1,20 @@
+//! stdout: ^math-sqrt-checks-its-argument ok$
+// `Math.sqrt(n)` on a statically-number argument is the `sqrt` instruction, not
+// a call into the runtime. The value has to be the same one the call produced,
+// and a `Math.sqrt(any)` has to stay a runtime call: it is what rejects a
+// non-number, and tests/negative/956 pins that rejection.
+assert(Math.sqrt(16) === 4, "sqrt(16): " + String(Math.sqrt(16)));
+assert(Math.sqrt(2) === Math.SQRT2, "sqrt(2) is Math.SQRT2");
+assert(Math.sqrt(0) === 0, "sqrt(0): " + String(Math.sqrt(0)));
+assert(Math.sqrt(1) === 1, "sqrt(1)");
+const neg = Math.sqrt(-1);
+assert(neg !== neg, "sqrt(-1) is NaN: " + String(neg));
+const small = Math.sqrt(1e-300);
+assert(small > 0 && small < 1e-149, "sqrt of a subnormal-range value: " + String(small));
+const big = Math.sqrt(1e300);
+assert(big > 1e149 && big < 1e151, "sqrt of a large value: " + String(big));
+const boxed: any = 9;
+assert(Math.sqrt(boxed) === 3, "an any holding a number: " + String(Math.sqrt(boxed)));
+const fromSum = Math.sqrt(3 * 3 + 4 * 4);
+assert(fromSum === 5, "sqrt of an expression: " + String(fromSum));
+println("math-sqrt-checks-its-argument ok");
