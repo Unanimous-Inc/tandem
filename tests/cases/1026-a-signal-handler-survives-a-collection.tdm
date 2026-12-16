@@ -1,0 +1,25 @@
+//! stdout: ^handler\.survived ok$
+// The handler a program installs is held by the runtime's table, and that table
+// has to be a collector root: the program may drop its own reference and
+// collect before the signal is delivered.
+//
+// The negative control is in the comment, not the case: remove
+// `tandem_gc_add_root_range(os_sig_handlers, NSIG)` from `os_signal_init` and
+// this program dies with a SIGSEGV inside `os_signal_dispatch`, because the
+// closure it calls has been freed. That is what the root is for, and this is
+// the case that notices if it ever stops being registered.
+os.sigprocmask("unblock", [os.SIGUSR1]);
+let got = 0;
+os.onSignal(os.SIGUSR1, (sig: number): void => {
+  got = sig;
+});
+for (let i = 0; i < 4; i++) memory.collect();
+os.raise(os.SIGUSR1);
+let waited = 0;
+while (got === 0 && waited < 500) {
+  await delay(5);
+  waited += 5;
+}
+assert(got === os.SIGUSR1, "the handler did not survive a collection");
+os.offSignal(os.SIGUSR1);
+println("handler.survived ok");
