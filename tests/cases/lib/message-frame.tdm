@@ -1,0 +1,79 @@
+// The 4 KB MESSAGE_CREATE-shaped frame a Discord bot parses on every gateway
+// event, as the report against the JSON.parse segfault carried it: nested
+// objects of a handful of keys each, arrays of them, and strings of every
+// length from a two-character id fragment to a hundred-character body.
+//
+// Its exact byte length is part of the contract -- 4108 -- because the crash it
+// is the payload for moves with heap pressure, and a document of a different
+// size is a different heap.
+
+export fn messageFrame(): string {
+  const fields: any[] = [];
+  for (let i = 0; i < 8; i++) {
+    fields.push({
+      name: "field " + String(i),
+      value: "a value that is about ninety characters long so that the frame " +
+        "is roughly the size a real embed makes it",
+      inline: true,
+    });
+  }
+
+  const attachments: any[] = [];
+  for (let i = 0; i < 4; i++) {
+    attachments.push({
+      id: "11741098409990876" + String(10 + i),
+      filename: "screenshot-" + String(i) + ".png",
+      description: "a screenshot of the thing that is broken",
+      content_type: "image/png",
+      size: 481203 + i,
+      url: "https://cdn.discordapp.com/attachments/1234567890123456789/" +
+        "1174109840999087610/screenshot.png?ex=6a000000&is=69feb000&hm=abcdef",
+      proxy_url: "https://media.discordapp.net/attachments/1234567890123456789/x.png",
+      height: 1080,
+      width: 1920,
+      ephemeral: false,
+    });
+  }
+
+  return JSON.stringify({
+    id: "1174109840999087623",
+    channel_id: "1234567890123456789",
+    guild_id: "987654321098765432",
+    author: {
+      id: "1174109840999087000", username: "someone", discriminator: "0",
+      global_name: "Someone", avatar: "a_1234567890abcdef", bot: false,
+      public_flags: 0,
+    },
+    member: {
+      nick: "someone", roles: ["111", "222"],
+      joined_at: "2023-01-01T00:00:00.000Z", deaf: false, mute: false,
+      user: {
+        id: "1174109840999087000", username: "someone", discriminator: "0",
+        global_name: "Someone", avatar: "a_1234567890abcdef",
+      },
+    },
+    content: "a message with some text in it, long enough to matter but not huge. " +
+      "It has an embed, four attachments, a reaction and a reply reference.",
+    timestamp: "2024-01-01T12:34:56.789000+00:00",
+    edited_timestamp: null,
+    tts: false,
+    mention_everyone: false,
+    mentions: [],
+    mention_roles: [],
+    attachments: attachments,
+    embeds: [{
+      type: "rich", title: "Status", description: "All systems nominal",
+      color: 5793266, fields: fields,
+      footer: { text: "discord.tdm", icon_url: "https://example.test/i.png" },
+      timestamp: "2024-01-01T12:34:56.789000+00:00",
+    }],
+    reactions: [{ count: 3, me: false, emoji: { id: null, name: "wave" } }],
+    message_reference: {
+      message_id: "1174109840999087001", channel_id: "1234567890123456789",
+    },
+    pinned: false,
+    type: 0,
+    flags: 0,
+    components: [],
+  });
+}

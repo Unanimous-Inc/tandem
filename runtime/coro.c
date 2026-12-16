@@ -862,7 +862,7 @@ static void coro_entry(void);
 
 static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
                         Value self) {
-    Coro *c = (Coro *)tandem_alloc(sizeof(Coro));
+    Coro *c = (Coro *)tandem_alloc_coro(sizeof(Coro));
     c->h.tag = T_CORO;
     c->h.size = sizeof(Coro);
     // The collector may scan this block before the rest is set: no stack yet.
