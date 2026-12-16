@@ -184,8 +184,8 @@ const BuiltinInfo BUILTINS[] = {
     {"isNaN", B_ISNAN, 1, 1, b_boolean},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
-    {"setTimeout", B_SETTIMEOUT, 1, 6, b_number},
-    {"setInterval", B_SETINTERVAL, 1, 6, b_number},
+    {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},
+    {"setInterval", B_SETINTERVAL, 1, INT_MAX, b_number},
     {"clearTimeout", B_CLEARTIMEOUT, 1, 1, b_undefined},
     {"clearInterval", B_CLEARINTERVAL, 1, 1, b_undefined},
     // The four URI functions of ECMAScript. They are not the `url` namespace's

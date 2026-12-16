@@ -1,0 +1,37 @@
+// String.fromCharCode and String.fromCodePoint take every argument.
+//
+// Both walk the six-slot call convention and stopped at six: the seventh and
+// later were dropped without a word, and a call written with more than six
+// arguments was never routed to an argv form. Expected values are node's, and
+// the printed lines are compared against node by 940-string-statics-variadic.
+
+// ---- fromCharCode past six ----
+assert(String.fromCharCode(72, 101, 108, 108, 111) === "Hello");
+assert(String.fromCharCode(72, 101, 108, 108, 111, 44, 32, 119, 111, 114, 108, 100) === "Hello, world");
+assert(String.fromCharCode(65, 66, 67, 68, 69, 70, 71) === "ABCDEFG");
+assert(String.fromCharCode(65, 66, 67, 68, 69, 70) === "ABCDEF");
+assert(String.fromCharCode() === "");
+
+// Each argument still goes through the same conversion it did in the first six
+// slots: ToUint16, so 0x10041 is 0x41 and 65.9 is 65.
+assert(String.fromCharCode(65, 66, 67, 68, 69, 70, 0x10041) === "ABCDEFA");
+assert(String.fromCharCode(65, 66, 67, 68, 69, 70, 65.9) === "ABCDEFA");
+
+// ---- fromCodePoint past six, including a code point above the BMP ----
+assert(String.fromCodePoint(0x1F600) === "\u{1F600}");
+assert(String.fromCodePoint(65, 66, 67, 68, 69, 70) === "ABCDEF");
+assert(String.fromCodePoint(0x1F600, 0x1F601, 65, 66, 67, 68, 69) === "\u{1F600}\u{1F601}ABCDE");
+assert(String.fromCodePoint(65, 66, 67, 68, 69, 70, 71, 72, 73, 74).length === 10);
+assert(String.fromCodePoint() === "");
+
+// A static is not reachable as a value in Tandem today (reading
+// String.fromCharCode off the String kernel is a type error), so these calls stay
+// named: with more than six arguments the compiler cannot use the six-slot form
+// and emits the argv convention, which is the route the FN_MEM registration
+// opens.
+assert(String.fromCharCode(84, 97, 110, 100, 101, 109, 32, 118, 97, 114) === "Tandem var");
+assert(String.fromCodePoint(0x1F600, 0x1F601, 65, 66, 67, 68, 69, 0x1F602) === "\u{1F600}\u{1F601}ABCDE\u{1F602}");
+
+println(String.fromCharCode(84, 97, 110, 100, 101, 109, 32, 118, 97, 114, 105, 97, 100, 105, 99));
+println(String.fromCodePoint(0x1F600, 0x20AC, 65, 66, 67, 68, 69));
+println("len=" + String.fromCharCode(65, 66, 67, 68, 69, 70, 71, 72).length);

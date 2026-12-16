@@ -696,12 +696,18 @@ static void timer_invoke(Value fn, Value args) {
         tandem_invoke(self, fn, 0, argv, 0, 0);
         return;
     }
-    Value argv[6] = {V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF};
+    // Every argument after the delay reaches the callback. A function that
+    // declares its parameters by name reads them out of six saved registers, so
+    // coro_alloc keeps the first six for it; one that takes `...rest` has the
+    // argv form and receives all of them, so the whole array is handed over
+    // here rather than the six a slot function can hold.
+    Value one = V_UNDEF;
     int argc = 0;
+    Value *argv = &one;
     if (is_ptr(args)) {
         Arr *a = as_arr(args);
-        argc = (int)(a->len < 6 ? a->len : 6);
-        for (int i = 0; i < argc; i++) argv[i] = a->data[i];
+        argc = (int)a->len;
+        if (argc > 0) argv = a->data;
     }
     Coro *c = coro_alloc(fn, argc, argv, default_stack_size, self);
     runnable_push(c);

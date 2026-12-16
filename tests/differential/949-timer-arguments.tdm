@@ -1,29 +1,50 @@
 //! ref: 949-timer-arguments.js
-// setTimeout passes its extra arguments to the callback, and these two counts
-// agree with the reference: two extras arrive as two, four as four.
+// setTimeout passes every argument after the delay to the callback: two arrive
+// as two, four as four, five as five, and seven reach a `...rest` parameter.
+// Past six a name-parameter function cannot help, since it reads six saved
+// registers; the rest parameter is the argv route and takes them all.
 //
-// The boundary is one past this file. With five extras the callback is called
-// with four, so a callback that declares five parameters fails with "expects at
-// least 5 arguments but got 4" -- the drop surfaces as an arity error rather
-// than as silence, but the reference passes five and six, so the table's 1..6
-// (fn, the delay, and four extras) is the limit rather than anything the
-// callback asked for. Not written as a line here because an uncatchable arity
-// panic is not something this harness can compare.
+// Each timer is scheduled from the previous callback, so the printed order is
+// the reference's order rather than whatever two equal deadlines happen to do.
 setTimeout(
   (a: string, b: string): void => {
     println("two=[" + a + b + "]");
+    setTimeout(
+      (a: string, b: string, c: string, d: string): void => {
+        println("four=[" + a + b + c + d + "]");
+        setTimeout(
+          (a: string, b: string, c: string, d: string, e: string): void => {
+            println("five=[" + a + b + c + d + e + "]");
+            setTimeout(
+              (...rest: string[]): void => {
+                println("seven=[" + rest.join("") + "]");
+              },
+              1,
+              "a",
+              "b",
+              "c",
+              "d",
+              "e",
+              "f",
+              "g"
+            );
+          },
+          1,
+          "a",
+          "b",
+          "c",
+          "d",
+          "e"
+        );
+      },
+      1,
+      "a",
+      "b",
+      "c",
+      "d"
+    );
   },
   1,
   "a",
   "b"
-);
-setTimeout(
-  (a: string, b: string, c: string, d: string): void => {
-    println("four=[" + a + b + c + d + "]");
-  },
-  1,
-  "a",
-  "b",
-  "c",
-  "d"
 );
