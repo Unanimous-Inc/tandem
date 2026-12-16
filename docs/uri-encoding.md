@@ -48,5 +48,5 @@ as a prefix (`URIError: …`) and the error itself is an `Error`, matching what
 `tests/differential/938-uri-encoding` runs the same matrix through Tandem and
 node and compares stdout byte for byte, including the malformed cases; the
 divergence file would record any difference rather than absorb it.
-`tests/cases/984-uri-functions-match-ecmascript.tdm` states the rules and the
+`tests/cases/985-uri-functions-match-ecmascript.tdm` states the rules and the
 `URIError` message for a reader.
