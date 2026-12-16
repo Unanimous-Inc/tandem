@@ -181,6 +181,11 @@ case "$(basename "$0") $*" in
         ;;
 esac
 
+# has_command NAME: does this build have the subcommand?
+has_command() {
+    "$tandem" "$1" --help >/dev/null 2>&1
+}
+
 # ---------------------------------------------------------------- formatter
 
 if wanted fmt; then
