@@ -1,0 +1,96 @@
+// `encodeURIComponent` and its three siblings exist as globals, and they are
+// the ECMAScript functions rather than the `url` namespace's own encoders: the
+// marks `- _ . ! ~ * ' ( )` stay bare, and `encodeURI` alone keeps the
+// characters that give a URI its structure.
+//
+// A library that had to hand-roll this sent a raw emoji in a query string and
+// the server answered 400. The bytes have to match what node produces, so
+// tests/differential/938 compares all of it against node; this case states the
+// rules a caller reads and the failure it depends on.
+const emoji = "👍";
+const rupee = "₹";
+
+assert(encodeURIComponent(emoji) === "%F0%9F%91%8D", "a 4-byte character is not its bytes");
+assert(encodeURIComponent(rupee) === "%E2%82%B9", "a 3-byte character is not its bytes");
+
+// The reserved characters of RFC 3986 keep their meaning in a URI and lose it
+// inside a component.
+const reserved = ";/?:@&=+$,#";
+assert(encodeURI(reserved) === reserved, "encodeURI escaped a reserved character");
+assert(
+  encodeURIComponent(reserved) === "%3B%2F%3F%3A%40%26%3D%2B%24%2C%23",
+  "encodeURIComponent kept a reserved character bare"
+);
+// Square brackets are reserved in RFC 3986 and escaped by both, as in node.
+assert(
+  encodeURI("[]") === "%5B%5D",
+  "encodeURI kept a bracket bare"
+);
+assert(encodeURIComponent("[]") === "%5B%5D", "encodeURIComponent kept a bracket bare");
+
+// The marks are the part a hand-rolled encoder usually gets wrong: they are
+// explicitly not escaped.
+const marks = "-_.!~*()'";
+assert(encodeURIComponent(marks) === marks, "encodeURIComponent escaped a mark");
+assert(encodeURI(marks) === marks, "encodeURI escaped a mark");
+assert(decodeURIComponent(encodeURIComponent(marks)) === marks, "the marks did not round-trip");
+
+const allUnreserved = "abcXYZ019-" + "_.!~*" + "()'";
+assert(encodeURIComponent(allUnreserved) === allUnreserved, "an unreserved string changed");
+assert(
+  decodeURIComponent(allUnreserved) === allUnreserved,
+  "an unreserved string did not decode to itself"
+);
+
+// A round trip keeps the text, one and three bytes wide alike.
+assert(
+  decodeURIComponent(encodeURIComponent(emoji)) === emoji,
+  "a 4-byte round trip lost the character"
+);
+assert(
+  decodeURIComponent(encodeURIComponent("a b" + rupee)) === "a b" + rupee,
+  "a 3-byte round trip lost the character"
+);
+
+// `%00` is a legal escape, so a decoder hands back a string with a NUL in the
+// middle rather than stopping at it.
+const nul = decodeURIComponent("%00A");
+assert(nul.length === 2, "a decoded NUL was cut off");
+
+// decodeURI leaves the structure escapes alone, with their own hex digits, so
+// the URI it returns still means what it meant.
+assert(
+  decodeURI("%2C%3B%3F") === "%2C%3B%3F",
+  "decodeURI decoded a reserved escape"
+);
+assert(decodeURI("%3f") === "%3f", "decodeURI changed the hex digits of a reserved escape");
+assert(decodeURIComponent("%2C%3B%3F") === ",;?", "decodeURIComponent kept a reserved escape");
+
+// A malformed escape throws, which is the behaviour a caller validates input
+// with rather than passing the text through.
+const threwFor = (text: string): boolean => {
+  try {
+    decodeURIComponent(text);
+    return false;
+  } catch (e) {
+    return e.message.indexOf("URIError") === 0;
+  }
+};
+
+assert(threwFor("%"), "a lone percent did not throw URIError");
+assert(threwFor("%E0%A4%A"), "a truncated sequence did not throw URIError");
+assert(threwFor("%ZZ"), "a non-hex escape did not throw URIError");
+assert(threwFor("%FF"), "an invalid octet did not throw URIError");
+assert(threwFor("%C0%80"), "an overlong sequence did not throw URIError");
+assert(threwFor("%ED%A0%80"), "an escaped surrogate did not throw URIError");
+
+// decodeURI validates too, so the two decoders cannot disagree on validity.
+let uriThrew = false;
+try {
+  decodeURI("%FF");
+} catch (e) {
+  uriThrew = true;
+}
+assert(uriThrew, "decodeURI passed an invalid octet instead of throwing");
+
+println("the URI functions match ECMAScript");

@@ -1,0 +1,39 @@
+//! stdout: ^ok$
+//
+// Six thousand parses of the 4 KB MESSAGE_CREATE frame in lib/message-frame,
+// the result dropped each time. This is the shape that segfaulted a few
+// thousand parses in (exit 139, no stderr): `tandem run benchmarks/lib.tdm`
+// in the discord-tdm benchmarks died between iteration 3180 and 3190 in three
+// runs out of three, a standalone program with the same loop reproduces it, and
+// TANDEM_GC_OFF makes the same loop survive -- so the fault was in the
+// collector, not in JSON.parse.
+//
+// The collector decided what a marked block was by reading the tag at the front
+// of its payload, but heap blocks are untyped. An object map keeps its keys in
+// an int32 slot table (-1 for an empty slot), so a 16-slot table whose slot 0
+// holds key index 5 reads as `tag == T_CORO` -- T_CORO is 5 -- and the collector
+// then read `stack` and `stack_size` out of the middle of that table and
+// scanned a coroutine stack that never existed. The fix is Block.kind in
+// runtime/core.c: a coroutine block says so in its header, and the collector
+// goes by that instead of by what the payload's first four bytes look like.
+//
+// Why a loop and not one parse: the frame has to be parsed enough times for a
+// slot table with index 5 in slot 0 to be alive across a collection. Fewer
+// iterations is not a smaller version of the same test, it is a different heap.
+
+import { messageFrame } from "./lib/message-frame.tdm";
+
+const doc: string = messageFrame();
+
+let sink: any = null;
+for (let i = 0; i < 6000; i++) {
+  sink = JSON.parse(doc);
+}
+
+let ok: boolean = doc.length === 4108;
+if (String(sink.id) !== "1174109840999087623") ok = false;
+if (String(sink.attachments.length) !== "4") ok = false;
+if (String(sink.embeds[0].fields[7].name) !== "field 7") ok = false;
+if (String(sink.member.user.username) !== "someone") ok = false;
+
+if (ok) { println("ok"); } else { println("wrong parse: " + String(doc.length) + " bytes"); }

@@ -920,7 +920,8 @@ const same = await import(name);                   // specifier from a value
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
 `setTimeout(fn, ms, ...args)` and `setInterval(fn, ms, ...args)` with
 `clearTimeout`/`clearInterval`, `Number`, `String`, `Boolean`,
-`parseInt(text, radix?)`, and the host objects
+`parseInt(text, radix?)`, `encodeURI`, `encodeURIComponent`, `decodeURI` and
+`decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
 `gzip`, `zlib`, `stream`, `crypto`, `memory`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
@@ -933,6 +934,9 @@ Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
 Array.isArray([1])            // true; Array.from copies an array, splits a
                              // string into code points, or reads {length, ...}
 parseInt("42px")              // 42; stops at the first non-digit, NaN if none
+encodeURIComponent("👍 &")    // "%F0%9F%91%8D%20%26"; also encodeURI,
+                             // decodeURI and decodeURIComponent, which throw
+                             // URIError on malformed input
 Math.PI                       // also Math.E, Math.LN2, Math.SQRT2
 env.get("HOME")               // also env.HOME, env.has(name), env.all()
 argv                          // command-line arguments after the program name

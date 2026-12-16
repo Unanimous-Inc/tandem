@@ -597,6 +597,7 @@ Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
 void tandem_array_push(Value arr, Value v);
 void tandem_array_reserve(Value arr, size_t want);
+void *tandem_alloc_coro(size_t size);
 void *tandem_alloc_extend_tail(void *payload, size_t size, size_t want);
 Value tandem_array_get(Value arr, double index);
 void tandem_array_set(Value arr, double index, Value v);
@@ -795,6 +796,10 @@ enum {
     B_SETINTERVAL,
     B_CLEARTIMEOUT,
     B_CLEARINTERVAL,
+    B_ENCODEURI,
+    B_ENCODEURICOMPONENT,
+    B_DECODEURI,
+    B_DECODEURICOMPONENT,
 };
 
 // The ids themselves live in one file both sides include.
@@ -986,6 +991,11 @@ char *tandem_url_join(const UrlParts *u);
 void tandem_url_parts_clear(UrlParts *u);
 char *tandem_url_encode(const char *s, bool keep_reserved);
 char *tandem_url_decode(const char *s);
+// The ECMAScript URI functions. `component` selects encodeURIComponent and
+// decodeURIComponent over encodeURI and decodeURI. A decoder returns NULL
+// after throwing URIError, so its caller has to return at once.
+char *tandem_uri_encode(const char *s, bool component);
+char *tandem_uri_decode(const char *s, bool component, size_t *len);
 Value tandem_url_parse_value(const char *s);
 char *tandem_url_format_value(Value obj);
 void tandem_os_set_prop(const char *name, Value v, int line, int col);
@@ -1093,6 +1103,14 @@ Value tandem_b_cleartimeout(Value self, int argc, Value a0, Value a1, Value a2,
                             Value a3, Value a4, Value a5);
 Value tandem_b_clearinterval(Value self, int argc, Value a0, Value a1, Value a2,
                              Value a3, Value a4, Value a5);
+Value tandem_b_encodeuri(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5);
+Value tandem_b_encodeuricomponent(Value self, int argc, Value a0, Value a1,
+                                  Value a2, Value a3, Value a4, Value a5);
+Value tandem_b_decodeuri(Value self, int argc, Value a0, Value a1, Value a2,
+                         Value a3, Value a4, Value a5);
+Value tandem_b_decodeuricomponent(Value self, int argc, Value a0, Value a1,
+                                  Value a2, Value a3, Value a4, Value a5);
 Value tandem_bound_call(Value self, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5);
 

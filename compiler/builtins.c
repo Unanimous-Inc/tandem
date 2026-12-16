@@ -175,6 +175,14 @@ const BuiltinInfo BUILTINS[] = {
     {"setInterval", B_SETINTERVAL, 1, 6, b_number},
     {"clearTimeout", B_CLEARTIMEOUT, 1, 1, b_undefined},
     {"clearInterval", B_CLEARINTERVAL, 1, 1, b_undefined},
+    // The four URI functions of ECMAScript. They are not the `url` namespace's
+    // encoders: these leave the marks `- _ . ! ~ * ' ( )` bare, and
+    // `encodeURI`/`decodeURI` keep the characters that give a URI its
+    // structure, so a value and a URI stay distinguishable.
+    {"encodeURI", B_ENCODEURI, 1, 1, b_string},
+    {"encodeURIComponent", B_ENCODEURICOMPONENT, 1, 1, b_string},
+    {"decodeURI", B_DECODEURI, 1, 1, b_string},
+    {"decodeURIComponent", B_DECODEURICOMPONENT, 1, 1, b_string},
     {NULL, 0, 0, 0, NULL},
 };
 
