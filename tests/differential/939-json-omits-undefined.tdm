@@ -1,0 +1,26 @@
+//! ref: 939-json-omits-undefined.js
+// A member with no JSON form: `undefined`, a function, a class. JavaScript skips
+// it in an object and writes `null` in an array, because a hole is not a shorter
+// array. Anything else -- treating the value as a failure of the whole walk --
+// makes a config object with one optional field unset stringify to `undefined`,
+// and a request body built from it send nothing at all.
+const fnv = (): number => 1;
+println("object=" + JSON.stringify({ a: 1, b: undefined, c: 2 }));
+println("array=" + JSON.stringify([1, undefined, 2]));
+println("nested=" + JSON.stringify({ a: 1, f: fnv, c: { d: undefined, e: 3 } }));
+println("object-in-array=" + JSON.stringify([{ a: undefined }, 1]));
+println("empty=" + JSON.stringify({ a: undefined, b: undefined }));
+println("indent=" + JSON.stringify({ a: undefined }, null, 2));
+println("top-undefined=" + String(JSON.stringify(undefined)));
+println("top-fn=" + String(JSON.stringify(fnv)));
+println("fn-in-array=" + JSON.stringify([1, fnv, undefined, 4]));
+class Box {
+  x: any;
+  y: any;
+  constructor(x: any, y: any) {
+    this.x = x;
+    this.y = y;
+  }
+}
+println("instance=" + JSON.stringify(new Box(1, undefined)));
+println("kept=" + JSON.stringify({ ok: true }));
