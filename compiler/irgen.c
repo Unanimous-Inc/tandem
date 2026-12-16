@@ -71,6 +71,12 @@ typedef struct {
     int kind;
     char *ptr; // alloca holding the value, or the holder of a boxed cell
     int ty;    // representation of the value in an alloca
+    // For a local that fields are read through: a second alloca holding the
+    // same value with the tag already masked off, so `b.x` and `b.vx -= ...` do
+    // not each re-mask `b`. The collector is a conservative mark-sweep and never
+    // moves an object, so a raw pointer kept here stays valid across a
+    // collection; the tagged value in `ptr` is still the root.
+    char *ptrSlot;
 } Storage;
 
 typedef struct {
@@ -465,6 +471,30 @@ static char *ptr_of(FnEmitter *f, const char *boxed) {
     char *masked = tmp(f);
     emit(f, "%s = and i64 %s, %s", masked, boxed, u64s(MASK48));
     return masked;
+}
+
+// The address of a local object, from the shadow slot when one exists. The mask
+// is the only thing that makes a tagged value a pointer, and a field access on
+// the same local repeats it; masking once per store instead is worth one
+// instruction per access in a loop that reads several fields.
+static char *sym_object_ptr(IRGen *g, FnEmitter *f, Node *recv, const char *boxed) {
+    if (recv && recv->kind == N_NAME && recv->as.name.sym) {
+        Storage *st = (Storage *)imap_get(&f->storages, recv->as.name.sym->id);
+        if (st && st->kind == ST_ALLOCA) {
+            if (!st->ptrSlot) {
+                st->ptrSlot = alloca_(f, "i64", str_fmt("p%d", recv->as.name.sym->id));
+                emit(f, "store i64 %s, ptr %s, align 8", ptr_of(f, boxed), st->ptrSlot);
+            }
+            char *masked = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", masked, st->ptrSlot);
+            char *p = tmp(f);
+            emit(f, "%s = inttoptr i64 %s to ptr", p, masked);
+            return p;
+        }
+    }
+    char *p = tmp(f);
+    emit(f, "%s = inttoptr i64 %s to ptr", p, ptr_of(f, boxed));
+    return p;
 }
 
 static char *as_ptr(FnEmitter *f, const char *boxed) {
@@ -3584,8 +3614,7 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
             return v;
         }
         case MK_FIELD: {
-            char *ptr = tmp(f);
-            emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, obj));
+            char *ptr = sym_object_ptr(g, f, e->as.member.object, obj);
             char *slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr,
                  OFF_INST_FIELDS + 8 * e->as.member.fieldIndex);
@@ -3685,8 +3714,7 @@ static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line
     char *obj = box(f, obj_val);
     switch (target->as.member.memberKind) {
         case MK_FIELD: {
-            char *ptr = tmp(f);
-            emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, obj));
+            char *ptr = sym_object_ptr(g, f, target->as.member.object, obj);
             char *slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr,
                  OFF_INST_FIELDS + 8 * target->as.member.fieldIndex);
