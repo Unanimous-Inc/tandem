@@ -462,6 +462,7 @@
     X(M_ARR_FINDLAST, 904) \
     X(M_ARR_FINDLASTINDEX, 905) \
     X(M_ARR_REDUCERIGHT, 906) \
+    X(M_ARR_LASTINDEXOF, 907) \
     X(M_PROMISE_FINALLY, 910) \
     X(M_STR_SUBSTRING, 920) \
     /* Math functions added after the 45..60 block was full. Fixed ids, so */ \

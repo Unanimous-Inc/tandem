@@ -252,6 +252,7 @@ static const MethodInfo ARR_METHODS[] = {
     {"join", M_ARR_JOIN, FAM_ARR, ret_string, false},
     {"includes", M_ARR_INCLUDES, FAM_ARR, ret_boolean, false},
     {"indexOf", M_ARR_INDEXOF, FAM_ARR, ret_number, false},
+    {"lastIndexOf", M_ARR_LASTINDEXOF, FAM_ARR, ret_number, false},
     {"slice", M_ARR_SLICE, FAM_ARR, ret_elem, false},
     {"concat", M_ARR_CONCAT, FAM_ARR, ret_unknown_array, false},
     {"sort", M_ARR_SORT, FAM_ARR, ret_elem, true},

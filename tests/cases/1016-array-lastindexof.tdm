@@ -1,0 +1,46 @@
+// Array.lastIndexOf: the mirror of indexOf, searching backwards. Expected values
+// are node's, and the printed lines are compared against node by 954-array-lastindexof.
+
+const a = [1, 2, 1, 2];
+assert(a.lastIndexOf(2) === 3);
+assert(a.lastIndexOf(1) === 2);
+assert(a.lastIndexOf(9) === -1);
+
+// ---- fromIndex stops the search, and counts from the end when negative ----
+assert(a.lastIndexOf(2, 1) === 1);
+assert(a.lastIndexOf(2, 0) === -1);
+assert(a.lastIndexOf(2, -2) === 1);
+assert(a.lastIndexOf(2, -1) === 3);
+assert(a.lastIndexOf(2, -3) === 1);
+assert(a.lastIndexOf(1, -100) === -1);
+
+// ---- a position past the end starts at the last element ----
+assert(a.lastIndexOf(1, 100) === 2);
+assert(a.lastIndexOf(2, 3) === 3);
+
+// ---- a fractional position truncates, and a fraction between -1 and 0 is zero,
+// not "one back from the end" ----
+const c = ["a", "b"];
+assert(c.lastIndexOf("a", 1.9) === 0);
+assert(c.lastIndexOf("b", -0.5) === -1);
+assert(c.lastIndexOf("b", -1) === 1);
+
+// ---- NaN is never found: lastIndexOf is strict equality, not SameValueZero ----
+const b = [NaN, 0, -0];
+assert(b.lastIndexOf(NaN) === -1);
+assert(b.lastIndexOf(0) === 2);
+const c2 = ["a", "b"];
+assert(c2.lastIndexOf("a", NaN) === 0);
+
+// ---- an empty array answers -1 for any fromIndex ----
+const empty: number[] = [];
+assert(empty.lastIndexOf(1) === -1);
+assert(empty.lastIndexOf(1, 0) === -1);
+
+// ---- and the item itself is compared, not stringified: 1 is not "1" ----
+const mixed: unknown[] = [1, "1", 1];
+assert(mixed.lastIndexOf("1") === 1);
+assert(mixed.lastIndexOf(1) === 2);
+
+println(a.lastIndexOf(2), a.lastIndexOf(2, -2), a.lastIndexOf(2, -100));
+println("[" + [].join(",") + "]", c.lastIndexOf("b", -0.5));

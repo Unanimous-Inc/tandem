@@ -1652,6 +1652,33 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 if (tandem_strict_eq(arr->data[i], a0)) return from_double((double)i);
             return from_double(-1);
         }
+        case M_ARR_LASTINDEXOF: {
+            // Searches backwards. `fromIndex` counts from the end when it is
+            // negative, a NaN behaves like 0 -- so a NaN cannot jump the search
+            // to the end the way an omitted argument does -- and a position at
+            // or past the last element starts the search at the last element.
+            long from = len - 1;
+            if (argc >= 2) {
+                double d = arg_number(a1, (double)from);
+                if (d != d) {
+                    from = 0;
+                } else {
+                    // Truncate before deciding the sign: -0.5 truncates to 0 and
+                    // 0 is not negative, so it searches from the first element
+                    // rather than counting back from the end.
+                    long k = (long)d;
+                    if (k < 0) {
+                        from = len + k;
+                        if (from < 0) return from_double(-1);
+                    } else {
+                        from = k >= len ? len - 1 : k;
+                    }
+                }
+            }
+            for (long i = from; i >= 0; i--)
+                if (tandem_strict_eq(arr->data[i], a0)) return from_double((double)i);
+            return from_double(-1);
+        }
         case M_ARR_SLICE: {
             long start = clamp_index(arg_number(a0, 0), len);
             long end = argc >= 2 ? clamp_index(arg_number(a1, (double)len), len)
