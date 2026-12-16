@@ -282,7 +282,11 @@ char *tandem_url_format_value(Value obj) {
 // program compares these against node, not against RFC 3986 alone, and a
 // caller cannot tell a subtly different set from a correct one.
 static bool uri_keeps(unsigned char c, bool component) {
-    if (isalnum(c)) return true;
+    // ASCII spelled out rather than `isalnum`: that one answers from the
+    // locale, and under an 8-bit LC_CTYPE it calls a byte of a UTF-8 character
+    // a letter and leaves it unescaped.
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+        return true;
     if (strchr("-_.!~*'()", c) != NULL) return true;
     // `[` and `]` are escaped by both, which is what ECMAScript does even
     // though RFC 3986 counts them as reserved.
@@ -309,13 +313,17 @@ char *tandem_uri_encode(const char *s, bool component) {
     return out;
 }
 
+static bool uri_is_hex(unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
 // The octet an escape stands for, or -1 when this is not a `%XX` with two hex
 // digits. `len` receives the escape's width so the caller can step over it.
 static int uri_escaped_octet(const char *s, size_t n, size_t i, size_t *len) {
     if (s[i] != '%' || i + 2 >= n) return -1;
     unsigned char h = (unsigned char)s[i + 1];
     unsigned char l = (unsigned char)s[i + 2];
-    if (!isxdigit(h) || !isxdigit(l)) return -1;
+    if (!uri_is_hex(h) || !uri_is_hex(l)) return -1;
     char text[3] = {s[i + 1], s[i + 2], 0};
     *len = 3;
     return (int)strtol(text, NULL, 16);
