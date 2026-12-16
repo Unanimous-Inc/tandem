@@ -545,6 +545,7 @@ Value tandem_str_append(Value *slot, Value add);
 void tandem_str_freeze(Value v);
 Value tandem_str_from_double(double d);
 Value tandem_str_from_value(Value v);
+Value tandem_join_item(Value e);
 bool tandem_str_eq(Value a, Value b);
 int tandem_str_cmp(Value a, Value b);
 Value tandem_str_char(Value s, double index);

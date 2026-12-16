@@ -1164,7 +1164,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             size_t total = 0;
             for (long i = 0; i < len; i++) {
-                Value sv = tandem_str_from_value(arr->data[i]);
+                Value sv = tandem_join_item(arr->data[i]);
                 total += as_str(sv)->len + sep_len;
             }
             char *buf = (char *)tandem_alloc(total + 1);
@@ -1174,7 +1174,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                     memcpy(buf + at, sep, sep_len);
                     at += sep_len;
                 }
-                Value sv = tandem_str_from_value(arr->data[i]);
+                Value sv = tandem_join_item(arr->data[i]);
                 Str *str = as_str(sv);
                 memcpy(buf + at, str->data, str->len);
                 at += str->len;
