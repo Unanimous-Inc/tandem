@@ -44,10 +44,22 @@ typedef struct Block {
     uint32_t size;  // payload bytes, multiple of 8
     uint32_t mark;  // 1 while marked
     uint32_t magic; // BLOCK_MAGIC ^ size: validates a candidate pointer
-    uint32_t pad;
+    uint32_t kind;  // BLOCK_KIND_*: what the payload is, when the collector acts on it
 } Block;
 
 #define BLOCK_MAGIC 0x7A11D0C5u
+
+// A payload's first word is not a type. Object property slot tables, Value
+// buffers and string bytes all share the arena with the blocks that do begin
+// with an Obj header, so a data block whose first four bytes happen to equal a
+// tag value reads as an object of that type: a 64-byte object map whose slot 0
+// holds key index 5 reads as T_CORO, and the collector then scans a coroutine
+// stack that was never there. What the collector may act on is therefore
+// recorded where only the allocator writes it. Coroutine blocks are the only
+// kind that exists today, because a coroutine stack is the only payload the
+// collector reads past its words.
+#define BLOCK_KIND_BYTES 0
+#define BLOCK_KIND_CORO 1
 
 typedef struct FreeBlock {
     struct FreeBlock *next;
@@ -299,7 +311,8 @@ static void drain_marks(void) {
     while (mark_len > 0) {
         Block *b = mark_stack[--mark_len];
         char *payload = (char *)b + sizeof(Block);
-        if (b->size >= sizeof(Obj) && ((Obj *)payload)->tag == T_CORO) {
+        if (b->kind == BLOCK_KIND_CORO && b->size >= sizeof(Obj) &&
+            ((Obj *)payload)->tag == T_CORO) {
             Coro *c = (Coro *)payload;
             if (c->stack)
                 scan_stack_range((char *)c->sp, (char *)c->stack + c->stack_size);
@@ -477,6 +490,7 @@ static void *free_take(size_t want) {
             free_exact[bin] = fb->next;
             Block *b = (Block *)((char *)fb - sizeof(Block));
             b->mark = 0;
+            b->kind = BLOCK_KIND_BYTES;
             b->magic = BLOCK_MAGIC ^ b->size;
             return fb;
         }
@@ -499,6 +513,7 @@ static void *free_take(size_t want) {
                     Block *rest = (Block *)((char *)fb + want);
                     rest->size = (uint32_t)(extra - sizeof(Block));
                     rest->mark = 0;
+                    rest->kind = BLOCK_KIND_BYTES;
                     // Free like a swept block: magic 0 keeps the next
                     // collection from pushing it onto a free list again.
                     rest->magic = 0;
@@ -507,6 +522,7 @@ static void *free_take(size_t want) {
                     b->size = (uint32_t)want;
                 }
                 b->mark = 0;
+                b->kind = BLOCK_KIND_BYTES;
                 b->magic = BLOCK_MAGIC ^ b->size;
                 return fb;
             }
@@ -542,10 +558,17 @@ void *tandem_alloc(size_t size) {
     b->size = (uint32_t)size;
     b->mark = 0;
     b->magic = BLOCK_MAGIC ^ b->size;
-    b->pad = 0;
+    b->kind = BLOCK_KIND_BYTES;
     void *payload = arena_ptr + sizeof(Block);
     arena_ptr += total;
     gc_allocated += size;
+    return payload;
+}
+
+// A coroutine: the collector scans its stack, so its block says what it is.
+void *tandem_alloc_coro(size_t size) {
+    char *payload = (char *)tandem_alloc(size);
+    ((Block *)payload - 1)->kind = BLOCK_KIND_CORO;
     return payload;
 }
 

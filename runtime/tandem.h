@@ -598,6 +598,7 @@ Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
 void tandem_array_push(Value arr, Value v);
 void tandem_array_reserve(Value arr, size_t want);
+void *tandem_alloc_coro(size_t size);
 void *tandem_alloc_extend_tail(void *payload, size_t size, size_t want);
 Value tandem_array_get(Value arr, double index);
 void tandem_array_set(Value arr, double index, Value v);
