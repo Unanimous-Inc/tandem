@@ -1072,6 +1072,10 @@ void tandem_format_double(double d, char *buf, size_t cap);
 // builtins, all with the Tandem calling convention
 Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv);
 Value tandem_b_print_mem(Value self, int argc, Value *argv);
+Value tandem_b_fromcharcode_mem(Value self, int argc, Value *argv);
+Value tandem_b_fromcodepoint_mem(Value self, int argc, Value *argv);
+Value tandem_b_settimeout_mem(Value self, int argc, Value *argv);
+Value tandem_b_setinterval_mem(Value self, int argc, Value *argv);
 Value tandem_b_println_mem(Value self, int argc, Value *argv);
 Value tandem_b_print(Value self, int argc, Value a0, Value a1, Value a2,
                      Value a3, Value a4, Value a5);

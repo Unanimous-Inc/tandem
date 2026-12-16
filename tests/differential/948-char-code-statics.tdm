@@ -4,8 +4,9 @@
 // and a surrogate pair in the reference, and the two only line up when both
 // sides print what the character *is*.
 //
-// Recorded as a divergence: both functions stop reading arguments after the
-// sixth, where the reference takes any number.
+// Both functions take any number of arguments, so the seven- and nine-argument
+// lines agree with the reference; until the argv route existed they stopped
+// reading after the sixth.
 const codes = (s: string): string => {
   const out: number[] = [];
   for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));

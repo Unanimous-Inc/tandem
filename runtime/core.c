@@ -2911,10 +2911,13 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
-        case B_FROMCHARCODE: code = (void *)tandem_b_fromcharcode; break;
+        case B_FROMCHARCODE:
+            code = (void *)tandem_b_fromcharcode_mem;
+            flags = FN_BUILTIN | FN_MEM;
+            break;
         case B_FROMCODEPOINT:
-            code = (void *)tandem_b_fromcodepoint;
-            max_args = 6;
+            code = (void *)tandem_b_fromcodepoint_mem;
+            flags = FN_BUILTIN | FN_MEM;
             break;
         case B_ISINTEGER:
             code = (void *)tandem_b_isinteger;
@@ -2926,8 +2929,16 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
-        case B_SETTIMEOUT: code = (void *)tandem_b_settimeout; min_args = 1; break;
-        case B_SETINTERVAL: code = (void *)tandem_b_setinterval; min_args = 1; break;
+        case B_SETTIMEOUT:
+            code = (void *)tandem_b_settimeout_mem;
+            flags = FN_BUILTIN | FN_MEM;
+            min_args = 1;
+            break;
+        case B_SETINTERVAL:
+            code = (void *)tandem_b_setinterval_mem;
+            flags = FN_BUILTIN | FN_MEM;
+            min_args = 1;
+            break;
         case B_CLEARTIMEOUT:
             code = (void *)tandem_b_cleartimeout;
             min_args = 1;

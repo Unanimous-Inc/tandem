@@ -267,19 +267,33 @@ Value tandem_b_delay(Value self, int argc, Value a0, Value a1, Value a2,
     return tandem_promise_delay(ms);
 }
 
-// The shared body of setTimeout and setInterval: arguments after the delay go
-// to the callback as its arguments.
-static Value timer_builtin(int argc, Value fn, Value ms, Value a2, Value a3,
-                           Value a4, Value a5, bool repeat) {
-    Value rest[4] = {a2, a3, a4, a5};
+// The shared body of setTimeout and setInterval: every argument after the delay
+// goes to the callback, however many there are.
+static Value timer_schedule(int argc, const Value *argv, bool repeat) {
     Value args = V_UNDEF;
     if (argc > 2) {
         int n = argc - 2;
-        if (n > 4) n = 4;
         args = tandem_array_new((size_t)n);
-        for (int i = 0; i < n; i++) tandem_array_push(args, rest[i]);
+        for (int i = 0; i < n; i++) tandem_array_push(args, argv[2 + i]);
     }
-    return tandem_timer_schedule(fn, arg_number(ms, 0), args, repeat);
+    return tandem_timer_schedule(argv[0], argc > 1 ? arg_number(argv[1], 0) : 0,
+                                 args, repeat);
+}
+
+static Value timer_builtin(int argc, Value fn, Value ms, Value a2, Value a3,
+                           Value a4, Value a5, bool repeat) {
+    Value rest[6] = {fn, ms, a2, a3, a4, a5};
+    return timer_schedule(argc < 6 ? argc : 6, rest, repeat);
+}
+
+Value tandem_b_settimeout_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return timer_schedule(argc, argv, false);
+}
+
+Value tandem_b_setinterval_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return timer_schedule(argc, argv, true);
 }
 
 Value tandem_b_settimeout(Value self, int argc, Value a0, Value a1, Value a2,
@@ -471,7 +485,7 @@ Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
 static Value code_units_string(int argc, Value *args, bool points) {
     char *out = NULL;
     size_t len = 0, cap = 0;
-    for (int i = 0; i < argc && i < 6; i++) {
+    for (int i = 0; i < argc; i++) {
         double d = tandem_to_number(args[i], points ? "String.fromCodePoint"
                                                    : "String.fromCharCode",
                                     0, 0);
@@ -563,14 +577,26 @@ Value tandem_b_fromcharcode(Value self, int argc, Value a0, Value a1, Value a2,
                             Value a3, Value a4, Value a5) {
     (void)self;
     Value args[6] = {a0, a1, a2, a3, a4, a5};
-    return code_units_string(argc, args, false);
+    return code_units_string(argc < 6 ? argc : 6, args, false);
 }
 
 Value tandem_b_fromcodepoint(Value self, int argc, Value a0, Value a1, Value a2,
                              Value a3, Value a4, Value a5) {
     (void)self;
     Value args[6] = {a0, a1, a2, a3, a4, a5};
-    return code_units_string(argc, args, true);
+    return code_units_string(argc < 6 ? argc : 6, args, true);
+}
+
+// Both statics take any number of arguments: a call written with more than six
+// goes through the argv convention and lands here instead of the slot form.
+Value tandem_b_fromcharcode_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return code_units_string(argc, argv, false);
+}
+
+Value tandem_b_fromcodepoint_mem(Value self, int argc, Value *argv) {
+    (void)self;
+    return code_units_string(argc, argv, true);
 }
 
 // Number.isInteger and Number.isFinite: they answer for numbers only, and do
