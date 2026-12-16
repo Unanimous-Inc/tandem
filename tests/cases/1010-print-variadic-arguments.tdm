@@ -1,0 +1,50 @@
+// print, println, push and unshift take any number of arguments.
+//
+// The call convention carries six argument slots with `argc` saying how many
+// were written; all four of these stopped at six and dropped the rest without a
+// word. Expected values are node's. The printed forms are compared against node
+// by the differential pair that sits with this case.
+
+// ---- push and unshift take every element ----
+let xs: number[] = [1];
+assert(xs.push(2, 3, 4, 5, 6, 7, 8) === 8);
+assert(xs.length === 8);
+assert(xs[6] === 7);
+assert(xs[7] === 8);
+
+let ys: number[] = [9];
+assert(ys.unshift(1, 2, 3, 4, 5, 6, 7) === 8);
+assert(ys.length === 8);
+assert(ys[0] === 1);
+assert(ys[6] === 7);
+assert(ys[7] === 9);
+
+// ---- and six is still six ----
+assert([1].push(2, 3, 4, 5, 6, 7) === 7);
+assert([1].unshift(2, 3, 4, 5, 6, 7) === 7);
+
+// ---- print and println alone, with nothing after them ----
+print("");
+println("");
+print("x");
+println("y");
+
+// ---- reached through a value, not a name the compiler knows ----
+// A value-typed call cannot use the six-slot fast path, so this is the argv
+// route with FN_MEM set on the builtin and max_args still 6: if any call site
+// picked the slot form from max_args alone the arguments would land in the
+// wrong registers and disappear exactly as they did before.
+const p = println;
+p("dyn:", "a", "b", "c", "d", "e", "f", "g");
+p("dynsix:", 1, 2, 3, 4, 5, 6);
+
+let target = [0];
+const add = target.push;
+assert(add(1, 2, 3, 4, 5, 6, 7, 8) === 9);
+assert(target.length === 9);
+assert(target[8] === 8);
+
+const prepend = target.unshift;
+assert(prepend(-1, -2, -3, -4, -5, -6, -7) === 16);
+assert(target.length === 16);
+assert(target[0] === -1);
