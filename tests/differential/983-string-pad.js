@@ -1,0 +1,11 @@
+console.log("start=" + "ab".padStart(5, "xy"));
+console.log("end=" + "ab".padEnd(5, "xy"));
+console.log("defaultstart=" + "ab".padStart(5));
+console.log("defaultend=" + "ab".padEnd(5));
+console.log("exact=" + "abc".padStart(3, "x"));
+console.log("shorter=" + "abcdef".padStart(3, "x"));
+console.log("zero=" + "a".padStart(0));
+console.log("empty=" + "".padStart(3, "-"));
+console.log("one=" + "a".padStart(4, "xy"));
+console.log("oneend=" + "a".padEnd(4, "xy"));
+console.log("long=" + "ab".padStart(7, "123"));
