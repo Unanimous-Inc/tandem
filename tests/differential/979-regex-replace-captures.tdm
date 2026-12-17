@@ -1,0 +1,14 @@
+//! ref: 979-regex-replace-captures.js
+// The replacement patterns, through both runtimes: a capture by number, the
+// whole match, a dollar sign that has to be escaped to stay itself, a named
+// capture, and the global pass.
+println("swap=" + "2024-05-06".replace(/(\d{4})-(\d{2})-(\d{2})/, "$3/$2/$1"));
+println("whole=" + "abc".replace(/b/, "[$&]"));
+println("dollar=" + "abc".replace(/b/, "$$"));
+println("named=" + "on 2024-05".replace(/(?<y>\d{4})-(?<m>\d{2})/, "$<m>/$<y>"));
+println("all=" + "a1b2".replace(/\d/g, "#"));
+println("none=" + "abc".replace(/z/g, "#"));
+println("empty=" + "abc".replace(/(?:)/g, "-"));
+println("dot=" + "a.b".replace(/\./, "!"));
+println("upper=" + "AbC".replace(/[A-Z]/g, "x"));
+println("twice=" + "aa".replace(/a/g, "bb"));
