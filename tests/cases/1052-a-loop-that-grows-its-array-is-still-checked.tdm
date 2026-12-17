@@ -1,0 +1,17 @@
+//! stdout: grown 6
+// An array a loop body pushes to can be reallocated by that push, so the header
+// the guard would have read before the loop is not the one the body sees. The
+// call refuses the whole proof, every access keeps its test, and the answer is
+// the one the written loop gives.
+fn grow(xs: number[], n: number): number {
+    for (let i = 0; i < n; i++) {
+        xs.push(i);
+    }
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+        sum += xs[i];
+    }
+    return sum;
+}
+const xs: number[] = [1, 2, 3];
+println("grown " + grow(xs, 4));

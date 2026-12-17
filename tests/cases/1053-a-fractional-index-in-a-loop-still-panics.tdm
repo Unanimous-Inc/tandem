@@ -1,0 +1,10 @@
+//! expect: 1053-a-fractional-index-in-a-loop-still-panics\.tdm:8:[0-9]+: Range error: array index 0\.5 is not an integer \(length 4\)
+// A whole-number loop counter does not make `i * 0.5` whole: the offset form
+// the guard understands is `i + k`, so an expression that scales the counter
+// keeps the exactness test and still refuses to read a neighbour's slot.
+const xs: number[] = [10, 20, 30, 40];
+let sum = 0;
+for (let i = 0; i < 4; i++) {
+    sum += xs[i * 0.5];
+}
+println("summed " + sum);
