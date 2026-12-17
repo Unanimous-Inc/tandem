@@ -1,0 +1,18 @@
+// net.isIPv4 is net.isIP == 4, and it says false for every IPv6 text form,
+// mapped address included. Strings and answers are node v26.15.0's.
+
+assert(net.isIPv4("127.0.0.1") === true);
+assert(net.isIPv4("0.0.0.0") === true);
+assert(net.isIPv4("255.255.255.255") === true);
+
+assert(net.isIPv4("::1") === false);
+assert(net.isIPv4("::ffff:127.0.0.1") === false);
+assert(net.isIPv4("fe80::1%eth0") === false);
+assert(net.isIPv4("localhost") === false);
+assert(net.isIPv4("") === false);
+assert(net.isIPv4("1.2.3") === false);
+assert(net.isIPv4("1.2.3.256") === false);
+assert(net.isIPv4("01.2.3.4") === false);
+assert(net.isIPv4("1.2.3.4.5") === false);
+
+println("net.isIPv4 ok");
