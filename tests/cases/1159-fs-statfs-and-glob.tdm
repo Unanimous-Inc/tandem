@@ -1,0 +1,25 @@
+// statfsSync reports the filesystem, and globSync finds paths by pattern.
+//
+// The filesystem answers positive sizes for any real directory. The glob walks
+// the tree under its fixed prefix, so a pattern with *.txt finds both files and
+// nothing else.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-fs2-");
+const s = fs.statfsSync(dir);
+assert(s.bsize > 0);
+assert(s.blocks > 0);
+assert(s.namelen > 0);
+assert(s.bfree >= 0);
+
+fs.writeFileSync(dir + "/a.txt", "a");
+fs.writeFileSync(dir + "/b.txt", "b");
+fs.writeFileSync(dir + "/c.md", "c");
+
+const hits = fs.globSync(dir + "/*.txt");
+assert(hits.length === 2);
+const joined = hits.join(",");
+assert(joined.includes("a.txt"));
+assert(joined.includes("b.txt"));
+assert(joined.includes("c.md") === false);
+
+println("fs statfs and glob ok");
