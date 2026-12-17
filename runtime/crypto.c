@@ -675,11 +675,11 @@ typedef struct {
     } u;
 } TcHash;
 
-static const size_t tc_hash_sizes[5] = {16, 20, 32, 64, 28};
-static const size_t tc_hash_blocks[5] = {64, 64, 64, 128, 64};
+static const size_t tc_hash_sizes[6] = {16, 20, 32, 64, 28, 48};
+static const size_t tc_hash_blocks[6] = {64, 64, 64, 128, 64, 128};
 
 static size_t tc_hash_block_size(TandemHash algo) {
-    if ((unsigned)algo > 4u) return 0;
+    if ((unsigned)algo > 5u) return 0;
     return tc_hash_blocks[(unsigned)algo];
 }
 
@@ -729,6 +729,20 @@ static void tc_hash_init(TcHash *c, TandemHash algo) {
         c->u.sha256.total = 0;
         c->u.sha256.used = 0;
         break;
+    case TANDEM_HASH_SHA384:
+        // SHA-512's compression function with SHA-384's starting state
+        // (FIPS 180-4 section 5.3.4).
+        c->u.sha512.h[0] = 0xcbbb9d5dc1059ed8ULL;
+        c->u.sha512.h[1] = 0x629a292a367cd507ULL;
+        c->u.sha512.h[2] = 0x9159015a3070dd17ULL;
+        c->u.sha512.h[3] = 0x152fecd8f70e5939ULL;
+        c->u.sha512.h[4] = 0x67332667ffc00b31ULL;
+        c->u.sha512.h[5] = 0x8eb44a8768581511ULL;
+        c->u.sha512.h[6] = 0xdb0c2e0d64f98fa7ULL;
+        c->u.sha512.h[7] = 0x47b5481dbefa4fa4ULL;
+        c->u.sha512.total = 0;
+        c->u.sha512.used = 0;
+        break;
     case TANDEM_HASH_SHA512:
         c->u.sha512.h[0] = 0x6a09e667f3bcc908ULL;
         c->u.sha512.h[1] = 0xbb67ae8584caa73bULL;
@@ -751,7 +765,8 @@ static void tc_hash_update(TcHash *c, const uint8_t *p, size_t n) {
     case TANDEM_HASH_SHA1:   tc_sha1_update(&c->u.sha1, p, n); break;
     case TANDEM_HASH_SHA256:
     case TANDEM_HASH_SHA224: tc_sha256_update(&c->u.sha256, p, n); break;
-    case TANDEM_HASH_SHA512: tc_sha512_update(&c->u.sha512, p, n); break;
+    case TANDEM_HASH_SHA512:
+    case TANDEM_HASH_SHA384: tc_sha512_update(&c->u.sha512, p, n); break;
     }
 }
 
@@ -769,11 +784,19 @@ static void tc_hash_final(TcHash *c, uint8_t *out) {
         break;
     }
     case TANDEM_HASH_SHA512: tc_sha512_final(&c->u.sha512, out); break;
+    case TANDEM_HASH_SHA384: {
+        // SHA-384 is the same state truncated to its first 48 bytes.
+        uint8_t full[64];
+        tc_sha512_final(&c->u.sha512, full);
+        memcpy(out, full, 48);
+        tc_zero(full, sizeof full);
+        break;
+    }
     }
 }
 
 size_t tandem_hash_size(TandemHash algo) {
-    if ((unsigned)algo > 4u) return 0;
+    if ((unsigned)algo > 5u) return 0;
     return tc_hash_sizes[(unsigned)algo];
 }
 
@@ -806,6 +829,10 @@ void tandem_sha224(const uint8_t *data, size_t len, uint8_t out[28]) {
     tandem_hash(TANDEM_HASH_SHA224, data, len, out);
 }
 
+void tandem_sha384(const uint8_t *data, size_t len, uint8_t out[48]) {
+    tandem_hash(TANDEM_HASH_SHA384, data, len, out);
+}
+
 static bool tc_name_is(const char *name, const char *want) {
     size_t i = 0;
     if (!name) return false;
@@ -824,6 +851,7 @@ bool tandem_hash_from_name(const char *name, TandemHash *out) {
     else if (tc_name_is(name, "sha256")) *out = TANDEM_HASH_SHA256;
     else if (tc_name_is(name, "sha512")) *out = TANDEM_HASH_SHA512;
     else if (tc_name_is(name, "sha224")) *out = TANDEM_HASH_SHA224;
+    else if (tc_name_is(name, "sha384")) *out = TANDEM_HASH_SHA384;
     else return false;
     return true;
 }

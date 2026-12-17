@@ -2327,6 +2327,7 @@ static const MethodName stderr_methods[] = {
 static const MethodName crypto_methods[] = {
     {"md5", M_CRYPTO_MD5}, {"sha1", M_CRYPTO_SHA1}, {"sha256", M_CRYPTO_SHA256},
     {"sha512", M_CRYPTO_SHA512}, {"sha224", M_CRYPTO_SHA224},
+    {"sha384", M_CRYPTO_SHA384},
     {"hash", M_CRYPTO_HASH}, {"hmac", M_CRYPTO_HMAC},
     {"pbkdf2", M_CRYPTO_PBKDF2}, {"randomBytes", M_CRYPTO_RANDOM_BYTES},
     {"randomHex", M_CRYPTO_RANDOM_HEX}, {"randomInt", M_CRYPTO_RANDOM_INT},

@@ -568,6 +568,7 @@ static const MethodInfo CRYPTO_METHODS[] = {
     {"sha256", M_CRYPTO_SHA256, FAM_HOST, ret_string, false},
     {"sha512", M_CRYPTO_SHA512, FAM_HOST, ret_string, false},
     {"sha224", M_CRYPTO_SHA224, FAM_HOST, ret_string, false},
+    {"sha384", M_CRYPTO_SHA384, FAM_HOST, ret_string, false},
     {"hash", M_CRYPTO_HASH, FAM_HOST, ret_string, false},
     {"hmac", M_CRYPTO_HMAC, FAM_HOST, ret_string, false},
     {"pbkdf2", M_CRYPTO_PBKDF2, FAM_HOST, ret_string, false},

@@ -3915,6 +3915,12 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             tandem_sha224((const uint8_t *)s->data, s->len, digest);
             return hex_string(digest, 28);
         }
+        case M_CRYPTO_SHA384: {
+            Str *s = str_arg(a0);
+            uint8_t digest[48];
+            tandem_sha384((const uint8_t *)s->data, s->len, digest);
+            return hex_string(digest, 48);
+        }
         case M_CRYPTO_HASH: {
             TandemHash algo;
             hash_algo(a0, &algo, "crypto.hash");
