@@ -1,0 +1,11 @@
+//! ref: 992-string-pad-against-python.py
+// Padding against python's rjust and ljust: the same width, the same fill, and
+// the same refusal to shorten a text that is already long enough. Python takes
+// a one-character fill, so the multi-character wrap stays in 983.
+println("start=" + "ab".padStart(5, "x"));
+println("end=" + "ab".padEnd(5, "x"));
+println("defaultstart=" + "ab".padStart(5));
+println("defaultend=" + "ab".padEnd(5));
+println("exact=" + "abc".padStart(3, "x"));
+println("longer=" + "abcdef".padStart(3, "x"));
+println("empty=" + "".padStart(3, "-"));
