@@ -154,11 +154,15 @@ jobs:
       # bin/tandem holds the build-time runtime path only as a hint and otherwise
       # looks for ../runtime next to itself, then compiles those sources on first
       # use, so the tarball carries the binary and the runtime sources together.
+      # A tarball nobody can run is not a release: the archive carries a program
+      # to try, so `bin/tandem run hello.tdm` works in the extracted directory
+      # with nothing else downloaded.
       - name: Package
         run: |
           set -euo pipefail
           mkdir -p dist
-          tar -czf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" bin/tandem runtime
+          cp examples/01-hello.tdm hello.tdm
+          tar -czf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" bin/tandem runtime hello.tdm
 
       - name: The tarball must hold a working compiler
         run: |
@@ -167,6 +171,7 @@ jobs:
           tar -xzf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" -C "$work"
           test -x "$work/bin/tandem"
           "$work/bin/tandem" --version
+          ( cd "$work" && ./bin/tandem run hello.tdm )
           "$work/bin/tandem" run "$PWD/tests/smoke.tdm"
 
       - name: Upload
@@ -227,9 +232,10 @@ jobs:
           mkdir -p "$work/package"
           cp bin/tandem "$work/package/tandem"
           cp -R runtime "$work/package/runtime"
+          cp examples/01-hello.tdm "$work/package/hello.tdm"
           chmod +x "$work/package/tandem"
           mkdir -p dist
-          tar -czf "dist/tandem-${VERSION}-macos-${ARCH}.tar.gz" -C "$work/package" tandem runtime
+          tar -czf "dist/tandem-${VERSION}-macos-${ARCH}.tar.gz" -C "$work/package" tandem runtime hello.tdm
 
       - name: The artifact must run, here, before it is uploaded
         run: |
@@ -244,6 +250,7 @@ jobs:
             echo "::error::./tandem --version printed '${out}', expected 'tandem ${VERSION}'"
             exit 1
           fi
+          ./tandem run hello.tdm
           ./tandem run "$GITHUB_WORKSPACE/tests/smoke.tdm"
 
       - name: Upload
