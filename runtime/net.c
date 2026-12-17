@@ -4338,6 +4338,40 @@ Value tandem_h2_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
     }
 }
 
+// A payload argument: a string contributes its UTF-8 bytes, an array of
+// numbers contributes one byte each. Checked before anything is sent, so a bad
+// element cannot leave half a message on the wire.
+static const unsigned char *net_bytes(Value v, unsigned char **owned, size_t *len,
+                                     const char *what) {
+    *owned = NULL;
+    if (is_str(v)) {
+        Str *s = as_str(v);
+        *len = s->len;
+        return (const unsigned char *)s->data;
+    }
+    if (is_arr(v)) {
+        double dn = tandem_array_length(v);
+        if (!(dn >= 0) || dn > (double)(64 << 20))
+            net_panic(what, "the data array is not a byte sequence");
+        size_t n = (size_t)dn;
+        unsigned char *buf = (unsigned char *)malloc(n ? n : 1);
+        if (!buf) tandem_panic("out of memory", 0, 0);
+        for (size_t i = 0; i < n; i++) {
+            double d = tandem_array_get(v, (double)i);
+            if (!(d >= 0 && d <= 255) || d != (double)(int)d) {
+                free(buf);
+                net_panic(what, "each byte must be an integer from 0 to 255");
+            }
+            buf[i] = (unsigned char)d;
+        }
+        *len = n;
+        *owned = buf;
+        return buf;
+    }
+    net_panic(what, "the data must be a string or an array of bytes");
+    return NULL;
+}
+
 // ---- address classification ---------------------------------------------
 //
 // inet_pton is the strict parser the kernel itself uses, so a text form it
@@ -4508,6 +4542,15 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return address_family(str_arg(a0)) == 4 ? V_TRUE : V_FALSE;
         case M_NET_ISIPV6:
             return address_family(str_arg(a0)) == 6 ? V_TRUE : V_FALSE;
+        case M_NET_SEND_BYTES: {
+            int fd = (int)num_arg(a0, -1);
+            unsigned char *owned = NULL;
+            size_t len = 0;
+            const unsigned char *bytes = net_bytes(a1, &owned, &len, "net.sendBytes");
+            size_t sent = tcp_send_all(fd, (const char *)bytes, len);
+            free(owned);
+            return from_double((double)sent);
+        }
         case M_NET_RECV_BYTES: {
             int fd = (int)num_arg(a0, -1);
             double want = num_arg(a1, 65536);
