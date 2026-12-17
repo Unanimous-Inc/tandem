@@ -1,0 +1,73 @@
+// Under `v` a class is a set expression: `&&` intersects, `--` subtracts, and a
+// part may itself be a negated class, which is a complement and not a set.
+//
+// Until this landed the operators were refused by name, so a portable pattern
+// that spelled a set difference did not compile at all. Both operators are
+// written for every sign of both operands: a subtraction of two complements is
+// neither a set nor a complement of nothing, and `[[^a]--[^b]]` is exactly `b`.
+// Every expected value here is node's for the same expression.
+
+// Difference of two sets.
+assert(/[[a-z]--[aeiou]]/v.test("b"));
+assert(/[[a-z]--[aeiou]]/v.test("e") === false);
+assert(/[[a-c]--[b]]/v.test("a"));
+assert(/[[a-c]--[b]]/v.test("b") === false);
+assert(/[[ab]--[b]]/v.test("a"));
+assert("abc".replace(/[[a-z]--[aeiou]]/gv, "-") === "a--");
+
+// Intersection.
+assert(/[[a-z]&&[^aeiou]]/v.test("b"));
+assert(/[[a-z]&&[^aeiou]]/v.test("a") === false);
+assert(/[[0-9]&&[5-9]]/v.test("7"));
+assert(/[[0-9]&&[5-9]]/v.test("3") === false);
+assert(/[[aA]&&[^a]]/v.test("A"));
+assert(/[[aA]&&[^a]]/v.test("a") === false);
+
+// A negated part is a complement, so a union with one is a complement too.
+assert(/[[a][^b]]/v.test("c"));
+assert(/[[a][^b]]/v.test("b") === false);
+assert(/[[a][^b]]/v.test("a"));
+assert(/[[^a]--[^b]]/v.test("b"));
+assert(/[[^a]--[^b]]/v.test("a") === false);
+assert(/[[^a]--[^b]]/v.test("c") === false);
+
+// Set escapes and properties are operands like any other, and an intersection
+// with a complement can come out empty.
+assert(/[\d--[0-5]]/v.test("7"));
+assert(/[\d--[0-5]]/v.test("3") === false);
+assert(/[\w&&\D]/v.test("_"));
+assert(/[\w&&\D]/v.test("7") === false);
+assert(/[[\p{Lu}]--[A-Z]]/v.test("Ω"));
+assert(/[[\p{Lu}]--[A-Z]]/v.test("A") === false);
+assert(/[[^\p{L}]&&[a-z]]/v.test("5") === false);
+assert(/[[^\p{L}]&&[a-z]]/v.test("a") === false);
+
+// An empty result matches nothing, and the operators chain inside nesting.
+assert(/[[a]--[a]]/v.test("a") === false);
+assert(/[[a]--[a]]/v.test("z") === false);
+assert(/[[a-c]--[c-e]]/v.test("b"));
+assert(/[[a-c]--[c-e]]/v.test("c") === false);
+assert("aXbXc".replace(/[[a-c]--[c-e]]/gv, "-") === "-X-Xc");
+assert(/[[[a-z]--[aeiou]]--[b]]/v.test("c"));
+assert(/[[[a-z]--[aeiou]]--[b]]/v.test("b") === false);
+
+// `v` allows the empty class and its negation, which `u` does not.
+assert(/[]/v.test("a") === false);
+assert(/[^]/v.test("a"));
+assert(/[^]/v.test("\n"));
+
+// `i` folds both sides of every operator: the difference of a range and the
+// vowels still holds "B" and not "A", and a member written as an escape folds
+// onto its own letter.
+assert(/[[a-z]--[aeiou]]/iv.test("B"));
+assert(/[[a-z]--[aeiou]]/iv.test("A") === false);
+assert(/[[a-z]--[a-c]]/iv.test("B") === false);
+assert(/[[\u{212a}]]/iv.test("k"));
+assert(/[[\u{212a}]--[a]]/iv.test("k"));
+assert(/[[k]]/iv.test("\u{212a}"));
+assert(/[[^k]]/iv.test("\u{212a}") === false);
+
+// A quantifier still sees one class.
+assert(/^[[a-z]--[aeiou]]+$/v.test("bcd"));
+assert(/^[[a-z]--[aeiou]]+$/v.test("bad") === false);
+assert("a1b2".replace(/[[0-9]]/gv, "#") === "a#b#");

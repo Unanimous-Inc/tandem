@@ -1,0 +1,7 @@
+//! expect: 1239-regex-string-member-outside-a-class\.tdm:[0-9]+:[0-9]+: Syntax error: a `\\q\{\.\.\.\}` string member is not supported under the `v` flag yet
+// `\q{...}` is a `v`-only escape and it is only an escape inside a class; under
+// `v` outside one it is not the literal "q" it is elsewhere, so it is refused by
+// name until the slice that gives a class string members arrives. node throws on
+// `new RegExp("\\q{ab}", "v")`, and this is our refusal for the same pattern.
+const r = /\q{ab}/v;
+println(r.test("ab"));

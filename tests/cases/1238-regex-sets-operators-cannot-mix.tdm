@@ -1,0 +1,7 @@
+//! expect: 1238-regex-sets-operators-cannot-mix\.tdm:[0-9]+:[0-9]+: Syntax error: `&&` and `--` cannot be mixed without grouping
+// `&&` and `--` at the same level inside one class is a SyntaxError in
+// JavaScript, not a precedence: node throws on `new RegExp("[[a-z]--[aeiou]&&[b]]",
+// "v")`. Nesting is how a pattern that means both says so, and that is case 1233.
+// This case is the refusal; nothing is printed because it does not compile.
+const r = /[[a-z]--[aeiou]&&[b]]/v;
+println(r.test("b"));
