@@ -1,0 +1,21 @@
+//! ref: 975-number-conversions.js
+// Number() as a conversion of scalars, through both runtimes. The entries that
+// matter are the ones an empty form field produces: the empty string and a
+// string of spaces are zero, not NaN, and a text with a tail is NaN rather than
+// its prefix.
+println("str=" + String(Number("42")));
+println("empty=" + String(Number("")));
+println("space=" + String(Number(" 12 ")));
+println("bin=" + String(Number("0b101")));
+println("oct=" + String(Number("0o17")));
+println("hex=" + String(Number("0x10")));
+println("float=" + String(Number("1.5")));
+println("exp=" + String(Number("2e3")));
+println("bad=" + String(Number("abc")));
+println("tail=" + String(Number("12abc")));
+println("true=" + String(Number(true)));
+println("false=" + String(Number(false)));
+println("null=" + String(Number(null)));
+println("undef=" + String(Number(undefined)));
+println("number=" + String(Number(7)));
+println("neg=" + String(Number("-3.25")));
