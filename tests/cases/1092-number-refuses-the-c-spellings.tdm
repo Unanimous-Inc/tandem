@@ -1,0 +1,27 @@
+// Number() takes the numeric literal grammar and no more: "Infinity" spelled
+// exactly is a value, while "inf", "infinity" and "nan" are the spellings
+// strtod accepts for C and JavaScript does not, and a hexadecimal float with a
+// p exponent is not a literal either. Each of those answered a number where the
+// reference answers NaN.
+assert(Number("Infinity") === Infinity);
+assert(Number("+Infinity") === Infinity);
+assert(Number("-Infinity") === -Infinity);
+assert(Number(" Infinity ") === Infinity);
+
+assert(Number("inf") !== Number("inf"));
+assert(Number("infinity") !== Number("infinity"));
+assert(Number("nan") !== Number("nan"));
+assert(Number("0x1p3") !== Number("0x1p3"));
+
+// What the grammar does accept still works.
+assert(Number("0x10") === 16);
+assert(Number("0b101") === 5);
+assert(Number("0o17") === 15);
+assert(Number("1.5") === 1.5);
+assert(Number("2e3") === 2000);
+assert(Number("-3.25") === -3.25);
+assert(Number("") === 0);
+assert(Number("  ") === 0);
+assert(Number("12abc") !== Number("12abc"));
+
+println("Number refuses the C spellings ok");
