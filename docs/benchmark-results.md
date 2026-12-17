@@ -72,7 +72,7 @@ the runner fails a row if the three implementations print different results.
 | collection | 200,000 | 11.2 ms | 5.5 ms | 43.1 ms | 2.05x ‡ | 0.26x | 0.85/0.92 |
 | collection | 1,000,000 | 38.2 ms | 17.1 ms | 208.7 ms | 2.23x | 0.18x | 0.97/0.97 |
 | string-parts | one run | 6.4 ms | 0.438 ms | 21.5 ms | 14.63x ‡ | 0.30x | 0.84/1.00 |
-| map-set | one run | 1.97 s | 632.5 ms | 3.52 s | 3.11x | 0.56x | 0.94/0.98 |
+| map-set | one run | 1.12 s | 455.3 ms | 2.60 s | 2.47x | 0.43x | 0.99/0.99 |
 
 **Every row in that table is one interleaved run on 16 December**:
 `benchmarks/results/20261216T011950Z.csv`, Tandem at `1385da9`, five repetitions
@@ -110,11 +110,20 @@ workload that had become 6.2x to 12.8x slower than C. What the old rows said is
 kept in "Why Tandem loses on Levenshtein" below, with the cause: a table is only
 evidence until the code under it changes, and nothing in this file noticed.
 
-The `nbody`, `bintree`, `string-parts` and `map-set` rows above are the 14
-December run; their 16 December re-run is in "Re-measured 16 December: the
-capability rows" below, where `bintree` and `nbody` differ because **both**
-columns moved, neither program changed, and this box cannot separate the two —
-see "What this box can resolve". The five `collection` rows are neither: they
+The `nbody`, `bintree` and `string-parts` rows above are the 14 December run;
+their 16 December re-run is in "Re-measured 16 December: the capability rows"
+below, where `bintree` and `nbody` differ because **both** columns moved, neither
+program changed, and this box cannot separate the two — see "What this box can
+resolve".
+
+**The `map-set` row is 17 December, and it is the first row on this page that a
+change of this week's made stale.** `benchmarks/results/20261217T094714Z.csv`,
+three repetitions, load 0.79, package 61 °C, Tandem at `1474e7b`, gcc 16.2.1,
+CPython 3.14.10, every share 0.99: 1.12 s against C's 455.3 ms and Python's
+2.60 s, **2.47x C and 0.43x Python**. The previous row (1.97 s, 3.11x) was
+measured before `1474e7b` put the key's fingerprint in the Map's index slot, and
+both of its columns moved in this run, so the two numbers are not a before and
+after — the change's own measurement is below. The five `collection` rows are neither: they
 are the 16 December night run, `benchmarks/results/20261215T233428Z.csv`, nine
 repetitions, load 4.6, package 76 °C, Tandem at `dc8cac9` — the first run in
 which the suite produced them itself, at every size the table shows. They
@@ -462,6 +471,52 @@ C and Python stay flat throughout: C takes 0.71 ms at 20,000, 4.34 ms at 100,000
 and 14.6 ms at a million; Python 4.38 ms, 32.1 ms and 134.7 ms. Python's earlier
 757 ms at a million was measured while the machine was at load 12 — 134.7 ms is
 the number from a quiet box.
+
+## The search for the next O(n) — a negative result, and one fix it did find
+
+Every speed regression this project has had was one shape: an operation that
+walked its input on every call, so a loop over it became quadratic. After the
+string walk was fixed, the next one was hunted the same way — by measuring cost
+against input size before touching any code. Three shapes, each the one its own
+benchmark exercises, each measured on `beasted`:
+
+| shape | sizes | cost per operation | verdict |
+|---|---|---|---|
+| `s += x` in a loop (`string-build`) | 50k → 400k appends | 40, 30, 35, 30 ns per append | **flat** |
+| one Levenshtein cell (`levenshtein-rows`) | 64 → 1024 characters | 9.8, 10.2, 11.4, 15.3, 10.5 ns per cell | **flat** |
+| one `Map`/`Set` operation (`map-set`) | 125k → 2M parts | 187, 236, 307, 375, 376 ns per op | **follows memory, then plateaus** |
+
+The first two are flat, so there is nothing left to fix there: appending to a
+string does not copy it, and a DP cell neither walks a string nor allocates
+(`ascii_char` caches the 128 single-byte strings and `tandem_str_char_eq`
+compares code points with a `memcmp`). Tandem's remaining distance to C on those
+rows is a constant factor per operation, which is codegen, not an algorithmic
+defect.
+
+The third is real but bounded: Tandem is **1.66x C while the table is
+cache-resident and 2.5x once it is not**, and C's own cost rises over the same
+range (112 → 146 ns), so the growth is memory traffic, not complexity. That is
+what `1474e7b` fixed, and its own measurement — old and new built as separate
+programs and run in rotation so drift hits both, quiet box, every share 0.97 or
+better — is:
+
+| parts | before | after | |
+|---|---|---|---|
+| 50,000 | 30.0 ms | 26.0 ms | 1.15x |
+| 100,000 | 79.0 | 67.0 | 1.18x |
+| 150,000 | 125.0 | 96.0 | 1.30x |
+| 200,000 | 154.0 | 137.0 | 1.12x |
+| 500,000 | 519.0 | 452.0 | 1.15x |
+| 1,000,000 | 1269.0 | 1041.0 | **1.22x** |
+| 2,000,000 | 2471.0 | 2146.0 | 1.15x |
+| 125,000 | 81.0 | 83.0 | level |
+
+`1474e7b` puts the top half of the key's hash in the index slot beside the
+position, so a probe that landed on the wrong slot is rejected without reading
+`keys[]` at all: one random read per probe where there were two, at the price of
+four more bytes a slot. The 125,000 row is why that price is stated: it is level
+rather than better there, and that size is where the index array changes which
+cache it lives in.
 
 ## Coroutine, await and timer costs
 
