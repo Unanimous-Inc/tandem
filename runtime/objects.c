@@ -780,15 +780,24 @@ static TMap *tmap_new(void) {
     return m;
 }
 
-// The hash a key is filed under. It has to agree with tandem_strict_eq, so
-// numbers hash by value (-0 and 0 are one key) and strings by their bytes;
-// everything else hashes by identity, which is what strict equality compares.
+// The hash a key is filed under. It has to agree with tmap_key_eq, so numbers
+// hash by value (-0 and 0 are one key, and every NaN is one key whatever its
+// payload) and strings by their bytes; everything else hashes by identity, which
+// is what the comparison does.
 static uint64_t tmap_hash(Value v) {
     if (is_num(v)) {
         double d = to_double(v);
         if (d == 0) d = 0.0;
+        // A NaN key has to hash the same on the way in and on the way out, and
+        // the bit pattern of a NaN is not one pattern: two NaNs that differ in
+        // their bits would land in different slots and never meet. One canonical
+        // quiet NaN, mixed the same way as any other value.
         uint64_t bits;
-        memcpy(&bits, &d, sizeof bits);
+        if (d != d) {
+            bits = 0x7ff8000000000000ULL;
+        } else {
+            memcpy(&bits, &d, sizeof bits);
+        }
         bits ^= bits >> 33;
         bits *= 0xff51afd7ed558ccdULL;
         bits ^= bits >> 33;
@@ -842,6 +851,19 @@ static void tmap_index_reserve(TMap *m, uint32_t want) {
     tmap_index_refill(m);
 }
 
+// The key rule, which is SameValueZero: NaN is equal to itself and -0 to 0,
+// and everything else keeps strict equality. With `===` a NaN key could be
+// stored and never read again, which is a value lost silently rather than a
+// lookup refused.
+static bool tmap_key_eq(Value a, Value b) {
+    if (is_num(a) && is_num(b)) {
+        double x = to_double(a), y = to_double(b);
+        if (x != x && y != y) return true;
+        return x == y;
+    }
+    return tandem_strict_eq(a, b);
+}
+
 // The position `key` is filed under, or -1. `h` is the key's hash, computed by
 // the caller so that a put does not pay for it twice.
 static int tmap_find_hash(const TMap *m, Value key, uint64_t h) {
@@ -852,7 +874,7 @@ static int tmap_find_hash(const TMap *m, Value key, uint64_t h) {
     for (;;) {
         TMapSlot slot = m->slots[at];
         if (slot.at < 0) return -1;
-        if (slot.tag == tag && tandem_strict_eq(m->keys[slot.at], key)) return (int)slot.at;
+        if (slot.tag == tag && tmap_key_eq(m->keys[slot.at], key)) return (int)slot.at;
         at = (at + 1) & mask;
     }
 }
