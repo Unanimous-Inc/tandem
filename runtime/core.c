@@ -1387,6 +1387,23 @@ static size_t cp_to_byte(Str *s, double index) {
 
 double tandem_str_cp_length(Value v) { return tandem_str_cp_len(as_str(v)); }
 
+static void fail_here(const char *message, int line, int col);
+
+// The same count for a `.length` the compiler emitted on a string-typed
+// expression. Such an expression can be a subscript past the end, whose answer
+// is `undefined` and whose static type is still `string`, and reading a Str out
+// of that is a bad pointer. Reference semantics raise here, so this raises --
+// with the message the other property reads use.
+double tandem_str_cp_length_at(Value v, int line, int col) {
+    if (!is_str(v)) {
+        char buf[96];
+        snprintf(buf, sizeof buf, "Cannot read 'length' of %s",
+                 v == V_NULL ? "null" : "undefined");
+        fail_here(buf, line, col);
+    }
+    return tandem_str_cp_len(as_str(v));
+}
+
 // The code point at a code-point index, or NAN when out of range.
 double tandem_str_cp_at(Value v, double index) {
     Str *s = as_str(v);
@@ -2259,6 +2276,11 @@ static Value compare(const char *op, Value a, Value b, int line, int col,
         if (op[1] == '=') return c >= 0 ? V_TRUE : V_FALSE;
         return c > 0 ? V_TRUE : V_FALSE;
     }
+    // A subscript past the end answers undefined, and every relational
+    // comparison with undefined is false in the reference rather than a type
+    // error -- `a[5] < b[5]` on two strings is false, not a throw, and a number
+    // against undefined is false in both orders.
+    if (a == V_UNDEF || b == V_UNDEF) return V_FALSE;
     char buf[256];
     snprintf(buf, sizeof buf, "Type error: cannot compare %s with %s",
              tandem_value_type_name(a), tandem_value_type_name(b));

@@ -108,7 +108,11 @@ assert(fromLiteral === "語本日");
 // --- out of range is unchanged -------------------------------------------
 assert(grown[64] === undefined && grown[-1] === undefined);
 assert(grown[64] === grown[64] && grown[-1] === grown[-1]);
-assert(grown[63.5] === grown[63], "a fractional index truncates as before");
+// A fractional index addresses no character: node answers undefined for
+// "abc"[1.5], so this is not the character below it. The line used to pin the
+// truncation, which was this tree's behaviour and not the reference's.
+assert(grown[63.5] === undefined, "a fractional index is undefined");
+assert(!(grown[63.5] === grown[63]), "and not the character below it");
 
 // --- one code point, four bytes ------------------------------------------
 const astral = "😀";                 // one code point, four bytes
