@@ -191,6 +191,18 @@ typedef struct {
     uint32_t size; // bytes, multiple of 8
 } Obj;
 
+// One entry of a Map's hash index: the top half of the key's hash, and the
+// position in keys/vals it names, or -1 for an empty slot.
+//
+// The fingerprint is here so a probe that lands on the wrong key can be
+// rejected without reading keys[at]: both arrays are indexed randomly and a
+// Map at a million entries is far larger than the cache, so the second read
+// costs a memory round trip of its own. Four bytes a slot buys that back.
+typedef struct {
+    uint32_t tag;
+    int32_t at;
+} TMapSlot;
+
 // Map/Set storage: parallel key/value arrays in insertion order, plus a hash
 // index into them so a lookup does not scan. A Set uses only the values.
 typedef struct {
@@ -199,10 +211,10 @@ typedef struct {
     uint32_t cap;
     Value *keys;
     Value *vals;
-    // Open-addressed index from a key's hash to its position in keys/vals, or
-    // -1 for an empty slot. Insertion order stays in keys/vals, so iteration
-    // reads them in order; the index only decides where a lookup starts.
-    int32_t *slots;
+    // Open-addressed index from a key's hash to its position in keys/vals.
+    // Insertion order stays in keys/vals, so iteration reads them in order;
+    // the index only decides where a lookup starts.
+    TMapSlot *slots;
     uint32_t slot_cap;
 } TMap;
 
