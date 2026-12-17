@@ -1,0 +1,35 @@
+// A quantifier takes as much as it can and gives characters back when the rest
+// of the pattern needs them; an alternation is tried in the order it is written
+// where two branches could start at the same place, and the leftmost position
+// wins over the branch order. Both are read off the match text and its index.
+fn g(m, i: number): string {
+  if (m === null) return "null";
+  return String(m[i]);
+}
+
+assert(g(/a+/.exec("aaa"), 0) === "aaa");
+assert(g(/a+?/.exec("aaa"), 0) === "a");
+assert(g(/a{2,3}/.exec("aaaa"), 0) === "aaa");
+assert(g(/ab*/.exec("abbb"), 0) === "abbb");
+assert(g(/ab?/.exec("a"), 0) === "a");
+
+// The capture that has to give characters back is the second one, not the
+// first: the greedy first group takes two and leaves one.
+assert(g(/(a+)(a+)/.exec("aaa"), 0) === "aaa");
+assert(g(/(a+)(a+)/.exec("aaa"), 1) === "aa");
+assert(g(/(a+)(a+)/.exec("aaa"), 2) === "a");
+
+// Two branches that could start at the same place are tried in written order.
+assert(g(/ab|abcd/.exec("abcd"), 0) === "ab");
+assert(g(/abcd|ab/.exec("abcd"), 0) === "abcd");
+
+// A match that starts earlier beats a longer one that starts later.
+assert(g(/dog|hotdog/.exec("hotdog"), 0) === "hotdog");
+assert(g(/cat|dog/.exec("hotdog"), 0) === "dog");
+
+// The index is where the leftmost match starts.
+assert(/a+/.exec("baaa").index === 1);
+assert(/b/.exec("abc").index === 1);
+assert(g(/(\d+)/.exec("ab123"), 0) === "123");
+
+println("regex quantifiers and alternation ok");
