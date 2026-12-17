@@ -1,0 +1,64 @@
+// The order a throw takes through the handlers: the catch runs first, then the
+// finally, and a finally with no catch still runs on the way out. The order is
+// read off a string the handlers append to, because a printed line would not
+// show which of two handlers ran first.
+let order = "";
+
+fn risky(): void {
+  try {
+    throw new Error("boom");
+  } catch (e) {
+    order = order + "catch:" + String(e.message) + ";";
+  } finally {
+    order = order + "finally;";
+  }
+}
+risky();
+assert(order === "catch:boom;finally;");
+
+let ran = 0;
+fn quiet(): void {
+  try {
+    order = order + "quiet;";
+  } finally {
+    ran = ran + 1;
+  }
+}
+quiet();
+assert(ran === 1);
+assert(order === "catch:boom;finally;quiet;");
+
+// An inner catch that swallows the throw leaves the outer one unused.
+let inner = 0;
+let outer = 0;
+try {
+  try {
+    throw new Error("inner");
+  } catch (e) {
+    inner = inner + 1;
+  }
+} catch (e) {
+  outer = outer + 100;
+}
+assert(inner === 1);
+assert(outer === 0);
+
+// A throw from a called function reaches the caller's catch, and the caller
+// keeps running afterwards.
+fn deep(n: number): number {
+  if (n > 1) {
+    throw new Error("too big: " + String(n));
+  }
+  return n;
+}
+let kept = "";
+try {
+  deep(5);
+  kept = "not reached";
+} catch (e) {
+  kept = String(e.message);
+}
+assert(kept === "too big: 5");
+assert(deep(1) === 1);
+
+println("error ordering ok");
