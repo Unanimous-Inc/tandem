@@ -1,0 +1,10 @@
+const a = [1, 2, 3, 4];
+console.log("a_removed=" + a.splice(1, 2).join(",") + " a=" + a.join(","));
+const b = [1, 2, 3];
+console.log("b_removed=" + b.splice(-1).join(",") + " b=" + b.join(","));
+const c = [1, 2, 3];
+console.log("c_removed_len=" + c.splice().length + " c=" + c.join(","));
+const d = [1, 2, 3];
+console.log("d_removed_len=" + d.splice(1, undefined).length + " d=" + d.join(","));
+const e = [1, 2, 3];
+console.log("e_removed=" + e.splice(1, 1, 9, 8).join(",") + " e=" + e.join(","));

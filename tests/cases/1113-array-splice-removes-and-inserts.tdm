@@ -1,0 +1,28 @@
+// splice answers what it removed and edits the receiver in place.
+//
+// The argument count decides, not the value: no arguments delete nothing, a
+// lone start deletes to the end, and an explicit undefined deleteCount deletes
+// nothing. A negative start counts from the end. Expected values are node's.
+
+const a = [1, 2, 3, 4];
+assert(a.splice(1, 2).join(",") === "2,3");
+assert(a.join(",") === "1,4");
+
+const b = [1, 2, 3];
+assert(b.splice(-1).join(",") === "3"); // a lone start takes the tail
+assert(b.join(",") === "1,2");
+
+// ---- no argument and an explicit undefined are both "delete nothing" ----
+const c = [1, 2, 3];
+assert(c.splice().length === 0);
+assert(c.join(",") === "1,2,3");
+const d = [1, 2, 3];
+assert(d.splice(1, undefined).length === 0);
+assert(d.join(",") === "1,2,3");
+
+// ---- insertion replaces what it removed ----
+const e = [1, 2, 3];
+assert(e.splice(1, 1, 9, 8).join(",") === "2");
+assert(e.join(",") === "1,9,8,3");
+
+println("array splice ok");

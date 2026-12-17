@@ -1,0 +1,6 @@
+//! ref: 1112-array-flatmap.js
+// flatMap's one level of unfolding, through Tandem and node.
+println("fm1=" + [1, 2, 3].flatMap((x) => [x, x * 2]).join(","));
+println("fm2=" + [1, 2].flatMap((x) => x * 2).join(","));
+println("fm3=" + [[1, 2], [3]].flatMap((x) => x).join(","));
+println("fm4=" + [1, 2].flatMap((x) => []).length);

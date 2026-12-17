@@ -1,0 +1,22 @@
+// flatMap maps and then unfolds exactly one level.
+//
+// A callback answer that is an array contributes its elements in order; any
+// other answer contributes itself, so a number is not spread. Two levels of
+// nesting would stay nested, which is the difference between flatMap and a
+// flatten of everything.
+
+assert([1, 2, 3].flatMap((x) => [x, x * 2]).join(",") === "1,2,2,4,3,6");
+assert([1, 2].flatMap((x) => x * 2).join(",") === "2,4");
+assert([[1, 2], [3]].flatMap((x) => x).join(",") === "1,2,3");
+assert([[1, [2]]].flatMap((x) => x).join(",") === "1,2");
+assert([1, 2].flatMap((x) => []).length === 0);
+
+// ---- the callback sees the index ----
+const seen = [];
+[7, 8].flatMap((x, i) => {
+  seen.push(i);
+  return [x];
+});
+assert(seen.join(",") === "0,1");
+
+println("array flatMap ok");

@@ -1,0 +1,12 @@
+//! ref: 1113-array-splice.js
+// splice's removed answer and the array left behind, through Tandem and node.
+const a = [1, 2, 3, 4];
+println("a_removed=" + a.splice(1, 2).join(",") + " a=" + a.join(","));
+const b = [1, 2, 3];
+println("b_removed=" + b.splice(-1).join(",") + " b=" + b.join(","));
+const c = [1, 2, 3];
+println("c_removed_len=" + c.splice().length + " c=" + c.join(","));
+const d = [1, 2, 3];
+println("d_removed_len=" + d.splice(1, undefined).length + " d=" + d.join(","));
+const e = [1, 2, 3];
+println("e_removed=" + e.splice(1, 1, 9, 8).join(",") + " e=" + e.join(","));
