@@ -715,6 +715,7 @@ static const MethodInfo HTTP_METHODS[] = {
     {"parseCookie", M_HTTP_PARSE_COOKIE, FAM_HOST, ret_object, false},
     {"header", M_HTTP_HEADER, FAM_HOST, ret_string, false},
     {"parseSetCookie", M_HTTP_PARSE_SET_COOKIE, FAM_HOST, ret_object, false},
+    {"formatSetCookie", M_HTTP_FORMAT_SET_COOKIE, FAM_HOST, ret_string, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
