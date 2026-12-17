@@ -1608,6 +1608,46 @@ static double cp_index(Regex *re, Str *s, size_t at) {
     return n;
 }
 
+// A capture's span as the two-element array `indices` holds, in code points
+// like every other offset of a match. A group that did not take part is
+// undefined rather than a pair of zeroes, which is what JavaScript reports.
+static Value span_at(Regex *re, Str *s, const Run *run, int g) {
+    if (g >= MAX_CAPS || run->caps[2 * g] < 0 || run->caps[2 * g + 1] < 0)
+        return V_UNDEF;
+    Value pair = tandem_array_new(2);
+    tandem_array_push(pair, from_double(cp_index(re, s, (size_t)run->caps[2 * g])));
+    tandem_array_push(pair, from_double(cp_index(re, s, (size_t)run->caps[2 * g + 1])));
+    return pair;
+}
+
+// The named captures' spans, keyed by name, the way `groups` is keyed by name.
+static Value indices_groups(Regex *re, Str *s, const Run *run) {
+    ObjMap *names = (ObjMap *)to_ptr(re->names);
+    Value out = tandem_objmap_new();
+    for (uint32_t i = 0; i < names->len; i++) {
+        int g = (int)to_double(names->vals[i]);
+        tandem_objmap_set(out, names->keys[i], span_at(re, s, run, g));
+    }
+    return out;
+}
+
+// The `indices` of a match under `d`: the whole match's span at 0, a span per
+// capture, and the named spans in a `groups` object. The spans are the data the
+// matcher already records, seen as positions instead of as text.
+static Value indices_object(Regex *re, Str *s, const Run *run) {
+    Value out = tandem_objmap_new();
+    char key[16];
+    tandem_objmap_set(out, "0", span_at(re, s, run, 0));
+    for (int gi = 1; gi <= re->ngroups; gi++) {
+        snprintf(key, sizeof key, "%d", gi);
+        tandem_objmap_set(out, key, span_at(re, s, run, gi));
+    }
+    tandem_objmap_set(out, "length", from_double((double)re->ngroups + 1));
+    tandem_objmap_set(out, "groups",
+                      re->names == V_UNDEF ? V_UNDEF : indices_groups(re, s, run));
+    return out;
+}
+
 // The object a match produces. JavaScript keys the whole match and every
 // capture by number -- m[0], m[1] -- reports their count as length, and puts
 // the named captures in a `groups` object, undefined when nothing is named.
@@ -1630,6 +1670,7 @@ static Value exec_object(Regex *re, Str *s, const Run *run) {
     tandem_objmap_set(o, "groups", groups_object(re, str, run));
     tandem_objmap_set(o, "groupCount", from_double((double)re->ngroups));
     tandem_objmap_set(o, "match", run_match_string(str, run));
+    if (re->has_indices) tandem_objmap_set(o, "indices", indices_object(re, s, run));
     return o;
 }
 
