@@ -4673,6 +4673,17 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                            "net.setNoDelay");
             return V_UNDEF;
         }
+        case M_NET_SET_TTL: {
+            int fd = (int)num_arg(a0, -1);
+            double hops = num_arg(a1, -1);
+            if (!(hops >= 1 && hops <= 255) || hops != (double)(int)hops)
+                net_panic("net.setTtl",
+                          "the hop limit must be an integer from 1 to 255");
+            int family = socket_family(fd, "net.setTtl");
+            socket_set_int(fd, hop_limit_level(family), hop_limit_option(family),
+                           (int)hops, "net.setTtl");
+            return V_UNDEF;
+        }
         case M_NET_TTL: {
             int fd = (int)num_arg(a0, -1);
             int family = socket_family(fd, "net.ttl");
