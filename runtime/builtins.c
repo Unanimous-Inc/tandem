@@ -450,6 +450,13 @@ Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
     while (i < s->len && isspace((unsigned char)s->data[i])) i++;
     size_t start = i;
     if (i < s->len && (s->data[i] == '+' || s->data[i] == '-')) i++;
+    // `Infinity` is the one word this reader takes, and it is case-sensitive:
+    // `parseFloat("Infinity")` is the value and `parseFloat("infinity")` is NaN.
+    // It used to be NaN for both, because the reader counted digits first.
+    if (i + 8 <= s->len && memcmp(s->data + i, "Infinity", 8) == 0) {
+        bool negative = s->data[start] == '-';
+        return from_double(negative ? -INFINITY : INFINITY);
+    }
     size_t digits = 0;
     while (i + digits < s->len && isdigit((unsigned char)s->data[i + digits]))
         digits++;
