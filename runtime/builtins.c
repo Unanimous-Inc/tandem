@@ -1673,7 +1673,15 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     Str *s = tandem_str_alloc(total + 8);
     char *buf = s->data;
     size_t at = 0;
-    if (plain) {
+    if (plain && sep_len == 0) {
+        // No separator -- `join("")`, the shape a builder has -- so the walk has
+        // no field boundary to test for.
+        for (long i = 0; i < len; i++) {
+            Str *piece = as_str(arr->data[i]);
+            tandem_copy_piece(buf + at, piece->data, piece->len);
+            at += piece->len;
+        }
+    } else if (plain) {
         for (long i = 0; i < len; i++) {
             if (i) {
                 tandem_copy_piece(buf + at, sep, sep_len);

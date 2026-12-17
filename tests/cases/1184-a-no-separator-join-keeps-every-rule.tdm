@@ -1,0 +1,51 @@
+// `join("")` has no field boundary, so its copy walk has no separator to write
+// and no `i > 0` test to make. That is the shape a builder has
+// (`parts.join("")`), and it has its own walk now; this case pins that the walk
+// kept every rule the general one has -- the nullish rule, conversion, wide code
+// points, and the code-point count -- with nothing between the fields.
+
+// No separator, fields of every length across the wide-copy boundary.
+const pieces = ["", "a", "bc", "def", "ghij", "klmno", "pqrstu", "vwxyz12", "34567890a"];
+const joined = pieces.join("");
+assert(joined === "abcdefghijklmnopqrstuvwxyz1234567890a", "a no-separator join is wrong");
+assert(joined.length === 37, "a no-separator join has the wrong length");
+assert(joined[0] === "a", "the first field of a no-separator join is wrong");
+assert(joined[36] === "a", "the last field of a no-separator join is wrong");
+
+// The nullish rule still applies with no separator: an empty field adds nothing
+// and must not shift anything either.
+const withNil: any[] = ["a", null, "b", undefined, "c"];
+assert(withNil.join("") === "abc", "a no-separator join with null fields is wrong");
+assert(withNil.join("").length === 3, "a no-separator join with null fields changed length");
+
+// Conversion still happens: numbers and booleans with nothing between them.
+assert([1, 2, 3].join("") === "123", "numbers joined without a separator are wrong");
+assert([true, false].join("") === "truefalse", "booleans joined without a separator are wrong");
+assert(["x", 1, null, true].join("") === "x1true", "a mixed no-separator join is wrong");
+
+// Wide code points with no separator: the length is code points and the
+// subscript decodes rather than reading a byte.
+const wide = ["é", "😀", "ü"].join("");
+assert(wide === "é😀ü", "a wide no-separator join is wrong");
+assert(wide.length === 3, "a wide no-separator join counts the wrong length");
+assert(wide[1] === "😀", "a wide no-separator join indexes the wrong code point");
+
+// An empty array and a one-field array, which are the two ends of the walk.
+assert([].join("") === "", "an empty array joined to something");
+assert(["only"].join("") === "only", "a one-field no-separator join is wrong");
+assert([""].join("") === "", "one empty field joined to something");
+
+// A long no-separator join of wide and narrow fields, built one field at a time.
+const many: string[] = [];
+let want = "";
+for (let i = 0; i < 1500; i++) {
+  const piece = i % 5 === 0 ? "é" : "ab";
+  many.push(piece);
+  want += piece;
+}
+const text = many.join("");
+assert(text === want, "a long no-separator join is wrong");
+assert(text.length === 1500 + 1200, "a long no-separator join counts the wrong length");
+assert(text[text.length - 1] === "b", "a long no-separator join's tail is wrong");
+
+println("a no-separator join keeps every rule");
