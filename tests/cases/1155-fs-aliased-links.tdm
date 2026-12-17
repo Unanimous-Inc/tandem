@@ -1,0 +1,22 @@
+// symlinkSync, readlinkSync, realpathSync and linkSync make and follow links.
+//
+// A symbolic link stores the path it was given and resolves through stat; a
+// hard link is a second name for the same bytes, so a write through one is
+// visible through the other.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-link-");
+const target = dir + "/target.txt";
+fs.writeFileSync(target, "shared");
+
+fs.symlinkSync(target, dir + "/sym");
+assert(fs.readlinkSync(dir + "/sym") === target);
+assert(fs.realpathSync(dir + "/sym") === fs.realpathSync(target));
+
+// ---- a hard link is the same file ----
+fs.linkSync(target, dir + "/hard");
+assert(fs.statSync(dir + "/hard").size === fs.statSync(target).size);
+fs.appendFileSync(dir + "/hard", "!");
+assert(fs.readFileSync(target) === "shared!");
+assert(fs.lstatSync(dir + "/hard").isSymbolicLink === false);
+
+println("fs aliased links ok");

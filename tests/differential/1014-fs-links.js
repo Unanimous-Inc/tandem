@@ -1,0 +1,13 @@
+const fs = require("fs");
+const dir = fs.mkdtempSync("/tmp/tandem-diff-link-");
+const target = dir + "/t.txt";
+fs.writeFileSync(target, "shared");
+fs.symlinkSync(target, dir + "/sym");
+console.log("readlink=" + fs.readlinkSync(dir + "/sym"));
+console.log("resolves=" + (fs.realpathSync(dir + "/sym") === fs.realpathSync(target)));
+console.log("isLink=" + fs.lstatSync(dir + "/sym").isSymbolicLink());
+console.log("statFile=" + fs.statSync(dir + "/sym").isFile());
+fs.linkSync(target, dir + "/hard");
+fs.appendFileSync(dir + "/hard", "!");
+console.log("hard=" + fs.readFileSync(target, "utf8"));
+console.log("hardIsLink=" + fs.lstatSync(dir + "/hard").isSymbolicLink());

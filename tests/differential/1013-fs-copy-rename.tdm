@@ -1,0 +1,13 @@
+//! ref: 1013-fs-copy-rename.js
+// rename, copyFile and cp, through Tandem and node.
+const dir = fs.mkdtemp("/tmp/tandem-diff-cp-");
+const a = dir + "/a.txt";
+fs.writeFileSync(a, "payload");
+fs.renameSync(a, dir + "/b.txt");
+println("moved=" + fs.existsSync(a) + "," + fs.readFileSync(dir + "/b.txt"));
+fs.copyFileSync(dir + "/b.txt", dir + "/c.txt");
+println("copied=" + fs.readFileSync(dir + "/c.txt") + "," + fs.existsSync(dir + "/b.txt"));
+fs.mkdirSync(dir + "/tree/sub", { recursive: true });
+fs.writeFileSync(dir + "/tree/sub/f", "nested");
+fs.cpSync(dir + "/tree", dir + "/tree-copy", { recursive: true });
+println("tree=" + fs.readFileSync(dir + "/tree-copy/sub/f"));
