@@ -4096,7 +4096,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_net_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_DNS_MIN && id <= M_DNS_MAX)
                 return tandem_dns_method(id, argc, a0, a1, a2, a3, a4, a5);
-            if (id >= M_HTTP_MIN && id <= M_HTTP_MAX)
+            if ((id >= M_HTTP_MIN && id <= M_HTTP_MAX) ||
+                (id >= M_HTTP2_MIN && id <= M_HTTP2_MAX))
                 return tandem_http_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_WS_MIN && id <= M_WS_MAX)
                 return tandem_ws_method(id, argc, a0, a1, a2, a3, a4, a5);

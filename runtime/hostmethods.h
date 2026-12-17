@@ -168,6 +168,9 @@
     X(M_HTTP_VALIDATE_HEADER_NAME, 145) \
     X(M_HTTP_VALIDATE_HEADER_VALUE, 146) \
     X(M_HTTP_DATE_HEADER, 147) \
+    /* host: http, second block 1240..1269. The range 132..147 is full. */ \
+    X(M_HTTP2_MIN, 1240) \
+    X(M_HTTP_PARSE_DATE_HEADER, 1240) \
     /* host: ws 148..155 */ \
     X(M_WS_CONNECT, 148) \
     X(M_WS_ACCEPT, 149) \
@@ -648,6 +651,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_NET_MAX 131
 #define M_HTTP_MIN 132
 #define M_HTTP_MAX 147
+#define M_HTTP2_MIN 1240
+#define M_HTTP2_MAX 1269
 #define M_WS_MIN M_WS_CONNECT
 #define M_WS_MAX M_WS_IS_OPEN
 #define M_H2_MIN 156
@@ -698,6 +703,8 @@ _Static_assert(M_HOST3_MIN == M_MEM_ALLOC && M_HOST3_MAX == M_MEM_LIVE, "m_host3
 _Static_assert(M_NET_MIN == M_NET_LISTEN, "m_net must start at 108");
 // m_http runs 132..147 with the top of the range reserved for more ids.
 _Static_assert(M_HTTP_MIN == M_HTTP_REQUEST, "m_http must start at 132");
+// m_http's second block runs 1240..1269, past the net and stream blocks.
+_Static_assert(M_HTTP2_MIN == M_HTTP_PARSE_DATE_HEADER, "m_http2 must start at 1240");
 _Static_assert(M_WS_MIN == M_WS_CONNECT && M_WS_MAX == M_WS_IS_OPEN, "m_ws must stay 148..155");
 // m_h2 runs 156..163 with the top of the range reserved for more ids.
 _Static_assert(M_H2_MIN == M_H2_CONNECT, "m_h2 must start at 156");

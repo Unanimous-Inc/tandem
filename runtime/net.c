@@ -1886,6 +1886,41 @@ static void format_http_date(double ms, char out[32]) {
              tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec);
 }
 
+// The inverse: an IMF-fixdate back to milliseconds since the epoch. Anything
+// that is not that form, or carries a day or month name the format does not
+// have, is NaN — the answer the reference's date parser gives for text it
+// cannot read.
+static double parse_http_date(const char *text) {
+    static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    int day = 0, year = 0, hour = 0, min = 0, sec = 0;
+    char weekday[8] = {0}, mon[8] = {0}, zone[8] = {0};
+    int fields = sscanf(text, "%7[A-Za-z], %2d %7[A-Za-z] %4d %2d:%2d:%2d %7s",
+                        weekday, &day, mon, &year, &hour, &min, &sec, zone);
+    if (fields != 8 || strcmp(zone, "GMT") != 0) return NAN;
+    int month = -1;
+    for (int i = 0; i < 12; i++)
+        if (strcmp(mon, months[i]) == 0) month = i;
+    if (month < 0 || day < 1 || day > 31 || year < 1970) return NAN;
+    if (hour > 23 || min > 59 || sec > 60) return NAN;
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    tm.tm_year = year - 1900;
+    tm.tm_mon = month;
+    tm.tm_mday = day;
+    tm.tm_hour = hour;
+    tm.tm_min = min;
+    tm.tm_sec = sec;
+    time_t when = timegm(&tm);
+    if (when == (time_t)-1) return NAN;
+    // timegm accepts a day past the end of the month and rolls over; the
+    // weekday field is the cheapest way to refuse that instead.
+    struct tm back;
+    if (!gmtime_r(&when, &back) || back.tm_mday != day || back.tm_mon != month)
+        return NAN;
+    return (double)when * 1000.0;
+}
+
 // ---- HTTP messages ------------------------------------------------------
 
 static bool header_has(Value headers, const char *name) {
@@ -4656,6 +4691,8 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             check_header_name(str_arg(a0));
             return V_UNDEF;
         }
+        case M_HTTP_PARSE_DATE_HEADER:
+            return from_double(parse_http_date(str_arg(a0)->data));
         case M_HTTP_DATE_HEADER: {
             double ms;
             if (argc >= 1) {
