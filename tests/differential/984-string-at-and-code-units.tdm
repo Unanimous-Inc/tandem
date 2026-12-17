@@ -1,0 +1,16 @@
+//! ref: 984-string-at-and-code-units.js
+// at, charAt and charCodeAt over ASCII, through both runtimes: the character at
+// a position, and what each of the three answers past the end.
+println("at0=" + "abc".at(0));
+println("atneg=" + "abc".at(-1));
+println("atneg3=" + "abc".at(-3));
+println("atoob=" + String("abc".at(3)));
+println("atneglow=" + String("abc".at(-4)));
+println("charat=" + "abc".charAt(1));
+println("charatoob=[" + "abc".charAt(9) + "]");
+println("charatneg=[" + "abc".charAt(-1) + "]");
+println("code=" + String("abc".charCodeAt(0)));
+println("code2=" + String("abc".charCodeAt(2)));
+println("codeoob=" + String("abc".charCodeAt(9)));
+println("codeneg=" + String("abc".charCodeAt(-1)));
+println("codepoint=" + String("abc".codePointAt(0)));
