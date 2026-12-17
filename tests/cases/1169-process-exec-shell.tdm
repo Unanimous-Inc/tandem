@@ -1,0 +1,20 @@
+// process.exec runs one shell command line and answers the same report.
+//
+// The line is handed to /bin/sh, so quoting, redirection and a pipeline are the
+// shell's, and the exit code and captured output come back to the caller.
+
+const r = process.exec("printf 'a b'");
+assert(r.code === 0);
+assert(r.stdout === "a b");
+assert(r.stderr === "");
+
+// ---- a failing line reports its status, not an exception ----
+const bad = process.exec("exit 7");
+assert(bad.code === 7);
+
+// ---- stderr is captured apart from stdout ----
+const split = process.exec("echo out; echo err 1>&2");
+assert(split.stdout === "out\n");
+assert(split.stderr === "err\n");
+
+println("process exec ok");
