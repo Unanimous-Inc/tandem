@@ -1093,37 +1093,6 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_STR_TOLOCALESTRING:
             // With no locale argument the reference answers the string itself.
             return self;
-        case M_STR_LOCALECOMPARE: {
-            // Without ICU the order is code points, with the two adjustments the
-            // reference's default locale makes and which can be stated exactly:
-            // ASCII letters compare case-insensitively first, and when two
-            // strings differ only in case the lowercase letter sorts first. What
-            // this does NOT do is collate a non-ASCII letter beside its base
-            // letter, so "z" against "a-umlaut" answers 1 here where the
-            // reference says -1: a divergence the case pins rather than hides.
-            Value other = tandem_str_from_value(a0);
-            long la = (long)tandem_str_cp_length(self);
-            long lb = (long)tandem_str_cp_length(other);
-            long n = la < lb ? la : lb;
-            for (long i = 0; i < n; i++) {
-                uint32_t ca = (uint32_t)tandem_str_cp_at(self, (double)i);
-                uint32_t cb = (uint32_t)tandem_str_cp_at(other, (double)i);
-                uint32_t pa = (ca >= 'A' && ca <= 'Z') ? ca + 32 : ca;
-                uint32_t pb = (cb >= 'A' && cb <= 'Z') ? cb + 32 : cb;
-                if (pa != pb) return from_double(pa < pb ? -1.0 : 1.0);
-            }
-            if (la != lb) return from_double(la < lb ? -1.0 : 1.0);
-            for (long i = 0; i < n; i++) {
-                uint32_t ca = (uint32_t)tandem_str_cp_at(self, (double)i);
-                uint32_t cb = (uint32_t)tandem_str_cp_at(other, (double)i);
-                if (ca == cb) continue;
-                bool lower_a = ca >= 'a' && ca <= 'z';
-                bool lower_b = cb >= 'a' && cb <= 'z';
-                if (lower_a != lower_b) return from_double(lower_a ? -1.0 : 1.0);
-                return from_double(ca < cb ? -1.0 : 1.0);
-            }
-            return from_double(0.0);
-        }
         case M_STR_REPLACEALL: {
             if (is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX) {
                 Regex *re = (Regex *)to_ptr(a0);

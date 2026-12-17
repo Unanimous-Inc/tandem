@@ -853,10 +853,8 @@ static inline bool method_is_str(int id) {
            // receiver binds the method by id and comes back through
            // tandem_method_call, which routes on this list: a method missing
            // here registers, compiles, and then fails as "unknown method" when
-           // it is called. toLocaleString at 915 and localeCompare at 916 were
-           // both added that way.
-           id == M_STR_SUBSTRING || id == M_STR_TOLOCALESTRING ||
-           id == M_STR_LOCALECOMPARE;
+           // it is called. toLocaleString at 915 was added that way.
+           id == M_STR_SUBSTRING || id == M_STR_TOLOCALESTRING;
 }
 static inline bool method_is_arr(int id) {
     return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||

@@ -32,7 +32,6 @@ Blocks in use:
 | 1010-1019 | `tests/cases`, the Array/Object/String parity work |
 | 1020-1049 | `tests/cases`, the feature wave |
 | 1050-1069 | `tests/cases`, the next new thread |
-| 1070-1079 | `tests/cases`, the Array/Object/String parity work (second block, taken when 1010-1019 filled) |
 | 1080-1099 | `tests/cases`, the host API sweep (second block, taken when 1050-1069 filled) |
 | 900-919 | `tests/negative` |
 | 920-947 | `tests/differential` |
