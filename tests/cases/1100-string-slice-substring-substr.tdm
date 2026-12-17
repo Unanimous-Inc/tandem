@@ -1,0 +1,27 @@
+// slice, substring and substr take their bounds by three different rules.
+//
+// slice counts a negative index from the end and never swaps; substring swaps
+// its two ends and clamps negatives to zero; substr takes a length, not an
+// end. A shared helper behind all three would answer two of them wrongly, so
+// each boundary below is the value node gives for the same call.
+
+// ---- slice: a range with end-relative negatives ----
+assert("abcdef".slice(1, 3) === "bc");
+assert("abcdef".slice(-3) === "def");
+assert("abcdef".slice(-3, -1) === "de");
+assert("abcdef".slice(4, 1) === ""); // start past end is empty, not swapped
+assert("abcdef".slice(10) === ""); // past the end clamps
+
+// ---- substring: swapped ends, no negatives ----
+assert("abcdef".substring(1, 3) === "bc");
+assert("abcdef".substring(3, 1) === "bc");
+assert("abcdef".substring(-2, 2) === "ab");
+assert("abcdef".substring(4, 1) === "bcd");
+
+// ---- substr: start plus a count ----
+assert("abcdef".substr(1, 3) === "bcd");
+assert("abcdef".substr(-2, 1) === "e");
+assert("abcdef".substr(2, -1) === ""); // a negative count takes nothing
+assert("abcdef".substr(2) === "cdef");
+
+println("string bounds ok");

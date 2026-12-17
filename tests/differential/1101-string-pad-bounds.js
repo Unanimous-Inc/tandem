@@ -1,0 +1,9 @@
+console.log("pad1=" + "5".padStart(3, "0"));
+console.log("pad2=" + "abc".padStart(2, "0"));
+console.log("pad3=" + "abc".padStart(6, "12"));
+console.log("pad4=" + "abc".padEnd(6, "12"));
+console.log("pad5=" + "".padStart(3, "ab"));
+console.log("pad6=" + "abc".padStart(0));
+console.log("pad7=" + "x".padStart(3, "ä"));
+console.log("pad8=" + "abc".padEnd(5) + "|");
+console.log("pad9=" + "abc".padStart(6, ""));

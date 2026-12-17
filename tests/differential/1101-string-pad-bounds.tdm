@@ -1,0 +1,11 @@
+//! ref: 1101-string-pad-bounds.js
+// Padding to a width, through Tandem and node.
+println("pad1=" + "5".padStart(3, "0"));
+println("pad2=" + "abc".padStart(2, "0"));
+println("pad3=" + "abc".padStart(6, "12"));
+println("pad4=" + "abc".padEnd(6, "12"));
+println("pad5=" + "".padStart(3, "ab"));
+println("pad6=" + "abc".padStart(0));
+println("pad7=" + "x".padStart(3, "ä"));
+println("pad8=" + "abc".padEnd(5) + "|");
+println("pad9=" + "abc".padStart(6, ""));

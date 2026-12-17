@@ -1,0 +1,13 @@
+console.log("slice13=" + "abcdef".slice(1, 3));
+console.log("sliceneg=" + "abcdef".slice(-3));
+console.log("sliceneg2=" + "abcdef".slice(-3, -1));
+console.log("slicerev=" + "abcdef".slice(4, 1));
+console.log("slicepast=" + "abcdef".slice(10));
+console.log("substr13=" + "abcdef".substring(1, 3));
+console.log("substrswap=" + "abcdef".substring(3, 1));
+console.log("substrneg=" + "abcdef".substring(-2, 2));
+console.log("substrrev=" + "abcdef".substring(4, 1));
+console.log("substr2=" + "abcdef".substr(1, 3));
+console.log("substrneg2=" + "abcdef".substr(-2, 1));
+console.log("substrneg3=" + "abcdef".substr(2, -1));
+console.log("substr3=" + "abcdef".substr(2));

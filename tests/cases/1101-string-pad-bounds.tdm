@@ -1,0 +1,17 @@
+// padStart and padEnd stop at the target width and never truncate.
+//
+// The fill is repeated and cut to the number of code points still missing, so
+// a two-character fill gives an odd remainder its first character, and a fill
+// of "" pads nothing at all. Expected values are node's.
+
+assert("5".padStart(3, "0") === "005");
+assert("abc".padStart(2, "0") === "abc"); // already wide enough
+assert("abc".padStart(6, "12") === "121abc"); // fill cut mid-way
+assert("abc".padEnd(6, "12") === "abc121");
+assert("".padStart(3, "ab") === "aba");
+assert("abc".padStart(0) === "abc");
+assert("x".padStart(3, "ä") === "ääx"); // code points, not bytes
+assert("abc".padEnd(5) === "abc  "); // the default fill is one space
+assert("abc".padStart(6, "") === "abc"); // nothing to repeat
+
+println("string pad bounds ok");

@@ -1,0 +1,15 @@
+//! ref: 1100-string-slice-substring-substr.js
+// The three substring-taking methods, through Tandem and node.
+println("slice13=" + "abcdef".slice(1, 3));
+println("sliceneg=" + "abcdef".slice(-3));
+println("sliceneg2=" + "abcdef".slice(-3, -1));
+println("slicerev=" + "abcdef".slice(4, 1));
+println("slicepast=" + "abcdef".slice(10));
+println("substr13=" + "abcdef".substring(1, 3));
+println("substrswap=" + "abcdef".substring(3, 1));
+println("substrneg=" + "abcdef".substring(-2, 2));
+println("substrrev=" + "abcdef".substring(4, 1));
+println("substr2=" + "abcdef".substr(1, 3));
+println("substrneg2=" + "abcdef".substr(-2, 1));
+println("substrneg3=" + "abcdef".substr(2, -1));
+println("substr3=" + "abcdef".substr(2));
