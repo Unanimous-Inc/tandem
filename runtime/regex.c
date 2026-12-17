@@ -46,6 +46,7 @@ typedef struct {
     const uint32_t (*ranges)[2];
     int nranges;
     bool neg;
+    bool canon; // members compare by upper case, the way `i` folds a literal
 } RProp;
 
 typedef struct RNode RNode;
@@ -106,6 +107,8 @@ static void rnode_free(RNode *n) {
     if (!n) return;
     for (int i = 0; i < n->nkids; i++) rnode_free(n->kids[i]);
     free(n->kids);
+    for (int i = 0; i < n->nprops; i++)
+        if (n->props[i].canon) free((void *)n->props[i].ranges);
     free(n->props);
     free(n->name);
     free(n);
@@ -953,6 +956,30 @@ static uint32_t upper_of(uint32_t cp) {
     return cp;
 }
 
+// Does a member of these ranges equal `cp` under `i`? A literal under `i` folds
+// by upper case, so a class member does too: `[à-ÿ]` matches "À" because à and
+// À share an upper case, and `[a-z]` does not match the Kelvin sign because its
+// upper case is itself.
+static bool canon_in_range(const uint32_t (*ranges)[2], int count, uint32_t cp) {
+    if (range_has(ranges, count, cp)) return true;
+    uint32_t up = upper_of(cp);
+    if (up != cp && range_has(ranges, count, up)) return true;
+    // A member may be the lowercase half: find every character whose upper case
+    // is `up` -- the Kelvin sign is not among them, "à" is.
+    int n = (int)(sizeof unicode_upper_by_result /
+                  sizeof unicode_upper_by_result[0]);
+    int lo = 0, hi = n - 1, first = -1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (unicode_upper_by_result[mid].fold < up) lo = mid + 1;
+        else { first = mid; hi = mid - 1; }
+    }
+    if (first < 0) return false;
+    for (int i = first; i < n && unicode_upper_by_result[i].fold == up; i++)
+        if (range_has(ranges, count, unicode_upper_by_result[i].cp)) return true;
+    return false;
+}
+
 static bool fold_in_range(const uint32_t (*ranges)[2], int count, uint32_t cp) {
     uint32_t f = fold_of(cp);
     if (range_has(ranges, count, f)) return true;
@@ -990,7 +1017,9 @@ static bool terminator_starts_at(const Match *m, size_t pos) {
 
 static bool prop_has(const RProp *p, uint32_t cp, bool icase) {
     bool hit = range_has(p->ranges, p->nranges, cp);
-    if (!hit && icase) hit = fold_in_range(p->ranges, p->nranges, cp);
+    if (!hit && icase)
+        hit = p->canon ? canon_in_range(p->ranges, p->nranges, cp)
+                       : fold_in_range(p->ranges, p->nranges, cp);
     return p->neg ? !hit : hit;
 }
 
