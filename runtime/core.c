@@ -2396,7 +2396,7 @@ static const MethodName http_methods[] = {
     {"validateHeaderValue", M_HTTP_VALIDATE_HEADER_VALUE},
     {"dateHeader", M_HTTP_DATE_HEADER},
     {"parseDateHeader", M_HTTP_PARSE_DATE_HEADER},
-    {"parseCookie", M_HTTP_PARSE_COOKIE}, {NULL, 0},
+    {"parseCookie", M_HTTP_PARSE_COOKIE}, {"header", M_HTTP_HEADER}, {NULL, 0},
 };
 
 static const MethodName ws_methods[] = {

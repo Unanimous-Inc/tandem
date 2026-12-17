@@ -172,6 +172,7 @@
     X(M_HTTP2_MIN, 1240) \
     X(M_HTTP_PARSE_DATE_HEADER, 1240) \
     X(M_HTTP_PARSE_COOKIE, 1241) \
+    X(M_HTTP_HEADER, 1242) \
     /* host: ws 148..155 */ \
     X(M_WS_CONNECT, 148) \
     X(M_WS_ACCEPT, 149) \

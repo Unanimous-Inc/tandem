@@ -1961,6 +1961,18 @@ static Value parse_cookie_header(Str *header) {
     return out;
 }
 
+// Field names are case-insensitive (RFC 9110 section 5.1), and a header object
+// keeps the case the sender used, so a lookup by the name a program knows asks
+// the object, not the table.
+static Value header_get(Value headers, Str *name) {
+    if (!is_objmap(headers)) return V_UNDEF;
+    ObjMap *m = (ObjMap *)to_ptr(headers);
+    for (uint32_t i = 0; i < m->len; i++)
+        if (strcasecmp(m->keys[i], name->data) == 0)
+            return tandem_str_from_value(m->vals[i]);
+    return V_UNDEF;
+}
+
 // ---- HTTP messages ------------------------------------------------------
 
 static bool header_has(Value headers, const char *name) {
@@ -4731,6 +4743,8 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             check_header_name(str_arg(a0));
             return V_UNDEF;
         }
+        case M_HTTP_HEADER:
+            return header_get(a0, str_arg(a1));
         case M_HTTP_PARSE_COOKIE:
             return parse_cookie_header(str_arg(a0));
         case M_HTTP_PARSE_DATE_HEADER:
