@@ -1,0 +1,11 @@
+//! ref: 1115-array-copying-changes.js
+// The non-mutating array forms and their untouched receivers, through Tandem and node.
+const a = [3, 1, 2];
+println("sorted=" + a.toSorted().join(",") + " a=" + a.join(","));
+println("sortedDesc=" + [3, 1, 2].toSorted((x, y) => y - x).join(","));
+println("reversed=" + [1, 2, 3].toReversed().join(","));
+const b = [1, 2, 3];
+println("reversed2=" + b.toReversed().join(",") + " b=" + b.join(","));
+println("spliced=" + [1, 2, 3].toSpliced(1, 1, 9).join(","));
+println("with=" + [1, 2, 3].with(1, 9).join(","));
+println("withNeg=" + [1, 2, 3].with(-1, 9).join(","));

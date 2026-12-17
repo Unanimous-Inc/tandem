@@ -1,0 +1,6 @@
+//! ref: 1114-array-copywithin.js
+// copyWithin's overlapping ranges, through Tandem and node.
+println("cw1=" + [1, 2, 3, 4, 5].copyWithin(0, 3).join(","));
+println("cw2=" + [1, 2, 3, 4, 5].copyWithin(1, 0, 2).join(","));
+println("cw3=" + [1, 2, 3, 4, 5].copyWithin(-2, 0).join(","));
+println("cw4=" + [1, 2, 3, 4, 5].copyWithin(0, 3, 1).join(","));

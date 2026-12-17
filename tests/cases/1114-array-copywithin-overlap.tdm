@@ -1,0 +1,17 @@
+// copyWithin moves a slice over another and answers the receiver.
+//
+// The ranges may overlap, and the copy is the memmove kind: an element already
+// written is the one read later. A start past the end writes nothing and the
+// end is clamped to the length. Expected values are node's.
+
+assert([1, 2, 3, 4, 5].copyWithin(0, 3).join(",") === "4,5,3,4,5");
+assert([1, 2, 3, 4, 5].copyWithin(1, 0, 2).join(",") === "1,1,2,4,5");
+assert([1, 2, 3, 4, 5].copyWithin(-2, 0).join(",") === "1,2,3,1,2");
+assert([1, 2, 3, 4, 5].copyWithin(0, 3, 1).join(",") === "1,2,3,4,5"); // empty range
+
+// ---- the receiver is the answer ----
+const a = [1, 2, 3];
+assert(a.copyWithin(0, 1) === a);
+assert(a.join(",") === "2,3,3");
+
+println("array copyWithin ok");

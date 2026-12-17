@@ -1,0 +1,21 @@
+// toSorted, toReversed, toSpliced and with answer a new array.
+//
+// They are the non-mutating forms of sort, reverse, splice and an index write:
+// the receiver has to come out of each call exactly as it went in, otherwise a
+// caller that keeps the original loses it.
+
+const a = [3, 1, 2];
+assert(a.toSorted().join(",") === "1,2,3");
+assert(a.join(",") === "3,1,2"); // untouched
+assert([3, 1, 2].toSorted((x, y) => y - x).join(",") === "3,2,1");
+
+assert([1, 2, 3].toReversed().join(",") === "3,2,1");
+const b = [1, 2, 3];
+assert(b.toReversed().join(",") === "3,2,1");
+assert(b.join(",") === "1,2,3");
+
+assert([1, 2, 3].toSpliced(1, 1, 9).join(",") === "1,9,3");
+assert([1, 2, 3].with(1, 9).join(",") === "1,9,3");
+assert([1, 2, 3].with(-1, 9).join(",") === "1,2,9");
+
+println("array copy-on-change ok");
