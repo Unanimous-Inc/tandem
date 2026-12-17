@@ -1,0 +1,26 @@
+// net.udpSendBytes sends a datagram from bytes, to an address the caller
+// names, on a socket that is only bound.
+
+const srv = net.udpBind(0);
+const port = net.localPort(srv);
+const cli = net.udpBind(0);
+
+const sent = net.udpSendBytes(cli, "127.0.0.1", port, [104, 105]);
+assert(sent === 2);
+
+const got = net.udpRecv(srv, 64);
+assert(got.data === "hi");
+assert(got.host === "127.0.0.1");
+
+// The reply goes back to the address the datagram came from, so a datagram
+// sender needs no address of its own to be answered.
+net.udpSendBytes(cli, "127.0.0.1", port, [121, 111]);
+assert(net.udpRecv(srv, 64).data === "yo");
+
+// A string is accepted as its own bytes, the same rule net.sendBytes uses.
+assert(net.udpSendBytes(cli, "127.0.0.1", port, "ok") === 2);
+assert(net.udpRecv(srv, 64).data === "ok");
+
+net.close(cli);
+net.close(srv);
+println("net.udpSendBytes ok");
