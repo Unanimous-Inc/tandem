@@ -4633,6 +4633,18 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return from_double((double)unix_listen(path->data, backlog,
                                                    "net.listenUnix"));
         }
+        case M_NET_UDP_SEND_BYTES: {
+            int fd = (int)num_arg(a0, -1);
+            Str *host = str_arg(a1);
+            int port = resolve_port(a2);
+            unsigned char *owned = NULL;
+            size_t len = 0;
+            const unsigned char *bytes =
+                net_bytes(a3, &owned, &len, "net.udpSendBytes");
+            long sent = udp_send_to(fd, host->data, port, (const char *)bytes, len);
+            free(owned);
+            return from_double((double)sent);
+        }
         case M_NET_CONNECT_UNIX: {
             Str *path = str_arg(a0);
             return from_double((double)unix_connect(path->data, "net.connectUnix"));
