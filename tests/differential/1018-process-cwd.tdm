@@ -1,0 +1,10 @@
+//! ref: 1018-process-cwd.js
+// process.cwd and chdir, through Tandem and node.
+const start = process.cwd();
+println("started=" + (typeof start === "string" && start.length > 0));
+process.chdir("/tmp");
+println("inTmp=" + (process.cwd() === fs.realpath("/tmp")));
+process.chdir("/");
+println("root=" + (process.cwd() === "/"));
+process.chdir(start);
+println("restored=" + (process.cwd() === start));

@@ -1,0 +1,24 @@
+// process.cwd answers where the process is, and process.chdir moves it.
+//
+// The value is the resolved path, so the answer after a move is the real path
+// of the directory rather than the spelling that was passed in. The case puts
+// the process back where it found it.
+
+const start = process.cwd();
+assert(typeof start === "string");
+assert(start.length > 0);
+
+process.chdir("/tmp");
+try {
+  assert(process.cwd() === fs.realpath("/tmp"));
+} catch (e) {
+  process.chdir(start);
+  throw e;
+}
+assert(process.chdir("/") === undefined);
+assert(process.cwd() === "/");
+
+process.chdir(start);
+assert(process.cwd() === start);
+
+println("process cwd and chdir ok");
