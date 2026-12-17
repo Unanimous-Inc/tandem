@@ -5,12 +5,22 @@
 #   ./benchmarks/bench.sh fib objects  selected ones
 #
 # Every program prints its own elapsed time, so process start-up is excluded.
+#
+# The programs run with no arguments by default, so each measures the size it
+# was written with -- a few milliseconds for most of them, which is the right
+# default for a suite that has to finish. TANDEM_BENCH_ARGS puts a bigger input
+# on the command line when a row needs to resolve a change smaller than the
+# millisecond it is printed in: a workload's size is its own argv, so the words
+# are handed to both binaries and the row still compares one workload. Unset,
+# nothing is passed and the run is exactly what it was before this variable
+# existed.
 
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 tandem=$root/bin/tandem
 cc=${TANDEM_CC:-clang}
+args=${TANDEM_BENCH_ARGS:-}
 
 if [ ! -x "$tandem" ]; then
     echo "bench: build the compiler first (make)" >&2
@@ -50,8 +60,10 @@ for tdm in "$here"/*.tdm; do
         continue
     fi
 
-    tms=$("$tmp/$name-tandem" | elapsed)
-    cms=$("$tmp/$name-c" | elapsed)
+    # shellcheck disable=SC2086  # the arguments are words, split on purpose
+    tms=$("$tmp/$name-tandem" $args | elapsed)
+    # shellcheck disable=SC2086
+    cms=$("$tmp/$name-c" $args | elapsed)
     ratio=$(awk -v t="$tms" -v c="$cms" 'BEGIN { if (t == "" || c == "" || c + 0 == 0) print "-"; else printf "%.1fx", t / c }')
     printf '%-20s %12s %12s %10s\n' "$name" "${tms:-?} ms" "${cms:-?} ms" "$ratio"
 done
