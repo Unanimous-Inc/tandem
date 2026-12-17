@@ -35,6 +35,8 @@ Blocks in use:
 | 900-919 | `tests/negative` |
 | 920-947 | `tests/differential` |
 | 940-959 | `tests/leaks` |
+| 1140-1159 | `tests/cases`, builtin case coverage (second block) |
+| 1140-1159 | `tests/differential`, builtin differential coverage (second block) |
 
 A new suite takes the next free block above the ones in use and adds its row
 here. Within a suite, take the next free number at the end; do not renumber.

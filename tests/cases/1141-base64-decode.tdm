@@ -1,0 +1,22 @@
+// base64.decode reads the standard alphabet back to the bytes it encoded.
+//
+// White space inside the text is skipped, the padding completes the final
+// group, and the round trip holds for every length of input.
+
+assert(base64.decode("Zg==") === "f");
+assert(base64.decode("Zm8=") === "fo");
+assert(base64.decode("Zm9v") === "foo");
+assert(base64.decode("aMOpbGxv") === "héllo");
+assert(base64.decode("") === "");
+
+// ---- white space is not data ----
+assert(base64.decode("Zm9v\n") === "foo");
+assert(base64.decode("Zg ==") === "f");
+
+// ---- the round trip, over every remainder class ----
+const texts = ["", "a", "ab", "abc", "abcd", "héllo😀", "line\nbreak"];
+for (const t of texts) {
+  assert(base64.decode(base64.encode(t)) === t);
+}
+
+println("base64 decode ok");

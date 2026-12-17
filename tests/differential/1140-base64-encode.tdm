@@ -1,0 +1,9 @@
+//! ref: 1140-base64-encode.js
+// base64.encode against node's Buffer, through both.
+println("e0=" + base64.encode("") + "|");
+println("e1=" + base64.encode("f"));
+println("e2=" + base64.encode("fo"));
+println("e3=" + base64.encode("foo"));
+println("e4=" + base64.encode("foob"));
+println("uni=" + base64.encode("héllo"));
+println("bytes=" + base64.encode("\u00fb\u00ff"));

@@ -1,0 +1,11 @@
+//! ref: 1141-base64-decode.js
+// base64.decode against node's Buffer, through both.
+println("d1=" + base64.decode("Zg=="));
+println("d2=" + base64.decode("Zm8="));
+println("d3=" + base64.decode("Zm9v"));
+println("uni=" + base64.decode("aMOpbGxv"));
+println("ws=" + base64.decode("Zm9v\n"));
+const texts = ["", "a", "ab", "abc", "abcd", "héllo😀"];
+for (const t of texts) {
+  println("rt=" + (base64.decode(base64.encode(t)) === t));
+}

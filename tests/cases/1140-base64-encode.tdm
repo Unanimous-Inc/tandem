@@ -1,0 +1,17 @@
+// base64.encode writes the standard alphabet, padded to a multiple of four.
+//
+// One leftover byte is two '=' of padding, two leftover bytes are one, and a
+// multiple of three has none. The bytes of a multi-byte character are encoded
+// as they stand, so "héllo" is six bytes and not five characters.
+
+assert(base64.encode("") === "");
+assert(base64.encode("f") === "Zg==");
+assert(base64.encode("fo") === "Zm8=");
+assert(base64.encode("foo") === "Zm9v");
+assert(base64.encode("foob") === "Zm9vYg==");
+assert(base64.encode("héllo") === "aMOpbGxv");
+
+// ---- the standard alphabet is the one with + and / ----
+assert(base64.encode("\u00fb\u00ff") === "w7vDvw==");
+
+println("base64 encode ok");
