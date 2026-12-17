@@ -1,0 +1,24 @@
+// parseFloat reads the word Infinity and stops there, case-sensitively. It used
+// to answer NaN for it: the reader counted digits before it looked at the text,
+// so a word with no digits in it was "nothing usable" whatever it said.
+assert(parseFloat("Infinity") === Infinity);
+assert(parseFloat("+Infinity") === Infinity);
+assert(parseFloat("-Infinity") === -Infinity);
+assert(parseFloat(" Infinity") === Infinity);
+assert(parseFloat("Infinityx") === Infinity);
+assert(parseFloat("-Infinity rest") === -Infinity);
+
+// The word is case-sensitive, as it is in the reference, and a prefix of it is
+// not the word.
+assert(parseFloat("infinity") !== parseFloat("infinity"));
+assert(parseFloat("inf") !== parseFloat("inf"));
+assert(parseFloat("Inf") !== parseFloat("Inf"));
+
+// The numbers beside it are untouched.
+assert(parseFloat("1.5") === 1.5);
+assert(parseFloat("1.5e3") === 1500);
+assert(parseFloat("  -2.5abc") === -2.5);
+assert(parseFloat("abc") !== parseFloat("abc"));
+assert(parseFloat("1e") === 1);
+
+println("parseFloat reads Infinity ok");
