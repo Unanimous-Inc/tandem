@@ -1,0 +1,81 @@
+// `d` makes a match carry the position of every capture, not just its text.
+//
+// JavaScript's `d` flag (`hasIndices`) puts an `indices` member on a match:
+// the whole match's span at 0, a span per capture, a hole for a group that did
+// not take part, and the named spans under `.groups`. Tandem refused the flag
+// outright -- `/x/d` panicked with "invalid regular expression flags" -- so a
+// program that wanted to know where a capture landed had to re-find its text.
+// The matcher already records both offsets of every capture, so this is the
+// same data seen as positions. Every expected value here is node's for the
+// same expression, and every span is in code points, like `match.index`.
+
+// The flag exists, is reported in JavaScript's order, and is visible as a
+// property. `d` sorts before every other flag.
+assert(/a/d.flags === "d");
+assert(/a/ydg.flags === "dgy");
+assert(new RegExp("a", "sd").flags === "ds");
+assert(/a/d.hasIndices === true);
+assert(/a/.hasIndices === false);
+assert(/a/g.hasIndices === false);
+
+// A match under `d` reports the whole match's span at 0, one span per capture,
+// and undefined for a group that did not take part.
+const m = /(?<x>a)(b)?/d.exec("a");
+assert(m.indices.length === 3);
+assert(m.indices[0][0] === 0);
+assert(m.indices[0][1] === 1);
+assert(m.indices[1][0] === 0);
+assert(m.indices[1][1] === 1);
+assert(m.indices[2] === undefined);
+assert(m.indices.groups.x[0] === 0);
+assert(m.indices.groups.x[1] === 1);
+
+// `indices` is keyed like the match itself: length is captures + 1, and a
+// pattern that names nothing has no `groups` there either.
+const m2 = /(a)(?:b)/d.exec("ab");
+assert(m2.indices.length === 2);
+assert(m2.indices[1][1] === 1);
+assert(m2.indices.groups === undefined);
+
+// The spans are code-point positions, the same ones `index` and a capture's
+// text already imply, so a multi-byte subject reports the position a reader
+// would count.
+const m3 = /o/d.exec("h\u{e9}llo");
+assert(m3.index === 4);
+assert(m3.indices[0][0] === 4);
+assert(m3.indices[0][1] === 5);
+
+// A capture that took part after another did not is still its own span.
+const m5 = /(a)|(b)/d.exec("b");
+assert(m5.indices[1] === undefined);
+assert(m5.indices[2][0] === 0);
+assert(m5.indices[2][1] === 1);
+
+// Without `d` there is no `indices` member at all.
+assert(/(a)/.exec("a").indices === undefined);
+
+// matchAll reports the same spans per hit, named ones included.
+const spans: number[] = [];
+for (const hit of "aXbXc".matchAll(/X/dg)) spans.push(hit.indices[0][0]);
+assert(spans.length === 2);
+assert(spans[0] === 1);
+assert(spans[1] === 3);
+
+const named: number[] = [];
+for (const hit of "ab".matchAll(/(?<z>[ab])/dg)) named.push(hit.indices.groups.z[0]);
+assert(named.length === 2);
+assert(named[0] === 0);
+assert(named[1] === 1);
+
+// A constructed pattern carries the flag the same way, from its own source or
+// from the flags given to it.
+assert(new RegExp(/a/d).flags === "d");
+assert(new RegExp(/a/d, "").flags === "");
+
+// `d` changes nothing about matching itself: replace and split behave as they
+// did, and a global scan still moves lastIndex.
+assert("a1b2".replace(/a(?<n>1)/d, "$<n>") === "1b2");
+assert("a1b2".split(/\d/d).length === 3);
+const g = /(a)(b)/dg;
+assert(g.exec("ab").indices[2][1] === 2);
+assert(g.lastIndex === 2);
