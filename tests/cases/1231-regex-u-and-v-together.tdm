@@ -1,0 +1,6 @@
+//! expect: 1231-regex-u-and-v-together\.tdm:5:[0-9]+: Syntax error: invalid regular expression flags
+// `v` is `u` with set notation, so asking for both is an invalid pair rather
+// than a choice of one: node throws on `new RegExp("[a]", "uv")` and on
+// `/[a]/uv` alike. This case is the refusal; 1230 is the same flag accepted.
+const r = new RegExp("[a]", "uv");
+println(r.test("a"));
