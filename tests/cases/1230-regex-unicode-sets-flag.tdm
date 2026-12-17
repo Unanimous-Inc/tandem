@@ -1,0 +1,57 @@
+// `v` is `u` with set notation, and set notation arrives in its own slices.
+//
+// JavaScript's `v` (`unicodeSets`) flag is accepted now: it implies the
+// code-point matching `u` asks for, it is reported in `flags` in JavaScript's
+// order, and `re.unicodeSets` is true while `re.unicode` stays false (under `v`
+// JavaScript reports the code-point flag only as `unicodeSets`). `u` and `v`
+// cannot be asked for together.
+//
+// Everything that `v` adds beyond that — nesting, `&&`, `--`, `\q{...}` and the
+// properties whose members are strings — is refused by name until its slice
+// lands, so the flag never half-answers. Every expected value here is node's for
+// the same expression.
+
+// The flag exists, cannot be combined with `u`, and is reported in order.
+assert(new RegExp("a", "v").flags === "v");
+assert(new RegExp("a", "dv").flags === "dv");
+assert(new RegExp("a", "gv").flags === "gv");
+assert(new RegExp("a", "vim").flags === "imv");
+assert(/a/v.flags === "v");
+
+// `unicodeSets` is true and `unicode` is false, which is JavaScript's split.
+assert(/a/v.unicodeSets === true);
+assert(/a/v.unicode === false);
+assert(/a/u.unicodeSets === false);
+assert(/a/u.unicode === true);
+assert(/a/.unicodeSets === false);
+
+// Matching is code-point matching: a dot and an escape both take one character,
+// and a class can hold a property.
+assert(/\u{1f600}/v.test("😀"));
+assert(/./v.exec("😀")[0] === "😀");
+assert(/[a-z]/v.test("b"));
+assert(/[^a-z]/v.test("A"));
+assert(/[\p{L}]/v.test("é"));
+assert(/[^\p{L}]/v.test("1"));
+assert(/\d/v.test("7"));
+assert(/\s/v.test("\u{a0}"));
+assert(/\w/v.test("_"));
+assert(/\u{1f600}/v.test("😀"));
+
+// The case-folding rule is the one #313 landed, reached through `v`.
+assert(/k/iv.test("\u{212a}"));
+assert(/[k]/iv.test("\u{212a}"));
+assert(/ſ/v.test("s") === false);
+assert(/[ſ]/iv.test("s"));
+
+// `v` carries the other flags exactly as `u` does.
+assert(/./sv.test("\n"));
+assert(/./v.test("\n") === false);
+assert(/^b/mv.test("a\nb"));
+assert(new RegExp("a", "yv").flags === "vy");
+const sticky = /a/yv;
+sticky.lastIndex = 1;
+assert(sticky.exec("ba").index === 1);
+const indexed = /(a)/dv.exec("a");
+assert(indexed.indices[1][1] === 1);
+assert(String(new RegExp("a", "v")) === "/a/v");
