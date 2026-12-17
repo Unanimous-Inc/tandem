@@ -1,0 +1,26 @@
+// net.isConnected answers whether a descriptor has a peer, which is the
+// question a listener and a live connection answer differently.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+assert(net.isConnected(srv) === false); // a listener has no peer
+
+const cli = net.connect("127.0.0.1", port);
+assert(net.isConnected(cli) === true);
+const conn = net.accept(srv);
+assert(net.isConnected(conn) === true);
+
+// The datagram socket that is only bound has no peer either.
+const bound = net.udpBind(0);
+assert(net.isConnected(bound) === false);
+net.close(bound);
+
+// A connected datagram socket does have one.
+const dgram = net.udpConnect("127.0.0.1", port);
+assert(net.isConnected(dgram) === true);
+net.close(dgram);
+
+net.close(cli);
+net.close(conn);
+net.close(srv);
+println("net.isConnected ok");
