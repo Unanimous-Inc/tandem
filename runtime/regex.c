@@ -1032,27 +1032,33 @@ static uint32_t canon_cp(uint32_t cp, bool unicode) {
     return up;
 }
 
-// Does a member of these ranges equal `cp` under `i`? A literal under `i` folds
-// by upper case, so a class member does too: `[à-ÿ]` matches "À" because à and
-// À share an upper case, and `[a-z]` does not match the Kelvin sign because its
-// upper case is itself.
-static bool canon_in_range(const uint32_t (*ranges)[2], int count, uint32_t cp) {
-    if (range_has(ranges, count, cp)) return true;
-    uint32_t up = upper_of(cp);
-    if (up != cp && range_has(ranges, count, up)) return true;
-    // A member may be the lowercase half: find every character whose upper case
-    // is `up` -- the Kelvin sign is not among them, "à" is.
-    int n = (int)(sizeof unicode_upper_by_result /
-                  sizeof unicode_upper_by_result[0]);
+// Does a code-point member of these ranges equal `cp` under `i`? The rule is the
+// one every other comparison uses: under `u` it is simple case folding, without
+// `u` it is the upper case with JavaScript's guard holding back a character whose
+// upper case falls into ASCII. Both sides go through it, so a member written as
+// `[\u{212a}]` folds exactly like `[k]` -- `/[k\u{212a}]/iu` matches both -- and
+// `[ſ]` does not match "s" without `u`.
+static bool canon_in_range(const uint32_t (*ranges)[2], int count, uint32_t cp,
+                           bool unicode) {
+    uint32_t c = canon_cp(cp, unicode);
+    if (range_has(ranges, count, c)) return true;
+    const UnicodeFold *by =
+        unicode ? unicode_folds_by_result : unicode_upper_by_result;
+    int n = unicode
+                ? (int)(sizeof unicode_folds_by_result / sizeof unicode_folds_by_result[0])
+                : (int)(sizeof unicode_upper_by_result / sizeof unicode_upper_by_result[0]);
     int lo = 0, hi = n - 1, first = -1;
     while (lo <= hi) {
         int mid = lo + (hi - lo) / 2;
-        if (unicode_upper_by_result[mid].fold < up) lo = mid + 1;
+        if (by[mid].fold < c) lo = mid + 1;
         else { first = mid; hi = mid - 1; }
     }
     if (first < 0) return false;
-    for (int i = first; i < n && unicode_upper_by_result[i].fold == up; i++)
-        if (range_has(ranges, count, unicode_upper_by_result[i].cp)) return true;
+    // A member may be the other half of the pair, and the guard holds a member
+    // back exactly as it holds the subject back.
+    for (int i = first; i < n && by[i].fold == c; i++)
+        if (canon_cp(by[i].cp, unicode) == c && range_has(ranges, count, by[i].cp))
+            return true;
     return false;
 }
 
@@ -1116,10 +1122,10 @@ static bool backref_same(const Match *m, size_t a, size_t b, size_t len,
     return true;
 }
 
-static bool prop_has(const RProp *p, uint32_t cp, bool icase) {
+static bool prop_has(const RProp *p, uint32_t cp, bool icase, bool unicode) {
     bool hit = range_has(p->ranges, p->nranges, cp);
     if (!hit && icase)
-        hit = p->canon ? canon_in_range(p->ranges, p->nranges, cp)
+        hit = p->canon ? canon_in_range(p->ranges, p->nranges, cp, unicode)
                        : fold_in_range(p->ranges, p->nranges, cp);
     return p->neg ? !hit : hit;
 }
@@ -1155,7 +1161,7 @@ static bool class_match_at(const Match *m, RNode *n, size_t pos, int *nbytes) {
         if (!char_at(m, pos, &cp, &nb)) return false;
         *nbytes = nb; // a negated class matches the whole code point too
         for (int i = 0; i < n->nprops; i++) {
-            if (prop_has(&n->props[i], cp, m->icase)) {
+            if (prop_has(&n->props[i], cp, m->icase, m->unicode)) {
                 hit = true;
                 break;
             }
@@ -1397,7 +1403,7 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
             int nb = 0;
             if (pos < m->len && char_at(m, pos, &cp, &nb)) {
                 RProp p = {n->ranges, n->nranges, n->neg};
-                if (prop_has(&p, cp, m->icase))
+                if (prop_has(&p, cp, m->icase, m->unicode))
                     ok = m_resume(m, k, pos + (size_t)nb, out);
             }
             break;
