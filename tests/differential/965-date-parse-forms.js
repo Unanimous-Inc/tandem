@@ -1,0 +1,11 @@
+console.log("dateonly=" + String(Date.parse("2020-01-02")));
+console.log("z=" + String(Date.parse("2020-01-02T03:04:05Z")));
+console.log("millis=" + String(Date.parse("2020-01-02T03:04:05.678Z")));
+console.log("east=" + String(Date.parse("2020-01-02T03:04:05+02:00")));
+console.log("west=" + String(Date.parse("2020-01-02T03:04:05-05:00")));
+console.log("space=" + String(Date.parse("2020-01-02 03:04:05Z")));
+console.log("epoch=" + String(Date.parse("1970-01-01T00:00:00Z")));
+console.log("bad=" + String(Date.parse("nonsense")));
+console.log("empty=" + String(Date.parse("")));
+console.log("ctor=" + String(new Date("2020-01-02T03:04:05Z").getTime()));
+console.log("ctorbad=" + String(new Date("nonsense").getTime()));
