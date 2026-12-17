@@ -1,0 +1,10 @@
+console.log("swap=" + "2024-05-06".replace(/(\d{4})-(\d{2})-(\d{2})/, "$3/$2/$1"));
+console.log("whole=" + "abc".replace(/b/, "[$&]"));
+console.log("dollar=" + "abc".replace(/b/, "$$"));
+console.log("named=" + "on 2024-05".replace(/(?<y>\d{4})-(?<m>\d{2})/, "$<m>/$<y>"));
+console.log("all=" + "a1b2".replace(/\d/g, "#"));
+console.log("none=" + "abc".replace(/z/g, "#"));
+console.log("empty=" + "abc".replace(/(?:)/g, "-"));
+console.log("dot=" + "a.b".replace(/\./, "!"));
+console.log("upper=" + "AbC".replace(/[A-Z]/g, "x"));
+console.log("twice=" + "aa".replace(/a/g, "bb"));
