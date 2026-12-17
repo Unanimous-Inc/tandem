@@ -1,0 +1,10 @@
+const g = (m, i) => (m === null ? "null" : String(m[i]));
+console.log("text=" + g(/(\d)([a-z])/.exec("x1a"), 0));
+console.log("one=" + g(/(\d)([a-z])/.exec("x1a"), 1));
+console.log("two=" + g(/(\d)([a-z])/.exec("x1a"), 2));
+console.log("index=" + String(/(\d)([a-z])/.exec("x1a").index));
+console.log("len=" + String(/(\d)([a-z])/.exec("x1a").length));
+console.log("input=" + String(/(\d)([a-z])/.exec("x1a").input));
+console.log("none=" + g(/z/.exec("abc"), 0));
+console.log("optional=" + g(/(a)?(b)/.exec("b"), 1));
+console.log("noindex=" + String(/z/.exec("abc") === null));
