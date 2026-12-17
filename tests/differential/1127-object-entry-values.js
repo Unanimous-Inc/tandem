@@ -1,0 +1,11 @@
+const inner = { n: 1 };
+const o = { a: inner, b: "s" };
+const list = Object.entries(o);
+console.log("len=" + list.length);
+console.log("k0=" + list[0][0] + " same=" + (list[0][1] === inner));
+list[0][1].n = 7;
+console.log("source=" + o.a.n);
+console.log("v1=" + list[1][1]);
+const grown = { x: 1 };
+grown.y = 2;
+console.log("grown=" + Object.entries(grown).length + " second=" + Object.entries(grown)[1].join(","));

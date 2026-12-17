@@ -1,0 +1,7 @@
+//! ref: 1126-object-names.js
+// getOwnPropertyNames against keys, through Tandem and node.
+const o = { z: 1, a: 2, m: 3 };
+println("names=" + Object.getOwnPropertyNames(o).join(","));
+println("keys=" + Object.keys(o).join(","));
+println("same=" + (Object.getOwnPropertyNames(o).join(",") === Object.keys(o).join(",")));
+println("empty=" + Object.getOwnPropertyNames({}).length);

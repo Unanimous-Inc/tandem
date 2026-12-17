@@ -1,0 +1,22 @@
+// entries reports the values as they are, including a nested object.
+//
+// The view is of the fields, not of a copy of them: a nested object comes out
+// as the same object, so a write through the entry is visible on the source.
+
+const inner = { n: 1 };
+const o = { a: inner, b: "s" };
+const list = Object.entries(o);
+assert(list.length === 2);
+assert(list[0][0] === "a");
+assert(list[0][1] === inner);
+list[0][1].n = 7;
+assert(o.a.n === 7);
+assert(list[1][1] === "s");
+
+// ---- a field written later is an entry, in order ----
+const grown = { x: 1 };
+grown.y = 2;
+assert(Object.entries(grown).length === 2);
+assert(Object.entries(grown)[1].join(",") === "y,2");
+
+println("object entries values ok");

@@ -1,0 +1,19 @@
+// getOwnPropertyNames answers the same list keys does, as a name list.
+//
+// Every field here is enumerable, so the two lists are equal; a name that
+// appeared in one and not the other would mean a hidden field exists.
+
+const o = { z: 1, a: 2, m: 3 };
+assert(Object.getOwnPropertyNames(o).join(",") === "z,a,m");
+assert(Object.getOwnPropertyNames(o).join(",") === Object.keys(o).join(","));
+assert(Object.getOwnPropertyNames(o).length === 3);
+
+// ---- the empty shape ----
+assert(Object.getOwnPropertyNames({}).length === 0);
+
+// ---- written later is last here too ----
+const grown = { a: 1 };
+grown.b = 2;
+assert(Object.getOwnPropertyNames(grown).join(",") === "a,b");
+
+println("object name list ok");
