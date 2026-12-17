@@ -1,0 +1,20 @@
+// process.spawn starts a program and process.wait collects how it ended.
+//
+// The wait report carries the exit code, the two output streams and a null
+// signal for a child that exited on its own, so a caller can tell a failure
+// from a kill.
+
+const pid = process.spawn("/bin/sh", ["-c", "echo hi; exit 3"]);
+assert(pid > 0);
+const r = process.wait(pid);
+assert(r.code === 3);
+assert(r.stdout === "hi\n");
+assert(r.stderr === "");
+assert(r.signal === null);
+
+// ---- a clean exit is code zero ----
+const ok = process.wait(process.spawn("/bin/sh", ["-c", "exit 0"]));
+assert(ok.code === 0);
+assert(ok.signal === null);
+
+println("process spawn and wait ok");
