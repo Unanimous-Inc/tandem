@@ -1523,6 +1523,21 @@ Value tandem_bool_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
 // ---- array methods ------------------------------------------------------
 
+// flat's one rule: an element that is itself an array is spread, one level per
+// count of depth, and anything else is copied as it stands. A depth below one
+// spreads nothing, which is what the reference answers for flat(0) and for a
+// negative depth.
+static void flat_into(Value out, Arr *arr, long depth) {
+    for (uint32_t i = 0; i < arr->len; i++) {
+        Value item = arr->data[i];
+        if (depth > 0 && is_ptr(item) && ((Obj *)to_ptr(item))->tag == T_ARR) {
+            flat_into(out, as_arr(item), depth - 1);
+        } else {
+            tandem_array_push(out, item);
+        }
+    }
+}
+
 static void merge_sort(Value *data, Value *tmp, size_t n, Value cmp,
                        bool use_cmp) {
     if (n < 2) return;
@@ -1802,17 +1817,18 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return arr->data[(size_t)i];
         }
         case M_ARR_FLAT: {
+            // flat(depth): one level when no depth is given, every level for
+            // Infinity, nothing for zero or a negative. The depth was ignored
+            // before this: flat answered one level whatever it was asked for,
+            // so flat(0) flattened where it should have copied and flat(2) left
+            // a level nested.
+            double d = (argc >= 1 && a0 != V_UNDEF) ? arg_number(a0, 1) : 1.0;
+            long depth;
+            if (d != d) depth = 0;
+            else if (d >= 1e18) depth = 0x7fffffffL;
+            else depth = (long)d;
             Value out = tandem_array_new((size_t)len);
-            for (long i = 0; i < len; i++) {
-                Value item = arr->data[i];
-                if (is_ptr(item) && ((Obj *)to_ptr(item))->tag == T_ARR) {
-                    Arr *inner = as_arr(item);
-                    for (uint32_t k = 0; k < inner->len; k++)
-                        tandem_array_push(out, inner->data[k]);
-                } else {
-                    tandem_array_push(out, item);
-                }
-            }
+            flat_into(out, arr, depth);
             return out;
         }
         case M_ARR_FILL: {
