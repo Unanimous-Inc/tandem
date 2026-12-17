@@ -1,0 +1,15 @@
+//! ref: 967-json-parse-roundtrip.js
+// What JSON.parse takes and what JSON.stringify writes back, through both
+// runtimes. The parse side is compared by writing the value out again, which is
+// the only text both sides produce from a value neither of them prints the same
+// way.
+const object = '{"a":[1,2,3],"b":{"c":"d"},"e":true,"f":null}';
+println("object=" + JSON.stringify(JSON.parse(object)));
+const nested = '[1,[2,[3]],"x",true,null]';
+println("nested=" + JSON.stringify(JSON.parse(nested)));
+println("ws=" + JSON.stringify(JSON.parse("  [ 1 , 2 ]  ")));
+println("number=" + JSON.stringify(JSON.parse("1.5")));
+println("string=" + JSON.stringify(JSON.parse('"text"')));
+println("emptyobj=" + JSON.stringify(JSON.parse("{}")));
+println("emptyarr=" + JSON.stringify(JSON.parse("[]")));
+println("neg=" + JSON.stringify(JSON.parse("-42")));
