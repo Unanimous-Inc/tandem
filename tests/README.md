@@ -124,6 +124,13 @@ sets the parallelism (8 by default), which drops to one, with a line saying so,
 when `/tmp/capy-ci-active` exists because another project's CI is on the same
 machine.
 
+`TANDEM_TEST_TIMINGS=1` prints one `<case>,<milliseconds>` line per case after the
+summary: the cost of compiling and running that case, as this run saw it, so a
+caller can order the suite by duration with `sort -t, -k2 -n`. Nothing else in the
+output matches `^[^ ]+,[0-9]+$`. With the variable unset the runner prints and
+writes exactly what it printed and wrote before it existed, because other scripts
+read this output.
+
 `tests/negative.sh` adds the two directives that make a negative case mean
 something:
 
