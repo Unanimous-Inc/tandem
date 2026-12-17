@@ -1,0 +1,61 @@
+// `RegExp(pattern, flags)` builds a regular expression from runtime strings.
+//
+// A regex could only come from a literal: the compiler emitted the pattern as
+// data, and there was no value type to construct one at run time, so
+// `new RegExp(userInput, "gi")` was not expressible at all. The object it
+// returns is a literal's object -- same methods, same `source`, `flags` and
+// `lastIndex` -- so everything downstream already works. Every expected value
+// here is node's for the same expression.
+
+const r = new RegExp("a+b", "gi");
+assert(r.source === "a+b");
+assert(r.flags === "gi");
+assert(r.global === true);
+assert(r.ignoreCase === true);
+assert(r.multiline === false);
+assert(r.sticky === false);
+assert(r.unicode === false);
+assert(r.dotAll === false);
+assert(r.test("xAAB") === true);
+assert(r.lastIndex === 4);
+
+// Called without `new` it builds the same object; `new` adds nothing because
+// the constructor returns its own object.
+const plain = RegExp("x");
+assert(plain.source === "x");
+assert(plain.test("x") === true);
+assert(plain.flags === "");
+
+// A regex passed as the pattern contributes its source, and its flags when no
+// flags are given; explicit flags win.
+assert(new RegExp(/ab/g).source === "ab");
+assert(new RegExp(/ab/g).flags === "g");
+assert(new RegExp(/ab/g, "i").flags === "i");
+
+// No pattern is the empty group, as node reports it.
+assert(new RegExp().source === "(?:)");
+assert(new RegExp().flags === "");
+
+// A non-string pattern is converted, not refused.
+assert(new RegExp("12").test("a12b") === true);
+
+// `lastIndex` is settable on a constructed pattern, as on a literal.
+const sticky = new RegExp("l", "y");
+sticky.lastIndex = 3;
+assert(sticky.exec("hello").index === 3);
+
+// What a match reports is the same, and so is `String(re)`.
+const m = new RegExp("l", "g").exec("hello");
+assert(m.index === 2);
+assert(m.length === 1);
+assert(m[0] === "l");
+assert(String(new RegExp("a+", "g")) === "/a+/g");
+
+// And every consumer takes one: replace, split, matchAll.
+assert("aXb".replace(new RegExp("x", "i"), "-") === "a-b");
+assert("a1b2".split(new RegExp("\\d")).length === 3);
+const seen: number[] = [];
+for (const hit of "a1b2".matchAll(new RegExp("\\d", "g"))) seen.push(hit.index);
+assert(seen.length === 2);
+assert(seen[0] === 1);
+assert(seen[1] === 3);

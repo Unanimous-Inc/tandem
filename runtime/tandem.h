@@ -1043,6 +1043,8 @@ void tandem_pool_atfork_child(void);
 // event-loop thread when the descriptor is readable.
 void tandem_signal_source(int fd, void (*dispatch)(void));
 Value tandem_regex_new(Value pattern, Value flags, int line, int col);
+Value tandem_b_regexp(Value self, int argc, Value a0, Value a1, Value a2,
+                      Value a3, Value a4, Value a5);
 // String#search shared with the regex engine: the code point of the first
 // match, or -1.
 Value tandem_regex_search(Value re, Value str);

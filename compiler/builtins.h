@@ -34,6 +34,7 @@ enum {
     B_DECODEURICOMPONENT,
     B_STRUCTUREDCLONE,
     B_STRINGRAW,
+    B_REGEXP,
 };
 
 typedef struct {
