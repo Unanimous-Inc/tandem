@@ -1,0 +1,23 @@
+//! ref: 981-regex-character-classes.js
+// The character classes and anchors a pattern is built from, through both
+// runtimes. Each line is a pattern and a subject, and the answer is whether the
+// first is found in the second.
+println("digit=" + /\d/.test("a1"));
+println("nondigit=" + /\D/.test("1"));
+println("word=" + /\w/.test("_"));
+println("nonword=" + /\W/.test("-"));
+println("space=" + /\s/.test(" "));
+println("nonspace=" + /\S/.test("a"));
+println("range=" + /[a-c]/.test("b"));
+println("negated=" + /[^a-c]/.test("d"));
+println("dot=" + /a.c/.test("abc"));
+println("dotspace=" + /a.c/.test("a c"));
+println("escaped=" + /\./.test("a.b"));
+println("alt=" + /cat|dog/.test("hotdog"));
+println("star=" + /ab*c/.test("ac"));
+println("plus=" + /ab+c/.test("ac"));
+println("bounded=" + /a{2,3}/.test("aaa"));
+println("start=" + /^ab/.test("abc"));
+println("end=" + /bc$/.test("abc"));
+println("casefold=" + /abc/i.test("ABC"));
+println("miss=" + /abc/.test("abd"));
