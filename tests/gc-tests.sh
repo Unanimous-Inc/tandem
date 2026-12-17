@@ -23,7 +23,7 @@ $cc -O2 -g -std=c11 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
     "$root/runtime/core.c" "$root/runtime/objects.c" || exit 1
 
 fail=0
-for case_name in freed; do
+for case_name in freed rooted; do
     if "$tmp/gc_test" "$case_name" >"$tmp/out" 2>"$tmp/err"; then
         printf 'ok    %s\n' "$case_name"
     else
