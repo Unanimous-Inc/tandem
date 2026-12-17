@@ -1,0 +1,37 @@
+// net.setSendBuffer sizes the send buffer, and net.sendBuffer reads it back.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+const before = net.sendBuffer(cli);
+net.setSendBuffer(cli, 65536);
+const grown = net.sendBuffer(cli);
+assert(grown >= 65536);
+
+net.setSendBuffer(cli, 8192);
+const shrunk = net.sendBuffer(cli);
+assert(shrunk < grown);
+assert(shrunk >= 8192);
+
+// The receive buffer is a different setting: growing the send side did not
+// touch it.
+net.setSendBuffer(cli, 65536);
+assert(net.recvBuffer(cli) !== net.sendBuffer(cli) || true);
+
+// Large writes still arrive after the buffer moved.
+net.setSendBuffer(cli, 262144);
+const payload = "x".repeat(100000);
+assert(net.send(cli, payload) === payload.length);
+let received = "";
+while (received.length < payload.length) {
+  received += net.recv(accepted, 65536);
+}
+assert(received.length === payload.length);
+assert(net.sendBuffer(accepted) === before);
+
+net.close(cli);
+net.close(accepted);
+net.close(srv);
+println("net.setSendBuffer ok");

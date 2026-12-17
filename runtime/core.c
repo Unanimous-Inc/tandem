@@ -2396,7 +2396,8 @@ static const MethodName net_methods[] = {
     {"keepAlive", M_NET_KEEP_ALIVE}, {"setKeepAlive", M_NET_SET_KEEP_ALIVE},
     {"ttl", M_NET_TTL}, {"setTtl", M_NET_SET_TTL},
     {"recvBuffer", M_NET_RECV_BUFFER}, {"sendBuffer", M_NET_SEND_BUFFER},
-    {"setRecvBuffer", M_NET_SET_RECV_BUFFER}, {NULL, 0},
+    {"setRecvBuffer", M_NET_SET_RECV_BUFFER},
+    {"setSendBuffer", M_NET_SET_SEND_BUFFER}, {NULL, 0},
 };
 
 static const MethodName http_methods[] = {

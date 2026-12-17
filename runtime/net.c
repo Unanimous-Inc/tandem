@@ -4673,6 +4673,16 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                            "net.setNoDelay");
             return V_UNDEF;
         }
+        case M_NET_SET_SEND_BUFFER: {
+            int fd = (int)num_arg(a0, -1);
+            double want = num_arg(a1, -1);
+            if (!(want >= 1024 && want <= (double)(1 << 30)))
+                net_panic("net.setSendBuffer",
+                          "the buffer size must be at least 1024 bytes");
+            socket_set_int(fd, SOL_SOCKET, SO_SNDBUF, (int)want,
+                           "net.setSendBuffer");
+            return V_UNDEF;
+        }
         case M_NET_SET_RECV_BUFFER: {
             int fd = (int)num_arg(a0, -1);
             double want = num_arg(a1, -1);

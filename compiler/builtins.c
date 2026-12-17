@@ -713,6 +713,7 @@ static const MethodInfo NET_METHODS[] = {
     {"recvBuffer", M_NET_RECV_BUFFER, FAM_HOST, ret_number, false},
     {"sendBuffer", M_NET_SEND_BUFFER, FAM_HOST, ret_number, false},
     {"setRecvBuffer", M_NET_SET_RECV_BUFFER, FAM_HOST, ret_undefined, false},
+    {"setSendBuffer", M_NET_SET_SEND_BUFFER, FAM_HOST, ret_undefined, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
