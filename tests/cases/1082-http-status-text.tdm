@@ -1,0 +1,33 @@
+// http.statusText names the reason a status code carries, so a program can
+// build a status line without its own copy of the table.
+
+assert(http.statusText(200) === "OK");
+assert(http.statusText(201) === "Created");
+assert(http.statusText(100) === "Continue");
+assert(http.statusText(204) === "No Content");
+assert(http.statusText(301) === "Moved Permanently");
+assert(http.statusText(304) === "Not Modified");
+assert(http.statusText(400) === "Bad Request");
+assert(http.statusText(404) === "Not Found");
+assert(http.statusText(418) === "I'm a Teapot");
+assert(http.statusText(451) === "Unavailable For Legal Reasons");
+assert(http.statusText(500) === "Internal Server Error");
+assert(http.statusText(503) === "Service Unavailable");
+assert(http.statusText(511) === "Network Authentication Required");
+
+// A code the table does not name has no phrase to give.
+assert(http.statusText(599) === undefined);
+
+// The phrase a server puts on the wire is the one this answers.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+async fn serveOnce(): void {
+  http.serveOnce(srv, (req) => ({ status: 418, body: "tea" }));
+}
+const task = serveOnce();
+const res = http.get("http://127.0.0.1:" + port + "/");
+assert(res.status === 418);
+assert(http.statusText(res.status) === "I'm a Teapot");
+await task;
+net.close(srv);
+println("http.statusText ok");
