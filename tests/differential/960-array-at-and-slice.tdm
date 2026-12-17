@@ -1,0 +1,19 @@
+//! ref: 960-array-at-and-slice.js
+// at's index from either end and slice's clamp table, through both runtimes.
+// Fractional and out-of-range positions are where an index rule goes wrong
+// quietly, so each one is printed rather than counted.
+println("at0=" + String([10, 20, 30].at(0)));
+println("at2=" + String([10, 20, 30].at(2)));
+println("atneg=" + String([10, 20, 30].at(-1)));
+println("atneg3=" + String([10, 20, 30].at(-3)));
+println("atoob=" + String([10, 20, 30].at(3)));
+println("atneglow=" + String([10, 20, 30].at(-4)));
+println("slice1=" + [1, 2, 3, 4].slice(1, 3).join(","));
+println("sliceneg=" + [1, 2, 3, 4].slice(-2).join(","));
+println("sliceboth=" + [1, 2, 3, 4].slice(1, -1).join(","));
+println("sliceall=" + [1, 2, 3, 4].slice().join(","));
+println("slicerev=[" + [1, 2, 3, 4].slice(2, 1).join(",") + "]");
+println("sliceclamp=" + [1, 2, 3, 4].slice(-99, 99).join(","));
+println("slicefrac=" + [1, 2, 3, 4].slice(1.9, 3.9).join(","));
+println("slicenegfrac=" + [1, 2, 3, 4].slice(-1.9).join(","));
+println("slicenan=" + [1, 2, 3, 4].slice(0 / 0, 2).join(","));

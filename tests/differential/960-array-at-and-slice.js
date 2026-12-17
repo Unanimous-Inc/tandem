@@ -1,0 +1,15 @@
+console.log("at0=" + String([10, 20, 30].at(0)));
+console.log("at2=" + String([10, 20, 30].at(2)));
+console.log("atneg=" + String([10, 20, 30].at(-1)));
+console.log("atneg3=" + String([10, 20, 30].at(-3)));
+console.log("atoob=" + String([10, 20, 30].at(3)));
+console.log("atneglow=" + String([10, 20, 30].at(-4)));
+console.log("slice1=" + [1, 2, 3, 4].slice(1, 3).join(","));
+console.log("sliceneg=" + [1, 2, 3, 4].slice(-2).join(","));
+console.log("sliceboth=" + [1, 2, 3, 4].slice(1, -1).join(","));
+console.log("sliceall=" + [1, 2, 3, 4].slice().join(","));
+console.log("slicerev=[" + [1, 2, 3, 4].slice(2, 1).join(",") + "]");
+console.log("sliceclamp=" + [1, 2, 3, 4].slice(-99, 99).join(","));
+console.log("slicefrac=" + [1, 2, 3, 4].slice(1.9, 3.9).join(","));
+console.log("slicenegfrac=" + [1, 2, 3, 4].slice(-1.9).join(","));
+console.log("slicenan=" + [1, 2, 3, 4].slice(NaN, 2).join(","));
