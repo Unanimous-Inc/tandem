@@ -1,0 +1,15 @@
+//! ref: 983-string-pad.js
+// padStart and padEnd, through both runtimes: a width shorter than the text
+// pads nothing, a fill of more than one character wraps and is cut, and the
+// default fill is one space.
+println("start=" + "ab".padStart(5, "xy"));
+println("end=" + "ab".padEnd(5, "xy"));
+println("defaultstart=" + "ab".padStart(5));
+println("defaultend=" + "ab".padEnd(5));
+println("exact=" + "abc".padStart(3, "x"));
+println("shorter=" + "abcdef".padStart(3, "x"));
+println("zero=" + "a".padStart(0));
+println("empty=" + "".padStart(3, "-"));
+println("one=" + "a".padStart(4, "xy"));
+println("oneend=" + "a".padEnd(4, "xy"));
+println("long=" + "ab".padStart(7, "123"));
