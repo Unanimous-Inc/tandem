@@ -23,6 +23,7 @@
 #include "tandem.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int is_sentinel(const char *name) {
@@ -95,9 +96,136 @@ static void print_manifest(void) {
                (unsigned long long)(TANDEM_HOST_TAGS[i].tag & 0x0000FFFFFFFFFFFFULL));
 }
 
+// ---- routing -------------------------------------------------------------
+//
+// An id needs more than a name and a number to be callable. `method_is_host`
+// in tandem.h decides whether a run-time-typed call is a host method at all,
+// and the host switch in builtins.c decides which family serves it. Both are
+// hand-written lists, and a new id that nobody adds to them compiles, passes
+// uniqueness, and fails as "unknown method" or "unknown host method" the first
+// time a program calls it — three runs of that in one afternoon is what this
+// mode is for.
+//
+//   hostids --check <root>
+//
+// Reads <root>/runtime/builtins.c: an id inside a family range is routed by
+// that range test, and an id outside every range has to be named in the switch
+// by hand. Either way it has to answer true from method_is_host.
+static int in_family_range(int id) {
+    return (id >= M_NET_MIN && id <= M_NET_MAX) ||
+           (id >= M_HTTP_MIN && id <= M_HTTP_MAX) ||
+           (id >= M_HTTP2_MIN && id <= M_HTTP2_MAX) ||
+           (id >= M_WS_MIN && id <= M_WS_MAX) ||
+           (id >= M_H2_MIN && id <= M_H2_MAX) ||
+           (id >= M_FS_MIN && id <= M_FS_MAX) ||
+           (id >= M_FS2_MIN && id <= M_FS2_MAX) ||
+           (id >= M_OS_MIN && id <= M_OS_MAX) ||
+           (id >= M_STREAM_MIN && id <= M_STREAM_MAX) ||
+           (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
+           (id >= M_DNS_MIN && id <= M_DNS_MAX);
+}
+
+static char *slurp(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    long len = ftell(f);
+    if (len < 0) { fclose(f); return NULL; }
+    rewind(f);
+    char *buf = (char *)malloc((size_t)len + 1);
+    if (!buf) { fclose(f); return NULL; }
+    size_t got = fread(buf, 1, (size_t)len, f);
+    fclose(f);
+    buf[got] = '\0';
+    return buf;
+}
+
+// Every runtime source is read once: a static function answers through the file
+// that owns it, and only an id that nothing names and nothing routes is a bug.
+static const char *const RUNTIME_SOURCES[] = {
+    "builtins.c", "fs.c", "os.c", "net.c", "dns.c", "http.c", "ws.c", "h2.c",
+    "stream.c", "process.c", "sqlite.c", "unicode.c", "zlib.c", "core.c",
+    "objects.c", "regex.c", "coro.c", "log.c", NULL,
+};
+
+// Ids that are declared and reserved but wire nothing yet. The check fails on a
+// dead id by design, so an entry here is a debt with an owner: delete it when
+// the door is wired, and the check starts guarding that id from then on.
+static const char *const KNOWN_UNWIRED[] = {
+    // Date's statics answer as class methods with their own ids, so these four
+    // host ids are reserved duplicates that nothing calls. They cannot be
+    // removed without renumbering, which the manifest forbids.
+    "M_DATE_NOW", "M_DATE_PARSE", "M_DATE_TO_ISO", "M_DATE_UTC", NULL};
+
+static int is_known_unwired(const char *name) {
+    for (int i = 0; KNOWN_UNWIRED[i]; i++)
+        if (strcmp(KNOWN_UNWIRED[i], name) == 0) return 1;
+    return 0;
+}
+
+static int check_routing(const char *root) {
+    char path[4096];
+    char *sources[sizeof RUNTIME_SOURCES / sizeof RUNTIME_SOURCES[0]];
+    int nsrc = 0;
+    for (int i = 0; RUNTIME_SOURCES[i]; i++) {
+        snprintf(path, sizeof path, "%s/runtime/%s", root, RUNTIME_SOURCES[i]);
+        sources[nsrc++] = slurp(path);
+    }
+    if (!sources[0]) {
+        fprintf(stderr, "hostids: cannot read %s/runtime/builtins.c\n", root);
+        return 1;
+    }
+    int problems = 0;
+    for (int i = 0; i < TANDEM_HOST_IDS_COUNT; i++) {
+        const TandemHostId *a = &TANDEM_HOST_IDS[i];
+        if (is_sentinel(a->name) || is_known_unwired(a->name)) continue;
+
+        int named_somewhere = 0;
+        for (int k = 0; k < nsrc; k++)
+            if (sources[k] && strstr(sources[k], a->name)) { named_somewhere = 1; break; }
+
+        // An id whose value sits in no family range and which is not named in
+        // the host switch is the shape that cost three runs: the switch routes
+        // by range, so an id outside every range has to be spelled out there by
+        // hand, and nothing else says so.
+        if (method_is_host(a->id) && !in_family_range(a->id) &&
+            !strstr(sources[0], a->name)) {
+            fprintf(stderr,
+                    "hostids: %s has id %d, is a host method outside every family "
+                    "range, and runtime/builtins.c never names it: the host switch "
+                    "answers \"unknown host method\"\n",
+                    a->name, a->id);
+            problems++;
+            continue;
+        }
+        if (named_somewhere) continue;
+        if (method_is_host(a->id) || method_is_str(a->id) || method_is_arr(a->id) ||
+            method_is_regex(a->id) || method_is_coro(a->id) ||
+            method_is_num(a->id) || method_is_bool(a->id) ||
+            method_is_promise(a->id))
+            continue;
+        fprintf(stderr,
+                "hostids: %s has id %d and nothing in the runtime routes or names "
+                "it: a run-time-typed call answers \"unknown method\"\n",
+                a->name, a->id);
+        problems++;
+    }
+    for (int k = 0; k < nsrc; k++) free(sources[k]);
+    return problems;
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--print") == 0) {
         print_manifest();
+        return 0;
+    }
+    if (argc > 2 && strcmp(argv[1], "--check") == 0) {
+        int problems = check_routing(argv[2]);
+        if (problems) {
+            fprintf(stderr, "hostids: %d routing problem%s\n", problems,
+                    problems == 1 ? "" : "s");
+            return 1;
+        }
         return 0;
     }
     int problems = check_host_tags();

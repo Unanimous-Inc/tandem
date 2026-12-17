@@ -986,9 +986,15 @@ if wanted ids; then
         # and cases depending on them. A new id appends its line here in the same
         # commit; an existing line never changes.
         bad hostids-manifest "an id was added, removed or renumbered -- add the new pair to tests/hostids.txt, never renumber an existing one: $(grep -E '^[-+][A-Z]' "$work/manifest.diff" | head -6 | tr '\n' ' ')"
+    elif ! "$work/hostids" --check "$root" >"$work/routing.out" 2>&1; then
+        # An id can be unique and in the manifest and still be uncallable: the
+        # dispatch lists in tandem.h and builtins.c are hand-written too, and a
+        # missing one only shows up as "unknown method" when a case runs.
+        bad hostids-routing "$(tr '\n' '|' <"$work/routing.out")"
     else
         ok hostids-unique
         ok hostids-manifest
+        ok hostids-routing
     fi
 
 fi
