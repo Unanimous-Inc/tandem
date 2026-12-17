@@ -2855,7 +2855,8 @@ static const MethodName net_methods[] = {
     {"udpSendBytes", M_NET_UDP_SEND_BYTES},
     {"udpRecvBytes", M_NET_UDP_RECV_BYTES},
     {"noDelay", M_NET_NO_DELAY}, {"setNoDelay", M_NET_SET_NO_DELAY},
-    {"keepAlive", M_NET_KEEP_ALIVE}, {NULL, 0},
+    {"keepAlive", M_NET_KEEP_ALIVE}, {"setKeepAlive", M_NET_SET_KEEP_ALIVE},
+    {NULL, 0},
 };
 
 static const MethodName http_methods[] = {
