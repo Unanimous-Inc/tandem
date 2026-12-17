@@ -261,7 +261,8 @@ _Static_assert(OFF_STR_DATA == offsetof(Str, data), "Str.data moved");
 
 // A regular expression object: the source text, its flags, the last
 // global/sticky match offset, and the capture names, as a map of name to
-// capture number (undefined when the pattern names none). The map is a Value
+// capture number (undefined when the pattern names none). `has_indices` is the
+// `d` flag: a match carries the span of every capture beside its text. The map is a Value
 // so the collector traces it with the object; the parser's own name table is
 // malloc'd and never escapes the parse.
 typedef struct {
@@ -273,7 +274,7 @@ typedef struct {
     size_t cp_cursor_byte;  // last byte offset converted to a code-point index
     double cp_cursor_index; // its code-point index
     int ngroups;
-    bool global, ignore_case, multiline, dotall, sticky, unicode;
+    bool global, ignore_case, multiline, dotall, sticky, unicode, has_indices;
 } Regex;
 
 // The string flags, STR_OWNED and STR_ASCII, live in runtime/layout.h with the
