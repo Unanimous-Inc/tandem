@@ -1,0 +1,72 @@
+// The character read has two answers for the same question: the direct one for
+// a string whose bytes are all ASCII (the index is the offset) and the walk
+// that decodes a UTF-8 sequence for everything else. They must agree, and the
+// only way to test the direct one is against the walk, so every ASCII string
+// here is read twice — once as it is, once with one non-ASCII code point on the
+// end, which is the same bytes plus one and takes the other path.
+//
+// Sharing a prefix is what makes the comparison mean something: the twin is not
+// a remembered answer, it is the other implementation of the same read.
+
+fn agrees(name: string, ascii: string, wide: string) {
+  const n = ascii.length;
+  let i = 0;
+  while (i < n) {
+    const direct = ascii.charCodeAt(i);
+    const walked = wide.charCodeAt(i);
+    assert(direct === walked, name + ": index " + i + " reads " + direct + " by index and " + walked + " by walk");
+    i += 1;
+  }
+  // A readable index is one below the count, and the count itself is not one —
+  // in either string, since they have different counts.
+  assert(ascii.charCodeAt(n) !== ascii.charCodeAt(n), name + ": index " + n + " is not past the end");
+  const w = wide.length;
+  assert(wide.charCodeAt(w) !== wide.charCodeAt(w), name + ": index " + w + " is not past the end");
+}
+
+// A literal: it carries its count and no capacity word, so the direct answer
+// comes from the count rather than from a flag.
+agrees("literal", "the quick brown fox", "the quick brown fox\u{e9}");
+
+// A string built by appending, which carries the flag.
+let appended = "";
+for (let i = 0; i < 8; i++) {
+  appended = appended + "ab";
+}
+agrees("appended", appended, appended + "\u{4e16}");
+
+// A concatenation of two strings.
+agrees("concatenated", "left" + "right", "left" + "right" + "\u{1f600}");
+
+// A number written out: digits only, and its own length.
+const digits = String(90210);
+agrees("converted", digits, digits + "\u{e9}");
+
+// The code points are what the walk and the index both have to mean, so a
+// string holding one of each byte length is read against the units it was
+// written from.
+const family = ["a", "\u{e9}", "\u{4e16}", "\u{1f600}", "z"];
+let mixed = "";
+for (const piece of family) {
+  mixed = mixed + piece;
+}
+const units = [97, 233, 19990, 128512, 122];
+let at = 0;
+while (at < units.length) {
+  assert(mixed.charCodeAt(at) === units[at], "code point " + at + " reads " + mixed.charCodeAt(at) + ", not " + units[at]);
+  at += 1;
+}
+assert(mixed.length === units.length, "a four-byte code point is not one unit");
+
+// The argument rules, which both answers have to obey: no argument is index
+// zero, a negative index is not an index, and a fraction truncates toward zero.
+assert(digits.charCodeAt() === digits.charCodeAt(0), "a missing index is not index zero");
+assert(digits.charCodeAt(-1) !== digits.charCodeAt(-1), "a negative index is not NaN");
+assert(digits.charCodeAt(2.7) === digits.charCodeAt(2), "a fractional index does not truncate");
+assert(digits.charCodeAt(10) !== digits.charCodeAt(10), "an index one past the end is not NaN");
+assert(digits.charCodeAt(1e9) !== digits.charCodeAt(1e9), "a huge index is not NaN");
+
+// And an empty string has no index zero at all.
+assert("".charCodeAt(0) !== "".charCodeAt(0), "an empty string has a code unit");
+
+println("the direct read and the walked read agree on every string shape");
