@@ -1844,28 +1844,89 @@ static void write_headers(Buf *out, Value headers, bool keep_framing) {
     }
 }
 
+// The reason phrase a status line carries, for the codes the reference's
+// STATUS_CODES table names and with its text. A code outside the table has no
+// phrase: the server writes an empty one, and http.statusText answers undefined.
+typedef struct {
+    int code;
+    const char *text;
+} StatusReason;
+
+static const StatusReason status_reasons[] = {
+    {100, "Continue"},
+    {101, "Switching Protocols"},
+    {102, "Processing"},
+    {103, "Early Hints"},
+    {200, "OK"},
+    {201, "Created"},
+    {202, "Accepted"},
+    {203, "Non-Authoritative Information"},
+    {204, "No Content"},
+    {205, "Reset Content"},
+    {206, "Partial Content"},
+    {207, "Multi-Status"},
+    {208, "Already Reported"},
+    {226, "IM Used"},
+    {300, "Multiple Choices"},
+    {301, "Moved Permanently"},
+    {302, "Found"},
+    {303, "See Other"},
+    {304, "Not Modified"},
+    {305, "Use Proxy"},
+    {307, "Temporary Redirect"},
+    {308, "Permanent Redirect"},
+    {400, "Bad Request"},
+    {401, "Unauthorized"},
+    {402, "Payment Required"},
+    {403, "Forbidden"},
+    {404, "Not Found"},
+    {405, "Method Not Allowed"},
+    {406, "Not Acceptable"},
+    {407, "Proxy Authentication Required"},
+    {408, "Request Timeout"},
+    {409, "Conflict"},
+    {410, "Gone"},
+    {411, "Length Required"},
+    {412, "Precondition Failed"},
+    {413, "Payload Too Large"},
+    {414, "URI Too Long"},
+    {415, "Unsupported Media Type"},
+    {416, "Range Not Satisfiable"},
+    {417, "Expectation Failed"},
+    {418, "I'm a Teapot"},
+    {421, "Misdirected Request"},
+    {422, "Unprocessable Entity"},
+    {423, "Locked"},
+    {424, "Failed Dependency"},
+    {425, "Too Early"},
+    {426, "Upgrade Required"},
+    {428, "Precondition Required"},
+    {429, "Too Many Requests"},
+    {431, "Request Header Fields Too Large"},
+    {451, "Unavailable For Legal Reasons"},
+    {500, "Internal Server Error"},
+    {501, "Not Implemented"},
+    {502, "Bad Gateway"},
+    {503, "Service Unavailable"},
+    {504, "Gateway Timeout"},
+    {505, "HTTP Version Not Supported"},
+    {506, "Variant Also Negotiates"},
+    {507, "Insufficient Storage"},
+    {508, "Loop Detected"},
+    {509, "Bandwidth Limit Exceeded"},
+    {510, "Not Extended"},
+    {511, "Network Authentication Required"},
+};
+
+static const char *status_reason(int status) {
+    for (size_t i = 0; i < sizeof status_reasons / sizeof status_reasons[0]; i++)
+        if (status_reasons[i].code == status) return status_reasons[i].text;
+    return NULL;
+}
+
 static const char *status_text(int status) {
-    switch (status) {
-        case 200: return "OK";
-        case 201: return "Created";
-        case 202: return "Accepted";
-        case 204: return "No Content";
-        case 301: return "Moved Permanently";
-        case 302: return "Found";
-        case 304: return "Not Modified";
-        case 400: return "Bad Request";
-        case 401: return "Unauthorized";
-        case 403: return "Forbidden";
-        case 404: return "Not Found";
-        case 405: return "Method Not Allowed";
-        case 409: return "Conflict";
-        case 422: return "Unprocessable Entity";
-        case 429: return "Too Many Requests";
-        case 500: return "Internal Server Error";
-        case 502: return "Bad Gateway";
-        case 503: return "Service Unavailable";
-        default: return "";
-    }
+    const char *text = status_reason(status);
+    return text ? text : "";
 }
 
 // Decodes a chunked body (with its trailer section) into `out`.
@@ -4519,6 +4580,11 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                 http_serve_once(fd, a1, cert, key, &opts);
                 if (tandem_exception_flag) return V_UNDEF;
             }
+        }
+        case M_HTTP_STATUS_TEXT: {
+            const char *text = status_reason((int)num_arg(a0, -1));
+            if (!text) return V_UNDEF;
+            return tandem_str_new(text, strlen(text));
         }
         case M_HTTP_URL_ENCODE:
             return url_encode(a0);

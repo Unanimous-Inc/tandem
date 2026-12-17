@@ -708,6 +708,7 @@ static const MethodInfo HTTP_METHODS[] = {
     {"patch", M_HTTP_PATCH, FAM_HOST, ret_object, false},
     {"delete", M_HTTP_DELETE, FAM_HOST, ret_object, false},
     {"head", M_HTTP_HEAD, FAM_HOST, ret_object, false},
+    {"statusText", M_HTTP_STATUS_TEXT, FAM_HOST, ret_string, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
