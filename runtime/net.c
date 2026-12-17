@@ -4657,6 +4657,44 @@ static Value format_set_cookie_header(Str *name, Value value, Value opts) {
     return result;
 }
 
+// ---- address classification ---------------------------------------------
+//
+// inet_pton is the strict parser the kernel itself uses, so a text form it
+// refuses is not an address here either. A scope or zone suffix ("fe80::1%eth0")
+// is part of an IPv6 text form but not of the address, so it is split off first
+// and checked for the characters a zone may carry.
+
+static bool zone_text(const char *text, size_t len) {
+    if (len == 0) return false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (!isalnum(c) && c != '-' && c != '.' && c != ':') return false;
+    }
+    return true;
+}
+
+// 4, 6 or 0: the family a text form names, without touching the network.
+static int address_family(Str *host) {
+    const char *text = host->data;
+    size_t len = host->len;
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] != '%') continue;
+        if (!zone_text(text + i + 1, len - i - 1)) return 0;
+        char *head = (char *)malloc(i + 1);
+        if (!head) tandem_panic("out of memory", 0, 0);
+        memcpy(head, text, i);
+        head[i] = 0;
+        unsigned char buf[16];
+        int fam = inet_pton(AF_INET6, head, buf) == 1 ? 6 : 0;
+        free(head);
+        return fam;
+    }
+    unsigned char buf[16];
+    if (inet_pton(AF_INET, text, buf) == 1) return 4;
+    if (inet_pton(AF_INET6, text, buf) == 1) return 6;
+    return 0;
+}
+
 // ---- host method entry points -------------------------------------------
 
 Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
@@ -4783,6 +4821,8 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return dns_lookup(a0, 16);
         case M_NET_RESOLVE_SRV:
             return dns_lookup(a0, 33);
+        case M_NET_ISIP:
+            return from_double((double)address_family(str_arg(a0)));
         default:
             tandem_panic("Type error: unknown net method", 0, 0);
             return V_UNDEF;
