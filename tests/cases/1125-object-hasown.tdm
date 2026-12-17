@@ -1,0 +1,16 @@
+// Object.hasOwn answers for a field the value itself carries.
+//
+// It is the safe spelling of the ownership question: a missing field is false
+// rather than undefined, and a field whose value is null is present.
+
+const o = { a: 1, b: null };
+assert(Object.hasOwn(o, "a") === true);
+assert(Object.hasOwn(o, "b") === true); // null is still a field
+assert(Object.hasOwn(o, "c") === false);
+assert(Object.hasOwn({}, "a") === false);
+
+// ---- a field that only a value's representation would know is not one ----
+assert(Object.hasOwn(o, "length") === false);
+assert(Object.hasOwn(o, "toString") === false);
+
+println("object hasOwn ok");

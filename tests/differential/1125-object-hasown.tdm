@@ -1,0 +1,8 @@
+//! ref: 1125-object-hasown.js
+// Object.hasOwn, through Tandem and node.
+const o = { a: 1, b: null };
+println("a=" + Object.hasOwn(o, "a"));
+println("b=" + Object.hasOwn(o, "b"));
+println("c=" + Object.hasOwn(o, "c"));
+println("empty=" + Object.hasOwn({}, "a"));
+println("length=" + Object.hasOwn(o, "length"));

@@ -1,0 +1,12 @@
+//! ref: 1124-object-is.js
+// Object.is's SameValue answers, through Tandem and node.
+const nan = 0 / 0;
+println("one=" + Object.is(1, 1));
+println("two=" + Object.is(1, 2));
+println("str=" + Object.is("a", "a"));
+println("nan=" + Object.is(nan, nan));
+println("nan0=" + Object.is(nan, 0));
+println("zero=" + Object.is(0, -0));
+println("negzero=" + Object.is(-0, -0));
+println("strictNan=" + (nan === nan));
+println("strictZero=" + (0 === -0));

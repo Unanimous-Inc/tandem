@@ -1,0 +1,10 @@
+const nan = 0 / 0;
+console.log("one=" + Object.is(1, 1));
+console.log("two=" + Object.is(1, 2));
+console.log("str=" + Object.is("a", "a"));
+console.log("nan=" + Object.is(nan, nan));
+console.log("nan0=" + Object.is(nan, 0));
+console.log("zero=" + Object.is(0, -0));
+console.log("negzero=" + Object.is(-0, -0));
+console.log("strictNan=" + (nan === nan));
+console.log("strictZero=" + (0 === -0));

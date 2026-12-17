@@ -1,0 +1,23 @@
+// Object.is is SameValue: NaN is itself and the two zeroes are different.
+//
+// The strict operators answer the other way on both: NaN === NaN is false and
+// -0 === 0 is true. Those two lines are the whole reason this door exists.
+
+assert(Object.is(1, 1) === true);
+assert(Object.is(1, 2) === false);
+assert(Object.is("a", "a") === true);
+assert(Object.is("a", "b") === false);
+
+// ---- NaN is SameValue with itself ----
+const nan = 0 / 0;
+assert((nan === nan) === false);
+assert(Object.is(nan, nan) === true);
+assert(Object.is(nan, 0) === false);
+
+// ---- the two zeroes are not the same value ----
+assert((0 === -0) === true);
+assert(Object.is(0, -0) === false);
+assert(Object.is(-0, 0) === false);
+assert(Object.is(-0, -0) === true);
+
+println("object is SameValue ok");
