@@ -1,0 +1,15 @@
+// nice reads and changes the niceness, and getpriority/setpriority read it back.
+//
+// nice(0) asks for the current value instead of changing it, and setting the
+// priority to the value just read leaves it where it was. The round trip is the
+// property: whatever the machine's policy, the value survives a write of itself.
+
+const n = os.nice(0);
+assert(n >= -20);
+assert(n <= 19);
+
+const p = os.getpriority(0, 0); // which 0 is the process, who 0 is this one
+os.setpriority(0, 0, p);
+assert(os.getpriority(0, 0) === p);
+
+println("os nice and priority ok");
