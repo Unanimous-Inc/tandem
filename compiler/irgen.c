@@ -112,6 +112,17 @@ typedef struct {
         long lo;
     } facts[8];
     int nfacts;
+    // The header of an array the enclosing loop cannot change: the untagged
+    // Arr*, its length as an i32 and as a double, and its data pointer, loaded
+    // once in the loop's preheader and reused by every subscript in the body.
+    // See hoist_array_headers.
+    struct {
+        Sym *sym;
+        char *len;   // i32
+        char *len_d; // the same length as a double
+        char *data;  // Value *
+    } headers[4];
+    int nheaders;
 } FnEmitter;
 
 typedef struct {
@@ -496,6 +507,8 @@ static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
 // Defined with the index analysis below; the loop emitter needs it.
 static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop);
+static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body);
+static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
 static char *emit_cond(IRGen *g, FnEmitter *f, Node *e);
@@ -1829,6 +1842,8 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *loop = label(f, "loop");
             char *body = label(f, "body");
             char *exit = label(f, "exit");
+            int headers_before = f->nheaders;
+            hoist_array_headers(g, f, st->as.whileLoop.body);
             br(f, loop);
             label_line(f, loop);
             char *cond = emit_cond(g, f, st->as.whileLoop.cond);
@@ -1839,12 +1854,15 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             pop_loop(f);
             br(f, loop);
             label_line(f, exit);
+            f->nheaders = headers_before;
             return;
         }
         case N_DO_WHILE: {
             char *body = label(f, "dobody");
             char *test = label(f, "dotest");
             char *exit = label(f, "doexit");
+            int headers_before = f->nheaders;
+            hoist_array_headers(g, f, st->as.doWhile.body);
             br(f, body);
             label_line(f, body);
             push_loop(f, exit, test);
@@ -1855,6 +1873,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *cond = emit_cond(g, f, st->as.doWhile.cond);
             cond_br(f, cond, body, exit);
             label_line(f, exit);
+            f->nheaders = headers_before;
             return;
         }
         case N_FOR: {
@@ -1871,6 +1890,8 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                 }
                 emit_stmt(g, f, init);
             }
+            int headers_before = f->nheaders;
+            hoist_array_headers(g, f, st->as.forLoop.body);
             br(f, cond);
             label_line(f, cond);
             if (st->as.forLoop.cond) {
@@ -1897,6 +1918,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
             br(f, cond);
             label_line(f, exit);
+            f->nheaders = headers_before;
             return;
         }
         case N_FOR_OF:
@@ -2847,6 +2869,218 @@ enum {
     FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
 };
 
+// ---- a loop's array headers ----------------------------------------------
+//
+// Every subscript in an edit-distance loop re-reads the array's length and its
+// data pointer, because the one element store in the same body may alias them
+// and no optimiser here is allowed to assume it does not. Two of those re-reads
+// per access are a third of what a cell costs.
+//
+// A loop that never reassigns a binding and contains no call cannot push to the
+// array either, and a bounds-checked element store never grows one, so the
+// header is the same at the top of every iteration. Reading it once in the
+// preheader is exactly what the C twin of these benchmarks gets from holding a
+// pointer across the loop.
+
+// The arrays a loop body subscripts. Missing one costs the hoist and nothing
+// else: whether a found array can change is decided by scan_fact, which visits
+// every node.
+static void collect_indexed(Node *n, Sym **out, int *count, int cap, Sym **decl,
+                            int *ndecl) {
+    if (!n) return;
+    switch (n->kind) {
+        case N_INDEX: {
+            Node *obj = n->as.index.object;
+            if (obj && obj->kind == N_NAME && obj->as.name.sym &&
+                obj->as.name.sym->ty && obj->as.name.sym->ty->k == TY_ARRAY) {
+                bool seen = false;
+                for (int i = 0; i < *count; i++)
+                    if (out[i] == obj->as.name.sym) seen = true;
+                if (!seen && *count < cap) out[(*count)++] = obj->as.name.sym;
+            }
+            collect_indexed(obj, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.index.index, out, count, cap, decl, ndecl);
+            break;
+        }
+        case N_BLOCK:
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                collect_indexed(n->as.block.items.data[i], out, count, cap, decl, ndecl);
+            break;
+        case N_EXPR_STMT: collect_indexed(n->as.exprStmt.expr, out, count, cap, decl, ndecl); break;
+        case N_DECL:
+            // A binding the body declares has no value in the preheader, so it
+            // can never be hoisted -- `const prev = d[i - 1]` is the one that
+            // otherwise reads an uninitialised slot before the loop starts.
+            if (n->as.decl.sym && *ndecl < cap) decl[(*ndecl)++] = n->as.decl.sym;
+            collect_indexed(n->as.decl.init, out, count, cap, decl, ndecl);
+            break;
+        case N_IF:
+            collect_indexed(n->as.ifs.cond, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.ifs.then, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.ifs.els, out, count, cap, decl, ndecl);
+            break;
+        case N_WHILE:
+            collect_indexed(n->as.whileLoop.cond, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.whileLoop.body, out, count, cap, decl, ndecl);
+            break;
+        case N_DO_WHILE:
+            collect_indexed(n->as.doWhile.body, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.doWhile.cond, out, count, cap, decl, ndecl);
+            break;
+        case N_FOR:
+            collect_indexed(n->as.forLoop.init, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.forLoop.cond, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.forLoop.update, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.forLoop.body, out, count, cap, decl, ndecl);
+            break;
+        case N_FOR_OF:
+            collect_indexed(n->as.forOf.iter, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.forOf.body, out, count, cap, decl, ndecl);
+            break;
+        case N_SWITCH:
+            collect_indexed(n->as.switchStmt.disc, out, count, cap, decl, ndecl);
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                collect_indexed(clause->as.caseClause.test, out, count, cap, decl, ndecl);
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    collect_indexed(clause->as.caseClause.body.data[k], out, count, cap, decl, ndecl);
+            }
+            break;
+        case N_RETURN: collect_indexed(n->as.ret.arg, out, count, cap, decl, ndecl); break;
+        case N_THROW: collect_indexed(n->as.throwStmt.arg, out, count, cap, decl, ndecl); break;
+        case N_TRY:
+            collect_indexed(n->as.tryStmt.body, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.tryStmt.handler, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.tryStmt.finalizer, out, count, cap, decl, ndecl);
+            break;
+        case N_BINARY:
+            collect_indexed(n->as.binary.left, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.binary.right, out, count, cap, decl, ndecl);
+            break;
+        case N_LOGICAL:
+            collect_indexed(n->as.logical.left, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.logical.right, out, count, cap, decl, ndecl);
+            break;
+        case N_TERNARY:
+            collect_indexed(n->as.ternary.cond, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.ternary.then, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.ternary.els, out, count, cap, decl, ndecl);
+            break;
+        case N_MEMBER: collect_indexed(n->as.member.object, out, count, cap, decl, ndecl); break;
+        case N_CALL:
+            collect_indexed(n->as.call.callee, out, count, cap, decl, ndecl);
+            for (int i = 0; i < n->as.call.args.len; i++)
+                collect_indexed(n->as.call.args.data[i], out, count, cap, decl, ndecl);
+            break;
+        case N_NEW:
+            for (int i = 0; i < n->as.newExpr.args.len; i++)
+                collect_indexed(n->as.newExpr.args.data[i], out, count, cap, decl, ndecl);
+            break;
+        case N_AWAIT: collect_indexed(n->as.awaitExpr.arg, out, count, cap, decl, ndecl); break;
+        case N_YIELD: collect_indexed(n->as.yieldExpr.arg, out, count, cap, decl, ndecl); break;
+        case N_ASSIGN:
+            collect_indexed(n->as.assign.target, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.assign.value, out, count, cap, decl, ndecl);
+            break;
+        case N_UNARY: collect_indexed(n->as.unary.arg, out, count, cap, decl, ndecl); break;
+        case N_POSTFIX: collect_indexed(n->as.postfix.arg, out, count, cap, decl, ndecl); break;
+        case N_SPREAD: collect_indexed(n->as.spread.arg, out, count, cap, decl, ndecl); break;
+        case N_BORROW: collect_indexed(n->as.borrow.expr, out, count, cap, decl, ndecl); break;
+        case N_OPT_CHAIN: collect_indexed(n->as.optChain.expr, out, count, cap, decl, ndecl); break;
+        case N_AS: collect_indexed(n->as.asExpr.expr, out, count, cap, decl, ndecl); break;
+        case N_TEMPLATE:
+            for (int i = 0; i < n->as.templateLit.parts.len; i++)
+                collect_indexed(n->as.templateLit.parts.data[i], out, count, cap, decl, ndecl);
+            break;
+        case N_OBJECT:
+            for (int i = 0; i < n->as.objectLit.values.len; i++)
+                collect_indexed(n->as.objectLit.values.data[i], out, count, cap, decl, ndecl);
+            break;
+        case N_CHECK: collect_indexed(n->as.check.expr, out, count, cap, decl, ndecl); break;
+        case N_INSTANCEOF:
+            collect_indexed(n->as.instanceOf.value, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.instanceOf.clsExpr, out, count, cap, decl, ndecl);
+            break;
+        case N_SUPER_CALL:
+            for (int i = 0; i < n->as.superCall.args.len; i++)
+                collect_indexed(n->as.superCall.args.data[i], out, count, cap, decl, ndecl);
+            break;
+        case N_LABEL: collect_indexed(n->as.label.stmt, out, count, cap, decl, ndecl); break;
+        case N_DEFER: collect_indexed(n->as.deferStmt.body, out, count, cap, decl, ndecl); break;
+        case N_DESTRUCTURE:
+            for (int i = 0; i < n->as.destructure.items.len; i++)
+                collect_indexed(n->as.destructure.items.data[i], out, count, cap, decl,
+                                ndecl);
+            break;
+        default: break;
+    }
+}
+
+// Loads the header of every subscripted array the loop body cannot change,
+// into the block being emitted now -- the loop's preheader.
+static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body) {
+    Sym *syms[8];
+    Sym *decl[8];
+    int count = 0;
+    int ndecl = 0;
+    int cap = (int)(sizeof f->headers / sizeof f->headers[0]) - f->nheaders;
+    if (cap > (int)(sizeof syms / sizeof syms[0])) cap = (int)(sizeof syms / sizeof syms[0]);
+    if (cap <= 0) return;
+    collect_indexed(body, syms, &count, cap, decl, &ndecl);
+    for (int i = 0; i < count; i++) {
+        Sym *sym = syms[i];
+        bool local = false;
+        for (int k = 0; k < ndecl; k++)
+            if (decl[k] == sym) local = true;
+        if (local) continue;
+        // A module binding is read through the namespace object, which can
+        // panic; only a local slot is free to read ahead of the loop.
+        if (sym->needsGlobal || sym->captured) continue;
+        // FACT_BAD_VAR here is a reassignment of the binding and FACT_BAD_CALL
+        // any call that could push. `scan_fact`'s third argument is the array a
+        // store has to refuse for, and NULL means "no store can reach it", so an
+        // element store leaves the header alone, as it should.
+        unsigned flags = 0;
+        scan_fact(body, sym, NULL, &flags);
+        if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) continue;
+        Val value = read_sym(g, f, sym);
+        char *arr = as_ptr(f, box(f, value));
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+        char *len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        char *len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        char *data_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+        char *data = tmp(f);
+        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+        int at = f->nheaders++;
+        f->headers[at].sym = sym;
+        f->headers[at].len = len;
+        f->headers[at].len_d = len_d;
+        f->headers[at].data = data;
+    }
+}
+
+// The hoisted header for this access, or false when the loop could not prove
+// one and the caller has to load it.
+static bool hoisted_header(FnEmitter *f, Node *e, char **len, char **len_d,
+                           char **data) {
+    Node *obj = e->as.index.object;
+    if (!obj || obj->kind != N_NAME || !obj->as.name.sym) return false;
+    for (int i = f->nheaders - 1; i >= 0; i--) {
+        if (f->headers[i].sym != obj->as.name.sym) continue;
+        *len = f->headers[i].len;
+        *len_d = f->headers[i].len_d;
+        *data = f->headers[i].data;
+        return true;
+    }
+    return false;
+}
+
+
 static bool is_pure_math_call(Node *n) {
     if (!n || n->kind != N_CALL) return false;
     Node *callee = n->as.call.callee;
@@ -3391,11 +3625,16 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *arr = as_ptr(f, boxed);
     // An enclosing loop already proved this index inside the array, so the
     // header's length is not needed and neither test is emitted.
+    char *len = NULL, *len_d = NULL, *data = NULL;
+    bool hoisted = hoisted_header(f, e, &len, &len_d, &data);
     if (index_is_proven(f, e)) {
-        char *data_slot = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
-        char *data = tmp(f);
-        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+        if (!hoisted) {
+            char *data_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
+                 OFF_ARR_DATA);
+            data = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+        }
         Val index_val = emit_expr(g, f, e->as.index.index);
         char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
         char *i = tmp(f);
@@ -3407,14 +3646,18 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
         Val out = {value, REP_I64};
         return out;
     }
-    char *len_slot = tmp(f);
-    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
-    char *len = tmp(f);
-    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-    char *data_slot = tmp(f);
-    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
-    char *data = tmp(f);
-    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    if (!hoisted) {
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+        len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        char *data_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+        data = tmp(f);
+        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    }
 
     Val index_val = emit_expr(g, f, e->as.index.index);
     char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
@@ -3425,8 +3668,6 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     // otherwise read a neighbouring slot.
     char *non_negative = tmp(f);
     emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
-    char *len_d = tmp(f);
-    emit(f, "%s = uitofp i32 %s to double", len_d, len);
     char *below = tmp(f);
     emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
     char *in_domain = tmp(f);
@@ -3478,17 +3719,22 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
 // so an edit that converts first turns `a[1e300] = v` into a latent wrong-memory
 // write instead of a range panic. `0 <= index < length` needs no conversion, is
 // false for NaN and infinity, and only a value that passed it is converted.
-static void emit_array_store(IRGen *g, FnEmitter *f, const char *boxed, Val index_val,
-                             Val value, Ty *idx_ty, int line, int col) {
+static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *boxed,
+                             Val index_val, Val value, Ty *idx_ty, int line,
+                             int col) {
     char *index = unbox(g, f, index_val, idx_ty, line, col);
 
     char *arr = as_ptr(f, boxed);
-    char *len_slot = tmp(f);
-    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
-    char *len = tmp(f);
-    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-    char *len_d = tmp(f);
-    emit(f, "%s = uitofp i32 %s to double", len_d, len);
+    char *len = NULL, *len_d = NULL, *data = NULL;
+    bool hoisted = hoisted_header(f, target, &len, &len_d, &data);
+    if (!hoisted) {
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+        len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+    }
     char *non_negative = tmp(f);
     emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
     char *below = tmp(f);
@@ -3512,10 +3758,13 @@ static void emit_array_store(IRGen *g, FnEmitter *f, const char *boxed, Val inde
     cond_br(f, exact, inside, slow);
 
     label_line(f, inside);
-    char *data_slot = tmp(f);
-    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
-    char *data = tmp(f);
-    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    if (!hoisted) {
+        char *data_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
+             OFF_ARR_DATA);
+        data = tmp(f);
+        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    }
     char *slot = tmp(f);
     emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
     emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
@@ -3681,7 +3930,8 @@ static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line
         Ty *obj_ty = target->as.index.object->t ? target->as.index.object->t : T_unknown;
         Ty *idx_ty = target->as.index.index->t ? target->as.index.index->t : T_unknown;
         if ((obj_ty->k == TY_ARRAY || obj_ty->k == TY_TUPLE) && idx_ty->k == TY_NUMBER) {
-            emit_array_store(g, f, box(f, obj_val), idx_val, value, idx_ty, line, col);
+            emit_array_store(g, f, target, box(f, obj_val), idx_val, value, idx_ty,
+                             line, col);
             return;
         }
         declare(g, "tandem_index_set", "void (i64, i64, i64, i32, i32)");
