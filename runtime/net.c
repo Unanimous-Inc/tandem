@@ -4458,10 +4458,11 @@ static const unsigned char *net_bytes(Value v, unsigned char **owned, size_t *le
 // it has a peer, and what type it is. Each asks with the ordinary interface, so
 // a descriptor this runtime did not create answers just as well.
 
-static int socket_option(int fd, int level, int name, int *out, const char *who) {
-    socklen_t len = sizeof *out;
-    if (getsockopt(fd, level, name, out, &len) != 0) net_errno(who);
-    return *out;
+static int socket_int(int fd, int level, int name, const char *who) {
+    int value = 0;
+    socklen_t len = sizeof value;
+    if (getsockopt(fd, level, name, &value, &len) != 0) net_errno(who);
+    return value;
 }
 
 // ---- address classification ---------------------------------------------
@@ -4641,6 +4642,11 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return from_double((double)unix_listen(path->data, backlog,
                                                    "net.listenUnix"));
         }
+        case M_NET_NO_DELAY: {
+            int on = socket_int((int)num_arg(a0, -1), IPPROTO_TCP, TCP_NODELAY,
+                                "net.noDelay");
+            return on ? V_TRUE : V_FALSE;
+        }
         case M_NET_UDP_RECV_BYTES: {
             int fd = (int)num_arg(a0, -1);
             double want = num_arg(a1, 65536);
@@ -4665,8 +4671,8 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return from_double((double)unix_connect(path->data, "net.connectUnix"));
         }
         case M_NET_SOCKET_TYPE: {
-            int type = socket_option((int)num_arg(a0, -1), SOL_SOCKET, SO_TYPE, 0,
-                                     "net.socketType");
+            int type = socket_int((int)num_arg(a0, -1), SOL_SOCKET, SO_TYPE,
+                                  "net.socketType");
             const char *name = "other";
             if (type == SOCK_STREAM) name = "stream";
             else if (type == SOCK_DGRAM) name = "dgram";
