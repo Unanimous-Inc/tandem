@@ -1,0 +1,24 @@
+// toUpperCase and toLowerCase map every letter, not just the first one and not
+// just the ones in an ASCII range: the accented letters in the sample below
+// keep their accents and change their case.
+assert("abc".toUpperCase() === "ABC");
+assert("ABC".toLowerCase() === "abc");
+assert("aBc".toUpperCase() === "ABC");
+assert("aBc".toLowerCase() === "abc");
+assert("café".toUpperCase() === "CAFÉ");
+assert("CAFÉ".toLowerCase() === "café");
+
+// A character with no case stays as it is, which is what makes a case
+// comparison of identifiers safe.
+assert("a1".toUpperCase() === "A1");
+assert("123".toUpperCase() === "123");
+assert(" ".toUpperCase() === " ");
+assert("a-b".toUpperCase() === "A-B");
+assert("".toUpperCase() === "");
+
+// Case mapping round trips for text that has a single mapping in each
+// direction.
+assert("hello world".toUpperCase().toLowerCase() === "hello world");
+assert("héllo".toLowerCase().toUpperCase() === "HÉLLO");
+
+println("case maps the whole word ok");
