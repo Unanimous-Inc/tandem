@@ -6,8 +6,9 @@
 // that spelled a set out in parts did not even compile.
 //
 // A nested class that is *negated* is a complement rather than a set, and the
-// operators that combine complements arrive in the next slice; it is refused by
-// name until then. Every expected value here is node's for the same expression.
+// union of a set with a complement is again a complement; the operators that
+// combine them are case 1233. Every expected value here is node's for the same
+// expression.
 
 // Two parts, each a small set.
 assert(/[[ab][cd]]/v.test("a"));
