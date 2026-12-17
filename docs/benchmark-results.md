@@ -332,6 +332,51 @@ The rule that fell out of both repairs: **do not publish a row the runner cannot
 produce.** A number with no command behind it has no owner, and the next
 afternoon it is wrong with nobody to notice.
 
+## A string's length, once per loop
+
+`for (let i = 0; i < s.length; i++)` asked the runtime for the string's
+code-point count on every pass. On a one-million-character string that is a
+million `tandem_str_cp_length` calls, and each loop test paid for one.
+
+Measured with `icount` (`perf_event_open` retired instructions, which do not move
+with load) on `beasted`, 17 December 2026, at `df4fee0` and at the head that
+hoists the length. Both numbers are for a whole program run:
+
+| probe | before | after | per iteration |
+| --- | --- | --- | --- |
+| `for (let i = 0; i < s.length; i++) h += i;` | 34,435,450 | 29,436,319 | 34.4 -> 29.4 |
+| `for (let i = 0; i < s.length; i++) h = (h * 131 + s.charCodeAt(i)) % 4294967296;` | 138,436,203 | 130,436,466 | 138.4 -> 130.4 |
+
+The probes are ten lines each and are reproduced here so the count can be taken
+again:
+
+```tdm
+fn hashText(text: string): number {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) {
+    h = (h * 131 + text.charCodeAt(i)) % 4294967296;
+  }
+  return h;
+}
+const s = "7".repeat(1000000);
+const h = hashText(s);
+println("len=" + s.length + " hash=" + h);
+```
+
+```tdm
+const s = "7".repeat(1000000);
+let h = 0;
+for (let i = 0; i < s.length; i++) h += i;
+println("len=" + s.length + " h=" + h);
+```
+
+**The saving is 5 to 8 instructions an iteration, not the order of magnitude the
+first reading suggested**, and saying so is part of the record: the length load
+was one call and a convert, while what remains is the loop's own scaffolding --
+the counter and the accumulator live in allocas and every test goes through a
+tagged-boolean `select`/`icmp` pair. 29 instructions an iteration against C's
+4.15 is unboxing work, and it is somebody's next unit rather than this one.
+
 ## What this box can resolve
 
 `beasted` is an i7-7600U: **two cores, two threads per core, four CPUs**, a 15 W
