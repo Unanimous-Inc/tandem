@@ -1,0 +1,16 @@
+//! ref: 977-object-is-is-same-value.js
+// Object.is against the equality it is not: NaN is itself, minus zero is not
+// zero, and a value of a different type is never the same.
+println("nan=" + String(Object.is(0 / 0, 0 / 0)));
+println("zero=" + String(Object.is(0, -0)));
+println("same=" + String(Object.is(1, 1)));
+println("int=" + String(Object.is(1, 1.0)));
+println("str=" + String(Object.is("a", "a")));
+println("strdiff=" + String(Object.is("a", "b")));
+println("null=" + String(Object.is(null, null)));
+println("undef=" + String(Object.is(undefined, undefined)));
+println("mixed=" + String(Object.is(null, undefined)));
+println("bool=" + String(Object.is(true, true)));
+println("boolnum=" + String(Object.is(true, 1)));
+println("inf=" + String(Object.is(1 / 0, 1 / 0)));
+println("neginf=" + String(Object.is(1 / 0, -1 / 0)));
