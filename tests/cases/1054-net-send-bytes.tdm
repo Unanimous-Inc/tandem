@@ -1,0 +1,25 @@
+// net.sendBytes sends a byte sequence: an array of 0..255 values, or a string
+// contributing its own bytes. The number it answers is what the peer reads.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const conn = net.accept(srv);
+
+// Every byte value travels as itself, the ones a text path could not carry
+// included, and the round trip proves it byte for byte.
+const all = [0, 1, 2, 126, 127, 128, 129, 200, 254, 255];
+assert(net.sendBytes(cli, all) === all.length);
+assert(net.recvBytes(conn, 64).join(",") === all.join(","));
+
+// A string contributes its own bytes, so the two spellings agree.
+assert(net.sendBytes(cli, "abc") === 3);
+assert(net.recv(conn, 16) === "abc");
+
+// An empty send is a send of nothing, not an error.
+assert(net.sendBytes(cli, []) === 0);
+
+net.close(cli);
+net.close(conn);
+net.close(srv);
+println("net.sendBytes ok");
