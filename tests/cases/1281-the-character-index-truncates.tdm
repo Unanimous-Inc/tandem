@@ -1,0 +1,49 @@
+//! stdout: ^the character index truncates$
+//
+// `charCodeAt` takes its index as ToIntegerOrInfinity: a fraction truncates
+// toward zero, NaN is zero, and anything that lands below zero or at or past the
+// length is no character and answers NaN. That rule is shared by the inline path
+// the compiler emits for an ASCII string and the call it keeps for everything
+// else, and both arms have to answer the same -- the inline path is only sound
+// while the call agrees with it.
+//
+// The two strings below put every index through both arms: `ascii` is the inline
+// path, `wide` has a multibyte character in it and therefore takes the call.
+//
+// Every expected value here is node's for the same expression.
+
+const ascii: string = "AB";
+const wide: string = "héllo";
+
+// A fraction truncates toward zero, in both directions.
+assert(ascii.charCodeAt(1.5) === 66, "1.5 is index 1");
+assert(ascii.charCodeAt(0.9) === 65, "0.9 is index 0");
+assert(ascii.charCodeAt(-0.5) === 65, "a negative fraction is index 0");
+assert(wide.charCodeAt(1.5) === 233, "wide 1.5 is index 1");
+assert(wide.charCodeAt(-0.5) === 104, "wide negative fraction is index 0");
+
+// NaN is zero.
+assert(ascii.charCodeAt(NaN) === 65, "NaN is index 0");
+assert(wide.charCodeAt(NaN) === 104, "wide NaN is index 0");
+
+// Out of range is NaN: below zero, at the length, past it, and infinite.
+assert(ascii.charCodeAt(-1) !== ascii.charCodeAt(-1), "-1 is NaN");
+assert(ascii.charCodeAt(2) !== ascii.charCodeAt(2), "the length is NaN");
+assert(ascii.charCodeAt(5) !== ascii.charCodeAt(5), "past the end is NaN");
+assert(ascii.charCodeAt(Infinity) !== ascii.charCodeAt(Infinity), "Infinity is NaN");
+assert(ascii.charCodeAt(-Infinity) !== ascii.charCodeAt(-Infinity),
+       "-Infinity is NaN");
+assert(ascii.charCodeAt(1e300) !== ascii.charCodeAt(1e300), "1e300 is NaN");
+assert(wide.charCodeAt(5) !== wide.charCodeAt(5), "wide past the end is NaN");
+
+// The last character is inside the string, so this is the boundary the bounds
+// test lands on from both sides.
+assert(ascii.charCodeAt(1) === 66, "the last character is there");
+assert(wide.charCodeAt(4) === 111, "the wide last character is there");
+
+// An empty string has no index at all, not a zero.
+const empty: string = "";
+assert(empty.charCodeAt(0) !== empty.charCodeAt(0), "empty is NaN");
+assert(empty.charCodeAt(NaN) !== empty.charCodeAt(NaN), "empty NaN is NaN");
+
+println("the character index truncates");
