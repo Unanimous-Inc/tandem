@@ -719,6 +719,21 @@ Str *tandem_str_alloc(size_t len) {
     return str_alloc(0, len);
 }
 
+// Copy one piece of a join into a buffer that has at least eight bytes of slack
+// after the text: up to eight bytes move as one load and one store of a
+// register, which is what a width switch costs more than. The read is inside
+// the piece's own block, whose payload is rounded up to eight bytes, so an
+// eight-byte load never leaves it for a piece of eight bytes or fewer.
+void tandem_copy_piece(char *dst, const char *src, size_t len) {
+    if (len <= 8) {
+        uint64_t word;
+        memcpy(&word, src, sizeof word);
+        memcpy(dst, &word, sizeof word);
+        return;
+    }
+    memcpy(dst, src, len);
+}
+
 // Copy one piece of text: a field of a join, or the right-hand side of an
 // append. A piece is a few bytes -- "abcd", a field of a line, a single
 // character -- and `memcpy` with a length the compiler cannot see is an

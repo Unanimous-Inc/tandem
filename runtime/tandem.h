@@ -557,6 +557,8 @@ Str *tandem_str_alloc(size_t len);
 bool tandem_str_bytes_are_ascii(const char *data, size_t len);
 // A short piece of text moved without an out-of-line memcpy call.
 void tandem_copy_short(char *dst, const char *src, size_t len);
+// The same for a buffer with eight bytes of slack after the text it holds.
+void tandem_copy_piece(char *dst, const char *src, size_t len);
 Value tandem_str_concat(Value a, Value b);
 Value tandem_str_append(Value *slot, Value add);
 void tandem_str_freeze(Value v);
