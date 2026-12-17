@@ -1,0 +1,52 @@
+//! stdout: ^an out of range character is undefined$
+//
+// A subscript past the end of a string answers `undefined`, and its static type
+// is still `string`. The comparison used to read a Str out of that undefined and
+// fault; these are the shapes, each pinned to what the expression evaluates to
+// rather than to the fact that it does not crash.
+//
+// Every expectation here is what node answers for the same expressions.
+const ascii: string = "AB";
+const wide: string = "héllo";
+
+fn is_undef(s: string, i: number): boolean {
+  return s[i] === undefined;
+}
+
+// High, exactly the length, negative, fractional, NaN, Infinity: all of them are
+// no character of the string, for the ASCII fast path and for a string with a
+// multibyte character in it.
+assert(is_undef(ascii, 5), "ascii high");
+assert(is_undef(ascii, 2), "ascii at length");
+assert(is_undef(ascii, -1), "ascii negative");
+assert(is_undef(ascii, 1.5), "ascii fractional");
+assert(is_undef(ascii, 0 / 0), "ascii NaN");
+assert(is_undef(ascii, 1 / 0), "ascii Infinity");
+
+assert(is_undef(wide, 9), "wide high");
+assert(is_undef(wide, 5), "wide at length");
+assert(is_undef(wide, -1), "wide negative");
+assert(is_undef(wide, 1.5), "wide fractional");
+assert(is_undef(wide, 0 / 0), "wide NaN");
+assert(is_undef(wide, 1 / 0), "wide Infinity");
+
+// The characters that *are* there, including the multibyte one, so the fix has
+// not turned a working read into undefined.
+assert(ascii[0] === "A" && ascii[1] === "B", "ascii inside");
+assert(wide[0] === "h" && wide[1] === "é" && wide[4] === "o", "wide inside");
+
+// The comparison consequences, which is where the crash was: a missing
+// character equals another missing character and nothing else.
+assert((ascii[5] === "A") === false, "missing vs present");
+assert((ascii[5] === ascii[5]) === true, "missing vs missing, same subscript");
+assert((ascii[5] === ascii[7]) === true, "missing vs missing, two subscripts");
+assert((ascii[1.5] === wide[9]) === true, "fractional vs high, both missing");
+assert((ascii[1.5] === ascii[1]) === false, "fractional vs present");
+assert((ascii[1.5] !== "B") === true, "fractional is not B");
+assert((ascii[5] !== ascii[5]) === false, "missing is not not-equal to itself");
+
+// And the loose operators, which share the comparison.
+assert((ascii[5] == "A") === false, "loose missing vs present");
+assert((ascii[5] == ascii[5]) === true, "loose missing vs missing");
+
+println("an out of range character is undefined");

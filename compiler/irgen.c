@@ -5299,7 +5299,8 @@ static char *emit_mod(IRGen *g, FnEmitter *f, char *a, char *b, char **def_label
 // no call at all. A call in the loop body also stops the optimiser hoisting the
 // array headers, which is what keeps this out of C's league otherwise.
 static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b,
-                              char *bi, Sym *sym_a, Sym *sym_b) {
+                              char *bi, Sym *sym_a, Sym *sym_b, Node *node_a,
+                              Node *node_b) {
     char *sa = as_ptr(f, a);
     char *sb = as_ptr(f, b);
     // The code point index has to be an integer inside the string, and both
@@ -5380,6 +5381,15 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     label_line(f, fast);
     char *eqfast = tmp(f);
     {
+        // Both indices are proven inside their strings here, so the conversion
+        // below cannot be poison and the round trip is a whole test: a
+        // fractional index addresses no character, and two of those are equal
+        // to each other and to nothing else, which is what reference semantics
+        // answer. A subscript the loop proved whole needs no test at all -- an
+        // edit distance reads its own counter with an offset -- so the row does
+        // not pay for this.
+        bool need_a = !index_is_whole(f, node_a);
+        bool need_b = !index_is_whole(f, node_b);
         char *ia = tmp(f);
         emit(f, "%s = fptosi double %s to i64", ia, ai);
         char *ib = tmp(f);
@@ -5392,7 +5402,40 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
         char *cb = tmp(f);
         emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
-        emit(f, "%s = icmp eq i8 %s, %s", eqfast, ca, cb);
+        char *bytes = tmp(f);
+        emit(f, "%s = icmp eq i8 %s, %s", bytes, ca, cb);
+        char *whole[2] = {NULL, NULL};
+        if (need_a) {
+            char *back = tmp(f);
+            emit(f, "%s = sitofp i64 %s to double", back, ia);
+            whole[0] = tmp(f);
+            emit(f, "%s = fcmp oeq double %s, %s", whole[0], back, ai);
+        }
+        if (need_b) {
+            char *back = tmp(f);
+            emit(f, "%s = sitofp i64 %s to double", back, ib);
+            whole[1] = tmp(f);
+            emit(f, "%s = fcmp oeq double %s, %s", whole[1], back, bi);
+        }
+        if (need_a && need_b) {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, whole[0], whole[1]);
+            char *na = tmp(f);
+            emit(f, "%s = xor i1 %s, true", na, whole[0]);
+            char *nb = tmp(f);
+            emit(f, "%s = xor i1 %s, true", nb, whole[1]);
+            char *neither = tmp(f);
+            emit(f, "%s = and i1 %s, %s", neither, na, nb);
+            // Both whole: the bytes decide. Otherwise the only way they are
+            // equal is two missing characters, which is `neither`.
+            emit(f, "%s = select i1 %s, i1 %s, i1 %s", eqfast, both, bytes,
+                 neither);
+        } else if (need_a || need_b) {
+            emit(f, "%s = select i1 %s, i1 %s, i1 false", eqfast,
+                 whole[need_a ? 0 : 1], bytes);
+        } else {
+            emit(f, "%s = icmp eq i8 %s, %s", eqfast, ca, cb);
+        }
     }
     br(f, done);
 
@@ -5428,7 +5471,9 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         Sym *rb = right->as.index.object->kind == N_NAME
                       ? right->as.index.object->as.name.sym
                       : NULL;
-        char *eq = emit_str_char_eq(g, f, a, ai, b, bi, la, rb);
+        // The *index* expressions, which is what the whole test asks about.
+        char *eq = emit_str_char_eq(g, f, a, ai, b, bi, la, rb,
+                                    left->as.index.index, right->as.index.index);
         bool neg = op == OP_NE || op == OP_SNE;
         char *out = tmp(f);
         emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, eq,
