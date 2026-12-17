@@ -1,0 +1,127 @@
+name: Release probe
+
+# Throwaway: runs the release workflow's Linux and macOS jobs from a branch, so
+# the packaging and the prove-it-runs steps are exercised before the tag that
+# depends on them. Same step bodies as .github/workflows/release.yml; deleted
+# before that file lands.
+on:
+  push:
+    branches: ['probe/**']
+
+permissions:
+  contents: read
+
+  linux:
+    name: Linux x86_64
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERSION: "4.9.100"
+    steps:
+      - name: Checkout (actions/checkout v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the compiler
+        run: make -j"$(nproc)"
+
+      # bin/tandem holds the build-time runtime path only as a hint and otherwise
+      # looks for ../runtime next to itself, then compiles those sources on first
+      # use, so the tarball carries the binary and the runtime sources together.
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          tar -czf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" bin/tandem runtime
+
+      - name: The tarball must hold a working compiler
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          tar -xzf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" -C "$work"
+          test -x "$work/bin/tandem"
+          "$work/bin/tandem" --version
+          "$work/bin/tandem" run "$PWD/tests/smoke.tdm"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-linux-x86_64
+          path: dist/tandem-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The two hosted macOS images this repository's Actions can reach.
+          # `macos-14` and `macos-13` are not available here: the arm64 label is
+          # refused outright and the Intel one never leaves the queue.
+          - runner: macos-15
+            arch: arm64
+            label: Apple silicon
+          - runner: macos-15-intel
+            arch: x86_64
+            label: Intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      VERSION: "4.9.100"
+      ARCH: ${{ matrix.arch }}
+      # The compiler binary is the one artefact that is built here, so it is
+      # what carries a deployment floor; the runtime is compiled from source on
+      # the machine that runs a program.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - name: Checkout (actions/checkout v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Host
+        run: |
+          uname -m
+          sw_vers
+          cc --version | head -2
+
+      - name: Build the compiler
+        run: make -j2
+
+      # `tandem` at the top of the tarball, not `bin/tandem`: a person who
+      # downloads it runs `./tandem`, and the compiler finds the runtime sources
+      # beside itself (`./runtime`).
+      - name: Package
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          mkdir -p "$work/package"
+          cp bin/tandem "$work/package/tandem"
+          cp -R runtime "$work/package/runtime"
+          chmod +x "$work/package/tandem"
+          mkdir -p dist
+          tar -czf "dist/tandem-${VERSION}-macos-${ARCH}.tar.gz" -C "$work/package" tandem runtime
+
+      - name: The artifact must run, here, before it is uploaded
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          tar -xzf "dist/tandem-${VERSION}-macos-${ARCH}.tar.gz" -C "$work"
+          cd "$work"
+          test -x ./tandem
+          out=$(./tandem --version)
+          printf '%s\n' "$out"
+          if [ "$out" != "tandem ${VERSION}" ]; then
+            echo "::error::./tandem --version printed '${out}', expected 'tandem ${VERSION}'"
+            exit 1
+          fi
+          ./tandem run "$GITHUB_WORKSPACE/tests/smoke.tdm"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tandem-macos-${{ matrix.arch }}
+          path: dist/tandem-*-macos-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
