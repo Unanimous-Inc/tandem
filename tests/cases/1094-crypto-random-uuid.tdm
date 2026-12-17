@@ -1,0 +1,34 @@
+// crypto.randomUUID: a version 4 UUID, the reference's name for the value
+// crypto.uuid already answers.
+
+const id = crypto.randomUUID();
+assert(id.length === 36);
+assert(id.charAt(8) === "-");
+assert(id.charAt(13) === "-");
+assert(id.charAt(18) === "-");
+assert(id.charAt(23) === "-");
+assert(id.charAt(14) === "4"); // the version nibble
+
+// The variant nibble is one of 8, 9, a or b, which is RFC 4122's rule for a
+// randomly generated UUID.
+const variant = id.charAt(19);
+assert(variant === "8" || variant === "9" || variant === "a" || variant === "b");
+
+// Lower case, no braces, no urn prefix, and every other character a hex digit.
+assert(id === id.toLowerCase());
+const hexChars = "0123456789abcdef";
+for (let i = 0; i < id.length; i += 1) {
+  const ch = id.charAt(i);
+  if (i === 8 || i === 13 || i === 18 || i === 23) {
+    assert(ch === "-");
+  } else {
+    assert(hexChars.indexOf(ch) >= 0);
+  }
+}
+
+// Two calls do not answer the same value, and the older name gives the same
+// shape, so a program can move between the two without a change.
+const other = crypto.randomUUID();
+assert(other !== id);
+assert(crypto.uuid().length === crypto.randomUUID().length);
+println("crypto.randomUUID ok");

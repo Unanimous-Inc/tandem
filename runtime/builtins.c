@@ -3994,6 +3994,9 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             uint64_t r = tandem_random_below((uint64_t)lo, (uint64_t)hi);
             return from_double((double)r);
         }
+        case M_CRYPTO_RANDOM_UUID:
+            // The reference's name for the same value: a version 4 UUID in the
+            // canonical lower-case form.
         case M_CRYPTO_UUID: {
             char buf[37];
             if (!tandem_uuid_v4(buf))

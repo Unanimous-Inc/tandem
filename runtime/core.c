@@ -2331,7 +2331,8 @@ static const MethodName crypto_methods[] = {
     {"hash", M_CRYPTO_HASH}, {"hmac", M_CRYPTO_HMAC},
     {"pbkdf2", M_CRYPTO_PBKDF2}, {"randomBytes", M_CRYPTO_RANDOM_BYTES},
     {"randomHex", M_CRYPTO_RANDOM_HEX}, {"randomInt", M_CRYPTO_RANDOM_INT},
-    {"uuid", M_CRYPTO_UUID}, {"aesEncrypt", M_CRYPTO_AES_ENCRYPT},
+    {"uuid", M_CRYPTO_UUID}, {"randomUUID", M_CRYPTO_RANDOM_UUID},
+    {"aesEncrypt", M_CRYPTO_AES_ENCRYPT},
     {"aesDecrypt", M_CRYPTO_AES_DECRYPT}, {"equal", M_CRYPTO_EQUAL}, {NULL, 0},
 };
 

@@ -597,7 +597,8 @@
     /* digests and encodings added after it take a block of their own. */ \
     X(M_CRYPTO2_MIN, 1280) \
     X(M_CRYPTO_SHA224, 1280) \
-    X(M_CRYPTO_SHA384, 1281)
+    X(M_CRYPTO_SHA384, 1281) \
+    X(M_CRYPTO_RANDOM_UUID, 1282)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
