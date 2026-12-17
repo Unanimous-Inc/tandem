@@ -1,11 +1,17 @@
 // fs.promises is the same doors under a namespace of their own.
 //
 // Reference code reaches for fs.promises.readFile and friends; each has to
-// answer the promise the direct Async name answers.
+// answer the promise the direct Async name answers. rmdir has no promise form
+// here (it is deprecated in the reference too), so removal goes through rm.
 
 const dir = fs.mkdtemp("/tmp/tandem-host-apr-");
 const p = fs.promises;
 assert(p !== undefined);
+
+const names = Object.keys(p).sort().join(",");
+assert(names === "access,appendFile,chmod,close,copyFile,fsync,fstat,ftruncate,lstat,"
+  + "mkdir,mkdtemp,open,read,readBytes,readFile,readFileBytes,readdir,readlink,realpath,"
+  + "rename,rm,stat,statfs,truncate,unlink,write,writeFile");
 
 const f = dir + "/a.txt";
 await p.writeFile(f, "hello");
@@ -13,12 +19,27 @@ assert((await p.readFile(f)) === "hello");
 await p.appendFile(f, "!");
 assert((await p.readFile(f)) === "hello!");
 assert((await p.stat(f)).size === 6);
+assert((await p.readFileBytes(f)).length === 6);
+
+const fd = await p.open(f, "r");
+assert((await p.read(fd, 5)) === "hello");
+await p.fsync(fd);
+await p.close(fd);
+
+const other = dir + "/b.txt";
+await p.copyFile(f, other);
+assert((await p.readFile(other)).length === 6);
+await p.chmod(other, 0o600);
+assert(((await p.stat(other)).mode % 0o1000) === 0o600);
 
 await p.mkdir(dir + "/d");
-fs.writeFileSync(dir + "/d/x", "x");
+await p.rename(other, dir + "/d/x");
 assert((await p.readdir(dir + "/d")).length === 1);
 await p.unlink(dir + "/d/x");
-await p.rmdir(dir + "/d");
+await p.rm(dir + "/d");
 assert(fs.existsSync(dir + "/d") === false);
+
+await p.rm(dir, { recursive: true, force: true });
+assert(fs.existsSync(dir) === false);
 
 println("fs promises mirror ok");
