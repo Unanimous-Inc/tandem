@@ -740,7 +740,21 @@ receives `{ method, path, query, headers, body, version, alpn }` and returns
 a string (a `200` text body) or an object with `status`, `headers` and
 `body`. `http.urlEncode` and `http.urlDecode` handle query strings. Servers
 bind to `127.0.0.1` by default; pass `"0.0.0.0"` to accept connections from
-the network. A response body of 1 KiB or more is sent gzipped when the request
+the network.
+
+The header and cookie surface is small and complete enough to build a request
+without string handling: `http.header(headers, name)` reads a field by name
+whatever case it was written in, `http.validateHeaderName(name)` and
+`http.validateHeaderValue(name, value)` raise the reference's own message for a
+name or value a message may not carry, and `http.statusText(code)` names the
+reason phrase a status carries (`"Not Found"` for 404, `undefined` for a code
+the table does not have). `http.dateHeader(ms?)` writes a date in the format a
+message uses and `http.parseDateHeader(text)` reads one back to milliseconds
+(NaN when the text is not that form). `http.parseCookie(header)` turns a Cookie
+header into an object of names and values, and `http.parseSetCookie(header)` /
+`http.formatSetCookie(name, value, options?)` are the read and write halves of a
+Set-Cookie line: `{ name, value, path, domain, expires, maxAge, secure,
+httpOnly, sameSite }`, with an attribute the header did not carry left absent. A response body of 1 KiB or more is sent gzipped when the request
 carries `Accept-Encoding: gzip` and the handler did not set `content-encoding`;
 a body that would not shrink is sent as it is.
 
