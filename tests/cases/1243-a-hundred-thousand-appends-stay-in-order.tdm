@@ -1,0 +1,55 @@
+//! timeout: 120
+//! stdout: ^hundred thousand appends ok$
+//
+// The reservation is one number taken once in the loop's preheader, so the
+// failures that would not show up in a hundred-element row are the ones here:
+// a reservation that forgets the capacity the array already has, one that stops
+// growing at the first allocation, and a length that drifts from the slots
+// written. A hundred thousand is several growth steps for an ordinary `push`
+// and one reservation for this path, and the second loop appends onto an array
+// the first has already filled -- so the count it reserves is added to a
+// nonzero length rather than standing in for it.
+const n: number = 100000;
+
+const xs: number[] = [];
+for (let i = 0; i < n; i++) xs.push(i * 2 + 1);
+
+let bad = 0;
+if (xs.length !== n) bad++;
+for (let i = 0; i < n; i++) {
+  if (xs[i] !== i * 2 + 1) bad++;
+}
+
+// Onto the same array again: this reservation starts from len = n.
+for (let i = 0; i < n; i++) xs.push(-i);
+if (xs.length !== 2 * n) bad++;
+if (xs[n - 1] !== (n - 1) * 2 + 1) bad++;
+if (xs[n] !== 0 || xs[2 * n - 1] !== -(n - 1)) bad++;
+
+// `<=` at a hundred thousand: `i <= 99999` runs 100,000 times, so a reservation
+// that counts floor(to - from) instead of one more is a slot short here and
+// nowhere in a row of three.
+const inclusive: number[] = [];
+for (let i = 0; i <= 99999; i++) inclusive.push(i);
+if (inclusive.length !== n) bad++;
+if (inclusive[0] !== 0 || inclusive[n - 1] !== n - 1) bad++;
+
+// Onto an array that was already holding two values, so the first two slots
+// must survive the reservation.
+const ys: number[] = [7, 8];
+for (let i = 0; i < n; i++) ys.push(i % 5);
+if (ys.length !== n + 2) bad++;
+if (ys[0] !== 7 || ys[1] !== 8) bad++;
+for (let i = 0; i < n; i += 977) {
+  if (ys[i + 2] !== i % 5) bad++;
+}
+
+// And the writes are the array's own: mutating one slot is not answered by a
+// stale copy or by a neighbour's block.
+xs[12345] = -1;
+ys[n] = -2;
+for (let k = 0; k < 3; k++) memory.collect();
+if (xs[12345] !== -1 || ys[n] !== -2) bad++;
+
+assert(bad === 0, String(bad) + " wrong");
+println("hundred thousand appends ok");

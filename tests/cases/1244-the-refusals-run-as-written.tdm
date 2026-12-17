@@ -1,0 +1,62 @@
+//! timeout: 180
+//! stdout: ^refusals run as written$
+//
+// Every loop the reservation must refuse still has to produce exactly what the
+// plain loop produces. The refusal is the whole safety argument -- the capacity
+// is reserved once and never revisited, so a loop it accepts has no test left --
+// and a test that only ever sees the accepted case is trusting the reader rather
+// than the code.
+//
+// 1. A trip count too large to be one allocation: the runtime refuses above
+//    16,777,216 slots and answers 0, and the loop then appends 16,777,217 times
+//    through `push`'s own growth. That costs a few hundred megabytes at peak,
+//    which is the price of testing the boundary itself rather than the
+//    arithmetic that decides it.
+// 2. A bound that is a call, and a value that is a call. A call can reach the
+//    array the loop is appending to, so neither loop may take a reservation: if
+//    one had, a nested append would write past the end of the reserved room.
+//
+// The last loop is the opposite side: a value read out of the heap is not a
+// call, so it does take the reservation, and it is checked here so the fast path
+// is exercised by a test with a heap read in it rather than only by arithmetic
+// on the counter.
+
+const huge_n: number = 16777217;
+
+fn bound_of(): number {
+  return 500;
+}
+
+fn triple(i: number): number {
+  return i * 3;
+}
+
+const huge: number[] = [];
+for (let i = 0; i < huge_n; i++) huge.push(i);
+assert(huge.length === 16777217, "length " + String(huge.length));
+assert(huge[0] === 0, "first " + String(huge[0]));
+assert(huge[16777216] === 16777216, "last " + String(huge[16777216]));
+
+const called_bound: number[] = [];
+for (let i = 0; i < bound_of(); i++) called_bound.push(i + 1);
+assert(called_bound.length === 500, "bounded " + String(called_bound.length));
+assert(called_bound[0] === 1 && called_bound[499] === 500, "bounded values");
+
+const named: number = 1000;
+const called_value: number[] = [];
+for (let i = 0; i < named; i++) called_value.push(triple(i));
+assert(called_value.length === named, "called length " + String(called_value.length));
+let bad = 0;
+for (let i = 0; i < named; i++) {
+  if (called_value[i] !== i * 3) bad++;
+}
+
+const src: number[] = [10, 20, 30, 40];
+const from_heap: number[] = [];
+for (let i = 0; i < named; i++) from_heap.push(src[i % 4] + i);
+for (let i = 0; i < named; i++) {
+  if (from_heap[i] !== src[i % 4] + i) bad++;
+}
+
+assert(bad === 0, String(bad) + " wrong");
+println("refusals run as written");
