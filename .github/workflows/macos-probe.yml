@@ -1,6 +1,7 @@
 name: Runner probe
 
-# Throwaway: which hosted runner images does this repository's Actions have.
+# Throwaway: which hosted macOS images this repository's Actions has, and what
+# architecture each one is.
 on:
   push:
     branches: ['probe/**']
@@ -13,11 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04, macos-latest, macos-13, macos-14, windows-latest]
+        runner: [macos-15-intel, macos-13-large, macos-14-large, macos-15, macos-26, macos-26-arm64, macos-13]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - name: Host
-        shell: bash
-        run: |
-          uname -a || ver
+        run: uname -a; sw_vers
