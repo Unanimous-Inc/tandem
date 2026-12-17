@@ -1,0 +1,7 @@
+//! ref: 1131-json-omitted.js
+// Members JSON cannot write, through Tandem and node.
+println("o=" + JSON.stringify({ a: 1, b: undefined, c: 3 }));
+println("arr=" + JSON.stringify([1, undefined, 3]));
+println("one=" + JSON.stringify([undefined]));
+println("top=" + (JSON.stringify(undefined) === undefined));
+println("fn=" + JSON.stringify({ a: 1, f: () => 1 }));

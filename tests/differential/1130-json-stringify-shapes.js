@@ -1,0 +1,10 @@
+console.log("o=" + JSON.stringify({ a: 1, b: [true, null, "x"] }));
+console.log("arr=" + JSON.stringify([1, 2, 3]));
+console.log("emptyArr=" + JSON.stringify([]));
+console.log("emptyObj=" + JSON.stringify({}));
+console.log("str=" + JSON.stringify("s"));
+console.log("num=" + JSON.stringify(1));
+console.log("bool=" + JSON.stringify(true));
+console.log("null=" + JSON.stringify(null));
+console.log("order=" + JSON.stringify({ z: 1, a: 2 }));
+console.log("nest=" + JSON.stringify({ a: { b: { c: 1 } } }));

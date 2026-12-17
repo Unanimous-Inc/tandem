@@ -1,0 +1,12 @@
+//! ref: 1130-json-stringify-shapes.js
+// JSON.stringify's spellings and order, through Tandem and node.
+println("o=" + JSON.stringify({ a: 1, b: [true, null, "x"] }));
+println("arr=" + JSON.stringify([1, 2, 3]));
+println("emptyArr=" + JSON.stringify([]));
+println("emptyObj=" + JSON.stringify({}));
+println("str=" + JSON.stringify("s"));
+println("num=" + JSON.stringify(1));
+println("bool=" + JSON.stringify(true));
+println("null=" + JSON.stringify(null));
+println("order=" + JSON.stringify({ z: 1, a: 2 }));
+println("nest=" + JSON.stringify({ a: { b: { c: 1 } } }));

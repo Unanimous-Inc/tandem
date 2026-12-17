@@ -1,0 +1,19 @@
+// A value JSON has no form for is skipped in an object and null in an array.
+//
+// The difference is deliberate in the reference: skipping a field is harmless,
+// but a hole in an array would change its length, so an array slot becomes
+// null. Expected values are node's.
+
+const o = { a: 1, b: undefined, c: 3 };
+assert(JSON.stringify(o) === '{"a":1,"c":3}');
+
+assert(JSON.stringify([1, undefined, 3]) === "[1,null,3]");
+assert(JSON.stringify([undefined]) === "[null]");
+
+// ---- the top level has no document to write ----
+assert(JSON.stringify(undefined) === undefined);
+
+// ---- a function is not a value either ----
+assert(JSON.stringify({ a: 1, f: () => 1 }) === '{"a":1}');
+
+println("json omitted members ok");

@@ -1,0 +1,22 @@
+// JSON.stringify writes the field order it was given and the JSON spellings.
+//
+// Objects keep insertion order, arrays keep their order, and the scalars are
+// spelled the way JSON spells them. Expected values are node's.
+
+assert(JSON.stringify({ a: 1, b: [true, null, "x"] }) === '{"a":1,"b":[true,null,"x"]}');
+assert(JSON.stringify([1, 2, 3]) === "[1,2,3]");
+assert(JSON.stringify([]) === "[]");
+assert(JSON.stringify({}) === "{}");
+assert(JSON.stringify("s") === '"s"');
+assert(JSON.stringify(1) === "1");
+assert(JSON.stringify(true) === "true");
+assert(JSON.stringify(null) === "null");
+
+// ---- field order is the write order, not a sort ----
+assert(JSON.stringify({ z: 1, a: 2 }) === '{"z":1,"a":2}');
+
+// ---- nesting is written depth first ----
+assert(JSON.stringify({ a: { b: { c: 1 } } }) === '{"a":{"b":{"c":1}}}');
+assert(JSON.stringify([[1], [2]]) === "[[1],[2]]");
+
+println("json stringify shapes ok");
