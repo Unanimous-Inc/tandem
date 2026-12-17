@@ -45,6 +45,7 @@ Changes that landed with a number behind them, so the register says what each on
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
 
+ HEAD
 - **A truthiness test on an untyped value is decided inline** — the next tag.
   `to_cond` sent every condition whose type it did not know — `if
   (map.has(k))`, a flag handed back by a closure — through `tandem_truthy`.
@@ -78,6 +79,23 @@ first appears in; the release note follows the tag.
   (**-249.0M, -8.8%**, 2.05x of C down to 1.87x). `collection` (four member
   calls in the whole program), `string-parts` and `levenshtein-matrix` 2048 move
   by under 0.001%. Case 1262.
+- **An ASCII character read, written inline** — the next tag. `s.charCodeAt(i)`
+  called into the string family and dispatched through its switch. On a string
+  whose ASCII flag is set the whole read is a pointer test, a `T_STR` test, the
+  ASCII flag, `-1 < i < len` on the doubles and a byte load, with the call kept
+  as the arm every other shape takes: a receiver that is not a string, a string
+  that is not ASCII (a code-point index is not a byte offset there), and an index
+  that is negative, fractional, infinite, NaN or not a number. The pointer test
+  comes before the header is read, because a string-typed expression can hold a
+  tagged immediate. **Measured** with `icount`, three reps each, load 11.2 to 12.6
+  (retired instructions do not move with it, and a loop-only control read the
+  same on both builds to within 0.05%): a loop that accumulates one read per
+  character 51.7 -> 46.7 instructions per character, of which the read itself is
+  30.0 -> 25.0; and a hash loop that reads one character per iteration, the shape
+  the phase split was taken on, 92.4 -> 54.4 (**-37.9 per character, -41.1%**).
+  The second drop is larger than the first because a call also spills the loop's
+  own state and blocks the optimiser around it, so what a call costs depends on
+  the loop that holds it. Cases 1280 and 1281.
 - **A string a loop subscripts carries its header once** — 4.11.0. The DP cell of
   an edit distance is `a[i - 1] === b[j - 1]`, and every element paid four header
   loads and two flag tests that cannot change inside the loop, because a string is
