@@ -275,6 +275,7 @@ typedef struct {
     double cp_cursor_index; // its code-point index
     int ngroups;
     bool global, ignore_case, multiline, dotall, sticky, unicode, has_indices;
+    bool unicode_sets; // the `v` flag: code-point matching, set notation not yet
 } Regex;
 
 // The string flags, STR_OWNED and STR_ASCII, live in runtime/layout.h with the

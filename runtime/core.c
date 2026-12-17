@@ -2821,6 +2821,8 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
             if (strcmp(name, "unicode") == 0) return r->unicode ? V_TRUE : V_FALSE;
             if (strcmp(name, "hasIndices") == 0)
                 return r->has_indices ? V_TRUE : V_FALSE;
+            if (strcmp(name, "unicodeSets") == 0)
+                return r->unicode_sets ? V_TRUE : V_FALSE;
         }
     }
     int id = tandem_method_id(obj, name);

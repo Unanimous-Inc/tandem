@@ -1521,7 +1521,8 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
     m.icase = re->ignore_case;
     m.dotall = re->dotall;
     m.multiline = re->multiline;
-    m.unicode = re->unicode;
+    // `v` is `u` for matching: code points, not bytes.
+    m.unicode = re->unicode || re->unicode_sets;
 
     bool found = false;
     for (size_t at = start; at <= len; at++) {
@@ -1547,7 +1548,7 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
 // ---- the object ----------------------------------------------------------
 
 static bool flags_parse(Value flags, bool *d, bool *g, bool *i, bool *m, bool *s,
-                        bool *y, bool *u) {
+                        bool *y, bool *u, bool *v) {
     Str *f = as_str(flags);
     bool seen[128] = {false};
     for (uint32_t k = 0; k < f->len; k++) {
@@ -1562,6 +1563,7 @@ static bool flags_parse(Value flags, bool *d, bool *g, bool *i, bool *m, bool *s
             case 's': *s = true; break;
             case 'y': *y = true; break;
             case 'u': *u = true; break;
+            case 'v': *v = true; break;
             default: return false;
         }
     }
@@ -1595,8 +1597,12 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
                      line, col);
 
     bool d = false, g = false, i = false, m = false, s = false, y = false;
-    bool u = false;
-    if (!flags_parse(flags, &d, &g, &i, &m, &s, &y, &u))
+    bool u = false, v = false;
+    if (!flags_parse(flags, &d, &g, &i, &m, &s, &y, &u, &v))
+        tandem_panic("Syntax error: invalid regular expression flags", line, col);
+    // `v` is `u` with set notation: the two cannot be asked for together, and
+    // JavaScript reports the code-point matching under `v` only as `unicodeSets`.
+    if (u && v)
         tandem_panic("Syntax error: invalid regular expression flags", line, col);
 
     Regex *re = (Regex *)tandem_alloc(sizeof(Regex));
@@ -1613,6 +1619,7 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
     if (m) canonical[nc++] = 'm';
     if (s) canonical[nc++] = 's';
     if (u) canonical[nc++] = 'u';
+    if (v) canonical[nc++] = 'v';
     if (y) canonical[nc++] = 'y';
     re->flags = tandem_str_new(canonical, (size_t)nc);
     re->has_indices = d;
@@ -1622,6 +1629,7 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
     re->dotall = s;
     re->sticky = y;
     re->unicode = u;
+    re->unicode_sets = v;
 
     RNode *root = NULL;
     int ngroups = 0;
