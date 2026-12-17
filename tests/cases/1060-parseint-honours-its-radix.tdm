@@ -1,0 +1,33 @@
+// parseInt's radix decides what a digit means, so the same text is three
+// different numbers; a radix of sixteen accepts the 0x prefix, a digit the
+// radix cannot hold stops the read there, and nothing usable is NaN.
+assert(parseInt("11", 2) === 3);
+assert(parseInt("11", 8) === 9);
+assert(parseInt("11", 10) === 11);
+assert(parseInt("11", 16) === 17);
+assert(parseInt("z", 36) === 35);
+assert(parseInt("0x1f", 16) === 31);
+assert(parseInt("0x1f") === 31);
+assert(parseInt("ff", 16) === 255);
+assert(parseInt("-ff", 16) === -255);
+assert(parseInt("  -42") === -42);
+assert(parseInt("+7") === 7);
+assert(parseInt("12abc") === 12);
+assert(parseInt("1.9") === 1);
+assert(parseInt("abc") !== parseInt("abc"));
+
+// parseFloat reads the longest numeric prefix, exponent and all, and never
+// throws.
+assert(parseFloat("1.5e3") === 1500);
+assert(parseFloat(".5") === 0.5);
+assert(parseFloat("1e-3") === 0.001);
+assert(parseFloat("  -2.5abc") === -2.5);
+assert(parseFloat("1e") === 1);
+assert(parseFloat("abc") !== parseFloat("abc"));
+
+// The two are not the same function: parseInt stops at the point, parseFloat
+// keeps it.
+assert(parseInt("2.7") === 2);
+assert(parseFloat("2.7") === 2.7);
+
+println("parseInt radix ok");
