@@ -123,6 +123,11 @@ typedef struct {
         char *data;  // Value *
     } headers[4];
     int nheaders;
+    // Loop counters this nest has proved hold a whole number on every
+    // iteration: they start at a whole value and only ever step by one more.
+    // An index built from one needs no integrality test. See whole_var_push.
+    Sym *wholes[8];
+    int nwholes;
 } FnEmitter;
 
 typedef struct {
@@ -509,6 +514,8 @@ static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
 static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop);
 static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body);
 static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags);
+static void whole_var_push(FnEmitter *f, Node *loop);
+static bool index_is_whole(FnEmitter *f, Node *e);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
 static char *emit_cond(IRGen *g, FnEmitter *f, Node *e);
@@ -1843,6 +1850,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *body = label(f, "body");
             char *exit = label(f, "exit");
             int headers_before = f->nheaders;
+            int wholes_before = f->nwholes;
             hoist_array_headers(g, f, st->as.whileLoop.body);
             br(f, loop);
             label_line(f, loop);
@@ -1855,6 +1863,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             br(f, loop);
             label_line(f, exit);
             f->nheaders = headers_before;
+            f->nwholes = wholes_before;
             return;
         }
         case N_DO_WHILE: {
@@ -1862,6 +1871,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *test = label(f, "dotest");
             char *exit = label(f, "doexit");
             int headers_before = f->nheaders;
+            int wholes_before = f->nwholes;
             hoist_array_headers(g, f, st->as.doWhile.body);
             br(f, body);
             label_line(f, body);
@@ -1874,6 +1884,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             cond_br(f, cond, body, exit);
             label_line(f, exit);
             f->nheaders = headers_before;
+            f->nwholes = wholes_before;
             return;
         }
         case N_FOR: {
@@ -1891,7 +1902,9 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                 emit_stmt(g, f, init);
             }
             int headers_before = f->nheaders;
+            int wholes_before = f->nwholes;
             hoist_array_headers(g, f, st->as.forLoop.body);
+            whole_var_push(f, st);
             br(f, cond);
             label_line(f, cond);
             if (st->as.forLoop.cond) {
@@ -1919,6 +1932,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             br(f, cond);
             label_line(f, exit);
             f->nheaders = headers_before;
+            f->nwholes = wholes_before;
             return;
         }
         case N_FOR_OF:
@@ -3081,6 +3095,83 @@ static bool hoisted_header(FnEmitter *f, Node *e, char **len, char **len_d,
 }
 
 
+// ---- whole-number induction variables ------------------------------------
+//
+// A subscript into a number array is tested twice: once on the doubles, because
+// converting a value outside the integer range is poison, and once on the
+// converted integer, because a fractional index would read its neighbour's
+// slot. A loop counter that started at a whole number and has only ever been
+// stepped by a whole one cannot be fractional, so the second test is dead
+// weight in the loop that reads a matrix hardest: three instructions and a
+// branch per access.
+
+// Whether `e` is one of the loop counters this nest proved whole, or such a
+// counter plus or minus a whole literal.
+static bool index_is_whole(FnEmitter *f, Node *e) {
+    if (!e) return false;
+    if (e->kind == N_NAME) {
+        Sym *sym = e->as.name.sym;
+        for (int i = f->nwholes - 1; i >= 0; i--)
+            if (f->wholes[i] == sym) return true;
+        return false;
+    }
+    if (e->kind == N_BINARY &&
+        (e->as.binary.op == OP_ADD || e->as.binary.op == OP_SUB)) {
+        Node *left = e->as.binary.left;
+        Node *right = e->as.binary.right;
+        if (!right || right->kind != N_NUM) return false;
+        double v = right->as.num.value;
+        if (v != (double)(long long)v) return false;
+        return index_is_whole(f, left);
+    }
+    return false;
+}
+
+// `for (let i = <whole>; ...; i++)` whose body never assigns `i` holds a whole
+// number throughout. `<whole>` is a literal, or another counter this nest has
+// already proved plus or minus a literal -- `for (let j = i + 1; ...)`.
+static void whole_var_push(FnEmitter *f, Node *loop) {
+    if (f->nwholes == (int)(sizeof f->wholes / sizeof f->wholes[0])) return;
+    Node *init = loop->as.forLoop.init;
+    Node *update = loop->as.forLoop.update;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
+    Sym *sym = init->as.decl.sym;
+    // A counter in a heap cell can be written by a closure this scan cannot see.
+    if (sym->captured || sym->needsGlobal) return;
+    Node *start = init->as.decl.init;
+    if (!start) return;
+    bool whole_start;
+    if (start->kind == N_NUM) {
+        whole_start = start->as.num.value == (double)(long long)start->as.num.value;
+    } else {
+        whole_start = index_is_whole(f, start);
+    }
+    if (!whole_start) return;
+    // `i++` or `i += <whole literal>`; `++i` too.
+    bool steps = false;
+    if (update && update->kind == N_POSTFIX && update->as.postfix.op == OP_INC &&
+        update->as.postfix.arg && update->as.postfix.arg->kind == N_NAME &&
+        update->as.postfix.arg->as.name.sym == sym)
+        steps = true;
+    if (!steps && update && update->kind == N_UNARY &&
+        (update->as.unary.op == OP_INC || update->as.unary.op == OP_DEC) &&
+        update->as.unary.arg && update->as.unary.arg->kind == N_NAME &&
+        update->as.unary.arg->as.name.sym == sym)
+        steps = true;
+    if (!steps && update && update->kind == N_ASSIGN && update->as.assign.compound &&
+        update->as.assign.target && update->as.assign.target->kind == N_NAME &&
+        update->as.assign.target->as.name.sym == sym && update->as.assign.value &&
+        update->as.assign.value->kind == N_NUM) {
+        double v = update->as.assign.value->as.num.value;
+        steps = v == (double)(long long)v;
+    }
+    if (!steps) return;
+    unsigned flags = 0;
+    scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
+    if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return;
+    f->wholes[f->nwholes++] = sym;
+}
+
 static bool is_pure_math_call(Node *n) {
     if (!n || n->kind != N_CALL) return false;
     Node *callee = n->as.call.callee;
@@ -3680,12 +3771,21 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *inside = label(f, "inboundsload");
     char *outside = label(f, "outofbounds");
     char *cont = label(f, "inboundscont");
-    cond_br(f, in_domain, whole, outside);
-    label_line(f, whole);
-    emit(f, "%s = fptosi double %s to i64", i, index);
-    emit(f, "%s = sitofp i64 %s to double", as_double, i);
-    emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
-    cond_br(f, exact, inside, outside);
+    if (index_is_whole(f, e->as.index.index)) {
+        // A whole index is exact, so the conversion cannot round and there is
+        // nothing for the second test to catch.
+        cond_br(f, in_domain, whole, outside);
+        label_line(f, whole);
+        emit(f, "%s = fptosi double %s to i64", i, index);
+        br(f, inside);
+    } else {
+        cond_br(f, in_domain, whole, outside);
+        label_line(f, whole);
+        emit(f, "%s = fptosi double %s to i64", i, index);
+        emit(f, "%s = sitofp i64 %s to double", as_double, i);
+        emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
+        cond_br(f, exact, inside, outside);
+    }
     label_line(f, inside);
     char *slot = tmp(f);
     emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
@@ -3751,11 +3851,15 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
     label_line(f, whole);
     char *i = tmp(f);
     emit(f, "%s = fptosi double %s to i64", i, index);
-    char *as_double = tmp(f);
-    emit(f, "%s = sitofp i64 %s to double", as_double, i);
-    char *exact = tmp(f);
-    emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
-    cond_br(f, exact, inside, slow);
+    if (index_is_whole(f, target->as.index.index)) {
+        br(f, inside);
+    } else {
+        char *as_double = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", as_double, i);
+        char *exact = tmp(f);
+        emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
+        cond_br(f, exact, inside, slow);
+    }
 
     label_line(f, inside);
     if (!hoisted) {
