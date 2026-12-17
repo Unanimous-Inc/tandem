@@ -1,7 +1,7 @@
 name: Runner probe
 
-# Throwaway: which hosted macOS images this repository's Actions has, and what
-# architecture each one is.
+# Throwaway: does this tree build and run on macOS at all, and if not, at which
+# step. Deleted before the release workflow lands.
 on:
   push:
     branches: ['probe/**']
@@ -14,9 +14,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15-intel, macos-13-large, macos-14-large, macos-15, macos-26, macos-26-arm64, macos-13]
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
+      - name: Checkout (actions/checkout v7.0.1)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Host
-        run: uname -a; sw_vers
+        run: |
+          uname -a
+          sw_vers
+          cc --version | head -2
+          make --version | head -1
+
+      - name: Build
+        run: make -j2
+
+      - name: Version
+        run: ./bin/tandem --version || echo "exit=$?"
+
+      - name: Run a program
+        run: ./bin/tandem run examples/01-hello.tdm
