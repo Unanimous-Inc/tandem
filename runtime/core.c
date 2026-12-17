@@ -301,12 +301,12 @@ static void mark_raw(uintptr_t p) {
 // change what is marked, because `block_of` resolves nothing outside that span
 // either, and the span itself is stable, because a chunk is never freed.
 static void mark_word(uintptr_t w) {
-    if ((w >> 48) == 0x7FFA) {
-        uintptr_t p = w & MASK48;
-        if (p - arena_low < arena_span) mark_raw(p);
-    } else if (w - arena_low < arena_span) {
+    if (w - arena_low < arena_span) {
         mark_raw(w);
+        return;
     }
+    uintptr_t p = w & MASK48;
+    if (p != w && p - arena_low < arena_span) mark_raw(p);
 }
 
 void tandem_gc_mark(Value v) {
