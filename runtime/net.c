@@ -1840,6 +1840,31 @@ static void check_header_name(Str *name) {
     }
 }
 
+// A header value carries field-content: HTAB, visible ASCII and opaque bytes
+// above 0x7f, and no CR, LF, NUL or other control character. A number is a
+// value the reference accepts too, and anything else it refuses as a value.
+static void check_header_value(Str *name, Value value) {
+    if (is_num(value)) return;
+    if (!is_str(value)) {
+        char msg[512];
+        snprintf(msg, sizeof msg, "TypeError: Invalid value for header \"%s\"",
+                 name->data);
+        tandem_throw(tandem_error_new(msg));
+        return;
+    }
+    Str *s = as_str(value);
+    for (size_t i = 0; i < s->len; i++) {
+        unsigned char c = (unsigned char)s->data[i];
+        if (c == '\t' || (c >= 0x20 && c != 0x7f)) continue;
+        char msg[512];
+        snprintf(msg, sizeof msg,
+                 "TypeError: Invalid character in header content [\"%s\"]",
+                 name->data);
+        tandem_throw(tandem_error_new(msg));
+        return;
+    }
+}
+
 // ---- HTTP messages ------------------------------------------------------
 
 static bool header_has(Value headers, const char *name) {
@@ -4608,6 +4633,11 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
         }
         case M_HTTP_VALIDATE_HEADER_NAME: {
             check_header_name(str_arg(a0));
+            return V_UNDEF;
+        }
+        case M_HTTP_VALIDATE_HEADER_VALUE: {
+            Str *name = str_arg(a0);
+            check_header_value(name, a1);
             return V_UNDEF;
         }
         case M_HTTP_STATUS_TEXT: {

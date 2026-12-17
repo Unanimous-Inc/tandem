@@ -1,0 +1,34 @@
+// http.validateHeaderValue accepts field-content and raises on a control
+// character, naming the header in the message.
+
+http.validateHeaderValue("content-type", "text/plain");
+http.validateHeaderValue("x-empty", "");
+http.validateHeaderValue("x-tab", "a\tb");       // a tab is field-content
+http.validateHeaderValue("x-space", "a b");
+http.validateHeaderValue("x-latin1", "aéb");      // bytes above 0x7f are opaque
+http.validateHeaderValue("x-number", 42);         // the reference takes a number
+
+// CR, LF and NUL would end the header or the message, and 0x7f is not a
+// character a header may carry either.
+const bad = ["a\nb", "a\rb", "a" + String.fromCharCode(0) + "b", "a" + String.fromCharCode(127) + "b"];
+for (let i = 0; i < bad.length; i += 1) {
+  let message = "";
+  try {
+    http.validateHeaderValue("x-bad", bad[i]);
+  } catch (e) {
+    message = e.message;
+  }
+  assert(message === "TypeError: Invalid character in header content [\"x-bad\"]");
+}
+
+// A value the reference refuses as a value names the header in a different
+// message, so a caller can tell the two failures apart.
+let wrongType = "";
+try {
+  http.validateHeaderValue("x-boolean", true);
+} catch (e) {
+  wrongType = e.message;
+}
+assert(wrongType === "TypeError: Invalid value for header \"x-boolean\"");
+
+println("http.validateHeaderValue ok");
