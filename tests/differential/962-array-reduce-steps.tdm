@@ -1,0 +1,13 @@
+//! ref: 962-array-reduce-steps.js
+// reduce and reduceRight over both runtimes: the initial value decides whether
+// the first element is a seed or the first accumulator, and the direction
+// decides the order the fold sees.
+println("sum=" + [1, 2, 3, 4].reduce((a, b) => a + b));
+println("init=" + [1, 2, 3].reduce((a, b) => a + b, 10));
+const none: number[] = [];
+println("empty-init=" + none.reduce((a, b) => a + b, 7));
+println("single=" + [5].reduce((a, b) => a + b));
+println("acc-type=" + [1, 2, 3].reduce((a, v) => a + String(v), ""));
+println("right=" + ["a", "b", "c"].reduceRight((a, b) => a + b));
+println("right-init=" + [1, 2, 3].reduceRight((a, b) => a - b, 0));
+println("right-single=" + [9].reduceRight((a, b) => a - b));
