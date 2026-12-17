@@ -80,6 +80,7 @@ typedef struct {
     char *names[MAX_GROUPS];
     int name_group[MAX_GROUPS];
     int nnames;
+    bool usets; // the `v` flag: set notation is refused until it is implemented
 } RParse;
 
 static RNode *rnode_new(RKind kind) {
@@ -185,6 +186,22 @@ static RNode *class_node(const unsigned char *set, bool neg) {
 }
 
 // Maps a \p{...} name (including common aliases) to its generated table.
+// The seven Unicode properties whose members are strings rather than single code
+// points. They are the whole reason a `v` class needs members that are
+// sequences, so until that lands each of them is refused by name rather than
+// reported as an unknown property.
+static bool is_string_property(const char *name, size_t len) {
+    static const char *const names[] = {
+        "Basic_Emoji",                 "Emoji_Keycap_Sequence",
+        "RGI_Emoji_Modifier_Sequence", "RGI_Emoji_Flag_Sequence",
+        "RGI_Emoji_Tag_Sequence",      "RGI_Emoji_ZWJ_Sequence",
+        "RGI_Emoji",
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (strlen(names[i]) == len && !strncmp(names[i], name, len)) return true;
+    return false;
+}
+
 static bool prop_lookup(const char *name, size_t len, const uint32_t (**ranges)[2],
                         int *count) {
     static const struct {
@@ -268,6 +285,11 @@ static RNode *parse_escape(RParse *rp, bool in_class, int *lit, bool *is_lit) {
     *is_lit = false;
     unsigned char set[32];
     memset(set, 0, sizeof set);
+    if (c == 'q' && rp->usets) {
+        parse_error(rp, "a `\\q{...}` string member is not supported under the "
+                        "`v` flag yet");
+        return NULL;
+    }
     switch (c) {
         case 'd':
             for (int i = '0'; i <= '9'; i++) set_bit(set, i);
@@ -411,6 +433,11 @@ static RNode *parse_escape(RParse *rp, bool in_class, int *lit, bool *is_lit) {
             rp->p++;
             const uint32_t (*ranges)[2] = NULL;
             int count = 0;
+            if (rp->usets && is_string_property(start, n)) {
+                parse_error(rp, "a property of strings is not supported under the "
+                                "`v` flag yet");
+                return NULL;
+            }
             if (!prop_lookup(start, n, &ranges, &count)) {
                 parse_error(rp, "unknown Unicode property");
                 return NULL;
@@ -548,6 +575,11 @@ static RNode *parse_class(RParse *rp) {
         neg = true;
         rp->p++;
     }
+    if (rp->usets && *rp->p == '[') {
+        parse_error(rp, "set notation inside a character class is not supported "
+                        "under the `v` flag yet");
+        return NULL;
+    }
     bool first = true;
     if (*rp->p == ']') { // `[]` matches nothing, `[^]` matches anything
         rp->p++;
@@ -555,6 +587,21 @@ static RNode *parse_class(RParse *rp) {
     }
     while (*rp->p && (*rp->p != ']' || first)) {
         first = false;
+        if (rp->usets && rp->p[0] == '[') {
+            parse_error(rp, "set notation inside a character class is not supported "
+                            "under the `v` flag yet");
+            return NULL;
+        }
+        if (rp->usets && rp->p[0] == '&' && rp->p[1] == '&') {
+            parse_error(rp, "`&&` inside a character class is not supported under "
+                            "the `v` flag yet");
+            return NULL;
+        }
+        if (rp->usets && rp->p[0] == '-' && rp->p[1] == '-') {
+            parse_error(rp, "`--` inside a character class is not supported under "
+                            "the `v` flag yet");
+            return NULL;
+        }
         int lo = 0;
         bool has_lo = false, lo_cp = false;
         RProp prop;
@@ -1474,12 +1521,15 @@ static void free_names(RParse *rp) {
 // capture number (undefined when the pattern names no capture); the caller
 // keeps it on the object, and a search that only needs the tree passes NULL.
 static bool regex_parse(const Regex *re, RNode **root, int *ngroups,
-                        Value *names) {
+                        Value *names, const char **why) {
     const char *src = as_str(re->source)->data;
-    RParse rp = {src, src, strlen(src), re->ignore_case, 0, NULL, {NULL}, {0}, 0};
+    RParse rp = {src, src, strlen(src), re->ignore_case, 0, NULL, {NULL}, {0}, 0,
+                 re->unicode_sets};
+    if (why) *why = NULL;
     if (!parse_alt(&rp, root)) {
         rnode_free(*root);
         *root = NULL;
+        if (why) *why = rp.err;
         free_names(&rp);
         return false;
     }
@@ -1487,6 +1537,7 @@ static bool regex_parse(const Regex *re, RNode **root, int *ngroups,
     if (rp.err || *rp.p != 0) {
         rnode_free(*root);
         *root = NULL;
+        if (why) *why = rp.err;
         free_names(&rp);
         return false;
     }
@@ -1510,7 +1561,7 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
                       bool anchored, Run *run) {
     RNode *root = NULL;
     int ngroups = 0;
-    if (!regex_parse(re, &root, &ngroups, NULL)) return false;
+    if (!regex_parse(re, &root, &ngroups, NULL, NULL)) return false;
     if (start > len) start = len;
 
     Match m;
@@ -1601,7 +1652,7 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
     if (!flags_parse(flags, &d, &g, &i, &m, &s, &y, &u, &v))
         tandem_panic("Syntax error: invalid regular expression flags", line, col);
     // `v` is `u` with set notation: the two cannot be asked for together, and
-    // JavaScript reports the code-point matching under `v` only as `unicodeSets`.
+    // JavaScript reports the code-point one under `v` only.
     if (u && v)
         tandem_panic("Syntax error: invalid regular expression flags", line, col);
 
@@ -1633,10 +1684,16 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
 
     RNode *root = NULL;
     int ngroups = 0;
-    if (!regex_parse(re, &root, &ngroups, &re->names)) {
+    const char *why = NULL;
+    if (!regex_parse(re, &root, &ngroups, &re->names, &why)) {
         char buf[512];
-        snprintf(buf, sizeof buf, "Syntax error: invalid regular expression /%s/",
-                 as_str(pattern)->data);
+        // A parse that knows why says so; a refusal that does not names the
+        // pattern, which is all the older diagnostics ever did.
+        if (why)
+            snprintf(buf, sizeof buf, "Syntax error: %s", why);
+        else
+            snprintf(buf, sizeof buf, "Syntax error: invalid regular expression /%s/",
+                     as_str(pattern)->data);
         tandem_panic(buf, line, col);
     }
     rnode_free(root);
