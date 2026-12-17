@@ -121,8 +121,19 @@ typedef struct {
         char *len;   // i32
         char *len_d; // the same length as a double
         char *data;  // Value *
+        long minoff; // lowest subscript offset from the loop counter
+        long maxoff; // highest
+        bool shaped; // every subscript of it in the body is `counter + offset`
     } headers[4];
     int nheaders;
+    // Arrays whose every subscript this loop proved in range outside the body,
+    // so the body reads them unchecked. See loop_guard.
+    Sym *unchecked[4];
+    int nunchecked;
+    // Non-zero while emitting the fast copy of a versioned loop, which is the
+    // only place a guard is allowed to be hoisted from: versioning a loop
+    // inside a versioned loop would double the body again for no gain.
+    int versionDepth;
     // Loop counters this nest has proved hold a whole number on every
     // iteration: they start at a whole value and only ever step by one more.
     // An index built from one needs no integrality test. See whole_var_push.
@@ -512,9 +523,13 @@ static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
 // Defined with the index analysis below; the loop emitter needs it.
 static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop);
-static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body);
+static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var);
+static bool array_unchecked(FnEmitter *f, Sym *sym);
 static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags);
 static void whole_var_push(FnEmitter *f, Node *loop);
+static bool index_offset(Node *index, Sym *var, long *off);
+static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from);
+static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym, char *exit);
 static bool index_is_whole(FnEmitter *f, Node *e);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
@@ -1851,7 +1866,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *exit = label(f, "exit");
             int headers_before = f->nheaders;
             int wholes_before = f->nwholes;
-            hoist_array_headers(g, f, st->as.whileLoop.body);
+            hoist_array_headers(g, f, st->as.whileLoop.body, NULL);
             br(f, loop);
             label_line(f, loop);
             char *cond = emit_cond(g, f, st->as.whileLoop.cond);
@@ -1872,7 +1887,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *exit = label(f, "doexit");
             int headers_before = f->nheaders;
             int wholes_before = f->nwholes;
-            hoist_array_headers(g, f, st->as.doWhile.body);
+            hoist_array_headers(g, f, st->as.doWhile.body, NULL);
             br(f, body);
             label_line(f, body);
             push_loop(f, exit, test);
@@ -1888,9 +1903,6 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             return;
         }
         case N_FOR: {
-            char *cond = label(f, "forcond");
-            char *body = label(f, "forbody");
-            char *step = label(f, "forstep");
             char *exit = label(f, "forexit");
             Sym *loop_sym = NULL;
             if (st->as.forLoop.init) {
@@ -1903,36 +1915,32 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             }
             int headers_before = f->nheaders;
             int wholes_before = f->nwholes;
-            hoist_array_headers(g, f, st->as.forLoop.body);
+            int unchecked_before = f->nunchecked;
+            hoist_array_headers(g, f, st->as.forLoop.body, loop_sym);
             whole_var_push(f, st);
-            br(f, cond);
-            label_line(f, cond);
-            if (st->as.forLoop.cond) {
-                char *c = emit_cond(g, f, st->as.forLoop.cond);
-                cond_br(f, c, body, exit);
-            } else {
-                br(f, body);
+            // One test of the whole loop's range in place of one per element,
+            // with the untested body behind it and the original body on the
+            // other branch. See loop_guard.
+            char *guard = f->versionDepth ? NULL : loop_guard(g, f, st, headers_before);
+            char *fast = guard ? label(f, "forfast") : NULL;
+            char *slow = guard ? label(f, "forslow") : NULL;
+            if (guard) cond_br(f, guard, fast, slow);
+            int guarded = f->nunchecked;
+            if (guard) {
+                label_line(f, fast);
+                f->versionDepth++;
             }
-            label_line(f, body);
-            push_loop(f, exit, step);
-            int facts_before = f->nfacts;
-            index_fact_push(g, f, st);
-            emit_stmt(g, f, st->as.forLoop.body);
-            f->nfacts = facts_before;
-            pop_loop(f);
-            br(f, step);
-            label_line(f, step);
-            // A fresh binding for the update, so closures created in the body
-            // keep the value their iteration started with.
-            if (loop_sym && loop_sym->captured) {
-                Val current = read_sym(g, f, loop_sym);
-                new_cell(g, f, loop_sym, current);
+            emit_for_body(g, f, st, loop_sym, exit);
+            f->nunchecked = unchecked_before;
+            if (guard) {
+                f->versionDepth--;
+                label_line(f, slow);
+                emit_for_body(g, f, st, loop_sym, exit);
             }
-            if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
-            br(f, cond);
             label_line(f, exit);
             f->nheaders = headers_before;
             f->nwholes = wholes_before;
+            (void)guarded;
             return;
         }
         case N_FOR_OF:
@@ -2366,6 +2374,41 @@ static bool stmt_cannot_panic(Node *st) {
         default:
             return false;
     }
+}
+
+// The condition, body and step of a `for (let ...)`. Split out of the emitter
+// so a loop whose range guard was hoisted can carry the same code twice: once
+// with the body's subscripts unchecked and once exactly as written.
+static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
+                          char *exit) {
+    char *cond = label(f, "forcond");
+    char *body = label(f, "forbody");
+    char *step = label(f, "forstep");
+    br(f, cond);
+    label_line(f, cond);
+    if (st->as.forLoop.cond) {
+        char *c = emit_cond(g, f, st->as.forLoop.cond);
+        cond_br(f, c, body, exit);
+    } else {
+        br(f, body);
+    }
+    label_line(f, body);
+    push_loop(f, exit, step);
+    int facts_before = f->nfacts;
+    index_fact_push(g, f, st);
+    emit_stmt(g, f, st->as.forLoop.body);
+    f->nfacts = facts_before;
+    pop_loop(f);
+    br(f, step);
+    label_line(f, step);
+    // A fresh binding for the update, so closures created in the body keep the
+    // value their iteration started with.
+    if (loop_sym && loop_sym->captured) {
+        Val current = read_sym(g, f, loop_sym);
+        new_cell(g, f, loop_sym, current);
+    }
+    if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
+    br(f, cond);
 }
 
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
@@ -2899,133 +2942,158 @@ enum {
 // The arrays a loop body subscripts. Missing one costs the hoist and nothing
 // else: whether a found array can change is decided by scan_fact, which visits
 // every node.
-static void collect_indexed(Node *n, Sym **out, int *count, int cap, Sym **decl,
-                            int *ndecl) {
+// One array a loop body subscripts, and the range of offsets it is subscripted
+// at when the index is that loop's counter.
+typedef struct {
+    Sym *sym;
+    long minoff;
+    long maxoff;
+    bool shaped; // every subscript of it in the body is `counter + offset`
+} ArrUse;
+
+static void collect_indexed(Node *n, ArrUse *out, int *count, int cap, Sym **decl,
+                            int *ndecl, Sym *var) {
     if (!n) return;
     switch (n->kind) {
         case N_INDEX: {
             Node *obj = n->as.index.object;
             if (obj && obj->kind == N_NAME && obj->as.name.sym &&
                 obj->as.name.sym->ty && obj->as.name.sym->ty->k == TY_ARRAY) {
-                bool seen = false;
+                Sym *sym = obj->as.name.sym;
+                int at = -1;
                 for (int i = 0; i < *count; i++)
-                    if (out[i] == obj->as.name.sym) seen = true;
-                if (!seen && *count < cap) out[(*count)++] = obj->as.name.sym;
+                    if (out[i].sym == sym) at = i;
+                if (at < 0 && *count < cap) {
+                    at = (*count)++;
+                    out[at].sym = sym;
+                    out[at].minoff = 0;
+                    out[at].maxoff = 0;
+                    out[at].shaped = true;
+                }
+                if (at >= 0) {
+                    long off = 0;
+                    if (var && index_offset(n->as.index.index, var, &off)) {
+                        if (off < out[at].minoff) out[at].minoff = off;
+                        if (off > out[at].maxoff) out[at].maxoff = off;
+                    } else {
+                        out[at].shaped = false;
+                    }
+                }
             }
-            collect_indexed(obj, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.index.index, out, count, cap, decl, ndecl);
+            collect_indexed(obj, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.index.index, out, count, cap, decl, ndecl, var);
             break;
         }
         case N_BLOCK:
         case N_ARRAY:
             for (int i = 0; i < n->as.block.items.len; i++)
-                collect_indexed(n->as.block.items.data[i], out, count, cap, decl, ndecl);
+                collect_indexed(n->as.block.items.data[i], out, count, cap, decl, ndecl, var);
             break;
-        case N_EXPR_STMT: collect_indexed(n->as.exprStmt.expr, out, count, cap, decl, ndecl); break;
+        case N_EXPR_STMT: collect_indexed(n->as.exprStmt.expr, out, count, cap, decl, ndecl, var); break;
         case N_DECL:
             // A binding the body declares has no value in the preheader, so it
             // can never be hoisted -- `const prev = d[i - 1]` is the one that
             // otherwise reads an uninitialised slot before the loop starts.
             if (n->as.decl.sym && *ndecl < cap) decl[(*ndecl)++] = n->as.decl.sym;
-            collect_indexed(n->as.decl.init, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.decl.init, out, count, cap, decl, ndecl, var);
             break;
         case N_IF:
-            collect_indexed(n->as.ifs.cond, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.ifs.then, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.ifs.els, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.ifs.cond, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.ifs.then, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.ifs.els, out, count, cap, decl, ndecl, var);
             break;
         case N_WHILE:
-            collect_indexed(n->as.whileLoop.cond, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.whileLoop.body, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.whileLoop.cond, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.whileLoop.body, out, count, cap, decl, ndecl, var);
             break;
         case N_DO_WHILE:
-            collect_indexed(n->as.doWhile.body, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.doWhile.cond, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.doWhile.body, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.doWhile.cond, out, count, cap, decl, ndecl, var);
             break;
         case N_FOR:
-            collect_indexed(n->as.forLoop.init, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.forLoop.cond, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.forLoop.update, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.forLoop.body, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.forLoop.init, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.forLoop.cond, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.forLoop.update, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.forLoop.body, out, count, cap, decl, ndecl, var);
             break;
         case N_FOR_OF:
-            collect_indexed(n->as.forOf.iter, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.forOf.body, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.forOf.iter, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.forOf.body, out, count, cap, decl, ndecl, var);
             break;
         case N_SWITCH:
-            collect_indexed(n->as.switchStmt.disc, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.switchStmt.disc, out, count, cap, decl, ndecl, var);
             for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
                 Node *clause = n->as.switchStmt.cases.data[i];
-                collect_indexed(clause->as.caseClause.test, out, count, cap, decl, ndecl);
+                collect_indexed(clause->as.caseClause.test, out, count, cap, decl, ndecl, var);
                 for (int k = 0; k < clause->as.caseClause.body.len; k++)
-                    collect_indexed(clause->as.caseClause.body.data[k], out, count, cap, decl, ndecl);
+                    collect_indexed(clause->as.caseClause.body.data[k], out, count, cap, decl, ndecl, var);
             }
             break;
-        case N_RETURN: collect_indexed(n->as.ret.arg, out, count, cap, decl, ndecl); break;
-        case N_THROW: collect_indexed(n->as.throwStmt.arg, out, count, cap, decl, ndecl); break;
+        case N_RETURN: collect_indexed(n->as.ret.arg, out, count, cap, decl, ndecl, var); break;
+        case N_THROW: collect_indexed(n->as.throwStmt.arg, out, count, cap, decl, ndecl, var); break;
         case N_TRY:
-            collect_indexed(n->as.tryStmt.body, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.tryStmt.handler, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.tryStmt.finalizer, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.tryStmt.body, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.tryStmt.handler, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.tryStmt.finalizer, out, count, cap, decl, ndecl, var);
             break;
         case N_BINARY:
-            collect_indexed(n->as.binary.left, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.binary.right, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.binary.left, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.binary.right, out, count, cap, decl, ndecl, var);
             break;
         case N_LOGICAL:
-            collect_indexed(n->as.logical.left, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.logical.right, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.logical.left, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.logical.right, out, count, cap, decl, ndecl, var);
             break;
         case N_TERNARY:
-            collect_indexed(n->as.ternary.cond, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.ternary.then, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.ternary.els, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.ternary.cond, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.ternary.then, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.ternary.els, out, count, cap, decl, ndecl, var);
             break;
-        case N_MEMBER: collect_indexed(n->as.member.object, out, count, cap, decl, ndecl); break;
+        case N_MEMBER: collect_indexed(n->as.member.object, out, count, cap, decl, ndecl, var); break;
         case N_CALL:
-            collect_indexed(n->as.call.callee, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.call.callee, out, count, cap, decl, ndecl, var);
             for (int i = 0; i < n->as.call.args.len; i++)
-                collect_indexed(n->as.call.args.data[i], out, count, cap, decl, ndecl);
+                collect_indexed(n->as.call.args.data[i], out, count, cap, decl, ndecl, var);
             break;
         case N_NEW:
             for (int i = 0; i < n->as.newExpr.args.len; i++)
-                collect_indexed(n->as.newExpr.args.data[i], out, count, cap, decl, ndecl);
+                collect_indexed(n->as.newExpr.args.data[i], out, count, cap, decl, ndecl, var);
             break;
-        case N_AWAIT: collect_indexed(n->as.awaitExpr.arg, out, count, cap, decl, ndecl); break;
-        case N_YIELD: collect_indexed(n->as.yieldExpr.arg, out, count, cap, decl, ndecl); break;
+        case N_AWAIT: collect_indexed(n->as.awaitExpr.arg, out, count, cap, decl, ndecl, var); break;
+        case N_YIELD: collect_indexed(n->as.yieldExpr.arg, out, count, cap, decl, ndecl, var); break;
         case N_ASSIGN:
-            collect_indexed(n->as.assign.target, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.assign.value, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.assign.target, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.assign.value, out, count, cap, decl, ndecl, var);
             break;
-        case N_UNARY: collect_indexed(n->as.unary.arg, out, count, cap, decl, ndecl); break;
-        case N_POSTFIX: collect_indexed(n->as.postfix.arg, out, count, cap, decl, ndecl); break;
-        case N_SPREAD: collect_indexed(n->as.spread.arg, out, count, cap, decl, ndecl); break;
-        case N_BORROW: collect_indexed(n->as.borrow.expr, out, count, cap, decl, ndecl); break;
-        case N_OPT_CHAIN: collect_indexed(n->as.optChain.expr, out, count, cap, decl, ndecl); break;
-        case N_AS: collect_indexed(n->as.asExpr.expr, out, count, cap, decl, ndecl); break;
+        case N_UNARY: collect_indexed(n->as.unary.arg, out, count, cap, decl, ndecl, var); break;
+        case N_POSTFIX: collect_indexed(n->as.postfix.arg, out, count, cap, decl, ndecl, var); break;
+        case N_SPREAD: collect_indexed(n->as.spread.arg, out, count, cap, decl, ndecl, var); break;
+        case N_BORROW: collect_indexed(n->as.borrow.expr, out, count, cap, decl, ndecl, var); break;
+        case N_OPT_CHAIN: collect_indexed(n->as.optChain.expr, out, count, cap, decl, ndecl, var); break;
+        case N_AS: collect_indexed(n->as.asExpr.expr, out, count, cap, decl, ndecl, var); break;
         case N_TEMPLATE:
             for (int i = 0; i < n->as.templateLit.parts.len; i++)
-                collect_indexed(n->as.templateLit.parts.data[i], out, count, cap, decl, ndecl);
+                collect_indexed(n->as.templateLit.parts.data[i], out, count, cap, decl, ndecl, var);
             break;
         case N_OBJECT:
             for (int i = 0; i < n->as.objectLit.values.len; i++)
-                collect_indexed(n->as.objectLit.values.data[i], out, count, cap, decl, ndecl);
+                collect_indexed(n->as.objectLit.values.data[i], out, count, cap, decl, ndecl, var);
             break;
-        case N_CHECK: collect_indexed(n->as.check.expr, out, count, cap, decl, ndecl); break;
+        case N_CHECK: collect_indexed(n->as.check.expr, out, count, cap, decl, ndecl, var); break;
         case N_INSTANCEOF:
-            collect_indexed(n->as.instanceOf.value, out, count, cap, decl, ndecl);
-            collect_indexed(n->as.instanceOf.clsExpr, out, count, cap, decl, ndecl);
+            collect_indexed(n->as.instanceOf.value, out, count, cap, decl, ndecl, var);
+            collect_indexed(n->as.instanceOf.clsExpr, out, count, cap, decl, ndecl, var);
             break;
         case N_SUPER_CALL:
             for (int i = 0; i < n->as.superCall.args.len; i++)
-                collect_indexed(n->as.superCall.args.data[i], out, count, cap, decl, ndecl);
+                collect_indexed(n->as.superCall.args.data[i], out, count, cap, decl, ndecl, var);
             break;
-        case N_LABEL: collect_indexed(n->as.label.stmt, out, count, cap, decl, ndecl); break;
-        case N_DEFER: collect_indexed(n->as.deferStmt.body, out, count, cap, decl, ndecl); break;
+        case N_LABEL: collect_indexed(n->as.label.stmt, out, count, cap, decl, ndecl, var); break;
+        case N_DEFER: collect_indexed(n->as.deferStmt.body, out, count, cap, decl, ndecl, var); break;
         case N_DESTRUCTURE:
             for (int i = 0; i < n->as.destructure.items.len; i++)
                 collect_indexed(n->as.destructure.items.data[i], out, count, cap, decl,
-                                ndecl);
+                                ndecl, var);
             break;
         default: break;
     }
@@ -3033,17 +3101,17 @@ static void collect_indexed(Node *n, Sym **out, int *count, int cap, Sym **decl,
 
 // Loads the header of every subscripted array the loop body cannot change,
 // into the block being emitted now -- the loop's preheader.
-static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body) {
-    Sym *syms[8];
+static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var) {
+    ArrUse uses[8];
     Sym *decl[8];
     int count = 0;
     int ndecl = 0;
     int cap = (int)(sizeof f->headers / sizeof f->headers[0]) - f->nheaders;
-    if (cap > (int)(sizeof syms / sizeof syms[0])) cap = (int)(sizeof syms / sizeof syms[0]);
+    if (cap > (int)(sizeof uses / sizeof uses[0])) cap = (int)(sizeof uses / sizeof uses[0]);
     if (cap <= 0) return;
-    collect_indexed(body, syms, &count, cap, decl, &ndecl);
+    collect_indexed(body, uses, &count, cap, decl, &ndecl, var);
     for (int i = 0; i < count; i++) {
-        Sym *sym = syms[i];
+        Sym *sym = uses[i].sym;
         bool local = false;
         for (int k = 0; k < ndecl; k++)
             if (decl[k] == sym) local = true;
@@ -3075,7 +3143,18 @@ static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body) {
         f->headers[at].len = len;
         f->headers[at].len_d = len_d;
         f->headers[at].data = data;
+        f->headers[at].minoff = uses[i].minoff;
+        f->headers[at].maxoff = uses[i].maxoff;
+        f->headers[at].shaped = uses[i].shaped;
     }
+}
+
+// Whether the loop this access is inside proved it in range before the loop
+// started, which is the only case that needs no test at all.
+static bool index_is_guarded(FnEmitter *f, Node *e) {
+    Node *obj = e->as.index.object;
+    if (!obj || obj->kind != N_NAME || !obj->as.name.sym) return false;
+    return array_unchecked(f, obj->as.name.sym);
 }
 
 // The hoisted header for this access, or false when the loop could not prove
@@ -3170,6 +3249,135 @@ static void whole_var_push(FnEmitter *f, Node *loop) {
     scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
     if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return;
     f->wholes[f->nwholes++] = sym;
+}
+
+
+// Whether a statement contains a loop of its own. A guard on the outer loop of
+// a nest is refused for that reason: the inner loop is the one whose body runs
+// the most often, so it is the one worth versioning, and versioning both would
+// put four copies of the inner body in the program for one of them to run.
+static bool body_has_loop(Node *n) {
+    if (!n) return false;
+    switch (n->kind) {
+        case N_FOR:
+        case N_WHILE:
+        case N_DO_WHILE:
+        case N_FOR_OF:
+            return true;
+        case N_BLOCK:
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                if (body_has_loop(n->as.block.items.data[i])) return true;
+            return false;
+        case N_EXPR_STMT: return body_has_loop(n->as.exprStmt.expr);
+        case N_DECL: return body_has_loop(n->as.decl.init);
+        case N_IF: return body_has_loop(n->as.ifs.then) || body_has_loop(n->as.ifs.els);
+        case N_SWITCH:
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    if (body_has_loop(clause->as.caseClause.body.data[k])) return true;
+            }
+            return false;
+        case N_TRY:
+            return body_has_loop(n->as.tryStmt.body) ||
+                   body_has_loop(n->as.tryStmt.handler) ||
+                   body_has_loop(n->as.tryStmt.finalizer);
+        case N_LABEL: return body_has_loop(n->as.label.stmt);
+        case N_DEFER: return body_has_loop(n->as.deferStmt.body);
+        default: return false;
+    }
+}
+
+// ---- a loop's range guard ------------------------------------------------
+//
+// A subscript into a number array is tested on every element: `0 <= i` and
+// `i < length`. Both are loop-invariant facts about a counted loop -- the
+// counter starts at a known low value and stops at a bound, and the array's
+// length is read once in the preheader -- so one test before the loop can
+// stand for every one inside it. That is what the C twin of these benchmarks
+// gets for free from the optimiser range-check elimination, which cannot run
+// here because the counter and the bound are doubles.
+//
+// What is proved, for a loop `for (let i = LO; i <= HI; i++)` that never
+// assigns `i`: every subscript of a body array is `arr[i + off]` for a whole
+// `off` in [min, max]. If `LO + min >= 0` and `HI + max < arr.length` then every
+// index reached is in range, and the body can read the array unchecked.
+//
+// The proof is emitted as a guard before the loop with two copies of the loop
+// behind it: the fast one without the tests, the slow one exactly as it was.
+// The slow copy is what makes this safe -- an array that turns out to be
+// shorter runs the original code and panics on the same element, at the same
+// line, as it always did.
+static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
+    Node *cond = st->as.forLoop.cond;
+    Node *init = st->as.forLoop.init;
+    if (!cond || cond->kind != N_BINARY || !init || init->kind != N_DECL ||
+        !init->as.decl.sym || !init->as.decl.init)
+        return NULL;
+    Sym *var = init->as.decl.sym;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LE && op != OP_LT) return NULL;
+    Node *left = cond->as.binary.left;
+    Node *limit = cond->as.binary.right;
+    if (!left || left->kind != N_NAME || left->as.name.sym != var || !limit) return NULL;
+    // The lowest index the counter can take has to be a whole literal, or
+    // `LO + min >= 0` is not something this can decide.
+    Node *start = init->as.decl.init;
+    if (start->kind != N_NUM) return NULL;
+    double lo = start->as.num.value;
+    if (lo != (double)(long)lo) return NULL;
+    // A counter the body can move is not a counter.
+    unsigned flags = 0;
+    scan_fact(st->as.forLoop.body, var, NULL, &flags);
+    if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return NULL;
+    if (body_has_loop(st->as.forLoop.body)) return NULL;
+
+    int eligible = 0;
+    for (int i = headers_from; i < f->nheaders; i++) {
+        long min = (long)lo + f->headers[i].minoff;
+        if (!f->headers[i].shaped || min < 0) continue;
+        eligible++;
+    }
+    if (!eligible) return NULL;
+
+    Val lv = emit_expr(g, f, limit);
+    char *hi = unbox(g, f, lv, limit->t, limit->line, limit->col);
+    if (op == OP_LT) {
+        char *below = tmp(f);
+        emit(f, "%s = fsub double %s, %s", below, hi, double_lit(1));
+        hi = below;
+    }
+    char *acc = NULL;
+    for (int i = headers_from; i < f->nheaders; i++) {
+        if (!f->headers[i].shaped) continue;
+        if ((long)lo + f->headers[i].minoff < 0) continue;
+        char *need = hi;
+        if (f->headers[i].maxoff) {
+            need = tmp(f);
+            emit(f, "%s = fadd double %s, %s", need, hi,
+                 double_lit((double)f->headers[i].maxoff));
+        }
+        char *ok = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", ok, need, f->headers[i].len_d);
+        if (!acc) {
+            acc = ok;
+        } else {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, acc, ok);
+            acc = both;
+        }
+        if (f->nunchecked < (int)(sizeof f->unchecked / sizeof f->unchecked[0]))
+            f->unchecked[f->nunchecked++] = f->headers[i].sym;
+    }
+    return acc;
+}
+
+// Whether this loop's guard already proved every subscript of `sym` in range.
+static bool array_unchecked(FnEmitter *f, Sym *sym) {
+    for (int i = f->nunchecked - 1; i >= 0; i--)
+        if (f->unchecked[i] == sym) return true;
+    return false;
 }
 
 static bool is_pure_math_call(Node *n) {
@@ -3718,7 +3926,7 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     // header's length is not needed and neither test is emitted.
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, e, &len, &len_d, &data);
-    if (index_is_proven(f, e)) {
+    if (index_is_proven(f, e) || index_is_guarded(f, e)) {
         if (!hoisted) {
             char *data_slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
@@ -3827,6 +4035,22 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
     char *arr = as_ptr(f, boxed);
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, target, &len, &len_d, &data);
+    if (index_is_guarded(f, target)) {
+        Val index_val_ = index_val;
+        char *ix = unbox(g, f, index_val_, idx_ty, line, col);
+        char *ii = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", ii, ix);
+        if (!hoisted) {
+            char *ds = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", ds, arr, OFF_ARR_DATA);
+            data = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", data, ds);
+        }
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, ii);
+        emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+        return;
+    }
     if (!hoisted) {
         char *len_slot = tmp(f);
         emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
