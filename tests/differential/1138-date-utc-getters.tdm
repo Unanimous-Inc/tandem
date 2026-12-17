@@ -1,0 +1,13 @@
+//! ref: 1138-date-utc-getters.js
+// The UTC getters, through Tandem and node.
+const d = new Date(1577934245000);
+println("year=" + d.getUTCFullYear());
+println("month=" + d.getUTCMonth());
+println("date=" + d.getUTCDate());
+println("day=" + d.getUTCDay());
+println("hours=" + d.getUTCHours());
+println("minutes=" + d.getUTCMinutes());
+println("seconds=" + d.getUTCSeconds());
+println("ms=" + d.getUTCMilliseconds());
+const e = new Date(0);
+println("epoch=" + e.getUTCFullYear() + "," + e.getUTCDay() + "," + e.getUTCHours());

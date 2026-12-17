@@ -1,0 +1,22 @@
+// The UTC getters read one calendar field each from the instant.
+//
+// All of them read UTC, so the answers do not move with the machine's zone:
+// 2020-01-02T03:04:05Z is a Thursday, month 0, day 2.
+
+const d = new Date(1577934245000);
+assert(d.getUTCFullYear() === 2020);
+assert(d.getUTCMonth() === 0);
+assert(d.getUTCDate() === 2);
+assert(d.getUTCDay() === 4); // Thursday
+assert(d.getUTCHours() === 3);
+assert(d.getUTCMinutes() === 4);
+assert(d.getUTCSeconds() === 5);
+assert(d.getUTCMilliseconds() === 0);
+
+// ---- the epoch is a Thursday too ----
+const e = new Date(0);
+assert(e.getUTCFullYear() === 1970);
+assert(e.getUTCDay() === 4);
+assert(e.getUTCHours() === 0);
+
+println("date utc getters ok");

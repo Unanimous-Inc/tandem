@@ -1,0 +1,7 @@
+//! ref: 1137-date-iso.js
+// toISOString and getTime, through Tandem and node.
+println("epoch=" + new Date(0).toISOString());
+println("iso=" + new Date(1577934245000).toISOString());
+println("frac=" + new Date(1577934245250).toISOString());
+println("time=" + new Date(1577934245000).getTime());
+println("round=" + new Date(Date.parse("2020-01-02T03:04:05Z")).toISOString());

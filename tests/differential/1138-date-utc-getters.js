@@ -1,0 +1,11 @@
+const d = new Date(1577934245000);
+console.log("year=" + d.getUTCFullYear());
+console.log("month=" + d.getUTCMonth());
+console.log("date=" + d.getUTCDate());
+console.log("day=" + d.getUTCDay());
+console.log("hours=" + d.getUTCHours());
+console.log("minutes=" + d.getUTCMinutes());
+console.log("seconds=" + d.getUTCSeconds());
+console.log("ms=" + d.getUTCMilliseconds());
+const e = new Date(0);
+console.log("epoch=" + e.getUTCFullYear() + "," + e.getUTCDay() + "," + e.getUTCHours());

@@ -1,0 +1,19 @@
+// Date.now answers a wall-clock instant in milliseconds and does not go back.
+//
+// The exact number belongs to the run, so this pins the shape: after 2020, not
+// before the epoch, and a later read is never smaller. A clock read in seconds
+// would be a thousand times too small and fail the first check.
+
+const first = Date.now();
+assert(first > 1600000000000); // after 2020-09-13
+assert(first < 4102444800000); // before 2100
+const second = Date.now();
+assert(second >= first);
+
+// ---- a Date built from now carries the same instant ----
+const stamp = Date.now();
+const made = new Date(stamp);
+assert(made.getTime() === stamp);
+assert(typeof made.toISOString() === "string");
+
+println("date now ok");

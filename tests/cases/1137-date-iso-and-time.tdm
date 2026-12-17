@@ -1,0 +1,18 @@
+// toISOString writes the instant, and getTime reads it back.
+//
+// The text is always UTC with milliseconds and a Z, whatever the local zone
+// is, so two machines writing the same instant write the same bytes.
+
+assert(new Date(0).toISOString() === "1970-01-01T00:00:00.000Z");
+assert(new Date(1577934245000).toISOString() === "2020-01-02T03:04:05.000Z");
+assert(new Date(1577934245250).toISOString() === "2020-01-02T03:04:05.250Z");
+
+// ---- getTime is the instant the constructor was given ----
+assert(new Date(0).getTime() === 0);
+assert(new Date(1577934245000).getTime() === 1577934245000);
+
+// ---- a parsed string and its milliseconds agree ----
+const ms = Date.parse("2020-01-02T03:04:05Z");
+assert(new Date(ms).toISOString() === "2020-01-02T03:04:05.000Z");
+
+println("date iso ok");
