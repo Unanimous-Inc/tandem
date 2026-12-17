@@ -2852,7 +2852,8 @@ static const MethodName net_methods[] = {
     {"isConnected", M_NET_IS_CONNECTED}, {"socketType", M_NET_SOCKET_TYPE},
     {"listenUnix", M_NET_LISTEN_UNIX},
     {"connectUnix", M_NET_CONNECT_UNIX},
-    {"udpSendBytes", M_NET_UDP_SEND_BYTES}, {NULL, 0},
+    {"udpSendBytes", M_NET_UDP_SEND_BYTES},
+    {"udpRecvBytes", M_NET_UDP_RECV_BYTES}, {NULL, 0},
 };
 
 static const MethodName http_methods[] = {

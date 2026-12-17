@@ -1,0 +1,30 @@
+// net.udpRecvBytes receives a datagram as bytes: { data, host, port }, where
+// data is an array of 0..255 values, so a binary datagram survives intact.
+
+const srv = net.udpBind(0);
+const port = net.localPort(srv);
+const cli = net.udpBind(0);
+
+// Every byte value in one datagram, the ones a text path could not carry too.
+const payload = [0, 1, 127, 128, 200, 255];
+assert(net.udpSendBytes(cli, "127.0.0.1", port, payload) === payload.length);
+const got = net.udpRecvBytes(srv, 64);
+assert(got.data.join(",") === payload.join(","));
+assert(got.host === "127.0.0.1");
+assert(got.port > 0);
+
+// A datagram that is text reads back as its bytes, so the two receivers agree
+// on the payload they saw.
+net.udpSendBytes(cli, "127.0.0.1", port, "hello");
+const text = net.udpRecvBytes(srv, 64);
+assert(text.data.length === 5);
+assert(text.data[0] === 104);
+
+// A datagram larger than the count asked for is truncated to that count, the
+// way a datagram read always is.
+net.udpSendBytes(cli, "127.0.0.1", port, [1, 2, 3, 4, 5]);
+assert(net.udpRecvBytes(srv, 2).data.join(",") === "1,2");
+
+net.close(cli);
+net.close(srv);
+println("net.udpRecvBytes ok");
