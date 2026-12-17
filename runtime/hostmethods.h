@@ -172,6 +172,7 @@
     X(M_NET_SET_NO_DELAY, 1209) \
     X(M_NET_KEEP_ALIVE, 1210) \
     X(M_NET_SET_KEEP_ALIVE, 1211) \
+    X(M_NET_TTL, 1212) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
