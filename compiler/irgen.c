@@ -3818,11 +3818,313 @@ static void mark_length_bounds_walk(Node *n) {
     }
 }
 
+// ---- an array a counting loop fills ---------------------------------------
+//
+// `let prev: number[] = []; for (let j = 0; j <= n; j++) prev.push(0);` leaves
+// prev holding exactly n + 1 slots, and the loop that later walks it --
+// `for (let j = 1; j <= n; j++)`, reading prev[j - 1] and prev[j] -- compares
+// against `n`, not against `prev.length`. The index fact above cannot see that:
+// its bound array is the array it walks, and here a number is the bound and the
+// array's length follows it. Two rolling rows of a Levenshtein distance are
+// exactly this shape, and every cell of the inner loop paid a range test and a
+// store test on top of the arithmetic.
+//
+// The proof is exact: the fill loop starts at zero, adds one slot per pass and
+// runs while `j <= n`, so the array ends with n + 1 slots. It holds while
+// nothing after the fill loop can make the two disagree. Two things that look
+// like writes are not: a store through a subscript cannot change a length (out
+// of range it panics, in range it stores), and an assignment between two arrays
+// that both carry the proof is the rolling-row swap. So this scan is its own
+// function rather than a flag on writes_bound_or_array, which must keep refusing
+// both: there the question is whether a *value* changed, here only its length.
+
+// True when this statement is a push on any array, and which array it is when
+// so. The fill loop may fill several arrays in one pass, which is what two
+// rolling rows do.
+static Sym *push_target(Node *stmt) {
+    if (!stmt || stmt->kind != N_EXPR_STMT) return NULL;
+    Node *call = stmt->as.exprStmt.expr;
+    if (!call || call->kind != N_CALL) return NULL;
+    Node *callee = call->as.call.callee;
+    if (!callee || callee->kind != N_MEMBER || !callee->as.member.prop) return NULL;
+    if (strcmp(callee->as.member.prop, "push") != 0) return NULL;
+    Node *obj = callee->as.member.object;
+    if (!obj || obj->kind != N_NAME || !obj->as.name.sym) return NULL;
+    return obj->as.name.sym;
+}
+
+// The bound name of `for (let k = 0; k <= n; k++) { arr.push(...); ... }` when
+// the body does nothing but push and one of the pushes is on `arr`, or NULL.
+static Sym *fill_loop_bound(Node *st, Sym *arr) {
+    if (!st || st->kind != N_FOR) return NULL;
+    Node *init = st->as.forLoop.init;
+    Node *cond = st->as.forLoop.cond;
+    Node *update = st->as.forLoop.update;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return NULL;
+    Node *start = init->as.decl.init;
+    if (!start || start->kind != N_NUM || start->as.num.value != 0) return NULL;
+    if (!update || update->kind != N_POSTFIX || update->as.postfix.op != OP_INC)
+        return NULL;
+    if (!update->as.postfix.arg || update->as.postfix.arg->kind != N_NAME ||
+        update->as.postfix.arg->as.name.sym != init->as.decl.sym)
+        return NULL;
+    if (!cond || cond->kind != N_BINARY || cond->as.binary.op != OP_LE) return NULL;
+    Node *left = cond->as.binary.left;
+    Node *right = cond->as.binary.right;
+    if (!left || left->kind != N_NAME || left->as.name.sym != init->as.decl.sym)
+        return NULL;
+    if (!right || right->kind != N_NAME || !right->as.name.sym) return NULL;
+    Sym *bound = right->as.name.sym;
+    if (bound == arr || bound == init->as.decl.sym) return NULL;
+    Node *body = st->as.forLoop.body;
+    if (!body) return NULL;
+    int count = body->kind == N_BLOCK ? body->as.block.items.len : 1;
+    if (count == 0) return NULL;
+    bool saw_arr = false;
+    for (int i = 0; i < count; i++) {
+        Node *s = body->kind == N_BLOCK ? body->as.block.items.data[i] : body;
+        Sym *pushed = push_target(s);
+        if (!pushed) return NULL;
+        if (pushed == arr) saw_arr = true;
+    }
+    return saw_arr ? bound : NULL;
+}
+
+// The arrays a length proof is following, and the arrays already proven to hold
+// the same number of slots.
+typedef struct {
+    Sym *arr;
+    Sym *bound;
+    Sym *same[8];
+    int nsame;
+} LenScan;
+
+static bool len_changed_vec(NodeVec *v, LenScan *s);
+static bool len_changed(Node *n, LenScan *s);
+
+static bool len_changed_vec(NodeVec *v, LenScan *s) {
+    for (int i = 0; i < v->len; i++)
+        if (len_changed(v->data[i], s)) return true;
+    return false;
+}
+
+static bool holds_same_length(Sym *sym, LenScan *s) {
+    if (!sym) return false;
+    for (int i = 0; i < s->nsame; i++)
+        if (s->same[i] == sym) return true;
+    return false;
+}
+
+// True when this subtree can change the length of `s->arr`, or the value of
+// `s->bound`. A store through `s->arr[i]` cannot, and neither can an assignment
+// from one array of that length to another.
+static bool len_changed(Node *n, LenScan *s) {
+    if (!n) return false;
+    switch (n->kind) {
+        case N_ASSIGN: {
+            Node *t = n->as.assign.target;
+            Node *src = n->as.assign.value;
+            if (t && t->kind == N_NAME && t->as.name.sym == s->bound) return true;
+            if (t && t->kind == N_NAME && t->as.name.sym == s->arr) {
+                // `prev = cur` between two arrays of the same proven length is
+                // the rolling-row swap.
+                if (!(src && src->kind == N_NAME && holds_same_length(src->as.name.sym, s)))
+                    return true;
+                return len_changed(src, s);
+            }
+            if (t && t->kind == N_NAME && src && src->kind == N_NAME &&
+                holds_same_length(src->as.name.sym, s)) {
+                // Any other name assigned one of these arrays holds the same
+                // length from here on, which is how `cur = swap` stays true.
+                if (!holds_same_length(t->as.name.sym, s) &&
+                    s->nsame < (int)(sizeof s->same / sizeof s->same[0]))
+                    s->same[s->nsame++] = t->as.name.sym;
+                return false;
+            }
+            if (t && t->kind == N_MEMBER) {
+                Node *o = t->as.member.object;
+                if (o && o->kind == N_NAME && o->as.name.sym == s->arr) return true;
+                if (o && o->kind == N_NAME && o->as.name.sym == s->bound) return true;
+            }
+            if (t && t->kind == N_INDEX) {
+                Node *o = t->as.index.object;
+                if (o && o->kind == N_NAME && o->as.name.sym == s->bound) return true;
+            }
+            return len_changed(t, s) || len_changed(src, s);
+        }
+        case N_POSTFIX:
+            if (n->as.postfix.arg && n->as.postfix.arg->kind == N_NAME &&
+                (n->as.postfix.arg->as.name.sym == s->arr ||
+                 n->as.postfix.arg->as.name.sym == s->bound))
+                return true;
+            return len_changed(n->as.postfix.arg, s);
+        case N_UNARY:
+            if ((n->as.unary.op == OP_INC || n->as.unary.op == OP_DEC) &&
+                n->as.unary.arg && n->as.unary.arg->kind == N_NAME &&
+                (n->as.unary.arg->as.name.sym == s->arr ||
+                 n->as.unary.arg->as.name.sym == s->bound))
+                return true;
+            return len_changed(n->as.unary.arg, s);
+        case N_CALL: {
+            // A method on either name can push, pop, splice or empty the array,
+            // and handing either one to a function lets it do the same.
+            Node *callee = n->as.call.callee;
+            if (callee && callee->kind == N_MEMBER) {
+                Node *o = callee->as.member.object;
+                if (o && o->kind == N_NAME &&
+                    (o->as.name.sym == s->arr || o->as.name.sym == s->bound))
+                    return true;
+            }
+            for (int i = 0; i < n->as.call.args.len; i++) {
+                Node *a = n->as.call.args.data[i];
+                if (a && a->kind == N_NAME &&
+                    (a->as.name.sym == s->arr || a->as.name.sym == s->bound))
+                    return true;
+            }
+            return len_changed(callee, s) || len_changed_vec(&n->as.call.args, s);
+        }
+        case N_NEW:
+            for (int i = 0; i < n->as.newExpr.args.len; i++) {
+                Node *a = n->as.newExpr.args.data[i];
+                if (a && a->kind == N_NAME &&
+                    (a->as.name.sym == s->arr || a->as.name.sym == s->bound))
+                    return true;
+            }
+            return len_changed_vec(&n->as.newExpr.args, s);
+        case N_BLOCK:
+        case N_ARRAY: return len_changed_vec(&n->as.block.items, s);
+        case N_EXPR_STMT: return len_changed(n->as.exprStmt.expr, s);
+        case N_DECL: {
+            Node *init = n->as.decl.init;
+            if (init && init->kind == N_NAME && n->as.decl.sym &&
+                holds_same_length(init->as.name.sym, s)) {
+                // `const swap = prev` carries the length into the temporary.
+                if (!holds_same_length(n->as.decl.sym, s) &&
+                    s->nsame < (int)(sizeof s->same / sizeof s->same[0]))
+                    s->same[s->nsame++] = n->as.decl.sym;
+                return false;
+            }
+            return len_changed(init, s);
+        }
+        case N_IF:
+            return len_changed(n->as.ifs.cond, s) || len_changed(n->as.ifs.then, s) ||
+                   len_changed(n->as.ifs.els, s);
+        case N_WHILE:
+            return len_changed(n->as.whileLoop.cond, s) ||
+                   len_changed(n->as.whileLoop.body, s);
+        case N_DO_WHILE:
+            return len_changed(n->as.doWhile.body, s) ||
+                   len_changed(n->as.doWhile.cond, s);
+        case N_FOR:
+            return len_changed(n->as.forLoop.init, s) ||
+                   len_changed(n->as.forLoop.cond, s) ||
+                   len_changed(n->as.forLoop.update, s) ||
+                   len_changed(n->as.forLoop.body, s);
+        case N_FOR_OF:
+            return len_changed(n->as.forOf.iter, s) ||
+                   len_changed(n->as.forOf.body, s);
+        case N_SWITCH:
+            if (len_changed(n->as.switchStmt.disc, s)) return true;
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                if (len_changed(clause->as.caseClause.test, s)) return true;
+                if (len_changed_vec(&clause->as.caseClause.body, s)) return true;
+            }
+            return false;
+        case N_RETURN: return len_changed(n->as.ret.arg, s);
+        case N_THROW: return len_changed(n->as.throwStmt.arg, s);
+        case N_TRY:
+            return len_changed(n->as.tryStmt.body, s) ||
+                   len_changed(n->as.tryStmt.handler, s) ||
+                   len_changed(n->as.tryStmt.finalizer, s);
+        case N_DEFER: return len_changed(n->as.deferStmt.body, s);
+        case N_BINARY:
+            return len_changed(n->as.binary.left, s) ||
+                   len_changed(n->as.binary.right, s);
+        case N_LOGICAL:
+            return len_changed(n->as.logical.left, s) ||
+                   len_changed(n->as.logical.right, s);
+        case N_TERNARY:
+            return len_changed(n->as.ternary.cond, s) ||
+                   len_changed(n->as.ternary.then, s) ||
+                   len_changed(n->as.ternary.els, s);
+        case N_MEMBER: return len_changed(n->as.member.object, s);
+        case N_INDEX:
+            return len_changed(n->as.index.object, s) ||
+                   len_changed(n->as.index.index, s);
+        case N_SPREAD: return len_changed(n->as.spread.arg, s);
+        case N_BORROW: return len_changed(n->as.borrow.expr, s);
+        case N_OPT_CHAIN: return len_changed(n->as.optChain.expr, s);
+        case N_AS: return len_changed(n->as.asExpr.expr, s);
+        case N_TEMPLATE: return len_changed_vec(&n->as.templateLit.parts, s);
+        case N_OBJECT: return len_changed_vec(&n->as.objectLit.values, s);
+        case N_SUPER_CALL: return len_changed_vec(&n->as.superCall.args, s);
+        case N_CHECK: return len_changed(n->as.check.expr, s);
+        case N_INSTANCEOF:
+            return len_changed(n->as.instanceOf.value, s) ||
+                   len_changed(n->as.instanceOf.clsExpr, s);
+        case N_FN:
+        case N_FN_DECL:
+        case N_CLASS_DECL:
+            // A closure defined here can run later and is not tracked.
+            return true;
+        default: return false;
+    }
+}
+
+// A candidate: an array declared empty, and the fill loop that follows it.
+typedef struct {
+    Sym *arr;
+    Sym *bound;
+    int fill;
+} FillCand;
+
+// True when this statement declares an empty array and nothing else: the shape
+// a rolling row starts life in.
+static bool declares_empty_array(Node *st) {
+    if (!st || st->kind != N_DECL || !st->as.decl.sym || !st->as.decl.init) return false;
+    Node *init = st->as.decl.init;
+    return init->kind == N_ARRAY && init->as.block.items.len == 0;
+}
+
+// A closure in the same statement list can be called from anywhere and reaches
+// the arrays around it by name, not through an argument, so a list that defines
+// one takes no length proof at all. The index fact makes the same refusal by
+// flagging a closure it meets inside a loop body.
+static bool list_defines_a_closure(NodeVec *items) {
+    for (int i = 0; i < items->len; i++) {
+        Node *st = items->data[i];
+        if (st->kind == N_FN || st->kind == N_FN_DECL || st->kind == N_CLASS_DECL)
+            return true;
+    }
+    return false;
+}
+
 static void mark_length_bounds_items(NodeVec *items) {
+    FillCand cands[16];
+    int ncands = 0;
+    bool closures = list_defines_a_closure(items);
     for (int i = 0; i < items->len; i++) {
         Node *item = items->data[i];
         if (item->kind != N_DECL || !item->as.decl.sym || !item->as.decl.init) continue;
         Node *init = item->as.decl.init;
+        if (declares_empty_array(item) && !closures) {
+            // The fill loop can sit after the declarations of the arrays it
+            // fills -- two rolling rows are declared together and filled in one
+            // pass -- so step over the empty declarations beside it first.
+            int fill = i + 1;
+            while (fill < items->len && declares_empty_array(items->data[fill])) fill++;
+            if (fill >= items->len) continue;
+            Sym *bound = fill_loop_bound(items->data[fill], item->as.decl.sym);
+            if (!bound) continue;
+            if (ncands < (int)(sizeof cands / sizeof cands[0])) {
+                cands[ncands].arr = item->as.decl.sym;
+                cands[ncands].bound = bound;
+                cands[ncands].fill = fill;
+                ncands++;
+            }
+            continue;
+        }
         if (init->kind != N_MEMBER || init->as.member.lengthOf != 2) continue;
         Node *obj = init->as.member.object;
         if (!obj || obj->kind != N_NAME || !obj->as.name.sym) continue;
@@ -3830,6 +4132,22 @@ static void mark_length_bounds_items(NodeVec *items) {
         if (arr == item->as.decl.sym) continue;
         if (writes_bound_or_array_vec(items, item->as.decl.sym, arr)) continue;
         item->as.decl.sym->lenOfArray = arr;
+    }
+    // Every candidate of the same bound is a name the proof may be copied
+    // through, so the swap and the temporary it uses are both covered.
+    for (int c = 0; c < ncands; c++) {
+        LenScan scan;
+        scan.arr = cands[c].arr;
+        scan.bound = cands[c].bound;
+        scan.nsame = 0;
+        for (int k = 0; k < ncands; k++)
+            if (cands[k].bound == cands[c].bound &&
+                scan.nsame < (int)(sizeof scan.same / sizeof scan.same[0]))
+                scan.same[scan.nsame++] = cands[k].arr;
+        bool ok = true;
+        for (int j = cands[c].fill + 1; j < items->len && ok; j++)
+            if (len_changed(items->data[j], &scan)) ok = false;
+        if (ok) cands[c].arr->lenOfFilled = cands[c].bound;
     }
 }
 
@@ -3847,7 +4165,10 @@ static void mark_length_bounds_vec(NodeVec *v) {
 }
 
 static void mark_program_length_bounds(Analyzed *a) {
-    for (int i = 0; i < a->syms.len; i++) a->syms.data[i]->lenOfArray = NULL;
+    for (int i = 0; i < a->syms.len; i++) {
+        a->syms.data[i]->lenOfArray = NULL;
+        a->syms.data[i]->lenOfFilled = NULL;
+    }
     Program *prog = a->prog;
     for (int i = 0; i < prog->modules.len; i++) {
         Module *m = prog->modules.data[i];
@@ -3870,6 +4191,36 @@ static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop) {
     if (!update->as.postfix.arg || update->as.postfix.arg->kind != N_NAME ||
         update->as.postfix.arg->as.name.sym != init->as.decl.sym)
         return;
+    // `for (let j = 1; j <= n; j++)` over arrays a fill loop left at n + 1
+    // slots: the counter reaches n itself, which is the last index, so it is
+    // still below every one of those arrays' length. The arrays come from the
+    // proof mark_length_bounds_items recorded, and each keeps the fact only if the
+    // body leaves it alone.
+    if (cond && cond->kind == N_BINARY && cond->as.binary.op == OP_LE) {
+        Node *l = cond->as.binary.left;
+        Node *r = cond->as.binary.right;
+        if (!l || l->kind != N_NAME || l->as.name.sym != init->as.decl.sym) return;
+        if (!r || r->kind != N_NAME || !r->as.name.sym) return;
+        if (start->kind != N_NUM) return;
+        double v = start->as.num.value;
+        if (!(v >= 0) || v != (double)(long)v) return;
+        long lo = (long)v;
+        if (!math_is_global(f->fn ? f->fn->body : NULL)) return;
+        Sym *bound = r->as.name.sym;
+        for (int i = 0; i < g->a->syms.len; i++) {
+            Sym *arr = g->a->syms.data[i];
+            if (!arr || arr->lenOfFilled != bound) continue;
+            unsigned flags = 0;
+            scan_fact(loop->as.forLoop.body, init->as.decl.sym, arr, &flags);
+            if (flags) continue;
+            if (f->nfacts == (int)(sizeof f->facts / sizeof f->facts[0])) return;
+            f->facts[f->nfacts].var = init->as.decl.sym;
+            f->facts[f->nfacts].arr = arr;
+            f->facts[f->nfacts].lo = lo;
+            f->nfacts++;
+        }
+        return;
+    }
     if (!cond || cond->kind != N_BINARY || cond->as.binary.op != OP_LT) return;
     Node *left = cond->as.binary.left;
     Node *right = cond->as.binary.right;

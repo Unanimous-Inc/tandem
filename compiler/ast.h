@@ -332,6 +332,11 @@ struct Sym {
     // compared against it is in range for `a`. Set by mark_program_length_bounds
     // in irgen.c; NULL when the proof does not hold.
     Sym *lenOfArray;
+    // The name `n` when this symbol holds an array a counting fill loop left at
+    // exactly n + 1 slots: `let cur = []; for (let j = 0; j <= n; j++)
+    // cur.push(0);`. Set by mark_filled_arrays in irgen.c; NULL when the proof
+    // does not hold.
+    Sym *lenOfFilled;
     // The type of a symbol's declaration initialiser, kept so the first
     // analysis pass can start from it. See seed_symbol_types in analyze.c.
     Ty *seedTy;
