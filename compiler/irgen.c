@@ -664,10 +664,21 @@ static char *emit_inline_literal_append(IRGen *g, FnEmitter *f, Storage *st,
     const int kStrTag = 1;  // T_STR
     char *v = tmp(f);
     emit(f, "%s = load i64, ptr %s, align 8", v, st->ptr);
+    // The pointer test comes first, and the header is read only inside the arm
+    // that passed it. A tagged immediate is a small integer and a boxed double is
+    // a mid-range one; `inttoptr` either of those and loading the object tag
+    // faults on exactly the values this guard exists to reject.
     char *tag = tmp(f);
     emit(f, "%s = lshr i64 %s, 48", tag, v);
     char *isptr = tmp(f);
     emit(f, "%s = icmp eq i64 %s, %llu", isptr, tag, kPtrTag);
+    char *isobj = label(f, "append_isobj");
+    char *fast = label(f, "append_fast");
+    char *slow = label(f, "append_slow");
+    char *done = label(f, "append_done");
+    cond_br(f, isptr, isobj, slow);
+
+    label_line(f, isobj);
     char *payload = tmp(f);
     emit(f, "%s = and i64 %s, %llu", payload, v, kMask48);
     char *obj = tmp(f);
@@ -696,14 +707,9 @@ static char *emit_inline_literal_append(IRGen *g, FnEmitter *f, Storage *st,
     char *fits = tmp(f);
     emit(f, "%s = icmp ule i32 %s, %s", fits, need, room);
     char *a = tmp(f);
-    emit(f, "%s = and i1 %s, %s", a, isptr, isstr);
-    char *b = tmp(f);
-    emit(f, "%s = and i1 %s, %s", b, a, owned);
+    emit(f, "%s = and i1 %s, %s", a, isstr, owned);
     char *ok = tmp(f);
-    emit(f, "%s = and i1 %s, %s", ok, b, fits);
-    char *fast = label(f, "append_fast");
-    char *slow = label(f, "append_slow");
-    char *done = label(f, "append_done");
+    emit(f, "%s = and i1 %s, %s", ok, a, fits);
     cond_br(f, ok, fast, slow);
 
     label_line(f, slow);
@@ -716,16 +722,15 @@ static char *emit_inline_literal_append(IRGen *g, FnEmitter *f, Storage *st,
 
     label_line(f, fast);
     // The bytes: a constant-size copy out of the literal the compiler already
-    // emitted, so no length is computed at run time. The literal cannot alias
-    // the buffer, which is the whole reason this shape is safe to write into.
+    // emitted, so no length is computed at run time and its Value is never
+    // materialised. The literal cannot alias the buffer, which is the whole
+    // reason this shape is safe to write into.
     char *data = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data, obj, OFF_STR_DATA);
     char *len64 = tmp(f);
     emit(f, "%s = zext i32 %s to i64", len64, len);
     char *dp = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %s", dp, data, len64);
-    // The literal's bytes come straight out of the object the compiler already
-    // emitted for it, so the fast path never materialises its Value at all.
     int lit_index = str_const(g, rhs->as.str.value, rhs->as.str.len);
     char *litdata = tmp(f);
     emit(f, "%s = getelementptr i8, ptr @%s, i64 %d", litdata,
