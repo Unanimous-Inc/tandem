@@ -33,6 +33,26 @@ status=0
 
 elapsed() { sed -n 's/^elapsed: \([0-9][0-9.]*\) ms$/\1/p' | tail -n 1; }
 
+# The rows whose default input finishes inside a millisecond or two, and the
+# argv that puts each of them near a second. TANDEM_BENCH_ARGS=auto selects
+# these; naming arguments yourself overrides the table. Rows not listed here are
+# left alone on purpose: collection, nbody, bintree's default and map-set
+# already read 30 ms to 873 ms, and fib, generator, objects, sum, string-build
+# and array-pipeline take no argv at all, so there is nothing to enlarge. The
+# argument each program takes is its own -- `length rounds` for the Levenshtein
+# pair, `size` for string-parts, `depth reps` for bintree -- which is why the
+# table exists instead of one number for the whole suite.
+row_args() {
+    case $1 in
+        levenshtein-rows)   echo "2048 2" ;;
+        levenshtein-matrix) echo "2048 2" ;;
+        levenshtein-batch)  echo "2048 2" ;;
+        string-parts)       echo "2000000" ;;
+        bintree)            echo "18 2" ;;
+        *)                  echo "" ;;
+    esac
+}
+
 printf '%-20s %12s %12s %10s\n' "benchmark" "tandem" "c (-O3)" "tandem/c"
 printf '%s\n' "------------------------------------------------------"
 
@@ -60,11 +80,17 @@ for tdm in "$here"/*.tdm; do
         continue
     fi
 
+    rowargs=$args
+    [ "$rowargs" = auto ] && rowargs=$(row_args "$name")
     # shellcheck disable=SC2086  # the arguments are words, split on purpose
-    tms=$("$tmp/$name-tandem" $args | elapsed)
+    tms=$("$tmp/$name-tandem" $rowargs | elapsed)
     # shellcheck disable=SC2086
-    cms=$("$tmp/$name-c" $args | elapsed)
+    cms=$("$tmp/$name-c" $rowargs | elapsed)
     ratio=$(awk -v t="$tms" -v c="$cms" 'BEGIN { if (t == "" || c == "" || c + 0 == 0) print "-"; else printf "%.1fx", t / c }')
-    printf '%-20s %12s %12s %10s\n' "$name" "${tms:-?} ms" "${cms:-?} ms" "$ratio"
+    # A row measured at an input of its own has to say which input that was, or
+    # the number cannot be reproduced or compared with a default run.
+    note=""
+    [ -n "$args" ] && note=" argv: ${rowargs:-default}"
+    printf '%-20s %12s %12s %10s%s\n' "$name" "${tms:-?} ms" "${cms:-?} ms" "$ratio" "$note"
 done
 exit $status
