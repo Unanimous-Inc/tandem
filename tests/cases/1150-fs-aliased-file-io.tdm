@@ -1,0 +1,25 @@
+// The Sync-suffixed names are the same doors as the plain ones.
+//
+// readFileSync, writeFileSync and appendFileSync are what reference code
+// actually calls, and each is a name of its own: a program that reaches for
+// the alias has to find a working method there.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-io-");
+const f = dir + "/a.txt";
+
+fs.writeFileSync(f, "hello");
+assert(fs.readFileSync(f) === "hello");
+
+fs.appendFileSync(f, " world");
+assert(fs.readFileSync(f) === "hello world");
+
+// ---- a write replaces, an append adds ----
+fs.writeFileSync(f, "hi");
+assert(fs.readFileSync(f) === "hi");
+
+// ---- the bytes are UTF-8 ----
+fs.writeFileSync(f, "héllo");
+assert(fs.readFileSync(f) === "héllo");
+assert(fs.statSync(f).size === 6); // five characters, six bytes
+
+println("fs aliased file io ok");

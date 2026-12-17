@@ -1,0 +1,29 @@
+// statSync and lstatSync report the entry, and existsSync answers for a path.
+//
+// stat follows a symbolic link and lstat does not, so the same link is a file
+// through one and a link through the other. existsSync is false rather than a
+// throw for a path that is not there.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-stat-");
+const f = dir + "/a.txt";
+fs.writeFileSync(f, "abcde");
+
+const s = fs.statSync(f);
+assert(s.size === 5);
+assert(s.isFile === true);
+assert(s.isDirectory === false);
+assert(s.type === "file");
+
+assert(fs.lstatSync(dir).isDirectory === true);
+
+// ---- a missing path is a false, not an error ----
+assert(fs.existsSync(f) === true);
+assert(fs.existsSync(dir + "/missing") === false);
+
+// ---- the link and the target are different entries ----
+fs.symlinkSync(f, dir + "/link");
+assert(fs.lstatSync(dir + "/link").isSymbolicLink === true);
+assert(fs.statSync(dir + "/link").isFile === true);
+assert(fs.statSync(dir + "/link").size === 5);
+
+println("fs aliased stat ok");

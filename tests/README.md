@@ -32,8 +32,10 @@ Blocks in use:
 | 1010-1019 | `tests/cases`, the Array/Object/String parity work |
 | 1020-1049 | `tests/cases`, the feature wave |
 | 1050-1069 | `tests/cases`, the next new thread |
+| 1150-1179 | `tests/cases`, the host-builtin surface |
 | 900-919 | `tests/negative` |
 | 920-947 | `tests/differential` |
+| 1010-1049 | `tests/differential`, host builtins |
 | 940-959 | `tests/leaks` |
 
 A new suite takes the next free block above the ones in use and adds its row

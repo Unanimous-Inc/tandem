@@ -1,0 +1,11 @@
+//! ref: 1011-fs-stat-exists.js
+// stat's shape and exists' answer, through Tandem and node.
+const dir = fs.mkdtemp("/tmp/tandem-diff-stat-");
+const f = dir + "/a.txt";
+fs.writeFileSync(f, "abcde");
+const s = fs.statSync(f);
+println("size=" + s.size);
+println("file=" + s.isFile);
+println("dir=" + s.isDirectory);
+println("exists=" + fs.existsSync(f));
+println("missing=" + fs.existsSync(dir + "/missing"));

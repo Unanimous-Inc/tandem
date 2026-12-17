@@ -1,0 +1,10 @@
+const fs = require("fs");
+const dir = fs.mkdtempSync("/tmp/tandem-diff-io-");
+const f = dir + "/a.txt";
+fs.writeFileSync(f, "hello");
+console.log("read=" + fs.readFileSync(f, "utf8"));
+fs.appendFileSync(f, " world");
+console.log("appended=" + fs.readFileSync(f, "utf8"));
+console.log("size=" + fs.statSync(f).size);
+fs.writeFileSync(f, "hi");
+console.log("replaced=" + fs.readFileSync(f, "utf8") + ":" + fs.statSync(f).size);
