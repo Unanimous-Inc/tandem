@@ -1,0 +1,13 @@
+//! ref: 985-string-repeat-and-concat.js
+// repeat and concat, through both runtimes: no repetitions and an empty text
+// are both the empty string, and concat converts an argument that is not a
+// string rather than refusing it.
+println("r0=[" + "ab".repeat(0) + "]");
+println("r1=" + "ab".repeat(1));
+println("r3=" + "ab".repeat(3));
+println("rempty=[" + "".repeat(5) + "]");
+println("concat=" + "a".concat("b", "c"));
+println("concatnum=" + "a".concat(1));
+println("concatempty=" + "a".concat(""));
+println("concatonly=" + "a".concat());
+println("chain=" + "a".concat("b").concat("c"));

@@ -1,0 +1,9 @@
+console.log("r0=[" + "ab".repeat(0) + "]");
+console.log("r1=" + "ab".repeat(1));
+console.log("r3=" + "ab".repeat(3));
+console.log("rempty=[" + "".repeat(5) + "]");
+console.log("concat=" + "a".concat("b", "c"));
+console.log("concatnum=" + "a".concat(1));
+console.log("concatempty=" + "a".concat(""));
+console.log("concatonly=" + "a".concat());
+console.log("chain=" + "a".concat("b").concat("c"));
