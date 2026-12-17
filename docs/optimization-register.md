@@ -87,15 +87,17 @@ first appears in; the release note follows the tag.
   that is not ASCII (a code-point index is not a byte offset there), and an index
   that is negative, fractional, infinite, NaN or not a number. The pointer test
   comes before the header is read, because a string-typed expression can hold a
-  tagged immediate. **Measured** with `icount`, three reps each, load 11.2 to 12.6
-  (retired instructions do not move with it, and a loop-only control read the
-  same on both builds to within 0.05%): a loop that accumulates one read per
-  character 51.7 -> 46.7 instructions per character, of which the read itself is
-  30.0 -> 25.0; and a hash loop that reads one character per iteration, the shape
-  the phase split was taken on, 92.4 -> 54.4 (**-37.9 per character, -41.1%**).
-  The second drop is larger than the first because a call also spills the loop's
-  own state and blocks the optimiser around it, so what a call costs depends on
-  the loop that holds it. Cases 1280 and 1281.
+  tagged immediate. **Measured** with `icount`, three reps per build at load 4.70,
+  the reps agreeing to 0.02%, three compilers in one session: a hash loop that
+  reads one character per iteration, the shape the phase split was taken on,
+  **114.2 -> 92.4 -> 54.4 instructions per character** — before the runtime's
+  own ASCII shell (`52d5dee`), with it, and with this — so the shell bought 21.8
+  and this buys **37.9 (-41.1%)**; and a loop that only accumulates one read per
+  character **99.5 -> 51.7 -> 43.7**, where the shell bought 47.8 and this buys
+  8.0. The two shapes disagree about which layer is worth more because a call
+  also spills the loop's own state and blocks the optimiser around it: what a
+  call costs depends on the loop holding it. Cases 1280 and 1281.
+
 - **A string a loop subscripts carries its header once** — 4.11.0. The DP cell of
   an edit distance is `a[i - 1] === b[j - 1]`, and every element paid four header
   loads and two flag tests that cannot change inside the loop, because a string is
