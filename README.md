@@ -954,7 +954,8 @@ and `decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and t
 `gzip`, `zlib`, `stream`, `crypto`, `memory`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
 addresses ([`docs/dns.md`](docs/dns.md)), the `env` object and the `argv` array. `process` is the program seen from the inside: its arguments, its
-streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes.
+streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes (the key rule both
+collections share is in [`docs/collections.md`](docs/collections.md)).
 
 ```tandem
 Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
