@@ -1,0 +1,9 @@
+# Labels that are real but newer than actionlint's built-in table (1.7.7).
+#
+# `macos-15-intel` is GitHub's hosted Intel macOS image. The linter's list stops
+# at `macos-13`, so it reads the label as a typo for a self-hosted runner. It is
+# not: a job on it builds the compiler and runs a program, which is how the
+# label was confirmed. Remove this file when the linter's table catches up.
+self-hosted-runner:
+  labels:
+    - macos-15-intel
