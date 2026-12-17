@@ -63,7 +63,20 @@
 #include <time.h>
 #include <unistd.h>
 
-#define OS_VERSION "1.0.0"
+// The project version, from the header the Makefile generates out of `VERSION`.
+// A hand-built runtime -- a unit-test harness compiling these sources on its own
+// -- has no such header and no version to report, so it says so instead of
+// inventing one.
+#if defined(__has_include)
+#if __has_include("version.h")
+#include "version.h"
+#endif
+#endif
+#ifndef TANDEM_VERSION
+#define TANDEM_VERSION "unknown"
+#endif
+
+#define OS_VERSION TANDEM_VERSION
 #define OS_PATH_MAX 4096
 #define OS_CAPTURE_DEFAULT (1u << 20)
 
