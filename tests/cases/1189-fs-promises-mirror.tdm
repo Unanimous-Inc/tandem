@@ -1,0 +1,24 @@
+// fs.promises is the same doors under a namespace of their own.
+//
+// Reference code reaches for fs.promises.readFile and friends; each has to
+// answer the promise the direct Async name answers.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-apr-");
+const p = fs.promises;
+assert(p !== undefined);
+
+const f = dir + "/a.txt";
+await p.writeFile(f, "hello");
+assert((await p.readFile(f)) === "hello");
+await p.appendFile(f, "!");
+assert((await p.readFile(f)) === "hello!");
+assert((await p.stat(f)).size === 6);
+
+await p.mkdir(dir + "/d");
+fs.writeFileSync(dir + "/d/x", "x");
+assert((await p.readdir(dir + "/d")).length === 1);
+await p.unlink(dir + "/d/x");
+await p.rmdir(dir + "/d");
+assert(fs.existsSync(dir + "/d") === false);
+
+println("fs promises mirror ok");
