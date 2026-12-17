@@ -1,0 +1,23 @@
+// trimLeft and trimRight are the deprecated names of trimStart and trimEnd.
+//
+// They are kept because reference code calls them, and they have to answer the
+// same text as the names they alias, including the Unicode spaces: U+00A0 is
+// white space to the reference and not to C's isspace().
+
+assert("  hi  ".trim() === "hi");
+assert("  hi  ".trimStart() === "hi  ");
+assert("  hi  ".trimEnd() === "  hi");
+assert("\t\n hi \r\n".trim() === "hi");
+
+// ---- the same text through the alias ----
+assert("  hi  ".trimLeft() === "  hi  ".trimStart());
+assert("  hi  ".trimRight() === "  hi  ".trimEnd());
+assert("\u00a0hi\u00a0".trimLeft() === "\u00a0hi\u00a0".trimStart());
+assert("\u00a0hi\u00a0".trimRight() === "\u00a0hi\u00a0".trimEnd());
+
+// ---- a Unicode space is trimmed at its own byte boundary ----
+assert("\u00a0hi\u00a0".trim() === "hi");
+assert("\u00a0hi\u00a0".trimStart() === "hi\u00a0");
+assert("\u00a0hi\u00a0".trimEnd() === "\u00a0hi");
+
+println("string trim aliases ok");

@@ -1,0 +1,9 @@
+//! ref: 1109-string-search-pattern.js
+// search with a string and with a regular expression, through Tandem and node.
+println("s1=" + "a.b".search("."));
+println("s2=" + "abc".search(/c/));
+println("s3=" + "abc".search("z"));
+println("s4=" + "abc".search(/b|c/));
+println("s5=" + "abc".search("^b"));
+println("s6=" + "abc".search("$"));
+println("s7=" + "a+b".search(/\+/));

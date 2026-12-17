@@ -1,0 +1,15 @@
+// search takes a string or a regular expression and answers a position.
+//
+// A string argument is a pattern here as it is in the reference, so "." finds
+// the first of anything rather than a literal dot, and a pattern that cannot
+// match answers -1 rather than throwing. Expected values are node's.
+
+assert("a.b".search(".") === 0); // "." is any character, not a literal dot
+assert("abc".search(/c/) === 2);
+assert("abc".search("z") === -1);
+assert("abc".search(/b|c/) === 1); // earliest of the alternatives
+assert("abc".search("^b") === -1); // the anchor is honoured
+assert("abc".search("$") === 3); // past the last character
+assert("a+b".search(/\+/) === 1);
+
+println("string search pattern ok");
