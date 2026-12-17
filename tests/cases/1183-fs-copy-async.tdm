@@ -1,0 +1,18 @@
+// renameAsync moves a file and copyFileAsync leaves both names in place.
+//
+// Both answer undefined, and the content is readable at the new path as soon
+// as the await returns.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-acp-");
+const a = dir + "/a.txt";
+fs.writeFileSync(a, "payload");
+
+assert((await fs.renameAsync(a, dir + "/b.txt")) === undefined);
+assert(fs.existsSync(a) === false);
+assert(fs.readFileSync(dir + "/b.txt") === "payload");
+
+assert((await fs.copyFileAsync(dir + "/b.txt", dir + "/c.txt")) === undefined);
+assert(fs.readFileSync(dir + "/c.txt") === "payload");
+assert(fs.existsSync(dir + "/b.txt") === true);
+
+println("fs copy async ok");
