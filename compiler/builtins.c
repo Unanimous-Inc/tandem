@@ -701,6 +701,7 @@ static const MethodInfo NET_METHODS[] = {
     {"isConnected", M_NET_IS_CONNECTED, FAM_HOST, ret_boolean, false},
     {"socketType", M_NET_SOCKET_TYPE, FAM_HOST, ret_string, false},
     {"listenUnix", M_NET_LISTEN_UNIX, FAM_HOST, ret_number, false},
+    {"connectUnix", M_NET_CONNECT_UNIX, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

@@ -165,6 +165,7 @@
     X(M_NET_IS_CONNECTED, 1202) \
     X(M_NET_SOCKET_TYPE, 1203) \
     X(M_NET_LISTEN_UNIX, 1204) \
+    X(M_NET_CONNECT_UNIX, 1205) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
