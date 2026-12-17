@@ -1,0 +1,18 @@
+// appendFileAsync adds to a file without truncating, and answers undefined.
+//
+// The worker pool runs it, so the result is a promise: the file holds the two
+// pieces only once the await has returned.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-aio-");
+const f = dir + "/a.txt";
+
+assert((await fs.writeFileAsync(f, "one")) === undefined);
+assert((await fs.appendFileAsync(f, " two")) === undefined);
+assert(fs.readFileSync(f) === "one two");
+
+// ---- appending to a file that does not exist creates it ----
+const fresh = dir + "/fresh.txt";
+await fs.appendFileAsync(fresh, "first");
+assert(fs.readFileSync(fresh) === "first");
+
+println("fs append async ok");

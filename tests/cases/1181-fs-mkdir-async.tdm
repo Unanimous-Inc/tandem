@@ -1,0 +1,17 @@
+// mkdirAsync and mkdtempAsync make directories and answer their paths.
+//
+// The recursive form creates the missing parents, and mkdtempAsync answers a
+// fresh directory named from its prefix, which is a path the caller can use.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-amk-");
+
+const made = await fs.mkdirAsync(dir + "/x/y", { recursive: true });
+assert(fs.statSync(dir + "/x/y").isDirectory === true);
+assert(made === undefined || typeof made === "string");
+
+const fresh = await fs.mkdtempAsync("/tmp/tandem-host-amt-");
+assert(typeof fresh === "string");
+assert(fs.statSync(fresh).isDirectory === true);
+assert(fresh.startsWith("/tmp/tandem-host-amt-"));
+
+println("fs mkdir async ok");
