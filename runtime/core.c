@@ -2398,7 +2398,8 @@ static const MethodName http_methods[] = {
     {"dateHeader", M_HTTP_DATE_HEADER},
     {"parseDateHeader", M_HTTP_PARSE_DATE_HEADER},
     {"parseCookie", M_HTTP_PARSE_COOKIE}, {"header", M_HTTP_HEADER},
-    {"parseSetCookie", M_HTTP_PARSE_SET_COOKIE}, {NULL, 0},
+    {"parseSetCookie", M_HTTP_PARSE_SET_COOKIE},
+    {"formatSetCookie", M_HTTP_FORMAT_SET_COOKIE}, {NULL, 0},
 };
 
 static const MethodName ws_methods[] = {

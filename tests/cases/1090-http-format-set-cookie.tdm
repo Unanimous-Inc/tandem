@@ -1,0 +1,55 @@
+// http.formatSetCookie writes the Set-Cookie line a server sends, and
+// http.parseSetCookie reads it back.
+
+// The plain case is the cookie and nothing else.
+assert(http.formatSetCookie("sid", "abc") === "sid=abc");
+assert(http.formatSetCookie("empty", "") === "empty=");
+
+// Every attribute, in the order the line carries them however the object lists
+// them: the same cookie is the same bytes from two servers.
+const line = http.formatSetCookie("sid", "xyz", {
+  sameSite: "Lax",
+  httpOnly: true,
+  secure: true,
+  maxAge: 3600,
+  expires: 1445412480000, // Wed, 21 Oct 2015 07:28:00 GMT
+  path: "/app",
+  domain: "example.com",
+});
+assert(line === "sid=xyz; Domain=example.com; Path=/app; " +
+  "Expires=Wed, 21 Oct 2015 07:28:00 GMT; Max-Age=3600; Secure; HttpOnly; SameSite=Lax");
+
+// The pair round-trips: what the writer wrote, the reader reads.
+const back = http.parseSetCookie(line);
+assert(back.name === "sid");
+assert(back.value === "xyz");
+assert(back.domain === "example.com");
+assert(back.path === "/app");
+assert(back.expires === "Wed, 21 Oct 2015 07:28:00 GMT");
+assert(back.maxAge === 3600);
+assert(back.secure === true);
+assert(back.httpOnly === true);
+assert(back.sameSite === "Lax");
+
+// A value with '=' and quotes in it survives the trip unchanged.
+const odd = http.formatSetCookie("t", "a=b==\"c\"", { path: "/" });
+assert(odd === "t=a=b==\"c\"; Path=/");
+assert(http.parseSetCookie(odd).value === "a=b==\"c\"");
+
+// The line goes on the wire as a header a client can read back.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+const cookie = http.formatSetCookie("session", "s1", { path: "/", httpOnly: true });
+async fn serveOnce(): Promise<void> {
+  http.serveOnce(srv, () => ({
+    status: 200,
+    headers: { "Set-Cookie": cookie },
+    body: "ok",
+  }));
+}
+const task = serveOnce();
+const res = http.get("http://127.0.0.1:" + port + "/");
+assert(http.header(res.headers, "set-cookie") === cookie);
+await task;
+net.close(srv);
+println("http.formatSetCookie ok");

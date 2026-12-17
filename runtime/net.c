@@ -4621,6 +4621,42 @@ Value tandem_h2_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
     }
 }
 
+// The other direction: one cookie as the Set-Cookie line a server sends. The
+// attributes come out in one order whatever order the object lists them, so two
+// servers that set the same cookie send the same bytes.
+static Value format_set_cookie_header(Str *name, Value value, Value opts) {
+    Buf out;
+    buf_init(&out);
+    buf_add(&out, name->data, name->len);
+    buf_str(&out, "=");
+    Str *text = as_str(tandem_str_from_value(value));
+    buf_add(&out, text->data, text->len);
+    if (is_objmap(opts)) {
+        const char *domain = objmap_string(opts, "domain");
+        const char *path = objmap_string(opts, "path");
+        const char *same_site = objmap_string(opts, "sameSite");
+        if (domain) buf_printf(&out, "; Domain=%s", domain);
+        if (path) buf_printf(&out, "; Path=%s", path);
+        if (tandem_objmap_has(opts, "expires")) {
+            double ms = num_arg(tandem_objmap_get(opts, "expires", 0, 0), 0);
+            char when[32];
+            format_http_date(ms, when);
+            buf_printf(&out, "; Expires=%s", when);
+        }
+        if (tandem_objmap_has(opts, "maxAge")) {
+            double age = num_arg(tandem_objmap_get(opts, "maxAge", 0, 0), 0);
+            buf_printf(&out, "; Max-Age=%d", (int)age);
+        }
+        if (tandem_truthy(tandem_objmap_get(opts, "secure", 0, 0))) buf_str(&out, "; Secure");
+        if (tandem_truthy(tandem_objmap_get(opts, "httpOnly", 0, 0)))
+            buf_str(&out, "; HttpOnly");
+        if (same_site) buf_printf(&out, "; SameSite=%s", same_site);
+    }
+    Value result = tandem_str_new(out.data ? out.data : "", out.len);
+    buf_free(&out);
+    return result;
+}
+
 // ---- host method entry points -------------------------------------------
 
 Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
@@ -4811,6 +4847,8 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             check_header_name(str_arg(a0));
             return V_UNDEF;
         }
+        case M_HTTP_FORMAT_SET_COOKIE:
+            return format_set_cookie_header(str_arg(a0), a1, argc >= 3 ? a2 : V_UNDEF);
         case M_HTTP_PARSE_SET_COOKIE:
             return parse_set_cookie_header(str_arg(a0));
         case M_HTTP_HEADER:
