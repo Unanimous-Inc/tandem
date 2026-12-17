@@ -377,6 +377,31 @@ the counter and the accumulator live in allocas and every test goes through a
 tagged-boolean `select`/`icmp` pair. 29 instructions an iteration against C's
 4.15 is unboxing work, and it is somebody's next unit rather than this one.
 
+## An append inside a loop that also counts
+
+`s = s + x` grows in place when nothing else refers to the buffer, and the
+emitter enforces "nothing else" by clearing the string's owned flag before any
+read of an append-mode variable: a callee could keep the pointer, so after a read
+the next append has to allocate and copy the prefix. That is correct, and it is
+quadratic the moment a loop observes the string it is building. Twenty thousand
+appends of one digit plus twenty thousand `s.length` reads cost **346,708,539
+instructions** with the clear and **5,794,582** without it, which is **59.85x**.
+
+The count is the one reader where the clear is unnecessary: `tandem_str_cp_length`
+reads the header and returns a double, so it cannot store the pointer. Only that
+reader is exempt, and the exemption is a call site rather than a rule -- a read
+that goes through an ordinary function still clears the flag:
+
+| probe, 20,000 appends of `i % 10`, `icount`, module-scope heap | before | after |
+| --- | --- | --- |
+| `total += s.length` | 346,708,539 | 5,794,582 (**59.85x**) |
+| `total += capture(s)`, an ordinary function | 347,604,802 | 347,604,982 (unchanged) |
+
+Both numbers are from `perf_event_open` retired instructions, which do not move
+with load, and each was taken twice with the same answer. The second row is the
+guard: a call that could capture keeps the copy, so the change cannot turn a
+missed capture into a use-after-free. Cases 1250 and 1251 pin both shapes.
+
 ## What this box can resolve
 
 `beasted` is an i7-7600U: **two cores, two threads per core, four CPUs**, a 15 W
