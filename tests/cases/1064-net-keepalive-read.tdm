@@ -1,0 +1,16 @@
+// net.keepAlive reports whether a socket asks the kernel to probe a silent
+// peer, which is SO_KEEPALIVE.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+// The kernel default is off, on both ends, and the reader says so.
+assert(net.keepAlive(cli) === false);
+assert(net.keepAlive(accepted) === false);
+
+net.close(cli);
+net.close(accepted);
+net.close(srv);
+println("net.keepAlive ok");
