@@ -1,0 +1,24 @@
+// chmodSync, accessSync, truncateSync and utimesSync change what stat reports.
+//
+// The mode is the permission bits, access answers whether the file can be read,
+// truncate sets the length and utimes sets both timestamps in seconds.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-meta-");
+const f = dir + "/f";
+fs.writeFileSync(f, "0123456789");
+
+fs.chmodSync(f, 0o640);
+assert(fs.statSync(f).mode % 0o1000 === 0o640);
+assert(fs.accessSync(f) === true);
+assert(fs.accessSync(f, "r") === true);
+
+fs.truncateSync(f, 4);
+assert(fs.statSync(f).size === 4);
+assert(fs.readFileSync(f) === "0123");
+
+fs.utimesSync(f, 1000, 2000);
+const s = fs.statSync(f);
+assert(s.atime === 1000);
+assert(s.mtime === 2000);
+
+println("fs aliased metadata ok");

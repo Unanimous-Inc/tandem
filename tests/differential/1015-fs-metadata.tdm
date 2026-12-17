@@ -1,0 +1,13 @@
+//! ref: 1015-fs-metadata.js
+// chmod, truncate and utimes, through Tandem and node.
+const dir = fs.mkdtemp("/tmp/tandem-diff-meta-");
+const f = dir + "/f";
+fs.writeFileSync(f, "0123456789");
+fs.chmodSync(f, 0o640);
+println("mode=" + (fs.statSync(f).mode % 0o1000));
+fs.truncateSync(f, 4);
+println("size=" + fs.statSync(f).size);
+println("text=" + fs.readFileSync(f));
+fs.utimesSync(f, 1000, 2000);
+println("atime=" + fs.statSync(f).atime);
+println("mtime=" + fs.statSync(f).mtime);
