@@ -3458,7 +3458,14 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_MATH_CEIL: return from_double(ceil(tandem_to_number(a0, "Math.ceil", 0, 0)));
         case M_MATH_ROUND: {
             double d = tandem_to_number(a0, "Math.round", 0, 0);
-            return from_double(floor(d + 0.5));
+            double r = floor(d + 0.5);
+            // Every negative value from -0.5 up answers a negative zero in the
+            // reference, and floor(d + 0.5) is +0 there: the sign is lost with
+            // the fraction. It is only visible through 1/x, which is why a
+            // program that reads it found it and a program that printed it did
+            // not.
+            if (r == 0 && d < 0) r = -0.0;
+            return from_double(r);
         }
         case M_MATH_TRUNC: return from_double(trunc(tandem_to_number(a0, "Math.trunc", 0, 0)));
         case M_MATH_ABS: return from_double(fabs(tandem_to_number(a0, "Math.abs", 0, 0)));
