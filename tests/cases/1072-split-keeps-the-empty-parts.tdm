@@ -1,0 +1,30 @@
+// split keeps every part, including the empty ones the separators leave behind:
+// "a,,b" has three parts, a trailing separator leaves an empty last part, and
+// the empty subject is one empty part rather than none. A split that dropped
+// empties would answer the same length for the first case and a shorter one for
+// the others.
+assert("a,b,c".split(",").length === 3);
+assert("a,,b".split(",").length === 3);
+assert("a,,b".split(",")[1] === "");
+assert("a,b,".split(",").length === 3);
+assert("a,b,".split(",")[2] === "");
+assert("".split(",").length === 1);
+assert("".split(",")[0] === "");
+assert(",".split(",").length === 2);
+
+// The limit truncates the part list rather than filling it, and zero parts is a
+// legal answer.
+assert("a,b,c".split(",", 2).length === 2);
+assert("a,b,c".split(",", 1).length === 1);
+assert("a,b,c".split(",", 0).length === 0);
+
+// A separator that is not there leaves the subject whole.
+assert("abc".split(",").length === 1);
+assert("abc".split(",")[0] === "abc");
+
+// An empty separator is a split into characters, which is a different rule from
+// an empty subject.
+assert("abc".split("").length === 3);
+assert("abc".split("").join("|") === "a|b|c");
+
+println("split keeps the empty parts ok");
