@@ -1,0 +1,50 @@
+//! stdout: ^numbers heap traced ok$
+//
+// The collector now decides what a heap word is without asking the chunk list:
+// a word outside the span the chunks cover cannot be a pointer, so it is
+// dropped on one subtract and one compare. Nearly every word in an array of
+// numbers is dropped that way, which is the point of the change -- and the
+// risk is that a word which *is* a pointer gets dropped with them.
+//
+// So the heap here is mostly numbers and not only numbers. A grid of two
+// million doubles makes the arena large and its payload words all miss the
+// span; the strings and the row arrays beside it are live only because their
+// pointers were reached *through* the heap, by the same scan that rejects the
+// doubles. If a pointer ever goes with them, the next collection frees a row
+// and this reads a freed block, or the strings come back wrong or crash.
+//
+// Three explicit collections, because the point is the scan and not the
+// threshold: a heap this size may well not collect on its own here.
+const n: number = 1400;
+const grid: number[][] = [];
+const notes: string[] = [];
+for (let r = 0; r < n; r++) {
+  const row: number[] = [];
+  for (let c = 0; c < n; c++) row.push(r * 1000 + c);
+  grid.push(row);
+  notes.push("row " + String(r));
+}
+
+for (let k = 0; k < 3; k++) memory.collect();
+
+let bad = 0;
+for (let r = 0; r < n; r++) {
+  const row = grid[r];
+  if (row.length !== n) {
+    bad++;
+    continue;
+  }
+  for (let c = 0; c < n; c++) {
+    if (row[c] !== r * 1000 + c) bad++;
+  }
+  if (notes[r] !== "row " + String(r)) bad++;
+}
+
+// Writing into the grid after the scan proves the block is still ours and not
+// a neighbour's copy of it.
+grid[700][700] = -1.5;
+for (let k = 0; k < 2; k++) memory.collect();
+if (grid[700][700] !== -1.5) bad++;
+
+assert(bad === 0, "a collection lost " + String(bad) + " values");
+println("numbers heap traced ok");
