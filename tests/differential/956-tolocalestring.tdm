@@ -1,0 +1,11 @@
+//! ref: 956-tolocalestring.js
+// toLocaleString with no locale argument: join(",") for an array, the string
+// itself for a string. A locale argument is out of scope until there is ICU.
+const nums = [1, 2, 3];
+println(nums.toLocaleString(), nums.join(","), nums.toString());
+const holes: unknown[] = [1, null, undefined, 4];
+println(holes.toLocaleString(), holes.join(","));
+const nested: unknown[] = [[1, 2], [3]];
+println(nested.toLocaleString());
+const empty: number[] = [];
+println("[" + empty.toLocaleString() + "]", "abc".toLocaleString(), "".toLocaleString());

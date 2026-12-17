@@ -467,6 +467,8 @@
     /* 910 is promise.finally, so this run skips it rather than renumber it. */ \
     X(M_ARR_LASTINDEXOF, 907) \
     X(M_ARR_TOSTRING, 908) \
+    X(M_ARR_TOLOCALESTRING, 914) \
+    X(M_STR_TOLOCALESTRING, 915) \
     X(M_ARR_TOREVERSED, 909) \
     X(M_ARR_TOSORTED, 911) \
     X(M_ARR_TOSPLICED, 912) \
