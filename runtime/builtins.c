@@ -831,6 +831,22 @@ static bool str_has_lone_surrogate(Str *s) {
     return false;
 }
 
+// The count repeat refuses, built out of line. It is three snprintf calls and a
+// throw, and leaving them in the switch that dispatches every string method
+// cost the character read beside it 53 instructions per call (90 to 143,
+// `bc22086`): the switch grew and clang stopped flattening the read's fast path
+// into its case. Cold text belongs beside a hot switch, not in it.
+static __attribute__((noinline)) Value repeat_range_error(double wanted) {
+    char num[64];
+    if (wanted == (double)INFINITY) snprintf(num, sizeof num, "Infinity");
+    else if (wanted == -(double)INFINITY) snprintf(num, sizeof num, "-Infinity");
+    else tandem_format_double(wanted, num, sizeof num);
+    char why[96];
+    snprintf(why, sizeof why, "RangeError: Invalid count value: %s", num);
+    tandem_throw(tandem_error_new(why));
+    return V_UNDEF;
+}
+
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     Str *s = as_str(self);
@@ -1014,16 +1030,7 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             // that, or Infinity, is a RangeError rather than an empty string --
             // returning "" made a caller's bug look like a successful repeat.
             double wanted = (n != n) ? 0 : trunc(n);
-            if (wanted < 0 || wanted == (double)INFINITY) {
-                char num[64];
-                if (wanted == (double)INFINITY) snprintf(num, sizeof num, "Infinity");
-                else if (wanted == -(double)INFINITY) snprintf(num, sizeof num, "-Infinity");
-                else tandem_format_double(wanted, num, sizeof num);
-                char why[96];
-                snprintf(why, sizeof why, "RangeError: Invalid count value: %s", num);
-                tandem_throw(tandem_error_new(why));
-                return V_UNDEF;
-            }
+            if (wanted < 0 || wanted == (double)INFINITY) return repeat_range_error(wanted);
             if (wanted == 0 || len == 0) return tandem_str_new("", 0);
             if (n * (double)len > 1e9) {
                 tandem_panic("Range error: string repeat is too large", 0, 0);

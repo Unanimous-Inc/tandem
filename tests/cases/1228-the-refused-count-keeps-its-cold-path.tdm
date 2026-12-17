@@ -1,0 +1,55 @@
+// Two things sit next to each other in the string method switch: the count
+// repeat refuses, and the character read. The refused count's message is built
+// out of line now, and both halves have to be right afterwards — the error
+// still thrown with the same text, and the read still answering the code unit
+// at an index.
+//
+// The cost is what moved: the character read went from 143 instructions per
+// call back to 90 when the error text left the switch. A case cannot pin an
+// instruction count, so it pins the answers on both sides of that switch and
+// leaves the number to the instrument.
+
+// repeat refuses what the reference refuses, with the reference's message.
+fn refuse(count: number): string {
+  try {
+    "ab".repeat(count);
+  } catch (e) {
+    return (e as any).message;
+  }
+  return "no error";
+}
+
+assert(refuse(-1) === "RangeError: Invalid count value: -1", "a negative count is not refused with its value");
+assert(refuse(-2.5) === "RangeError: Invalid count value: -2", "a truncated negative count is not refused");
+assert(refuse(1 / 0) === "RangeError: Invalid count value: Infinity", "an infinite count is not refused");
+assert(refuse(-1 / 0) === "RangeError: Invalid count value: -Infinity", "a negative infinite count is not refused");
+
+// ... and answers the empty string for the counts that are zero after the
+// conversion, which is the other half of the same rule.
+assert("ab".repeat(0) === "", "a zero count is not the empty string");
+assert("ab".repeat(-0.5) === "", "a count that truncates to zero is not the empty string");
+assert("ab".repeat(0 / 0) === "", "NaN is not the empty string");
+assert("".repeat(1000) === "", "an empty source does not repeat to nothing");
+assert("ab".repeat(3) === "ababab", "a positive count stopped repeating");
+
+// The character read beside it: over a string built by appending, at every
+// index that matters, including the ends and an index past the end.
+let s = "";
+for (let i = 0; i < 40; i++) {
+  s = s + "0123456789";
+}
+assert(s.length === 400, "the built string is the wrong length");
+assert(s.charCodeAt(0) === 48, "the first code unit is not '0'");
+assert(s.charCodeAt(9) === 57, "the tenth code unit is not '9'");
+assert(s.charCodeAt(10) === 48, "the second decade does not start at '0'");
+assert(s.charCodeAt(399) === 57, "the last code unit is not '9'");
+assert(s.charCodeAt(400) !== s.charCodeAt(400), "an index past the end is not NaN");
+
+// A non-ASCII string counts code points, so the read is by index into them.
+const wide = "aé😀b";
+assert(wide.charCodeAt(0) === 97, "the ASCII head of a wide string is wrong");
+assert(wide.charCodeAt(1) === 233, "the two-byte code point reads wrong");
+assert(wide.charCodeAt(2) === 128512, "the astral code point reads wrong");
+assert(wide.charCodeAt(3) === 98, "the tail after an astral code point is wrong");
+
+println("repeat refuses the counts it should, and charCodeAt answers the same");
