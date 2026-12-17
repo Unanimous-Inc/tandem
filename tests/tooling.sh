@@ -934,11 +934,14 @@ fi
 # reads it -- `tandem --version` and `os.versions.tandem` -- come from headers
 # the Makefile generates out of it. This fails when any of them disagrees, which
 # is the only way the number can drift from the tag a release is cut on.
+#
+# A snapshot build carries X.Y.Z-SNAPSHOT-N, the same grammar the release
+# workflow's preflight accepts, so a tag matches the string it is cut on.
 
 if wanted version; then
     declared=$(tr -d '[:space:]' <"$root/VERSION" 2>/dev/null || true)
-    if ! printf '%s' "$declared" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-        bad version-file "VERSION holds [$declared], which is not a plain X.Y.Z"
+    if ! printf '%s' "$declared" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT-[0-9]+)?$'; then
+        bad version-file "VERSION holds [$declared], which is not X.Y.Z or X.Y.Z-SNAPSHOT-N"
     else
         ok version-file
     fi
