@@ -3559,6 +3559,65 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             return out;
         }
+        case M_OBJ_GETOWNDESCRIPTOR: {
+            // Every property this runtime can hold is a plain data property, so
+            // the four fields are the only answer there is; what varies is which
+            // of them are false for a string's index and for `length`.
+            Value name = tandem_str_from_value(a1);
+            const char *key = as_str(name)->data;
+            bool writable = true, enumerable = true, configurable = true;
+            Value val;
+            // An array or string key may name an index even when it arrives as a
+            // string, which is how `getOwnPropertyDescriptor(arr, "1")` reaches
+            // it in the reference.
+            long idx = -1;
+            char *end = NULL;
+            double as_num = strtod(key, &end);
+            if (end && *end == '\0' && as_num >= 0 && as_num == (double)(long)as_num)
+                idx = (long)as_num;
+            if (is_arr(a0)) {
+                long len = (long)as_arr(a0)->len;
+                if (strcmp(key, "length") == 0) {
+                    val = from_double((double)len);
+                    enumerable = false;
+                    configurable = false;
+                } else if (idx >= 0 && idx < len) {
+                    val = as_arr(a0)->data[idx];
+                } else {
+                    return V_UNDEF;
+                }
+            } else if (is_str(a0)) {
+                long len = (long)tandem_str_cp_length(a0);
+                if (strcmp(key, "length") == 0) {
+                    // A string's length counts code points here, the way length
+                    // does everywhere else in this runtime.
+                    val = from_double((double)len);
+                    writable = false;
+                    enumerable = false;
+                    configurable = false;
+                } else if (idx >= 0 && idx < len) {
+                    // A string is indexed by code point, and only by a number:
+                    // tandem_member_get with a string key panics on a string
+                    // receiver, so read the character the way charAt does.
+                    val = tandem_str_char(a0, (double)idx);
+                    writable = false;
+                    configurable = false;
+                } else {
+                    return V_UNDEF;
+                }
+            } else if (object_has_own(a0, name) || object_has_own(a0, a1)) {
+                val = is_inst(a0) ? tandem_obj_get(a0, key, 0, 0)
+                                  : tandem_member_get(a0, key, 0, 0);
+            } else {
+                return V_UNDEF;
+            }
+            Value out = tandem_objmap_new();
+            tandem_objmap_set(out, "value", val);
+            tandem_objmap_set(out, "writable", writable ? V_TRUE : V_FALSE);
+            tandem_objmap_set(out, "enumerable", enumerable ? V_TRUE : V_FALSE);
+            tandem_objmap_set(out, "configurable", configurable ? V_TRUE : V_FALSE);
+            return out;
+        }
         case M_ARR_ISARRAY:
             return is_arr(a0) ? V_TRUE : V_FALSE;
         case M_ARR_OF: {
