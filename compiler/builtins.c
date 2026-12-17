@@ -372,6 +372,8 @@ static const MethodInfo OBJECT_METHODS[] = {
     {"assign", M_OBJ_ASSIGN, FAM_HOST, ret_object, false},
     {"fromEntries", M_OBJ_FROM_ENTRIES, FAM_HOST, ret_object, false},
     {"groupBy", M_OBJ_GROUPBY, FAM_HOST, ret_object, false},
+    // `undefined` for a key the value does not own, so the answer is not an object.
+    {"getOwnPropertyDescriptor", M_OBJ_GETOWNDESCRIPTOR, FAM_HOST, ret_unknown, false},
     // In this runtime the own keys of a plain object are already insertion
     // ordered and every field of a class instance is enumerable, so
     // getOwnPropertyNames answers what Object.keys answers. It exists for
