@@ -163,6 +163,7 @@
     X(M_NET_RECV_BYTES, 1200) \
     X(M_NET_AVAILABLE, 1201) \
     X(M_NET_IS_CONNECTED, 1202) \
+    X(M_NET_SOCKET_TYPE, 1203) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
