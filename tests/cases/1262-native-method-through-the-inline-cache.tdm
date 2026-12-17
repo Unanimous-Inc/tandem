@@ -1,0 +1,83 @@
+// A native method called through the inline cache. The cached fast arm calls
+// the method's own code pointer with the receiver as `self` -- the same
+// eight-argument shape the runtime's invoke path used -- so every shape that
+// arm now serves has to answer exactly as before: one call site with two
+// receivers, a native method held in a variable, a site that saw a user class
+// as well, a user method that throws after a native one was cached, and a call
+// with too few arguments, where the slots the invoke path filled with
+// `undefined` still are.
+
+const a = new Map();
+const b = new Map();
+a.set("k", 1);
+b.set("k", 2);
+b.set("j", 3);
+
+// One call site, two receivers of the same class: the cached method must act on
+// the receiver the call names, not the one that filled the cache.
+fn get(m, k) {
+  return m.get(k);
+}
+assert(get(a, "k") === 1);
+assert(get(b, "k") === 2);
+assert(get(b, "j") === 3);
+assert(get(a, "j") === undefined);
+
+// The same site with a user class, in both directions: a cached native method
+// must not answer a site that now holds a different class, and a user method
+// must not answer one that holds a Map.
+class Box {
+  v: number = 0;
+  get(k) {
+    return this.v;
+  }
+}
+const box = new Box();
+box.v = 9;
+assert(get(a, "k") === 1);
+assert(get(box, "k") === 9);
+assert(get(b, "k") === 2);
+
+// A native method held in a variable keeps the receiver it was read from.
+const hasA = a.has;
+assert(hasA("k") === true);
+assert(hasA("nope") === false);
+
+// Zero arguments: the invoke path passed `undefined` in every slot the caller
+// did not fill, and the direct call has to pass the same thing.
+const m = new Map();
+assert(m.has() === false);
+assert(m.get() === undefined);
+m.set();
+assert(m.size === 1);
+assert(m.has(undefined) === true);
+assert(m.get(undefined) === undefined);
+
+// Set methods take the same road.
+const s = new Set();
+s.add(4);
+assert(s.has(4) === true);
+assert(s.has(5) === false);
+s.add(4);
+assert(s.size === 1);
+
+// A user method that throws must still run and still throw when the site was
+// cached on a native method first.
+class Boom {
+  get(k) {
+    throw new Error("boom");
+  }
+}
+fn boom(x) {
+  return x.get("k");
+}
+assert(boom(a) === 1);
+let threw = false;
+try {
+  boom(new Boom());
+} catch (e) {
+  threw = true;
+  assert(String(e).indexOf("boom") >= 0);
+}
+assert(threw);
+assert(boom(b) === 2);
