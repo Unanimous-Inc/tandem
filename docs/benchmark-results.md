@@ -417,12 +417,12 @@ cost (759,231 before, 759,970 after) subtracted:
 
 | probe | before | after |
 | --- | --- | --- |
-| `s = s + "5"` — one byte | **100.1** | **24.1** |
-| `s = s + "5555555555"` — ten bytes | 114.1 | 26.2 |
-| `s = s + (i % 10)` — a number | 239.8 | 239.6 |
-| `s + "5"` plus a `s.length` read each iteration | 115.1 | 35.2 |
+| `s = s + "5"` — one byte | **100.1** | **27.2** |
+| `s = s + "5555555555"` — ten bytes | 114.1 | 29.1 |
+| `s = s + (i % 10)` — a number | 239.8 | 239.7 |
+| `s + "5"` plus a `s.length` read each iteration | 115.1 | 38.2 |
 
-**A literal append is 76 instructions cheaper and the formatted one is
+**A literal append is 73 instructions cheaper and the formatted one is
 untouched**, which is the honest shape of this change: the call was most of a
 literal append, and almost none of a number append, whose cost is the formatting
 it still calls out for. Case 1260 pins the answers on both sides of the 32-byte

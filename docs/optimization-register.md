@@ -52,9 +52,9 @@ first appears in; the release note follows the tag.
   written inline whenever the slot holds an owned string with room. Everything
   else — a number, an expression, `s += s`, a literal over 32 bytes, a slot that
   is a cell — keeps the call. **Measured** with `icount` per append over 20,000
-  iterations: a one-byte literal **100.1 -> 24.1 instructions**, ten bytes
-  114.1 -> 26.2, append plus a `.length` read 115.1 -> 35.2, and a **formatted**
-  append unchanged at 239.8 -> 239.6, because that cost is the formatter and not
+  iterations: a one-byte literal **100.1 -> 27.2 instructions**, ten bytes
+  114.1 -> 29.1, append plus a `.length` read 115.1 -> 38.2, and a **formatted**
+  append unchanged at 239.8 -> 239.7, because that cost is the formatter and not
   the call. Cases 1260 and 1261.
 - **A code-point count does not clear a string's owned flag** — the next tag.
   Every read of an append-mode variable cleared the owned flag, because a callee
