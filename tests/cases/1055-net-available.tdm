@@ -1,0 +1,36 @@
+// net.available counts the bytes a descriptor is holding, without reading them.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const conn = net.accept(srv);
+
+assert(net.available(conn) === 0);
+
+net.send(cli, "hello");
+// The send and the read are separate turns of the loop, so wait for the
+// count instead of assuming the bytes have arrived.
+let waiting = 0;
+for (let i = 0; i < 200 && waiting === 0; i += 1) {
+  waiting = net.available(conn);
+}
+assert(waiting === 5);
+
+// Asking twice does not consume anything: the read still sees all five.
+assert(net.available(conn) === 5);
+assert(net.recv(conn, 100) === "hello");
+assert(net.available(conn) === 0);
+
+// Two sends, one count.
+net.send(cli, "ab");
+net.send(cli, "cde");
+let total = 0;
+for (let i = 0; i < 200 && total < 5; i += 1) {
+  total = net.available(conn);
+}
+assert(total === 5);
+
+net.close(cli);
+net.close(conn);
+net.close(srv);
+println("net.available ok");

@@ -717,6 +717,7 @@ static const MethodInfo NET_METHODS[] = {
     {"isIPv6", M_NET_ISIPV6, FAM_HOST, ret_boolean, false},
     {"sendBytes", M_NET_SEND_BYTES, FAM_HOST, ret_number, false},
     {"recvBytes", M_NET_RECV_BYTES, FAM_HOST, ret_number_array, false},
+    {"available", M_NET_AVAILABLE, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
