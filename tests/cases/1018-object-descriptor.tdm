@@ -1,0 +1,47 @@
+// Object.getOwnPropertyDescriptor answers the four fields of a data property, and
+// undefined for a key the value does not own. Expected values are node's, and the
+// printed lines are compared against node by 955-object-descriptor.
+
+// ---- a plain object's own property ----
+assert(JSON.stringify(Object.getOwnPropertyDescriptor({ a: 1, b: 2 }, "a")) ===
+  '{"value":1,"writable":true,"enumerable":true,"configurable":true}');
+assert(JSON.stringify(Object.getOwnPropertyDescriptor({ a: 1 }, "b")) === undefined);
+
+// ---- a key it does not own is undefined, not an empty descriptor ----
+assert(Object.getOwnPropertyDescriptor({ a: 1 }, "z") === undefined);
+assert(String(Object.getOwnPropertyDescriptor({ a: 1 }, "z")) === "undefined");
+
+// ---- array elements are ordinary data properties ----
+const arr = [10, 20];
+assert(JSON.stringify(Object.getOwnPropertyDescriptor(arr, "1")) ===
+  '{"value":20,"writable":true,"enumerable":true,"configurable":true}');
+
+// ---- but an array's length is not writable? it is; it is not enumerable ----
+assert(JSON.stringify(Object.getOwnPropertyDescriptor(arr, "length")) ===
+  '{"value":2,"writable":true,"enumerable":false,"configurable":false}');
+
+// ---- a string's index is readable and not writable ----
+assert(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "1")) ===
+  '{"value":"b","writable":false,"enumerable":true,"configurable":false}');
+// A string's length is an own property too: readable, not writable, not
+// enumerable. (Tandem counts code points here, as length does everywhere.)
+assert(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "length")) ===
+  '{"value":2,"writable":false,"enumerable":false,"configurable":false}');
+
+// ---- an instance field is a data property like any other ----
+class Point {
+  x: number = 5;
+  constructor() {}
+}
+assert(JSON.stringify(Object.getOwnPropertyDescriptor(new Point(), "x")) ===
+  '{"value":5,"writable":true,"enumerable":true,"configurable":true}');
+
+// ---- the descriptor reads the value at call time, not a snapshot ----
+const obj = { v: 1 };
+const d = Object.getOwnPropertyDescriptor(obj, "v");
+assert(JSON.stringify(d.value) === "1");
+obj.v = 2;
+assert(JSON.stringify(d.value) === "1");
+
+println(JSON.stringify(Object.getOwnPropertyDescriptor({ k: "v" }, "k")));
+println(String(Object.getOwnPropertyDescriptor([1], "5")));
