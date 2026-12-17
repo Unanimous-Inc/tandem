@@ -1,0 +1,63 @@
+// String.localeCompare: the sign is the answer, and without ICU the order is code
+// points with the reference's two ASCII rules -- letters compare
+// case-insensitively first, and a lowercase letter sorts before its uppercase.
+// Where a non-ASCII letter should collate next to its base letter this runtime
+// does not, and that divergence is asserted here rather than hidden.
+// Case number 1070: this thread's parity block 1010-1019 is full, so the next
+// unclaimed block above the highest allocated is taken (1070-1079, recorded in
+// tests/README.md).
+// Expected values are node's for the agreeing lines; the agreeing ones are also
+// compared by 957-string-localecompare.
+
+// ---- the plain ordering ----
+assert("a".localeCompare("b") < 0);
+assert("b".localeCompare("a") > 0);
+assert("a".localeCompare("a") === 0);
+assert("1".localeCompare("2") < 0);
+assert("".localeCompare("a") < 0);
+assert("a".localeCompare("") > 0);
+assert("a".localeCompare("ab") < 0);
+assert("ab".localeCompare("a") > 0);
+assert("abc".localeCompare("abc") === 0);
+
+// ---- letters compare case-insensitively first ----
+assert("a".localeCompare("B") < 0);
+assert("A".localeCompare("b") < 0);
+assert("Z".localeCompare("a") > 0);
+
+// ---- and case breaks the tie with the lowercase first ----
+assert("a".localeCompare("A") < 0);
+assert("A".localeCompare("a") > 0);
+assert("abc".localeCompare("ABC") < 0);
+assert("ABC".localeCompare("abc") > 0);
+
+// ---- non-ASCII letters that agree, because they are simply higher code points ----
+assert("a".localeCompare("á") < 0);
+assert("á".localeCompare("a") > 0);
+assert("ß".localeCompare("ss") > 0);
+
+// ---- the divergence, pinned: the reference collates umlauts next to their base ----
+// node: "z".localeCompare("ä") is 1, because the reference collates ä as an a,
+// which sorts before z. Here it is -1, because ä is a higher code point than z
+// and this runtime has no collation tables. Closing it needs ICU, which is a
+// decision rather than a patch.
+assert("z".localeCompare("ä") < 0);
+assert("ä".localeCompare("z") > 0);
+
+// ---- the answer is a sign, not a distance ----
+assert("a".localeCompare("z") === -1);
+assert("z".localeCompare("a") === 1);
+
+// ---- a receiver whose type is only known at run time ----
+// When the compiler knows the receiver is a string it calls the string family
+// directly. A union receiver instead reads the method off the value and
+// dispatches by method id, so these two lines are what prove the new ids are in
+// the range `method_is_str` accepts -- without them the call registers, compiles
+// and then fails as "unknown method" at run time.
+let u: number | string = "a";
+assert(u.localeCompare("b") < 0);
+assert(u.toLocaleString() === "a");
+
+println("a".localeCompare("b"), "b".localeCompare("a"), "a".localeCompare("a"));
+println("a".localeCompare("A"), "A".localeCompare("a"));
+println("apple".localeCompare("banana"));

@@ -847,7 +847,16 @@ static inline bool method_is_str(int id) {
     return (id >= M_STR_MIN && id <= M_STR_MAX) ||
            (id >= M_STR2_MIN && id <= M_STR2_MAX) ||
            (id >= M_STR3_MIN && id <= M_STR3_MAX) ||
-           id == M_STR_SUBSTRING;
+           // Ids assigned after the ranges were fixed, so they are named one by
+           // one. A receiver whose type the compiler knows calls the family
+           // function directly and never consults this, but a run-time-typed
+           // receiver binds the method by id and comes back through
+           // tandem_method_call, which routes on this list: a method missing
+           // here registers, compiles, and then fails as "unknown method" when
+           // it is called. toLocaleString at 915 and localeCompare at 916 were
+           // both added that way.
+           id == M_STR_SUBSTRING || id == M_STR_TOLOCALESTRING ||
+           id == M_STR_LOCALECOMPARE;
 }
 static inline bool method_is_arr(int id) {
     return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||
