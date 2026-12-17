@@ -1973,6 +1973,74 @@ static Value header_get(Value headers, Str *name) {
     return V_UNDEF;
 }
 
+// A Set-Cookie header carries one cookie and its attributes. The object keeps
+// the fields the header actually named: an attribute that was not sent is
+// absent (undefined), so `cookie.secure === true` is the test, and `expires`
+// stays the text the header carried — http.parseDateHeader reads it.
+static Value parse_set_cookie_header(Str *header) {
+    Value out = tandem_objmap_new();
+    const char *p = header->data;
+    bool first = true;
+    while (*p) {
+        while (*p == ';' || *p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *end = strchr(p, ';');
+        if (!end) end = p + strlen(p);
+        const char *eq = memchr(p, '=', (size_t)(end - p));
+        const char *name_end = eq ? eq : end;
+        while (name_end > p && (name_end[-1] == ' ' || name_end[-1] == '\t'))
+            name_end--;
+        char *name = (char *)malloc((size_t)(name_end - p) + 1);
+        if (!name) tandem_panic("out of memory", 0, 0);
+        memcpy(name, p, (size_t)(name_end - p));
+        name[name_end - p] = 0;
+        if (eq) {
+            const char *value = eq + 1;
+            while (*value == ' ' || *value == '\t') value++;
+            const char *value_end = end;
+            while (value_end > value &&
+                   (value_end[-1] == ' ' || value_end[-1] == '\t'))
+                value_end--;
+            size_t value_len = (size_t)(value_end - value);
+            if (first) {
+                tandem_objmap_set(out, "name", tandem_str_new(name, strlen(name)));
+                tandem_objmap_set(out, "value", tandem_str_new(value, value_len));
+                first = false;
+            } else if (strcasecmp(name, "path") == 0 ||
+                       strcasecmp(name, "domain") == 0 ||
+                       strcasecmp(name, "expires") == 0 ||
+                       strcasecmp(name, "samesite") == 0) {
+                const char *key = strcasecmp(name, "path") == 0 ? "path"
+                                 : strcasecmp(name, "domain") == 0 ? "domain"
+                                 : strcasecmp(name, "expires") == 0 ? "expires"
+                                 : "sameSite";
+                tandem_objmap_set(out, key, tandem_str_new(value, value_len));
+            } else if (strcasecmp(name, "max-age") == 0) {
+                tandem_objmap_set(out, "maxAge", from_double(strtod(value, NULL)));
+            } else if (strcasecmp(name, "secure") == 0) {
+                tandem_objmap_set(out, "secure", V_TRUE);
+            } else if (strcasecmp(name, "httponly") == 0) {
+                tandem_objmap_set(out, "httpOnly", V_TRUE);
+            } else {
+                tandem_objmap_set(out, name, tandem_str_new(value, value_len));
+            }
+        } else if (first) {
+            // A Set-Cookie with no '=' is a malformed one; the name is all it
+            // has and the value is empty.
+            tandem_objmap_set(out, "name", tandem_str_new(name, strlen(name)));
+            tandem_objmap_set(out, "value", tandem_str_new("", 0));
+            first = false;
+        } else if (strcasecmp(name, "secure") == 0) {
+            tandem_objmap_set(out, "secure", V_TRUE);
+        } else if (strcasecmp(name, "httponly") == 0) {
+            tandem_objmap_set(out, "httpOnly", V_TRUE);
+        }
+        free(name);
+        p = *end ? end + 1 : end;
+    }
+    return out;
+}
+
 // ---- HTTP messages ------------------------------------------------------
 
 static bool header_has(Value headers, const char *name) {
@@ -4743,6 +4811,8 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             check_header_name(str_arg(a0));
             return V_UNDEF;
         }
+        case M_HTTP_PARSE_SET_COOKIE:
+            return parse_set_cookie_header(str_arg(a0));
         case M_HTTP_HEADER:
             return header_get(a0, str_arg(a1));
         case M_HTTP_PARSE_COOKIE:

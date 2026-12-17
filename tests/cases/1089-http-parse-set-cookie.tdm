@@ -1,0 +1,58 @@
+// http.parseSetCookie reads one Set-Cookie header: the cookie, and the
+// attributes the header actually named.
+
+const plain = http.parseSetCookie("sid=abc123");
+assert(plain.name === "sid");
+assert(plain.value === "abc123");
+assert(plain.path === undefined);
+assert(plain.secure === undefined);
+
+const full = http.parseSetCookie(
+  "sid=xyz; Path=/app; Domain=example.com; Max-Age=3600; " +
+  "Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure; HttpOnly; SameSite=Lax");
+assert(full.name === "sid");
+assert(full.value === "xyz");
+assert(full.path === "/app");
+assert(full.domain === "example.com");
+assert(full.maxAge === 3600);
+assert(full.secure === true);
+assert(full.httpOnly === true);
+assert(full.sameSite === "Lax");
+
+// The expiry stays the text the header carried, and the date reader this
+// runtime has turns it into a time.
+assert(typeof full.expires === "string");
+assert(http.parseDateHeader(full.expires) === 1445412480000);
+
+// A flag that was not sent is absent, which is what a `=== true` test wants.
+assert(http.parseSetCookie("a=1; HttpOnly").httpOnly === true);
+assert(http.parseSetCookie("a=1; HttpOnly").secure === undefined);
+assert(http.parseSetCookie("a=1; Secure").secure === true);
+
+// The attributes are case-insensitive, as field names are.
+const shouty = http.parseSetCookie("k=v; PATH=/x; SECURE; HTTPONLY; max-age=60");
+assert(shouty.path === "/x");
+assert(shouty.secure === true);
+assert(shouty.httpOnly === true);
+assert(shouty.maxAge === 60);
+
+// The header a server sends arrives in this form.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+async fn serveOnce(): Promise<void> {
+  http.serveOnce(srv, () => ({
+    status: 200,
+    headers: { "Set-Cookie": "seen=yes; Path=/; HttpOnly" },
+    body: "ok",
+  }));
+}
+const task = serveOnce();
+const res = http.get("http://127.0.0.1:" + port + "/");
+const parsed = http.parseSetCookie(http.header(res.headers, "set-cookie"));
+assert(parsed.name === "seen");
+assert(parsed.value === "yes");
+assert(parsed.path === "/");
+assert(parsed.httpOnly === true);
+await task;
+net.close(srv);
+println("http.parseSetCookie ok");
