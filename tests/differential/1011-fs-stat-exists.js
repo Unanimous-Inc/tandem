@@ -1,0 +1,10 @@
+const fs = require("fs");
+const dir = fs.mkdtempSync("/tmp/tandem-diff-stat-");
+const f = dir + "/a.txt";
+fs.writeFileSync(f, "abcde");
+const s = fs.statSync(f);
+console.log("size=" + s.size);
+console.log("file=" + s.isFile());
+console.log("dir=" + s.isDirectory());
+console.log("exists=" + fs.existsSync(f));
+console.log("missing=" + fs.existsSync(dir + "/missing"));

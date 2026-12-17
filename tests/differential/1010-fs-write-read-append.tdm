@@ -1,0 +1,12 @@
+//! ref: 1010-fs-write-read-append.js
+// Whole-file writes, reads and appends, through Tandem and node. The directory
+// name differs between the two runs, so only derived answers are printed.
+const dir = fs.mkdtemp("/tmp/tandem-diff-io-");
+const f = dir + "/a.txt";
+fs.writeFileSync(f, "hello");
+println("read=" + fs.readFileSync(f));
+fs.appendFileSync(f, " world");
+println("appended=" + fs.readFileSync(f));
+println("size=" + fs.statSync(f).size);
+fs.writeFileSync(f, "hi");
+println("replaced=" + fs.readFileSync(f) + ":" + fs.statSync(f).size);
