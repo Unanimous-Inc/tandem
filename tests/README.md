@@ -35,7 +35,7 @@ Blocks in use:
 | 900-919 | `tests/negative` |
 | 920-947 | `tests/differential` |
 | 940-959 | `tests/leaks` |
-| 1180-1199 | `tests/cases`, the host-builtin surface (async forms) |
+| 1181-1199 | `tests/cases`, the host-builtin surface (async forms) |
 
 A new suite takes the next free block above the ones in use and adds its row
 here. Within a suite, take the next free number at the end; do not renumber.
