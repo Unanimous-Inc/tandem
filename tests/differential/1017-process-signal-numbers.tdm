@@ -1,0 +1,8 @@
+//! ref: 1017-process-signal-numbers.js
+// The signal numbers Tandem names, against node's constants. Only the signals
+// whose numbers are the same on every POSIX system are printed.
+println("SIGHUP=" + process.signalNumber("SIGHUP"));
+println("SIGINT=" + process.signalNumber("SIGINT"));
+println("SIGKILL=" + process.signalNumber("SIGKILL"));
+println("SIGTERM=" + process.signalNumber("SIGTERM"));
+println("name=" + process.signalName(15));

@@ -1,0 +1,15 @@
+// The process-identity calls answer the ids the kernel gave this process.
+//
+// They are four views of one fact: this process has a parent, a process group
+// and a session, and the calls that take an id answer for this process when
+// they are asked about zero.
+
+assert(os.getpid() > 0);
+assert(os.pid === os.getpid());
+assert(os.getppid() >= 0);
+assert(os.getpgrp() > 0);
+assert(os.getpgid(0) === os.getpgrp()); // zero means "this process"
+assert(os.getsid(0) > 0);
+assert(os.getpgrp() === os.getpgid(os.getpid()));
+
+println("os process identity ok");
