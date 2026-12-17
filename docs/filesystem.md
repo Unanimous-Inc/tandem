@@ -283,7 +283,10 @@ Arguments are validated before the job is submitted, so a bad type also
 rejects instead of throwing.
 
 `fs.promises` is an object of bound asynchronous methods (read it once or use
-`fs.readFileAsync` directly). `readdirAsync` takes a path, not an open
+`fs.readFileAsync` directly). It also carries `rmdir`, the promise form of the
+deprecated synchronous door — the reference still ships it and only prefers
+`rm`, so a missing name would be worse than a deprecated one. There is no
+`fs.rmdirAsync` because the reference has no such name. `readdirAsync` takes a path, not an open
 directory descriptor. Descriptor operations (`readAsync`, `writeAsync`,
 `closeAsync`, ...) run on the pool: do not start two of them on the same
 descriptor without awaiting the first. If the pool is full or unavailable the
