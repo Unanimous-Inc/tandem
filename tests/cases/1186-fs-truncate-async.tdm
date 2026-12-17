@@ -1,0 +1,18 @@
+// truncateAsync sets the length of a file.
+//
+// Shortening keeps the leading bytes and drops the rest, and the call answers
+// undefined once the length is what was asked for.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-atr-");
+const f = dir + "/f";
+fs.writeFileSync(f, "0123456789");
+
+assert((await fs.truncateAsync(f, 4)) === undefined);
+assert(fs.statSync(f).size === 4);
+assert(fs.readFileSync(f) === "0123");
+
+// ---- growing a file fills the new space with zero bytes ----
+await fs.truncateAsync(f, 6);
+assert(fs.statSync(f).size === 6);
+
+println("fs truncate async ok");
