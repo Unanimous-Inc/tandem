@@ -1,0 +1,18 @@
+# One error class here, so the reference's error name is a prefix of the message
+# rather than a field: e.name is "Error" for every error the runtime throws and
+# the class it belongs to leads the message. docs/reference-divergences.md
+# records the decision (an error's name lives in its message), and case 1027
+# pins the same shape for a caught error inside one runtime. Closing it means
+# real classes for RangeError, TypeError, SyntaxError and the rest -- a design
+# decision, not a patch -- so the difference is recorded here instead, and this
+# file fails the run the moment either side changes.
+=== tandem
+threw=yes
+name=Error
+message=RangeError: Invalid code point 1114112
+after=0
+=== reference
+threw=yes
+name=RangeError
+message=Invalid code point 1114112
+after=0
