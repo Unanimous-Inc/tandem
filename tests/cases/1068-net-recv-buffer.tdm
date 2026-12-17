@@ -1,0 +1,22 @@
+// net.recvBuffer reports the receive buffer a socket has, in bytes, as the
+// kernel accounts for it.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+const cliBuffer = net.recvBuffer(cli);
+assert(cliBuffer > 0);
+assert(net.recvBuffer(accepted) > 0);
+
+// A datagram socket has one too: the buffer is where a datagram waits until
+// it is read, and it is the reason a burst that overruns it is dropped.
+const dgram = net.udpBind(0);
+assert(net.recvBuffer(dgram) > 0);
+
+net.close(cli);
+net.close(accepted);
+net.close(dgram);
+net.close(srv);
+println("net.recvBuffer ok");
