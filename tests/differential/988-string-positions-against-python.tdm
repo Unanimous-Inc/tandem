@@ -1,0 +1,12 @@
+//! ref: 988-string-positions-against-python.py
+// The string model against the reference that shares it. Python counts code
+// points, so a character above U+FFFF is one position on both sides; node
+// counts UTF-16 units, which is the divergence 987 records. A second reference
+// is what makes the model a choice rather than an accident.
+println("emoji-len=" + String("😀".length));
+println("mixed-len=" + String("😀a".length));
+println("ascii-len=" + String("abc".length));
+println("index=" + String("😀a".indexOf("a")));
+println("lastindex=" + String("a😀a".lastIndexOf("a")));
+println("find=" + String("a😀a".indexOf("😀")));
+println("missing=" + String("abc".indexOf("z")));
