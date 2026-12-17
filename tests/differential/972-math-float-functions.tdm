@@ -1,0 +1,30 @@
+//! ref: 972-math-float-functions.js
+// The transcendental functions, compared to twelve decimals rather than to the
+// last bit: two libms may differ in the final ulp of a log or a sine, and that
+// difference is not a bug in either. Twelve decimals is far tighter than any
+// implementation error and far looser than a ulp.
+println("log2=" + Math.log(2).toFixed(12));
+println("log10=" + Math.log(10).toFixed(12));
+println("log2of10=" + Math.log2(10).toFixed(12));
+println("log10of2=" + Math.log10(2).toFixed(12));
+println("log1p=" + Math.log1p(0.5).toFixed(12));
+println("exp1=" + Math.exp(1).toFixed(12));
+println("exp10=" + Math.exp(10).toFixed(12));
+println("expm1=" + Math.expm1(0.0001).toFixed(12));
+println("cbrt2=" + Math.cbrt(2).toFixed(12));
+println("hypot=" + Math.hypot(3, 4).toFixed(12));
+println("powhalf=" + Math.pow(2, 0.5).toFixed(12));
+println("sin1=" + Math.sin(1).toFixed(12));
+println("cos1=" + Math.cos(1).toFixed(12));
+println("tan1=" + Math.tan(1).toFixed(12));
+println("asin=" + Math.asin(0.5).toFixed(12));
+println("acos=" + Math.acos(0.5).toFixed(12));
+println("atan=" + Math.atan(1).toFixed(12));
+println("atan2=" + Math.atan2(1, 2).toFixed(12));
+println("sinh=" + Math.sinh(1).toFixed(12));
+println("cosh=" + Math.cosh(1).toFixed(12));
+println("tanh=" + Math.tanh(1).toFixed(12));
+println("asinh=" + Math.asinh(1).toFixed(12));
+println("acosh=" + Math.acosh(2).toFixed(12));
+println("atanh=" + Math.atanh(0.5).toFixed(12));
+println("sqrt2=" + Math.sqrt(2).toFixed(12));
