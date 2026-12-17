@@ -1,0 +1,7 @@
+print("upper=" + "abc".upper())
+print("lower=" + "ABC".lower())
+print("mixed=" + "aBc".upper())
+print("accent=" + "café".upper())
+print("accentlower=" + "CAFÉ".lower())
+print("digits=" + "a1".upper())
+print("symbol=" + "a-b".upper())

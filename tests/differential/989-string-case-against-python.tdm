@@ -1,0 +1,10 @@
+//! ref: 989-string-case-against-python.py
+// The two case maps against python's, which agree on ASCII and on the accented
+// letters below. Node is the other comparison and 986 makes it.
+println("upper=" + "abc".toUpperCase());
+println("lower=" + "ABC".toLowerCase());
+println("mixed=" + "aBc".toUpperCase());
+println("accent=" + "café".toUpperCase());
+println("accentlower=" + "CAFÉ".toLowerCase());
+println("digits=" + "a1".toUpperCase());
+println("symbol=" + "a-b".toUpperCase());
