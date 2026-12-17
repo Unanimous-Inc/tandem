@@ -1,0 +1,14 @@
+// concat joins every argument and toString/valueOf answer the string itself.
+//
+// concat takes more than one argument and converts a non-string the way the
+// + operator does, so "ab2" below is the same answer both routes give.
+
+assert("a".concat("b", "c") === "abc");
+assert("a".concat() === "a");
+assert("a".concat("b", 2) === "ab2");
+assert("a" + "b" + 2 === "ab2");
+assert("ab".toString() === "ab");
+assert("ab".valueOf() === "ab");
+assert("ab".toString() === "ab".valueOf());
+
+println("string concat and identity ok");

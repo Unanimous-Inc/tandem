@@ -1,0 +1,8 @@
+//! ref: 1104-string-replaceall-every-hit.js
+// replaceAll with a string pattern, through Tandem and node.
+println("ra1=" + "a-b-a".replaceAll("a", "x"));
+println("ra2=" + "abc".replaceAll("", "-"));
+println("ra3=" + "aaa".replaceAll("aa", "b"));
+println("ra4=" + "abc".replaceAll("z", "y"));
+println("ra5=" + "a.b".replaceAll(".", "!"));
+println("ra6=" + "aaaa".replaceAll("a", "aa"));

@@ -1,0 +1,9 @@
+//! ref: 1105-string-concat-and-identity.js
+// concat and the identity methods, through Tandem and node.
+println("cat1=" + "a".concat("b", "c"));
+println("cat2=" + "a".concat());
+println("cat3=" + "a".concat("b", 2));
+println("cat4=" + ("a" + "b" + 2));
+println("ts=" + "ab".toString());
+println("vo=" + "ab".valueOf());
+println("same=" + ("ab".toString() === "ab".valueOf()));

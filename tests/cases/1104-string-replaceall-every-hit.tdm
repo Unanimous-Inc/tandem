@@ -1,0 +1,17 @@
+// replaceAll replaces every hit of a string pattern, including the empty one.
+//
+// The empty pattern matches at every code-point boundary and once past the
+// last character, which is where node puts the trailing replacement. A loop
+// that advanced by the pattern length would spin on "" and a loop that
+// advanced by one byte would split a multi-byte character, so both shapes are
+// checked.
+
+assert("a-b-a".replaceAll("a", "x") === "x-b-x");
+assert("abc".replaceAll("", "-") === "-a-b-c-");
+assert("aaa".replaceAll("aa", "b") === "ba"); // non-overlapping, left to right
+assert("abc".replaceAll("z", "y") === "abc");
+assert("a.b".replaceAll(".", "!") === "a!b"); // a string pattern is literal
+assert("aaaa".replaceAll("a", "aa") === "aaaaaaaa");
+assert("héllo".replaceAll("é", "e") === "hello");
+
+println("string replaceAll ok");
