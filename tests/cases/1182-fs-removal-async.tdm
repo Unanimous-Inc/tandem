@@ -1,0 +1,17 @@
+// unlinkAsync and rmAsync remove what their synchronous twins remove.
+//
+// The file is gone after the await, not merely after the call; a tree removal
+// needs the recursive flag and takes the nested file with it.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-arm-");
+
+fs.writeFileSync(dir + "/f", "x");
+await fs.unlinkAsync(dir + "/f");
+assert(fs.existsSync(dir + "/f") === false);
+
+fs.mkdirSync(dir + "/tree/sub", { recursive: true });
+fs.writeFileSync(dir + "/tree/sub/f", "deep");
+await fs.rmAsync(dir + "/tree", { recursive: true });
+assert(fs.existsSync(dir + "/tree") === false);
+
+println("fs removal async ok");

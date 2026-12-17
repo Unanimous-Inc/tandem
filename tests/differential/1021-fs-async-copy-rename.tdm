@@ -1,0 +1,11 @@
+//! ref: 1021-fs-async-copy-rename.js
+// rename and copy through the promise forms, through Tandem and node.
+const dir = fs.mkdtemp("/tmp/tandem-diff-acp-");
+const a = dir + "/a.txt";
+fs.writeFileSync(a, "payload");
+await fs.renameAsync(a, dir + "/b.txt");
+println("moved=" + fs.existsSync(a));
+println("text=" + fs.readFileSync(dir + "/b.txt"));
+await fs.copyFileAsync(dir + "/b.txt", dir + "/c.txt");
+println("copied=" + fs.readFileSync(dir + "/c.txt"));
+println("source=" + fs.existsSync(dir + "/b.txt"));
