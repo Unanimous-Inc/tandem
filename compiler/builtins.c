@@ -694,6 +694,7 @@ static const MethodInfo NET_METHODS[] = {
     {"isIP", M_NET_ISIP, FAM_HOST, ret_number, false},
     {"isIPv4", M_NET_ISIPV4, FAM_HOST, ret_boolean, false},
     {"isIPv6", M_NET_ISIPV6, FAM_HOST, ret_boolean, false},
+    {"recvBytes", M_NET_RECV_BYTES, FAM_HOST, ret_number_array, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
