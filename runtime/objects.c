@@ -810,16 +810,23 @@ static uint64_t tmap_hash(Value v) {
     return h;
 }
 
+// The half of the hash a slot keeps, so a probe can reject a key it did not
+// come for without reading keys[]: that read is a second random access, and at
+// a million entries neither array is in cache.
+static inline uint32_t tmap_tag(uint64_t h) { return (uint32_t)(h >> 32); }
+
 // Refills the index at its current size. Used after a delete shifts entries
 // down, where every position past the hole has moved by one.
 static void tmap_index_refill(TMap *m) {
     if (!m->slots) return;
-    memset(m->slots, 0xff, sizeof(int32_t) * m->slot_cap);
+    memset(m->slots, 0xff, sizeof(TMapSlot) * m->slot_cap);
     uint32_t mask = m->slot_cap - 1;
     for (uint32_t i = 0; i < m->len; i++) {
-        uint32_t at = (uint32_t)tmap_hash(m->keys[i]) & mask;
-        while (m->slots[at] >= 0) at = (at + 1) & mask;
-        m->slots[at] = (int32_t)i;
+        uint64_t h = tmap_hash(m->keys[i]);
+        uint32_t at = (uint32_t)h & mask;
+        while (m->slots[at].at >= 0) at = (at + 1) & mask;
+        m->slots[at].at = (int32_t)i;
+        m->slots[at].tag = tmap_tag(h);
     }
 }
 
@@ -829,22 +836,29 @@ static void tmap_index_reserve(TMap *m, uint32_t want) {
     // empty slot and a lookup that misses terminates.
     while ((uint64_t)want * 3 > (uint64_t)cap * 2) cap *= 2;
     if (cap == m->slot_cap) return;
-    m->slots = (int32_t *)tandem_alloc(sizeof(int32_t) * cap);
-    memset(m->slots, 0xff, sizeof(int32_t) * cap);
+    m->slots = (TMapSlot *)tandem_alloc(sizeof(TMapSlot) * cap);
+    memset(m->slots, 0xff, sizeof(TMapSlot) * cap);
     m->slot_cap = cap;
     tmap_index_refill(m);
 }
 
-static int tmap_find(const TMap *m, Value key) {
+// The position `key` is filed under, or -1. `h` is the key's hash, computed by
+// the caller so that a put does not pay for it twice.
+static int tmap_find_hash(const TMap *m, Value key, uint64_t h) {
     if (!m->slots) return -1;
     uint32_t mask = m->slot_cap - 1;
-    uint32_t at = (uint32_t)tmap_hash(key) & mask;
+    uint32_t tag = tmap_tag(h);
+    uint32_t at = (uint32_t)h & mask;
     for (;;) {
-        int32_t pos = m->slots[at];
-        if (pos < 0) return -1;
-        if (tandem_strict_eq(m->keys[pos], key)) return (int)pos;
+        TMapSlot slot = m->slots[at];
+        if (slot.at < 0) return -1;
+        if (slot.tag == tag && tandem_strict_eq(m->keys[slot.at], key)) return (int)slot.at;
         at = (at + 1) & mask;
     }
+}
+
+static int tmap_find(const TMap *m, Value key) {
+    return tmap_find_hash(m, key, tmap_hash(key));
 }
 
 static void tmap_reserve(TMap *m, uint32_t want) {
@@ -863,7 +877,8 @@ static void tmap_reserve(TMap *m, uint32_t want) {
 }
 
 static void tmap_put(TMap *m, Value key, Value val) {
-    int at = tmap_find(m, key);
+    uint64_t h = tmap_hash(key);
+    int at = tmap_find_hash(m, key, h);
     if (at >= 0) {
         m->vals[at] = val;
         return;
@@ -871,9 +886,10 @@ static void tmap_put(TMap *m, Value key, Value val) {
     tmap_reserve(m, m->len + 1);
     tmap_index_reserve(m, m->len + 1);
     uint32_t mask = m->slot_cap - 1;
-    uint32_t slot = (uint32_t)tmap_hash(key) & mask;
-    while (m->slots[slot] >= 0) slot = (slot + 1) & mask;
-    m->slots[slot] = (int32_t)m->len;
+    uint32_t slot = (uint32_t)h & mask;
+    while (m->slots[slot].at >= 0) slot = (slot + 1) & mask;
+    m->slots[slot].at = (int32_t)m->len;
+    m->slots[slot].tag = tmap_tag(h);
     m->keys[m->len] = key;
     m->vals[m->len] = val;
     m->len++;
