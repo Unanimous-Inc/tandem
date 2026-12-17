@@ -283,13 +283,16 @@ static const uint32_t js_space_ranges[][2] = {
 static RNode *parse_escape(RParse *rp, bool in_class, int *lit, bool *is_lit) {
     int c = (unsigned char)*rp->p++;
     *is_lit = false;
-    unsigned char set[32];
-    memset(set, 0, sizeof set);
+    // `\q{...}` is a `v`-only escape and only inside a class: outside one it is
+    // not an escape JavaScript has, so under `v` it is refused rather than read
+    // as a literal "q".
     if (c == 'q' && rp->usets) {
         parse_error(rp, "a `\\q{...}` string member is not supported under the "
                         "`v` flag yet");
         return NULL;
     }
+    unsigned char set[32];
+    memset(set, 0, sizeof set);
     switch (c) {
         case 'd':
             for (int i = '0'; i <= '9'; i++) set_bit(set, i);
@@ -565,7 +568,469 @@ static bool parse_class_atom(RParse *rp, unsigned char *set, int *single,
     return true;
 }
 
+
+// ---- the `v` class: set algebra over code points ---------------------------
+
+#define V_CP_MAX 0x10FFFF
+
+// A set of code points as sorted, disjoint, inclusive ranges. Under `v` a class
+// is built from these rather than from a 256-bit byte set, because a member may
+// be a code point above ASCII and a part may be complemented.
+typedef struct {
+    uint32_t (*r)[2];
+    int n, cap;
+} RangeSet;
+
+// What an operand of a `v` class is: a set, or its complement. The algebra
+// closes in this pair -- a union, difference or intersection of complements is
+// again a set or a complement -- which is why one flag is enough.
+typedef struct {
+    RangeSet set;
+    bool neg;
+} VSet;
+
+static void rs_push(RangeSet *s, uint32_t lo, uint32_t hi) {
+    if (hi > V_CP_MAX) hi = V_CP_MAX;
+    if (lo > hi) return;
+    if (s->n == s->cap) {
+        s->cap = s->cap ? s->cap * 2 : 8;
+        s->r = (uint32_t(*)[2])realloc(s->r, (size_t)s->cap * sizeof *s->r);
+    }
+    s->r[s->n][0] = lo;
+    s->r[s->n][1] = hi;
+    s->n++;
+}
+
+static int rs_cmp(const void *a, const void *b) {
+    const uint32_t *x = (const uint32_t *)a, *y = (const uint32_t *)b;
+    return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0;
+}
+
+// Sorts and merges touching ranges, so every set in the algebra is canonical and
+// set operations can walk two lists in step.
+static void rs_normalize(RangeSet *s) {
+    if (s->n < 1) return;
+    qsort(s->r, (size_t)s->n, sizeof *s->r, rs_cmp);
+    int w = 1;
+    for (int i = 1; i < s->n; i++) {
+        if ((uint64_t)s->r[w - 1][1] + 1 >= (uint64_t)s->r[i][0]) {
+            if (s->r[i][1] > s->r[w - 1][1]) s->r[w - 1][1] = s->r[i][1];
+        } else {
+            s->r[w][0] = s->r[i][0];
+            s->r[w][1] = s->r[i][1];
+            w++;
+        }
+    }
+    s->n = w;
+}
+
+static RangeSet rs_union(const RangeSet *a, const RangeSet *b) {
+    RangeSet out = {0};
+    for (int i = 0; i < a->n; i++) rs_push(&out, a->r[i][0], a->r[i][1]);
+    for (int i = 0; i < b->n; i++) rs_push(&out, b->r[i][0], b->r[i][1]);
+    rs_normalize(&out);
+    return out;
+}
+
+static RangeSet rs_intersect(const RangeSet *a, const RangeSet *b) {
+    RangeSet out = {0};
+    int i = 0, j = 0;
+    while (i < a->n && j < b->n) {
+        uint32_t lo = a->r[i][0] > b->r[j][0] ? a->r[i][0] : b->r[j][0];
+        uint32_t hi = a->r[i][1] < b->r[j][1] ? a->r[i][1] : b->r[j][1];
+        if (lo <= hi) rs_push(&out, lo, hi);
+        if (a->r[i][1] < b->r[j][1]) i++;
+        else j++;
+    }
+    rs_normalize(&out);
+    return out;
+}
+
+// `a` minus `b`, both canonical.
+static RangeSet rs_subtract(const RangeSet *a, const RangeSet *b) {
+    RangeSet out = {0};
+    for (int i = 0; i < a->n; i++) {
+        uint32_t lo = a->r[i][0], hi = a->r[i][1];
+        // `spent` and not `lo = hi` at the end of the range: a range whose last
+        // code point b also ends on would otherwise survive as itself, which is
+        // what made `[[a]--[a]]` match "a".
+        bool spent = false;
+        for (int j = 0; j < b->n && lo <= hi; j++) {
+            if (b->r[j][1] < lo || b->r[j][0] > hi) continue;
+            if (b->r[j][0] > lo) rs_push(&out, lo, b->r[j][0] - 1);
+            if (b->r[j][1] >= hi) { spent = true; break; }
+            lo = b->r[j][1] + 1;
+        }
+        if (!spent && lo <= hi) rs_push(&out, lo, hi);
+    }
+    rs_normalize(&out);
+    return out;
+}
+
+static RangeSet rs_complement(const RangeSet *a) {
+    RangeSet full = {0};
+    rs_push(&full, 0, V_CP_MAX);
+    RangeSet out = rs_subtract(&full, a);
+    free(full.r);
+    return out;
+}
+
+static void rs_free(RangeSet *s) {
+    free(s->r);
+    s->r = NULL;
+    s->n = s->cap = 0;
+}
+
+// VOP_UNION, VOP_INTERSECT (`&&`) and VOP_SUBTRACT (`--`). Each is written for
+// both signs of both operands, because a member may be `[^\p{L}]` and the result
+// has to stay one set or one complement of a set.
+enum { VOP_UNION, VOP_INTERSECT, VOP_SUBTRACT };
+
+static VSet v_combine(VSet a, VSet b, int op) {
+    VSet out = {0};
+    if (op == VOP_SUBTRACT) { // a \ b is a intersected with the complement of b
+        b.neg = !b.neg;
+        op = VOP_INTERSECT;
+    }
+    if (op == VOP_UNION) {
+        if (!a.neg && !b.neg) out.set = rs_union(&a.set, &b.set);
+        else if (a.neg && b.neg) { out.set = rs_intersect(&a.set, &b.set); out.neg = true; }
+        else if (a.neg) { out.set = rs_subtract(&a.set, &b.set); out.neg = true; }
+        else { out.set = rs_subtract(&b.set, &a.set); out.neg = true; }
+    } else {
+        if (!a.neg && !b.neg) out.set = rs_intersect(&a.set, &b.set);
+        else if (a.neg && b.neg) { out.set = rs_union(&a.set, &b.set); out.neg = true; }
+        else if (a.neg) out.set = rs_subtract(&b.set, &a.set);
+        else out.set = rs_subtract(&a.set, &b.set);
+    }
+    rs_free(&a.set);
+    rs_free(&b.set);
+    return out;
+}
+
+static bool v_atom(RParse *rp, bool *is_single, uint32_t *cp, RangeSet *set);
+static bool parse_v_class_body(RParse *rp, VSet *out);
+
+// One operand of a union: members juxtaposed. Returns the union of them.
+static bool parse_v_union(RParse *rp, VSet *out) {
+    VSet acc = {0};
+    bool any = false;
+    for (;;) {
+        if (!*rp->p || *rp->p == ']') break;
+        if (rp->p[0] == '&' && rp->p[1] == '&') break;
+        if (rp->p[0] == '-' && rp->p[1] == '-') break;
+        VSet m = {0};
+        if (rp->p[0] == '[') {
+            if (!parse_v_class_body(rp, &m)) { rs_free(&acc.set); return false; }
+        } else {
+            bool single = false;
+            uint32_t lo = 0;
+            RangeSet one = {0};
+            if (!v_atom(rp, &single, &lo, &one)) { rs_free(&acc.set); return false; }
+            if (single) {
+                // A range is a member too: `a-z` inside a `v` class.
+                if (rp->p[0] == '-' && rp->p[1] && rp->p[1] != ']' && rp->p[1] != '-') {
+                    const char *save = rp->p;
+                    rp->p++;
+                    bool is_single2 = false;
+                    uint32_t hi = 0;
+                    RangeSet one2 = {0};
+                    if (!v_atom(rp, &is_single2, &hi, &one2)) {
+                        rs_free(&acc.set);
+                        return false;
+                    }
+                    if (!is_single2) {
+                        rs_free(&one2);
+                        rs_free(&acc.set);
+                        parse_error(rp, "invalid character class range");
+                        return false;
+                    }
+                    if (hi < lo) {
+                        rp->p = save;
+                        rs_free(&acc.set);
+                        parse_error(rp, "character class range out of order");
+                        return false;
+                    }
+                    rs_push(&one, lo, hi);
+                } else {
+                    rs_push(&one, lo, lo);
+                }
+            }
+            m.set = one;
+            m.neg = false;
+        }
+        acc = v_combine(acc, m, VOP_UNION);
+        any = true;
+    }
+    if (!any) {
+        acc.set = (RangeSet){0};
+        acc.neg = false;
+    }
+    *out = acc;
+    return true;
+}
+
+// A whole `v` class: `[` a union, then `&&`/`--` with further unions `]`.
+static bool parse_v_class_body(RParse *rp, VSet *out) {
+    rp->p++; // '['
+    bool neg = false;
+    if (*rp->p == '^') {
+        neg = true;
+        rp->p++;
+    }
+    VSet acc = {0};
+    if (!parse_v_union(rp, &acc)) {
+        if (neg) rs_free(&acc.set);
+        return false;
+    }
+    // A negated class is the complement of what it lists, and it stays written
+    // that way: the matcher already negates, and folding a complement beats
+    // listing every code point outside the set.
+    if (neg) acc.neg = !acc.neg;
+    // `&&` and `--` do not mix without grouping, which is a SyntaxError in
+    // JavaScript rather than a precedence nobody could remember.
+    int op = -1;
+    for (;;) {
+        if (rp->p[0] == '&' && rp->p[1] == '&') {
+            if (op == VOP_SUBTRACT) {
+                rs_free(&acc.set);
+                parse_error(rp, "`&&` and `--` cannot be mixed without grouping");
+                return false;
+            }
+            op = VOP_INTERSECT;
+            rp->p += 2;
+        } else if (rp->p[0] == '-' && rp->p[1] == '-') {
+            if (op == VOP_INTERSECT) {
+                rs_free(&acc.set);
+                parse_error(rp, "`&&` and `--` cannot be mixed without grouping");
+                return false;
+            }
+            op = VOP_SUBTRACT;
+            rp->p += 2;
+        } else {
+            break;
+        }
+        VSet rhs = {0};
+        if (!parse_v_union(rp, &rhs)) {
+            rs_free(&acc.set);
+            return false;
+        }
+        acc = v_combine(acc, rhs, op);
+    }
+    if (*rp->p != ']') {
+        rs_free(&acc.set);
+        parse_error(rp, "unterminated character class");
+        return false;
+    }
+    rp->p++;
+    *out = acc;
+    return true;
+}
+
+// The node a `v` class becomes: the ASCII half in the byte set, every code point
+// above it in the class's ranges. A complement stays a complement, which is what
+// the matcher's negation and `i` folding already understand.
+static RNode *v_class_node(VSet v) {
+    unsigned char set[32];
+    memset(set, 0, sizeof set);
+    RangeSet rest = {0};
+    for (int i = 0; i < v.set.n; i++) {
+        uint32_t lo = v.set.r[i][0], hi = v.set.r[i][1];
+        uint32_t below = hi < 0x80 ? hi : 0x7F;
+        if (lo <= below)
+            for (uint32_t c = lo; c <= below; c++) set_bit(set, (int)c);
+        if (hi >= 0x80) rs_push(&rest, lo < 0x80 ? 0x80 : lo, hi);
+    }
+    rs_free(&v.set);
+    RNode *n = class_node(set, v.neg);
+    if (rest.n) {
+        n->props = (RProp *)malloc(sizeof *n->props);
+        n->props[0].ranges = rest.r;
+        n->props[0].nranges = rest.n;
+        n->props[0].neg = false;
+        // The set is exact code points, so under `i` it folds by case folding
+        // like a property rather than by upper case like a single member.
+        n->props[0].canon = false;
+        n->nprops = 1;
+    }
+    return n;
+}
+
+// One member of a `v` class, either a single code point or a set: an escape like
+// `\d`, a property, or any other character.
+static bool v_atom(RParse *rp, bool *is_single, uint32_t *cp, RangeSet *set) {
+    *is_single = false;
+    int c = (unsigned char)*rp->p++;
+    if (c != '\\') {
+        if (c < 0x80) {
+            *is_single = true;
+            *cp = (uint32_t)c;
+            return true;
+        }
+        rp->p--;
+        int nb = 0;
+        uint32_t point = utf8_decode_at((const unsigned char *)rp->src, rp->srclen,
+                                        (size_t)(rp->p - rp->src), &nb);
+        if (nb <= 1) {
+            parse_error(rp, "invalid character in a character class");
+            return false;
+        }
+        rp->p += nb;
+        *is_single = true;
+        *cp = point;
+        return true;
+    }
+    int e = (unsigned char)*rp->p;
+    switch (e) {
+        case 'd': case 'D':
+        case 'w': case 'W':
+        case 's': case 'S': {
+            rp->p++;
+            bool negated = e == 'D' || e == 'W' || e == 'S';
+            if (e == 's' || e == 'S') {
+                for (size_t i = 0; i < sizeof js_space_ranges / sizeof js_space_ranges[0]; i++)
+                    rs_push(set, js_space_ranges[i][0], js_space_ranges[i][1]);
+            } else if (e == 'd' || e == 'D') {
+                rs_push(set, '0', '9');
+            } else {
+                rs_push(set, '0', '9');
+                rs_push(set, 'A', 'Z');
+                rs_push(set, 'a', 'z');
+                rs_push(set, '_', '_');
+            }
+            rs_normalize(set);
+            if (negated) {
+                RangeSet comp = rs_complement(set);
+                rs_free(set);
+                *set = comp;
+            }
+            return true;
+        }
+        case 'p': case 'P': {
+            bool negated = e == 'P';
+            if (rp->p[1] != '{') {
+                rp->p++;
+                *is_single = true;
+                *cp = (uint32_t)e;
+                return true;
+            }
+            rp->p += 2;
+            const char *start = rp->p;
+            while (*rp->p && *rp->p != '}') rp->p++;
+            if (*rp->p != '}') {
+                parse_error(rp, "unterminated Unicode property escape");
+                return false;
+            }
+            size_t n = (size_t)(rp->p - start);
+            rp->p++;
+            if (is_string_property(start, n)) {
+                parse_error(rp, "a property of strings is not supported under the "
+                                "`v` flag yet");
+                return false;
+            }
+            const uint32_t (*ranges)[2] = NULL;
+            int count = 0;
+            if (!prop_lookup(start, n, &ranges, &count)) {
+                parse_error(rp, "unknown Unicode property");
+                return false;
+            }
+            for (int i = 0; i < count; i++) rs_push(set, ranges[i][0], ranges[i][1]);
+            rs_normalize(set);
+            if (negated) {
+                RangeSet comp = rs_complement(set);
+                rs_free(set);
+                *set = comp;
+            }
+            return true;
+        }
+        case 'q':
+            parse_error(rp, "a `\\q{...}` string member is not supported under the "
+                            "`v` flag yet");
+            return false;
+        default: {
+            // `parse_escape` reads the escape letter, which is where `rp->p`
+            // already points: the backslash was consumed two lines up.
+            int lit = 0;
+            bool is_lit = false;
+            RNode *node = parse_escape(rp, true, &lit, &is_lit);
+            if (!node) {
+                if (!is_lit) {
+                    parse_error(rp, "invalid escape in a character class");
+                    return false;
+                }
+                *is_single = true;
+                *cp = (uint32_t)(unsigned char)lit;
+                return true;
+            }
+            // `parse_escape` hands back a node for the escapes that are a set or
+            // a code point: `\u{...}` arrives as the character's bytes, which is
+            // why an above-ASCII member has to be decoded back into a code point
+            // here rather than taken as a byte.
+            bool ok = true;
+            if (node->kind == RN_CHAR) {
+                *is_single = true;
+                *cp = (uint32_t)(unsigned char)node->ch;
+            } else if (node->kind == RN_LIT) {
+                *is_single = true;
+                *cp = node->cp;
+            } else if (node->kind == RN_SEQ) {
+                // `\u{...}` arrives as the character's own bytes: one char below
+                // ASCII, several above it, which decode back to the code point.
+                char buf[4];
+                int nb = 0;
+                bool bytes = node->nkids >= 1 && node->nkids <= 4;
+                for (int k = 0; k < node->nkids && bytes; k++) {
+                    if (node->kids[k]->kind != RN_CHAR) bytes = false;
+                    else buf[nb++] = (char)node->kids[k]->ch;
+                }
+                if (bytes && nb == 1) {
+                    *is_single = true;
+                    *cp = (uint32_t)(unsigned char)buf[0];
+                } else if (bytes) {
+                    int seq = 0;
+                    uint32_t point = utf8_decode_at((const unsigned char *)buf,
+                                                    (size_t)nb, 0, &seq);
+                    if (seq == nb) {
+                        *is_single = true;
+                        *cp = point;
+                    } else {
+                        ok = false;
+                    }
+                } else {
+                    ok = false;
+                }
+            } else if (node->kind == RN_CLASS) {
+                for (int i = 0; i < 256; i++)
+                    if (get_bit(node->cls, i)) rs_push(set, (uint32_t)i, (uint32_t)i);
+                rs_normalize(set);
+            } else if (node->kind == RN_PROPERTY) {
+                for (int i = 0; i < node->nranges; i++)
+                    rs_push(set, node->ranges[i][0], node->ranges[i][1]);
+                rs_normalize(set);
+                if (node->neg) {
+                    RangeSet comp = rs_complement(set);
+                    rs_free(set);
+                    *set = comp;
+                }
+            } else {
+                ok = false;
+            }
+            rnode_free(node);
+            if (!ok) {
+                parse_error(rp, "invalid member of a character class");
+                return false;
+            }
+            return true;
+        }
+    }
+}
+
 static RNode *parse_class(RParse *rp) {
+    if (rp->usets) {
+        VSet v = {0};
+        if (!parse_v_class_body(rp, &v)) return NULL;
+        return v_class_node(v);
+    }
     unsigned char set[32];
     memset(set, 0, sizeof set);
     RPropList props = {NULL, 0, 0};
@@ -582,44 +1047,6 @@ static RNode *parse_class(RParse *rp) {
     }
     while (*rp->p && (*rp->p != ']' || first)) {
         first = false;
-        if (rp->usets && rp->p[0] == '[') {
-            // A nested class is a member of this one: under `v` the members of a
-            // class are the union of its parts, so the inner class's own set and
-            // ranges join this class's. A negated part is a complement rather
-            // than a set, which the operator slice will carry and this one does
-            // not: refusing it by name beats reading it as the union of its
-            // members.
-            RNode *inner = parse_class(rp);
-            if (!inner) {
-                free(props.items);
-                return NULL;
-            }
-            if (inner->neg) {
-                rnode_free(inner);
-                free(props.items);
-                parse_error(rp, "a negated nested class is not supported under the "
-                                "`v` flag yet");
-                return NULL;
-            }
-            for (int i = 0; i < 256; i++)
-                if (get_bit(inner->cls, i)) set_bit(set, i);
-            for (int i = 0; i < inner->nprops; i++) prop_list_push(&props, inner->props[i]);
-            free(inner->props);
-            inner->props = NULL;
-            inner->nprops = 0;
-            rnode_free(inner);
-            continue;
-        }
-        if (rp->usets && rp->p[0] == '&' && rp->p[1] == '&') {
-            parse_error(rp, "`&&` inside a character class is not supported under "
-                            "the `v` flag yet");
-            return NULL;
-        }
-        if (rp->usets && rp->p[0] == '-' && rp->p[1] == '-') {
-            parse_error(rp, "`--` inside a character class is not supported under "
-                            "the `v` flag yet");
-            return NULL;
-        }
         int lo = 0;
         bool has_lo = false, lo_cp = false;
         RProp prop;
