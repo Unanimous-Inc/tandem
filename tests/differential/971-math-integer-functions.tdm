@@ -1,0 +1,20 @@
+//! ref: 971-math-integer-functions.js
+// The integer-valued Math functions, printed exactly: flooring, ceiling,
+// rounding and truncation on both signs and on the halves, the sign of a value,
+// and the four bit-level functions whose answers are integers by definition.
+const values: number[] = [-2.5, -1.5, -0.5, 0, 0.5, 1.5, 2.5, -1.2, 1.2, 3];
+for (const v of values) {
+  println(String(v) + " floor=" + String(Math.floor(v)) + " ceil=" + String(Math.ceil(v)) + " round=" + String(Math.round(v)) + " trunc=" + String(Math.trunc(v)) + " abs=" + String(Math.abs(v)) + " sign=" + String(Math.sign(v)));
+}
+println("imul=" + String(Math.imul(2147483647, 2)));
+println("imul2=" + String(Math.imul(-3, 5)));
+println("clz=" + String(Math.clz32(1)));
+println("clz0=" + String(Math.clz32(0)));
+println("fround=" + String(Math.fround(1.1)));
+println("max=" + String(Math.max(1, 5, 3)));
+println("min=" + String(Math.min(1, 5, 3)));
+println("maxnan=" + String(Math.max(1, 0 / 0)));
+println("pow=" + String(Math.pow(2, 10)));
+println("powneg=" + String(Math.pow(2, -1)));
+println("sqrt4=" + String(Math.sqrt(4)));
+println("sqrt2=" + String(Math.sqrt(2)));
