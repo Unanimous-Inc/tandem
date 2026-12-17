@@ -976,7 +976,22 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_STR_REPEAT: {
             double n = arg_number(a0, 0);
-            if (n <= 0 || len == 0) return tandem_str_new("", 0);
+            // ToIntegerOrInfinity first: NaN is zero and a fraction truncates, so
+            // repeat(-0.5) is the empty string. A count that is negative after
+            // that, or Infinity, is a RangeError rather than an empty string --
+            // returning "" made a caller's bug look like a successful repeat.
+            double wanted = (n != n) ? 0 : trunc(n);
+            if (wanted < 0 || wanted == (double)INFINITY) {
+                char num[64];
+                if (wanted == (double)INFINITY) snprintf(num, sizeof num, "Infinity");
+                else if (wanted == -(double)INFINITY) snprintf(num, sizeof num, "-Infinity");
+                else tandem_format_double(wanted, num, sizeof num);
+                char why[96];
+                snprintf(why, sizeof why, "RangeError: Invalid count value: %s", num);
+                tandem_throw(tandem_error_new(why));
+                return V_UNDEF;
+            }
+            if (wanted == 0 || len == 0) return tandem_str_new("", 0);
             if (n * (double)len > 1e9) {
                 tandem_panic("Range error: string repeat is too large", 0, 0);
             }
@@ -3357,7 +3372,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             // Every negative value from -0.5 up answers a negative zero in the
             // reference, and floor(d + 0.5) is +0 there: the sign is lost with
             // the fraction. It is only visible through 1/x, which is why a
-            // program that reads it found it and a program that printed it did
+            // program that reads it found it and a program that prints it did
             // not.
             if (r == 0 && d < 0) r = -0.0;
             return from_double(r);
