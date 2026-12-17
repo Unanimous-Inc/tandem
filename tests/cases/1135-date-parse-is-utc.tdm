@@ -1,0 +1,16 @@
+// Date.parse reads an ISO 8601 form, and a date-only form is UTC.
+//
+// The reference treats "2020-01-02" as an instant in UTC rather than in the
+// local zone, and a trailing offset moves the instant. Expected values are
+// node's, which are the same in every timezone for these inputs.
+
+assert(Date.parse("2020-01-02") === 1577923200000);
+assert(Date.parse("2020-01-02T03:04:05Z") === 1577934245000);
+assert(Date.parse("2020-01-02T03:04:05.250Z") === 1577934245250);
+assert(Date.parse("2020-01-02T03:04:05+02:00") === 1577927045000);
+
+// ---- text that is not a date answers NaN, not zero ----
+const bad = Date.parse("not a date");
+assert(bad !== bad);
+
+println("date parse utc ok");

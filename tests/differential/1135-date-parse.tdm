@@ -1,0 +1,7 @@
+//! ref: 1135-date-parse.js
+// Date.parse of ISO forms, through Tandem and node. All inputs are UTC-based,
+// so the answers do not depend on the machine's zone.
+println("date=" + Date.parse("2020-01-02"));
+println("z=" + Date.parse("2020-01-02T03:04:05Z"));
+println("ms=" + Date.parse("2020-01-02T03:04:05.250Z"));
+println("offset=" + Date.parse("2020-01-02T03:04:05+02:00"));
