@@ -1,0 +1,64 @@
+//! stdout: ^a payload word in the tail survives a collection$
+//
+// The marker scans a block's payload four words at a time, so a block whose
+// payload is not a multiple of 32 bytes leaves one, two or three words over.
+// A word that holds a pointer and is left over is a word that does not get
+// marked, and the next collection frees what it points at.
+//
+// An array literal of five, six or seven elements allocates exactly that many
+// words, so these lengths leave 8, 16 and 24 bytes past the stride: every
+// remainder but zero. Each array ends in a string, so the leftover word is a
+// pointer and reading it back after a collection is the assertion that matters.
+const four: any[] = ["a", 1, 2, "four"];
+const five: any[] = ["b", 1, 2, 3, "five"];
+const six: any[] = ["c", 1, 2, 3, 4, "six"];
+const seven: any[] = ["d", 1, 2, 3, 4, 5, "seven"];
+const eight: any[] = ["e", 1, 2, 3, 4, 5, 6, "eight"];
+const nine: any[] = ["f", 1, 2, 3, 4, 5, 6, 7, "nine"];
+const eleven: any[] = ["g", 1, 2, 3, 4, 5, 6, 7, 8, 9, "eleven"];
+
+// Boxed objects hold a variable number of words for the same reason.
+const boxed: any[] = [];
+for (let n = 1; n <= 12; n++) {
+  const o: any = {};
+  for (let i = 0; i < n; i++) {
+    o["k" + i] = "v" + n + "-" + i;
+  }
+  boxed.push(o);
+}
+
+// A closure keeps its captured value in a cell of its own, which is another
+// payload that is not a multiple of 32 bytes.
+const captured: any[] = [];
+for (let n = 1; n <= 12; n++) {
+  const s = "captured-" + n;
+  captured.push((): string => s);
+}
+
+memory.collect();
+
+assert(four.length === 4 && four[3] === "four", "four");
+assert(five[4] === "five", "five");
+assert(six[5] === "six", "six");
+assert(seven[6] === "seven", "seven");
+assert(eight[7] === "eight", "eight");
+assert(nine[8] === "nine", "nine");
+assert(eleven[10] === "eleven", "eleven");
+
+for (let n = 1; n <= 12; n++) {
+  const o = boxed[n - 1];
+  for (let i = 0; i < n; i++) {
+    assert(o["k" + i] === "v" + n + "-" + i, "a boxed string at " + n + "/" + i);
+  }
+}
+
+for (let n = 1; n <= 12; n++) {
+  const f = captured[n - 1];
+  assert(f() === "captured-" + n, "a captured string at " + n);
+}
+
+// The numbers beside the strings are still numbers, so nothing was marked that
+// should not have been.
+assert(five[1] === 1 && six[4] === 4 && seven[5] === 5, "the numbers are unchanged");
+
+println("a payload word in the tail survives a collection");

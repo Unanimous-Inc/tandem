@@ -335,9 +335,22 @@ static void drain_marks(void) {
             if (c->stack)
                 scan_stack_range((char *)c->sp, (char *)c->stack + c->stack_size);
         }
-        // Two words an iteration: the reject is four instructions, so the
+        // Four words an iteration: the reject is four instructions, so the
         // loop's own bookkeeping is most of what an all-numbers block costs.
+        // Eight is slower (a stack array the compiler does not unroll), and
+        // hoisting the size out of the condition is slower again.
         size_t off = 0;
+        for (; off + 32 <= b->size; off += 32) {
+            uintptr_t a, c, d, e;
+            memcpy(&a, payload + off, 8);
+            memcpy(&c, payload + off + 8, 8);
+            memcpy(&d, payload + off + 16, 8);
+            memcpy(&e, payload + off + 24, 8);
+            mark_word(a);
+            mark_word(c);
+            mark_word(d);
+            mark_word(e);
+        }
         for (; off + 16 <= b->size; off += 16) {
             uintptr_t a, c;
             memcpy(&a, payload + off, 8);
