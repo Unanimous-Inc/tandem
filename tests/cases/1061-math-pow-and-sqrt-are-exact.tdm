@@ -1,0 +1,27 @@
+// The cases whose answer is representable exactly, so an error here is an
+// implementation fault rather than a rounding: a power of two, a perfect
+// square, a cube of a small integer, and the lengths of the 3-4-5 triangle.
+assert(Math.pow(2, 10) === 1024);
+assert(Math.pow(2, 0) === 1);
+assert(Math.pow(10, 3) === 1000);
+assert(Math.pow(2, -1) === 0.5);
+assert(Math.pow(-2, 3) === -8);
+assert(Math.pow(1, 1000) === 1);
+assert(Math.sqrt(4) === 2);
+assert(Math.sqrt(0) === 0);
+assert(Math.sqrt(1) === 1);
+assert(Math.sqrt(9) === 3);
+assert(Math.sqrt(16) === 4);
+assert(Math.cbrt(27) === 3);
+assert(Math.cbrt(-8) === -2);
+assert(Math.cbrt(0) === 0);
+assert(Math.hypot(3, 4) === 5);
+assert(Math.hypot(0, 0) === 0);
+assert(Math.hypot(5, 12) === 13);
+
+// An inexact root is still right to the precision a double holds, which is a
+// different claim from the exact ones above.
+const root = Math.sqrt(2);
+assert(root * root > 1.999999999999999 && root * root < 2.000000000000001);
+
+println("math pow and sqrt exactness ok");
