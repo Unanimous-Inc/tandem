@@ -2382,7 +2382,8 @@ static const MethodName net_methods[] = {
     {"shutdown", M_NET_SHUTDOWN}, {"peerAddress", M_NET_PEER_ADDRESS},
     {"localAddress", M_NET_LOCAL_ADDRESS}, {"setBroadcast", M_NET_SET_BROADCAST},
     {"resolveMx", M_NET_RESOLVE_MX}, {"resolveTxt", M_NET_RESOLVE_TXT},
-    {"resolveSrv", M_NET_RESOLVE_SRV}, {NULL, 0},
+    {"resolveSrv", M_NET_RESOLVE_SRV},
+    {"isIP", M_NET_ISIP}, {NULL, 0},
 };
 
 static const MethodName http_methods[] = {

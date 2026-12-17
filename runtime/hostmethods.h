@@ -151,6 +151,8 @@
     X(M_NET_RESOLVE_MX, 125) \
     X(M_NET_RESOLVE_TXT, 126) \
     X(M_NET_RESOLVE_SRV, 127) \
+    /* the last four ids of the net range 108..131 */ \
+    X(M_NET_ISIP, 128) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
