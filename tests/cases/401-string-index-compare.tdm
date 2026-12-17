@@ -36,10 +36,16 @@ assert(!(a[0] === b[99]), "neither is the other order");
 assert(!(a[-1] === b[0]), "a negative index is undefined too");
 assert(a[-1] === b[-1], "and two negative indexes are equal");
 
-// --- a fractional index truncates, as the subscript always has -------------
-assert(a[0.5] === a[0], "a fractional index reads the code point below it");
-assert(!(a[0.5] === b[0]), "and not the one it is compared against");
-assert(a[1.9] === "i", "1.9 reads index 1");
+// --- a fractional index addresses no character -----------------------------
+// The subscript form does not truncate: node answers undefined for
+// "kitten"[0.5] and for "sitting"[1.9], and two undefineds are equal to each
+// other and to nothing else. This case used to pin the truncation, which was
+// this tree's behaviour and not the reference's.
+assert(a[0.5] === undefined, "a fractional index is undefined");
+assert(!(a[0.5] === a[0]), "and not the code point below it");
+assert(!(a[1.9] === "i"), "1.9 is not index 1");
+assert(a[0.5] === b[0.5], "two fractional indexes are both missing");
+assert(a[1.9] === b[1.9], "at the same fractional index, in both strings");
 
 // --- not ASCII: the runtime call -------------------------------------------
 const wide = "héllo";      // h is 1 byte, é is 2
