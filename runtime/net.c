@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -4372,6 +4373,18 @@ static const unsigned char *net_bytes(Value v, unsigned char **owned, size_t *le
     return NULL;
 }
 
+// ---- socket introspection -------------------------------------------------
+//
+// What the kernel knows about a descriptor: how many bytes are waiting, whether
+// it has a peer, and what type it is. Each asks with the ordinary interface, so
+// a descriptor this runtime did not create answers just as well.
+
+static int socket_option(int fd, int level, int name, int *out, const char *who) {
+    socklen_t len = sizeof *out;
+    if (getsockopt(fd, level, name, out, &len) != 0) net_errno(who);
+    return *out;
+}
+
 // ---- address classification ---------------------------------------------
 //
 // inet_pton is the strict parser the kernel itself uses, so a text form it
@@ -4542,6 +4555,12 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return address_family(str_arg(a0)) == 4 ? V_TRUE : V_FALSE;
         case M_NET_ISIPV6:
             return address_family(str_arg(a0)) == 6 ? V_TRUE : V_FALSE;
+        case M_NET_AVAILABLE: {
+            int fd = (int)num_arg(a0, -1);
+            int waiting = 0;
+            if (ioctl(fd, FIONREAD, &waiting) != 0) net_errno("net.available");
+            return from_double((double)waiting);
+        }
         case M_NET_SEND_BYTES: {
             int fd = (int)num_arg(a0, -1);
             unsigned char *owned = NULL;

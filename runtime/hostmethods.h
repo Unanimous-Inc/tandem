@@ -161,6 +161,7 @@
     /* than a number from another family's. */ \
     X(M_NET2_MIN, 1200) \
     X(M_NET_RECV_BYTES, 1200) \
+    X(M_NET_AVAILABLE, 1201) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
