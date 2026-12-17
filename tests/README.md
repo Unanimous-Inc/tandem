@@ -35,6 +35,7 @@ Blocks in use:
 | 1150-1179 | `tests/cases`, the host-builtin surface |
 | 1070-1079 | `tests/cases`, the Array/Object/String parity work (second block, taken when 1010-1019 filled) |
 | 1080-1089 | `tests/cases`, the built-in lane's repair cases |
+| 1100-1119 | `tests/cases`, the host surface: net |
 | 900-919 | `tests/negative` |
 | 920-947 | `tests/differential` |
 | 958-998 | `tests/differential`, the built-in coverage against node and python |
