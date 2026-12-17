@@ -1035,7 +1035,13 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             return tandem_str_char(self, i);
         }
         case M_STR_CHARCODE: {
-            double i = arg_number(a0, 0);
+            // ToIntegerOrInfinity first, because the fast path the compiler
+            // emits for an ASCII string truncates the same way: NaN is zero and
+            // a fraction truncates toward zero, so `charCodeAt(-0.5)` is the
+            // first character rather than NaN. Both arms have to answer the
+            // same or the inline path is a second semantics.
+            double d = arg_number(a0, 0);
+            double i = (d != d) ? 0 : trunc(d);
             return from_double(tandem_str_cp_at(self, i));
         }
         case M_STR_REPLACE: {
