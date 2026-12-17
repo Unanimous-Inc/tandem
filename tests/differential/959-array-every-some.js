@@ -1,0 +1,11 @@
+const none = [];
+console.log("every-empty=" + none.every((v) => v > 0));
+console.log("some-empty=" + none.some((v) => v > 0));
+console.log("every-true=" + [1, 2, 3].every((v) => v > 0));
+console.log("every-false=" + [1, -2, 3].every((v) => v > 0));
+console.log("every-single=" + [1].every((v) => v === 1));
+console.log("some-true=" + [1, -2].some((v) => v < 0));
+console.log("some-false=" + [1, 2].some((v) => v > 5));
+console.log("some-all=" + [1, 2].some((v) => v > 0));
+console.log("index-arg=" + ["a", "b", "c"].every((v, i) => i < 3));
+console.log("index-off=" + ["a", "b", "c"].some((v, i) => i > 2));
