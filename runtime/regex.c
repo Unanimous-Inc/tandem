@@ -981,9 +981,7 @@ static bool range_has(const uint32_t (*ranges)[2], int count, uint32_t cp) {
 // whole code point -- a dot under `u`, or a class that carries a property --
 // takes the general one.
 static bool simple_atom(const Match *m, const RNode *n) {
-    // A literal byte advances one byte unless `i` lets it reach a code point
-    // above ASCII, which is two bytes or more.
-    if (n->kind == RN_CHAR) return !m->icase;
+    if (n->kind == RN_CHAR) return true;
     if (n->kind == RN_LIT) return false;
     if (n->kind == RN_ANY) return !m->unicode;
     return n->kind == RN_CLASS && n->nprops == 0;
@@ -1017,19 +1015,6 @@ static uint32_t upper_of(uint32_t cp) {
         else return unicode_upper[mid].fold;
     }
     return cp;
-}
-
-// The code point a case-insensitive comparison sees. Without `u` that is the
-// simple upper case, with one exception JavaScript keeps: a character above
-// ASCII whose upper case falls back into ASCII stays itself, so `/\u017f/i`
-// does not match "s". With `u` it is simple case folding instead, which is the
-// pair `ſ`/`s`, the Kelvin sign and "k", and the Angstrom sign and "å" -- all
-// of which the upper case alone cannot reach.
-static uint32_t canon_cp(uint32_t cp, bool unicode) {
-    if (unicode) return fold_of(cp);
-    uint32_t up = upper_of(cp);
-    if (cp >= 0x80 && up < 0x80) return cp;
-    return up;
 }
 
 // Does a member of these ranges equal `cp` under `i`? A literal under `i` folds
@@ -1091,31 +1076,6 @@ static bool terminator_starts_at(const Match *m, size_t pos) {
            (m->s[pos + 2] == 0xA8 || m->s[pos + 2] == 0xA9);
 }
 
-// A backreference compares its captured text the way a literal compares the
-// subject: code point by code point, folding through the same rule. It walked
-// bytes with the C library's ASCII fold, so `/(é)\1/i` never matched "éÉ" while
-// `/é/i` did match "É" -- the fold stopped at the first byte above ASCII.
-// Returns the bytes the subject contributed, which need not equal the capture's
-// length once a fold crosses a byte boundary.
-static bool backref_same(const Match *m, size_t a, size_t b, size_t len,
-                         size_t *consumed) {
-    size_t i = 0, j = b;
-    while (i < len) {
-        uint32_t ca = 0, cb = 0;
-        int na = 0, nb = 0;
-        if (j >= m->len) return false;
-        if (!char_at(m, a + i, &ca, &na)) return false;
-        if (!char_at(m, j, &cb, &nb)) return false;
-        if (ca != cb &&
-            !(m->icase && canon_cp(ca, m->unicode) == canon_cp(cb, m->unicode)))
-            return false;
-        i += (size_t)na;
-        j += (size_t)nb;
-    }
-    *consumed = j - b;
-    return true;
-}
-
 static bool prop_has(const RProp *p, uint32_t cp, bool icase) {
     bool hit = range_has(p->ranges, p->nranges, cp);
     if (!hit && icase)
@@ -1135,20 +1095,6 @@ static bool class_match_at(const Match *m, RNode *n, size_t pos, int *nbytes) {
         hit = get_bit(n->cls, lo) || get_bit(n->cls, up);
     }
     *nbytes = 1;
-    if (!hit && m->icase && b >= 0x80) {
-        // `/[a-z]/iu` holds the long s because `u` folds it to "s", and a byte
-        // set cannot hold that: the member is reached by folding the subject's
-        // code point.
-        uint32_t cp = 0;
-        int nb = 0;
-        if (char_at(m, pos, &cp, &nb)) {
-            uint32_t folded = canon_cp(cp, m->unicode);
-            if (folded < 0x80 && get_bit(n->cls, (int)folded)) {
-                hit = true;
-                *nbytes = nb;
-            }
-        }
-    }
     if (n->nprops) {
         uint32_t cp = 0;
         int nb = 0;
@@ -1164,30 +1110,15 @@ static bool class_match_at(const Match *m, RNode *n, size_t pos, int *nbytes) {
     return n->neg ? !hit : hit;
 }
 
-// Does the literal code point `lit` match the subject at `pos`, and how many
-// bytes does that consume? A literal below ASCII compares by byte; above it, and
-// for a subject above ASCII, `i` compares through canon_cp -- which is where the
-// Kelvin sign folds onto "k" under `u` and, without `u`, where a device letter
-// whose upper case fell into ASCII is held back. One rule for the matcher and for
-// the repeat's probe, so a repetition counts what a single match would take.
-static bool lit_at(const Match *m, uint32_t lit, size_t pos, int *nbytes) {
-    if (pos >= m->len) return false;
-    uint32_t cp = 0;
-    int nb = 0;
-    if (!char_at(m, pos, &cp, &nb)) return false;
-    if (cp != lit && !(m->icase && canon_cp(cp, m->unicode) == canon_cp(lit, m->unicode)))
-        return false;
-    *nbytes = nb;
-    return true;
-}
-
 static bool atom_at(Match *m, RNode *n, size_t pos) {
     if (pos >= m->len) return false;
     int c = m->s[pos];
-    if (n->kind == RN_CHAR || n->kind == RN_LIT) {
-        uint32_t lit = n->kind == RN_CHAR ? (uint32_t)(unsigned char)n->ch : n->cp;
+    if (n->kind == RN_CHAR) return byte_eq(m, n->ch, c);
+    if (n->kind == RN_LIT) {
+        uint32_t cp = 0;
         int nb = 0;
-        return lit_at(m, lit, pos, &nb);
+        if (!char_at(m, pos, &cp, &nb)) return false;
+        return cp == n->cp || (m->icase && upper_of(cp) == upper_of(n->cp));
     }
     if (n->kind == RN_ANY) return m->dotall || (c != '\n' && c != '\r');
     int nbytes = 1;
@@ -1332,10 +1263,15 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
             ok = m_seq(m, n, 0, pos, k, out);
             break;
         case RN_CHAR:
+            if (pos < m->len && byte_eq(m, n->ch, m->s[pos]))
+                ok = m_resume(m, k, pos + 1, out);
+            break;
         case RN_LIT: {
+            uint32_t cp = 0;
             int nb = 0;
-            uint32_t lit = n->kind == RN_CHAR ? (uint32_t)(unsigned char)n->ch : n->cp;
-            if (lit_at(m, lit, pos, &nb)) ok = m_resume(m, k, pos + (size_t)nb, out);
+            if (!char_at(m, pos, &cp, &nb)) break;
+            if (cp == n->cp || (m->icase && upper_of(cp) == upper_of(n->cp)))
+                ok = m_resume(m, k, pos + (size_t)nb, out);
             break;
         }
         case RN_ANY: {
@@ -1387,9 +1323,16 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
                 break;
             }
             size_t a = (size_t)m->caps[2 * g], b = (size_t)m->caps[2 * g + 1];
-            size_t consumed = 0;
-            if (backref_same(m, a, pos, b - a, &consumed))
-                ok = m_resume(m, k, pos + consumed, out);
+            size_t len = b - a;
+            if (pos + len > m->len) break;
+            bool same = true;
+            for (size_t i = 0; i < len; i++) {
+                if (!byte_eq(m, m->s[a + i], m->s[pos + i])) {
+                    same = false;
+                    break;
+                }
+            }
+            if (same) ok = m_resume(m, k, pos + len, out);
             break;
         }
         case RN_PROPERTY: {
