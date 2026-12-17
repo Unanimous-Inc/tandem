@@ -708,6 +708,7 @@ static const MethodInfo NET_METHODS[] = {
     {"setNoDelay", M_NET_SET_NO_DELAY, FAM_HOST, ret_undefined, false},
     {"keepAlive", M_NET_KEEP_ALIVE, FAM_HOST, ret_boolean, false},
     {"setKeepAlive", M_NET_SET_KEEP_ALIVE, FAM_HOST, ret_undefined, false},
+    {"ttl", M_NET_TTL, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
