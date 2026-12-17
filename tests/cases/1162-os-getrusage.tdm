@@ -1,0 +1,22 @@
+// getrusage reports this process's resource use as numbers.
+//
+// Two reads cannot go backwards in CPU time or page faults, and every field is
+// a number rather than a missing member.
+
+const r = os.getrusage();
+assert(typeof r.userCPUTime === "number");
+assert(typeof r.systemCPUTime === "number");
+assert(typeof r.maxRSS === "number");
+assert(typeof r.minorPageFault === "number");
+assert(typeof r.voluntaryContextSwitches === "number");
+assert(r.userCPUTime >= 0);
+assert(r.systemCPUTime >= 0);
+assert(r.maxRSS >= 0);
+
+// ---- a second read has not gone backwards ----
+const again = os.getrusage();
+assert(again.userCPUTime >= r.userCPUTime);
+assert(again.systemCPUTime >= r.systemCPUTime);
+assert(again.minorPageFault >= r.minorPageFault);
+
+println("os getrusage ok");

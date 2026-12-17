@@ -1,0 +1,21 @@
+// getrlimit and setrlimit read and write a resource limit.
+//
+// The file-descriptor limit is one every process has. Writing back the values
+// just read is allowed without privilege because it raises nothing, and the
+// descriptors still work afterwards.
+
+const key = os.constants.rlimit.RLIMIT_NOFILE;
+assert(key >= 0);
+const l = os.getrlimit(key);
+assert(typeof l.soft === "number");
+assert(typeof l.hard === "number");
+assert(l.soft >= 0);
+assert(l.hard >= 0);
+
+// ---- writing the value back changes nothing ----
+os.setrlimit(key, l.soft, l.hard);
+const after = os.getrlimit(key);
+assert(after.soft === l.soft);
+assert(after.hard === l.hard);
+
+println("os rlimits ok");
