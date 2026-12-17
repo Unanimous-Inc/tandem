@@ -1,0 +1,17 @@
+//! ref: 965-date-parse-forms.js
+// The ISO forms Date.parse reads, through both runtimes. A date-only text is
+// midnight UTC, an offset moves the instant, a text naming no date is NaN, and
+// nothing here depends on the machine's zone.
+println("dateonly=" + String(Date.parse("2020-01-02")));
+println("z=" + String(Date.parse("2020-01-02T03:04:05Z")));
+println("millis=" + String(Date.parse("2020-01-02T03:04:05.678Z")));
+println("east=" + String(Date.parse("2020-01-02T03:04:05+02:00")));
+println("west=" + String(Date.parse("2020-01-02T03:04:05-05:00")));
+println("space=" + String(Date.parse("2020-01-02 03:04:05Z")));
+println("epoch=" + String(Date.parse("1970-01-01T00:00:00Z")));
+println("bad=" + String(Date.parse("nonsense")));
+println("empty=" + String(Date.parse("")));
+
+// The constructor reads the same text and lands on the same instant.
+println("ctor=" + String(new Date("2020-01-02T03:04:05Z").getTime()));
+println("ctorbad=" + String(new Date("nonsense").getTime()));
