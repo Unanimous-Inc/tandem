@@ -1193,6 +1193,13 @@ Value tandem_str_concat(Value a, Value b) {
 }
 
 bool tandem_str_eq(Value a, Value b) {
+    // A subscript past the end of a string answers `undefined`, and its static
+    // type is still `string`, so an operand here need not be a string at all.
+    // Reference semantics compare two missing characters equal and a missing
+    // character with a present one not equal; reading a Str out of a value that
+    // is not one is how this used to fault instead of answering.
+    bool a_str = is_str(a), b_str = is_str(b);
+    if (!a_str || !b_str) return !a_str && !b_str && a == b;
     Str *x = as_str(a);
     Str *y = as_str(b);
     if (x == y) return true;
@@ -1417,7 +1424,10 @@ static Value ascii_char(unsigned char ch) {
 
 Value tandem_str_char(Value s, double index) {
     Str *str = as_str(s);
-    if (index < 0) return V_UNDEF;
+    // An index that is not a whole number inside the string is not a character
+    // of it: reference semantics answer `undefined`, and NaN fails the same test
+    // without needing a case of its own.
+    if (!(index >= 0) || index != floor(index)) return V_UNDEF;
     size_t i = cp_to_byte(str, index);
     if (i >= str->len) return V_UNDEF;
     size_t n = utf8_len_at(str->data, str->len, i);
@@ -1436,8 +1446,8 @@ int tandem_str_char_eq(Value av, double i, Value bv, double j) {
     Str *a = as_str(av);
     Str *b = as_str(bv);
     size_t ai = 0, an = 0, bi = 0, bn = 0;
-    bool a_ok = i >= 0;
-    bool b_ok = j >= 0;
+    bool a_ok = i >= 0 && i == floor(i);
+    bool b_ok = j >= 0 && j == floor(j);
     if (a_ok) {
         ai = cp_to_byte(a, i);
         a_ok = ai < a->len;
