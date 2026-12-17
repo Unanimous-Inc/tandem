@@ -306,6 +306,9 @@
     /* The last id in the async block: the synchronous ids 212..227 sit below it */ \
     /* and the new fs block is above it, so routing has to test the top too. */ \
     X(M_FS_ASYNC_MAX, 254) \
+    /* An async form that arrived after 228..254 filled: it gets its own range */ \
+    /* test in tandem_fs_method rather than a hole in a taken block. */ \
+    X(M_FS_RMDIR_ASYNC, 291) \
     /* promise combinators added after the first ranges were fixed 264..266 */ \
     X(M_PROMISE_ALL_SETTLED, 264) \
     X(M_PROMISE_RACE, 265) \

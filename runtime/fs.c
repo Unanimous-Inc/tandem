@@ -1693,6 +1693,7 @@ static Value fs_promises_object(void) {
         {"mkdir", M_FS_MKDIR_ASYNC},
         {"mkdtemp", M_FS_MKDTEMP_ASYNC},
         {"unlink", M_FS_UNLINK_ASYNC},
+        {"rmdir", M_FS_RMDIR_ASYNC},
         {"rename", M_FS_RENAME_ASYNC},
         {"realpath", M_FS_REALPATH_ASYNC},
         {"readlink", M_FS_READLINK_ASYNC},
@@ -2413,6 +2414,10 @@ static void fs_job_run(void *arg) {
             rm_entry(AT_FDCWD, j->path, j->force, j->flag, j->max_retries,
                      j->retry_delay, 0);
             break;
+        case M_FS_RMDIR_ASYNC:
+            if (j->flag) rm_entry(AT_FDCWD, j->path, false, true, 0, 100, 0);
+            else if (rmdir(j->path) != 0) fs_fail("rmdir", j->path, errno);
+            break;
         case M_FS_ACCESS_ASYNC:
             j->flag = access(j->path, j->flags) == 0;
             break;
@@ -2784,6 +2789,14 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
                                            "fs.rmAsync retryDelay", 0, 60000)
                                  : 100;
             j->opname = "rm";
+            break;
+        }
+        case M_FS_RMDIR_ASYNC: {
+            fs_need(argc, 1, "fs.promises.rmdir");
+            j->path = dup_path(a0, "fs.promises.rmdir path");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            j->flag = opt_bool(opts, "recursive", false);
+            j->opname = "rmdir";
             break;
         }
         case M_FS_ACCESS_ASYNC:
@@ -3552,6 +3565,8 @@ Value tandem_fs_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
     if (id == M_FS_SCAN_FILES_ASYNC) return scan_files_async(argc, a0, a1);
     if (id >= M_FS_ASYNC_MIN && id <= M_FS_ASYNC_MAX)
+        return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
+    if (id == M_FS_RMDIR_ASYNC)
         return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
 
     // The host-method boundary is also the exception boundary: errors raised
