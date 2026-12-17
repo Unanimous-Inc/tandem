@@ -1,0 +1,21 @@
+// version names the sqlite library, and available says whether this build has it.
+//
+// A program that can run without the library asks available first; a build
+// that carries it answers true and a version of the form major.minor.patch.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-sql4-");
+assert(sqlite.available() === true);
+
+const v = sqlite.version();
+assert(typeof v === "string");
+assert(v.length > 0);
+const parts = v.split(".");
+assert(parts.length >= 2);
+assert(parseInt(parts[0]) >= 3);
+
+// ---- a handle works, so the library really is there ----
+const db = sqlite.open(dir + "/db.sqlite");
+assert(sqlite.exec(db, "create table t (id integer)") === 0);
+sqlite.close(db);
+
+println("sqlite version ok");
