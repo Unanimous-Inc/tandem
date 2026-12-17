@@ -20,17 +20,25 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: build + test
+  # The suite is one 30-minute job's worth of work in six independent pieces:
+  # 530 case files (~21 min), tooling (~3 min), negative (~2 min),
+  # differential (~4 min), and gc + guard. As one job the wall clock was their
+  # sum; as siblings it is the longest one. `cases` is split four ways because
+  # it is 70% of the total on its own.
+  cases:
+    name: cases (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    # The suite has measured 18m34s and 25m16s on this runner for the same tree,
-    # and a job killed at its own ceiling reports `cancelled`, which reads as a
-    # red suite to everyone downstream. 45 minutes leaves the ceiling to catch a
-    # hang rather than a slow runner.
-    timeout-minutes: 45
+    # A shard is a quarter of the case suite plus a cached build: ~6 minutes
+    # measured against 21 for the whole thing. The ceiling is for a hang.
+    timeout-minutes: 15
+    strategy:
+      # One shard's failure must not cancel the other three: the log that names
+      # the red quarter is the point of numbering them.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
       - name: Cache compiler objects
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -53,8 +61,172 @@ jobs:
       - name: Build
         run: make -j2
 
-      - name: Test
-        run: make test
+      - name: Cases
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mapfile -t all < <(printf '%s\n' tests/cases/*.tdm)
+          mine=()
+          for i in "${!all[@]}"; do
+            if (( i % 4 == SHARD - 1 )); then
+              mine+=("${all[$i]}")
+            fi
+          done
+          if [ "${#mine[@]}" -eq 0 ]; then
+            echo "shard $SHARD/4 selected no case file out of ${#all[@]} matched" >&2
+            exit 1
+          fi
+          printf 'shard %s/4: %d of %d case files\n' "$SHARD" "${#mine[@]}" "${#all[@]}"
+          ./tests/run.sh "${mine[@]}"
+
+  tooling:
+    name: tooling
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Tooling checks
+        run: make test-tools
+
+  negative:
+    name: negative
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Negative tests
+        run: make test-negative
+
+  differential:
+    name: differential
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Differential tests
+        run: make test-differential
+
+  gc-and-guard:
+    name: gc + guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Collector tests
+        run: make test-gc
+
+      - name: Stack guard tests
+        run: make test-guard
+
+  # The gate every other workflow and log reader looks for, kept under its old
+  # name so nothing downstream has to learn the shard names. It is a pure
+  # fan-in: it runs no tests itself, and it is red exactly when a dependency is
+  # not green -- the verdict is read from `needs`, never from a job it could
+  # disagree with. `!cancelled()` so a superseded run skips instead of failing.
+  build-and-test:
+    name: build + test
+    needs: [cases, tooling, negative, differential, gc-and-guard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard and suite passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RESULTS"
+          printf '%s' "$RESULTS" | jq -e 'all(.[]; .result == "success")' >/dev/null
 
   examples:
     name: examples
