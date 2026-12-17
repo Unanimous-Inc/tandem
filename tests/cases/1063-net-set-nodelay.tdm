@@ -5,8 +5,10 @@ const port = net.localPort(srv);
 const cli = net.connect("127.0.0.1", port);
 const accepted = net.accept(srv);
 
-// Off then on then off, read back each time: the setter is the only thing
-// between the two readings.
+// Both ends start no-delay, and the setter moves the option either way; each
+// reading comes back from the kernel.
+assert(net.noDelay(cli) === true);
+net.setNoDelay(cli, false);
 assert(net.noDelay(cli) === false);
 net.setNoDelay(cli, true);
 assert(net.noDelay(cli) === true);

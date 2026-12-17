@@ -11,9 +11,9 @@ const accepted = net.accept(srv);
 // is set on the accepted side. Reading it back is how a program can tell.
 assert(net.noDelay(accepted) === true);
 
-// The client side is the kernel's default, nagle on, and the reader reports
-// that rather than assuming either way.
-assert(net.noDelay(cli) === false);
+// Both ends of a connection this runtime opened are no-delay: tcp_connect sets
+// it as tcp_accept does, so a write is never held back by nagle.
+assert(net.noDelay(cli) === true);
 
 assert(net.socketType(cli) === "stream");
 net.close(cli);
