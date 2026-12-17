@@ -4976,6 +4976,26 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                            "net.setNoDelay");
             return V_UNDEF;
         }
+        case M_NET_SET_KEEP_ALIVE: {
+            int fd = (int)num_arg(a0, -1);
+            int on = argc < 2 || tandem_truthy(a1) ? 1 : 0;
+            socket_set_int(fd, SOL_SOCKET, SO_KEEPALIVE, on, "net.setKeepAlive");
+            if (on && argc >= 3) {
+                double secs = num_arg(a2, 0);
+                if (secs > 0) {
+                    int idle = (int)(secs > 32767 ? 32767 : secs);
+#ifdef TCP_KEEPALIVE
+                    // macOS spells the idle time TCP_KEEPALIVE, in seconds.
+                    socket_set_int(fd, IPPROTO_TCP, TCP_KEEPALIVE, idle,
+                                   "net.setKeepAlive");
+#else
+                    socket_set_int(fd, IPPROTO_TCP, TCP_KEEPIDLE, idle,
+                                   "net.setKeepAlive");
+#endif
+                }
+            }
+            return V_UNDEF;
+        }
         case M_NET_KEEP_ALIVE: {
             int on = socket_int((int)num_arg(a0, -1), SOL_SOCKET, SO_KEEPALIVE,
                                 "net.keepAlive");
