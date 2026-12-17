@@ -668,7 +668,7 @@ static long udp_send_to(int fd, const char *host, int port, const char *data,
     return sent;
 }
 
-static Value udp_recv_from(int fd, size_t want) {
+static Value udp_recv_from(int fd, size_t want, bool as_bytes) {
     char *buf = (char *)malloc(want ? want : 1);
     if (!buf) tandem_panic("out of memory", 0, 0);
     for (;;) {
@@ -682,7 +682,15 @@ static Value udp_recv_from(int fd, size_t want) {
             getnameinfo((struct sockaddr *)&ss, slen, host, sizeof host, service,
                         sizeof service, NI_NUMERICHOST | NI_NUMERICSERV);
             Value out = tandem_objmap_new();
-            tandem_objmap_set(out, "data", tandem_str_new(buf, (size_t)n));
+            if (as_bytes) {
+                Value bytes = tandem_array_new((size_t)n);
+                for (long i = 0; i < (long)n; i++)
+                    tandem_array_push(bytes,
+                                      from_double((double)(unsigned char)buf[i]));
+                tandem_objmap_set(out, "data", bytes);
+            } else {
+                tandem_objmap_set(out, "data", tandem_str_new(buf, (size_t)n));
+            }
             tandem_objmap_set(out, "host", tandem_str_new(host, strlen(host)));
             tandem_objmap_set(out, "port", from_double((double)atoi(service)));
             free(buf);
@@ -4588,7 +4596,7 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             double want = num_arg(a1, 65536);
             if (want < 1) want = 1;
             if (want > (double)(16 << 20)) want = (double)(16 << 20);
-            return udp_recv_from(fd, (size_t)want);
+            return udp_recv_from(fd, (size_t)want, false);
         }
         case M_NET_RESOLVE:
             return resolve_host(a0);
@@ -4632,6 +4640,13 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             if (backlog < 1) backlog = 1;
             return from_double((double)unix_listen(path->data, backlog,
                                                    "net.listenUnix"));
+        }
+        case M_NET_UDP_RECV_BYTES: {
+            int fd = (int)num_arg(a0, -1);
+            double want = num_arg(a1, 65536);
+            if (want < 1) want = 1;
+            if (want > (double)(16 << 20)) want = (double)(16 << 20);
+            return udp_recv_from(fd, (size_t)want, true);
         }
         case M_NET_UDP_SEND_BYTES: {
             int fd = (int)num_arg(a0, -1);
