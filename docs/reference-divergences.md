@@ -93,16 +93,14 @@ rather than on a table row.
 
 ## Grouping
 
-`Object.groupBy`, `Map.groupBy`.
+`Map.groupBy`.
 
-The reference's `Object.groupBy` returns a **null-prototype** object and
-`Map.groupBy` a `Map`; `Map` exists here, so the second is a small function.
-The first would have to return this runtime's object type, which has a
-prototype-ish behaviour of its own and string keys, so
-`Object.groupBy([1, 2, 3], x => x % 2 ? "odd" : "even")` would answer
-`{odd: [1, 3], even: [2]}` in both — and then differ for a numeric key, because
-the reference keeps the raw value as a Map key while an object key is a string
-here.
+`Object.groupBy` landed and answers as the reference does: the callback's answer
+is the property key, and a property key is a string here exactly as it is in the
+reference. `Map.groupBy` is the missing half, because the reference keeps the
+callback's raw value as a `Map` key — `Map.groupBy([1, 2], n => n)` keys on the
+number `1`, not on the string `"1"`. `Map` exists here, so that one is a small
+function rather than a decision.
 
 ## Instance forms
 
