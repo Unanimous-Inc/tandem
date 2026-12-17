@@ -1473,8 +1473,8 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
 
 // ---- the object ----------------------------------------------------------
 
-static bool flags_parse(Value flags, bool *g, bool *i, bool *m, bool *s, bool *y,
-                        bool *u) {
+static bool flags_parse(Value flags, bool *d, bool *g, bool *i, bool *m, bool *s,
+                        bool *y, bool *u) {
     Str *f = as_str(flags);
     bool seen[128] = {false};
     for (uint32_t k = 0; k < f->len; k++) {
@@ -1482,6 +1482,7 @@ static bool flags_parse(Value flags, bool *g, bool *i, bool *m, bool *s, bool *y
         if (c >= 128 || seen[c]) return false;
         seen[c] = true;
         switch (c) {
+            case 'd': *d = true; break;
             case 'g': *g = true; break;
             case 'i': *i = true; break;
             case 'm': *m = true; break;
@@ -1520,8 +1521,9 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
         tandem_panic("Type error: a regular expression needs a pattern and flags",
                      line, col);
 
-    bool g = false, i = false, m = false, s = false, y = false, u = false;
-    if (!flags_parse(flags, &g, &i, &m, &s, &y, &u))
+    bool d = false, g = false, i = false, m = false, s = false, y = false;
+    bool u = false;
+    if (!flags_parse(flags, &d, &g, &i, &m, &s, &y, &u))
         tandem_panic("Syntax error: invalid regular expression flags", line, col);
 
     Regex *re = (Regex *)tandem_alloc(sizeof(Regex));
@@ -1532,6 +1534,7 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
     // JavaScript reports flags in its own order, not the order they were written.
     char canonical[8];
     int nc = 0;
+    if (d) canonical[nc++] = 'd';
     if (g) canonical[nc++] = 'g';
     if (i) canonical[nc++] = 'i';
     if (m) canonical[nc++] = 'm';
@@ -1539,6 +1542,7 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
     if (u) canonical[nc++] = 'u';
     if (y) canonical[nc++] = 'y';
     re->flags = tandem_str_new(canonical, (size_t)nc);
+    re->has_indices = d;
     re->global = g;
     re->ignore_case = i;
     re->multiline = m;
