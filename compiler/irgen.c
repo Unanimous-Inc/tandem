@@ -3049,6 +3049,134 @@ static char *emit_direct_call(IRGen *g, FnEmitter *f, FnNode *fn, const char *se
     return emit_call_values(g, f, fn, self, vals, argc, method_self);
 }
 
+// `s.charCodeAt(i)`, when the receiver really is an ASCII string and the index
+// really is a number inside it, is a pointer test, a tag test, a bounds test and
+// a byte load: no call, no dispatch through the method switch, and no number
+// formatter for the index. Everything else takes the same call this replaces --
+// a receiver that is not a string, a string that is not ASCII (where a
+// code-point index is not a byte offset), a negative, fractional, infinite or
+// non-numeric index. That call is the enforcer of the rule: whatever this path
+// answers, the call answers the same, because the guard only admits the case
+// where the two cannot differ.
+//
+// The pointer test comes before any header is read. A string-typed expression
+// can hold a tagged immediate -- a subscript past the end answers undefined --
+// and `inttoptr` of one of those and a header load is the crash this guard is
+// here to reject.
+static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
+                             Node *arg) {
+    const unsigned long long kPtrTag = 0x7FFAULL;
+    const int kStrTag = 1;  // T_STR
+
+    Val av = emit_expr(g, f, arg);
+    char *argbox = box(f, av);
+
+    char *slow = label(f, "ccacall");
+    char *done = label(f, "ccadone");
+
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, recv);
+    char *isptr = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %llu", isptr, hi, kPtrTag);
+    char *tagged = label(f, "ccatag");
+    cond_br(f, isptr, tagged, slow);
+
+    label_line(f, tagged);
+    char *p = as_ptr(f, recv);
+    char *tag = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", tag, p);
+    char *isstr = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", isstr, tag, kStrTag);
+    char *str = label(f, "ccastr");
+    cond_br(f, isstr, str, slow);
+
+    label_line(f, str);
+    char *cap_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, p, OFF_STR_CAP);
+    char *cap = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
+    char *ascii_bits = tmp(f);
+    emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
+    char *isascii = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", isascii, ascii_bits);
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, p, OFF_STR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+    char *len_d = tmp(f);
+    emit(f, "%s = uitofp i32 %s to double", len_d, len);
+
+    // The index doubles as the guard's subject, so a boxed one has to be proved
+    // to be a number before it is read as one.
+    char *idx = av.reg;
+    char *numeric = NULL;
+    if (av.rep != REP_DOUBLE) {
+        char *a_hi = tmp(f);
+        emit(f, "%s = lshr i64 %s, 48", a_hi, argbox);
+        char *biased = tmp(f);
+        emit(f, "%s = add i64 %s, %s", biased, a_hi, u64s(TAG_BIAS));
+        char *isnum = tmp(f);
+        emit(f, "%s = icmp ugt i64 %s, 1", isnum, biased);
+        numeric = isnum;
+        idx = tmp(f);
+        emit(f, "%s = bitcast i64 %s to double", idx, argbox);
+    }
+    // ToIntegerOrInfinity truncates toward zero, so the whole domain this path
+    // may take is `-1 < i < len`: below zero truncates out of range, at or above
+    // the length is out of range, and a NaN compares false to both tests and
+    // leaves for the call.
+    char *above = tmp(f);
+    emit(f, "%s = fcmp ogt double %s, %s", above, idx, double_lit(-1.0));
+    char *below = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", below, idx, len_d);
+    char *in_str = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in_str, above, below);
+    char *ok1 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok1, in_str, isascii);
+    char *guard = ok1;
+    if (numeric) {
+        guard = tmp(f);
+        emit(f, "%s = and i1 %s, %s", guard, ok1, numeric);
+    }
+    char *fast = label(f, "ccafast");
+    cond_br(f, guard, fast, slow);
+
+    label_line(f, fast);
+    char *i = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", i, idx);
+    char *data = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data, p, STR_HEADER_BYTES);
+    char *at = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %s", at, data, i);
+    char *byte = tmp(f);
+    emit(f, "%s = load i8, ptr %s, align 1", byte, at);
+    char *wide = tmp(f);
+    emit(f, "%s = zext i8 %s to i32", wide, byte);
+    char *code = tmp(f);
+    emit(f, "%s = uitofp i32 %s to double", code, wide);
+    char *outfast = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", outfast, code);
+    br(f, done);
+
+    label_line(f, slow);
+    declare(g, "tandem_str_method",
+            "i64 (i32, i64, i32, i64, i64, i64, i64, i64, i64)");
+    emit_call_here(f, e->line, e->col);
+    char *outslow = tmp(f);
+    emit(f, "%s = call i64 @tandem_str_method(i32 %d, i64 %s, i32 1, i64 %s, "
+            "i64 %s, i64 %s, i64 %s, i64 %s, i64 %s)",
+         outslow, CG_M_STR_CHARCODE, recv, argbox, u64s(V_UNDEF), u64s(V_UNDEF),
+         u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF));
+    br(f, done);
+
+    label_line(f, done);
+    char *out = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", out, outfast, fast,
+         outslow, slow);
+    Val v = {out, REP_I64};
+    return v;
+}
+
 static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     NodeVec *args = &e->as.call.args;
     bool has_spread = false;
@@ -3157,6 +3285,13 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             Val out = {asdouble, REP_DOUBLE};
             return out;
         }
+
+        // `s.charCodeAt(i)` on an ASCII string reads a byte instead of calling
+        // the method switch; the call is kept as the arm every other shape
+        // takes, including this one's own fallbacks.
+        if (family == FAM_STR && e->as.call.methodId == CG_M_STR_CHARCODE &&
+            !has_spread && args->len == 1)
+            return emit_str_charcode(g, f, e, recv, args->data[0]);
 
         if (family != FAM_PROMISE && !has_spread && args->len <= 6) {
             // Direct call into the method family: no argv array, no dispatch.

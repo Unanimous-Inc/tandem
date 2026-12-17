@@ -1,0 +1,51 @@
+//! stdout: ^the inline character read answers the same$
+//
+// `s.charCodeAt(i)` on an ASCII string is a pointer test, a tag test, a bounds
+// test and a byte load now, with the method call kept as the arm every other
+// shape takes. This is the fast arm's answer for every index of a string: the
+// whole string walked, the ends, and a code point above ASCII and a multibyte
+// character in the string, which must leave for the call because a code-point
+// index is not a byte offset there.
+//
+// Every expected value here is node's for the same expression.
+
+const ascii: string = "AB";
+const wide: string = "héllo";
+const long: string = "The quick brown fox";
+
+// The whole string, read in order.
+assert(ascii.charCodeAt(0) === 65, "first");
+assert(ascii.charCodeAt(1) === 66, "second");
+assert(long.charCodeAt(0) === 84, "long first");
+assert(long.charCodeAt(18) === 120, "long last");
+
+// A non-ASCII string takes the call, and the call counts code points: the byte
+// at offset 1 is 0xC3 of a two-byte character and this answer is the character.
+assert(wide.charCodeAt(0) === 104, "wide first");
+assert(wide.charCodeAt(1) === 233, "wide second, a code point");
+assert(wide.charCodeAt(4) === 111, "wide last");
+assert(wide.length === 5, "wide length");
+
+// An index the loop proved whole needs no whole test, and one it did not is the
+// same answer either way.
+fn read(s: string, i: number): number {
+  return s.charCodeAt(i);
+}
+assert(read(ascii, 0) === 65, "through a function");
+assert(read(ascii, 1) === 66, "through a function, second");
+assert(read(wide, 1) === 233, "through a function, wide");
+
+// A subscript that produced the string is an ordinary receiver.
+const parts: string = "abc" + "de";
+assert(parts.charCodeAt(2) === 99, "a concatenated string");
+
+// The read does not disturb the string: a loop that reads every character and
+// then asks for the length gets the length it started with.
+let total: number = 0;
+for (let i = 0; i < long.length; i++) {
+  total = total + long.charCodeAt(i);
+}
+assert(total === 1811, "the sum of the characters");
+assert(long.length === 19, "the length after the loop");
+
+println("the inline character read answers the same");
