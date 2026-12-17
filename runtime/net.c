@@ -4781,6 +4781,11 @@ static const unsigned char *net_bytes(Value v, unsigned char **owned, size_t *le
 // it has a peer, and what type it is. Each asks with the ordinary interface, so
 // a descriptor this runtime did not create answers just as well.
 
+static void socket_set_int(int fd, int level, int name, int value,
+                           const char *who) {
+    if (setsockopt(fd, level, name, &value, sizeof value) != 0) net_errno(who);
+}
+
 static int socket_int(int fd, int level, int name, const char *who) {
     int value = 0;
     socklen_t len = sizeof value;
@@ -4964,6 +4969,12 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             if (backlog < 1) backlog = 1;
             return from_double((double)unix_listen(path->data, backlog,
                                                    "net.listenUnix"));
+        }
+        case M_NET_SET_NO_DELAY: {
+            int on = argc < 2 || tandem_truthy(a1) ? 1 : 0;
+            socket_set_int((int)num_arg(a0, -1), IPPROTO_TCP, TCP_NODELAY, on,
+                           "net.setNoDelay");
+            return V_UNDEF;
         }
         case M_NET_NO_DELAY: {
             int on = socket_int((int)num_arg(a0, -1), IPPROTO_TCP, TCP_NODELAY,
