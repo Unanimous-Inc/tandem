@@ -1,0 +1,36 @@
+// Object.assign writes into its first argument and answers it, and what it
+// copies is the reference one level deep: a field holding an object holds the
+// same object afterwards. A deep copy would leave box.n at 1, and a function
+// that answered a new object would leave the target unchanged.
+class Box {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+const target = { a: 1, b: 0, c: 0 };
+const merged = Object.assign(target, { b: 2 }, { a: 3 });
+merged.c = 4;
+assert(target.a === 3);
+assert(target.b === 2);
+assert(target.c === 4);
+
+// Later arguments win over earlier ones.
+const over = { a: 1 };
+Object.assign(over, { a: 2 });
+assert(over.a === 2);
+const three = { a: 1 };
+Object.assign(three, { a: 2 }, { a: 3 });
+assert(three.a === 3);
+
+// A field that holds an object holds the same object, not a copy of it.
+const box = new Box(1);
+const other = new Box(0);
+const holder = { box: other };
+Object.assign(holder, { box: box });
+holder.box.n = 5;
+assert(box.n === 5);
+assert(other.n === 0);
+
+println("object assign is shallow and writes into its target ok");
