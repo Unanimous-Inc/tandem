@@ -1,0 +1,44 @@
+// A Set holds one of each value and hands them back in the order they were first
+// added. A repeat is not an addition, a delete then add moves a value to the
+// end, and a number is not the string of that number.
+const s = new Set([1, 2, 2, 3]);
+assert(s.size === 3);
+assert([...s.values()].join(",") === "1,2,3");
+assert(s.has(2) === true);
+assert(s.has(9) === false);
+
+// Adding what is already there changes nothing, in size or order.
+s.add(3);
+assert(s.size === 3);
+assert([...s.values()].join(",") === "1,2,3");
+
+s.add(4);
+assert(s.size === 4);
+assert([...s.values()].join(",") === "1,2,3,4");
+
+// A delete answers whether it removed something, and the second one does not.
+assert(s.delete(2) === true);
+assert(s.delete(2) === false);
+assert(s.size === 3);
+assert([...s.values()].join(",") === "1,3,4");
+
+// Adding a deleted value puts it at the end rather than back where it was.
+s.add(2);
+assert([...s.values()].join(",") === "1,3,4,2");
+
+// Types are distinct keys, the same rule a Map's keys follow.
+const mixed = new Set();
+mixed.add(1);
+mixed.add("1");
+mixed.add(true);
+assert(mixed.size === 3);
+assert(mixed.has(1) === true);
+assert(mixed.has("1") === true);
+
+// clear empties it.
+s.clear();
+assert(s.size === 0);
+s.add(9);
+assert([...s.values()].join(",") === "9");
+
+println("set keeps one of each in order ok");
