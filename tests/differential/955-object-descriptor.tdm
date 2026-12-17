@@ -1,0 +1,17 @@
+//! ref: 955-object-descriptor.js
+// Object.getOwnPropertyDescriptor: the four fields of a data property, and
+// undefined for a key the value does not own.
+println(JSON.stringify(Object.getOwnPropertyDescriptor({ a: 1, b: 2 }, "a")));
+println(String(Object.getOwnPropertyDescriptor({ a: 1 }, "z")));
+println(String(Object.getOwnPropertyDescriptor([1], "5")));
+const arr = [10, 20];
+println(JSON.stringify(Object.getOwnPropertyDescriptor(arr, "1")));
+println(JSON.stringify(Object.getOwnPropertyDescriptor(arr, "length")));
+println(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "1")));
+println(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "length")));
+class Point {
+  x: number = 5;
+  constructor() {}
+}
+println(JSON.stringify(Object.getOwnPropertyDescriptor(new Point(), "x")));
+println(JSON.stringify(Object.keys(Object.getOwnPropertyDescriptor({ k: "v" }, "k"))));

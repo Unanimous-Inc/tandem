@@ -320,6 +320,7 @@
     X(M_ARR_OF, 287) \
     X(M_STR_SEARCH, 288) \
     X(M_OBJ_GROUPBY, 289) \
+    X(M_OBJ_GETOWNDESCRIPTOR, 290) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
