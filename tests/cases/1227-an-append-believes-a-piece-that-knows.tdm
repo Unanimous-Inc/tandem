@@ -1,0 +1,66 @@
+// An append keeps two facts about the string it grew: the code-point count, so
+// `length` does not walk the bytes again, and the ASCII flag, so a byte offset
+// is a code-point index. Both used to be re-derived on every append, by copying
+// through a call and by scanning the piece; now a piece that already knows —
+// a string with the flag, a literal whose count equals its byte length, a
+// number, whose decimal form is ASCII by construction — is believed instead of
+// scanned. This case pins the answers the shortcut can get wrong.
+
+// A literal appended to an ASCII buffer keeps the count exact.
+let s = "";
+for (let i = 0; i < 100; i++) {
+  s = s + "ab";
+}
+assert(s.length === 200, "the appended literal changed the code-point count");
+assert(s[0] === "a" && s[199] === "b", "the appended bytes moved");
+
+// A number, which the scan used to be asked about on every append.
+let n = "";
+for (let i = 0; i < 10; i++) {
+  n = n + i;
+}
+assert(n === "0123456789", "appended digits are not their text");
+assert(n.length === 10, "appended digits changed the code-point count");
+
+// A piece that is not ASCII must clear the flag, and the count must then be
+// code points rather than bytes.
+let w = "a";
+w = w + "é";
+assert(w.length === 2, "a non-ASCII append counts bytes, not code points");
+assert(w[1] === "é", "the appended code point is not at its index");
+w = w + "😀";
+assert(w.length === 3, "an appended astral code point counts wrong");
+assert(w.substring(0, 2) === "aé", "the ASCII prefix of a widened string moved");
+
+// A literal that is not ASCII is the other half of the same rule: its count and
+// its byte length differ, so believing one for the other would be wrong.
+let v = "";
+v = v + "é";
+assert(v.length === 1, "a non-ASCII literal append counts wrong");
+v = v + "x";
+assert(v.length === 2 && v === "éx", "an ASCII append after a wide one is wrong");
+
+// Appending a non-string, non-number value goes through the conversion, and the
+// result must still be a string of the right length.
+let m = "v=";
+m = m + true;
+m = m + false;
+assert(m === "v=truefalse", "booleans did not append as their text");
+assert(m.length === 11, "appended booleans changed the code-point count");
+
+// Aliasing: the piece is copied, not captured, so changing the source binding
+// afterwards cannot change the string that was built.
+let piece = "abc";
+let built = "";
+built = built + piece;
+piece = "xyz";
+assert(built === "abc", "an appended piece was recorded by reference");
+
+// Reading the length between appends must stay correct, whatever it costs.
+let checked = "";
+for (let i = 0; i < 50; i++) {
+  checked = checked + "7";
+  assert(checked.length === i + 1, "the count drifted while building");
+}
+
+println("append: literals, numbers, wide pieces, booleans and aliasing");

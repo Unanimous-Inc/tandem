@@ -840,14 +840,31 @@ Value tandem_str_append(Value *slot, Value add) {
     size_t need = xlen + ylen;
 
     if ((x->cap & STR_OWNED) && need <= STR_CAP(x->cap)) {
-        tandem_copy_short(x->data + xlen, ydata, ylen);
+        char *dst = x->data + xlen;
+        if (ylen <= 8) {
+            uint64_t word;
+            memcpy(&word, ydata, 8);
+            memcpy(dst, &word, 8);
+        } else {
+            memcpy(dst, ydata, ylen);
+        }
         x->len = (uint32_t)need;
         x->data[need] = 0;
         // The bytes changed under the cached count, so it has to be extended or
         // dropped. A trail of appends in a loop is exactly the case that must
         // not re-walk the string, and the ASCII answer is needed twice, so it is
-        // taken once.
-        bool add_ascii = str_bytes_are_ascii(ydata, ylen);
+        // taken once. Both the shapes this is called with in practice already
+        // know the answer: a number formats to ASCII by construction, and a
+        // string carries its own flag, so neither has to be scanned.
+        bool add_ascii = true;
+        if (is_str(add)) {
+            Str *y = as_str(add);
+            // A literal carries its count and no capacity word, so its flag is
+            // not in `cap`; one code point to the byte, though, is ASCII.
+            add_ascii = (y->cap & STR_ASCII) != 0 || y->cplen == y->len;
+        } else if (!is_num(add)) {
+            add_ascii = str_bytes_are_ascii(ydata, ylen);
+        }
         if (x->cplen != STR_CPLEN_UNKNOWN) {
             if (add_ascii) {
                 x->cplen += (uint32_t)ylen;
