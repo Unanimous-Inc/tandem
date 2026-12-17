@@ -8,8 +8,10 @@ const dir = fs.mkdtemp("/tmp/tandem-host-apr-");
 const p = fs.promises;
 assert(p !== undefined);
 
+// The inventory is the mirror's own key set, written out so a dropped row fails
+// here rather than in whichever call happens to reach for it first.
 const names = Object.keys(p).sort().join(",");
-assert(names === "access,appendFile,chmod,close,copyFile,fsync,fstat,ftruncate,lstat,"
+assert(names === "access,appendFile,chmod,close,copyFile,fstat,fsync,ftruncate,lstat,"
   + "mkdir,mkdtemp,open,read,readBytes,readFile,readFileBytes,readdir,readlink,realpath,"
   + "rename,rm,stat,statfs,truncate,unlink,write,writeFile");
 
@@ -36,7 +38,7 @@ await p.mkdir(dir + "/d");
 await p.rename(other, dir + "/d/x");
 assert((await p.readdir(dir + "/d")).length === 1);
 await p.unlink(dir + "/d/x");
-await p.rm(dir + "/d");
+await p.rm(dir + "/d", { recursive: true });
 assert(fs.existsSync(dir + "/d") === false);
 
 await p.rm(dir, { recursive: true, force: true });
