@@ -1,0 +1,16 @@
+//! ref: 968-error-names.js
+// The shape of a runtime-thrown error, through both runtimes, on the one range
+// check both of them refuse. The name and the message differ by design -- this
+// runtime has one error class, so the reference's name is carried as a prefix in
+// the message -- and that difference is recorded in 968-error-names.divergence
+// beside this program, which is what stops it from drifting. What the program
+// also shows is the part that agrees: the catch runs and the program continues.
+try {
+  String.fromCodePoint(1114112);
+  println("threw=no");
+} catch (e) {
+  println("threw=yes");
+  println("name=" + String(e.name));
+  println("message=" + String(e.message));
+}
+println("after=0");
