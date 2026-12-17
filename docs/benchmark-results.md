@@ -101,6 +101,56 @@ measurable amount of work. All three languages get the same N in a given row.
 
 `tandem/Python` below 1.0 means Tandem is faster.
 
+## The same rows in instructions, at `141aecc`
+
+The wall-clock table above is one machine state on 16 December. This is the same
+twenty-two rows measured with **retired instructions** through `perf_event_open`,
+which do not move with load, at `141aecc`: the instrument that decides, because a
+wall clock on a shared box orders nothing.
+
+Load was 10.9 to 12.8 through this pass, which is exactly why the column is
+instructions and not time; one process at a time, no suite or build alongside it.
+
+| workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python |
+|---|---|---|---|---|---|---|
+| levenshtein-matrix | 8 x4000 | 30.1M | 5.5M | 501.7M | 5.42x | 0.06x |
+| levenshtein-matrix | 32 x300 | 20.3M | 5.2M | 490.0M | 3.86x | 0.04x |
+| levenshtein-matrix | 128 x20 | 18.1M | 5.3M | 504.8M | 3.40x | 0.04x |
+| levenshtein-matrix | 512 | 14.1M | 4.3M | 489.6M | 3.30x | 0.03x |
+| levenshtein-matrix | 2048 | 249.8M | 63.4M | 8,438.6M | 3.94x | 0.03x |
+| levenshtein-rows | 8 x4000 | 20.5M | 5.8M | 444.1M | 3.55x | 0.05x |
+| levenshtein-rows | 32 x300 | 17.6M | 5.2M | 472.4M | 3.38x | 0.04x |
+| levenshtein-rows | 128 x20 | 17.7M | 5.3M | 495.7M | 3.33x | 0.04x |
+| levenshtein-rows | 512 | 14.5M | 4.3M | 476.9M | 3.37x | 0.03x |
+| levenshtein-rows | 2048 | 209.1M | 63.4M | 8,027.1M | 3.30x | 0.03x |
+| levenshtein-batch | one run | 29.6M | 8.4M | 771.8M | 3.53x | 0.04x |
+| nbody | 200,000 | 149.9M | 122.4M | 12,853.2M | 1.22x | 0.01x |
+| nbody | 1,000,000 | 746.7M | 611.2M | 64,100.9M | 1.22x | 0.01x |
+| bintree | depth 14 x2 | 22.1M | 22.3M | 208.0M | 0.99x | 0.11x |
+| bintree | depth 16 x4 | 171.6M | 177.1M | 1,411.5M | 0.97x | 0.12x |
+| collection | 20,000 | 9.7M | 2.8M | 128.4M | 3.45x | 0.08x |
+| collection | 50,000 | 23.3M | 6.8M | 265.3M | 3.43x | 0.09x |
+| collection | 100,000 | 45.7M | 13.3M | 490.1M | 3.44x | 0.09x |
+| collection | 200,000 | 91.0M | 26.5M | 946.4M | 3.43x | 0.10x |
+| collection | 1,000,000 | 450.6M | 131.1M | 4,548.9M | 3.44x | 0.10x |
+| string-parts | one run | 137.3M | 6.3M | 2,271.0M | 21.83x | 0.06x |
+| map-set | one run | 2,834.7M | 1,385.1M | 14,458.3M | 2.05x | 0.20x |
+
+**Geomean tandem/C over the twenty-two rows is 3.05x.** No row is at or below
+0.75x: the best is `bintree` at depth 14 x2 with 0.99x, and the only rows under
+1.0x are both bintree sizes.
+
+Two things this pass says that the wall-clock table cannot. **The three landings
+since the previous instruction pass are invisible in these rows**: measured at
+`40a0212` and again here, every one of the twenty-two moved by less than 0.6% —
+`string-parts` is the largest at −0.58%, and `map-set` at −0.31%. The workloads
+that gained most (the fill idiom, the length hoist, the owned-flag exemption) are
+not shapes any of these twenty-two contain, so this table is a statement about the
+gap to C on these programs and not about the year's progress. And the gap is
+concentrated: `map-set` alone accounts for 1.45 billion instructions of it,
+`collection` at a million elements for 320 million, and `levenshtein-matrix` at
+2048 for 186 million.
+
 **The eleven Levenshtein rows were replaced on 16 December, and the numbers they
 held for two days were wrong by up to 300x.** The old rows were measured on 14
 Dec at 21:06, a minute before #45 gave strings an O(1) index and twenty minutes
