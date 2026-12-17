@@ -31,7 +31,7 @@ Blocks in use:
 | 1000-1009 | `tests/cases`, regex work |
 | 1010-1019 | `tests/cases`, the Array/Object/String parity work |
 | 1020-1049 | `tests/cases`, the feature wave |
-| 1050-1069 | `tests/cases`, the next new thread |
+| 1050-1069 | `tests/cases`, the built-in coverage against the reference |
 | 1150-1179 | `tests/cases`, the host-builtin surface |
 | 1180-1189 | `tests/cases`, regex work (second block, claimed for case 1180) |
 | 1070-1079 | `tests/cases`, the Array/Object/String parity work (second block, taken when 1010-1019 filled) |
