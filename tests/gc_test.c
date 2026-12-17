@@ -1,6 +1,7 @@
 // Unit test for the collector's pointer test (`block_of` in runtime/core.c).
 //
-//   gc_test freed    a pointer into an already-freed block does not resurrect it
+//   gc_test freed    an unrooted block is freed; a pointer into it does not resurrect it
+//   gc_test rooted   a block something still points at survives every collection
 //
 // The collector is conservative, so a pointer into the middle of an object now
 // counts as a reference and keeps the whole block alive: `String.prototype.split`
@@ -42,10 +43,59 @@ void *tandem_scheduler_sp = NULL;
 
 static int failures;
 
+static uintptr_t g_keep = 0, g_off = 0;
+
+// Allocates the two blocks and leaves only a rootable pointer to the first in
+// a global, and the second's address as an offset. `noinline` so the frame with
+// both real pointers is gone before anything collects.
+__attribute__((noinline)) static void mint(void) {
+    char *keep = (char *)tandem_alloc(128);
+    memset(keep, 0x11, 128);
+    char *doomed = (char *)tandem_alloc(256);
+    memset(doomed, 0x5a, 256);
+    g_keep = (uintptr_t)keep;
+    g_off = (uintptr_t)doomed - (uintptr_t)keep;
+}
+
+// Overwrite the stack the frames above used, so no stale copy of a pointer into
+// the doomed block survives below the current stack pointer.
+__attribute__((noinline)) static void clobber_stack(void) {
+    volatile char pad[65536];
+    memset((void *)pad, 0, sizeof pad);
+}
+
+
+// The direction worth being paranoid about: a block something still points at
+// is never freed, however many collections run. `freed` alone could be passed
+// by a collector that freed everything, so the pair pins both ends.
+static int run_rooted(void) {
+    char stack_top;
+    unsetenv("TANDEM_GC_OFF");
+    tandem_gc_start(&stack_top);
+
+    uintptr_t held = 0;
+    {
+        char *p = (char *)tandem_alloc(256);
+        memset(p, 0x5a, 256);
+        held = (uintptr_t)p;
+    }
+    tandem_gc_add_root(&held);
+
+    for (int i = 0; i < 3; i++) tandem_gc_collect();
+    double live = tandem_gc_live_bytes();
+    if (live < 256) {
+        printf("FAIL  a rooted block was freed (live %g)\n", live);
+        return 1;
+    }
+    printf("ok\n");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *which = argc > 1 ? argv[1] : "";
+    if (strcmp(which, "rooted") == 0) return run_rooted();
     if (strcmp(which, "freed") != 0) {
-        printf("usage: gc_test freed\n");
+        printf("usage: gc_test freed|rooted\n");
         return 2;
     }
 
@@ -53,28 +103,35 @@ int main(int argc, char **argv) {
     unsetenv("TANDEM_GC_OFF"); // the test drives collection explicitly
     tandem_gc_start(&stack_top);
 
-    // One block, no root: the collection below frees it.
-    uintptr_t interior = 0;
-    {
-        char *p = (char *)tandem_alloc(256);
-        memset(p, 0x5a, 256);
-        interior = (uintptr_t)p + 8;
-    }
+    // Two blocks, and the doomed one is addressed only by an offset from the
+    // kept one. The address of the doomed block never enters a register or a
+    // stack slot of this frame, which is the part the old shape could not
+    // promise: a conservative collector honours a stale copy of a pointer
+    // wherever it finds one, and whether the compiler leaves one in a
+    // callee-saved register is a property of the build, not of the collector.
+    // gc_collect marks the jmp_buf it hands setjmp, so a codegen change in the
+    // collector can move a dead pointer into that snapshot legitimately.
+    mint();
+    clobber_stack();
+    tandem_gc_add_root(&g_keep);
+
     tandem_gc_collect();
     double after_free = tandem_gc_live_bytes();
-    if (after_free >= 256) {
-        // Something this test did not intend retained the block, so the second
-        // half cannot be judged. Say so instead of passing on a bad setup.
+    if (after_free >= 384) {
+        // The unrooted block survived a collection. Nothing here points at it
+        // except an offset, so this is a real retention and the case fails.
         printf("FAIL  the unrooted block was retained (live %g)\n", after_free);
         return 1;
     }
 
-    // Root the stale pointer: it addresses a block that the sweep freed and
-    // invalidated. It must resolve to nothing, so the live set stays empty.
-    tandem_gc_add_root(&interior);
+    // A pointer into the block the sweep freed and invalidated must resolve to
+    // nothing, so the live set stays at the kept block.
+    uintptr_t stale = g_keep + g_off + 8;
+    tandem_gc_add_root(&stale);
     tandem_gc_collect();
+
     double live = tandem_gc_live_bytes();
-    if (live >= 256) {
+    if (live >= 384) {
         failures++;
         printf("FAIL  a pointer into a freed block resurrected it (live %g)\n", live);
     }
