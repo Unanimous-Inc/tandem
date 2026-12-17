@@ -7,6 +7,8 @@ name: Release
 #   push of a vX.Y.Z tag -> preflight, gate, linux, macOS, GitHub release
 #   workflow_dispatch     -> the same, from the tag v<version> named as input
 #
+# A vX.Y.Z-SNAPSHOT-N tag is published as a GitHub pre-release.
+#
 # The tag is the version: `VERSION` at that tag must say the same thing, and
 # `tandem --version` inside the artifacts is built from that file. Linux is
 # built here on ubuntu-latest; the macOS binaries are built on GitHub's macOS
@@ -60,8 +62,8 @@ jobs:
             tag="v${INPUT_VERSION#v}"
           fi
           version="${tag#v}"
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::'${version}' is not a plain X.Y.Z version"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-SNAPSHOT-[0-9]+)?$'; then
+            echo "::error::'${version}' is not a version of the form X.Y.Z or X.Y.Z-SNAPSHOT-N"
             exit 1
           fi
           printf 'version=%s\ntag=%s\n' "$version" "$tag" >> "$GITHUB_OUTPUT"
@@ -335,9 +337,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          args=()
+          if printf '%s' "$VERSION" | grep -Eq -- '-SNAPSHOT-[0-9]+$'; then
+            args+=(--prerelease)
+          fi
           gh release create "$TAG" \
             dist/tandem-*.tar.gz \
             dist/SHA256SUMS \
             --verify-tag \
+            "${args[@]}" \
             --title "Tandem ${VERSION}" \
             --notes-file dist/RELEASE-NOTES.md
