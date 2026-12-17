@@ -1,0 +1,29 @@
+// What a string's three position readers answer past the end, which is where
+// code assumes a value and gets an absence: at answers undefined, charAt
+// answers the empty string, and charCodeAt answers NaN. A program that used
+// either as a number would still run -- which is why the difference is pinned
+// rather than trusted.
+assert("abc".at(0) === "a");
+assert("abc".at(2) === "c");
+assert("abc".at(-1) === "c");
+assert("abc".at(-3) === "a");
+assert("abc".at(3) === undefined);
+assert("abc".at(-4) === undefined);
+
+assert("abc".charAt(1) === "b");
+assert("abc".charAt(9) === "");
+assert("abc".charAt(-1) === "");
+assert("abc".charAt(0) === "a");
+
+assert("abc".charCodeAt(0) === 97);
+assert("abc".charCodeAt(2) === 99);
+assert("abc".charCodeAt(9) !== "abc".charCodeAt(9));
+assert("abc".charCodeAt(-1) !== "abc".charCodeAt(-1));
+assert("abc".codePointAt(1) === 98);
+
+// The empty string answers the same way, with no position at all to give.
+assert("".at(0) === undefined);
+assert("".charAt(0) === "");
+assert("".length === 0);
+
+println("past the end answers nothing ok");
