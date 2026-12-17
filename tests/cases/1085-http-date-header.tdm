@@ -1,0 +1,19 @@
+// http.dateHeader writes the date a header carries, in the one format a sender
+// uses: RFC 9110's IMF-fixdate.
+
+// The reference's own example date.
+assert(http.dateHeader(784111777000) === "Sun, 06 Nov 1994 08:49:37 GMT");
+assert(http.dateHeader(0) === "Thu, 01 Jan 1970 00:00:00 GMT");
+
+// A leap day, and the end of a year, so the calendar is not a copy of one day.
+assert(http.dateHeader(951782400000) === "Tue, 29 Feb 2000 00:00:00 GMT");
+assert(http.dateHeader(1735689599000) === "Tue, 31 Dec 2024 23:59:59 GMT");
+
+// The answer is always the same length and always says GMT, because it is UTC
+// whatever the machine's zone is.
+const now = http.dateHeader();
+assert(now.length === 29);
+assert(now.endsWith(" GMT"));
+assert(now.indexOf(",") === 3);
+assert(now.indexOf(":") === 17);
+println("http.dateHeader ok");

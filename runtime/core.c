@@ -2393,7 +2393,8 @@ static const MethodName http_methods[] = {
     {"patch", M_HTTP_PATCH}, {"delete", M_HTTP_DELETE}, {"head", M_HTTP_HEAD},
     {"statusText", M_HTTP_STATUS_TEXT},
     {"validateHeaderName", M_HTTP_VALIDATE_HEADER_NAME},
-    {"validateHeaderValue", M_HTTP_VALIDATE_HEADER_VALUE}, {NULL, 0},
+    {"validateHeaderValue", M_HTTP_VALIDATE_HEADER_VALUE},
+    {"dateHeader", M_HTTP_DATE_HEADER}, {NULL, 0},
 };
 
 static const MethodName ws_methods[] = {
