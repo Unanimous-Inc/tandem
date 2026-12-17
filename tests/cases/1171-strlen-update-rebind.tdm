@@ -1,0 +1,34 @@
+//! stdout: ^strlen-update-rebind ok$
+// The hole the review found: the loop's *update* can rebind the string, and a
+// length hoisted before the loop would then compare against a string the loop
+// itself replaced. This is that shape, and it is the control for the refusal
+// rather than for the optimisation -- with a stale length it counts six
+// characters instead of two.
+
+fn shrink(text: string): string {
+  if (text.length <= 2) return "";
+  return text.substring(0, text.length - 2);
+}
+
+let s = "abcdef";
+let n = 0;
+for (let i = 0; i < s.length; s = shrink(s)) {
+  n += 1;
+  i += 1;
+}
+// i = 0: 0 < 6, body, update shrinks s to 4 characters.
+// i = 1: 1 < 4, body, update shrinks s to 2 characters.
+// i = 2: 2 < 2, done. With a length loaded before the loop this loop runs six
+// times, so `n` is the whole test.
+assert(n === 2, "a rebind in the update re-reads the length, got " + String(n));
+
+// The static half: a loop the hoist is allowed to keep, to show the control above
+// is not passing because nothing hoists at all.
+let t = "xyz";
+let seen = 0;
+for (let i = 0; i < t.length; i++) {
+  seen += 1;
+}
+assert(seen === 3, "three characters, got " + String(seen));
+
+println("strlen-update-rebind ok");
