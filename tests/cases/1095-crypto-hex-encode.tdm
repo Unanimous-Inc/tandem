@@ -1,0 +1,25 @@
+// crypto.hexEncode turns bytes into lowercase hexadecimal, the form a digest
+// already comes back in and the form a file's bytes can be written as.
+
+assert(crypto.hexEncode([0, 1, 127, 128, 255]) === "00017f80ff");
+assert(crypto.hexEncode([]) === "");
+assert(crypto.hexEncode([10]) === "0a");       // two digits per byte, always
+assert(crypto.hexEncode([255]) === "ff");
+
+// A string contributes its own UTF-8 bytes, so the two spellings agree.
+assert(crypto.hexEncode("abc") === "616263");
+assert(crypto.hexEncode("é") === "c3a9");
+
+// The bytes of a file, read the way fs reads them, become text a log or a
+// request body can carry.
+const dir = fs.mkdtemp("/tmp/tandem-hex-");
+const path = dir + "/bytes.bin";
+fs.writeFile(path, [0, 1, 127, 128, 255]);
+const bytes = fs.readFileBytes(path);
+assert(bytes.length === 5);
+assert(crypto.hexEncode(bytes) === "00017f80ff");
+fs.rm(dir, { recursive: true, force: true });
+
+// A length is twice the byte count, the same relationship a digest has.
+assert(crypto.hexEncode(crypto.randomBytes(20)).length === 40);
+println("crypto.hexEncode ok");

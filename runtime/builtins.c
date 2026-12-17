@@ -2005,6 +2005,39 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
 static Str *str_arg(Value v) { return as_str(tandem_str_from_value(v)); }
 
+// A byte sequence argument: a string contributes its UTF-8 bytes, an array one
+// byte per element, and anything else is refused before any of it is used.
+static const unsigned char *bytes_arg(Value v, unsigned char **owned, size_t *len,
+                                      const char *what) {
+    *owned = NULL;
+    if (is_str(v)) {
+        Str *s = as_str(v);
+        *len = s->len;
+        return (const unsigned char *)s->data;
+    }
+    if (is_arr(v)) {
+        double dn = tandem_array_length(v);
+        if (!(dn >= 0) || dn > (double)(64 << 20))
+            tandem_panic(what, "the data array is not a byte sequence");
+        size_t n = (size_t)dn;
+        unsigned char *buf = (unsigned char *)malloc(n ? n : 1);
+        if (!buf) tandem_panic("out of memory", 0, 0);
+        for (size_t i = 0; i < n; i++) {
+            double d = to_double(tandem_array_get(v, (double)i));
+            if (!(d >= 0 && d <= 255) || d != (double)(int)d) {
+                free(buf);
+                tandem_panic(what, "each byte must be an integer from 0 to 255");
+            }
+            buf[i] = (unsigned char)d;
+        }
+        *len = n;
+        *owned = buf;
+        return buf;
+    }
+    tandem_panic(what, "the data must be a string or an array of bytes");
+    return NULL;
+}
+
 static Value hex_string(const uint8_t *digest, size_t len) {
     char *hex = (char *)malloc(len * 2 + 1);
     tandem_hex_encode(digest, len, hex);
@@ -3993,6 +4026,15 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                              0, 0);
             uint64_t r = tandem_random_below((uint64_t)lo, (uint64_t)hi);
             return from_double((double)r);
+        }
+        case M_CRYPTO_HEX_ENCODE: {
+            unsigned char *owned = NULL;
+            size_t len = 0;
+            const unsigned char *bytes =
+                bytes_arg(a0, &owned, &len, "crypto.hexEncode");
+            Value out = hex_string(bytes, len);
+            free(owned);
+            return out;
         }
         case M_CRYPTO_RANDOM_UUID:
             // The reference's name for the same value: a version 4 UUID in the

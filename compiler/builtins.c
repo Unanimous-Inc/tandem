@@ -577,6 +577,7 @@ static const MethodInfo CRYPTO_METHODS[] = {
     {"randomInt", M_CRYPTO_RANDOM_INT, FAM_HOST, ret_number, false},
     {"uuid", M_CRYPTO_UUID, FAM_HOST, ret_string, false},
     {"randomUUID", M_CRYPTO_RANDOM_UUID, FAM_HOST, ret_string, false},
+    {"hexEncode", M_CRYPTO_HEX_ENCODE, FAM_HOST, ret_string, false},
     {"aesEncrypt", M_CRYPTO_AES_ENCRYPT, FAM_HOST, ret_string, false},
     {"aesDecrypt", M_CRYPTO_AES_DECRYPT, FAM_HOST, ret_string, false},
     {"equal", M_CRYPTO_EQUAL, FAM_HOST, ret_boolean, false},
