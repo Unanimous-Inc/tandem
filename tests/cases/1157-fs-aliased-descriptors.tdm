@@ -1,0 +1,27 @@
+// The Sync-suffixed descriptor names are one path from open to close.
+//
+// openSync answers a descriptor, writeSync answers the bytes written, lseekSync
+// moves the cursor, readSync reads from it, fstatSync reports the descriptor and
+// closeSync ends it.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-fd-");
+const f = dir + "/data.bin";
+
+const fd = fs.openSync(f, fs.O_RDWR + fs.O_CREAT + fs.O_TRUNC, 0o600);
+assert(typeof fd === "number");
+assert(fd >= 0);
+
+assert(fs.writeSync(fd, [97, 98, 99]) === 3);
+assert(fs.lseekSync(fd, 0, "set") === 0);
+assert(fs.readSync(fd, 3) === "abc");
+assert(fs.readSync(fd, 3) === ""); // at the end there is nothing left
+assert(fs.fstatSync(fd).size === 3);
+
+fs.ftruncateSync(fd, 1);
+assert(fs.fstatSync(fd).size === 1);
+fs.fsyncSync(fd);
+fs.closeSync(fd);
+
+assert(fs.readFileSync(f) === "a");
+
+println("fs aliased descriptors ok");

@@ -1,0 +1,14 @@
+const fs = require("fs");
+const dir = fs.mkdtempSync("/tmp/tandem-diff-fd-");
+const f = dir + "/data.bin";
+const fd = fs.openSync(f, fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC, 0o600);
+console.log("wrote=" + fs.writeSync(fd, Buffer.from([97, 98, 99])));
+const buf = Buffer.alloc(3);
+console.log("seek=" + 0);
+fs.readSync(fd, buf, 0, 3, 0);
+console.log("read=" + buf.toString());
+console.log("size=" + fs.fstatSync(fd).size);
+fs.ftruncateSync(fd, 1);
+console.log("truncated=" + fs.fstatSync(fd).size);
+fs.closeSync(fd);
+console.log("file=" + fs.readFileSync(f, "utf8"));

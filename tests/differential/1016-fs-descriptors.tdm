@@ -1,0 +1,13 @@
+//! ref: 1016-fs-descriptors.js
+// The descriptor path, through Tandem and node.
+const dir = fs.mkdtemp("/tmp/tandem-diff-fd-");
+const f = dir + "/data.bin";
+const fd = fs.openSync(f, fs.O_RDWR + fs.O_CREAT + fs.O_TRUNC, 0o600);
+println("wrote=" + fs.writeSync(fd, [97, 98, 99]));
+println("seek=" + fs.lseekSync(fd, 0, "set"));
+println("read=" + fs.readSync(fd, 3));
+println("size=" + fs.fstatSync(fd).size);
+fs.ftruncateSync(fd, 1);
+println("truncated=" + fs.fstatSync(fd).size);
+fs.closeSync(fd);
+println("file=" + fs.readFileSync(f));

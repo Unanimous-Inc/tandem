@@ -1,0 +1,12 @@
+const fs = require("fs");
+const dir = fs.mkdtempSync("/tmp/tandem-diff-meta-");
+const f = dir + "/f";
+fs.writeFileSync(f, "0123456789");
+fs.chmodSync(f, 0o640);
+console.log("mode=" + (fs.statSync(f).mode % 0o1000));
+fs.truncateSync(f, 4);
+console.log("size=" + fs.statSync(f).size);
+console.log("text=" + fs.readFileSync(f, "utf8"));
+fs.utimesSync(f, 1000, 2000);
+console.log("atime=" + fs.statSync(f).atime.getTime() / 1000);
+console.log("mtime=" + fs.statSync(f).mtime.getTime() / 1000);
