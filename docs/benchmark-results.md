@@ -402,6 +402,35 @@ with load, and each was taken twice with the same answer. The second row is the
 guard: a call that could capture keeps the copy, so the change cannot turn a
 missed capture into a use-after-free. Cases 1250 and 1251 pin both shapes.
 
+## An append of a short literal, written inline
+
+`s = s + "x"` on a local that only ever receives appends called
+`tandem_str_append` on every one of them: a call, two header loads the callee
+redid, a byte scan to learn that a literal is ASCII, and a return. The literal's
+length and ASCII-ness are compile-time facts and a literal cannot alias the buffer
+being written, so the emitter now writes the bytes, the terminator, the length and
+the code-point count itself when the slot holds an owned string with room, and
+falls back to the call otherwise.
+
+Per append, `icount`, 20,000 iterations, string at module scope, the loop's own
+cost (759,231 before, 759,970 after) subtracted:
+
+| probe | before | after |
+| --- | --- | --- |
+| `s = s + "5"` — one byte | **100.1** | **24.1** |
+| `s = s + "5555555555"` — ten bytes | 114.1 | 26.2 |
+| `s = s + (i % 10)` — a number | 239.8 | 239.6 |
+| `s + "5"` plus a `s.length` read each iteration | 115.1 | 35.2 |
+
+**A literal append is 76 instructions cheaper and the formatted one is
+untouched**, which is the honest shape of this change: the call was most of a
+literal append, and almost none of a number append, whose cost is the formatting
+it still calls out for. Case 1260 pins the answers on both sides of the 32-byte
+limit and on a non-ASCII literal, which takes the call; case 1261 pins the slow
+arm's copy: a string handed to a function that could capture it must still be
+copied on the next append, and a second name taken before that must keep its own
+text.
+
 ## What this box can resolve
 
 `beasted` is an i7-7600U: **two cores, two threads per core, four CPUs**, a 15 W
