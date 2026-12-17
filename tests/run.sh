@@ -33,6 +33,24 @@
 CASE_TIMEOUT=${TANDEM_TEST_TIMEOUT:-60}
 CASE_GROUPS=()
 
+# TANDEM_TEST_TIMINGS=1 adds one `<case>,<milliseconds>` line per case after the
+# summary, which is what a caller needs to order the suite by cost: shards that
+# take the same wall clock. Unset, the runner writes and prints exactly what it
+# wrote and printed before this existed, because other scripts read this output.
+timings=${TANDEM_TEST_TIMINGS:-}
+
+# Milliseconds for the timing lines. GNU date answers nanoseconds; BSD date has
+# no %N and returns a literal, so a non-numeric answer falls back to whole
+# seconds rather than printing something that looks like a duration and is not.
+now_ms() {
+    local t
+    t=$(date +%s%N 2>/dev/null)
+    case $t in
+        ''|*[!0-9]*) printf '%s000' "$(date +%s)" ;;
+        *) printf '%s' "$((t / 1000000))" ;;
+    esac
+}
+
 cleanup_groups() {
     local pg
     for pg in ${CASE_GROUPS[@]+"${CASE_GROUPS[@]}"}; do
@@ -94,8 +112,9 @@ if [ ! -x "$tandem" ]; then
 fi
 
 run_case() {
-    local file=$1 name work expect want_stdout want_timeout status detail built rc
+    local file=$1 name work expect want_stdout want_timeout status detail built rc started
     name=$(basename "$file" .tdm)
+    started=$(now_ms)
     work=$(mktemp -d)
     expect=$(sed -n 's|^//! expect: ||p' "$file" | head -n 1)
     want_stdout=$(sed -n 's|^//! stdout: ||p' "$file" | head -n 1)
@@ -149,6 +168,11 @@ run_case() {
     fi
     rm -rf "$work"
     printf '%s\t%s\t%s\n' "$status" "$name" "$detail" >"$RESULTS/$name"
+    # A separate file, so the result record keeps its three fields whether or
+    # not this knob is on and the parent's `cut -f3-` still reads the detail.
+    # A dot-file, so the loop that reads results by glob does not mistake it for
+    # one: a timing line has no status field and would print as a FAIL.
+    [ -z "$timings" ] || printf '%s,%s\n' "$name" "$(( $(now_ms) - started ))" >"$RESULTS/.$name.ms"
 }
 
 if [ "${1:-}" = "--one" ]; then
@@ -205,4 +229,14 @@ for result in "$RESULTS"/*; do
     fi
 done
 printf '\n%d/%d passed\n' "$pass" "$((pass + fail))"
+
+# The cost of each case as this run saw it: compile plus run, wall clock, while
+# the runner was itself running `$jobs` cases at once. `sort -t, -k2 -n` orders
+# it; nothing else in the output matches `^[^ ]+,[0-9]+$`.
+if [ -n "$timings" ]; then
+    for timing in "$RESULTS"/.*.ms; do
+        [ -e "$timing" ] || continue
+        cat "$timing"
+    done
+fi
 [ "$fail" = 0 ]
