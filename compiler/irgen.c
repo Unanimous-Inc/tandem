@@ -3220,9 +3220,22 @@ static void hoist_string_lengths(IRGen *g, FnEmitter *f, Node *loop) {
     // FACT_BAD_CALL is deliberately ignored: `scan_fact` raises it for every
     // call that is not a pure Math one, and a call on an immutable string cannot
     // rebind the name that holds it.
+    // The body, the update and the condition all run inside the loop, and any
+    // of them can rebind the name: `for (let i = 0; i < s.length; s = next)`
+    // would otherwise compare a length loaded before the loop against a string
+    // the loop itself replaced, which is a wrong answer rather than a missed
+    // optimisation.
     unsigned flags = 0;
     scan_fact(loop->as.forLoop.body, str, NULL, &flags);
     if (flags & FACT_BAD_VAR) return;
+    if (loop->as.forLoop.update) {
+        unsigned uflags = 0;
+        scan_fact(loop->as.forLoop.update, str, NULL, &uflags);
+        if (uflags & FACT_BAD_VAR) return;
+    }
+    unsigned cflags = 0;
+    scan_fact(cond, str, NULL, &cflags);
+    if (cflags & FACT_BAD_VAR) return;
     if (body_defines_a_closure(f->fn ? f->fn->body : NULL)) return;
     Val value = read_sym(g, f, str);
     char *obj_v = box(f, value);
