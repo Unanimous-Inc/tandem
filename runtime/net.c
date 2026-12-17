@@ -4996,6 +4996,11 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                            "net.setNoDelay");
             return V_UNDEF;
         }
+        case M_NET_SEND_BUFFER: {
+            return from_double((double)socket_int((int)num_arg(a0, -1),
+                                                  SOL_SOCKET, SO_SNDBUF,
+                                                  "net.sendBuffer"));
+        }
         case M_NET_RECV_BUFFER: {
             return from_double((double)socket_int((int)num_arg(a0, -1),
                                                   SOL_SOCKET, SO_RCVBUF,
