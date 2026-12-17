@@ -1,0 +1,14 @@
+const nested = [1, [2, [3, [4]]]];
+console.log("default=" + String(nested.flat().length));
+console.log("zero=" + String(nested.flat(0).length));
+console.log("one=" + String(nested.flat(1).length));
+console.log("two=" + String(nested.flat(2).length));
+console.log("three=" + String(nested.flat(3).length));
+console.log("deep=" + nested.flat(3).join(","));
+console.log("empties=" + [[1], [], [2]].flat().join(","));
+console.log("none=" + String([[1], [], [2]].flat().length));
+console.log("strings=" + ["a", ["b", ["c"]]].flat(2).join(""));
+console.log("negative=" + String(nested.flat(-1).length));
+console.log("fraction=" + String(nested.flat(1.9).length));
+console.log("infinity=" + String(nested.flat(1 / 0).length));
+console.log("unchanged=" + String(nested.length));

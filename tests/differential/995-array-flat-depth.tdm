@@ -1,0 +1,18 @@
+//! ref: 995-array-flat-depth.js
+// flat's depth through both runtimes. Lengths are printed rather than joined
+// parts, because a join renders a nested level the same way it renders a
+// flattened one and would agree with a wrong answer.
+const nested = [1, [2, [3, [4]]]];
+println("default=" + String(nested.flat().length));
+println("zero=" + String(nested.flat(0).length));
+println("one=" + String(nested.flat(1).length));
+println("two=" + String(nested.flat(2).length));
+println("three=" + String(nested.flat(3).length));
+println("deep=" + nested.flat(3).join(","));
+println("empties=" + [[1], [], [2]].flat().join(","));
+println("none=" + String([[1], [], [2]].flat().length));
+println("strings=" + ["a", ["b", ["c"]]].flat(2).join(""));
+println("negative=" + String(nested.flat(-1).length));
+println("fraction=" + String(nested.flat(1.9).length));
+println("infinity=" + String(nested.flat(1 / 0).length));
+println("unchanged=" + String(nested.length));
