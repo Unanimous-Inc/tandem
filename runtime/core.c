@@ -1711,7 +1711,15 @@ int tandem_array_reserve_loop(Value arr, Value from_v, Value to_v, int inclusive
     if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
     if (count > 16777216.0) return 0;
     Arr *a = as_arr(arr);
-    array_reserve(a, (size_t)a->len + (size_t)count);
+    size_t want = (size_t)a->len + (size_t)count;
+    array_reserve(a, want);
+    // The loop's stores have no test left, so the room has to be verified here
+    // rather than assumed: if the capacity did not reach len + count, answering
+    // 0 sends the loop back to `push`, which grows as it goes. A short
+    // reservation is not a slow store on this runtime, it is a write past the
+    // buffer -- and arrays come out of a large arena, so the write lands in
+    // mapped memory and corrupts silently instead of faulting.
+    if (a->cap < want) return 0;
     return 1;
 }
 
