@@ -2535,8 +2535,16 @@ static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char
     emit(f, "%s = load i32, ptr %s, align 4", flags, flags_slot);
     char *isFn = tmp(f);
     emit(f, "%s = icmp eq i32 %s, %d", isFn, ftag, TAG_FN);
+    // A native method is a `TandemFn` like any builtin closure: same eight
+    // arguments, `self` first. Only the three flags that change the calling
+    // convention or return a generator are refused here -- FN_GEN and FN_ASYNC
+    // hand back a coroutine, and FN_MEM takes an argv array instead of the six
+    // slots -- and everything else calls the code pointer directly.
+    char *plainFlags = tmp(f);
+    emit(f, "%s = and i32 %s, %d", plainFlags, flags,
+         (int)(FN_GEN | FN_ASYNC | FN_MEM));
     char *noFlags = tmp(f);
-    emit(f, "%s = icmp eq i32 %s, 0", noFlags, flags);
+    emit(f, "%s = icmp eq i32 %s, 0", noFlags, plainFlags);
     char *plain = tmp(f);
     emit(f, "%s = and i1 %s, %s", plain, isFn, noFlags);
     cond_br(f, plain, direct, viaInvoke);

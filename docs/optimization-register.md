@@ -45,6 +45,23 @@ Changes that landed with a number behind them, so the register says what each on
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
 
+- **A native method is called through the inline cache** — the next tag. The
+  member-call fast arm required the callee's `flags` to be zero, so a native
+  class method — which carries `FN_BUILTIN` — always fell through to
+  `tandem_invoke`: six argv stores, an invoke, and three tag tests on every
+  `map.set`, `set.add`, `map.has` and `date.getTime`. A native method is a
+  `TandemFn` like any builtin closure (the same eight arguments, `self` first),
+  so the arm now admits anything whose flags carry none of `FN_GEN`,
+  `FN_ASYNC` or `FN_MEM`; the invoke arm stays as the fallback for those, for a
+  callee that is not a `TandemFn`, and for every receiver that is not an
+  instance. **Measured** with `icount` (retired instructions), each program
+  compiled from one tree by a pre-change and a post-change compiler in the same
+  session, four reps of `map-set` and two of the rest: a million `map.has` calls
+  on a one-entry map 203,684,336 -> 142,683,695 (**204 -> 143 instructions a
+  call**, -61); `map-set` at a million keys 2,834,755,976 -> 2,585,720,607
+  (**-249.0M, -8.8%**, 2.05x of C down to 1.87x). `collection` (four member
+  calls in the whole program), `string-parts` and `levenshtein-matrix` 2048 move
+  by under 0.001%. Case 1262.
 - **A string a loop subscripts carries its header once** — 4.11.0. The DP cell of
   an edit distance is `a[i - 1] === b[j - 1]`, and every element paid four header
   loads and two flag tests that cannot change inside the loop, because a string is
