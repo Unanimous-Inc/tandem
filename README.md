@@ -1072,7 +1072,10 @@ matches, and `reduceRight` folds backwards with the same callback shape
 `reduce` takes. Neither fold passes an index to its callback; see
 [`docs/arrays.md`](docs/arrays.md).
 
-`parseFloat` takes the longest numeric prefix (`parseFloat("12px")` is 12);
+`parseFloat` takes the longest numeric prefix (`parseFloat("12px")` is 12) and
+reads the word `Infinity` when it is written exactly; `Number(text)` takes the
+numeric literal grammar and no more, so `Number("Infinity")` is the value while
+`Number("inf")` and `Number("nan")` are NaN;
 `String.fromCharCode` and `String.fromCodePoint` build strings from code units
 or code points; `Number.isInteger` and `Number.isFinite` answer for numbers
 only. `Promise.prototype.finally` runs a callback on either outcome and passes
