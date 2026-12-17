@@ -1,0 +1,18 @@
+# Positions and lengths count code points here and UTF-16 units in the reference,
+# so one character above U+FFFF is one position here and two there. This is the
+# string model, not a defect: docs/string-semantics.md states it and
+# docs/reference-divergences.md lists it under "Already decided elsewhere".
+# Everything ASCII agrees, which is why the last line is the same on both sides.
+# The file fails the run if either side's answer moves, in either direction.
+=== tandem
+emoji-len=1
+mixed-len=2
+ascii-len=3
+index=1
+lastindex=2
+=== reference
+emoji-len=2
+mixed-len=3
+ascii-len=3
+index=2
+lastindex=3

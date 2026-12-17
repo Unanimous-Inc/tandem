@@ -1,0 +1,11 @@
+//! ref: 987-string-code-point-positions.js
+// The one divergence a string program meets first: positions and lengths here
+// count code points, and the reference counts UTF-16 units, so a character
+// above U+FFFF is one here and two there. docs/string-semantics.md records the
+// model and docs/reference-divergences.md lists it under what is already
+// decided; this program records both sides' answers so neither can drift.
+println("emoji-len=" + String("😀".length));
+println("mixed-len=" + String("😀a".length));
+println("ascii-len=" + String("abc".length));
+println("index=" + String("😀a".indexOf("a")));
+println("lastindex=" + String("a😀a".lastIndexOf("a")));
