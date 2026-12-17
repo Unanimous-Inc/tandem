@@ -1,0 +1,9 @@
+//! ref: 1102-string-repeat-count.js
+// repeat's count, through Tandem and node.
+println("rep1=" + "ab".repeat(3));
+println("rep2=" + "ab".repeat(0) + "|");
+println("rep3=" + "ab".repeat(2.9));
+println("rep4=" + "ab".repeat(3.9));
+println("rep5=" + "".repeat(5) + "|");
+println("rep6=" + "ab".repeat(1));
+println("rep7=" + "a".repeat(100).length);

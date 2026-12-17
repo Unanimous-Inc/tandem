@@ -1,0 +1,10 @@
+//! ref: 1103-string-case-mapping.js
+// Case mapping, through Tandem and node.
+println("up1=" + "Hello, World! 123".toUpperCase());
+println("lo1=" + "Hello, World! 123".toLowerCase());
+println("up2=" + "abc".toUpperCase());
+println("lo2=" + "ABC".toLowerCase());
+println("up3=" + "".toUpperCase() + "|");
+println("up4=" + "a1Z!".toUpperCase());
+println("lo4=" + "a1Z!".toLowerCase());
+println("round=" + "MiXeD Case".toUpperCase().toLowerCase());

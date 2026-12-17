@@ -1,0 +1,16 @@
+// toUpperCase and toLowerCase map every letter and leave the rest alone.
+//
+// A case that stopped at the first character, or that wrote a replacement of a
+// different byte length without moving the cursor, would pass a one-letter
+// check and fail here. Expected values are node's.
+
+assert("Hello, World! 123".toUpperCase() === "HELLO, WORLD! 123");
+assert("Hello, World! 123".toLowerCase() === "hello, world! 123");
+assert("abc".toUpperCase() === "ABC");
+assert("ABC".toLowerCase() === "abc");
+assert("".toUpperCase() === "");
+assert("a1Z!".toUpperCase() === "A1Z!");
+assert("a1Z!".toLowerCase() === "a1z!");
+assert("MiXeD Case".toUpperCase().toLowerCase() === "mixed case");
+
+println("string case mapping ok");

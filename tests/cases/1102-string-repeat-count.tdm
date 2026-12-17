@@ -1,0 +1,15 @@
+// repeat takes a count, truncating a fraction and answering "" at zero.
+//
+// Expected values are node's. The count is truncated toward zero rather than
+// rounded, so 2.9 copies the string twice, and a zero count is an empty
+// string rather than the original.
+
+assert("ab".repeat(3) === "ababab");
+assert("ab".repeat(0) === "");
+assert("ab".repeat(2.9) === "abab");
+assert("ab".repeat(3.9) === "ababab");
+assert("".repeat(5) === "");
+assert("ab".repeat(1) === "ab");
+assert("a".repeat(100).length === 100);
+
+println("string repeat count ok");
