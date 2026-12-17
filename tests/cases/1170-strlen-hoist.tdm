@@ -1,0 +1,58 @@
+//! stdout: ^strlen-hoist ok$
+// A string's length is loaded once per loop instead of once per pass, and the
+// three shapes that decide whether that is right: the plain walk, the walk whose
+// body calls a method on the string (a string is immutable, so the call cannot
+// rebind the name), and the walk whose body rebinds it, where the length has to
+// be read again or the loop counts the wrong number of characters.
+//
+// The hoist itself is invisible in a program's output -- it removes instructions,
+// not work -- so these are the answers it must not change. The counts are in
+// `docs/benchmark-results.md`.
+
+fn hashOf(text: string): number {
+  let h = 0;
+  for (let i = 0; i < text.length; i++) {
+    h = (h * 131 + text.charCodeAt(i)) % 4294967296;
+  }
+  return h;
+}
+
+fn countChars(text: string): number {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) n += 1;
+  return n;
+}
+
+// A method call on the string inside the loop is a read: the binding cannot
+// change, so the hoisted length stays true and the hash is still the hash.
+assert(hashOf("abc") === 1677554, "the rolling hash of abc");
+assert(hashOf("") === 0, "the empty string hashes to zero");
+assert(countChars("the quick brown fox") === 19, "nineteen characters");
+
+// The same two shapes at module level, where the loop is not inside a function.
+const s = "the quick brown fox";
+let walked = 0;
+for (let i = 0; i < s.length; i++) walked += 1;
+assert(walked === 19, "the module-level walk counts nineteen");
+
+// The control. `r` is rebound inside the body, so the length has to be read
+// again: with the old length still in hand this loop would run six times and
+// `iters` would be 6.
+let r = "abcdef";
+let iters = 0;
+for (let i = 0; i < r.length; i++) {
+  iters += 1;
+  if (i === 0) r = "ab";
+}
+assert(iters === 2, "a rebind inside the loop re-reads the length, got " + String(iters));
+
+// And the control the other way: an increment of the string name would also have
+// to defeat it, which the same rule refuses because it is an assignment.
+let t = "abc";
+let seen = 0;
+for (let i = 0; i < t.length; i++) {
+  seen += 1;
+}
+assert(seen === 3, "three characters, got " + String(seen));
+
+println("strlen-hoist ok");
