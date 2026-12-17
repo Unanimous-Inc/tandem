@@ -123,6 +123,7 @@ typedef struct {
         char *data;  // Value *
         long minoff; // lowest subscript offset from the loop counter
         long maxoff; // highest
+        int hits;    // how many subscripts of it the body has
         bool shaped; // every subscript of it in the body is `counter + offset`
     } headers[4];
     int nheaders;
@@ -135,9 +136,14 @@ typedef struct {
     // inside a versioned loop would double the body again for no gain.
     int versionDepth;
     // Loop counters this nest has proved hold a whole number on every
-    // iteration: they start at a whole value and only ever step by one more.
-    // An index built from one needs no integrality test. See whole_var_push.
-    Sym *wholes[8];
+    // iteration, with the lowest value each can take: they start at a whole
+    // value and only ever step by one more. An index built from one needs no
+    // integrality test, and a subscript compared against one needs no test at
+    // all when the loop's own range is proved. See whole_var_push.
+    struct {
+        Sym *var;
+        long lo;
+    } wholes[8];
     int nwholes;
 } FnEmitter;
 
@@ -1925,7 +1931,6 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             char *fast = guard ? label(f, "forfast") : NULL;
             char *slow = guard ? label(f, "forslow") : NULL;
             if (guard) cond_br(f, guard, fast, slow);
-            int guarded = f->nunchecked;
             if (guard) {
                 label_line(f, fast);
                 f->versionDepth++;
@@ -1940,7 +1945,6 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             label_line(f, exit);
             f->nheaders = headers_before;
             f->nwholes = wholes_before;
-            (void)guarded;
             return;
         }
         case N_FOR_OF:
@@ -2948,6 +2952,7 @@ typedef struct {
     Sym *sym;
     long minoff;
     long maxoff;
+    int hits;    // how many subscripts of it the body has
     bool shaped; // every subscript of it in the body is `counter + offset`
 } ArrUse;
 
@@ -2968,9 +2973,11 @@ static void collect_indexed(Node *n, ArrUse *out, int *count, int cap, Sym **dec
                     out[at].sym = sym;
                     out[at].minoff = 0;
                     out[at].maxoff = 0;
+                    out[at].hits = 0;
                     out[at].shaped = true;
                 }
                 if (at >= 0) {
+                    out[at].hits++;
                     long off = 0;
                     if (var && index_offset(n->as.index.index, var, &off)) {
                         if (off < out[at].minoff) out[at].minoff = off;
@@ -3145,6 +3152,7 @@ static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var) {
         f->headers[at].data = data;
         f->headers[at].minoff = uses[i].minoff;
         f->headers[at].maxoff = uses[i].maxoff;
+        f->headers[at].hits = uses[i].hits;
         f->headers[at].shaped = uses[i].shaped;
     }
 }
@@ -3191,7 +3199,7 @@ static bool index_is_whole(FnEmitter *f, Node *e) {
     if (e->kind == N_NAME) {
         Sym *sym = e->as.name.sym;
         for (int i = f->nwholes - 1; i >= 0; i--)
-            if (f->wholes[i] == sym) return true;
+            if (f->wholes[i].var == sym) return true;
         return false;
     }
     if (e->kind == N_BINARY &&
@@ -3202,6 +3210,38 @@ static bool index_is_whole(FnEmitter *f, Node *e) {
         double v = right->as.num.value;
         if (v != (double)(long long)v) return false;
         return index_is_whole(f, left);
+    }
+    return false;
+}
+
+// The lowest value a whole expression can take, when this nest knows one.
+// `i + 1` inside `for (let i = 0; ...)` cannot go below one.
+static bool whole_lo(FnEmitter *f, Node *e, long *lo) {
+    if (!e) return false;
+    if (e->kind == N_NUM) {
+        double v = e->as.num.value;
+        if (v != (double)(long)v) return false;
+        *lo = (long)v;
+        return true;
+    }
+    if (e->kind == N_NAME) {
+        for (int i = f->nwholes - 1; i >= 0; i--) {
+            if (f->wholes[i].var != e->as.name.sym) continue;
+            *lo = f->wholes[i].lo;
+            return true;
+        }
+        return false;
+    }
+    if (e->kind == N_BINARY &&
+        (e->as.binary.op == OP_ADD || e->as.binary.op == OP_SUB)) {
+        Node *right = e->as.binary.right;
+        if (!right || right->kind != N_NUM) return false;
+        double v = right->as.num.value;
+        if (v != (double)(long)v) return false;
+        long base;
+        if (!whole_lo(f, e->as.binary.left, &base)) return false;
+        *lo = e->as.binary.op == OP_ADD ? base + (long)v : base - (long)v;
+        return true;
     }
     return false;
 }
@@ -3248,7 +3288,11 @@ static void whole_var_push(FnEmitter *f, Node *loop) {
     unsigned flags = 0;
     scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
     if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return;
-    f->wholes[f->nwholes++] = sym;
+    long lo = 0;
+    if (!whole_lo(f, start, &lo)) return;
+    f->wholes[f->nwholes].var = sym;
+    f->wholes[f->nwholes].lo = lo;
+    f->nwholes++;
 }
 
 
@@ -3321,25 +3365,32 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
     Node *left = cond->as.binary.left;
     Node *limit = cond->as.binary.right;
     if (!left || left->kind != N_NAME || left->as.name.sym != var || !limit) return NULL;
-    // The lowest index the counter can take has to be a whole literal, or
-    // `LO + min >= 0` is not something this can decide.
+    // The lowest index the counter can take has to be known, or `LO + min >= 0`
+    // is not something this can decide. `for (let j = i + 1; ...)` inherits it
+    // from the loop `i` belongs to, which is what lets a triangle sweep -- the
+    // upper half of a matrix, the pair loop in nbody -- carry a guard at all.
     Node *start = init->as.decl.init;
-    if (start->kind != N_NUM) return NULL;
-    double lo = start->as.num.value;
-    if (lo != (double)(long)lo) return NULL;
+    long lo = 0;
+    if (!whole_lo(f, start, &lo)) return NULL;
     // A counter the body can move is not a counter.
     unsigned flags = 0;
     scan_fact(st->as.forLoop.body, var, NULL, &flags);
     if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return NULL;
     if (body_has_loop(st->as.forLoop.body)) return NULL;
 
+    // A copy of the body costs more than the tests it removes when the body has
+    // only one or two subscripts in it: nbody's pair loop reads `bodies[j]` once
+    // per twelve multiplies, and versioning it measured 8% worse. Six in a
+    // Levenshtein cell is what made that one win.
     int eligible = 0;
+    int hits = 0;
     for (int i = headers_from; i < f->nheaders; i++) {
         long min = (long)lo + f->headers[i].minoff;
         if (!f->headers[i].shaped || min < 0) continue;
         eligible++;
+        hits += f->headers[i].hits;
     }
-    if (!eligible) return NULL;
+    if (!eligible || hits < 4) return NULL;
 
     Val lv = emit_expr(g, f, limit);
     char *hi = unbox(g, f, lv, limit->t, limit->line, limit->col);
