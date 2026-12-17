@@ -1,0 +1,29 @@
+// The negative half of the matcher: a pattern that must not be found. A matcher
+// that over-matches answers true to all of these and still passes every
+// positive case beside it, which is why they are worth their own file.
+assert(/\d/.test("abc") === false);
+assert(/\d/.test("") === false);
+assert(/abc/.test("ABC") === false);
+assert(/abc/i.test("ABC") === true);
+assert(/^b/.test("abc") === false);
+assert(/c$/.test("abc") === true);
+assert(/^abc$/.test("abc") === true);
+assert(/^abc$/.test("abcd") === false);
+
+// A word boundary is about the letters around the match, not the text.
+assert(/\bcat\b/.test("concatenate") === false);
+assert(/\bcat\b/.test("a cat here") === true);
+assert(/\bcat\b/.test("cat") === true);
+
+assert(/[^a-z]/.test("abc") === false);
+assert(/[^a-z]/.test("abc1") === true);
+assert(/a.c/.test("ac") === false);
+assert(/ab+c/.test("ac") === false);
+
+// An empty pattern matches everywhere, including the empty subject.
+assert(/(?:)/.test("") === true);
+
+// exec answers null rather than an empty match when nothing is found.
+assert(/z/.exec("abc") === null);
+
+println("regex what is not a match ok");
