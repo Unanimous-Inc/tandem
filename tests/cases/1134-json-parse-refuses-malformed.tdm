@@ -1,0 +1,30 @@
+// JSON.parse throws on text that is not JSON, and a catch can survive it.
+//
+// A truncated document, a bare word, a trailing value and a missing colon are
+// all refusals rather than a partial read: a config that half-parsed would be
+// worse than one that did not parse at all.
+
+fn threw(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return false;
+  } catch (e) {
+    return true;
+  }
+}
+
+assert(threw('{"a":1') === true);
+assert(threw("{") === true);
+assert(threw("nope") === true);
+assert(threw('{"a":1} extra') === true);
+assert(threw('{"a" 1}') === true);
+assert(threw("[1,]") === true);
+assert(threw("") === true);
+
+// ---- the shapes that are valid still parse ----
+assert(threw('{"a":1}') === false);
+assert(threw("[1]") === false);
+assert(threw("0") === false);
+assert(threw("null") === false);
+
+println("json malformed refusals ok");
