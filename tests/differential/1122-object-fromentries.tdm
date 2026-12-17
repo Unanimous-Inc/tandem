@@ -1,0 +1,11 @@
+//! ref: 1122-object-fromentries.js
+// fromEntries and its round trip, through Tandem and node.
+const o = Object.fromEntries([["a", 1], ["b", 2]]);
+println("keys=" + Object.keys(o).join(","));
+println("a=" + o.a + " b=" + o.b);
+const dup = Object.fromEntries([["k", 1], ["k", 2]]);
+println("dup=" + dup.k + " len=" + Object.keys(dup).length);
+const source = { x: 10, y: 20 };
+const back = Object.fromEntries(Object.entries(source));
+println("back=" + Object.keys(back).join(",") + " x=" + back.x);
+println("empty=" + Object.keys(Object.fromEntries([])).length);

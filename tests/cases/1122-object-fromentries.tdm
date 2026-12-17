@@ -1,0 +1,32 @@
+// fromEntries builds an object from [key, value] pairs, last duplicate winning.
+//
+// It is the inverse of entries: the round trip has to hold the pairs it was
+// given, in their order, and a repeated key keeps the later value.
+
+const o = Object.fromEntries([
+  ["a", 1],
+  ["b", 2],
+]);
+assert(o.a === 1);
+assert(o.b === 2);
+assert(Object.keys(o).join(",") === "a,b");
+
+// ---- a duplicate key keeps the last value ----
+const dup = Object.fromEntries([
+  ["k", 1],
+  ["k", 2],
+]);
+assert(dup.k === 2);
+assert(Object.keys(dup).length === 1);
+
+// ---- the round trip ----
+const source = { x: 10, y: 20 };
+const back = Object.fromEntries(Object.entries(source));
+assert(Object.keys(back).join(",") === "x,y");
+assert(back.x === 10);
+assert(back.y === 20);
+
+// ---- an empty list is an empty object ----
+assert(Object.keys(Object.fromEntries([])).length === 0);
+
+println("object fromEntries ok");

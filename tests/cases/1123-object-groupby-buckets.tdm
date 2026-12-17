@@ -1,0 +1,21 @@
+// Object.groupBy buckets the items by the callback's answer.
+//
+// Each bucket keeps the items in the order they arrived, and the buckets
+// themselves come out in the order their first item made them, which is the
+// order Object.keys reports.
+
+const items = [1, 2, 3, 4, 5];
+const g = Object.groupBy(items, (n) => (n % 2 === 0 ? "even" : "odd"));
+assert(Object.keys(g).join(",") === "odd,even");
+assert(g.odd.join(",") === "1,3,5");
+assert(g.even.join(",") === "2,4");
+
+// ---- the callback sees the index ----
+const byIndex = Object.groupBy(["a", "b", "c", "d"], (x, i) => (i < 2 ? "front" : "back"));
+assert(byIndex.front.join(",") === "a,b");
+assert(byIndex.back.join(",") === "c,d");
+
+// ---- an empty list makes no buckets ----
+assert(Object.keys(Object.groupBy([], (x) => x)).length === 0);
+
+println("object groupBy ok");

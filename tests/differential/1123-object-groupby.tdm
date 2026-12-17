@@ -1,0 +1,10 @@
+//! ref: 1123-object-groupby.js
+// Object.groupBy's buckets, through Tandem and node.
+const g = Object.groupBy([1, 2, 3, 4, 5], (n) => (n % 2 === 0 ? "even" : "odd"));
+println("keys=" + Object.keys(g).join(","));
+println("odd=" + g.odd.join(","));
+println("even=" + g.even.join(","));
+const byIndex = Object.groupBy(["a", "b", "c", "d"], (x, i) => (i < 2 ? "front" : "back"));
+println("front=" + byIndex.front.join(","));
+println("back=" + byIndex.back.join(","));
+println("empty=" + Object.keys(Object.groupBy([], (x) => x)).length);
