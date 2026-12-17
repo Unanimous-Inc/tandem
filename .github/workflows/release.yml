@@ -262,11 +262,35 @@ jobs:
           git archive HEAD | tar -x -C "$ARM64_TREE"
           make -C "$ARM64_TREE" -j2 CC=clang \
             CFLAGS="-O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -arch arm64"
-          file "$ARM64_TREE/bin/tandem"
-          archs=$(lipo -archs "$ARM64_TREE/bin/tandem")
-          printf 'arm64 lipo -archs: %s\n' "$archs"
+          TREE="$ARM64_TREE"
+          bin="$TREE/bin/tandem"
+          # Three structural checks and no execution: an Intel host cannot run
+          # arm64, and the failure that matters is an artifact named arm64 that
+          # holds an x86_64 binary. Running it is `macos arm64 verify`'s job.
+          archs=$(lipo -archs "$bin")
+          printf 'lipo -archs: %s\n' "$archs"
           if [ "$archs" != "arm64" ]; then
-            printf '::error::the cross-build is %s, expected arm64\n' "$archs"
+            printf '::error::lipo -archs says %s, expected arm64\n' "$archs"
+            exit 1
+          fi
+          # `file`'s wording varies ("Mach-O 64-bit executable arm64" on most
+          # versions), so both facts are required rather than one exact string.
+          desc=$(file -b "$bin")
+          printf 'file: %s\n' "$desc"
+          case "$desc" in
+            *"Mach-O 64-bit"*arm64*) ;;
+            *)
+              printf '::error::file does not describe an arm64 Mach-O 64-bit executable\n'
+              exit 1
+              ;;
+          esac
+          # Exit 0 and non-empty: a slice that lipo reports but otool cannot
+          # read is not a linkable artifact.
+          load=$(otool -arch arm64 -l "$bin")
+          printf 'otool -arch arm64 -l: %s lines of load commands\n' "$(printf '%s\n' "$load" | wc -l | tr -d ' ')"
+          printf '%s\n' "$load" | grep -E 'LC_BUILD_VERSION|LC_VERSION_MIN' | head -4 || true
+          if [ -z "$load" ]; then
+            printf '::error::otool -arch arm64 -l produced no load commands for the arm64 slice\n'
             exit 1
           fi
 
