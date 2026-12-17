@@ -1680,6 +1680,24 @@ int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
     return 1;
 }
 
+// The reservation half of `tandem_array_fill_loop`, for a loop that appends a
+// value it computes rather than one constant: the caller reserves the whole
+// trip count up front, so the loop's own stores cannot find the buffer full and
+// each one is a store and a length write with no test and no call.
+//
+// Returns 1 when the caller may run its fast loop -- the capacity is there, or
+// there are no iterations at all -- and 0 when the count is too large to be one
+// allocation, in which case the caller runs the loop as written.
+int tandem_array_reserve_loop(Value arr, Value from_v, Value to_v, int inclusive) {
+    double from = to_double(from_v), to = to_double(to_v);
+    double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
+    if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
+    if (count > 16777216.0) return 0;
+    Arr *a = as_arr(arr);
+    array_reserve(a, (size_t)a->len + (size_t)count);
+    return 1;
+}
+
 // The `...rest` of an array pattern: a copy of the tail starting at `from`.
 Value tandem_array_rest(Value arr, int from) {
     Arr *a = as_arr(arr);
