@@ -14,6 +14,7 @@
 // entry module of the package.tdm in it.
 
 #include "ast.h"
+#include "version.h"
 
 void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
@@ -139,6 +140,13 @@ static void report_error(void) {
 }
 
 int main(int argc, char **argv) {
+    // The version a release is tagged with, from `VERSION` through the header
+    // the Makefile generates. It is answered before anything else so it needs
+    // neither a runtime nor a file.
+    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+        printf("tandem %s\n", TANDEM_VERSION);
+        return 0;
+    }
     // `fmt` and `lint` take a list of paths rather than one file, so they
     // dispatch before the single-file option parser below.
     if (argc > 1 && strcmp(argv[1], "repl") == 0) {
