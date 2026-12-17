@@ -158,6 +158,7 @@ static Ty *b_number(void) { return T_number; }
 static Ty *b_string(void) { return T_string; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
 static Ty *b_any(void) { return T_unknown; }
+static Ty *b_object(void) { return T_object; }
 
 const BuiltinInfo BUILTINS[] = {
     // Printing writes the values it is given, so one is required: a call with
@@ -186,6 +187,10 @@ const BuiltinInfo BUILTINS[] = {
     {"Number.isNaN", B_ISNAN, 1, 1, b_boolean},
     {"Number.isSafeInteger", B_ISSAFEINTEGER, 1, 1, b_boolean},
     {"structuredClone", B_STRUCTUREDCLONE, 1, 1, b_any},
+    // `RegExp(pattern[, flags])` and `new RegExp(...)` both build one; the
+    // object it returns is a literal's object, so `.test`, `.exec`, `.source`
+    // and `.flags` are already there.
+    {"RegExp", B_REGEXP, 0, 2, b_object},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
     {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},

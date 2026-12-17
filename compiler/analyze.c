@@ -4203,6 +4203,23 @@ static Node *analyze_new(Analyzer *A, Node *e) {
         }
     }
     if (callee->kind == N_NAME && callee->as.name.sym &&
+        callee->as.name.sym->kind == SYM_BUILTIN) {
+        // `new RegExp(p, f)` builds the same object `RegExp(p, f)` does: the
+        // constructor returns its own object, so `new` adds nothing.
+        reject_named_args(&e->as.newExpr.args, e->line, e->col);
+        const BuiltinInfo *info = NULL;
+        for (int i = 0; i < N_BUILTINS; i++) {
+            if (BUILTINS[i].id == callee->as.name.sym->builtinId) info = &BUILTINS[i];
+        }
+        if (info && !has_spread && e->as.newExpr.args.len < info->min)
+            compile_error(e->line, e->col, "%s",
+                          arity_message(str_fmt("'new %s'", info->name), info->min,
+                                        info->max, e->as.newExpr.args.len));
+        e->as.newExpr.builtinId = info->id;
+        e->t = info->ret();
+        return e;
+    }
+    if (callee->kind == N_NAME && callee->as.name.sym &&
         callee->as.name.sym->kind == SYM_CLASS) {
         ClassDecl *cls = callee->as.name.sym->cls;
         analyze_class(A, cls);

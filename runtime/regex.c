@@ -1404,6 +1404,27 @@ static bool flags_parse(Value flags, bool *g, bool *i, bool *m, bool *s, bool *y
     return true;
 }
 
+// RegExp(pattern[, flags]): a regular expression built from runtime strings,
+// where a literal is built from a compile-time one. A regex given as the
+// pattern contributes its source and, when no flags are passed, its own flags,
+// which is what `new RegExp(existing)` does in JavaScript. The object itself is
+// the same as a literal's: same methods, same `source`/`flags`/`lastIndex`.
+Value tandem_b_regexp(Value self, int argc, Value a0, Value a1, Value a2,
+                      Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value empty = tandem_str_new("", 0);
+    // No pattern is the empty group, which is what `String(new RegExp())`
+    // reports as `/(?:)/`.
+    if (a0 == V_UNDEF)
+        return tandem_regex_new(tandem_str_new("(?:)", 4), empty, 0, 0);
+    if (is_ptr(a0) && ((Obj *)to_ptr(a0))->tag == T_REGEX) {
+        Regex *r = (Regex *)to_ptr(a0);
+        return tandem_regex_new(r->source, a1 == V_UNDEF ? r->flags : a1, 0, 0);
+    }
+    Value pattern = tandem_str_from_value(a0);
+    return tandem_regex_new(pattern, a1 == V_UNDEF ? empty : a1, 0, 0);
+}
+
 Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
     if (!is_str(pattern) || !is_str(flags))
         tandem_panic("Type error: a regular expression needs a pattern and flags",

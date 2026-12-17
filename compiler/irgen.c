@@ -447,6 +447,50 @@ static char *string_value(IRGen *g, FnEmitter *f, const char *text, size_t len) 
 
 static void emit_function(IRGen *g, FnNode *fn, const char *name);
 static Val emit_expr(IRGen *g, FnEmitter *f, Node *e);
+
+static char *box(FnEmitter *f, Val v);
+
+// A builtin function is one direct call into the runtime, with the arguments
+// passed as Values and the unused slots undefined. `RegExp(p, f)` and
+// `new RegExp(p, f)` both come through here: the constructor returns its own
+// object, so the `new` form is the same call.
+static Val emit_builtin_call(IRGen *g, FnEmitter *f, Node *e, int builtinId,
+                             NodeVec *args) {
+    static const char *const NAMES[] = {"print", "println", "delay", "assert",
+                                        "number", "string", "boolean",
+                                        "parseint", "parsefloat",
+                                        "fromcharcode", "fromcodepoint",
+                                        "isinteger", "isfinite", "isnan", "issafeinteger",
+                                        "settimeout", "setinterval",
+                                        "cleartimeout", "clearinterval",
+                                        "encodeuri", "encodeuricomponent",
+                                        "decodeuri", "decodeuricomponent",
+                                        "structuredclone", "stringraw", "regexp"};
+    // Indexed by builtin id, so a new id in compiler/builtins.h needs its
+    // name here or the call names a symbol that does not exist.
+    const char *fn_name = str_fmt("tandem_b_%s", NAMES[builtinId - 1]);
+    declare(g, fn_name, "i64 (i64, i32, i64, i64, i64, i64, i64, i64)");
+    char *vals[6];
+    for (int i = 0; i < args->len; i++) {
+        Val v = emit_expr(g, f, args->data[i]);
+        vals[i] = box(f, v);
+    }
+    for (int i = args->len; i < 6; i++) vals[i] = u64s(V_UNDEF);
+    Buf joined;
+    buf_init(&joined);
+    for (int i = 0; i < 6; i++) {
+        if (i) buf_str(&joined, ", ");
+        buf_printf(&joined, "i64 %s", vals[i]);
+    }
+    char *v = tmp(f);
+    emit_call_here(f, e->line, e->col);
+    emit(f, "%s = call i64 @%s(i64 %s, i32 %d, %s)", v, fn_name, u64s(V_UNDEF),
+         args->len, joined.data);
+    free(joined.data);
+    Val out = {v, REP_I64};
+    return out;
+}
+
 static void emit_chain_check(FnEmitter *f, const char *boxed);
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
@@ -2697,41 +2741,8 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         return out;
     }
 
-    if (e->as.call.builtinId && !has_spread && args->len <= 6) {
-        static const char *const NAMES[] = {"print", "println", "delay", "assert",
-                                            "number", "string", "boolean",
-                                            "parseint", "parsefloat",
-                                            "fromcharcode", "fromcodepoint",
-                                            "isinteger", "isfinite", "isnan", "issafeinteger",
-                                            "settimeout", "setinterval",
-                                            "cleartimeout", "clearinterval",
-                                            "encodeuri", "encodeuricomponent",
-                                            "decodeuri", "decodeuricomponent",
-                                            "structuredclone", "stringraw"};
-        // Indexed by builtin id, so a new id in compiler/builtins.h needs its
-        // name here or the call names a symbol that does not exist.
-        const char *fn_name = str_fmt("tandem_b_%s", NAMES[e->as.call.builtinId - 1]);
-        declare(g, fn_name, "i64 (i64, i32, i64, i64, i64, i64, i64, i64)");
-        char *vals[6];
-        for (int i = 0; i < args->len; i++) {
-            Val v = emit_expr(g, f, args->data[i]);
-            vals[i] = box(f, v);
-        }
-        for (int i = args->len; i < 6; i++) vals[i] = u64s(V_UNDEF);
-        Buf joined;
-        buf_init(&joined);
-        for (int i = 0; i < 6; i++) {
-            if (i) buf_str(&joined, ", ");
-            buf_printf(&joined, "i64 %s", vals[i]);
-        }
-        char *v = tmp(f);
-        emit_call_here(f, e->line, e->col);
-        emit(f, "%s = call i64 @%s(i64 %s, i32 %d, %s)", v, fn_name, u64s(V_UNDEF),
-             args->len, joined.data);
-        free(joined.data);
-        Val out = {v, REP_I64};
-        return out;
-    }
+    if (e->as.call.builtinId && !has_spread && args->len <= 6)
+        return emit_builtin_call(g, f, e, e->as.call.builtinId, args);
 
     bool virtual_call = false;
     if (e->as.call.target && e->as.call.methodSelf &&
@@ -4709,6 +4720,10 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             for (int i = 0; i < e->as.newExpr.args.len; i++) {
                 if (e->as.newExpr.args.data[i]->kind == N_SPREAD) has_spread = true;
             }
+            if (e->as.newExpr.builtinId && !has_spread &&
+                e->as.newExpr.args.len <= 6)
+                return emit_builtin_call(g, f, e, e->as.newExpr.builtinId,
+                                         &e->as.newExpr.args);
             // A class built on a native one (a subclass of `Error`) has its
             // constructor chain end in C, so the runtime takes the constructor
             // path: it makes the instance, runs the root's field initialisers

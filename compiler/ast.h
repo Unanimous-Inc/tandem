@@ -866,6 +866,7 @@ struct Node {
             NodeVec args;
             ClassDecl *cls; // the class to instantiate, when known
             bool dynamic;
+            int builtinId; // `new RegExp(...)`: the builtin constructor, 0 otherwise
             TypeAnnVec targs; // explicit type arguments: new Box<number>()
         } newExpr;
         struct {
