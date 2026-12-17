@@ -1921,6 +1921,46 @@ static double parse_http_date(const char *text) {
     return (double)when * 1000.0;
 }
 
+// A Cookie header is a list of name=value pairs separated by semicolons. The
+// pairs go into one object: a name that appears twice keeps its first value,
+// which is what a browser sends and what the reference's parsers keep, and a
+// part with no '=' is not a pair and is skipped.
+static Value parse_cookie_header(Str *header) {
+    Value out = tandem_objmap_new();
+    const char *p = header->data;
+    while (*p) {
+        while (*p == ';' || *p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *end = strchr(p, ';');
+        if (!end) end = p + strlen(p);
+        const char *eq = memchr(p, '=', (size_t)(end - p));
+        if (eq) {
+            const char *name_end = eq;
+            while (name_end > p && (name_end[-1] == ' ' || name_end[-1] == '\t'))
+                name_end--;
+            if (name_end > p) {
+                char *name = (char *)malloc((size_t)(name_end - p) + 1);
+                if (!name) tandem_panic("out of memory", 0, 0);
+                memcpy(name, p, (size_t)(name_end - p));
+                name[name_end - p] = 0;
+                if (!tandem_objmap_has(out, name)) {
+                    const char *value = eq + 1;
+                    while (*value == ' ' || *value == '\t') value++;
+                    const char *value_end = end;
+                    while (value_end > value &&
+                           (value_end[-1] == ' ' || value_end[-1] == '\t'))
+                        value_end--;
+                    tandem_objmap_set(out, name,
+                                      tandem_str_new(value, (size_t)(value_end - value)));
+                }
+                free(name);
+            }
+        }
+        p = *end ? end + 1 : end;
+    }
+    return out;
+}
+
 // ---- HTTP messages ------------------------------------------------------
 
 static bool header_has(Value headers, const char *name) {
@@ -4691,6 +4731,8 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             check_header_name(str_arg(a0));
             return V_UNDEF;
         }
+        case M_HTTP_PARSE_COOKIE:
+            return parse_cookie_header(str_arg(a0));
         case M_HTTP_PARSE_DATE_HEADER:
             return from_double(parse_http_date(str_arg(a0)->data));
         case M_HTTP_DATE_HEADER: {
