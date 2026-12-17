@@ -1,0 +1,47 @@
+// The in-place array methods answer with the array itself, which is what makes
+// the chains at the bottom of this file work; the four ends answer with a
+// length or the element they took. Comparing the answers with === on arrays is
+// not what this pins -- the aliasing is: a handle taken from the answer sees
+// the same array.
+const xs = [1, 2, 3];
+const filled = xs.fill(0);
+filled.push(4);
+assert(xs.length === 4);
+assert(xs.join(",") === "0,0,0,4");
+
+const reversed = xs.reverse();
+reversed.push(5);
+assert(xs.length === 5);
+assert(xs.join(",") === "4,0,0,0,5");
+
+const sorted = xs.sort();
+sorted.push(6);
+assert(xs.length === 6);
+
+const copied = xs.copyWithin(0, 1);
+copied.push(7);
+assert(xs.length === 7);
+
+// ---- the four ends answer with a count or the element ----
+const ends = [1, 2, 3];
+assert(ends.push(4) === 4);
+assert(ends.pop() === 4);
+assert(ends.length === 3);
+assert(ends.unshift(0) === 4);
+assert(ends.shift() === 0);
+assert(ends.length === 3);
+assert(ends.join(",") === "1,2,3");
+
+// splice is the exception: it answers the removed run, in a new array, and
+// leaves the receiver shorter.
+const taken = ends.splice(1, 1);
+assert(taken.length === 1);
+assert(taken[0] === 2);
+assert(ends.join(",") === "1,3");
+
+// ---- the chains the return values exist for ----
+assert([3, 1, 2].sort().reverse().join(",") === "3,2,1");
+assert([1, 2].fill(7).join(",") === "7,7");
+assert([1, 2, 3].reverse().slice(0, 2).join(",") === "3,2");
+
+println("array mutators hand back the receiver ok");
