@@ -233,6 +233,7 @@ static const MethodInfo STR_METHODS[] = {
     {"trimEnd", M_STR_TRIMEND, FAM_STR, ret_string, false},
     {"lastIndexOf", M_STR_LASTINDEXOF, FAM_STR, ret_number, false},
     {"toString", M_STR_TOSTRING, FAM_STR, ret_string, false},
+    {"localeCompare", M_STR_LOCALECOMPARE, FAM_STR, ret_number, false},
     {"replaceAll", M_STR_REPLACEALL, FAM_STR, ret_string, false},
     {"match", M_STR_MATCH, FAM_STR, ret_unknown, false},
     {"search", M_STR_SEARCH, FAM_STR, ret_number, false},

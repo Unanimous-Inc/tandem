@@ -2201,6 +2201,7 @@ static const MethodName str_methods[] = {
     {"padStart", M_STR_PADSTART}, {"padEnd", M_STR_PADEND},
     {"trimStart", M_STR_TRIMSTART}, {"trimEnd", M_STR_TRIMEND},
     {"lastIndexOf", M_STR_LASTINDEXOF}, {"toString", M_STR_TOSTRING},
+    {"localeCompare", M_STR_LOCALECOMPARE},
     {"replaceAll", M_STR_REPLACEALL},
     {"match", M_STR_MATCH}, {"matchAll", M_STR_MATCH_ALL},
     {"byteLength", M_STR_BYTELENGTH}, {"codePoints", M_STR_CODEPOINTS},
