@@ -3,9 +3,10 @@
 // A database and a statement are plain numbers, the way a socket is a
 // descriptor, so a program can put them in a variable, pass them to a
 // function and compare them without a wrapper type. The surface is small on
-// purpose: open, exec for the DDL and the one-shot statements, prepare/step/
-// bind/finalize for anything that runs more than once or reads rows back, and
-// a typed column read whose answer is a Tandem value (number, string, null).
+// purpose: open, exec for the DDL and the one-shot statements, changes for the
+// rows the last write touched, prepare/step/bind/finalize for anything that
+// runs more than once or reads rows back, and a typed column read whose answer
+// is a Tandem value (number, string, null).
 //
 // The build links the system libsqlite3 when the machine has it. When it does
 // not, this file still compiles and every call answers the same Error saying
@@ -154,7 +155,12 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
                 tandem_throw(tandem_error_new(msg));
                 return V_UNDEF;
             }
-            return from_double((double)sqlite3_changes(db));
+            // The reference answers nothing here: node's DatabaseSync.exec
+            // returns no results and better-sqlite3's db.exec returns the
+            // database for chaining. A change count would be sqlite3_changes,
+            // which still describes the last write when the statement was a
+            // read, so the count belongs to sqlite.changes and nowhere else.
+            return V_UNDEF;
         }
         case M_SQLITE_PREPARE: {
             sqlite3 *db = db_of(a0, "sqlite.prepare");

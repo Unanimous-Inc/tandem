@@ -33,8 +33,10 @@ sqlite.finalize(rows);
 assert(count === 3, "rows " + String(count));
 assert(sum === 6, "sum " + String(sum));
 
-assert(sqlite.exec(again, "update t set n = n + 10 where k = 'a'") === 1);
-assert(sqlite.exec(again, "delete from t where k = 'b'") === 1);
+sqlite.exec(again, "update t set n = n + 10 where k = 'a'");
+assert(sqlite.changes(again) === 1);
+sqlite.exec(again, "delete from t where k = 'b'");
+assert(sqlite.changes(again) === 1);
 const left = sqlite.prepare(again, "select count(*), sum(n) from t");
 assert(sqlite.step(left) === true);
 assert(sqlite.column(left, 0) === 2);
