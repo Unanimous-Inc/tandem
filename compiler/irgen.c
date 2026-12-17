@@ -832,7 +832,12 @@ static void freeze_owned_string(FnEmitter *f, const char *boxed) {
     label_line(f, done);
 }
 
-static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
+// `may_capture` is false only where the caller has proved that the value never
+// reaches a callee that could store it: then an append-mode string keeps its
+// owned flag and the next append grows in place. It defaults to true everywhere
+// else, because a wrong "cannot capture" is a use-after-free and a wrong
+// "captures" is only a copy.
+static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
     // A native class's object is made at start-up by the runtime, so the
     // symbol reads that global instead of a cell generated code fills in.
     if (sym->kind == SYM_CLASS && sym->cls && sym->cls->isNative) {
@@ -851,7 +856,7 @@ static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
         char *v = tmp(f);
         emit(f, "%s = load %s, ptr %s, align 8", v,
              st->ty == REP_DOUBLE ? "double" : "i64", st->ptr);
-        if (sym->strAppend) freeze_owned_string(f, v);
+        if (sym->strAppend && may_capture) freeze_owned_string(f, v);
         Val out = {v, st->ty};
         return out;
     }
@@ -869,6 +874,10 @@ static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col);
 static void push_loop(FnEmitter *f, char *exit, char *cont);
 static void pop_loop(FnEmitter *f);
 static int labelled_loop(FnEmitter *f, const char *name, bool cont);
+
+static Val read_sym(IRGen *g, FnEmitter *f, Sym *sym) {
+    return read_sym_maybe(g, f, sym, true);
+}
 
 // An exported `let` is a live binding. Its namespace object, once built, has
 // to see every later write, including writes made from another module.
@@ -4377,7 +4386,19 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
             return v;
         }
     }
-    Val obj_val = emit_expr(g, f, e->as.member.object);
+    // A code-point count reads the string's header and is handed nothing it
+    // could store, so the read that feeds it does not have to clear the owned
+    // flag. That is what keeps `s = s + x` appending in place inside a loop that
+    // also asks for `s.length`: a freeze there makes every append grow and copy
+    // the whole prefix, which is quadratic and was measured at 62x.
+    bool borrowed_len = e->as.member.memberKind == MK_LENGTH &&
+                        e->as.member.lengthOf == 1 && e->as.member.object &&
+                        e->as.member.object->kind == N_NAME &&
+                        e->as.member.object->as.name.sym &&
+                        e->as.member.object->as.name.sym->strAppend;
+    Val obj_val = borrowed_len
+                      ? read_sym_maybe(g, f, e->as.member.object->as.name.sym, false)
+                      : emit_expr(g, f, e->as.member.object);
     char *obj = box(f, obj_val);
     if (e->as.member.optional) emit_chain_check(f, obj);
     switch (e->as.member.memberKind) {
