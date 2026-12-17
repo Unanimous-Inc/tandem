@@ -1,0 +1,22 @@
+// net.ttl reports the hop limit a socket stamps on what it sends.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+// The kernel's default is in range and the same on both ends of a connection.
+const ttl = net.ttl(cli);
+assert(ttl >= 1 && ttl <= 255);
+assert(net.ttl(accepted) === ttl);
+
+// A datagram socket answers the same question, so a udp sender can read its
+// own limit before sending to a network that drops short hops.
+const dgram = net.udpBind(0);
+assert(net.ttl(dgram) === ttl);
+
+net.close(cli);
+net.close(accepted);
+net.close(dgram);
+net.close(srv);
+println("net.ttl ok");

@@ -4786,6 +4786,26 @@ static void socket_set_int(int fd, int level, int name, int value,
     if (setsockopt(fd, level, name, &value, sizeof value) != 0) net_errno(who);
 }
 
+// The TTL of a datagram is a per-family option: an IPv4 socket carries it as
+// IP_TTL, an IPv6 socket as IPV6_UNICAST_HOPS.
+static int socket_family(int fd, const char *who) {
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof ss;
+    if (getsockname(fd, (struct sockaddr *)&ss, &len) != 0) net_errno(who);
+    return ss.ss_family;
+}
+
+static int hop_limit_level(int family) {
+    return family == AF_INET6 ? IPPROTO_IPV6 : IPPROTO_IP;
+}
+
+static int hop_limit_option(int family) {
+#ifdef IPV6_UNICAST_HOPS
+    if (family == AF_INET6) return IPV6_UNICAST_HOPS;
+#endif
+    return IP_TTL;
+}
+
 static int socket_int(int fd, int level, int name, const char *who) {
     int value = 0;
     socklen_t len = sizeof value;
@@ -4975,6 +4995,13 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             socket_set_int((int)num_arg(a0, -1), IPPROTO_TCP, TCP_NODELAY, on,
                            "net.setNoDelay");
             return V_UNDEF;
+        }
+        case M_NET_TTL: {
+            int fd = (int)num_arg(a0, -1);
+            int family = socket_family(fd, "net.ttl");
+            return from_double((double)socket_int(fd, hop_limit_level(family),
+                                                  hop_limit_option(family),
+                                                  "net.ttl"));
         }
         case M_NET_SET_KEEP_ALIVE: {
             int fd = (int)num_arg(a0, -1);
