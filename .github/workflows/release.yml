@@ -283,7 +283,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          ls -l ./*.tar.gz
+          find . -maxdepth 1 -name '*.tar.gz' -print -exec ls -l {} \;
           sha256sum ./*.tar.gz > SHA256SUMS
           sha256sum --check --strict SHA256SUMS
           cat SHA256SUMS
@@ -297,8 +297,8 @@ jobs:
             exit 1
           fi
           cp "$notes" dist/RELEASE-NOTES.md
-          cases=$(ls tests/cases/*.tdm | wc -l | tr -d ' ')
-          differential=$(ls tests/differential/*.tdm | wc -l | tr -d ' ')
+          cases=$(find tests/cases -maxdepth 1 -name '*.tdm' | wc -l | tr -d ' ')
+          differential=$(find tests/differential -maxdepth 1 -name '*.tdm' | wc -l | tr -d ' ')
           {
             echo ""
             echo "---"
