@@ -3474,13 +3474,30 @@ static bool str_head_lookup(FnEmitter *f, Sym *sym, int *at) {
     return false;
 }
 
-// Collect the strings this loop subscripts, so their headers can be loaded
-// once. The walk is a whitelist on purpose: a node kind it does not know stops
-// the whole hoist rather than being skipped, because a missed subscript is a
-// missed opportunity while a missed *rebinding* would be a stale header. The
-// rebound question itself is `scan_fact`'s, which does walk everything.
-static bool collect_str_subscripts(Node *n, Sym **syms, int *nsyms, int cap) {
-    if (!n) return true;
+// What one loop's body hands the hoist: the strings it subscripts, and the
+// symbols it declares. A string declared in the body does not exist in the
+// preheader, so it must not be a candidate -- reading it there would load an
+// uninitialised slot and hand the loop a pointer nobody wrote.
+typedef struct {
+    Sym *subs[8];
+    int nsubs;
+    Sym *declared[8];
+    int ndeclared;
+    bool ok;
+} StrScan;
+
+static bool strs_has(Sym **list, int n, Sym *sym) {
+    for (int i = 0; i < n; i++)
+        if (list[i] == sym) return true;
+    return false;
+}
+
+// The walk is a whitelist on purpose: a node kind it does not know stops the
+// whole hoist rather than being skipped, because a missed subscript is a missed
+// opportunity while a missed *rebinding* would be a stale header. The rebound
+// question itself is `scan_fact`'s, which does walk everything.
+static void collect_str_subscripts(Node *n, StrScan *sc) {
+    if (!n || !sc->ok) return;
     switch (n->kind) {
         case N_NUM:
         case N_STR:
@@ -3490,61 +3507,74 @@ static bool collect_str_subscripts(Node *n, Sym **syms, int *nsyms, int cap) {
         case N_CLASS_DECL:
         case N_IFACE_DECL:
         case N_TYPE_ALIAS:
-            return true;
+            return;
         case N_INDEX: {
-            Sym *sym = NULL;
-            if (is_string_index(n) && n->as.index.object->kind == N_NAME &&
-                n->as.index.object->as.name.sym)
-                sym = n->as.index.object->as.name.sym;
-            if (sym) {
-                bool known = false;
-                for (int i = 0; i < *nsyms; i++)
-                    if (syms[i] == sym) known = true;
-                if (!known) {
-                    if (*nsyms >= cap) return false;
-                    syms[(*nsyms)++] = sym;
+            Node *obj = n->as.index.object;
+            if (is_string_index(n) && obj && obj->kind == N_NAME && obj->as.name.sym) {
+                Sym *sym = obj->as.name.sym;
+                if (!strs_has(sc->subs, sc->nsubs, sym)) {
+                    if (sc->nsubs == (int)(sizeof sc->subs / sizeof sc->subs[0])) {
+                        sc->ok = false;
+                        return;
+                    }
+                    sc->subs[sc->nsubs++] = sym;
                 }
             }
-            return collect_str_subscripts(n->as.index.index, syms, nsyms, cap);
+            collect_str_subscripts(n->as.index.index, sc);
+            return;
         }
         case N_BINARY:
-            return collect_str_subscripts(n->as.binary.left, syms, nsyms, cap) &&
-                   collect_str_subscripts(n->as.binary.right, syms, nsyms, cap);
+            collect_str_subscripts(n->as.binary.left, sc);
+            collect_str_subscripts(n->as.binary.right, sc);
+            return;
         case N_UNARY:
-            return collect_str_subscripts(n->as.unary.arg, syms, nsyms, cap);
+            collect_str_subscripts(n->as.unary.arg, sc);
+            return;
         case N_POSTFIX:
-            return collect_str_subscripts(n->as.postfix.arg, syms, nsyms, cap);
+            collect_str_subscripts(n->as.postfix.arg, sc);
+            return;
         case N_MEMBER:
-            return collect_str_subscripts(n->as.member.object, syms, nsyms, cap);
+            collect_str_subscripts(n->as.member.object, sc);
+            return;
         case N_CALL:
-            if (!collect_str_subscripts(n->as.call.callee, syms, nsyms, cap))
-                return false;
+            collect_str_subscripts(n->as.call.callee, sc);
             for (int i = 0; i < n->as.call.args.len; i++)
-                if (!collect_str_subscripts(n->as.call.args.data[i], syms, nsyms, cap))
-                    return false;
-            return true;
+                collect_str_subscripts(n->as.call.args.data[i], sc);
+            return;
         case N_ASSIGN:
-            return collect_str_subscripts(n->as.assign.target, syms, nsyms, cap) &&
-                   collect_str_subscripts(n->as.assign.value, syms, nsyms, cap);
+            collect_str_subscripts(n->as.assign.target, sc);
+            collect_str_subscripts(n->as.assign.value, sc);
+            return;
         case N_EXPR_STMT:
-            return collect_str_subscripts(n->as.exprStmt.expr, syms, nsyms, cap);
+            collect_str_subscripts(n->as.exprStmt.expr, sc);
+            return;
         case N_DECL:
-            return collect_str_subscripts(n->as.decl.init, syms, nsyms, cap);
+            if (n->as.decl.sym && !strs_has(sc->declared, sc->ndeclared, n->as.decl.sym)) {
+                if (sc->ndeclared == (int)(sizeof sc->declared / sizeof sc->declared[0])) {
+                    sc->ok = false;
+                    return;
+                }
+                sc->declared[sc->ndeclared++] = n->as.decl.sym;
+            }
+            collect_str_subscripts(n->as.decl.init, sc);
+            return;
         case N_BLOCK:
             for (int i = 0; i < n->as.block.items.len; i++)
-                if (!collect_str_subscripts(n->as.block.items.data[i], syms, nsyms, cap))
-                    return false;
-            return true;
+                collect_str_subscripts(n->as.block.items.data[i], sc);
+            return;
         case N_IF:
-            return collect_str_subscripts(n->as.ifs.cond, syms, nsyms, cap) &&
-                   collect_str_subscripts(n->as.ifs.then, syms, nsyms, cap) &&
-                   collect_str_subscripts(n->as.ifs.els, syms, nsyms, cap);
+            collect_str_subscripts(n->as.ifs.cond, sc);
+            collect_str_subscripts(n->as.ifs.then, sc);
+            collect_str_subscripts(n->as.ifs.els, sc);
+            return;
         case N_TERNARY:
-            return collect_str_subscripts(n->as.ternary.cond, syms, nsyms, cap) &&
-                   collect_str_subscripts(n->as.ternary.then, syms, nsyms, cap) &&
-                   collect_str_subscripts(n->as.ternary.els, syms, nsyms, cap);
+            collect_str_subscripts(n->as.ternary.cond, sc);
+            collect_str_subscripts(n->as.ternary.then, sc);
+            collect_str_subscripts(n->as.ternary.els, sc);
+            return;
         default:
-            return false;
+            sc->ok = false;
+            return;
     }
 }
 
@@ -3552,24 +3582,24 @@ static bool collect_str_subscripts(Node *n, Sym **syms, int *nsyms, int cap) {
 // preheader. A string is immutable, so nothing in the loop can change its
 // length, its ASCII flag or where its bytes are; the only way the name stops
 // meaning the same string is a rebinding, which `scan_fact` answers for the
-// body, the update and the condition alike, and a closure in the function,
-// which could rebind it later.
+// body, the update and the condition alike, or a declaration inside the body,
+// which the scan above refuses because the symbol does not exist yet here.
 static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
     if (!f->fn || body_defines_a_closure(f->fn->body)) return;
     Node *body = st->as.forLoop.body;
     if (!body) return;
-    Sym *syms[4];
-    int nsyms = 0;
-    int room = (int)(sizeof f->strheads / sizeof f->strheads[0]) - f->nstrheads;
-    if (room <= 0) return;
-    if (!collect_str_subscripts(body, syms, &nsyms, room)) return;
-    if (st->as.forLoop.update &&
-        !collect_str_subscripts(st->as.forLoop.update, syms, &nsyms, room))
-        return;
+    if (f->nstrheads == (int)(sizeof f->strheads / sizeof f->strheads[0])) return;
+    StrScan sc = {0};
+    sc.ok = true;
+    collect_str_subscripts(body, &sc);
+    if (st->as.forLoop.update) collect_str_subscripts(st->as.forLoop.update, &sc);
+    if (!sc.ok) return;
     Node *cond = st->as.forLoop.cond;
-    for (int i = 0; i < nsyms; i++) {
-        Sym *sym = syms[i];
+    for (int i = 0; i < sc.nsubs; i++) {
+        Sym *sym = sc.subs[i];
         if (sym->needsGlobal || sym->captured) continue;
+        if (strs_has(sc.declared, sc.ndeclared, sym)) continue;
+        if (f->nstrheads == (int)(sizeof f->strheads / sizeof f->strheads[0])) return;
         unsigned flags = 0;
         scan_fact(body, sym, NULL, &flags);
         if (flags & FACT_BAD_VAR) continue;
