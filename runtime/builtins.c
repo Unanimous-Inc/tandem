@@ -863,8 +863,23 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
 
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
-    if (id == M_STR_CHARCODE)
-        return from_double(tandem_str_cp_at(self, arg_number(a0, 0)));
+    if (id == M_STR_CHARCODE) {
+        Str *s = as_str(self);
+        double i = arg_number(a0, 0);
+        // A string whose bytes are all ASCII has one byte per code point, so
+        // the index is the offset and the byte is the code unit. That is the
+        // read a per-character loop makes on every iteration; the general path
+        // below tests the flag, counts, and decodes a UTF-8 sequence.
+        //
+        // The flag answers for every allocated string. A literal is emitted
+        // with no capacity word to hold it, but it carries its code-point
+        // count, and a UTF-8 string has as many code points as bytes only when
+        // every byte is ASCII, so its count answers the same question.
+        if (i >= 0 && i < (double)s->len &&
+            ((s->cap & STR_ASCII) || s->cplen == s->len))
+            return from_double((double)(unsigned char)s->data[(size_t)i]);
+        return from_double(tandem_str_cp_at(self, i));
+    }
     return str_method_other(id, self, argc, a0, a1, a2, a3, a4, a5);
 }
 
