@@ -1091,6 +1091,31 @@ static bool terminator_starts_at(const Match *m, size_t pos) {
            (m->s[pos + 2] == 0xA8 || m->s[pos + 2] == 0xA9);
 }
 
+// A backreference compares its captured text the way a literal compares the
+// subject: code point by code point, folding through the same rule. It walked
+// bytes with the C library's ASCII fold, so `/(é)\1/i` never matched "éÉ" while
+// `/é/i` did match "É" -- the fold stopped at the first byte above ASCII.
+// Returns the bytes the subject contributed, which need not equal the capture's
+// length once a fold crosses a byte boundary.
+static bool backref_same(const Match *m, size_t a, size_t b, size_t len,
+                         size_t *consumed) {
+    size_t i = 0, j = b;
+    while (i < len) {
+        uint32_t ca = 0, cb = 0;
+        int na = 0, nb = 0;
+        if (j >= m->len) return false;
+        if (!char_at(m, a + i, &ca, &na)) return false;
+        if (!char_at(m, j, &cb, &nb)) return false;
+        if (ca != cb &&
+            !(m->icase && canon_cp(ca, m->unicode) == canon_cp(cb, m->unicode)))
+            return false;
+        i += (size_t)na;
+        j += (size_t)nb;
+    }
+    *consumed = j - b;
+    return true;
+}
+
 static bool prop_has(const RProp *p, uint32_t cp, bool icase) {
     bool hit = range_has(p->ranges, p->nranges, cp);
     if (!hit && icase)
@@ -1362,16 +1387,9 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
                 break;
             }
             size_t a = (size_t)m->caps[2 * g], b = (size_t)m->caps[2 * g + 1];
-            size_t len = b - a;
-            if (pos + len > m->len) break;
-            bool same = true;
-            for (size_t i = 0; i < len; i++) {
-                if (!byte_eq(m, m->s[a + i], m->s[pos + i])) {
-                    same = false;
-                    break;
-                }
-            }
-            if (same) ok = m_resume(m, k, pos + len, out);
+            size_t consumed = 0;
+            if (backref_same(m, a, pos, b - a, &consumed))
+                ok = m_resume(m, k, pos + consumed, out);
             break;
         }
         case RN_PROPERTY: {
