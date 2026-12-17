@@ -32,3 +32,17 @@ with JavaScript in a documented place.
 - An initial value of a different type from the elements is allowed; the
   accumulator is whatever you pass.
 - Neither fold mutates the array.
+
+## `flat`'s depth
+
+`flat()` unfolds one level. `flat(n)` unfolds `n` levels, `flat(0)` and a
+negative depth are a copy with nothing unfolded, a depth past the nesting is
+every level, and `flat(Infinity)` is the same as a depth past the nesting. A
+depth that is not a whole number truncates toward zero the way an index does, so
+`flat(1.9)` is one level.
+
+The depth used to be ignored: the method unfolded one level whatever it was
+asked for, so `flat(0)` flattened where it had to copy and `flat(2)` left a
+level nested. Both readings are asserted in case 1080, which is written on
+lengths rather than on a joined string because a join renders a nested level the
+same way it renders a flattened one.
