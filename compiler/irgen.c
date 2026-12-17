@@ -5154,7 +5154,21 @@ static void build_module(IRGen *g, Analyzed *a) {
 // compiling a large program: the front end is a few percent of it and code
 // generation for a thousand small functions is the rest.
 static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
+    // Match the host the compiler was built for; clang compiles the runtime
+    // for the same host, so the two always agree. On Darwin the version in
+    // the triple has to match clang's own default or it warns (and retargets)
+    // on every module it reads, so take it from the SDK's version macro.
+#if defined(__APPLE__) && defined(__aarch64__)
+#  ifdef __ENVIRONMENT_OS_VERSION_MIN_REQUIRED__
+    unsigned v = (unsigned)__ENVIRONMENT_OS_VERSION_MIN_REQUIRED__;
+    buf_printf(out, "target triple = \"arm64-apple-macosx%u.%u.%u\"\n\n",
+               v / 10000, (v / 100) % 100, v % 100);
+#  else
+    buf_str(out, "target triple = \"arm64-apple-macosx\"\n\n");
+#  endif
+#else
     buf_str(out, "target triple = \"x86_64-pc-linux-gnu\"\n\n");
+#endif
 
     for (int i = 0; i < g->ngdefs; i++) {
         GlobalDef *d = &g->gdefs[i];
