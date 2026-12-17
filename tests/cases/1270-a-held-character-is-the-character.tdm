@@ -1,0 +1,71 @@
+// A character taken out of a string pays a different read from one compared in
+// place, so the two have to answer the same thing: the direct read for a string
+// whose bytes are all ASCII, and the walk that decodes a UTF-8 sequence for
+// everything else. The comparison here is against the other implementation, not
+// a remembered value, and the character is held across allocations so a
+// collection happens between the store and the compare.
+
+const ascii = "abcdefghijklmnopqrstuvwxyz";
+const ascii2 = "zyxwvutsrqponmlkjihgfedcba";
+
+// Held and fused agree at every pair of indices, including the ends.
+let i = 0;
+while (i < 26) {
+  const held = ascii[i];
+  let j = 0;
+  while (j < 26) {
+    const fused = ascii[i] === ascii2[j];
+    const stored = held === ascii2[j];
+    assert(stored === fused, "index " + i + " against " + j + " differs held");
+    j += 1;
+  }
+  i += 1;
+}
+
+// A held character is a string, and the string it is.
+assert(typeof ascii[0] === "string", "a subscript is not a string");
+assert(ascii[0] === "a", "the first character is not a");
+assert(ascii[25] === "z", "the last character is not z");
+assert(ascii[0] === ascii[0], "the same read twice is not equal");
+
+// Identity survives a collection: hold a character, allocate enough to collect,
+// then compare. The characters below 128 are interned, so the answer must not
+// depend on either read allocating.
+const held = ascii[1];
+let churn = "";
+let k = 0;
+while (k < 20000) {
+  churn = "x" + k;
+  k += 1;
+}
+assert(held === "b", "a held character changed across a collection");
+assert(churn.length > 0, "the churn did not run");
+assert(held === ascii[1], "a held character differs from a fresh read");
+
+// As a Map key: a character read out of a string finds the entry a literal key
+// made, and the reverse.
+const m = new Map();
+m.set(ascii[2], "c");
+assert(m.has("c"), "a held character is not the key a literal made");
+assert(m.get(ascii[2]) === "c", "the entry under a held character is wrong");
+m.set("d", ascii[3]);
+assert(m.get("d") === "d", "a literal key is not the character read back");
+
+// A character that is not one ASCII byte: the walked read, held and compared.
+const wide = "\u{e9}\u{4e16}\u{1f600}";
+assert(wide[0] === "\u{e9}", "a two-byte character is not itself");
+assert(wide[1] === "\u{4e16}", "a three-byte character is not itself");
+assert(wide[2] === "\u{1f600}", "a four-byte character is not itself");
+assert(wide[0] !== wide[1], "two different characters are equal");
+assert(wide[2] === wide[2], "a four-byte character is not equal to itself");
+assert(wide.length === 3, "a code point is not one character");
+
+// An index that is not a character of the string is undefined, whether it is
+// past the end, before the start, or between two characters.
+assert(ascii[26] === undefined, "one past the end is not undefined");
+assert(ascii[-1] === undefined, "a negative index is not undefined");
+assert(ascii[1.5] === undefined, "a fractional index is not undefined");
+assert(wide[3] === undefined, "one past a wide string is not undefined");
+assert("" [0] === undefined, "an empty string has a character");
+
+println("a held character means what the fused comparison means");
