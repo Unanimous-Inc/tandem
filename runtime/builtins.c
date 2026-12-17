@@ -1649,16 +1649,23 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     // Whether the bytes are all below 0x80 is known as the pieces are measured,
     // so a join of strings that carry the flag needs no scan of the result.
     bool ascii = true;
+    // An array of strings needs no conversion in either walk, and that is the
+    // array a program builds: the copy walk then re-decides nothing, and reads
+    // only the piece it is about to move.
+    bool plain = true;
     for (long i = 0; i < len; i++) {
         Value e = arr->data[i];
         if (is_str(e)) {
             Str *piece = as_str(e);
             total += piece->len;
             ascii = ascii && (piece->cap & STR_ASCII) != 0;
-        } else if (e != V_NULL && e != V_UNDEF) {
-            Str *piece = as_str(tandem_join_item(e));
-            total += piece->len;
-            ascii = ascii && (piece->cap & STR_ASCII) != 0;
+        } else {
+            plain = false;
+            if (e != V_NULL && e != V_UNDEF) {
+                Str *piece = as_str(tandem_join_item(e));
+                total += piece->len;
+                ascii = ascii && (piece->cap & STR_ASCII) != 0;
+            }
         }
     }
     // Eight bytes of slack: a short piece moves as one 8-byte load and one
@@ -1666,16 +1673,28 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     Str *s = tandem_str_alloc(total + 8);
     char *buf = s->data;
     size_t at = 0;
-    for (long i = 0; i < len; i++) {
-        if (i) {
-            tandem_copy_piece(buf + at, sep, sep_len);
-            at += sep_len;
+    if (plain) {
+        for (long i = 0; i < len; i++) {
+            if (i) {
+                tandem_copy_piece(buf + at, sep, sep_len);
+                at += sep_len;
+            }
+            Str *piece = as_str(arr->data[i]);
+            tandem_copy_piece(buf + at, piece->data, piece->len);
+            at += piece->len;
         }
-        Value e = arr->data[i];
-        if (e == V_NULL || e == V_UNDEF) continue;
-        Str *piece = is_str(e) ? as_str(e) : as_str(tandem_join_item(e));
-        tandem_copy_piece(buf + at, piece->data, piece->len);
-        at += piece->len;
+    } else {
+        for (long i = 0; i < len; i++) {
+            if (i) {
+                tandem_copy_piece(buf + at, sep, sep_len);
+                at += sep_len;
+            }
+            Value e = arr->data[i];
+            if (e == V_NULL || e == V_UNDEF) continue;
+            Str *piece = is_str(e) ? as_str(e) : as_str(tandem_join_item(e));
+            tandem_copy_piece(buf + at, piece->data, piece->len);
+            at += piece->len;
+        }
     }
     buf[at] = 0;
     s->len = (uint32_t)at;

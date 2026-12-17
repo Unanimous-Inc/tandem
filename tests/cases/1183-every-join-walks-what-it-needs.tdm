@@ -1,0 +1,55 @@
+// An array whose fields are all strings is joined by a walk that reads only the
+// piece it is about to copy; an array with anything else in it takes the walk
+// that converts. Both have to produce the same text, and the second one has to
+// be chosen for the whole join -- a field that needs converting in the middle
+// of an array cannot be copied as if it were a string.
+//
+// The numbers here are the ones that would show a wrong choice: a mixed array
+// read on the strings-only walk would either crash or write the boxed value's
+// bytes, and a nullish field read that way would contribute whatever the
+// immediate looks like as a pointer.
+
+const all_strings = ["alpha", "beta", "gamma"];
+assert(all_strings.join("") === "alphabetagamma", "a strings-only join is wrong");
+assert(all_strings.join("-") === "alpha-beta-gamma", "a strings-only join with a separator is wrong");
+assert(all_strings.join("").length === 14, "a strings-only join has the wrong length");
+
+// A number, a boolean and a null in the middle of strings: every one of them
+// takes the converting walk, and the text is the same either way.
+const mixed: any[] = ["a", 1, true, null, "z"];
+assert(mixed.join(",") === "a,1,true,,z", "a mixed join is wrong");
+assert(mixed.join("") === "a1truez", "a mixed join with no separator is wrong");
+assert(mixed.join("|").length === 11, "a mixed join has the wrong length");
+
+// The converting walk is chosen by the whole array, so a value at the end is as
+// safe as one in the middle.
+assert(["x", 2].join("-") === "x-2", "a number at the end was not converted");
+assert([2, "x"].join("-") === "2-x", "a number at the start was not converted");
+assert([null, "x"].join("-") === "-x", "a null at the start was not left empty");
+
+// A single field of each kind, which is the shortest array of each shape.
+assert(["only"].join(",") === "only", "a one-string join is wrong");
+assert([7].join(",") === "7", "a one-number join is wrong");
+assert([null].join(",") === "", "a one-null join is not empty");
+
+// The same array joined twice gives the same text: nothing is consumed.
+const twice = ["p", "q", 3];
+assert(twice.join(".") === twice.join("."), "the same mixed join gave two answers");
+assert(twice.length === 3, "a join consumed its array");
+
+// A long mixed array, where a wrong walk shows as a wrong length rather than a
+// single bad byte.
+const long: any[] = [];
+for (let i = 0; i < 2000; i++) {
+  long.push(i % 3 === 0 ? "ab" : i);
+}
+const joined = long.join("");
+let want = "";
+for (let i = 0; i < 2000; i++) {
+  want += i % 3 === 0 ? "ab" : String(i);
+}
+assert(joined === want, "a long mixed join is wrong");
+assert(joined.length === want.length, "a long mixed join has the wrong length");
+assert(joined.substring(joined.length - 4) === want.substring(want.length - 4), "a long mixed join's tail is wrong");
+
+println("every join walks what its array needs");
