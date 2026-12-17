@@ -154,6 +154,9 @@ typedef struct {
         long lo;
     } wholes[8];
     int nwholes;
+    // The array a counted loop's preheader reserved room for: every `push` into
+    // it in the body stores straight past the capacity test. See try_push_loop.
+    Sym *reserved_sym;
 } FnEmitter;
 
 typedef struct {
@@ -1836,16 +1839,24 @@ static void emit_try(IRGen *g, FnEmitter *f, Node *st) {
     label_line(f, after);
 }
 
-// `for (let i = A; i < B; i++) arr.push(K)` where the body is that one
-// statement and K is a literal: the loop appends the same value `B - A` times,
-// so one reservation and a fill replaces a call per element. This is the shape
-// C pays a `calloc` for, and it is the build phase of a matrix row.
+// `for (let i = A; i < B; i++) arr.push(X)` where the body is that one
+// statement: the loop appends exactly `B - A` times, and nothing in it can
+// change how many times that is. This is the shape C pays a `calloc` for and
+// the shape that costs about ten instructions a slot through `push`, and two
+// cases come out of it.
 //
-// The runtime decides the trip count and answers 0 when it will not allocate
-// that in one go, in which case the loop runs exactly as written. Nothing here
-// changes what the loop computes: the fast path appends the same literal the
-// same number of times, and a body that is anything other than one
-// iteration-invariant push is left alone.
+// X is a literal: one reservation and a fill replaces the loop, and a row of
+// zeroes is a memset (`tandem_array_fill_loop`).
+//
+// X is computed: the trip count is reserved up front and the loop runs as
+// written, with every store finding room -- no capacity test and no call per
+// element (`tandem_array_reserve_loop`).
+//
+// The second case is safe only while X cannot reach the array: a call in X
+// could push into `arr` and leave the reservation short, so an X containing any
+// call is left alone and the loop takes the ordinary path. A bound that could
+// have side effects is refused for the same reason, as is a body that is
+// anything other than one push.
 static bool is_loop_var_name(Node *n, Sym *sym) {
     return n && n->kind == N_NAME && n->as.name.sym == sym;
 }
@@ -1857,7 +1868,30 @@ static bool no_side_effects(Node *n) {
     return false;
 }
 
-static bool try_push_fill(IRGen *g, FnEmitter *f, Node *st) {
+// What a reserved-append loop may compute per iteration. Anything that is not
+// listed here -- a call above all -- could observe or change the array between
+// the reservation and the store, so it falls back to the ordinary loop.
+static bool append_value_ok(Node *n) {
+    if (!n) return false;
+    switch (n->kind) {
+        case N_NUM:
+        case N_NAME:
+        case N_MEMBER:
+            return no_side_effects(n);
+        case N_BINARY:
+            return append_value_ok(n->as.binary.left) &&
+                   append_value_ok(n->as.binary.right);
+        case N_UNARY:
+            return append_value_ok(n->as.unary.arg);
+        case N_INDEX:
+            return append_value_ok(n->as.index.object) &&
+                   append_value_ok(n->as.index.index);
+        default:
+            return false;
+    }
+}
+
+static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
     Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;
     if (!init || !cond || !upd || !body) return false;
@@ -1884,8 +1918,9 @@ static bool try_push_fill(IRGen *g, FnEmitter *f, Node *st) {
     if (call->as.call.methodId != CG_M_ARR_PUSH ||
         call->as.call.args.len != 1)
         return false;
-    Node *lit = call->as.call.args.data[0];
-    if (lit->kind != N_NUM) return false;
+    Node *arg = call->as.call.args.data[0];
+    bool constant = arg->kind == N_NUM;
+    if (!constant && !append_value_ok(arg)) return false;
     Node *callee = call->as.call.callee;
     if (!callee || callee->kind != N_MEMBER) return false;
     Node *recv = callee->as.member.object;
@@ -1896,31 +1931,69 @@ static bool try_push_fill(IRGen *g, FnEmitter *f, Node *st) {
     emit_stmt(g, f, init);
     Val arr = emit_expr(g, f, recv);
     Val bound = emit_expr(g, f, cond->as.binary.right);
-    Val value = emit_expr(g, f, lit);
-    declare(g, "tandem_array_fill_loop",
-            "i32 (i64, i64, i64, i64, i32)");
-    char *res = tmp(f);
-    char *slow = label(f, "fillslow");
-    char *done = label(f, "filldone");
-    emit(f,
-         "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
-         "i64 %s, i32 %d)",
-         res, box(f, arr), box(f, value), box(f, from), box(f, bound),
-         op == OP_LE ? 1 : 0);
-    char *fell_back = tmp(f);
-    emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
-    cond_br(f, fell_back, slow, done);
-    label_line(f, slow);
     int headers_before = f->nheaders, wholes_before = f->nwholes;
     int unchecked_before = f->nunchecked;
-    char *exit = label(f, "forexit");
-    emit_for_body(g, f, st, sym, exit);
-    label_line(f, exit);
+    Sym *reserved_before = f->reserved_sym;
+    int inclusive = op == OP_LE ? 1 : 0;
+
+    if (constant) {
+        Val value = emit_expr(g, f, arg);
+        declare(g, "tandem_array_fill_loop",
+                "i32 (i64, i64, i64, i64, i32)");
+        char *res = tmp(f);
+        char *slow = label(f, "fillslow");
+        char *done = label(f, "filldone");
+        emit(f,
+             "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
+             "i64 %s, i32 %d)",
+             res, box(f, arr), box(f, value), box(f, from), box(f, bound),
+             inclusive);
+        char *fell_back = tmp(f);
+        emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
+        cond_br(f, fell_back, slow, done);
+        label_line(f, slow);
+        char *exit = label(f, "forexit");
+        emit_for_body(g, f, st, sym, exit);
+        label_line(f, exit);
+        br(f, done);
+        label_line(f, done);
+        f->nheaders = headers_before;
+        f->nwholes = wholes_before;
+        f->nunchecked = unchecked_before;
+        return true;
+    }
+
+    declare(g, "tandem_array_reserve_loop", "i32 (i64, i64, i64, i32)");
+    char *res = tmp(f);
+    char *slow = label(f, "resslow");
+    char *fast = label(f, "resfast");
+    char *done = label(f, "resdone");
+    emit(f,
+         "%s = call i32 @tandem_array_reserve_loop(i64 %s, i64 %s, i64 %s, "
+         "i32 %d)",
+         res, box(f, arr), box(f, from), box(f, bound), inclusive);
+    char *fell_back = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
+    cond_br(f, fell_back, slow, fast);
+
+    label_line(f, fast);
+    f->reserved_sym = recv->as.name.sym;
+    char *exit_fast = label(f, "forexit");
+    emit_for_body(g, f, st, sym, exit_fast);
+    label_line(f, exit_fast);
+    f->reserved_sym = reserved_before;
+    br(f, done);
+
+    label_line(f, slow);
+    char *exit_slow = label(f, "forexit");
+    emit_for_body(g, f, st, sym, exit_slow);
+    label_line(f, exit_slow);
+    br(f, done);
+
+    label_line(f, done);
     f->nheaders = headers_before;
     f->nwholes = wholes_before;
     f->nunchecked = unchecked_before;
-    br(f, done);
-    label_line(f, done);
     return true;
 }
 
@@ -2016,7 +2089,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             return;
         }
         case N_FOR: {
-            if (try_push_fill(g, f, st)) return;
+            if (try_push_loop(g, f, st)) return;
             char *exit = label(f, "forexit");
             Sym *loop_sym = NULL;
             if (st->as.forLoop.init) {
@@ -2853,11 +2926,34 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             char *len_slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr,
                  OFF_ARR_LEN);
+            char *data_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
+                 OFF_ARR_DATA);
+            char *len = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+            // A counted loop reserved room for every append in its preheader
+            // (try_push_loop), so nothing in this body can find the buffer
+            // full: the store is the whole of `push`, with no test and no call.
+            bool reserved = f->reserved_sym &&
+                            callee->as.member.object->kind == N_NAME &&
+                            callee->as.member.object->as.name.sym == f->reserved_sym;
+            if (reserved) {
+                char *data = tmp(f);
+                emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+                char *slot = tmp(f);
+                emit(f, "%s = getelementptr i64, ptr %s, i32 %s", slot, data, len);
+                emit(f, "store i64 %s, ptr %s, align 8", value, slot);
+                char *len1 = tmp(f);
+                emit(f, "%s = add i32 %s, 1", len1, len);
+                emit(f, "store i32 %s, ptr %s, align 4", len1, len_slot);
+                char *asdouble = tmp(f);
+                emit(f, "%s = uitofp i32 %s to double", asdouble, len1);
+                Val out = {asdouble, REP_DOUBLE};
+                return out;
+            }
             char *cap_slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, arr,
                  OFF_ARR_CAP);
-            char *len = tmp(f);
-            emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
             char *cap = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
             char *full = tmp(f);
@@ -2873,9 +2969,6 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             br(f, done);
 
             label_line(f, store);
-            char *data_slot = tmp(f);
-            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
-                 OFF_ARR_DATA);
             char *data = tmp(f);
             emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
             char *slot = tmp(f);
