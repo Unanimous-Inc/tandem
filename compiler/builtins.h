@@ -114,6 +114,7 @@ const MethodArity *method_arity(int id);
 
 // Method ids the code generator special-cases; must match runtime/hostmethods.h.
 enum {
+    CG_M_STR_CHARCODE = 11,
     CG_M_ARR_PUSH = 24,
     CG_M_ARR_UNSHIFT = 27,
     CG_M_ARR_FILL = 44,
