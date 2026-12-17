@@ -1,11 +1,9 @@
-name: macOS probe
+name: Runner probe
 
-# Throwaway: answers one question -- does this tree build and run on macOS at
-# all, and if not, at which step. Deleted before the release workflow lands.
+# Throwaway: which hosted runner images does this repository's Actions have.
 on:
   push:
     branches: ['probe/**']
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,31 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-14
-            arch: arm64
-          - runner: macos-13
-            arch: x86_64
+        runner: [ubuntu-latest, ubuntu-24.04, macos-latest, macos-13, macos-14, windows-latest]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
-      - name: Checkout (actions/checkout v7.0.1)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Host
+        shell: bash
         run: |
-          uname -a
-          sw_vers
-          cc --version | head -2
-          make --version | head -1
-
-      - name: Build
-        run: make -j2
-
-      - name: Version
-        run: ./bin/tandem --version || echo "exit=$?"
-
-      - name: Run a program
-        run: ./bin/tandem run examples/01-hello.tdm
+          uname -a || ver
