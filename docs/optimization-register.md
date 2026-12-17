@@ -38,6 +38,31 @@ verified and what happened. "Done" means code + test + docs in this tree.
 - **H**: doc drift fixed for counts, runtime source list, line counts and the
   case ranges; benchmark fairness partly fixed; fuzzing and a perf gate remain.
 
+## Measured and not shipped
+
+Work that was built, measured, and left out because the number did not earn its
+place. Each entry keeps the numbers so the next attempt does not have to
+rediscover them.
+
+- **A length fact for arrays a counting loop fills** (B.7, December 2026). The
+  fact: `let prev = []; for (let j = 0; j <= n; j++) prev.push(...)` leaves
+  exactly `n + 1` slots, so a later `for (let j = 1; j <= n; j++)` has its
+  counter below that array's length and `prev[j]`, `prev[j - 1]` need no range
+  test — the shape of the two rolling rows of a Levenshtein distance, whose
+  bound is `n = b.length` and whose arrays the per-(counter, array) index fact
+  cannot reach. Built and green (`c7a5c31` on branch `perf/filled-length-fact`,
+  cases 1039-1040, which include the control where a fill loop one slot short
+  must still panic); it removes three check sites from that workload's IR (nine
+  panic sites to six, 1282 lines of IR to 1243).
+  **Measured, unresolved:** on this box at load 6.15, three interleaved A/B
+  pairs at `2048 2`, wall clock 61 ms to 57 ms (**+6.6%**, median paired 0.0%,
+  p10-p90 +17.4% to -4.9%) and user CPU 0.06 s to 0.05 s. That is inside the
+  noise band the day's own control established — `bintree`, untouched by the
+  change, moved 41% in wall clock between two CI runs — so the work is not
+  shipped and the question stays open, not answered. What it would need is a
+  measurement that interleaves both binaries on one machine at a load low enough
+  to see a few percent.
+
 ## Phase 5
 
 All five notes are written: `docs/tagged-values.md`, `docs/gc-evolution.md`,
