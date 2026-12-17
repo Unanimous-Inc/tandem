@@ -31,6 +31,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -487,6 +488,43 @@ static long tcp_recv_named(int fd, char *buf, size_t want, const char *who) {
 
 static long tcp_recv(int fd, char *buf, size_t want) {
     return tcp_recv_named(fd, buf, want, "net.recv");
+}
+
+// ---- unix domain sockets ------------------------------------------------
+//
+// A path, not a port: AF_UNIX sockets share the descriptor surface with the
+// TCP ones, so net.send / net.recv / net.accept work on them unchanged. The
+// path is the program's to remove; nothing here unlinks a file it did not make.
+
+static socklen_t unix_addr(struct sockaddr_un *addr, const char *path,
+                           const char *who) {
+    memset(addr, 0, sizeof *addr);
+    addr->sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof addr->sun_path)
+        net_panic(who, "the path is too long for a unix socket");
+    memcpy(addr->sun_path, path, strlen(path) + 1);
+    return (socklen_t)(sizeof addr->sun_family + strlen(path) + 1);
+}
+
+static int unix_listen(const char *path, int backlog, const char *who) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) net_errno(who);
+    struct sockaddr_un addr;
+    socklen_t len = unix_addr(&addr, path, who);
+    if (bind(fd, (struct sockaddr *)&addr, len) != 0) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        net_errno(who);
+    }
+    if (listen(fd, backlog) != 0) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        net_errno(who);
+    }
+    set_nonblocking(fd);
+    return fd;
 }
 
 // ---- UDP sockets --------------------------------------------------------
@@ -4878,6 +4916,13 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return address_family(str_arg(a0)) == 4 ? V_TRUE : V_FALSE;
         case M_NET_ISIPV6:
             return address_family(str_arg(a0)) == 6 ? V_TRUE : V_FALSE;
+        case M_NET_LISTEN_UNIX: {
+            Str *path = str_arg(a0);
+            int backlog = argc >= 2 ? (int)num_arg(a1, 128) : 128;
+            if (backlog < 1) backlog = 1;
+            return from_double((double)unix_listen(path->data, backlog,
+                                                   "net.listenUnix"));
+        }
         case M_NET_SOCKET_TYPE: {
             int type = socket_option((int)num_arg(a0, -1), SOL_SOCKET, SO_TYPE, 0,
                                      "net.socketType");
