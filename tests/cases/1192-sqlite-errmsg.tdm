@@ -1,0 +1,26 @@
+// errmsg answers the database's last error in words.
+//
+// A refused statement throws, and the words it was refused with are still
+// readable from the handle afterwards, which is what a caller writing a
+// diagnostic reaches for.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-sql3-");
+const db = sqlite.open(dir + "/db.sqlite");
+sqlite.exec(db, "create table t (id integer)");
+
+let caught = "";
+try {
+  sqlite.exec(db, "bogus statement");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.length > 0);
+assert(caught.includes("syntax"));
+
+const msg = sqlite.errmsg(db);
+assert(typeof msg === "string");
+assert(msg.length > 0);
+assert(msg.includes("syntax"));
+
+sqlite.close(db);
+println("sqlite errmsg ok");
