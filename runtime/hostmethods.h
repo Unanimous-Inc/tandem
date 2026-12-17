@@ -170,6 +170,7 @@
     X(M_NET_UDP_RECV_BYTES, 1207) \
     X(M_NET_NO_DELAY, 1208) \
     X(M_NET_SET_NO_DELAY, 1209) \
+    X(M_NET_KEEP_ALIVE, 1210) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
