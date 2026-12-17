@@ -1,0 +1,41 @@
+//! stdout: ^a missing character compares false$
+//
+// A subscript past the end answers undefined, and every relational comparison
+// with undefined is false in the reference -- all four operators, in both
+// orders, whether the other side is a present character or a literal. This
+// raised a type error instead, which is a wrong answer rather than a slow one.
+//
+// A subscript's static type is `string`, so the reference's answer for
+// `undefined < 5` is not reachable in this tree: comparing a string with a
+// number is refused by the compiler. The shapes here are the ones a string-typed
+// value can reach.
+//
+// Every expectation was run through node first.
+const a: string = "AB";
+const b: string = "AZ";
+
+// Both sides missing: undefined against undefined is false for all four.
+assert((a[5] < b[5]) === false, "missing < missing");
+assert((a[5] > b[5]) === false, "missing > missing");
+assert((a[5] <= b[5]) === false, "missing <= missing");
+assert((a[5] >= b[5]) === false, "missing >= missing");
+
+// One side missing: the same answer, in both orders.
+assert((a[5] < b[0]) === false, "missing < present");
+assert((b[0] < a[5]) === false, "present < missing");
+assert((a[5] <= b[0]) === false, "missing <= present");
+assert((b[0] >= a[5]) === false, "present >= missing");
+
+// Against a literal, which is the shape the crash was found in.
+assert((a[5] < "A") === false, "missing < literal");
+assert(("A" < a[5]) === false, "literal < missing");
+assert((a[5] > "A") === false, "missing > literal");
+
+// And the characters that are there still compare, so nothing in range moved.
+assert((a[0] < a[1]) === true, "A < B");
+assert((a[1] > a[0]) === true, "B > A");
+assert((a[0] <= a[0]) === true, "A <= A");
+assert((a[1] >= a[1]) === true, "B >= B");
+assert((a[0] < b[1]) === true, "A < Z");
+
+println("a missing character compares false");

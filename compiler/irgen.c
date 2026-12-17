@@ -4845,10 +4845,13 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
                 }
             }
             if (e->as.member.lengthOf == 1) {
-                // Strings count code points, not bytes.
-                declare(g, "tandem_str_cp_length", "double (i64)");
+                // Strings count code points, not bytes. The value may be a
+                // subscript past the end, which is `undefined` with a `string`
+                // static type, so the call carries the span and raises there.
+                declare(g, "tandem_str_cp_length_at", "double (i64, i32, i32)");
                 char *out = tmp(f);
-                emit(f, "%s = call double @tandem_str_cp_length(i64 %s)", out, obj);
+                emit(f, "%s = call double @tandem_str_cp_length_at(i64 %s, i32 %d, i32 %d)",
+                     out, obj, e->line, e->col);
                 Val v = {out, REP_DOUBLE};
                 return v;
             }

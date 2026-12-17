@@ -1,0 +1,14 @@
+//! expect: 1249-a-length-of-a-missing-character-throws\.tdm:13:[0-9]+: Cannot read 'length' of undefined
+//
+// `s[5]` on "AB" is undefined, and reading `.length` of it is the reference's
+// TypeError rather than a bad pointer. The message is the one the other property
+// reads use, with the line and column of the read.
+const a: string = "AB";
+
+// The characters that are there still have a length.
+assert(a.length === 2, "the string's own length");
+assert(a[0].length === 1, "a character's length");
+
+// And this one raises, at the line below, rather than reading past the string.
+const n = a[5].length;
+assert(n === 0, "unreachable: the read above throws");
