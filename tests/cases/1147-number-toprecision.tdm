@@ -1,0 +1,14 @@
+// toPrecision keeps the significant digits it is asked for, in either form.
+//
+// A small exponent keeps the fixed form with the trailing zeros it needs; a
+// large one switches to exponential, where the reference writes "1.23e+5".
+// Expected values are node's.
+
+assert((1.2345).toPrecision(3) === "1.23");
+assert((5).toPrecision(2) === "5.0"); // the trailing zero is kept
+assert((0.0001234).toPrecision(2) === "0.00012");
+assert((123456).toPrecision(3) === "1.23e+5");
+assert((0).toPrecision(3) === "0.00");
+assert((-1.2345).toPrecision(3) === "-1.23");
+
+println("number toPrecision ok");

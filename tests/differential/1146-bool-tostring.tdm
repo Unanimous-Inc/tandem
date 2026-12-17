@@ -1,0 +1,8 @@
+//! ref: 1146-bool-tostring.js
+// A boolean's text, through Tandem and node.
+const t = true;
+const f = false;
+println("t=" + t.toString());
+println("f=" + f.toString());
+println("str=" + String(t) + "," + String(f));
+println("plus=" + ("" + t));

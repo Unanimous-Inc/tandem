@@ -1,0 +1,15 @@
+// A boolean's toString is "true" or "false", and String() agrees.
+//
+// The text is what every other form writes for the same value, so a branch
+// logged with toString and one interpolated print the same word.
+
+const t = true;
+const f = false;
+assert(t.toString() === "true");
+assert(f.toString() === "false");
+assert(String(t) === "true");
+assert(String(f) === "false");
+assert("" + t === "true");
+assert(t.toString() === String(t));
+
+println("bool toString ok");

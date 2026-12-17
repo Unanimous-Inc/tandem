@@ -1,0 +1,8 @@
+//! ref: 1147-number-toprecision.js
+// toPrecision's forms, through Tandem and node.
+println("p1=" + (1.2345).toPrecision(3));
+println("p2=" + (5).toPrecision(2));
+println("p3=" + (0.0001234).toPrecision(2));
+println("p4=" + (123456).toPrecision(3));
+println("p5=" + (0).toPrecision(3));
+println("p6=" + (-1.2345).toPrecision(3));
