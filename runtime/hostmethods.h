@@ -155,6 +155,7 @@
     X(M_NET_ISIP, 128) \
     X(M_NET_ISIPV4, 129) \
     X(M_NET_ISIPV6, 130) \
+    X(M_NET_SEND_BYTES, 131) \
     /* host: net, second block 1200..1239. The range 108..131 is full and the */ \
     /* ops below are one family, so they take a block of their own rather */ \
     /* than a number from another family's. */ \
