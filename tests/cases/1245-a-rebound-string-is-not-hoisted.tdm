@@ -1,0 +1,58 @@
+//! stdout: ^rebinding is not hoisted$
+//
+// The hoist reads the string's header in the loop's preheader, which is sound
+// only while the name still means the same string on every iteration. This body
+// rebinds it, so a header taken before the loop is stale from the second pass on
+// and every comparison must still see the string the name holds now.
+//
+// Both strings are *parameters*, so the hoist is allowed to consider them at
+// all: a module-scope `let` is a global and refused for a different reason,
+// which would make this case pass without testing anything.
+fn matched(a: string, b: string): number {
+  let s = b;
+  let n = 0;
+  for (let i = 0; i < 8; i++) {
+    if (s[i] === a[i]) n++;
+    s = a;
+  }
+  return n;
+}
+
+fn other_side(a: string, b: string): number {
+  let t = a;
+  let n = 0;
+  for (let i = 0; i < 8; i++) {
+    if (a[i] === t[i]) n++;
+    t = b;
+  }
+  return n;
+}
+
+const first: string = "ABABABAB";
+const second: string = "BBBBBBBB";
+
+// i = 0 reads `second` (all B) against `first` (A at even positions): no match.
+// i = 1..7 read `first` against itself: seven matches.
+assert(matched(first, second) === 7, "matched " + String(matched(first, second)));
+
+// The same shape with the rebinding on the other side, so neither operand can be
+// the one that is hoisted. i = 0 reads `first` against itself; from i = 1 on it
+// reads `first` against `second`, and `first` is B at every odd position, so the
+// odd iterations match and the even ones do not: five.
+assert(other_side(first, second) === 5, "other " + String(other_side(first, second)));
+
+// A rebinding between equal-length strings, so this is about the header and not
+// about an out-of-range index (an out-of-range `s[i] === "A"` segfaults on main
+// too, which is a separate defect reported on its own).
+fn narrowed(): number {
+  let u = "AB";
+  let n = 0;
+  for (let i = 0; i < 2; i++) {
+    if (u[i] === u[i]) n++;
+    u = "CD";
+  }
+  return n;
+}
+assert(narrowed() === 2, "narrowed " + String(narrowed()));
+
+println("rebinding is not hoisted");

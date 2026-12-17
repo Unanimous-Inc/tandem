@@ -1,0 +1,67 @@
+//! stdout: ^a string born in the loop is not hoisted$
+//
+// A string declared *inside* a loop body does not exist in that loop's
+// preheader. The header hoist must refuse it, or the preheader reads an
+// uninitialised slot and hands the loop a pointer nobody wrote -- a wrong read,
+// not a slow one. The shape that makes it dangerous is the nested one: the outer
+// loop's body declares the strings and its *inner* loop subscripts them, so a
+// walk that looked through the inner loop would find them at the outer level.
+const rows: string[] = ["ABAB", "CDCD", "EFEF", "GHGH"];
+let same = 0;
+let total = 0;
+for (let r = 0; r < rows.length; r++) {
+  const s = rows[r];
+  const u = rows[rows.length - 1 - r];
+  for (let i = 0; i < s.length; i++) {
+    total++;
+    if (s[i] === u[i]) same++;
+  }
+}
+
+// Each row is compared with its mirror image, and no two of these share a
+// letter position: the answer is zero matches over sixteen comparisons.
+assert(total === 16, "total " + String(total));
+assert(same === 0, "same " + String(same));
+
+// A string the compiler cannot type is not a hoist candidate either: the header
+// offsets are only valid for a Str, and an `any` may be a rope, a boxed value or
+// something else entirely at run time.
+const dyn: any = "ABCD";
+let dyn_same = 0;
+for (let i = 0; i < 4; i++) {
+  if (dyn[i] === dyn[i]) dyn_same++;
+}
+assert(dyn_same === 4, "dyn " + String(dyn_same));
+
+// More subscripted strings in one body than the hoist has room for: the whole
+// hoist is abandoned rather than half taken, and the answers are unchanged.
+const k: string[] = ["AA", "BB", "CC", "DD", "EE", "FF", "GG", "HH", "II"];
+let wide = 0;
+for (let i = 0; i < 2; i++) {
+  if (k[0][i] === k[0][i]) wide++;
+  if (k[1][i] === k[1][i]) wide++;
+  if (k[2][i] === k[2][i]) wide++;
+  if (k[3][i] === k[3][i]) wide++;
+  if (k[4][i] === k[4][i]) wide++;
+  if (k[5][i] === k[5][i]) wide++;
+  if (k[6][i] === k[6][i]) wide++;
+  if (k[7][i] === k[7][i]) wide++;
+  if (k[8][i] === k[8][i]) wide++;
+}
+assert(wide === 18, "wide " + String(wide));
+
+// The same rule with the subscript at the *outer* level, where a bad header has
+// nowhere to hide: a nested loop's own hoist would shadow it, but here the read
+// is the loop's own body.
+fn outer_use(a: string, b: string): number {
+  let n = 0;
+  for (let r = 0; r < 2; r++) {
+    const s = r === 0 ? a : b;
+    if (s[0] === s[1]) n++;
+    if (s[1] === s[2]) n++;
+  }
+  return n;
+}
+assert(outer_use("AAB", "ABB") === 2, "outer " + String(outer_use("AAB", "ABB")));
+
+println("a string born in the loop is not hoisted");
