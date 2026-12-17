@@ -1,0 +1,30 @@
+// The smallest program that says this tree works: a string, an array and the
+// methods a program actually reaches for, a closure, recursion, an object and
+// the version the binary was built with.
+//
+// `tandem run tests/smoke.tdm` is what a release artifact is proved with, on the
+// machine that built it, before it is uploaded. Keep it fast and deterministic:
+// it runs on every release for every architecture.
+const nums = [5, 3, 9, 1, 7];
+const doubled = nums.map(n => n * 2);
+assert(doubled.join(",") === "10,6,18,2,14");
+assert(nums.filter(n => n > 4).length === 3);
+assert(nums.slice().sort((a, b) => a - b).join(",") === "1,3,5,7,9");
+
+fn fib(n: number): number {
+  return n < 2 ? n : fib(n - 1) + fib(n - 2);
+}
+assert(fib(16) === 987);
+
+const parts: string[] = [];
+for (let i = 0; i < 3; i++) {
+  parts.push("chunk-" + i);
+}
+assert(parts.join("/") === "chunk-0/chunk-1/chunk-2");
+
+const box = { name: "tandem", version: os.versions.tandem };
+assert(box.name === "tandem");
+assert(box.version.length > 0);
+assert(os.versions.tandem === os.version);
+
+println("Tandem " + os.versions.tandem + " on " + os.platform + " " + os.arch + " ran this program");
