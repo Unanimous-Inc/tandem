@@ -911,7 +911,38 @@ void tandem_format_double(double d, char *buf, size_t cap) {
     format_double_len(d, buf, cap);
 }
 
+// The commonest conversion in the whole runtime is a small integer, and it is
+// the one every digit costs twice in: `format_double_len` has to ask `floor`
+// whether the double is integral, the digits are then written into a scratch
+// buffer and copied into the string, and the copy's bytes are scanned to learn
+// that decimal digits are ASCII. Here the integrality is a cast, the digit
+// count is known before the block exists, and the digits go straight into it --
+// so the conversion keeps one pass over the digits and no copy at all. Outside
+// 2^53 the double is not exactly an integer and the formatter decides as before.
 Value tandem_str_from_double(double d) {
+    if (fabs(d) < 9007199254740992.0) {
+        int64_t n = (int64_t)d;
+        if ((double)n == d) {
+            bool negative = n < 0;
+            uint64_t u = negative ? (uint64_t)(-n) : (uint64_t)n;
+            char digits[24];
+            int ndigits = 0;
+            do {
+                digits[ndigits++] = (char)('0' + (u % 10));
+                u /= 10;
+            } while (u);
+            size_t len = (size_t)ndigits + (negative ? 1u : 0u);
+            Str *s = str_alloc(0, len);
+            char *w = s->data;
+            if (negative) *w++ = '-';
+            while (ndigits) *w++ = digits[--ndigits];
+            *w = 0;
+            s->len = (uint32_t)len;
+            s->cap |= STR_ASCII;
+            s->cplen = (uint32_t)len;
+            return ptr_value(s);
+        }
+    }
     char buf[64];
     tandem_format_double(d, buf, sizeof buf);
     return tandem_str_new(buf, strlen(buf));
