@@ -140,4 +140,6 @@ jobs:
         run: make -j2
 
       - name: Benchmarks
+        env:
+          TANDEM_BENCH_ARGS: auto
         run: make bench
