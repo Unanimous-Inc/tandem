@@ -127,6 +127,15 @@ typedef struct {
         bool shaped; // every subscript of it in the body is `counter + offset`
     } headers[4];
     int nheaders;
+    // A string whose length the loop cannot change: its code-point count as a
+    // double, loaded once in the preheader so `s.length` in the condition and
+    // the body is a slot read instead of a runtime call. See
+    // hoist_string_lengths.
+    struct {
+        Sym *sym;
+        char *len_d;
+    } strlens[4];
+    int nstrlens;
     // Arrays whose every subscript this loop proved in range outside the body,
     // so the body reads them unchecked. See loop_guard.
     Sym *unchecked[4];
@@ -530,6 +539,7 @@ static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
 // Defined with the index analysis below; the loop emitter needs it.
 static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop);
 static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var);
+static void hoist_string_lengths(IRGen *g, FnEmitter *f, Node *loop);
 static bool array_unchecked(FnEmitter *f, Sym *sym);
 static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags);
 static void whole_var_push(FnEmitter *f, Node *loop);
@@ -2388,6 +2398,8 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
     char *cond = label(f, "forcond");
     char *body = label(f, "forbody");
     char *step = label(f, "forstep");
+    int strlens_before = f->nstrlens;
+    hoist_string_lengths(g, f, st);
     br(f, cond);
     label_line(f, cond);
     if (st->as.forLoop.cond) {
@@ -2412,6 +2424,7 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
         new_cell(g, f, loop_sym, current);
     }
     if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
+    f->nstrlens = strlens_before;
     br(f, cond);
 }
 
@@ -3155,6 +3168,70 @@ static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var) {
         f->headers[at].hits = uses[i].hits;
         f->headers[at].shaped = uses[i].shaped;
     }
+}
+
+// A closure in the function can rebind the string after the loop starts, and a
+// closure is not tracked through the name it captures, so its presence anywhere
+// in the function refuses the hoist. Conservative on purpose: a function that
+// defines any closure gets the call it had before.
+static bool body_defines_a_closure(Node *body) {
+    if (!body || body->kind != N_BLOCK) return false;
+    for (int i = 0; i < body->as.block.items.len; i++) {
+        Node *st = body->as.block.items.data[i];
+        if (st->kind == N_FN || st->kind == N_FN_DECL || st->kind == N_CLASS_DECL)
+            return true;
+    }
+    return false;
+}
+
+// ---- a string's length, loaded once ---------------------------------------
+//
+// `for (let i = 0; i < s.length; i++)` asks the runtime for the string's
+// code-point count on every pass: `tandem_str_cp_length` is a call, and a
+// million-character walk wrote a million of them. A string is immutable, so the
+// only way that count can move under the loop is the *name* being rebound, a
+// method call on it, or the name being handed to a call that does either --
+// exactly the refusals the array header hoist makes, because it is the same
+// question asked of a value that cannot be written through. Where none of them
+// happens, the count is loaded once in the preheader and the condition reads a
+// slot.
+static void hoist_string_lengths(IRGen *g, FnEmitter *f, Node *loop) {
+    if (!loop || loop->kind != N_FOR || !loop->as.forLoop.cond) return;
+    if (f->nstrlens == (int)(sizeof f->strlens / sizeof f->strlens[0])) return;
+    Node *cond = loop->as.forLoop.cond;
+    if (cond->kind != N_BINARY) return;
+    if (cond->as.binary.op != OP_LT && cond->as.binary.op != OP_LE) return;
+    Node *left = cond->as.binary.left;
+    Node *right = cond->as.binary.right;
+    if (!left || left->kind != N_NAME || !left->as.name.sym) return;
+    if (!right || right->kind != N_MEMBER || right->as.member.lengthOf != 1) return;
+    Node *obj = right->as.member.object;
+    if (!obj || obj->kind != N_NAME || !obj->as.name.sym) return;
+    Sym *str = obj->as.name.sym;
+    // `lengthOf == 1` is the code-point count, which only a string has; the
+    // array's length is lengthOf == 2 and is hoisted with its header.
+    if (str->needsGlobal || str->captured) return;
+    // A string is immutable, so a method call on it cannot change what the name
+    // means -- `s.charCodeAt(i)` is a read. The only way the count moves under
+    // the loop is the name being rebound, so that is what has to be refused:
+    // an assignment or an increment of it (FACT_BAD_VAR with a null array, which
+    // is the question "can this rewrite the value", not "can this write through
+    // it"), and any closure in the function, which can rebind it later.
+    // FACT_BAD_CALL is deliberately ignored: `scan_fact` raises it for every
+    // call that is not a pure Math one, and a call on an immutable string cannot
+    // rebind the name that holds it.
+    unsigned flags = 0;
+    scan_fact(loop->as.forLoop.body, str, NULL, &flags);
+    if (flags & FACT_BAD_VAR) return;
+    if (body_defines_a_closure(f->fn ? f->fn->body : NULL)) return;
+    Val value = read_sym(g, f, str);
+    char *obj_v = box(f, value);
+    declare(g, "tandem_str_cp_length", "double (i64)");
+    char *len_d = tmp(f);
+    emit(f, "%s = call double @tandem_str_cp_length(i64 %s)", len_d, obj_v);
+    int at = f->nstrlens++;
+    f->strlens[at].sym = str;
+    f->strlens[at].len_d = len_d;
 }
 
 // Whether the loop this access is inside proved it in range before the loop
@@ -4203,6 +4280,15 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
     if (e->as.member.optional) emit_chain_check(f, obj);
     switch (e->as.member.memberKind) {
         case MK_LENGTH: {
+            if (e->as.member.lengthOf == 1 && e->as.member.object &&
+                e->as.member.object->kind == N_NAME) {
+                Sym *hoisted = e->as.member.object->as.name.sym;
+                for (int i = f->nstrlens - 1; i >= 0; i--) {
+                    if (f->strlens[i].sym != hoisted) continue;
+                    Val v = {f->strlens[i].len_d, REP_DOUBLE};
+                    return v;
+                }
+            }
             if (e->as.member.lengthOf == 1) {
                 // Strings count code points, not bytes.
                 declare(g, "tandem_str_cp_length", "double (i64)");
