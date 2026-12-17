@@ -1,0 +1,20 @@
+//! ref: 958-array-sort-defaults.js
+// sort's two orders, through Tandem and node: with no comparator it compares
+// the elements as text ("10" sorts before "9"), and with one it takes the
+// comparator's answer. Both sides print the same lines.
+println("lex=" + [10, 9, 1].sort().join(","));
+println("lex2=" + [3, 20, 100].sort().join(","));
+println("asc=" + [3, 1, 2].sort((a, b) => a - b).join(","));
+println("desc=" + [3, 1, 2].sort((a, b) => b - a).join(","));
+println("len=" + ["bb", "a", "ccc"].sort((a, b) => a.length - b.length).join(","));
+println("alpha=" + ["b", "a", "c"].sort().join(""));
+println("case=" + ["B", "a", "C", "b"].sort().join(""));
+println("single=" + [7].sort().join(","));
+const none: number[] = [];
+println("empty=[" + none.sort().join(",") + "]");
+
+// sort answers with the array it sorted, so the push lands in xs.
+const xs = [2, 1];
+const ys = xs.sort();
+ys.push(3);
+println("alias=" + xs.join(","));

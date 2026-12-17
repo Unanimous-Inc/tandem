@@ -31,10 +31,11 @@ Blocks in use:
 | 1000-1009 | `tests/cases`, regex work |
 | 1010-1019 | `tests/cases`, the Array/Object/String parity work |
 | 1020-1049 | `tests/cases`, the feature wave |
-| 1050-1069 | `tests/cases`, the next new thread |
+| 1050-1069 | `tests/cases`, the built-in coverage against the reference |
 | 1070-1079 | `tests/cases`, the Array/Object/String parity work (second block, taken when 1010-1019 filled) |
 | 900-919 | `tests/negative` |
 | 920-947 | `tests/differential` |
+| 958-977 | `tests/differential`, the built-in coverage against node and python |
 | 940-959 | `tests/leaks` |
 
 A new suite takes the next free block above the ones in use and adds its row
