@@ -981,7 +981,9 @@ static bool range_has(const uint32_t (*ranges)[2], int count, uint32_t cp) {
 // whole code point -- a dot under `u`, or a class that carries a property --
 // takes the general one.
 static bool simple_atom(const Match *m, const RNode *n) {
-    if (n->kind == RN_CHAR) return true;
+    // A literal byte advances one byte unless `i` lets it reach a code point
+    // above ASCII, which is two bytes or more.
+    if (n->kind == RN_CHAR) return !m->icase;
     if (n->kind == RN_LIT) return false;
     if (n->kind == RN_ANY) return !m->unicode;
     return n->kind == RN_CLASS && n->nprops == 0;
@@ -1015,6 +1017,19 @@ static uint32_t upper_of(uint32_t cp) {
         else return unicode_upper[mid].fold;
     }
     return cp;
+}
+
+// The code point a case-insensitive comparison sees. Without `u` that is the
+// simple upper case, with one exception JavaScript keeps: a character above
+// ASCII whose upper case falls back into ASCII stays itself, so `/\u017f/i`
+// does not match "s". With `u` it is simple case folding instead, which is the
+// pair `ſ`/`s`, the Kelvin sign and "k", and the Angstrom sign and "å" -- all
+// of which the upper case alone cannot reach.
+static uint32_t canon_cp(uint32_t cp, bool unicode) {
+    if (unicode) return fold_of(cp);
+    uint32_t up = upper_of(cp);
+    if (cp >= 0x80 && up < 0x80) return cp;
+    return up;
 }
 
 // Does a member of these ranges equal `cp` under `i`? A literal under `i` folds
@@ -1110,15 +1125,30 @@ static bool class_match_at(const Match *m, RNode *n, size_t pos, int *nbytes) {
     return n->neg ? !hit : hit;
 }
 
+// Does the literal code point `lit` match the subject at `pos`, and how many
+// bytes does that consume? A literal below ASCII compares by byte; above it, and
+// for a subject above ASCII, `i` compares through canon_cp -- which is where the
+// Kelvin sign folds onto "k" under `u` and, without `u`, where a device letter
+// whose upper case fell into ASCII is held back. One rule for the matcher and for
+// the repeat's probe, so a repetition counts what a single match would take.
+static bool lit_at(const Match *m, uint32_t lit, size_t pos, int *nbytes) {
+    if (pos >= m->len) return false;
+    uint32_t cp = 0;
+    int nb = 0;
+    if (!char_at(m, pos, &cp, &nb)) return false;
+    if (cp != lit && !(m->icase && canon_cp(cp, m->unicode) == canon_cp(lit, m->unicode)))
+        return false;
+    *nbytes = nb;
+    return true;
+}
+
 static bool atom_at(Match *m, RNode *n, size_t pos) {
     if (pos >= m->len) return false;
     int c = m->s[pos];
-    if (n->kind == RN_CHAR) return byte_eq(m, n->ch, c);
-    if (n->kind == RN_LIT) {
-        uint32_t cp = 0;
+    if (n->kind == RN_CHAR || n->kind == RN_LIT) {
+        uint32_t lit = n->kind == RN_CHAR ? (uint32_t)(unsigned char)n->ch : n->cp;
         int nb = 0;
-        if (!char_at(m, pos, &cp, &nb)) return false;
-        return cp == n->cp || (m->icase && upper_of(cp) == upper_of(n->cp));
+        return lit_at(m, lit, pos, &nb);
     }
     if (n->kind == RN_ANY) return m->dotall || (c != '\n' && c != '\r');
     int nbytes = 1;
@@ -1263,15 +1293,10 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
             ok = m_seq(m, n, 0, pos, k, out);
             break;
         case RN_CHAR:
-            if (pos < m->len && byte_eq(m, n->ch, m->s[pos]))
-                ok = m_resume(m, k, pos + 1, out);
-            break;
         case RN_LIT: {
-            uint32_t cp = 0;
             int nb = 0;
-            if (!char_at(m, pos, &cp, &nb)) break;
-            if (cp == n->cp || (m->icase && upper_of(cp) == upper_of(n->cp)))
-                ok = m_resume(m, k, pos + (size_t)nb, out);
+            uint32_t lit = n->kind == RN_CHAR ? (uint32_t)(unsigned char)n->ch : n->cp;
+            if (lit_at(m, lit, pos, &nb)) ok = m_resume(m, k, pos + (size_t)nb, out);
             break;
         }
         case RN_ANY: {
