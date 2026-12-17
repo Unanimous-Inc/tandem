@@ -1439,18 +1439,41 @@ static Value ascii_char(unsigned char ch) {
     return char_cache[ch];
 }
 
-Value tandem_str_char(Value s, double index) {
-    Str *str = as_str(s);
-    // An index that is not a whole number inside the string is not a character
-    // of it: reference semantics answer `undefined`, and NaN fails the same test
-    // without needing a case of its own.
-    if (!(index >= 0) || index != floor(index)) return V_UNDEF;
+// The read of a character that is not a single ASCII byte: the byte offset for
+// the index, the UTF-8 length, and a string built for a code point too wide for
+// the interned table. It is out of line so that growing it cannot change how the
+// common read beside it is compiled -- inlined into that read it cost the
+// non-ASCII read three per cent while the ASCII one got faster.
+static __attribute__((noinline)) Value str_char_wide(Str *str, double index) {
     size_t i = cp_to_byte(str, index);
     if (i >= str->len) return V_UNDEF;
     size_t n = utf8_len_at(str->data, str->len, i);
     unsigned char ch = (unsigned char)str->data[i];
     if (n == 1 && ch < 128) return ascii_char(ch);
     return tandem_str_new(str->data + i, n);
+}
+
+Value tandem_str_char(Value s, double index) {
+    Str *str = as_str(s);
+    // An index that is not a whole number inside the string is not a character
+    // of it: reference semantics answer `undefined`, and NaN fails the same test
+    // without needing a case of its own.
+    if (!(index >= 0) || index != floor(index)) return V_UNDEF;
+    // A string with as many code points as bytes has one byte per code point,
+    // so the index is the offset and the byte is the character, which below 128
+    // is already interned. That is the read a loop storing a character in a
+    // variable makes once per character; the wide path asks for the byte
+    // offset, the UTF-8 length and the code point on top.
+    //
+    // Either half of the test answers it: the flag says so for every allocated
+    // ASCII string, and a code-point count equal to the byte length can only
+    // come from a string whose every byte is a code point -- which is also how a
+    // literal, with no capacity word to hold the flag, answers it.
+    if ((str->cap & STR_ASCII) || (str->cplen == str->len)) {
+        if (index >= (double)str->len) return V_UNDEF;
+        return ascii_char((unsigned char)str->data[(size_t)index]);
+    }
+    return str_char_wide(str, index);
 }
 
 // Whether the code point at `i` in `a` equals the code point at `j` in `b`,
