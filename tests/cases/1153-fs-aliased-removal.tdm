@@ -1,0 +1,25 @@
+// unlinkSync, rmdirSync and rmSync remove what their names say.
+//
+// unlinkSync takes a file, rmdirSync an empty directory, and rmSync a tree when
+// it is asked to recurse. After each, existsSync answers false for the path.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-rm-");
+
+fs.writeFileSync(dir + "/f", "x");
+fs.unlinkSync(dir + "/f");
+assert(fs.existsSync(dir + "/f") === false);
+
+fs.mkdirSync(dir + "/empty");
+fs.rmdirSync(dir + "/empty");
+assert(fs.existsSync(dir + "/empty") === false);
+
+fs.mkdirSync(dir + "/tree/sub", { recursive: true });
+fs.writeFileSync(dir + "/tree/sub/f", "deep");
+fs.rmSync(dir + "/tree", { recursive: true });
+assert(fs.existsSync(dir + "/tree") === false);
+
+// ---- force makes a missing path harmless ----
+fs.rmSync(dir + "/never-there", { recursive: true, force: true });
+assert(fs.existsSync(dir + "/never-there") === false);
+
+println("fs aliased removal ok");

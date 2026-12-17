@@ -1,0 +1,10 @@
+const fs = require("fs");
+const dir = fs.mkdtempSync("/tmp/tandem-diff-dir-");
+fs.mkdirSync(dir + "/x/y", { recursive: true });
+console.log("dir=" + fs.statSync(dir + "/x/y").isDirectory());
+console.log("empty=" + fs.readdirSync(dir + "/x/y").length);
+fs.writeFileSync(dir + "/x/y/a", "a");
+fs.writeFileSync(dir + "/x/y/b", "b");
+console.log("names=" + fs.readdirSync(dir + "/x/y").sort().join(","));
+fs.rmSync(dir + "/x", { recursive: true });
+console.log("gone=" + fs.existsSync(dir + "/x"));
