@@ -38,6 +38,27 @@
 
 static __thread jmp_buf *proc_jmp;
 
+// pipe2() is Linux-only; Darwin gets close-on-exec through fcntl. A child
+// started here must not inherit the other children's pipes, so the flag is not
+// optional and is applied by hand.
+static int proc_pipe(int fds[2]) {
+#ifdef __APPLE__
+    if (pipe(fds) != 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) != 0) {
+            int err = errno;
+            close(fds[0]);
+            close(fds[1]);
+            errno = err;
+            return -1;
+        }
+    }
+    return 0;
+#else
+    return pipe2(fds, O_CLOEXEC);
+#endif
+}
+
 static void proc_raise(const char *msg) {
     tandem_throw(tandem_str_new(msg, strlen(msg)));
     if (proc_jmp) longjmp(*proc_jmp, 1);
@@ -322,8 +343,8 @@ static void proc_exec_child(const char *cmd, char **argv, char **envp) {
 static pid_t proc_spawn(const char *cmd, StrVec *argv, const char *cwd,
                         StrVec *envp) {
     int out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1}, status_pipe[2] = {-1, -1};
-    if (pipe2(out_pipe, O_CLOEXEC) != 0 || pipe2(err_pipe, O_CLOEXEC) != 0 ||
-        pipe2(status_pipe, O_CLOEXEC) != 0) {
+    if (proc_pipe(out_pipe) != 0 || proc_pipe(err_pipe) != 0 ||
+        proc_pipe(status_pipe) != 0) {
         int err = errno;
         close_quietly(out_pipe[0]);
         close_quietly(out_pipe[1]);

@@ -25,6 +25,22 @@
 #include <time.h>
 #include <unistd.h>
 
+// pipe2() is Linux-only; Darwin gets the same descriptor flags through
+// fcntl. Returns 0 on success and -1 with errno set, like pipe2().
+static int pool_pipe(int fds[2], int flags) {
+#ifdef __APPLE__
+    (void)flags;
+    if (pipe(fds) != 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+        fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | O_NONBLOCK);
+    }
+    return 0;
+#else
+    return pipe2(fds, flags);
+#endif
+}
+
 #define POOL_QUEUE_LIMIT 64
 #define POOL_MAX_WORKERS 64
 #define POOL_DEFAULT_IDLE_MS 30000
@@ -159,7 +175,7 @@ void tandem_pool_init(void) {
     pool_ncpu = (int)ncpu;
     read_config();
 
-    if (pipe2(wake_fds, O_NONBLOCK | O_CLOEXEC) != 0)
+    if (pool_pipe(wake_fds, O_NONBLOCK | O_CLOEXEC) != 0)
         pool_fatal("cannot create the worker wake pipe");
 
     for (int i = 0; i < TANDEM_POOL_CLASSES; i++) {
@@ -170,7 +186,10 @@ void tandem_pool_init(void) {
         if (pthread_mutex_init(&p->mu, NULL) != 0) pool_fatal("mutex init");
         pthread_condattr_t attr;
         pthread_condattr_init(&attr);
+#ifndef __APPLE__
+        // Darwin condvars time out against the real-time clock only.
         pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+#endif
         if (pthread_cond_init(&p->work_cv, &attr) != 0 ||
             pthread_cond_init(&p->space_cv, &attr) != 0 ||
             pthread_cond_init(&p->done_cv, &attr) != 0)
@@ -248,7 +267,11 @@ static void spawn_locked(Pool *p) {
 }
 
 static void mono_deadline(struct timespec *ts, int ms) {
+#ifdef __APPLE__
+    clock_gettime(CLOCK_REALTIME, ts);
+#else
     clock_gettime(CLOCK_MONOTONIC, ts);
+#endif
     ts->tv_sec += ms / 1000;
     ts->tv_nsec += (long)(ms % 1000) * 1000000L;
     if (ts->tv_nsec >= 1000000000L) {
@@ -259,7 +282,11 @@ static void mono_deadline(struct timespec *ts, int ms) {
 
 static void *worker_main(void *arg) {
     Pool *p = (Pool *)arg;
+#ifdef __APPLE__
+    pthread_setname_np("tandem-worker");
+#else
     pthread_setname_np(pthread_self(), "tandem-worker");
+#endif
     // The stack-overflow guard is per thread: a job that recurses without
     // bound overflows this thread's stack, and without an alternate stack of
     // its own the handler would have nowhere to run.
