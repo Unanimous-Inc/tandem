@@ -1,0 +1,25 @@
+// substring and slice take the same two numbers and mean different things by
+// them: substring swaps a reversed pair and clamps a negative position to zero,
+// slice reads a negative position from the end and answers empty for a reversed
+// pair. Swapping one for the other still compiles and still returns a string,
+// which is why both readings are pinned side by side.
+assert("abcdef".substring(1, 3) === "bc");
+assert("abcdef".substring(3, 1) === "bc");
+assert("abcdef".substring(-2, 2) === "ab");
+assert("abcdef".substring(2) === "cdef");
+assert("abcdef".substring(9, 12) === "");
+
+assert("abcdef".slice(1, 3) === "bc");
+assert("abcdef".slice(3, 1) === "");
+assert("abcdef".slice(-2) === "ef");
+assert("abcdef".slice(1, -1) === "bcde");
+assert("abcdef".slice(-99, 99) === "abcdef");
+
+// substr is the third reading: a start and a length, not a start and an end.
+assert("abcdef".substr(1, 2) === "bc");
+assert("abcdef".substr(-2, 2) === "ef");
+assert("abcdef".substr(0, 0) === "");
+assert("abcdef".substr(1, 99) === "bcdef");
+assert("abcdef".substr(2) === "cdef");
+
+println("substring and slice disagree about argument order ok");
