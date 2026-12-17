@@ -1,0 +1,37 @@
+//! expect: Range error: array index 7 is out of bounds
+// The control for 1039: the same rolling rows, except the fill loop stops one
+// short. `for (let j = 0; j < n; j++)` leaves n slots where the walk over
+// `j <= n` needs n + 1, so the length proof must not apply and the access has to
+// panic exactly as it always did. If this ever stops panicking, the fact has
+// spread past what it proved.
+
+fn distanceRows(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  let prev: number[] = [];
+  let cur: number[] = [];
+  for (let j = 0; j < n; j++) {
+    prev.push(j);
+    cur.push(0);
+  }
+  let best = 0;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      if (prev[j] + 1 < best) {
+        best = prev[j] + 1;
+      }
+      if (cur[j - 1] + 1 < best) {
+        best = cur[j - 1] + 1;
+      }
+      cur[j] = best;
+    }
+    const swap = prev;
+    prev = cur;
+    cur = swap;
+  }
+  return prev[n];
+}
+
+println("distance " + String(distanceRows("kitten", "sitting")));

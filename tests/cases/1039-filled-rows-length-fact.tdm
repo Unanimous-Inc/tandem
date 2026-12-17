@@ -1,0 +1,136 @@
+//! stdout: ^filled-rows ok$
+// The two shapes a length proof has to cover, and the answers have to be the
+// same as a version that keeps the whole matrix.
+//
+// `prev` and `cur` are filled by a counting loop, so they hold n + 1 slots while
+// the loop that walks them compares against `n` -- the bound is a number, not
+// the array's own length, and the arrays are the ones being indexed. The swap at
+// the end of each row reassigns both arrays, which is not a change of length: the
+// proof is carried through the copy so it survives.
+
+// The reference: the full matrix, one array per row. Slow and obviously right.
+fn distanceMatrix(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  const rows: number[][] = [];
+  for (let i = 0; i <= m; i++) {
+    const row: number[] = [];
+    for (let j = 0; j <= n; j++) row.push(0);
+    rows.push(row);
+  }
+  for (let i = 1; i <= m; i++) rows[i][0] = i;
+  for (let j = 1; j <= n; j++) rows[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      let best = rows[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      if (rows[i - 1][j] + 1 < best) best = rows[i - 1][j] + 1;
+      if (rows[i][j - 1] + 1 < best) best = rows[i][j - 1] + 1;
+      rows[i][j] = best;
+    }
+  }
+  return rows[m][n];
+}
+
+// The rolling rows: two arrays filled by a counting loop, walked by a loop whose
+// bound is `n`, and swapped every row.
+fn distanceRows(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  let prev: number[] = [];
+  let cur: number[] = [];
+  for (let j = 0; j <= n; j++) {
+    prev.push(j);
+    cur.push(0);
+  }
+  let best = 0;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      if (prev[j] + 1 < best) {
+        best = prev[j] + 1;
+      }
+      if (cur[j - 1] + 1 < best) {
+        best = cur[j - 1] + 1;
+      }
+      cur[j] = best;
+    }
+    const swap = prev;
+    prev = cur;
+    cur = swap;
+  }
+  return prev[n];
+}
+
+// Three rows kept at once: the middle of the window is read as well, and the
+// shift is two plain copies.
+fn distanceThreeRows(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  let twoBack: number[] = [];
+  let oneBack: number[] = [];
+  let cur: number[] = [];
+  for (let j = 0; j <= n; j++) {
+    twoBack.push(0);
+    oneBack.push(j);
+    cur.push(0);
+  }
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      let best = oneBack[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      if (oneBack[j] + 1 < best) best = oneBack[j] + 1;
+      if (cur[j - 1] + 1 < best) best = cur[j - 1] + 1;
+      cur[j] = best;
+    }
+    const oldest = twoBack;
+    twoBack = oneBack;
+    oneBack = cur;
+    cur = oldest;
+  }
+  return oneBack[n];
+}
+
+const left: string[] = [
+  "kitten",
+  "book",
+  "",
+  "",
+  "abc",
+  "a",
+  "abcde",
+  "intention",
+  "the quick brown fox",
+  "aaaaa",
+];
+const right: string[] = [
+  "sitting",
+  "back",
+  "",
+  "abc",
+  "",
+  "a",
+  "edcba",
+  "execution",
+  "the quiet brown fox",
+  "aaaaa",
+];
+
+for (let k = 0; k < left.length; k++) {
+  const a = left[k];
+  const b = right[k];
+  const want = distanceMatrix(a, b);
+  assert(distanceRows(a, b) === want, "rows " + a + "/" + b + " want " + want);
+  assert(distanceThreeRows(a, b) === want, "three " + a + "/" + b + " want " + want);
+}
+
+assert(distanceRows("kitten", "sitting") === 3, "kitten/sitting");
+assert(distanceRows("book", "back") === 2, "book/back");
+assert(distanceThreeRows("intention", "execution") === 5, "intention/execution");
+
+// A distance of zero and a distance of the whole length are the two ends the
+// rolling rows get wrong when the row they return is the wrong one.
+assert(distanceRows("abcdefgh", "abcdefgh") === 0, "identical");
+assert(distanceRows("abcdefgh", "12345678") === 8, "nothing in common");
+
+println("filled-rows ok");
