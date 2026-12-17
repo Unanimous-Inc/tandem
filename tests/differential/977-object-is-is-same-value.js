@@ -1,0 +1,13 @@
+console.log("nan=" + String(Object.is(0 / 0, 0 / 0)));
+console.log("zero=" + String(Object.is(0, -0)));
+console.log("same=" + String(Object.is(1, 1)));
+console.log("int=" + String(Object.is(1, 1.0)));
+console.log("str=" + String(Object.is("a", "a")));
+console.log("strdiff=" + String(Object.is("a", "b")));
+console.log("null=" + String(Object.is(null, null)));
+console.log("undef=" + String(Object.is(undefined, undefined)));
+console.log("mixed=" + String(Object.is(null, undefined)));
+console.log("bool=" + String(Object.is(true, true)));
+console.log("boolnum=" + String(Object.is(true, 1)));
+console.log("inf=" + String(Object.is(1 / 0, 1 / 0)));
+console.log("neginf=" + String(Object.is(1 / 0, -1 / 0)));
