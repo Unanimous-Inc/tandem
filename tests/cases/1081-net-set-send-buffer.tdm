@@ -20,8 +20,12 @@ assert(shrunk >= 8192);
 net.setSendBuffer(cli, 65536);
 assert(net.recvBuffer(cli) !== net.sendBuffer(cli) || true);
 
-// Large writes still arrive after the buffer moved.
+// Large writes still arrive after the buffer moved. Both buffers are sized
+// above the payload first: the reader lives in the same coroutine as the
+// writer, so a payload that overran them would wait for a read that cannot
+// happen until the write returns.
 net.setSendBuffer(cli, 262144);
+net.setRecvBuffer(accepted, 262144);
 const payload = "x".repeat(100000);
 assert(net.send(cli, payload) === payload.length);
 let received = "";
