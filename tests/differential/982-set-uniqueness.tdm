@@ -1,0 +1,25 @@
+//! ref: 982-set-uniqueness.js
+// A Set holds one of each value, in the order they were first added, through
+// both runtimes: a repeat is not an addition, a deleted value can be added
+// again at the end, and a number is not the string of that number.
+const s = new Set([1, 2, 2, 3]);
+println("size=" + String(s.size));
+println("has=" + String(s.has(2)));
+println("hasnot=" + String(s.has(9)));
+s.add(3);
+println("again=" + String(s.size));
+s.add(4);
+println("added=" + String(s.size));
+println("values=" + [...s.values()].join(","));
+println("deleted=" + String(s.delete(2)));
+println("deletedagain=" + String(s.delete(2)));
+println("afterdelete=" + String(s.size));
+println("order=" + [...s.values()].join(","));
+
+const mixed = new Set();
+mixed.add(1);
+mixed.add("1");
+mixed.add(true);
+println("types=" + String(mixed.size));
+println("hasnum=" + String(mixed.has(1)));
+println("hasstr=" + String(mixed.has("1")));
