@@ -726,6 +726,7 @@ static const MethodInfo NET_METHODS[] = {
     {"udpRecvBytes", M_NET_UDP_RECV_BYTES, FAM_HOST, ret_object, false},
     {"noDelay", M_NET_NO_DELAY, FAM_HOST, ret_boolean, false},
     {"setNoDelay", M_NET_SET_NO_DELAY, FAM_HOST, ret_undefined, false},
+    {"keepAlive", M_NET_KEEP_ALIVE, FAM_HOST, ret_boolean, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

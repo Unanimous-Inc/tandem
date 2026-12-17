@@ -4976,6 +4976,11 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                            "net.setNoDelay");
             return V_UNDEF;
         }
+        case M_NET_KEEP_ALIVE: {
+            int on = socket_int((int)num_arg(a0, -1), SOL_SOCKET, SO_KEEPALIVE,
+                                "net.keepAlive");
+            return on ? V_TRUE : V_FALSE;
+        }
         case M_NET_NO_DELAY: {
             int on = socket_int((int)num_arg(a0, -1), IPPROTO_TCP, TCP_NODELAY,
                                 "net.noDelay");
