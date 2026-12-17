@@ -1,0 +1,22 @@
+//! ref: 996-map-nan-key.js
+// NaN as a key in a Map and as a value in a Set, through both runtimes: it is
+// stored, it finds itself, a second NaN is the same key, and delete removes it.
+// This is SameValueZero, the rule includes already answers with.
+const nan = 0 / 0;
+const m = new Map();
+m.set(nan, "a");
+println("set=" + String(m.size));
+println("get=" + String(m.get(nan)));
+println("getnew=" + String(m.get(0 / 0)));
+println("has=" + String(m.has(nan)));
+m.set(0 / 0, "b");
+println("again=" + String(m.size));
+println("over=" + String(m.get(nan)));
+println("deleted=" + String(m.delete(nan)));
+println("afterdelete=" + String(m.size));
+println("hasnot=" + String(m.has(nan)));
+
+const s = new Set([nan, nan, 1]);
+println("set-size=" + String(s.size));
+println("set-has=" + String(s.has(nan)));
+println("includes=" + String([nan].includes(nan)));
