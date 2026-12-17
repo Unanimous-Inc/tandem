@@ -1,0 +1,10 @@
+//! ref: 991-string-replace-against-python.py
+// Replacing text, against python: replaceAll is python's replace (every
+// occurrence), replace is the one-at-a-time form, and an empty needle inserts
+// between every character on both sides.
+println("all=" + "a-b-c".replaceAll("-", "+"));
+println("first=" + "a-b-c".replace("-", "+"));
+println("none=" + "abc".replaceAll("-", "+"));
+println("empty=" + "abc".replaceAll("", "."));
+println("whole=" + "hello".replaceAll("hello", "bye"));
+println("repeat=" + "aa".replaceAll("a", "bb"));
