@@ -1,0 +1,2 @@
+//! expect: this message is never printed
+console.log("the canary compiled and ran, so its expectation cannot match");
