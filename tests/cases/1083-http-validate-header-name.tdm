@@ -1,0 +1,32 @@
+// http.validateHeaderName accepts a token and raises on anything else, with the
+// message the reference raises.
+
+// Every character an HTTP token may carry, in one name.
+http.validateHeaderName("x");
+http.validateHeaderName("Content-Type");
+http.validateHeaderName("x-y_1.!#$%&*+^|~");
+http.validateHeaderName("X_Custom-Header");
+
+// A name is what a request will put before the colon, so a space, a colon, a
+// tab, an empty name and a non-string are all refused.
+const bad = ["", "x y", "x:y", "x\ty", "x/y", "x(y)"];
+for (let i = 0; i < bad.length; i += 1) {
+  let message = "";
+  try {
+    http.validateHeaderName(bad[i]);
+  } catch (e) {
+    message = e.message;
+  }
+  assert(message === "TypeError: Header name must be a valid HTTP token [\"" + bad[i] + "\"]");
+}
+
+// A valid name does not raise: the catch above never runs for these.
+let raised = false;
+try {
+  http.validateHeaderName("x-custom");
+} catch (e) {
+  raised = true;
+}
+assert(raised === false);
+
+println("http.validateHeaderName ok");

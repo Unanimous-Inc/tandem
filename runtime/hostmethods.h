@@ -165,6 +165,7 @@
     X(M_HTTP_DELETE, 142) \
     X(M_HTTP_HEAD, 143) \
     X(M_HTTP_STATUS_TEXT, 144) \
+    X(M_HTTP_VALIDATE_HEADER_NAME, 145) \
     /* host: ws 148..155 */ \
     X(M_WS_CONNECT, 148) \
     X(M_WS_ACCEPT, 149) \
