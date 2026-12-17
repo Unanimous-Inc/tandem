@@ -79,6 +79,7 @@ typedef struct {
     int n;
     int labelCount;
     int scratchCount;
+    Ty *arrayHint; // the declared type of the array literal being built
     bool terminated;
     char *current; // label of the block being emitted, for phi nodes
     char *entryBlock;
@@ -2161,7 +2162,10 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             Sym *sym = st->as.decl.sym;
             declare_storage(g, f, sym);
             if (st->as.decl.init) {
+                Ty *hintBefore = f->arrayHint;
+                f->arrayHint = sym->ty;
                 Val value = emit_expr(g, f, st->as.decl.init);
+                f->arrayHint = hintBefore;
                 // Captured variables keep the cell created up front, so
                 // closures that captured it before this point see the
                 // initialised value.
@@ -2844,16 +2848,46 @@ static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
     return boxed;
 }
 
+// An array the compiler can prove holds numbers only. Its payload is flagged so
+// the collector skips it, and every write site that cannot prove the same
+// clears the flag -- see the enumeration in the commit that added this.
+static bool numbers_array(Ty *t) {
+    return t && t->k == TY_ARRAY && t->elem && t->elem->k == TY_NUMBER;
+}
+
+// Whether a store through this receiver could land in a payload the compiler
+// flagged as numbers. It can only if the element type could be `number`: a
+// `string[]` or an object array was never flagged and never will be, so the
+// store needs no clearing. Anything the checker could not pin down -- `any`, a
+// union that includes number, a type parameter, a type we do not know -- is
+// cleared, because a missed clear is a use-after-free and an extra clear is one
+// store.
+static bool array_may_be_numbers(Ty *t) {
+    if (!t || t->k != TY_ARRAY || !t->elem) return true;
+    Ty *elem = t->elem;
+    if (elem->k == TY_NUMBER) return false;
+    if (elem->k == TY_UNKNOWN || elem->k == TY_PARAM) return true;
+    if (elem->k == TY_UNION) {
+        for (int i = 0; i < elem->noptions; i++)
+            if (elem->options[i] && elem->options[i]->k == TY_NUMBER) return true;
+        return false;
+    }
+    return false;
+}
+
 static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     NodeVec *elements = &e->as.block.items;
-    declare(g, "tandem_array_new", "i64 (i64)");
+    bool numbers = numbers_array(e->t) || numbers_array(f->arrayHint);
+    declare(g, numbers ? "tandem_array_new_numbers" : "tandem_array_new",
+            "i64 (i64)");
     bool has_spread = false;
     for (int i = 0; i < elements->len; i++) {
         if (elements->data[i]->kind == N_SPREAD) has_spread = true;
     }
     char *arr = tmp(f);
     int cap = elements->len > 4 ? elements->len : 4;
-    emit(f, "%s = call i64 @tandem_array_new(i64 %d)", arr, cap);
+    emit(f, "%s = call i64 @%s(i64 %d)", arr,
+         numbers ? "tandem_array_new_numbers" : "tandem_array_new", cap);
 
     if (has_spread) {
         declare(g, "tandem_array_push", "void (i64, i64)");
@@ -3220,6 +3254,13 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             Val pushed = emit_expr(g, f, args->data[0]);
             char *value = box(f, pushed);
             char *arr = as_ptr(f, recv);
+            // The value this store will write is not provably a number unless
+            // the array's own element type says so, and a payload flagged as
+            // numbers must not receive a pointer: clear the flag first.
+            if (array_may_be_numbers(callee->as.member.object->t)) {
+                declare(g, "tandem_array_forget_numbers", "void (i64)");
+                emit(f, "call void @tandem_array_forget_numbers(i64 %s)", recv);
+            }
             char *len_slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr,
                  OFF_ARR_LEN);

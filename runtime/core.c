@@ -60,6 +60,11 @@ typedef struct Block {
 // collector reads past its words.
 #define BLOCK_KIND_BYTES 0
 #define BLOCK_KIND_CORO 1
+// A Value buffer whose every element is a number. A number is never a pointer,
+// so the collector does not scan such a payload at all -- see drain_marks. The
+// flag lives on the data block, which is the block the marker walks, and it is
+// cleared by every write that can put something else there.
+#define BLOCK_KIND_NUMBERS 2
 
 typedef struct FreeBlock {
     struct FreeBlock *next;
@@ -335,6 +340,9 @@ static void drain_marks(void) {
             if (c->stack)
                 scan_stack_range((char *)c->sp, (char *)c->stack + c->stack_size);
         }
+        // A payload of numbers holds no pointer, so there is nothing here to
+        // mark and the walk of it is the whole cost.
+        if (b->kind == BLOCK_KIND_NUMBERS) continue;
         // Four words an iteration: the reject is four instructions, so the
         // loop's own bookkeeping is most of what an all-numbers block costs.
         // Eight is slower (a stack array the compiler does not unroll), and
@@ -1717,6 +1725,20 @@ size_t tandem_grapheme_next(const char *s, size_t len, size_t at) {
 
 // ---- arrays -------------------------------------------------------------
 
+// The header of the block a payload pointer came from. Every payload in this
+// runtime is allocated with its header immediately before it, so this is the
+// same arithmetic tandem_alloc_extend_tail uses and needs no lookup.
+static Block *block_before(void *payload) {
+    return (Block *)((char *)payload - sizeof(Block));
+}
+
+// A write that can put a pointer into an array's payload. Called by every write
+// path that stores a caller's Value; V_UNDEF and numbers are safe, because
+// neither can be a pointer.
+static void array_payload_write(Arr *a, Value v) {
+    if (!is_num(v) && v != V_UNDEF) block_before(a->data)->kind = BLOCK_KIND_BYTES;
+}
+
 Value tandem_array_new(size_t cap) {
     if (cap < 4) cap = 4;
     Arr *a = (Arr *)tandem_alloc(sizeof(Arr));
@@ -1726,6 +1748,29 @@ Value tandem_array_new(size_t cap) {
     a->cap = (uint32_t)cap;
     a->data = (Value *)tandem_alloc(cap * sizeof(Value));
     return ptr_value(a);
+}
+
+// The same array for an array the compiler proved holds numbers: its payload is
+// flagged so the collector can skip it.
+Value tandem_array_new_numbers(size_t cap) {
+    Value v = tandem_array_new(cap);
+    Arr *a = as_arr(v);
+    block_before(a->data)->kind = BLOCK_KIND_NUMBERS;
+    return v;
+}
+
+// A write from another translation unit: the array may be one the compiler
+// flagged as numbers, and the value may be anything.
+void tandem_array_note_write(Value arr, Value v) {
+    array_payload_write(as_arr(arr), v);
+}
+
+// A write the compiler could not prove is a number -- through a variable whose
+// static element type is wider than `number`. Clearing is one store; the array
+// is then scanned like any other.
+void tandem_array_forget_numbers(Value arr) {
+    Arr *a = as_arr(arr);
+    block_before(a->data)->kind = BLOCK_KIND_BYTES;
 }
 
 static void array_reserve(Arr *a, size_t want) {
@@ -1742,8 +1787,10 @@ static void array_reserve(Arr *a, size_t want) {
         a->cap = (uint32_t)cap;
         return;
     }
+    uint32_t kind = block_before(a->data)->kind;
     Value *data = (Value *)tandem_alloc(cap * sizeof(Value));
     memcpy(data, a->data, (size_t)a->len * sizeof(Value));
+    block_before(data)->kind = kind;
     a->data = data;
     a->cap = (uint32_t)cap;
 }
@@ -1757,6 +1804,7 @@ void tandem_array_reserve(Value arr, size_t want) {
 void tandem_array_push(Value arr, Value v) {
     Arr *a = as_arr(arr);
     array_reserve(a, (size_t)a->len + 1);
+    array_payload_write(a, v);
     a->data[a->len++] = v;
 }
 
@@ -1784,6 +1832,7 @@ int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
         // +0.0 is an all-zero word, so a row of zeroes is a memset.
         memset(a->data + start, 0, n * sizeof(Value));
     } else {
+        array_payload_write(a, v);
         for (size_t i = 0; i < n; i++) a->data[start + i] = v;
     }
     a->len = (uint32_t)(start + n);
@@ -1845,6 +1894,7 @@ void tandem_array_set(Value arr, double index, Value v) {
     size_t i = (size_t)index;
     array_reserve(a, i + 1);
     for (size_t k = a->len; k < i; k++) a->data[k] = V_UNDEF;
+    array_payload_write(a, v);
     a->data[i] = v;
     if (i >= a->len) a->len = (uint32_t)(i + 1);
 }

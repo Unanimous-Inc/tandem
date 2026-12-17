@@ -2017,6 +2017,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             long start = argc >= 2 ? clamp_index(arg_number(a1, 0), len) : 0;
             long end =
                 argc >= 3 ? clamp_index(arg_number(a2, (double)len), len) : len;
+            tandem_array_note_write(self, a0);
             for (long i = start; i < end; i++) arr->data[i] = a0;
             return self;
         }
@@ -2069,6 +2070,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (ins != del)
                 memmove(arr->data + start + ins, arr->data + start + del,
                         (size_t)tail * sizeof(Value));
+            for (long i = 0; i < ins; i++) tandem_array_note_write(self, a[i + 2]);
             for (long i = 0; i < ins; i++) arr->data[start + i] = a[i + 2];
             arr->len = (uint32_t)newlen;
             return removed;

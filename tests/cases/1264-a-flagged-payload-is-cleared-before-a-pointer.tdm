@@ -1,0 +1,63 @@
+//! stdout: ^a flagged payload is cleared before it can hold a pointer$
+//
+// An array the compiler proves holds numbers has its payload flagged, and the
+// collector does not scan it. Every write that can put something else there has
+// to clear the flag first, or the collector will not see the pointer and the
+// next collection frees what it points at.
+//
+// So every string here is reachable **only** through the array: built by a
+// function, pushed straight in, and never held in a local. A local would root it
+// and the case would pass with the flag-clearing removed.
+fn label(n: number): string {
+  return "pointer " + n;
+}
+
+// Allocates over whatever the collector freed, so a dangling element is a wrong
+// answer rather than a lucky block.
+// The push happens inside a call, so no local and no argument slot of the
+// caller holds the string afterwards: after the churn below, the array is the
+// only thing that can keep it alive.
+fn append(arr: any, n: number): void {
+  arr.push(label(n));
+}
+
+fn churn(n: number): number {
+  const keep: string[] = [];
+  for (let i = 0; i < n; i++) {
+    keep.push(label(i));
+  }
+  return keep.length;
+}
+
+const nums: number[] = [];
+for (let i = 0; i < 64; i++) {
+  nums.push(i);
+}
+const wide = nums as any;
+// Growing first, so the element lands in a buffer the array did not start with:
+// the flag has to survive the copy that growth does.
+append(wide, 1);
+churn(2048);
+memory.collect();
+churn(2048);
+assert(wide[64] === "pointer 1", "a pushed pointer survives a flagged payload");
+assert(wide[0] === 0 && wide[63] === 63, "the numbers beside it are unchanged");
+
+// The indexed write, through the same wider type.
+wide[63] = label(2);
+churn(2048);
+memory.collect();
+churn(2048);
+assert(wide[63] === "pointer 2", "an indexed write into a flagged payload");
+
+// And the appends a counted loop reserves room for, where the store has no call
+// around it at all.
+const alias = nums as any;
+append(alias, 3);
+churn(2048);
+memory.collect();
+churn(2048);
+assert(alias[65] === "pointer 3", "an append after a reservation");
+assert(alias[1] === 1 && alias[64] === "pointer 1", "and its neighbours");
+
+println("a flagged payload is cleared before it can hold a pointer");
