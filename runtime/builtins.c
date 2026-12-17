@@ -1090,6 +1090,8 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return from_double(cp_of_byte(s, (size_t)best));
         }
         case M_STR_TOSTRING:
+        case M_STR_TOLOCALESTRING:
+            // With no locale argument the reference answers the string itself.
             return self;
         case M_STR_LOCALECOMPARE: {
             // Without ICU the order is code points, with the two adjustments the
@@ -1928,6 +1930,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                     return from_double((double)i);
             return from_double(-1);
         }
+        case M_ARR_TOLOCALESTRING:
         case M_ARR_TOSTRING: {
             // Array.prototype.toString is the join: an empty array is the empty
             // string, and a nullish element is an empty field.

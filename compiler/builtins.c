@@ -232,6 +232,7 @@ static const MethodInfo STR_METHODS[] = {
     {"trimStart", M_STR_TRIMSTART, FAM_STR, ret_string, false},
     {"trimEnd", M_STR_TRIMEND, FAM_STR, ret_string, false},
     {"lastIndexOf", M_STR_LASTINDEXOF, FAM_STR, ret_number, false},
+    {"toLocaleString", M_STR_TOLOCALESTRING, FAM_STR, ret_string, false},
     {"toString", M_STR_TOSTRING, FAM_STR, ret_string, false},
     {"localeCompare", M_STR_LOCALECOMPARE, FAM_STR, ret_number, false},
     {"replaceAll", M_STR_REPLACEALL, FAM_STR, ret_string, false},
@@ -284,6 +285,10 @@ static const MethodInfo ARR_METHODS[] = {
     {"reduceRight", M_ARR_REDUCERIGHT, FAM_ARR, ret_unknown, true},
     {"lastIndexOf", M_ARR_LASTINDEXOF, FAM_ARR, ret_number, false},
     {"toString", M_ARR_TOSTRING, FAM_ARR, ret_string, false},
+    // With no locale argument -- the only call this runtime can honour -- these
+    // are toString: the reference's default defers to each element's own
+    // toLocaleString, which is toString.
+    {"toLocaleString", M_ARR_TOLOCALESTRING, FAM_ARR, ret_string, false},
     {"toReversed", M_ARR_TOREVERSED, FAM_ARR, ret_elem, false},
     {"toSorted", M_ARR_TOSORTED, FAM_ARR, ret_elem, true},
     // toSpliced and with are typed by the element, as fill is: the value they

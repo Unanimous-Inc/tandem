@@ -3,3 +3,5 @@ bin/
 *.d
 *.ll
 benchmarks/results/
+compiler/version.h
+runtime/version.h

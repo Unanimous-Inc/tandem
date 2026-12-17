@@ -928,6 +928,40 @@ TDM
 
 fi
 
+# ------------------------------------------------------------------- version
+#
+# `VERSION` is the one version string in the tree, and the two places a person
+# reads it -- `tandem --version` and `os.versions.tandem` -- come from headers
+# the Makefile generates out of it. This fails when any of them disagrees, which
+# is the only way the number can drift from the tag a release is cut on.
+
+if wanted version; then
+    declared=$(tr -d '[:space:]' <"$root/VERSION" 2>/dev/null || true)
+    if ! printf '%s' "$declared" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+        bad version-file "VERSION holds [$declared], which is not a plain X.Y.Z"
+    else
+        ok version-file
+    fi
+
+    if out=$("$tandem" --version 2>&1); then rc=0; else rc=$?; fi
+    if [ "$rc" != 0 ]; then
+        bad version-flag "tandem --version exited $rc: $(printf '%s' "$out" | tr '\n' ' ')"
+    elif [ "$out" != "tandem $declared" ]; then
+        bad version-flag "tandem --version printed [$out]; VERSION holds [$declared]"
+    else
+        ok version-flag
+    fi
+
+    # A bare `tandem` still prints its usage, and answers 0: `--version` is
+    # settled before the argument parser and adds nothing to that text.
+    if out=$("$tandem" 2>&1) && [ "$(printf '%s' "$out" | head -1)" = \
+            'Usage: tandem <command> [options] <file.tdm>' ]; then
+        ok version-usage
+    else
+        bad version-usage "bare tandem did not print its usage: $(printf '%s' "$out" | head -1)"
+    fi
+fi
+
 # ---------------------------------------------------------------------- ids
 #
 # The host and method ids, and the host tags: no two names may share a number,

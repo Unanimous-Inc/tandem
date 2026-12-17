@@ -1,0 +1,50 @@
+// toLocaleString with no locale argument: the reference's default defers to each
+// element's own toLocaleString, which is toString, so the answer is join(",").
+// A locale argument is out of scope until this runtime has ICU, and the case
+// name says what is being pinned. Expected values are node's, compared by
+// 956-tolocalestring.
+
+const nums = [1, 2, 3];
+assert(nums.toLocaleString() === "1,2,3");
+assert(nums.toLocaleString() === nums.join(","));
+assert(nums.toLocaleString() === nums.toString());
+
+// ---- nullish elements are empty fields, as in join ----
+const holes: unknown[] = [1, null, undefined, 4];
+assert(holes.toLocaleString() === "1,,,4");
+assert(holes.toLocaleString() === holes.join(","));
+
+// ---- nested arrays stringify through their own toString ----
+const nested: unknown[] = [[1, 2], [3]];
+assert(nested.toLocaleString() === "1,2,3");
+assert(nested.toLocaleString() === nested.toString());
+
+// ---- an empty array is the empty string ----
+const empty: number[] = [];
+assert(empty.toLocaleString() === "");
+
+// ---- a string's toLocaleString is the string itself ----
+const s = "abc";
+assert(s.toLocaleString() === "abc");
+assert(("x" + "y").toLocaleString() === "xy");
+assert("".toLocaleString() === "");
+
+// ---- a number that the reference would group is NOT grouped here ----
+// This is the one place the no-argument answer parts company with node: its
+// default locale inserts thousands separators, so `[1000].toLocaleString()` is
+// "1,000" there and "1000" here. Asserted rather than hidden: closing it means
+// ICU or a locale-independent formatter, which is a decision, not a patch.
+assert([1000].toLocaleString() === "1000");
+assert([1000].toLocaleString() !== "1,000");
+assert([1234.5].toLocaleString() === "1234.5");
+
+// ---- the receiver is not modified ----
+const copy = [3, 1, 2];
+assert(copy.toLocaleString() === "3,1,2");
+assert(copy.join(",") === "3,1,2");
+assert(copy.length === 3);
+
+println([1, 2, 3].toLocaleString());
+println([1, null, 4].toLocaleString());
+println("[" + ([] as number[]).toLocaleString() + "]");
+println("abc".toLocaleString());
