@@ -1,0 +1,18 @@
+//! ref: 994-integer-arithmetic-against-python.py
+// Whole-number arithmetic and comparison against python. The one rule this
+// program stays away from is the remainder of a negative number, where the two
+// languages genuinely differ (JavaScript keeps the dividend's sign, python the
+// divisor's), so a negative value is only ever added and multiplied here.
+println("add=" + String(7 + 5));
+println("sub=" + String(7 - 5));
+println("mul=" + String(7 * 5));
+println("order=" + String(2 + 3 * 4));
+println("parens=" + String((2 + 3) * 4));
+println("negative=" + String(0 - 7 + 5));
+println("floor=" + String(Math.floor(7 / 2)));
+println("big=" + String(1000000 * 1000000));
+println("cmp=" + String(7 > 5));
+println("cmpeq=" + String(5 > 5));
+println("min=" + String(Math.min(4, 9)));
+println("max=" + String(Math.max(4, 9)));
+println("abs=" + String(Math.abs(0 - 4)));
