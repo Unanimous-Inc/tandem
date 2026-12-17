@@ -4878,6 +4878,20 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return address_family(str_arg(a0)) == 4 ? V_TRUE : V_FALSE;
         case M_NET_ISIPV6:
             return address_family(str_arg(a0)) == 6 ? V_TRUE : V_FALSE;
+        case M_NET_SOCKET_TYPE: {
+            int type = socket_option((int)num_arg(a0, -1), SOL_SOCKET, SO_TYPE, 0,
+                                     "net.socketType");
+            const char *name = "other";
+            if (type == SOCK_STREAM) name = "stream";
+            else if (type == SOCK_DGRAM) name = "dgram";
+#ifdef SOCK_SEQPACKET
+            else if (type == SOCK_SEQPACKET) name = "seqpacket";
+#endif
+#ifdef SOCK_RAW
+            else if (type == SOCK_RAW) name = "raw";
+#endif
+            return tandem_str_new(name, strlen(name));
+        }
         case M_NET_IS_CONNECTED: {
             // getpeername answers only for a socket that has a peer, which is
             // exactly the question: a listener has none and answers false.
