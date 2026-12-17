@@ -1,0 +1,22 @@
+// A Set files its keys under the same rule a Map does, so a NaN added twice is
+// one value and is found by has and removed by delete. A Set that compared its
+// values with === answered size 1 and has(NaN) false for the same element.
+const nan = 0 / 0;
+const s = new Set();
+s.add(nan);
+s.add(nan);
+s.add(0 / 0);
+assert(s.size === 1);
+assert(s.has(nan) === true);
+assert(s.has(0 / 0) === true);
+
+// The constructor takes the same path, so the duplicate is dropped there too.
+const built = new Set([nan, nan, 1]);
+assert(built.size === 2);
+
+assert(s.delete(nan) === true);
+assert(s.size === 0);
+assert(s.has(nan) === false);
+assert(s.delete(nan) === false);
+
+println("a set holds one NaN ok");
