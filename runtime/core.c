@@ -2201,6 +2201,7 @@ static const MethodName str_methods[] = {
     {"padStart", M_STR_PADSTART}, {"padEnd", M_STR_PADEND},
     {"trimStart", M_STR_TRIMSTART}, {"trimEnd", M_STR_TRIMEND},
     {"lastIndexOf", M_STR_LASTINDEXOF}, {"toString", M_STR_TOSTRING},
+    {"toLocaleString", M_STR_TOLOCALESTRING},
     {"replaceAll", M_STR_REPLACEALL},
     {"match", M_STR_MATCH}, {"matchAll", M_STR_MATCH_ALL},
     {"byteLength", M_STR_BYTELENGTH}, {"codePoints", M_STR_CODEPOINTS},
@@ -2230,6 +2231,7 @@ static const MethodName arr_methods[] = {
     {"splice", M_ARR_SPLICE}, {"copyWithin", M_ARR_COPYWITHIN},
     {"findIndex", M_ARR_FINDINDEX}, {"findLast", M_ARR_FINDLAST},
     {"findLastIndex", M_ARR_FINDLASTINDEX}, {"reduceRight", M_ARR_REDUCERIGHT},
+    {"toLocaleString", M_ARR_TOLOCALESTRING},
     {NULL, 0},
 };
 
