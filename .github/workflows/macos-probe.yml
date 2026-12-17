@@ -3,6 +3,8 @@ name: macOS probe
 # Throwaway: answers one question -- does this tree build and run on macOS at
 # all, and if not, at which step. Deleted before the release workflow lands.
 on:
+  push:
+    branches: ['probe/**']
   workflow_dispatch:
 
 permissions:
