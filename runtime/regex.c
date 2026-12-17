@@ -27,6 +27,7 @@ typedef enum {
     RN_ALT,
     RN_SEQ,
     RN_CHAR,
+    RN_LIT,
     RN_ANY,
     RN_CLASS,
     RN_GROUP,
@@ -57,6 +58,7 @@ struct RNode {
     RProp *props; // RN_CLASS properties, matched by code point
     int nprops;
     int ch;
+    uint32_t cp; // RN_LIT: the literal's code point
     int group; // capture index, or backreference number
     char *name; // named backreference
     const uint32_t (*ranges)[2]; // RN_PROPERTY
@@ -69,6 +71,9 @@ struct RNode {
 
 typedef struct {
     const char *p;
+    const char *src; // the whole pattern, for decoding a literal code point
+    size_t srclen;
+    bool icase;
     int ngroups;
     const char *err;
     char *names[MAX_GROUPS];
@@ -120,6 +125,8 @@ static void parse_error(RParse *rp, const char *msg) {
 
 static bool parse_alt(RParse *rp, RNode **out);
 static bool parse_seq(RParse *rp, RNode **out);
+static uint32_t utf8_decode_at(const unsigned char *s, size_t len, size_t at,
+                               int *nbytes);
 
 static int hexval(int c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -128,8 +135,15 @@ static int hexval(int c) {
     return -1;
 }
 
-// A code point as a sequence of byte literals (strings are UTF-8).
-static RNode *utf8_node(uint32_t cp) {
+// A code point as a sequence of byte literals (strings are UTF-8). Outside a
+// class a multi-byte code point becomes one RN_LIT, so `i` can fold the whole
+// character; inside one the bytes are a byte set, which is what a class is.
+static RNode *utf8_node(uint32_t cp, bool in_class) {
+    if (!in_class && cp >= 0x80) {
+        RNode *n = rnode_new(RN_LIT);
+        n->cp = cp;
+        return n;
+    }
     char buf[4];
     int n;
     if (cp < 0x80) {
@@ -348,7 +362,7 @@ static RNode *parse_escape(RParse *rp, bool in_class, int *lit, bool *is_lit) {
                 parse_error(rp, "invalid code point");
                 return NULL;
             }
-            return utf8_node(cp);
+            return utf8_node(cp, in_class);
         }
         case 'k': {
             if (*rp->p != '<') {
@@ -644,6 +658,17 @@ static RNode *parse_atom(RParse *rp) {
         ch->ch = lit;
         return ch;
     }
+    if (c >= 0x80) {
+        int nb = 0;
+        uint32_t cp = utf8_decode_at((const unsigned char *)rp->src, rp->srclen,
+                                     (size_t)(rp->p - rp->src), &nb);
+        if (nb > 1) {
+            rp->p += nb;
+            RNode *n = rnode_new(RN_LIT);
+            n->cp = cp;
+            return n;
+        }
+    }
     rp->p++;
     RNode *n = rnode_new(RN_CHAR);
     n->ch = c;
@@ -893,6 +918,7 @@ static bool range_has(const uint32_t (*ranges)[2], int count, uint32_t cp) {
 // takes the general one.
 static bool simple_atom(const Match *m, const RNode *n) {
     if (n->kind == RN_CHAR) return true;
+    if (n->kind == RN_LIT) return false;
     if (n->kind == RN_ANY) return !m->unicode;
     return n->kind == RN_CLASS && n->nprops == 0;
 }
@@ -912,6 +938,21 @@ static uint32_t fold_of(uint32_t cp) {
 // Does any member of `cp`'s folding class fall inside the set? JavaScript
 // compares canonicalized code points, so under `i` a `\p{Lu}` set also holds the
 // lowercase members of its letters -- `ï` included, not just ASCII.
+// The character's upper case when that is one code point, or itself. `i` on a
+// literal folds by this, not by case folding: `/k/i` does not match the Kelvin
+// sign and `/ß/i` does not match "ẞ", because their upper case is themselves or
+// two code points. A property folds differently -- see fold_in_range.
+static uint32_t upper_of(uint32_t cp) {
+    int lo = 0, hi = (int)(sizeof unicode_upper / sizeof unicode_upper[0]) - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (cp < unicode_upper[mid].cp) hi = mid - 1;
+        else if (cp > unicode_upper[mid].cp) lo = mid + 1;
+        else return unicode_upper[mid].fold;
+    }
+    return cp;
+}
+
 static bool fold_in_range(const uint32_t (*ranges)[2], int count, uint32_t cp) {
     uint32_t f = fold_of(cp);
     if (range_has(ranges, count, f)) return true;
@@ -983,6 +1024,12 @@ static bool atom_at(Match *m, RNode *n, size_t pos) {
     if (pos >= m->len) return false;
     int c = m->s[pos];
     if (n->kind == RN_CHAR) return byte_eq(m, n->ch, c);
+    if (n->kind == RN_LIT) {
+        uint32_t cp = 0;
+        int nb = 0;
+        if (!char_at(m, pos, &cp, &nb)) return false;
+        return cp == n->cp || (m->icase && upper_of(cp) == upper_of(n->cp));
+    }
     if (n->kind == RN_ANY) return m->dotall || (c != '\n' && c != '\r');
     int nbytes = 1;
     return class_match_at(m, n, pos, &nbytes);
@@ -1129,6 +1176,14 @@ static bool m_match(Match *m, RNode *n, size_t pos, RCont *k, size_t *out) {
             if (pos < m->len && byte_eq(m, n->ch, m->s[pos]))
                 ok = m_resume(m, k, pos + 1, out);
             break;
+        case RN_LIT: {
+            uint32_t cp = 0;
+            int nb = 0;
+            if (!char_at(m, pos, &cp, &nb)) break;
+            if (cp == n->cp || (m->icase && upper_of(cp) == upper_of(n->cp)))
+                ok = m_resume(m, k, pos + (size_t)nb, out);
+            break;
+        }
         case RN_ANY: {
             if (pos >= m->len) break;
             if (!m->unicode) {
@@ -1257,7 +1312,8 @@ static void free_names(RParse *rp) {
 // keeps it on the object, and a search that only needs the tree passes NULL.
 static bool regex_parse(const Regex *re, RNode **root, int *ngroups,
                         Value *names) {
-    RParse rp = {as_str(re->source)->data, 0, NULL, {NULL}, {0}, 0};
+    const char *src = as_str(re->source)->data;
+    RParse rp = {src, src, strlen(src), re->ignore_case, 0, NULL, {NULL}, {0}, 0};
     if (!parse_alt(&rp, root)) {
         rnode_free(*root);
         *root = NULL;

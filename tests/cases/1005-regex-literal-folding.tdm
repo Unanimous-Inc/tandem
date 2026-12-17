@@ -1,0 +1,50 @@
+// A literal character folds as a whole code point under `i`, not as bytes.
+//
+// `byte_eq` folded with tolower/toupper on single bytes, so `/ï/i` compared
+// 0xC3 and 0xAF against "Ï"'s 0xC3 and 0x8F and missed: a name matched with a
+// different case than it was written in silently found nothing. Every expected
+// value here is node's for the same pattern and input.
+//
+// JavaScript canonicalises a character by uppercasing it and, when that yields
+// more than one code point, keeps the character itself -- which is why a
+// literal does not fold the way a property does: `/\p{Ll}/iu` matches the
+// Kelvin sign, but `/k/i` does not, and `/ß/i` does not match "ẞ". Those three
+// rows are pinned below because the tempting fix, reusing the fold tables from
+// case 1003, gets them wrong.
+
+// A literal folds past ASCII in both directions.
+assert(/ï/i.test("Ï"));
+assert(/Ï/i.test("ï"));
+assert(/é/i.test("É"));
+assert(/Ω/i.test("ω"));
+assert(/ω/i.test("Ω"));
+assert(/Ж/i.test("ж"));
+assert(/ünïcode/i.test("ÜNÏCODE"));
+
+// And through every consumer of a match: replace, exec, split, matchAll.
+assert("Ïst".replace(/ï/i, "x") === "xst");
+assert(/ï/i.exec("aÏb").index === 1);
+assert(/(ï)/i.exec("AÏ")[1] === "Ï");
+assert("aÏb".split(/ï/i).length === 2);
+assert([..."aÏb".matchAll(/ï/gi)].length === 1);
+
+// Without `i` nothing folds: the literal is the character itself.
+assert(!/ï/.test("Ï"));
+assert(!/Ï/.test("ï"));
+
+// Uppercase canonicalisation, not case folding. A character whose uppercase is
+// more than one code point stays itself, so it matches neither the folded
+// lowercase nor the upper form.
+assert(!/k/i.test("\u212A"));
+assert(!/\u212A/i.test("k"));
+assert(!/ß/i.test("ẞ"));
+assert(!/q/i.test("Ｑ"));
+assert(!/ß/i.test("SS"));
+
+// A capitalised titlecase letter folds with its uppercase and lowercase forms.
+assert(/ǅ/i.test("Ǆ"));
+
+// ASCII and digits are unchanged.
+assert(/1/i.test("1"));
+assert(/k/i.test("K"));
+assert(!/[a-z]/i.test("À"));

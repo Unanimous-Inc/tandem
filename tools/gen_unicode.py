@@ -142,6 +142,23 @@ def fold_pairs(path):
     return pairs
 
 
+def upper_pairs():
+    """[(cp, upper)] for the characters whose uppercase is one other code point.
+
+    JavaScript canonicalises a character under `i` by uppercasing it and, when
+    that is more than one code point, keeping the character itself, so a
+    literal does not fold the way a property does: `/k/i` does not match the
+    Kelvin sign, and `/ß/i` does not match "ẞ". That is upper case, not case
+    folding, and unicodedata has no simple-uppercase table of its own.
+    """
+    pairs = []
+    for cp in range(0x110000):
+        u = chr(cp).upper()
+        if len(u) == 1 and ord(u) != cp:
+            pairs.append((cp, ord(u)))
+    return pairs
+
+
 scripts_path = sys.argv[1] if len(sys.argv) > 1 else "Scripts.txt"
 folding_path = sys.argv[2] if len(sys.argv) > 2 else "CaseFolding.txt"
 for path in (scripts_path, folding_path):
@@ -193,6 +210,9 @@ with open(OUT, "w") as f:
     f.write(fold_table("unicode_folds", folds) + "\n\n")
     f.write(fold_table("unicode_folds_by_result",
                        sorted(folds, key=lambda r: (r[1], r[0]))) + "\n\n")
+
+    # Upper case, which is what a literal folds by under `i`; see upper_pairs.
+    f.write(fold_table("unicode_upper", upper_pairs()) + "\n\n")
 
     f.write("typedef struct {\n")
     f.write("    const char *name;\n")
