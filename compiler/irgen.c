@@ -2256,9 +2256,12 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             int wholes_before = f->nwholes;
             int unchecked_before = f->nunchecked;
             hoist_array_headers(g, f, st->as.forLoop.body, loop_sym);
-            // The string headers are only valid inside this loop: a nested
-            // loop's preheader is not executed on both arms of this loop's
-            // guard, so what it hoists must be popped with the loop.
+            // What a loop hoists is only defined on the arm that runs it: the
+            // other side of an `if`, or the slow arm of this loop's own guard,
+            // never executes those loads. A later loop that looked one up by
+            // name would reference a value its block does not dominate, so the
+            // list is popped where the loop ends and the lookup can only ever
+            // see a header emitted in a block that dominates it.
             int strheads_before = f->nstrheads;
             hoist_string_headers(g, f, st);
             whole_var_push(f, st);
