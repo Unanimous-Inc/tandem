@@ -38,6 +38,16 @@ assert([1000].toLocaleString() === "1000");
 assert([1000].toLocaleString() !== "1,000");
 assert([1234.5].toLocaleString() === "1234.5");
 
+// ---- a run-time-typed receiver finds the method by id ----
+// A receiver whose type the compiler knows calls the family function directly.
+// A `number | string` receiver reads the method off the value instead and
+// dispatches by method id through tandem_method_call, which routes on
+// method_is_str in runtime/tandem.h: an id missing from that list compiles and
+// then fails at run time with "unknown method". 915 was missing until it was
+// named there, so this line is the check that it stays named.
+let union: number | string = "abc";
+assert(union.toLocaleString() === "abc");
+
 // ---- the receiver is not modified ----
 const copy = [3, 1, 2];
 assert(copy.toLocaleString() === "3,1,2");
