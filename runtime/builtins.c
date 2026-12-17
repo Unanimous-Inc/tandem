@@ -4123,7 +4123,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_mem_stats();
 
         default:
-            if (id >= M_NET_MIN && id <= M_NET_MAX)
+            if ((id >= M_NET_MIN && id <= M_NET_MAX) ||
+                (id >= M_NET2_MIN && id <= M_NET2_MAX))
                 return tandem_net_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_DNS_MIN && id <= M_DNS_MAX)
                 return tandem_dns_method(id, argc, a0, a1, a2, a3, a4, a5);

@@ -464,7 +464,7 @@ static size_t tcp_send_all(int fd, const char *data, size_t len) {
     return off;
 }
 
-static long tcp_recv(int fd, char *buf, size_t want) {
+static long tcp_recv_named(int fd, char *buf, size_t want, const char *who) {
     for (;;) {
         ssize_t n = recv(fd, buf, want, 0);
         if (n >= 0) return (long)n;
@@ -479,8 +479,12 @@ static long tcp_recv(int fd, char *buf, size_t want) {
         }
         if (errno == EINTR) continue;
         if (dead_connection(errno)) return 0;
-        net_errno("net.recv");
+        net_errno(who);
     }
+}
+
+static long tcp_recv(int fd, char *buf, size_t want) {
+    return tcp_recv_named(fd, buf, want, "net.recv");
 }
 
 // ---- UDP sockets --------------------------------------------------------
@@ -4504,6 +4508,20 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return address_family(str_arg(a0)) == 4 ? V_TRUE : V_FALSE;
         case M_NET_ISIPV6:
             return address_family(str_arg(a0)) == 6 ? V_TRUE : V_FALSE;
+        case M_NET_RECV_BYTES: {
+            int fd = (int)num_arg(a0, -1);
+            double want = num_arg(a1, 65536);
+            if (want < 1) want = 1;
+            if (want > (double)(16 << 20)) want = (double)(16 << 20);
+            char *buf = (char *)malloc((size_t)want);
+            if (!buf) tandem_panic("out of memory", 0, 0);
+            long n = tcp_recv_named(fd, buf, (size_t)want, "net.recvBytes");
+            Value out = tandem_array_new((size_t)n);
+            for (long i = 0; i < n; i++)
+                tandem_array_push(out, from_double((double)(unsigned char)buf[i]));
+            free(buf);
+            return out;
+        }
         default:
             tandem_panic("Type error: unknown net method", 0, 0);
             return V_UNDEF;

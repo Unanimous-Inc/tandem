@@ -155,6 +155,11 @@
     X(M_NET_ISIP, 128) \
     X(M_NET_ISIPV4, 129) \
     X(M_NET_ISIPV6, 130) \
+    /* host: net, second block 1200..1239. The range 108..131 is full and the */ \
+    /* ops below are one family, so they take a block of their own rather */ \
+    /* than a number from another family's. */ \
+    X(M_NET2_MIN, 1200) \
+    X(M_NET_RECV_BYTES, 1200) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
@@ -647,6 +652,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_HOST3_MAX M_MEM_LIVE
 #define M_NET_MIN 108
 #define M_NET_MAX 131
+#define M_NET2_MIN 1200
+#define M_NET2_MAX 1239
 #define M_HTTP_MIN 132
 #define M_HTTP_MAX 147
 #define M_WS_MIN M_WS_CONNECT
@@ -697,6 +704,8 @@ _Static_assert(M_STR2_MIN == M_STR_BYTELENGTH && M_STR2_MAX == M_STR_GRAPHEMES, 
 _Static_assert(M_HOST3_MIN == M_MEM_ALLOC && M_HOST3_MAX == M_MEM_LIVE, "m_host3 must stay 99..107");
 // m_net runs 108..131 with the top of the range reserved for more ids.
 _Static_assert(M_NET_MIN == M_NET_LISTEN, "m_net must start at 108");
+// m_net's second block runs 1200..1239, past the sqlite and stream blocks.
+_Static_assert(M_NET2_MIN == M_NET_RECV_BYTES, "m_net2 must start at 1200");
 // m_http runs 132..147 with the top of the range reserved for more ids.
 _Static_assert(M_HTTP_MIN == M_HTTP_REQUEST, "m_http must start at 132");
 _Static_assert(M_WS_MIN == M_WS_CONNECT && M_WS_MAX == M_WS_IS_OPEN, "m_ws must stay 148..155");
