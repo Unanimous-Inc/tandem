@@ -1,14 +1,16 @@
-// exec answers the number of rows the statement changed.
+// exec answers sqlite3_changes: the rows the most recent write touched.
 //
-// A statement that changes nothing answers zero rather than throwing, and a
-// transaction that is rolled back leaves the table as it was.
+// A write that matches nothing answers zero rather than throwing, a read leaves
+// the last write's count alone, and a transaction that is rolled back leaves
+// the table as it was.
 
 const dir = fs.mkdtemp("/tmp/tandem-host-sql5-");
 const db = sqlite.open(dir + "/db.sqlite");
 assert(sqlite.exec(db, "create table t (n integer)") === 0);
 assert(sqlite.exec(db, "insert into t (n) values (1)") === 1);
 assert(sqlite.exec(db, "insert into t (n) values (2)") === 1);
-assert(sqlite.exec(db, "select * from t") === 0); // a read changes nothing
+assert(sqlite.exec(db, "select * from t") === 1); // a read does not reset the count
+assert(sqlite.exec(db, "update t set n = n + 10 where n = 99") === 0); // nothing matched
 
 // ---- a rollback keeps the earlier rows and drops the later ones ----
 sqlite.exec(db, "begin");
