@@ -1,0 +1,47 @@
+// slice answers with a new array holding the same elements: the array is
+// copied and the elements are shared. A slice that handed back a view would
+// make the first assertion below fail, and one that deep-copied would make the
+// last one fail. The clamp table at the end is the half a printed value cannot
+// pin, because every entry there is an index arithmetically one off.
+const xs = [1, 2, 3];
+const copy = xs.slice();
+copy.push(4);
+assert(xs.length === 3);
+assert(xs.join(",") === "1,2,3");
+assert(copy.join(",") === "1,2,3,4");
+
+const part = xs.slice(0, 2);
+part[0] = 9;
+assert(xs[0] === 1);
+assert(part[0] === 9);
+
+class Box {
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+const box = new Box(1);
+const boxes = [box];
+const shared = boxes.slice();
+shared[0].n = 2;
+assert(box.n === 2);
+assert(boxes[0].n === 2);
+
+// A slice of a one-element array is a different array with the same element.
+const once = [7];
+const again = once.slice();
+again.push(8);
+assert(again.length === 2);
+assert(once.length === 1);
+
+// ---- the clamp table ----
+assert([1, 2, 3, 4].slice(2, 1).length === 0);
+assert([1, 2, 3, 4].slice(-2).join(",") === "3,4");
+assert([1, 2, 3, 4].slice(-99, 99).join(",") === "1,2,3,4");
+assert([1, 2, 3, 4].slice(99).length === 0);
+assert([1, 2, 3, 4].slice(1.9, 3.9).join(",") === "2,3");
+assert([1, 2, 3, 4].slice(NaN, 2).join(",") === "1,2");
+assert([1, 2, 3, 4].slice(undefined, undefined).length === 4);
+
+println("slice copies the array ok");
