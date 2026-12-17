@@ -1,0 +1,16 @@
+// realpathAsync, readlinkAsync and lstatAsync answer the link views.
+//
+// The link resolves to the same real path as its target, readlink answers the
+// text that was stored, and lstat answers for the link itself.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-alk-");
+const target = dir + "/t.txt";
+fs.writeFileSync(target, "shared");
+fs.symlinkSync(target, dir + "/sym");
+
+assert((await fs.readlinkAsync(dir + "/sym")) === target);
+assert((await fs.realpathAsync(dir + "/sym")) === fs.realpathSync(target));
+assert((await fs.lstatAsync(dir + "/sym")).isSymbolicLink === true);
+assert((await fs.lstatAsync(target)).isSymbolicLink === false);
+
+println("fs link async views ok");

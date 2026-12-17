@@ -1,0 +1,9 @@
+//! ref: 1020-fs-async-directories.js
+// Directories through the promise forms, through Tandem and node.
+const dir = fs.mkdtemp("/tmp/tandem-diff-adir-");
+await fs.mkdirAsync(dir + "/x/y", { recursive: true });
+println("dir=" + fs.statSync(dir + "/x/y").isDirectory);
+fs.writeFileSync(dir + "/x/y/a", "a");
+println("names=" + (await fs.readdirAsync(dir + "/x/y")).join(","));
+await fs.rmAsync(dir + "/x", { recursive: true });
+println("gone=" + fs.existsSync(dir + "/x"));
