@@ -1,0 +1,7 @@
+//! ref: 1148-number-toexponential.js
+// toExponential's forms, through Tandem and node.
+println("x1=" + (123.456).toExponential(2));
+println("x2=" + (0.0001234).toExponential(2));
+println("x3=" + (0).toExponential(2));
+println("x4=" + (123.456).toExponential());
+println("x5=" + (-123.456).toExponential(1));

@@ -1,0 +1,8 @@
+//! ref: 1149-number-tostring-radix.js
+// toString's radix, through Tandem and node.
+println("r16=" + (255).toString(16));
+println("r2=" + (5).toString(2));
+println("r36=" + (35).toString(36));
+println("neg=" + (-255).toString(16));
+println("ten=" + (255).toString());
+println("zero=" + (0).toString(2));

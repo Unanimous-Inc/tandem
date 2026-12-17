@@ -1,0 +1,14 @@
+// toString takes a radix between 2 and 36 for a whole number.
+//
+// Digits past nine are lower-case letters, a negative number keeps its sign,
+// and the default radix is ten. Expected values are node's.
+
+assert((255).toString(16) === "ff");
+assert((5).toString(2) === "101");
+assert((35).toString(36) === "z");
+assert((-255).toString(16) === "-ff");
+assert((255).toString() === "255");
+assert((0).toString(2) === "0");
+assert((255).toString(10) === "255");
+
+println("number toString radix ok");
