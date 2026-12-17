@@ -25,10 +25,14 @@
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/mount.h>
+#else
+#include <sys/inotify.h>
 #include <sys/statfs.h>
+#endif
 #include <sys/time.h>
 #include <sys/types.h>
 #include <sys/xattr.h>
@@ -46,6 +50,13 @@
 #endif
 #ifndef O_SYNC
 #define O_SYNC 0
+#endif
+
+#ifdef __APPLE__
+// Darwin spells the stat timestamps *timespec.
+#define st_atim st_atimespec
+#define st_mtim st_mtimespec
+#define st_ctim st_ctimespec
 #endif
 
 #define FS_CLOEXEC O_CLOEXEC
@@ -1882,6 +1893,7 @@ static Value unwatch_file(int argc, Value a0) {
 
 // ---- watching ------------------------------------------------------------
 
+#ifndef __APPLE__
 static int watch_add_tree(int ifd, const char *path, uint32_t mask, int depth) {
     if (depth > FS_MAX_DEPTH) return ELOOP;
     if (inotify_add_watch(ifd, path, mask) < 0 && errno != ENOENT) return errno;
@@ -1904,17 +1916,167 @@ static int watch_add_tree(int ifd, const char *path, uint32_t mask, int depth) {
     closedir(d);
     return err;
 }
+#else
+// Darwin has no inotify. fs.watch() returns a descriptor that fs.watchRead()
+// compares against a snapshot of the directory tree and turns into the same
+// event objects: creates and deletes are "rename", modified files are
+// "change". Nothing is delivered until watchRead() is called, which is how
+// the inotify descriptor is polled anyway.
+enum {
+    FS_IN_MODIFY = 0x2, FS_IN_ATTRIB = 0x4, FS_IN_CLOSE_WRITE = 0x8,
+    FS_IN_MOVED_FROM = 0x40, FS_IN_MOVED_TO = 0x80, FS_IN_CREATE = 0x100,
+    FS_IN_DELETE = 0x200
+};
+
+typedef struct WatchEntry {
+    char *path; // relative to the watched root
+    bool dir;
+    off_t size;
+    time_t mtime_sec;
+    long mtime_nsec;
+} WatchEntry;
+
+typedef struct DarwinWatch {
+    int fd;
+    char *root;
+    bool recursive;
+    WatchEntry *entries;
+    size_t count;
+    struct DarwinWatch *next;
+} DarwinWatch;
+
+static DarwinWatch *darwin_watches = NULL;
+
+static int watch_entry_cmp(const void *a, const void *b) {
+    return strcmp(((const WatchEntry *)a)->path,
+                  ((const WatchEntry *)b)->path);
+}
+
+static void watch_scan_dir(const char *root, const char *rel, bool recursive,
+                           WatchEntry **out, size_t *count, size_t *cap) {
+    char dir_path[FS_PATH_MAX];
+    if (rel[0])
+        snprintf(dir_path, sizeof dir_path, "%s/%s", root, rel);
+    else
+        snprintf(dir_path, sizeof dir_path, "%s", root);
+    DIR *d = opendir(dir_path);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char rel_path[FS_PATH_MAX];
+        int rn = rel[0] ? snprintf(rel_path, sizeof rel_path, "%s/%s", rel, e->d_name)
+                        : snprintf(rel_path, sizeof rel_path, "%s", e->d_name);
+        if (rn < 0 || rn >= (int)sizeof rel_path) continue;
+        char full[FS_PATH_MAX];
+        if (snprintf(full, sizeof full, "%s/%s", root, rel_path) >=
+            (int)sizeof full)
+            continue;
+        struct stat st;
+        if (lstat(full, &st) != 0) continue;
+        if (*count == *cap) {
+            size_t ncap = *cap ? *cap * 2 : 64;
+            WatchEntry *grown = (WatchEntry *)realloc(*out, ncap * sizeof *grown);
+            if (!grown) { closedir(d); return; }
+            *out = grown;
+            *cap = ncap;
+        }
+        WatchEntry *w = &(*out)[(*count)++];
+        w->path = strdup(rel_path);
+        if (!w->path) { closedir(d); return; }
+        w->dir = S_ISDIR(st.st_mode);
+        w->size = st.st_size;
+        w->mtime_sec = st.st_mtime;
+        w->mtime_nsec = st.st_mtimespec.tv_nsec;
+        if (recursive && w->dir) {
+            if (strlen(rel_path) < FS_PATH_MAX - 2)
+                watch_scan_dir(root, rel_path, recursive, out, count, cap);
+        }
+    }
+    closedir(d);
+}
+
+static void watch_snapshot(const char *root, bool recursive, WatchEntry **out,
+                           size_t *count) {
+    size_t cap = 0;
+    *out = NULL;
+    *count = 0;
+    watch_scan_dir(root, "", recursive, out, count, &cap);
+    if (*count > 1) qsort(*out, *count, sizeof **out, watch_entry_cmp);
+}
+
+static void watch_entries_free(WatchEntry *entries, size_t count) {
+    for (size_t i = 0; i < count; i++) free(entries[i].path);
+    free(entries);
+}
+
+static DarwinWatch *watch_find(int fd) {
+    for (DarwinWatch *w = darwin_watches; w; w = w->next)
+        if (w->fd == fd) return w;
+    return NULL;
+}
+
+static void watch_event(Value out, const char *name, const char *type,
+                        double mask) {
+    Value o = tandem_objmap_new();
+    obj_str(o, "eventType", type);
+    obj_str(o, "filename", name);
+    obj_num(o, "mask", mask);
+    obj_num(o, "cookie", 0);
+    tandem_array_push(out, o);
+}
+#endif
 
 // ---- extended attributes -------------------------------------------------
 
+#ifdef __APPLE__
+// Darwin's xattr calls take position and options arguments, and its
+// XATTR_CREATE/XATTR_REPLACE values differ from Linux's 1 and 2.
+static ssize_t fs_getxattr(const char *path, int fd, const char *name,
+                           void *buf, size_t size) {
+    return fd >= 0 ? fgetxattr(fd, name, buf, size, 0, 0)
+                   : getxattr(path, name, buf, size, 0, 0);
+}
+static int fs_setxattr(const char *path, int fd, const char *name,
+                       const void *data, size_t len, int flags) {
+    int dflags = 0;
+    if (flags & 1) dflags |= XATTR_CREATE;
+    if (flags & 2) dflags |= XATTR_REPLACE;
+    return fd >= 0 ? fsetxattr(fd, name, data, len, 0, dflags)
+                   : setxattr(path, name, data, len, 0, dflags);
+}
+static ssize_t fs_listxattr(const char *path, int fd, char *buf, size_t size) {
+    return fd >= 0 ? flistxattr(fd, buf, size, 0)
+                   : listxattr(path, buf, size, 0);
+}
+static int fs_removexattr(const char *path, int fd, const char *name) {
+    return fd >= 0 ? fremovexattr(fd, name, 0) : removexattr(path, name, 0);
+}
+#else
+static ssize_t fs_getxattr(const char *path, int fd, const char *name,
+                           void *buf, size_t size) {
+    return fd >= 0 ? fgetxattr(fd, name, buf, size)
+                   : getxattr(path, name, buf, size);
+}
+static int fs_setxattr(const char *path, int fd, const char *name,
+                       const void *data, size_t len, int flags) {
+    return fd >= 0 ? fsetxattr(fd, name, data, len, flags)
+                   : setxattr(path, name, data, len, flags);
+}
+static ssize_t fs_listxattr(const char *path, int fd, char *buf, size_t size) {
+    return fd >= 0 ? flistxattr(fd, buf, size) : listxattr(path, buf, size);
+}
+static int fs_removexattr(const char *path, int fd, const char *name) {
+    return fd >= 0 ? fremovexattr(fd, name) : removexattr(path, name);
+}
+#endif
+
 static Value xattr_get_value(const char *path, int fd, const char *name) {
-    ssize_t n = fd >= 0 ? fgetxattr(fd, name, NULL, 0)
-                       : getxattr(path, name, NULL, 0);
+    ssize_t n = fs_getxattr(path, fd, name, NULL, 0);
     if (n < 0) fs_fail("getxattr", path, errno);
     char *buf = (char *)malloc(n ? (size_t)n : 1);
     if (!buf) fs_fail("getxattr", path, ENOMEM);
-    ssize_t got = fd >= 0 ? fgetxattr(fd, name, buf, (size_t)n)
-                         : getxattr(path, name, buf, (size_t)n);
+    ssize_t got = fs_getxattr(path, fd, name, buf, (size_t)n);
     if (got < 0) {
         int err = errno;
         free(buf);
@@ -1930,20 +2092,18 @@ static void xattr_set_value(const char *path, int fd, const char *name,
     unsigned char *owned = NULL;
     size_t len = 0;
     const unsigned char *bytes = arg_bytes(data, &owned, &len, "fs.setxattr value");
-    int rc = fd >= 0 ? fsetxattr(fd, name, bytes, len, flags)
-                     : setxattr(path, name, bytes, len, flags);
+    int rc = fs_setxattr(path, fd, name, bytes, len, flags);
     int err = errno;
     free(owned);
     if (rc != 0) fs_fail("setxattr", path, err);
 }
 
 static Value xattr_list_value(const char *path, int fd) {
-    ssize_t n = fd >= 0 ? flistxattr(fd, NULL, 0) : listxattr(path, NULL, 0);
+    ssize_t n = fs_listxattr(path, fd, NULL, 0);
     if (n < 0) fs_fail("listxattr", path, errno);
     char *buf = (char *)malloc(n ? (size_t)n : 1);
     if (!buf) fs_fail("listxattr", path, ENOMEM);
-    ssize_t got = fd >= 0 ? flistxattr(fd, buf, (size_t)n)
-                         : listxattr(path, buf, (size_t)n);
+    ssize_t got = fs_listxattr(path, fd, buf, (size_t)n);
     if (got < 0) {
         int err = errno;
         free(buf);
@@ -1960,7 +2120,7 @@ static Value xattr_list_value(const char *path, int fd) {
 }
 
 static void xattr_remove(const char *path, int fd, const char *name) {
-    int rc = fd >= 0 ? fremovexattr(fd, name) : removexattr(path, name);
+    int rc = fs_removexattr(path, fd, name);
     if (rc != 0) fs_fail("removexattr", path, errno);
 }
 
@@ -2337,7 +2497,14 @@ static void fs_job_done(void *arg) {
             obj_num(o, "bavail", (double)j->sfs.f_bavail);
             obj_num(o, "files", (double)j->sfs.f_files);
             obj_num(o, "ffree", (double)j->sfs.f_ffree);
+#ifdef __APPLE__
+            {
+                long name_max = pathconf(j->path, _PC_NAME_MAX);
+                obj_num(o, "namelen", (double)(name_max > 0 ? name_max : 255));
+            }
+#else
             obj_num(o, "namelen", (double)j->sfs.f_namelen);
+#endif
             result = o;
             break;
         }
@@ -3067,7 +3234,14 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             obj_num(o, "bavail", (double)st.f_bavail);
             obj_num(o, "files", (double)st.f_files);
             obj_num(o, "ffree", (double)st.f_ffree);
+#ifdef __APPLE__
+            {
+                long name_max = pathconf(path, _PC_NAME_MAX);
+                obj_num(o, "namelen", (double)(name_max > 0 ? name_max : 255));
+            }
+#else
             obj_num(o, "namelen", (double)st.f_namelen);
+#endif
             return o;
         }
         case M_FS_READV: {
@@ -3136,6 +3310,20 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             fs_need(argc, 1, "fs.watch");
             const char *path = arg_path(a0, "fs.watch path");
             bool recursive = argc > 1 ? opt_bool(a1, "recursive", false) : false;
+#ifdef __APPLE__
+            int fd = open(path, O_RDONLY | O_DIRECTORY | FS_CLOEXEC);
+            if (fd < 0) fs_fail("watch", path, errno);
+            DarwinWatch *w = (DarwinWatch *)calloc(1, sizeof *w);
+            if (!w) { close(fd); fs_fail("watch", path, ENOMEM); }
+            w->fd = fd;
+            w->root = strdup(path);
+            w->recursive = recursive;
+            if (!w->root) { close(fd); free(w); fs_fail("watch", path, ENOMEM); }
+            watch_snapshot(w->root, w->recursive, &w->entries, &w->count);
+            w->next = darwin_watches;
+            darwin_watches = w;
+            return from_double((double)fd);
+#else
             int fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
             if (fd < 0) fs_fail("inotify_init", path, errno);
             uint32_t mask = IN_MODIFY | IN_ATTRIB | IN_CREATE | IN_DELETE |
@@ -3148,10 +3336,48 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
                 fs_fail("watch", path, err);
             }
             return from_double((double)fd);
+#endif
         }
         case M_FS_WATCH_READ: {
             fs_need(argc, 1, "fs.watchRead");
             int fd = arg_fd(a0, "fs.watchRead fd");
+#ifdef __APPLE__
+            DarwinWatch *w = watch_find(fd);
+            if (!w) fs_fail_fd("watchRead", fd, EBADF);
+            WatchEntry *now = NULL;
+            size_t nnow = 0;
+            watch_snapshot(w->root, w->recursive, &now, &nnow);
+            Value out = tandem_array_new(4);
+            size_t i = 0, j = 0;
+            while (i < w->count || j < nnow) {
+                int cmp = i >= w->count ? 1
+                        : j >= nnow ? -1
+                        : strcmp(w->entries[i].path, now[j].path);
+                if (cmp < 0) {
+                    watch_event(out, w->entries[i].path, "rename", FS_IN_DELETE);
+                    i++;
+                } else if (cmp > 0) {
+                    watch_event(out, now[j].path, "rename", FS_IN_CREATE);
+                    j++;
+                } else {
+                    WatchEntry *a = &w->entries[i], *b = &now[j];
+                    if (a->dir != b->dir) {
+                        watch_event(out, a->path, "rename", FS_IN_DELETE);
+                        watch_event(out, b->path, "rename", FS_IN_CREATE);
+                    } else if (a->size != b->size ||
+                               a->mtime_sec != b->mtime_sec ||
+                               a->mtime_nsec != b->mtime_nsec) {
+                        watch_event(out, a->path, "change", FS_IN_MODIFY);
+                    }
+                    i++;
+                    j++;
+                }
+            }
+            watch_entries_free(w->entries, w->count);
+            w->entries = now;
+            w->count = nnow;
+            return out;
+#else
             char buf[4096]
                 __attribute__((aligned(__alignof__(struct inotify_event))));
             ssize_t n;
@@ -3178,6 +3404,7 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
                 p += sizeof(struct inotify_event) + ev->len;
             }
             return out;
+#endif
         }
         case M_FS_WATCH_FILE:
             return watch_file(argc, a0, a1, a2);
@@ -3186,6 +3413,17 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_FS_WATCH_CLOSE: {
             fs_need(argc, 1, "fs.watchClose");
             int fd = arg_fd(a0, "fs.watchClose fd");
+#ifdef __APPLE__
+            for (DarwinWatch **p = &darwin_watches; *p; p = &(*p)->next) {
+                if ((*p)->fd != fd) continue;
+                DarwinWatch *w = *p;
+                *p = w->next;
+                watch_entries_free(w->entries, w->count);
+                free(w->root);
+                free(w);
+                break;
+            }
+#endif
             if (close(fd) != 0) fs_fail_fd("watchClose", fd, errno);
             return V_UNDEF;
         }
@@ -3221,16 +3459,42 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_FS_SYNCFS: {
             fs_need(argc, 1, "fs.syncfs");
             int fd = arg_fd(a0, "fs.syncfs fd");
+#ifdef __APPLE__
+            // Darwin has no per-filesystem sync; flush the whole system.
+            (void)fd;
+            sync();
+            return V_UNDEF;
+#else
             if (syncfs(fd) != 0) fs_fail_fd("syncfs", fd, errno);
             return V_UNDEF;
+#endif
         }
         case M_FS_FALLOCATE: {
             fs_need(argc, 3, "fs.fallocate");
             int fd = arg_fd(a0, "fs.fallocate fd");
             off_t off = arg_length(a1, "fs.fallocate offset");
             off_t len = arg_length(a2, "fs.fallocate length");
+#ifdef __APPLE__
+            {
+                // F_PREALLOCATE reserves the blocks; grow the file so its
+                // size covers the requested range, as posix_fallocate does.
+                fstore_t store;
+                memset(&store, 0, sizeof store);
+                store.fst_flags = F_ALLOCATEALL;
+                store.fst_posmode = F_PEOFPOSMODE;
+                store.fst_offset = off;
+                store.fst_length = len;
+                if (fcntl(fd, F_PREALLOCATE, &store) != 0)
+                    fs_fail_fd("fallocate", fd, errno);
+                struct stat st;
+                if (fstat(fd, &st) == 0 && st.st_size < off + len &&
+                    ftruncate(fd, off + len) != 0)
+                    fs_fail_fd("fallocate", fd, errno);
+            }
+#else
             int rc = posix_fallocate(fd, off, len);
             if (rc != 0) fs_fail_fd("fallocate", fd, rc);
+#endif
             return V_UNDEF;
         }
         case M_FS_MKFIFO: {

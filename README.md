@@ -34,9 +34,13 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
   Tandem asks clang for it whenever it is installed and falls back to the
   system linker otherwise; `TANDEM_LD` overrides the choice.
 
+The runtime builds on Linux (x86-64) and on Apple-silicon macOS; the macOS
+build uses the Xcode command-line tools (`make`, `clang`, `dsymutil`).
+
 Nothing else: no Bun, no Node, no package manager. HTTPS requests use the
 system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP
-sockets need nothing.
+sockets need nothing. On macOS, `brew install openssl@3` provides the OpenSSL
+that `https://` and `wss://` load.
 
 ## Build
 
@@ -122,6 +126,10 @@ A run that recurses without bound is reported the same way, as
 `prog.tdm:12:5: Stack overflow`, and exits with status 1: the report is the end
 of the run rather than a recovery — the stack it overflowed is not rewound — so
 a program that must survive one has to bound the recursion itself.
+
+On macOS the system linker keeps the DWARF in the object files and leaves a
+debug map in the executable, so `-g` also runs `dsymutil` and the debugging
+information lives in `hello.dSYM` next to the binary, where lldb reads it.
 
 ## Demos
 
