@@ -143,6 +143,11 @@ static size_t stat_block_lookups = 0;
 static size_t stat_block_scan = 0;
 static Block **mark_stack = NULL;
 static size_t mark_len = 0, mark_cap = 0;
+// The span every chunk's payload could fall in. A word outside it cannot be a
+// pointer into the arena, so marking can reject it with two compares instead of
+// a call that has to look through the chunk list to say no. Chunks are never
+// freed, so this only ever grows.
+static uintptr_t arena_low = UINTPTR_MAX, arena_high = 0, arena_span = 1;
 
 // ---- roots ---------------------------------------------------------------
 
@@ -284,11 +289,24 @@ static void mark_raw(uintptr_t p) {
 
 // A stack or heap word: a tagged Value (top 16 bits 0x7FFA) or a raw pointer
 // to a payload (C locals hold untagged pointers too).
+//
+// Most words are neither. An array of numbers is eight bytes of IEEE-754 per
+// element and every one of them is offered here: scanning a 64 MB matrix cost
+// 38 instructions per word, nearly all of it spent saying no, because `block_of`
+// resolves an address by walking the chunk list and a value like 2048.0 lives at
+// 0x40A0_0000_0000_0000, nowhere near an mmap.
+//
+// So a word is only offered to `block_of` when it lies inside the span the
+// chunks cover: one subtract and one compare reject a number. The test cannot
+// change what is marked, because `block_of` resolves nothing outside that span
+// either, and the span itself is stable, because a chunk is never freed.
 static void mark_word(uintptr_t w) {
-    if ((w >> 48) == 0x7FFA)
-        mark_raw(w & MASK48);
-    else
+    if ((w >> 48) == 0x7FFA) {
+        uintptr_t p = w & MASK48;
+        if (p - arena_low < arena_span) mark_raw(p);
+    } else if (w - arena_low < arena_span) {
         mark_raw(w);
+    }
 }
 
 void tandem_gc_mark(Value v) {
@@ -468,6 +486,10 @@ static void arena_new_chunk(size_t want) {
     c->next = chunks;
     c->base = (char *)mem;
     c->size = size;
+    if ((uintptr_t)c->base + sizeof(Block) < arena_low)
+        arena_low = (uintptr_t)c->base + sizeof(Block);
+    if ((uintptr_t)c->base + size > arena_high) arena_high = (uintptr_t)c->base + size;
+    arena_span = arena_high - arena_low;
     c->used = 0;
     c->start_words = (size / 8u + 63u) / 64u;
     c->starts = (uint64_t *)calloc(c->start_words, sizeof(uint64_t));
