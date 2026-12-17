@@ -228,6 +228,140 @@ jobs:
           printf '%s\n' "$RESULTS"
           printf '%s' "$RESULTS" | jq -e 'all(.[]; .result == "success")' >/dev/null
 
+  # The arm64 macOS slice is cross-compiled on the Intel pool and proved to be
+  # arm64 here, on every pull request that touches what it compiles or the
+  # release path that builds it. The Apple silicon pool (`macos-15`) cannot be
+  # relied on to start a job: in release 50123899094 that job sat queued with no
+  # runner assigned for 12 minutes while the Intel job finished in 39 s. That
+  # makes this cross-build the proof the release path works -- if it stops
+  # compiling, this pull request goes red instead of a release.
+  #
+  # Both slices are built here, native first and the arm64 one in a clean copy,
+  # which is also the claim the release job now rests on: two architecture
+  # builds of one tree share a workspace without colliding. Nothing is uploaded.
+  macos-cross-build:
+    name: macos arm64 cross-build
+    # Pull requests only. A push to main was already proved by the pull request
+    # that landed it, and a job that is `skipped` on push could not sit in
+    # `build + test`'s `needs` without turning main red.
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      # The floor the released binaries carry, set here so this job compiles
+      # what release.yml compiles.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The base commit is not in a depth-1 pull-request checkout, and the
+          # path filter below diffs against it.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build only if what it compiles, or the release path, changed
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          # The workflows are in the filter with the sources they build: this job
+          # exists to make a change to the macOS build path provable before a
+          # tag, so a pull request that edits that path is exactly when it has to
+          # run. Without them this job would skip on its own pull request.
+          # A diff that cannot be taken builds rather than skips: a proof job
+          # that silently disappears is worse than one that costs two minutes.
+          changed=$(git diff --name-only "${BASE_SHA}...HEAD" -- \
+            compiler runtime .github/workflows/ci.yml .github/workflows/release.yml \
+            || echo unresolved)
+          if [ -n "$changed" ]; then
+            printf 'run=true\n' >> "$GITHUB_OUTPUT"
+            printf '%s\n' "$changed"
+          else
+            printf 'run=false\n' >> "$GITHUB_OUTPUT"
+            printf 'nothing under compiler/, runtime/ or the release path changed\n'
+          fi
+
+      - name: Build the native x86_64 slice
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          make -j2
+          ./bin/tandem --version
+          archs=$(lipo -archs bin/tandem)
+          printf 'native lipo -archs: %s\n' "$archs"
+          if [ "$archs" != "x86_64" ]; then
+            printf '::error::the native build is %s, expected x86_64\n' "$archs"
+            exit 1
+          fi
+
+      - name: Cross-compile the arm64 slice in a clean copy of the tree
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          ARM64_TREE="$RUNNER_TEMP/tandem-arm64"
+          # A copy of the tree, not the checkout: `compiler/*.o` from the build
+          # above are x86_64 objects and make would link them as arm64.
+          mkdir -p "$ARM64_TREE"
+          git archive HEAD | tar -x -C "$ARM64_TREE"
+          make -C "$ARM64_TREE" -j2 CC=clang \
+            CFLAGS="-O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -arch arm64"
+
+      - name: The arm64 slice must really be arm64
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          set -euo pipefail
+          TREE="$RUNNER_TEMP/tandem-arm64"
+          bin="$TREE/bin/tandem"
+          # Three structural checks and no execution: an Intel host cannot run
+          # arm64, and the failure that matters is an artifact named arm64 that
+          # holds an x86_64 binary. Running it is `macos arm64 verify`'s job.
+          archs=$(lipo -archs "$bin")
+          printf 'lipo -archs: %s\n' "$archs"
+          if [ "$archs" != "arm64" ]; then
+            printf '::error::lipo -archs says %s, expected arm64\n' "$archs"
+            exit 1
+          fi
+          # `file`'s wording varies ("Mach-O 64-bit executable arm64" on most
+          # versions), so both facts are required rather than one exact string.
+          desc=$(file -b "$bin")
+          printf 'file: %s\n' "$desc"
+          case "$desc" in
+            *"Mach-O 64-bit"*arm64*) ;;
+            *)
+              printf '::error::file does not describe an arm64 Mach-O 64-bit executable\n'
+              exit 1
+              ;;
+          esac
+          # Exit 0 and non-empty: a slice that lipo reports but otool cannot
+          # read is not a linkable artifact.
+          load=$(otool -arch arm64 -l "$bin")
+          printf 'otool -arch arm64 -l: %s lines of load commands\n' "$(printf '%s\n' "$load" | wc -l | tr -d ' ')"
+          printf '%s\n' "$load" | grep -E 'LC_BUILD_VERSION|LC_VERSION_MIN' | head -4 || true
+          if [ -z "$load" ]; then
+            printf '::error::otool -arch arm64 -l produced no load commands for the arm64 slice\n'
+            exit 1
+          fi
+
+      # What the release would have shipped, written to the log whether the
+      # steps above passed or failed, so a reader never has to re-run the job to
+      # learn what an artifact would have been.
+      - name: Both slices, as a release would ship them
+        if: ${{ always() && steps.changes.outputs.run == 'true' }}
+        run: |
+          ARM64_TREE="$RUNNER_TEMP/tandem-arm64"
+          for bin in bin/tandem "$ARM64_TREE/bin/tandem"; do
+            printf '\n== %s\n' "$bin"
+            if [ ! -f "$bin" ]; then
+              printf 'missing: nothing was built at this path\n'
+              continue
+            fi
+            ls -l "$bin"
+            file "$bin"
+            lipo -archs "$bin"
+            printf 'otool -l: %s lines of load commands\n' "$(otool -l "$bin" 2>/dev/null | wc -l | tr -d ' ')"
+          done
+
   examples:
     name: examples
     runs-on: ubuntu-latest
