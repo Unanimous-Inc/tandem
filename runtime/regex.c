@@ -446,12 +446,30 @@ static void prop_list_push(RPropList *l, RProp p) {
     l->items[l->len++] = p;
 }
 
+// One class member, or a non-ASCII range, as a property: a pair of code points
+// compared by upper case under `i`. The ranges are owned by the node.
+static RProp cp_range_prop(uint32_t lo, uint32_t hi) {
+    RProp p;
+    uint32_t (*rs)[2] = (uint32_t(*)[2])calloc(1, sizeof *rs);
+    if (rs) {
+        rs[0][0] = lo;
+        rs[0][1] = hi;
+    }
+    p.ranges = rs;
+    p.nranges = rs ? 1 : 0;
+    p.neg = false;
+    p.canon = true;
+    return p;
+}
+
 // One class member. A property escape is not a byte set, so it is handed back
 // through the `prop` fields for the class to keep beside its set.
 static bool parse_class_atom(RParse *rp, unsigned char *set, int *single,
-                             bool *has_single, RProp *prop, bool *has_prop) {
+                             bool *has_single, bool *single_is_cp, RProp *prop,
+                             bool *has_prop) {
     *has_single = false;
     *has_prop = false;
+    *single_is_cp = false;
     int c = (unsigned char)*rp->p;
     if (c == '\\') {
         rp->p++;
@@ -465,6 +483,25 @@ static bool parse_class_atom(RParse *rp, unsigned char *set, int *single,
             } else if (n->kind == RN_CHAR) {
                 set_bit(set, n->ch);
             } else if (n->kind == RN_SEQ) {
+                char buf[4];
+                int nb = 0;
+                bool all_chars = true;
+                for (int k = 0; k < n->nkids && k < 4; k++) {
+                    if (n->kids[k]->kind != RN_CHAR) all_chars = false;
+                    else buf[nb++] = (char)n->kids[k]->ch;
+                }
+                if (all_chars && nb > 1) {
+                    int seq = 0;
+                    uint32_t cp = utf8_decode_at((const unsigned char *)buf,
+                                                 (size_t)nb, 0, &seq);
+                    if (seq > 1) {
+                        *single = (int)cp;
+                        *has_single = true;
+                        *single_is_cp = true;
+                        rnode_free(n);
+                        return true;
+                    }
+                }
                 for (int k = 0; k < n->nkids; k++) {
                     if (n->kids[k]->kind == RN_CHAR)
                         set_bit(set, n->kids[k]->ch);
@@ -482,6 +519,18 @@ static bool parse_class_atom(RParse *rp, unsigned char *set, int *single,
         *single = lit;
         *has_single = true;
         return true;
+    }
+    if (c >= 0x80) {
+        int nb = 0;
+        uint32_t cp = utf8_decode_at((const unsigned char *)rp->src, rp->srclen,
+                                     (size_t)(rp->p - rp->src), &nb);
+        if (nb > 1) {
+            rp->p += nb;
+            *single = (int)cp;
+            *has_single = true;
+            *single_is_cp = true;
+            return true;
+        }
     }
     rp->p++;
     *single = c;
@@ -507,10 +556,10 @@ static RNode *parse_class(RParse *rp) {
     while (*rp->p && (*rp->p != ']' || first)) {
         first = false;
         int lo = 0;
-        bool has_lo = false;
+        bool has_lo = false, lo_cp = false;
         RProp prop;
         bool has_prop = false;
-        if (!parse_class_atom(rp, set, &lo, &has_lo, &prop, &has_prop)) {
+        if (!parse_class_atom(rp, set, &lo, &has_lo, &lo_cp, &prop, &has_prop)) {
             free(props.items);
             return NULL;
         }
@@ -526,10 +575,10 @@ static RNode *parse_class(RParse *rp) {
         if (has_lo && rp->p[0] == '-' && rp->p[1] && rp->p[1] != ']') {
             rp->p++;
             int hi = 0;
-            bool has_hi = false;
+            bool has_hi = false, hi_cp = false;
             RProp hi_prop;
             bool hi_is_prop = false;
-            if (!parse_class_atom(rp, set, &hi, &has_hi, &hi_prop, &hi_is_prop)) {
+            if (!parse_class_atom(rp, set, &hi, &has_hi, &hi_cp, &hi_prop, &hi_is_prop)) {
                 free(props.items);
                 return NULL;
             }
@@ -543,9 +592,21 @@ static RNode *parse_class(RParse *rp) {
                 parse_error(rp, "character class range out of order");
                 return NULL;
             }
-            for (int c = lo; c <= hi; c++) set_bit(set, c);
+            if (lo_cp || hi_cp) {
+                // A range outside ASCII is a code-point range, matched with the
+                // same upper-case rule a literal uses under `i`.
+                if (lo_cp != hi_cp) {
+                    free(props.items);
+                    parse_error(rp, "character class range mixes ASCII and Unicode");
+                    return NULL;
+                }
+                prop_list_push(&props, cp_range_prop((uint32_t)lo, (uint32_t)hi));
+            } else {
+                for (int c = lo; c <= hi; c++) set_bit(set, c);
+            }
         } else if (has_lo) {
-            set_bit(set, lo);
+            if (lo_cp) prop_list_push(&props, cp_range_prop((uint32_t)lo, (uint32_t)lo));
+            else set_bit(set, lo);
         }
     }
     if (*rp->p != ']') {
