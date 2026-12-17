@@ -1,0 +1,10 @@
+const object = '{"a":[1,2,3],"b":{"c":"d"},"e":true,"f":null}';
+console.log("object=" + JSON.stringify(JSON.parse(object)));
+const nested = '[1,[2,[3]],"x",true,null]';
+console.log("nested=" + JSON.stringify(JSON.parse(nested)));
+console.log("ws=" + JSON.stringify(JSON.parse("  [ 1 , 2 ]  ")));
+console.log("number=" + JSON.stringify(JSON.parse("1.5")));
+console.log("string=" + JSON.stringify(JSON.parse('"text"')));
+console.log("emptyobj=" + JSON.stringify(JSON.parse("{}")));
+console.log("emptyarr=" + JSON.stringify(JSON.parse("[]")));
+console.log("neg=" + JSON.stringify(JSON.parse("-42")));
