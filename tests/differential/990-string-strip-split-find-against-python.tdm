@@ -1,0 +1,12 @@
+//! ref: 990-string-strip-split-find-against-python.py
+// Trimming, splitting at a literal, searching and joining, against python:
+// each line is the same operation written in the idiom of its language.
+println("strip=[" + "  a  ".trim() + "]");
+println("stripleft=[" + "  a  ".trimStart() + "]");
+println("stripright=[" + "  a  ".trimEnd() + "]");
+println("split=" + "a,b,,c".split(",").join("|"));
+println("splitws=" + "a b".split(" ").join("|"));
+println("find=" + String("abcabc".indexOf("b")));
+println("rfind=" + String("abcabc".lastIndexOf("b")));
+println("missing=" + String("abc".indexOf("z")));
+println("join=" + ["a", "b", "c"].join("-"));
