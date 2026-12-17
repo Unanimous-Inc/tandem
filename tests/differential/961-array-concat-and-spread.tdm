@@ -1,0 +1,19 @@
+//! ref: 961-array-concat-and-spread.js
+// concat appends arguments and spreads only arrays; the spread operator is the
+// form that flattens. Both runtimes print the same lines.
+println("arr=" + [1, 2].concat([3, 4]).join(","));
+println("val=" + [1].concat(2).join(","));
+println("str=" + [1].concat("ab").join(","));
+println("nested=" + [1].concat([[2, 3]]).join(","));
+println("many=" + [].concat([1], [2], [3]).join(","));
+const none: number[] = [];
+println("emptyboth=[" + none.concat([]).join(",") + "]");
+println("chain=" + [1, 2].concat([3]).concat([4]).join(","));
+println("spread=" + [...[1, 2], ...[3, 4]].join(","));
+println("spreadone=" + [...[1, 2], 3].join(","));
+
+// concat does not touch the array it is called on.
+const left = [1, 2];
+const joined = left.concat([3]);
+println("left=" + left.join(","));
+println("joined=" + joined.join(","));
