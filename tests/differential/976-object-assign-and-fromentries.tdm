@@ -1,0 +1,14 @@
+//! ref: 976-object-assign-and-fromentries.js
+// Object.assign and Object.fromEntries, through both runtimes: later arguments
+// win, a pair list becomes an object in the order it was written, and the two
+// together round trip through entries.
+println("merge=" + JSON.stringify(Object.assign({}, { a: 1 }, { b: 2 })));
+println("over=" + JSON.stringify(Object.assign({}, { a: 1 }, { a: 2 })));
+println("three=" + JSON.stringify(Object.assign({}, { a: 1 }, { b: 2 }, { c: 3 })));
+println("empty=" + JSON.stringify(Object.assign({}, {})));
+println("entries=" + JSON.stringify(Object.fromEntries([["a", 1], ["b", 2]])));
+println("roundtrip=" + JSON.stringify(Object.fromEntries(Object.entries({ x: 1, y: 2 }))));
+println("order=" + Object.keys(Object.fromEntries([["b", 1], ["a", 2]])).join(","));
+println("hasown=" + String(Object.hasOwn({ a: 1 }, "a")));
+println("hasownnone=" + String(Object.hasOwn({ a: 1 }, "b")));
+println("hasownproto=" + String(Object.hasOwn({}, "toString")));

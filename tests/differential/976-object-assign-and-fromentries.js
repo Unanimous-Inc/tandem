@@ -1,0 +1,10 @@
+console.log("merge=" + JSON.stringify(Object.assign({}, { a: 1 }, { b: 2 })));
+console.log("over=" + JSON.stringify(Object.assign({}, { a: 1 }, { a: 2 })));
+console.log("three=" + JSON.stringify(Object.assign({}, { a: 1 }, { b: 2 }, { c: 3 })));
+console.log("empty=" + JSON.stringify(Object.assign({}, {})));
+console.log("entries=" + JSON.stringify(Object.fromEntries([["a", 1], ["b", 2]])));
+console.log("roundtrip=" + JSON.stringify(Object.fromEntries(Object.entries({ x: 1, y: 2 }))));
+console.log("order=" + Object.keys(Object.fromEntries([["b", 1], ["a", 2]])).join(","));
+console.log("hasown=" + String(Object.hasOwn({ a: 1 }, "a")));
+console.log("hasownnone=" + String(Object.hasOwn({ a: 1 }, "b")));
+console.log("hasownproto=" + String(Object.hasOwn({}, "toString")));
