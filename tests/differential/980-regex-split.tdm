@@ -1,0 +1,11 @@
+//! ref: 980-regex-split.js
+// split at a pattern, through both runtimes: a run of digits, one comma with an
+// empty part between two, a pattern that never matches, and the limit.
+println("digits=" + "a1b22c".split(/\d+/).join("|"));
+println("commas=" + "a,b,,c".split(/,/).join("|"));
+println("none=" + "abc".split(/z/).join("|"));
+println("limit=" + "a1b2c".split(/\d/, 2).join("|"));
+println("dash=" + "a-b".split(/-/).join("|"));
+println("spaces=" + "a  b".split(/\s+/).join("|"));
+println("leading=" + " a".split(/ /).join("|"));
+println("whole=" + "abc".split(/abc/).join("|"));
