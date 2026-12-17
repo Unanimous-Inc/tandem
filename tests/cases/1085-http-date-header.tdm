@@ -15,5 +15,5 @@ const now = http.dateHeader();
 assert(now.length === 29);
 assert(now.endsWith(" GMT"));
 assert(now.indexOf(",") === 3);
-assert(now.indexOf(":") === 17);
+assert(now.indexOf(":") === 19); // "Thu, 01 Jan 1970 " is nineteen characters
 println("http.dateHeader ok");
