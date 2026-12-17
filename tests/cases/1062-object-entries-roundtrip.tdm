@@ -1,0 +1,35 @@
+// entries, keys and values are three views of one object, and fromEntries is the
+// inverse: a program that stores a document as pairs and rebuilds it depends on
+// the order surviving the trip, not just the contents.
+const source = { a: 1, b: 2, c: 3 };
+const entries = Object.entries(source);
+assert(entries.length === 3);
+assert(entries[0][0] === "a");
+assert(entries[0][1] === 1);
+assert(entries[2][0] === "c");
+assert(entries[2][1] === 3);
+
+const back = Object.fromEntries(entries);
+assert(JSON.stringify(back) === JSON.stringify(source));
+assert(Object.keys(back).join(",") === "a,b,c");
+
+// keys and values line up position by position, which is the whole point of
+// having both.
+const keys = Object.keys(source);
+const values = Object.values(source);
+assert(keys.length === values.length);
+for (let i = 0; i < keys.length; i++) {
+  assert(values[i] === source[keys[i]]);
+}
+
+// fromEntries takes pairs built by hand, in the order they are written.
+const built = Object.fromEntries([["x", 1], ["y", 2]]);
+assert(JSON.stringify(built) === '{"x":1,"y":2}');
+assert(Object.keys(built).join(",") === "x,y");
+
+// An integer-like key sorts ahead of the names, which is the same rule keys
+// already has.
+const mixed = Object.fromEntries([["b", 1], ["10", 2], ["2", 3]]);
+assert(Object.keys(mixed).join(",") === "2,10,b");
+
+println("object entries roundtrip ok");
