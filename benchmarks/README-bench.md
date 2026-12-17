@@ -143,6 +143,33 @@ runner, which is the check that the big inputs agree.
     flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --reps 9 --only levenshtein
     flock /tmp/capy-heavy.lock ./benchmarks/bench-suite.sh --skip collection
 
+### Asking for more resolution
+
+`bench.sh` runs every program with no arguments, which is what keeps `make bench`
+and CI quick: most rows then finish in a few milliseconds and are printed in
+whole milliseconds. For a row that small, one millisecond is more than ten
+percent of it, so a change worth less than that cannot be seen at all — a row
+cannot resolve what it is printed in.
+
+`TANDEM_BENCH_ARGS` is how a run asks for more:
+
+    TANDEM_BENCH_ARGS='2048 2' ./benchmarks/bench.sh levenshtein-rows
+    TANDEM_BENCH_ARGS=auto ./benchmarks/bench.sh
+
+The first form passes the words to **both** binaries, so Tandem and C measure the
+same workload at the same input — a size that only one side got would compare two
+different programs. The second selects, per row, the size that puts that row near
+a second of work, for the workloads whose default is too small to resolve
+anything; a row measured that way prints its arguments beside the ratio. Unset,
+neither binary gets an argument and the run is exactly what it was before the
+variable existed.
+
+A workload's size is its own `argv`, so the words have to match the program:
+`length rounds` for `levenshtein-rows` and `levenshtein-matrix`, `length` for
+`levenshtein-batch`, `size` for `string-parts`, `steps` for `nbody`, `depth reps`
+for `bintree`, `size` for `collection` and `map-set`. `fib`, `generator`,
+`objects`, `sum`, `string-build` and `array-pipeline` take no arguments at all.
+
 Results land in `benchmarks/results/<timestamp>.csv` and `.md`, with
 `<timestamp>.meta` beside them. The CSV has one row per (workload, size,
 language) with cold, min, median, mean, reps, the load average either side, the
