@@ -1817,6 +1817,94 @@ static void emit_try(IRGen *g, FnEmitter *f, Node *st) {
     label_line(f, after);
 }
 
+// `for (let i = A; i < B; i++) arr.push(K)` where the body is that one
+// statement and K is a literal: the loop appends the same value `B - A` times,
+// so one reservation and a fill replaces a call per element. This is the shape
+// C pays a `calloc` for, and it is the build phase of a matrix row.
+//
+// The runtime decides the trip count and answers 0 when it will not allocate
+// that in one go, in which case the loop runs exactly as written. Nothing here
+// changes what the loop computes: the fast path appends the same literal the
+// same number of times, and a body that is anything other than one
+// iteration-invariant push is left alone.
+static bool is_loop_var_name(Node *n, Sym *sym) {
+    return n && n->kind == N_NAME && n->as.name.sym == sym;
+}
+
+static bool no_side_effects(Node *n) {
+    if (!n) return false;
+    if (n->kind == N_NUM || n->kind == N_NAME) return true;
+    if (n->kind == N_MEMBER) return no_side_effects(n->as.member.object);
+    return false;
+}
+
+static bool try_push_fill(IRGen *g, FnEmitter *f, Node *st) {
+    Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
+    Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;
+    if (!init || !cond || !upd || !body) return false;
+    if (init->kind != N_DECL || !init->as.decl.sym || !init->as.decl.init)
+        return false;
+    if (init->as.decl.init->kind != N_NUM) return false;
+    Sym *sym = init->as.decl.sym;
+    if (sym->captured) return false;
+    if (cond->kind != N_BINARY) return false;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LT && op != OP_LE) return false;
+    if (!is_loop_var_name(cond->as.binary.left, sym)) return false;
+    if (!no_side_effects(cond->as.binary.right)) return false;
+    if (upd->kind != N_POSTFIX || upd->as.postfix.op != OP_INC) return false;
+    if (!is_loop_var_name(upd->as.postfix.arg, sym)) return false;
+    Node *only = body;
+    if (only->kind == N_BLOCK) {
+        if (only->as.block.items.len != 1) return false;
+        only = only->as.block.items.data[0];
+    }
+    if (only->kind != N_EXPR_STMT) return false;
+    Node *call = only->as.exprStmt.expr;
+    if (!call || call->kind != N_CALL) return false;
+    if (call->as.call.methodId != CG_M_ARR_PUSH ||
+        call->as.call.args.len != 1)
+        return false;
+    Node *lit = call->as.call.args.data[0];
+    if (lit->kind != N_NUM) return false;
+    Node *callee = call->as.call.callee;
+    if (!callee || callee->kind != N_MEMBER) return false;
+    Node *recv = callee->as.member.object;
+    if (!recv || recv->kind != N_NAME || !recv->as.name.sym) return false;
+
+    declare_storage(g, f, sym);
+    Val from = emit_expr(g, f, init->as.decl.init);
+    emit_stmt(g, f, init);
+    Val arr = emit_expr(g, f, recv);
+    Val bound = emit_expr(g, f, cond->as.binary.right);
+    Val value = emit_expr(g, f, lit);
+    declare(g, "tandem_array_fill_loop",
+            "i32 (i64, i64, i64, i64, i32)");
+    char *res = tmp(f);
+    char *slow = label(f, "fillslow");
+    char *done = label(f, "filldone");
+    emit(f,
+         "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
+         "i64 %s, i32 %d)",
+         res, box(f, arr), box(f, value), box(f, from), box(f, bound),
+         op == OP_LE ? 1 : 0);
+    char *fell_back = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
+    cond_br(f, fell_back, slow, done);
+    label_line(f, slow);
+    int headers_before = f->nheaders, wholes_before = f->nwholes;
+    int unchecked_before = f->nunchecked;
+    char *exit = label(f, "forexit");
+    emit_for_body(g, f, st, sym, exit);
+    label_line(f, exit);
+    f->nheaders = headers_before;
+    f->nwholes = wholes_before;
+    f->nunchecked = unchecked_before;
+    br(f, done);
+    label_line(f, done);
+    return true;
+}
+
 static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
     if (f->terminated) return;
     switch (st->kind) {
@@ -1909,6 +1997,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             return;
         }
         case N_FOR: {
+            if (try_push_fill(g, f, st)) return;
             char *exit = label(f, "forexit");
             Sym *loop_sym = NULL;
             if (st->as.forLoop.init) {

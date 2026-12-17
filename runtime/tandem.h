@@ -612,6 +612,8 @@ Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
 void tandem_array_push(Value arr, Value v);
+int tandem_array_fill_loop(Value arr, Value v, Value from, Value to,
+                           int inclusive);
 void tandem_array_reserve(Value arr, size_t want);
 void *tandem_alloc_coro(size_t size);
 void *tandem_alloc_extend_tail(void *payload, size_t size, size_t want);
