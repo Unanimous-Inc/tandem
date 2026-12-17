@@ -39,6 +39,25 @@ verified and what happened. "Done" means code + test + docs in this tree.
 - **H**: doc drift fixed for counts, runtime source list, line counts and the
   case ranges; benchmark fairness partly fixed; fuzzing and a perf gate remain.
 
+## Shipped and measured
+
+Changes that landed with a number behind them, so the register says what each one
+was worth rather than only that it happened. Each entry names the version it
+first appears in; the release note follows the tag.
+
+- **A string's length, loaded once per loop** — 4.10.1. `tandem_str_cp_length`
+  was called on every pass of `for (let i = 0; i < s.length; i++)`; it is now
+  loaded in the preheader whenever the name cannot be rebound under the loop
+  (assignment or increment of the name, or a closure in the function, refuse it;
+  a method call on the string does not, because a string is immutable).
+  Measured with `icount` on one-million-character probes: an empty loop 34.4M to
+  29.4M instructions (34.4 to 29.4 per iteration) and the rolling-hash loop
+  138.4M to 130.4M (138.4 to 130.4, -5.8%). Case 1170 carries the control where
+  a rebind inside the loop must defeat the hoist. The remaining 29 instructions
+  per iteration are the loop's own scaffolding — an alloca-backed counter and a
+  tagged-boolean `select`/`icmp` per test — and belong to unboxing work, not to
+  this change.
+
 ## Measured and not shipped
 
 Work that was built, measured, and left out because the number did not earn its
