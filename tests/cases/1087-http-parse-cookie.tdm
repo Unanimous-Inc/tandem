@@ -33,7 +33,7 @@ assert(Object.keys(http.parseCookie("; ; ")).length === 0);
 // header parses to the pair the client sent.
 const srv = http.listen(0);
 const port = net.localPort(srv);
-async fn serveOnce(): Promise<void> {
+async fn serveOnce(): void {
   http.serveOnce(srv, (req) => {
     const jar = http.parseCookie(req.headers["cookie"]);
     return { status: 200, body: jar.user + ":" + jar.role };
