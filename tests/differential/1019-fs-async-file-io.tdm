@@ -1,0 +1,8 @@
+//! ref: 1019-fs-async-file-io.js
+// The promise-returning whole-file forms, through Tandem and node.
+const dir = fs.mkdtemp("/tmp/tandem-diff-aio-");
+const f = dir + "/a.txt";
+println("wrote=" + (await fs.writeFileAsync(f, "one")));
+println("appended=" + (await fs.appendFileAsync(f, " two")));
+println("read=" + (await fs.readFileAsync(f)));
+println("size=" + (await fs.statAsync(f)).size);
