@@ -1,0 +1,8 @@
+//! ref: 1129-object-assign-order.js
+// Object.assign's left-to-right order, through Tandem and node.
+const out = Object.assign({}, { a: 1, b: 2 }, { b: 3 }, { c: 4, a: 5 });
+println("keys=" + Object.keys(out).join(","));
+println("a=" + out.a + " b=" + out.b + " c=" + out.c);
+const t = { a: 1 };
+Object.assign(t, { a: 2 });
+println("t=" + t.a);

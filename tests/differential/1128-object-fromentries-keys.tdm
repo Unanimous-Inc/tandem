@@ -1,0 +1,7 @@
+//! ref: 1128-object-fromentries-keys.js
+// Non-string keys in fromEntries, through Tandem and node.
+const o = Object.fromEntries([[1, "one"], ["1", "again"]]);
+println("keys=" + Object.keys(o).join(","));
+println("v=" + o["1"]);
+const t = Object.fromEntries([[true, "yes"]]);
+println("boolKey=" + t["true"]);

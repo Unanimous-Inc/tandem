@@ -1,0 +1,17 @@
+// Object.assign applies its sources left to right.
+//
+// A field present in several sources takes the last one's value, and a field
+// only the first source has keeps its place in the key order.
+
+const out = Object.assign({}, { a: 1, b: 2 }, { b: 3 }, { c: 4, a: 5 });
+assert(Object.keys(out).join(",") === "a,b,c"); // insertion order, not source order
+assert(out.a === 5);
+assert(out.b === 3);
+assert(out.c === 4);
+
+// ---- a target's own field is overwritten by a later source ----
+const t = { a: 1 };
+Object.assign(t, { a: 2 });
+assert(t.a === 2);
+
+println("object assign order ok");

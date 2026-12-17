@@ -1,0 +1,16 @@
+// fromEntries reads the property key the pair carries.
+//
+// A key that is not a string becomes one, exactly as a field name does, so the
+// number 1 and the string "1" land in the same field and the later pair wins.
+
+const o = Object.fromEntries([
+  [1, "one"],
+  ["1", "again"],
+]);
+assert(Object.keys(o).join(",") === "1");
+assert(o["1"] === "again");
+
+const t = Object.fromEntries([[true, "yes"]]);
+assert(t["true"] === "yes");
+
+println("object fromEntries keys ok");
