@@ -5153,10 +5153,14 @@ static Val emit_opt_chain(IRGen *g, FnEmitter *f, Node *e) {
 }
 
 static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {    Val left = emit_expr(g, f, e->as.logical.left);
-    char *left_block = f->current;
     char *av = box(f, left);
     char *rhs = label(f, "logicrhs");
     char *end = label(f, "logicend");
+    // The block the left side ends in is the one that branches, and a truth
+    // test may split that block: the `&&` on an untyped value now emits an
+    // immediate test with its own blocks, so this is read after the condition
+    // is emitted and not before.
+    char *left_block;
     if (e->as.logical.op == OP_NULLISH) {
         char *isnull = tmp(f);
         emit(f, "%s = icmp eq i64 %s, %s", isnull, av, u64s(V_NULL));
@@ -5164,9 +5168,11 @@ static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {    Val left = emit_ex
         emit(f, "%s = icmp eq i64 %s, %s", isundef, av, u64s(V_UNDEF));
         char *nullish = tmp(f);
         emit(f, "%s = or i1 %s, %s", nullish, isnull, isundef);
+        left_block = f->current;
         cond_br(f, nullish, rhs, end);
     } else {
         char *cond = to_cond(g, f, e->as.logical.left, left);
+        left_block = f->current;
         if (e->as.logical.op == OP_AND) cond_br(f, cond, rhs, end);
         else cond_br(f, cond, end, rhs);
     }
@@ -5747,9 +5753,44 @@ static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v) {
         case TY_INTERFACE:
             return arena_strdup("true");
         default: {
+            // The immediate kinds -- booleans, null, undefined and the host
+            // objects -- are decided by the value's own bits, so the common
+            // `if (map.has(k))`, whose result type is not known here, does not
+            // make the call. A number is falsy at zero and at NaN and a string
+            // is falsy when empty, rules this emitter must not restate, so both
+            // of those still go to the runtime, which is the only place they
+            // are written down.
+            char *b = box(f, v);
+            char *hi = tmp(f);
+            emit(f, "%s = lshr i64 %s, 48", hi, b);
+            char *isimm = tmp(f);
+            emit(f, "%s = icmp eq i64 %s, %d", isimm, hi, 0x7FF9);
+            char *imm = label(f, "truthimm");
+            char *slow = label(f, "truthslow");
+            char *done = label(f, "truthdone");
+            cond_br(f, isimm, imm, slow);
+
+            label_line(f, imm);
+            char *code = tmp(f);
+            emit(f, "%s = and i64 %s, 281474976710655", code, b);
+            char *istrue = tmp(f);
+            emit(f, "%s = icmp eq i64 %s, 1", istrue, code);
+            char *ishost = tmp(f);
+            emit(f, "%s = icmp uge i64 %s, 16", ishost, code);
+            char *immv = tmp(f);
+            emit(f, "%s = or i1 %s, %s", immv, istrue, ishost);
+            br(f, done);
+
+            label_line(f, slow);
             declare(g, "tandem_truthy", "i1 (i64)");
+            char *rv = tmp(f);
+            emit(f, "%s = call i1 @tandem_truthy(i64 %s)", rv, b);
+            br(f, done);
+
+            label_line(f, done);
             char *out = tmp(f);
-            emit(f, "%s = call i1 @tandem_truthy(i64 %s)", out, box(f, v));
+            emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ]", out, immv, imm, rv,
+                 slow);
             return out;
         }
     }

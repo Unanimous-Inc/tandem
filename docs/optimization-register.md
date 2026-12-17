@@ -45,6 +45,22 @@ Changes that landed with a number behind them, so the register says what each on
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
 
+- **A truthiness test on an untyped value is decided inline** — the next tag.
+  `to_cond` sent every condition whose type it did not know — `if
+  (map.has(k))`, a flag handed back by a closure — through `tandem_truthy`.
+  The immediate kinds are decided by the value's own bits (true is code 1, every
+  host object is 16 and up, false, null and undefined are 0, 2 and 3), so those
+  branch inline now and only numbers and pointers still reach the call, which
+  keeps the zero, NaN and empty-string rules in the one place they are written
+  down. **Measured** with `icount`, one tree, a pre-change and a post-change
+  compiler in the same session, three reps agreeing to 400 instructions: a
+  million `map.has` calls on a one-entry map 142,684,576 -> 139,684,330
+  (**-3.0 instructions a conditional**), `map-set` at a million keys
+  2,585,734,750 -> 2,580,733,869 (**-5.0M, -0.19%**), `collection` and `bintree`
+  unchanged. It also required `emit_logical` to read the left operand's block
+  *after* the condition is emitted: a truth test splits its block now, and the
+  `&&`/`||` phi otherwise names a predecessor that no longer branches, which
+  LLVM refuses with `PHI node entries do not match predecessors`. Case 1263.
 - **A native method is called through the inline cache** — the next tag. The
   member-call fast arm required the callee's `flags` to be zero, so a native
   class method — which carries `FN_BUILTIN` — always fell through to
