@@ -1,0 +1,49 @@
+// A Map key is compared by value within its type and by type across types: 2 is
+// not "2", true is not 1, and 0 and minus zero are one key. The order the keys
+// come back in is insertion order, which an overwrite does not change and a
+// delete followed by an add does move.
+const m = new Map();
+assert(m.size === 0);
+assert(m.get("a") === undefined);
+
+m.set("a", 1);
+m.set(2, "two");
+m.set(true, "yes");
+assert(m.size === 3);
+assert(m.get("a") === 1);
+assert(m.get(2) === "two");
+assert(m.get(true) === "yes");
+assert(m.get("2") === undefined);
+assert(m.get(1) === undefined);
+assert(m.has("a") === true);
+assert(m.has(3) === false);
+
+// An overwrite keeps the key where it was.
+m.set("a", 9);
+assert(m.size === 3);
+assert(m.get("a") === 9);
+assert([...m.keys()].join(",") === "a,2,true");
+
+// A delete closes the gap, and adding the key again puts it last.
+assert(m.delete("a") === true);
+assert(m.delete("a") === false);
+assert([...m.keys()].join(",") === "2,true");
+m.set("a", 5);
+assert([...m.keys()].join(",") === "2,true,a");
+
+// Zero and minus zero are one key, and the second write is the one that reads.
+const zero = new Map();
+zero.set(0, "zero");
+assert(zero.get(-0) === "zero");
+assert(zero.size === 1);
+zero.set(-0, "again");
+assert(zero.size === 1);
+assert(zero.get(0) === "again");
+
+// clear empties the map, and the next key starts the order again.
+m.clear();
+assert(m.size === 0);
+m.set("z", 1);
+assert([...m.keys()].join(",") === "z");
+
+println("map keys compared by value and type ok");
