@@ -1,0 +1,29 @@
+// An error carries the text it was given, as the message, and its name is the
+// class name. Both are what a caller branches on, so both are asserted rather
+// than assumed: a message that lost its argument would still throw and still be
+// caught, and only a program reading the text would notice.
+const plain = new Error("text");
+assert(String(plain.message) === "text");
+assert(String(plain.name) === "Error");
+
+// The constructor converts what it is given, the way the reference does.
+assert(String(new Error(42).message) === "42");
+assert(String(new Error(true).message) === "true");
+
+// The message survives a throw and a catch unchanged.
+let got = "";
+try {
+  throw new Error("carried");
+} catch (e) {
+  got = String(e.message);
+}
+assert(got === "carried");
+
+// Two errors are separate values with separate messages, so catching one does
+// not change the other.
+const first = new Error("one");
+const second = new Error("two");
+assert(String(first.message) === "one");
+assert(String(second.message) === "two");
+
+println("error message carries its text ok");
