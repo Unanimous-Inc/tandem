@@ -335,7 +335,17 @@ static void drain_marks(void) {
             if (c->stack)
                 scan_stack_range((char *)c->sp, (char *)c->stack + c->stack_size);
         }
-        for (size_t off = 0; off + 8 <= b->size; off += 8) {
+        // Two words an iteration: the reject is four instructions, so the
+        // loop's own bookkeeping is most of what an all-numbers block costs.
+        size_t off = 0;
+        for (; off + 16 <= b->size; off += 16) {
+            uintptr_t a, c;
+            memcpy(&a, payload + off, 8);
+            memcpy(&c, payload + off + 8, 8);
+            mark_word(a);
+            mark_word(c);
+        }
+        if (off + 8 <= b->size) {
             uintptr_t w;
             memcpy(&w, payload + off, 8);
             mark_word(w);
