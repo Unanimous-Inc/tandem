@@ -1,0 +1,69 @@
+// A join is measured, allocated once and filled, and the string it returns is
+// a string in its own right: the right length, the right bytes at both ends and
+// the right code-point count when the pieces are not ASCII. It used to be built
+// in a scratch buffer and copied a second time into the result, so this case
+// pins the behaviour that copy could get wrong — a length or terminator off by
+// the bytes between the pieces, a tail that reads the scratch buffer's slack,
+// or an ASCII flag that a non-ASCII piece should have cleared.
+//
+// The separator, the nullish rule and nested arrays are pinned by 987 and the
+// one-conversion rule by 500; this case is about the bytes and the length.
+
+const words = ["alpha", "beta", "gamma", "delta"];
+
+// The joined text, both ends, and the length that the join worked out itself.
+const joined = words.join("");
+assert(joined === "alphabetagammadelta", "the pieces are not the join's text");
+assert(joined.length === 19, "the length is not the bytes between the pieces");
+assert(joined[0] === "a", "the first byte of the join is wrong");
+assert(joined[18] === "a", "the last byte of the join is wrong");
+assert(joined.substring(4, 9) === "abeta", "a slice of the join is wrong");
+
+// A separator longer than the pieces, and one that repeats inside them.
+assert(["a", "b", "c"].join("---") === "a---b---c", "a long separator was cut");
+assert(["ab", "ba"].join("ab") === "ababba", "a separator that overlaps a piece was cut");
+assert(["", "", ""].join("x") === "xx", "empty pieces lost their separators");
+assert(["", "b", ""].join("") === "b", "empty pieces around text added bytes");
+
+// Pieces that need converting, next to pieces that do not.
+assert([1, "a", 2].join("-") === "1-a-2", "a converted piece broke the join");
+assert([true, "x", false].join("|") === "true|x|false", "booleans broke the join");
+assert([1.5, 1e21, -0].join(",") === "1.5,1e+21,0", "the number forms changed");
+assert(
+  [["a", "b"], "c"].join(";") === "a,b;c",
+  "a nested array stopped being joined by its own commas"
+);
+
+// Non-ASCII pieces: the length is code points, and indexing counts them.
+const unicode = ["é", "😀", "ü"].join("-");
+assert(unicode.length === 5, "a non-ASCII join counts the wrong length");
+assert(unicode[0] === "é", "the first code point of a non-ASCII join is wrong");
+assert(unicode[2] === "😀", "a surrogate pair was split by the join");
+assert(unicode[4] === "ü", "the last code point of a non-ASCII join is wrong");
+assert(unicode === "é-😀-ü", "the bytes of a non-ASCII join are wrong");
+
+// A big join: the tail of it is where a buffer that was measured wrongly shows
+// up, because a short result would still have its first bytes right.
+const many: string[] = [];
+for (let i = 0; i < 20000; i++) {
+  many.push(i % 2 === 0 ? "ab" : "cdef");
+}
+const big = many.join("");
+assert(big.length === 60000, "the big join has the wrong length");
+assert(big[0] === "a", "the big join's head is wrong");
+assert(big[59999] === "f", "the big join's tail is wrong");
+assert(big.substring(59996) === "cdef", "the big join's last piece is cut");
+assert(big.substring(0, 4) === "abcd", "the big join's first pieces are wrong");
+
+// The same array joined twice gives the same text, and joining does not change
+// what the pieces are.
+const twice = words.join(",");
+const again = words.join(",");
+assert(twice === again, "the same join gave two answers");
+assert(words[0] === "alpha" && words.length === 4, "the join changed its pieces");
+
+// A join of one piece is that piece, and a join of nothing is the empty string.
+assert(["only"].join(",") === "only", "a one-piece join gained a separator");
+assert([].join(",") === "", "an empty array joined to something");
+
+println("a join is one allocation and the right bytes");

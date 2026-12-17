@@ -555,6 +555,8 @@ Value tandem_str_new(const char *data, size_t len);
 Str *tandem_str_alloc(size_t len);
 // Every byte below 0x80, eight at a time; the flag a filled string needs.
 bool tandem_str_bytes_are_ascii(const char *data, size_t len);
+// A short piece of text moved without an out-of-line memcpy call.
+void tandem_copy_short(char *dst, const char *src, size_t len);
 Value tandem_str_concat(Value a, Value b);
 Value tandem_str_append(Value *slot, Value add);
 void tandem_str_freeze(Value v);
