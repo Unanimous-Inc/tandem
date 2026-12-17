@@ -1,0 +1,14 @@
+const s = "abcdef";
+console.log("sub=" + s.substring(1, 3));
+console.log("subrev=" + s.substring(3, 1));
+console.log("subneg=" + s.substring(-2, 2));
+console.log("subend=" + s.substring(2));
+console.log("slice=" + s.slice(1, 3));
+console.log("slicerev=[" + s.slice(3, 1) + "]");
+console.log("sliceneg=" + s.slice(-2));
+console.log("sliceboth=" + s.slice(1, -1));
+console.log("substr=" + s.substr(1, 2));
+console.log("substrneg=" + s.substr(-2, 2));
+console.log("substrzero=[" + s.substr(0, 0) + "]");
+console.log("substrlong=" + s.substr(1, 99));
+console.log("substrnone=" + s.substr(2));
