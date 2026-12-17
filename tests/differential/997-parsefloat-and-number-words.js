@@ -1,0 +1,17 @@
+console.log("pf=" + String(parseFloat("Infinity")));
+console.log("pfneg=" + String(parseFloat("-Infinity")));
+console.log("pfplus=" + String(parseFloat("+Infinity")));
+console.log("pfspace=" + String(parseFloat(" Infinity")));
+console.log("pftail=" + String(parseFloat("Infinityx")));
+console.log("pfrest=" + String(parseFloat("-Infinity rest")));
+console.log("pflow=" + String(parseFloat("infinity")));
+console.log("pfinf=" + String(parseFloat("inf")));
+console.log("num=" + String(Number("Infinity")));
+console.log("numneg=" + String(Number("-Infinity")));
+console.log("numspace=" + String(Number(" Infinity ")));
+console.log("numinf=" + String(Number("inf")));
+console.log("numnan=" + String(Number("nan")));
+console.log("numhexfloat=" + String(Number("0x1p3")));
+console.log("numhex=" + String(Number("0x10")));
+console.log("numbin=" + String(Number("0b101")));
+console.log("numempty=" + String(Number("")));
