@@ -1,0 +1,29 @@
+// columnType names the storage class of the value in a result column.
+//
+// The five names are sqlite's own classes (integer, float, text, blob, null),
+// and they follow the value in the row rather than the column's declared type:
+// a column declared INTEGER still reports text when it holds text.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-sql2-");
+const db = sqlite.open(dir + "/db.sqlite");
+sqlite.exec(db, "create table t (i integer, r real, s text, b blob, n)");
+sqlite.exec(db, "insert into t values (1, 1.5, 'x', x'00ff', null)");
+
+const st = sqlite.prepare(db, "select i, r, s, b, n from t");
+assert(sqlite.step(st) === true);
+assert(sqlite.columnType(st, 0) === "integer");
+assert(sqlite.columnType(st, 1) === "float");
+assert(sqlite.columnType(st, 2) === "text");
+assert(sqlite.columnType(st, 3) === "blob");
+assert(sqlite.columnType(st, 4) === "null");
+sqlite.finalize(st);
+
+// ---- the class is the value's, not the column's ----
+sqlite.exec(db, "insert into t (i) values ('text in an integer column')");
+const again = sqlite.prepare(db, "select i from t where i = 'text in an integer column'");
+assert(sqlite.step(again) === true);
+assert(sqlite.columnType(again, 0) === "text");
+sqlite.finalize(again);
+
+sqlite.close(db);
+println("sqlite column types ok");
