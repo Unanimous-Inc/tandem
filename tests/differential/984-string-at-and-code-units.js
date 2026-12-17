@@ -1,0 +1,13 @@
+console.log("at0=" + "abc".at(0));
+console.log("atneg=" + "abc".at(-1));
+console.log("atneg3=" + "abc".at(-3));
+console.log("atoob=" + String("abc".at(3)));
+console.log("atneglow=" + String("abc".at(-4)));
+console.log("charat=" + "abc".charAt(1));
+console.log("charatoob=[" + "abc".charAt(9) + "]");
+console.log("charatneg=[" + "abc".charAt(-1) + "]");
+console.log("code=" + String("abc".charCodeAt(0)));
+console.log("code2=" + String("abc".charCodeAt(2)));
+console.log("codeoob=" + String("abc".charCodeAt(9)));
+console.log("codeneg=" + String("abc".charCodeAt(-1)));
+console.log("codepoint=" + String("abc".codePointAt(0)));
