@@ -1,0 +1,33 @@
+// Object.groupBy: the callback's answer names the bucket, and each bucket keeps
+// the items in the order they arrived. Expected values are node's, and the
+// printed lines are compared against node by 954-object-groupby.
+
+// ---- the ordinary case: a string key groups the odd and even numbers ----
+const parity = Object.groupBy([1, 2, 3, 4, 5], (n: number): string => (n % 2 === 0 ? "even" : "odd"));
+assert(JSON.stringify(parity) === '{"odd":[1,3,5],"even":[2,4]}');
+assert(Object.keys(parity).join(",") === "odd,even");
+
+// ---- numeric answers become property keys, and those enumerate integer-first ----
+const mod3 = Object.groupBy([1, 2, 3, 4, 5, 6], (n: number): string => String(n % 3));
+assert(JSON.stringify(mod3) === '{"0":[3,6],"1":[1,4],"2":[2,5]}');
+assert(Object.keys(mod3).join(",") === "0,1,2");
+
+// ---- the callback is called with the element and its index, and nothing else ----
+const byIndex = Object.groupBy(["a", "b", "c"], (v: string, i: number): string => (i === 0 ? "first" : "rest"));
+assert(JSON.stringify(byIndex) === '{"first":["a"],"rest":["b","c"]}');
+
+// ---- every kind of element is grouped by its own key ----
+const byType = Object.groupBy([0.5, -0, true, null], (v: unknown): string => typeof v);
+assert(JSON.stringify(byType) === '{"number":[0.5,0],"boolean":[true],"object":[null]}');
+
+// ---- an empty array has no buckets at all ----
+assert(JSON.stringify(Object.groupBy([], (x: number): string => "k")) === "{}");
+assert(Object.keys(Object.groupBy([], (x: number): string => "k")).length === 0);
+
+// ---- one bucket per key, not one per element ----
+const same = Object.groupBy([1, 2, 3], (n: number): string => "all");
+assert(Object.keys(same).length === 1);
+assert(JSON.stringify(same) === '{"all":[1,2,3]}');
+
+println(JSON.stringify(Object.groupBy([10, 20, 31, 42], (n: number): string => (n > 30 ? "big" : "small"))));
+println("keys=" + Object.keys(Object.groupBy([1, 2], (n: number): string => String(n))).join(","));

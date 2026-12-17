@@ -2256,7 +2256,7 @@ static const MethodName json_methods[] = {
 static const MethodName object_methods[] = {
     {"keys", M_OBJ_KEYS}, {"values", M_OBJ_VALUES}, {"entries", M_OBJ_ENTRIES},
     {"hasOwn", M_OBJ_HASOWN}, {"assign", M_OBJ_ASSIGN},
-    {"fromEntries", M_OBJ_FROM_ENTRIES}, {NULL, 0},
+    {"fromEntries", M_OBJ_FROM_ENTRIES}, {"groupBy", M_OBJ_GROUPBY}, {NULL, 0},
 };
 
 static const MethodName array_static_methods[] = {
