@@ -1,0 +1,20 @@
+// A document written by JSON.stringify reads back through JSON.parse as the
+// same text when it is written again. The equality is on the text rather than on
+// the value, because that is the claim a program storing a document relies on:
+// key order is preserved, so the second write is the first one, byte for byte.
+const doc = '{"a":[1,2,[3]],"b":{"c":true,"d":null},"e":"text"}';
+const once = JSON.stringify(JSON.parse(doc));
+assert(once === doc);
+assert(JSON.stringify(JSON.parse(once)) === once);
+
+const built = JSON.stringify({ a: [1, 2], b: { c: "d" }, e: null });
+assert(built === '{"a":[1,2],"b":{"c":"d"},"e":null}');
+assert(JSON.stringify(JSON.parse(built)) === built);
+
+// A document of scalars in containers round trips too, which is where a null
+// inside an array has to stay a null rather than becoming the word.
+const scalars = JSON.stringify([1, "two", true, false, null]);
+assert(scalars === '[1,"two",true,false,null]');
+assert(JSON.stringify(JSON.parse(scalars)) === scalars);
+
+println("json roundtrip holds the value ok");
