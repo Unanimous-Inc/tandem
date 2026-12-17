@@ -1,0 +1,50 @@
+// A class member folds the same however it is spelled.
+//
+// A member written literally and the same code point written as an escape are
+// one member, so `/[k]/iu` and `/[\u{212a}]/iu` must agree about the Kelvin
+// sign, as must `/[ſ]/iu` and `/[\u{17f}]/iu` about the long s. Tandem answered
+// them differently: the byte set folded and the code-point range beside it did
+// not, so `/[k]/iu` matched the Kelvin sign while `/[\u{212a}]/iu` did not match
+// "k" -- the same character reaching two answers.
+// Every expected value here is node's for the same pattern and input. The
+// `\u{...}` spelling is used only with `u`, where it is a code point; without
+// `u` the same member is written as the character it is.
+
+// The Kelvin sign (U+212A) folds to "k" under u, and a literal member and an
+// escaped one agree about it.
+assert(/[k]/iu.test("\u{212a}") === true);
+assert(/[\u{212a}]/iu.test("k") === true);
+assert(/[\u{212a}]/iu.test("K") === true);
+assert(/[K]/iu.test("\u{212a}") === true);
+assert(/[k\u{212a}]/iu.test("k") === true);
+assert(/\u{212a}/iu.test("k") === true);
+
+// The long s (U+017F) folds to "s" under u, the same way.
+assert(/[\u{17f}]/iu.test("s") === true);
+assert(/[ſ]/iu.test("s") === true);
+assert(/[\u{17f}]/iu.test("S") === true);
+
+// The two sharp s spellings fold to each other.
+assert(/[\u{1e9e}]/iu.test("ß") === true);
+assert(/[\u{df}]/iu.test("ẞ") === true);
+
+// The Angstrom sign folds to "å", and a range spelled with escapes folds too.
+assert(/[\u{212b}]/iu.test("å") === true);
+assert(/[\u{e0}-\u{ff}]/iu.test("À") === true);
+
+// Folding is case folding, not resemblance: the small capital K (U+1D0B) has no
+// fold of its own, so neither spelling reaches it.
+assert(/[k]/iu.test("\u{1d0b}") === false);
+assert(/[\u{1d0b}]/iu.test("k") === false);
+
+// Without `u` there is no such fold, so both spellings refuse it alike.
+assert(/[k]/i.test("\u{212a}") === false);
+assert(/[K]/i.test("\u{212a}") === false);
+assert(/[K]/i.test("k") === false);
+assert(/[ſ]/i.test("s") === false);
+assert(/[ſ]/i.test("S") === false);
+assert(/[Å]/i.test("å") === false);
+
+// A negated class follows the same answer in both modes.
+assert(/[^\u{212a}]/iu.test("k") === false);
+assert(/[^K]/i.test("k") === true);
