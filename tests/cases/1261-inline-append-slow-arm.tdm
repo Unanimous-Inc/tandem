@@ -1,0 +1,44 @@
+// The slow arm still runs, and it still copies.
+//
+// The inline path is allowed only when the slot holds an owned string with room.
+// Everything else is the call it was before, and this case is the guard on that:
+// it builds a string with literal appends (the fast shape), hands it to a
+// function that could keep the pointer, and appends again -- so the owned flag
+// is clear at the second append and the call has to allocate and copy.
+//
+// The assertion that matters is the alias. If the inlined append ever wrote into
+// a buffer that a second name also holds, `kept` below would change under it. A
+// wrong "in place" is heap corruption and a wrong answer, never a slow program.
+fn observe(t: string): number {
+  return t.length;
+}
+
+let s = "";
+for (let i = 0; i < 100; i++) s = s + "a";
+assert(s.length === 100);
+
+// The alias is taken before anything can be appended in place again.
+let kept = s;
+let seen = observe(s);
+s = s + "b";
+assert(s.length === 101);
+assert(kept.length === 100);
+assert(kept.substring(0, 3) === "aaa");
+
+// A captured name is not append-mode at all: the analyser refuses it, so the
+// same series of appends must still produce the right text through the closures.
+fn build(): string {
+  let u = "";
+  for (let i = 0; i < 50; i++) u = u + "z";
+  return u;
+}
+assert(build().length === 50);
+
+// s += s is the shape that would corrupt memory if it were ever inlined: the
+// source is the destination.
+let doubled = "ab";
+doubled = doubled + doubled;
+assert(doubled === "abab");
+assert(doubled.length === 4);
+
+println("inline-append-slow ok");

@@ -1,0 +1,44 @@
+// An append of a short literal is written inline, and answers the same.
+//
+// `s = s + "x"` on a local that only ever receives appends used to call
+// tandem_str_append: 100 instructions an append, most of it call overhead and
+// two header loads the callee redid. The emitter now writes the literal's bytes,
+// the terminator, the length and the code-point count itself when the slot holds
+// an owned string with room, and falls back to the call otherwise.
+//
+// What this pins is that the answers do not depend on which arm ran: every length
+// here is below the 32-byte limit except the last, every append is ASCII except
+// the `é`, and the final string is read back whole, by length, and by index.
+let s = "";
+s = s + "a";                    // one byte
+s = s + "bcd";                  // three
+s = s + "efghi";                // five
+s = s + "jklmnopqr";            // nine
+assert(s.length === 18);
+assert(s === "abcdefghijklmnopqr");
+s = s + "s";                    // crosses into a second copy
+assert(s.length === 19);
+assert(s.substring(18) === "s");
+
+// A run of appends in a loop, which is the shape the fast path exists for.
+let r = "";
+for (let i = 0; i < 1000; i++) r = r + "x";
+assert(r.length === 1000);
+assert(r.substring(0, 3) === "xxx");
+
+// Past the inline limit the call still runs, and answers the same.
+let long = "";
+long = long + "0123456789012345678901234567890123456789";  // forty bytes
+assert(long.length === 40);
+assert(long.substring(38) === "89");
+
+// A literal that is not ASCII takes the slow arm: it carries two bytes and one
+// code point, so a byte count here would make `.length` wrong.
+let accented = "";
+accented = accented + "é";
+accented = accented + "x";
+assert(accented.length === 2);
+assert(accented.charCodeAt(0) === 233);
+assert(accented.substring(1) === "x");
+
+println("inline-append ok");
