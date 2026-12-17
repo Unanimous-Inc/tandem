@@ -26,7 +26,17 @@
 #include <math.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <mach/mach_host.h>
+#include <mach/vm_statistics.h>
+#include <net/if_dl.h>
+#include <sys/sysctl.h>
+#else
 #include <netpacket/packet.h>
+#endif
 #include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
@@ -38,11 +48,13 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/ioctl.h>
+#ifndef __APPLE__
 #include <sys/prctl.h>
+#include <sys/sysinfo.h>
+#endif
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/sysinfo.h>
 #include <sys/time.h>
 #include <sys/times.h>
 #include <sys/types.h>
@@ -54,6 +66,94 @@
 #define OS_VERSION "1.0.0"
 #define OS_PATH_MAX 4096
 #define OS_CAPTURE_DEFAULT (1u << 20)
+
+// ---- platform shims -----------------------------------------------------
+//
+// The few POSIX calls whose names or shapes differ between Linux and Darwin.
+
+#ifdef __APPLE__
+// Darwin has no pipe2(); apply the same flags with fcntl.
+static int os_pipe2(int fds[2], int flags) {
+    if (pipe(fds) != 0) return -1;
+    for (int i = 0; i < 2; i++) {
+        if (flags & O_NONBLOCK)
+            fcntl(fds[i], F_SETFL, fcntl(fds[i], F_GETFL) | O_NONBLOCK);
+        if (flags & O_CLOEXEC) fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+    }
+    return 0;
+}
+
+// execvpe() is a GNU extension; walk PATH the same way execvp() does.
+static int os_execvpe(const char *file, char *const argv[],
+                      char *const envp[]) {
+    if (strchr(file, '/')) return execve(file, argv, envp);
+    const char *path = getenv("PATH");
+    if (!path) path = "/usr/bin:/bin";
+    int access_error = 0;
+    const char *p = path;
+    while (p && *p) {
+        const char *colon = strchr(p, ':');
+        size_t n = colon ? (size_t)(colon - p) : strlen(p);
+        char buf[OS_PATH_MAX];
+        if (n + strlen(file) + 2 < sizeof buf) {
+            if (n == 0) snprintf(buf, sizeof buf, "./%s", file);
+            else snprintf(buf, sizeof buf, "%.*s/%s", (int)n, p, file);
+            execve(buf, argv, envp);
+            if (errno == EACCES) access_error = 1;
+            else if (errno != ENOENT && errno != ENOTDIR) return -1;
+        }
+        p = colon ? colon + 1 : NULL;
+    }
+    errno = access_error ? EACCES : ENOENT;
+    return -1;
+}
+
+static int os_clearenv(void) {
+    static char *empty[] = {NULL};
+    *_NSGetEnviron() = empty;
+    return 0;
+}
+
+static void os_set_proc_name(const char *name) {
+    // Darwin has no prctl(PR_SET_NAME); os.title still reports os_title.
+    (void)name;
+}
+
+// sysinfo() on Linux; the sysctl and Mach VM counters supply the same two
+// numbers on Darwin.
+static bool os_mem_sizes(double *total, double *avail) {
+    int64_t mem = 0;
+    size_t sz = sizeof mem;
+    if (sysctlbyname("hw.memsize", &mem, &sz, NULL, 0) != 0) return false;
+    *total = (double)mem;
+    *avail = 0;
+    mach_port_t host = mach_host_self();
+    vm_size_t page = 0;
+    vm_statistics64_data_t stats;
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_page_size(host, &page) == KERN_SUCCESS &&
+        host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&stats,
+                          &count) == KERN_SUCCESS)
+        *avail = (double)(stats.free_count + stats.inactive_count) *
+                 (double)page;
+    mach_port_deallocate(mach_task_self(), host);
+    return true;
+}
+#else
+#define os_pipe2 pipe2
+#define os_execvpe execvpe
+#define os_clearenv clearenv
+static void os_set_proc_name(const char *name) {
+    (void)prctl(PR_SET_NAME, (char *)name, 0, 0, 0);
+}
+static bool os_mem_sizes(double *total, double *avail) {
+    struct sysinfo si;
+    if (sysinfo(&si) != 0) return false;
+    *total = (double)si.totalram * (double)si.mem_unit;
+    *avail = (double)si.freeram * (double)si.mem_unit;
+    return true;
+}
+#endif
 
 // ---- main() state --------------------------------------------------------
 
@@ -445,7 +545,7 @@ static Value os_uname_object(void) {
     os_obj_str(o, "release", u.release);
     os_obj_str(o, "version", u.version);
     os_obj_str(o, "machine", u.machine);
-#ifdef _GNU_SOURCE
+#if defined(_GNU_SOURCE) && !defined(__APPLE__)
     os_obj_str(o, "domainname", u.domainname);
 #endif
     return o;
@@ -495,8 +595,17 @@ static Value os_argv_value(void) {
 
 static Value os_exec_path_value(void) {
     char buf[OS_PATH_MAX];
+#ifdef __APPLE__
+    uint32_t size = (uint32_t)sizeof buf;
+    if (_NSGetExecutablePath(buf, &size) == 0) {
+        char resolved[OS_PATH_MAX];
+        if (realpath(buf, resolved)) return os_str_value(resolved);
+        return os_str_value(buf);
+    }
+#else
     ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
     if (n > 0) return os_str_n(buf, (size_t)n);
+#endif
     if (os_argc > 0) return os_str_value(os_argv[0]);
     return os_str_value("");
 }
@@ -505,6 +614,10 @@ static char os_title[64];
 
 static Value os_title_value(void) {
     if (os_title[0]) return os_str_value(os_title);
+#ifdef __APPLE__
+    const char *prog = getprogname();
+    return os_str_value(prog ? prog : "");
+#else
     char buf[64] = "";
     FILE *f = fopen("/proc/self/comm", "r");
     if (f) {
@@ -515,6 +628,7 @@ static Value os_title_value(void) {
         fclose(f);
     }
     return os_str_value(buf);
+#endif
 }
 
 static Value os_versions_object(void) {
@@ -567,6 +681,52 @@ static void os_cpuinfo_parse(const char *info, char models[][128], double *speed
 }
 
 static Value os_cpus_value(void) {
+#ifdef __APPLE__
+    // /proc does not exist on Darwin: logical CPU count, brand string and
+    // frequency come from sysctl, and the load ticks from the Mach host.
+    int ncpu = 1;
+    size_t sz = sizeof ncpu;
+    if (sysctlbyname("hw.logicalcpu", &ncpu, &sz, NULL, 0) != 0 || ncpu < 1)
+        ncpu = 1;
+    char model[128] = "Apple";
+    sz = sizeof model;
+    sysctlbyname("machdep.cpu.brand_string", model, &sz, NULL, 0);
+    double mhz = 0;
+    uint64_t freq = 0;
+    sz = sizeof freq;
+    if (sysctlbyname("hw.cpufrequency_max", &freq, &sz, NULL, 0) == 0)
+        mhz = (double)freq / 1e6;
+    long hz = sysconf(_SC_CLK_TCK);
+    if (hz <= 0) hz = 100;
+    const double ms = 1000.0 / (double)hz;
+    double user = 0, nice = 0, sys = 0, idle = 0;
+    host_cpu_load_info_data_t load;
+    mach_msg_type_number_t lc = HOST_CPU_LOAD_INFO_COUNT;
+    mach_port_t host = mach_host_self();
+    if (host_statistics(host, HOST_CPU_LOAD_INFO, (host_info_t)&load,
+                        &lc) == KERN_SUCCESS) {
+        user = (double)load.cpu_ticks[CPU_STATE_USER] * ms;
+        nice = (double)load.cpu_ticks[CPU_STATE_NICE] * ms;
+        sys = (double)load.cpu_ticks[CPU_STATE_SYSTEM] * ms;
+        idle = (double)load.cpu_ticks[CPU_STATE_IDLE] * ms;
+    }
+    mach_port_deallocate(mach_task_self(), host);
+    Value out = tandem_array_new((size_t)ncpu);
+    for (int i = 0; i < ncpu; i++) {
+        Value o = tandem_objmap_new();
+        os_obj_str(o, "model", model);
+        os_obj_num(o, "speed", mhz);
+        Value times = tandem_objmap_new();
+        os_obj_num(times, "user", user);
+        os_obj_num(times, "nice", nice);
+        os_obj_num(times, "sys", sys);
+        os_obj_num(times, "idle", idle);
+        os_obj_num(times, "irq", 0);
+        tandem_objmap_set(o, "times", times);
+        tandem_array_push(out, o);
+    }
+    return out;
+#else
     char *info = os_slurp("/proc/cpuinfo");
     char *stat = os_slurp("/proc/stat");
     long hz = sysconf(_SC_CLK_TCK);
@@ -633,6 +793,7 @@ static Value os_cpus_value(void) {
     free(info);
     free(stat);
     return out;
+#endif
 }
 
 static Value os_loadavg_value(void) {
@@ -645,15 +806,15 @@ static Value os_loadavg_value(void) {
 }
 
 static double os_totalmem_value(void) {
-    struct sysinfo si;
-    if (sysinfo(&si) != 0) os_fail("sysinfo", errno);
-    return (double)si.totalram * (double)si.mem_unit;
+    double total = 0, avail = 0;
+    if (!os_mem_sizes(&total, &avail)) os_fail("sysinfo", errno);
+    return total;
 }
 
 static double os_freemem_value(void) {
-    struct sysinfo si;
-    if (sysinfo(&si) != 0) os_fail("sysinfo", errno);
-    return (double)si.freeram * (double)si.mem_unit;
+    double total = 0, avail = 0;
+    if (!os_mem_sizes(&total, &avail)) os_fail("sysinfo", errno);
+    return avail;
 }
 
 static Value os_uptime_value(void) {
@@ -1087,7 +1248,7 @@ void tandem_os_set_prop(const char *name, Value v, int line, int col) {
         if (n > 15) n = 15; // Linux keeps 15 bytes of comm
         memcpy(os_title, title, n);
         os_title[n] = 0;
-        (void)prctl(PR_SET_NAME, os_title, 0, 0, 0);
+        os_set_proc_name(os_title);
         return;
     }
     char buf[160];
@@ -1126,7 +1287,7 @@ static void os_signal_dispatch(void) {
 
 static void os_signal_init(void) {
     if (os_sigpipe[0] >= 0) return;
-    if (pipe2(os_sigpipe, O_NONBLOCK | O_CLOEXEC) != 0) os_fail("pipe", errno);
+    if (os_pipe2(os_sigpipe, O_NONBLOCK | O_CLOEXEC) != 0) os_fail("pipe", errno);
     tandem_signal_source(os_sigpipe[0], os_signal_dispatch);
     if (!os_sig_roots) {
         tandem_gc_add_root_range(os_sig_handlers, NSIG);
@@ -1580,14 +1741,14 @@ static void os_job_run(void *arg) {
     bool want_in = capture && j->has_input;
 
     if (capture) {
-        if (pipe2(out_p, O_CLOEXEC) != 0 || pipe2(err_p, O_CLOEXEC) != 0 ||
-            (want_in && pipe2(in_p, O_CLOEXEC) != 0) ||
-            pipe2(exec_p, O_CLOEXEC) != 0) {
+        if (os_pipe2(out_p, O_CLOEXEC) != 0 || os_pipe2(err_p, O_CLOEXEC) != 0 ||
+            (want_in && os_pipe2(in_p, O_CLOEXEC) != 0) ||
+            os_pipe2(exec_p, O_CLOEXEC) != 0) {
             j->err = 1;
             j->err_errno = errno;
             goto close_pipes;
         }
-    } else if (pipe2(exec_p, O_CLOEXEC) != 0) {
+    } else if (os_pipe2(exec_p, O_CLOEXEC) != 0) {
         j->err = 1;
         j->err_errno = errno;
         goto close_pipes;
@@ -1640,7 +1801,7 @@ static void os_job_run(void *arg) {
         if (!e && j->set_gid && setgid((gid_t)j->gid) != 0) e = errno;
         if (!e && j->set_uid && setuid((uid_t)j->uid) != 0) e = errno;
         if (!e) {
-            if (j->envp) execvpe(j->argv[0], j->argv, j->envp);
+            if (j->envp) os_execvpe(j->argv[0], j->argv, j->envp);
             else execvp(j->argv[0], j->argv);
             e = errno;
         }
@@ -1984,7 +2145,11 @@ static Value os_cpu_usage_value(Value prev) {
 static Value os_memory_usage_value(void) {
     struct rusage ru;
     double rss = 0;
+#ifdef __APPLE__
+    if (getrusage(RUSAGE_SELF, &ru) == 0) rss = (double)ru.ru_maxrss;
+#else
     if (getrusage(RUSAGE_SELF, &ru) == 0) rss = (double)ru.ru_maxrss * 1024.0;
+#endif
     double heap = tandem_gc_live_bytes();
     Value o = tandem_objmap_new();
     os_obj_num(o, "rss", rss);
@@ -2001,7 +2166,11 @@ static Value os_resource_usage_value(int who) {
     Value o = tandem_objmap_new();
     os_obj_num(o, "userCPUTime", os_timeval_seconds(ru.ru_utime) * 1e6);
     os_obj_num(o, "systemCPUTime", os_timeval_seconds(ru.ru_stime) * 1e6);
+#ifdef __APPLE__
+    os_obj_num(o, "maxRSS", (double)ru.ru_maxrss / 1024.0);
+#else
     os_obj_num(o, "maxRSS", (double)ru.ru_maxrss);
+#endif
     os_obj_num(o, "sharedMemorySize", (double)ru.ru_ixrss);
     os_obj_num(o, "unsharedDataSize", (double)ru.ru_idrss);
     os_obj_num(o, "unsharedStackSize", (double)ru.ru_isrss);
@@ -2092,11 +2261,20 @@ static void os_iface_mac(struct ifaddrs *list, const char *name, char *out,
                          size_t cap) {
     out[0] = 0;
     for (struct ifaddrs *i = list; i; i = i->ifa_next) {
+#ifdef __APPLE__
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_LINK) continue;
+        if (strcmp(i->ifa_name, name) != 0) continue;
+        struct sockaddr_dl *dl = (struct sockaddr_dl *)i->ifa_addr;
+        if (dl->sdl_alen <= 0) continue;
+        os_format_mac((const unsigned char *)LLADDR(dl), dl->sdl_alen, out, cap);
+        return;
+#else
         if (!i->ifa_addr || i->ifa_addr->sa_family != AF_PACKET) continue;
         if (strcmp(i->ifa_name, name) != 0) continue;
         struct sockaddr_ll *ll = (struct sockaddr_ll *)i->ifa_addr;
         os_format_mac(ll->sll_addr, ll->sll_halen, out, cap);
         return;
+#endif
     }
 }
 
@@ -2303,7 +2481,7 @@ static Value os_execv_value(bool use_path, bool with_env, int argc, Value *a,
     char **envp = with_env ? os_envp_from_value(a[2]) : NULL;
     fflush(NULL);
     if (envp) {
-        if (use_path) execvpe(path, argv, envp);
+        if (use_path) os_execvpe(path, argv, envp);
         else execve(path, argv, envp);
     } else {
         if (use_path) execvp(path, argv);
@@ -2630,7 +2808,7 @@ static Value os_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return V_UNDEF;
         }
         case M_OS_CLEARENV:
-            if (clearenv() != 0) os_fail("clearenv", errno);
+            if (os_clearenv() != 0) os_fail("clearenv", errno);
             return V_UNDEF;
         case M_OS_ENVIRON: return os_env_object();
 
@@ -2781,7 +2959,7 @@ static Value os_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             if (n > 15) n = 15; // Linux keeps 15 bytes of comm
             memcpy(os_title, title, n);
             os_title[n] = 0;
-            (void)prctl(PR_SET_NAME, os_title, 0, 0, 0);
+            os_set_proc_name(os_title);
             return V_UNDEF;
         }
         case M_OS_EMIT_WARNING: {
@@ -2850,16 +3028,10 @@ static Value os_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
                 getgrgid((gid_t)os_arg_int(a0, "os.getgrgid gid", 0, INT_MAX));
             return gr ? os_group_object(gr) : V_UNDEF;
         }
-        case M_OS_CONSTRAINED_MEMORY: {
-            struct sysinfo si;
-            if (sysinfo(&si) != 0) os_fail("sysinfo", errno);
-            return from_double((double)si.totalram * (double)si.mem_unit);
-        }
-        case M_OS_AVAILABLE_MEMORY: {
-            struct sysinfo si;
-            if (sysinfo(&si) != 0) os_fail("sysinfo", errno);
-            return from_double((double)si.freeram * (double)si.mem_unit);
-        }
+        case M_OS_CONSTRAINED_MEMORY:
+            return os_totalmem_value();
+        case M_OS_AVAILABLE_MEMORY:
+            return os_freemem_value();
         case M_OS_HOMEDIR:
             return os_str_value(os_home_dir());
         case M_OS_TMPDIR:

@@ -158,7 +158,9 @@ static void guard_fault(int sig, siginfo_t *info, void *context) {
     }
     guard_thread.busy = true;
     uintptr_t sp = 0;
-#if defined(__x86_64__)
+#if defined(__APPLE__) && defined(__aarch64__)
+    sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext->__ss.__sp;
+#elif defined(__x86_64__)
     sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext.gregs[REG_RSP];
 #elif defined(__aarch64__)
     sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext.sp;
@@ -209,6 +211,16 @@ static void guard_thread_install(void) {
     guard_thread.entry = pthread_equal(pthread_self(), guard_entry_thread);
     if (guard_key_ready) pthread_setspecific(guard_thread_key, alt);
 
+#ifdef __APPLE__
+    {
+        void *top = pthread_get_stackaddr_np(pthread_self());
+        size_t size = pthread_get_stacksize_np(pthread_self());
+        if (top && size) {
+            guard_thread.lo = (uintptr_t)top - size;
+            guard_thread.hi = (uintptr_t)top;
+        }
+    }
+#else
     pthread_attr_t attr;
     if (pthread_getattr_np(pthread_self(), &attr) == 0) {
         void *base = NULL;
@@ -219,6 +231,7 @@ static void guard_thread_install(void) {
         }
         pthread_attr_destroy(&attr);
     }
+#endif
 }
 
 // The sigactions are process-wide, so the first thread installs them for every

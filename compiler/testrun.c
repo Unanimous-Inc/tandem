@@ -87,9 +87,7 @@ static char *find_runner(void) {
     if (env && *env) return is_file(env) ? strdup(env) : NULL;
 
     char exe[4096];
-    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
-    if (n > 0) {
-        exe[n] = '\0';
+    if (tandem_exe_path(exe, sizeof exe)) {
         char *slash = strrchr(exe, '/');
         if (slash) {
             *slash = '\0';
@@ -154,7 +152,12 @@ static long long newest(PathVec *cases) {
     for (int i = 0; i < cases->len; i++) {
         struct stat st;
         if (stat(cases->paths[i], &st) != 0) continue;
+#if defined(__APPLE__)
+        long long t = (long long)st.st_mtimespec.tv_sec * 1000000000LL +
+                      st.st_mtimespec.tv_nsec;
+#else
         long long t = (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+#endif
         if (t > best) best = t;
     }
     return best;

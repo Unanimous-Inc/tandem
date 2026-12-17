@@ -10,8 +10,10 @@ CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter
 
 # Link with LLD when it is installed: the same object files, a fraction of the
 # link time, and deterministic output. ld64.lld is the name macOS ships, so the
-# probe accepts either. Override with `make LLD=` to use the system linker.
-LLD := $(shell if command -v ld.lld >/dev/null 2>&1 || command -v ld64.lld >/dev/null 2>&1; then echo -fuse-ld=lld; fi)
+# probe accepts either, and it test-links a tiny program because a linker that
+# answers --version can still fail against the host's SDK. Override with
+# `make LLD=` to use the system linker.
+LLD := $(shell if command -v ld.lld >/dev/null 2>&1 || command -v ld64.lld >/dev/null 2>&1; then t=$$(mktemp -d) && printf 'int main(void){return 0;}\n' >$$t/p.c && $(CC) -fuse-ld=lld $$t/p.c -o $$t/p >/dev/null 2>&1 && echo -fuse-ld=lld; rm -rf $$t; fi)
 
 RUNTIME_DIR := $(abspath runtime)
 COMPILER_SRCS := $(wildcard compiler/*.c)
