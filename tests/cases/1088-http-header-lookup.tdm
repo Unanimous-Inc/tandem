@@ -1,0 +1,33 @@
+// http.header reads a header object by name without caring about case, which is
+// the rule a field name follows and not the rule a key in an object does.
+
+const headers = { "Content-Type": "text/plain", "X-Trace-Id": "abc", "content-length": "5" };
+assert(http.header(headers, "Content-Type") === "text/plain");
+assert(http.header(headers, "content-type") === "text/plain");
+assert(http.header(headers, "CONTENT-TYPE") === "text/plain");
+assert(http.header(headers, "x-trace-id") === "abc");
+assert(http.header(headers, "Content-Length") === "5");
+
+// A name the object does not carry is undefined, not "" and not a panic.
+assert(http.header(headers, "x-missing") === undefined);
+assert(http.header({}, "date") === undefined);
+
+// The lookup is the one a response needs: a server chooses the case it writes,
+// and the client asks with whatever case it knows.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+async fn serveOnce(): Promise<void> {
+  http.serveOnce(srv, (req) => ({
+    status: 200,
+    headers: { "X-Custom-Case": "Mixed" },
+    body: req.method,
+  }));
+}
+const task = serveOnce();
+const res = http.get("http://127.0.0.1:" + port + "/");
+assert(http.header(res.headers, "x-custom-case") === "Mixed");
+assert(http.header(res.headers, "X-CUSTOM-CASE") === "Mixed");
+assert(res.headers["X-Custom-Case"] === "Mixed"); // the object kept its case
+await task;
+net.close(srv);
+println("http.header ok");
