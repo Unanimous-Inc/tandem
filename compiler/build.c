@@ -12,7 +12,11 @@ static const char *const RUNTIME_SOURCES[] = {
     "stream.c",
     "guard.c", "unicode.c", "sqlite.c", NULL,
 };
+// `version.h` is generated from VERSION by the Makefile and carries the version
+// string os.c reports, so it belongs in the content hash: a version bump has to
+// recompile the runtime rather than reuse objects that answer the old one.
 static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmethods.h", "crypto.h",
+                                              "version.h",
                                                "numfmt.h",
                                                "unicode_tables.h",
                                                "unicode_norm_tables.h",

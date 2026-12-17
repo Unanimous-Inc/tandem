@@ -13,6 +13,12 @@ CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter
 # probe accepts either. Override with `make LLD=` to use the system linker.
 LLD := $(shell if command -v ld.lld >/dev/null 2>&1 || command -v ld64.lld >/dev/null 2>&1; then echo -fuse-ld=lld; fi)
 
+# The version a release is tagged with. `VERSION` is the only place it is
+# written down: the Makefile turns it into a header for the compiler and one for
+# the runtime, so `tandem --version` and `os.versions.tandem` cannot disagree
+# with the tag.
+VERSION := $(shell tr -d '[:space:]' < VERSION 2>/dev/null)
+
 RUNTIME_DIR := $(abspath runtime)
 COMPILER_SRCS := $(wildcard compiler/*.c)
 COMPILER_HDRS := $(wildcard compiler/*.h)
@@ -21,9 +27,23 @@ DEPS := $(COMPILER_OBJS:.o=.d)
 
 all: bin/tandem
 
-bin/tandem: $(COMPILER_OBJS)
+# Generated, not committed: a checkout that has never been built has no version
+# header to be stale. Both are rewritten only when VERSION changes, and the
+# runtime's is part of the runtime sources' content hash, so a version bump
+# recompiles the runtime instead of reusing objects that carry the old string.
+compiler/version.h: VERSION
+	@printf '#define TANDEM_VERSION "%s"\n' '$(VERSION)' > $@.tmp
+	@mv $@.tmp $@
+
+runtime/version.h: VERSION
+	@printf '/* Generated from VERSION: the project version a release is tagged with. */\n#define TANDEM_VERSION "%s"\n' '$(VERSION)' > $@.tmp
+	@mv $@.tmp $@
+
+bin/tandem: $(COMPILER_OBJS) runtime/version.h
 	@mkdir -p bin
 	$(CC) $(CFLAGS) $(LLD) -o $@ $(COMPILER_OBJS) -lm
+
+compiler/main.o: compiler/version.h
 
 compiler/%.o: compiler/%.c
 	$(CC) $(CFLAGS) -DTANDEM_RUNTIME_DIR=\"$(RUNTIME_DIR)\" -MMD -MP -c -o $@ $<
@@ -87,7 +107,7 @@ bench: bin/tandem
 	./benchmarks/bench.sh
 
 clean:
-	rm -rf bin $(COMPILER_OBJS) $(DEPS)
+	rm -rf bin $(COMPILER_OBJS) $(DEPS) compiler/version.h runtime/version.h
 
 -include $(DEPS)
 
