@@ -23,7 +23,11 @@ jobs:
   build-and-test:
     name: build + test
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The suite has measured 18m34s and 25m16s on this runner for the same tree,
+    # and a job killed at its own ceiling reports `cancelled`, which reads as a
+    # red suite to everyone downstream. 45 minutes leaves the ceiling to catch a
+    # hang rather than a slow runner.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
