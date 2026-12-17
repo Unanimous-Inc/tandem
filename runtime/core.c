@@ -1173,7 +1173,37 @@ Value tandem_str_from_value(Value v) {
     return tandem_str_new("undefined", 9);
 }
 
+// A string and a number is how a key is built: `"k" + n` writes the number into
+// the result instead of formatting it into a string of its own and copying that.
+// One allocation and one copy of the digits go away, and the text is the same
+// because the formatter is the one the conversion falls back to.
+static Value concat_text_number(Str *x, double d, bool number_first) {
+    char num[64];
+    size_t nlen = format_double_len(d, num, sizeof num);
+    size_t len = (size_t)x->len + nlen;
+    Str *s = str_alloc(len, len);
+    if (number_first) {
+        memcpy(s->data, num, nlen);
+        memcpy(s->data + nlen, x->data, x->len);
+    } else {
+        memcpy(s->data, x->data, x->len);
+        memcpy(s->data + x->len, num, nlen);
+    }
+    s->data[len] = 0;
+    // A number is ASCII by construction, so the result is ASCII exactly when
+    // the string half is, and the counts add up when both are known.
+    if ((x->cap & STR_ASCII) || x->cplen == x->len) {
+        s->cap |= STR_ASCII;
+        s->cplen = (uint32_t)len;
+    } else if (x->cplen != STR_CPLEN_UNKNOWN) {
+        s->cplen = x->cplen + (uint32_t)nlen;
+    }
+    return ptr_value(s);
+}
+
 Value tandem_str_concat(Value a, Value b) {
+    if (is_str(a) && is_num(b)) return concat_text_number(as_str(a), to_double(b), false);
+    if (is_num(a) && is_str(b)) return concat_text_number(as_str(b), to_double(a), true);
     Value sa = tandem_str_from_value(a);
     Value sb = tandem_str_from_value(b);
     Str *x = as_str(sa);
