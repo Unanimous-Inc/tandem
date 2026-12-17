@@ -1,0 +1,6 @@
+//! ref: 1133-json-indent.js
+// JSON.stringify's spacer, through Tandem and node.
+println("obj=" + JSON.stringify({ a: 1 }, null, 2));
+println("arr=" + JSON.stringify([1], null, 2));
+println("nest=" + JSON.stringify({ a: { b: 2 } }, null, 2));
+println("compact=" + JSON.stringify({ a: 1 }));

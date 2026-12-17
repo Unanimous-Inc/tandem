@@ -1,0 +1,24 @@
+// JSON.parse reads the document JSON defines, including escapes and nesting.
+//
+// The parsed shape is the language's own value: an object with fields, an
+// array, a number, a boolean or null. Expected values are node's.
+
+const o = JSON.parse('{"a":[1,2],"b":true,"c":null,"d":"s"}');
+assert(o.a.join(",") === "1,2");
+assert(o.b === true);
+assert(o.c === null);
+assert(o.d === "s");
+assert(Object.keys(o).join(",") === "a,b,c,d");
+
+assert(JSON.parse("[1,2,3]").join(",") === "1,2,3");
+assert(JSON.parse("42") === 42);
+assert(JSON.parse("true") === true);
+assert(JSON.parse("null") === null);
+assert(JSON.parse('"text"') === "text");
+
+// ---- escapes come back as the characters they name ----
+assert(JSON.parse('"a\\nb"') === "a\nb");
+assert(JSON.parse('"quote\\"inside"') === 'quote"inside');
+assert(JSON.parse('"back\\\\slash"') === "back\\slash");
+
+println("json parse ok");

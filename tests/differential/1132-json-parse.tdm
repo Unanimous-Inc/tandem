@@ -1,0 +1,14 @@
+//! ref: 1132-json-parse.js
+// JSON.parse's values and escapes, through Tandem and node.
+const o = JSON.parse('{"a":[1,2],"b":true,"c":null,"d":"s"}');
+println("a=" + o.a.join(","));
+println("b=" + o.b + " c=" + o.c + " d=" + o.d);
+println("keys=" + Object.keys(o).join(","));
+println("arr=" + JSON.parse("[1,2,3]").join(","));
+println("num=" + JSON.parse("42"));
+println("bool=" + JSON.parse("true"));
+println("null=" + JSON.parse("null"));
+println("text=" + JSON.parse('"text"'));
+println("nl=" + JSON.parse('"a\\nb"').length);
+println("quote=" + JSON.parse('"quote\\"inside"'));
+println("slash=" + JSON.parse('"back\\\\slash"'));

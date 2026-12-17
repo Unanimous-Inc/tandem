@@ -1,0 +1,15 @@
+// JSON.stringify's third argument is the spacer, two spaces here.
+//
+// With a spacer every member is on its own line, indented one step per depth,
+// and the closing brace returns to the enclosing depth. Without one the
+// document is a single line, so the two forms differ only in white space.
+
+assert(JSON.stringify({ a: 1 }, null, 2) === '{\n  "a": 1\n}');
+assert(JSON.stringify([1], null, 2) === "[\n  1\n]");
+assert(JSON.stringify({ a: { b: 2 } }, null, 2) === '{\n  "a": {\n    "b": 2\n  }\n}');
+
+// ---- no spacer is the compact form ----
+assert(JSON.stringify({ a: 1 }) === '{"a":1}');
+assert(JSON.stringify([1]) === "[1]");
+
+println("json indent ok");

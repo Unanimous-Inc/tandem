@@ -1,0 +1,12 @@
+const o = JSON.parse('{"a":[1,2],"b":true,"c":null,"d":"s"}');
+console.log("a=" + o.a.join(","));
+console.log("b=" + o.b + " c=" + o.c + " d=" + o.d);
+console.log("keys=" + Object.keys(o).join(","));
+console.log("arr=" + JSON.parse("[1,2,3]").join(","));
+console.log("num=" + JSON.parse("42"));
+console.log("bool=" + JSON.parse("true"));
+console.log("null=" + JSON.parse("null"));
+console.log("text=" + JSON.parse('"text"'));
+console.log("nl=" + JSON.parse('"a\\nb"').length);
+console.log("quote=" + JSON.parse('"quote\\"inside"'));
+console.log("slash=" + JSON.parse('"back\\\\slash"'));
