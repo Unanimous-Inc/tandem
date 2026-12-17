@@ -625,6 +625,137 @@ static char *emit_iter_done(FnEmitter *f, const char *state) {
 
 static bool is_string_expr(Node *n) { return n && n->t && n->t->k == TY_STRING; }
 
+// ---- the inlined append --------------------------------------------------
+//
+// `s = s + "x"` on an append-mode variable is the commonest append in a program,
+// and the whole of it went through `tandem_str_append`: a call, two header loads
+// the callee redoes, a byte scan to learn that a literal is ASCII, and a return.
+// The literal's length and ASCII-ness are known here, and a literal cannot alias
+// the buffer being written, so the common case can be written inline.
+//
+// The rule the call enforces is not relaxed: this runs only when the slot holds a
+// string, its owned flag is set, and it has room. Every other shape -- a number,
+// an expression, `s += s`, a literal longer than the copy below, a slot that is a
+// cell rather than a local -- takes the same call it took before.
+
+// The bytes of a string literal that can be written with one inline copy, or
+// false for anything else. ASCII only: a non-ASCII literal would need the code
+// point count and would clear STR_ASCII, and neither is worth guessing here.
+static bool inline_append_bytes(Node *rhs, size_t *len) {
+    if (!rhs || rhs->kind != N_STR || !rhs->as.str.value) return false;
+    size_t n = rhs->as.str.len;
+    if (n == 0 || n > 32) return false;
+    for (size_t i = 0; i < n; i++)
+        if ((unsigned char)rhs->as.str.value[i] >= 0x80) return false;
+    *len = n;
+    return true;
+}
+
+// Emits the inline append and returns the value it leaves in the slot. The slow
+// arm is the existing call, so a case this does not recognise is exactly the old
+// code path, in place.
+static char *emit_inline_literal_append(IRGen *g, FnEmitter *f, Storage *st,
+                                        Node *rhs, size_t litlen) {
+    const unsigned long long kPtrTag = 0x7FFAULL;
+    const unsigned long long kMask48 = 0x0000FFFFFFFFFFFFULL;
+    const int kStrTag = 1;  // T_STR
+    char *v = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", v, st->ptr);
+    char *tag = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", tag, v);
+    char *isptr = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %llu", isptr, tag, kPtrTag);
+    char *payload = tmp(f);
+    emit(f, "%s = and i64 %s, %llu", payload, v, kMask48);
+    char *obj = tmp(f);
+    emit(f, "%s = inttoptr i64 %s to ptr", obj, payload);
+    char *otag = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", otag, obj);
+    char *isstr = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", isstr, otag, kStrTag);
+    char *lenptr = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", lenptr, obj, OFF_STR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, lenptr);
+    char *capptr = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", capptr, obj, OFF_STR_CAP);
+    char *cap = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", cap, capptr);
+    char *owns = tmp(f);
+    emit(f, "%s = and i32 %s, %u", owns, cap, (unsigned)STR_OWNED);
+    char *owned = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", owned, owns);
+    char *room = tmp(f);
+    emit(f, "%s = and i32 %s, %u", room, cap,
+         (unsigned)(~(unsigned)(STR_OWNED | STR_ASCII)));
+    char *need = tmp(f);
+    emit(f, "%s = add i32 %s, %u", need, len, (unsigned)litlen);
+    char *fits = tmp(f);
+    emit(f, "%s = icmp ule i32 %s, %s", fits, need, room);
+    char *a = tmp(f);
+    emit(f, "%s = and i1 %s, %s", a, isptr, isstr);
+    char *b = tmp(f);
+    emit(f, "%s = and i1 %s, %s", b, a, owned);
+    char *ok = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok, b, fits);
+    char *fast = label(f, "append_fast");
+    char *slow = label(f, "append_slow");
+    char *done = label(f, "append_done");
+    cond_br(f, ok, fast, slow);
+
+    label_line(f, slow);
+    declare(g, "tandem_str_append", "i64 (ptr, i64)");
+    char *rhs_v = string_value(g, f, rhs->as.str.value, rhs->as.str.len);
+    char *res = tmp(f);
+    emit(f, "%s = call i64 @tandem_str_append(ptr %s, i64 %s)", res, st->ptr,
+         rhs_v);
+    br(f, done);
+
+    label_line(f, fast);
+    // The bytes: a constant-size copy out of the literal the compiler already
+    // emitted, so no length is computed at run time. The literal cannot alias
+    // the buffer, which is the whole reason this shape is safe to write into.
+    char *data = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data, obj, OFF_STR_DATA);
+    char *len64 = tmp(f);
+    emit(f, "%s = zext i32 %s to i64", len64, len);
+    char *dp = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %s", dp, data, len64);
+    // The literal's bytes come straight out of the object the compiler already
+    // emitted for it, so the fast path never materialises its Value at all.
+    int lit_index = str_const(g, rhs->as.str.value, rhs->as.str.len);
+    char *litdata = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr @%s, i64 %d", litdata,
+         g->strings[lit_index].name, OFF_STR_DATA);
+    declare(g, "llvm.memcpy.p0.p0.i64", "void (ptr, ptr, i64, i1)");
+    emit(f, "call void @llvm.memcpy.p0.p0.i64(ptr %s, ptr %s, i64 %u, i1 false)",
+         dp, litdata, (unsigned)litlen);
+    // The terminator, the length, and the code-point count. An ASCII literal
+    // adds one code point per byte and cannot clear STR_ASCII, so the count is
+    // extended when it is known and left unknown when it is not.
+    emit(f, "store i32 %s, ptr %s, align 4", need, lenptr);
+    char *endp = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %u", endp, dp, (unsigned)litlen);
+    emit(f, "store i8 0, ptr %s, align 1", endp);
+    char *cplenptr = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cplenptr, obj, OFF_STR_CPLEN);
+    char *cplen = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", cplen, cplenptr);
+    char *known = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, -1", known, cplen);
+    char *inc = tmp(f);
+    emit(f, "%s = add i32 %s, %u", inc, cplen, (unsigned)litlen);
+    char *newcp = tmp(f);
+    emit(f, "%s = select i1 %s, i32 %s, i32 -1", newcp, known, inc);
+    emit(f, "store i32 %s, ptr %s, align 4", newcp, cplenptr);
+    br(f, done);
+
+    label_line(f, done);
+    char *out = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", out, res, slow, v, fast);
+    return out;
+}
+
 // A symbol may be appended to in place when it provably holds a string at
 // every point it is appended to. That holds when it is declared with a string
 // initialiser and every other write to it is either another self-append or a
@@ -5469,7 +5600,14 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
                         declare_storage(g, f, sym);
                         st = (Storage *)imap_get(&f->storages, sym->id);
                     }
-                    Val rhs = emit_expr(g, f, e->as.assign.value->as.binary.right);
+                    Node *add = e->as.assign.value->as.binary.right;
+                    size_t litlen = 0;
+                    if (st->kind == ST_ALLOCA && inline_append_bytes(add, &litlen)) {
+                        Val out = {emit_inline_literal_append(g, f, st, add, litlen),
+                                   REP_I64};
+                        return out;
+                    }
+                    Val rhs = emit_expr(g, f, add);
                     declare(g, "tandem_str_append", "i64 (ptr, i64)");
                     char *v = tmp(f);
                     emit(f, "%s = call i64 @tandem_str_append(ptr %s, i64 %s)", v,
