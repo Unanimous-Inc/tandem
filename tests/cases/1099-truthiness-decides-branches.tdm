@@ -1,0 +1,82 @@
+// if reads truthiness with the same rule Boolean() uses, so the two cannot
+// disagree about what a value means: zero, NaN, the empty string and false are
+// false, and everything else is true -- including "0", "false" and an empty
+// array, which are the entries a conversion read as a value gets wrong.
+let hits = 0;
+if (0) {
+  hits = hits + 1;
+}
+if (0 / 0) {
+  hits = hits + 1;
+}
+if ("") {
+  hits = hits + 1;
+}
+if (false) {
+  hits = hits + 1;
+}
+assert(hits === 0);
+
+if (1) {
+  hits = hits + 1;
+}
+if ("0") {
+  hits = hits + 1;
+}
+if (" ") {
+  hits = hits + 1;
+}
+if (-1) {
+  hits = hits + 1;
+}
+assert(hits === 4);
+
+const none: number[] = [];
+if (none) {
+  hits = hits + 1;
+}
+assert(hits === 5);
+assert(Boolean(none) === true);
+assert(!!none === true);
+
+// A condition computed at run time, so the rule is read by the interpreter and
+// not only folded by the compiler.
+fn pick(n: number): number {
+  return n;
+}
+if (pick(0)) {
+  hits = hits + 100;
+}
+assert(hits === 5);
+if (pick(1)) {
+  hits = hits + 1;
+}
+assert(hits === 6);
+
+// A while loop reads the same rule, and a count that reaches zero stops it.
+let down = 3;
+let steps = 0;
+while (down) {
+  down = down - 1;
+  steps = steps + 1;
+}
+assert(steps === 3);
+
+// ---- Boolean() is a conversion, not a parse ----
+assert(Boolean("false") === true);
+assert(Boolean("0") === true);
+assert(Boolean("") === false);
+assert(Boolean(0) === false);
+assert(Boolean(-0) === false);
+assert(Boolean(0 / 0) === false);
+assert(Boolean(1) === true);
+assert(Boolean(-1) === true);
+
+// ---- the text form is the word, in both directions ----
+assert(true.toString() === "true");
+assert(false.toString() === "false");
+assert(String(true) === "true");
+assert("" + false === "false");
+assert(true === true);
+
+println("truthiness decides branches ok");
