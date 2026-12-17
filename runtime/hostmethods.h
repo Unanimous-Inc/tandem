@@ -592,7 +592,11 @@
     X(M_SQLITE_CHANGES, 1110) \
     X(M_SQLITE_ERRMSG, 1111) \
     X(M_SQLITE_AVAILABLE, 1112) \
-    X(M_SQLITE_VERSION, 1113)
+    X(M_SQLITE_VERSION, 1113) \
+    /* host: crypto, second block 1280..1299. The range 81..94 is full, so the */
+    /* digests and encodings added after it take a block of their own. */ \
+    X(M_CRYPTO2_MIN, 1280) \
+    X(M_CRYPTO_SHA224, 1280)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -676,6 +680,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_UNICODE_MAX 1099
 #define M_SQLITE_MIN 1100
 #define M_SQLITE_MAX 1149
+#define M_CRYPTO2_MIN 1280
+#define M_CRYPTO2_MAX 1299
 
 // Each family bound names the id that sits on it, so a family that grows past
 // its range fails here rather than in routing, where the failure looks like a
@@ -725,5 +731,7 @@ _Static_assert(M_DNS_MIN == M_DNS_LOOKUP, "m_dns must start at 1030");
 _Static_assert(M_LOG_MIN == M_LOG_DEBUG, "m_log must start at 1040");
 _Static_assert(M_UNICODE_MIN == M_UNICODE_NORMALIZE, "m_unicode must start at 1080");
 _Static_assert(M_SQLITE_MIN == M_SQLITE_OPEN, "m_sqlite must start at 1100");
+// m_crypto's second block runs 1280..1299.
+_Static_assert(M_CRYPTO2_MIN == M_CRYPTO_SHA224, "m_crypto2 must start at 1280");
 
 #endif

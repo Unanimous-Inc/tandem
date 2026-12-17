@@ -1,0 +1,34 @@
+// crypto.sha224: the SHA-224 digest of a string, as lowercase hex. The values
+// are FIPS 180-4's published examples for the related function and the output
+// of node v26.15.0's createHash("sha224") for the same inputs.
+
+assert(crypto.sha224("") ===
+  "d14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f");
+assert(crypto.sha224("abc") ===
+  "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7");
+assert(crypto.sha224("The quick brown fox jumps over the lazy dog") ===
+  "730e109bd7a8a32b1cb9d9a09aa2325d2430587ddbc0c38bad911525");
+
+// A digest is 28 bytes, so 56 hex digits: the truncation of the SHA-256 state
+// is the whole difference between the two.
+assert(crypto.sha224("abc").length === 56);
+assert(crypto.sha256("abc").length === 64);
+assert(crypto.sha224("abc") === crypto.sha256("abc").slice(0, 56) ? false : true);
+
+// The generic hash knows the name too, so a protocol that carries its
+// algorithm as a string can select this one.
+assert(crypto.hash("sha224", "abc") === crypto.sha224("abc"));
+assert(crypto.hash("SHA224", "abc") === crypto.sha224("abc"));
+
+// The message may be longer than one block: 1000 bytes of one letter.
+let long = "";
+for (let i = 0; i < 1000; i += 1) {
+  long += "a";
+}
+const longDigest = crypto.sha224(long);
+assert(longDigest.length === 56);
+assert(longDigest !== crypto.sha224(long + "a"));
+
+// A keyed form is not this function, and the two families stay distinct.
+assert(crypto.hmac("sha224", "key", "msg").length === 56);
+println("crypto.sha224 ok");

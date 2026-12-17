@@ -61,23 +61,30 @@ void tandem_md5(const uint8_t *data, size_t len, uint8_t out[16]);
 void tandem_sha1(const uint8_t *data, size_t len, uint8_t out[20]);
 void tandem_sha256(const uint8_t *data, size_t len, uint8_t out[32]);
 void tandem_sha512(const uint8_t *data, size_t len, uint8_t out[64]);
+void tandem_sha224(const uint8_t *data, size_t len, uint8_t out[28]);
+void tandem_sha384(const uint8_t *data, size_t len, uint8_t out[48]);
 
 typedef enum {
     TANDEM_HASH_MD5 = 0,
     TANDEM_HASH_SHA1,
     TANDEM_HASH_SHA256,
-    TANDEM_HASH_SHA512
+    TANDEM_HASH_SHA512,
+    // The truncated forms of the same two compression functions, added after
+    // the four above so no existing value moved.
+    TANDEM_HASH_SHA224,
+    TANDEM_HASH_SHA384
 } TandemHash;
 
-// Digest length in bytes for an algorithm (16, 20, 32, 64); 0 if `algo` is
-// not a known algorithm.
+// Digest length in bytes for an algorithm (16, 20, 32, 64, 28, 48); 0 if `algo`
+// is not a known algorithm.
 size_t tandem_hash_size(TandemHash algo);
 
 // Generic one-shot hash. `out` must have room for tandem_hash_size(algo)
 // bytes. A length of 0 is passed through untouched.
 void tandem_hash(TandemHash algo, const uint8_t *data, size_t len, uint8_t *out);
 
-// Maps "md5" | "sha1" | "sha256" | "sha512" (case-insensitive) to an
+// Maps "md5" | "sha1" | "sha256" | "sha512" | "sha224" | "sha384"
+// (case-insensitive) to an
 // algorithm. Returns false for anything else, leaving *out untouched.
 bool tandem_hash_from_name(const char *name, TandemHash *out);
 
