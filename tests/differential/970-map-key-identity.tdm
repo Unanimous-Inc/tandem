@@ -1,0 +1,32 @@
+//! ref: 970-map-key-identity.js
+// A Map's key rule, through both runtimes: a number key is not the string of
+// that number, a boolean key is not the number one, zero and minus zero are one
+// key, and an overwrite keeps the key's original place in the order.
+const m = new Map();
+m.set("a", 1);
+m.set(2, "two");
+m.set(true, "yes");
+println("size=" + String(m.size));
+println("getstr=" + String(m.get("a")));
+println("getnum=" + String(m.get(2)));
+println("getbool=" + String(m.get(true)));
+println("strnotnum=" + String(m.get("2")));
+println("numnotbool=" + String(m.get(1)));
+println("hasnum=" + String(m.has(2)));
+println("hasother=" + String(m.has(3)));
+m.set("a", 9);
+println("overwrite=" + String(m.get("a")));
+println("size2=" + String(m.size));
+println("order=" + [...m.keys()].join(","));
+
+// Deleting and adding again puts the key at the end, which is the reference's
+// rule and the one a program that iterates a map notices.
+m.delete("a");
+m.set("a", 5);
+println("readd=" + [...m.keys()].join(","));
+println("afterdelete=" + [...m.values()].join(","));
+
+const zero = new Map();
+zero.set(0, "zero");
+println("negzero=" + String(zero.get(-0)));
+println("zeroandneg=" + String(zero.size));
