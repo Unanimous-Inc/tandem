@@ -160,6 +160,8 @@ static void guard_fault(int sig, siginfo_t *info, void *context) {
     uintptr_t sp = 0;
 #if defined(__APPLE__) && defined(__aarch64__)
     sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext->__ss.__sp;
+#elif defined(__APPLE__)
+    sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext->__ss.__rsp;
 #elif defined(__x86_64__)
     sp = (uintptr_t)((ucontext_t *)context)->uc_mcontext.gregs[REG_RSP];
 #elif defined(__aarch64__)
