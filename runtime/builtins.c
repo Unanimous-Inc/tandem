@@ -1690,11 +1690,20 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     size_t at = 0;
     if (plain && sep_len == 0) {
         // No separator -- `join("")`, the shape a builder has -- so the walk has
-        // no field boundary to test for.
+        // no field boundary to test for, and the short piece it almost always
+        // moves is one 8-byte load and one 8-byte store written here rather
+        // than through a call per piece.
         for (long i = 0; i < len; i++) {
             Str *piece = as_str(arr->data[i]);
-            tandem_copy_piece(buf + at, piece->data, piece->len);
-            at += piece->len;
+            size_t n = piece->len;
+            if (n <= 8) {
+                uint64_t word;
+                memcpy(&word, piece->data, 8);
+                memcpy(buf + at, &word, 8);
+            } else {
+                memcpy(buf + at, piece->data, n);
+            }
+            at += n;
         }
     } else if (plain) {
         for (long i = 0; i < len; i++) {

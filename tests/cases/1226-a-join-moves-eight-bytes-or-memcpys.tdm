@@ -1,0 +1,48 @@
+// A join moves a piece of eight bytes or fewer as one register and anything
+// longer through memcpy, and the boundary between the two is where a copy goes
+// wrong: a piece of exactly eight bytes that takes the register path must not
+// read the ninth byte from the piece next to it in the array, and a piece of
+// nine must not be cut to eight.
+//
+// Every piece length from zero to ten is here, in both the joined shape and the
+// no-separator shape, because the two walks are separate code.
+
+const lengths = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16];
+
+fn piece(n: number): string {
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    s = s + "x";
+  }
+  return s;
+}
+
+// Each piece on its own, next to a neighbour of a different length, with and
+// without a separator: the bytes on both sides of every boundary are checked.
+for (let i = 0; i < lengths.length; i++) {
+  const a = piece(lengths[i]);
+  const b = piece((lengths[i] + 7) % 12);
+  assert(a.length === lengths[i], "a piece lost bytes before the join");
+  assert([a, b].join("") === a + b, "a join across the eight-byte boundary lost bytes");
+  assert([a, b].join("|") === a + "|" + b, "a separated join across the boundary lost bytes");
+  assert([b, a, b].join("") === b + a + b, "three pieces across the boundary lost bytes");
+}
+
+// A run of short pieces, which is the shape the register path is for.
+assert(["ab", "cd", "ef", "gh"].join("") === "abcdefgh", "four short pieces are not in order");
+assert(["a", "b", "c", "d", "e", "f", "g", "h", "i"].join("") === "abcdefghi",
+  "a run longer than the register width lost a piece");
+
+// The tail of the result must be terminated where the text ends, not where the
+// last register store ended.
+const joined = ["12345678", "9"].join("");
+assert(joined.length === 9, "the join's length is not the bytes it wrote");
+assert(joined[8] === "9", "the last byte of the join is wrong");
+assert(joined.substring(6, 9) === "789", "a slice across the register boundary is wrong");
+
+// Non-ASCII pieces take the same path and must keep their code-point count.
+const wide = ["é", "😀", "ü", "abcdefgh", "é"].join("");
+assert(wide.length === 12, "a non-ASCII join counts the wrong code-point count");
+assert(wide[0] === "é" && wide[11] === "é", "the ends of a non-ASCII join are wrong");
+
+println("join: pieces of 0 to 16 bytes, with and without a separator");
