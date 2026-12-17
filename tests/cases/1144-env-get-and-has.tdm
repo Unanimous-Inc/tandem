@@ -1,0 +1,14 @@
+//! env: TANDEM_CASE_ENV=hello
+// env.get answers a variable's text, and env.has answers whether it is set.
+//
+// A variable that is not set is undefined rather than an empty string, so a
+// caller can tell "unset" from "set to nothing".
+
+assert(env.get("TANDEM_CASE_ENV") === "hello");
+assert(env.has("TANDEM_CASE_ENV") === true);
+
+// ---- an unset name is not an empty string ----
+assert(env.get("TANDEM_CASE_ENV_MISSING") === undefined);
+assert(env.has("TANDEM_CASE_ENV_MISSING") === false);
+
+println("env get and has ok");

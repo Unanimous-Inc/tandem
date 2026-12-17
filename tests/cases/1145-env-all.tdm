@@ -1,0 +1,14 @@
+//! env: TANDEM_CASE_ENV=hello
+// env.all is the environment as an object of name to text.
+//
+// The variable this case asked for is a field, and the fields are strings: the
+// whole environment arrives in one read rather than one call per name.
+
+const all = env.all();
+assert(all.TANDEM_CASE_ENV === "hello");
+assert(typeof all.TANDEM_CASE_ENV === "string");
+assert(Object.keys(all).length > 0);
+assert(Object.hasOwn(all, "TANDEM_CASE_ENV") === true);
+assert(Object.hasOwn(all, "TANDEM_CASE_ENV_MISSING") === false);
+
+println("env all ok");
