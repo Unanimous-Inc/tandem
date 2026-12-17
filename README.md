@@ -700,6 +700,29 @@ port, data)` sends to an address, and `net.udpRecv(fd, maxBytes?)` returns
 `{ data, host, port }` so a server can reply to whoever sent the datagram. A
 connected UDP socket uses plain `net.send` / `net.recv`.
 
+Not every payload is text, so the byte forms sit beside the string ones:
+`net.recvBytes(fd, maxBytes?)` answers an array of 0..255 values (empty at end
+of stream), and `net.sendBytes(fd, data)` takes one, or a string sent as its
+UTF-8 bytes, and answers the count written. `net.udpRecvBytes` and
+`net.udpSendBytes` are the datagram pair with the same shapes, so a protocol
+that is not text needs no encoding on the way through.
+
+A unix domain socket is reached by path instead of by port:
+`net.listenUnix(path, backlog?)` binds one and `net.connectUnix(path)` opens a
+connection to one. They share the descriptor surface — `net.accept`,
+`net.recv`, `net.setTimeout` all work — and nothing unlinks the path, which is
+the program's to remove.
+
+A descriptor can be asked about itself: `net.socketType(fd)` names it
+(`"stream"`, `"dgram"`, ...), `net.isConnected(fd)` says whether it has a peer,
+`net.available(fd)` is how many bytes are waiting to be read, and
+`net.isIP(host)` / `net.isIPv4(host)` / `net.isIPv6(host)` answer 4, 6 or 0 for
+a text form without touching the network. Socket options come in pairs, a
+setter and the reader that shows what the kernel holds: `net.setNoDelay` /
+`net.noDelay`, `net.setKeepAlive` / `net.keepAlive`, `net.setTtl` /
+`net.ttl`, `net.setRecvBuffer` / `net.recvBuffer` and `net.setSendBuffer` /
+`net.sendBuffer`.
+
 Sockets are non-blocking and integrated with the coroutine scheduler: an
 operation that cannot proceed yet parks its coroutine and the event loop
 polls, so a server and a client can run in the same program while `delay` and
