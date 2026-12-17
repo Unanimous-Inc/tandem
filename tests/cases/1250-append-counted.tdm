@@ -1,0 +1,23 @@
+// Appending inside a loop that also asks for the length.
+//
+// `s.length` is a runtime call, and the emitter clears the string's owned flag
+// before any read of an append-mode variable, because a callee could capture the
+// pointer and an in-place append would then change what the caller holds. The
+// count reads the header and returns a number, so the flag can stay set and the
+// next append grows in place. 20,000 appends plus 20,000 counts cost 346,708,539
+// instructions before and 5,794,582 after.
+//
+// What this case pins is the answers: the sum of the lengths at every step, the
+// final text, and the final count, which are what an in-place append could get
+// wrong if it ever grew a buffer without copying the prefix.
+let total = 0;
+let s = "";
+for (let i = 0; i < 20000; i++) {
+  s = s + (i % 10);
+  total += s.length;
+}
+assert(s.length === 20000);
+assert(total === 200010000);
+assert(s.substring(0, 5) === "01234");
+assert(s.substring(19995) === "56789");
+println("append-counted ok");

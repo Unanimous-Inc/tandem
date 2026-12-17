@@ -34,6 +34,7 @@ Blocks in use:
 | 1050-1069 | `tests/cases`, the built-in coverage against the reference |
 | 1150-1179 | `tests/cases`, the host-builtin surface |
 | 1180-1189 | `tests/cases`, regex work (second block, claimed for case 1180) |
+| 1250-1259 | `tests/cases`, the string emitter's owned-flag work (claimed for case 1250) |
 | 1070-1079 | `tests/cases`, the Array/Object/String parity work (second block, taken when 1010-1019 filled) |
 | 1080-1089 | `tests/cases`, the built-in lane's repair cases |
 | 1091-1099 | `tests/cases`, the built-in lane's repair cases, second block (1080-1089 was taken by the host surface) |

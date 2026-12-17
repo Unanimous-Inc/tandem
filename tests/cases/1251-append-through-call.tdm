@@ -1,0 +1,34 @@
+// The other half: a read that could capture still freezes, and the append copies.
+//
+// `capture(s)` is an ordinary function, so the pointer leaves the caller and
+// nothing says the callee will not keep it. The owned flag must be cleared there,
+// which means the next `s = s + x` allocates a fresh buffer and copies the prefix
+// -- correct and slow, which is the direction this has to fail in. An in-place
+// append behind a call that could capture is a use-after-free, so this case is the
+// guard on the whitelist rather than on the optimisation: it costs the same
+// 347,604,802 instructions before and after the change.
+fn capture(t: string): number {
+  return t.length;
+}
+
+let total = 0;
+let s = "";
+for (let i = 0; i < 20000; i++) {
+  s = s + (i % 10);
+  total += capture(s);
+}
+assert(s.length === 20000);
+assert(total === 200010000);
+
+// A second name for the same text must not observe an in-place append: the
+// analyser refuses append mode for a variable that is read into another one, so
+// the assertion is that the alias keeps its own text, however the append was
+// compiled.
+let short = "ab";
+let alias = short;
+let seen = capture(short);
+short = short + "c";
+assert(seen === 2);
+assert(alias === "ab");
+assert(short === "abc");
+println("append-capture ok");
