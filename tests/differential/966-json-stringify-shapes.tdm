@@ -1,0 +1,16 @@
+//! ref: 966-json-stringify-shapes.js
+// JSON.stringify over the shapes a document is built from, through both
+// runtimes: objects, arrays, nesting, the empty containers and the scalars.
+println("obj=" + JSON.stringify({ a: 1, b: "two", c: true, d: false, e: null }));
+println("arr=" + JSON.stringify([1, 2, 3]));
+println("mixed=" + JSON.stringify([1, "two", true, null]));
+println("nested=" + JSON.stringify({ a: { b: { c: 1 } } }));
+println("emptyobj=" + JSON.stringify({}));
+println("emptyarr=" + JSON.stringify([]));
+println("nums=" + JSON.stringify([0, -1, 1.5, 100]));
+println("single=" + JSON.stringify(5));
+println("bool=" + JSON.stringify(true));
+println("false=" + JSON.stringify(false));
+println("null=" + JSON.stringify(null));
+println("str=" + JSON.stringify("text"));
+println("spaces=" + JSON.stringify(" x "));

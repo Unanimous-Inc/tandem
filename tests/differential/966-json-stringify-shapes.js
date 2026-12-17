@@ -1,0 +1,13 @@
+console.log("obj=" + JSON.stringify({ a: 1, b: "two", c: true, d: false, e: null }));
+console.log("arr=" + JSON.stringify([1, 2, 3]));
+console.log("mixed=" + JSON.stringify([1, "two", true, null]));
+console.log("nested=" + JSON.stringify({ a: { b: { c: 1 } } }));
+console.log("emptyobj=" + JSON.stringify({}));
+console.log("emptyarr=" + JSON.stringify([]));
+console.log("nums=" + JSON.stringify([0, -1, 1.5, 100]));
+console.log("single=" + JSON.stringify(5));
+console.log("bool=" + JSON.stringify(true));
+console.log("false=" + JSON.stringify(false));
+console.log("null=" + JSON.stringify(null));
+console.log("str=" + JSON.stringify("text"));
+console.log("spaces=" + JSON.stringify(" x "));
