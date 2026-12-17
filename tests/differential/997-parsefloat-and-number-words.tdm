@@ -1,0 +1,21 @@
+//! ref: 997-parsefloat-and-number-words.js
+// The two readers and the words they take, through both runtimes: parseFloat
+// reads Infinity and stops, Number takes it only spelled exactly and with
+// nothing around it but whitespace, and the C spellings are NaN for both.
+println("pf=" + String(parseFloat("Infinity")));
+println("pfneg=" + String(parseFloat("-Infinity")));
+println("pfplus=" + String(parseFloat("+Infinity")));
+println("pfspace=" + String(parseFloat(" Infinity")));
+println("pftail=" + String(parseFloat("Infinityx")));
+println("pfrest=" + String(parseFloat("-Infinity rest")));
+println("pflow=" + String(parseFloat("infinity")));
+println("pfinf=" + String(parseFloat("inf")));
+println("num=" + String(Number("Infinity")));
+println("numneg=" + String(Number("-Infinity")));
+println("numspace=" + String(Number(" Infinity ")));
+println("numinf=" + String(Number("inf")));
+println("numnan=" + String(Number("nan")));
+println("numhexfloat=" + String(Number("0x1p3")));
+println("numhex=" + String(Number("0x10")));
+println("numbin=" + String(Number("0b101")));
+println("numempty=" + String(Number("")));
