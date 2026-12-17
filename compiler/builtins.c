@@ -711,6 +711,7 @@ static const MethodInfo NET_METHODS[] = {
     {"ttl", M_NET_TTL, FAM_HOST, ret_number, false},
     {"setTtl", M_NET_SET_TTL, FAM_HOST, ret_undefined, false},
     {"recvBuffer", M_NET_RECV_BUFFER, FAM_HOST, ret_number, false},
+    {"sendBuffer", M_NET_SEND_BUFFER, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
