@@ -1,0 +1,12 @@
+//! ref: 973-math-constants.js
+// The eight constants, to seventeen decimals: a constant that is off in its last
+// digit makes every comparison built on it quietly wrong, and nothing else in a
+// program would show it.
+println("PI=" + Math.PI.toFixed(17));
+println("E=" + Math.E.toFixed(17));
+println("LN2=" + Math.LN2.toFixed(17));
+println("LN10=" + Math.LN10.toFixed(17));
+println("LOG2E=" + Math.LOG2E.toFixed(17));
+println("LOG10E=" + Math.LOG10E.toFixed(17));
+println("SQRT2=" + Math.SQRT2.toFixed(17));
+println("SQRT1_2=" + Math.SQRT1_2.toFixed(17));
