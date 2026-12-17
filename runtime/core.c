@@ -719,6 +719,35 @@ Str *tandem_str_alloc(size_t len) {
     return str_alloc(0, len);
 }
 
+// Copy one piece of text: a field of a join, or the right-hand side of an
+// append. A piece is a few bytes -- "abcd", a field of a line, a single
+// character -- and `memcpy` with a length the compiler cannot see is an
+// out-of-line call that costs several times the move it performs. Up to two
+// words the width is written out, so the compiler emits the load and the store
+// itself; longer pieces keep the call, which is where it earns its keep.
+void tandem_copy_short(char *dst, const char *src, size_t len) {
+    switch (len) {
+        case 0: return;
+        case 1: dst[0] = src[0]; return;
+        case 2: memcpy(dst, src, 2); return;
+        case 3: memcpy(dst, src, 3); return;
+        case 4: memcpy(dst, src, 4); return;
+        case 5: memcpy(dst, src, 5); return;
+        case 6: memcpy(dst, src, 6); return;
+        case 7: memcpy(dst, src, 7); return;
+        case 8: memcpy(dst, src, 8); return;
+        case 9: memcpy(dst, src, 8); dst[8] = src[8]; return;
+        case 10: memcpy(dst, src, 8); memcpy(dst + 8, src + 8, 2); return;
+        case 11: memcpy(dst, src, 8); memcpy(dst + 8, src + 8, 3); return;
+        case 12: memcpy(dst, src, 8); memcpy(dst + 8, src + 8, 4); return;
+        case 13: memcpy(dst, src, 8); memcpy(dst + 8, src + 8, 5); return;
+        case 14: memcpy(dst, src, 8); memcpy(dst + 8, src + 8, 6); return;
+        case 15: memcpy(dst, src, 8); memcpy(dst + 8, src + 8, 7); return;
+        case 16: memcpy(dst, src, 16); return;
+        default: memcpy(dst, src, len); return;
+    }
+}
+
 void tandem_str_freeze(Value v) {
     if (is_str(v)) as_str(v)->cap &= ~STR_OWNED;
 }

@@ -1626,6 +1626,15 @@ Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv) {
 // The join, shared by Array#join and Array#toString: the separator defaults to
 // a comma, and an element that is nullish is an empty field rather than the
 // word (tandem_join_item).
+//
+// Written the way `string-parts` needs it to be: the result is measured first,
+// allocated once at exactly its final size, and then filled. It used to be
+// built in a scratch buffer and handed to tandem_str_new, which copied the
+// whole thing a second time -- two walks of the array, two full-size
+// allocations and two full-size copies for one string. A field that is already
+// a string is now measured from its header and copied from its bytes with no
+// conversion call at all; only a field that needs converting pays for that,
+// and it pays twice, which is what it paid before.
 static Value array_join_with(Value self, Value sep_arg, int argc) {
     Arr *arr = as_arr(self);
     long len = (long)arr->len;
@@ -1636,25 +1645,43 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
         sep = as_str(sep_value)->data;
         sep_len = as_str(sep_value)->len;
     }
-    size_t total = 0;
+    size_t total = len > 0 ? sep_len * (size_t)(len - 1) : 0;
+    // Whether the bytes are all below 0x80 is known as the pieces are measured,
+    // so a join of strings that carry the flag needs no scan of the result.
+    bool ascii = true;
     for (long i = 0; i < len; i++) {
-        Value sv = tandem_join_item(arr->data[i]);
-        total += as_str(sv)->len + sep_len;
+        Value e = arr->data[i];
+        if (is_str(e)) {
+            Str *piece = as_str(e);
+            total += piece->len;
+            ascii = ascii && (piece->cap & STR_ASCII) != 0;
+        } else if (e != V_NULL && e != V_UNDEF) {
+            Str *piece = as_str(tandem_join_item(e));
+            total += piece->len;
+            ascii = ascii && (piece->cap & STR_ASCII) != 0;
+        }
     }
-    char *buf = (char *)tandem_alloc(total + 1);
+    Str *s = tandem_str_alloc(total);
+    char *buf = s->data;
     size_t at = 0;
     for (long i = 0; i < len; i++) {
         if (i) {
-            memcpy(buf + at, sep, sep_len);
+            tandem_copy_short(buf + at, sep, sep_len);
             at += sep_len;
         }
-        Value sv = tandem_join_item(arr->data[i]);
-        Str *str = as_str(sv);
-        memcpy(buf + at, str->data, str->len);
-        at += str->len;
+        Value e = arr->data[i];
+        if (e == V_NULL || e == V_UNDEF) continue;
+        Str *piece = is_str(e) ? as_str(e) : as_str(tandem_join_item(e));
+        tandem_copy_short(buf + at, piece->data, piece->len);
+        at += piece->len;
     }
     buf[at] = 0;
-    return tandem_str_new(buf, at);
+    s->len = (uint32_t)at;
+    if (ascii || tandem_str_bytes_are_ascii(buf, at)) {
+        s->cap |= STR_ASCII;
+        s->cplen = (uint32_t)at;
+    }
+    return ptr_value(s);
 }
 
 Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
