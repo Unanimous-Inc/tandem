@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -1863,6 +1864,26 @@ static void check_header_value(Str *name, Value value) {
         tandem_throw(tandem_error_new(msg));
         return;
     }
+}
+
+// A date a message may carry, in the one format a sender writes (RFC 9110
+// section 5.6.7's IMF-fixdate). The month and day names are spelled here rather
+// than through strftime, whose %a and %b follow the locale and would write a
+// header no other machine can read.
+static void format_http_date(double ms, char out[32]) {
+    static const char *const days[] = {"Sun", "Mon", "Tue", "Wed", "Thu",
+                                       "Fri", "Sat"};
+    static const char *const months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    time_t secs = (time_t)floor(ms / 1000.0);
+    struct tm tm;
+    if (!gmtime_r(&secs, &tm)) {
+        snprintf(out, 32, "Thu, 01 Jan 1970 00:00:00 GMT");
+        return;
+    }
+    snprintf(out, 32, "%s, %02d %s %04d %02d:%02d:%02d GMT",
+             days[tm.tm_wday % 7], tm.tm_mday, months[tm.tm_mon % 12],
+             tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec);
 }
 
 // ---- HTTP messages ------------------------------------------------------
@@ -4634,6 +4655,19 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_HTTP_VALIDATE_HEADER_NAME: {
             check_header_name(str_arg(a0));
             return V_UNDEF;
+        }
+        case M_HTTP_DATE_HEADER: {
+            double ms;
+            if (argc >= 1) {
+                ms = num_arg(a0, 0);
+            } else {
+                struct timespec ts;
+                clock_gettime(CLOCK_REALTIME, &ts);
+                ms = (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+            }
+            char text[32];
+            format_http_date(ms, text);
+            return tandem_str_new(text, strlen(text));
         }
         case M_HTTP_VALIDATE_HEADER_VALUE: {
             Str *name = str_arg(a0);
