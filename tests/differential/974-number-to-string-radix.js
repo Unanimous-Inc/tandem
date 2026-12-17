@@ -1,0 +1,17 @@
+const n = 255;
+console.log("hex=" + n.toString(16));
+console.log("bin=" + n.toString(2));
+console.log("oct=" + n.toString(8));
+console.log("b36=" + n.toString(36));
+console.log("b10=" + n.toString(10));
+const hundred = 100;
+console.log("hundred36=" + hundred.toString(36));
+console.log("hundred2=" + hundred.toString(2));
+const neg = -255;
+console.log("neghex=" + neg.toString(16));
+const zero = 0;
+console.log("zero2=" + zero.toString(2));
+const big = 1234567;
+console.log("bighex=" + big.toString(16));
+const max = 2147483647;
+console.log("max36=" + max.toString(36));

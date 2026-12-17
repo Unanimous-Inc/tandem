@@ -1,0 +1,21 @@
+//! ref: 974-number-to-string-radix.js
+// toString with a radix, through both runtimes. Only whole numbers inside the
+// range both accept, so the comparison is on the digits and not on how either
+// runtime writes a fraction in base two.
+const n = 255;
+println("hex=" + n.toString(16));
+println("bin=" + n.toString(2));
+println("oct=" + n.toString(8));
+println("b36=" + n.toString(36));
+println("b10=" + n.toString(10));
+const hundred = 100;
+println("hundred36=" + hundred.toString(36));
+println("hundred2=" + hundred.toString(2));
+const neg = -255;
+println("neghex=" + neg.toString(16));
+const zero = 0;
+println("zero2=" + zero.toString(2));
+const big = 1234567;
+println("bighex=" + big.toString(16));
+const max = 2147483647;
+println("max36=" + max.toString(36));
