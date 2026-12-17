@@ -1,0 +1,22 @@
+//! ref: 963-boolean-conversions.js
+// Boolean() and the two negations, through both runtimes. The interesting
+// entries are the ones that look false and are not: "0" and "false" are true
+// because the conversion reads emptiness, not the word.
+println("true=" + Boolean(true));
+println("false=" + Boolean(false));
+println("num1=" + Boolean(1));
+println("num0=" + Boolean(0));
+println("numneg=" + Boolean(-1));
+println("nan=" + Boolean(0 / 0));
+println("emptystr=" + Boolean(""));
+println("str=" + Boolean("a"));
+println("str0=" + Boolean("0"));
+println("word=" + Boolean("false"));
+println("not0=" + !0);
+println("notnan=" + !(0 / 0));
+println("notempty=" + !"");
+println("notstr=" + !"a");
+println("double=" + !!1);
+println("tostr=" + true.toString());
+println("falsestr=" + false.toString());
+println("iftostr=" + String(true));
