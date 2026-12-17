@@ -59,9 +59,12 @@ first appears in; the release note follows the tag.
   rebound (`scan_fact` over body, update and condition, plus a closure in the
   function) or that the loop body itself declares refuses it, the latter because a
   string born in the loop does not exist in the preheader. **Measured** with
-  `icount`: `levenshtein-matrix 2048 2` 614,614,162 -> 547,506,193 instructions
-  (**-10.92%**), and the comparison in the DP cell alone 280,881,141 -> 227,440,620
-  (**-19.0%**). Cases 1245 (a rebound string must defeat the hoist) and 1246 (a
+  `icount`: `levenshtein-matrix 2048 2` 614,613,866 -> 547,506,245 instructions
+  (**-10.92%**, 146.5 -> 130.5 per cell), which moves that row's ratio to C from
+  3.94x to about 3.5x, and the comparison in the DP cell alone 280,881,141 ->
+  227,440,620 (**-19.0%**). The lane's own commit quotes a second A/B run's totals,
+  614,614,162 -> 547,506,193; the last digits differ between runs and the percentage
+  does not. Cases 1245 (a rebound string must defeat the hoist) and 1246 (a
   string born in the loop must not be hoisted; with the refusal removed its
   outer-level shape segfaults). The reason headers are scoped to the loop is
   dominance and not the guard's arms: a hoist is defined only on the arm that runs
