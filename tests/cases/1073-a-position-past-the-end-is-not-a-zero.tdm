@@ -1,0 +1,29 @@
+// A position past the end is not a zero: indexOf answers -1 rather than folding
+// the start back to the beginning, a needle longer than what is left is not
+// found, and an empty needle is found at the end itself. A runtime that clamped
+// the start index would answer 0 to the first two.
+assert("abc".indexOf("a", 9) === -1);
+assert("abc".indexOf("a", 3) === -1);
+assert("abc".indexOf("c", 3) === -1);
+
+// An empty needle is found at the clamped start, which for a start past the end
+// is the length itself.
+assert("abc".indexOf("", 9) === 3);
+assert("abc".indexOf("") === 0);
+assert("abc".lastIndexOf("", 1) === 1);
+
+// lastIndexOf reads its position as a limit to search backwards from, so a
+// position past the end means the whole string.
+assert("abc".lastIndexOf("a", 9) === 0);
+assert("abcabc".lastIndexOf("c", 4) === 2);
+
+assert("abc".indexOf("abcd") === -1);
+assert("abc".lastIndexOf("abcd") === -1);
+assert("abc".includes("abcd") === false);
+assert("abc".startsWith("abc", 9) === false);
+assert("abc".endsWith("abc", 0) === false);
+
+assert("abcabc".indexOf("c", 3) === 5);
+assert("aaa".indexOf("aa", 1) === 1);
+
+println("a position past the end is not a zero ok");
