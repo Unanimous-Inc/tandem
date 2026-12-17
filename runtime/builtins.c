@@ -4027,6 +4027,24 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             uint64_t r = tandem_random_below((uint64_t)lo, (uint64_t)hi);
             return from_double((double)r);
         }
+        case M_CRYPTO_HEX_DECODE: {
+            Str *s = str_arg(a0);
+            size_t n = s->len / 2;
+            uint8_t *buf = (uint8_t *)malloc(n ? n : 1);
+            if (!buf) tandem_panic("out of memory", 0, 0);
+            long got = tandem_hex_decode(s->data, s->len, buf);
+            if (got < 0) {
+                free(buf);
+                tandem_panic("crypto.hexDecode",
+                             "the text is not hexadecimal: an even number of "
+                             "hex digits is required");
+            }
+            Value out = tandem_array_new((size_t)got);
+            for (long i = 0; i < got; i++)
+                tandem_array_push(out, from_double((double)buf[i]));
+            free(buf);
+            return out;
+        }
         case M_CRYPTO_HEX_ENCODE: {
             unsigned char *owned = NULL;
             size_t len = 0;

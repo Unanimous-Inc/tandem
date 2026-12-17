@@ -1,0 +1,35 @@
+// crypto.hexDecode reads hexadecimal back to bytes, the inverse of
+// crypto.hexEncode.
+
+const bytes = crypto.hexDecode("00017f80ff");
+assert(bytes.length === 5);
+assert(bytes[0] === 0);
+assert(bytes[1] === 1);
+assert(bytes[2] === 127);
+assert(bytes[3] === 128);
+assert(bytes[4] === 255);
+
+assert(crypto.hexDecode("").length === 0);
+assert(crypto.hexDecode("0a").join(",") === "10");
+
+// Both cases are read, the same way a digest pasted from a log or a header
+// keeps working.
+assert(crypto.hexDecode("DEADBEEF").join(",") === "222,173,190,239");
+assert(crypto.hexDecode("deadbeef").join(",") === "222,173,190,239");
+
+// The pair round-trips every byte value.
+const all = [];
+for (let i = 0; i < 256; i += 1) {
+  all.push(i);
+}
+const hex = crypto.hexEncode(all);
+assert(hex.length === 512);
+assert(crypto.hexDecode(hex).join(",") === all.join(","));
+
+// A digest comes back as the bytes that made it, which is how a stored hash is
+// compared against a computed one.
+const digest = crypto.sha256("abc");
+const raw = crypto.hexDecode(digest);
+assert(raw.length === 32);
+assert(crypto.hexEncode(raw) === digest);
+println("crypto.hexDecode ok");
