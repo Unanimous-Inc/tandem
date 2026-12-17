@@ -1,16 +1,26 @@
-// exec answers sqlite3_changes: the rows the most recent write touched.
+// exec answers nothing; changes answers the rows the last write touched.
 //
-// A write that matches nothing answers zero rather than throwing, a read leaves
-// the last write's count alone, and a transaction that is rolled back leaves
-// the table as it was.
+// The reference returns no results from exec (node's DatabaseSync.exec answers
+// undefined, better-sqlite3's db.exec answers the database for chaining), so a
+// count here would have to be sqlite3_changes — which still describes the last
+// write while the statement was a read. The count therefore lives only in
+// sqlite.changes, and a read leaves that count alone.
 
 const dir = fs.mkdtemp("/tmp/tandem-host-sql5-");
 const db = sqlite.open(dir + "/db.sqlite");
-assert(sqlite.exec(db, "create table t (n integer)") === 0);
-assert(sqlite.exec(db, "insert into t (n) values (1)") === 1);
-assert(sqlite.exec(db, "insert into t (n) values (2)") === 1);
-assert(sqlite.exec(db, "select * from t") === 1); // a read does not reset the count
-assert(sqlite.exec(db, "update t set n = n + 10 where n = 99") === 0); // nothing matched
+assert(sqlite.exec(db, "create table t (n integer)") === undefined);
+assert(sqlite.changes(db) === 0);
+
+assert(sqlite.exec(db, "insert into t (n) values (1)") === undefined);
+assert(sqlite.changes(db) === 1);
+sqlite.exec(db, "insert into t (n) values (2)");
+assert(sqlite.changes(db) === 1);
+
+assert(sqlite.exec(db, "select * from t") === undefined);
+assert(sqlite.changes(db) === 1); // a read does not reset the count
+
+sqlite.exec(db, "update t set n = n + 10 where n = 99");
+assert(sqlite.changes(db) === 0); // nothing matched
 
 // ---- a rollback keeps the earlier rows and drops the later ones ----
 sqlite.exec(db, "begin");
@@ -23,4 +33,4 @@ assert(sqlite.column(count, 0) === 2);
 sqlite.finalize(count);
 
 sqlite.close(db);
-println("sqlite exec changes ok");
+println("sqlite exec answers nothing ok");
