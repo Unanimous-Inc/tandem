@@ -575,11 +575,6 @@ static RNode *parse_class(RParse *rp) {
         neg = true;
         rp->p++;
     }
-    if (rp->usets && *rp->p == '[') {
-        parse_error(rp, "set notation inside a character class is not supported "
-                        "under the `v` flag yet");
-        return NULL;
-    }
     bool first = true;
     if (*rp->p == ']') { // `[]` matches nothing, `[^]` matches anything
         rp->p++;
@@ -588,9 +583,32 @@ static RNode *parse_class(RParse *rp) {
     while (*rp->p && (*rp->p != ']' || first)) {
         first = false;
         if (rp->usets && rp->p[0] == '[') {
-            parse_error(rp, "set notation inside a character class is not supported "
-                            "under the `v` flag yet");
-            return NULL;
+            // A nested class is a member of this one: under `v` the members of a
+            // class are the union of its parts, so the inner class's own set and
+            // ranges join this class's. A negated part is a complement rather
+            // than a set, which the operator slice will carry and this one does
+            // not: refusing it by name beats reading it as the union of its
+            // members.
+            RNode *inner = parse_class(rp);
+            if (!inner) {
+                free(props.items);
+                return NULL;
+            }
+            if (inner->neg) {
+                rnode_free(inner);
+                free(props.items);
+                parse_error(rp, "a negated nested class is not supported under the "
+                                "`v` flag yet");
+                return NULL;
+            }
+            for (int i = 0; i < 256; i++)
+                if (get_bit(inner->cls, i)) set_bit(set, i);
+            for (int i = 0; i < inner->nprops; i++) prop_list_push(&props, inner->props[i]);
+            free(inner->props);
+            inner->props = NULL;
+            inner->nprops = 0;
+            rnode_free(inner);
+            continue;
         }
         if (rp->usets && rp->p[0] == '&' && rp->p[1] == '&') {
             parse_error(rp, "`&&` inside a character class is not supported under "
