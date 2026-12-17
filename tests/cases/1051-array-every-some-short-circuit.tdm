@@ -1,0 +1,57 @@
+// every and some decide as early as they can, and both are vacuous on an empty
+// array: every answers true, some answers false. A rewrite that visited every
+// element would still answer correctly, so the call counts below -- not the
+// answers -- are what pins the short circuit.
+let calls = 0;
+const numbers = [1, 2, 3];
+
+assert(numbers.some((v) => {
+  calls = calls + 1;
+  return v > 1;
+}) === true);
+assert(calls === 2);
+
+calls = 0;
+assert(numbers.every((v) => {
+  calls = calls + 1;
+  return v < 2;
+}) === false);
+assert(calls === 2);
+
+calls = 0;
+assert(numbers.every((v) => {
+  calls = calls + 1;
+  return v < 9;
+}) === true);
+assert(calls === 3);
+
+calls = 0;
+assert(numbers.some((v) => {
+  calls = calls + 1;
+  return v > 9;
+}) === false);
+assert(calls === 3);
+
+// ---- the vacuous answers ----
+const none: number[] = [];
+assert(none.every((v) => false) === true);
+assert(none.some((v) => true) === false);
+assert(none.every((v) => true) === true);
+assert(none.some((v) => false) === false);
+
+// ---- the callback's arguments ----
+const indices: number[] = [];
+["a", "b", "c"].forEach((v, i) => {
+  indices.push(i);
+});
+assert(indices.join(",") === "0,1,2");
+assert(["a", "b", "c"].every((v, i) => i < 3) === true);
+assert(["a", "b", "c"].some((v, i) => i > 2) === false);
+
+// A predicate that answers a number decides the same way one that answers a
+// boolean does, because the answer is read for truthiness.
+assert([1, 2].some((v) => v) === true);
+assert([0, 0].some((v) => v) === false);
+assert([1, 2].every((v) => v) === true);
+
+println("every and some short-circuit ok");
