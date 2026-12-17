@@ -1,0 +1,14 @@
+//! ref: 1014-fs-links.js
+// Symbolic and hard links, through Tandem and node.
+const dir = fs.mkdtemp("/tmp/tandem-diff-link-");
+const target = dir + "/t.txt";
+fs.writeFileSync(target, "shared");
+fs.symlinkSync(target, dir + "/sym");
+println("readlink=" + fs.readlinkSync(dir + "/sym"));
+println("resolves=" + (fs.realpathSync(dir + "/sym") === fs.realpathSync(target)));
+println("isLink=" + fs.lstatSync(dir + "/sym").isSymbolicLink);
+println("statFile=" + fs.statSync(dir + "/sym").isFile);
+fs.linkSync(target, dir + "/hard");
+fs.appendFileSync(dir + "/hard", "!");
+println("hard=" + fs.readFileSync(target));
+println("hardIsLink=" + fs.lstatSync(dir + "/hard").isSymbolicLink);

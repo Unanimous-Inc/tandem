@@ -1,0 +1,24 @@
+// renameSync moves, copyFileSync copies one file, cpSync copies a tree.
+//
+// A rename leaves nothing at the old path; a copy leaves the original. The tree
+// copy is recursive only when it is asked to be, and its nested files arrive.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-cp-");
+const a = dir + "/a.txt";
+fs.writeFileSync(a, "payload");
+
+fs.renameSync(a, dir + "/b.txt");
+assert(fs.existsSync(a) === false);
+assert(fs.readFileSync(dir + "/b.txt") === "payload");
+
+fs.copyFileSync(dir + "/b.txt", dir + "/c.txt");
+assert(fs.readFileSync(dir + "/c.txt") === "payload");
+assert(fs.readFileSync(dir + "/b.txt") === "payload"); // the source stays
+
+// ---- a tree keeps its nested files ----
+fs.mkdirSync(dir + "/tree/sub", { recursive: true });
+fs.writeFileSync(dir + "/tree/sub/f", "nested");
+fs.cpSync(dir + "/tree", dir + "/tree-copy", { recursive: true });
+assert(fs.readFileSync(dir + "/tree-copy/sub/f") === "nested");
+
+println("fs aliased copy and move ok");

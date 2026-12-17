@@ -1,0 +1,12 @@
+const fs = require("fs");
+const dir = fs.mkdtempSync("/tmp/tandem-diff-cp-");
+const a = dir + "/a.txt";
+fs.writeFileSync(a, "payload");
+fs.renameSync(a, dir + "/b.txt");
+console.log("moved=" + fs.existsSync(a) + "," + fs.readFileSync(dir + "/b.txt", "utf8"));
+fs.copyFileSync(dir + "/b.txt", dir + "/c.txt");
+console.log("copied=" + fs.readFileSync(dir + "/c.txt", "utf8") + "," + fs.existsSync(dir + "/b.txt"));
+fs.mkdirSync(dir + "/tree/sub", { recursive: true });
+fs.writeFileSync(dir + "/tree/sub/f", "nested");
+fs.cpSync(dir + "/tree", dir + "/tree-copy", { recursive: true });
+console.log("tree=" + fs.readFileSync(dir + "/tree-copy/sub/f", "utf8"));
