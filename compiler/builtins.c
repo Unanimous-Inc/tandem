@@ -713,6 +713,7 @@ static const MethodInfo NET_METHODS[] = {
     {"resolveTxt", M_NET_RESOLVE_TXT, FAM_HOST, ret_string_array, false},
     {"resolveSrv", M_NET_RESOLVE_SRV, FAM_HOST, ret_unknown_array, false},
     {"isIP", M_NET_ISIP, FAM_HOST, ret_number, false},
+    {"isIPv4", M_NET_ISIPV4, FAM_HOST, ret_boolean, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
