@@ -1,0 +1,50 @@
+// A character class holding non-ASCII characters folds under `i`, by the same
+// rule a literal uses.
+//
+// A class is a 256-bit byte set, so the members of `[à-ÿ]` were stored as the
+// bytes of their UTF-8 form and no upper-case character ever matched: a range
+// written in one case silently missed the other, which is exactly the kind of
+// wrong answer a class range is supposed to prevent. A range outside ASCII is
+// now a code-point range compared by upper case, like case 1005's literals --
+// and, as there, `/[\u212A]/i` is not "k", because the Kelvin sign's upper case
+// is itself. Every expected value here is node's.
+
+// A range folds across cases in both directions.
+assert(/[à-ÿ]/i.test("À"));
+assert(/[à-ÿ]/i.test("à"));
+assert(/[à-ÿ]/i.test("Ÿ"));
+assert(/[é-ï]/i.test("É"));
+
+// A single member of a class folds too, including one written as an escape.
+assert(/[é]/i.test("É"));
+assert(/[\u00e9]/i.test("É"));
+
+// Letters that are not Latin fold the same way.
+assert(/[α-ω]/i.test("Α"));
+assert(/[а-я]/i.test("А"));
+
+// A negated class follows: À is a member, so it is not "outside" the range.
+assert(!/[^à-ÿ]/i.test("À"));
+assert(/[^à-ÿ]/i.test("x"));
+
+// Without `i` nothing folds: the class is exactly the range as written.
+assert(!/[à-ÿ]/.test("À"));
+assert(/[à-ÿ]/.test("à"));
+
+// ASCII ranges are unchanged, and they do not grow to swallow other scripts:
+// the Kelvin sign upper-cases to itself, so it is not in `[a-z]` even under `i`.
+assert(/[a-z]/i.test("À") === false);
+assert(/[a-z]/i.test("K"));
+assert(!/[a-z]/i.test("\u212A"));
+
+// A character whose upper case is more than one code point stays itself, so it
+// is not a member of a range that its folded form would be in.
+assert(!/[À-Þ]/i.test("ß"));
+
+// Every consumer sees the folded member.
+assert("aÀb".replace(/[à-ÿ]/i, "-") === "a-b");
+assert(("ÀÉÎÕ".match(/[à-ÿ]/gi) || []).length === 4);
+const seen: number[] = [];
+for (const hit of "aÀb".matchAll(/[à-ÿ]/gi)) seen.push(hit.index);
+assert(seen.length === 1);
+assert(seen[0] === 1);
