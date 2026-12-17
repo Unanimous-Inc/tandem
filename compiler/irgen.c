@@ -136,6 +136,20 @@ typedef struct {
         char *len_d;
     } strlens[4];
     int nstrlens;
+    // A string the loop subscripts and cannot change: its untagged pointer, its
+    // length as an i32 and as a double, the address of its first byte, and
+    // whether it is ASCII -- all loaded once in the preheader so an
+    // `a[i] === b[j]` cell pays for the index and the byte, not for four header
+    // loads and two flag tests. See hoist_string_headers.
+    struct {
+        Sym *sym;
+        char *ptr;   // ptr to the Str
+        char *len;   // i32
+        char *len_d; // double
+        char *data;  // ptr to the first byte
+        char *ascii; // i1
+    } strheads[4];
+    int nstrheads;
     // Arrays whose every subscript this loop proved in range outside the body,
     // so the body reads them unchecked. See loop_guard.
     Sym *unchecked[4];
@@ -549,6 +563,8 @@ static void whole_var_push(FnEmitter *f, Node *loop);
 static bool index_offset(Node *index, Sym *var, long *off);
 static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from);
 static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym, char *exit);
+static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st);
+static bool is_string_index(Node *e);
 static bool index_is_whole(FnEmitter *f, Node *e);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
@@ -2240,6 +2256,11 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             int wholes_before = f->nwholes;
             int unchecked_before = f->nunchecked;
             hoist_array_headers(g, f, st->as.forLoop.body, loop_sym);
+            // The string headers are only valid inside this loop: a nested
+            // loop's preheader is not executed on both arms of this loop's
+            // guard, so what it hoists must be popped with the loop.
+            int strheads_before = f->nstrheads;
+            hoist_string_headers(g, f, st);
             whole_var_push(f, st);
             // One test of the whole loop's range in place of one per element,
             // with the untested body behind it and the original body on the
@@ -2262,6 +2283,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             label_line(f, exit);
             f->nheaders = headers_before;
             f->nwholes = wholes_before;
+            f->nstrheads = strheads_before;
             return;
         }
         case N_FOR_OF:
@@ -3572,6 +3594,154 @@ static void hoist_string_lengths(IRGen *g, FnEmitter *f, Node *loop) {
     int at = f->nstrlens++;
     f->strlens[at].sym = str;
     f->strlens[at].len_d = len_d;
+}
+
+// The header a loop hoisted for this string, or NULL.
+static bool str_head_lookup(FnEmitter *f, Sym *sym, int *at) {
+    for (int i = f->nstrheads - 1; i >= 0; i--) {
+        if (f->strheads[i].sym == sym) {
+            if (at) *at = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Collect the strings this loop subscripts, so their headers can be loaded
+// once. The walk is a whitelist on purpose: a node kind it does not know stops
+// the whole hoist rather than being skipped, because a missed subscript is a
+// missed opportunity while a missed *rebinding* would be a stale header. The
+// rebound question itself is `scan_fact`'s, which does walk everything.
+static bool collect_str_subscripts(Node *n, Sym **syms, int *nsyms, int cap) {
+    if (!n) return true;
+    switch (n->kind) {
+        case N_NUM:
+        case N_STR:
+        case N_NAME:
+        case N_EMPTY:
+        case N_FN_DECL:
+        case N_CLASS_DECL:
+        case N_IFACE_DECL:
+        case N_TYPE_ALIAS:
+            return true;
+        case N_INDEX: {
+            Sym *sym = NULL;
+            if (is_string_index(n) && n->as.index.object->kind == N_NAME &&
+                n->as.index.object->as.name.sym)
+                sym = n->as.index.object->as.name.sym;
+            if (sym) {
+                bool known = false;
+                for (int i = 0; i < *nsyms; i++)
+                    if (syms[i] == sym) known = true;
+                if (!known) {
+                    if (*nsyms >= cap) return false;
+                    syms[(*nsyms)++] = sym;
+                }
+            }
+            return collect_str_subscripts(n->as.index.index, syms, nsyms, cap);
+        }
+        case N_BINARY:
+            return collect_str_subscripts(n->as.binary.left, syms, nsyms, cap) &&
+                   collect_str_subscripts(n->as.binary.right, syms, nsyms, cap);
+        case N_UNARY:
+            return collect_str_subscripts(n->as.unary.arg, syms, nsyms, cap);
+        case N_POSTFIX:
+            return collect_str_subscripts(n->as.postfix.arg, syms, nsyms, cap);
+        case N_MEMBER:
+            return collect_str_subscripts(n->as.member.object, syms, nsyms, cap);
+        case N_CALL:
+            if (!collect_str_subscripts(n->as.call.callee, syms, nsyms, cap))
+                return false;
+            for (int i = 0; i < n->as.call.args.len; i++)
+                if (!collect_str_subscripts(n->as.call.args.data[i], syms, nsyms, cap))
+                    return false;
+            return true;
+        case N_ASSIGN:
+            return collect_str_subscripts(n->as.assign.target, syms, nsyms, cap) &&
+                   collect_str_subscripts(n->as.assign.value, syms, nsyms, cap);
+        case N_EXPR_STMT:
+            return collect_str_subscripts(n->as.exprStmt.expr, syms, nsyms, cap);
+        case N_DECL:
+            return collect_str_subscripts(n->as.decl.init, syms, nsyms, cap);
+        case N_BLOCK:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                if (!collect_str_subscripts(n->as.block.items.data[i], syms, nsyms, cap))
+                    return false;
+            return true;
+        case N_IF:
+            return collect_str_subscripts(n->as.ifs.cond, syms, nsyms, cap) &&
+                   collect_str_subscripts(n->as.ifs.then, syms, nsyms, cap) &&
+                   collect_str_subscripts(n->as.ifs.els, syms, nsyms, cap);
+        case N_TERNARY:
+            return collect_str_subscripts(n->as.ternary.cond, syms, nsyms, cap) &&
+                   collect_str_subscripts(n->as.ternary.then, syms, nsyms, cap) &&
+                   collect_str_subscripts(n->as.ternary.els, syms, nsyms, cap);
+        default:
+            return false;
+    }
+}
+
+// The header of every string this loop subscripts, loaded once in the
+// preheader. A string is immutable, so nothing in the loop can change its
+// length, its ASCII flag or where its bytes are; the only way the name stops
+// meaning the same string is a rebinding, which `scan_fact` answers for the
+// body, the update and the condition alike, and a closure in the function,
+// which could rebind it later.
+static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
+    if (!f->fn || body_defines_a_closure(f->fn->body)) return;
+    Node *body = st->as.forLoop.body;
+    if (!body) return;
+    Sym *syms[4];
+    int nsyms = 0;
+    int room = (int)(sizeof f->strheads / sizeof f->strheads[0]) - f->nstrheads;
+    if (room <= 0) return;
+    if (!collect_str_subscripts(body, syms, &nsyms, room)) return;
+    if (st->as.forLoop.update &&
+        !collect_str_subscripts(st->as.forLoop.update, syms, &nsyms, room))
+        return;
+    Node *cond = st->as.forLoop.cond;
+    for (int i = 0; i < nsyms; i++) {
+        Sym *sym = syms[i];
+        if (sym->needsGlobal || sym->captured) continue;
+        unsigned flags = 0;
+        scan_fact(body, sym, NULL, &flags);
+        if (flags & FACT_BAD_VAR) continue;
+        if (st->as.forLoop.update) {
+            unsigned uf = 0;
+            scan_fact(st->as.forLoop.update, sym, NULL, &uf);
+            if (uf & FACT_BAD_VAR) continue;
+        }
+        if (cond) {
+            unsigned cf = 0;
+            scan_fact(cond, sym, NULL, &cf);
+            if (cf & FACT_BAD_VAR) continue;
+        }
+        int at = f->nstrheads++;
+        f->strheads[at].sym = sym;
+        Val value = read_sym(g, f, sym);
+        char *ptr = as_ptr(f, box(f, value));
+        f->strheads[at].ptr = ptr;
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, ptr, OFF_STR_LEN);
+        char *len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        f->strheads[at].len = len;
+        char *len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        f->strheads[at].len_d = len_d;
+        char *data = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data, ptr, STR_HEADER_BYTES);
+        f->strheads[at].data = data;
+        char *cap_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, ptr, OFF_STR_CAP);
+        char *cap = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
+        char *bits = tmp(f);
+        emit(f, "%s = and i32 %s, %u", bits, cap, (unsigned)STR_ASCII);
+        char *ascii = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", ascii, bits);
+        f->strheads[at].ascii = ascii;
+    }
 }
 
 // Whether the loop this access is inside proved it in range before the loop
@@ -5096,7 +5266,7 @@ static char *emit_mod(IRGen *g, FnEmitter *f, char *a, char *b, char **def_label
 // no call at all. A call in the loop body also stops the optimiser hoisting the
 // array headers, which is what keeps this out of C's league otherwise.
 static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b,
-                              char *bi) {
+                              char *bi, Sym *sym_a, Sym *sym_b) {
     char *sa = as_ptr(f, a);
     char *sb = as_ptr(f, b);
     // The code point index has to be an integer inside the string, and both
@@ -5107,37 +5277,63 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     // fptosi of a double outside the integer range is poison, so converting
     // first would make `a[1e300] === b[0]` a latent wrong read rather than a
     // comparison that falls to the runtime.
+    //
+    // Everything about a string except the index -- where its bytes are, how
+    // long it is, whether it is ASCII -- is the same on every iteration, and a
+    // loop this cell is inside has usually loaded all three in its preheader
+    // (hoist_string_headers). When it has, the header loads and the flag test
+    // are not emitted at all; when it has not, this is what it always was.
     char *ok[8];
     int nok = 0;
     char *idx[2];
     char *str[2];
+    char *len_d[2];
+    char *data[2];
+    char *ascii[2];
+    Sym *syms[2];
     idx[0] = ai;
     idx[1] = bi;
     str[0] = sa;
     str[1] = sb;
+    syms[0] = sym_a;
+    syms[1] = sym_b;
     for (int k = 0; k < 2; k++) {
-        char *len_slot = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, str[k], OFF_STR_LEN);
-        char *len = tmp(f);
-        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-        char *len_d = tmp(f);
-        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        int at = -1;
+        bool hoisted = syms[k] && str_head_lookup(f, syms[k], &at);
+        if (hoisted) {
+            str[k] = f->strheads[at].ptr;
+            len_d[k] = f->strheads[at].len_d;
+            data[k] = f->strheads[at].data;
+            ascii[k] = f->strheads[at].ascii;
+        } else {
+            char *len_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, str[k],
+                 OFF_STR_LEN);
+            char *len = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+            len_d[k] = tmp(f);
+            emit(f, "%s = uitofp i32 %s to double", len_d[k], len);
+            char *cap_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, str[k],
+                 OFF_STR_CAP);
+            char *cap = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
+            char *ascii_bits = tmp(f);
+            emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
+            ascii[k] = tmp(f);
+            emit(f, "%s = icmp ne i32 %s, 0", ascii[k], ascii_bits);
+            data[k] = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data[k], str[k],
+                 STR_HEADER_BYTES);
+        }
         char *non_negative = tmp(f);
         emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k], double_lit(0));
         char *below = tmp(f);
-        emit(f, "%s = fcmp olt double %s, %s", below, idx[k], len_d);
+        emit(f, "%s = fcmp olt double %s, %s", below, idx[k], len_d[k]);
         char *in_domain = tmp(f);
         emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
-        char *cap_slot = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, str[k], OFF_STR_CAP);
-        char *cap = tmp(f);
-        emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
-        char *ascii_bits = tmp(f);
-        emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
-        char *ascii = tmp(f);
-        emit(f, "%s = icmp ne i32 %s, 0", ascii, ascii_bits);
         char *ok1 = tmp(f);
-        emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii);
+        emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii[k]);
         ok[nok++] = ok1;
     }
     char *guard = tmp(f);
@@ -5151,18 +5347,14 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     label_line(f, fast);
     char *eqfast = tmp(f);
     {
-        char *da = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", da, sa, STR_HEADER_BYTES);
-        char *db = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", db, sb, STR_HEADER_BYTES);
         char *ia = tmp(f);
         emit(f, "%s = fptosi double %s to i64", ia, ai);
         char *ib = tmp(f);
         emit(f, "%s = fptosi double %s to i64", ib, bi);
         char *pa = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, da, ia);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
         char *pb = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, db, ib);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, data[1], ib);
         char *ca = tmp(f);
         emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
         char *cb = tmp(f);
@@ -5197,7 +5389,13 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         char *b = box(f, emit_expr(g, f, right->as.index.object));
         char *bi = unbox(g, f, emit_expr(g, f, right->as.index.index),
                          right->as.index.index->t, right->line, right->col);
-        char *eq = emit_str_char_eq(g, f, a, ai, b, bi);
+        Sym *la = left->as.index.object->kind == N_NAME
+                      ? left->as.index.object->as.name.sym
+                      : NULL;
+        Sym *rb = right->as.index.object->kind == N_NAME
+                      ? right->as.index.object->as.name.sym
+                      : NULL;
+        char *eq = emit_str_char_eq(g, f, a, ai, b, bi, la, rb);
         bool neg = op == OP_NE || op == OP_SNE;
         char *out = tmp(f);
         emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, eq,
