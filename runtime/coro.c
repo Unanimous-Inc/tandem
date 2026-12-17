@@ -64,11 +64,22 @@ void *tandem_get_sp(void) {
     return sp;
 }
 #else
+// The x86-64 switch is the same instructions on both ELF and Mach-O; only the
+// symbol naming and the function-type directive differ. ELF declares
+// `.type ...,@function` and uses the plain name; Mach-O marks no type and
+// prefixes a C symbol with an underscore.
+#if defined(__APPLE__)
+#define TANDEM_SWITCH_NAME "_tandem_coro_switch"
+#define TANDEM_SWITCH_TYPE ""
+#else
+#define TANDEM_SWITCH_NAME "tandem_coro_switch"
+#define TANDEM_SWITCH_TYPE ".type tandem_coro_switch,@function\n"
+#endif
 __asm__(
     ".text\n"
-    ".globl tandem_coro_switch\n"
-    ".type tandem_coro_switch,@function\n"
-    "tandem_coro_switch:\n"
+    ".globl " TANDEM_SWITCH_NAME "\n"
+    TANDEM_SWITCH_TYPE
+    TANDEM_SWITCH_NAME ":\n"
     "  pushq %rbp\n"
     "  pushq %rbx\n"
     "  pushq %r12\n"
@@ -84,6 +95,8 @@ __asm__(
     "  popq %rbx\n"
     "  popq %rbp\n"
     "  ret\n");
+#undef TANDEM_SWITCH_NAME
+#undef TANDEM_SWITCH_TYPE
 
 void *tandem_get_sp(void) {
     void *sp;
