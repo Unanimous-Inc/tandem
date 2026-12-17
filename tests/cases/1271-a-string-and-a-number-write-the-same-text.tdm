@@ -1,0 +1,79 @@
+// A string and a number concatenate by writing the number straight into the
+// result, which is a different route from formatting it into a string first and
+// copying that. The two routes have to produce the same text, so the check here
+// is the other route: `"k" + n` against `"k" + String(n)`, over every shape a
+// number has. A few reference values are pinned literally as well, because both
+// routes could be wrong together.
+
+const nums = [
+  0,
+  -0.0,
+  1,
+  -1,
+  7,
+  42,
+  1000003,
+  999999999,
+  -12345,
+  0.5,
+  -0.25,
+  1.5,
+  3.14159,
+  1e15,
+  9007199254740992,
+  1e21,
+  1e-7,
+  123456789012345678,
+  0 / 0,
+  1 / 0,
+  -1 / 0,
+];
+
+for (const n of nums) {
+  assert("k" + n === "k" + String(n), "string then number differs at " + n);
+  assert(n + "k" === String(n) + "k", "number then string differs at " + n);
+}
+
+// The shapes that a formatter chooses for, pinned: an integer, a fraction, the
+// exponent form past 1e21, and the three non-finite values.
+assert("k" + 0 === "k0", "zero is not 0");
+assert("k" + -0.0 === "k0", "negative zero is not 0");
+assert("k" + -1 === "k-1", "a negative integer is not -1");
+assert("k" + 0.5 === "k0.5", "a fraction is not 0.5");
+assert("k" + 1e21 === "k1e+21", "1e21 is not in exponent form");
+assert("k" + (0 / 0) === "kNaN", "NaN is not NaN");
+assert("k" + (1 / 0) === "kInfinity", "Infinity is not Infinity");
+assert("k" + (-1 / 0) === "k-Infinity", "-Infinity is not -Infinity");
+
+// The result has to carry the right length and the right idea of its bytes: an
+// ASCII string with a number appended stays ASCII and counts the digits, and a
+// string with a wide character in it counts code points and not bytes.
+const ascii = "k" + 12345;
+assert(ascii.length === 6, "the concatenation's length is wrong");
+assert(ascii.charCodeAt(0) === 107, "the first code unit is not k");
+assert(ascii.charCodeAt(5) === 53, "the last code unit is not 5");
+assert(("k" + 12345).length === ("k" + String(12345)).length, "the lengths differ from the other route");
+const wide = "\u{e9}" + 12;
+assert(wide.length === 3, "a wide string plus a number does not count code points");
+assert(wide.charCodeAt(0) === 233, "the wide character was lost");
+assert(wide[2] === "2", "the appended digit is not readable by index");
+const wideFirst = 12 + "\u{e9}";
+assert(wideFirst.length === 3, "a number plus a wide string does not count code points");
+assert(wideFirst[0] === "1", "the digit is not first");
+
+// And the result is an ordinary string for everything that hashes or compares
+// one: a Map key built this way is the key a literal writes, in both orders.
+const m = new Map();
+m.set("k" + 7, "seven");
+assert(m.has("k7"), "a concatenated key is not the literal key");
+assert(m.get("k" + 7) === "seven", "the entry under a concatenated key is wrong");
+m.set(8 + "k", "eight");
+assert(m.get("8k") === "eight", "a number-first key is not the literal key");
+assert("k" + 7 === "k7", "a concatenated key is not equal to its literal");
+
+// Two concatenations of different values are different strings, and the same
+// value twice is the same string.
+assert("k" + 7 !== "k" + 8, "two different numbers concatenate equal");
+assert("k" + 7 === "k" + 7, "the same number does not concatenate equal");
+
+println("a string and a number concatenate the same text either way");
