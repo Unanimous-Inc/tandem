@@ -1,0 +1,61 @@
+// A number becomes text in one pass: the digits are written into the string
+// the conversion is going to return, not into a scratch buffer that is then
+// copied and scanned. The two rules that pass depends on are that the digits
+// are the digits — the value is exactly an integer below 2^53, so a cast says
+// so where `floor` used to — and that decimal digits are ASCII, so the length
+// the conversion reports is also the code-point count it sets.
+//
+// Every form that leaves the integral range has to fall back to the formatter
+// unchanged, which is where a rewrite like this goes wrong: the boundary
+// itself, the step past it, the exponential form, and the three values that
+// are not integers at all.
+
+assert(String(0) === "0", "zero is not \"0\"");
+assert(String(-0) === "0", "negative zero is not \"0\"");
+assert(String(1) === "1" && String(-1) === "-1", "one digit did not survive");
+assert(String(9) === "9", "the last single digit is wrong");
+assert(String(10) === "10", "the first two-digit number is wrong");
+assert(String(12345) === "12345", "a five-digit number is wrong");
+assert(String(-12345) === "-12345", "the sign is not part of the digits");
+assert(String(2147483647) === "2147483647", "a large integer lost a digit");
+
+// The boundary of the cast, and the step past it: 2^53 is the last double that
+// is exactly an integer, and 2^53 + 2 is the next one that is.
+assert(String(9007199254740992) === "9007199254740992", "2^53 is not exact");
+assert(String(9007199254740993) === "9007199254740992", "2^53 + 1 rounds wrong");
+assert(String(9007199254740994) === "9007199254740994", "2^53 + 2 is not exact");
+assert(String(-9007199254740992) === "-9007199254740992", "negative 2^53 is wrong");
+
+// What is not an integer keeps the formatter's own answer.
+assert(String(1.5) === "1.5", "a half is not \"1.5\"");
+assert(String(-1.5) === "-1.5", "a negative half lost its sign");
+assert(String(0.25) === "0.25", "a quarter is not \"0.25\"");
+assert(String(1e21) === "1e+21", "the exponential form changed");
+assert(String(1 / 0) === "Infinity", "Infinity lost its spelling");
+assert(String(-1 / 0) === "-Infinity", "negative Infinity lost its spelling");
+assert(String(0 / 0) === "NaN", "NaN lost its spelling");
+
+// The conversion's answer is a string in its own right: the length is the
+// digits, indexing reaches them one at a time, and the ASCII flag it sets is
+// the one the code-point count depends on.
+const n = String(123456);
+assert(n.length === 6, "the converted length is not the digit count");
+assert(n[0] === "1", "the first digit of the conversion is wrong");
+assert(n[5] === "6", "the last digit of the conversion is wrong");
+assert(n.substring(2, 5) === "345", "a slice of the conversion is wrong");
+assert(n === "123456", "the conversion is not equal to its own text");
+assert(n < "123457" && n > "123455", "the conversion does not order as text");
+
+// A converted string beside a code point that is not ASCII keeps both counts
+// right: four bytes, three code points.
+const mixed = "é" + 12;
+assert(mixed.length === 3, "a converted number changed the code-point count");
+assert(mixed[0] === "é" && mixed[2] === "2", "the mixed string is misaligned");
+
+// The coercion forms go through the same conversion.
+assert("" + 42 === "42", "a number on the right of + is not its text");
+assert(42 + "" === "42", "a number on the left of + is not its text");
+assert(`${-7}` === "-7", "a templated number is not its text");
+assert([7, 8].join("") === "78", "a join of numbers is not their text");
+
+println("String: 0 -0 1 -1 9 10 12345 2^53 2^53+2 1.5 1e21 NaN Infinity");
