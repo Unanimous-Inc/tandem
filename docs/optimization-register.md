@@ -45,6 +45,15 @@ Changes that landed with a number behind them, so the register says what each on
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
 
+- **A code-point count does not clear a string's owned flag** — the next tag.
+  Every read of an append-mode variable cleared the owned flag, because a callee
+  could capture the pointer; a loop that also asked for `s.length` therefore made
+  every append allocate and copy the prefix. The count is exempt now, at its call
+  site rather than by rule, because `tandem_str_cp_length` returns a double and
+  cannot store the pointer. **Measured** with `icount`: 20,000 appends plus 20,000
+  counts 346,708,539 -> 5,794,582 instructions (**59.85x**), while the same loop
+  reading through an ordinary function is unchanged at 347,604,802, which is the
+  proof the exemption does not spread. Cases 1250 and 1251.
 - **A string's length, loaded once per loop** — 4.10.1. `tandem_str_cp_length`
   was called on every pass of `for (let i = 0; i < s.length; i++)`; it is now
   loaded in the preheader whenever the name cannot be rebound under the loop
