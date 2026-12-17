@@ -45,18 +45,43 @@ Changes that landed with a number behind them, so the register says what each on
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
 
-- **An append of a short literal, written inline** — the next tag. `s = s + "x"`
+- **A string a loop subscripts carries its header once** — 4.11.0. The DP cell of
+  an edit distance is `a[i - 1] === b[j - 1]`, and every element paid four header
+  loads and two flag tests that cannot change inside the loop, because a string is
+  immutable: its length, its ASCII flag and where its bytes are only move if the
+  name is rebound. For a loop whose body subscripts a local string, the preheader
+  loads the pointer, the length as an i32 and as a double, the address of the first
+  byte and the ASCII flag, and `emit_str_char_eq` uses them when they are there —
+  same guard, same runtime call when the strings are not ASCII or the index is
+  outside, same code as before when the loop could not prove one. The subscripts
+  are found by a whitelist walk that gives up on any node kind it does not know, so
+  the worst case is a missed hoist and not a stale header; a name that can be
+  rebound (`scan_fact` over body, update and condition, plus a closure in the
+  function) or that the loop body itself declares refuses it, the latter because a
+  string born in the loop does not exist in the preheader. **Measured** with
+  `icount`: `levenshtein-matrix 2048 2` 614,614,162 -> 547,506,193 instructions
+  (**-10.92%**), and the comparison in the DP cell alone 280,881,141 -> 227,440,620
+  (**-19.0%**). Cases 1245 (a rebound string must defeat the hoist) and 1246 (a
+  string born in the loop must not be hoisted; with the refusal removed its
+  outer-level shape segfaults). The reason headers are scoped to the loop is
+  dominance and not the guard's arms: a hoist is defined only on the arm that runs
+  it, so a later loop finding one by name would use a value its block does not
+  dominate.
+
+- **An append of a short literal, written inline** — 4.11.0. `s = s + "x"`
   on an append-mode local called `tandem_str_append` per append; the literal's
   length and ASCII-ness are known at compile time and a literal cannot alias the
   buffer, so the bytes, the terminator, the length and the code-point count are
   written inline whenever the slot holds an owned string with room. Everything
   else — a number, an expression, `s += s`, a literal over 32 bytes, a slot that
   is a cell — keeps the call. **Measured** with `icount` per append over 20,000
-  iterations: a one-byte literal **100.1 -> 27.2 instructions**, ten bytes
+  iterations: a one-byte literal **100.1 -> 27.2 instructions** (73 per append,
+  **3.68x** on that path; the 24.1 a first shape measured is not the number, that
+  shape having no pointer test), ten bytes
   114.1 -> 29.1, append plus a `.length` read 115.1 -> 38.2, and a **formatted**
   append unchanged at 239.8 -> 239.7, because that cost is the formatter and not
   the call. Cases 1260 and 1261.
-- **A code-point count does not clear a string's owned flag** — the next tag.
+- **A code-point count does not clear a string's owned flag** — 4.11.0.
   Every read of an append-mode variable cleared the owned flag, because a callee
   could capture the pointer; a loop that also asked for `s.length` therefore made
   every append allocate and copy the prefix. The count is exempt now, at its call
