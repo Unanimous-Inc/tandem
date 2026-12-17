@@ -367,6 +367,32 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                 free(buf);
                 return from_double(ok ? d : NAN);
             }
+            // `Infinity` is the one word the grammar accepts, spelled exactly
+            // and in that case. strtod also reads the C spellings `inf`,
+            // `infinity` and `nan`, and a hexadecimal float with a `p`
+            // exponent, none of which is a JavaScript numeric literal: they are
+            // refused here rather than answering a number the reference calls
+            // NaN.
+            const char *body = p;
+            bool negative = *body == '-';
+            if (*body == '+' || *body == '-') body++;
+            if (strncmp(body, "Infinity", 8) == 0) {
+                const char *rest = body + 8;
+                while (*rest && isspace((unsigned char)*rest)) rest++;
+                bool ok = *rest == 0;
+                free(buf);
+                if (!ok) return from_double(NAN);
+                return from_double(negative ? -INFINITY : INFINITY);
+            }
+            if (*body == 'i' || *body == 'I' || *body == 'n' || *body == 'N') {
+                free(buf);
+                return from_double(NAN);
+            }
+            if (body[0] == '0' && (body[1] == 'x' || body[1] == 'X') &&
+                (strchr(body, 'p') || strchr(body, 'P'))) {
+                free(buf);
+                return from_double(NAN);
+            }
             char *end = NULL;
             double d = strtod(buf, &end);
             while (end && isspace((unsigned char)*end)) end++;
