@@ -1,0 +1,11 @@
+//! ref: 1119-array-join.js
+// join and toString with nullish and nested elements, through Tandem and node.
+println("j1=" + [1, 2, 3].join("-"));
+println("j2=" + [1, 2, 3].join());
+println("j3=" + [1, 2, 3].join(""));
+println("j4=" + [].join(",") + "|");
+println("j5=" + [1, null, 2].join(","));
+println("j6=" + [1, undefined, 3].toString());
+println("j7=" + [[1, 2], 3].join("-"));
+println("j8=" + ["a", ["b", ["c"]]].toString());
+println("j9=" + [null].toString() + "|");

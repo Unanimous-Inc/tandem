@@ -1,0 +1,7 @@
+//! ref: 1118-array-statics.js
+// isArray, of and from, through Tandem and node.
+println("isArr=" + Array.isArray([]) + "," + Array.isArray("x") + "," + Array.isArray(1));
+println("of=" + Array.of(1, 2, 3).join(","));
+println("of0=" + Array.of().length);
+println("fromStr=" + Array.from("abc").join(","));
+println("fromArr=" + Array.from([1, 2]).join(","));

@@ -1,0 +1,9 @@
+console.log("j1=" + [1, 2, 3].join("-"));
+console.log("j2=" + [1, 2, 3].join());
+console.log("j3=" + [1, 2, 3].join(""));
+console.log("j4=" + [].join(",") + "|");
+console.log("j5=" + [1, null, 2].join(","));
+console.log("j6=" + [1, undefined, 3].toString());
+console.log("j7=" + [[1, 2], 3].join("-"));
+console.log("j8=" + ["a", ["b", ["c"]]].toString());
+console.log("j9=" + [null].toString() + "|");
