@@ -1618,6 +1618,36 @@ void tandem_array_push(Value arr, Value v) {
     a->data[a->len++] = v;
 }
 
+// `for (let i = from; i < to; i++) arr.push(v)` -- a body that does nothing but
+// append one iteration-invariant value -- appends it `to - from` times. This
+// does that with one reservation and a fill rather than a call per element, and
+// is the one shape C pays a `calloc` for: a matrix row built in a loop costs
+// about ten instructions a slot through `push` and about one through `memset`.
+//
+// Returns 0 when the caller must run the loop itself, which happens only when
+// the trip count is too large to be a sane single allocation; every other case
+// is done here. `inclusive` is `<=` rather than `<`, and `from` is whole, so
+// the count is exact for fractional bounds too: `i <= 2.5` appends three times.
+int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
+                           int inclusive) {
+    double from = to_double(from_v), to = to_double(to_v);
+    double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
+    if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
+    if (count > 16777216.0) return 0;
+    Arr *a = as_arr(arr);
+    size_t n = (size_t)count;
+    size_t start = a->len;
+    array_reserve(a, start + n);
+    if (v == 0) {
+        // +0.0 is an all-zero word, so a row of zeroes is a memset.
+        memset(a->data + start, 0, n * sizeof(Value));
+    } else {
+        for (size_t i = 0; i < n; i++) a->data[start + i] = v;
+    }
+    a->len = (uint32_t)(start + n);
+    return 1;
+}
+
 // The `...rest` of an array pattern: a copy of the tail starting at `from`.
 Value tandem_array_rest(Value arr, int from) {
     Arr *a = as_arr(arr);
