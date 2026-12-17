@@ -191,6 +191,11 @@ create/delete/move, `"change"` otherwise) and an empty array when there are
 none; `fs.watchClose(fd)` closes it. This is the low-level C-shaped layer, not
 Node's `FSWatcher` object: poll it with `watchRead` and `delay`.
 
+On macOS, where there is no inotify, `watch` keeps a snapshot of the watched
+tree (the whole tree when recursive) instead; `watchRead` diffs it and returns
+the same event objects — creates and deletes as `"rename"`, modified files as
+`"change"`, and `cookie` 0.
+
 ```tandem
 const w = fs.watch("/tmp/inbox");
 for (let i = 0; i < 100; i++) {

@@ -15,8 +15,10 @@
 #include <string.h>
 #include <unistd.h>
 
+// Darwin ships <sys/random.h> but not getrandom(); the /dev/urandom path
+// below covers it.
 #if defined(__has_include)
-#  if __has_include(<sys/random.h>)
+#  if __has_include(<sys/random.h>) && !defined(__APPLE__)
 #    define TC_HAVE_SYS_RANDOM 1
 #  endif
 #endif
