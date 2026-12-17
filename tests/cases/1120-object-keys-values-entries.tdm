@@ -1,0 +1,24 @@
+// keys, values and entries all walk the fields in the order they were written.
+//
+// The three lists are different views of one walk, so their orders have to
+// agree field for field; an implementation that sorted or used a hash order
+// would pass a set comparison and fail here.
+
+const o = { b: 1, a: 2, c: 3 };
+assert(Object.keys(o).join(",") === "b,a,c");
+assert(Object.values(o).join(",") === "1,2,3");
+assert(Object.entries(o).length === 3);
+assert(Object.entries(o)[0].join(",") === "b,1");
+assert(Object.entries(o)[2].join(",") === "c,3");
+
+// ---- an empty object answers empty lists ----
+assert(Object.keys({}).length === 0);
+assert(Object.values({}).length === 0);
+assert(Object.entries({}).length === 0);
+
+// ---- a field written later is last ----
+const grown = { x: 1 };
+grown.y = 2;
+assert(Object.keys(grown).join(",") === "x,y");
+
+println("object field views ok");

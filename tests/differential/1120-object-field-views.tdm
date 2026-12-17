@@ -1,0 +1,10 @@
+//! ref: 1120-object-field-views.js
+// keys, values and entries order, through Tandem and node.
+const o = { b: 1, a: 2, c: 3 };
+println("keys=" + Object.keys(o).join(","));
+println("values=" + Object.values(o).join(","));
+println("entries=" + Object.entries(o).map((e) => e.join(":")).join(","));
+println("empty=" + Object.keys({}).length);
+const grown = { x: 1 };
+grown.y = 2;
+println("grown=" + Object.keys(grown).join(","));

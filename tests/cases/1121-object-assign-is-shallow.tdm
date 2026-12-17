@@ -1,0 +1,24 @@
+// Object.assign copies fields left to right into the target and answers it.
+//
+// A later source wins over an earlier one and over the target's own field, and
+// the copy is shallow: a nested object is the same object, not a copy of it.
+
+const target = { a: 1, b: 2 };
+const out = Object.assign(target, { b: 3, c: 4 }, { c: 5, d: 6 });
+assert(out === target); // the target is the answer
+assert(target.a === 1);
+assert(target.b === 3);
+assert(target.c === 5);
+assert(target.d === 6);
+assert(Object.keys(target).join(",") === "a,b,c,d");
+
+// ---- shallow: the nested value is shared ----
+const inner = { n: 1 };
+const copy = Object.assign({}, { inner: inner });
+copy.inner.n = 2;
+assert(inner.n === 2);
+
+// ---- no sources copies nothing ----
+assert(Object.keys(Object.assign({}, {})).length === 0);
+
+println("object assign ok");
