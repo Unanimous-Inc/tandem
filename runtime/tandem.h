@@ -258,6 +258,8 @@ typedef struct {
     Value flags;  // string
     Value names;  // objmap name -> capture number, or undefined
     int lastIndex;
+    size_t cp_cursor_byte;  // last byte offset converted to a code-point index
+    double cp_cursor_index; // its code-point index
     int ngroups;
     bool global, ignore_case, multiline, dotall, sticky, unicode;
 } Regex;

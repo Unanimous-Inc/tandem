@@ -366,6 +366,14 @@ So the page states its own resolution limit:
 - **The `bintree` figures in "What the numbers say"** come from
   `benchmarks/bench.sh`, which has interleaved and reported `onCpu` since before
   the suite did; they are held to the same standard and meet it.
+- **A bisect that builds inside its own measurement session measures the build.**
+  Two attempts to attribute the collection pipeline's speedup that way named a
+  test-tooling commit and a JSON-parser commit, neither of which can change how
+  fast this program runs: eight `make` runs in ninety seconds moved the two fixed
+  reference programs from 43 and 29 ms up to 60-122 ms, so a probe measured early
+  in the session looked fast and a probe measured late looked slow. Build every
+  candidate first, let the box cool until load is under 3, then measure all of
+  them in one interleaved session with both endpoints among the candidates.
 
 ## The collection cliff: a string walk that looked like a threshold
 
@@ -399,11 +407,29 @@ Two commits removed the quadratic, both now merged: a34169f (#45) indexes a
 string in O(1) and caches the last code-point offset it resolved; 48e3cd0 (#50)
 caches the code-point count. The workload is linear end to end — a million
 elements took 98.3 ms of pipeline in a 260 ms process when the quadratic was
-removed, and 4,000,000 elements take 2.15 s. The same pipeline now measures
-**38.2 ms at a 0.97 CPU share** in the interleaved table at the top of this page,
-so something between then and now made it two and a half times faster as well;
-this page cannot name that commit without a bisect, and says so rather than
-guessing.
+removed, and 4,000,000 elements take 2.15 s.
+
+The 98.3 ms was itself a contended measurement. The same commit, `2400137`,
+compiled today and run on a quiet box measures **43.2 ms**: median of 21
+interleaved rounds, load 1.84, every CPU share between 0.95 and 1.00. So most of
+the distance to the 38.2 ms row above was the box rather than the code. What is
+left is real and now has a name:
+
+| compiler | median | minimum |
+|---|---|---|
+| `2400137` — the tree that recorded 98.3 ms | 43.2 ms | 39.6 ms |
+| `47a83d0` — the commit before #169 | 33.9 ms | 33.0 ms |
+| `2b2759c` — #169, the allocator bitmask | **28.5 ms** | 26.8 ms |
+| `d6e9e89` — main at the time of measuring | 29.0 ms | 26.0 ms |
+
+**43.2 ms to 29.0 ms is 1.49x**, and `2b2759c` — *"alloc: skip empty free lists
+with a class bitmask"* — is **1.19x** of it (33.9 to 28.5 ms). A small allocation
+that missed its exact-size bin fell back to the power-of-two classes, and
+`free_take` probed every class from the 1 KiB cutover to 31, one empty list at a
+time; the mask of non-empty classes removed that walk. Nothing after that commit
+moved this pipeline. A further **1.27x between `2400137` and `47a83d0` is
+measured but not yet attributed to a commit**, and this page will not name one it
+has not proved.
 
 The column above is re-measured after those commits, on the same shared box at
 load 2.6 to 6.5 and reported as the minimum of the runs, as everywhere else. The

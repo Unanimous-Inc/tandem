@@ -1415,13 +1415,36 @@ static Value groups_object(const Regex *re, const char *str, const Run *run) {
     return out;
 }
 
+// A byte offset as a code-point index, which is what every JavaScript match
+// offset is. `tandem_str_cp_index` walks from byte zero, so converting each
+// match of a /g scan on its own would make the scan O(n^2) on a subject with a
+// multi-byte character: the cursor on the object keeps the conversion one pass
+// over the whole scan. A seek backwards (a reset lastIndex, a sticky pattern)
+// starts the count again from zero, and an ASCII subject is its own index.
+static double cp_index(Regex *re, Str *s, size_t at) {
+    if (at > s->len) at = s->len;
+    if (s->cap & STR_ASCII) return (double)at;
+    if (at < re->cp_cursor_byte) {
+        re->cp_cursor_byte = 0;
+        re->cp_cursor_index = 0;
+    }
+    size_t i = re->cp_cursor_byte;
+    double n = re->cp_cursor_index;
+    for (; i < at; i++)
+        if (((unsigned char)s->data[i] & 0xC0) != 0x80) n += 1;
+    re->cp_cursor_byte = at;
+    re->cp_cursor_index = n;
+    return n;
+}
+
 // The object a match produces. JavaScript keys the whole match and every
 // capture by number -- m[0], m[1] -- reports their count as length, and puts
 // the named captures in a `groups` object, undefined when nothing is named.
 // `match` and `groupCount` are Tandem's own spelling of the first entry and of
 // captures-1 and stay for code already written against them.
-static Value exec_object(const Regex *re, const char *str, size_t len,
-                             const Run *run) {
+static Value exec_object(Regex *re, Str *s, const Run *run) {
+    const char *str = s->data;
+    size_t len = s->len;
     Value o = tandem_objmap_new();
     char key[16];
     tandem_objmap_set(o, "0", run_match_string(str, run));
@@ -1430,7 +1453,8 @@ static Value exec_object(const Regex *re, const char *str, size_t len,
         tandem_objmap_set(o, key, capture_at(str, run, gi));
     }
     tandem_objmap_set(o, "length", from_double((double)re->ngroups + 1));
-    tandem_objmap_set(o, "index", from_double((double)run->start));
+    tandem_objmap_set(o, "index",
+                      from_double(cp_index(re, s, run->start)));
     tandem_objmap_set(o, "input", tandem_str_new(str, len));
     tandem_objmap_set(o, "groups", groups_object(re, str, run));
     tandem_objmap_set(o, "groupCount", from_double((double)re->ngroups));
@@ -1492,7 +1516,7 @@ static Value regex_exec(Regex *re, Value strv) {
         return V_NULL;
     }
     update_last(re, &run, true);
-    return exec_object(re, s->data, s->len, &run);
+    return exec_object(re, s, &run);
 }
 
 static Value regex_match(Regex *re, Value strv) {
@@ -1501,7 +1525,7 @@ static Value regex_match(Regex *re, Value strv) {
     if (!re->global) {
         Run run;
         if (!regex_run(re, s->data, s->len, 0, false, &run)) return V_NULL;
-        return exec_object(re, s->data, s->len, &run);
+        return exec_object(re, s, &run);
     }
     Value out = tandem_array_new(4);
     size_t at = 0;
@@ -1528,7 +1552,7 @@ static Value regex_match_all(Regex *re, Value strv) {
     while (at <= s->len) {
         Run run;
         if (!regex_run(re, s->data, s->len, at, false, &run)) break;
-        tandem_array_push(out, exec_object(re, s->data, s->len, &run));
+        tandem_array_push(out, exec_object(re, s, &run));
         at = run.end > run.start ? run.end : run.end + 1;
     }
     // `matchAll` leaves the pattern's own lastIndex where it found it.
@@ -1670,7 +1694,7 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
                         s->data + run.caps[2 * gi],
                         (size_t)(run.caps[2 * gi + 1] - run.caps[2 * gi]));
             }
-            argv[n++] = from_double((double)run.start);
+            argv[n++] = from_double(cp_index(re, s, run.start));
             argv[n++] = sv;
             // JavaScript appends the named captures as a last argument, only
             // when the pattern has some, so a callback that reads its last
