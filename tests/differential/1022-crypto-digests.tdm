@@ -1,0 +1,8 @@
+//! ref: 1022-crypto-digests.js
+// The four digests against node's, through both.
+println("md5empty=" + crypto.md5(""));
+println("md5abc=" + crypto.md5("abc"));
+println("sha1abc=" + crypto.sha1("abc"));
+println("sha256empty=" + crypto.sha256(""));
+println("sha256abc=" + crypto.sha256("abc"));
+println("sha512abc=" + crypto.sha512("abc"));

@@ -1,0 +1,6 @@
+//! ref: 1023-crypto-hash-by-name.js
+// crypto.hash picks the same digest by name, through Tandem and node.
+println("lower=" + crypto.hash("sha256", "abc"));
+println("upper=" + crypto.hash("SHA256", "abc"));
+println("md5=" + crypto.hash("md5", "abc"));
+println("sha1=" + crypto.hash("sha1", "abc"));
