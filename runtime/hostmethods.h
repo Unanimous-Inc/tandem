@@ -168,6 +168,7 @@
     X(M_NET_CONNECT_UNIX, 1205) \
     X(M_NET_UDP_SEND_BYTES, 1206) \
     X(M_NET_UDP_RECV_BYTES, 1207) \
+    X(M_NET_NO_DELAY, 1208) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
