@@ -1,0 +1,16 @@
+// chmodAsync changes the mode and accessAsync answers whether access is allowed.
+//
+// The mode the await leaves behind is what stat reports, and access answers
+// true for a file this process may read.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-apm-");
+const f = dir + "/f";
+fs.writeFileSync(f, "x");
+
+await fs.chmodAsync(f, 0o640);
+assert((fs.statSync(f).mode % 0o1000) === 0o640);
+
+assert((await fs.accessAsync(f)) === true);
+assert((await fs.accessAsync(f, "r")) === true);
+
+println("fs permissions async ok");
