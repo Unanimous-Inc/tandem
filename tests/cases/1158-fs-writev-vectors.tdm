@@ -1,0 +1,20 @@
+// writevSync writes several buffers in one call and answers their total.
+//
+// The buffers are written in order, so the file holds them concatenated; an
+// empty array writes nothing and answers zero.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-vec-");
+const f = dir + "/v.txt";
+const fd = fs.openSync(f, fs.O_RDWR + fs.O_CREAT + fs.O_TRUNC);
+
+assert(fs.writevSync(fd, ["ab", "cd"]) === 4);
+fs.lseekSync(fd, 0, "set");
+assert(fs.readSync(fd, 4) === "abcd");
+
+// ---- nothing to write is a zero ----
+assert(fs.writevSync(fd, []) === 0);
+
+fs.closeSync(fd);
+assert(fs.statSync(f).size === 4);
+
+println("fs writev ok");
