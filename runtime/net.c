@@ -4823,6 +4823,8 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return dns_lookup(a0, 33);
         case M_NET_ISIP:
             return from_double((double)address_family(str_arg(a0)));
+        case M_NET_ISIPV4:
+            return address_family(str_arg(a0)) == 4 ? V_TRUE : V_FALSE;
         default:
             tandem_panic("Type error: unknown net method", 0, 0);
             return V_UNDEF;
