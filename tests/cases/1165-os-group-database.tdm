@@ -1,0 +1,14 @@
+// getgrnam answers the group a name refers to, the way getgrgid does for an id.
+//
+// The pair is a round trip through the group database: the name of group zero
+// resolves back to group zero.
+
+const g = os.getgrgid(0);
+assert(typeof g.name === "string");
+assert(g.name.length > 0);
+assert(g.gid === 0);
+const byName = os.getgrnam(g.name);
+assert(byName.name === g.name);
+assert(byName.gid === 0);
+
+println("os group database ok");

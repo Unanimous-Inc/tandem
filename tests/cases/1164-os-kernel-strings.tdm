@@ -1,0 +1,14 @@
+// kernelVersion, kernelRelease, type and machine are non-empty strings.
+//
+// release and kernelRelease are the same fact under two names, and the uname
+// record carries the same values, so a caller can reach any of them.
+
+assert(typeof os.kernelVersion() === "string");
+assert(os.kernelVersion().length > 0);
+assert(os.kernelRelease() === os.release);
+assert(os.type().length > 0);
+assert(os.machine().length > 0);
+assert(os.uname().release === os.release);
+assert(os.uname().machine === os.machine());
+
+println("os kernel strings ok");
