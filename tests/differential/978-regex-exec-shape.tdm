@@ -1,0 +1,16 @@
+//! ref: 978-regex-exec-shape.js
+// exec's answer, through both runtimes: the whole match at 0, the captures
+// after it, the index it started at, and null when nothing matched.
+fn g(m, i: number): string {
+  if (m === null) return "null";
+  return String(m[i]);
+}
+println("text=" + g(/(\d)([a-z])/.exec("x1a"), 0));
+println("one=" + g(/(\d)([a-z])/.exec("x1a"), 1));
+println("two=" + g(/(\d)([a-z])/.exec("x1a"), 2));
+println("index=" + String(/(\d)([a-z])/.exec("x1a").index));
+println("len=" + String(/(\d)([a-z])/.exec("x1a").length));
+println("input=" + String(/(\d)([a-z])/.exec("x1a").input));
+println("none=" + g(/z/.exec("abc"), 0));
+println("optional=" + g(/(a)?(b)/.exec("b"), 1));
+println("noindex=" + String(/z/.exec("abc") === null));
