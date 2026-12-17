@@ -1,0 +1,10 @@
+//! ref: 1116-array-lastindexof.js
+// lastIndexOf's backwards search, through Tandem and node.
+println("li1=" + [1, 2, 1].lastIndexOf(1));
+println("li2=" + [1, 2, 1].lastIndexOf(1, 1));
+println("li3=" + [1, 2, 1].lastIndexOf(1, -1));
+println("li4=" + [1, 2, 1].lastIndexOf(1, -2));
+println("li5=" + [1, 2, 1].lastIndexOf(3));
+println("li6=" + [1, 2, 1].lastIndexOf("1"));
+println("li7=" + [1, 2, 1].lastIndexOf(1, 99));
+println("li8=" + [].lastIndexOf(1));

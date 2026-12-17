@@ -1,0 +1,6 @@
+//! ref: 1117-array-reduceright.js
+// reduceRight's direction, through Tandem and node.
+println("rr1=" + [1, 2, 3].reduceRight((acc, x) => acc - x));
+println("rr2=" + [1, 2, 3].reduceRight((acc, x) => acc - x, 10));
+println("rr3=" + ["a", "b", "c"].reduceRight((acc, x) => acc + x));
+println("rr4=" + [].reduceRight((acc, x) => acc + x, "s"));

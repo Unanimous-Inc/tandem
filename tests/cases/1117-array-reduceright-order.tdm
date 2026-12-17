@@ -1,0 +1,22 @@
+// reduceRight folds from the last element to the first.
+//
+// The accumulator is the right-hand argument of the callback, so the fold runs
+// in the opposite direction to reduce: "cba" below says which way it walked.
+// Without an initial value the last element seeds the accumulator, and an empty
+// array with no initial value has nothing to answer.
+
+assert(["a", "b", "c"].reduceRight((acc, x) => acc + x) === "cba");
+assert(["a", "b", "c"].reduceRight((acc, x) => acc + x, "") === "cba");
+assert([1, 2, 3].reduceRight((acc, x) => acc - x) === 0); // 3 - 2 - 1
+assert([1, 2, 3].reduceRight((acc, x) => acc - x, 10) === 4); // 10 - 3 - 2 - 1
+assert([].reduceRight((acc, x) => acc + x, "s") === "s");
+
+// ---- the index argument walks down too ----
+const seen = [];
+[1, 2, 3].reduceRight((acc, x, i) => {
+  seen.push(i);
+  return acc;
+}, 0);
+assert(seen.join(",") === "2,1,0");
+
+println("array reduceRight ok");

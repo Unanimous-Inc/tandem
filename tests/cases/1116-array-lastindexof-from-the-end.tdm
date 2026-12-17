@@ -1,0 +1,18 @@
+// lastIndexOf searches backwards, and fromIndex counts from the end when negative.
+//
+// The search starts at fromIndex and walks down, so a hit before the start
+// position is not considered. The comparison is strict: a string "1" does not
+// find the number 1, and NaN finds nothing, as it does in node.
+
+assert([1, 2, 1].lastIndexOf(1) === 2);
+assert([1, 2, 1].lastIndexOf(1, 1) === 0); // nothing at or before index 1 but 0
+assert([1, 2, 1].lastIndexOf(1, -1) === 2); // -1 is the last element
+assert([1, 2, 1].lastIndexOf(1, -2) === 0);
+assert([1, 2, 1].lastIndexOf(3) === -1);
+assert([1, 2, 1].lastIndexOf("1") === -1); // no coercion
+assert([].lastIndexOf(1) === -1);
+
+// ---- past the end clamps to the last element ----
+assert([1, 2, 1].lastIndexOf(1, 99) === 2);
+
+println("array lastIndexOf ok");
