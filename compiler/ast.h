@@ -1070,4 +1070,8 @@ void generate_ir(Analyzed *a, Buf *out);
 // call this at most once per analysis.
 int generate_ir_partitions(Analyzed *a, Buf **outs, int max_parts);
 
+// Absolute path of the running executable. Linux reads it from /proc,
+// Darwin from _NSGetExecutablePath; false when the host will not say.
+bool tandem_exe_path(char *buf, size_t cap);
+
 #endif
