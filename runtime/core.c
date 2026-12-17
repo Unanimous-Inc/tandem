@@ -2386,7 +2386,7 @@ static const MethodName net_methods[] = {
     {"isIP", M_NET_ISIP}, {"isIPv4", M_NET_ISIPV4},
     {"isIPv6", M_NET_ISIPV6}, {"sendBytes", M_NET_SEND_BYTES},
     {"recvBytes", M_NET_RECV_BYTES}, {"available", M_NET_AVAILABLE},
-    {NULL, 0},
+    {"isConnected", M_NET_IS_CONNECTED}, {NULL, 0},
 };
 
 static const MethodName http_methods[] = {
