@@ -1,0 +1,20 @@
+// fsyncAsync, ftruncateAsync and statfsAsync each answer for one descriptor or one path.
+//
+// A flush on a descriptor answers undefined, a truncation through the descriptor
+// changes the size that fstat reports, and statfs answers positive block sizes.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-asy-");
+const f = dir + "/f";
+const fd = fs.openSync(f, fs.O_RDWR + fs.O_CREAT + fs.O_TRUNC);
+fs.writeSync(fd, [1, 2, 3, 4]);
+
+assert((await fs.fsyncAsync(fd)) === undefined);
+assert((await fs.ftruncateAsync(fd, 2)) === undefined);
+assert(fs.fstatSync(fd).size === 2);
+fs.closeSync(fd);
+
+const s = await fs.statfsAsync(dir);
+assert(s.bsize > 0);
+assert(s.blocks > 0);
+
+println("fs async sync calls ok");
