@@ -1,0 +1,54 @@
+//! stdout: ^the builtin writes clear a flagged payload too$
+//
+// The sites that write an array payload from inside the runtime -- fill, splice
+// and the store behind an indexed assignment -- have to clear the numbers flag
+// exactly like `push` does, or the collector keeps skipping a payload that now
+// holds a pointer. Sorting only moves what is already there, so it needs no
+// clear; the array here is un-flagged by then anyway, and this case says so by
+// reading every element back after several collections.
+fn label(n: number): string {
+  return "pointer " + n;
+}
+
+fn churn(n: number): number {
+  const keep: string[] = [];
+  for (let i = 0; i < n; i++) {
+    keep.push(label(i));
+  }
+  return keep.length;
+}
+
+// fill
+const filled: number[] = [1, 2, 3, 4];
+const filledAlias = filled as any;
+filledAlias.fill(label(7), 1, 3);
+churn(2048);
+memory.collect();
+churn(2048);
+assert(filledAlias[1] === "pointer 7" && filledAlias[2] === "pointer 7", "fill");
+assert(filledAlias[0] === 1 && filledAlias[3] === 4, "fill left the ends alone");
+
+// splice
+const spliced: number[] = [1, 2, 3];
+const splicedAlias = spliced as any;
+splicedAlias.splice(1, 1, label(8), label(9));
+churn(2048);
+memory.collect();
+churn(2048);
+assert(splicedAlias[1] === "pointer 8" && splicedAlias[2] === "pointer 9", "splice");
+assert(splicedAlias[0] === 1 && splicedAlias[3] === 3, "splice kept the ends");
+
+// an indexed store over the whole array, then a sort that only moves elements
+const stored: number[] = [0, 0, 0, 0];
+const storedAlias = stored as any;
+for (let i = 0; i < 4; i++) {
+  storedAlias[i] = label(i);
+}
+churn(2048);
+memory.collect();
+churn(2048);
+storedAlias.sort();
+assert(storedAlias[0] === "pointer 0" && storedAlias[3] === "pointer 3", "sort");
+assert(storedAlias.length === 4, "and the length");
+
+println("the builtin writes clear a flagged payload too");
