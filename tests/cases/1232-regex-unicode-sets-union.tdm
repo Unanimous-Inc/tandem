@@ -1,0 +1,49 @@
+// A class under `v` is the union of its parts.
+//
+// `v` lets a class hold classes: `[[ab][cd]]` is the set a, b, c or d, a nested
+// class may hold ranges and properties of its own, and the nesting has no depth
+// limit. Until this landed Tandem refused the whole shape, so a portable pattern
+// that spelled a set out in parts did not even compile.
+//
+// A nested class that is *negated* is a complement rather than a set, and the
+// operators that combine complements arrive in the next slice; it is refused by
+// name until then. Every expected value here is node's for the same expression.
+
+// Two parts, each a small set.
+assert(/[[ab][cd]]/v.test("a"));
+assert(/[[ab][cd]]/v.test("d"));
+assert(/[[ab][cd]]/v.test("z") === false);
+assert("d".replace(/[[ab][cd]]/v, "-") === "-");
+
+// Ranges inside the parts, and a part that is one member.
+assert(/[[a-c][x-z]]/v.test("b"));
+assert(/[[a-c][x-z]]/v.test("y"));
+assert(/[[a-c][x-z]]/v.test("m") === false);
+assert(/[[ab]]/v.test("b"));
+assert(/[[ab]]/v.test("c") === false);
+
+// Nesting goes deeper than one level.
+assert(/[[[ab][cd]][ef]]/v.test("f"));
+assert(/[[[ab][cd]][ef]]/v.test("z") === false);
+assert(/[[[ab][cd]][ef]]/v.test("a"));
+
+// A part may hold a property, which joins the same set.
+assert(/[[\p{L}][0-9]]/v.test("é"));
+assert(/[[\p{L}][0-9]]/v.test("5"));
+assert(/[[\p{L}][0-9]]/v.test("!") === false);
+
+// An escaped bracket is a member, not the start of a nested class.
+assert(/[\[]/v.test("["));
+assert(/[[a]\[]/v.test("["));
+assert(/[[a]\[]/v.test("a"));
+
+// An empty part adds nothing.
+assert(/[[][a]]/v.test("a"));
+assert(/[[]]/v.test("x") === false);
+
+// The class still behaves as one class: quantifiers, case folding and negation
+// of the whole.
+assert(/^[[ab][cd]]+$/v.test("abcd"));
+assert(/[[k][x]]/iv.test("\u{212a}"));
+assert(/[^[ab][cd]]/v.test("z"));
+assert(/[^[ab][cd]]/v.test("a") === false);
