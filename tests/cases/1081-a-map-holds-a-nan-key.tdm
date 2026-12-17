@@ -1,0 +1,32 @@
+// A Map's key rule is SameValueZero: NaN is a key like any other and finds
+// itself, and -0 and 0 are one key. With === as the comparison, a NaN key could
+// be stored and never read again -- the lookup answered undefined for the value
+// that had just gone in.
+const nan = 0 / 0;
+const m = new Map();
+m.set(nan, "a");
+assert(m.size === 1);
+assert(m.get(nan) === "a");
+assert(m.get(0 / 0) === "a");
+assert(m.has(nan) === true);
+assert(m.has(0 / 0) === true);
+
+// A second NaN is not a second key, and it overwrites the first.
+m.set(0 / 0, "b");
+assert(m.size === 1);
+assert(m.get(nan) === "b");
+
+// delete finds the key by the same rule.
+assert(m.delete(nan) === true);
+assert(m.size === 0);
+assert(m.delete(nan) === false);
+assert(m.has(nan) === false);
+
+// -0 and 0 are one key, the other half of SameValueZero.
+m.set(0, "zero");
+assert(m.get(-0) === "zero");
+m.set(-0, "neg");
+assert(m.size === 1);
+assert(m.get(0) === "neg");
+
+println("a map holds a NaN key ok");
