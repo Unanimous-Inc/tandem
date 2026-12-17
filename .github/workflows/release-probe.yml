@@ -2,8 +2,7 @@ name: Release probe
 
 # Throwaway: runs the release workflow's Linux and macOS jobs from a branch, so
 # the packaging and the prove-it-runs steps are exercised before the tag that
-# depends on them. Same step bodies as .github/workflows/release.yml; deleted
-# before that file lands.
+# depends on them. Same step bodies as .github/workflows/release.yml.
 on:
   push:
     branches: ['probe/**']
