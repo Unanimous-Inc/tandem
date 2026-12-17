@@ -865,7 +865,12 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     if (id == M_STR_CHARCODE) {
         Str *s = as_str(self);
-        double i = arg_number(a0, 0);
+        // ToIntegerOrInfinity, the same rule the compiler's inline path and
+        // `str_method_other`'s arm follow: a fraction truncates toward zero and
+        // NaN is zero. Without it a string that is not ASCII answers NaN for
+        // `charCodeAt(-0.5)` while an ASCII one answers the first character.
+        double d = arg_number(a0, 0);
+        double i = (d != d) ? 0 : trunc(d);
         // A string whose bytes are all ASCII has one byte per code point, so
         // the index is the offset and the byte is the code unit. That is the
         // read a per-character loop makes on every iteration; the general path
