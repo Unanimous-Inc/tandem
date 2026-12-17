@@ -1,0 +1,6 @@
+print("all=" + "a-b-c".replace("-", "+"))
+print("first=" + "a-b-c".replace("-", "+", 1))
+print("none=" + "abc".replace("-", "+"))
+print("empty=" + "abc".replace("", "."))
+print("whole=" + "hello".replace("hello", "bye"))
+print("repeat=" + "aa".replace("a", "bb"))
