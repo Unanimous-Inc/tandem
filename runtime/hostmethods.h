@@ -154,6 +154,7 @@
     /* the last four ids of the net range 108..131 */ \
     X(M_NET_ISIP, 128) \
     X(M_NET_ISIPV4, 129) \
+    X(M_NET_ISIPV6, 130) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
