@@ -1,0 +1,25 @@
+// padStart and padEnd only ever add characters: a width shorter than the text
+// leaves it alone, a fill of several characters wraps and is cut at the width,
+// and the default fill is one space. A pad that truncated would fail the second
+// assertion, and one that repeated the whole fill string instead of wrapping
+// would fail the fifth.
+assert("ab".padStart(5, "xy") === "xyxab");
+assert("abcdef".padStart(3, "x") === "abcdef");
+assert("abc".padStart(3, "x") === "abc");
+assert("ab".padStart(5) === "   ab");
+assert("ab".padEnd(5, "xy") === "abxyx");
+assert("ab".padEnd(5) === "ab   ");
+assert("abcdef".padEnd(3, "x") === "abcdef");
+assert("a".padStart(4, "xy") === "xyxa");
+assert("a".padEnd(4, "xy") === "axyx");
+assert("ab".padStart(7, "123") === "12312ab");
+assert("".padStart(3, "-") === "---");
+assert("".padEnd(3) === "   ");
+assert("a".padStart(0) === "a");
+
+// The width counts what the string holds, so padding to a shorter width than a
+// multi-byte text is still no padding.
+assert("é".padStart(1, "x") === "é");
+assert("é".padStart(2, "x") === "xé");
+
+println("pad does not truncate ok");
