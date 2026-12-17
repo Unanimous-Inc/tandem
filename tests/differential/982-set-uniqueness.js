@@ -1,0 +1,21 @@
+const s = new Set([1, 2, 2, 3]);
+console.log("size=" + String(s.size));
+console.log("has=" + String(s.has(2)));
+console.log("hasnot=" + String(s.has(9)));
+s.add(3);
+console.log("again=" + String(s.size));
+s.add(4);
+console.log("added=" + String(s.size));
+console.log("values=" + [...s.values()].join(","));
+console.log("deleted=" + String(s.delete(2)));
+console.log("deletedagain=" + String(s.delete(2)));
+console.log("afterdelete=" + String(s.size));
+console.log("order=" + [...s.values()].join(","));
+
+const mixed = new Set();
+mixed.add(1);
+mixed.add("1");
+mixed.add(true);
+console.log("types=" + String(mixed.size));
+console.log("hasnum=" + String(mixed.has(1)));
+console.log("hasstr=" + String(mixed.has("1")));
