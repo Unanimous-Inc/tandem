@@ -1,0 +1,14 @@
+//! ref: 959-array-every-some.js
+// every and some over both runtimes, including the two vacuous answers an
+// empty array gives and a predicate that reads its index argument.
+const none: number[] = [];
+println("every-empty=" + none.every((v) => v > 0));
+println("some-empty=" + none.some((v) => v > 0));
+println("every-true=" + [1, 2, 3].every((v) => v > 0));
+println("every-false=" + [1, -2, 3].every((v) => v > 0));
+println("every-single=" + [1].every((v) => v === 1));
+println("some-true=" + [1, -2].some((v) => v < 0));
+println("some-false=" + [1, 2].some((v) => v > 5));
+println("some-all=" + [1, 2].some((v) => v > 0));
+println("index-arg=" + ["a", "b", "c"].every((v, i) => i < 3));
+println("index-off=" + ["a", "b", "c"].some((v, i) => i > 2));
