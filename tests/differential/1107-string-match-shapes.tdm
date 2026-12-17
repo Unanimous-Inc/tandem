@@ -1,0 +1,13 @@
+//! ref: 1107-string-match-shapes.js
+// The shapes match answers, through Tandem and node.
+const all = "a1b2c3".match(/\d/g);
+println("all=" + all.join(","));
+println("allLen=" + all.length);
+const m = "abc".match(/(b)(c)/);
+println("m0=" + m[0]);
+println("m1=" + m[1]);
+println("m2=" + m[2]);
+println("mLen=" + m.length);
+println("mIndex=" + m.index);
+println("none=" + ("abc".match(/z/) === null));
+println("noneGlobal=" + ("abc".match(/z/g) === null));

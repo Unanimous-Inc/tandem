@@ -1,0 +1,11 @@
+//! ref: 1106-string-code-point-views.js
+// The byte and code-point views of a string, through Tandem and node.
+// Tandem's length counts code points where node's counts UTF-16 units, so the
+// length itself is not compared here; the views below are.
+const s = "héllo😀";
+println("bytes=" + s.byteLength());
+println("cps=" + s.codePoints().join(","));
+println("cpat1=" + s.codePointAt(1));
+println("cpat5=" + s.codePointAt(5));
+println("asciiBytes=" + "abc".byteLength());
+println("asciiCps=" + "abc".codePoints().join(","));

@@ -1,0 +1,30 @@
+// byteLength, codePoints, codePointAt and graphemes expose the other views.
+//
+// A code-point index is what the string methods count; these four are the byte
+// and grapheme views beside it. "héllo😀" is 6 code points, 7 UTF-16 units and
+// 10 bytes, and the combining pair in the last stanza is one grapheme of two
+// code points. Expected values are node's, with the byte count from
+// Buffer.byteLength.
+
+const s = "héllo😀";
+assert(s.length === 6); // code points
+assert(s.byteLength() === 10); // h, é(2), l, l, o, 😀(4)
+assert(s.codePoints().join(",") === "104,233,108,108,111,128512");
+assert(s.codePointAt(1) === 233);
+assert(s.codePointAt(5) === 128512);
+
+// ---- the ASCII shape still answers the cheap way ----
+assert("abc".byteLength() === 3);
+assert("abc".codePoints().length === 3);
+assert("abc".codePoints().join(",") === "97,98,99");
+
+// ---- graphemes group what a reader sees as one character ----
+const pair = "e\u0301"; // e + combining acute
+assert(pair.length === 2);
+const clusters = pair.graphemes();
+assert(clusters.length === 1);
+assert(clusters[0] === pair);
+assert("abc".graphemes().length === 3);
+assert(s.graphemes().length === 6);
+
+println("string code point views ok");

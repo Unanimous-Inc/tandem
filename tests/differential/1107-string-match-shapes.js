@@ -1,0 +1,11 @@
+const all = "a1b2c3".match(/\d/g);
+console.log("all=" + all.join(","));
+console.log("allLen=" + all.length);
+const m = "abc".match(/(b)(c)/);
+console.log("m0=" + m[0]);
+console.log("m1=" + m[1]);
+console.log("m2=" + m[2]);
+console.log("mLen=" + m.length);
+console.log("mIndex=" + m.index);
+console.log("none=" + ("abc".match(/z/) === null));
+console.log("noneGlobal=" + ("abc".match(/z/g) === null));

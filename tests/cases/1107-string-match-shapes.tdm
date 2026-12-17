@@ -1,0 +1,32 @@
+// match answers an array for a global pattern and an indexed result otherwise.
+//
+// With the g flag it collects every match; without it, it answers the match
+// object itself: full text at 0, one field per capture group, its length, and
+// the index of the match. A pattern that finds nothing answers null rather
+// than an empty array, which is the shape a caller tests.
+
+// ---- global: every match, no captures ----
+const all = "a1b2c3".match(/\d/g);
+assert(all.length === 3);
+assert(all.join(",") === "1,2,3");
+
+// ---- one match with its captures ----
+const m = "abc".match(/(b)(c)/);
+assert(m[0] === "bc");
+assert(m[1] === "b");
+assert(m[2] === "c");
+assert(m.length === 3);
+assert(m.index === 1);
+
+// ---- no match at all ----
+assert("abc".match(/z/) === null);
+assert("abc".match(/z/g) === null);
+
+// ---- matchAll is the same work, one result per hit ----
+const every = "ab ab".matchAll(/a(b)/g);
+assert(every.length === 2);
+assert(every[0][0] === "ab");
+assert(every[0][1] === "b");
+assert(every[1].index === 3);
+
+println("string match shapes ok");
