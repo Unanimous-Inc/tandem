@@ -212,7 +212,12 @@ with open(OUT, "w") as f:
                        sorted(folds, key=lambda r: (r[1], r[0]))) + "\n\n")
 
     # Upper case, which is what a literal folds by under `i`; see upper_pairs.
-    f.write(fold_table("unicode_upper", upper_pairs()) + "\n\n")
+    # The second table is the same pairs ordered by the upper form, so a class
+    # given one code point can find every member of its upper-case class.
+    upper = upper_pairs()
+    f.write(fold_table("unicode_upper", upper) + "\n\n")
+    f.write(fold_table("unicode_upper_by_result",
+                       sorted(upper, key=lambda r: (r[1], r[0]))) + "\n\n")
 
     f.write("typedef struct {\n")
     f.write("    const char *name;\n")
