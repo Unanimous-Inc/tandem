@@ -533,6 +533,39 @@ static int unix_listen(const char *path, int backlog, const char *who) {
 // socket can reply to a sender using the address udpRecv reports, while a
 // connected one talks to its peer through net.send / net.recv.
 
+static int unix_connect(const char *path, const char *who) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) net_errno(who);
+    struct sockaddr_un addr;
+    socklen_t len = unix_addr(&addr, path, who);
+    set_nonblocking(fd);
+    for (;;) {
+        if (connect(fd, (struct sockaddr *)&addr, len) == 0) return fd;
+        if (errno == EINPROGRESS) {
+            // A full backlog reports progress and answers later: the wait is
+            // the same one a TCP connect does, SO_ERROR included.
+            int soerr = 0;
+            socklen_t slen = sizeof soerr;
+            if (!wait_io_ms(fd, TANDEM_WAIT_WRITE) ||
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &slen) != 0 ||
+                soerr != 0) {
+                close(fd);
+                errno = soerr ? soerr : ETIMEDOUT;
+                net_errno(who);
+            }
+            return fd;
+        }
+        if (errno == EAGAIN) {
+            wait_io(fd, TANDEM_WAIT_WRITE);
+            continue;
+        }
+        int err = errno;
+        close(fd);
+        errno = err;
+        net_errno(who);
+    }
+}
+
 static int udp_bind(const char *host, int port, const char *who) {
     char service[16];
     snprintf(service, sizeof service, "%d", port);
@@ -4922,6 +4955,10 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             if (backlog < 1) backlog = 1;
             return from_double((double)unix_listen(path->data, backlog,
                                                    "net.listenUnix"));
+        }
+        case M_NET_CONNECT_UNIX: {
+            Str *path = str_arg(a0);
+            return from_double((double)unix_connect(path->data, "net.connectUnix"));
         }
         case M_NET_SOCKET_TYPE: {
             int type = socket_option((int)num_arg(a0, -1), SOL_SOCKET, SO_TYPE, 0,
