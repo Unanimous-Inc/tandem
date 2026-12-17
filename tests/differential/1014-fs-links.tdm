@@ -4,7 +4,7 @@ const dir = fs.mkdtemp("/tmp/tandem-diff-link-");
 const target = dir + "/t.txt";
 fs.writeFileSync(target, "shared");
 fs.symlinkSync(target, dir + "/sym");
-println("readlink=" + fs.readlinkSync(dir + "/sym"));
+println("readlink=" + (fs.readlinkSync(dir + "/sym") === target));
 println("resolves=" + (fs.realpathSync(dir + "/sym") === fs.realpathSync(target)));
 println("isLink=" + fs.lstatSync(dir + "/sym").isSymbolicLink);
 println("statFile=" + fs.statSync(dir + "/sym").isFile);
