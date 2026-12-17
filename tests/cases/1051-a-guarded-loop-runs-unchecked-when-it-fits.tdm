@@ -1,0 +1,12 @@
+//! stdout: summed 15
+// The same loop with a bound the array satisfies takes the untested copy, and
+// still answers what the checked one would.
+fn total(xs: number[], n: number): number {
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+        sum += xs[i];
+    }
+    return sum;
+}
+println("summed " + total([1, 2, 3, 4, 5], 5));
+println("summed " + total([1, 2, 3, 4, 5], 3));

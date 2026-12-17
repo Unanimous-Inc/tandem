@@ -1,0 +1,13 @@
+//! expect: 1050-a-guarded-loop-panics-on-the-same-element\.tdm:9:[0-9]+: Range error: array index 5 is out of bounds for an array of length 5
+// A loop whose range the compiler hoisted out still panics on the element the
+// written loop would have panicked on: the bound `n` exceeds the array, so the
+// guard fails, the untested copy is not entered at all, and the checked copy
+// reports the first index past the end with its own line.
+fn total(xs: number[], n: number): number {
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+        sum += xs[i];
+    }
+    return sum;
+}
+println(total([1, 2, 3, 4, 5], 8));
