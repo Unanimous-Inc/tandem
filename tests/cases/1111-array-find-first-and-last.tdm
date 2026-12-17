@@ -1,0 +1,27 @@
+// find, findIndex, findLast and findLastIndex walk in opposite directions.
+//
+// The predicate sees the element and its index, so a call that passed only the
+// element would answer a different index here. Not finding anything answers
+// undefined for the element forms and -1 for the index forms.
+
+const a = [5, 12, 8];
+assert(a.find((x) => x > 10) === 12);
+assert(a.findIndex((x) => x > 10) === 1);
+assert(a.findLast((x) => x > 4) === 8); // the last match, not the first
+assert(a.findLastIndex((x) => x > 4) === 2);
+
+// ---- the predicate receives the index too ----
+assert([10, 20].findIndex((x, i) => i === 1) === 1);
+assert([10, 20].find((x, i) => i === 1) === 20);
+
+// ---- nothing matches ----
+assert(a.find((x) => x > 99) === undefined);
+assert(a.findIndex((x) => x > 99) === -1);
+assert(a.findLastIndex((x) => x > 99) === -1);
+
+// ---- an empty array has no candidates ----
+const empty = [];
+assert(empty.find((x) => true) === undefined);
+assert(empty.findLastIndex((x) => true) === -1);
+
+println("array find directions ok");

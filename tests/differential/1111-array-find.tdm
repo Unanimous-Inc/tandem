@@ -1,0 +1,11 @@
+//! ref: 1111-array-find.js
+// The four find forms, through Tandem and node.
+const a = [5, 12, 8];
+println("find=" + a.find((x) => x > 10));
+println("findIndex=" + a.findIndex((x) => x > 10));
+println("findLast=" + a.findLast((x) => x > 4));
+println("findLastIndex=" + a.findLastIndex((x) => x > 4));
+println("idxArg=" + [10, 20].findIndex((x, i) => i === 1));
+println("none=" + (a.find((x) => x > 99) === undefined));
+println("noneIdx=" + a.findIndex((x) => x > 99));
+println("noneLastIdx=" + a.findLastIndex((x) => x > 99));

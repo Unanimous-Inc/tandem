@@ -1,0 +1,11 @@
+//! ref: 1110-array-mutators.js
+// push/pop/shift/unshift answers and the array after each, through Tandem and node.
+const a = [1, 2, 3];
+println("push=" + a.push(4, 5) + " arr=" + a.join(","));
+println("pop=" + a.pop() + " arr=" + a.join(","));
+println("shift=" + a.shift() + " arr=" + a.join(","));
+println("unshift=" + a.unshift(0, 9) + " arr=" + a.join(","));
+const e = [];
+println("popempty=" + e.pop());
+println("shiftempty=" + e.shift());
+println("len=" + e.length);
