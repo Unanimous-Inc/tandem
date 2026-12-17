@@ -177,6 +177,7 @@
     X(M_NET_RECV_BUFFER, 1214) \
     X(M_NET_SEND_BUFFER, 1215) \
     X(M_NET_SET_RECV_BUFFER, 1216) \
+    X(M_NET_SET_SEND_BUFFER, 1217) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
