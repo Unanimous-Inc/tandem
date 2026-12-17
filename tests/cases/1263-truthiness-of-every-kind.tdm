@@ -1,0 +1,84 @@
+// Every kind of value through a condition whose type is not known at the call
+// site, which is the path that used to be one `tandem_truthy` call and is now
+// an immediate test with the call kept for numbers and pointers. The rule is
+// the reference language's: zero, negative zero, NaN, the empty string, null,
+// undefined and false are falsy; everything else, including an empty array and
+// an empty object, is truthy.
+//
+// Each value goes through an untyped parameter so the emitter cannot choose a
+// typed path for it, and through all four operators, because `!`, `&&`, `||`
+// and the ternary each read truthiness at a different place in the emitter.
+
+fn ifTruthy(v) {
+  if (v) {
+    return true;
+  }
+  return false;
+}
+
+fn notTruthy(v) {
+  return !v;
+}
+
+fn andTruthy(v) {
+  return v && "taken";
+}
+
+fn orTruthy(v) {
+  return v || "fallback";
+}
+
+fn ternaryTruthy(v) {
+  return v ? "taken" : "fallback";
+}
+
+class Holder {
+  v: number = 1;
+}
+
+fn check(v, expected, what) {
+  assert(ifTruthy(v) === expected, "if: " + what);
+  assert(notTruthy(v) === !expected, "!: " + what);
+  assert((andTruthy(v) === "taken") === expected, "&&: " + what);
+  assert((orTruthy(v) === "fallback") === !expected, "||: " + what);
+  assert((ternaryTruthy(v) === "taken") === expected, "?: " + what);
+}
+
+check(0, false, "zero");
+check(-0, false, "negative zero");
+check(NaN, false, "NaN");
+check("", false, "empty string");
+check(null, false, "null");
+check(undefined, false, "undefined");
+check(false, false, "false");
+
+check(1, true, "one");
+check(-1, true, "minus one");
+check(0.5, true, "a half");
+check("a", true, "one character");
+check(" ", true, "a space");
+check(true, true, "true");
+check([], true, "an empty array");
+check([0], true, "an array holding zero");
+check(new Map(), true, "an empty Map");
+check(0 === 1, false, "a comparison that is false");
+
+// The kinds that are decided by a pointer: an object literal, a class
+// instance, a function value and a boxed number.
+const boxed = Number("0");
+check(boxed, false, "a boxed zero");
+check(new Holder(), true, "a class instance");
+check(ifTruthy, true, "a function value");
+
+const empty = {};
+check(empty, true, "an empty object literal");
+assert(ifTruthy({}) === true, "an object literal inline");
+assert(notTruthy([]) === false, "an array literal inline");
+
+// The same values through a variable whose type the emitter does not know, in
+// a loop, so the inline test is exercised repeatedly rather than folded.
+const values = [0, 1, "", "x", null, undefined, false, true, NaN];
+const wanted = [false, true, false, true, false, false, false, true, false];
+for (let i = 0; i < values.length; i++) {
+  assert(ifTruthy(values[i]) === wanted[i], "loop index " + i);
+}
