@@ -1,0 +1,26 @@
+// The Url pair uses the URL-safe alphabet, so its output survives a query string.
+//
+// "+" and "/" become "-" and "_", and the decode side reads that alphabet back.
+// The round trip is the property that matters: a byte sequence encoded with
+// encodeUrl and read with decodeUrl is the same bytes.
+
+const samples = [
+  "hello??",
+  "a+b/c",
+  "\u00fb\u00ff",
+  "~~~???",
+];
+for (const s of samples) {
+  const encoded = base64.encodeUrl(s);
+  assert(encoded.indexOf("+") === -1);
+  assert(encoded.indexOf("/") === -1);
+  assert(base64.decodeUrl(encoded) === s);
+}
+
+// ---- and the standard encoder is the one that does produce them ----
+const std = base64.encode("~~~???");
+const url = base64.encodeUrl("~~~???");
+assert(std !== url);
+assert(std.indexOf("+") !== -1 || std.indexOf("/") !== -1);
+
+println("base64 url alphabet ok");

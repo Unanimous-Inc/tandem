@@ -1,0 +1,26 @@
+// base64.decode throws on text that is not base64, and a catch survives it.
+//
+// A character outside the alphabet, data after the padding and a lone final
+// character that carries six bits are all refusals. A decoder that dropped the
+// bad bytes would answer a shorter string that looks like success.
+
+fn refused(text: string): boolean {
+  try {
+    base64.decode(text);
+    return false;
+  } catch (e) {
+    return true;
+  }
+}
+
+assert(refused("!!!") === true);
+assert(refused("Zg==Zg==") === true); // data after padding
+assert(refused("Z") === true); // six bits is not a byte
+assert(refused("Zg=") === true); // padding that does not complete a group
+assert(refused("Zg===") === true);
+
+// ---- the valid shapes are still accepted ----
+assert(refused("Zg==") === false);
+assert(refused("Zm9v") === false);
+
+println("base64 refusals ok");

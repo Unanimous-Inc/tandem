@@ -1,0 +1,6 @@
+//! ref: 1142-base64-url.js
+// The Url pair against node's base64url, on inputs whose length needs no
+// padding so both spellings agree.
+println("url=" + base64.encodeUrl("héllo"));
+println("plain=" + base64.encode("héllo"));
+println("rt=" + (base64.decodeUrl(base64.encodeUrl("héllo")) === "héllo"));
