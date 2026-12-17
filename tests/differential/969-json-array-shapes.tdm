@@ -1,0 +1,11 @@
+//! ref: 969-json-array-shapes.js
+// Arrays inside documents, through both runtimes: a plain one, one nesting
+// level, several, the empty array, and an array holding containers.
+println("flat=" + JSON.stringify([1, 2, 3]));
+println("one=" + JSON.stringify([[1, 2], [3]]));
+println("deep=" + JSON.stringify([[[1]]]));
+println("mixed=" + JSON.stringify([1, "two", true, null]));
+println("empty=" + JSON.stringify([]));
+println("emptyin=" + JSON.stringify([[], {}]));
+println("objinarr=" + JSON.stringify([{ a: 1 }, { b: [2] }]));
+println("strs=" + JSON.stringify(["a", "b c", ""]));
