@@ -40,7 +40,7 @@ assert(http.parseSetCookie(odd).value === "a=b==\"c\"");
 const srv = http.listen(0);
 const port = net.localPort(srv);
 const cookie = http.formatSetCookie("session", "s1", { path: "/", httpOnly: true });
-async fn serveOnce(): Promise<void> {
+async fn serveOnce(): void {
   http.serveOnce(srv, () => ({
     status: 200,
     headers: { "Set-Cookie": cookie },

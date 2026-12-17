@@ -39,7 +39,7 @@ assert(shouty.maxAge === 60);
 // The header a server sends arrives in this form.
 const srv = http.listen(0);
 const port = net.localPort(srv);
-async fn serveOnce(): Promise<void> {
+async fn serveOnce(): void {
   http.serveOnce(srv, () => ({
     status: 200,
     headers: { "Set-Cookie": "seen=yes; Path=/; HttpOnly" },
