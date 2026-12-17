@@ -1,0 +1,53 @@
+//! stdout: ^heap only chain survives ok$
+//
+// Every link of this chain is reachable from the program's stack exactly once,
+// at the head: each `next` pointer lives in the payload of a block that is
+// itself only reachable through another payload. Nothing but the collector's
+// own heap scan keeps the tail alive, so the case fails loudly -- a freed link
+// reads as garbage or crashes -- the moment a payload word that addresses a
+// block stops being marked.
+//
+// The doubles wrapped around each link are what the span test drops, and the
+// chain is what it must not.
+class Link {
+  label: string;
+  next: Link | null;
+  constructor(label: string) {
+    this.label = label;
+    this.next = null;
+  }
+}
+
+const n: number = 8000;
+let head: Link | null = null;
+let tail: Link | null = null;
+const ballast: number[][] = [];
+for (let i = 0; i < n; i++) {
+  const link = new Link("link " + String(i));
+  if (tail === null) {
+    head = link;
+  } else {
+    tail.next = link;
+  }
+  tail = link;
+  if (i % 20 === 0) ballast.push([i, i * 0.5, i * 3.25]);
+}
+
+for (let k = 0; k < 4; k++) memory.collect();
+
+let seen = 0;
+let walk: Link | null = head;
+let bad = 0;
+while (walk !== null && seen <= n) {
+  if (walk.label !== "link " + String(seen)) bad++;
+  walk = walk.next;
+  seen++;
+}
+
+let sum = 0;
+for (let i = 0; i < ballast.length; i++) sum += ballast[i][1];
+if (sum !== 798000) bad++;
+
+assert(seen === n, "walked " + String(seen) + " links, not " + String(n));
+assert(bad === 0, String(bad) + " links came back wrong");
+println("heap only chain survives ok");
