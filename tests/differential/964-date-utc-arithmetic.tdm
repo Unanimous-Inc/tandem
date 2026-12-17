@@ -1,0 +1,25 @@
+//! ref: 964-date-utc-arithmetic.js
+// The UTC face of Date on fixed instants: every getter, toISOString, and the
+// two statics that build an instant from numbers or text. Nothing here reads
+// the machine's zone -- each instant is named by a number or by text carrying
+// its own offset -- so the two runtimes are compared on the arithmetic rather
+// than on where the runner sits.
+const d = new Date(1577934245678);
+println("iso=" + d.toISOString());
+println("ms=" + String(d.getTime()));
+println("year=" + String(d.getUTCFullYear()));
+println("month=" + String(d.getUTCMonth()));
+println("date=" + String(d.getUTCDate()));
+println("day=" + String(d.getUTCDay()));
+println("hours=" + String(d.getUTCHours()));
+println("minutes=" + String(d.getUTCMinutes()));
+println("seconds=" + String(d.getUTCSeconds()));
+println("millis=" + String(d.getUTCMilliseconds()));
+println("epoch=" + new Date(0).toISOString());
+println("before=" + new Date(-1).toISOString());
+println("daybefore=" + new Date(-86400000).toISOString());
+println("utc=" + String(Date.UTC(2020, 0, 2, 3, 4, 5)));
+println("utcroll=" + String(Date.UTC(2020, 11, 32)));
+println("parsed=" + String(Date.parse("2020-01-02T03:04:05.678Z")));
+println("parsedoffset=" + String(Date.parse("2020-01-02T03:04:05+02:00")));
+println("badparse=" + String(Date.parse("not a date")));
