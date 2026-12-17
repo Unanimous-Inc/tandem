@@ -1,0 +1,18 @@
+// readBytesAsync and writeAsync work on a descriptor through the pool.
+//
+// The descriptor is opened synchronously, written by the async call, and read
+// back by the async call; the byte array is what was written.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-afd-");
+const f = dir + "/data.bin";
+const fd = fs.openSync(f, fs.O_RDWR + fs.O_CREAT + fs.O_TRUNC);
+
+assert((await fs.writeAsync(fd, [104, 105])) === 2);
+fs.lseekSync(fd, 0, "set");
+const bytes = await fs.readBytesAsync(fd, 2);
+assert(bytes.length === 2);
+assert(bytes[0] === 104);
+assert(bytes[1] === 105);
+fs.closeSync(fd);
+
+println("fs descriptor async io ok");
