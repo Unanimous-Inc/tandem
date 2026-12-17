@@ -1,0 +1,12 @@
+//! ref: 1012-fs-directories.js
+// Making and listing directories, through Tandem and node. Names are sorted so
+// the two filesystems' order does not matter.
+const dir = fs.mkdtemp("/tmp/tandem-diff-dir-");
+fs.mkdirSync(dir + "/x/y", { recursive: true });
+println("dir=" + fs.statSync(dir + "/x/y").isDirectory);
+println("empty=" + fs.readdirSync(dir + "/x/y").length);
+fs.writeFileSync(dir + "/x/y/a", "a");
+fs.writeFileSync(dir + "/x/y/b", "b");
+println("names=" + fs.readdirSync(dir + "/x/y").sort().join(","));
+fs.rmSync(dir + "/x", { recursive: true });
+println("gone=" + fs.existsSync(dir + "/x"));

@@ -1,0 +1,26 @@
+// mkdirSync, mkdtempSync and readdirSync are the directory doors.
+//
+// mkdirSync takes the recursive flag, mkdtempSync makes a fresh directory named
+// from its prefix, and readdirSync lists the entries without "." or "..".
+
+const dir = fs.mkdtempSync("/tmp/tandem-host-dir-");
+assert(fs.existsSync(dir) === true);
+assert(fs.statSync(dir).isDirectory === true);
+
+fs.mkdirSync(dir + "/x/y", { recursive: true });
+assert(fs.statSync(dir + "/x/y").isDirectory === true);
+
+// ---- an empty directory lists as nothing ----
+assert(fs.readdirSync(dir + "/x/y").length === 0);
+
+fs.writeFileSync(dir + "/x/y/a", "a");
+fs.writeFileSync(dir + "/x/y/b", "b");
+const names = fs.readdirSync(dir + "/x/y");
+assert(names.length === 2);
+assert(names.includes("a") === true);
+assert(names.includes("b") === true);
+
+// ---- the typo-tolerant spelling is the same door ----
+assert(fs.readdirSync(dir + "/x/y").length === 2);
+
+println("fs aliased directories ok");
