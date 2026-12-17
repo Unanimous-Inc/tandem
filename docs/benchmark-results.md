@@ -418,18 +418,34 @@ left is real and now has a name:
 | compiler | median | minimum |
 |---|---|---|
 | `2400137` — the tree that recorded 98.3 ms | 43.2 ms | 39.6 ms |
-| `47a83d0` — the commit before #169 | 33.9 ms | 33.0 ms |
+| `3f876d3` — the commit before #69 | 39.8 ms | 34.2 ms |
+| `6da5388` — #69, the array grows in the arena | **29.7 ms** | 28.4 ms |
+| `47a83d0` — the commit before #169 | 33.3 ms | 30.5 ms |
 | `2b2759c` — #169, the allocator bitmask | **28.5 ms** | 26.8 ms |
 | `d6e9e89` — main at the time of measuring | 29.0 ms | 26.0 ms |
 
-**43.2 ms to 29.0 ms is 1.49x**, and `2b2759c` — *"alloc: skip empty free lists
-with a class bitmask"* — is **1.19x** of it (33.9 to 28.5 ms). A small allocation
-that missed its exact-size bin fell back to the power-of-two classes, and
-`free_take` probed every class from the 1 KiB cutover to 31, one empty list at a
-time; the mask of non-empty classes removed that walk. Nothing after that commit
-moved this pipeline. A further **1.27x between `2400137` and `47a83d0` is
-measured but not yet attributed to a commit**, and this page will not name one it
-has not proved.
+**43.2 ms to 29.0 ms is 1.49x, and it arrives at two commits.**
+
+`6da5388` — *"runtime: grow an array in the arena when it is the newest block"*
+(#69) — is the larger half: **39.8 ms to 29.7 ms, about 1.3x**, and it is the
+commit that owns the array a million pushes go into. `2b2759c` — *"alloc: skip
+empty free lists with a class bitmask"* (#169) — is the other: **33.9 to 28.5 ms,
+1.19x**. A small allocation that missed its exact-size bin fell back to the
+power-of-two classes, and `free_take` probed every class from the 1 KiB cutover to
+31, one empty list at a time; the mask of non-empty classes removed that walk.
+
+Between those two gains this pipeline gets **about 12% slower**, spread across the
+commits from `6da5388` to `47a83d0` (29.7 to 33.3 ms) rather than concentrated in
+one: the two commits that step furthest, `18eba12`'s object hash index and
+`bc01699`'s GC size-class bit scan, each cost 2-7% here, which is at the edge of
+what this box resolves and both are wins elsewhere. That drift is the honest
+remainder: measured, not attributed, and not worth chasing at this resolution.
+
+Each row was measured in a session where every candidate ran in rotation with
+the others, 21 rounds, load between 1.1 and 2.4, every CPU share 0.90 or better;
+`2400137` to `6da5388` and `6da5388` to `47a83d0` are same-session pairs, as are
+`47a83d0` to `2b2759c`, so every ratio quoted above is a comparison of numbers
+taken minutes apart on the same box.
 
 The column above is re-measured after those commits, on the same shared box at
 load 2.6 to 6.5 and reported as the minimum of the runs, as everywhere else. The
