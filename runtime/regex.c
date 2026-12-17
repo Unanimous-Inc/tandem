@@ -1110,6 +1110,20 @@ static bool class_match_at(const Match *m, RNode *n, size_t pos, int *nbytes) {
         hit = get_bit(n->cls, lo) || get_bit(n->cls, up);
     }
     *nbytes = 1;
+    if (!hit && m->icase && b >= 0x80) {
+        // `/[a-z]/iu` holds the long s because `u` folds it to "s", and a byte
+        // set cannot hold that: the member is reached by folding the subject's
+        // code point.
+        uint32_t cp = 0;
+        int nb = 0;
+        if (char_at(m, pos, &cp, &nb)) {
+            uint32_t folded = canon_cp(cp, m->unicode);
+            if (folded < 0x80 && get_bit(n->cls, (int)folded)) {
+                hit = true;
+                *nbytes = nb;
+            }
+        }
+    }
     if (n->nprops) {
         uint32_t cp = 0;
         int nb = 0;
