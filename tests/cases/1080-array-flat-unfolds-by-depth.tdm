@@ -1,0 +1,61 @@
+// flat(depth) unfolds one level per count of depth and no more: the default is
+// one level, zero is a copy with nothing unfolded, a negative depth is the same
+// copy, and Infinity is every level. Before this the depth was ignored, so
+// flat(0) flattened where it had to copy and flat(2) left a level nested; both
+// are asserted below rather than printed, because a join renders every level the
+// same way and would agree with either answer.
+const nested = [1, [2, [3, [4]]]];
+assert(nested.length === 2);
+
+const zero = nested.flat(0);
+assert(zero.length === 2);
+assert(zero[0] === 1);
+
+const one = nested.flat();
+assert(one.length === 3);
+assert(one[0] === 1);
+assert(one[1] === 2);
+
+const two = nested.flat(2);
+assert(two.length === 4);
+assert(two[0] === 1);
+assert(two[1] === 2);
+assert(two[2] === 3);
+assert(two[3][0] === 4);
+
+const all = nested.flat(3);
+assert(all.length === 4);
+assert(all[3] === 4);
+assert(all.join(",") === "1,2,3,4");
+
+const deeper = nested.flat(99);
+assert(deeper.length === 4);
+assert(deeper[3] === 4);
+
+const unlimited = nested.flat(1 / 0);
+assert(unlimited.length === 4);
+assert(unlimited[3] === 4);
+
+const negative = nested.flat(0 - 1);
+assert(negative.length === 2);
+
+// An empty array contributes nothing, at every depth.
+assert([[1], [], [2]].flat().join(",") === "1,2");
+assert([[1], [], [2]].flat().length === 2);
+assert([[[]]].flat(1).length === 1);
+assert([[[]]].flat(2).length === 0);
+
+// A depth that is not a whole number truncates toward zero, the way an index
+// does, so 1.9 is one level.
+assert(nested.flat(1.9).length === 3);
+
+// The receiver is untouched.
+assert(nested.length === 2);
+assert(nested[1][0] === 2);
+
+// The elements are shared, not copied: flattening moves the same value up.
+const shared = new Map();
+const holder = [[shared]];
+assert(holder.flat(2)[0] === shared);
+
+println("array flat unfolds by depth ok");
