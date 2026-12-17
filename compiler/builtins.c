@@ -712,6 +712,7 @@ static const MethodInfo HTTP_METHODS[] = {
     {"validateHeaderName", M_HTTP_VALIDATE_HEADER_NAME, FAM_HOST, ret_undefined, false},
     {"validateHeaderValue", M_HTTP_VALIDATE_HEADER_VALUE, FAM_HOST, ret_undefined, false},
     {"dateHeader", M_HTTP_DATE_HEADER, FAM_HOST, ret_string, false},
+    {"parseDateHeader", M_HTTP_PARSE_DATE_HEADER, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

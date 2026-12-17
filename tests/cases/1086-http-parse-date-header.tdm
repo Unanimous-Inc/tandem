@@ -1,0 +1,30 @@
+// http.parseDateHeader reads the date a header carries, back to milliseconds
+// since the epoch. Text that is not that form is NaN.
+
+const example = http.parseDateHeader("Sun, 06 Nov 1994 08:49:37 GMT");
+assert(example === 784111777000);
+assert(http.parseDateHeader("Thu, 01 Jan 1970 00:00:00 GMT") === 0);
+assert(http.parseDateHeader("Tue, 29 Feb 2000 00:00:00 GMT") === 951782400000);
+
+// The writer and the reader agree over a decade of dates.
+const samples = [0, 86400000, 951782400000, 1234567890000, 1735689599000];
+for (let i = 0; i < samples.length; i += 1) {
+  assert(http.parseDateHeader(http.dateHeader(samples[i])) === samples[i]);
+}
+
+// Anything the format does not name is NaN, so a caller tests with `x !== x`
+// the same way it would test a reference parse.
+const bad = [
+  "",
+  "yesterday",
+  "Sun, 06 Nov 1994 08:49:37 PST",   // a zone that is not GMT
+  "Sun, 06 Nov 1994 08:49:37",       // no zone at all
+  "Sun, 31 Nov 1994 08:49:37 GMT",   // november has thirty days
+  "Sun, 06 Foo 1994 08:49:37 GMT",   // a month name that does not exist
+  "1994-11-06T08:49:37Z",            // the machine form, not the header one
+];
+for (let i = 0; i < bad.length; i += 1) {
+  const parsed = http.parseDateHeader(bad[i]);
+  assert(parsed !== parsed);
+}
+println("http.parseDateHeader ok");
