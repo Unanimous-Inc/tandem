@@ -793,14 +793,16 @@ Value tandem_str_append(Value *slot, Value add) {
     size_t need = xlen + ylen;
 
     if ((x->cap & STR_OWNED) && need <= STR_CAP(x->cap)) {
-        memcpy(x->data + xlen, ydata, ylen);
+        tandem_copy_short(x->data + xlen, ydata, ylen);
         x->len = (uint32_t)need;
         x->data[need] = 0;
         // The bytes changed under the cached count, so it has to be extended or
         // dropped. A trail of appends in a loop is exactly the case that must
-        // not re-walk the string.
+        // not re-walk the string, and the ASCII answer is needed twice, so it is
+        // taken once.
+        bool add_ascii = str_bytes_are_ascii(ydata, ylen);
         if (x->cplen != STR_CPLEN_UNKNOWN) {
-            if (str_bytes_are_ascii(ydata, ylen)) {
+            if (add_ascii) {
                 x->cplen += (uint32_t)ylen;
             } else if (is_str(add) && as_str(add)->cplen != STR_CPLEN_UNKNOWN) {
                 x->cplen += as_str(add)->cplen;
@@ -808,7 +810,7 @@ Value tandem_str_append(Value *slot, Value add) {
                 x->cplen = STR_CPLEN_UNKNOWN;
             }
         }
-        if (!str_bytes_are_ascii(ydata, ylen)) x->cap &= ~STR_ASCII;
+        if (!add_ascii) x->cap &= ~STR_ASCII;
         return cur;
     }
 
@@ -817,9 +819,18 @@ Value tandem_str_append(Value *slot, Value add) {
     Str *s = str_alloc(need, cap);
     s->cap |= STR_OWNED;
     memcpy(s->data, x->data, xlen);
-    memcpy(s->data + xlen, ydata, ylen);
+    tandem_copy_short(s->data + xlen, ydata, ylen);
     s->data[need] = 0;
-    if (str_bytes_are_ascii(s->data, need)) {
+    // The prefix's flags answer for the prefix, so a growth out of a buffer that
+    // was ASCII does not walk the bytes again to learn what it already knew.
+    // ydata is a stack buffer for a number, so its flag is the scan's answer.
+    bool x_ascii = (x->cap & STR_ASCII) != 0;
+    bool y_ascii = is_str(add) ? (as_str(add)->cap & STR_ASCII) != 0
+                               : str_bytes_are_ascii(ydata, ylen);
+    if (x_ascii && y_ascii) {
+        s->cap |= STR_ASCII;
+        s->cplen = (uint32_t)need;
+    } else if (str_bytes_are_ascii(s->data, need)) {
         s->cap |= STR_ASCII;
         s->cplen = (uint32_t)need;
     } else if (x->cplen != STR_CPLEN_UNKNOWN && is_str(add) &&

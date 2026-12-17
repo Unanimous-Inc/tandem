@@ -1,0 +1,66 @@
+// `s += e` reuses the buffer it owns and keeps its two derived fields honest:
+// the code-point count `length` answers and the ASCII flag an index uses. The
+// append takes its ASCII answer once and carries it into the count instead of
+// re-walking the bytes, and a growth out of a buffer that was already ASCII is
+// ASCII without looking again — so this case is the one that would catch either
+// shortcut being wrong.
+//
+// Every assertion needs a correct count or a correct flag: `length` is code
+// points, and a subscript on a non-ASCII string decodes rather than reading a
+// byte.
+
+// A non-ASCII piece in the middle of a build: no growth, the in-place path.
+let mixed = "";
+mixed += "a";
+mixed += "é";
+mixed += "b";
+assert(mixed === "aéb", "the pieces are not the appended text");
+assert(mixed.length === 3, "an in-place append lost the code-point count");
+assert(mixed[0] === "a", "an in-place append broke indexing before the wide code point");
+assert(mixed[1] === "é", "an in-place append broke indexing at the wide code point");
+assert(mixed[2] === "b", "an in-place append broke indexing after the wide code point");
+
+// A surrogate pair appended to a string that already grew: the count is the sum
+// of two counts that were each already known.
+let grown = "";
+for (let i = 0; i < 500; i++) grown += "x";
+grown += "😀";
+grown += "y";
+assert(grown.length === 502, "a grown append lost the code-point count");
+assert(grown[500] === "😀", "the appended surrogate pair is not at its index");
+assert(grown[501] === "y", "the piece after the surrogate pair is at the wrong index");
+assert(grown.substring(0, 2) === "xx", "the prefix of a grown string is wrong");
+
+// A number appended to a non-ASCII string: the digits are ASCII, so the count
+// grows by their length and the flag has to survive the wide prefix.
+let counted = "é";
+counted += 12;
+assert(counted === "é12", "a number appended to a non-ASCII string is wrong");
+assert(counted.length === 3, "appending a number lost the code-point count");
+assert(counted[0] === "é", "appending a number moved the wide code point");
+
+// A long build of alternating ASCII and wide pieces, which crosses the growth
+// boundaries many times.
+let alternating = "";
+for (let i = 0; i < 4000; i++) alternating += i % 2 === 0 ? "x" : "é";
+assert(alternating.length === 4000, "a long alternating build has the wrong length");
+assert(alternating[0] === "x", "the first piece of a long build is wrong");
+assert(alternating[1] === "é", "a wide piece of a long build is wrong");
+assert(alternating[3999] === "é", "the last piece of a long build is wrong");
+
+// An all-ASCII build stays ASCII, which is the case the flag shortcut exists
+// for: a wrong flag would answer an index with a byte offset.
+let ascii = "";
+for (let i = 0; i < 2000; i++) ascii += "ab";
+assert(ascii.length === 4000, "a long ASCII build has the wrong length");
+assert(ascii[0] === "a" && ascii[3999] === "b", "a long ASCII build indexes wrongly");
+
+// The text is a string in its own right after the loop: appending to a copy of
+// it does not change the original.
+let original = "seed";
+for (let i = 0; i < 40; i++) original += "-pad";
+const copy = original + "!";
+assert(copy.length === original.length + 1, "a copy of a built string has the wrong length");
+assert(original[original.length - 1] === "d", "a built string changed under a copy");
+
+println("an append keeps the count and the flag");
