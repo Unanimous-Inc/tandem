@@ -1,0 +1,16 @@
+console.log("str=" + String(Number("42")));
+console.log("empty=" + String(Number("")));
+console.log("space=" + String(Number(" 12 ")));
+console.log("bin=" + String(Number("0b101")));
+console.log("oct=" + String(Number("0o17")));
+console.log("hex=" + String(Number("0x10")));
+console.log("float=" + String(Number("1.5")));
+console.log("exp=" + String(Number("2e3")));
+console.log("bad=" + String(Number("abc")));
+console.log("tail=" + String(Number("12abc")));
+console.log("true=" + String(Number(true)));
+console.log("false=" + String(Number(false)));
+console.log("null=" + String(Number(null)));
+console.log("undef=" + String(Number(undefined)));
+console.log("number=" + String(Number(7)));
+console.log("neg=" + String(Number("-3.25")));
