@@ -1815,6 +1815,31 @@ static char *url_join(const char *base, const char *location) {
     return out.data ? out.data : strdup(location);
 }
 
+// Header names are tokens (RFC 9110 section 5.6.2) and header values may carry
+// field-content only: no CR, LF, NUL or other control character. Both checks are
+// the reference's, down to the message it throws, so a program validating input
+// before building a request gets the same answer from both.
+
+static bool header_token_char(unsigned char c) {
+    if (isalnum(c)) return true;
+    return c != 0 && strchr("!#$%&'*+-.^_`|~", (int)c) != NULL;
+}
+
+static void check_header_name(Str *name) {
+    bool ok = name->len > 0;
+    for (size_t i = 0; ok && i < name->len; i++)
+        ok = header_token_char((unsigned char)name->data[i]);
+    if (!ok) {
+        char quoted[400];
+        snprintf(quoted, sizeof quoted, "%.*s", (int)(name->len > 380 ? 380 : name->len),
+                 name->data);
+        char msg[512];
+        snprintf(msg, sizeof msg, "TypeError: Header name must be a valid HTTP token [\"%s\"]",
+                 quoted);
+        tandem_throw(tandem_error_new(msg));
+    }
+}
+
 // ---- HTTP messages ------------------------------------------------------
 
 static bool header_has(Value headers, const char *name) {
@@ -4580,6 +4605,10 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                 http_serve_once(fd, a1, cert, key, &opts);
                 if (tandem_exception_flag) return V_UNDEF;
             }
+        }
+        case M_HTTP_VALIDATE_HEADER_NAME: {
+            check_header_name(str_arg(a0));
+            return V_UNDEF;
         }
         case M_HTTP_STATUS_TEXT: {
             const char *text = status_reason((int)num_arg(a0, -1));

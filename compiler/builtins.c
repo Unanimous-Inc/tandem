@@ -708,6 +708,7 @@ static const MethodInfo HTTP_METHODS[] = {
     {"delete", M_HTTP_DELETE, FAM_HOST, ret_object, false},
     {"head", M_HTTP_HEAD, FAM_HOST, ret_object, false},
     {"statusText", M_HTTP_STATUS_TEXT, FAM_HOST, ret_string, false},
+    {"validateHeaderName", M_HTTP_VALIDATE_HEADER_NAME, FAM_HOST, ret_undefined, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
