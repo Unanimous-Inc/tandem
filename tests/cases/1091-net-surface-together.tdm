@@ -1,0 +1,77 @@
+// One program over the whole socket surface: a unix pair moving every byte
+// value, a TCP pair with the options a service sets, and the introspection
+// calls a generic helper needs — in the order a service would use them.
+
+const dir = fs.mkdtemp("/tmp/tandem-net-surface-");
+const path = dir + "/svc";
+
+// A local service on a path, with its descriptor sized the way a worker sizes
+// the connection it will serve.
+const srv = net.listenUnix(path);
+assert(net.socketType(srv) === "stream");
+assert(net.isConnected(srv) === false);
+
+const cli = net.connectUnix(path);
+const conn = net.accept(srv);
+assert(net.isConnected(conn) === true);
+
+net.setRecvBuffer(conn, 65536);
+net.setSendBuffer(cli, 65536);
+assert(net.recvBuffer(conn) >= 65536);
+assert(net.sendBuffer(cli) >= 65536);
+net.setTimeout(cli, 5000);
+net.setTimeout(conn, 5000);
+
+// Every byte value in one payload, read back in chunks so the loop over
+// recvBytes is exercised rather than one lucky read.
+const payload = [];
+for (let i = 0; i < 256; i += 1) {
+  payload.push(i);
+}
+assert(net.sendBytes(cli, payload) === 256);
+const got = [];
+while (got.length < payload.length) {
+  const chunk = net.recvBytes(conn, 64);
+  for (let i = 0; i < chunk.length; i += 1) {
+    got.push(chunk[i]);
+  }
+}
+assert(got.length === 256);
+assert(got.join(",") === payload.join(","));
+
+net.shutdown(cli, "write");
+assert(net.recvBytes(conn, 64).length === 0);
+net.close(cli);
+net.close(conn);
+net.close(srv);
+fs.unlink(path);
+
+// A TCP pair, where the options exist and the counts are the kernel's.
+const tcp = net.listen(0);
+const port = net.localPort(tcp);
+assert(net.isIP("127.0.0.1") === 4);
+const client = net.connect("127.0.0.1", port);
+const server = net.accept(tcp);
+assert(net.socketType(server) === "stream");
+
+net.setNoDelay(server, true);
+net.setKeepAlive(server, true, 30);
+net.setTtl(server, 32);
+assert(net.noDelay(server) === true);
+assert(net.keepAlive(server) === true);
+assert(net.ttl(server) === 32);
+assert(net.ttl(client) !== 32); // the peer's option is its own
+
+net.send(client, "x");
+let waiting = 0;
+for (let i = 0; i < 200 && waiting === 0; i += 1) {
+  waiting = net.available(server);
+}
+assert(waiting === 1);
+assert(net.recv(server, 8) === "x");
+
+net.close(client);
+net.close(server);
+net.close(tcp);
+fs.rm(dir, { recursive: true, force: true });
+println("net surface together ok");
