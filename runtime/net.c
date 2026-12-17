@@ -29,7 +29,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -465,7 +467,7 @@ static size_t tcp_send_all(int fd, const char *data, size_t len) {
     return off;
 }
 
-static long tcp_recv(int fd, char *buf, size_t want) {
+static long tcp_recv_named(int fd, char *buf, size_t want, const char *who) {
     for (;;) {
         ssize_t n = recv(fd, buf, want, 0);
         if (n >= 0) return (long)n;
@@ -480,8 +482,49 @@ static long tcp_recv(int fd, char *buf, size_t want) {
         }
         if (errno == EINTR) continue;
         if (dead_connection(errno)) return 0;
-        net_errno("net.recv");
+        net_errno(who);
     }
+}
+
+static long tcp_recv(int fd, char *buf, size_t want) {
+    return tcp_recv_named(fd, buf, want, "net.recv");
+}
+
+// ---- unix domain sockets ------------------------------------------------
+//
+// A path, not a port: AF_UNIX sockets share the descriptor surface with the
+// TCP ones, so net.send / net.recv / net.accept work on them unchanged. The
+// path is the program's to remove; nothing here unlinks a file it did not make.
+
+static socklen_t unix_addr(struct sockaddr_un *addr, const char *path,
+                           const char *who) {
+    memset(addr, 0, sizeof *addr);
+    addr->sun_family = AF_UNIX;
+    if (strlen(path) >= sizeof addr->sun_path)
+        net_panic(who, "the path is too long for a unix socket");
+    memcpy(addr->sun_path, path, strlen(path) + 1);
+    return (socklen_t)(sizeof addr->sun_family + strlen(path) + 1);
+}
+
+static int unix_listen(const char *path, int backlog, const char *who) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) net_errno(who);
+    struct sockaddr_un addr;
+    socklen_t len = unix_addr(&addr, path, who);
+    if (bind(fd, (struct sockaddr *)&addr, len) != 0) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        net_errno(who);
+    }
+    if (listen(fd, backlog) != 0) {
+        int err = errno;
+        close(fd);
+        errno = err;
+        net_errno(who);
+    }
+    set_nonblocking(fd);
+    return fd;
 }
 
 // ---- UDP sockets --------------------------------------------------------
@@ -489,6 +532,39 @@ static long tcp_recv(int fd, char *buf, size_t want) {
 // Datagrams are atomic: a send either goes out whole or fails. A bound
 // socket can reply to a sender using the address udpRecv reports, while a
 // connected one talks to its peer through net.send / net.recv.
+
+static int unix_connect(const char *path, const char *who) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) net_errno(who);
+    struct sockaddr_un addr;
+    socklen_t len = unix_addr(&addr, path, who);
+    set_nonblocking(fd);
+    for (;;) {
+        if (connect(fd, (struct sockaddr *)&addr, len) == 0) return fd;
+        if (errno == EINPROGRESS) {
+            // A full backlog reports progress and answers later: the wait is
+            // the same one a TCP connect does, SO_ERROR included.
+            int soerr = 0;
+            socklen_t slen = sizeof soerr;
+            if (!wait_io_ms(fd, TANDEM_WAIT_WRITE) ||
+                getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &slen) != 0 ||
+                soerr != 0) {
+                close(fd);
+                errno = soerr ? soerr : ETIMEDOUT;
+                net_errno(who);
+            }
+            return fd;
+        }
+        if (errno == EAGAIN) {
+            wait_io(fd, TANDEM_WAIT_WRITE);
+            continue;
+        }
+        int err = errno;
+        close(fd);
+        errno = err;
+        net_errno(who);
+    }
+}
 
 static int udp_bind(const char *host, int port, const char *who) {
     char service[16];
@@ -593,7 +669,7 @@ static long udp_send_to(int fd, const char *host, int port, const char *data,
     return sent;
 }
 
-static Value udp_recv_from(int fd, size_t want) {
+static Value udp_recv_from(int fd, size_t want, bool as_bytes) {
     char *buf = (char *)malloc(want ? want : 1);
     if (!buf) tandem_panic("out of memory", 0, 0);
     for (;;) {
@@ -607,7 +683,15 @@ static Value udp_recv_from(int fd, size_t want) {
             getnameinfo((struct sockaddr *)&ss, slen, host, sizeof host, service,
                         sizeof service, NI_NUMERICHOST | NI_NUMERICSERV);
             Value out = tandem_objmap_new();
-            tandem_objmap_set(out, "data", tandem_str_new(buf, (size_t)n));
+            if (as_bytes) {
+                Value bytes = tandem_array_new((size_t)n);
+                for (long i = 0; i < (long)n; i++)
+                    tandem_array_push(bytes,
+                                      from_double((double)(unsigned char)buf[i]));
+                tandem_objmap_set(out, "data", bytes);
+            } else {
+                tandem_objmap_set(out, "data", tandem_str_new(buf, (size_t)n));
+            }
             tandem_objmap_set(out, "host", tandem_str_new(host, strlen(host)));
             tandem_objmap_set(out, "port", from_double((double)atoi(service)));
             free(buf);
@@ -4657,6 +4741,116 @@ static Value format_set_cookie_header(Str *name, Value value, Value opts) {
     return result;
 }
 
+// A payload argument: a string contributes its UTF-8 bytes, an array of
+// numbers contributes one byte each. Checked before anything is sent, so a bad
+// element cannot leave half a message on the wire.
+static const unsigned char *net_bytes(Value v, unsigned char **owned, size_t *len,
+                                     const char *what) {
+    *owned = NULL;
+    if (is_str(v)) {
+        Str *s = as_str(v);
+        *len = s->len;
+        return (const unsigned char *)s->data;
+    }
+    if (is_arr(v)) {
+        double dn = tandem_array_length(v);
+        if (!(dn >= 0) || dn > (double)(64 << 20))
+            net_panic(what, "the data array is not a byte sequence");
+        size_t n = (size_t)dn;
+        unsigned char *buf = (unsigned char *)malloc(n ? n : 1);
+        if (!buf) tandem_panic("out of memory", 0, 0);
+        for (size_t i = 0; i < n; i++) {
+            double d = to_double(tandem_array_get(v, (double)i));
+            if (!(d >= 0 && d <= 255) || d != (double)(int)d) {
+                free(buf);
+                net_panic(what, "each byte must be an integer from 0 to 255");
+            }
+            buf[i] = (unsigned char)d;
+        }
+        *len = n;
+        *owned = buf;
+        return buf;
+    }
+    net_panic(what, "the data must be a string or an array of bytes");
+    return NULL;
+}
+
+// ---- socket introspection -------------------------------------------------
+//
+// What the kernel knows about a descriptor: how many bytes are waiting, whether
+// it has a peer, and what type it is. Each asks with the ordinary interface, so
+// a descriptor this runtime did not create answers just as well.
+
+static void socket_set_int(int fd, int level, int name, int value,
+                           const char *who) {
+    if (setsockopt(fd, level, name, &value, sizeof value) != 0) net_errno(who);
+}
+
+// The TTL of a datagram is a per-family option: an IPv4 socket carries it as
+// IP_TTL, an IPv6 socket as IPV6_UNICAST_HOPS.
+static int socket_family(int fd, const char *who) {
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof ss;
+    if (getsockname(fd, (struct sockaddr *)&ss, &len) != 0) net_errno(who);
+    return ss.ss_family;
+}
+
+static int hop_limit_level(int family) {
+    return family == AF_INET6 ? IPPROTO_IPV6 : IPPROTO_IP;
+}
+
+static int hop_limit_option(int family) {
+#ifdef IPV6_UNICAST_HOPS
+    if (family == AF_INET6) return IPV6_UNICAST_HOPS;
+#endif
+    return IP_TTL;
+}
+
+static int socket_int(int fd, int level, int name, const char *who) {
+    int value = 0;
+    socklen_t len = sizeof value;
+    if (getsockopt(fd, level, name, &value, &len) != 0) net_errno(who);
+    return value;
+}
+
+// ---- address classification ---------------------------------------------
+//
+// inet_pton is the strict parser the kernel itself uses, so a text form it
+// refuses is not an address here either. A scope or zone suffix ("fe80::1%eth0")
+// is part of an IPv6 text form but not of the address, so it is split off first
+// and checked for the characters a zone may carry.
+
+static bool zone_text(const char *text, size_t len) {
+    if (len == 0) return false;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (!isalnum(c) && c != '-' && c != '.' && c != ':') return false;
+    }
+    return true;
+}
+
+// 4, 6 or 0: the family a text form names, without touching the network.
+static int address_family(Str *host) {
+    const char *text = host->data;
+    size_t len = host->len;
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] != '%') continue;
+        if (!zone_text(text + i + 1, len - i - 1)) return 0;
+        char *head = (char *)malloc(i + 1);
+        if (!head) tandem_panic("out of memory", 0, 0);
+        memcpy(head, text, i);
+        head[i] = 0;
+        unsigned char buf[16];
+        int fam = inet_pton(AF_INET6, head, buf) == 1 ? 6 : 0;
+        free(head);
+        return fam;
+    }
+    unsigned char buf[16];
+    if (inet_pton(AF_INET, text, buf) == 1) return 4;
+    if (inet_pton(AF_INET6, text, buf) == 1) return 6;
+    return 0;
+}
+
 // ---- host method entry points -------------------------------------------
 
 Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
@@ -4751,7 +4945,7 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             double want = num_arg(a1, 65536);
             if (want < 1) want = 1;
             if (want > (double)(16 << 20)) want = (double)(16 << 20);
-            return udp_recv_from(fd, (size_t)want);
+            return udp_recv_from(fd, (size_t)want, false);
         }
         case M_NET_RESOLVE:
             return resolve_host(a0);
@@ -4783,6 +4977,180 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return dns_lookup(a0, 16);
         case M_NET_RESOLVE_SRV:
             return dns_lookup(a0, 33);
+        case M_NET_ISIP:
+            return from_double((double)address_family(str_arg(a0)));
+        case M_NET_ISIPV4:
+            return address_family(str_arg(a0)) == 4 ? V_TRUE : V_FALSE;
+        case M_NET_ISIPV6:
+            return address_family(str_arg(a0)) == 6 ? V_TRUE : V_FALSE;
+        case M_NET_LISTEN_UNIX: {
+            Str *path = str_arg(a0);
+            int backlog = argc >= 2 ? (int)num_arg(a1, 128) : 128;
+            if (backlog < 1) backlog = 1;
+            return from_double((double)unix_listen(path->data, backlog,
+                                                   "net.listenUnix"));
+        }
+        case M_NET_SET_NO_DELAY: {
+            int on = argc < 2 || tandem_truthy(a1) ? 1 : 0;
+            socket_set_int((int)num_arg(a0, -1), IPPROTO_TCP, TCP_NODELAY, on,
+                           "net.setNoDelay");
+            return V_UNDEF;
+        }
+        case M_NET_SET_SEND_BUFFER: {
+            int fd = (int)num_arg(a0, -1);
+            double want = num_arg(a1, -1);
+            if (!(want >= 1024 && want <= (double)(1 << 30)))
+                net_panic("net.setSendBuffer",
+                          "the buffer size must be at least 1024 bytes");
+            socket_set_int(fd, SOL_SOCKET, SO_SNDBUF, (int)want,
+                           "net.setSendBuffer");
+            return V_UNDEF;
+        }
+        case M_NET_SET_RECV_BUFFER: {
+            int fd = (int)num_arg(a0, -1);
+            double want = num_arg(a1, -1);
+            if (!(want >= 1024 && want <= (double)(1 << 30)))
+                net_panic("net.setRecvBuffer",
+                          "the buffer size must be at least 1024 bytes");
+            socket_set_int(fd, SOL_SOCKET, SO_RCVBUF, (int)want,
+                           "net.setRecvBuffer");
+            return V_UNDEF;
+        }
+        case M_NET_SEND_BUFFER: {
+            return from_double((double)socket_int((int)num_arg(a0, -1),
+                                                  SOL_SOCKET, SO_SNDBUF,
+                                                  "net.sendBuffer"));
+        }
+        case M_NET_RECV_BUFFER: {
+            return from_double((double)socket_int((int)num_arg(a0, -1),
+                                                  SOL_SOCKET, SO_RCVBUF,
+                                                  "net.recvBuffer"));
+        }
+        case M_NET_SET_TTL: {
+            int fd = (int)num_arg(a0, -1);
+            double hops = num_arg(a1, -1);
+            if (!(hops >= 1 && hops <= 255) || hops != (double)(int)hops)
+                net_panic("net.setTtl",
+                          "the hop limit must be an integer from 1 to 255");
+            int family = socket_family(fd, "net.setTtl");
+            socket_set_int(fd, hop_limit_level(family), hop_limit_option(family),
+                           (int)hops, "net.setTtl");
+            return V_UNDEF;
+        }
+        case M_NET_TTL: {
+            int fd = (int)num_arg(a0, -1);
+            int family = socket_family(fd, "net.ttl");
+            return from_double((double)socket_int(fd, hop_limit_level(family),
+                                                  hop_limit_option(family),
+                                                  "net.ttl"));
+        }
+        case M_NET_SET_KEEP_ALIVE: {
+            int fd = (int)num_arg(a0, -1);
+            int on = argc < 2 || tandem_truthy(a1) ? 1 : 0;
+            socket_set_int(fd, SOL_SOCKET, SO_KEEPALIVE, on, "net.setKeepAlive");
+            if (on && argc >= 3) {
+                double secs = num_arg(a2, 0);
+                if (secs > 0) {
+                    int idle = (int)(secs > 32767 ? 32767 : secs);
+#ifdef TCP_KEEPALIVE
+                    // macOS spells the idle time TCP_KEEPALIVE, in seconds.
+                    socket_set_int(fd, IPPROTO_TCP, TCP_KEEPALIVE, idle,
+                                   "net.setKeepAlive");
+#else
+                    socket_set_int(fd, IPPROTO_TCP, TCP_KEEPIDLE, idle,
+                                   "net.setKeepAlive");
+#endif
+                }
+            }
+            return V_UNDEF;
+        }
+        case M_NET_KEEP_ALIVE: {
+            int on = socket_int((int)num_arg(a0, -1), SOL_SOCKET, SO_KEEPALIVE,
+                                "net.keepAlive");
+            return on ? V_TRUE : V_FALSE;
+        }
+        case M_NET_NO_DELAY: {
+            int on = socket_int((int)num_arg(a0, -1), IPPROTO_TCP, TCP_NODELAY,
+                                "net.noDelay");
+            return on ? V_TRUE : V_FALSE;
+        }
+        case M_NET_UDP_RECV_BYTES: {
+            int fd = (int)num_arg(a0, -1);
+            double want = num_arg(a1, 65536);
+            if (want < 1) want = 1;
+            if (want > (double)(16 << 20)) want = (double)(16 << 20);
+            return udp_recv_from(fd, (size_t)want, true);
+        }
+        case M_NET_UDP_SEND_BYTES: {
+            int fd = (int)num_arg(a0, -1);
+            Str *host = str_arg(a1);
+            int port = resolve_port(a2);
+            unsigned char *owned = NULL;
+            size_t len = 0;
+            const unsigned char *bytes =
+                net_bytes(a3, &owned, &len, "net.udpSendBytes");
+            long sent = udp_send_to(fd, host->data, port, (const char *)bytes, len);
+            free(owned);
+            return from_double((double)sent);
+        }
+        case M_NET_CONNECT_UNIX: {
+            Str *path = str_arg(a0);
+            return from_double((double)unix_connect(path->data, "net.connectUnix"));
+        }
+        case M_NET_SOCKET_TYPE: {
+            int type = socket_int((int)num_arg(a0, -1), SOL_SOCKET, SO_TYPE,
+                                  "net.socketType");
+            const char *name = "other";
+            if (type == SOCK_STREAM) name = "stream";
+            else if (type == SOCK_DGRAM) name = "dgram";
+#ifdef SOCK_SEQPACKET
+            else if (type == SOCK_SEQPACKET) name = "seqpacket";
+#endif
+#ifdef SOCK_RAW
+            else if (type == SOCK_RAW) name = "raw";
+#endif
+            return tandem_str_new(name, strlen(name));
+        }
+        case M_NET_IS_CONNECTED: {
+            // getpeername answers only for a socket that has a peer, which is
+            // exactly the question: a listener has none and answers false.
+            int fd = (int)num_arg(a0, -1);
+            struct sockaddr_storage ss;
+            socklen_t len = sizeof ss;
+            if (getpeername(fd, (struct sockaddr *)&ss, &len) == 0) return V_TRUE;
+            if (errno == ENOTCONN) return V_FALSE;
+            net_errno("net.isConnected");
+            return V_UNDEF;
+        }
+        case M_NET_AVAILABLE: {
+            int fd = (int)num_arg(a0, -1);
+            int waiting = 0;
+            if (ioctl(fd, FIONREAD, &waiting) != 0) net_errno("net.available");
+            return from_double((double)waiting);
+        }
+        case M_NET_SEND_BYTES: {
+            int fd = (int)num_arg(a0, -1);
+            unsigned char *owned = NULL;
+            size_t len = 0;
+            const unsigned char *bytes = net_bytes(a1, &owned, &len, "net.sendBytes");
+            size_t sent = tcp_send_all(fd, (const char *)bytes, len);
+            free(owned);
+            return from_double((double)sent);
+        }
+        case M_NET_RECV_BYTES: {
+            int fd = (int)num_arg(a0, -1);
+            double want = num_arg(a1, 65536);
+            if (want < 1) want = 1;
+            if (want > (double)(16 << 20)) want = (double)(16 << 20);
+            char *buf = (char *)malloc((size_t)want);
+            if (!buf) tandem_panic("out of memory", 0, 0);
+            long n = tcp_recv_named(fd, buf, (size_t)want, "net.recvBytes");
+            Value out = tandem_array_new((size_t)n);
+            for (long i = 0; i < n; i++)
+                tandem_array_push(out, from_double((double)(unsigned char)buf[i]));
+            free(buf);
+            return out;
+        }
         default:
             tandem_panic("Type error: unknown net method", 0, 0);
             return V_UNDEF;

@@ -1,0 +1,34 @@
+// net.setTtl sets the hop limit, and net.ttl reads it back.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+const before = net.ttl(cli);
+net.setTtl(cli, 33);
+assert(net.ttl(cli) === 33);
+net.setTtl(cli, 1);
+assert(net.ttl(cli) === 1);
+net.setTtl(cli, 64);
+assert(net.ttl(cli) === 64);
+
+// Each descriptor holds its own setting: the accepted side did not move.
+assert(net.ttl(accepted) === before);
+
+// A datagram socket takes the same call, and a short limit does not stop a
+// loopback datagram from arriving.
+const dgramSrv = net.udpBind(0);
+const dgramPort = net.localPort(dgramSrv);
+const dgram = net.udpBind(0);
+net.setTtl(dgram, 7);
+assert(net.ttl(dgram) === 7);
+net.udpSend(dgram, "127.0.0.1", dgramPort, "hop");
+assert(net.udpRecv(dgramSrv, 16).data === "hop");
+
+net.close(cli);
+net.close(accepted);
+net.close(dgram);
+net.close(dgramSrv);
+net.close(srv);
+println("net.setTtl ok");

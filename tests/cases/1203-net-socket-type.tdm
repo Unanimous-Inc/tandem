@@ -1,0 +1,24 @@
+// net.socketType names the kind of socket a descriptor is, so a function that
+// was handed a descriptor can tell a stream from a datagram.
+
+const srv = net.listen(0);
+assert(net.socketType(srv) === "stream");
+
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+assert(net.socketType(cli) === "stream");
+const conn = net.accept(srv);
+assert(net.socketType(conn) === "stream");
+
+const dgram = net.udpBind(0);
+assert(net.socketType(dgram) === "dgram");
+
+// The accepted connection is a descriptor of its own, not the listener by
+// another name.
+assert(conn !== srv);
+
+net.close(cli);
+net.close(conn);
+net.close(dgram);
+net.close(srv);
+println("net.socketType ok");

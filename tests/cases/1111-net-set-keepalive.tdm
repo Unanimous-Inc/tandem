@@ -1,0 +1,23 @@
+// net.setKeepAlive turns SO_KEEPALIVE on or off, and net.keepAlive reads it.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+assert(net.keepAlive(cli) === false);
+net.setKeepAlive(cli);
+assert(net.keepAlive(cli) === true);
+
+// An idle time is the third argument: it applies only while keepalive is on,
+// and it is a count of seconds, not a switch.
+net.setKeepAlive(cli, false);
+assert(net.keepAlive(cli) === false);
+net.setKeepAlive(cli, true, 30);
+assert(net.keepAlive(cli) === true);
+assert(net.keepAlive(accepted) === false); // the other end is unchanged
+
+net.close(cli);
+net.close(accepted);
+net.close(srv);
+println("net.setKeepAlive ok");

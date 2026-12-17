@@ -1,0 +1,19 @@
+// net.isIPv6 is net.isIP == 6: every IPv6 text form counts, a mapped or zoned
+// one included, and a dotted quad does not. Answers are node v26.15.0's.
+
+assert(net.isIPv6("::1") === true);
+assert(net.isIPv6("::") === true);
+assert(net.isIPv6("::ffff:127.0.0.1") === true);
+assert(net.isIPv6("fe80::1%eth0") === true);
+assert(net.isIPv6("0:0:0:0:0:0:0:1") === true);
+
+assert(net.isIPv6("127.0.0.1") === false);
+assert(net.isIPv6("1.2.3.4%eth0") === false);
+assert(net.isIPv6("fe80::1%") === false);
+assert(net.isIPv6("localhost") === false);
+assert(net.isIPv6("") === false);
+assert(net.isIPv6("[::1]") === false);
+assert(net.isIPv6("::1/64") === false);
+assert(net.isIPv6("1::2::3") === false);
+
+println("net.isIPv6 ok");

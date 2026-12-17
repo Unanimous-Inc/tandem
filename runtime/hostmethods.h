@@ -151,6 +151,33 @@
     X(M_NET_RESOLVE_MX, 125) \
     X(M_NET_RESOLVE_TXT, 126) \
     X(M_NET_RESOLVE_SRV, 127) \
+    /* the last four ids of the net range 108..131 */ \
+    X(M_NET_ISIP, 128) \
+    X(M_NET_ISIPV4, 129) \
+    X(M_NET_ISIPV6, 130) \
+    X(M_NET_SEND_BYTES, 131) \
+    /* host: net, second block 1200..1239. The range 108..131 is full and the */ \
+    /* ops below are one family, so they take a block of their own rather */ \
+    /* than a number from another family's. */ \
+    X(M_NET2_MIN, 1200) \
+    X(M_NET_RECV_BYTES, 1200) \
+    X(M_NET_AVAILABLE, 1201) \
+    X(M_NET_IS_CONNECTED, 1202) \
+    X(M_NET_SOCKET_TYPE, 1203) \
+    X(M_NET_LISTEN_UNIX, 1204) \
+    X(M_NET_CONNECT_UNIX, 1205) \
+    X(M_NET_UDP_SEND_BYTES, 1206) \
+    X(M_NET_UDP_RECV_BYTES, 1207) \
+    X(M_NET_NO_DELAY, 1208) \
+    X(M_NET_SET_NO_DELAY, 1209) \
+    X(M_NET_KEEP_ALIVE, 1210) \
+    X(M_NET_SET_KEEP_ALIVE, 1211) \
+    X(M_NET_TTL, 1212) \
+    X(M_NET_SET_TTL, 1213) \
+    X(M_NET_RECV_BUFFER, 1214) \
+    X(M_NET_SEND_BUFFER, 1215) \
+    X(M_NET_SET_RECV_BUFFER, 1216) \
+    X(M_NET_SET_SEND_BUFFER, 1217) \
     /* host: http 132..147 */ \
     X(M_HTTP_REQUEST, 132) \
     X(M_HTTP_GET, 133) \
@@ -653,6 +680,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_HOST3_MAX M_MEM_LIVE
 #define M_NET_MIN 108
 #define M_NET_MAX 131
+#define M_NET2_MIN 1200
+#define M_NET2_MAX 1239
 #define M_HTTP_MIN 132
 #define M_HTTP_MAX 147
 #define M_HTTP2_MIN 1240
@@ -705,6 +734,8 @@ _Static_assert(M_STR2_MIN == M_STR_BYTELENGTH && M_STR2_MAX == M_STR_GRAPHEMES, 
 _Static_assert(M_HOST3_MIN == M_MEM_ALLOC && M_HOST3_MAX == M_MEM_LIVE, "m_host3 must stay 99..107");
 // m_net runs 108..131 with the top of the range reserved for more ids.
 _Static_assert(M_NET_MIN == M_NET_LISTEN, "m_net must start at 108");
+// m_net's second block runs 1200..1239, past the sqlite and stream blocks.
+_Static_assert(M_NET2_MIN == M_NET_RECV_BYTES, "m_net2 must start at 1200");
 // m_http runs 132..147 with the top of the range reserved for more ids.
 _Static_assert(M_HTTP_MIN == M_HTTP_REQUEST, "m_http must start at 132");
 // m_http's second block runs 1240..1269, past the net and stream blocks.

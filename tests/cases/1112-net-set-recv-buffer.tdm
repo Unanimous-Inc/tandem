@@ -1,0 +1,31 @@
+// net.setRecvBuffer sizes the receive buffer, and net.recvBuffer reads back
+// what the kernel granted.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+const small = net.recvBuffer(cli);
+net.setRecvBuffer(cli, 65536);
+const large = net.recvBuffer(cli);
+assert(large >= 65536);
+
+// Asking for less than the socket already has shrinks it, so the setting moves
+// in both directions and a program can size a socket down after a burst.
+net.setRecvBuffer(cli, 4096);
+assert(net.recvBuffer(cli) < large);
+assert(net.recvBuffer(cli) >= 4096);
+
+// The receive buffer is the reading socket's own; the peer's is untouched.
+assert(net.recvBuffer(accepted) === small);
+
+// A socket whose buffer was resized still carries data.
+net.setRecvBuffer(accepted, 65536);
+net.send(cli, "still works");
+assert(net.recv(accepted, 32) === "still works");
+
+net.close(cli);
+net.close(accepted);
+net.close(srv);
+println("net.setRecvBuffer ok");

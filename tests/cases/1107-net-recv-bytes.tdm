@@ -1,0 +1,34 @@
+// net.recvBytes reads a socket as bytes: an array of 0..255 values, one per
+// byte read, so a payload need not be text.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const conn = net.accept(srv);
+
+net.send(cli, "hi");
+const two = net.recvBytes(conn, 16);
+assert(two.length === 2);
+assert(two[0] === 104);
+assert(two[1] === 105);
+
+// A read is bounded by the count it is given, and the rest waits.
+net.send(cli, "abcdef");
+assert(net.recvBytes(conn, 4).join(",") === "97,98,99,100");
+assert(net.recvBytes(conn, 16).join(",") === "101,102");
+
+// A multi-byte code point arrives as its bytes, not as one value.
+net.send(cli, "é"); // U+00E9, two bytes in UTF-8
+const accented = net.recvBytes(conn, 16);
+assert(accented.length === 2);
+assert(accented[0] === 0xc3);
+assert(accented[1] === 0xa9);
+
+// The end of the stream is an empty array, the same way net.recv answers "".
+net.shutdown(cli, "write");
+assert(net.recvBytes(conn, 16).length === 0);
+
+net.close(cli);
+net.close(conn);
+net.close(srv);
+println("net.recvBytes ok");

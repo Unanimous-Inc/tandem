@@ -2382,7 +2382,21 @@ static const MethodName net_methods[] = {
     {"shutdown", M_NET_SHUTDOWN}, {"peerAddress", M_NET_PEER_ADDRESS},
     {"localAddress", M_NET_LOCAL_ADDRESS}, {"setBroadcast", M_NET_SET_BROADCAST},
     {"resolveMx", M_NET_RESOLVE_MX}, {"resolveTxt", M_NET_RESOLVE_TXT},
-    {"resolveSrv", M_NET_RESOLVE_SRV}, {NULL, 0},
+    {"resolveSrv", M_NET_RESOLVE_SRV},
+    {"isIP", M_NET_ISIP}, {"isIPv4", M_NET_ISIPV4},
+    {"isIPv6", M_NET_ISIPV6}, {"sendBytes", M_NET_SEND_BYTES},
+    {"recvBytes", M_NET_RECV_BYTES}, {"available", M_NET_AVAILABLE},
+    {"isConnected", M_NET_IS_CONNECTED}, {"socketType", M_NET_SOCKET_TYPE},
+    {"listenUnix", M_NET_LISTEN_UNIX},
+    {"connectUnix", M_NET_CONNECT_UNIX},
+    {"udpSendBytes", M_NET_UDP_SEND_BYTES},
+    {"udpRecvBytes", M_NET_UDP_RECV_BYTES},
+    {"noDelay", M_NET_NO_DELAY}, {"setNoDelay", M_NET_SET_NO_DELAY},
+    {"keepAlive", M_NET_KEEP_ALIVE}, {"setKeepAlive", M_NET_SET_KEEP_ALIVE},
+    {"ttl", M_NET_TTL}, {"setTtl", M_NET_SET_TTL},
+    {"recvBuffer", M_NET_RECV_BUFFER}, {"sendBuffer", M_NET_SEND_BUFFER},
+    {"setRecvBuffer", M_NET_SET_RECV_BUFFER},
+    {"setSendBuffer", M_NET_SET_SEND_BUFFER}, {NULL, 0},
 };
 
 static const MethodName http_methods[] = {

@@ -1,0 +1,22 @@
+// net.noDelay reports whether a TCP socket sends each write as its own
+// segment, which TCP_NODELAY decides.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+// A connection this runtime's accept produced is already no-delay: TCP_NODELAY
+// is set on the accepted side. Reading it back is how a program can tell.
+assert(net.noDelay(accepted) === true);
+
+// Both ends of a connection this runtime opened are no-delay: tcp_connect sets
+// it as tcp_accept does, so a write is never held back by nagle.
+assert(net.noDelay(cli) === true);
+
+assert(net.socketType(cli) === "stream");
+net.close(cli);
+net.close(accepted);
+net.close(srv);
+println("net.noDelay ok");

@@ -1,0 +1,35 @@
+// net.setNoDelay turns TCP_NODELAY on or off, and net.noDelay shows the change.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+// Both ends start no-delay, and the setter moves the option either way; each
+// reading comes back from the kernel.
+assert(net.noDelay(cli) === true);
+net.setNoDelay(cli, false);
+assert(net.noDelay(cli) === false);
+net.setNoDelay(cli, true);
+assert(net.noDelay(cli) === true);
+net.setNoDelay(cli, false);
+assert(net.noDelay(cli) === false);
+
+// The default argument is "on", as in the reference's setNoDelay().
+net.setNoDelay(cli);
+assert(net.noDelay(cli) === true);
+
+// The two ends of a connection hold their own option: turning it off on the
+// client leaves the accepted side as it was.
+assert(net.noDelay(accepted) === true);
+net.setNoDelay(cli, false);
+assert(net.noDelay(accepted) === true);
+
+// Writes still travel after the option moved.
+net.send(cli, "x");
+assert(net.recv(accepted, 8) === "x");
+
+net.close(cli);
+net.close(accepted);
+net.close(srv);
+println("net.setNoDelay ok");

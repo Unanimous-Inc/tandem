@@ -1,0 +1,22 @@
+// net.sendBuffer reports the send buffer a socket has, in bytes: the room a
+// write has before it has to wait for the peer to read.
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const cli = net.connect("127.0.0.1", port);
+const accepted = net.accept(srv);
+
+assert(net.sendBuffer(cli) > 0);
+assert(net.sendBuffer(accepted) > 0);
+
+// The two buffers are separate settings, each with its own value.
+assert(net.sendBuffer(cli) > 0 && net.recvBuffer(cli) > 0);
+
+const dgram = net.udpBind(0);
+assert(net.sendBuffer(dgram) > 0);
+
+net.close(cli);
+net.close(accepted);
+net.close(dgram);
+net.close(srv);
+println("net.sendBuffer ok");

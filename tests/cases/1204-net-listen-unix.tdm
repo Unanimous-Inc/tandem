@@ -1,0 +1,27 @@
+// net.listenUnix binds a unix domain socket at a path, and the descriptor it
+// answers is an ordinary listener: accept works on it like on a TCP one.
+
+const dir = fs.mkdtemp("/tmp/tandem-unix-listen-");
+const path = dir + "/sock";
+
+const srv = net.listenUnix(path);
+assert(net.socketType(srv) === "stream");
+assert(net.isConnected(srv) === false);
+
+// The bind made a socket at that path, not a regular file.
+const st = fs.stat(path);
+assert(st.isSocket === true);
+assert(st.isFile === false);
+
+// The backlog argument bounds what may wait to be accepted.
+const srv2 = net.listenUnix(dir + "/sock2", 4);
+assert(net.socketType(srv2) === "stream");
+
+net.close(srv);
+net.close(srv2);
+// Closing does not unlink: the file is the program's to remove.
+assert(fs.exists(path) === true);
+fs.unlink(path);
+fs.unlink(dir + "/sock2");
+fs.rm(dir, { recursive: true, force: true });
+println("net.listenUnix ok");

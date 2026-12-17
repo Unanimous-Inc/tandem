@@ -1,0 +1,32 @@
+// net.connectUnix reaches a unix socket by path. Both ends are ordinary
+// descriptors, so the TCP surface works on them unchanged.
+
+const dir = fs.mkdtemp("/tmp/tandem-unix-connect-");
+const path = dir + "/sock";
+const srv = net.listenUnix(path);
+
+const cli = net.connectUnix(path);
+assert(net.isConnected(cli) === true);
+const conn = net.accept(srv);
+assert(net.isConnected(conn) === true);
+
+// Both directions, the same calls a TCP pair uses.
+net.send(cli, "ping");
+assert(net.recv(conn, 16) === "ping");
+net.send(conn, "pong");
+assert(net.recv(cli, 16) === "pong");
+
+// Bytes, not text, on a unix socket too.
+net.sendBytes(cli, [1, 2, 255]);
+assert(net.recvBytes(conn, 16).join(",") === "1,2,255");
+
+// A half close is seen at the other end as the end of the stream.
+net.shutdown(cli, "write");
+assert(net.recv(conn, 16) === "");
+
+net.close(cli);
+net.close(conn);
+net.close(srv);
+fs.unlink(path);
+fs.rm(dir, { recursive: true, force: true });
+println("net.connectUnix ok");

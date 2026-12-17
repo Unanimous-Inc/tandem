@@ -1,0 +1,33 @@
+// net.isIP answers the family a text form names: 4, 6, or 0 for anything that
+// is not an address. The strings and the answers are node's (v26.15.0).
+
+assert(net.isIP("127.0.0.1") === 4);
+assert(net.isIP("0.0.0.0") === 4);
+assert(net.isIP("255.255.255.255") === 4);
+assert(net.isIP("::1") === 6);
+assert(net.isIP("::") === 6);
+assert(net.isIP("0:0:0:0:0:0:0:1") === 6);
+assert(net.isIP("::ffff:127.0.0.1") === 6); // a mapped address is still IPv6
+
+// Names and near-misses are 0, not a guess.
+assert(net.isIP("localhost") === 0);
+assert(net.isIP("") === 0);
+assert(net.isIP("1.2.3") === 0);
+assert(net.isIP("1.2.3.4.5") === 0);
+assert(net.isIP("1.2.3.256") === 0);
+assert(net.isIP("01.2.3.4") === 0);  // a leading zero is not a dotted quad
+assert(net.isIP(" 127.0.0.1") === 0);
+assert(net.isIP("1.2.3.4 ") === 0);
+assert(net.isIP("[::1]") === 0);
+assert(net.isIP("::1/64") === 0);
+assert(net.isIP("1::2::3") === 0);
+
+// A zone suffix belongs to an IPv6 text form and must be non-empty text.
+assert(net.isIP("fe80::1%eth0") === 6);
+assert(net.isIP("::1%1") === 6);
+assert(net.isIP("fe80::1%") === 0);
+assert(net.isIP("fe80::1%eth0%1") === 0);
+assert(net.isIP("1.2.3.4%eth0") === 0);
+assert(net.isIP("fe80::1%a b") === 0);
+
+println("net.isIP ok");
