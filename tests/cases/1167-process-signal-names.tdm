@@ -1,0 +1,19 @@
+// signalName and signalNumber translate between a number and its name.
+//
+// The pairs are the ones every POSIX system has, and a number no signal uses
+// answers null rather than a made-up name.
+
+assert(process.signalName(15) === "SIGTERM");
+assert(process.signalName(9) === "SIGKILL");
+assert(process.signalName(2) === "SIGINT");
+assert(process.signalNumber("SIGTERM") === 15);
+assert(process.signalNumber("SIGKILL") === 9);
+assert(process.signalNumber("SIGINT") === 2);
+
+// ---- the pair is an inverse ----
+assert(process.signalName(process.signalNumber("SIGHUP")) === "SIGHUP");
+
+// ---- nothing is invented ----
+assert(process.signalName(9999) === null);
+
+println("process signal names ok");
