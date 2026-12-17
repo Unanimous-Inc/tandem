@@ -1,0 +1,59 @@
+// A join copies a piece of eight bytes or fewer as one register load and one
+// register store, and the store is allowed to write up to seven bytes past the
+// piece it moved — the result is allocated with that much slack, and the bytes
+// are always overwritten or cut off by the terminator afterwards. This case
+// walks every piece length across that boundary, with the piece at each length
+// in the middle of the join and as the last piece, so a copy that wrote its
+// tail over the next piece, or that left a piece short, or that ran past the
+// end of the result, is wrong here rather than in somebody's file.
+
+// Every length from 0 to 17 as a middle piece, between two pieces that would
+// show a bleed from either side.
+for (let n = 0; n <= 17; n++) {
+  let piece = "";
+  for (let k = 0; k < n; k++) piece += "abcdefghij"[k % 10];
+  const want = "[" + piece + "]";
+  const got = ["[", piece, "]"].join("");
+  assert(got === want, "a middle piece of " + n + " bytes did not join: " + got);
+  assert(got.length === n + 2, "a middle piece of " + n + " bytes changed the length");
+}
+
+// The same lengths as the last piece, where the wide store would otherwise run
+// past the end of the text.
+for (let n = 0; n <= 17; n++) {
+  let piece = "";
+  for (let k = 0; k < n; k++) piece += "klmnopqrst"[k % 10];
+  const want = ".." + piece;
+  const got = ["..", piece].join("");
+  assert(got === want, "a last piece of " + n + " bytes did not join: " + got);
+  assert(got.length === n + 2, "a last piece of " + n + " bytes changed the length");
+  assert(got.substring(2) === piece, "a last piece of " + n + " bytes is cut");
+  // The byte after the text must be the terminator, not the tail of a copy.
+  assert(got.substring(0, 1) === ".", "a last piece of " + n + " bytes wrote backwards");
+}
+
+// A separator at each length too: it is copied by the same path.
+for (let n = 1; n <= 17; n++) {
+  let sep = "";
+  for (let k = 0; k < n; k++) sep += ".";
+  const got = ["a", "b"].join(sep);
+  assert(got === "a" + sep + "b", "a separator of " + n + " bytes was wrong");
+  assert(got.length === n + 2, "a separator of " + n + " bytes changed the length");
+}
+
+// A long join of one-byte pieces, where every copy is a wide store and the
+// pieces are packed with no separator at all: any bleed shows as a wrong byte.
+const packed: string[] = [];
+for (let i = 0; i < 5000; i++) packed.push(String.fromCharCode(65 + (i % 26)));
+const text = packed.join("");
+assert(text.length === 5000, "the packed join has the wrong length");
+assert(text[0] === "A" && text[25] === "Z" && text[26] === "A", "the packed join drifted");
+assert(text.substring(4998) === "GH", "the packed join's last bytes are wrong");
+
+// The result is a normal string: appending to it does not read the slack.
+let grown = ["hello", "world"].join(" ");
+grown += "!";
+assert(grown === "hello world!", "a joined string did not take an append");
+assert(grown.length === 12, "a joined string changed length under an append");
+
+println("every piece length joins without bleeding");

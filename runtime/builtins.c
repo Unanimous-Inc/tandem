@@ -1661,18 +1661,20 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
             ascii = ascii && (piece->cap & STR_ASCII) != 0;
         }
     }
-    Str *s = tandem_str_alloc(total);
+    // Eight bytes of slack: a short piece moves as one 8-byte load and one
+    // 8-byte store, and the store is allowed to run past the text it wrote.
+    Str *s = tandem_str_alloc(total + 8);
     char *buf = s->data;
     size_t at = 0;
     for (long i = 0; i < len; i++) {
         if (i) {
-            tandem_copy_short(buf + at, sep, sep_len);
+            tandem_copy_piece(buf + at, sep, sep_len);
             at += sep_len;
         }
         Value e = arr->data[i];
         if (e == V_NULL || e == V_UNDEF) continue;
         Str *piece = is_str(e) ? as_str(e) : as_str(tandem_join_item(e));
-        tandem_copy_short(buf + at, piece->data, piece->len);
+        tandem_copy_piece(buf + at, piece->data, piece->len);
         at += piece->len;
     }
     buf[at] = 0;
