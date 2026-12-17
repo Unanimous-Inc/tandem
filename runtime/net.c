@@ -4760,7 +4760,7 @@ static const unsigned char *net_bytes(Value v, unsigned char **owned, size_t *le
         unsigned char *buf = (unsigned char *)malloc(n ? n : 1);
         if (!buf) tandem_panic("out of memory", 0, 0);
         for (size_t i = 0; i < n; i++) {
-            double d = tandem_array_get(v, (double)i);
+            double d = to_double(tandem_array_get(v, (double)i));
             if (!(d >= 0 && d <= 255) || d != (double)(int)d) {
                 free(buf);
                 net_panic(what, "each byte must be an integer from 0 to 255");
