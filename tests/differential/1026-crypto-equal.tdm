@@ -1,0 +1,6 @@
+//! ref: 1026-crypto-equal.js
+// The equality door on equal, unequal and differently long inputs, through both.
+println("same=" + crypto.equal("abc", "abc"));
+println("diff=" + crypto.equal("abc", "abd"));
+println("len=" + crypto.equal("a", "abc"));
+println("empty=" + crypto.equal("", ""));

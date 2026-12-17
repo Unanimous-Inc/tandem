@@ -1,0 +1,5 @@
+//! ref: 1025-crypto-pbkdf2.js
+// PBKDF2 at two iteration counts, through Tandem and node.
+println("one=" + crypto.pbkdf2("sha256", "passwd", "salt", 1, 32));
+println("many=" + crypto.pbkdf2("sha256", "passwd", "salt", 4096, 32));
+println("short=" + crypto.pbkdf2("sha256", "passwd", "salt", 1, 16));

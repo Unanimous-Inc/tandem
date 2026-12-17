@@ -1,0 +1,4 @@
+//! ref: 1024-crypto-hmac.js
+// HMAC with the RFC 4231 key and message, through Tandem and node.
+println("sha256=" + crypto.hmac("sha256", "Jefe", "what do ya want for nothing?"));
+println("sha512len=" + crypto.hmac("sha512", "Jefe", "what do ya want for nothing?").length);
