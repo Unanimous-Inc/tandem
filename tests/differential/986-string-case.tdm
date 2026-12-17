@@ -1,0 +1,12 @@
+//! ref: 986-string-case.js
+// toUpperCase and toLowerCase, through both runtimes, including letters above
+// ASCII that have a single-character mapping in each direction.
+println("upper=" + "abc".toUpperCase());
+println("lower=" + "ABC".toLowerCase());
+println("mixed=" + "aBc".toUpperCase());
+println("accent=" + "café".toUpperCase());
+println("accentlower=" + "CAFÉ".toLowerCase());
+println("digits=" + "a1".toUpperCase());
+println("empty=[" + "".toUpperCase() + "]");
+println("space=[" + " ".toUpperCase() + "]");
+println("roundtrip=" + "abc".toUpperCase().toLowerCase());

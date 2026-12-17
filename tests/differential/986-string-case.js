@@ -1,0 +1,9 @@
+console.log("upper=" + "abc".toUpperCase());
+console.log("lower=" + "ABC".toLowerCase());
+console.log("mixed=" + "aBc".toUpperCase());
+console.log("accent=" + "café".toUpperCase());
+console.log("accentlower=" + "CAFÉ".toLowerCase());
+console.log("digits=" + "a1".toUpperCase());
+console.log("empty=[" + "".toUpperCase() + "]");
+console.log("space=[" + " ".toUpperCase() + "]");
+console.log("roundtrip=" + "abc".toUpperCase().toLowerCase());
