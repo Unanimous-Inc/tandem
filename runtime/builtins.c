@@ -847,8 +847,31 @@ static __attribute__((noinline)) Value repeat_range_error(double wanted) {
     return V_UNDEF;
 }
 
+// The switch below is the whole string surface, and its size is what makes it
+// expensive to enter: a 472-byte frame, a stack canary, one spill per argument
+// into the `a[6]` array and a two-table jump. A per-character loop pays all of
+// that per character, on the one method whose work is two loads.
+//
+// So the character read is answered before the frame exists, in a shell that
+// keeps nothing, and everything else goes out of line to the same switch it
+// always had. The cold path pays one extra call; the read stops paying for a
+// switch it does not use.
+static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
+                                                      int argc, Value a0, Value a1,
+                                                      Value a2, Value a3, Value a4,
+                                                      Value a5);
+
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
+    if (id == M_STR_CHARCODE)
+        return from_double(tandem_str_cp_at(self, arg_number(a0, 0)));
+    return str_method_other(id, self, argc, a0, a1, a2, a3, a4, a5);
+}
+
+static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
+                                                       int argc, Value a0, Value a1,
+                                                       Value a2, Value a3, Value a4,
+                                                       Value a5) {
     Str *s = as_str(self);
     long len = (long)s->len;
     Value a[6] = {a0, a1, a2, a3, a4, a5};
