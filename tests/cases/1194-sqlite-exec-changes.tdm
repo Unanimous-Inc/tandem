@@ -1,0 +1,24 @@
+// exec answers the number of rows the statement changed.
+//
+// A statement that changes nothing answers zero rather than throwing, and a
+// transaction that is rolled back leaves the table as it was.
+
+const dir = fs.mkdtemp("/tmp/tandem-host-sql5-");
+const db = sqlite.open(dir + "/db.sqlite");
+assert(sqlite.exec(db, "create table t (n integer)") === 0);
+assert(sqlite.exec(db, "insert into t (n) values (1)") === 1);
+assert(sqlite.exec(db, "insert into t (n) values (2)") === 1);
+assert(sqlite.exec(db, "select * from t") === 0); // a read changes nothing
+
+// ---- a rollback keeps the earlier rows and drops the later ones ----
+sqlite.exec(db, "begin");
+sqlite.exec(db, "insert into t (n) values (3)");
+sqlite.exec(db, "rollback");
+
+const count = sqlite.prepare(db, "select count(*) from t");
+assert(sqlite.step(count) === true);
+assert(sqlite.column(count, 0) === 2);
+sqlite.finalize(count);
+
+sqlite.close(db);
+println("sqlite exec changes ok");
