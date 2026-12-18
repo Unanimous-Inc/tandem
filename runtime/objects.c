@@ -1216,6 +1216,15 @@ NATIVE(set_union) {
     return out;
 }
 
+NATIVE(set_intersection) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *mine = map_store(self);
+    TMap *theirs = set_argument_store(a0, "Set.prototype.intersection");
+    Value out = set_new_empty();
+    set_fill_shared(out, mine, theirs);
+    return out;
+}
+
 NATIVE(set_size) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return from_double((double)map_store(self)->len);
@@ -1560,6 +1569,8 @@ void tandem_maps_init(void) {
                             native_fn((void *)set_foreach, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "union",
                             native_fn((void *)set_union, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "intersection",
+                            native_fn((void *)set_intersection, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "size", native_fn((void *)set_size, 0, 0),
                             METHOD_GETTER);
 
