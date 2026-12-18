@@ -2662,7 +2662,8 @@ static const MethodName env_methods[] = {
 static const MethodName promise_methods[] = {
     {"all", M_PROMISE_ALL}, {"allSettled", M_PROMISE_ALL_SETTLED},
     {"race", M_PROMISE_RACE}, {"any", M_PROMISE_ANY},
-    {"resolve", M_PROMISE_RESOLVE}, {"reject", M_PROMISE_REJECT}, {NULL, 0},
+    {"resolve", M_PROMISE_RESOLVE}, {"reject", M_PROMISE_REJECT},
+    {"try", M_PROMISE_TRY}, {NULL, 0},
 };
 
 static const MethodName coro_methods[] = {

@@ -1,0 +1,29 @@
+// Promise.try calls its function at once and answers a promise: a throw inside
+// it is a rejection rather than an exception escaping the call, so a caller that
+// mixes a synchronous function into a promise chain does not need a try around
+// the call itself.
+const ok = await Promise.try((): number => 7);
+assert(ok === 7, "resolved: " + String(ok));
+
+// Extra arguments are passed through, in order.
+const sum = await Promise.try((a: number, b: number): number => a + b, 2, 3);
+assert(sum === 5, "arguments: " + String(sum));
+
+// A synchronous throw rejects, and the thrown value is the rejection reason:
+// this is the whole point of the method, and the case fails loudly if the throw
+// escapes instead.
+let caught: any = "nothing";
+try {
+  await Promise.try((): number => {
+    throw "boom";
+  });
+} catch (e) {
+  caught = e;
+}
+assert(caught === "boom", "rejection reason: " + String(caught));
+
+// A function answering a promise has it adopted, so the value is the inner one
+// and not the promise itself.
+const adopted = await Promise.try((): any => Promise.resolve(5));
+assert(adopted === 5, "adopted: " + String(adopted));
+println("promise try ok");
