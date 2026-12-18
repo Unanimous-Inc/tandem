@@ -1526,6 +1526,77 @@ static __attribute__((noinline)) Value num_radix_error(void) {
     return V_UNDEF;
 }
 
+// `toExponential()` with no digit count answers the shortest spelling of the
+// value in exponent form -- `(1.234567).toExponential()` is "1.234567e+0", not
+// six digits, and `(0.0001).toExponential()` is "1e-4" -- while Tandem answered
+// six digits whatever the value needed. The digits come from the same shortest
+// formatter `toString` uses, re-spelled with the point after the first digit, so
+// the two agree digit for digit and neither invents a representation.
+static __attribute__((noinline)) Value shortest_exponential(double d, char *buf,
+                                                            size_t cap) {
+    char tmp[64];
+    tandem_format_double(d, tmp, sizeof tmp);
+    if (!(d == d) || d == (double)INFINITY || d == -(double)INFINITY) {
+        snprintf(buf, cap, "%s", tmp);
+        return tandem_str_new(buf, strlen(buf));
+    }
+    size_t i = 0;
+    bool negative = false;
+    if (tmp[0] == '-') {
+        negative = true;
+        i = 1;
+    }
+    int written_exp = 0;
+    char digits[32];
+    size_t ndig = 0;
+    size_t point = 0;  // digits before the point, counted in `digits`
+    bool after_point = false;
+    for (; tmp[i]; i++) {
+        char c = tmp[i];
+        if (c == '.') {
+            after_point = true;
+            point = ndig;
+            continue;
+        }
+        if (c == 'e' || c == 'E') {
+            written_exp = atoi(tmp + i + 1);
+            break;
+        }
+        if (c >= '0' && c <= '9' && ndig + 1 < sizeof digits) digits[ndig++] = c;
+    }
+    if (!after_point) point = ndig;
+    // Leading zeros are not significant: `0.0001` is one digit and exponent -4.
+    size_t lead = 0;
+    while (lead + 1 < ndig && digits[lead] == '0') {
+        lead++;
+        point--;
+    }
+    memmove(digits, digits + lead, ndig - lead);
+    ndig -= lead;
+    while (ndig > 1 && digits[ndig - 1] == '0') ndig--;
+    int exp = written_exp + (int)point - 1;
+    size_t at = 0;
+    if (negative) buf[at++] = '-';
+    buf[at++] = digits[0];
+    if (ndig > 1) {
+        buf[at++] = '.';
+        memcpy(buf + at, digits + 1, ndig - 1);
+        at += ndig - 1;
+    }
+    buf[at++] = 'e';
+    buf[at++] = exp < 0 ? '-' : '+';
+    if (exp < 0) exp = -exp;
+    char num[8];
+    size_t n = 0;
+    do {
+        num[n++] = (char)('0' + exp % 10);
+        exp /= 10;
+    } while (exp);
+    while (n) buf[at++] = num[--n];
+    buf[at] = 0;
+    return tandem_str_new(buf, at);
+}
+
 Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     double d = is_num(self) ? to_double(self)
@@ -1596,7 +1667,13 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_str_new(buf, (size_t)at);
         }
         case M_NUM_TOPRECISION: {
-            double p = argc >= 1 ? arg_number(a0, 6) : 6;
+            // No argument at all is the reference's `toString` spelling and not
+            // six digits: `(1.234567).toPrecision()` is "1.234567".
+            if (argc < 1) {
+                tandem_format_double(d, buf, sizeof buf);
+                return tandem_str_new(buf, strlen(buf));
+            }
+            double p = arg_number(a0, 6);
             double pwhole = trunc(p);
             if (!(pwhole >= 1 && pwhole <= 100))
                 return digits_range_error(
@@ -1637,7 +1714,9 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_str_new(buf, at);
         }
         case M_NUM_TOEXPONENTIAL: {
-            double digits = argc >= 1 ? arg_number(a0, 6) : 6;
+            // No digit count: the shortest spelling in exponent form, not six.
+            if (argc < 1) return shortest_exponential(d, buf, sizeof buf);
+            double digits = arg_number(a0, 6);
             double ewhole = trunc(digits);
             if (!(ewhole >= 0 && ewhole <= 100))
                 return digits_range_error(
