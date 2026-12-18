@@ -1,0 +1,62 @@
+//! stdout: ^a missing digit count is the shortest spelling$
+// `toPrecision()` and `toExponential()` with no digit count at all do not mean
+// "six digits": the reference answers the shortest spelling that round-trips, so
+// `(1.234567).toPrecision()` is "1.234567" and `(1.234567).toExponential()` is
+// "1.234567e+0". Tandem answered six digits for both, which cut
+// `(123456789).toExponential()` down to "1.23457e+8" -- a number that reads back
+// as a different value. A digit count passed explicitly still means what it says.
+//
+// `toPrecision()` with no argument is exactly `toString()`, and
+// `toExponential()` is the same digits with the point moved after the first,
+// which is why the two are pinned side by side here: they must not drift apart.
+// The two non-finite answers and the zero keep the reference's forms, "NaN",
+// "Infinity" and "0e+0".
+//
+// Not pinned here, because it is a different divergence and its own unit:
+// `String(12345678901234567890)` answers "12345678901234567168" where the
+// reference answers "12345678901234567000", the shortest decimal that reads back
+// as the same double. That is the integral formatter, not the missing digit
+// count.
+
+const cases: [string, number, string, string][] = [
+  ["1.234567", 1.234567, "1.234567", "1.234567e+0"],
+  ["5", 5, "5", "5e+0"],
+  ["0.0001", 0.0001, "0.0001", "1e-4"],
+  ["1e21", 1e21, "1e+21", "1e+21"],
+  ["123456789", 123456789, "123456789", "1.23456789e+8"],
+  ["0.1", 0.1, "0.1", "1e-1"],
+  ["-2.5", -2.5, "-2.5", "-2.5e+0"],
+  ["0", 0, "0", "0e+0"],
+  ["1.005", 1.005, "1.005", "1.005e+0"],
+  ["5e-324", 5e-324, "5e-324", "5e-324"],
+];
+
+for (const row of cases) {
+  const [label, value, precision, exponential] = row;
+  assert(
+    value.toPrecision() === precision,
+    "toPrecision() on " + label + " answered " + value.toPrecision() + ", not " + precision
+  );
+  assert(
+    value.toExponential() === exponential,
+    "toExponential() on " + label + " answered " + value.toExponential() + ", not " + exponential
+  );
+  assert(
+    value.toPrecision() === String(value),
+    "toPrecision() on " + label + " disagreed with the plain spelling"
+  );
+}
+
+assert((NaN).toExponential() === "NaN", "a NaN lost its exponential spelling");
+assert((NaN).toPrecision() === "NaN", "a NaN lost its precision spelling");
+assert(
+  (Infinity).toExponential() === "Infinity",
+  "an infinity lost its exponential spelling"
+);
+
+// An explicit count still means exactly what it says, which is the behaviour
+// that must not have been bought with this change.
+assert((1.234567).toExponential(2) === "1.23e+0", "an explicit count stopped being honoured");
+assert((1.234567).toPrecision(2) === "1.2", "an explicit precision stopped being honoured");
+
+println("a missing digit count is the shortest spelling");
