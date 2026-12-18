@@ -1,0 +1,15 @@
+//! stdout: ^2,1,0$
+// The loop's guard proves `b[j-1]` inside the string for every iteration, so the
+// fast copy compares the two bytes without testing the index. It has to answer
+// exactly what the checked copy answers: two different characters are not equal,
+// the same character is, and a character outside ASCII (where a code-point index
+// is not a byte offset) still leaves for the runtime rather than being read as a
+// byte.
+fn count(a: string, b: string): number {
+    let hits = 0;
+    for (let j = 1; j <= b.length; j++) {
+        if (a[j - 1] === b[j - 1]) hits++;
+    }
+    return hits;
+}
+println(count("abc", "abd") + "," + count("é", "é") + "," + count("é", "e"));
