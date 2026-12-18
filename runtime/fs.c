@@ -1712,6 +1712,7 @@ static Value fs_promises_object(void) {
         {"access", M_FS_ACCESS_ASYNC},
         {"copyFile", M_FS_COPY_FILE_ASYNC},
         {"link", M_FS_LINK_ASYNC},
+        {"symlink", M_FS_SYMLINK_ASYNC},
         {NULL, 0},
     };
     Value o = tandem_objmap_new();
@@ -2825,6 +2826,12 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
             j->path = dup_path(a0, "fs.promises.link existingPath");
             j->path2 = dup_path(a1, "fs.promises.link newPath");
             j->opname = "link";
+            break;
+        case M_FS_SYMLINK_ASYNC:
+            fs_need(argc, 2, "fs.promises.symlink");
+            j->path = dup_path(a0, "fs.promises.symlink target");
+            j->path2 = dup_path(a1, "fs.promises.symlink path");
+            j->opname = "symlink";
             break;
         case M_FS_RMDIR_ASYNC: {
             fs_need(argc, 1, "fs.promises.rmdir");
