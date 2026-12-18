@@ -93,14 +93,32 @@ rather than on a table row.
 
 ## Grouping
 
-`Map.groupBy`.
+`Object.groupBy` and `Map.groupBy` both landed, and both answer as the reference
+does: the callback's answer is the key, a string property for the object form and
+the callback's own value for the `Map` form, so `Map.groupBy([1, 2], n => n)` keys
+on the number `1` rather than on `"1"`.
 
-`Object.groupBy` landed and answers as the reference does: the callback's answer
-is the property key, and a property key is a string here exactly as it is in the
-reference. `Map.groupBy` is the missing half, because the reference keeps the
-callback's raw value as a `Map` key — `Map.groupBy([1, 2], n => n)` keys on the
-number `1`, not on the string `"1"`. `Map` exists here, so that one is a small
-function rather than a decision.
+## A function's own name and length
+
+`builtin.length`, `builtin.name`.
+
+A closure's length and name are recorded, so `f.length`, `f.name`, a method used
+as a value and a bound function all answer what the reference answers. A builtin
+carries neither: `Math.max.length` is `2` in the reference and `Math.max.name` is
+`"max"`, and nothing here records either. Reading one raises
+`Type error: a builtin's length is not recorded` rather than answering a number
+this runtime invented, because a wrong number is worse than a refusal.
+
+## A zone's name in Date#toTimeString
+
+`Date#toTimeString`'s zone name.
+
+The offset, the clock and the shape are the reference's. The name in parentheses
+is libc's abbreviation (`UTC`, `PKT`, `EST`, `EDT`) where the reference spells the
+zone out (`Coordinated Universal Time`, `Pakistan Standard Time`, `Eastern
+Daylight Time`). There is no long-name table here and the short one comes from
+tzdata, so a program that compares the whole string against the reference's will
+differ in exactly that parenthesis.
 
 ## Instance forms
 
