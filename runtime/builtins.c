@@ -4101,6 +4101,26 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             for (int i = 0; i < argc && i < 6; i++) tandem_array_push(out, a[i]);
             return out;
         }
+        case M_ARR_FROM_ASYNC: {
+            // Array.fromAsync(items, mapFn) builds the array Array.from would
+            // and answers it as a promise, so the call composes with a chain
+            // instead of forcing the loop to be written out by hand.
+            Value out = tandem_array_new(8);
+            Value iter = tandem_iter_begin(a0, 0, 0);
+            uint32_t index = 0;
+            for (;;) {
+                Value item = tandem_iter_step(iter);
+                if (tandem_iter_done(iter)) break;
+                if (argc >= 2 && json_callable(a1)) {
+                    Value args[2] = {item, from_double((double)index)};
+                    item = tandem_call(a1, 2, args, 0, 0);
+                    if (tandem_exception_flag) return tandem_promise_rejected(tandem_exception_value);
+                }
+                tandem_array_push(out, item);
+                index++;
+            }
+            return tandem_promise_resolved(out);
+        }
         case M_ARR_FROM: {
             // An iterable contributes the units for-of walks (a string gives
             // its code points); anything else is read as an array-like

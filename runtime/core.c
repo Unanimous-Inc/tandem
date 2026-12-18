@@ -2652,7 +2652,7 @@ static const MethodName object_methods[] = {
 };
 
 static const MethodName array_static_methods[] = {
-    {"isArray", M_ARR_ISARRAY}, {NULL, 0},
+    {"isArray", M_ARR_ISARRAY}, {"fromAsync", M_ARR_FROM_ASYNC}, {NULL, 0},
 };
 
 static const MethodName env_methods[] = {
