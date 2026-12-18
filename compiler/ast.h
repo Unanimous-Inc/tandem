@@ -312,6 +312,11 @@ struct Sym {
     bool escapes;      // a function used as a value, not only called by name
     int callSites;
     FnNode *fn;
+    // A `const` bound to an arrow function: the binding cannot be reassigned, so
+    // a call by this name names the function the generic call arm would have
+    // found in the slot. Kept apart from `fn`, which everywhere else is the
+    // proof that a symbol is a declared function (SYM_FN) rather than a value.
+    FnNode *constFn;
     Scope *scope;
     int declIdx;
     TypeAnn *checkedArray;

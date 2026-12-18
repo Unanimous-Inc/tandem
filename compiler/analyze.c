@@ -2542,6 +2542,13 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
             if (!init->t || init->t->k != TY_UNKNOWN) init = checked;
         }
         st->as.decl.init = init;
+        // A `const` bound to an arrow holds that function for the life of the
+        // scope: nothing can reassign it, so a call by this name can name the
+        // FnNode directly instead of dispatching through the closure value.
+        // `let` is not recorded -- it can be rebound -- and the call site
+        // refuses a spread or optional-chained call and a symbol that escapes.
+        if (init->kind == N_FN && st->as.decl.isConst && init->as.fnExpr.fn)
+            sym->constFn = init->as.fnExpr.fn;
         vec_push(sym->writes, init->t ? init->t : T_unknown);
         if (!sym->seedTy && init->t) sym->seedTy = init->t;
         if (sym->kind == SYM_CONST) {
@@ -3692,7 +3699,10 @@ static Node *analyze_member(Analyzer *A, Node *e) {
 }
 
 static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spread,
-                            int line, int col) {
+                            int line, int col, const char *label) {
+    // An arrow bound to a `const` has no name of its own, and "anonymous
+    // function" is a worse answer than the name the caller wrote.
+    if (!label) label = fn_label(fn);
     FnInfo *info = fn->info;
     if (!info) {
         // Defensive: a call reached a function whose body analysis has not
@@ -3708,12 +3718,12 @@ static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spr
         if (rest) max = INT_MAX;
         if (!has_spread && (args->len < min || args->len > max))
             compile_error(line, col, "%s",
-                          arity_message(fn_label(fn), min, max, args->len));
+                          arity_message((char *)label, min, max, args->len));
         return;
     }
     if (has_spread) return;
     if (args->len < info->minArgs || args->len > info->maxArgs)
-        compile_error(line, col, "%s", arity_message(fn_label(fn), info->minArgs,
+        compile_error(line, col, "%s", arity_message((char *)label, info->minArgs,
                                                      info->maxArgs, args->len));
     for (int i = 0; i < fn->params.len && i < args->len; i++) {
         Param *p = fn->params.data[i];
@@ -4060,7 +4070,7 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             FnNode *fn = callee->as.member.fn;
             analyze_fn(A, fn);
             normalize_named_args(A, args, &fn->params, fn_label(fn), e->line, e->col);
-            check_call_args(A, fn, args, has_spread, e->line, e->col);
+            check_call_args(A, fn, args, has_spread, e->line, e->col, NULL);
             e->as.call.target = fn;
             e->as.call.methodSelf = true;
             Ty *ret = fn->tparams.len
@@ -4113,11 +4123,13 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             e->t = info->ret();
             return e;
         }
-        if (sym->kind == SYM_FN && sym->fn && !has_spread) {
-            FnNode *fn = sym->fn;
+        FnNode *direct_fn = sym->kind == SYM_FN ? sym->fn : sym->constFn;
+        if (direct_fn && !has_spread && !e->as.call.optional && !sym->mutable_) {
+            FnNode *fn = direct_fn;
             analyze_fn(A, fn);
-            normalize_named_args(A, args, &fn->params, fn_label(fn), e->line, e->col);
-            check_call_args(A, fn, args, has_spread, e->line, e->col);
+            char *label = sym->kind == SYM_FN ? fn_label(fn) : str_fmt("'%s'", sym->name);
+            normalize_named_args(A, args, &fn->params, label, e->line, e->col);
+            check_call_args(A, fn, args, has_spread, e->line, e->col, label);
             // A function that is only ever called directly has every call in
             // view, so the types of its unannotated parameters can be inferred
             // from the arguments. The write is recorded on the parameter's
@@ -4234,7 +4246,7 @@ static Node *analyze_new(Analyzer *A, Node *e) {
         normalize_named_args(A, &e->as.newExpr.args, &cls->ctorFn->params,
                              str_fmt("constructor of class '%s'", cls->name),
                              e->line, e->col);
-        check_call_args(A, cls->ctorFn, &e->as.newExpr.args, has_spread, e->line, e->col);
+        check_call_args(A, cls->ctorFn, &e->as.newExpr.args, has_spread, e->line, e->col, NULL);
         e->as.newExpr.cls = cls;
         int n = cls->tparams.len;
         if (n == 0) {
@@ -4903,7 +4915,7 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                                          cls->parent->name),
                                  e->line, e->col);
             check_call_args(A, cls->parent->ctorFn, &e->as.superCall.args, has_spread,
-                            e->line, e->col);
+                            e->line, e->col, NULL);
             e->as.superCall.target = cls->parent->ctorFn;
             e->t = T_undefined;
             return e;
