@@ -11,9 +11,10 @@ assert(p !== undefined);
 // The inventory is the mirror's own key set, written out so a dropped row fails
 // here rather than in whichever call happens to reach for it first.
 const names = Object.keys(p).sort().join(",");
-assert(names === "access,appendFile,chmod,close,copyFile,fstat,fsync,ftruncate,lstat,"
-  + "mkdir,mkdtemp,open,read,readBytes,readFile,readFileBytes,readdir,readlink,realpath,"
-  + "rename,rm,rmdir,stat,statfs,truncate,unlink,write,writeFile");
+assert(names === "access,appendFile,chmod,chown,close,copyFile,cp,fstat,fsync,ftruncate,"
+  + "glob,lchown,link,lstat,lutimes,mkdir,mkdtemp,open,opendir,read,readBytes,readFile,"
+  + "readFileBytes,readdir,readlink,realpath,rename,rm,rmdir,stat,statfs,symlink,"
+  + "truncate,unlink,utimes,write,writeFile");
 
 const f = dir + "/a.txt";
 await p.writeFile(f, "hello");
