@@ -1,0 +1,63 @@
+//! stdout: ^toString refuses a radix it cannot honour$
+// `Number#toString` takes a radix, and the reference refuses one it cannot
+// answer in: anything outside 2..36, and NaN, which counts as zero there, is a
+// RangeError. Tandem printed the value in base ten instead, so
+// `(5).toString(myRadix)` answered "5" for every wrong radix and a program that
+// computed its radix from a setting got a plausible-looking wrong answer
+// instead of an error it could catch. A radix that is not a whole number is
+// truncated, as the reference truncates it: 10.9 is ten and 36.9 is
+// thirty-six, and both answer.
+//
+// Known divergence, the same one every runtime-thrown error has (see
+// `1027-fromcodepoint-throws-what-it-cannot-hold`): the reference's error is
+// `e.name === "RangeError"` with `e.message === "toString() radix argument must
+// be between 2 and 36"`, and Tandem's is `e.name === "Error"` with the name
+// carried in the message. The message is compared here because the prefix is
+// what a `catch` can match today.
+
+const refused = (radix: number): string => {
+  try {
+    return (5).toString(radix);
+  } catch (e) {
+    return e.message;
+  }
+};
+
+const wanted = "RangeError: toString() radix argument must be between 2 and 36";
+assert(refused(1) === wanted, "radix 1 answered instead of throwing");
+assert(refused(0) === wanted, "radix 0 answered instead of throwing");
+assert(refused(37) === wanted, "radix 37 answered instead of throwing");
+assert(refused(-1) === wanted, "a negative radix answered instead of throwing");
+assert(refused(1000) === wanted, "a large radix answered instead of throwing");
+assert(
+  refused(NaN) === wanted,
+  "a radix that is not a number answered instead of throwing"
+);
+assert(
+  refused(Infinity) === wanted,
+  "an infinite radix answered instead of throwing"
+);
+
+// The radixes it can answer still do, including the ones the reference
+// truncates into range and the value that has no radix at all.
+assert((5).toString(2) === "101", "radix 2 did not answer in binary");
+assert((255).toString(16) === "ff", "radix 16 did not answer in hexadecimal");
+assert((35).toString(36) === "z", "radix 36 did not answer its last digit");
+assert((-255).toString(16) === "-ff", "a negative value lost its radix answer");
+assert((0).toString(2) === "0", "zero did not answer");
+assert(
+  (5).toString(10.9) === "5",
+  "a radix with a fraction was refused instead of truncated to ten"
+);
+assert(
+  (5).toString(36.9) === "5",
+  "a radix with a fraction was refused instead of truncated to thirty-six"
+);
+assert((5).toString() === "5", "toString with no radix stopped answering");
+
+// A value with a fraction is still spelled in base ten here, which is a
+// separate gap: the reference expands the exact value in the radix asked for.
+// Pinned so a later change has to say which behaviour it moved.
+assert((1.5).toString(10) === "1.5", "a fractional value lost its base-ten answer");
+
+println("toString refuses a radix it cannot honour");
