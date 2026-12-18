@@ -1,0 +1,34 @@
+// Date#setTime moves a date to an instant and answers the new time.
+//
+// It is the one setter that names no field: whatever the zone is, the answer is
+// the same instant, and the local fields follow from it. A time that is not a
+// number leaves the instance invalid rather than keeping the old instant, which
+// is the difference between a silent stale value and a value a program can check.
+//! env: TZ=Asia/Karachi
+const d = new Date(0);
+assert(d.getTime() === 0);
+
+assert(d.setTime(1700000000000) === 1700000000000, "it answers the new time");
+assert(d.getTime() === 1700000000000);
+assert(d.toISOString() === "2023-11-14T22:13:20.000Z", "[" + d.toISOString() + "]");
+
+// The instant decides the local fields, not the other way round: the same call
+// under a zone five hours ahead still names 22:13:20 UTC.
+assert(d.getUTCHours() === 22 && d.getHours() === 3);
+assert(d.getDate() === 15 && d.getUTCDate() === 14);
+
+// A fraction is truncated toward zero, as the reference's TimeClip does.
+assert(d.setTime(1.5) === 1, "a fractional time: " + String(d.getTime()));
+assert(d.setTime(-1.5) === -1);
+
+// A time that is not a number makes the instance invalid, and later reads say so
+// rather than answering the previous instant.
+d.setTime(1700000000000);
+d.setTime(NaN);
+assert(d.getTime() !== d.getTime(), "an invalid time is not equal to itself");
+assert(d.toISOString() === "Invalid Date" || d.toDateString() === "Invalid Date");
+
+// Setting a real time again brings it back: invalid is not a dead end.
+assert(d.setTime(0) === 0);
+assert(d.getTime() === 0);
+println("date setTime ok");
