@@ -2226,8 +2226,91 @@ static void hash_algo(Value v, TandemHash *out, const char *what) {
     }
 }
 
-static void json_write(Value v, char **out, size_t *len, size_t *cap,
-                       bool *ok, int indent, int depth);
+// The replacer a stringify call was given, or two undefined values for none.
+// A function is called for each member with its key and value; an array of keys
+// names the members to keep, in the order the array gives them.
+typedef struct {
+    Value fn;
+    Value keys;
+} JsonReplacer;
+
+typedef struct {
+    const char *name;
+    Value val;
+} JsonMember;
+
+// The two other callers of json_write -- the object printer and a log line
+// ask for no replacer at all.
+static const JsonReplacer JSON_NO_REPLACER = {V_UNDEF, V_UNDEF};
+
+static bool json_name_taken(const JsonMember *out, uint32_t count, const char *name) {
+    for (uint32_t i = 0; i < count; i++)
+        if (!strcmp(out[i].name, name)) return true;
+    return false;
+}
+
+static uint32_t json_object_members(ObjMap *m, const JsonReplacer *rep,
+                                    JsonMember *out, uint32_t cap) {
+    if (!is_arr(rep->keys)) {
+        uint32_t *order = m->len ? (uint32_t *)malloc((size_t)m->len * sizeof(uint32_t))
+                                 : NULL;
+        uint32_t n = order ? tandem_objmap_order(m, order) : 0;
+        uint32_t count = 0;
+        for (uint32_t j = 0; j < m->len && count < cap; j++) {
+            uint32_t i = j < n ? order[j] : j;
+            out[count].name = m->keys[i];
+            out[count].val = m->vals[i];
+            count++;
+        }
+        free(order);
+        return count;
+    }
+    Value obj = ptr_value(m);
+    Arr *list = as_arr(rep->keys);
+    uint32_t count = 0;
+    for (uint32_t j = 0; j < list->len && count < cap; j++) {
+        if (!is_str(list->data[j])) continue;
+        const char *name = as_str(list->data[j])->data;
+        if (json_name_taken(out, count, name)) continue;
+        if (!tandem_objmap_has(obj, name)) continue;
+        out[count].name = name;
+        out[count].val = tandem_objmap_get(obj, name, 0, 0);
+        count++;
+    }
+    return count;
+}
+
+static uint32_t json_instance_members(Inst *inst, Class *c, const JsonReplacer *rep,
+                                      JsonMember *out, uint32_t cap) {
+    if (!is_arr(rep->keys)) {
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < c->nfields && count < cap; i++) {
+            out[count].name = c->fields[i];
+            out[count].val = inst->fields[i];
+            count++;
+        }
+        return count;
+    }
+    Arr *list = as_arr(rep->keys);
+    uint32_t count = 0;
+    for (uint32_t j = 0; j < list->len && count < cap; j++) {
+        if (!is_str(list->data[j])) continue;
+        const char *name = as_str(list->data[j])->data;
+        if (json_name_taken(out, count, name)) continue;
+        for (uint32_t i = 0; i < c->nfields; i++) {
+            if (strcmp(c->fields[i], name)) continue;
+            out[count].name = c->fields[i];
+            out[count].val = inst->fields[i];
+            count++;
+            break;
+        }
+    }
+    return count;
+}
+
+static void json_write(Value v, const JsonReplacer *rep, char **out,
+                       size_t *len, size_t *cap, bool *ok, int indent,
+                       int depth);
 
 static void json_buf(char **out, size_t *len, size_t *cap, const char *s,
                      size_t n) {
@@ -2299,8 +2382,8 @@ static bool json_callable(Value v) {
     return tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
 }
 
-static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
-                       int indent, int depth) {
+static void json_write(Value v, const JsonReplacer *rep, char **out, size_t *len,
+                       size_t *cap, bool *ok, int indent, int depth) {
     if (is_num(v)) {
         double d = to_double(v);
         if (d != d || d == (double)INFINITY || d == -(double)INFINITY) {
@@ -2337,7 +2420,8 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
             if (json_omitted(arr->data[i]))
                 json_buf(out, len, cap, "null", 4);
             else
-                json_write(arr->data[i], out, len, cap, ok, indent, depth + 1);
+                json_write(arr->data[i], rep, out, len, cap, ok, indent,
+                           depth + 1);
             if (!*ok) return;
         }
         if (arr->len) json_break(out, len, cap, indent, depth);
@@ -2350,25 +2434,24 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
     }
     if (o->tag == T_OBJMAP) {
         ObjMap *m = (ObjMap *)o;
-        uint32_t *order = m->len ? (uint32_t *)malloc((size_t)m->len *
-                                                      sizeof(uint32_t))
-                                 : NULL;
-        uint32_t n = order ? tandem_objmap_order(m, order) : 0;
+        uint32_t room = is_arr(rep->keys) ? as_arr(rep->keys)->len : m->len;
+        JsonMember *members =
+            (JsonMember *)malloc((room ? room : 1) * sizeof(JsonMember));
+        uint32_t count = json_object_members(m, rep, members, room ? room : 1);
         json_buf(out, len, cap, "{", 1);
         bool first = true;
-        for (uint32_t j = 0; j < m->len; j++) {
-            uint32_t i = j < n ? order[j] : j;
-            if (json_omitted(m->vals[i])) continue;
+        for (uint32_t i = 0; i < count; i++) {
+            if (json_omitted(members[i].val)) continue;
             if (!first) json_buf(out, len, cap, ",", 1);
             first = false;
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
-            json_escape_str(out, len, cap, m->keys[i], strlen(m->keys[i]));
+            json_escape_str(out, len, cap, members[i].name, strlen(members[i].name));
             json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
-            json_write(m->vals[i], out, len, cap, ok, indent, depth + 1);
+            json_write(members[i].val, rep, out, len, cap, ok, indent, depth + 1);
             if (!*ok) break;
         }
-        free(order);
+        free(members);
         if (!*ok) return;
         if (!first) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
@@ -2386,26 +2469,31 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
                 *ok = false;
                 return;
             }
-            json_write(text, out, len, cap, ok, indent, depth + 1);
+            json_write(text, rep, out, len, cap, ok, indent, depth + 1);
             return;
         }
     }
     if (o->tag == T_INST) {
         Inst *inst = (Inst *)o;
         Class *c = as_class(inst->klass);
+        uint32_t room = is_arr(rep->keys) ? as_arr(rep->keys)->len : c->nfields;
+        JsonMember *members =
+            (JsonMember *)malloc((room ? room : 1) * sizeof(JsonMember));
+        uint32_t count = json_instance_members(inst, c, rep, members, room ? room : 1);
         json_buf(out, len, cap, "{", 1);
         bool first = true;
-        for (uint32_t i = 0; i < c->nfields; i++) {
-            if (json_omitted(inst->fields[i])) continue;
+        for (uint32_t i = 0; i < count; i++) {
+            if (json_omitted(members[i].val)) continue;
             if (!first) json_buf(out, len, cap, ",", 1);
             first = false;
             json_break(out, len, cap, indent, depth + 1);
             json_buf(out, len, cap, "\"", 1);
-            json_escape_str(out, len, cap, c->fields[i], strlen(c->fields[i]));
+            json_escape_str(out, len, cap, members[i].name, strlen(members[i].name));
             json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
-            json_write(inst->fields[i], out, len, cap, ok, indent, depth + 1);
+            json_write(members[i].val, rep, out, len, cap, ok, indent, depth + 1);
             if (!*ok) return;
         }
+        free(members);
         if (!first) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
@@ -3395,7 +3483,7 @@ static void log_fields(Value fields, bool json, char **out, size_t *len,
         }
         tandem_buf_str(out, len, cap, json ? "\":" : "=");
         bool ok = true;
-        json_write(m->vals[i], out, len, cap, &ok, 0, 0);
+        json_write(m->vals[i], &JSON_NO_REPLACER, out, len, cap, &ok, 0, 0);
     }
 }
 
@@ -3438,7 +3526,7 @@ static Value log_emit(int level, Value msg, Value fields) {
         tandem_buf_str(&out, &len, &cap, LOG_LEVEL_NAMES[level]);
         tandem_buf_str(&out, &len, &cap, "\",\"msg\":");
         bool ok = true;
-        json_write(msg, &out, &len, &cap, &ok, 0, 0);
+        json_write(msg, &JSON_NO_REPLACER, &out, &len, &cap, &ok, 0, 0);
         log_fields(fields, true, &out, &len, &cap);
         tandem_buf_str(&out, &len, &cap, "}\n");
     } else {
@@ -3700,13 +3788,15 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
         // JSON
         case M_JSON_STRINGIFY: {
-            // JSON.stringify(value, null, indent): the spacer is the third
-            // argument, as in JavaScript. A number is the width in spaces; a
-            // string spacer is accepted for its length. The second argument is
-            // the replacer, which this runtime does not support and ignores.
+            // JSON.stringify(value, replacer, space): the second argument is
+            // the replacer and the third is the spacer. An array replacer names
+            // the members to keep and the order to write them in, at every
+            // depth -- the reference's own rule. A number in the second slot is
+            // not a spacer: the reference ignores it.
             int indent = 0;
             if (argc >= 3 && is_num(a2)) indent = (int)to_double(a2);
-            else if (argc >= 2 && is_num(a1)) indent = (int)to_double(a1);
+            JsonReplacer rep = {V_UNDEF, V_UNDEF};
+            if (argc >= 2 && is_arr(a1)) rep.keys = a1;
             if (indent < 0) indent = 0;
             if (indent > 8) indent = 8;
             // A value with no JSON form is no document: node answers
@@ -3716,7 +3806,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             char *buf = NULL;
             size_t len = 0, cap = 0;
             bool ok = true;
-            json_write(a0, &buf, &len, &cap, &ok, indent, 0);
+            json_write(a0, &rep, &buf, &len, &cap, &ok, indent, 0);
             if (!ok) {
                 free(buf);
                 return V_UNDEF;
