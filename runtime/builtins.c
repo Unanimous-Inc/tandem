@@ -1504,6 +1504,17 @@ static size_t compact_exponent(char *buf) {
     return strlen(buf);
 }
 
+// The radix `toString` cannot answer in. The reference refuses one outside 2..36
+// rather than printing the value in base ten, which is what a program that
+// passed a computed radix was getting: `(5).toString(myRadix)` answered "5" for
+// every wrong radix, so the mistake showed up as a wrong answer instead of an
+// error. Cold text, kept out of the switch beside it.
+static __attribute__((noinline)) Value num_radix_error(void) {
+    tandem_throw(tandem_error_new(
+        "RangeError: toString() radix argument must be between 2 and 36"));
+    return V_UNDEF;
+}
+
 Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     double d = is_num(self) ? to_double(self)
@@ -1545,9 +1556,13 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_NUM_TOSTRING: {
             double radix = argc >= 1 ? arg_number(a0, 10) : 10;
-            int base = (int)radix;
-            if (base == 10 || base < 2 || base > 36 || d != floor(d) ||
-                fabs(d) > 9.2e18) {
+            // A radix is a whole number in the reference: 10.9 is ten, 36.9 is
+            // thirty-six, and NaN counts as zero. Outside 2..36 there is no
+            // answer to give, so the call throws instead of printing base ten.
+            double whole = trunc(radix);
+            if (!(whole >= 2 && whole <= 36)) return num_radix_error();
+            int base = (int)whole;
+            if (base == 10 || d != floor(d) || fabs(d) > 9.2e18) {
                 tandem_format_double(d, buf, sizeof buf);
                 return tandem_str_new(buf, strlen(buf));
             }
