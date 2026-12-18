@@ -2498,6 +2498,12 @@ static const MethodName str_methods[] = {
     {NULL, 0},
 };
 
+const char *tandem_str_method_name(int id) {
+    for (int i = 0; str_methods[i].name; i++)
+        if (str_methods[i].id == id) return str_methods[i].name;
+    return "a string method";
+}
+
 static const MethodName num_methods[] = {
     {"toFixed", M_NUM_TOFIXED}, {"toString", M_NUM_TOSTRING},
     {"toPrecision", M_NUM_TOPRECISION}, {"toExponential", M_NUM_TOEXPONENTIAL},

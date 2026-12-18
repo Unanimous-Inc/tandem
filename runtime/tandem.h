@@ -1178,6 +1178,8 @@ Value tandem_terminal_size(void);
 
 // formatting
 const char *tandem_value_type_name(Value v);
+// The name a string method id belongs to, for a message about it.
+const char *tandem_str_method_name(int id);
 void tandem_format(Value v, char **out, size_t *len, size_t *cap,
                    bool quoted_strings);
 

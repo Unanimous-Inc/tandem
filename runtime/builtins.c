@@ -863,6 +863,16 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
 
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
+    // A string method called on something that is not a string: `s[5]` past the
+    // end of "abc" is `undefined`, its static type is still `string`, and
+    // `s[5].charCodeAt(0)` read a Str out of that and faulted. Reference
+    // semantics raise, so this raises -- with the method's name and the span of
+    // the call, which is what the compiler last wrote into the here globals.
+    if (!is_str(self)) {
+        char why[128];
+        snprintf(why, sizeof why, "Cannot read '%s' of ", tandem_str_method_name((int)id));
+        tandem_panic_value(why, self, "", tandem_here_line, tandem_here_col);
+    }
     if (id == M_STR_CHARCODE) {
         Str *s = as_str(self);
         // ToIntegerOrInfinity, the same rule the compiler's inline path and

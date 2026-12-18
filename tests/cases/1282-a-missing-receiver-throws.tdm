@@ -1,0 +1,26 @@
+//! expect: 1282-a-missing-receiver-throws\.tdm:[0-9]+:[0-9]+: Cannot read 'charCodeAt' of undefined
+//
+// A subscript past the end of a string answers `undefined` and its static type
+// is still `string`, so `s[5].charCodeAt(0)` is a call on a value that is not
+// there. It read a `Str` out of that value and faulted -- a signal, not a
+// diagnosis. The dispatcher refuses a receiver that is not a string now, and
+// says which method and where, as the `.length` repair does for a property read.
+//
+// The reader's answer for this program is a thrown TypeError, so the case pins
+// the message and the span rather than a value.
+
+const ascii: string = "abc";
+
+// A present receiver still reads, so the guard is not the whole method.
+assert(ascii.charCodeAt(0) === 97, "a character that is there");
+assert(ascii.charCodeAt(2) === 99, "the last character");
+
+fn read(s: string): number {
+  return s.charCodeAt(0);
+}
+assert(read("z") === 122, "a receiver through a function");
+
+const missing: string = ascii[5];
+assert(missing === undefined, "past the end is undefined");
+
+missing.charCodeAt(0);
