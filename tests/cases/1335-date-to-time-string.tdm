@@ -1,0 +1,42 @@
+// Date#toTimeString is the local wall clock, the UTC offset and the zone's name:
+// "22:30:00 GMT-0400 (EDT)".
+//
+// Two instants six months apart in a zone that observes daylight saving, so a
+// fixed offset cannot pass: July is -0400 and January is -0500, and the hour
+// written is the local one in both. The zone *name* is the one difference from
+// the reference, which spells it out in full ("Eastern Daylight Time"): this
+// runtime has no long-name table, so it answers libc's abbreviation and the case
+// pins that rather than leaving it to be discovered.
+//! env: TZ=America/New_York
+const jul = new Date(1688178600000); // 2023-07-01T02:30:00Z, the evening of the 30th
+assert(jul.toTimeString() === "22:30:00 GMT-0400 (EDT)", "[" + jul.toTimeString() + "]");
+
+const jan = new Date(1704070800000); // 2024-01-01T01:00:00Z
+assert(jan.toTimeString() === "20:00:00 GMT-0500 (EST)", "[" + jan.toTimeString() + "]");
+
+// The date half of the same instant agrees with toDateString, which is the check
+// that both halves read the same broken-down time.
+assert(jul.toDateString() === "Fri Jun 30 2023", "[" + jul.toDateString() + "]");
+assert(jan.toDateString() === "Sun Dec 31 2023");
+
+// A whole-second clock pads to two digits in every field, including midnight --
+// 04:00 UTC on the 1st is 00:00 on the 1st in New York.
+const midnight = new Date(1688184000000);
+assert(midnight.toTimeString() === "00:00:00 GMT-0400 (EDT)", "[" + midnight.toTimeString() + "]");
+const epoch = new Date(0);
+assert(epoch.toTimeString().startsWith("19:00:00 GMT-0500"), "[" + epoch.toTimeString() + "]");
+
+// Reading the string does not disturb the next local read: the offset is
+// computed by reading the fields as UTC, which rewrites libc's cached zone
+// state, so this is pinned rather than assumed.
+assert(jan.getHours() === 20, "hours after a toTimeString: " + String(jan.getHours()));
+
+// An invalid date answers the reference's words.
+assert(new Date(NaN).toTimeString() === "Invalid Date");
+
+// The offset the string carries agrees with getTimezoneOffset, which answers the
+// same number with the opposite sign -- the reference's own inversion.
+const off = jan.getTimezoneOffset();
+assert(off === 300, "getTimezoneOffset in winter: " + String(off));
+assert(jul.getTimezoneOffset() === 240, "and in summer: " + String(jul.getTimezoneOffset()));
+println("date toTimeString ok");

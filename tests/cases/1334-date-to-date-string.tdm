@@ -1,0 +1,33 @@
+// Date#toDateString is the local calendar date, in the reference's own spelling:
+// "Sat Jul 01 2023".
+//
+// The timezone is pinned in the file rather than inherited from the box, and this
+// case reads two instants that fall on a *different* local day from their UTC day
+// -- one backwards across a month boundary and one backwards across a year
+// boundary -- so an implementation that prints the UTC date cannot pass.
+//! env: TZ=Asia/Karachi
+const jul = new Date(1688178600000); // 2023-07-01T02:30:00Z, 07:30 in Karachi
+assert(jul.toDateString() === "Sat Jul 01 2023", "[" + jul.toDateString() + "]");
+
+const jan = new Date(1704070800000); // 2024-01-01T01:00:00Z, 06:00 on the 1st
+assert(jan.toDateString() === "Mon Jan 01 2024", "[" + jan.toDateString() + "]");
+
+// The local date can differ from the UTC date in the other direction too: with a
+// zone east of UTC, a late-evening UTC instant is already the next day here.
+const late = new Date(1700000000000); // 2023-11-14T22:13:20Z
+assert(late.toDateString() === "Wed Nov 15 2023", "[" + late.toDateString() + "]");
+assert(late.toISOString().startsWith("2023-11-14"), "the UTC day is still the 14th");
+
+// The spelling is fixed-width and the same shape at every instant, which is what
+// makes it sortable and comparable as text.
+assert(jul.toDateString().length === "Sat Jul 01 2023".length);
+const epoch = new Date(0);
+assert(epoch.toDateString() === "Thu Jan 01 1970", "[" + epoch.toDateString() + "]");
+
+// An invalid date answers the reference's words for it rather than a made-up one.
+assert(new Date(NaN).toDateString() === "Invalid Date");
+
+// It is a string and reading it does not disturb the instant.
+assert(typeof jul.toDateString() === "string");
+assert(jul.getTime() === 1688178600000);
+println("date toDateString ok");

@@ -3437,6 +3437,28 @@ static Value date_duration_text(double ms) {
     return tandem_str_new(buf, (size_t)n);
 }
 
+// The reference's two local-zone strings, built from the same broken-down time
+// the getters use. toDateString is exact; toTimeString names the zone from
+// libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
+// which this runtime has no table for -- the case pins that difference.
+static const char *const DATE_DAY_NAMES[] = {"Sun", "Mon", "Tue", "Wed", "Thu",
+                                             "Fri", "Sat"};
+static const char *const DATE_MONTH_NAMES[] = {"Jan", "Feb", "Mar", "Apr", "May",
+                                               "Jun", "Jul", "Aug", "Sep", "Oct",
+                                               "Nov", "Dec"};
+
+NATIVE(date_to_date_string) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    if (ms != ms) return tandem_str_new("Invalid Date", 12);
+    struct tm tm = date_tm(ms, false);
+    char buf[64];
+    snprintf(buf, sizeof buf, "%s %s %02d %04d",
+             DATE_DAY_NAMES[tm.tm_wday % 7], DATE_MONTH_NAMES[tm.tm_mon % 12],
+             tm.tm_mday, tm.tm_year + 1900);
+    return tandem_str_new(buf, strlen(buf));
+}
+
 NATIVE(date_duration) {
     (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return date_duration_text(tandem_to_number(a0, "Date.duration", 0, 0));
@@ -3472,6 +3494,9 @@ void tandem_date_init(void) {
                             date_native((void *)date_to_json, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toUTCString",
                             date_native((void *)date_to_utc_string, 0, 0),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "toDateString",
+                            date_native((void *)date_to_date_string, 0, 0),
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "getTimezoneOffset",
                             date_native((void *)date_get_timezone_offset, 0, 0),
