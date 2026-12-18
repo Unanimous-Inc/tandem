@@ -343,6 +343,8 @@
     X(M_PROMISE_WITH_RESOLVERS, 296) \
     X(M_PROMISE_CAP_RESOLVE, 297) \
     X(M_PROMISE_CAP_REJECT, 298) \
+    /* Array.fromAsync: the promise form of Array.from */ \
+    X(M_ARR_FROM_ASYNC, 299) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \

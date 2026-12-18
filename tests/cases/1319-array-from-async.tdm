@@ -1,0 +1,22 @@
+// Array.fromAsync builds the array Array.from would and answers it as a
+// promise, so a caller inside a chain does not have to write the loop out.
+const nums = await Array.fromAsync([1, 2, 3]);
+assert(JSON.stringify(nums) === "[1,2,3]", "copy: " + JSON.stringify(nums));
+
+// The second argument maps each value, and receives the value and its index,
+// exactly as Array.from's does.
+const doubled = await Array.fromAsync([1, 2, 3], (n: number, i: number): number => n * 2 + i);
+assert(JSON.stringify(doubled) === "[2,5,8]", "mapped: " + JSON.stringify(doubled));
+
+// A string contributes its code points, which is what for-of walks.
+const chars = await Array.fromAsync("abc");
+assert(JSON.stringify(chars) === '["a","b","c"]');
+
+// An empty source is an empty array rather than an error.
+assert(JSON.stringify(await Array.fromAsync([])) === "[]");
+
+// The result is an ordinary array: it can be pushed to and joined.
+const out = await Array.fromAsync([3, 1]);
+out.push(2);
+assert(out.join(",") === "3,1,2");
+println("array from async ok");

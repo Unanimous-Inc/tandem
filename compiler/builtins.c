@@ -399,6 +399,7 @@ static const MethodInfo OBJECT_METHODS[] = {
 static const MethodInfo ARRAY_STATIC_METHODS[] = {
     {"isArray", M_ARR_ISARRAY, FAM_HOST, ret_boolean, false},
     {"from", M_ARR_FROM, FAM_HOST, ret_from, false},
+    {"fromAsync", M_ARR_FROM_ASYNC, FAM_HOST, ret_promise_array, false},
     {"of", M_ARR_OF, FAM_HOST, ret_of, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
