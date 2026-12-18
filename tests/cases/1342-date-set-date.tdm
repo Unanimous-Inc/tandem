@@ -1,0 +1,44 @@
+// Date#setDate names the day of the local month.
+//
+// Day 0 is the last day of the previous month and day 32 is the first of the
+// next, which is the roll-over the other setters share: the value is a count of
+// days from the first, not a number the calendar is checked against.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 2023-11-14T22:13:20.750Z, the 15th at 03:13 local
+assert(d.getDate() === 15 && d.getHours() === 3);
+
+assert(d.setDate(20) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-11-19T22:13:20.750Z", "[" + d.toISOString() + "]");
+assert(d.getDate() === 20, "the local day is the one that was set");
+assert(d.getHours() === 3 && d.getMilliseconds() === 750,
+       "the fields the call does not name keep their values");
+
+// Day 0 is the last day of the month before, and day 32 of November is the 2nd
+// of December.
+const e = new Date(1700000000750);
+assert(e.setDate(0) === e.getTime());
+assert(e.toISOString() === "2023-10-30T22:13:20.750Z", "[" + e.toISOString() + "]");
+assert(e.getMonth() === 9 && e.getDate() === 31, "October 31st local");
+
+const f = new Date(1700000000750);
+assert(f.setDate(32) === f.getTime());
+assert(f.getMonth() === 11 && f.getDate() === 2, "December 2nd local");
+
+// A leap day is reachable because the day is applied to the month it lands in:
+// February 2024 has 29 days and February 2023 does not, so day 29 rolls into
+// March there.
+const g = new Date(1706900000750); // 2024-02-02T18:53:20.750Z, the 2nd at 23:53 local
+assert(g.getMonth() === 1);
+g.setDate(29);
+assert(g.getDate() === 29 && g.getMonth() === 1, "February 29th 2024: " + String(g.getDate()));
+const h2023 = new Date(1675300000750); // 2023-02-02T02:26:40.750Z
+h2023.setDate(29);
+assert(h2023.getMonth() === 2 && h2023.getDate() === 1,
+       "day 29 of a 28-day February is March 1st: " + String(h2023.getMonth()) + "/" + String(h2023.getDate()));
+
+// A value that is not a number makes the date invalid.
+const h = new Date(1700000000750);
+h.setDate(NaN);
+assert(h.getTime() !== h.getTime(), "invalid");
+assert(h.toDateString() === "Invalid Date");
+println("date setDate ok");
