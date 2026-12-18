@@ -1,0 +1,8 @@
+// valueOf on a boolean answers the boolean, not its text: toString is the text.
+assert(true.valueOf() === true);
+assert(false.valueOf() === false);
+assert(true.valueOf() !== false);
+assert(!false.valueOf());
+const yes = 1 < 2;
+assert(yes.valueOf() === true);
+println("boolean value of ok");

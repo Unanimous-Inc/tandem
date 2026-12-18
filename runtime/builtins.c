@@ -1635,6 +1635,7 @@ Value tandem_bool_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     if (id == M_BOOL_TOSTRING)
         return self == V_TRUE ? tandem_str_new("true", 4) : tandem_str_new("false", 5);
+    if (id == M_BOOL_VALUEOF) return self;
     tandem_panic("Type error: unknown boolean method", 0, 0);
     return V_UNDEF;
 }
