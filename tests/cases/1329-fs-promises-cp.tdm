@@ -1,0 +1,83 @@
+// fs.promises.cp copies a tree, merging onto a directory that already exists.
+//
+// Copying the same tree twice is the common case, so a destination that is
+// already there is merged rather than refused: node merges, and a refusal would
+// break the second backup. A directory without `recursive` is an error, since
+// nothing would say how deep to go. A copy has no rollback -- it stops at the
+// first entry that fails and keeps what it already wrote, and the rejection
+// names that entry rather than the call.
+const dir = fs.mkdtemp("/tmp/tandem-cp-");
+const src = dir + "/src";
+const dst = dir + "/out";
+fs.mkdir(src);
+fs.mkdir(src + "/sub");
+fs.writeFile(src + "/a.txt", "one");
+fs.writeFile(src + "/sub/b.txt", "two");
+
+// A directory copy needs `recursive`; without it the call rejects, as node's
+// does (node's code for this is ERR_FS_EISDIR, this runtime's is EISDIR).
+let caught = "";
+try {
+  await fs.promises.cp(src, dst);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("EISDIR"), "a directory without recursive: " + caught);
+
+assert((await fs.promises.cp(src, dst, { recursive: true })) === undefined);
+assert(fs.readFile(dst + "/a.txt") === "one");
+assert(fs.readFile(dst + "/sub/b.txt") === "two", "the tree is copied, not just its top");
+
+// The second copy merges onto the first rather than refusing it, and files that
+// changed are overwritten.
+fs.writeFile(src + "/a.txt", "changed");
+assert((await fs.promises.cp(src, dst, { recursive: true })) === undefined);
+assert(fs.readFile(dst + "/a.txt") === "changed", "a second copy merges and overwrites");
+assert(fs.readFile(dst + "/sub/b.txt") === "two");
+
+// A single file copies without `recursive`, and onto an existing file it
+// overwrites -- the same rule the tree copy has.
+const single = dir + "/single.txt";
+assert((await fs.promises.cp(src + "/a.txt", single)) === undefined);
+assert(fs.readFile(single) === "changed");
+assert((await fs.promises.cp(src + "/sub/b.txt", single)) === undefined);
+assert(fs.readFile(single) === "two");
+
+// A source that does not exist rejects with ENOENT.
+caught = "";
+try {
+  await fs.promises.cp(dir + "/missing", dir + "/nowhere", { recursive: true });
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"), "missing source: " + caught);
+
+// A copy onto itself is refused rather than recursing into the tree it is
+// writing: the destination inside the source is the shape that would grow
+// without end.
+caught = "";
+try {
+  await fs.promises.cp(src, src + "/inner", { recursive: true });
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("EINVAL"), "a copy into itself: " + caught);
+
+// A failure part way through names the entry it failed on, not the call, and
+// leaves what it already copied: the tree is only as complete as the walk got.
+const blocked = dir + "/blocked";
+fs.mkdir(blocked);
+fs.writeFile(blocked + "/ok.txt", "fine");
+fs.mkdir(blocked + "/locked");
+fs.chmod(blocked + "/locked", 0);
+caught = "";
+try {
+  await fs.promises.cp(blocked, dir + "/blocked-out", { recursive: true });
+} catch (e) {
+  caught = String(e);
+}
+fs.chmod(blocked + "/locked", 493);
+if (os.getuid() !== 0) {
+  assert(caught.includes("locked"), "the failing entry is named: " + caught);
+}
+println("fs.promises.cp ok");
