@@ -1527,22 +1527,16 @@ static int cmp_str(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
-static bool glob_excluded(Value exclude, const char *candidate) {
-    if (exclude == V_UNDEF) return false;
-    if (is_str(exclude))
-        return glob_match(as_str(exclude)->data, candidate);
-    if (is_arr(exclude)) {
-        double n = tandem_array_length(exclude);
-        for (double i = 0; i < n; i++) {
-            Value v = tandem_array_get(exclude, i);
-            if (is_str(v) && glob_match(as_str(v)->data, candidate)) return true;
-        }
-    }
+// The exclude patterns, as plain C, so the walk can run on the worker pool with
+// a job that carries no Tandem values.
+static bool glob_excluded(StrList *exclude, const char *candidate) {
+    for (size_t i = 0; i < exclude->len; i++)
+        if (glob_match(exclude->items[i], candidate)) return true;
     return false;
 }
 
 static void glob_walk(const char *dir_path, const char *rel, const char *display,
-                      const char *pattern, bool dot, Value exclude,
+                      const char *pattern, bool dot, StrList *exclude,
                       StrList *out, int depth) {
     if (depth > FS_MAX_DEPTH) return;
     DIR *d = opendir(dir_path);
@@ -1573,23 +1567,25 @@ static void glob_walk(const char *dir_path, const char *rel, const char *display
     closedir(d);
 }
 
-static Value glob_value(const char *pattern, Value opts) {
-    const char *cwd = ".";
-    bool dot = false;
-    Value exclude = V_UNDEF;
-    if (is_objmap(opts)) {
-        if (opt_has(opts, "cwd")) cwd = arg_path(opt_get(opts, "cwd"), "fs.glob cwd");
-        dot = opt_bool(opts, "dot", false);
-        if (opt_has(opts, "exclude")) exclude = opt_get(opts, "exclude");
-    }
-
+// The walk itself, with every input as plain C: the synchronous call converts
+// its options into these and the worker job is handed the same things, so the
+// two forms of one name cannot answer differently.
+static void glob_collect(const char *pattern, const char *cwd, bool dot,
+                         StrList *exclude, StrList *out) {
     const char *wild = strpbrk(pattern, "*?[");
     if (!wild) {
+        // A pattern with no wildcard is one path, still relative to `cwd`: the
+        // check used to read it against the process directory and answer
+        // nothing for a cwd that was not ".", which is two answers to one
+        // question between the synchronous and the promise form.
+        char full[FS_PATH_MAX];
+        if (pattern[0] == '/' || !strcmp(cwd, "."))
+            snprintf(full, sizeof full, "%s", pattern);
+        else
+            snprintf(full, sizeof full, "%s/%s", cwd, pattern);
         struct stat st;
-        Value out = tandem_array_new(1);
-        if (lstat(pattern, &st) == 0)
-            tandem_array_push(out, str_value(pattern, strlen(pattern)));
-        return out;
+        if (lstat(full, &st) == 0) strlist_push(out, strdup(pattern));
+        return;
     }
 
     // Start walking at the fixed prefix before the first wildcard.
@@ -1617,8 +1613,32 @@ static Value glob_value(const char *pattern, Value opts) {
         snprintf(display, sizeof display, "%s/", base);
     }
 
+    glob_walk(root, "", display, pattern, dot, exclude, out, 0);
+}
+
+static Value glob_value(const char *pattern, Value opts) {
+    const char *cwd = ".";
+    bool dot = false;
+    Value exclude = V_UNDEF;
+    if (is_objmap(opts)) {
+        if (opt_has(opts, "cwd")) cwd = arg_path(opt_get(opts, "cwd"), "fs.glob cwd");
+        dot = opt_bool(opts, "dot", false);
+        if (opt_has(opts, "exclude")) exclude = opt_get(opts, "exclude");
+    }
+
+    StrList excl = {NULL, 0, 0};
+    if (is_str(exclude)) {
+        strlist_push(&excl, strdup(as_str(exclude)->data));
+    } else if (is_arr(exclude)) {
+        double n = tandem_array_length(exclude);
+        for (double i = 0; i < n; i++) {
+            Value v = tandem_array_get(exclude, i);
+            if (is_str(v)) strlist_push(&excl, strdup(as_str(v)->data));
+        }
+    }
+
     StrList list = {NULL, 0, 0};
-    glob_walk(root, "", display, pattern, dot, exclude, &list, 0);
+    glob_collect(pattern, cwd, dot, &excl, &list);
 
     qsort(list.items, list.len, sizeof *list.items, cmp_str);
     Value out = tandem_array_new(list.len);
@@ -1627,6 +1647,8 @@ static Value glob_value(const char *pattern, Value opts) {
         free(list.items[i]);
     }
     free(list.items);
+    for (size_t i = 0; i < excl.len; i++) free(excl.items[i]);
+    free(excl.items);
     return out;
 }
 
@@ -1723,6 +1745,7 @@ static Value fs_promises_object(void) {
         {"utimes", M_FS_UTIMES_ASYNC},
         {"lutimes", M_FS_LUTIMES_ASYNC},
         {"cp", M_FS_CP_ASYNC},
+        {"glob", M_FS_GLOB_ASYNC},
         {NULL, 0},
     };
     Value o = tandem_objmap_new();
@@ -2167,6 +2190,11 @@ typedef struct {
     int uid;
     int gid;
     struct timespec times[2];
+    // The glob job: the exclude patterns it was given, and the matches it found.
+    char **strs;
+    size_t nstrs;
+    char **names;
+    size_t nnames;
     int max_retries;
     int retry_delay;
     Value promise;
@@ -2188,6 +2216,10 @@ static void fs_job_free(FsJob *j) {
     free(j->path2);
     free(j->data);
     free(j->errwhat);
+    for (size_t i = 0; i < j->nstrs; i++) free(j->strs[i]);
+    free(j->strs);
+    for (size_t i = 0; i < j->nnames; i++) free(j->names[i]);
+    free(j->names);
     free(j->out);
     for (size_t i = 0; i < j->nitems; i++) free(j->items[i].name);
     free(j->items);
@@ -2461,6 +2493,15 @@ static void fs_job_run(void *arg) {
             cp_entry(j->path, j->path2, j->flag, j->force, 0);
             break;
         }
+        case M_FS_GLOB_ASYNC: {
+            StrList excl = {j->strs, j->nstrs, j->nstrs};
+            StrList found = {NULL, 0, 0};
+            glob_collect(j->path, j->path2, j->flag, &excl, &found);
+            qsort(found.items, found.len, sizeof *found.items, cmp_str);
+            j->names = found.items;
+            j->nnames = found.len;
+            break;
+        }
         case M_FS_LINK_ASYNC:
             if (link(j->path, j->path2) != 0) fs_fail("link", j->path2, errno);
             break;
@@ -2509,6 +2550,12 @@ static void fs_job_done(void *arg) {
 
     Value result = V_UNDEF;
     switch (j->op) {
+        case M_FS_GLOB_ASYNC: {
+            result = tandem_array_new(j->nnames);
+            for (size_t i = 0; i < j->nnames; i++)
+                tandem_array_push(result, str_value(j->names[i], strlen(j->names[i])));
+            break;
+        }
         case M_FS_READ_FILE_ASYNC:
             result = str_value(j->out, j->out_len);
             break;
@@ -2893,6 +2940,37 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
             j->flag = opt_bool(opts, "recursive", false);
             j->force = opt_bool(opts, "force", false);
             j->opname = "cp";
+            break;
+        }
+        case M_FS_GLOB_ASYNC: {
+            fs_need(argc, 1, "fs.promises.glob");
+            j->path = dup_path(a0, "fs.promises.glob pattern");
+            Value opts = argc > 1 ? a1 : V_UNDEF;
+            j->path2 = dup_path(is_objmap(opts) && opt_has(opts, "cwd")
+                                    ? opt_get(opts, "cwd")
+                                    : tandem_str_new(".", 1),
+                                "fs.promises.glob cwd");
+            j->flag = opt_bool(opts, "dot", false);
+            if (is_objmap(opts) && opt_has(opts, "exclude")) {
+                Value ex = opt_get(opts, "exclude");
+                size_t cap = 0;
+                if (is_str(ex)) {
+                    j->strs = (char **)calloc(1, sizeof(char *));
+                    cap = 1;
+                    if (j->strs) j->strs[j->nstrs++] = strdup(as_str(ex)->data);
+                } else if (is_arr(ex)) {
+                    double n = tandem_array_length(ex);
+                    cap = (size_t)n;
+                    j->strs = (char **)calloc(cap ? cap : 1, sizeof(char *));
+                    for (double i = 0; j->strs && i < n; i++) {
+                        Value v = tandem_array_get(ex, i);
+                        if (is_str(v))
+                            j->strs[j->nstrs++] = strdup(as_str(v)->data);
+                    }
+                }
+                (void)cap;
+            }
+            j->opname = "glob";
             break;
         }
         case M_FS_RMDIR_ASYNC: {
