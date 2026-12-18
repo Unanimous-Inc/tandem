@@ -1510,6 +1510,10 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                             : tandem_to_number(self, "a number method", 0, 0);
     char buf[512];
     switch (id) {
+        case M_NUM_VALUEOF:
+            // A number is its own primitive form: this is the door a caller
+            // uses when it does not know what kind of value it was handed.
+            return from_double(d);
         case M_NUM_TOFIXED: {
             double digits = argc >= 1 ? arg_number(a0, 0) : 0;
             if (digits < 0) digits = 0;

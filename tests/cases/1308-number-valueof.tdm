@@ -1,0 +1,11 @@
+// valueOf on a number answers the number itself, which is what a caller that
+// receives a value of unknown kind asks for before using it.
+assert((5).valueOf() === 5);
+assert((1.5).valueOf() === 1.5);
+assert((-0).valueOf() === 0);
+assert((1000000000000000000000).valueOf() === 1e21);
+const nan = 0 / 0;
+assert(nan.valueOf() !== nan.valueOf(), "a NaN is not equal to itself");
+const fromExpr = (2 + 3).valueOf();
+assert(fromExpr === 5);
+println("number value of ok");
