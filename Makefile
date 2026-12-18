@@ -25,12 +25,13 @@ RUNTIME_DIR := $(abspath runtime)
 COMPILER_SRCS := $(wildcard compiler/*.c)
 COMPILER_HDRS := $(wildcard compiler/*.h)
 
-# The crash reporter (docs/sentry.md) is on by default: a distribution ships it
-# beside the compiler and a fatal fault is reported unless a person turns it
-# off. `SENTRY=0` removes it entirely -- its program is not built and its one
-# call site in the compiler is not compiled -- so a distribution with no
-# networking stack still builds and works. Switching the flag needs `make
-# clean`: the objects do not know their flags changed.
+# The crash reporter (docs/sentry.md). `SENTRY=1` builds it beside the compiler
+# and compiles its one call site, so reporting is available; nothing is sent
+# until an owner's config file holds `enabled = true` and a `dsn`, and a machine
+# that never opted in starts no process at all. `SENTRY=0` removes it -- its
+# program is not built and its call site is not compiled -- so a distribution
+# with no networking stack still builds and works. Switching the flag needs
+# `make clean`: the objects do not know their flags changed.
 SENTRY ?= 1
 ifeq ($(SENTRY),0)
 COMPILER_SRCS := $(filter-out compiler/sentry.c,$(COMPILER_SRCS))
