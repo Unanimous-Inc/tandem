@@ -1,0 +1,46 @@
+// A closure called by name keeps every argument shape the generic call path
+// gives it.
+//
+// `const f = (x, y = 2) => x + y; f(1)` reaches the runtime through the generic
+// call arm, which fills a missing argument with `undefined` and lets the
+// default decide. A direct call that passed only the arguments written at the
+// site would answer 2 for `f(1)` — the sum of 1 and nothing — and would look
+// right in every case that passes all its arguments. This case is the shape a
+// direct call has to keep answering correctly, and the arithmetic is chosen so
+// that a missing default cannot be mistaken for a present one.
+
+const add = (x: number, y: number = 2): number => x + y;
+assert(add(1) === 3); // the default, not NaN and not 1
+assert(add(1, 10) === 11);
+assert(add(1, undefined) === 3); // an explicit undefined takes the default too
+assert(add(0, 0) === 0); // and a zero argument is not a missing one
+
+// ---- three parameters, and the defaults are not positional accidents ----
+const box = (a: number, b: number = 7, c: number = 100): number => a * 1000 + b * 10 + c;
+assert(box(1) === 1170);
+assert(box(1, 2) === 1120);
+assert(box(1, 2, 3) === 1023); // b is tens, c is ones
+
+// ---- a default that depends on the caller's other argument ----
+const scaled = (x: number, factor: number = 3): number => x * factor;
+assert(scaled(5) === 15);
+assert(scaled(5, 1) === 5);
+
+// ---- a spread call fills the same slots ----
+const two = (a: number, b: number): number => a * 10 + b;
+const args: number[] = [4, 2];
+assert(two(...args) === 42);
+const withDefault = (a: number, b: number = 9): number => a * 10 + b;
+const one: number[] = [7];
+assert(withDefault(...one) === 79);
+
+// ---- a default is evaluated per call, not once at the binding ----
+let calls = 0;
+const counted = (): number => {
+  calls += 1;
+  return 5;
+};
+const withCall = (x: number, y: number = counted()): number => x + y;
+assert(withCall(1) === 6);
+assert(withCall(1) === 6);
+assert(calls === 2);
