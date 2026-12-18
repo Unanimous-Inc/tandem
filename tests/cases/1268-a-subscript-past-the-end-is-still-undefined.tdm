@@ -1,0 +1,27 @@
+//! stdout: ^6,3$
+// The loop runs past the end of both strings, so the guard cannot prove the
+// domain and the body keeps its per-iteration test. Sixteen cells answer six
+// equal pairs: two where both indices are inside the string and the characters
+// match, four where both indices are past it -- and two missing characters
+// compare equal, which is what the subscript answers -- and eight that pair a
+// character with a missing one, which are not equal.
+// The last iteration is the one past the end: `j` reaches the string's length,
+// so the proof `last + offset < length` fails by exactly one and the body keeps
+// its test. Widening that comparison to `<=` is the off-by-one this pins.
+fn lastIsPast(a: string, b: string): number {
+    let hits = 0;
+    for (let j = 0; j <= b.length; j++) {
+        if (a[j] === b[j]) hits++;
+    }
+    return hits;
+}
+fn matches(a: string, b: string, n: number): number {
+    let hits = 0;
+    for (let i = 1; i <= n; i++) {
+        for (let j = 1; j <= n; j++) {
+            if (a[i - 1] === b[j - 1]) hits++;
+        }
+    }
+    return hits;
+}
+println(matches("ab", "ab", 4) + "," + lastIsPast("ab", "ab"));

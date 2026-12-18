@@ -151,6 +151,23 @@ typedef struct {
         char *ascii; // i1
     } strheads[4];
     int nstrheads;
+    // The string subscripts a guard-eligible loop has: the index expression, the
+    // string, and the offset from the loop counter when the index is
+    // `counter + offset`. Filled by hoist_string_headers and spent by
+    // loop_guard, which can then prove the whole loop's domain for a string the
+    // same way it proves it for an array.
+    struct {
+        Node *index;
+        Sym *sym;
+        long off;
+        bool shaped;
+    } strsubs[8];
+    int nstrsubs;
+    // The string subscripts this loop's guard proved in range, so the fast copy
+    // reads the bytes without testing the domain on every iteration. Popped
+    // with the guard, so the slow copy keeps every check.
+    Node *strunchecked[4];
+    int nstrunchecked;
     // Arrays whose every subscript this loop proved in range outside the body,
     // so the body reads them unchecked. See loop_guard.
     Sym *unchecked[4];
@@ -2267,6 +2284,8 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             // list is popped where the loop ends and the lookup can only ever
             // see a header emitted in a block that dominates it.
             int strheads_before = f->nstrheads;
+            int strsubs_before = f->nstrsubs;
+            int strunchecked_before = f->nstrunchecked;
             hoist_string_headers(g, f, st);
             whole_var_push(f, st);
             // One test of the whole loop's range in place of one per element,
@@ -2282,6 +2301,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             }
             emit_for_body(g, f, st, loop_sym, exit);
             f->nunchecked = unchecked_before;
+            f->nstrunchecked = strunchecked_before;
             if (guard) {
                 f->versionDepth--;
                 label_line(f, slow);
@@ -2291,6 +2311,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             f->nheaders = headers_before;
             f->nwholes = wholes_before;
             f->nstrheads = strheads_before;
+            f->nstrsubs = strsubs_before;
             return;
         }
         case N_FOR_OF:
@@ -3803,6 +3824,30 @@ static bool str_head_lookup(FnEmitter *f, Sym *sym, int *at) {
     return false;
 }
 
+// The constant this index adds to the loop's own counter, when the index is
+// exactly `counter`, `counter + k` or `counter - k`. Anything else -- two
+// counters, a product, a call -- is not bounded by the loop's range alone.
+static bool index_offset_from(Node *idx, Sym *counter, long *off) {
+    if (!idx || !counter) return false;
+    if (idx->kind == N_NAME && idx->as.name.sym == counter) {
+        *off = 0;
+        return true;
+    }
+    if (idx->kind == N_BINARY &&
+        (idx->as.binary.op == OP_ADD || idx->as.binary.op == OP_SUB)) {
+        Node *l = idx->as.binary.left;
+        Node *r = idx->as.binary.right;
+        if (l && r && l->kind == N_NAME && l->as.name.sym == counter &&
+            r->kind == N_NUM) {
+            long k = (long)r->as.num.value;
+            if ((double)k != r->as.num.value) return false;
+            *off = idx->as.binary.op == OP_SUB ? -k : k;
+            return true;
+        }
+    }
+    return false;
+}
+
 // What one loop's body hands the hoist: the strings it subscripts, and the
 // symbols it declares. A string declared in the body does not exist in the
 // preheader, so it must not be a candidate -- reading it there would load an
@@ -3810,6 +3855,11 @@ static bool str_head_lookup(FnEmitter *f, Sym *sym, int *at) {
 typedef struct {
     Sym *subs[8];
     int nsubs;
+    // The index expression of every string subscript, so a guard can prove a
+    // domain the body would otherwise test per iteration.
+    Node *idxs[8];
+    Sym *idxsym[8];
+    int nidxs;
     Sym *declared[8];
     int ndeclared;
     bool ok;
@@ -3847,6 +3897,10 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
                         return;
                     }
                     sc->subs[sc->nsubs++] = sym;
+                }
+                if (sc->nidxs < (int)(sizeof sc->idxs / sizeof sc->idxs[0])) {
+                    sc->idxs[sc->nidxs] = n->as.index.index;
+                    sc->idxsym[sc->nidxs++] = sym;
                 }
             }
             collect_str_subscripts(n->as.index.index, sc);
@@ -3967,6 +4021,23 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
         char *ascii = tmp(f);
         emit(f, "%s = icmp ne i32 %s, 0", ascii, bits);
         f->strheads[at].ascii = ascii;
+    }
+    // The shape of each subscript, for the guard: a string read at `i - 1` in a
+    // loop over `i` has a domain the loop's own range can prove, exactly like an
+    // array's. Recorded here because the header above is what the proof needs.
+    Sym *counter = NULL;
+    if (st->as.forLoop.init && st->as.forLoop.init->kind == N_DECL)
+        counter = st->as.forLoop.init->as.decl.sym;
+    for (int i = 0; i < sc.nidxs; i++) {
+        if (f->nstrsubs == (int)(sizeof f->strsubs / sizeof f->strsubs[0])) return;
+        int at = -1;
+        if (!sc.idxsym[i] || !str_head_lookup(f, sc.idxsym[i], &at)) continue;
+        int slot = f->nstrsubs++;
+        f->strsubs[slot].index = sc.idxs[i];
+        f->strsubs[slot].sym = sc.idxsym[i];
+        f->strsubs[slot].off = 0;
+        f->strsubs[slot].shaped = index_offset_from(sc.idxs[i], counter,
+                                                    &f->strsubs[slot].off);
     }
 }
 
@@ -4234,7 +4305,44 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
         if (f->nunchecked < (int)(sizeof f->unchecked / sizeof f->unchecked[0]))
             f->unchecked[f->nunchecked++] = f->headers[i].sym;
     }
+    // The same proof for a string's subscript. A string is immutable, so its
+    // length is the preheader's and the index is the counter plus a constant:
+    // `lo + off >= 0` and `hi + off < len` prove every iteration of the loop
+    // inside it, and the fast copy then reads the byte without testing a domain
+    // that cannot fail. The slow copy keeps every test -- `strunchecked` is
+    // popped before it is emitted.
+    for (int i = 0; i < f->nstrsubs; i++) {
+        if (!f->strsubs[i].shaped) continue;
+        if (lo + f->strsubs[i].off < 0) continue;
+        int at = -1;
+        if (!str_head_lookup(f, f->strsubs[i].sym, &at)) continue;
+        char *need = hi;
+        if (f->strsubs[i].off) {
+            need = tmp(f);
+            emit(f, "%s = fadd double %s, %s", need, hi,
+                 double_lit((double)f->strsubs[i].off));
+        }
+        char *ok = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", ok, need, f->strheads[at].len_d);
+        if (!acc) {
+            acc = ok;
+        } else {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, acc, ok);
+            acc = both;
+        }
+        if (f->nstrunchecked <
+            (int)(sizeof f->strunchecked / sizeof f->strunchecked[0]))
+            f->strunchecked[f->nstrunchecked++] = f->strsubs[i].index;
+    }
     return acc;
+}
+
+// Whether this loop's guard already proved the domain of this string subscript.
+static bool str_index_unchecked(FnEmitter *f, Node *index) {
+    for (int i = f->nstrunchecked - 1; i >= 0; i--)
+        if (f->strunchecked[i] == index) return true;
+    return false;
 }
 
 // Whether this loop's guard already proved every subscript of `sym` in range.
@@ -5577,11 +5685,21 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data[k], str[k],
                  STR_HEADER_BYTES);
         }
+        // The loop's guard may already have proved this subscript's whole
+        // domain for every iteration, in which case the fast copy reads the
+        // byte with no domain test at all. The slow copy is emitted after the
+        // guard's proof is popped, so it always tests.
+        char *in_domain = NULL;
+        Node *idxn = k == 0 ? node_a : node_b;
+        if (idxn && str_index_unchecked(f, idxn)) {
+            ok[nok++] = ascii[k];
+            continue;
+        }
         char *non_negative = tmp(f);
         emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k], double_lit(0));
         char *below = tmp(f);
         emit(f, "%s = fcmp olt double %s, %s", below, idx[k], len_d[k]);
-        char *in_domain = tmp(f);
+        in_domain = tmp(f);
         emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
         char *ok1 = tmp(f);
         emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii[k]);
