@@ -5,3 +5,4 @@ bin/
 benchmarks/results/
 compiler/version.h
 runtime/version.h
+sentry/version.h

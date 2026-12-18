@@ -1080,4 +1080,10 @@ int generate_ir_partitions(Analyzed *a, Buf **outs, int max_parts);
 // Darwin from _NSGetExecutablePath; false when the host will not say.
 bool tandem_exe_path(char *buf, size_t cap);
 
+// Start the crash reporter if the program we just ran died of a faulting
+// signal (compiler/sentry.c, docs/sentry.md). Absent from a SENTRY=0 build.
+#ifdef TANDEM_SENTRY
+void sentry_report_fault(int raw);
+#endif
+
 #endif

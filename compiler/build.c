@@ -73,6 +73,10 @@ static const char *cc_name(void) {
 // Run a program and wait for it. Returns its exit status.
 static int run(char *const argv[]);
 
+// The same, with the child's wait status kept: a fault is only visible in the
+// raw status, and a fault is what the crash reporter reports.
+static int run_status(char *const argv[], int *raw);
+
 // Run a program and wait for it, discarding its output.
 static int run_quiet(char *const argv[]);
 
@@ -199,7 +203,7 @@ static const char *linker_name(void) {
 }
 
 // Run a program and wait for it. Returns its exit status.
-static int run(char *const argv[]) {
+static int run_status(char *const argv[], int *raw) {
     pid_t pid = fork();
     if (pid < 0) fatal_error("cannot fork: %s", strerror(errno));
     if (pid == 0) {
@@ -211,9 +215,12 @@ static int run(char *const argv[]) {
     while (waitpid(pid, &status, 0) < 0) {
         if (errno != EINTR) fatal_error("cannot wait for %s: %s", argv[0], strerror(errno));
     }
+    if (raw) *raw = status;
     if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
+
+static int run(char *const argv[]) { return run_status(argv, NULL); }
 
 static char *read_whole(const char *path, size_t *out_len) {
     FILE *f = fopen(path, "rb");
@@ -747,8 +754,16 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
         if (!child) fatal_error("out of memory");
         child[0] = binary;
         for (int i = 0; i < prog_argc; i++) child[i + 1] = prog_argv[i];
-        status = run(child);
+        int raw = 0;
+        status = run_status(child, &raw);
         free(child);
+#ifdef TANDEM_SENTRY
+        // A signal that killed the program is the runtime's crash, not the
+        // program's: tandem prints a clean error for everything a program does
+        // wrong, so a fault with no message is ours. This starts a reporter
+        // and waits for nothing (compiler/sentry.c).
+        sentry_report_fault(raw);
+#endif
     }
     // Remove the binary and anything it left next to it.
     unlink(binary);
