@@ -4966,6 +4966,21 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
     // flag. That is what keeps `s = s + x` appending in place inside a loop that
     // also asks for `s.length`: a freeze there makes every append grow and copy
     // the whole prefix, which is quadratic and was measured at 62x.
+    // A literal's code-point count is known here, and constant propagation puts
+    // one under the member whenever a module-scope `const` string is folded:
+    // `for (let i = 0; i < s.length; i++)` on such a binding was paying a
+    // `tandem_str_cp_length_at` call per iteration for a number no input can
+    // change -- measured at 41 instructions per character.
+    if (e->as.member.memberKind == MK_LENGTH && e->as.member.lengthOf == 1 &&
+        e->as.member.object && e->as.member.object->kind == N_STR) {
+        const char *lit = e->as.member.object->as.str.value;
+        size_t n = e->as.member.object->as.str.len;
+        double cps = 0;
+        for (size_t i = 0; i < n; i++)
+            if (((unsigned char)lit[i] & 0xC0) != 0x80) cps++;
+        Val v = {double_lit(cps), REP_DOUBLE};
+        return v;
+    }
     bool borrowed_len = e->as.member.memberKind == MK_LENGTH &&
                         e->as.member.lengthOf == 1 && e->as.member.object &&
                         e->as.member.object->kind == N_NAME &&

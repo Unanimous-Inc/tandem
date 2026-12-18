@@ -1,0 +1,45 @@
+// A string literal's `.length` is folded at compile time, and the fold must
+// count code points, not bytes: the runtime counts the bytes that are not UTF-8
+// continuation bytes. "héllo, wörld" is 12 code points in 14 bytes, so a fold
+// that counted bytes would answer 14 here and pass a case written in ASCII.
+//
+// The fold only fires when the member's object reaches irgen as a literal, which
+// is what constant propagation makes of a module-scope `const`. Each literal is
+// therefore also read through a parameter, where the count comes from the
+// runtime, and the two answers must agree -- that comparison is what a fold in
+// either direction would break.
+
+const runtimeCount = (s: string): number => s.length;
+
+const localAlias = (): number => {
+  const local = "héllo, wörld";
+  return local.length;
+};
+
+const moduleScoped = "héllo, wörld";
+
+// ---- the literal itself ----
+assert("héllo, wörld".length === 12); // 14 bytes
+assert("日本語テキスト".length === 7); // 21 bytes
+assert("🙂🙂x".length === 3); // 9 bytes, the first two are 4-byte code points
+assert("\u{1F642}\u{1F642}x".length === 3); // the same pair written as escapes
+assert("\uD83D\uDE42".length === 1); // a surrogate pair written as two escapes
+assert("".length === 0);
+assert("ascii".length === 5); // the shape an ASCII-only case would have caught
+
+// ---- folded against the runtime's own count ----
+assert(runtimeCount("héllo, wörld") === 12);
+assert("héllo, wörld".length === runtimeCount("héllo, wörld"));
+assert("日本語テキスト".length === runtimeCount("日本語テキスト"));
+assert("🙂🙂x".length === runtimeCount("🙂🙂x"));
+
+// ---- and through a module-scope const, which constant propagation inlines ----
+assert(moduleScoped.length === 12);
+assert(moduleScoped.length === runtimeCount(moduleScoped));
+
+assert(localAlias() === runtimeCount(moduleScoped));
+
+// ---- the loop-bound shape the fold was written for ----
+let seen = 0;
+for (let i = 0; i < moduleScoped.length; i++) seen++;
+assert(seen === 12);
