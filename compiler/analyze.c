@@ -3702,7 +3702,8 @@ static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spr
                             int line, int col, const char *label) {
     // An arrow bound to a `const` has no name of its own, and "anonymous
     // function" is a worse answer than the name the caller wrote.
-    if (!label) label = fn_label(fn);
+    bool named = label != NULL;
+    if (!named) label = fn_label(fn);
     FnInfo *info = fn->info;
     if (!info) {
         // Defensive: a call reached a function whose body analysis has not
@@ -3732,7 +3733,8 @@ static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spr
         // the default (or optional handling) takes over at the call.
         Ty *at = args->data[i]->t ? args->data[i]->t : T_unknown;
         if ((p->def || p->optional) && at->k == TY_UNDEFINED) continue;
-        char *what = str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
+        char *what = named ? str_fmt("argument %d of %s", i + 1, label)
+                           : str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
         args->data[i] = check(A, args->data[i], p->ann, what, line, col);
     }
 }
@@ -4129,7 +4131,10 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             analyze_fn(A, fn);
             char *label = sym->kind == SYM_FN ? fn_label(fn) : str_fmt("'%s'", sym->name);
             normalize_named_args(A, args, &fn->params, label, e->line, e->col);
-            check_call_args(A, fn, args, has_spread, e->line, e->col, label);
+            // A declared function already has a name of its own; only a value
+            // the caller name is passed here, so the checks can name it.
+            check_call_args(A, fn, args, has_spread, e->line, e->col,
+                            sym->kind == SYM_FN ? NULL : label);
             // A function that is only ever called directly has every call in
             // view, so the types of its unannotated parameters can be inferred
             // from the arguments. The write is recorded on the parameter's
