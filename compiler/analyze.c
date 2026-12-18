@@ -2054,10 +2054,13 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
     if (fn->info && fn->info->analyzedPass == A->pass) return;
     bool has_rest = false;
     int min_args = 0;
+    int js_length = fn->params.len;
     for (int i = 0; i < fn->params.len; i++) {
         Param *p = fn->params.data[i];
         if (p->rest) has_rest = true;
         else if (!p->optional && !p->def) min_args++;
+        if (js_length == fn->params.len && (p->rest || p->optional || p->def))
+            js_length = i;
     }
     int max_args = has_rest ? INT_MAX : fn->params.len;
 
@@ -2068,6 +2071,7 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
         info->id = 0;
         info->retTy = T_unknown;
         info->minArgs = min_args;
+        info->jsLength = js_length;
         info->maxArgs = max_args;
         info->isMem = has_rest || fn->params.len > 6;
         info->escapes = true;

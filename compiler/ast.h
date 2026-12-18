@@ -395,6 +395,10 @@ typedef struct {
     SymVec captures;
     Ty *retTy;
     int minArgs;
+    // Function#length: parameters before the first default, optional or rest
+    // parameter. minArgs counts every required one, which differs once a
+    // required parameter follows a defaulted one.
+    int jsLength;
     int maxArgs; // INT_MAX when there is a rest parameter
     bool isMem;  // more than six parameters, or a rest parameter
     bool escapes;

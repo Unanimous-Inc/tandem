@@ -3053,6 +3053,30 @@ static bool math_constant(const char *name, double *out) {
     return true;
 }
 
+// Function#length for a callable that carries one: a closure's own count, a
+// bound method's method, and a partial's inner function minus what it bound.
+// A builtin's is not recorded here, and a number guessed for it would be a
+// wrong answer rather than a missing name.
+static bool callable_length(Value fn, double *out) {
+    if (!is_ptr(fn)) return false;
+    Obj *o = (Obj *)to_ptr(fn);
+    if (o->tag == T_FN) {
+        Fn *f = (Fn *)o;
+        if (f->flags & FN_BUILTIN) return false;
+        *out = (double)f->pad;
+        return true;
+    }
+    if (o->tag == T_MBOUND) return callable_length(as_mbound(fn)->fn, out);
+    if (o->tag == T_PARTIAL) {
+        Partial *p = as_partial(fn);
+        if (!callable_length(p->fn, out)) return false;
+        *out -= (double)p->nfixed;
+        if (*out < 0) *out = 0;
+        return true;
+    }
+    return false;
+}
+
 Value tandem_member_get(Value obj, const char *name, int line, int col) {
     if (obj == V_NULL || obj == V_UNDEF) {
         char buf[160];
@@ -3088,6 +3112,12 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
             return from_double(tandem_str_cp_len((Str *)o));
         if (o->tag == T_ARR && strcmp(name, "length") == 0)
             return from_double((double)((Arr *)o)->len);
+        if ((o->tag == T_FN || o->tag == T_MBOUND || o->tag == T_PARTIAL) &&
+            strcmp(name, "length") == 0) {
+            double n;
+            if (callable_length(obj, &n)) return from_double(n);
+            tandem_panic("Type error: a builtin's length is not recorded", line, col);
+        }
         if (o->tag == T_CORO && strcmp(name, "done") == 0)
             return tandem_coro_done(obj) ? V_TRUE : V_FALSE;
         if (o->tag == T_RESULT) {

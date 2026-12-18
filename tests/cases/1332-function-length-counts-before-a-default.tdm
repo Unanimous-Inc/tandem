@@ -1,0 +1,54 @@
+// Function#length is the number of parameters a function declares before its
+// first default or rest parameter -- the count a caller uses to decide how many
+// arguments it must pass.
+//
+// `f.length` used to be `Type error: cannot read property of function`, which is
+// a hole in the most ordinary code there is. The cases below are the shapes the
+// rule actually has: a plain function, one with a default, one with a rest, a
+// required parameter *after* a default (which counts for arity and not for
+// length), and a bound function, whose length drops by one per bound argument
+// and stops at zero.
+const two = (a: number, b: number): number => a + b;
+assert(two.length === 2, "two parameters: " + String(two.length));
+
+const none = (): number => 1;
+assert(none.length === 0);
+
+// A default ends the count: the parameters after it are not required, so
+// `length` stops before the first one.
+const oneDefault = (a: number, b: string = "x"): string => a + b;
+assert(oneDefault.length === 1, "a default stops it: " + String(oneDefault.length));
+
+// A rest parameter is not counted either, and a function taking only a rest
+// parameter has length zero.
+const withRest = (a: number, ...rest: number[]): number => a + rest.length;
+assert(withRest.length === 1, "a rest is not counted: " + String(withRest.length));
+const onlyRest = (...rest: number[]): number => rest.length;
+assert(onlyRest.length === 0);
+
+// The shape that separates `length` from the required-argument count: a
+// required parameter after a defaulted one is still required, and is still not
+// part of `length`.
+const afterDefault = (a: number, b: string = "x", c: boolean): string => a + b;
+assert(afterDefault.length === 1, "past a default: " + String(afterDefault.length));
+
+// A bound function loses one from its length per bound argument, floor at zero.
+const add = (a: number, b: number): number => a + b;
+assert(add.bind(null, 1).length === 1, "one bound argument");
+assert(add.bind(null, 1, 2).length === 0, "two bound arguments");
+assert(add.bind(null, 1, 2, 3).length === 0, "and never below zero");
+
+// A method used as a value reports its own declared parameters, not the
+// receiver it carries.
+class Adder {
+  plus(a: number, b: number): number {
+    return a + b;
+  }
+}
+const boundMethod = new Adder().plus;
+assert(boundMethod.length === 2, "a method value: " + String(boundMethod.length));
+
+// Length is a number, not a string, and it is stable across reads.
+assert(typeof two.length === "number");
+assert(two.length === two.length);
+println("function length ok");
