@@ -180,6 +180,46 @@ first appears in; the release note follows the tag.
   tagged-boolean `select`/`icmp` per test — and belong to unboxing work, not to
   this change.
 
+- **A number written straight into a string** (December 2026). `map-set`'s key
+  build, `"k" + (s % 1000003)`, cost **462.7 instructions a key** with the
+  collector off, and the split, measured by instrumenting `concat_text_number`
+  with a variant per piece on the same million-key loop (three reps at load
+  5.15, the collector on and off), was: **220 the number formatter**, 121 the
+  allocation and the two copies (the copies are 6 of it), 85 the call with its
+  tag tests and the `.length` read, and 37 collection on a transient key.
+  `str_alloc` is not the 15 it had been guessed at, but it is not the largest
+  piece either.
+
+  The formatter was the removable piece, and the reason was visible: the path
+  called `format_double_len`, which tests NaN, zero and two infinities and then
+  calls `floor` and `fabs` twice before reaching a digit, while
+  `tandem_str_from_double` already had the integral test this needs -- a cast
+  and a compare. An integral value below 2^53 now writes the text half, the sign
+  and the digits into the single allocation in one pass; everything else -- a
+  fractional value, NaN, an infinity, 2^53 and above -- falls through to
+  `format_double_len` unchanged, and the ASCII flag and the code-point count come
+  from one helper both paths call, so they cannot drift apart.
+
+  **Measured** with `icount`, three reps at load 2.43/2.43/3.12: the key-build
+  loop 522.39M -> **450.53M, 462.7 -> 390.9 a key (-71.9, -15.5%)**, identical
+  output; the two key loops of `map-set` 2,318.8M -> **2,180.9M (-137.9M,
+  -5.9%)** against C's 1,385.1M, so **1.67x -> 1.57x**. The prototype in the
+  earlier measurement read -97 a key, taken in an instrumented build carrying an
+  env check in both arms; the clean number is the -71.9 above and I have no
+  verified explanation for the difference, so the register keeps the number that
+  was measured on the shipped code.
+
+  Cases **1292** (the fast path's answers across integers, both operand orders,
+  the sign before the first digit, -0, and the 2^53 boundary), **1293** (the
+  values that fall back: fractional, `1e21`, `1e-7`, NaN, both infinities, and
+  2^53), and **1294** (an honest ASCII flag and code-point count, where a
+  non-ASCII prefix in front of a number shows a lie as a wrong `.length`). Each
+  was checked by mutation: an unconditional `STR_ASCII` fails 1294 and dropping
+  the sign fails 1292. The cases build their values through a parameter because
+  `"é" + 12` with both halves literal is folded at compile time -- the first
+  version of 1294 passed against the deliberate `STR_ASCII` lie for exactly that
+  reason.
+
 ## Measured and not shipped
 
 Work that was built, measured, and left out because the number did not earn its
