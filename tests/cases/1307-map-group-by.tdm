@@ -1,0 +1,27 @@
+// Map.groupBy files each value under the callback's own answer: a numeric key
+// stays a number, so 1 and "1" are two groups rather than one. That is the half
+// Object.groupBy cannot offer, because a property key is a string there.
+const byParity = Map.groupBy([1, 2, 3, 4], (n: number): number => n % 2);
+assert(byParity.size === 2);
+const odd: any = byParity.get(1);
+const even: any = byParity.get(0);
+assert(JSON.stringify(odd) === "[1,3]", "odd: " + JSON.stringify(odd));
+assert(JSON.stringify(even) === "[2,4]", "even: " + JSON.stringify(even));
+assert(byParity.get("1") === undefined);
+
+// The callback's second argument is the index, as in the reference.
+const byIndex = Map.groupBy(["a", "b"], (v: string, i: number): number => i);
+assert(JSON.stringify(byIndex.get(0)) === '["a"]');
+assert(JSON.stringify(byIndex.get(1)) === '["b"]');
+
+// A NaN key is one key, because a Map files it with SameValueZero.
+assert(Map.groupBy([1, 2], (n: number): number => 0 / 0).size === 1);
+
+// Groups keep the order their key was first seen in.
+const mixed = Map.groupBy([1, 2, 3], (n: number): string => (n === 1 ? "x" : "y"));
+assert(JSON.stringify(mixed.entries()) === '[["x",[1]],["y",[2,3]]]',
+       "order: " + JSON.stringify(mixed.entries()));
+
+// An empty source is an empty map, not an error.
+assert(Map.groupBy([], (n: number): number => n).size === 0);
+println("map group by ok");
