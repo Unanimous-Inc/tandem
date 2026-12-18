@@ -1,0 +1,36 @@
+// Date#setSeconds names the second of the local time, and optionally the
+// millisecond with it.
+//
+// The value may be out of range and rolls into the next minute, and an absent
+// millisecond argument keeps the fraction the instant already had rather than
+// zeroing it -- the difference a caller notices when a timestamp loses its
+// milliseconds for no reason it asked for.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 22:13:20.750Z, 03:13:20.750 local
+assert(d.getSeconds() === 20 && d.getMilliseconds() === 750);
+
+assert(d.setSeconds(30) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-11-14T22:13:30.750Z", "[" + d.toISOString() + "]");
+assert(d.getMilliseconds() === 750, "an absent millisecond keeps the fraction");
+
+// The second argument names the milliseconds, and a value given there is used
+// instead of the one the instant had.
+assert(d.setSeconds(30, 100) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:13:30.100Z", "[" + d.toISOString() + "]");
+
+// Out of range rolls the minute, and the minute part follows.
+assert(d.setSeconds(90, 0) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:14:30.000Z", "[" + d.toISOString() + "]");
+assert(d.getMinutes() === 14);
+
+// Backwards too: a negative second is the minute before.
+const e = new Date(1700000000750);
+assert(e.setSeconds(-1) === e.getTime());
+assert(e.toISOString() === "2023-11-14T22:12:59.750Z", "[" + e.toISOString() + "]");
+
+// A value that is not a number makes the date invalid rather than leaving it.
+const f = new Date(1700000000750);
+f.setSeconds(NaN);
+assert(f.getTime() !== f.getTime(), "invalid");
+assert(f.toDateString() === "Invalid Date");
+println("date setSeconds ok");
