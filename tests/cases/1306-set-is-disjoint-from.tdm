@@ -1,0 +1,9 @@
+// isDisjointFrom asks whether the two hold no value in common. One shared value
+// answers false, and an empty side shares nothing whatever the other holds.
+const a = new Set([1, 2]);
+assert(a.isDisjointFrom(new Set([3, 4])) === true);
+assert(a.isDisjointFrom(new Set([2, 3])) === false);
+assert(a.isDisjointFrom(new Set()) === true);
+assert(new Set().isDisjointFrom(a) === true);
+assert(new Set([0 / 0]).isDisjointFrom(new Set([0 / 0])) === false);
+println("set is disjoint from ok");
