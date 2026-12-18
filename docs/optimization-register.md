@@ -66,7 +66,7 @@ verified and what happened. "Done" means code + test + docs in this tree.
 Changes that landed with a number behind them, so the register says what each one
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
-- **A truthiness test on an untyped value is decided inline** — 4.11.1.
+- **A truthiness test on an untyped value is decided inline** — 4.12.0.
   `to_cond` sent every condition whose type it did not know — `if
   (map.has(k))`, a flag handed back by a closure — through `tandem_truthy`.
   The immediate kinds are decided by the value's own bits (true is code 1, every
@@ -82,7 +82,7 @@ first appears in; the release note follows the tag.
   *after* the condition is emitted: a truth test splits its block now, and the
   `&&`/`||` phi otherwise names a predecessor that no longer branches, which
   LLVM refuses with `PHI node entries do not match predecessors`. Case 1290.
-- **A native method is called through the inline cache** — 4.11.1. The
+- **A native method is called through the inline cache** — 4.12.0. The
   member-call fast arm required the callee's `flags` to be zero, so a native
   class method — which carries `FN_BUILTIN` — always fell through to
   `tandem_invoke`: six argv stores, an invoke, and three tag tests on every
@@ -99,7 +99,7 @@ first appears in; the release note follows the tag.
   (**-249.0M, -8.8%**, 2.05x of C down to 1.87x). `collection` (four member
   calls in the whole program), `string-parts` and `levenshtein-matrix` 2048 move
   by under 0.001%. Case 1262.
-- **An ASCII character read, written inline** — 4.11.1. `s.charCodeAt(i)`
+- **An ASCII character read, written inline** — 4.12.0. `s.charCodeAt(i)`
   called into the string family and dispatched through its switch. On a string
   whose ASCII flag is set the whole read is a pointer test, a `T_STR` test, the
   ASCII flag, `-1 < i < len` on the doubles and a byte load, with the call kept
@@ -179,7 +179,7 @@ first appears in; the release note follows the tag.
   tagged-boolean `select`/`icmp` per test — and belong to unboxing work, not to
   this change.
 
-- **A number written straight into a string** — 4.11.1 (December 2026). `map-set`'s key
+- **A number written straight into a string** — 4.12.0 (December 2026). `map-set`'s key
   build, `"k" + (s % 1000003)`, cost **462.7 instructions a key** with the
   collector off, and the split, measured by instrumenting `concat_text_number`
   with a variant per piece on the same million-key loop (three reps at load
@@ -220,7 +220,7 @@ first appears in; the release note follows the tag.
   reason.
 
 - **A payload of numbers is not scanned, and the scan marks four words an
-  iteration** — 4.11.1. A tagged double is never a pointer, so an array the
+  iteration** — 4.12.0. A tagged double is never a pointer, so an array the
   compiler proves holds numbers now carries `BLOCK_KIND_NUMBERS` on its data
   block and `drain_marks` skips that payload entirely; every site that can write
   an array payload clears the flag (`runtime/core.c`, `runtime/builtins.c`,
@@ -240,7 +240,7 @@ first appears in; the release note follows the tag.
   16 or 24 bytes past the stride had its last words skipped and the next
   collection freed live rows. The loop is therefore 32 + 16 + 8, and case 1263
   leaves every remainder but zero.
-- **A statement of string reads and comparisons needs no span** — 4.11.1. A
+- **A statement of string reads and comparisons needs no span** — 4.12.0. A
   character read answers `undefined` at or past the end of a string and a
   comparison of two strings is a length and a memcmp, so neither raises and a
   statement built only of them cannot fail without a span of its own. The two
