@@ -1,0 +1,49 @@
+// fs.promises.link gives one file a second name.
+//
+// The two names are one inode, so a write through either is visible through the
+// other -- that is what a hard link is, and it is the claim a caller relies on.
+// The two failures node reports are here as well: a source that does not exist,
+// and a destination that already does.
+const dir = fs.mkdtemp("/tmp/tandem-link-");
+const file = dir + "/a.txt";
+const alias = dir + "/b.txt";
+fs.writeFile(file, "shared");
+
+assert((await fs.promises.link(file, alias)) === undefined);
+assert(fs.readFile(alias) === "shared", "the new name reads the same file");
+
+fs.writeFile(alias, "changed");
+assert(fs.readFile(file) === "changed", "and writes the same file");
+assert(fs.statSync(file).ino === fs.statSync(alias).ino, "one inode, two names");
+
+// A missing source rejects rather than making a link to nothing: unlike
+// symlink, a hard link names an inode, and there is none to name.
+let caught = "";
+try {
+  await fs.promises.link(dir + "/missing.txt", dir + "/c.txt");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"), "missing source: " + caught);
+
+// A destination that already exists is refused, and the file it names is left
+// alone.
+caught = "";
+try {
+  await fs.promises.link(file, alias);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("EEXIST"), "existing destination: " + caught);
+assert(fs.readFile(alias) === "changed");
+
+// A wrong argument type rejects out of the call rather than throwing before it
+// returns a promise: the caller writes one shape, `.catch` or `await`.
+caught = "";
+try {
+  await fs.promises.link(12, dir + "/d.txt");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.length > 0, "a number is not a path: " + caught);
+println("fs.promises.link ok");
