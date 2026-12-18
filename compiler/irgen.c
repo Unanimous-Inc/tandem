@@ -1177,6 +1177,16 @@ static Val make_closure(IRGen *g, FnEmitter *f, FnNode *fn) {
     emit(f,
          "%s = call i64 @tandem_closure_new(ptr @t_fn_%d, i32 %d, i32 %d, i32 %d, i32 %d, i32 %u)",
          v, info->id, fn->params.len, flags, info->captures.len, min, max);
+    // Function#length, which the runtime cannot derive from the argument
+    // checks: a required parameter after a defaulted one counts for arity and
+    // not for length.
+    {
+        char *lp = tmp(f);
+        emit(f, "%s = inttoptr i64 %s to ptr", lp, ptr_of(f, v));
+        char *ls = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", ls, lp, OFF_FN_LENGTH);
+        emit(f, "store i32 %d, ptr %s, align 4", info->jsLength, ls);
+    }
     if (info->captures.len) {
         char *obj = tmp(f);
         emit(f, "%s = inttoptr i64 %s to ptr", obj, ptr_of(f, v));

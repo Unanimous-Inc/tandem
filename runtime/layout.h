@@ -43,6 +43,10 @@
 
 // ---- other objects --------------------------------------------------------
 #define OFF_CELL_VALUE 8
+// The reference's Function#length: the count of a function's parameters before
+// its first default or rest parameter. The compiler computes it and stores it
+// here, because the runtime cannot recover it from the argument checks.
+#define OFF_FN_LENGTH 36
 #define OFF_FN_CELLS 40
 #define OFF_INST_KLASS 8
 #define OFF_INST_FIELDS 16
