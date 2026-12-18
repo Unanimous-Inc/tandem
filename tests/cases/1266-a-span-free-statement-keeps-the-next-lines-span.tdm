@@ -1,0 +1,24 @@
+//! expect: 1266-a-span-free-statement-keeps-the-next-lines-span\.tdm:24:[0-9]+: Range error: array index 3 is out of bounds for an array of length 3
+// A statement whose only runtime work is a character read or a comparison of
+// two characters cannot raise, so the compiler stops writing the statement's
+// span before it. Two things have to stay true for that elision to be sound.
+//
+// The read has to keep answering instead of raising: a subscript past the end
+// is `undefined`, and two missing characters compare equal, which is exactly
+// why the statement it sits in needs no span of its own.
+//
+// And the statement that follows still writes its own span: the array read
+// below is on line 24 and has to report that line, not the last one that
+// recorded a span.
+const text = "abc";
+const other = "abd";
+const ca = text[0];
+const past = text[9];
+const same = text[1] === other[1];
+const pastSame = text[9] === other[9];
+const held = text[1];
+const fromHeld = held === other[1];
+println(ca + "|" + (past === undefined) + "|" + same + "|" + pastSame + "|" + fromHeld);
+const nums = [1, 2, 3];
+let i = 3;
+println(nums[i]);

@@ -2623,7 +2623,9 @@ static bool expr_cannot_panic(Node *e) {
         case N_INDEX: {
             if (e->as.index.optional || !e->as.index.object->t) return false;
             TyKind k = e->as.index.object->t->k;
-            if (k != TY_ARRAY && k != TY_TUPLE) return false;
+            // A character read answers `undefined` at or past the end and
+            // never raises, so it has no span of its own to record.
+            if (k != TY_ARRAY && k != TY_TUPLE && k != TY_STRING) return false;
             if (!is_num_node(e->as.index.index)) return false;
             return expr_cannot_panic(e->as.index.object) &&
                    expr_cannot_panic(e->as.index.index);
@@ -2638,7 +2640,14 @@ static bool expr_cannot_panic(Node *e) {
                 bool both_bool = cmp && op != OP_LT && op != OP_GT && op != OP_LE &&
                                  op != OP_GE && is_bool_node(e->as.binary.left) &&
                                  is_bool_node(e->as.binary.right);
-                if (!both_bool) return false;
+                // Two strings compare by length and memcmp, or -- when both are
+                // subscripts -- by two byte loads: neither raises.
+                Ty *lt = e->as.binary.left->t;
+                Ty *rt = e->as.binary.right->t;
+                bool both_str = (op == OP_EQ || op == OP_NE || op == OP_SEQ ||
+                                 op == OP_SNE) &&
+                                lt && rt && lt->k == TY_STRING && rt->k == TY_STRING;
+                if (!both_bool && !both_str) return false;
             }
             return expr_cannot_panic(e->as.binary.left) &&
                    expr_cannot_panic(e->as.binary.right);
