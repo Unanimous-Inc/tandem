@@ -1,0 +1,25 @@
+// JSON.stringify(value, fn) calls the function for each member and writes what
+// it answers: a member answered undefined is dropped, and one answered with
+// another value is written as that value. Before this the argument was taken
+// and ignored, so the document came back unfiltered.
+const drop = (k: string, v: any): any => (k === "drop" ? undefined : v);
+assert(JSON.stringify({ n: 1, drop: 2 }, drop) === '{"n":1}',
+       "dropped member: " + JSON.stringify({ n: 1, drop: 2 }, drop));
+
+const rename = (k: string, v: any): any => (k === "n" ? 7 : v);
+assert(JSON.stringify({ n: 1 }, rename) === '{"n":7}');
+
+// The callback sees the root first, with an empty key: a replacer may replace
+// the whole document.
+const wrap = (k: string, v: any): any => (k === "" ? v : v);
+assert(JSON.stringify({ a: 1 }, wrap) === '{"a":1}');
+
+// Array members are visited by index and a dropped one is a hole, written null.
+const byIndex = (k: string, v: any): any => (k === "1" ? undefined : v);
+assert(JSON.stringify([1, 2], byIndex) === "[1,null]",
+       "array member: " + JSON.stringify([1, 2], byIndex));
+
+// A null second argument is no replacer, which is how a caller asks for a
+// spacer without one.
+assert(JSON.stringify({ a: 1 }, null, 2) === `{\n  "a": 1\n}`, "a null replacer still spaces");
+println("json stringify replacer ok");
