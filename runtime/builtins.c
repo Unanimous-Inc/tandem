@@ -3210,6 +3210,29 @@ NATIVE(date_to_json) {
     return date_iso(ms);
 }
 
+// The reference's toUTCString: the RFC 7231 form, in UTC whatever the process
+// zone is, and the words "Invalid Date" for a value that holds no instant. The
+// day and month names are written out here rather than through strftime, which
+// would answer in whatever locale the process happens to carry.
+NATIVE(date_to_utc_string) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    if (ms != ms) return tandem_str_new("Invalid Date", 12);
+    time_t sec = (time_t)date_floor_sec(ms);
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    gmtime_r(&sec, &tm);
+    static const char *const DAYS[] = {"Sun", "Mon", "Tue", "Wed",
+                                       "Thu", "Fri", "Sat"};
+    static const char *const MONTHS[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    char buf[40];
+    snprintf(buf, sizeof buf, "%s, %02d %s %04d %02d:%02d:%02d GMT",
+             DAYS[tm.tm_wday % 7], tm.tm_mday, MONTHS[tm.tm_mon % 12],
+             tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return tandem_str_new(buf, strlen(buf));
+}
+
 NATIVE(date_now) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return from_double(date_now_ms());
@@ -3446,6 +3469,9 @@ void tandem_date_init(void) {
                             date_native((void *)date_value_of, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toJSON",
                             date_native((void *)date_to_json, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "toUTCString",
+                            date_native((void *)date_to_utc_string, 0, 0),
+                            METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "getTimezoneOffset",
                             date_native((void *)date_get_timezone_offset, 0, 0),
                             METHOD_INSTANCE);
