@@ -159,10 +159,11 @@ typedef struct {
     // prove the loop's array stores do not alias a constant address.
     struct {
         Node *lit;
-        char *ptr;   // ptr to the Str
-        char *len_d; // double
-        char *data;  // ptr to the first byte
-        char *ascii; // i1
+        char *ptr;     // ptr to the Str
+        char *len_d;   // double
+        char *data;    // ptr to the first byte
+        char *ascii;   // i1
+        long known;    // its code-point length, when the bytes say so; -1 otherwise
     } strlits[4];
     int nstrlits;
     // The string subscripts a guard-eligible loop has: the index expression, the
@@ -4105,6 +4106,16 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
         if (f->nstrlits == (int)(sizeof f->strlits / sizeof f->strlits[0])) return;
         int slot = f->nstrlits++;
         f->strlits[slot].lit = sc.lits[i];
+        // An ASCII literal's byte count is its code-point count, so its length is
+        // a constant of the program and the domain test can be folded against it.
+        f->strlits[slot].known = -1;
+        if (sc.lits[i]->as.str.value) {
+            long n = (long)sc.lits[i]->as.str.len;
+            bool ascii = true;
+            for (long b = 0; b < n; b++)
+                if ((unsigned char)sc.lits[i]->as.str.value[b] >= 0x80) ascii = false;
+            if (ascii) f->strlits[slot].known = n;
+        }
         Val value = emit_expr(g, f, sc.lits[i]);
         char *ptr = as_ptr(f, box(f, value));
         f->strlits[slot].ptr = ptr;
@@ -4132,13 +4143,14 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
 
 // The hoisted header of a string literal, when the loop subscripts this one.
 static bool str_lit_lookup(FnEmitter *f, Node *lit, char **len_d, char **data,
-                           char **ascii) {
+                           char **ascii, long *known) {
     if (!lit) return false;
     for (int i = f->nstrlits - 1; i >= 0; i--) {
         if (f->strlits[i].lit != lit) continue;
         *len_d = f->strlits[i].len_d;
         *data = f->strlits[i].data;
         *ascii = f->strlits[i].ascii;
+        if (known) *known = f->strlits[i].known;
         return true;
     }
     return false;
@@ -5760,6 +5772,10 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     syms[0] = sym_a;
     syms[1] = sym_b;
     Node *objs[2] = {obj_a, obj_b};
+    // The code-point length of a side that is an ASCII literal, or -1 when it is
+    // not known: a constant here lets the range test fold away instead of
+    // comparing against a length loaded from the string.
+    long known_len[2] = {-1, -1};
     for (int k = 0; k < 2; k++) {
         int at = -1;
         bool hoisted = syms[k] && str_head_lookup(f, syms[k], &at);
@@ -5768,7 +5784,8 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
             len_d[k] = f->strheads[at].len_d;
             data[k] = f->strheads[at].data;
             ascii[k] = f->strheads[at].ascii;
-        } else if (str_lit_lookup(f, objs[k], &len_d[k], &data[k], &ascii[k])) {
+        } else if (str_lit_lookup(f, objs[k], &len_d[k], &data[k], &ascii[k],
+                                  &known_len[k])) {
             // A literal's header, loaded once in the preheader: a literal cannot
             // be rebound, so there is nothing to prove and nothing to guard.
         } else {
@@ -5804,8 +5821,9 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         }
         char *non_negative = tmp(f);
         emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k], double_lit(0));
+        char *bound = known_len[k] >= 0 ? double_lit((double)known_len[k]) : len_d[k];
         char *below = tmp(f);
-        emit(f, "%s = fcmp olt double %s, %s", below, idx[k], len_d[k]);
+        emit(f, "%s = fcmp olt double %s, %s", below, idx[k], bound);
         in_domain = tmp(f);
         emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
         char *ok1 = tmp(f);
