@@ -287,6 +287,18 @@ static void settle(Promise *p, int state, Value value) {
                     cont_finally(k, state, value);
                     break;
                 }
+                // An adoption installs a pass-through continuation: when the
+                // inner promise settles, the outer one settles the same way and
+                // there is no callback to call. The absent function used to
+                // reach tandem_call, which answered `undefined is not a
+                // function` for a promise that was still pending.
+                if (k->fn == V_UNDEF) {
+                    if (state == 2)
+                        tandem_promise_reject(promise_value(k->next), value);
+                    else
+                        tandem_promise_resolve(promise_value(k->next), value);
+                    break;
+                }
                 if (state == 2 && !k->is_catch) {
                     tandem_promise_reject(promise_value(k->next), value);
                 } else {
