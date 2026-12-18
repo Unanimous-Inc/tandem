@@ -140,6 +140,29 @@ instructions and not time; one process at a time, no suite or build alongside it
 0.75x: the best is `bintree` at depth 14 x2 with 0.99x, and the only rows under
 1.0x are both bintree sizes.
 
+### `string-parts` at current main: 7.53x, not 21.83x
+
+One row above is out of date by a factor of three. The table was taken at
+`141aecc`; the same program at `496c2ec` costs **47,087,863 instructions against
+C's 6,251,170 — 7.53x** — measured with `icount`, three reps agreeing to 0.01%, load
+5.1 to 6.5. Most of the difference is one change: the character read in the row's
+hash loop is inline now (`irgen: an ASCII charCodeAt is a tag test, a bounds test
+and a byte load`, 8881d12), so the loop carries no call — its IR holds `ccafast36`
+and no `tandem_str_method`.
+
+Two things belong beside that number. **Part of the ratio is the benchmark's
+shape and not the language's**: C writes 200,000 four-byte pieces into one
+preallocated buffer, while the Tandem program keeps 200,000 separate strings and
+joins them, so the same row asks two programs for different work. And **the row is
+not a string-building row**: the pushes and the join are 18.7% of it (11.0
+instructions a piece and 8.25 a byte), and 79.9% is the final hash loop over
+800,000 characters at 47.0 instructions each — of which 22.25 is the read and the
+multiply-accumulate and 23.8 is the `% 4294967296` and the double handling around
+it.
+
+The other twenty-one rows were not re-measured for this line: a full pass is its
+own unit, once the numeric lane's work lands.
+
 Two things this pass says that the wall-clock table cannot. **The three landings
 since the previous instruction pass are invisible in these rows**: measured at
 `40a0212` and again here, every one of the twenty-two moved by less than 0.6% —
