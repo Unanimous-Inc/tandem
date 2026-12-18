@@ -1,0 +1,20 @@
+// JSON.stringify(value, keys) keeps the members the list names, in the list's
+// order, at every depth. Before this the argument was accepted and dropped, so
+// a caller asking for a subset received the whole document: the wrong document
+// rather than a missing name.
+assert(JSON.stringify({ a: 1, b: 2 }, ["a"]) === '{"a":1}');
+assert(JSON.stringify({ a: 1, b: 2 }, ["b", "a"]) === '{"b":2,"a":1}',
+       "list order: " + JSON.stringify({ a: 1, b: 2 }, ["b", "a"]));
+assert(JSON.stringify({ a: 1, b: 2 }, ["a", "a"]) === '{"a":1}', "a repeated key is one key");
+assert(JSON.stringify({ a: 1, b: 2 }, ["a", "b", "a"]) === '{"a":1,"b":2}');
+assert(JSON.stringify({ a: 1 }, []) === "{}");
+assert(JSON.stringify({ a: 1, b: { c: 3, d: 4 } }, ["a", "b"]) === '{"a":1,"b":{}}',
+       "the list applies inside: " + JSON.stringify({ a: 1, b: { c: 3, d: 4 } }, ["a", "b"]));
+assert(JSON.stringify({ x: { y: 1, z: 2 } }, ["x", "z"]) === '{"x":{"z":2}}');
+// Arrays are not filtered and the root is not filtered: the list names object
+// members only.
+assert(JSON.stringify({ a: [1, 2] }, ["a"]) === '{"a":[1,2]}');
+assert(JSON.stringify([1, 2], ["0"]) === "[1,2]");
+// A key the value does not have contributes nothing.
+assert(JSON.stringify({ a: 1 }, ["zz"]) === "{}");
+println("json stringify key list ok");
