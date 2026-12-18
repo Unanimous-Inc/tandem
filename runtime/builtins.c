@@ -4065,7 +4065,13 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_MATH_CEIL: return from_double(ceil(tandem_to_number(a0, "Math.ceil", 0, 0)));
         case M_MATH_ROUND: {
             double d = tandem_to_number(a0, "Math.round", 0, 0);
-            double r = floor(d + 0.5);
+            // `floor(d + 0.5)` is not the reference's rule: the addition itself
+            // rounds, so the double just below a half -- 0.49999999999999994 --
+            // sums to exactly 1.0 and came out as 1 where the reference answers
+            // 0. Rounding the distance from the floor instead never forms that
+            // sum: floor is exact, and the comparison happens on `d - floor`.
+            double base = floor(d);
+            double r = base + ((d - base) >= 0.5 ? 1.0 : 0.0);
             // Every negative value from -0.5 up answers a negative zero in the
             // reference, and floor(d + 0.5) is +0 there: the sign is lost with
             // the fraction. It is only visible through 1/x, which is why a
