@@ -2150,6 +2150,11 @@ typedef struct {
     off_t length;
     bool flag; // recursive / withFileTypes
     bool force;
+    // The owner job and the times job: plain C, because a job carries no Tandem
+    // values across to the worker thread.
+    int uid;
+    int gid;
+    struct timespec times[2];
     int max_retries;
     int retry_delay;
     Value promise;
@@ -2423,6 +2428,29 @@ static void fs_job_run(void *arg) {
             break;
         case M_FS_COPY_FILE_ASYNC:
             copy_file_value(j->path, j->path2, j->flags);
+            break;
+        case M_FS_LINK_ASYNC:
+            if (link(j->path, j->path2) != 0) fs_fail("link", j->path2, errno);
+            break;
+        case M_FS_SYMLINK_ASYNC:
+            // The target is a string, not something to open: a link to a path
+            // that does not exist is a link, and checking it here would refuse
+            // the shape `symlink` exists for.
+            if (symlink(j->path, j->path2) != 0) fs_fail("symlink", j->path2, errno);
+            break;
+        case M_FS_CHOWN_ASYNC:
+        case M_FS_LCHOWN_ASYNC: {
+            int rc = j->op == M_FS_CHOWN_ASYNC
+                         ? chown(j->path, (uid_t)j->uid, (gid_t)j->gid)
+                         : lchown(j->path, (uid_t)j->uid, (gid_t)j->gid);
+            if (rc != 0) fs_fail("chown", j->path, errno);
+            break;
+        }
+        case M_FS_UTIMES_ASYNC:
+        case M_FS_LUTIMES_ASYNC:
+            if (utimensat(AT_FDCWD, j->path, j->times,
+                          j->op == M_FS_UTIMES_ASYNC ? 0 : AT_SYMLINK_NOFOLLOW) != 0)
+                fs_fail("utimes", j->path, errno);
             break;
         default:
             fs_fail("fs", "unknown async operation", EINVAL);
@@ -3567,6 +3595,8 @@ Value tandem_fs_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
     if (id >= M_FS_ASYNC_MIN && id <= M_FS_ASYNC_MAX)
         return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
     if (id == M_FS_RMDIR_ASYNC)
+        return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
+    if (id >= M_FS_JOB_MIN && id <= M_FS_JOB_MAX)
         return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);
 
     // The host-method boundary is also the exception boundary: errors raised

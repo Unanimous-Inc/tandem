@@ -345,6 +345,21 @@
     X(M_PROMISE_CAP_REJECT, 298) \
     /* Array.fromAsync: the promise form of Array.from */ \
     X(M_ARR_FROM_ASYNC, 299) \
+    /* fs.promises for the nine names the async block had no room for. They */ \
+    /* sit in their own block at 2000 because 164..254 and 281..284 are full */ \
+    /* and 291 is taken, and because a range test is one line in four routing */ \
+    /* lists rather than nine. */ \
+    X(M_FS_JOB_MIN, 2000) \
+    X(M_FS_LINK_ASYNC, 2000) \
+    X(M_FS_SYMLINK_ASYNC, 2001) \
+    X(M_FS_CHOWN_ASYNC, 2002) \
+    X(M_FS_LCHOWN_ASYNC, 2003) \
+    X(M_FS_UTIMES_ASYNC, 2004) \
+    X(M_FS_LUTIMES_ASYNC, 2005) \
+    X(M_FS_CP_ASYNC, 2006) \
+    X(M_FS_GLOB_ASYNC, 2007) \
+    X(M_FS_OPENDIR_ASYNC, 2008) \
+    X(M_FS_JOB_MAX, 2008) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
