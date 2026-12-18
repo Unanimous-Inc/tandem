@@ -1267,3 +1267,9 @@ terms.
 ## Licence
 
 MIT. See [`LICENSE`](LICENSE).
+
+## Supporters
+
+<a href="https://sentry.io"><img src="docs/assets/sentry-wordmark-light.png" width="200" alt="Sentry"></a>
+
+Sentry supports Tandem with error and performance monitoring.
