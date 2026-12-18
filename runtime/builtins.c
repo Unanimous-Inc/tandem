@@ -3459,6 +3459,37 @@ NATIVE(date_to_date_string) {
     return tandem_str_new(buf, strlen(buf));
 }
 
+NATIVE(date_to_time_string) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    if (ms != ms) return tandem_str_new("Invalid Date", 12);
+    struct tm tm = date_tm(ms, false);
+    // The offset is the local time minus the same fields read as UTC, which is
+    // the arithmetic the getters already do so this does not depend on a
+    // platform extension.
+    time_t sec = (time_t)date_floor_sec(ms);
+    struct tm local;
+    memset(&local, 0, sizeof local);
+    localtime_r(&sec, &local);
+    // East of UTC is positive: the local fields read as UTC are the real
+    // instant plus the offset. (getTimezoneOffset answers the negation of this,
+    // which is the reference's own inversion.)
+    // The zone name is read before the offset is computed: timegm rewrites the
+    // tz state glibc keeps for the current thread, which leaves a later
+    // strftime answering "GMT" for a zone that is not GMT at all.
+    char zone_buf[32];
+    zone_buf[0] = 0;
+    strftime(zone_buf, sizeof zone_buf, "%Z", &local);
+    const char *zone = zone_buf[0] ? zone_buf : "UTC";
+    long off_min = (long)((double)(timegm(&local) - sec) / 60.0);
+    long hh = labs(off_min) / 60;
+    long mm = labs(off_min) % 60;
+    char buf[64];
+    snprintf(buf, sizeof buf, "%02d:%02d:%02d GMT%c%02ld%02ld (%s)", tm.tm_hour,
+             tm.tm_min, tm.tm_sec, off_min < 0 ? '-' : '+', hh, mm, zone);
+    return tandem_str_new(buf, strlen(buf));
+}
+
 NATIVE(date_duration) {
     (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return date_duration_text(tandem_to_number(a0, "Date.duration", 0, 0));
@@ -3497,6 +3528,9 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toDateString",
                             date_native((void *)date_to_date_string, 0, 0),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "toTimeString",
+                            date_native((void *)date_to_time_string, 0, 0),
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "getTimezoneOffset",
                             date_native((void *)date_get_timezone_offset, 0, 0),
