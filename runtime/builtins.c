@@ -2293,6 +2293,12 @@ static bool json_omitted(Value v) {
     return tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_CLASS;
 }
 
+static bool json_callable(Value v) {
+    if (!is_ptr(v)) return false;
+    uint32_t tag = ((Obj *)to_ptr(v))->tag;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
+}
+
 static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
                        int indent, int depth) {
     if (is_num(v)) {
@@ -2367,6 +2373,22 @@ static void json_write(Value v, char **out, size_t *len, size_t *cap, bool *ok,
         if (!first) json_break(out, len, cap, indent, depth);
         json_buf(out, len, cap, "}", 1);
         return;
+    }
+    // A value that names its own JSON form is asked for it, as the
+    // reference asks toJSON: a Date answers its ISO text rather than the
+    // fields of the object it is. The depth guard stops a toJSON that
+    // answers the value it was given from looping.
+    if (o->tag == T_INST && depth < 64) {
+        Value hook = tandem_member_get_optional(v, "toJSON", 0, 0);
+        if (json_callable(hook)) {
+            Value text = tandem_call(hook, 0, NULL, 0, 0);
+            if (tandem_exception_flag) {
+                *ok = false;
+                return;
+            }
+            json_write(text, out, len, cap, ok, indent, depth + 1);
+            return;
+        }
     }
     if (o->tag == T_INST) {
         Inst *inst = (Inst *)o;
@@ -3006,6 +3028,15 @@ NATIVE(date_value_of) {
     return from_double(date_ms(self));
 }
 
+NATIVE(date_to_json) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    // The reference answers null for a date with no instant, and its ISO text
+    // otherwise; toISOString would throw instead, which is why they differ.
+    if (ms != ms) return V_NULL;
+    return date_iso(ms);
+}
+
 NATIVE(date_now) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return from_double(date_now_ms());
@@ -3240,6 +3271,8 @@ void tandem_date_init(void) {
                             date_native((void *)date_get_time, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "valueOf",
                             date_native((void *)date_value_of, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "toJSON",
+                            date_native((void *)date_to_json, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "getTimezoneOffset",
                             date_native((void *)date_get_timezone_offset, 0, 0),
                             METHOD_INSTANCE);
