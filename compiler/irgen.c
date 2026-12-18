@@ -151,6 +151,20 @@ typedef struct {
         char *ascii; // i1
     } strheads[4];
     int nstrheads;
+    // The same for a string *literal* the loop subscripts. A literal has no
+    // binding to prove anything about: the bytes are the program's own, so the
+    // header is the preheader's by construction. Without this the cell loads the
+    // length, the flag and the data address on every iteration, because the
+    // loads go through an `inttoptr` of a masked value and the optimiser cannot
+    // prove the loop's array stores do not alias a constant address.
+    struct {
+        Node *lit;
+        char *ptr;   // ptr to the Str
+        char *len_d; // double
+        char *data;  // ptr to the first byte
+        char *ascii; // i1
+    } strlits[4];
+    int nstrlits;
     // The string subscripts a guard-eligible loop has: the index expression, the
     // string, and the offset from the loop counter when the index is
     // `counter + offset`. Filled by hoist_string_headers and spent by
@@ -2285,6 +2299,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             // see a header emitted in a block that dominates it.
             int strheads_before = f->nstrheads;
             int strsubs_before = f->nstrsubs;
+            int strlits_before = f->nstrlits;
             int strunchecked_before = f->nstrunchecked;
             hoist_string_headers(g, f, st);
             whole_var_push(f, st);
@@ -2312,6 +2327,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             f->nwholes = wholes_before;
             f->nstrheads = strheads_before;
             f->nstrsubs = strsubs_before;
+            f->nstrlits = strlits_before;
             return;
         }
         case N_FOR_OF:
@@ -3880,6 +3896,9 @@ typedef struct {
     Node *idxs[8];
     Sym *idxsym[8];
     int nidxs;
+    // String literals the body subscripts: no binding, so nothing to prove.
+    Node *lits[4];
+    int nlits;
     Sym *declared[8];
     int ndeclared;
     bool ok;
@@ -3909,6 +3928,13 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
             return;
         case N_INDEX: {
             Node *obj = n->as.index.object;
+            if (is_string_index(n) && obj && obj->kind == N_STR &&
+                sc->nlits < (int)(sizeof sc->lits / sizeof sc->lits[0])) {
+                int seen = 0;
+                for (int i = 0; i < sc->nlits; i++)
+                    if (sc->lits[i] == obj) seen = 1;
+                if (!seen) sc->lits[sc->nlits++] = obj;
+            }
             if (is_string_index(n) && obj && obj->kind == N_NAME && obj->as.name.sym) {
                 Sym *sym = obj->as.name.sym;
                 if (!strs_has(sc->subs, sc->nsubs, sym)) {
@@ -3988,7 +4014,14 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
 // body, the update and the condition alike, or a declaration inside the body,
 // which the scan above refuses because the symbol does not exist yet here.
 static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
-    if (!f->fn || body_defines_a_closure(f->fn->body)) return;
+    // A closure in the body is what the scan cannot see through, so that is what
+    // is refused -- not module scope. A loop at the top of a file is emitted into
+    // the module's initialiser, which has no FnNode of its own, and it is the
+    // shape most programs actually write: a `const text = "..."` at the top of
+    // the file, read in a loop.
+    if (f->fn ? body_defines_a_closure(f->fn->body)
+              : body_defines_a_closure(st->as.forLoop.body))
+        return;
     Node *body = st->as.forLoop.body;
     if (!body) return;
     if (f->nstrheads == (int)(sizeof f->strheads / sizeof f->strheads[0])) return;
@@ -4000,7 +4033,14 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
     Node *cond = st->as.forLoop.cond;
     for (int i = 0; i < sc.nsubs; i++) {
         Sym *sym = sc.subs[i];
-        if (sym->needsGlobal || sym->captured) continue;
+        // A module-level binding is read through its namespace object, so its
+        // value is not the loop's to trust -- unless the binding cannot change:
+        // a `const` that nothing in the program assigns. Then the string, and
+        // its header with it, is the same object on every iteration, exactly as
+        // a parameter's is. A `let` is refused however it is used, because a
+        // write from anywhere would leave the loop reading a stale length.
+        if (sym->needsGlobal && !(sym->isConst && !sym->mutable_)) continue;
+        if (sym->captured) continue;
         if (strs_has(sc.declared, sc.ndeclared, sym)) continue;
         if (f->nstrheads == (int)(sizeof f->strheads / sizeof f->strheads[0])) return;
         unsigned flags = 0;
@@ -4059,6 +4099,49 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
         f->strsubs[slot].shaped = index_offset_from(sc.idxs[i], counter,
                                                     &f->strsubs[slot].off);
     }
+    // A literal cannot be rebound and its bytes are the program's, so its header
+    // needs no proof at all -- only somewhere to live that the loop cannot see.
+    for (int i = 0; i < sc.nlits; i++) {
+        if (f->nstrlits == (int)(sizeof f->strlits / sizeof f->strlits[0])) return;
+        int slot = f->nstrlits++;
+        f->strlits[slot].lit = sc.lits[i];
+        Val value = emit_expr(g, f, sc.lits[i]);
+        char *ptr = as_ptr(f, box(f, value));
+        f->strlits[slot].ptr = ptr;
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, ptr, OFF_STR_LEN);
+        char *len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        char *len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        f->strlits[slot].len_d = len_d;
+        char *data = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data, ptr, STR_HEADER_BYTES);
+        f->strlits[slot].data = data;
+        char *cap_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, ptr, OFF_STR_CAP);
+        char *cap = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
+        char *bits = tmp(f);
+        emit(f, "%s = and i32 %s, %u", bits, cap, (unsigned)STR_ASCII);
+        char *ascii = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", ascii, bits);
+        f->strlits[slot].ascii = ascii;
+    }
+}
+
+// The hoisted header of a string literal, when the loop subscripts this one.
+static bool str_lit_lookup(FnEmitter *f, Node *lit, char **len_d, char **data,
+                           char **ascii) {
+    if (!lit) return false;
+    for (int i = f->nstrlits - 1; i >= 0; i--) {
+        if (f->strlits[i].lit != lit) continue;
+        *len_d = f->strlits[i].len_d;
+        *data = f->strlits[i].data;
+        *ascii = f->strlits[i].ascii;
+        return true;
+    }
+    return false;
 }
 
 // Whether the loop this access is inside proved it in range before the loop
@@ -5645,7 +5728,7 @@ static char *emit_mod(IRGen *g, FnEmitter *f, char *a, char *b, char **def_label
 // array headers, which is what keeps this out of C's league otherwise.
 static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b,
                               char *bi, Sym *sym_a, Sym *sym_b, Node *node_a,
-                              Node *node_b) {
+                              Node *node_b, Node *obj_a, Node *obj_b) {
     char *sa = as_ptr(f, a);
     char *sb = as_ptr(f, b);
     // The code point index has to be an integer inside the string, and both
@@ -5676,6 +5759,7 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     str[1] = sb;
     syms[0] = sym_a;
     syms[1] = sym_b;
+    Node *objs[2] = {obj_a, obj_b};
     for (int k = 0; k < 2; k++) {
         int at = -1;
         bool hoisted = syms[k] && str_head_lookup(f, syms[k], &at);
@@ -5684,6 +5768,9 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
             len_d[k] = f->strheads[at].len_d;
             data[k] = f->strheads[at].data;
             ascii[k] = f->strheads[at].ascii;
+        } else if (str_lit_lookup(f, objs[k], &len_d[k], &data[k], &ascii[k])) {
+            // A literal's header, loaded once in the preheader: a literal cannot
+            // be rebound, so there is nothing to prove and nothing to guard.
         } else {
             char *len_slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, str[k],
@@ -5828,7 +5915,8 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
                       : NULL;
         // The *index* expressions, which is what the whole test asks about.
         char *eq = emit_str_char_eq(g, f, a, ai, b, bi, la, rb,
-                                    left->as.index.index, right->as.index.index);
+                                    left->as.index.index, right->as.index.index,
+                                    left->as.index.object, right->as.index.object);
         bool neg = op == OP_NE || op == OP_SNE;
         char *out = tmp(f);
         emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, eq,
