@@ -120,11 +120,62 @@ jobs:
           fi
           echo "no release ${TAG} yet"
 
-  gate:
-    name: Gate
+  # The gate is the whole of `make test`, split into the pieces ci.yml already
+  # runs as siblings -- the case files sharded four ways by ci.yml's own modulo
+  # rule, then tooling, negative, differential, the collector and the stack
+  # guard. As one serial job the wall clock was their sum, and at v4.12.0
+  # (9beaf7a) that sum outgrew the 30-minute ceiling: run 50356094310 was
+  # cancelled with 620/620 case files passed at 27m23s and the tooling group
+  # still running, so the clock, not a test, ended the gate. v4.11.0's gate had
+  # already measured 26m20s on this runner class, which is why the ceiling is
+  # not the thing that gets raised here.
+  #
+  # Every cost quoted below is from main's own run 50354242729 at 9beaf7a --
+  # the same tree this tag carries -- measured job start to job end on
+  # ubuntu-latest: cases shards 4m22s / 7m16s / 4m44s / 5m24s, tooling 2m42s,
+  # negative 2m36s, differential 4m38s, gc + guard 17s together. Each ceiling is
+  # at least double what that member measured, so a growing suite hits a timeout
+  # that is still a hang detector rather than a second deadline it cannot meet.
+  # The members carry their own names; the check everything waits on is still
+  # `Gate`, and the job below it is the only one that name belongs to.
+  gate-suite:
+    name: Gate (${{ matrix.suite }})
     needs: preflight
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.ceiling }}
+    strategy:
+      # One shard's failure must not cancel its siblings: the log that names the
+      # red quarter is the point of numbering them.
+      fail-fast: false
+      matrix:
+        include:
+          - suite: cases 1/4
+            shard: 1
+            ceiling: 20
+          - suite: cases 2/4
+            shard: 2
+            ceiling: 20
+          - suite: cases 3/4
+            shard: 3
+            ceiling: 20
+          - suite: cases 4/4
+            shard: 4
+            ceiling: 20
+          - suite: tooling
+            target: test-tools
+            ceiling: 12
+          - suite: negative
+            target: test-negative
+            ceiling: 12
+          - suite: differential
+            target: test-differential
+            ceiling: 15
+          - suite: gc
+            target: test-gc
+            ceiling: 10
+          - suite: guard
+            target: test-guard
+            ceiling: 10
     steps:
       - name: Checkout (actions/checkout v7.0.1)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,11 +183,67 @@ jobs:
           ref: refs/tags/${{ needs.preflight.outputs.tag }}
           persist-credentials: false
 
+      # No object cache: a release gate compiles the tagged tree from nothing,
+      # which costs 5 s on this runner and is the one build that must not be
+      # served from another commit's cache.
       - name: Build the compiler
         run: make -j"$(nproc)"
 
-      - name: Test suite
-        run: make test
+      # ci.yml's shard rule, unchanged: the i%4-th file of the sorted case list.
+      # A member here therefore runs the same quarter of `tests/cases` as the CI
+      # job with the same number, so a green `cases (2/4)` on main is evidence
+      # about this job and not about a sibling.
+      - name: Cases (this shard)
+        if: matrix.shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mapfile -t all < <(printf '%s\n' tests/cases/*.tdm)
+          mine=()
+          for i in "${!all[@]}"; do
+            if (( i % 4 == SHARD - 1 )); then
+              mine+=("${all[$i]}")
+            fi
+          done
+          if [ "${#mine[@]}" -eq 0 ]; then
+            echo "shard $SHARD/4 selected no case file out of ${#all[@]} matched" >&2
+            exit 1
+          fi
+          printf 'shard %s/4: %d of %d case files\n' "$SHARD" "${#mine[@]}" "${#all[@]}"
+          ./tests/run.sh "${mine[@]}"
+
+      # The rest of `make test`, which is what the serial gate ran after the
+      # case suite: tooling (fmt, lint, check, repl, pkg and the host-ids
+      # checks), the negative programs, the differential programs, the
+      # collector's pointer test and the stack-overflow guard.
+      - name: The rest of make test
+        if: matrix.target
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make "$TARGET"
+
+  # The check branch protection looks for and `Publish` waits on, kept under its
+  # old job id and its old name now that the suite behind it is a matrix. It is
+  # a pure fan-in: it runs no test itself, it is red exactly when a dependency
+  # is not green -- the verdict is read from `needs`, never from a job it could
+  # disagree with -- and `!cancelled()` so a superseded run skips rather than
+  # fails.
+  gate:
+    name: Gate
+    needs: gate-suite
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard and suite passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$RESULTS"
+          printf '%s' "$RESULTS" | jq -e 'all(.[]; .result == "success")' >/dev/null
 
   linux:
     name: Linux x86_64
@@ -406,7 +513,7 @@ jobs:
             echo ""
             echo "---"
             echo ""
-            echo "Measured from \`${TAG}\` ($(git rev-parse --short HEAD)): **${cases} case programs** in \`tests/cases\`, **${differential} differential programs** in \`tests/differential\`. The case suite is what the gate job above ran before any artifact was built."
+            echo "Measured from \`${TAG}\` ($(git rev-parse --short HEAD)): **${cases} case programs** in \`tests/cases\`, **${differential} differential programs** in \`tests/differential\`. The case suite is what the gate jobs above ran before any artifact was built."
             echo ""
             echo "## The files"
             echo ""
