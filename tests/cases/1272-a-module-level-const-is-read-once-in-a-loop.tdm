@@ -1,0 +1,13 @@
+//! stdout: ^18$
+// The shape a person writes: two strings declared at the top of the file and
+// compared character by character in a loop. The strings are constants, so the
+// compiler folds them into literals at the use, and the loop loads the header of
+// each once rather than on every iteration. The answer has to be the same either
+// way: eighteen of the twenty characters match.
+const A = "the quick brown fox";
+const B = "the quick brown fix";
+let hits = 0;
+for (let j = 1; j <= B.length; j++) {
+  if (A[j - 1] === B[j - 1]) hits++;
+}
+println(hits);

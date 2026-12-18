@@ -1,0 +1,13 @@
+//! stdout: ^1$
+// `s` is reassigned inside the loop, so its bytes are different on the second
+// iteration and the subscript must read the string of that moment. A header
+// hoisted out of the loop would keep reading the first string and answer two
+// matches instead of one.
+let s = "abc";
+const t = "abc";
+let same = 0;
+for (let j = 0; j < 3; j++) {
+  if (s[j] === t[j]) same++;
+  s = "xyz";
+}
+println(same);

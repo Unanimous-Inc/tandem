@@ -1,0 +1,14 @@
+//! stdout: ^2,8$
+// A literal subscripted a fixed number of times is still a byte read: two
+// non-ASCII characters compare equal because the whole code point is compared,
+// and eight subscripts of a three-character literal all answer, whether they are
+// inside it or past the end, where a missing character equals only a missing one.
+let nonAscii = 0;
+for (let j = 0; j < 2; j++) {
+  if ("héllo"[j] === "héllo"[j]) nonAscii++;
+}
+let past = 0;
+for (let j = 0; j < 8; j++) {
+  if ("abc"[j] === "abc"[j]) past++;
+}
+println(nonAscii + "," + past);
