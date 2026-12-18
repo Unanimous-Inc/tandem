@@ -3469,6 +3469,28 @@ NATIVE(date_set_milliseconds) {
     return date_store(self, whole + trunc(v));
 }
 
+// The hour field, then optionally the minute, second and millisecond. The hours
+// are local, so a daylight change in the zone shows up in the fields around the
+// value rather than in the value itself.
+NATIVE(date_set_hours) {
+    (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setHours", 0, 0);
+    double min_arg = argc > 1 ? tandem_to_number(a1, "Date.setHours", 0, 0) : 0.0;
+    double sec_arg = argc > 2 ? tandem_to_number(a2, "Date.setHours", 0, 0) : 0.0;
+    double ms_arg = argc > 3 ? tandem_to_number(a3, "Date.setHours", 0, 0) : 0.0;
+    if (cur != cur || v != v || min_arg != min_arg || sec_arg != sec_arg ||
+        ms_arg != ms_arg)
+        return date_store(self, NAN);
+    double frac = argc > 3 ? trunc(ms_arg) : (double)date_fraction(cur);
+    double whole = cur - (double)date_fraction(cur);
+    struct tm tm = date_tm(whole, false);
+    tm.tm_hour = (int)trunc(v);
+    if (argc > 1) tm.tm_min = (int)trunc(min_arg);
+    if (argc > 2) tm.tm_sec = (int)trunc(sec_arg);
+    return date_store(self, date_from_tm(&tm, false) + frac);
+}
+
 // The minute field, then optionally the second and the millisecond. Absent
 // arguments keep the values the instant already has.
 NATIVE(date_set_minutes) {
@@ -3594,6 +3616,8 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     // toGMTString is the reference's deprecated spelling of toUTCString: the
     // same value, kept because code in the wild still calls it.
+    tandem_class_add_method(tandem_Date_class, "setHours",
+                            date_native((void *)date_set_hours, 1, 4), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setMinutes",
                             date_native((void *)date_set_minutes, 1, 3), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setSeconds",
