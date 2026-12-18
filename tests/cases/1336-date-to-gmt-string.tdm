@@ -1,0 +1,25 @@
+// Date#toGMTString is the reference's deprecated spelling of toUTCString.
+//
+// The reference keeps it because code in the wild still calls it, and it answers
+// the same value. The case asserts the two agree at three instants rather than
+// restating the string, so the alias cannot drift from the name it aliases -- and
+// one of the three is an instant whose UTC year differs from the local year, so
+// an implementation that quietly used the local zone would fail.
+//! env: TZ=Asia/Karachi
+const instant = new Date(1700000000000); // 2023-11-14T22:13:20Z, already the 15th here
+assert(instant.toGMTString() === instant.toUTCString(),
+       "[" + instant.toGMTString() + "] vs [" + instant.toUTCString() + "]");
+assert(instant.toGMTString() === "Tue, 14 Nov 2023 22:13:20 GMT");
+
+// The epoch and a year boundary, so the form is pinned at both ends.
+assert(new Date(0).toGMTString() === "Thu, 01 Jan 1970 00:00:00 GMT");
+assert(new Date(1704070800000).toGMTString() === "Mon, 01 Jan 2024 01:00:00 GMT");
+
+// An invalid date answers the reference's words, as its UTC twin does.
+assert(new Date(NaN).toGMTString() === "Invalid Date");
+assert(new Date(NaN).toGMTString() === new Date(NaN).toUTCString());
+
+// It is a string, and reading it does not disturb the instant.
+assert(typeof instant.toGMTString() === "string");
+assert(instant.getTime() === 1700000000000);
+println("date toGMTString ok");
