@@ -3469,6 +3469,22 @@ NATIVE(date_set_milliseconds) {
     return date_store(self, whole + trunc(v));
 }
 
+// The second field, with an optional millisecond argument -- and a millisecond
+// argument that is absent keeps the fraction the instant already had.
+NATIVE(date_set_seconds) {
+    (void)a2; (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setSeconds", 0, 0);
+    bool has_ms = argc > 1;
+    double ms_arg = has_ms ? tandem_to_number(a1, "Date.setSeconds", 0, 0) : 0.0;
+    if (cur != cur || v != v || ms_arg != ms_arg) return date_store(self, NAN);
+    double frac = has_ms ? trunc(ms_arg) : (double)date_fraction(cur);
+    double whole = cur - (double)date_fraction(cur);
+    struct tm tm = date_tm(whole, false);
+    tm.tm_sec = (int)trunc(v);
+    return date_store(self, date_from_tm(&tm, false) + frac);
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3560,6 +3576,8 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     // toGMTString is the reference's deprecated spelling of toUTCString: the
     // same value, kept because code in the wild still calls it.
+    tandem_class_add_method(tandem_Date_class, "setSeconds",
+                            date_native((void *)date_set_seconds, 1, 2), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setMilliseconds",
                             date_native((void *)date_set_milliseconds, 1, 1),
                             METHOD_INSTANCE);
