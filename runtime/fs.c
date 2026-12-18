@@ -96,6 +96,10 @@ static jmp_buf *fs_jmp;
 static __thread bool fs_worker_mode;
 static __thread jmp_buf fs_worker_jmp;
 static __thread int fs_worker_err;
+// The operation and path a worker failed on, so a promise can name the entry
+// that failed rather than only the call it came from: a recursive copy fails
+// deep in a tree, and "cp 'tree/a/b/c.txt'" is the only useful answer.
+static __thread char fs_worker_what[FS_PATH_MAX + 96];
 
 static void fs_clear_guards(void) {
     while (fs_dir_guards) {
@@ -197,6 +201,7 @@ static void fs_fail(const char *op, const char *what, int err) {
     if (fs_worker_mode) {
         fs_clear_guards();
         fs_worker_err = err;
+        snprintf(fs_worker_what, sizeof fs_worker_what, "%s '%s'", op, what);
         longjmp(fs_worker_jmp, 1);
     }
     char buf[FS_PATH_MAX + 256];
@@ -1717,6 +1722,7 @@ static Value fs_promises_object(void) {
         {"lchown", M_FS_LCHOWN_ASYNC},
         {"utimes", M_FS_UTIMES_ASYNC},
         {"lutimes", M_FS_LUTIMES_ASYNC},
+        {"cp", M_FS_CP_ASYNC},
         {NULL, 0},
     };
     Value o = tandem_objmap_new();
@@ -2166,6 +2172,7 @@ typedef struct {
     Value promise;
 
     int err;
+    char *errwhat;
     ssize_t n;
     struct stat st;
     struct statfs sfs;
@@ -2180,6 +2187,7 @@ static void fs_job_free(FsJob *j) {
     free(j->path);
     free(j->path2);
     free(j->data);
+    free(j->errwhat);
     free(j->out);
     for (size_t i = 0; i < j->nitems; i++) free(j->items[i].name);
     free(j->items);
@@ -2205,9 +2213,11 @@ static void fs_job_add_item(FsJob *j, char *name, mode_t mode) {
 static void fs_job_run(void *arg) {
     FsJob *j = (FsJob *)arg;
     fs_worker_mode = true;
+    fs_worker_what[0] = 0;
     if (setjmp(fs_worker_jmp) != 0) {
         fs_worker_mode = false;
         j->err = fs_worker_err;
+        if (fs_worker_what[0]) j->errwhat = strdup(fs_worker_what);
         return;
     }
 
@@ -2435,6 +2445,22 @@ static void fs_job_run(void *arg) {
         case M_FS_COPY_FILE_ASYNC:
             copy_file_value(j->path, j->path2, j->flags);
             break;
+        case M_FS_CP_ASYNC: {
+            // The same walk the synchronous form uses: it stops at the first
+            // entry that fails and keeps what it already copied, which is what
+            // node does and the reason a copy has no rollback.
+            struct stat sst;
+            if (lstat(j->path, &sst) == 0 && S_ISDIR(sst.st_mode)) {
+                char *rs = realpath(j->path, NULL);
+                char *rd = canonical_or_parent(j->path2);
+                bool inside = rs && rd && path_under(rd, rs);
+                free(rs);
+                free(rd);
+                if (inside) fs_fail("cp", j->path2, EINVAL);
+            }
+            cp_entry(j->path, j->path2, j->flag, j->force, 0);
+            break;
+        }
         case M_FS_LINK_ASYNC:
             if (link(j->path, j->path2) != 0) fs_fail("link", j->path2, errno);
             break;
@@ -2469,9 +2495,13 @@ static void fs_job_done(void *arg) {
     FsJob *j = (FsJob *)arg;
     if (j->err) {
         char buf[FS_PATH_MAX + 256];
-        snprintf(buf, sizeof buf, "Error: %s: %s, %s '%s'", errno_code(j->err),
-                 strerror(j->err), j->opname,
-                 j->path ? j->path : "descriptor");
+        if (j->errwhat)
+            snprintf(buf, sizeof buf, "Error: %s: %s, %s", errno_code(j->err),
+                     strerror(j->err), j->errwhat);
+        else
+            snprintf(buf, sizeof buf, "Error: %s: %s, %s '%s'", errno_code(j->err),
+                     strerror(j->err), j->opname,
+                     j->path ? j->path : "descriptor");
         tandem_promise_reject(j->promise, tandem_str_new(buf, strlen(buf)));
         fs_job_free(j);
         return;
@@ -2855,6 +2885,16 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
             j->times[1] = ts_of(a2, "fs.promises.utimes mtime");
             j->opname = "utimes";
             break;
+        case M_FS_CP_ASYNC: {
+            fs_need(argc, 2, "fs.promises.cp");
+            j->path = dup_path(a0, "fs.promises.cp src");
+            j->path2 = dup_path(a1, "fs.promises.cp dest");
+            Value opts = argc > 2 ? a2 : V_UNDEF;
+            j->flag = opt_bool(opts, "recursive", false);
+            j->force = opt_bool(opts, "force", false);
+            j->opname = "cp";
+            break;
+        }
         case M_FS_RMDIR_ASYNC: {
             fs_need(argc, 1, "fs.promises.rmdir");
             j->path = dup_path(a0, "fs.promises.rmdir path");
