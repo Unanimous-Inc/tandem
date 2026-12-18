@@ -165,6 +165,29 @@ Work that was built, measured, and left out because the number did not earn its
 place. Each entry keeps the numbers so the next attempt does not have to
 rediscover them.
 
+- **A power-of-two modulo as a mask** (December 2026). `x % 2^k` where `x` is
+  proven integral and non-negative is `and x, 2^k - 1`, and the division it
+  replaces is the most expensive single operation in the `string-parts` hash loop.
+  Built as a mutation of `emit_mod` and measured with `icount`, three reps, load
+  5.39, on that row at `496c2ec`: replacing the `srem` with an `and` while keeping
+  the whole-number guard 47,087,863 -> 43,887,752 (**-4.0 per character**); adding
+  the sign proof the semantics require -- a negative dividend must keep the
+  modulo, and `-0 % k` is `-0` and not `0` -- puts it at 47,887,597, which is
+  **worse than doing nothing**. The division costs 4.0 instructions per character
+  here and proving the sign costs 4.0, so the rewrite pays nothing on the row that
+  motivated it. The 23.8 per character that a modulo seemed to cost is almost all
+  the guard machinery around it (range and whole-number tests, four bitcasts, two
+  conversions), and a mask cannot remove any of that because integrality still has
+  to be proven. **Not shipped.**
+
+- **Open question: a literal string's characters cost more than a built one's.**
+  A hash loop over a 40,000-character literal reads 87.0 instructions per
+  character; the same loop over an 800,000-character string built by `join` reads
+  47.0. The literal carries `STR_ASCII` and both take the inline read, so the
+  difference is not the fast path choosing differently. Not explained, and
+  recorded here so the next pass starts from the number rather than from the
+  assumption that a literal is the cheap case.
+
 - **A length fact for arrays a counting loop fills** (B.7, December 2026). The
   fact: `let prev = []; for (let j = 0; j <= n; j++) prev.push(...)` leaves
   exactly `n + 1` slots, so a later `for (let j = 1; j <= n; j++)` has its
