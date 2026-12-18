@@ -1,0 +1,23 @@
+// JSON.parse(text, reviver) walks the parsed value and answers what to keep:
+// a member the reviver answers undefined for is dropped, and one it answers
+// another value for is that value. The reviver runs bottom-up, so a member is
+// visited before the object holding it.
+const keep = JSON.parse('{"a":1,"b":2}', (k: string, v: any): any => (k === "b" ? undefined : v));
+assert(JSON.stringify(keep) === '{"a":1}', "dropped member: " + JSON.stringify(keep));
+
+const doubled = JSON.parse('{"a":1,"b":[1,2]}', (k: string, v: any): any => (k === "a" ? 10 : v));
+assert(JSON.stringify(doubled) === '{"a":10,"b":[1,2]}');
+
+// The root is visited last, with an empty key, so a reviver can replace the
+// whole document.
+let lastKey = "unset";
+const root = JSON.parse("[1]", (k: string, v: any): any => {
+  lastKey = k;
+  return v;
+});
+assert(lastKey === "", "root key: " + lastKey);
+
+// A reviver that answers every value as it is changes nothing.
+const same = JSON.parse('{"a":[1,{"b":2}]}', (k: string, v: any): any => v);
+assert(JSON.stringify(same) === '{"a":[1,{"b":2}]}');
+println("json parse reviver ok");
