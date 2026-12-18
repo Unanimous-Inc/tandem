@@ -1,0 +1,12 @@
+//! stdout: ^4 97,256,1046,26085$
+// The interned table covers U+0080..U+07FF. Everything above it -- a three-byte
+// Latin letter at U+0100, a Cyrillic capital at U+0416, a CJK character at
+// U+65E5 -- still comes back as the character it is, with its own code point,
+// and the string still counts them one apiece. A table that answered `undefined`
+// past its range would break every language nobody measured.
+const S = "aĀЖ日";
+let cps = "";
+for (let j = 0; j < S.length; j++) {
+  cps = cps + S[j].charCodeAt(0) + (j < S.length - 1 ? "," : "");
+}
+println(S.length + " " + cps);

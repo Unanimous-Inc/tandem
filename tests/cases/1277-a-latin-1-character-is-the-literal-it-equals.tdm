@@ -1,0 +1,10 @@
+//! stdout: ^4 true true true true true 1$
+// A two-byte character in the Latin-1 supplement is interned, so the read and
+// the literal are the same object and compare equal the way ASCII characters do:
+// both directions, all four of them, and a read past the end is still undefined.
+// `length` on one of them is one code point, not two bytes.
+const L = "éàüÖ";
+println(
+  L.length + " " + (L[0] === "é") + " " + (L[1] === "à") + " " + (L[2] === "ü") +
+  " " + (L[3] === "Ö") + " " + (L[9] === undefined) + " " + L[0].length
+);
