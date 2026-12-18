@@ -4127,6 +4127,21 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return tandem_promise_resolved(a0);
         case M_PROMISE_REJECT:
             return tandem_promise_rejected(a0);
+        case M_PROMISE_TRY: {
+            // Promise.try(fn, ...args) calls the function and answers a promise:
+            // a synchronous throw becomes a rejection instead of escaping the
+            // call, and a promise the function answers is adopted.
+            Value rest[5] = {a1, a2, a3, a4, a5};
+            int n = argc > 1 ? argc - 1 : 0;
+            if (n > 5) n = 5;
+            Value got = tandem_call(a0, n, rest, 0, 0);
+            if (tandem_exception_flag) {
+                Value err = tandem_exception_value;
+                tandem_exception_flag = 0;
+                return tandem_promise_rejected(err);
+            }
+            return tandem_promise_resolved(got);
+        }
 
         // base64
         case M_BASE64_ENCODE:

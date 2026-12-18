@@ -415,6 +415,7 @@ static const MethodInfo PROMISE_METHODS[] = {
     {"allSettled", M_PROMISE_ALL_SETTLED, FAM_HOST, ret_promise_array, false},
     {"race", M_PROMISE_RACE, FAM_HOST, ret_promise_unknown, false},
     {"any", M_PROMISE_ANY, FAM_HOST, ret_promise_unknown, false},
+    {"try", M_PROMISE_TRY, FAM_HOST, ret_promise_unknown, false},
     {"resolve", M_PROMISE_RESOLVE, FAM_HOST, ret_promise_unknown, false},
     {"reject", M_PROMISE_REJECT, FAM_HOST, ret_promise_unknown, false},
     {NULL, 0, FAM_HOST, NULL, false},

@@ -338,6 +338,11 @@
     /* valueOf on the two primitives that lacked one, past those blocks */ \
     X(M_NUM_VALUEOF, 293) \
     X(M_BOOL_VALUEOF, 294) \
+    /* Promise.try and Promise.withResolvers, with the two settlors */ \
+    X(M_PROMISE_TRY, 295) \
+    X(M_PROMISE_WITH_RESOLVERS, 296) \
+    X(M_PROMISE_CAP_RESOLVE, 297) \
+    X(M_PROMISE_CAP_REJECT, 298) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
