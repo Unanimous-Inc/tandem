@@ -2239,9 +2239,18 @@ typedef struct {
     Value val;
 } JsonMember;
 
-// The two other callers of json_write -- the object printer and a log line
-// ask for no replacer at all.
+// The spacer a stringify call was given: the text one nesting level indents by,
+// or an empty one for the compact form. The reference takes ten characters of a
+// string spacer at most and ignores anything that is not a number or a string.
+typedef struct {
+    const char *unit;
+    size_t len;
+} JsonSpacer;
+
+// The two other callers of json_write -- the object printer and a log line --
+// ask for no replacer and no spacer.
 static const JsonReplacer JSON_NO_REPLACER = {V_UNDEF, V_UNDEF};
+static const JsonSpacer JSON_NO_SPACER = {"", 0};
 
 // The replacer applied to one member: a function is called with the member's
 // key -- the empty string at the root -- and its value, and answers what to
@@ -2317,9 +2326,8 @@ static uint32_t json_instance_members(Inst *inst, Class *c, const JsonReplacer *
     return count;
 }
 
-static void json_write(Value v, const JsonReplacer *rep, char **out,
-                       size_t *len, size_t *cap, bool *ok, int indent,
-                       int depth);
+static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
+                       char **out, size_t *len, size_t *cap, bool *ok, int depth);
 
 static void json_buf(char **out, size_t *len, size_t *cap, const char *s,
                      size_t n) {
@@ -2413,10 +2421,11 @@ static Value json_revive_value(Value v, Value key, Value fn, uint32_t depth) {
     return tandem_call(fn, 2, args, 0, 0);
 }
 
-static void json_break(char **out, size_t *len, size_t *cap, int indent, int depth) {
-    if (indent <= 0) return;
+static void json_break(char **out, size_t *len, size_t *cap, const JsonSpacer *sp,
+                       int depth) {
+    if (!sp->len) return;
     json_buf(out, len, cap, "\n", 1);
-    for (int i = 0; i < indent * depth; i++) json_buf(out, len, cap, " ", 1);
+    for (int d = 0; d < depth; d++) json_buf(out, len, cap, sp->unit, sp->len);
 }
 
 // A value JSON has no form for: `undefined`, a function, a bound method, or a
@@ -2438,8 +2447,8 @@ static bool json_callable(Value v) {
     return tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
 }
 
-static void json_write(Value v, const JsonReplacer *rep, char **out, size_t *len,
-                       size_t *cap, bool *ok, int indent, int depth) {
+static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
+                       char **out, size_t *len, size_t *cap, bool *ok, int depth) {
     if (is_num(v)) {
         double d = to_double(v);
         if (d != d || d == (double)INFINITY || d == -(double)INFINITY) {
@@ -2474,7 +2483,7 @@ static void json_write(Value v, const JsonReplacer *rep, char **out, size_t *len
             char index[16];
             snprintf(index, sizeof index, "%u", i);
             if (i) json_buf(out, len, cap, ",", 1);
-            json_break(out, len, cap, indent, depth + 1);
+            json_break(out, len, cap, sp, depth + 1);
             Value item = json_replaced(rep, index, arr->data[i]);
             if (tandem_exception_flag) {
                 *ok = false;
@@ -2483,10 +2492,10 @@ static void json_write(Value v, const JsonReplacer *rep, char **out, size_t *len
             if (json_omitted(item))
                 json_buf(out, len, cap, "null", 4);
             else
-                json_write(item, rep, out, len, cap, ok, indent, depth + 1);
+                json_write(item, rep, sp, out, len, cap, ok, depth + 1);
             if (!*ok) return;
         }
-        if (arr->len) json_break(out, len, cap, indent, depth);
+        if (arr->len) json_break(out, len, cap, sp, depth);
         json_buf(out, len, cap, "]", 1);
         return;
     }
@@ -2511,16 +2520,16 @@ static void json_write(Value v, const JsonReplacer *rep, char **out, size_t *len
             if (json_omitted(member)) continue;
             if (!first) json_buf(out, len, cap, ",", 1);
             first = false;
-            json_break(out, len, cap, indent, depth + 1);
+            json_break(out, len, cap, sp, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             json_escape_str(out, len, cap, members[i].name, strlen(members[i].name));
-            json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
-            json_write(member, rep, out, len, cap, ok, indent, depth + 1);
+            json_buf(out, len, cap, sp->len ? "\": " : "\":", sp->len ? 3 : 2);
+            json_write(member, rep, sp, out, len, cap, ok, depth + 1);
             if (!*ok) break;
         }
         free(members);
         if (!*ok) return;
-        if (!first) json_break(out, len, cap, indent, depth);
+        if (!first) json_break(out, len, cap, sp, depth);
         json_buf(out, len, cap, "}", 1);
         return;
     }
@@ -2536,7 +2545,7 @@ static void json_write(Value v, const JsonReplacer *rep, char **out, size_t *len
                 *ok = false;
                 return;
             }
-            json_write(text, rep, out, len, cap, ok, indent, depth + 1);
+            json_write(text, rep, sp, out, len, cap, ok, depth + 1);
             return;
         }
     }
@@ -2559,18 +2568,18 @@ static void json_write(Value v, const JsonReplacer *rep, char **out, size_t *len
             if (json_omitted(member)) continue;
             if (!first) json_buf(out, len, cap, ",", 1);
             first = false;
-            json_break(out, len, cap, indent, depth + 1);
+            json_break(out, len, cap, sp, depth + 1);
             json_buf(out, len, cap, "\"", 1);
             json_escape_str(out, len, cap, members[i].name, strlen(members[i].name));
-            json_buf(out, len, cap, indent > 0 ? "\": " : "\":", indent > 0 ? 3 : 2);
-            json_write(member, rep, out, len, cap, ok, indent, depth + 1);
+            json_buf(out, len, cap, sp->len ? "\": " : "\":", sp->len ? 3 : 2);
+            json_write(member, rep, sp, out, len, cap, ok, depth + 1);
             if (!*ok) {
                 free(members);
                 return;
             }
         }
         free(members);
-        if (!first) json_break(out, len, cap, indent, depth);
+        if (!first) json_break(out, len, cap, sp, depth);
         json_buf(out, len, cap, "}", 1);
         return;
     }
@@ -3559,7 +3568,8 @@ static void log_fields(Value fields, bool json, char **out, size_t *len,
         }
         tandem_buf_str(out, len, cap, json ? "\":" : "=");
         bool ok = true;
-        json_write(m->vals[i], &JSON_NO_REPLACER, out, len, cap, &ok, 0, 0);
+        json_write(m->vals[i], &JSON_NO_REPLACER, &JSON_NO_SPACER, out, len,
+                   cap, &ok, 0);
     }
 }
 
@@ -3602,7 +3612,8 @@ static Value log_emit(int level, Value msg, Value fields) {
         tandem_buf_str(&out, &len, &cap, LOG_LEVEL_NAMES[level]);
         tandem_buf_str(&out, &len, &cap, "\",\"msg\":");
         bool ok = true;
-        json_write(msg, &JSON_NO_REPLACER, &out, &len, &cap, &ok, 0, 0);
+        json_write(msg, &JSON_NO_REPLACER, &JSON_NO_SPACER, &out, &len, &cap,
+                   &ok, 0);
         log_fields(fields, true, &out, &len, &cap);
         tandem_buf_str(&out, &len, &cap, "}\n");
     } else {
@@ -3869,13 +3880,31 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             // the members to keep and the order to write them in, at every
             // depth -- the reference's own rule. A number in the second slot is
             // not a spacer: the reference ignores it.
-            int indent = 0;
-            if (argc >= 3 && is_num(a2)) indent = (int)to_double(a2);
+            // A number is a count of spaces; a string is the text one level
+            // indents by, of which the reference takes ten characters at most.
+            // It used to read the number only, so a tab spacer -- the commonest
+            // way to ask for one -- was documented as accepted and silently
+            // ignored, and the document came back compact.
+            char space_buf[9];
+            JsonSpacer spacer = {"", 0};
+            if (argc >= 3 && is_num(a2)) {
+                int n = (int)to_double(a2);
+                if (n > 8) n = 8;
+                if (n > 0) {
+                    for (int i = 0; i < n; i++) space_buf[i] = ' ';
+                    space_buf[n] = 0;
+                    spacer.unit = space_buf;
+                    spacer.len = (size_t)n;
+                }
+            } else if (argc >= 3 && is_str(a2)) {
+                size_t n = as_str(a2)->len;
+                if (n > 10) n = 10;
+                spacer.unit = as_str(a2)->data;
+                spacer.len = n;
+            }
             JsonReplacer rep = {V_UNDEF, V_UNDEF};
             if (argc >= 2 && is_arr(a1)) rep.keys = a1;
             else if (argc >= 2 && json_callable(a1)) rep.fn = a1;
-            if (indent < 0) indent = 0;
-            if (indent > 8) indent = 8;
             // A value with no JSON form is no document: node answers
             // `undefined` for `JSON.stringify(undefined)` and for a function,
             // and the declared result already admits it. The replacer sees the
@@ -3886,7 +3915,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             char *buf = NULL;
             size_t len = 0, cap = 0;
             bool ok = true;
-            json_write(root, &rep, &buf, &len, &cap, &ok, indent, 0);
+            json_write(root, &rep, &spacer, &buf, &len, &cap, &ok, 0);
             if (!ok) {
                 free(buf);
                 return V_UNDEF;

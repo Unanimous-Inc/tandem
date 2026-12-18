@@ -1,0 +1,28 @@
+// JSON.stringify(value, replacer, spacer): a string spacer is the text one
+// nesting level indents by, and it used to be read as a number only -- so a tab
+// spacer, the commonest way to ask for one, was documented as accepted and
+// silently dropped, and the document came back compact.
+const tabbed = JSON.stringify({ a: { b: 1 } }, null, "\t");
+assert(tabbed === '{\n\t"a": {\n\t\t"b": 1\n\t}\n}', "tab: " + JSON.stringify(tabbed));
+assert(JSON.stringify({ a: [1, 2] }, null, "..") === '{\n.."a": [\n....1,\n....2\n..]\n}',
+       "two dots: " + JSON.stringify(JSON.stringify({ a: [1, 2] }, null, "..")));
+
+// An empty string is the compact form, exactly as a zero width is, and a spacer
+// that is neither a number nor a string is ignored.
+assert(JSON.stringify({ a: 1 }, null, "") === '{"a":1}');
+assert(JSON.stringify({ a: 1 }, null, true) === '{"a":1}');
+
+// Ten characters at most, as the reference caps it.
+const long = JSON.stringify({ a: { b: 1 } }, null, "abcdefghijklmnop");
+assert(long === '{\nabcdefghij"a": {\nabcdefghijabcdefghij"b": 1\nabcdefghij}\n}',
+       "capped: " + JSON.stringify(long));
+
+// The nested empties keep their own line, which is where a spacer that is
+// written by hand differs from one that is padded with spaces.
+assert(JSON.stringify({ a: [], b: {} }, null, "\t") === '{\n\t"a": [],\n\t"b": {}\n}',
+       "empty children: " + JSON.stringify(JSON.stringify({ a: [], b: {} }, null, "\t")));
+
+// A number spacer still works, and twenty is still clamped to eight here.
+assert(JSON.stringify({ a: 1 }, null, 2) === '{\n  "a": 1\n}');
+assert(JSON.stringify([1], null, 20) === "[\n        1\n]");
+println("json stringify string spacer ok");
