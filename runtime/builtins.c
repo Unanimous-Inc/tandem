@@ -3469,6 +3469,21 @@ NATIVE(date_set_milliseconds) {
     return date_store(self, whole + trunc(v));
 }
 
+// The day of the month of the local date. Day 0 is the last day of the previous
+// month and day 32 rolls into the next one, which is the roll-over the other
+// setters share.
+NATIVE(date_set_date) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setDate", 0, 0);
+    if (cur != cur || v != v) return date_store(self, NAN);
+    double frac = (double)date_fraction(cur);
+    double whole = cur - frac;
+    struct tm tm = date_tm(whole, false);
+    tm.tm_mday = (int)trunc(v);
+    return date_store(self, date_from_tm(&tm, false) + frac);
+}
+
 // The hour field, then optionally the minute, second and millisecond. The hours
 // are local, so a daylight change in the zone shows up in the fields around the
 // value rather than in the value itself.
@@ -3616,6 +3631,8 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     // toGMTString is the reference's deprecated spelling of toUTCString: the
     // same value, kept because code in the wild still calls it.
+    tandem_class_add_method(tandem_Date_class, "setDate",
+                            date_native((void *)date_set_date, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setHours",
                             date_native((void *)date_set_hours, 1, 4), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setMinutes",
