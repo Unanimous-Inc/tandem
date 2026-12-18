@@ -1,0 +1,25 @@
+// toUTCString names the instant in the RFC 7231 form, in UTC whatever the
+// process zone is, so the text a header or a log carries does not move with the
+// machine's clock settings.
+const ms = 1577934245678;
+const d = new Date(ms);
+assert(d.toUTCString() === "Thu, 02 Jan 2020 03:04:05 GMT",
+       "instant: " + d.toUTCString());
+assert(new Date(0).toUTCString() === "Thu, 01 Jan 1970 00:00:00 GMT");
+assert(new Date(-1).toUTCString() === "Wed, 31 Dec 1969 23:59:59 GMT");
+
+// The shape is fixed: three letters, a comma, two digits, and " GMT" at the end.
+const text = new Date(1609459200000).toUTCString();
+assert(text.length === 29, "length: " + String(text.length));
+assert(text.charAt(0) === "F" && text.charAt(3) === ",");
+assert(text.slice(-3) === "GMT", "tail: [" + text.slice(-3) + "]");
+assert(text.slice(-4) === " GMT", "the space is part of the tail");
+
+// A value with no instant says so rather than throwing, which is what the
+// reference answers and what a logging path that writes a bad timestamp needs.
+assert(new Date(0 / 0).toUTCString() === "Invalid Date");
+
+// The UTC getters and this text agree: the hour is not shifted by the zone.
+assert(new Date(ms).getUTCHours() === 3);
+assert(new Date(ms).getUTCDate() === 2);
+println("date to utc string ok");
