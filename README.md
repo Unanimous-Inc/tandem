@@ -1258,12 +1258,20 @@ removed.
 
 ## Telemetry
 
-Tandem reports a crash, and it is **on by default**. The only thing it sends is
-a fatal fault: a program the compiler ran that died of a faulting signal
-(`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`, `SIGTRAP`). A program that
-panics with a message, throws, exits, or is refused by the compiler sends
-nothing, and so does a warning or a failing test: tandem gives every mistake a
-program can make a message and an exit status, so a message is never a report.
+Tandem can report a crash, and **it is off until its owner turns it on**. When
+it is on, the only thing it sends is a fatal fault: a program the compiler ran
+that died of a faulting signal (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`,
+`SIGABRT`, `SIGTRAP`). A program that panics with a message, throws, exits, or is
+refused by the compiler sends nothing, and so does a warning or a failing test:
+tandem gives every mistake a program can make a message and an exit status, so a
+message is never a report.
+
+Turning it on is two lines in `~/.config/tandem/sentry.conf`:
+
+```ini
+enabled = true
+dsn = https://<key>@o0.ingest.sentry.io/<project>
+```
 
 A report holds the signal, a random 16-character install id (replaced by
 `bin/tandem-sentry --rotate-install-id`), and the tandem version. It holds no
@@ -1272,15 +1280,10 @@ no environment variable, no argument list and no duration. Delivery is tried at
 most twice, is never waited for, and is limited to one report an hour and ten a
 day.
 
-Turn it off with either of these, neither of which needs a rebuild:
-
-```sh
-enabled = false                 # in ~/.config/tandem/sentry.conf
-TANDEM_SENTRY_OFF=1             # or one command, as a non-empty value
-```
-
-`make SENTRY=0` builds tandem with no reporter, no fault hook and no networking
-at all. [`docs/sentry.md`](docs/sentry.md) has the rest.
+Turning it off needs no rebuild: `enabled = false` in that file (which is the
+default) or `TANDEM_SENTRY_OFF=1` for one command. `make SENTRY=0` builds tandem
+with no reporter, no fault hook and no networking at all, and
+[`docs/sentry.md`](docs/sentry.md) has the rest.
 
 ## Project status
 

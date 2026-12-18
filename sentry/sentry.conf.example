@@ -1,12 +1,11 @@
 # Copy to ~/.config/tandem/sentry.conf, or point TANDEM_SENTRY_CONFIG at it.
 #
-# Reporting is on by default and needs no configuration: the DSN is compiled in
-# (sentry/default-dsn.h). This file is only for changing that.
+# Crash reporting is off until this file turns it on: both lines below, and
+# nothing is constructed or sent until both are there.
 #
-# Turn it off for good. TANDEM_SENTRY_OFF=1 does the same for one command, and
-# neither needs a rebuild.
-# enabled = false
-#
-# Send reports to another project instead. An empty value is a DSN of nothing,
-# which is the same as turning reporting off.
+# enabled = true
 # dsn = https://<key>@o0.ingest.sentry.io/<project>
+#
+# A DSN is a public ingest key, so it is ordinary configuration and not a
+# secret. TANDEM_SENTRY_OFF=1 turns reporting off for one command without
+# touching this file.

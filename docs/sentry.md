@@ -1,17 +1,19 @@
 # Crash reports (`tandem-sentry`)
 
-Tandem tells its maintainer when the runtime dies, without telling them
-anything about the machine it died on. It is **on by default**: a program that
-dies of a faulting signal is reported once, and nothing else in a program's life
-is.
+Tandem can tell its maintainer when the runtime dies, without telling them
+anything about the machine it died on. It is **off until its owner turns it on**,
+and when it is on it reports exactly one thing: a program that died of a faulting
+signal.
 
-```sh
-bin/tandem run app.tdm          # reports a SIGSEGV, and nothing else
-bin/tandem run app.tdm          # ... unless a person turns it off
-
-enabled = false                  # ~/.config/tandem/sentry.conf
-TANDEM_SENTRY_OFF=1 bin/tandem run app.tdm     # or one command
+```ini
+# ~/.config/tandem/sentry.conf   ($TANDEM_SENTRY_CONFIG names another file)
+enabled = true
+dsn = https://<key>@o0.ingest.sentry.io/<project>
 ```
+
+Those two lines are the whole opt-in. Until both are there nothing is
+constructed, nothing is allocated and nothing is sent: a compiler that sends
+nothing until its owner says so is the version a developer does not resent.
 
 ## What is reported
 
@@ -41,16 +43,18 @@ the runtime changes.
 
 The compiler is the only process that outlives a program's fatal fault: it
 forked the program (`compiler/build.c`), so the signal is in the wait status it
-already reads. `compiler/sentry.c` is the whole of the compiler's share —
-twenty lines that fork `tandem-sentry report --signal 11` and do not wait for
-it. There is no pipe, no wait and no event built in the compiler, so a report
-cannot delay a program, change its output, or touch its exit status.
+already reads. `compiler/sentry.c` is the whole of the compiler's share — twenty
+lines that fork `tandem-sentry report --signal 11` and do not wait for it. There
+is no pipe, no wait and no event built in the compiler, so a report cannot delay
+a program, change its output, or touch its exit status. On a machine that has
+not opted in it starts nothing at all: one `stat` of a config path, on a crash,
+is the entire cost of the integration being present and unused.
 
-Everything that decides anything lives in `tandem-sentry`: the kill switch, the
-DSN, the install id, the rate limit and the transport. It is a small program
-that links libc and nothing else — the envelope goes to `curl` as a child
-process, so no TLS library is linked into tandem or into the reporter — and it
-exists only while a report is on its way.
+Everything that decides anything lives in `tandem-sentry`: the switch, the DSN,
+the install id, the rate limit and the transport. It is a small program that
+links libc and nothing else — the envelope goes to `curl` as a child process, so
+no TLS library is linked into tandem or into the reporter — and it exists only
+while a report is on its way.
 
 `sentry-native` is deliberately not vendored: it carries a crash handler, an
 unwinder, allocator hooks and a networking stack into the address space of every
@@ -82,28 +86,28 @@ from `/dev/urandom` — not a host name, a user, a path or a time — it lives i
 it. Sentry's per-event `event_id` is the other identifier, and it is generated
 per event and stored nowhere.
 
-## The DSN, and why it is in the source
+## The DSN
 
-`sentry/default-dsn.h` holds the project's DSN and is committed on purpose. A
-Sentry DSN is a write-only ingest key: it can add events to one project and do
-nothing else — it cannot read an event, read a setting or change the account.
-Sentry's own clients embed one in every shipped app, and a DSN that is not in
-the shipped binary is a DSN that reports nothing. The next reader should not
-"fix" it into a secret.
+A DSN is a public ingest key, so putting one in a config file — or in the tree,
+next to the project it belongs to — is ordinary configuration and not a secret.
+It can add events to one project and it can do nothing else: it cannot read an
+event, read a setting, or change the account. The next reader should not "fix"
+it into a secret.
 
 The boundary is what a key can *do*. An auth token, a read-scoped API key, an
 org token, or anything that can pull data or change the account never belongs in
-a repository. That is a different kind of key and this is not it.
+a repository, in a config file or in a log line. That is a different kind of key
+and this is not it.
 
-Containment for the abuse an embedded key invites is the rate limit below and
+Containment for the abuse an embedded DSN invites is the rate limit below and
 the project's own quota, not secrecy.
 
-## Turning it off
+## Turning it off again
 
-Two settings, neither needs a rebuild:
+Two settings, neither needs a rebuild or a restart:
 
 ```ini
-# ~/.config/tandem/sentry.conf   ($TANDEM_SENTRY_CONFIG names another file)
+# ~/.config/tandem/sentry.conf
 enabled = false
 ```
 
@@ -111,14 +115,10 @@ enabled = false
 TANDEM_SENTRY_OFF=1 bin/tandem run app.tdm     # any non-empty value
 ```
 
-The environment variable is the cheap half: the compiler reads it before it
-starts anything, so an inert build forks no process at all, and the reporter
-reads it again. `enabled = false` is the durable half, and it is the switch: a
-DSN in the environment says where a report would go, it does not overrule it.
-
-`dsn` in the same file (and `TANDEM_SENTRY_DSN`) overrides the compiled-in DSN;
-an empty value is a DSN of nothing, which is how a report is turned off for one
-command while the rest stands:
+`enabled = false` is the default and the durable switch; the environment
+variable is the cheap half, read by the compiler before it starts anything and
+again by the reporter. `TANDEM_SENTRY_DSN` overrides the file's DSN, and an empty
+value is a DSN of nothing, which turns reporting off for one command:
 
 ```sh
 TANDEM_SENTRY_DSN= bin/tandem run app.tdm
@@ -154,7 +154,7 @@ DSN`, which names no key.
 ## Building with it, and without
 
 ```sh
-make             # bin/tandem and bin/tandem-sentry: reporting is on by default
+make             # bin/tandem and bin/tandem-sentry: reporting is available, off
 make SENTRY=0    # bin/tandem only: no reporter, no fault hook, no networking
 make test-sentry # the reporter's tests, and the compiler hook's, with no network
 ```
