@@ -1,0 +1,47 @@
+// Function#call: a function value can be invoked through `.call`, and the
+// arguments after the first reach the function.
+//
+// The first argument is the receiver the reference installs. There is no `this`
+// outside a method here, so no function can read it, and the call is the call:
+// passing an object where the reference passes a receiver changes nothing. A
+// method taken as a value already carries the receiver it was taken from, so
+// `.call` there cannot replace it either -- the same rule the reference has for
+// a bound function.
+const add = (x: number, y: number): number => x + y;
+assert(add.call(null, 2, 3) === 5, "call passes the arguments after the receiver");
+
+// The receiver argument names nothing a body can read: the same function called
+// with an object answers the same value.
+assert(add.call({ looks: "like a receiver" }, 2, 3) === 5);
+
+// A call with no arguments still reaches a function that takes none.
+const greeting = (): string => "hi";
+assert(greeting.call(null) === "hi");
+
+// A builtin is a function value too, so the member is not only for closures.
+assert(Math.max.call(null, 3, 7, 5) === 7, "Math.max through call");
+
+// More arguments than a direct member call's six slots hold all arrive: `.call`
+// forwards the whole list.
+const sum = (...xs: number[]): number => {
+  let total = 0;
+  for (const x of xs) total = total + x;
+  return total;
+};
+assert(sum.call(null, 1, 2, 3, 4, 5, 6, 7) === 28,
+       "seven arguments through call");
+
+// A method used as a value keeps the receiver it was taken from, so the
+// receiver argument here is not a second binding.
+class Counter {
+  n: number = 0;
+  bump(): number {
+    this.n = this.n + 1;
+    return this.n;
+  }
+}
+const counter = new Counter();
+const bump = counter.bump;
+assert(bump.call(counter) === 1);
+assert(bump.call(counter) === 2);
+println("function call ok");
