@@ -1,0 +1,44 @@
+//! stdout: ^a half below the boundary does not round up$
+// `Math.round` follows the reference: a value rounds to the nearest integer and
+// a tie goes toward positive infinity, so 2.5 is 3 and -2.5 is -2. The obvious
+// implementation, `floor(x + 0.5)`, is not that rule, because the addition is
+// itself rounded: `0.49999999999999994` -- the largest double below a half --
+// sums to exactly 1.0 and came out as 1, where the reference answers 0. The same
+// sum also loses the sign of a negative zero.
+//
+// The rule is applied here as the distance from the floor, which forms no such
+// sum: floor is exact, and the half comparison happens on the remainder. The
+// tie cases, the values just above and below a tie, and the sign of the
+// negative zero are all pinned, because a fix for one of those is how the other
+// one broke.
+
+const minusZero = (v: number): boolean => 1 / v === -Infinity;
+
+// The boundary that the addition used to cross.
+assert(Math.round(0.49999999999999994) === 0, "a value below the half rounded up");
+assert(minusZero(Math.round(-0.49999999999999994)), "a value below the half lost its zero sign");
+assert(Math.round(0.5000000000000001) === 1, "a value above the half did not round up");
+assert(Math.round(1.4999999999999998) === 1, "a value below a tie did not stay down");
+
+// Ties go toward positive infinity, both signs.
+assert(Math.round(0.5) === 1, "a positive tie did not round up");
+assert(Math.round(2.5) === 3, "2.5 did not round to 3");
+assert(Math.round(-2.5) === -2, "a negative tie did not round toward positive infinity");
+assert(minusZero(Math.round(-0.5)), "a tie at zero lost its negative zero");
+assert(minusZero(Math.round(-0.1)), "a small negative value lost its negative zero");
+
+// Ordinary values and the extremes.
+assert(Math.round(0.1) === 0, "a small positive value rounded up");
+assert(Math.round(3.7) === 4 && Math.round(-3.7) === -4, "an ordinary value rounded wrong");
+assert(Math.round(1e300) === 1e300, "a huge value changed");
+assert(Math.round(-1e300) === -1e300, "a huge negative value changed");
+assert(
+  Math.round(1125899906842623.5) === 1125899906842624,
+  "a tie just below 2^50 did not round up"
+);
+assert(
+  Math.round(-1125899906842623.5) === -1125899906842623,
+  "a negative tie just below 2^50 did not round toward positive infinity"
+);
+
+println("a half below the boundary does not round up");
