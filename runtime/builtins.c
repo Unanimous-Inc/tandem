@@ -3437,6 +3437,23 @@ static Value date_duration_text(double ms) {
     return tandem_str_new(buf, (size_t)n);
 }
 
+// Every setter answers the new time value, and stores it whether or not it is
+// a number: setting an invalid time leaves the instance invalid rather than
+// silently keeping the old one.
+static Value date_store(Value self, double ms) {
+    // The reference's TimeClip: a time is a whole number of milliseconds inside
+    // the range a double can name exactly, and anything else is an invalid date.
+    double t = ms == ms ? trunc(ms) : NAN;
+    if (t == t && (t < -8.64e15 || t > 8.64e15)) t = NAN;
+    as_inst(self)->fields[DATE_FIELD_MS] = from_double(t);
+    return from_double(t);
+}
+
+NATIVE(date_set_time) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return date_store(self, tandem_to_number(a0, "Date.setTime", 0, 0));
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3531,6 +3548,8 @@ void tandem_date_init(void) {
     tandem_class_add_method(tandem_Date_class, "toGMTString",
                             date_native((void *)date_to_utc_string, 0, 0),
                             METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setTime",
+                            date_native((void *)date_set_time, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toDateString",
                             date_native((void *)date_to_date_string, 0, 0),
                             METHOD_INSTANCE);
