@@ -249,6 +249,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"duration", PRIM_STRING, true, {MS, 1, 1, false}},
         {"since", PRIM_NUMBER, true, {MS, 1, 1, false}},
         {"getTime", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"valueOf", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getTimezoneOffset", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getMonth", PRIM_NUMBER, false, {NULL, 0, 0, false}},
@@ -268,6 +269,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"getUTCMilliseconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"toISOString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
+        {"toJSON", PRIM_UNKNOWN, false, {NULL, 0, 0, false}},
         {"format", PRIM_STRING, false, {PATTERN, 1, 1, false}},
         {"formatUtc", PRIM_STRING, false, {PATTERN, 1, 1, false}},
     };

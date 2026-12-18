@@ -1,0 +1,9 @@
+// A Date answers valueOf with the instant it holds, the same number getTime
+// gives, so a program that compares or stores dates by value has one door.
+const ms = 1577934245678;
+const d = new Date(ms);
+assert(d.valueOf() === ms);
+assert(d.valueOf() === d.getTime());
+assert(new Date(0).valueOf() === 0);
+assert(new Date(-1).valueOf() === -1);
+println("date value of ok");

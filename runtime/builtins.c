@@ -3001,6 +3001,11 @@ NATIVE(date_to_iso) {
 
 // The statics: the four entry points that used to hang off the Date host
 // object, now on the class.
+NATIVE(date_value_of) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return from_double(date_ms(self));
+}
+
 NATIVE(date_now) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return from_double(date_now_ms());
@@ -3233,6 +3238,8 @@ void tandem_date_init(void) {
 
     tandem_class_add_method(tandem_Date_class, "getTime",
                             date_native((void *)date_get_time, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "valueOf",
+                            date_native((void *)date_value_of, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "getTimezoneOffset",
                             date_native((void *)date_get_timezone_offset, 0, 0),
                             METHOD_INSTANCE);
