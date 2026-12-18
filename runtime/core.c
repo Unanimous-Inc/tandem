@@ -983,8 +983,11 @@ static size_t format_double_len(double d, char *buf, size_t cap) {
     if (d == floor(d) && fabs(d) < 1e21) {
         if (fabs(d) < 9007199254740992.0 && cap >= 32)
             return format_small_integer(d, buf);
-        snprintf(buf, cap, "%.0f", d);
-        return strlen(buf);
+        // Past 2^53 the double is not an exact integer, so "%.0f" prints the
+        // exact binary value -- 12345678901234567890 comes out
+        // "12345678901234567168" -- where the reference prints the shortest
+        // decimal that reads back as the same double, "12345678901234567000".
+        // The shortest formatter already answers that for every other value.
     }
     return tandem_numfmt(d, buf, cap);
 }

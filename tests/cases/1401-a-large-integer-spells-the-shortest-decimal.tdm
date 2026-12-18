@@ -1,0 +1,49 @@
+//! stdout: ^a large integer spells the shortest decimal$
+// `String(n)` prints the shortest decimal that reads back as the same double.
+// Past 2^53 a double is no longer an exact integer, so the exact value and the
+// shortest decimal are different numbers: `12345678901234567890` is really
+// 12345678901234567168, and the reference prints 12345678901234567000 because
+// that is the decimal a reader would write for it. Tandem printed the exact
+// binary value, which is a number nobody typed and no reader recognises.
+//
+// Every one of these is pinned with the property that makes the shortest form
+// correct: reading the printed decimal back gives the same double, which is
+// checked below rather than assumed. The exact-value form would also round-trip,
+// so the pinned strings are what distinguishes them.
+//
+// Below 2^53 nothing changes: those integers are exact and print as themselves.
+
+const cases: [number, string][] = [
+  [12345678901234567890, "12345678901234567000"],
+  [-12345678901234567890, "-12345678901234567000"],
+  [9007199254740993, "9007199254740992"],
+  [18446744073709551616, "18446744073709552000"],
+  [123456789012345678, "123456789012345680"],
+  [100000000000000000000, "100000000000000000000"],
+  [10000000000000000000, "10000000000000000000"],
+  [1e21, "1e+21"],
+  [4503599627370497, "4503599627370497"],
+];
+
+for (const row of cases) {
+  const [value, spelling] = row;
+  assert(
+    String(value) === spelling,
+    "String(" + value + ") answered " + String(value) + ", not " + spelling
+  );
+  assert(
+    Number(spelling) === value,
+    "the spelling " + spelling + " did not read back as the same value"
+  );
+}
+
+// Exact integers keep their own spelling, including the ones either side of
+// 2^53 that are representable exactly.
+assert(String(9007199254740992) === "9007199254740992", "2^53 changed its spelling");
+assert(String(-9007199254740992) === "-9007199254740992", "negative 2^53 changed");
+assert(String(1234) === "1234", "a small integer changed its spelling");
+assert(String(-5) === "-5", "a small negative integer changed its spelling");
+assert(String(0) === "0", "zero changed its spelling");
+assert(String(-0) === "0", "negative zero changed its spelling");
+
+println("a large integer spells the shortest decimal");
