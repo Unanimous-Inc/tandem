@@ -21,7 +21,7 @@ version.h: ../VERSION
 	@printf '/* Generated from VERSION: the release a report names. */\n#define TANDEM_VERSION "%s"\n' '$(VERSION)' > $@.tmp
 	@mv $@.tmp $@
 
-main.o event.o send.o: version.h default-dsn.h
+main.o event.o send.o: version.h
 
 $(BIN): $(OBJS)
 	@mkdir -p ../bin

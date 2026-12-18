@@ -7,13 +7,14 @@
 // The compiler starts `report` when the program it ran died of a faulting
 // signal and does not wait for it (compiler/sentry.c), so nothing here runs
 // before a crash and nothing here can delay a program. This program holds
-// every decision the report needs: the kill switch, the DSN, the install id
-// and the rate limit. Reporting is on by default and the DSN is compiled into
-// the shipped binary, so a person has to do nothing to have a crash counted;
-// `enabled = false` in the config file or a non-empty TANDEM_SENTRY_OFF turns
-// it off with no rebuild.
+// every decision the report needs: the switch, the DSN, the install id and the
+// rate limit.
+//
+// Reporting is off until its owner turns it on: `enabled = true` and a `dsn` in
+// the config file, and until both are there nothing is constructed, nothing is
+// allocated and nothing is sent. A compiler that sends nothing until its owner
+// says so is the version a developer does not resent being asked to install.
 
-#include "default-dsn.h"
 #include "report.h"
 #include "version.h"
 
@@ -36,6 +37,9 @@ static const char *USAGE =
     "it ran died of a faulting signal; there is no reason for a person to run\n"
     "it by hand except to test a change to it.\n"
     "\n"
+    "Reporting is off until ~/.config/tandem/sentry.conf holds both\n"
+    "'enabled = true' and a 'dsn'.\n"
+    "\n"
     "Environment\n"
     "  TANDEM_SENTRY_OFF     any non-empty value turns reporting off\n"
     "  TANDEM_SENTRY_DSN     overrides the DSN; an empty value turns it off\n"
@@ -43,7 +47,7 @@ static const char *USAGE =
     "  TANDEM_SENTRY_SPOOL   write envelopes to this directory instead of sending\n";
 
 typedef struct {
-    char *dsn; // NULL or empty when reporting is off
+    char *dsn; // NULL or empty until an owner gives one
     char *dir; // the config directory: the install id and the rate limit live here
     const char *spool;
     bool enabled;
@@ -63,6 +67,9 @@ const char *sig_name(int sig) {
 
 // ---- the config directory ----------------------------------------------
 
+// The directory a config file, an install id and a rate-limit count live in.
+// It is not created here: nothing is written until a report is actually being
+// prepared, and a machine that never opts in gets no directory at all.
 static char *config_dir(void) {
     const char *xdg = getenv("XDG_CONFIG_HOME");
     const char *home = getenv("HOME");
@@ -75,8 +82,11 @@ static char *config_dir(void) {
     else
         return NULL;
     if (n < 0 || (size_t)n >= sizeof path) return NULL;
-    if (mkdir(path, 0700) != 0 && errno != EEXIST) return NULL;
     return strdup(path);
+}
+
+static bool make_dir(const char *dir) {
+    return mkdir(dir, 0700) == 0 || errno == EEXIST;
 }
 
 // ---- settings -----------------------------------------------------------
@@ -116,8 +126,7 @@ static void read_config(const char *path, char **dsn, bool *enabled) {
 
 static void settings_load(Settings *s) {
     memset(s, 0, sizeof *s);
-    s->enabled = true;
-    s->dsn = strdup(TANDEM_SENTRY_DEFAULT_DSN);
+    s->enabled = false;
     s->dir = config_dir();
     const char *config = getenv("TANDEM_SENTRY_CONFIG");
     char path[1024];
@@ -221,6 +230,7 @@ static char *install_make(const char *dir) {
     }
     text[INSTALL_LEN] = '\n';
     text[INSTALL_LEN + 1] = 0;
+    if (!make_dir(dir)) return NULL;
     char path[1024];
     int n = snprintf(path, sizeof path, "%s/install-id", dir);
     if (n < 0 || (size_t)n >= sizeof path) return NULL;
@@ -260,6 +270,7 @@ static char *install_read(const char *dir) {
 #define RATE_DAY 10
 
 static bool reserve_slot(const char *dir) {
+    if (!make_dir(dir)) return false;
     char path[1024];
     int n = snprintf(path, sizeof path, "%s/sentry.state", dir);
     if (n < 0 || (size_t)n >= sizeof path) return false;

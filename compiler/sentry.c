@@ -10,15 +10,20 @@
 // Everything else lives in `tandem-sentry`, a separate program beside the
 // compiler. This file starts it and does not wait for it: no pipe, no wait, no
 // event built here, so a report cannot delay the compiler, change its output
-// or outlive the crash's meaning. With no reporter beside the compiler, or
-// with the kill switch set, nothing is started at all.
+// or outlive the crash's meaning.
 //
-// Nothing here runs unless a program dies of a faulting signal. A normal exit,
-// a refused program, a warning and a failing test are all invisible to it.
+// Reporting is off until an owner turns it on, so this starts nothing on a
+// machine that has never opted in: no config file, no process. That is one
+// stat() on a path, on a crash, and it is the whole cost of the integration
+// being present and unused.
+//
+// Nothing here runs unless a program dies of a faulting signal either. A normal
+// exit, a refused program, a warning and a failing test are all invisible.
 
 #include "ast.h"
 
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -58,6 +63,29 @@ static bool reporter_binary(char *out, size_t cap) {
     return access(out, X_OK) == 0;
 }
 
+// Whether this machine has opted in. The reporter decides the rest -- the
+// switch, the DSN, the rate limit -- from that same file; a config file that
+// says `enabled = false` costs one process that exits at once, which is the
+// cheapest way to keep the decision in one place.
+static bool opted_in(void) {
+    char path[1024];
+    const char *config = getenv("TANDEM_SENTRY_CONFIG");
+    if (config && *config) {
+        int n = snprintf(path, sizeof path, "%s", config);
+        return n > 0 && (size_t)n < sizeof path && access(path, R_OK) == 0;
+    }
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    int n;
+    if (xdg && *xdg)
+        n = snprintf(path, sizeof path, "%s/tandem/sentry.conf", xdg);
+    else if (home && *home)
+        n = snprintf(path, sizeof path, "%s/.config/tandem/sentry.conf", home);
+    else
+        return false;
+    return n > 0 && (size_t)n < sizeof path && access(path, R_OK) == 0;
+}
+
 // `raw` is the child's wait status, WIFSIGNALED and all.
 void sentry_report_fault(int raw) {
     if (!WIFSIGNALED(raw)) return;
@@ -67,6 +95,7 @@ void sentry_report_fault(int raw) {
     // at all. The reporter itself also honours the config file's `enabled`.
     const char *off = getenv("TANDEM_SENTRY_OFF");
     if (off && *off) return;
+    if (!opted_in()) return;
     char bin[4096];
     if (!reporter_binary(bin, sizeof bin)) return;
     char sigarg[16];
