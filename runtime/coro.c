@@ -822,7 +822,8 @@ static void timer_invoke(Value fn, Value args) {
 Value tandem_timer_schedule(Value fn, double ms, Value args, bool repeat) {
     if (!is_ptr(fn) ||
         (((Obj *)to_ptr(fn))->tag != T_FN && ((Obj *)to_ptr(fn))->tag != T_MBOUND &&
-         ((Obj *)to_ptr(fn))->tag != T_BOUND)) {
+         ((Obj *)to_ptr(fn))->tag != T_BOUND &&
+         ((Obj *)to_ptr(fn))->tag != T_PARTIAL)) {
         tandem_panic_value("Type error: ", fn, " is not a function", 0, 0);
         return V_UNDEF;
     }

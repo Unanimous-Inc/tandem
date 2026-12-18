@@ -1163,6 +1163,7 @@ Value tandem_str_from_value(Value v) {
             case T_FN:
             case T_BOUND:
             case T_MBOUND:
+            case T_PARTIAL:
                 return tandem_str_new("function", 8);
             case T_CORO:
                 return tandem_str_new("coroutine", 9);
@@ -1961,7 +1962,8 @@ const char *tandem_value_type_name(Value v) {
         case T_ARR: return "array";
         case T_FN:
         case T_BOUND:
-        case T_MBOUND: return "function";
+        case T_MBOUND:
+        case T_PARTIAL: return "function";
         case T_CORO: return "coroutine";
         case T_PROMISE: return "promise";
         case T_CLASS: return "class";
@@ -2971,7 +2973,7 @@ static const MethodName url_methods[] = {
 // every callable, so `f.call`, `Math.max.apply` and a method used as a value
 // all answer one of these three.
 static const MethodName fn_methods[] = {
-    {"call", M_FN_CALL}, {"apply", M_FN_APPLY},
+    {"call", M_FN_CALL}, {"apply", M_FN_APPLY}, {"bind", M_FN_BIND},
     {NULL, 0},
 };
 
@@ -2998,7 +3000,8 @@ int tandem_method_id(Value recv, const char *name) {
             case T_REGEX: return lookup(regex_methods, name);
             case T_FN:
             case T_BOUND:
-            case T_MBOUND: return lookup(fn_methods, name);
+            case T_MBOUND:
+            case T_PARTIAL: return lookup(fn_methods, name);
             default: return 0;
         }
     }
@@ -3246,6 +3249,18 @@ Value tandem_spread(Value v, int line, int col) {
 
 // ---- calls --------------------------------------------------------------
 
+Value tandem_partial_new(Value fn, Value *fixed, uint32_t nfixed) {
+    size_t size = sizeof(Partial) + (size_t)nfixed * sizeof(Value);
+    Partial *p = (Partial *)tandem_alloc(size);
+    p->h.tag = T_PARTIAL;
+    p->h.size = (uint32_t)size;
+    p->fn = fn;
+    p->nfixed = nfixed;
+    p->pad = 0;
+    for (uint32_t i = 0; i < nfixed; i++) p->fixed[i] = fixed[i];
+    return ptr_value(p);
+}
+
 // `f.call` and `f.apply` on any callable value. The receiver of a function is
 // not readable from inside it in this language -- there is no `this` outside a
 // method -- so the thisArg the reference would install names something no
@@ -3258,6 +3273,13 @@ Value tandem_fn_method(uint32_t method, Value recv, int argc, Value *argv, int l
     if (method == M_FN_CALL) {
         if (argc < 1) return tandem_call(recv, 0, argv, line, col);
         return tandem_call(recv, argc - 1, argv + 1, line, col);
+    }
+    if (method == M_FN_BIND) {
+        // `f.bind(receiver, a, b)` answers a function that runs a and b ahead of
+        // whatever it is later called with. The receiver is not stored, for the
+        // reason call and apply give: no body here can read one.
+        uint32_t nfixed = argc >= 1 ? (uint32_t)(argc - 1) : 0;
+        return tandem_partial_new(recv, nfixed ? argv + 1 : argv, nfixed);
     }
     if (method == M_FN_APPLY) {
         // The second argument is the whole argument list, so an absent or
@@ -3335,7 +3357,7 @@ Value tandem_bound_call(Value self, int argc, Value a0, Value a1, Value a2,
 Value tandem_call(Value fn, int argc, Value *argv, int line, int col) {
     if (is_ptr(fn)) {
         uint32_t tag = ((Obj *)to_ptr(fn))->tag;
-        if (tag == T_FN || tag == T_BOUND || tag == T_MBOUND)
+        if (tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_PARTIAL)
             return tandem_invoke(fn, fn, argc, argv, line, col);
     }
     tandem_panic_value("Type error: ", fn, " is not a function", line, col);
@@ -3584,6 +3606,7 @@ static void format_value(Value v, char **out, size_t *len, size_t *cap,
         case T_FN:
         case T_BOUND:
         case T_MBOUND:
+        case T_PARTIAL:
             tandem_buf_str(out, len, cap, "[Function]");
             return;
         case T_CLASS:
@@ -3653,7 +3676,7 @@ Value tandem_typeof(Value v) {
         return cache[4];
     }
     if (o->tag == T_FN || o->tag == T_BOUND || o->tag == T_MBOUND ||
-        o->tag == T_CLASS) {
+        o->tag == T_CLASS || o->tag == T_PARTIAL) {
         if (!cache[5]) cache[5] = tandem_str_new("function", 8);
         return cache[5];
     }

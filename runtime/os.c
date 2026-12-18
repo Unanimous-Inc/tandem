@@ -359,7 +359,7 @@ static int os_opt_int(Value opts, const char *key, int def, const char *what,
 static bool os_callable(Value v) {
     if (!is_ptr(v)) return false;
     uint32_t tag = ((Obj *)to_ptr(v))->tag;
-    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_PARTIAL;
 }
 
 // ---- growable C strings --------------------------------------------------

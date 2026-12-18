@@ -2438,13 +2438,14 @@ static bool json_omitted(Value v) {
     if (is_imm(v)) return imm_code(v) == 3; // undefined
     if (!is_ptr(v)) return false;
     uint32_t tag = ((Obj *)to_ptr(v))->tag;
-    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_CLASS;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_CLASS ||
+           tag == T_PARTIAL;
 }
 
 static bool json_callable(Value v) {
     if (!is_ptr(v)) return false;
     uint32_t tag = ((Obj *)to_ptr(v))->tag;
-    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_PARTIAL;
 }
 
 static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,

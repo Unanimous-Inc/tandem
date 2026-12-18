@@ -249,6 +249,17 @@ Value tandem_invoke(Value self, Value fn, int argc, Value *argv, int line, int c
     if (o->tag == T_MBOUND)
         return tandem_invoke(as_mbound(fn)->recv, as_mbound(fn)->fn, argc, argv, line,
                              col);
+    if (o->tag == T_PARTIAL) {
+        // The bound arguments run ahead of the call's own: a sixteen-argument
+        // list covers every shape a case writes without allocating.
+        Partial *p = as_partial(fn);
+        size_t n = (size_t)p->nfixed + (size_t)argc;
+        Value stack[16];
+        Value *merged = n <= 16 ? stack : (Value *)tandem_alloc(n * sizeof(Value));
+        for (uint32_t i = 0; i < p->nfixed; i++) merged[i] = p->fixed[i];
+        for (int i = 0; i < argc; i++) merged[p->nfixed + i] = argv[i];
+        return tandem_invoke(self, p->fn, (int)n, merged, line, col);
+    }
     if (o->tag != T_FN)
         tandem_panic_value("Type error: ", fn, " is not a function", line, col);
     f = (Fn *)o;
@@ -1948,6 +1959,7 @@ static Value clone_value(Value v, CloneTab *t) {
         case T_FN: return clone_not_clonable(t, "a function");
         case T_BOUND:
         case T_MBOUND: return clone_not_clonable(t, "a bound function");
+        case T_PARTIAL: return clone_not_clonable(t, "a bound function");
         case T_CLASS: return clone_not_clonable(t, "a class");
         case T_CORO: return clone_not_clonable(t, "a coroutine");
         case T_PROMISE: return clone_not_clonable(t, "a promise");

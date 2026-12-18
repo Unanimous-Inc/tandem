@@ -1,0 +1,45 @@
+// Function#bind: a function bound to leading arguments answers a function that
+// runs those first and then whatever it is called with.
+//
+// The first argument is the receiver the reference installs; it is not read
+// here, for the reason `.call` states -- there is no `this` outside a method. A
+// method taken as a value already carries its receiver, and binding it does not
+// replace that.
+const add = (x: number, y: number): number => x + y;
+
+// One leading argument, filled in at bind time and not at call time.
+const addFive = add.bind(null, 5);
+assert(addFive(3) === 8, "the bound argument runs first");
+assert(addFive(1) === 6);
+
+// The call's own arguments come after the bound ones, in order.
+const label = (tag: string, a: string, b: string): string => tag + ":" + a + "/" + b;
+const pair = label.bind(null, "p");
+assert(pair("x", "y") === "p:x/y", "later arguments follow the bound ones");
+
+// A bound function is a function value like any other, so it can be handed to
+// anything that takes a callback.
+const doubled = [1, 2, 3].map(add.bind(null, 10));
+assert(doubled.join(",") === "11,12,13", "bound function as a callback: " + doubled.join(","));
+
+// Binding a bound function keeps the earlier arguments ahead of the later ones.
+const addFifteen = addFive.bind(null, 10);
+assert(addFifteen() === 15);
+
+// A method used as a value keeps the receiver it was taken from, across bind.
+class Counter {
+  n: number = 0;
+  bump(): number {
+    this.n = this.n + 1;
+    return this.n;
+  }
+}
+const counter = new Counter();
+const bump = counter.bump.bind(counter);
+assert(bump() === 1);
+assert(bump() === 2);
+
+// It is a function: the reference prints a bound function the same way it
+// prints any other.
+assert(String(addFive) === "function");
+println("function bind ok");
