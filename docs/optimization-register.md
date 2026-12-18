@@ -16,6 +16,7 @@ verified and what happened. "Done" means code + test + docs in this tree.
 | 7 | Callback specialization, unboxed ABI, HOF fusion (B1-B5) | **Not implemented.** See `docs/tagged-values.md` and `docs/dynamic-dispatch.md` for the staged proposal. This is backend work across the ABI and cannot be a small diff. |
 | 8 | epoll scheduler and O(1) waiter removal (D1) | **Partial.** Waiter removal is now O(1) with an intrusive doubly-linked list. `poll` itself is still O(n) per turn; an epoll/kqueue backend is a separate scheduler change. |
 | 10 | A string's length, loaded once per loop (B.7) | **Done.** `tandem_str_cp_length` was called on every pass of `for (let i = 0; i < s.length; i++)`. A string cannot be changed in place, so the count only moves if the *name* is rebound, and the hoist is refused exactly then: an assignment or increment of the name, or any closure in the function. A method call on the string does not refuse it. **Measured** with `icount` on a one-million-character probe: an empty loop 34.4M -> 29.4M instructions (**34 -> 29.4 per iteration**, -5.0) and the rolling-hash loop 138.4M -> 130.4M (**138 -> 130**, -8.0, -5.8%). The remaining 29 per iteration is the loop's own machinery -- an alloca-backed counter and a tagged-boolean `select`/`icmp` per test -- which is unboxing work, not this. Case 1170. **The literal case (18 December).** The hoist keys on a name, and constant propagation replaces a reference to a module-scope `const` string with the literal itself, so `for (let i = 0; i < s.length; i++)` over such a binding reached irgen with an `N_STR` object, missed the hoist at its first test, and called `tandem_str_cp_length_at` on every pass. A literal's code-point count is now folded at compile time; a name keeps the hoist, and a global that a call could rebind keeps the refusal -- which is why this is a fold and not a wider hoist. **Measured** with `icount` on an 800,000-character literal, three reps, load 2.7: 70,280,671 -> 34,280,983 instructions (**87.9 -> 42.9 per character**, -45.0). No row in the suite has the shape -- its own loops hoist correctly, `string-parts` 47,087,301 vs 47,087,762 and `levenshtein-batch 512 512` 5,293,528,821 vs 5,293,529,801, both unchanged -- so the win is for user programs that hash a module-scope string constant. Case 1291. |
+| 11 | Where `map-set`'s gap goes: collector, allocation, or the table (B.9) | **Measured, open.** At N=1,000,000 `map-set` is 2,318.8M instructions against C's 1,385.1M (`cc -O2 benchmarks/map-set.c`): **1.67x, a 934M gap**, and the 2.05x / 2,585.7M figure recorded below is 262M stale. Of the 2,318.8M, key-string building is 1,095.2M (47.2%), the Map's own `set` 352.9M and `has` 131.7M (20.9% together), the Set's `add` 216.3M and `has` 198.9M (17.9%), the LCG loops 232.7M (10.0%), and 91.1M of residual marking on a retained million-entry Map. The collector is **495.6M, 21.4%**, measured with `TANDEM_GC_OFF=1` (2,318.8M -> 1,823.2M) rather than inferred from a residual. Per operation: **353 an insert, 132 a lookup**, 216 a Set `add`, 199 a Set `has`, and **~426 to build the key that a lookup or an insert needs** -- so the largest single item in the program is our key construction, not their table. A key's cost is not the same work in the two programs: C formats into a reused stack buffer and copies the bytes into a bump arena, so it never allocates a key, while Tandem must allocate a `Str` per key because the Map retains it. The row's ratio therefore cannot reach 1.0 on our side of that difference, and none of these numbers is a promise about the row. Probes: `q0`, `q_str`, `q_conv`, `q_1digit`, `q_drop`, `q1`-`q4` in `~/.capy/work/ms`, each with the collector on and off. |
 | 9 | Adversarial corpus and fair benchmarks (H) | **Partial.** The suite now has limit, malformed-input, isolation and timeout cases; `generator.c` and `array-pipeline.c` are semantic translations instead of a plain loop and a fused loop. A fuzz corpus and a performance gate are still missing. |
 
 ## Remaining register items
@@ -25,6 +26,26 @@ verified and what happened. "Done" means code + test + docs in this tree.
 - **C.1-C.6** (HOF loops, dispatch, string costs, context switches, GC,
   ObjMap): the GC and string items have notes (`docs/gc-evolution.md`,
   `docs/string-semantics.md`); ObjMap hashing and HOF fusion are unimplemented.
+- **B.7 is closed** -- the string-length hoist, item 10 above. Names hoist, a module-scope
+  name that a call could rebind is refused, and a module-scope `const` string is folded at
+  compile time instead (constant propagation turns it into a literal, so the member's object
+  reaches irgen as `N_STR`; case 1291). The width was derived three times, so it is recorded
+  once here: **no row of the twenty-two pays a length-read tax now.** `string-parts:18`
+  hoists because `joined` is function-local -- `needsGlobal` is 0 for a script's top-level
+  binding, which is why a module-scope `const` in the *main* module is not a global at all;
+  `collection:51` reads the length of a module-scope **array**, where `hoist_array_headers`
+  refuses a mutable aggregate and is right to; every other row reads a length on a parameter
+  or a local, or does not read one in a loop. The only shape that paid was the
+  constant-propagated literal, and it is folded. Do not reopen this seam without a row that
+  measures it.
+
+  | shape | row | pays? |
+  | --- | --- | --- |
+  | `x.length` on a parameter or local `const` | most rows, `string-parts:23` | no, the hoist fires |
+  | `x.length` on a module-scope `const` string | none in the suite | folded at compile time now (was 41 a character) |
+  | `x.length` on a module-scope array | `collection:51` | no, and the refusal is correct: the array can grow |
+  | no length in the loop bound | the rest | not applicable |
+
 - **D.2** timeout table: **Done** (fd-indexed, O(1)).
 - **D.3** stack sizes: see `docs/coroutine-stacks.md`.
 - **D.4** cooperative-only: a design property, not a defect.
