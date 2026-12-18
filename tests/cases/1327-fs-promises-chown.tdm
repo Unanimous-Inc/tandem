@@ -1,0 +1,53 @@
+// fs.promises.chown hands a file to an owner, and -1 leaves a half alone.
+//
+// The case cannot change a file to another user -- that needs root -- so what it
+// proves is the half it can: the owner's own ids are accepted, -1 means "leave
+// this one", and a path that does not exist rejects instead of resolving.
+const me = os.getuid();
+const group = os.getgid();
+const dir = fs.mkdtemp("/tmp/tandem-chown-");
+const file = dir + "/a.txt";
+fs.writeFile(file, "mine");
+
+const before = fs.statSync(file);
+assert(before.uid === me && before.gid === group, "the file starts with this user's ids");
+
+// Handing it to the ids it already has is a change the owner may make.
+assert((await fs.promises.chown(file, me, group)) === undefined);
+let now = fs.statSync(file);
+assert(now.uid === me && now.gid === group);
+
+// -1 leaves the field alone: a uid of -1 with the group named keeps the owner.
+assert((await fs.promises.chown(file, -1, group)) === undefined);
+now = fs.statSync(file);
+assert(now.uid === me, "a -1 uid leaves the owner");
+assert(now.gid === group);
+
+// Both fields at -1 is a call that changes nothing and still resolves, which is
+// what a caller that only knows the group passes.
+assert((await fs.promises.chown(file, -1, -1)) === undefined);
+now = fs.statSync(file);
+assert(now.uid === me && now.gid === group);
+
+// A path that does not exist rejects.
+let caught = "";
+try {
+  await fs.promises.chown(dir + "/missing.txt", me, group);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"), "missing path: " + caught);
+
+// lchown is the same call on a link itself rather than on its target, so it
+// answers the same way for a link that exists and rejects for one that does not.
+const link = dir + "/alias.txt";
+fs.symlink(file, link);
+assert((await fs.promises.lchown(link, -1, -1)) === undefined);
+caught = "";
+try {
+  await fs.promises.lchown(dir + "/missing-link.txt", -1, -1);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"), "missing link: " + caught);
+println("fs.promises.chown ok");
