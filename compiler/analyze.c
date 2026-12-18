@@ -276,6 +276,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
 
         {"setMilliseconds", PRIM_NUMBER, false, {MS, 1, 1, false}},
         {"setSeconds", PRIM_NUMBER, false, {MS, 2, 1, false}},
+        {"setMinutes", PRIM_NUMBER, false, {MS, 3, 1, false}},
         {"toDateString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toTimeString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"format", PRIM_STRING, false, {PATTERN, 1, 1, false}},

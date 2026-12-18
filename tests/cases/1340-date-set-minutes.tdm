@@ -1,0 +1,32 @@
+// Date#setMinutes names the minute of the local time, and optionally the second
+// and millisecond with it.
+//
+// An absent argument keeps the value the instant already has, so setting the
+// minute does not quietly zero the seconds; a value out of range rolls into the
+// next hour.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 22:13:20.750Z, 03:13:20.750 local
+assert(d.getMinutes() === 13 && d.getSeconds() === 20 && d.getMilliseconds() === 750);
+
+assert(d.setMinutes(45) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-11-14T22:45:20.750Z", "[" + d.toISOString() + "]");
+assert(d.getSeconds() === 20 && d.getMilliseconds() === 750,
+       "the fields the call does not name keep their values");
+
+// The second and millisecond arguments replace theirs.
+assert(d.setMinutes(45, 5) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:45:05.750Z", "[" + d.toISOString() + "]");
+assert(d.setMinutes(45, 5, 200) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:45:05.200Z", "[" + d.toISOString() + "]");
+
+// Out of range rolls the hour, and the hour field follows.
+assert(d.setMinutes(90, 0, 0) === d.getTime());
+assert(d.toISOString() === "2023-11-14T23:30:00.000Z", "[" + d.toISOString() + "]");
+assert(d.getHours() === 4, "04:30 local: " + String(d.getHours()));
+
+// A value that is not a number makes the date invalid.
+const e = new Date(1700000000750);
+e.setMinutes(NaN);
+assert(e.getTime() !== e.getTime(), "invalid");
+assert(e.toDateString() === "Invalid Date");
+println("date setMinutes ok");
