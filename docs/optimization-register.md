@@ -60,7 +60,7 @@ first appears in; the release note follows the tag.
   unchanged. It also required `emit_logical` to read the left operand's block
   *after* the condition is emitted: a truth test splits its block now, and the
   `&&`/`||` phi otherwise names a predecessor that no longer branches, which
-  LLVM refuses with `PHI node entries do not match predecessors`. Case 1263.
+  LLVM refuses with `PHI node entries do not match predecessors`. Case 1290.
 - **A native method is called through the inline cache** — the next tag. The
   member-call fast arm required the callee's `flags` to be zero, so a native
   class method — which carries `FN_BUILTIN` — always fell through to
