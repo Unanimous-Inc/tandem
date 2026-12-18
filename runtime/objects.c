@@ -1253,6 +1253,15 @@ NATIVE(set_is_subset_of) {
     return V_TRUE;
 }
 
+NATIVE(set_is_superset_of) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *mine = map_store(self);
+    TMap *theirs = set_argument_store(a0, "Set.prototype.isSupersetOf");
+    for (uint32_t i = 0; i < theirs->len; i++)
+        if (tmap_find(mine, theirs->keys[i]) < 0) return V_FALSE;
+    return V_TRUE;
+}
+
 NATIVE(set_size) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return from_double((double)map_store(self)->len);
@@ -1605,6 +1614,8 @@ void tandem_maps_init(void) {
                             native_fn((void *)set_symmetric_difference, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "isSubsetOf",
                             native_fn((void *)set_is_subset_of, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "isSupersetOf",
+                            native_fn((void *)set_is_superset_of, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "size", native_fn((void *)set_size, 0, 0),
                             METHOD_GETTER);
 

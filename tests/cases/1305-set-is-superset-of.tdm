@@ -1,0 +1,10 @@
+// isSupersetOf asks whether every value the argument holds is in the receiver,
+// which is not the same question as isSubsetOf with the sides swapped: an empty
+// argument is inside every set, an empty receiver holds nothing.
+const a = new Set([1, 2, 3]);
+assert(a.isSupersetOf(new Set([1, 2])) === true);
+assert(a.isSupersetOf(a) === true);
+assert(a.isSupersetOf(new Set([1, 4])) === false);
+assert(a.isSupersetOf(new Set()) === true);
+assert(new Set().isSupersetOf(new Set([1])) === false);
+println("set is superset of ok");
