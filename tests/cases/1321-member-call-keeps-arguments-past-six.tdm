@@ -1,0 +1,37 @@
+// A member call on a receiver whose class the compiler cannot name keeps every
+// argument it was given.
+//
+// The inline-cache path that serves such a call passes arguments in six slots,
+// and it used to pass the first six and drop the rest without a word:
+// `s.sum(1, 2, 3, 4, 5, 6, 7)` through an `any` answered 21 while the same call
+// on a typed receiver answered 28. Two answers to one question, and the wrong
+// one was silent.
+class Tally {
+  sum(...xs: number[]): number {
+    let total = 0;
+    for (const x of xs) total = total + x;
+    return total;
+  }
+  count(...xs: number[]): number {
+    return xs.length;
+  }
+}
+
+const typed = new Tally();
+const dynamic: any = new Tally();
+
+// The control: a typed call never went through the truncated path.
+assert(typed.sum(1, 2, 3, 4, 5, 6, 7) === 28);
+assert(dynamic.sum(1, 2, 3, 4, 5, 6, 7) === 28,
+       "an any receiver keeps all seven arguments");
+assert(dynamic.count(1, 2, 3, 4, 5, 6, 7, 8) === 8,
+       "and eight of them");
+
+// Six arguments is the last length the inline-cache path can hold, so it is the
+// length that has to keep working through both receivers.
+assert(dynamic.sum(1, 2, 3, 4, 5, 6) === 21);
+assert(dynamic.count(1, 2, 3, 4, 5, 6) === 6);
+
+// A call with no arguments at all is the other end of the same path.
+assert(dynamic.sum() === 0);
+println("member call keeps arguments past six ok");
