@@ -4110,11 +4110,19 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_MATH_CBRT:
             return from_double(nearest_cube_root(tandem_to_number(a0, "Math.cbrt", 0, 0)));
         case M_MATH_HYPOT: {
+            // An infinite side makes the distance infinite whatever the others
+            // are, and the reference says so even when another argument is NaN:
+            // `Math.hypot(Infinity, NaN)` is Infinity. Summing the squares loses
+            // that, because `NaN * NaN` poisons the sum and `Infinity * Infinity`
+            // is the only way the infinity survived.
             double sum = 0;
+            bool infinite = false;
             for (int i = 0; i < argc && i < 6; i++) {
                 double d = tandem_to_number(a[i], "Math.hypot", 0, 0);
+                if (d == (double)INFINITY || d == -(double)INFINITY) infinite = true;
                 sum += d * d;
             }
+            if (infinite) return from_double((double)INFINITY);
             return from_double(sqrt(sum));
         }
         case M_MATH_LOG2:

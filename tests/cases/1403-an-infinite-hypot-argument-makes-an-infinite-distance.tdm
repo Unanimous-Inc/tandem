@@ -1,0 +1,35 @@
+//! stdout: ^an infinite hypot argument makes an infinite distance$
+// `Math.hypot` answers the distance from the origin, and an infinite side makes
+// that distance infinite whatever the other arguments are -- the reference says
+// so even when another argument is NaN: `Math.hypot(Infinity, NaN)` is Infinity,
+// not NaN. Summing the squares loses that, because `NaN * NaN` poisons a sum
+// that already held an infinity.
+//
+// The rest of the surface is pinned beside it so the infinity rule cannot be
+// bought with a plain sum that stopped working: the Pythagorean triples, the
+// empty call, a NaN with no infinity, and the sign, which is never negative.
+
+assert(Math.hypot(3, 4) === 5, "the 3-4-5 triangle stopped being 5");
+assert(Math.hypot(5, 12) === 13, "the 5-12-13 triangle stopped being 13");
+assert(Math.hypot() === 0, "no arguments stopped being zero");
+assert(Math.hypot(-3, -4) === 5, "the distance took a sign");
+assert(Math.hypot(1) === 1, "a single argument stopped being itself");
+
+assert(
+  Math.hypot(Infinity, NaN) === Infinity,
+  "an infinite argument beside a NaN did not answer infinity"
+);
+assert(
+  Math.hypot(NaN, -Infinity) === Infinity,
+  "a negative infinite argument beside a NaN did not answer infinity"
+);
+assert(
+  Math.hypot(Infinity, Infinity) === Infinity,
+  "two infinite arguments did not answer infinity"
+);
+assert(
+  Math.hypot(NaN, 1) !== Math.hypot(NaN, 1),
+  "a NaN with no infinity stopped answering NaN"
+);
+
+println("an infinite hypot argument makes an infinite distance");
