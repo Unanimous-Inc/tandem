@@ -1,0 +1,86 @@
+//! stdout: ^a digits argument outside its range is refused$
+// `toFixed`, `toPrecision` and `toExponential` each take a digit count, and the
+// reference refuses one it cannot honour: below zero or above a hundred for
+// `toFixed` and `toExponential`, below one or above a hundred for
+// `toPrecision`, which has no zero. Tandem clamped instead, so
+// `(1).toFixed(-1)` printed "1" and `(1).toFixed(101)` printed a hundred and
+// one decimals -- a program that computed its precision got a different
+// number's spelling with no error to catch.
+//
+// A count that is not a whole number is truncated, as the reference truncates
+// it: 1.9 is one digit and 2.7 is two. The messages are the reference's own and
+// differ between the three, `toPrecision`'s without the word "digits".
+//
+// Known divergence, as everywhere a runtime raises: `e.name` is "Error" here
+// and the class name is carried in the message.
+
+const messageOf = (f: () => string): string => {
+  try {
+    f();
+    return "answered";
+  } catch (e) {
+    return e.message;
+  }
+};
+
+assert(
+  messageOf(() => (1).toFixed(-1)) ===
+    "RangeError: toFixed() digits argument must be between 0 and 100",
+  "a negative digit count did not throw for toFixed"
+);
+assert(
+  messageOf(() => (1).toFixed(101)) ===
+    "RangeError: toFixed() digits argument must be between 0 and 100",
+  "101 digits did not throw for toFixed"
+);
+assert(
+  messageOf(() => (1).toFixed(NaN)) ===
+    "RangeError: toFixed() digits argument must be between 0 and 100",
+  "a digit count that is not a number did not throw for toFixed"
+);
+assert(
+  messageOf(() => (1).toPrecision(0)) ===
+    "RangeError: toPrecision() argument must be between 1 and 100",
+  "zero digits did not throw for toPrecision"
+);
+assert(
+  messageOf(() => (1).toPrecision(101)) ===
+    "RangeError: toPrecision() argument must be between 1 and 100",
+  "101 digits did not throw for toPrecision"
+);
+assert(
+  messageOf(() => (1).toExponential(-1)) ===
+    "RangeError: toExponential() argument must be between 0 and 100",
+  "a negative digit count did not throw for toExponential"
+);
+assert(
+  messageOf(() => (1).toExponential(101)) ===
+    "RangeError: toExponential() argument must be between 0 and 100",
+  "101 digits did not throw for toExponential"
+);
+
+// The edges themselves still answer: 0 and 100 for two of them, 1 and 100 for
+// the third, and a count with a fraction truncates into range.
+assert((1.234567).toFixed(0) === "1", "zero digits stopped answering for toFixed");
+assert((1).toFixed(100).length === 102, "a hundred digits stopped answering for toFixed");
+assert((1.234567).toFixed(1.9) === "1.2", "a fractional digit count was refused for toFixed");
+assert((1.234567).toPrecision(1) === "1", "one digit stopped answering for toPrecision");
+assert(
+  (1.234567).toPrecision(2.7) === "1.2",
+  "a fractional digit count was refused for toPrecision"
+);
+assert(
+  (1.234567).toExponential(0) === "1e+0",
+  "zero digits stopped answering for toExponential"
+);
+assert(
+  (1.234567).toExponential(1.9) === "1.2e+0",
+  "a fractional digit count was refused for toExponential"
+);
+
+// `toPrecision` with no argument at all still answers, though with six digits
+// rather than the reference's full-precision form: a separate gap, pinned so a
+// later change has to say which behaviour it moved.
+assert((1.234567).toPrecision() === "1.23457", "toPrecision with no argument stopped answering");
+
+println("a digits argument outside its range is refused");

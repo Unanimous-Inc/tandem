@@ -1493,6 +1493,17 @@ static size_t exponential_digits_half_up(double a, int digits, char *out,
     return at;
 }
 
+// A digits argument outside the range the reference accepts. This used to be
+// clamped instead of refused: `(1).toFixed(101)` printed 101 decimals and
+// `(1).toFixed(-1)` printed "1", so a computed precision that went out of range
+// silently produced a different spelling of the number rather than the error a
+// caller can catch. The reference's own text per method, because the three do
+// not say it the same way.
+static __attribute__((noinline)) Value digits_range_error(const char *why) {
+    tandem_throw(tandem_error_new(why));
+    return V_UNDEF;
+}
+
 static size_t compact_exponent(char *buf) {
     char *e = strchr(buf, 'e');
     if (!e) return strlen(buf);
@@ -1527,9 +1538,11 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return from_double(d);
         case M_NUM_TOFIXED: {
             double digits = argc >= 1 ? arg_number(a0, 0) : 0;
-            if (digits < 0) digits = 0;
-            if (digits > 100) digits = 100;
-            int places = (int)digits;
+            double whole = trunc(digits);
+            if (!(whole >= 0 && whole <= 100))
+                return digits_range_error(
+                    "RangeError: toFixed() digits argument must be between 0 and 100");
+            int places = (int)whole;
             // A number at or past 1e21 has no fixed spelling to give, so the
             // reference hands back its own text, and a zero has no sign to
             // keep: `(-0).toFixed(1)` is "0.0", not "-0.0".
@@ -1584,9 +1597,11 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_NUM_TOPRECISION: {
             double p = argc >= 1 ? arg_number(a0, 6) : 6;
-            if (p < 1) p = 1;
-            if (p > 100) p = 100;
-            int prec = (int)p;
+            double pwhole = trunc(p);
+            if (!(pwhole >= 1 && pwhole <= 100))
+                return digits_range_error(
+                    "RangeError: toPrecision() argument must be between 1 and 100");
+            int prec = (int)pwhole;
             // A zero has no sign to print, negative or not: `(-0).toPrecision(2)`
             // is "0.0", the same rule `toFixed` follows below.
             if (d == 0) d = 0.0;
@@ -1623,8 +1638,11 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_NUM_TOEXPONENTIAL: {
             double digits = argc >= 1 ? arg_number(a0, 6) : 6;
-            if (digits < 0) digits = 0;
-            if (digits > 100) digits = 100;
+            double ewhole = trunc(digits);
+            if (!(ewhole >= 0 && ewhole <= 100))
+                return digits_range_error(
+                    "RangeError: toExponential() argument must be between 0 and 100");
+            digits = ewhole;
             if (d == 0) d = 0.0;
             char body[768];
             size_t written = exponential_digits_half_up(fabs(d), (int)digits,
