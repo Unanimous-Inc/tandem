@@ -218,6 +218,78 @@ Both figures sit above the stated C bars of 1.2x and 1.1x, so those bars are
 aspirational at these sizes rather than met, and any future row should carry the
 load average and the CPU share beside it.
 
+## The same rows again, at `974e725`
+
+The instruction pass above was taken at `141aecc`, which is four landings old:
+#354, #358, #360 and the owned-flag clear all changed code under it. This is the
+same twenty-two rows, three reps each, one process at a time with no suite or
+build alongside it, at **`974e725`**, measured with **retired instructions**
+through `perf_event_open`. Load was **1.84 to 2.36** through the pass and is
+recorded per rep in `~/.capy/work/ms/pass2.tsv`; each cell is the median of three
+reps, and the reps agree to **0.016% or better for Tandem and 0.19% for C**
+(medians 0.002% and 0.001%). Python's column is the noisy one — up to 6.8% on
+`string-parts`, where the interpreter's allocator warm-up is part of the run — so
+read the Python ratios as one significant figure.
+
+| workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python | tandem since `141aecc` |
+|---|---|---|---|---|---|---|---|
+| levenshtein-matrix | 8 x4000 | 27.5M | 5.5M | 501.8M | 4.96x | 0.05x | -8.6% |
+| levenshtein-matrix | 32 x300 | 16.6M | 5.2M | 490.2M | 3.16x | 0.03x | -18.2% |
+| levenshtein-matrix | 128 x20 | 14.0M | 5.3M | 504.9M | 2.64x | 0.03x | -22.5% |
+| levenshtein-matrix | 512 | 10.8M | 4.3M | 489.7M | 2.53x | 0.02x | -23.1% |
+| levenshtein-matrix | 2048 | 151.2M | 63.4M | 8.44B | 2.39x | 0.02x | -39.5% |
+| levenshtein-rows | 8 x4000 | 17.0M | 5.8M | 444.2M | 2.95x | 0.04x | -16.9% |
+| levenshtein-rows | 32 x300 | 13.0M | 5.2M | 472.4M | 2.49x | 0.03x | -26.4% |
+| levenshtein-rows | 128 x20 | 12.6M | 5.3M | 495.8M | 2.38x | 0.03x | -28.7% |
+| levenshtein-rows | 512 | 10.3M | 4.3M | 477.0M | 2.41x | 0.02x | -28.6% |
+| levenshtein-rows | 2048 | 145.9M | 63.4M | 8.03B | 2.30x | 0.02x | -30.2% |
+| levenshtein-batch | one run | 21.3M | 8.4M | 771.9M | 2.54x | 0.03x | -27.9% |
+| nbody | 200,000 | 149.9M | 122.4M | 12.85B | 1.22x | 0.01x | -0.0% |
+| nbody | 1,000,000 | 746.7M | 611.2M | 64.10B | 1.22x | 0.01x | -0.0% |
+| bintree | depth 14 x2 | 22.1M | 22.3M | 208.0M | 0.99x | 0.11x | -0.2% |
+| bintree | depth 16 x4 | 171.6M | 177.1M | 1.41B | 0.97x | 0.12x | +0.0% |
+| collection | 20,000 | 7.2M | 2.8M | 128.4M | 2.59x | 0.06x | -25.4% |
+| collection | 50,000 | 17.2M | 6.8M | 265.4M | 2.53x | 0.06x | -26.3% |
+| collection | 100,000 | 33.5M | 13.3M | 488.9M | 2.52x | 0.07x | -26.7% |
+| collection | 200,000 | 66.5M | 26.5M | 945.6M | 2.51x | 0.07x | -27.0% |
+| collection | 1,000,000 | 328.8M | 131.1M | 4.55B | 2.51x | 0.07x | -27.0% |
+| string-parts | one run | 47.1M | 6.3M | 2.17B | 7.49x | 0.02x | -65.7% |
+| map-set | one run | 2.18B | 1.39B | 14.49B | 1.57x | 0.15x | -23.1% |
+
+**Geomean tandem/C over the twenty-two rows is 2.32x**, down from 3.05x at
+`141aecc`. **No row is at or below 0.75x**: the two bintree rows are the only
+ones under 1.0x, at 0.99x and 0.97x, and both are single-digit percentages from
+parity, which is inside what this box can order for a pair that close.
+
+**Four groups of rows moved, and the two that did not are the check on the
+instrument.** `nbody` at both sizes and `bintree` at both sizes are unchanged to
+the digit — 149.9M, 746.7M, 22.1M, 171.6M at `141aecc` and again here — which is
+what a retired-instruction count should do across a day and a half of other work
+when nothing lands on those programs. The rows that moved are the ones the
+landings were aimed at:
+
+- **`string-parts` -65.7%** (137.3M to 47.1M), from the phase split and the
+  inline character read; its tandem/C fell from 21.83x to **7.49x**, and this is
+  the row the phase split was taken on.
+- **`levenshtein` -17% to -39%** across eleven rows, the largest at the 2048
+  sizes, where the comparison stopped materialising strings per character.
+- **`collection` -25% to -27%** at every size, which is a constant factor and
+  therefore one cost per element rather than a threshold.
+- **`map-set` -23.1%** (2,834.7M to 2,180.9M), of which 138M is #360's key build
+  and the rest is the Map's own call path.
+
+**The three largest remaining gaps, with what they are:**
+
+| row | gap to C | where it sits |
+|---|---|---|
+| `map-set` | **792.1M** | 47% key-string building (ours: format, allocate, collect), 21% the Map's own `set` and `has`, 18% the Set's, 10% the loop and LCG (item 11 of the register) |
+| `collection` 1,000,000 | **197.8M** | the array/object row: the same per-element cost at every size, so it is a cost per element and not a threshold — see "The collection cliff" below, and the allocator's free-list and the owned-flag clear |
+| `nbody` 1,000,000 | **135.5M** | numeric boxing and the field loads the physics loop makes: the register's B.6-B.8 (unboxed aggregates) territory, not a small diff |
+
+`map-set`'s share of the total gap has halved since `141aecc` (1.45 billion
+instructions then, 792 million now), so the three gaps are now of comparable
+size rather than one row dominating.
+
 ## What the numbers say
 
 **Tandem is close to C on loops that do not allocate, and falls away wherever the
