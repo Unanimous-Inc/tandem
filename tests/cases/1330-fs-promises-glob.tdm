@@ -1,0 +1,49 @@
+// fs.promises.glob walks a pattern and answers the names it matched, sorted.
+//
+// The same walk the synchronous call uses, so the two forms of one name cannot
+// answer differently: `cwd`, `dot` and `exclude` mean here what they mean there.
+// No match is an empty array, not an error -- a person listing "*.log" in a
+// directory that has none is not making a mistake.
+const dir = fs.mkdtemp("/tmp/tandem-glob-");
+fs.mkdir(dir + "/src");
+fs.mkdir(dir + "/src/deep");
+fs.writeFile(dir + "/src/a.txt", "a");
+fs.writeFile(dir + "/src/b.txt", "b");
+fs.writeFile(dir + "/src/skip.log", "log");
+fs.writeFile(dir + "/src/deep/c.txt", "c");
+
+// A pattern anchored at a real path, with cwd named: the answer is the paths the
+// synchronous call gives, in the same order.
+const got = await fs.promises.glob("src/**/*.txt", { cwd: dir });
+const expected = ["src/a.txt", "src/b.txt", "src/deep/c.txt"];
+assert(got.length === expected.length, "three matches: " + String(got.length));
+for (let i = 0; i < expected.length; i++)
+  assert(got[i] === expected[i], "match " + String(i) + ": " + got[i]);
+
+// The synchronous form answers the same list, which is the claim that matters:
+// one walk, two doors.
+const sync = fs.glob("src/**/*.txt", { cwd: dir });
+assert(sync.join(",") === got.join(","), "sync and async agree: " + sync.join(","));
+
+// exclude takes a pattern, and the excluded file is not in the answer.
+const txt = await fs.promises.glob("src/*", { cwd: dir, exclude: "src/*.log" });
+assert(txt.join(",") === "src/a.txt,src/b.txt,src/deep", "exclude: " + txt.join(","));
+
+// No match is an empty array.
+const none = await fs.promises.glob("src/*.missing", { cwd: dir });
+assert(none.length === 0, "no match is empty, not an error");
+assert(Array.isArray(none));
+
+// dot is off by default and on when asked: a dot file is a match only then.
+fs.writeFile(dir + "/src/.hidden.txt", "h");
+const plain = await fs.promises.glob("src/*.txt", { cwd: dir });
+assert(plain.indexOf("src/.hidden.txt") < 0, "a dot file is not matched by default");
+const withDot = await fs.promises.glob("src/*.txt", { cwd: dir, dot: true });
+assert(withDot.indexOf("src/.hidden.txt") >= 0, "dot matches one when asked");
+
+// A pattern with no wildcard names one path, and answers it only if it exists.
+const exact = await fs.promises.glob("src/a.txt", { cwd: dir });
+assert(exact.join(",") === "src/a.txt");
+const missing = await fs.promises.glob("src/nope.txt", { cwd: dir });
+assert(missing.length === 0);
+println("fs.promises.glob ok");
