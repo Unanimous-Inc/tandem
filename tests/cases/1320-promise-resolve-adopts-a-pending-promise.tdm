@@ -1,0 +1,42 @@
+// Promise.resolve(p) is p: a promise handed to it settles the way p does, so a
+// pending promise adopted this way answers its value and its rejection.
+//
+// Before this, the adoption installed a pass-through continuation with no
+// callback on it, and the runner called that absent function: a pending promise
+// answered `undefined is not a function`, and one from an async function left
+// the program to end without printing anything at all.
+const p = delay(1);
+const v = await Promise.resolve(p);
+assert(v === undefined, "an adopted timer promise settles with its value");
+
+// A promise an async function answers is the shape a person writes most often,
+// and it has to survive adoption with its value intact.
+const f = async (): number => {
+  await delay(1);
+  return 4;
+};
+const got = await Promise.resolve(f());
+assert(got === 4, "adopted async value: " + String(got));
+
+// A rejection is passed through as a rejection, not swallowed and not thrown
+// out of the await as a different kind of failure.
+const failed = async (): number => {
+  await delay(1);
+  throw "inner";
+};
+let caught: any = "nothing";
+try {
+  await Promise.resolve(failed());
+} catch (e) {
+  caught = e;
+}
+assert(caught === "inner", "adopted rejection: " + String(caught));
+
+// An already-settled promise keeps working, which is the control: this shape
+// answered correctly even while adoption was broken.
+assert((await Promise.resolve(Promise.resolve(5))) === 5);
+
+// Adoption goes all the way down, so a promise of a promise of a value answers
+// the value rather than a promise.
+assert((await Promise.resolve(Promise.resolve(Promise.resolve(9)))) === 9);
+println("promise resolve adoption ok");
