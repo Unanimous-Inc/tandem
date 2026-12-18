@@ -1,0 +1,16 @@
+//! stdout: ^3,3$
+// A literal's code-point length is a constant of the program, so the range test
+// on its subscript is folded against that constant instead of a length loaded
+// from the string. The edge the constant has to get right is the last element:
+// at the length and past it both operands are missing, and a missing character
+// equals another missing one -- so the loop counts its in-range matches and its
+// past-the-end matches, and nothing else.
+let same = 0;
+for (let j = 1; j <= 4; j++) {
+  if ("ab"[j - 1] === "ac"[j - 1]) same++;
+}
+let uneven = 0;
+for (let j = 1; j <= 4; j++) {
+  if ("abc"[j - 1] === "ab"[j - 1]) uneven++;
+}
+println(same + "," + uneven);
