@@ -2366,6 +2366,53 @@ static void json_escape_str(char **out, size_t *len, size_t *cap, const char *s,
 
 // A line break and the indentation for a nesting level, or nothing at all when
 // the caller asked for the compact form.
+// The reviver JSON.parse was given walks the parsed value bottom-up and answers
+// what to keep: a member it answers undefined for is dropped, and a member it
+// answers another value for is that value. Without it the second argument was
+// read and discarded, so a caller that asked for a transform received the text
+// as written -- a wrong value rather than a missing name.
+static Value json_revive_value(Value v, Value key, Value fn, uint32_t depth);
+
+static Value json_revive_children(Value v, Value fn, uint32_t depth) {
+    if (is_arr(v)) {
+        Arr *a = as_arr(v);
+        Value out = tandem_array_new(a->len ? a->len : 4);
+        for (uint32_t i = 0; i < a->len; i++) {
+            char index[16];
+            snprintf(index, sizeof index, "%u", i);
+            Value item = json_revive_value(a->data[i], tandem_str_new(index, strlen(index)),
+                                           fn, depth + 1);
+            tandem_array_push(out, item);
+        }
+        return out;
+    }
+    if (is_objmap(v)) {
+        ObjMap *m = (ObjMap *)to_ptr(v);
+        uint32_t *order = m->len ? (uint32_t *)malloc((size_t)m->len *
+                                                      sizeof(uint32_t))
+                                 : NULL;
+        uint32_t n = order ? tandem_objmap_order(m, order) : 0;
+        Value out = tandem_objmap_new();
+        for (uint32_t j = 0; j < m->len; j++) {
+            uint32_t i = j < n ? order[j] : j;
+            Value item = json_revive_value(m->vals[i],
+                                           tandem_str_new(m->keys[i], strlen(m->keys[i])),
+                                           fn, depth + 1);
+            if (item == V_UNDEF) continue;
+            tandem_objmap_set(out, m->keys[i], item);
+        }
+        free(order);
+        return out;
+    }
+    return v;
+}
+
+static Value json_revive_value(Value v, Value key, Value fn, uint32_t depth) {
+    Value children = json_revive_children(v, fn, depth);
+    Value args[2] = {key, children};
+    return tandem_call(fn, 2, args, 0, 0);
+}
+
 static void json_break(char **out, size_t *len, size_t *cap, int indent, int depth) {
     if (indent <= 0) return;
     json_buf(out, len, cap, "\n", 1);
@@ -3858,6 +3905,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 json_fail(&jp, "unexpected content after the value");
                 return V_UNDEF;
             }
+            if (argc >= 2 && json_callable(a1))
+                out = json_revive_value(out, tandem_str_new("", 0), a1, 0);
             return out;
         }
 
