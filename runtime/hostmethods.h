@@ -335,10 +335,9 @@
     X(M_STR_SEARCH, 288) \
     X(M_OBJ_GROUPBY, 289) \
     X(M_OBJ_GETOWNDESCRIPTOR, 290) \
-    /* valueOf on the two primitives that lacked one, past the blocks above so
-       no id renumbers */ \
-    X(M_NUM_VALUEOF, 291) \
-    X(M_BOOL_VALUEOF, 292) \
+    /* valueOf on the two primitives that lacked one, past those blocks */ \
+    X(M_NUM_VALUEOF, 293) \
+    X(M_BOOL_VALUEOF, 294) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
