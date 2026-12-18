@@ -307,6 +307,7 @@ static const MethodInfo NUM_METHODS[] = {
     {"toString", M_NUM_TOSTRING, FAM_NUM, ret_string, false},
     {"toPrecision", M_NUM_TOPRECISION, FAM_NUM, ret_string, false},
     {"toExponential", M_NUM_TOEXPONENTIAL, FAM_NUM, ret_string, false},
+    {"valueOf", M_NUM_VALUEOF, FAM_NUM, ret_number, false},
     {NULL, 0, FAM_NUM, NULL, false},
 };
 
