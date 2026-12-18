@@ -1,0 +1,21 @@
+//! expect: 1283-every-method-refuses-a-missing-receiver\.tdm:[0-9]+:[0-9]+: Cannot read 'toUpperCase' of undefined
+//
+// The guard is at the dispatcher, not in one method: every string method called
+// on a value that is not a string has to refuse, and the message names the
+// method that was asked for. This program asks for `toUpperCase` on a subscript
+// past the end; the same shape with `slice`, `includes`, `repeat` and
+// `charCodeAt` faulted before the guard existed and is pinned by `1282`.
+//
+// The name in the message comes from the id the call carries, so a method added
+// to the surface later gets the message without anything else being added here.
+
+const ascii: string = "abc";
+
+// The method itself still works on a receiver that is there.
+assert(ascii.toUpperCase() === "ABC", "a receiver that is present");
+assert("".toUpperCase() === "", "the empty string");
+
+const missing: string = ascii[9];
+assert(missing === undefined, "past the end is undefined");
+
+missing.toUpperCase();
