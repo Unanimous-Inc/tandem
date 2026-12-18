@@ -1715,6 +1715,8 @@ static Value fs_promises_object(void) {
         {"symlink", M_FS_SYMLINK_ASYNC},
         {"chown", M_FS_CHOWN_ASYNC},
         {"lchown", M_FS_LCHOWN_ASYNC},
+        {"utimes", M_FS_UTIMES_ASYNC},
+        {"lutimes", M_FS_LUTIMES_ASYNC},
         {NULL, 0},
     };
     Value o = tandem_objmap_new();
@@ -2842,6 +2844,16 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
             j->uid = arg_int(a1, "fs.promises.chown uid", -1, INT_MAX);
             j->gid = arg_int(a2, "fs.promises.chown gid", -1, INT_MAX);
             j->opname = "chown";
+            break;
+        case M_FS_UTIMES_ASYNC:
+        case M_FS_LUTIMES_ASYNC:
+            fs_need(argc, 3, "fs.promises.utimes");
+            j->path = dup_path(a0, "fs.promises.utimes path");
+            // Converted here, where the arguments still are Tandem values: a job
+            // carries plain C to the worker thread and cannot read one.
+            j->times[0] = ts_of(a1, "fs.promises.utimes atime");
+            j->times[1] = ts_of(a2, "fs.promises.utimes mtime");
+            j->opname = "utimes";
             break;
         case M_FS_RMDIR_ASYNC: {
             fs_need(argc, 1, "fs.promises.rmdir");

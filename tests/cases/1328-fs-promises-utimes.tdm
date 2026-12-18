@@ -1,0 +1,52 @@
+// fs.promises.utimes sets a file's two timestamps, and lutimes sets them on a
+// link rather than on what it points at.
+//
+// Seconds are the unit, as in the reference: 1_000_000_000 is 2001-09-09. The
+// two times are separate arguments and both arrive, which is the only part of
+// this call a case can see.
+const dir = fs.mkdtemp("/tmp/tandem-utimes-");
+const file = dir + "/a.txt";
+fs.writeFile(file, "x");
+
+assert((await fs.promises.utimes(file, 1000000000, 1200000000)) === undefined);
+let st = fs.statSync(file);
+assert(st.atime === 1000000000, "access time: " + String(st.atime));
+assert(st.mtime === 1200000000, "modification time: " + String(st.mtime));
+
+// A second call moves them again, so the value is the one just given and not a
+// value the first call happened to leave.
+assert((await fs.promises.utimes(file, 1300000000, 1400000000)) === undefined);
+st = fs.statSync(file);
+assert(st.atime === 1300000000 && st.mtime === 1400000000);
+
+// lutimes names the link itself: the link's own modification time moves and the
+// file it points at keeps the time it had. This is the whole difference between
+// the two calls, and it is visible without root.
+const link = dir + "/alias.txt";
+fs.symlink(file, link);
+assert((await fs.promises.lutimes(link, 1500000000, 1600000000)) === undefined);
+const link_stat = fs.lstatSync(link);
+assert(link_stat.mtime === 1600000000, "the link's own time: " + String(link_stat.mtime));
+const target_stat = fs.statSync(file);
+assert(target_stat.mtime === 1400000000,
+       "the target keeps its time: " + String(target_stat.mtime));
+
+// A path that does not exist rejects.
+let caught = "";
+try {
+  await fs.promises.utimes(dir + "/missing.txt", 1, 1);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"), "missing path: " + caught);
+
+// A time that is not a number rejects out of the call rather than throwing
+// before it answers a promise.
+caught = "";
+try {
+  await fs.promises.utimes(file, "now", 1);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.length > 0, "a string is not a time: " + caught);
+println("fs.promises.utimes ok");
