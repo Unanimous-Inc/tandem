@@ -263,9 +263,13 @@ These promise-returning forms run on the blocking worker pool:
 `unlinkAsync`, `renameAsync`, `realpathAsync`, `readlinkAsync`, `chmodAsync`,
 `truncateAsync`, `openAsync`, `closeAsync`, `readAsync`, `readBytesAsync`,
 `writeAsync`, `fstatAsync`, `fsyncAsync`, `ftruncateAsync`, `statfsAsync`,
-`rmAsync`, `accessAsync` and `copyFileAsync`. `scanFilesAsync` is the
-one exception: its per-file work is CPU-bound rather than blocking, so it runs
-on the pool's CPU class (described under [Scanning trees](#scanning-trees)).
+`rmAsync`, `accessAsync` and `copyFileAsync`. `fs.promises` also carries the
+nine names that had no `Async` twin: `cp`, `link`, `symlink`, `chown`, `lchown`,
+`utimes`, `lutimes`, `glob` and `opendir`, each of which answers the same value
+its synchronous form does with one exception noted below. `scanFilesAsync` is the
+one exception to the pool: its per-file work is CPU-bound rather than blocking,
+so it runs on the pool's CPU class (described under
+[Scanning trees](#scanning-trees)).
 
 ```tandem
 const text = await fs.readFileAsync("data.txt");
@@ -281,6 +285,13 @@ the same type. A failure rejects with the same `Error: ENOENT: ...` value that
 the synchronous form throws, so `try { await ... } catch (e)` works.
 Arguments are validated before the job is submitted, so a bad type also
 rejects instead of throwing.
+
+`fs.promises.opendir` answers a directory **descriptor**, not node's `Dir`
+object: this runtime reads a directory through an fd, so the loop is
+`opendir` then `readdir(fd)` then `close(fd)`. `cp` merges onto a directory that
+already exists, stops at the first entry that fails and keeps what it copied --
+the rejection names that entry -- because a copy has no rollback in the
+reference either.
 
 `fs.promises` is an object of bound asynchronous methods (read it once or use
 `fs.readFileAsync` directly). It also carries `rmdir`, the promise form of the
