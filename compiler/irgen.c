@@ -2468,9 +2468,33 @@ static void emit_call_arg_stores(FnEmitter *f, char *scr, char **vals, int argc)
     }
 }
 
+typedef struct {
+    char *ptr;
+    char *argc;
+} Argv;
+
+static Argv emit_argv(IRGen *g, FnEmitter *f, NodeVec *args);
+
 static Val emit_cached_obj_call(IRGen *g, FnEmitter *f, Val recv_val, const char *name,
                                 NodeVec *args, int line, int col) {
     char *recv = box(f, recv_val);
+
+    // The inline-cache path below passes arguments in six slots, so a longer
+    // list cannot ride it: it used to pass the first six and drop the rest, and
+    // a call `s.sum(1, 2, 3, 4, 5, 6, 7)` through an `any` receiver answered 21
+    // where the same call on a typed receiver answered 28. A call this long
+    // takes the argv form instead, which is the same entry every other
+    // unresolved receiver uses.
+    if (args->len > 6) {
+        Argv wide = emit_argv(g, f, args);
+        declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
+        char *v = tmp(f);
+        emit_call_here(f, line, col);
+        emit(f, "%s = call i64 @tandem_obj_call(i64 %s, ptr @%s, i32 %s, ptr %s, i32 %d, i32 %d)",
+             v, recv, msg_const(g, name), wide.argc, wide.ptr, line, col);
+        Val out = {v, REP_I64};
+        return out;
+    }
 
     // Arguments are needed twice: as values for the direct call, and as an
     // array for the runtime path. Only the array needs storing, and only the
@@ -2950,10 +2974,6 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     return out;
 }
 
-typedef struct {
-    char *ptr;
-    char *argc;
-} Argv;
 
 static Argv emit_argv(IRGen *g, FnEmitter *f, NodeVec *args) {
     bool has_spread = false;
