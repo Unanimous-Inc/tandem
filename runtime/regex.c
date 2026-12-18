@@ -2454,7 +2454,8 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
     bool fn_repl = false;
     if (is_ptr(replv)) {
         uint32_t tag = ((Obj *)to_ptr(replv))->tag;
-        fn_repl = tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
+        fn_repl = tag == T_FN || tag == T_BOUND || tag == T_MBOUND ||
+                  tag == T_PARTIAL;
     }
     Value rv = V_UNDEF;
     Str *r = NULL;

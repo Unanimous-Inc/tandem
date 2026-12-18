@@ -1802,7 +1802,7 @@ static void watch_remember(Watch *w, const struct stat *st, bool present) {
 static bool watch_is_callable(Value v) {
     if (!is_ptr(v)) return false;
     int32_t tag = (int32_t)((Obj *)to_ptr(v))->tag;
-    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_PARTIAL;
 }
 
 static void watch_tick(void *data);

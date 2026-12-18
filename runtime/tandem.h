@@ -184,6 +184,7 @@ enum {
     T_MANUAL = 15,
     T_REGEX = 16,
     T_MAP = 17, // the storage behind a Map or Set instance
+    T_PARTIAL = 18, // a function bound to leading arguments: `f.bind(receiver, a)`
 };
 
 typedef struct {
@@ -338,6 +339,17 @@ typedef struct {
     Value fn;  // 16
 } MBound;
 
+// What `f.bind(receiver, a, b)` answers: the function, and the arguments that
+// run ahead of every later call. The receiver is not stored, because no body
+// here can read one -- see the note on Function#call in runtime/core.c.
+typedef struct {
+    Obj h;
+    Value fn;
+    uint32_t nfixed;
+    uint32_t pad;
+    Value fixed[];
+} Partial;
+
 typedef struct {
     Obj h;      // 0
     Value value; // 8
@@ -456,6 +468,7 @@ static inline Cell *as_cell(Value v) { return (Cell *)to_ptr(v); }
 static inline Fn *as_fn(Value v) { return (Fn *)to_ptr(v); }
 static inline Bound *as_bound(Value v) { return (Bound *)to_ptr(v); }
 static inline MBound *as_mbound(Value v) { return (MBound *)to_ptr(v); }
+static inline Partial *as_partial(Value v) { return (Partial *)to_ptr(v); }
 static inline Result *as_result(Value v) { return (Result *)to_ptr(v); }
 static inline Iter *as_iter(Value v) { return (Iter *)to_ptr(v); }
 static inline Class *as_class(Value v) { return (Class *)to_ptr(v); }
@@ -918,7 +931,7 @@ static inline bool method_is_bool(int id) {
 // tag of the value, so these three are named one by one here as well as in
 // runtime/core.c's t_method_id.
 static inline bool method_is_fn(int id) {
-    return id == M_FN_CALL || id == M_FN_APPLY;
+    return id == M_FN_CALL || id == M_FN_APPLY || id == M_FN_BIND;
 }
 
 Value tandem_builtin(int id);
@@ -1090,6 +1103,8 @@ Value tandem_bool_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 // argv rather than the six named slots the families above use.
 Value tandem_fn_method(uint32_t id, Value recv, int argc, Value *argv, int line,
                        int col);
+// A function bound to leading arguments, as `f.bind` answers it.
+Value tandem_partial_new(Value fn, Value *fixed, uint32_t nfixed);
 
 // equality
 bool tandem_strict_eq(Value a, Value b);
