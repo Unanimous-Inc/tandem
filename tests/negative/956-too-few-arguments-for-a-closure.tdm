@@ -1,0 +1,14 @@
+//! expect: expects at least 2 arguments but got 1
+//! names: 'two' expects at least 2 arguments but got 1
+//! line: 14
+// A call with fewer arguments than the callee declares is refused, and that
+// refusal is what keeps a direct call honest.
+//
+// The generic call path fills a missing argument with `undefined` and lets the
+// body decide, so a callee with no default would quietly see `undefined` where
+// its type promises a number. The front end refuses the call instead, which is
+// also the reason a direct call cannot be reached with too few arguments.
+
+const two = (a: number, b: number): number => a + b;
+
+const total = two(1);

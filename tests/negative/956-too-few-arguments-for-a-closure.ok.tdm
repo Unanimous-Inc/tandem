@@ -1,0 +1,5 @@
+// The twin: the same call with the argument it was missing compiles and runs.
+const two = (a: number, b: number): number => a + b;
+
+const total = two(1, 2);
+assert(total === 3);

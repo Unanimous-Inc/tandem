@@ -1,0 +1,59 @@
+// A closure is a value with an identity, and calling it by name does not change
+// what it is.
+//
+// The emitter may answer `f(1)` with a direct call to the function `f` was bound
+// to. That is only sound while `f` still holds that function: a `let` rebound to
+// another arrow, a closure taken out of an array and called, or a closure handed
+// to a builtin all have to reach whatever is in the slot at the call, not the
+// function the binding started with. Each shape below answers a different number
+// so a call that ignored the slot cannot pass by arithmetic accident.
+
+const one = (x: number): number => x + 1;
+const two = (x: number): number => x + 100;
+
+// ---- two bindings of the same arrow are one closure ----
+const same = one;
+assert(same === one);
+assert(same(1) === 2);
+
+// ---- two arrows with the same body are not ----
+const twin = (x: number): number => x + 1;
+assert(twin !== one);
+assert(twin(1) === 2);
+
+// ---- a let that is rebound calls what it holds now ----
+let slot = one;
+assert(slot(1) === 2);
+slot = two;
+assert(slot(1) === 101);
+assert(slot === two);
+assert(slot !== one);
+
+// ---- a closure reached through an array or an object field ----
+type NumFn = (x: number) => number;
+const fns: NumFn[] = [one, two];
+assert(fns[0](1) === 2);
+assert(fns[1](1) === 101);
+const which = 1;
+assert(fns[which](1) === 101);
+
+const holder = { step: one };
+assert(holder.step(1) === 2);
+holder.step = two;
+assert(holder.step(1) === 101);
+
+// ---- a closure handed to a builtin is the same closure ----
+const doubled = [1, 2, 3].map(one);
+assert(doubled[0] === 2);
+assert(doubled[2] === 4);
+
+// ---- the slot is read per call, so a rebind is seen by a later call ----
+const pick = (i: number): number => fns[i](1);
+assert(pick(0) === 2);
+assert(pick(1) === 101);
+
+let held = one;
+const throughSlot = (): number => held(1);
+assert(throughSlot() === 2);
+held = two;
+assert(throughSlot() === 101);

@@ -36,7 +36,7 @@ Blocks in use:
 | 1180-1189 | `tests/cases`, regex work (second block, claimed for case 1180) |
 | 1250-1259 | `tests/cases`, the string emitter's owned-flag work (claimed for case 1250) |
 | 1260-1269 | `tests/cases`, the string emitter's inline append (claimed for case 1260) |
-| 1290-1299 | `tests/cases`, the irgen truthiness case renumbered off 1263, the literal-length fold, and the number written into a string (cases 1290-1294) |
+| 1290-1299 | `tests/cases`, the irgen truthiness case renumbered off 1263, the literal-length fold, the number written into a string, and a closure's arguments and identity (cases 1290-1296) |
 | 1280-1289 | `tests/cases`, the string emitter's inline character read (claimed for case 1280) |
 | 1070-1079 | `tests/cases`, the Array/Object/String parity work (second block, taken when 1010-1019 filled) |
 | 1080-1089 | `tests/cases`, the built-in lane's repair cases |
