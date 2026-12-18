@@ -1082,6 +1082,47 @@ NATIVE(map_entries) {
     return map_collect(self, 2);
 }
 
+// Map.groupBy(items, key): the callback's answer is the key itself, not its
+// string form, so a group keyed by the number 1 and one keyed by "1" are two
+// entries -- which is the half Object.groupBy cannot offer, because a property
+// key is a string. Groups keep insertion order, and the callback gets the value
+// and its index.
+static void map_group_add(TMap *dst, Value fn, Value item, uint32_t index) {
+    Value args[2] = {item, from_double((double)index)};
+    Value key = tandem_call(fn, 2, args, 0, 0);
+    if (tandem_exception_flag) return;
+    int at = tmap_find(dst, key);
+    if (at >= 0) {
+        tandem_array_push(dst->vals[at], item);
+        return;
+    }
+    Value group = tandem_array_new(4);
+    tandem_array_push(group, item);
+    tmap_put(dst, key, group);
+}
+
+NATIVE(map_group_by) {
+    (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
+    Value out = tandem_inst_new(tandem_Map_class);
+    as_inst(out)->fields[0] = ptr_value(tmap_new());
+    TMap *dst = map_store(out);
+    uint32_t index = 0;
+    if (is_arr(a0)) {
+        Arr *items = as_arr(a0);
+        for (uint32_t i = 0; i < items->len; i++)
+            map_group_add(dst, a1, items->data[i], index++);
+    } else if (a0 != V_UNDEF && a0 != V_NULL) {
+        Value it = tandem_iter_begin(a0, 0, 0);
+        while (!tandem_iter_done(it)) {
+            Value item = tandem_iter_step(it);
+            if (tandem_iter_done(it)) break;
+            map_group_add(dst, a1, item, index++);
+            if (tandem_exception_flag) break;
+        }
+    }
+    return out;
+}
+
 NATIVE(map_foreach) {
     (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     TMap *m = map_store(self);
@@ -1592,6 +1633,8 @@ void tandem_maps_init(void) {
                             native_fn((void *)map_entries, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Map_class, "forEach",
                             native_fn((void *)map_foreach, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "groupBy",
+                            native_fn((void *)map_group_by, 2, 2), METHOD_STATIC);
     tandem_class_add_method(tandem_Map_class, "size", native_fn((void *)map_size, 0, 0),
                             METHOD_GETTER);
 

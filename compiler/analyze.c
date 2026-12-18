@@ -3675,10 +3675,17 @@ static Node *analyze_member(Analyzer *A, Node *e) {
             return e;
         }
         if (h && h->dynamic) {
-            // env.NAME reads the environment at run time.
             e->as.member.memberKind = MK_DYNAMIC;
-            Ty *options[2] = {T_string, T_undefined};
-            e->t = ty_union(options, 2);
+            // env.NAME reads the environment at run time, so its members are
+            // strings. The class-valued hosts -- Map, Set, URLSearchParams --
+            // hold statics instead, and a static is not a string: typing one as
+            // a string is what made `Map.groupBy(...)` uncallable.
+            if (strcmp(object->as.name.sym->hostName, "env") == 0) {
+                Ty *options[2] = {T_string, T_undefined};
+                e->t = ty_union(options, 2);
+            } else {
+                e->t = T_unknown;
+            }
             return e;
         }
         compile_error(e->line, e->col, "Property '%s' does not exist on '%s'", prop,
