@@ -1,0 +1,50 @@
+// A number written into a string, across the range the fast path covers.
+//
+// `"k" + n` formats the number straight into the result behind the text half
+// instead of formatting it into a scratch buffer and copying it. That path
+// handles an integral value below 2^53, where the double is exactly an integer;
+// everything else falls through to the general formatter, which is case 1293.
+//
+// Every expression here goes through a function parameter on purpose: a
+// literal `"k" + 10` is folded at compile time and would never reach the runtime
+// path this case is about.
+
+const key = (n: number): string => "k" + n;
+const numberFirst = (n: number): string => n + "k";
+
+// ---- integers, text first and number first ----
+assert(key(0) === "k0");
+assert(numberFirst(0) === "0k");
+assert(key(1) === "k1");
+assert(key(9) === "k9");
+assert(key(10) === "k10");
+assert(key(99) === "k99");
+assert(key(100) === "k100");
+assert(numberFirst(10) === "10k");
+assert(numberFirst(100) === "100k");
+
+// ---- the sign goes in before the first digit ----
+assert(key(-1) === "k-1");
+assert(key(-9) === "k-9");
+assert(key(-10) === "k-10");
+assert(numberFirst(-1) === "-1k");
+assert(numberFirst(-10) === "-10k");
+assert(key(-12345) === "k-12345");
+assert(numberFirst(-12345) === "-12345k");
+
+// ---- negative zero prints as zero ----
+const minusZero = -0;
+assert(key(minusZero) === "k0");
+assert(numberFirst(minusZero) === "0k");
+
+// ---- the 2^53 boundary: below it is exact, at it the formatter decides ----
+assert(key(9007199254740991) === "k9007199254740991");
+assert(key(9007199254740992) === "k9007199254740992");
+assert(numberFirst(9007199254740991) === "9007199254740991k");
+
+// ---- the digits are the value's, not a buffer's left over from before ----
+assert(key(1000 * 3) === "k3000");
+assert(numberFirst(1000 * 3) === "3000k");
+assert(key(1000 - 2000) === "k-1000");
+assert(key(1000 * 1000) === "k1000000");
+assert(key(7) === "k7"); // a shorter value after a longer one leaves no tail
