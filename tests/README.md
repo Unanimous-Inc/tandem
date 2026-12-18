@@ -38,7 +38,7 @@ Blocks in use:
 | 1260-1269 | `tests/cases`, the string emitter's inline append (claimed for case 1260) |
 | 1290-1299 | `tests/cases`, the irgen truthiness case renumbered off 1263, the literal-length fold, the number written into a string, and a closure's arguments and identity (cases 1290-1296) |
 <<<<<<< HEAD
-| 1300-1349 | `tests/cases`, the reference surface: set algebra, `Map.groupBy`, primitive `valueOf`, `Date#valueOf`/`toJSON`, the JSON replacer and reviver, `Promise.resolve` adoption, a member call past six arguments, `Function#call`/`apply`/`bind`, the nine `fs.promises` names, `Function#length`/`#name`, and the `Date` local-zone strings and setters (claimed for case 1300, cases 1300-1337 used) |
+| 1300-1349 | `tests/cases`, the reference surface: set algebra, `Map.groupBy`, primitive `valueOf`, `Date#valueOf`/`toJSON`, the JSON replacer and reviver, `Promise.resolve` adoption, a member call past six arguments, `Function#call`/`apply`/`bind`, the nine `fs.promises` names, `Function#length`/`#name`, and the `Date` local-zone strings and setters (claimed for case 1300, cases 1300-1338 used) |
 =======
 >>>>>>> def524e (docs: the block row reaches 1337)
 | 1280-1289 | `tests/cases`, the string emitter's inline character read (claimed for case 1280) |
