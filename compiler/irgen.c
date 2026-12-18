@@ -1187,6 +1187,11 @@ static Val make_closure(IRGen *g, FnEmitter *f, FnNode *fn) {
         emit(f, "%s = getelementptr i8, ptr %s, i64 %d", ls, lp, OFF_FN_LENGTH);
         emit(f, "store i32 %d, ptr %s, align 4", info->jsLength, ls);
     }
+    if (fn->name) {
+        declare(g, "tandem_closure_set_name", "void (i64, ptr)");
+        emit(f, "call void @tandem_closure_set_name(i64 %s, ptr @%s)", v,
+             msg_const(g, fn->name));
+    }
     if (info->captures.len) {
         char *obj = tmp(f);
         emit(f, "%s = inttoptr i64 %s to ptr", obj, ptr_of(f, v));
