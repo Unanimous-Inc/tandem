@@ -1104,6 +1104,8 @@ Value tandem_bool_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 // argv rather than the six named slots the families above use.
 Value tandem_fn_method(uint32_t id, Value recv, int argc, Value *argv, int line,
                        int col);
+// The name a function was declared under, for Function#name.
+void tandem_closure_set_name(Value fn, const char *name);
 // A function bound to leading arguments, as `f.bind` answers it.
 Value tandem_partial_new(Value fn, Value *fixed, uint32_t nfixed);
 

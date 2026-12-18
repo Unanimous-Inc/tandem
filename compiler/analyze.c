@@ -959,7 +959,14 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             return;
         case N_DECL:
             resolve_ann(R, st->as.decl.ann, scope);
-            if (st->as.decl.init) resolve_expr(R, st->as.decl.init, scope, false);
+            if (st->as.decl.init) {
+                // A function expression takes the name it is declared under, the
+                // way the reference infers it: `const f = () => 1` answers "f"
+                // from Function#name, and an inline callback answers "".
+                if (st->as.decl.init->kind == N_FN && !st->as.decl.init->as.fnExpr.fn->name)
+                    st->as.decl.init->as.fnExpr.fn->name = arena_strdup(st->as.decl.name);
+                resolve_expr(R, st->as.decl.init, scope, false);
+            }
             return;
         case N_DESTRUCTURE:
             for (int i = 0; i < st->as.destructure.items.len; i++) {

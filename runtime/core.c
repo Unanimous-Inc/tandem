@@ -3053,6 +3053,54 @@ static bool math_constant(const char *name, double *out) {
     return true;
 }
 
+// Function#name: the name a function was declared under. A closure has no room
+// for a string, and every emitted function has exactly one name, so this is a
+// table keyed by the code pointer, filled once per function by the compiler
+// right after the closure is created.
+typedef struct {
+    void *code;
+    const char *name;
+} FnName;
+
+static FnName *fn_names;
+static size_t nfn_names, cap_fn_names;
+
+void tandem_closure_set_name(Value fn, const char *name) {
+    if (!name || !is_ptr(fn)) return;
+    Fn *f = (Fn *)to_ptr(fn);
+    if (f->h.tag != T_FN) return;
+    for (size_t i = 0; i < nfn_names; i++)
+        if (fn_names[i].code == f->code) return;
+    if (nfn_names == cap_fn_names) {
+        size_t cap = cap_fn_names ? cap_fn_names * 2 : 64;
+        FnName *grown = (FnName *)realloc(fn_names, cap * sizeof *grown);
+        if (!grown) return;
+        fn_names = grown;
+        cap_fn_names = cap;
+    }
+    fn_names[nfn_names].code = f->code;
+    fn_names[nfn_names].name = name;
+    nfn_names++;
+}
+
+static const char *fn_name_of(Value fn, bool *found) {
+    *found = false;
+    if (!is_ptr(fn)) return "";
+    Obj *o = (Obj *)to_ptr(fn);
+    if (o->tag == T_MBOUND) return fn_name_of(as_mbound(fn)->fn, found);
+    if (o->tag != T_FN) return "";
+    Fn *f = (Fn *)o;
+    if (f->flags & FN_BUILTIN) return "";
+    for (size_t i = 0; i < nfn_names; i++) {
+        if (fn_names[i].code == f->code) {
+            *found = true;
+            return fn_names[i].name;
+        }
+    }
+    *found = true; // a closure nobody named: the reference answers ""
+    return "";
+}
+
 // Function#length for a callable that carries one: a closure's own count, a
 // bound method's method, and a partial's inner function minus what it bound.
 // A builtin's is not recorded here, and a number guessed for it would be a
@@ -3112,6 +3160,23 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
             return from_double(tandem_str_cp_len((Str *)o));
         if (o->tag == T_ARR && strcmp(name, "length") == 0)
             return from_double((double)((Arr *)o)->len);
+        if ((o->tag == T_FN || o->tag == T_MBOUND) && strcmp(name, "name") == 0) {
+            bool found = false;
+            const char *text = fn_name_of(obj, &found);
+            if (!found)
+                tandem_panic("Type error: a builtin's name is not recorded", line, col);
+            return tandem_str_new(text, strlen(text));
+        }
+        if (o->tag == T_PARTIAL && strcmp(name, "name") == 0) {
+            // `f.bind(x)` answers "bound f", as the reference does.
+            bool found = false;
+            const char *text = fn_name_of(as_partial(obj)->fn, &found);
+            if (!found)
+                tandem_panic("Type error: a builtin's name is not recorded", line, col);
+            char buf[192];
+            snprintf(buf, sizeof buf, "bound %s", text);
+            return tandem_str_new(buf, strlen(buf));
+        }
         if ((o->tag == T_FN || o->tag == T_MBOUND || o->tag == T_PARTIAL) &&
             strcmp(name, "length") == 0) {
             double n;
