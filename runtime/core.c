@@ -732,6 +732,18 @@ bool tandem_str_bytes_are_ascii(const char *data, size_t len) {
 static Value char_cache[128];
 static bool char_cache_ready = false;
 
+// One-character strings for the Latin-1 supplement, U+0080..U+07FF: 1,920 code
+// points, every one of them two bytes wide, and the range that accented Latin,
+// Cyrillic, Greek, Hebrew and Arabic live in. They are interned for the same
+// reason the ASCII ones are -- a read that answers a character should not
+// allocate one, and an interned character is also the same object as the literal
+// it compares equal to. Built on the first two-byte read, so an ASCII-only
+// program never pays for them.
+#define LATIN1_BASE 0x80u
+#define LATIN1_COUNT 1920u
+static Value latin_cache[LATIN1_COUNT];
+static bool latin_cache_ready = false;
+
 static bool str_bytes_are_ascii(const char *data, size_t len) {
     return tandem_str_bytes_are_ascii(data, len);
 }
@@ -1540,12 +1552,35 @@ static Value ascii_char(unsigned char ch) {
 // the interned table. It is out of line so that growing it cannot change how the
 // common read beside it is compiled -- inlined into that read it cost the
 // non-ASCII read three per cent while the ASCII one got faster.
+static Value latin1_char(unsigned cp) {
+    if (!latin_cache_ready) {
+        for (unsigned k = 0; k < LATIN1_COUNT; k++) {
+            unsigned c = LATIN1_BASE + k;
+            char buf[2] = {(char)(0xC0 | (c >> 6)), (char)(0x80 | (c & 0x3F))};
+            latin_cache[k] = tandem_str_new(buf, 2);
+        }
+        latin_cache_ready = true;
+    }
+    return latin_cache[cp - LATIN1_BASE];
+}
+
 static __attribute__((noinline)) Value str_char_wide(Str *str, double index) {
     size_t i = cp_to_byte(str, index);
     if (i >= str->len) return V_UNDEF;
     size_t n = utf8_len_at(str->data, str->len, i);
     unsigned char ch = (unsigned char)str->data[i];
     if (n == 1 && ch < 128) return ascii_char(ch);
+    // A two-byte character in the Latin-1 supplement is one of 1,920 strings the
+    // program already has: answering it from the table is a load instead of an
+    // allocation, and it is the same object the identical literal is, so the two
+    // compare equal by pointer the way ASCII characters do. Wider characters --
+    // three and four bytes -- are still built for the read that asks for them.
+    if (n == 2) {
+        unsigned cp = ((unsigned)(ch & 0x1Fu) << 6) |
+                      ((unsigned char)str->data[i + 1] & 0x3Fu);
+        if (cp >= LATIN1_BASE && cp < LATIN1_BASE + LATIN1_COUNT)
+            return latin1_char(cp);
+    }
     return tandem_str_new(str->data + i, n);
 }
 
@@ -3769,6 +3804,7 @@ void tandem_init(void) {
     // Roots the collector cannot discover from the stack: cached Values in
     // static state. Generated module globals register themselves.
     tandem_gc_add_root_range(char_cache, 128);
+    tandem_gc_add_root_range(latin_cache, LATIN1_COUNT);
     tandem_gc_add_root_range(builtin_cache, BUILTIN_CACHE);
     tandem_gc_add_root_range(typeof_cache, 8);
     tandem_gc_add_root(&tandem_exception_value);
