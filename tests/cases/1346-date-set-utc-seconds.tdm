@@ -1,0 +1,30 @@
+// Date#setUTCSeconds names the second of the UTC time, and optionally the
+// millisecond with it.
+//
+// The case runs in a zone five hours ahead of UTC, so the local clock and the UTC
+// clock disagree by five hours at every instant: setting the UTC second must move
+// the UTC second and the instant, and the local fields follow from the instant
+// rather than from the number.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 22:13:20.750Z, 03:13:20.750 local
+assert(d.getUTCSeconds() === 20 && d.getSeconds() === 20);
+
+assert(d.setUTCSeconds(45) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-11-14T22:13:45.750Z", "[" + d.toISOString() + "]");
+assert(d.getMilliseconds() === 750, "an absent millisecond keeps the fraction");
+assert(d.getUTCSeconds() === 45);
+
+// The millisecond argument installs its own, and out of range rolls the minute.
+assert(d.setUTCSeconds(45, 5) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:13:45.005Z", "[" + d.toISOString() + "]");
+assert(d.setUTCSeconds(90, 0) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:14:30.000Z", "[" + d.toISOString() + "]");
+assert(d.getUTCMinutes() === 14, "the UTC minute moved");
+assert(d.getHours() === 3 && d.getUTCHours() === 22,
+       "and the local clock reads the same instant five hours ahead");
+
+// A value that is not a number makes the date invalid.
+const e = new Date(1700000000750);
+e.setUTCSeconds(NaN);
+assert(e.getTime() !== e.getTime(), "invalid");
+println("date setUTCSeconds ok");
