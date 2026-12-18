@@ -2971,7 +2971,7 @@ static const MethodName url_methods[] = {
 // every callable, so `f.call`, `Math.max.apply` and a method used as a value
 // all answer one of these three.
 static const MethodName fn_methods[] = {
-    {"call", M_FN_CALL},
+    {"call", M_FN_CALL}, {"apply", M_FN_APPLY},
     {NULL, 0},
 };
 
@@ -3258,6 +3258,15 @@ Value tandem_fn_method(uint32_t method, Value recv, int argc, Value *argv, int l
     if (method == M_FN_CALL) {
         if (argc < 1) return tandem_call(recv, 0, argv, line, col);
         return tandem_call(recv, argc - 1, argv + 1, line, col);
+    }
+    if (method == M_FN_APPLY) {
+        // The second argument is the whole argument list, so an absent or
+        // nullish one is a call with no arguments, as it is in the reference.
+        Value list = argc >= 2 ? argv[1] : V_UNDEF;
+        if (list == V_UNDEF || list == V_NULL) return tandem_call(recv, 0, argv, line, col);
+        if (!is_arr(list))
+            fail_here("Type error: apply expects an array of arguments", line, col);
+        return tandem_call(recv, (int)as_arr(list)->len, as_arr(list)->data, line, col);
     }
     fail_here("Type error: unknown method", line, col);
     return V_UNDEF;

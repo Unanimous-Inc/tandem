@@ -918,7 +918,7 @@ static inline bool method_is_bool(int id) {
 // tag of the value, so these three are named one by one here as well as in
 // runtime/core.c's t_method_id.
 static inline bool method_is_fn(int id) {
-    return id == M_FN_CALL;
+    return id == M_FN_CALL || id == M_FN_APPLY;
 }
 
 Value tandem_builtin(int id);
