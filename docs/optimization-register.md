@@ -186,6 +186,45 @@ Work that was built, measured, and left out because the number did not earn its
 place. Each entry keeps the numbers so the next attempt does not have to
 rediscover them.
 
+- **A cheaper number in a string concatenation** (December 2026). `map-set`'s
+  key build, `"k" + (s % 1000003)`, measured **~426 instructions a key** with the
+  collector off (the `q_drop` loop: 522.4M with the collector, 485.5M with
+  `TANDEM_GC_OFF=1`, against 59.7M for the loop alone; three reps, the shape is
+  item 11's). Split
+  by instrumenting `concat_text_number` with an env-switched set of variants and
+  measuring each on the same million-key loop, three reps at load 5.15, the
+  collector on and off:
+
+  | variant | instructions at 1M | per key over the bare loop |
+  | --- | --- | --- |
+  | the loop alone (LCG and modulo) | 59.7M | -- |
+  | allocator removed, digits replaced by a constant | 177.7M | **85**: the call, the tag tests and the `.length` read |
+  | + `str_alloc` and the two copies | 335.5M | **+121**, of which the copies are 6 |
+  | production, `format_double_len` | 555.4M | **+220** the formatter |
+  | + collector, measured by `TANDEM_GC_OFF=1` | | **+37** |
+
+  So of the 426 a key: **the formatter is 220** (digits are about 126 of it -- a
+  one-digit key measured 106 cheaper than a six-digit one -- and the rest is the
+  guard chain), allocation and copies are 121, the call with its tag tests and
+  the length read are 85, and collection on a transient key is 37. `str_alloc`
+  is not the 15 it was guessed at, but it is not the largest piece either.
+
+  The formatter is the removable piece, and the reason is visible: the path calls
+  `format_double_len`, the general formatter, which opens with NaN, zero and two
+  infinity tests and then calls `floor` and `fabs` twice before reaching the
+  digits, while the runtime already has `tandem_str_from_double`, written for
+  exactly this case, whose integrality test is a cast and a compare.
+
+  **Prototype measured, not shipped:** an integral fast path (`(int64_t)d`
+  compared back, digits written straight into the destination after the prefix,
+  one allocation and one pass) took the same loop from 561.39M to **464.31M**, a
+  **97-instruction saving per key (-21% of the build)**, with identical output at
+  N=1000 and N=200000. Two caveats before it could ship: the prototype set
+  `STR_ASCII` unconditionally where the production path decides it from the
+  prefix, and it must fall back to `format_double_len` for a fractional, NaN,
+  infinite or 2^53-and-above value. On the row, 97 a key over two million keys is
+  194M of 2,318.8M, which would take `map-set` from 1.67x to about **1.53x** --
+  and no further, because C still does not allocate a key at all.
 - **A power-of-two modulo as a mask** (December 2026). `x % 2^k` where `x` is
   proven integral and non-negative is `and x, 2^k - 1`, and the division it
   replaces is the most expensive single operation in the `string-parts` hash loop.
