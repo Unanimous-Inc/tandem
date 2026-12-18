@@ -1,0 +1,12 @@
+// intersection keeps the receiver's values the argument also holds, in the
+// receiver's own order: a program that prints the result reads that order, and
+// the reference answers it too. SameValueZero decides the meeting, so a set
+// holding a NaN intersects another set holding one.
+const a = new Set([3, 1, 2]);
+const b = new Set([2, 3]);
+assert(a.intersection(b).values().join(",") === "3,2", "order: " + a.intersection(b).values().join(","));
+assert(a.intersection(new Set()).size === 0);
+assert(a.intersection(a).size === 3);
+assert(a.size === 3 && b.size === 2);
+assert(new Set([0 / 0, 1]).intersection(new Set([0 / 0])).size === 1);
+println("set intersection ok");
