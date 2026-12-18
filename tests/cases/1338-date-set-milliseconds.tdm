@@ -1,0 +1,36 @@
+// Date#setMilliseconds names one field: the millisecond part of the local time.
+//
+// The value may be out of range and rolls over, which is the whole point of the
+// setter being a setter: setMilliseconds(1500) is a second and a half later, and
+// setMilliseconds(-1) is a millisecond before the second it was in. The fields it
+// does not name keep their values, and the answer is the new time.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 22:13:20.750Z, 03:13:20.750 local
+assert(d.getMilliseconds() === 750);
+
+assert(d.setMilliseconds(500) === d.getTime(), "the answer is the new time");
+assert(d.getMilliseconds() === 500, "[" + String(d.getMilliseconds()) + "]");
+assert(d.getSeconds() === 20, "the second it was in does not move");
+assert(d.toISOString() === "2023-11-14T22:13:20.500Z", "[" + d.toISOString() + "]");
+
+// Out of range rolls forward into the next second, and the milliseconds part is
+// what is left over.
+assert(d.setMilliseconds(1500) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:13:21.500Z", "[" + d.toISOString() + "]");
+
+// And backwards: one millisecond before the second it was in is .999 of the one
+// before.
+let e = new Date(1700000000750);
+assert(e.setMilliseconds(-1) === e.getTime());
+assert(e.toISOString() === "2023-11-14T22:13:19.999Z", "[" + e.toISOString() + "]");
+
+// The local fields follow the instant, so the second that moved is the local one
+// and the zone is not consulted by the arithmetic at all.
+assert(e.getHours() === 3 && e.getSeconds() === 19);
+
+// A value that is not a number makes the date invalid rather than leaving it.
+const f = new Date(1700000000750);
+f.setMilliseconds(NaN);
+assert(f.getTime() !== f.getTime(), "invalid");
+assert(f.toDateString() === "Invalid Date");
+println("date setMilliseconds ok");
