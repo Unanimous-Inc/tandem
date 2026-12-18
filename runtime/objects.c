@@ -1153,6 +1153,69 @@ NATIVE(set_foreach) {
     return V_UNDEF;
 }
 
+// ---- Set algebra ---------------------------------------------------------
+//
+// The seven methods ES2025 gives a set. A Set files each value as both key and
+// value in one TMap, so a membership test is the lookup the constructor and
+// `has` already use -- SameValueZero, so a NaN is a member of the set it was
+// added to -- and every answer is a fresh set in the receiver's insertion
+// order. A Map is a set of its keys here as it is in the reference's set-like
+// protocol, so the union of a Map holds the Map's keys.
+
+static void set_algebra_refuse(const char *what) {
+    char buf[160];
+    snprintf(buf, sizeof buf, "Type error: %s needs a Set or a Map", what);
+    tandem_panic(buf, 0, 0);
+}
+
+// The TMap behind a set argument, or the refusal when it is not a collection.
+// The reference reads any object carrying size, has and keys; the two
+// collections are the values here that carry those three.
+static TMap *set_argument_store(Value v, const char *what) {
+    if (is_inst(v)) {
+        Value cls = as_inst(v)->klass;
+        if (cls == tandem_Set_class || cls == tandem_Map_class) return map_store(v);
+    }
+    set_algebra_refuse(what);
+    return NULL;
+}
+
+static Value set_new_empty(void) {
+    Value out = tandem_inst_new(tandem_Set_class);
+    as_inst(out)->fields[0] = ptr_value(tmap_new());
+    return out;
+}
+
+static void set_fill_from(Value out, TMap *from) {
+    TMap *dst = map_store(out);
+    for (uint32_t i = 0; i < from->len; i++)
+        tmap_put(dst, from->keys[i], from->keys[i]);
+}
+
+static void set_fill_unseen(Value out, TMap *from, TMap *other) {
+    TMap *dst = map_store(out);
+    for (uint32_t i = 0; i < from->len; i++)
+        if (tmap_find(other, from->keys[i]) < 0)
+            tmap_put(dst, from->keys[i], from->keys[i]);
+}
+
+static void set_fill_shared(Value out, TMap *from, TMap *other) {
+    TMap *dst = map_store(out);
+    for (uint32_t i = 0; i < from->len; i++)
+        if (tmap_find(other, from->keys[i]) >= 0)
+            tmap_put(dst, from->keys[i], from->keys[i]);
+}
+
+NATIVE(set_union) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *mine = map_store(self);
+    TMap *theirs = set_argument_store(a0, "Set.prototype.union");
+    Value out = set_new_empty();
+    set_fill_from(out, mine);
+    set_fill_from(out, theirs);
+    return out;
+}
+
 NATIVE(set_size) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return from_double((double)map_store(self)->len);
@@ -1495,6 +1558,8 @@ void tandem_maps_init(void) {
                             native_fn((void *)set_values, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "forEach",
                             native_fn((void *)set_foreach, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "union",
+                            native_fn((void *)set_union, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "size", native_fn((void *)set_size, 0, 0),
                             METHOD_GETTER);
 
