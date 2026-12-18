@@ -3520,6 +3520,21 @@ NATIVE(date_set_minutes) {
     return date_store(self, date_from_tm(&tm, false) + frac);
 }
 
+// The day of the local month. Day 0 is the last day of the previous month and
+// day 32 of a 30-day month is the 2nd of the next, so the value counts days from
+// the first rather than being checked against the calendar.
+NATIVE(date_set_date) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setDate", 0, 0);
+    if (cur != cur || v != v) return date_store(self, NAN);
+    double frac = (double)date_fraction(cur);
+    double whole = cur - frac;
+    struct tm tm = date_tm(whole, false);
+    tm.tm_mday = (int)trunc(v);
+    return date_store(self, date_from_tm(&tm, false) + frac);
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3616,6 +3631,8 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setMinutes",
                             date_native((void *)date_set_minutes, 1, 3), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setDate",
+                            date_native((void *)date_set_date, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toGMTString",
                             date_native((void *)date_to_utc_string, 0, 0),
                             METHOD_INSTANCE);
