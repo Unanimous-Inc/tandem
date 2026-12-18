@@ -1,0 +1,40 @@
+// The values the fast path does not take keep the general formatter's answers.
+//
+// `"k" + n` writes digits straight into the result only for an integral value
+// below 2^53. A fractional value, NaN, an infinity, and 2^53 and above fall
+// through to format_double_len, and the point of this case is that their text is
+// exactly what it was before the fast path existed: this is where the fast
+// path's safety lives, so it is pinned rather than assumed.
+//
+// As in case 1292 every expression goes through a parameter, because a literal
+// concatenation is folded at compile time and would test the folder instead.
+
+const key = (n: number): string => "k" + n;
+const numberFirst = (n: number): string => n + "k";
+
+// ---- fractional values keep their point, and a negative keeps its sign ----
+assert(key(1.5) === "k1.5");
+assert(key(-0.25) === "k-0.25");
+assert(key(0.1) === "k0.1");
+assert(numberFirst(1.5) === "1.5k");
+assert(numberFirst(-0.25) === "-0.25k");
+assert(key(1 / 2) === "k0.5");
+assert(key(-1 / 2) === "k-0.5");
+
+// ---- an exponent form is the formatter's, not ours ----
+assert(key(1e21) === "k1e+21");
+assert(numberFirst(1e21) === "1e+21k");
+assert(key(1e-7) === "k1e-7");
+
+// ---- NaN and the infinities ----
+const nan = 0 / 0;
+assert(key(nan) === "kNaN");
+assert(numberFirst(nan) === "NaNk");
+assert(key(1 / 0) === "kInfinity");
+assert(key(-1 / 0) === "k-Infinity");
+assert(numberFirst(1 / 0) === "Infinityk");
+
+// ---- 2^53 is the first value past the fast path, and stays exact ----
+assert(key(9007199254740992) === "k9007199254740992");
+assert(key(9007199254740993) === "k9007199254740992"); // not representable, rounds to 2^53
+assert(key(18014398509481984) === "k18014398509481984");

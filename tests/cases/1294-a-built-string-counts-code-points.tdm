@@ -1,0 +1,56 @@
+// A string built from a number carries an honest ASCII flag and an honest
+// code-point count.
+//
+// The result of `"text" + n` is ASCII exactly when the text half is, because the
+// digits are ASCII by construction. Declaring the flag unconditionally would
+// make `.length` answer in bytes for a non-ASCII prefix -- 4 where "é12" is 3 --
+// and `.slice` then cut a byte out of the middle of a character. Every read of
+// that string would trust the lie, which is the mistake the fast path has to be
+// incapable of making.
+//
+// The values are built through a parameter: `"é" + 12` with both halves literal
+// is folded at compile time, and a case written that way would pass whatever the
+// runtime did, which is how this case first passed against a deliberate lie.
+
+const text = (prefix: string, n: number): string => prefix + n;
+const numberFirst = (n: number, suffix: string): string => n + suffix;
+
+// ---- a non-ASCII prefix in front of a number ----
+assert(text("é", 12).length === 3); // 4 bytes
+assert(text("é", 12) === "é12");
+assert(text("é", 12).slice(1) === "12");
+assert(text("é", 12).charCodeAt(1) === 49); // '1'
+
+assert(text("日本", 7).length === 3); // 7 bytes
+assert(text("日本", 7) === "日本7");
+assert(text("日本", 7).slice(2) === "7");
+
+assert(text("🙂", 1).length === 2); // 5 bytes
+assert(text("🙂", 1) === "🙂1");
+assert(text("🙂", 1).charCodeAt(1) === 49);
+assert(text("🙂", 1).slice(1) === "1");
+
+assert(text("é", -10).length === 4); // the sign is a byte and a code point
+assert(text("é", -10) === "é-10");
+
+// ---- an ASCII prefix stays ASCII, so its length is its byte count ----
+assert(text("k", 12).length === 3);
+assert(text("k", 12).charCodeAt(2) === 50); // '2'
+assert(text("k", 123456789).length === 10);
+
+// ---- the number half may be the first one ----
+assert(numberFirst(12, "é").length === 3);
+assert(numberFirst(12, "é") === "12é");
+assert(numberFirst(12, "é").slice(2) === "é");
+assert(numberFirst(-10, "é").length === 4);
+
+// ---- the count survives a concatenation of two built pieces ----
+const two = text("é", 1) + text("ü", 2);
+assert(two.length === 4); // 6 bytes
+assert(two === "é1ü2");
+
+// ---- keeping one in a slot does not change what it says ----
+const kept: string[] = [text("é", 345), text("é", 345)];
+assert(kept[0].length === 4);
+assert(kept[0] === kept[1]);
+assert(kept[1] === "é345");
