@@ -78,9 +78,9 @@ assert(
   "a fractional digit count was refused for toExponential"
 );
 
-// `toPrecision` with no argument at all still answers, though with six digits
-// rather than the reference's full-precision form: a separate gap, pinned so a
-// later change has to say which behaviour it moved.
-assert((1.234567).toPrecision() === "1.23457", "toPrecision with no argument stopped answering");
+// `toPrecision` with no argument is the reference's full-precision form and not
+// six digits. This case pinned the six-digit answer while that was the gap; case
+// 1400 is the unit that closed it, so the pin moves with the behaviour.
+assert((1.234567).toPrecision() === "1.234567", "toPrecision with no argument stopped answering");
 
 println("a digits argument outside its range is refused");
