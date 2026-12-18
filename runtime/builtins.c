@@ -3526,6 +3526,11 @@ void tandem_date_init(void) {
     tandem_class_add_method(tandem_Date_class, "toUTCString",
                             date_native((void *)date_to_utc_string, 0, 0),
                             METHOD_INSTANCE);
+    // toGMTString is the reference's deprecated spelling of toUTCString: the
+    // same value, kept because code in the wild still calls it.
+    tandem_class_add_method(tandem_Date_class, "toGMTString",
+                            date_native((void *)date_to_utc_string, 0, 0),
+                            METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toDateString",
                             date_native((void *)date_to_date_string, 0, 0),
                             METHOD_INSTANCE);
