@@ -1713,6 +1713,8 @@ static Value fs_promises_object(void) {
         {"copyFile", M_FS_COPY_FILE_ASYNC},
         {"link", M_FS_LINK_ASYNC},
         {"symlink", M_FS_SYMLINK_ASYNC},
+        {"chown", M_FS_CHOWN_ASYNC},
+        {"lchown", M_FS_LCHOWN_ASYNC},
         {NULL, 0},
     };
     Value o = tandem_objmap_new();
@@ -2832,6 +2834,14 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
             j->path = dup_path(a0, "fs.promises.symlink target");
             j->path2 = dup_path(a1, "fs.promises.symlink path");
             j->opname = "symlink";
+            break;
+        case M_FS_CHOWN_ASYNC:
+        case M_FS_LCHOWN_ASYNC:
+            fs_need(argc, 3, "fs.promises.chown");
+            j->path = dup_path(a0, "fs.promises.chown path");
+            j->uid = arg_int(a1, "fs.promises.chown uid", -1, INT_MAX);
+            j->gid = arg_int(a2, "fs.promises.chown gid", -1, INT_MAX);
+            j->opname = "chown";
             break;
         case M_FS_RMDIR_ASYNC: {
             fs_need(argc, 1, "fs.promises.rmdir");
