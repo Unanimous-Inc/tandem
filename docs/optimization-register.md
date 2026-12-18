@@ -66,9 +66,7 @@ verified and what happened. "Done" means code + test + docs in this tree.
 Changes that landed with a number behind them, so the register says what each one
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
-
- HEAD
-- **A truthiness test on an untyped value is decided inline** — the next tag.
+- **A truthiness test on an untyped value is decided inline** — 4.11.1.
   `to_cond` sent every condition whose type it did not know — `if
   (map.has(k))`, a flag handed back by a closure — through `tandem_truthy`.
   The immediate kinds are decided by the value's own bits (true is code 1, every
@@ -84,7 +82,7 @@ first appears in; the release note follows the tag.
   *after* the condition is emitted: a truth test splits its block now, and the
   `&&`/`||` phi otherwise names a predecessor that no longer branches, which
   LLVM refuses with `PHI node entries do not match predecessors`. Case 1290.
-- **A native method is called through the inline cache** — the next tag. The
+- **A native method is called through the inline cache** — 4.11.1. The
   member-call fast arm required the callee's `flags` to be zero, so a native
   class method — which carries `FN_BUILTIN` — always fell through to
   `tandem_invoke`: six argv stores, an invoke, and three tag tests on every
@@ -101,7 +99,7 @@ first appears in; the release note follows the tag.
   (**-249.0M, -8.8%**, 2.05x of C down to 1.87x). `collection` (four member
   calls in the whole program), `string-parts` and `levenshtein-matrix` 2048 move
   by under 0.001%. Case 1262.
-- **An ASCII character read, written inline** — the next tag. `s.charCodeAt(i)`
+- **An ASCII character read, written inline** — 4.11.1. `s.charCodeAt(i)`
   called into the string family and dispatched through its switch. On a string
   whose ASCII flag is set the whole read is a pointer test, a `T_STR` test, the
   ASCII flag, `-1 < i < len` on the doubles and a byte load, with the call kept
@@ -181,7 +179,7 @@ first appears in; the release note follows the tag.
   tagged-boolean `select`/`icmp` per test — and belong to unboxing work, not to
   this change.
 
-- **A number written straight into a string** (December 2026). `map-set`'s key
+- **A number written straight into a string** — 4.11.1 (December 2026). `map-set`'s key
   build, `"k" + (s % 1000003)`, cost **462.7 instructions a key** with the
   collector off, and the split, measured by instrumenting `concat_text_number`
   with a variant per piece on the same million-key loop (three reps at load
@@ -220,6 +218,45 @@ first appears in; the release note follows the tag.
   `"é" + 12` with both halves literal is folded at compile time -- the first
   version of 1294 passed against the deliberate `STR_ASCII` lie for exactly that
   reason.
+
+- **A payload of numbers is not scanned, and the scan marks four words an
+  iteration** — 4.11.1. A tagged double is never a pointer, so an array the
+  compiler proves holds numbers now carries `BLOCK_KIND_NUMBERS` on its data
+  block and `drain_marks` skips that payload entirely; every site that can write
+  an array payload clears the flag (`runtime/core.c`, `runtime/builtins.c`,
+  `runtime/coro.c`, `compiler/irgen.c`), and the list is in the commit.
+  **Measured**: `levenshtein-matrix 2048 2` 515,293,082 / 515,293,981 ->
+  334,557,263 / 334,557,185, **-35.09%**, two reps each; `map-set` 5,013,824 /
+  5,014,863 -> 4,504,467 / 4,504,457 (**-10.2%**); the pointer control
+  `string-parts 200000` is 78,088,453 / 78,088,692 -> 78,089,728 / 78,088,465.
+  Before it, the scan was made to mark four words an iteration with the four
+  words loaded first — **-6.0%** on the same row (548,024,664 / 548,024,097 ->
+  515,293,082 / 515,293,981) — and eight words is +16.7% while hoisting the size
+  out of the condition is slower, both measured and kept in the comment so nobody
+  re-derives them. **A stride leaves one, two or three words over, and a word
+  left over is a word that does not get marked**: the first version handled only
+  a single trailing word and the matrix benchmark answered `Type error: cannot
+  assign to an index of number` inside one run, because a block whose payload was
+  16 or 24 bytes past the stride had its last words skipped and the next
+  collection freed live rows. The loop is therefore 32 + 16 + 8, and case 1263
+  leaves every remainder but zero.
+- **A statement of string reads and comparisons needs no span** — 4.11.1. A
+  character read answers `undefined` at or past the end of a string and a
+  comparison of two strings is a length and a memcmp, so neither raises and a
+  statement built only of them cannot fail without a span of its own. The two
+  `tandem_here_line`/`_col` stores in front of such a statement are a write the
+  optimiser cannot see through, pinning every load around it; `stmt_cannot_panic`
+  already elided them for arithmetic on numbers and for a subscript into a known
+  array, and now also for a string subscript with a numeric index and for
+  `===`/`!==` between two string-typed operands. **Measured** on
+  `levenshtein-matrix 2048 2`, one compiler per column, two reps each:
+  334,573,867 / 334,571,691 -> 300,946,030 / 300,946,145, **-33.63M, -10.05%**,
+  79.8 -> 71.7 instructions per cell, and **2.650x -> 2.384x** of the clang -O3 C
+  twin. Neither half is worth anything alone (only the subscript rule:
+  334,563,954 / 334,563,560; only the comparison rule: 334,562,748 / 334,562,785),
+  because the DP cell is `prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1)` and the
+  statement loses its span only when both are proved. `map-set 2048` and
+  `string-parts 200000` are unchanged. Case 1266.
 
 ## Measured and not shipped
 
