@@ -180,13 +180,17 @@ rediscover them.
   conversions), and a mask cannot remove any of that because integrality still has
   to be proven. **Not shipped.**
 
-- **Open question: a literal string's characters cost more than a built one's.**
-  A hash loop over a 40,000-character literal reads 87.0 instructions per
-  character; the same loop over an 800,000-character string built by `join` reads
-  47.0. The literal carries `STR_ASCII` and both take the inline read, so the
-  difference is not the fast path choosing differently. Not explained, and
-  recorded here so the next pass starts from the number rather than from the
-  assumption that a literal is the cheap case.
+- **Open question: a module-scope accumulator in a module-level loop.** First seen
+  as "a literal string's characters cost more than a built one's", which was the
+  wrong reading. A hash loop over an 800,000-character literal reads 87.0
+  instructions per character when the accumulator is a module-scope `let`, and 46.0
+  with the same literal, the same loop and the accumulator local to a function; the
+  joined string reads 47.0 with a module-scope accumulator and 46.0 with a local
+  one. So neither the literal nor the string's origin is the difference -- the 41
+  instructions per character appear only for the module-scope accumulator in a
+  module-level loop, and only in the literal program. Measured with `icount`, three
+  reps agreeing to 0.01%, one tree at `cfee9d46`. Not explained; recorded so the
+  next pass starts from the discriminator instead of the first guess.
 
 - **A length fact for arrays a counting loop fills** (B.7, December 2026). The
   fact: `let prev = []; for (let j = 0; j <= n; j++) prev.push(...)` leaves
