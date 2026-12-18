@@ -1234,6 +1234,16 @@ NATIVE(set_difference) {
     return out;
 }
 
+NATIVE(set_symmetric_difference) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *mine = map_store(self);
+    TMap *theirs = set_argument_store(a0, "Set.prototype.symmetricDifference");
+    Value out = set_new_empty();
+    set_fill_unseen(out, mine, theirs);
+    set_fill_unseen(out, theirs, mine);
+    return out;
+}
+
 NATIVE(set_size) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return from_double((double)map_store(self)->len);
@@ -1582,6 +1592,8 @@ void tandem_maps_init(void) {
                             native_fn((void *)set_intersection, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "difference",
                             native_fn((void *)set_difference, 1, 1), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "symmetricDifference",
+                            native_fn((void *)set_symmetric_difference, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "size", native_fn((void *)set_size, 0, 0),
                             METHOD_GETTER);
 
