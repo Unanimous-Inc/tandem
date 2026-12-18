@@ -119,6 +119,7 @@ static int in_family_range(int id) {
            (id >= M_H2_MIN && id <= M_H2_MAX) ||
            (id >= M_FS_MIN && id <= M_FS_MAX) ||
            (id >= M_FS2_MIN && id <= M_FS2_MAX) ||
+           (id >= M_FS_JOB_MIN && id <= M_FS_JOB_MAX) ||
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_STREAM_MIN && id <= M_STREAM_MAX) ||
            (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
