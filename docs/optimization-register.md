@@ -17,6 +17,7 @@ verified and what happened. "Done" means code + test + docs in this tree.
 | 8 | epoll scheduler and O(1) waiter removal (D1) | **Partial.** Waiter removal is now O(1) with an intrusive doubly-linked list. `poll` itself is still O(n) per turn; an epoll/kqueue backend is a separate scheduler change. |
 | 10 | A string's length, loaded once per loop (B.7) | **Done.** `tandem_str_cp_length` was called on every pass of `for (let i = 0; i < s.length; i++)`. A string cannot be changed in place, so the count only moves if the *name* is rebound, and the hoist is refused exactly then: an assignment or increment of the name, or any closure in the function. A method call on the string does not refuse it. **Measured** with `icount` on a one-million-character probe: an empty loop 34.4M -> 29.4M instructions (**34 -> 29.4 per iteration**, -5.0) and the rolling-hash loop 138.4M -> 130.4M (**138 -> 130**, -8.0, -5.8%). The remaining 29 per iteration is the loop's own machinery -- an alloca-backed counter and a tagged-boolean `select`/`icmp` per test -- which is unboxing work, not this. Case 1170. **The literal case (18 December).** The hoist keys on a name, and constant propagation replaces a reference to a module-scope `const` string with the literal itself, so `for (let i = 0; i < s.length; i++)` over such a binding reached irgen with an `N_STR` object, missed the hoist at its first test, and called `tandem_str_cp_length_at` on every pass. A literal's code-point count is now folded at compile time; a name keeps the hoist, and a global that a call could rebind keeps the refusal -- which is why this is a fold and not a wider hoist. **Measured** with `icount` on an 800,000-character literal, three reps, load 2.7: 70,280,671 -> 34,280,983 instructions (**87.9 -> 42.9 per character**, -45.0). No row in the suite has the shape -- its own loops hoist correctly, `string-parts` 47,087,301 vs 47,087,762 and `levenshtein-batch 512 512` 5,293,528,821 vs 5,293,529,801, both unchanged -- so the win is for user programs that hash a module-scope string constant. Case 1291. |
 | 11 | Where `map-set`'s gap goes: collector, allocation, or the table (B.9) | **Measured, open.** At N=1,000,000 `map-set` is 2,318.8M instructions against C's 1,385.1M (`cc -O2 benchmarks/map-set.c`): **1.67x, a 934M gap**, and the 2.05x / 2,585.7M figure recorded below is 262M stale. Of the 2,318.8M, key-string building is 1,095.2M (47.2%), the Map's own `set` 352.9M and `has` 131.7M (20.9% together), the Set's `add` 216.3M and `has` 198.9M (17.9%), the LCG loops 232.7M (10.0%), and 91.1M of residual marking on a retained million-entry Map. The collector is **495.6M, 21.4%**, measured with `TANDEM_GC_OFF=1` (2,318.8M -> 1,823.2M) rather than inferred from a residual. Per operation: **353 an insert, 132 a lookup**, 216 a Set `add`, 199 a Set `has`, and **~426 to build the key that a lookup or an insert needs** -- so the largest single item in the program is our key construction, not their table. A key's cost is not the same work in the two programs: C formats into a reused stack buffer and copies the bytes into a bump arena, so it never allocates a key, while Tandem must allocate a `Str` per key because the Map retains it. The row's ratio therefore cannot reach 1.0 on our side of that difference, and none of these numbers is a promise about the row. Probes: `q0`, `q_str`, `q_conv`, `q_1digit`, `q_drop`, `q1`-`q4` in `~/.capy/work/ms`, each with the collector on and off. |
+| 12 | Every call of a user function is a generic dispatch (B.10) | **Measured, priced, not started.** `const g = (x) => x; g(i)` emits `tandem_call(fn, argc, argv)` into `tandem_invoke`, because the language has no function declarations -- `function f` and `export function f` both fail to parse -- so a callee is always a value, and the analyzer sets a direct call target only for `SYM_FN` (module imports) and for methods. The value is **not** heap-boxed: the IR carries the double bitcast into an i64 from the caller through the callee and back, so the tax is the dispatch and the argv scratch, not a box. **Measured** with `icount`, one million elements, three reps at load 5.41, reps agreeing to 1,000 instructions: a loop that pushes `i % 97` costs **70.0 an element**, the same loop pushing `g(i % 97)` costs **160.0** (**+90** a call, of which 3 is moving the modulo inside the callee), and a `.map(g)` pipeline costs **+36 an element** against the same loop written inline. `collection` makes **three closure calls per element** -- `map`, `filter`, `map` -- and its entire gap to C is **198 an element**, 197.8M in total: to first order **the row's gap to C is the cost of three generic calls per element**. A direct call, using the `emit_direct_call` the emitter already has, would cost perhaps 15 rather than 70; the ceiling is the whole gap, `collection` 2.51x -> **about 1.25x**. The change is to resolve a `const`-bound arrow that is never reassigned to its `FnNode` at the call site, and it must refuse every shape the direct path cannot honour: default or rest parameters, a spread call, optional chaining, generics, `async`, generators, and any symbol whose value escapes. **What the suite would not catch:** it has no case for default parameters or rest arguments on an arrow call, none that calls a closure with fewer arguments than it declares, and none that pins `f === g` for two closures bound to the same function -- so a direct path that skipped argv normalization would pass every case and break the first user who writes `const f = (x, y = 2) => x + y` and calls `f(1)`. |
 | 9 | Adversarial corpus and fair benchmarks (H) | **Partial.** The suite now has limit, malformed-input, isolation and timeout cases; `generator.c` and `array-pipeline.c` are semantic translations instead of a plain loop and a fused loop. A fuzz corpus and a performance gate are still missing. |
 
 ## Remaining register items
@@ -225,6 +226,62 @@ first appears in; the release note follows the tag.
 Work that was built, measured, and left out because the number did not earn its
 place. Each entry keeps the numbers so the next attempt does not have to
 rediscover them.
+
+- **Three ways to stop allocating a key string, and why none of them shipped**
+  (December 2026). After #360 the key build was 426 instructions, of which 6 was
+  the copies, and the remaining allocation was measured by swapping the allocator
+  inside `concat_text_number` for each shape below (`q_drop`, N=1,000,000, three
+  reps at load 4.56, reps agreeing to 400 instructions):
+
+  | shape | per key over the 59.7M loop |
+  | --- | --- |
+  | no allocation at all (one static `Str`) | 292.0 |
+  | bump arena: pointer increment and header writes | 316.0 |
+  | `str_alloc` as it is, collector off | 363.0 |
+  | `str_alloc` as it is, collector on | 399.9 |
+
+  So the allocation is 71.0 a key, and **24.0 of that is the bump and the header
+  while 47.0 is everything `tandem_alloc` does around it** -- the free-list bin
+  probe, three stat counters, the collection check and the block bookkeeping. The
+  collector adds 36.9 on a key that dies immediately. The copies are 6.0; the
+  other 232.3 is the call, the tag tests, the digits and the flags, which is what
+  the formatter work left behind.
+
+  **A bump arena for short-lived strings**: -47.0 a key, -94.0M of `map-set`'s
+  2,180.9M, **1.57x -> 1.51x**. The 36.9 does not go away unless the arena's
+  contents are never traced, and then the design owes an answer to "what happens
+  to a string that outlives its epoch": a promotion copy, or never resetting while
+  any pointer into the arena is live, and the runtime has no liveness information
+  for the second. 4.3% of one row is not worth that answer first.
+
+  **A small string inside the value**: ceiling -113.9 a key (allocation 71.0,
+  collector 36.9, copies 6.0, and nothing more can be taken from a seven-byte
+  key), -227.8M of the row, **1.57x -> 1.41x**. `Value` is a tagged 64-bit word
+  and a sixteen-byte string does not fit in one, so the price is either 16-byte
+  values -- every emitted signature including `tandem_str_concat(i64, i64)`,
+  thirty-odd string entries, frame layout and the collector's marking of frames --
+  or a union trick with no room for the payload. Its entire worth on this row is
+  0.16x for a re-derivation of the value representation.
+
+  **Nothing**, and this is the third answer rather than a shrug: a Tandem string
+  is a value, every concatenation produces a new one, and the Map retains the key
+  it is given. C's `snprintf` into a reused stack buffer is a lifetime its
+  programmer manages; a language that keeps the key cannot offer it. The row keeps
+  1.57x with the reason written down.
+
+  **What the suite would not catch if a small-string path were built**, kept
+  because it is the part of this worth more than the prices: cases 113 (an append
+  with a retained alias), 1221 (an append keeps the count and the flag), 002,
+  118, 1220, 1071, 1072, 1291, 1294 and 1292-1294 would catch a broken inline
+  representation, and the collector stress cases 900-919 would catch a marking
+  mistake under pressure. But no case in the 603 compares a string's identity
+  across a growth, so a caller holding an inline buffer's address would pass; no
+  case puts a short string in a `map-set`-shaped key and forces a collection while
+  it is still a key (the benchmark does that and asserts nothing); and nothing
+  would catch an inline string that is never registered as a root, because the
+  suite has no moving collector. A promotion-on-growth design needs a new case for
+  "short, then grown, then read through an older reference", and that case does
+  not exist.
 
 - **A cheaper number in a string concatenation** (December 2026). `map-set`'s
   key build, `"k" + (s % 1000003)`, measured **~426 instructions a key** with the
