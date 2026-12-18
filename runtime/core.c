@@ -2663,7 +2663,8 @@ static const MethodName promise_methods[] = {
     {"all", M_PROMISE_ALL}, {"allSettled", M_PROMISE_ALL_SETTLED},
     {"race", M_PROMISE_RACE}, {"any", M_PROMISE_ANY},
     {"resolve", M_PROMISE_RESOLVE}, {"reject", M_PROMISE_REJECT},
-    {"try", M_PROMISE_TRY}, {NULL, 0},
+    {"try", M_PROMISE_TRY}, {"withResolvers", M_PROMISE_WITH_RESOLVERS},
+    {NULL, 0},
 };
 
 static const MethodName coro_methods[] = {
@@ -3243,6 +3244,17 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
     }
     Value a[6];
     for (int i = 0; i < 6; i++) a[i] = i < argc ? argv[i] : V_UNDEF;
+    // The two functions `Promise.withResolvers` hands out are this: a promise
+    // carried as the receiver, and an id that settles it. They are not methods
+    // of any family, so they are answered before the family dispatch below.
+    if (method == M_PROMISE_CAP_RESOLVE) {
+        tandem_promise_resolve(recv, a[0]);
+        return V_UNDEF;
+    }
+    if (method == M_PROMISE_CAP_REJECT) {
+        tandem_promise_reject(recv, a[0]);
+        return V_UNDEF;
+    }
     if (method_is_str(method))
         return tandem_str_method(method, recv, argc, a[0], a[1], a[2], a[3], a[4],
                                  a[5]);

@@ -1,0 +1,43 @@
+// Promise.withResolvers answers the promise and the two functions that settle
+// it, so a promise whose settlement is decided elsewhere -- a queue, a callback,
+// a request that finishes later -- needs no hand-rolled closure pair.
+const w: any = Promise.withResolvers();
+assert(w.promise !== undefined);
+assert(w.resolve !== undefined && w.reject !== undefined);
+
+// Resolving settles the promise with the value given, and the first answer
+// wins: a second call changes nothing, which is the reference's rule.
+w.resolve(7);
+assert((await w.promise) === 7);
+w.resolve(9);
+assert((await w.promise) === 7, "a settled promise keeps its value");
+w.reject("late");
+assert((await w.promise) === 7, "a rejection after settling changes nothing");
+
+// A rejection answers the reason, and is caught the way any rejection is.
+const r: any = Promise.withResolvers();
+let caught: any = "nothing";
+r.reject("nope");
+try {
+  await r.promise;
+} catch (e) {
+  caught = e;
+}
+assert(caught === "nope", "rejection reason: " + String(caught));
+
+// The pair works from inside a callback, which is the shape it exists for.
+const q: any = Promise.withResolvers();
+const settleSoon = (v: number): void => {
+  q.resolve(v * 2);
+};
+settleSoon(21);
+assert((await q.promise) === 42);
+
+// Two resolvers are two promises: settling one leaves the other pending, so a
+// second call to the first one's resolve does not settle this one either.
+const a: any = Promise.withResolvers();
+const b: any = Promise.withResolvers();
+a.resolve(1);
+b.resolve(2);
+assert((await a.promise) === 1 && (await b.promise) === 2);
+println("promise with resolvers ok");
