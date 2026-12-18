@@ -1,0 +1,21 @@
+// A Date answers toJSON with its ISO text, and stringify asks for it: before
+// this a Date inside a document was written as the object's own fields.
+const at = new Date(1577934245678);
+assert(at.toJSON() === "2020-01-02T03:04:05.678Z");
+assert(at.toJSON() === at.toISOString());
+assert(JSON.stringify(new Date(0)) === '"1970-01-01T00:00:00.000Z"');
+assert(JSON.stringify({ at: at }) === '{"at":"2020-01-02T03:04:05.678Z"}');
+assert(JSON.stringify([at]) === '["2020-01-02T03:04:05.678Z"]');
+
+// A class with no toJSON still writes its fields, which is what an instance
+// serialised to before this and what a caller building a body relies on.
+class Point {
+  x: number;
+  y: number;
+  constructor(x: number, y: number) {
+    this.x = x;
+    this.y = y;
+  }
+}
+assert(JSON.stringify(new Point(1, 2)) === '{"x":1,"y":2}');
+println("date to json ok");
