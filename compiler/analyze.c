@@ -272,6 +272,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"toJSON", PRIM_UNKNOWN, false, {NULL, 0, 0, false}},
         {"toUTCString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toDateString", PRIM_STRING, false, {NULL, 0, 0, false}},
+        {"toTimeString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"format", PRIM_STRING, false, {PATTERN, 1, 1, false}},
         {"formatUtc", PRIM_STRING, false, {PATTERN, 1, 1, false}},
     };
