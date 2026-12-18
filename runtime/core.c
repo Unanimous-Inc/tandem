@@ -2966,6 +2966,15 @@ static const MethodName url_methods[] = {
     {"searchParams", M_URL_SEARCH_PARAMS}, {NULL, 0},
 };
 
+// The members a function value carries. They are looked up by the tag of the
+// receiver rather than by a namespace, because in the reference they belong to
+// every callable, so `f.call`, `Math.max.apply` and a method used as a value
+// all answer one of these three.
+static const MethodName fn_methods[] = {
+    {"call", M_FN_CALL},
+    {NULL, 0},
+};
+
 static const MethodName regex_methods[] = {
     {"test", M_REGEX_TEST}, {"exec", M_REGEX_EXEC}, {"match", M_REGEX_MATCH},
     {"matchAll", M_REGEX_MATCH_ALL}, {"replace", M_REGEX_REPLACE},
@@ -2987,6 +2996,9 @@ int tandem_method_id(Value recv, const char *name) {
             case T_CORO: return lookup(coro_methods, name);
             case T_PROMISE: return lookup(promise_instance_methods, name);
             case T_REGEX: return lookup(regex_methods, name);
+            case T_FN:
+            case T_BOUND:
+            case T_MBOUND: return lookup(fn_methods, name);
             default: return 0;
         }
     }
@@ -3234,6 +3246,23 @@ Value tandem_spread(Value v, int line, int col) {
 
 // ---- calls --------------------------------------------------------------
 
+// `f.call` and `f.apply` on any callable value. The receiver of a function is
+// not readable from inside it in this language -- there is no `this` outside a
+// method -- so the thisArg the reference would install names something no
+// program here can observe, and the call is the call. A method used as a value
+// already carries the receiver it was taken from, so the same rule holds there
+// for the same reason: `.call` cannot replace a receiver this language binds at
+// extraction.
+Value tandem_fn_method(uint32_t method, Value recv, int argc, Value *argv, int line,
+                       int col) {
+    if (method == M_FN_CALL) {
+        if (argc < 1) return tandem_call(recv, 0, argv, line, col);
+        return tandem_call(recv, argc - 1, argv + 1, line, col);
+    }
+    fail_here("Type error: unknown method", line, col);
+    return V_UNDEF;
+}
+
 Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
                          int line, int col) {
     // A method declared to take any number of arguments cannot be served by the
@@ -3242,6 +3271,9 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
         Value got = tandem_arr_method_many(method, recv, argc, argv);
         if (got != V_UNDEF) return got;
     }
+    // call and apply forward the whole argument list, which the six slots below
+    // cannot hold, so they are answered from argv before the truncation.
+    if (method_is_fn(method)) return tandem_fn_method(method, recv, argc, argv, line, col);
     Value a[6];
     for (int i = 0; i < 6; i++) a[i] = i < argc ? argv[i] : V_UNDEF;
     // The two functions `Promise.withResolvers` hands out are this: a promise

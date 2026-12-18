@@ -506,6 +506,9 @@
     X(M_STR_TRIMLEFT, 924) \
     X(M_STR_TRIMRIGHT, 925) \
     X(M_STR_VALUEOF, 926) \
+    /* Function#call: the member every function value carries in the */ \
+    /* reference, in the first of the three ids 916..919 leaves free. */ \
+    X(M_FN_CALL, 916) \
     /* Math functions added after the 45..60 block was full. Fixed ids, so */ \
     /* they never renumber anything. The block starts at 940, clear of */ \
     /* M_FS_SCAN_FILES_ASYNC at 930, because a nineteen-entry run from 921 */ \

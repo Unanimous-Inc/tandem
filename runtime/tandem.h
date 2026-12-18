@@ -913,6 +913,13 @@ static inline bool method_is_num(int id) {
 static inline bool method_is_bool(int id) {
     return id >= M_BOOL_MIN && id <= M_BOOL_MAX;
 }
+// The members every callable carries. Their ids sit outside every family range
+// because the receiver family is a tag, not a type: `f.call` resolves by the
+// tag of the value, so these three are named one by one here as well as in
+// runtime/core.c's t_method_id.
+static inline bool method_is_fn(int id) {
+    return id == M_FN_CALL;
+}
 
 Value tandem_builtin(int id);
 
@@ -1079,6 +1086,10 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5);
 Value tandem_bool_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5);
+// call, apply and bind answer from the whole argument list, so this one takes
+// argv rather than the six named slots the families above use.
+Value tandem_fn_method(uint32_t id, Value recv, int argc, Value *argv, int line,
+                       int col);
 
 // equality
 bool tandem_strict_eq(Value a, Value b);
