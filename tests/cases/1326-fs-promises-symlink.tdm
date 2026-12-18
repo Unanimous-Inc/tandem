@@ -1,0 +1,42 @@
+// fs.promises.symlink makes a name that points at another path.
+//
+// The target is a string, not something to open: a link to a path that does not
+// exist is a link, and the reference says so too. That is the one rule this
+// shares a job with `link` without sharing -- a hard link refuses a missing
+// source with ENOENT, and a symbolic one succeeds.
+const dir = fs.mkdtemp("/tmp/tandem-symlink-");
+const file = dir + "/a.txt";
+const link = dir + "/alias.txt";
+fs.writeFile(file, "through the link");
+
+assert((await fs.promises.symlink(file, link)) === undefined);
+assert(fs.readFile(link) === "through the link", "the link reads its target");
+assert(fs.lstat(link).isSymbolicLink, "and is a symbolic link, not a copy");
+assert(fs.readlink(link) === file, "readlink answers the target it was given");
+
+// A dangling link is the shape that shows the target was never touched: the
+// destination does not exist at the time it is linked.
+const dangling = dir + "/nowhere.txt";
+assert((await fs.promises.symlink(dir + "/missing.txt", dangling)) === undefined);
+assert(fs.lstat(dangling).isSymbolicLink, "a link to nothing is still a link");
+assert(fs.readlink(dangling) === dir + "/missing.txt");
+
+// A destination that already exists is refused, exactly as `link` refuses one.
+let caught = "";
+try {
+  await fs.promises.symlink(file, link);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("EEXIST"), "existing destination: " + caught);
+
+// A wrong argument type rejects out of the call rather than throwing before it
+// returns a promise.
+caught = "";
+try {
+  await fs.promises.symlink(file, 7);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.length > 0, "a number is not a path: " + caught);
+println("fs.promises.symlink ok");
