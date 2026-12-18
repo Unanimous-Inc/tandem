@@ -3454,6 +3454,18 @@ NATIVE(date_set_time) {
     return date_store(self, tandem_to_number(a0, "Date.setTime", 0, 0));
 }
 
+// The millisecond field, read and written as UTC: the fields the zone would
+// move are the ones this call must not touch, so the broken-down time is taken
+// from gmtime rather than from localtime.
+NATIVE(date_set_utc_milliseconds) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setUTCMilliseconds", 0, 0);
+    if (cur != cur || v != v) return date_store(self, NAN);
+    double whole = cur - (double)date_fraction(cur);
+    return date_store(self, whole + trunc(v));
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3545,6 +3557,9 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     // toGMTString is the reference's deprecated spelling of toUTCString: the
     // same value, kept because code in the wild still calls it.
+    tandem_class_add_method(tandem_Date_class, "setUTCMilliseconds",
+                            date_native((void *)date_set_utc_milliseconds, 1, 1),
+                            METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toGMTString",
                             date_native((void *)date_to_utc_string, 0, 0),
                             METHOD_INSTANCE);

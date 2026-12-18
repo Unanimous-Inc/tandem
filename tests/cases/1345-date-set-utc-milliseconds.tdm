@@ -1,0 +1,26 @@
+// Date#setUTCMilliseconds names the millisecond of the UTC time.
+//
+// The millisecond is the one field no zone can move, so this call and its local
+// twin agree on every instant: what it pins is that the name exists, answers the
+// new time, and rolls over the second the same way the local one does.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 22:13:20.750Z
+assert(d.getUTCMilliseconds() === 750 && d.getMilliseconds() === 750);
+
+assert(d.setUTCMilliseconds(100) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-11-14T22:13:20.100Z", "[" + d.toISOString() + "]");
+assert(d.getUTCSeconds() === 20 && d.getUTCMinutes() === 13,
+       "the fields the call does not name keep their values");
+
+// Out of range rolls the second, and the UTC and local fields both follow the
+// instant that results.
+assert(d.setUTCMilliseconds(1500) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:13:21.500Z", "[" + d.toISOString() + "]");
+assert(d.getUTCHours() === 22 && d.getHours() === 3, "the same instant in both zones");
+
+// A value that is not a number makes the date invalid.
+const e = new Date(1700000000750);
+e.setUTCMilliseconds(NaN);
+assert(e.getTime() !== e.getTime(), "invalid");
+assert(e.toISOString() === "Invalid Date" || e.toDateString() === "Invalid Date");
+println("date setUTCMilliseconds ok");
