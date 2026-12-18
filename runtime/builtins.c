@@ -4142,6 +4142,18 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             return tandem_promise_resolved(got);
         }
+        case M_PROMISE_WITH_RESOLVERS: {
+            // Promise.withResolvers() answers the three things a hand-built
+            // promise needs: the promise, and the two functions that settle it.
+            // The functions carry the promise as their receiver and an id that
+            // names the settling, so they are callable values like any other.
+            Value p = tandem_promise_new();
+            Value out = tandem_objmap_new();
+            tandem_objmap_set(out, "promise", p);
+            tandem_objmap_set(out, "resolve", tandem_bound_new(p, M_PROMISE_CAP_RESOLVE));
+            tandem_objmap_set(out, "reject", tandem_bound_new(p, M_PROMISE_CAP_REJECT));
+            return out;
+        }
 
         // base64
         case M_BASE64_ENCODE:
