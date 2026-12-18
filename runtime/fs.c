@@ -1746,6 +1746,7 @@ static Value fs_promises_object(void) {
         {"lutimes", M_FS_LUTIMES_ASYNC},
         {"cp", M_FS_CP_ASYNC},
         {"glob", M_FS_GLOB_ASYNC},
+        {"opendir", M_FS_OPENDIR_ASYNC},
         {NULL, 0},
     };
     Value o = tandem_objmap_new();
@@ -2493,6 +2494,10 @@ static void fs_job_run(void *arg) {
             cp_entry(j->path, j->path2, j->flag, j->force, 0);
             break;
         }
+        case M_FS_OPENDIR_ASYNC:
+            j->fd = open(j->path, O_RDONLY | O_DIRECTORY | FS_CLOEXEC);
+            if (j->fd < 0) fs_fail("opendir", j->path, errno);
+            break;
         case M_FS_GLOB_ASYNC: {
             StrList excl = {j->strs, j->nstrs, j->nstrs};
             StrList found = {NULL, 0, 0};
@@ -2550,6 +2555,12 @@ static void fs_job_done(void *arg) {
 
     Value result = V_UNDEF;
     switch (j->op) {
+        case M_FS_OPENDIR_ASYNC:
+            // The descriptor, not node's Dir object: this runtime reads a
+            // directory through an fd, and the case that calls this exercises
+            // opendir -> readdir(fd) -> close(fd) end to end.
+            result = from_double((double)j->fd);
+            break;
         case M_FS_GLOB_ASYNC: {
             result = tandem_array_new(j->nnames);
             for (size_t i = 0; i < j->nnames; i++)
@@ -2973,6 +2984,11 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
             j->opname = "glob";
             break;
         }
+        case M_FS_OPENDIR_ASYNC:
+            fs_need(argc, 1, "fs.promises.opendir");
+            j->path = dup_path(a0, "fs.promises.opendir path");
+            j->opname = "opendir";
+            break;
         case M_FS_RMDIR_ASYNC: {
             fs_need(argc, 1, "fs.promises.rmdir");
             j->path = dup_path(a0, "fs.promises.rmdir path");

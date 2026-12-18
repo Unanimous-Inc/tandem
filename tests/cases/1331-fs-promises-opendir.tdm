@@ -1,0 +1,59 @@
+// fs.promises.opendir answers a directory descriptor, not node's Dir object.
+//
+// This is the one name in the fs.promises set that answers something different
+// from the reference on purpose: this runtime reads a directory through a
+// descriptor, `fs.opendir` already answers one, and a `Dir` object would be a
+// second way to do the same thing. The difference is pinned here rather than
+// left to the docs, because the shape a person ports is a loop:
+//
+//     const fd = await fs.promises.opendir(dir);
+//     const names = fs.readdir(fd);
+//     fs.close(fd);
+//
+// which is what this case does, end to end.
+const dir = fs.mkdtemp("/tmp/tandem-opendir-");
+fs.writeFile(dir + "/a.txt", "a");
+fs.writeFile(dir + "/b.txt", "b");
+fs.mkdir(dir + "/sub");
+
+const fd = await fs.promises.opendir(dir);
+assert(typeof fd === "number", "a descriptor, which is the divergence: " + typeof fd);
+assert(fd > 2, "and a real one: " + String(fd));
+
+// The descriptor is the directory, so readdir on it answers its entries -- the
+// same answer the path would give.
+const names = fs.readdir(fd);
+assert(names.length === 3, "three entries: " + names.join(","));
+assert(names.indexOf("a.txt") >= 0 && names.indexOf("b.txt") >= 0);
+assert(names.indexOf("sub") >= 0);
+
+// It is the caller's to close, as a descriptor always is; a second readdir on a
+// closed one fails rather than answering something stale.
+fs.close(fd);
+let caught = "";
+try {
+  fs.readdir(fd);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.length > 0, "a closed descriptor is closed: " + caught);
+
+// A path that does not exist rejects with ENOENT rather than answering a
+// descriptor to nothing.
+caught = "";
+try {
+  await fs.promises.opendir(dir + "/missing");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"), "missing path: " + caught);
+
+// A file is not a directory, so it is refused rather than opened.
+caught = "";
+try {
+  await fs.promises.opendir(dir + "/a.txt");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOTDIR"), "a file is not a directory: " + caught);
+println("fs.promises.opendir ok");
