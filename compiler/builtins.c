@@ -313,6 +313,7 @@ static const MethodInfo NUM_METHODS[] = {
 
 static const MethodInfo BOOL_METHODS[] = {
     {"toString", M_BOOL_TOSTRING, FAM_BOOL, ret_string, false},
+    {"valueOf", M_BOOL_VALUEOF, FAM_BOOL, ret_boolean, false},
     {NULL, 0, FAM_BOOL, NULL, false},
 };
 
