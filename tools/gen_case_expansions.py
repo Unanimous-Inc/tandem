@@ -34,6 +34,18 @@ def rows():
     return out
 
 
+def lower_rows():
+    # Unicode has exactly one lowercase that is more than one character: a
+    # capital I with a dot above is an i and a combining dot, and the mapping is
+    # the same in every locale.
+    out = []
+    for cp in range(0x110000):
+        lower = chr(cp).lower()
+        if len(lower) > 1:
+            out.append((cp, lower))
+    return out
+
+
 def c_string(text):
     parts = []
     for byte in text.encode("utf-8"):
@@ -66,6 +78,15 @@ def table():
     ]
     for cp, upper in rows():
         lines.append("    {0x%04X, %s}," % (cp, c_string(upper)))
+    lines.append("    {0, NULL},")
+    lines.append("};")
+    lines.append("")
+    lines.append("// Characters whose lowercase is more than one character. Unicode has")
+    lines.append("// exactly one, and it is not contextual: this is the same mapping in")
+    lines.append("// every locale.")
+    lines.append("static const CaseExpansion CASE_LOWER_EXPANSIONS[] = {")
+    for cp, lower in lower_rows():
+        lines.append("    {0x%04X, %s}," % (cp, c_string(lower)))
     lines.append("    {0, NULL},")
     lines.append("};")
     lines.append(END)

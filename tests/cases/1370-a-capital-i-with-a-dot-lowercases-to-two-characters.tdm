@@ -1,0 +1,34 @@
+// A capital I with a dot lowercases to two characters.
+//
+// Unicode has exactly one lowercase that is more than one character: U+0130, a
+// capital I with a dot above, lowercases to an i and a combining dot above, and it
+// does so in every locale. This runtime's toLowerCase mapped one code point to one
+// code point, so the second character was dropped and "İSTANBUL" lowercased to
+// "istanbul" with a dotted i that no string comparison against the reference's
+// answer can match. Measured on the tree before this change: `"İ".toLowerCase()`
+// was one character where the reference answers two.
+//
+// The table of multi-character mappings carried only the uppercase ones, which is
+// what the reference needs for ß and the ligatures; the one lowercase expansion is
+// generated beside them now.
+
+const lowered = "İ".toLowerCase();
+assert(lowered.length === 2, "[" + String(lowered.length) + "]");
+assert(lowered.charCodeAt(0) === 0x69, "[" + String(lowered.charCodeAt(0)) + "]");
+assert(lowered.charCodeAt(1) === 0x307, "[" + String(lowered.charCodeAt(1)) + "]");
+assert(JSON.stringify(lowered) === '"i\u0307"', JSON.stringify(lowered));
+
+// The mapping is not contextual: it is the same wherever the letter stands.
+assert("İSTANBUL".toLowerCase() === "i\u0307stanbul", JSON.stringify("İSTANBUL".toLowerCase()));
+assert("İİ".toLowerCase().length === 4);
+
+// A plain capital I is one character, and was always right.
+assert("I".toLowerCase() === "i");
+assert("I".toUpperCase() === "I");
+
+// The uppercase expansions the table already carried are unchanged.
+assert("ﬁ".toUpperCase() === "FI");
+assert("ß".toUpperCase() === "SS");
+assert("İ".toUpperCase() === "İ");
+
+println("A capital I with a dot lowercases to two characters");
