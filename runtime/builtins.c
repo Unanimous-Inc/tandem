@@ -3258,7 +3258,7 @@ static Value env_all(void) {
 // YYYY-MM-DD[(T| )HH:MM[:SS[.mmm]][Z|±HH:MM]]
 static double date_from_tm(struct tm *tm, bool utc);
 
-static double date_parse(const char *s) {
+static double date_parse_iso(const char *s) {
     int y = 0, mo = 1, d = 1, h = 0, mi = 0, sec = 0, ms = 0, off = 0;
     int zoned = 1;
     int consumed = 0;
@@ -3339,6 +3339,140 @@ static double date_parse(const char *s) {
     double base = zoned ? (double)timegm(&tm) * 1000.0 : date_from_tm(&tm, false);
     if (base != base) return NAN;
     return base + (double)ms - (double)off * 60000.0;
+}
+
+// The month a name opens with: "Jan" and "January" are the same month, and a name
+// this table does not open is no month at all. `used` takes the letters read.
+static int date_month_name(const char *s, int *used) {
+    static const char *names[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    for (int i = 0; i < 12; i++) {
+        if (strncmp(s, names[i], 3)) continue;
+        int n = 3;
+        while ((s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z')) n++;
+        *used = n;
+        return i;
+    }
+    return -1;
+}
+
+// The legacy form the reference also reads: the text `Date#toString` writes, and
+// RFC 2822 beside it. "Thu Feb 14 2024 22:13:20 GMT+0100 (CET)" and
+// "Thu, 01 Jan 1970 00:00:00 GMT" both name an instant there, and a program that
+// stored a Date as the string its own toString wrote could not read it back.
+//
+// A reading with no zone is a wall clock, the way a zone-less time is in the
+// numeric format; a reading with one is an instant.
+static double date_parse_legacy(const char *s) {
+    static const char *days[7] = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+    int used = 0;
+    for (int i = 0; i < 7; i++) {
+        if (strncmp(s, days[i], 3)) continue;
+        while ((*s >= 'A' && *s <= 'Z') || (*s >= 'a' && *s <= 'z')) s++;
+        if (*s == ',') s++;
+        while (*s == ' ') s++;
+        break;
+    }
+    // The day comes before the month in RFC 2822 and after it in the text the
+    // reference's own toString writes, so both orders are read.
+    int d = 0, n = 0, mo = date_month_name(s, &used);
+    if (mo >= 0) {
+        s += used;
+        if (*s != ' ' && *s != '-') return NAN;
+        s++;
+        if (sscanf(s, "%d%n", &d, &n) != 1) return NAN;
+        s += n;
+        // "January 1, 1970" writes a comma after the day.
+        if (*s == ',') s++;
+    } else {
+        if (sscanf(s, "%d%n", &d, &n) != 1) return NAN;
+        s += n;
+        if (*s != ' ' && *s != '-') return NAN;
+        s++;
+        mo = date_month_name(s, &used);
+        if (mo < 0) return NAN;
+        s += used;
+    }
+    if (*s != ' ' && *s != '-') return NAN;
+    s++;
+    int y = 0;
+    if (sscanf(s, "%d%n", &y, &n) != 1) return NAN;
+    s += n;
+    // RFC 2822 splits a two-digit year at 50: 49 is 2049 and 50 is 1950.
+    if (y >= 0 && y <= 49) y += 2000;
+    else if (y >= 50 && y <= 99) y += 1900;
+    if (d < 1 || d > 31) return NAN;
+    int h = 0, mi = 0, sec = 0, zoned = 0, off = 0;
+    while (*s == ' ') s++;
+    if (*s != '\0') {
+        if (sscanf(s, "%d:%d%n", &h, &mi, &n) != 2) return NAN;
+        s += n;
+        if (*s == ':') {
+            s++;
+            if (sscanf(s, "%d%n", &sec, &n) != 1) return NAN;
+            s += n;
+        }
+        while (*s == ' ') s++;
+        if (!strncmp(s, "GMT", 3) || !strncmp(s, "UTC", 3)) {
+            s += 3;
+            zoned = 1;
+        } else if (!strncmp(s, "UT", 2)) {
+            s += 2;
+            zoned = 1;
+        } else if (*s == 'Z') {
+            s++;
+            zoned = 1;
+        }
+        if (*s == '+' || *s == '-') {
+            int sign = *s == '-' ? -1 : 1, oh = 0, om = 0, digits = 0;
+            s++;
+            while (digits < 2 && *s >= '0' && *s <= '9') {
+                oh = oh * 10 + (*s - '0');
+                s++;
+                digits++;
+            }
+            if (digits == 0) return NAN;
+            if (*s == ':') s++;
+            digits = 0;
+            while (digits < 2 && *s >= '0' && *s <= '9') {
+                om = om * 10 + (*s - '0');
+                s++;
+                digits++;
+            }
+            off = sign * (oh * 60 + om);
+            zoned = 1;
+        }
+        // A zone the letters above do not name is not one this parser reads, and
+        // the reference reads several abbreviations this format never writes.
+        if (*s != '\0' && *s != ' ' && *s != '(') return NAN;
+    }
+    while (*s == ' ') s++;
+    // The parenthesised zone name the reference's own toString adds.
+    if (*s == '(') {
+        while (*s && *s != ')') s++;
+        if (*s == ')') s++;
+    }
+    while (*s == ' ') s++;
+    if (*s != '\0') return NAN;
+    struct tm tm;
+    memset(&tm, 0, sizeof tm);
+    tm.tm_year = y - 1900;
+    tm.tm_mon = mo;
+    tm.tm_mday = d;
+    tm.tm_hour = h;
+    tm.tm_min = mi;
+    tm.tm_sec = sec;
+    double base = zoned ? (double)timegm(&tm) * 1000.0 : date_from_tm(&tm, false);
+    if (base != base) return NAN;
+    return base - (double)off * 60000.0;
+}
+
+// Either of the reference's two written forms: the numeric one, and the legacy
+// one `Date#toString` writes.
+static double date_parse(const char *s) {
+    double ms = date_parse_iso(s);
+    if (ms == ms) return ms;
+    return date_parse_legacy(s);
 }
 
 static Value date_iso(double ms) {

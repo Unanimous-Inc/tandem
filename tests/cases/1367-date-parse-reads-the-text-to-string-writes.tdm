@@ -1,0 +1,50 @@
+// Date.parse reads the text Date#toString writes.
+//
+// The reference parses two written forms: the numeric one, and the legacy one its
+// own `Date#toString` produces -- "Wed Feb 14 2024 23:13:20 GMT+0100 (CET)" --
+// beside the RFC 2822 form "Thu, 01 Jan 1970 00:00:00 GMT". This parser knew only
+// the numeric form, so a program that stored a Date as the string its own toString
+// wrote could not read it back: `Date.parse("Thu, 01 Jan 1970 00:00:00 GMT")`
+// answered NaN where the reference answers 0. Measured on the tree before this
+// change.
+//
+// A reading with no zone is a wall clock, as a zone-less time is in the numeric
+// form; the zone is pinned in this case so the wall-clock assertions are about
+// one zone on every machine.
+
+//! env: TZ=Europe/Berlin
+
+assert(Date.parse("Thu, 01 Jan 1970 00:00:00 GMT") === 0,
+       "[" + String(Date.parse("Thu, 01 Jan 1970 00:00:00 GMT")) + "]");
+assert(Date.parse("Thu, 01 Jan 1970 00:00:00 +0000") === 0);
+assert(Date.parse("Thu, 01 Jan 1970 00:00:00 UTC") === 0);
+
+// The parenthesised zone name toString adds is a comment, not a value: the offset
+// beside it decides.
+assert(Date.parse("Wed Feb 14 2024 23:13:20 GMT+0100 (CET)") === 1707948800000,
+       "[" + String(Date.parse("Wed Feb 14 2024 23:13:20 GMT+0100 (CET)")) + "]");
+assert(Date.parse("Thu, 01 Jan 1970 00:00:00 GMT+0530") === -19800000);
+assert(Date.parse("Thu, 01 Jan 1970 00:00:00 GMT-0500") === 18000000);
+
+// The day before the month, the month before the day, and a full month name.
+assert(Date.parse("01 Jan 1970 00:00:00 GMT") === 0);
+assert(Date.parse("January 1, 1970 00:00:00 GMT") === 0);
+assert(Date.parse("Sat, 01 Jan 2000 00:00:00 GMT") === 946684800000);
+
+// A two-digit year splits at 50, the way RFC 2822 splits it.
+assert(Date.parse("Thu, 01 Jan 70 00:00:00 GMT") === 0);
+assert(Date.parse("Sun, 01 Jan 50 00:00:00 GMT") === -631152000000);
+
+// A reading with no zone is the wall clock of the machine's own zone.
+assert(Date.parse("Wed Feb 14 2024 12:00:00") === new Date(2024, 1, 14, 12, 0, 0).getTime());
+
+// A whole second survives the trip through the text toString writes.
+for (const t of [0, 946684800000, 1707948800000, 1609459200000]) {
+  assert(Date.parse(new Date(t).toString()) === t, "[" + String(t) + "]");
+}
+
+// What is not one of these readings is still not a date.
+assert(String(Date.parse("not a date")) === "NaN");
+assert(String(Date.parse("Thu, 32 Jan 1970 00:00:00 GMT")) === "NaN");
+
+println("Date.parse reads the text toString writes");
