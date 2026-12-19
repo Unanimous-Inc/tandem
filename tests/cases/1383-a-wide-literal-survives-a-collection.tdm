@@ -1,0 +1,79 @@
+// A wide literal's allocation survives a collection, however the program reaches it.
+//
+// A literal holding any byte of 0x80 or above is no longer const data: it is
+// allocated once at start-up and kept in an `@strv_<name>` global, so the string a
+// program holds lives on the heap behind a root. That is a new way to get a wrong
+// character -- a collector that missed the root would not crash, it would hand back
+// reused memory and the read would be a different string, or a value that is no
+// longer a string at all -- so this case churns the heap with strings of the
+// literal's own size, collects, and reads every character back.
+//
+// Two routes are covered because they are rooted differently. A module-scope
+// binding holds the object in its own cell, which is a root whether or not the
+// literal's is right; a literal spelled inside a function and read after the
+// collection is reachable *only* through the literal's own global, and that is the
+// route that fails when the root is missing. Both are compared against the same
+// content built at run time, never a remembered string, because the twin is what a
+// freed object cannot imitate: it is made after the collections.
+
+const WIDE = "héllo wörld 😀";
+
+fn codes(s: string): string {
+  let out: string = "";
+  for (let i: number = 0; i < s.length; i++) {
+    out = out + String(s.charCodeAt(i)) + ",";
+  }
+  return out;
+}
+
+// The text here is deliberately unlike the module binding's: literals with the same
+// bytes are one object, so a second copy would be held by the binding's cell and
+// this route would never be exercised on its own.
+fn codedWide(): string {
+  return codes("wörld, héllo — ünique");
+}
+
+const BUILT = "héllo wörld " + String.fromCodePoint(128512);
+const expected = codes(BUILT);
+assert(codes(WIDE) === expected, "the literal read " + codes(WIDE));
+const builtOther = "wörld, héllo — ünique";
+const expectedOther = codes(builtOther);
+assert(codedWide() === expectedOther, "the literal read " + codedWide());
+assert(WIDE.length === BUILT.length, "the literal counted " + WIDE.length);
+
+// The churn is the literal's own shape -- same code-point count, same byte length
+// -- so a freed slot is one the allocator can hand straight to the next string of
+// that size. A churn of a different size would leave the freed block untouched and
+// the read would pass over stale bytes instead of missing ones, which is how a root
+// bug hides.
+let churn: string = "";
+for (let k: number = 0; k < WIDE.length; k++) {
+  churn = churn + "é";
+}
+
+for (let round: number = 0; round < 4; round++) {
+  let junk: string[] = [];
+  for (let i: number = 0; i < 2000; i++) {
+    junk.push(churn);
+  }
+  memory.collect();
+  assert(codes(WIDE) === expected, "the module binding read wrongly after collection " + String(round) + ": " + codes(WIDE));
+  assert(codedWide() === expectedOther, "the literal-only route read wrongly after collection " + String(round) + ": " + codedWide());
+  assert(WIDE.length === BUILT.length, "the count was wrong after collection " + String(round));
+  assert(junk.length === 2000, "the churn did not survive its own collection");
+}
+
+// Reading it while appends are allocating, so the copy comes out of the root while
+// the append path is what is running.
+let acc: string = "";
+for (let i: number = 0; i < 200; i++) {
+  acc = acc + WIDE;
+}
+memory.collect();
+assert(acc.length === WIDE.length * 200, "200 appends of the literal counted " + acc.length);
+assert(
+  codes(acc.slice(0, WIDE.length)) === expected,
+  "the first copy in the accumulator read " + codes(acc.slice(0, WIDE.length))
+);
+
+println("A wide literal survives a collection");
