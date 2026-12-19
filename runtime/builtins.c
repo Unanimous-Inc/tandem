@@ -2371,7 +2371,13 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return self;
         }
         case M_ARR_AT: {
-            double i = arg_number(a0, 0);
+            // An index is read as an integer first, the way every index in the
+            // reference is: NaN is zero and a fraction truncates toward zero. The
+            // length was added before the truncation, so a negative fraction
+            // landed one place left of the reference's answer -- at(-1.9) was the
+            // second-to-last element and at(-0.5) was out of range.
+            double d = arg_number(a0, 0);
+            double i = (d != d) ? 0 : trunc(d);
             if (i < 0) i += (double)len;
             if (i < 0 || i >= (double)len) return V_UNDEF;
             return arr->data[(size_t)i];
