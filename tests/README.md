@@ -150,6 +150,14 @@ and requires a positive twin, `<case>.ok.tdm`, which must compile and exit 0.
 `<case>.py` (python3); a disagreement has to be recorded in
 `<case>.divergence`, in the format the runner documents at the top.
 
+The committed cases pin the expressions someone thought to write down.
+`tools/gen_differential_session.py --seed <n>` generates the ones nobody thought
+of: a seeded program of date, number and string expressions, the same source
+through both languages, and a byte-for-byte diff of the two stdouts. It prints
+the seed, and the seed is the whole session, so a disagreement found at 03:00
+re-runs identically at noon; each finding then becomes a case of its own. Every
+Date defect this lane fixed came from one of these sessions.
+
 `tests/leaks.sh` cases assert on `memory.stats()` themselves and need no
 directive beyond an optional `//! stdout:`.
 
