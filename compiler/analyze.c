@@ -218,13 +218,14 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     // strings the constructor fills in.
     static const NativeFieldSpec ERROR_FIELDS[] = {{"message", PRIM_UNKNOWN},
                                                    {"name", PRIM_STRING},
-                                                   {"stack", PRIM_STRING}};
-    static const char *const ERROR_CTOR[] = {"message"};
+                                                   {"stack", PRIM_STRING},
+                                                   {"cause", PRIM_UNKNOWN}};
+    static const char *const ERROR_CTOR[] = {"message", "options"};
     static const NativeMethodSpec ERROR_METHODS[] = {
         {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
     };
     static const NativeClassSpec ERROR = {
-        "Error", "tandem_Error_class", ERROR_FIELDS, 3, {ERROR_CTOR, 1, 0, false},
+        "Error", "tandem_Error_class", ERROR_FIELDS, 4, {ERROR_CTOR, 2, 0, false},
         ERROR_METHODS, 1};
 
     // `Date` is one number: milliseconds since the epoch. The getters are all
@@ -315,7 +316,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"AggregateError", "tandem_AggregateError_class"},
     };
     for (size_t i = 0; i < sizeof NAMED_ERRORS / sizeof NAMED_ERRORS[0]; i++) {
-        NativeClassSpec spec = {"", "", NULL, 0, {ERROR_CTOR, 1, 0, false}, NULL, 0};
+        NativeClassSpec spec = {"", "", NULL, 0, {ERROR_CTOR, 2, 0, false}, NULL, 0};
         spec.name = NAMED_ERRORS[i].name;
         spec.global = NAMED_ERRORS[i].global;
         ClassDecl *cls = declare_native_class(R, root, &spec);
