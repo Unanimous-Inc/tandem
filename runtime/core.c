@@ -1597,13 +1597,21 @@ Value tandem_str_char(Value s, double index) {
     // variable makes once per character; the wide path asks for the byte
     // offset, the UTF-8 length and the code point on top.
     //
-    // Either half of the test answers it: the flag says so for every allocated
-    // ASCII string, and a code-point count equal to the byte length can only
-    // come from a string whose every byte is a code point -- which is also how a
-    // literal, with no capacity word to hold the flag, answers it.
-    if ((str->cap & STR_ASCII) || (str->cplen == str->len)) {
+    // The flag answers it for every allocated ASCII string. A literal, with no
+    // capacity word to hold the flag, answers it with its code-point count --
+    // but a count equal to the byte length does not make a string ASCII: an
+    // invalid byte counts as one code point of its own, so a string can have
+    // three bytes and three code points while one of those bytes is not a
+    // character of the interned table. The byte decides, and it is already
+    // loaded, so the wide path answers the ones that are not ASCII.
+    if (str->cap & STR_ASCII) {
         if (index >= (double)str->len) return V_UNDEF;
         return ascii_char((unsigned char)str->data[(size_t)index]);
+    }
+    if (str->cplen == str->len) {
+        if (index >= (double)str->len) return V_UNDEF;
+        unsigned char b = (unsigned char)str->data[(size_t)index];
+        if (b < 128) return ascii_char(b);
     }
     return str_char_wide(str, index);
 }

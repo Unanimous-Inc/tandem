@@ -1,0 +1,38 @@
+//! stdout: ^a character read from a string holding an invalid byte$
+// A string's code-point count can equal its byte length without the string being
+// ASCII: an invalid byte counts as one code point of its own. The read used that
+// equality as proof of ASCII and answered the byte from the one-character table,
+// whose range is 128 entries -- so a byte of 0x80 indexed one past the end of that
+// array and the answer was whatever word follows it. In the linked binary that is
+// the first entry of the two-byte table: `"A\x80B"[1]` answered the *number* 0 in
+// a program that had not yet read a two-byte character, and a two-byte U+0080 in
+// one that had. Both are wrong; the byte itself is the answer.
+const cold = "A\x80B"[1];
+assert(typeof cold === "string", "a character read answered something that is not a string");
+assert(cold.byteLength() === 1, "an invalid byte read as more than one byte");
+assert(cold.charCodeAt(0) === 128, "the invalid byte read as another character");
+assert(cold === "\x80", "the invalid byte read as the byte itself");
+
+// The same read after a two-byte character has been read: the answer used to
+// depend on that, because it came from the table the two-byte read populates.
+const warm = "éX"[0];
+const afterWarm = "A\x80B"[1];
+assert(warm === "é", "the two-byte read that warms the table changed");
+assert(typeof afterWarm === "string", "the same read answered a number after a wide read");
+assert(afterWarm.byteLength() === 1, "the same read answered the table's first entry");
+assert(afterWarm.charCodeAt(0) === 128, "the same read answered another character after a wide read");
+
+// An allocated string with the same shape, built at run time.
+let allocated = "AA" + "\x80";
+const fromAllocated = allocated[2];
+assert(typeof fromAllocated === "string", "the allocated twin answered a number");
+assert(fromAllocated.byteLength() === 1, "the allocated twin answered the table's first entry");
+assert(fromAllocated.charCodeAt(0) === 128, "the allocated twin answered another character");
+
+// And the reads this shortcut exists for are unchanged.
+assert("abc"[1] === "b", "an ASCII character read changed");
+assert("abc"[1].charCodeAt(0) === 98, "an ASCII character read is not the byte");
+assert("éAé"[1] === "A", "a wide string's middle character changed");
+assert("éAé"[0] === "é", "a wide string's first character changed");
+
+println("a character read from a string holding an invalid byte");
