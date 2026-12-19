@@ -1,0 +1,45 @@
+// The number readers skip the reference's whitespace, not C's.
+//
+// The whitespace a number reader skips in the reference is its own set: the
+// no-break space, the byte-order mark, the line separators and the ideographic
+// space are in it. This runtime used the C library's `isspace`, which is ASCII
+// only, so a number with any of those in front of it was NaN -- and those are
+// exactly the characters a figure copied out of a document, or a file saved with
+// a BOM, carries in front of it. Measured on the tree before this change:
+// `Number("\uFEFF42")`, `Number("\u00A042")` and `Number("\u300042")` all answered
+// NaN where the reference answers 42.
+//
+// `String#trim` already used the right set, which is why this is a reader that
+// disagreed with the trim beside it rather than a set that was missing.
+
+// The byte-order mark a file saved with one starts with.
+assert(Number("\uFEFF42") === 42, "[" + String(Number("\uFEFF42")) + "]");
+
+// A no-break space, which a copied figure carries.
+assert(Number("\u00A042") === 42);
+assert(parseInt("\u00A042", 10) === 42);
+assert(parseFloat("\u00A04.5") === 4.5);
+
+// The line separator and the ideographic space are whitespace too.
+assert(Number("\u202842") === 42);
+assert(Number("\u300042") === 42);
+
+// Trailing whitespace of the same set, which ends the whole-string rule.
+assert(Number("42\u00A0") === 42);
+assert(Number("42\uFEFF") === 42);
+
+// A string of nothing but that whitespace is zero, as `Number("")` is.
+assert(Number("\u00A0") === 0);
+assert(Number("\uFEFF") === 0);
+
+// What was never a number is still not one.
+assert(String(Number("\u00A0x")) === "NaN");
+assert(String(parseInt("\uFEFFx", 10)) === "NaN");
+
+// Ordinary parsing is unchanged.
+assert(Number(" 42 ") === 42);
+assert(Number("0x10") === 16);
+assert(parseInt(" 42abc", 10) === 42);
+assert(parseFloat("1.5x") === 1.5);
+
+println("The number readers skip the reference's whitespace");
