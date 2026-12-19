@@ -4071,7 +4071,17 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                     // number argument refused here is what `Number(x)` is for,
                     // and the alternative this language does not have is the
                     // reference's silent coercion.
-                    if (arity->sig[i] == 'n')
+                    // An explicitly `any` binding keeps the runtime call. The
+                    // caller has said the checker cannot see this value, and
+                    // the runtime is where such a value is refused; refusing it
+                    // here would take away the backstop for every program that
+                    // takes an `any` and hands it straight to `Math`.
+                    TypeAnn *declAnn = arg->kind == N_NAME && arg->as.name.sym
+                                           ? arg->as.name.sym->ann
+                                           : NULL;
+                    bool dynamic = declAnn && declAnn->kind == ANN_PRIM &&
+                                   declAnn->as.prim == PRIM_ANY;
+                    if (arity->sig[i] == 'n' && !dynamic)
                         compile_error(arg->line, arg->col,
                                       "argument %d of '%s' expects %s but got %s; write "
                                       "Number(x) to convert it",
