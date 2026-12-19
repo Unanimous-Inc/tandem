@@ -1197,7 +1197,13 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             return out;
         }
         case M_STR_CHARAT: {
-            double i = arg_number(a0, 0);
+            // ToIntegerOrInfinity first, the way `charCodeAt` reads its index:
+            // NaN is zero and a fraction truncates toward zero, so
+            // `charAt(1.9)` is the second character. The index used to reach the
+            // code-point read unrounded, which answered undefined for a
+            // fractional index instead of a character.
+            double d = arg_number(a0, 0);
+            double i = (d != d) ? 0 : trunc(d);
             if (i < 0 || i >= cp_length(s)) return tandem_str_new("", 0);
             return tandem_str_char(self, i);
         }

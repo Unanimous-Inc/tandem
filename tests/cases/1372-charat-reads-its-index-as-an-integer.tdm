@@ -1,0 +1,37 @@
+// charAt reads its index as an integer.
+//
+// `charAt` takes a number the way every index in the reference does: ToIntegerOrInfinity
+// first, so NaN is zero and a fraction truncates toward zero. `"abc".charAt(1.9)` is
+// "b", not a miss. This runtime passed the number to the code-point read unrounded,
+// which answered undefined -- not even the empty string the method answers for an
+// index out of range. Measured on the tree before this change:
+// `"abc".charAt(1.9)` was undefined where the reference answers "b".
+//
+// The neighbouring readers of an index -- `charCodeAt`, `codePointAt`, `slice`,
+// `substring` and `indexOf` -- already truncated, which is what made this one a
+// single place rather than a rule.
+
+const chars = "abc";
+assert(chars.charAt(1) === "b", "[" + String(chars.charAt(1)) + "]");
+assert(chars.charAt(1.9) === "b", "[" + String(chars.charAt(1.9)) + "]");
+assert(chars.charAt(1.5) === "b");
+assert(chars.charAt(0.4) === "a");
+assert(chars.charAt(-0.5) === "a", "[" + String(chars.charAt(-0.5)) + "]");
+assert(chars.charAt(NaN) === "a", "[" + String(chars.charAt(NaN)) + "]");
+
+// Out of range is still the empty string, in both directions.
+assert(chars.charAt(5) === "");
+assert(chars.charAt(-1) === "");
+
+// The index counts code points, as the string surface does here.
+assert("😀a".charAt(0) === "😀");
+assert("😀a".charAt(1.9) === "a");
+
+// The readers beside it keep their answers.
+assert(chars.charCodeAt(1.9) === 98);
+assert(chars.codePointAt(1.9) === 98);
+assert("abcdef".slice(1.9) === "bcdef");
+assert("abcdef".substring(1.9, 3.9) === "bc");
+assert("abcabc".indexOf("b", 1.9) === 1);
+
+println("charAt reads its index as an integer");
