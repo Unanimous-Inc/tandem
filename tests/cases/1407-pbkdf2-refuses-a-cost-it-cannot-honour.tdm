@@ -1,0 +1,89 @@
+//! stdout: ^pbkdf2 refuses a cost it cannot honour$
+// `crypto.pbkdf2(algo, password, salt, iterations, keyLength)` derives a key
+// whose strength is the two numbers the caller passed, so a value out of range
+// has to be refused rather than adjusted. Tandem clamped instead: an
+// `iterations` below one became one, a `keyLength` above 1024 became 1024, and a
+// negative key length became zero. A caller who asked for a million iterations
+// and was quietly given one stores a hash weaker than its own parameter claims,
+// and a caller who asked for a 4096-byte key gets 1024 bytes with no error to
+// catch.
+//
+// The bounds are the ones the runtime can honour: one to a thousand million
+// iterations, and one to 1024 bytes of key. A fraction of either is refused too,
+// because the reference would not accept it either and rounding it silently
+// picks a parameter the caller did not ask for.
+//
+// The vectors below are read from node, so the refusals are not bought with a
+// different derivation.
+
+const messageOf = (f: () => string): string => {
+  try {
+    f();
+    return "answered";
+  } catch (e) {
+    return e.message;
+  }
+};
+
+const derives = (iterations: number, keyLength: number): string =>
+  crypto.pbkdf2("sha256", "password", "salt", iterations, keyLength);
+
+// The derivation itself is unchanged: three published-shaped vectors, one at
+// each end of the accepted range.
+assert(
+  derives(1, 32) === "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b",
+  "one iteration of 32 bytes changed"
+);
+assert(derives(2, 16) === "ae4d0c95af6b46d32d0adff928f06dd0", "two iterations of 16 bytes changed");
+assert(
+  derives(1000, 32) === "632c2812e46d4604102ba7618e9d6d7d2f8128f6266b4a03264d2a0460b7dcb3",
+  "a thousand iterations changed"
+);
+assert(derives(1, 1024).length === 2048, "the largest accepted key is not 1024 bytes of hex");
+assert(derives(1, 1).length === 2, "the smallest accepted key is not one byte of hex");
+
+// Both ends of the iteration count, and the two shapes of a bad one.
+assert(
+  messageOf(() => derives(0, 32)) ===
+    "RangeError: crypto.pbkdf2 iterations must be a whole number from 1 to 1000000000",
+  "zero iterations was clamped instead of refused"
+);
+assert(
+  messageOf(() => derives(-1, 32)) ===
+    "RangeError: crypto.pbkdf2 iterations must be a whole number from 1 to 1000000000",
+  "a negative iteration count was clamped instead of refused"
+);
+assert(
+  messageOf(() => derives(1000000001, 32)) ===
+    "RangeError: crypto.pbkdf2 iterations must be a whole number from 1 to 1000000000",
+  "an iteration count past the bound was clamped instead of refused"
+);
+assert(
+  messageOf(() => derives(1.5, 32)) ===
+    "RangeError: crypto.pbkdf2 iterations must be a whole number from 1 to 1000000000",
+  "a fractional iteration count was rounded instead of refused"
+);
+
+// Both ends of the key length.
+assert(
+  messageOf(() => derives(1, 0)) ===
+    "RangeError: crypto.pbkdf2 keyLength must be a whole number from 1 to 1024",
+  "a zero-byte key was answered instead of refused"
+);
+assert(
+  messageOf(() => derives(1, 4096)) ===
+    "RangeError: crypto.pbkdf2 keyLength must be a whole number from 1 to 1024",
+  "a 4096-byte key was trimmed to 1024 instead of refused"
+);
+assert(
+  messageOf(() => derives(1, -32)) ===
+    "RangeError: crypto.pbkdf2 keyLength must be a whole number from 1 to 1024",
+  "a negative key length was answered with an empty key instead of refused"
+);
+assert(
+  messageOf(() => derives(1, 32.5)) ===
+    "RangeError: crypto.pbkdf2 keyLength must be a whole number from 1 to 1024",
+  "a fractional key length was rounded instead of refused"
+);
+
+println("pbkdf2 refuses a cost it cannot honour");

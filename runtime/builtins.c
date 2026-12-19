@@ -2327,6 +2327,16 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
 static Str *str_arg(Value v) { return as_str(tandem_str_from_value(v)); }
 
+// A cost `crypto.pbkdf2` cannot honour is raised, not clamped, and it is thrown
+// rather than panicked so a caller can catch it: a stored hash that was weaker
+// than its parameter said is the failure this exists to prevent, and a program
+// that wants to fall back to a different cost needs to see it.
+static __attribute__((noinline)) Value crypto_range_error(const char *why) {
+    tandem_throw(tandem_error_new(why));
+    return V_UNDEF;
+}
+
+
 static Value hex_string(const uint8_t *digest, size_t len) {
     char *hex = (char *)malloc(len * 2 + 1);
     tandem_hex_encode(digest, len, hex);
@@ -4840,12 +4850,19 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             hash_algo(a0, &algo, "crypto.pbkdf2");
             Str *pw = str_arg(a1);
             Str *salt = str_arg(a2);
+            // Both of these decide how strong the derived key is, so a value
+            // out of range is refused rather than clamped: a caller who asked
+            // for a million iterations and was given one, or asked for a
+            // 4096-byte key and was given 1024, would store a hash that is
+            // weaker than its own parameter claims and never know.
             double iterations = tandem_to_number(a3, "crypto.pbkdf2 iterations", 0, 0);
             double key_len = tandem_to_number(a4, "crypto.pbkdf2 keyLength", 0, 0);
-            if (iterations < 1) iterations = 1;
-            if (iterations > 1e9) iterations = 1e9;
-            if (key_len < 0) key_len = 0;
-            if (key_len > 1024) key_len = 1024;
+            if (!(iterations >= 1 && iterations <= 1e9) || iterations != floor(iterations))
+                return crypto_range_error("RangeError: crypto.pbkdf2 iterations must be "
+                                          "a whole number from 1 to 1000000000");
+            if (!(key_len >= 1 && key_len <= 1024) || key_len != floor(key_len))
+                return crypto_range_error("RangeError: crypto.pbkdf2 keyLength must be "
+                                          "a whole number from 1 to 1024");
             size_t n = (size_t)key_len;
             uint8_t *out = (uint8_t *)malloc(n ? n : 1);
             tandem_pbkdf2(algo, (const uint8_t *)pw->data, pw->len,
