@@ -3435,6 +3435,12 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
     }
     // call and apply forward the whole argument list, which the six slots below
     // cannot hold, so they are answered from argv before the truncation.
+    // The three Math functions declared to take any number of arguments cannot
+    // be served by the six slots either, for the same reason.
+    if (argc > 6 && method_is_host(method)) {
+        Value got = tandem_host_method_many(method, recv, argc, argv);
+        if (got != V_UNDEF) return got;
+    }
     if (method_is_fn(method)) return tandem_fn_method(method, recv, argc, argv, line, col);
     Value a[6];
     for (int i = 0; i < 6; i++) a[i] = i < argc ? argv[i] : V_UNDEF;
