@@ -1,0 +1,32 @@
+// toUpperCase uses the full mapping, which is more than one character for some.
+//
+// The runtime mapped case one code point at a time, so the characters whose
+// uppercase is two or three characters came through unchanged: "Straße"
+// answered "STRAßE" where the reference answers "STRASSE", and the Latin
+// ligatures stayed ligatures. Measured on the tree before this change.
+//
+// The table behind this is generated from Unicode data by
+// tools/gen_case_expansions.py, so it follows the standard rather than a list
+// somebody typed.
+assert("Straße".toUpperCase() === "STRASSE", "[" + "Straße".toUpperCase() + "]");
+assert("ß".toUpperCase().length === 2, "[" + String("ß".toUpperCase().length) + "]");
+assert("Füße".toUpperCase() === "FÜSSE", "[" + "Füße".toUpperCase() + "]");
+
+// The Latin ligatures spell out, and a run of them keeps its order.
+assert("\uFB00\uFB01\uFB02".toUpperCase() === "FFFIFL", "[" + "\uFB00\uFB01\uFB02".toUpperCase() + "]");
+assert("\uFB00".toUpperCase() === "FF", "[" + "\uFB00".toUpperCase() + "]");
+
+// A Georgian form whose uppercase carries an accent is one of the three
+// character mappings, and it still lands as a single string.
+assert("\u10D0\u10D1".toUpperCase().length === 2, "[" + String("\u10D0\u10D1".toUpperCase().length) + "]");
+
+// The one-to-one mappings beside the table are untouched, so this change did not
+// move ASCII, Latin-1 or Greek.
+assert("abc".toUpperCase() === "ABC");
+assert("é".toUpperCase() === "É");
+assert("ÿ".toUpperCase() === "\u0178", "[" + "ÿ".toUpperCase() + "]");
+assert("αβγ".toUpperCase() === "ΑΒΓ", "[" + "αβγ".toUpperCase() + "]");
+assert("STRASSE".toLowerCase() === "strasse");
+assert("ΑΒΓ".toLowerCase() === "αβγ", "[" + "ΑΒΓ".toLowerCase() + "]");
+
+println("toUpperCase carries the multi-character mappings");
