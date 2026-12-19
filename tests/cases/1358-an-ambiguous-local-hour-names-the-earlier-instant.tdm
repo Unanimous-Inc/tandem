@@ -1,0 +1,39 @@
+// An ambiguous local time names the earlier instant.
+//
+// When daylight time ends the clock goes back, and one hour of wall-clock
+// readings names two instants: on 27 Oct 2024 in Berlin, 02:30 happens once at
+// 00:30Z (still summer time, +02:00) and again at 01:30Z (standard time,
+// +01:00). The reference picks the earlier one, and this runtime answered the
+// later: `new Date(2024, 9, 27, 2, 30).toISOString()` was
+// "2024-10-27T01:30:00.000Z" on the tree before this change where the reference
+// answers "2024-10-27T00:30:00.000Z". Measured, not inferred.
+//
+// The zone is pinned in this case rather than inherited from the runner, so the
+// transition is the one this case is about on any machine.
+//! env: TZ=Europe/Berlin
+const fb = new Date(2024, 9, 27, 2, 30);
+assert(fb.toISOString() === "2024-10-27T00:30:00.000Z", "[" + fb.toISOString() + "]");
+assert(fb.getTimezoneOffset() === -120, "[" + String(fb.getTimezoneOffset()) + "]");
+assert(fb.getHours() === 2, "[" + String(fb.getHours()) + "]");
+
+// The readings on either side of the transition name one instant each, and the
+// hour after the change is standard time.
+const before = new Date(2024, 9, 27, 1, 30);
+assert(before.toISOString() === "2024-10-26T23:30:00.000Z", "[" + before.toISOString() + "]");
+assert(before.getTimezoneOffset() === -120);
+const after = new Date(2024, 9, 27, 3, 30);
+assert(after.toISOString() === "2024-10-27T02:30:00.000Z", "[" + after.toISOString() + "]");
+assert(after.getTimezoneOffset() === -60, "[" + String(after.getTimezoneOffset()) + "]");
+
+// A local setter that lands in the repeated hour resolves the same way.
+const s = new Date(2024, 9, 27, 1, 0);
+assert(s.setHours(2, 30) === 1729989000000, "[" + String(s.setHours(2, 30)) + "]");
+assert(s.toISOString() === "2024-10-27T00:30:00.000Z", "[" + s.toISOString() + "]");
+
+// And a setter that lands on the other side of the change is unaffected by it.
+const t = new Date(2024, 9, 27, 3, 0); // 02:00Z, already standard time
+assert(t.setHours(4, 0) === 1729998000000, "[" + String(t.setHours(4, 0)) + "]");
+assert(t.toISOString() === "2024-10-27T03:00:00.000Z", "[" + t.toISOString() + "]");
+assert(t.getTimezoneOffset() === -60);
+
+println("a repeated local hour names the earlier instant");

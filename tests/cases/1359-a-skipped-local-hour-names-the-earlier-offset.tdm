@@ -1,0 +1,41 @@
+// A local time that never happens is read with the offset before the change.
+//
+// When daylight time starts the clock jumps forward and one hour of wall-clock
+// readings names no instant at all: on 31 Mar 2024 in Berlin, 02:30 never
+// happens, and the reference reads it with the standard-time offset that was in
+// force a moment earlier, so it lands at 01:30Z (03:30 on the wall, an hour
+// later than written). This runtime answered the same instant by accident, and
+// this case is what keeps it that way now that the ambiguous direction is
+// resolved deliberately rather than by whatever the platform does.
+//
+// The zone is pinned in this case rather than inherited from the runner.
+//! env: TZ=Europe/Berlin
+const gap = new Date(2024, 2, 31, 2, 30);
+assert(gap.toISOString() === "2024-03-31T01:30:00.000Z", "[" + gap.toISOString() + "]");
+assert(gap.getHours() === 3, "[" + String(gap.getHours()) + "]");
+assert(gap.getTimezoneOffset() === -120, "[" + String(gap.getTimezoneOffset()) + "]");
+
+// The readings on either side of the gap name one instant each, an hour apart
+// on the clock and one hour apart in the instant.
+const before = new Date(2024, 2, 31, 1, 30);
+assert(before.toISOString() === "2024-03-31T00:30:00.000Z", "[" + before.toISOString() + "]");
+assert(before.getTimezoneOffset() === -60);
+const after = new Date(2024, 2, 31, 3, 30);
+assert(after.toISOString() === "2024-03-31T01:30:00.000Z", "[" + after.toISOString() + "]");
+assert(after.getTimezoneOffset() === -120);
+
+// The skipped reading lands where the reading an hour later lands.
+assert(gap.getTime() === after.getTime(), "[" + String(gap.getTime()) + "]");
+
+// A local setter that lands in the gap resolves the same way.
+const s = new Date(2024, 2, 31, 1, 0);
+assert(s.setHours(2, 30) === 1711848600000, "[" + String(s.setHours(2, 30)) + "]");
+assert(s.toISOString() === "2024-03-31T01:30:00.000Z", "[" + s.toISOString() + "]");
+
+// A day later the same wall clock is summer time, which is the other side of
+// the same change.
+const later = new Date(2024, 3, 1, 2, 30);
+assert(later.toISOString() === "2024-04-01T00:30:00.000Z", "[" + later.toISOString() + "]");
+assert(later.getTimezoneOffset() === -120);
+
+println("a skipped local hour names the earlier offset");
