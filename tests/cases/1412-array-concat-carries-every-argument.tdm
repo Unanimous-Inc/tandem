@@ -1,0 +1,23 @@
+//! stdout: ^array concat carries every argument$
+// `[].concat(...)` takes any number of arrays and values, and the six slots used
+// to cut the list: `[1].concat([2], [3], [4], [5], [6], [7], [8])` answered an
+// array of seven on the tree before this change, with the eighth element missing
+// and no error to catch. Measured, not inferred.
+//
+// Both shapes are pinned, an array argument and a plain value, because the two
+// are appended differently and only the second one shows a dropped tail as a
+// wrong element rather than a short length.
+const numbers = [1].concat(2, 3, 4, 5, 6, 7, 8);
+assert(numbers.length === 8, "the seventh value argument did not count");
+assert(numbers[7] === 8, "the seventh value argument did not arrive");
+
+const arrays = [1].concat([2], [3], [4], [5], [6], [7], [8]);
+assert(arrays.length === 8, "the seventh array argument did not count");
+assert(arrays[7] === 8, "the seventh array argument did not arrive");
+
+// A wide call keeps the receiver's own elements and appends in order.
+const wide = [0].concat(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+assert(wide.length === 11, "a ten-argument concat lost its tail");
+assert(wide[10] === 10, "a ten-argument concat lost its last value");
+
+println("array concat carries every argument");

@@ -1,0 +1,21 @@
+//! stdout: ^path resolve carries every part$
+// `path.resolve(...)` takes any number of parts and resolves them from the right
+// in the reference, so the leftmost absolute part decides where the walk stops.
+// A call wider than the six slots of the method dispatch answered "Type error:
+// unknown method" on the tree before this change: the path block has no family,
+// so the argv form could not find it.
+//
+// The absolute first part keeps the answer independent of the working directory
+// the case runs in.
+assert(path.resolve("/a", "b") === "/a/b", "two parts changed");
+assert(path.resolve("/a", "b", "c", "d", "e", "f") === "/a/b/c/d/e/f", "six parts changed");
+assert(
+  path.resolve("/a", "b", "c", "d", "e", "f", "g") === "/a/b/c/d/e/f/g",
+  "the parts past the sixth did not resolve"
+);
+assert(
+  path.resolve("/a", "b", "c", "d", "e", "f", "g", "h") === "/a/b/c/d/e/f/g/h",
+  "the parts past the seventh did not resolve"
+);
+
+println("path resolve carries every part");

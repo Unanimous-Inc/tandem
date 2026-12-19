@@ -1,0 +1,18 @@
+//! stdout: ^path join carries every part$
+// `path.join(...)` takes any number of parts. A call wider than the six slots
+// the method dispatch carries does not reach the join at all: the path block
+// sits outside every method family, so `path.join("a", ..., "h")` answered
+// "Type error: unknown method" on the tree before this change -- a failure at
+// least, but a wide join was impossible to write.
+//
+// Measured on the tree before the change: five and six parts joined, and the
+// seven-part call threw. The seven below now join in one line.
+assert(path.join("a", "b") === "a/b", "two parts changed");
+assert(path.join("a", "b", "c", "d", "e", "f") === "a/b/c/d/e/f", "six parts changed");
+assert(
+  path.join("a", "b", "c", "d", "e", "f", "g", "h") === "a/b/c/d/e/f/g/h",
+  "the parts past the sixth did not join"
+);
+assert(path.join("a", "b", "c", "d", "e", "f", "g").endsWith("g"), "the last part is missing");
+
+println("path join carries every part");

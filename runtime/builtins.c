@@ -1808,12 +1808,37 @@ static void merge_sort(Value *data, Value *tmp, size_t n, Value cmp,
 // arguments. A call with more than six goes through the argv convention, so the
 // six-slot body below cannot serve it; this takes the whole array instead and
 // returns V_UNDEF when the method is not one of them.
+// `s.concat(...)` takes any number of arguments, and the six slots cannot carry
+// them, so a wider call arrives here with the whole argv instead of losing the
+// tail. V_UNDEF means the method is not one of them.
+Value tandem_str_method_many(uint32_t id, Value self, int argc, Value *argv) {
+    if (id != M_STR_CONCAT) return V_UNDEF;
+    Value out = self;
+    for (int i = 0; i < argc; i++) out = tandem_str_concat(out, argv[i]);
+    return out;
+}
+
 Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv) {
     Arr *arr = as_arr(self);
     switch (id) {
         case M_ARR_PUSH:
             for (int i = 0; i < argc; i++) tandem_array_push(self, argv[i]);
             return from_double((double)arr->len);
+        case M_ARR_CONCAT: {
+            long len = (long)arr->len;
+            Value out = tandem_array_new((size_t)len + 8);
+            for (long i = 0; i < len; i++) tandem_array_push(out, arr->data[i]);
+            for (int i = 0; i < argc; i++) {
+                if (is_ptr(argv[i]) && ((Obj *)to_ptr(argv[i]))->tag == T_ARR) {
+                    Arr *other = as_arr(argv[i]);
+                    for (uint32_t k = 0; k < other->len; k++)
+                        tandem_array_push(out, other->data[k]);
+                } else {
+                    tandem_array_push(out, argv[i]);
+                }
+            }
+            return out;
+        }
         case M_ARR_UNSHIFT: {
             if (argc > 0) {
                 long len = (long)arr->len;
@@ -4168,6 +4193,24 @@ static Value math_varargs(uint32_t id, int argc, const Value *a) {
         sum += side * side;
     }
     return from_double(largest * sqrt(sum));
+}
+
+// `path.join` and `path.resolve` take any number of parts, so a call wider than
+// the six slots of the host dispatch used to build a shorter path out of a
+// longer one without a word. The path block sits outside every method family,
+// which is why this is reached from tandem_method_call rather than from the host
+// dispatch: without its own branch a wide path call is an unknown method.
+Value tandem_path_method_many(uint32_t id, int argc, Value *argv) {
+    const char **parts = (const char **)malloc(sizeof(char *) * (size_t)(argc > 0 ? argc : 1));
+    if (!parts) return V_UNDEF;
+    int n = 0;
+    for (int i = 0; i < argc; i++) parts[n++] = str_arg(argv[i])->data;
+    if (n == 0 && id == M_PATH_RESOLVE) parts[n++] = ".";
+    char *out = id == M_PATH_JOIN ? tandem_path_join(n, parts) : tandem_path_resolve(n, parts);
+    Value r = tandem_str_new(out, strlen(out));
+    free(out);
+    free((void *)parts);
+    return r;
 }
 
 Value tandem_host_method_many(uint32_t id, Value self, int argc, Value *argv) {

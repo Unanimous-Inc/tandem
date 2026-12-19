@@ -1,0 +1,24 @@
+//! stdout: ^string concat carries every argument$
+// `"a".concat(...)` takes any number of arguments, and the runtime's six slots
+// used to cut the list: `"a".concat("b", "c", "d", "e", "f", "g", "h")` answered
+// "abcdefg" on the tree before this change, one character short and with no
+// error to catch. Measured, not inferred.
+//
+// The case checks the last character by name, because a dropped tail is exactly
+// what a length check alone would miss if the strings were all the same.
+assert("a".concat("b") === "ab", "one argument changed");
+assert("a".concat("b", "c", "d", "e", "f") === "abcdef", "five arguments changed");
+assert(
+  "a".concat("b", "c", "d", "e", "f", "g", "h") === "abcdefgh",
+  "the seventh concat argument did not count"
+);
+assert(
+  "a".concat("b", "c", "d", "e", "f", "g", "h").endsWith("h"),
+  "the last argument is not the last character"
+);
+assert(
+  "a".concat("b", "c", "d", "e", "f", "g", "h", "i", "j", "k").length === 11,
+  "a ten-argument concat lost its tail"
+);
+
+println("string concat carries every argument");

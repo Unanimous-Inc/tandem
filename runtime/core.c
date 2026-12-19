@@ -3429,6 +3429,12 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
                          int line, int col) {
     // A method declared to take any number of arguments cannot be served by the
     // six slots below, so a longer call goes to the argv form first.
+    // A string method declared to take any number of arguments goes first too,
+    // for the same reason the array family does.
+    if (argc > 6 && method_is_str(method)) {
+        Value got = tandem_str_method_many(method, recv, argc, argv);
+        if (got != V_UNDEF) return got;
+    }
     if (argc > 6 && method_is_arr(method)) {
         Value got = tandem_arr_method_many(method, recv, argc, argv);
         if (got != V_UNDEF) return got;
@@ -3439,6 +3445,12 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
     // be served by the six slots either, for the same reason.
     if (argc > 6 && method_is_host(method)) {
         Value got = tandem_host_method_many(method, recv, argc, argv);
+        if (got != V_UNDEF) return got;
+    }
+    // The path block carries no family, so a wide call to it would fall through
+    // to "unknown method" below: answer it from argv first.
+    if (argc > 6 && (method == M_PATH_JOIN || method == M_PATH_RESOLVE)) {
+        Value got = tandem_path_method_many(method, argc, argv);
         if (got != V_UNDEF) return got;
     }
     if (method_is_fn(method)) return tandem_fn_method(method, recv, argc, argv, line, col);
