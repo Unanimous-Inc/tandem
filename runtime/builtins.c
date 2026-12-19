@@ -3259,9 +3259,28 @@ static Value env_all(void) {
 static double date_parse(const char *s) {
     int y = 0, mo = 1, d = 1, h = 0, mi = 0, sec = 0, ms = 0, off = 0;
     int consumed = 0;
-    if (sscanf(s, "%d-%d-%d%n", &y, &mo, &d, &consumed) < 3) return NAN;
-    s += consumed;
-    if (*s == 'T' || *s == ' ') {
+    bool bare = false;
+    if (sscanf(s, "%d-%d-%d%n", &y, &mo, &d, &consumed) < 3) {
+        // The format the reference parses allows a year, or a year and a month,
+        // with no day: "2024" is 1 January 2024 and "2024-02" is 1 February
+        // 2024, both at midnight UTC. Any other shape is not a date.
+        int yy = 0, mm = 0, n = 0;
+        if (sscanf(s, "%d-%d%n", &yy, &mm, &n) == 2 && s[n] == '\0') {
+            y = yy;
+            mo = mm;
+        } else if (sscanf(s, "%d%n", &yy, &n) == 1 && s[n] == '\0') {
+            y = yy;
+        } else {
+            return NAN;
+        }
+        bare = true;
+    } else {
+        s += consumed;
+        // A date is the whole string or a date and a time: anything else after
+        // the day is malformed, as it is in the reference.
+        if (*s != '\0' && *s != 'T' && *s != ' ') return NAN;
+    }
+    if (!bare && (*s == 'T' || *s == ' ')) {
         s++;
         consumed = 0;
         if (sscanf(s, "%d:%d%n", &h, &mi, &consumed) < 2) return NAN;
@@ -3288,7 +3307,9 @@ static double date_parse(const char *s) {
             int oh = 0, om = 0;
             s++;
             if (sscanf(s, "%d:%d", &oh, &om) >= 1) off = sign * (oh * 60 + om);
+            while (*s == '+' || *s == '-' || *s == ':' || (*s >= '0' && *s <= '9')) s++;
         }
+        if (*s != '\0') return NAN;
     }
     struct tm tm;
     memset(&tm, 0, sizeof tm);
