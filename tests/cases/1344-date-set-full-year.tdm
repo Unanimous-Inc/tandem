@@ -1,0 +1,42 @@
+// Date#setFullYear names the year of the local date, and optionally the month
+// and day with it.
+//
+// The trap is the two-digit rule: the *constructor* maps 0..99 to 1900..1999, and
+// setFullYear does not -- setFullYear(99) is the year 99. A port that reuses the
+// constructor's window answers 1999 here, which is a different date by nineteen
+// centuries.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 2023-11-14T22:13:20.750Z, the 15th at 03:13 local
+assert(d.getFullYear() === 2023 && d.getMonth() === 10 && d.getDate() === 15);
+
+assert(d.setFullYear(2025) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2025-11-14T22:13:20.750Z", "[" + d.toISOString() + "]");
+assert(d.getFullYear() === 2025);
+assert(d.getMonth() === 10 && d.getDate() === 15 && d.getMilliseconds() === 750,
+       "the fields the call does not name keep their values");
+
+// The two-digit rule belongs to the constructor and not to this setter.
+const e = new Date(1700000000750);
+e.setFullYear(99);
+assert(e.getFullYear() === 99, "the year 99, not 1999: " + String(e.getFullYear()));
+
+// The month and day arguments are applied with the year, so 29 February of a leap
+// year is reachable in one call.
+const f = new Date(1700000000750);
+assert(f.setFullYear(2024, 1, 29) === f.getTime());
+assert(f.getFullYear() === 2024 && f.getMonth() === 1 && f.getDate() === 29,
+       "February 29th 2024");
+
+// And a day the target month does not have rolls forward: 31 January set to
+// February 2023 is 3 March.
+const g = new Date(Date.UTC(2024, 0, 31, 12, 0, 0));
+assert(g.setFullYear(2023, 1) === g.getTime());
+assert(g.getMonth() === 2 && g.getDate() === 3,
+       "31 Jan -> Feb 2023: " + String(g.getMonth()) + "/" + String(g.getDate()));
+
+// A value that is not a number makes the date invalid.
+const h = new Date(1700000000750);
+h.setFullYear(NaN);
+assert(h.getTime() !== h.getTime(), "invalid");
+assert(h.toDateString() === "Invalid Date");
+println("date setFullYear ok");
