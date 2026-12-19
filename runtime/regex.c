@@ -2324,14 +2324,19 @@ static Value regex_match(Regex *re, Value strv) {
     }
     Value out = tandem_array_new(4);
     size_t at = 0;
+    bool any = false;
     while (at <= s->len) {
         Run run;
         if (!regex_run(re, s->data, s->len, at, false, &run)) break;
         tandem_array_push(out, run_match_string(s->data, &run));
+        any = true;
         at = run.end > run.start ? run.end : run.end + 1;
     }
     re->lastIndex = 0;
-    return out;
+    // A global search that finds nothing answers null, the way the pattern
+    // without the flag does: an empty array reads as "found nothing" only to a
+    // caller that checks its length.
+    return any ? out : V_NULL;
 }
 
 static Value regex_match_all(Regex *re, Value strv) {
