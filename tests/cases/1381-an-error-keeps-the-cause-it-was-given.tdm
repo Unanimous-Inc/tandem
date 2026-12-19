@@ -1,0 +1,58 @@
+// `new Error(message, { cause })` records the error that made this one be raised.
+//
+// Node writes it and the pattern it exists for is rethrowing: a loader fails, the
+// caller wraps the failure in a message a person can read and keeps the original
+// underneath, and the chain is what a debugger and an `e.cause` walk read. The
+// second argument was rejected outright -- `'Error.constructor' expects at most 1
+// argument but got 2` -- so a port had to flatten the error into a string and lose
+// the chain. Measured on the tree before this change.
+//
+// The cause is a field like any other, so it reads as `undefined` when it was not
+// given rather than being absent, and nothing about the error's own text or name
+// changes: `String(e)` is still "Name: message", exactly as the reference reads.
+
+const inner = new Error("disk full");
+const outer = new Error("could not save", { cause: inner });
+
+assert(outer.cause === inner, "the cause was not kept");
+assert(outer.cause.message === "disk full", "the cause's message was lost");
+assert(String(outer) === "Error: could not save", String(outer));
+assert(outer.name === "Error", outer.name);
+assert(outer instanceof Error);
+
+// A named error takes the same second argument.
+const typed = new TypeError("not a function", { cause: inner });
+assert(typed instanceof TypeError);
+assert(typed.cause === inner, "a named error dropped its cause");
+assert(String(typed) === "TypeError: not a function", String(typed));
+
+// No options, and an options value that is not a record: no cause either, and
+// still no complaint. The reference ignores a non-object options argument.
+assert(new Error("plain").cause === undefined, "an error with no cause had one");
+assert(new Error("x", 5).cause === undefined, "a number was read as an options object");
+
+// A cause that is not an error, since the reference records whatever it is given.
+const why = new Error("wrapped", { cause: "the disk was full" });
+assert(why.cause === "the disk was full", String(why.cause));
+
+// The chain a caller walks after catching: this is the shape the field is for.
+fn load(path: string): string {
+  throw new Error("no such file: " + path);
+}
+fn save(path: string): string {
+  try {
+    return load(path);
+  } catch (e) {
+    throw new Error("could not save " + path, { cause: e });
+  }
+  return "";
+}
+let chain = "";
+try {
+  save("/tmp/x");
+} catch (e) {
+  chain = String(e) + " <- " + String(e.cause);
+}
+assert(chain === "Error: could not save /tmp/x <- Error: no such file: /tmp/x", chain);
+
+println("An error keeps the cause it was given");

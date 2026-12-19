@@ -1734,6 +1734,7 @@ void tandem_gc_clear_caches(void) { res_cache_clear(); }
 #define ERROR_FIELD_MESSAGE 0u
 #define ERROR_FIELD_NAME 1u
 #define ERROR_FIELD_STACK 2u
+#define ERROR_FIELD_CAUSE 3u
 
 Value tandem_Error_class;
 Value tandem_TypeError_class;
@@ -1863,6 +1864,19 @@ NATIVE(error_ctor) {
         empty ? tandem_str_new("", 0) : tandem_str_from_value(a0);
     const char *name = tandem_class_name_of(self);
     inst->fields[ERROR_FIELD_NAME] = tandem_str_new(name, strlen(name));
+    // The second argument is the options object, and the one option is `cause`:
+    // the error that made this one be raised, which is how a rethrow keeps the
+    // chain it came from instead of replacing it. Anything that is not a record
+    // with a `cause` field leaves the cause unset, as an options argument that
+    // carries nothing does in the reference.
+    Value cause = V_UNDEF;
+    if (is_objmap(a1)) {
+        cause = tandem_objmap_get(a1, "cause", 0, 0);
+    } else if (is_inst(a1)) {
+        int idx = find_field(as_inst(a1)->klass, "cause");
+        if (idx >= 0) cause = as_inst(a1)->fields[idx];
+    }
+    inst->fields[ERROR_FIELD_CAUSE] = cause;
     inst->fields[ERROR_FIELD_STACK] = error_stack(self);
     return V_UNDEF;
 }
@@ -1873,9 +1887,9 @@ NATIVE(error_to_string_method) {
 }
 
 void tandem_errors_init(void) {
-    static const char *error_fields[] = {"message", "name", "stack"};
-    tandem_Error_class = tandem_class_new("Error", V_UNDEF, 3, error_fields, 0, NULL);
-    tandem_class_set_ctor(tandem_Error_class, native_fn((void *)error_ctor, 0, 1));
+    static const char *error_fields[] = {"message", "name", "stack", "cause"};
+    tandem_Error_class = tandem_class_new("Error", V_UNDEF, 4, error_fields, 0, NULL);
+    tandem_class_set_ctor(tandem_Error_class, native_fn((void *)error_ctor, 0, 2));
     tandem_class_add_method(tandem_Error_class, "toString",
                             native_fn((void *)error_to_string_method, 0, 0),
                             METHOD_INSTANCE);
@@ -1893,7 +1907,7 @@ void tandem_errors_init(void) {
                       &tandem_AggregateError_class};
     for (size_t i = 0; i < sizeof named / sizeof named[0]; i++) {
         Value cls = tandem_class_new(named[i], tandem_Error_class, 0, NULL, 0, NULL);
-        tandem_class_set_ctor(cls, native_fn((void *)error_ctor, 0, 1));
+        tandem_class_set_ctor(cls, native_fn((void *)error_ctor, 0, 2));
         tandem_class_add_method(cls, "toString",
                                 native_fn((void *)error_to_string_method, 0, 0),
                                 METHOD_INSTANCE);
