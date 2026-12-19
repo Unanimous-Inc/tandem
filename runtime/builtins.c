@@ -2336,6 +2336,23 @@ static __attribute__((noinline)) Value crypto_range_error(const char *why) {
     return V_UNDEF;
 }
 
+// The crypto calls that take their input as a string require one. `str_arg`
+// converts whatever it is handed, so a missing message became the nine
+// characters `undefined` and `crypto.hmac("sha256", key)` answered a digest of
+// the word -- a digest that verifies, because it is a real digest of real text.
+// That is worse than a panic: the caller's own check of its output passes.
+//
+// The throw marks the exception and returns, so every caller returns here at
+// once: letting the call carry on with a stand-in value would reach the length
+// checks below it and panic instead of raising, and a panic cannot be caught.
+static __attribute__((noinline)) Value crypto_string_error(const char *what,
+                                                           const char *which, Value got) {
+    char buf[220];
+    snprintf(buf, sizeof buf, "TypeError: %s expects a string for the %s but got %s", what,
+             which, tandem_value_type_name(got));
+    tandem_throw(tandem_error_new(buf));
+    return V_UNDEF;
+}
 
 static Value hex_string(const uint8_t *digest, size_t len) {
     char *hex = (char *)malloc(len * 2 + 1);
@@ -4861,8 +4878,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_CRYPTO_HMAC: {
             TandemHash algo;
             hash_algo(a0, &algo, "crypto.hmac");
-            Str *key = str_arg(a1);
-            Str *msg = str_arg(a2);
+            if (!is_str(a1)) return crypto_string_error("crypto.hmac", "key", a1);
+            if (!is_str(a2)) return crypto_string_error("crypto.hmac", "message", a2);
+            Str *key = as_str(a1);
+            Str *msg = as_str(a2);
             uint8_t digest[64];
             size_t n = 0;
             tandem_hmac(algo, (const uint8_t *)key->data, key->len,
@@ -4938,10 +4957,20 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
         // crypto: AES-256-GCM, ciphertext and tag as one base64 string
         case M_CRYPTO_AES_ENCRYPT: {
-            Str *key = str_arg(a0);
-            Str *iv = str_arg(a1);
-            Str *pt = str_arg(a2);
-            Str *aad = (argc >= 4 && a3 != V_UNDEF) ? str_arg(a3) : NULL;
+            if (getenv("TDM_DBG")) fprintf(stderr, "DBG argc=%d a0=%s a1=%s a2=%s a3=%s\n", argc,
+                    tandem_value_type_name(a0), tandem_value_type_name(a1),
+                    tandem_value_type_name(a2), tandem_value_type_name(a3));
+            if (!is_str(a0)) return crypto_string_error("crypto.aesEncrypt", "key", a0);
+            if (!is_str(a1)) return crypto_string_error("crypto.aesEncrypt", "iv", a1);
+            if (!is_str(a2))
+                return crypto_string_error("crypto.aesEncrypt", "plaintext", a2);
+            bool has_aad = argc >= 4 && a3 != V_UNDEF;
+            if (has_aad && !is_str(a3))
+                return crypto_string_error("crypto.aesEncrypt", "additional data", a3);
+            Str *key = as_str(a0);
+            Str *iv = as_str(a1);
+            Str *pt = as_str(a2);
+            Str *aad = has_aad ? as_str(a3) : NULL;
             if (key->len != 32)
                 tandem_panic("Type error: crypto.aesEncrypt expects a 32-byte key", 0, 0);
             if (iv->len == 0)
@@ -4966,10 +4995,17 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return r;
         }
         case M_CRYPTO_AES_DECRYPT: {
-            Str *key = str_arg(a0);
-            Str *iv = str_arg(a1);
-            Str *data = str_arg(a2);
-            Str *aad = (argc >= 4 && a3 != V_UNDEF) ? str_arg(a3) : NULL;
+            if (!is_str(a0)) return crypto_string_error("crypto.aesDecrypt", "key", a0);
+            if (!is_str(a1)) return crypto_string_error("crypto.aesDecrypt", "iv", a1);
+            if (!is_str(a2))
+                return crypto_string_error("crypto.aesDecrypt", "ciphertext", a2);
+            bool has_aad = argc >= 4 && a3 != V_UNDEF;
+            if (has_aad && !is_str(a3))
+                return crypto_string_error("crypto.aesDecrypt", "additional data", a3);
+            Str *key = as_str(a0);
+            Str *iv = as_str(a1);
+            Str *data = as_str(a2);
+            Str *aad = has_aad ? as_str(a3) : NULL;
             if (key->len != 32)
                 tandem_panic("Type error: crypto.aesDecrypt expects a 32-byte key", 0, 0);
             if (iv->len == 0)

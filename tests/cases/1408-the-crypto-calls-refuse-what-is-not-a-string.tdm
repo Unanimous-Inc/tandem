@@ -1,0 +1,90 @@
+//! stdout: ^the crypto calls that take a string refuse what is not one$
+// `crypto.hmac`, `crypto.aesEncrypt` and `crypto.aesDecrypt` take their input as
+// a string, and they read it through a conversion that turns anything into text.
+// A call that left an argument out therefore did not fail: `undefined` became
+// the nine characters `undefined` and the call answered as if the caller had
+// written that word.
+//
+// Measured on the tree before this change, with node computing the same value
+// independently: `crypto.hmac("sha256", "key")` answered
+// 9349ece601d1aa97eaade729891b46ab0a9d67804ed92cf8d8987aacd1c83e2d, which is
+// exactly HMAC-SHA256 with the key "key" over the text "undefined". And
+// `crypto.aesEncrypt(key, iv)` sealed that same word.
+//
+// A digest of the wrong message is worse than a crash, because it verifies:
+// the caller's own check of its output passes, and the fault only shows when
+// something else computes the value the caller meant to authenticate.
+//
+// Each of these is refused now, naming the argument and what arrived.
+
+const messageOf = (f: () => string): string => {
+  try {
+    f();
+    return "answered";
+  } catch (e) {
+    return e.message;
+  }
+};
+
+const key = "0123456789abcdef0123456789abcdef";
+const iv = "0123456789ab";
+
+// The ordinary calls are untouched: a round trip still answers what it sealed,
+// and the RFC 4231 HMAC vector still matches.
+const sealed = crypto.aesEncrypt(key, iv, "attack at dawn", "header");
+assert(crypto.aesDecrypt(key, iv, sealed, "header") === "attack at dawn", "the round trip changed");
+assert(
+  crypto.hmac("sha256", "Jefe", "what do ya want for nothing?") ===
+    "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+  "the RFC 4231 vector changed"
+);
+
+// An absent argument is refused, and the message names which one.
+assert(
+  messageOf(() => crypto.hmac("sha256")) ===
+    "TypeError: crypto.hmac expects a string for the key but got undefined",
+  "a missing hmac key was read as the word undefined"
+);
+assert(
+  messageOf(() => crypto.hmac("sha256", "key")) ===
+    "TypeError: crypto.hmac expects a string for the message but got undefined",
+  "a missing hmac message was read as the word undefined"
+);
+
+// So is an argument of the wrong type, rather than being spelled out.
+assert(
+  messageOf(() => crypto.hmac("sha256", "key", 42)) ===
+    "TypeError: crypto.hmac expects a string for the message but got number",
+  "a numeric hmac message was converted instead of refused"
+);
+
+assert(
+  messageOf(() => crypto.aesEncrypt(key, iv)) ===
+    "TypeError: crypto.aesEncrypt expects a string for the plaintext but got undefined",
+  "a missing plaintext was sealed as the word undefined"
+);
+assert(
+  messageOf(() => crypto.aesEncrypt(key, iv, "text", 7)) ===
+    "TypeError: crypto.aesEncrypt expects a string for the additional data but got number",
+  "numeric additional data was converted instead of refused"
+);
+assert(
+  messageOf(() => crypto.aesDecrypt(key, iv)) ===
+    "TypeError: crypto.aesDecrypt expects a string for the ciphertext but got undefined",
+  "a missing ciphertext was decoded instead of refused"
+);
+assert(
+  messageOf(() => crypto.aesDecrypt(key, iv, sealed, true)) ===
+    "TypeError: crypto.aesDecrypt expects a string for the additional data but got boolean",
+  "a boolean header was converted instead of refused"
+);
+
+// The key and the iv are refused the same way, before the length checks that
+// made this one a panic rather than a thrown error.
+assert(
+  messageOf(() => crypto.aesEncrypt(key)) ===
+    "TypeError: crypto.aesEncrypt expects a string for the iv but got undefined",
+  "a missing iv was not refused by name"
+);
+
+println("the crypto calls that take a string refuse what is not one");
