@@ -4145,6 +4145,7 @@ static Value math_varargs(uint32_t id, int argc, const Value *a) {
 
 Value tandem_host_method_many(uint32_t id, Value self, int argc, Value *argv) {
     (void)self;
+    if (id >= M_OS_MIN && id <= M_OS_MAX) return tandem_os_method_many(id, argc, argv);
     if (id != M_MATH_MAX && id != M_MATH_MIN && id != M_MATH_HYPOT) return V_UNDEF;
     return math_varargs(id, argc, argv);
 }

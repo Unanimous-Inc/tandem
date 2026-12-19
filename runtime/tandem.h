@@ -1151,6 +1151,7 @@ Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv);
 // wider than the six slots of the host dispatch arrives here with the whole
 // argv, and V_UNDEF means the method is not one of those three.
 Value tandem_host_method_many(uint32_t id, Value self, int argc, Value *argv);
+Value tandem_os_method_many(uint32_t id, int argc, Value *argv);
 Value tandem_b_print_mem(Value self, int argc, Value *argv);
 Value tandem_b_stringraw_mem(Value self, int argc, Value *argv);
 Value tandem_b_fromcharcode_mem(Value self, int argc, Value *argv);
