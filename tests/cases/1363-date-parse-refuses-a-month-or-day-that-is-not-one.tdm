@@ -1,0 +1,28 @@
+// Date.parse refuses a month or a day of the month that is not one.
+//
+// The date format names a month in 1..12 and a day in 1..31, and the reference
+// answers NaN for anything outside: `Date.parse("2024-13-01")` is not January
+// 2025, it is not a date. This parser rolled the fields over instead and
+// answered an instant five weeks or a year away. Measured on the tree before
+// this change: "2024-13-01" answered 1735689600000, "2024-00-10" answered
+// 1702166400000 and "2024-12-32" answered 1735689600000.
+assert(String(Date.parse("2024-13-01")) === "NaN", "[" + String(Date.parse("2024-13-01")) + "]");
+assert(String(Date.parse("2024-00-10")) === "NaN", "[" + String(Date.parse("2024-00-10")) + "]");
+assert(String(Date.parse("2024-12-32")) === "NaN", "[" + String(Date.parse("2024-12-32")) + "]");
+assert(String(Date.parse("2024-01-00")) === "NaN", "[" + String(Date.parse("2024-01-00")) + "]");
+assert(String(Date.parse("2024-13-01T00:00:00Z")) === "NaN",
+       "[" + String(Date.parse("2024-13-01T00:00:00Z")) + "]");
+
+// A day the month is too short for is still a day of that month, and the
+// calendar rolls it: 30 February is 1 March, which is what the reference
+// answers.
+assert(Date.parse("2024-02-30") === 1709251200000, "[" + String(Date.parse("2024-02-30")) + "]");
+assert(Date.parse("2024-02-31T00:00:00Z") === 1709337600000);
+
+// The dates that were right are untouched.
+assert(Date.parse("2024-02-14") === 1707868800000);
+assert(Date.parse("2024-01-01") === 1704067200000);
+assert(Date.parse("2024-12-31") === 1735603200000);
+assert(Date.parse("2024-02-29") === 1709164800000);
+
+println("Date.parse refuses a month or day that is not one");
