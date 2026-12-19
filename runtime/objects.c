@@ -1764,11 +1764,50 @@ Value tandem_error_to_string(Value v) {
     return out;
 }
 
+// A runtime throw names its own class at the front of its text -- "RangeError:
+// Invalid code point 1" from `String.fromCodePoint`, the older "Type error: ..."
+// spelling in the compiler-generated checks. That text belongs to an error of
+// that class, so the class is what gets built and the name goes into the name
+// field where a program reads it: `e.name` is "RangeError", `e.message` is what
+// followed the prefix, and `String(e)` reads exactly as it did before, because
+// the two halves are joined again for display. Without this a caught runtime
+// error answered "Error" to `e.name` and had to be recognised by its message
+// text, which no `instanceof` or `switch (e.name)` can do.
+static Value error_class_of_text(const char *message, const char **rest) {
+    static const struct {
+        const char *prefix;
+        Value *cls;
+    } names[] = {
+        {"RangeError: ", &tandem_RangeError_class},
+        {"TypeError: ", &tandem_TypeError_class},
+        {"SyntaxError: ", &tandem_SyntaxError_class},
+        {"ReferenceError: ", &tandem_ReferenceError_class},
+        {"EvalError: ", &tandem_EvalError_class},
+        {"URIError: ", &tandem_URIError_class},
+        {"AggregateError: ", &tandem_AggregateError_class},
+        {"Range error: ", &tandem_RangeError_class},
+        {"Type error: ", &tandem_TypeError_class},
+        {"Syntax error: ", &tandem_SyntaxError_class},
+    };
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        size_t n = strlen(names[i].prefix);
+        if (strncmp(message, names[i].prefix, n) == 0 && is_class(*names[i].cls)) {
+            *rest = message + n;
+            return *names[i].cls;
+        }
+    }
+    *rest = message;
+    return tandem_Error_class;
+}
+
 // An Error from C, for a runtime operation that has a `.message` to give and
-// wants to be catchable. The class is built by tandem_errors_init.
+// wants to be catchable. The class is built by tandem_errors_init, and a message
+// that opens with a class name is given to that class rather than to Error.
 Value tandem_error_new(const char *message) {
-    Value argv[1] = {tandem_str_new(message, strlen(message))};
-    return tandem_new(tandem_Error_class, 1, argv, 0, 0);
+    const char *rest = message;
+    Value cls = error_class_of_text(message, &rest);
+    Value argv[1] = {tandem_str_new(rest, strlen(rest))};
+    return tandem_new(cls, 1, argv, 0, 0);
 }
 
 bool tandem_is_error(Value v) {

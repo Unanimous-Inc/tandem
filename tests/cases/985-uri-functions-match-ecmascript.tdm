@@ -67,7 +67,7 @@ const threwFor = (text: string): boolean => {
     decodeURIComponent(text);
     return false;
   } catch (e) {
-    return e.message.indexOf("URIError") === 0;
+    return String(e).indexOf("URIError") === 0;
   }
 };
 

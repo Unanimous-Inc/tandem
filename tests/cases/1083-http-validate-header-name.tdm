@@ -15,7 +15,7 @@ for (let i = 0; i < bad.length; i += 1) {
   try {
     http.validateHeaderName(bad[i]);
   } catch (e) {
-    message = e.message;
+    message = String(e);
   }
   assert(message === "TypeError: Header name must be a valid HTTP token [\"" + bad[i] + "\"]");
 }

@@ -7,7 +7,7 @@ fn caught(n: number): string {
     const s = "ab".repeat(n);
     return "value " + String(s.length);
   } catch (e) {
-    return String(e.message);
+    return String(e);
   }
 }
 

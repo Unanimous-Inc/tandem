@@ -14,7 +14,7 @@ fn refuse(count: number): string {
   try {
     "ab".repeat(count);
   } catch (e) {
-    return (e as any).message;
+    return String(e);
   }
   return "no error";
 }

@@ -1,0 +1,68 @@
+// An error the runtime raises answers `e.name` with its class, and `instanceof`
+// with it, the same way an error the program constructs does.
+//
+// The runtime used to write the class at the front of the *message*: a caught
+// `String.fromCodePoint(1114112)` had `e.name === "Error"` and
+// `e.message === "RangeError: Invalid code point 1114112"`, so the only way to
+// recognise it was to look at the text of the message. `e instanceof RangeError`
+// was false and `switch (e.name)` fell through every arm, which is the shape a
+// port that handles errors writes first. Measured on the tree before this change.
+//
+// The two halves are still joined for display, so nothing a program *printed*
+// changed: `String(e)` reads "RangeError: <sentence>" both before and after. What
+// changed is which half holds the name, and that the error is an instance of the
+// class the runtime meant.
+
+const catchOf = (body: () => void): any => {
+  try {
+    body();
+  } catch (e) {
+    return e;
+  }
+  return new Error("nothing was thrown");
+};
+
+// A code point the string cannot hold is a RangeError.
+const cp = catchOf(fn (): void { String.fromCodePoint(1114112); });
+assert(cp.name === "RangeError", cp.name);
+assert(cp instanceof RangeError);
+assert(cp instanceof Error);
+assert(!(cp instanceof TypeError));
+assert(cp.message === "Invalid code point 1114112", cp.message);
+assert(String(cp) === "RangeError: Invalid code point 1114112", String(cp));
+
+// A broken JSON document is a SyntaxError, as it is in the reference.
+const json = catchOf(fn (): void { JSON.parse("{oops"); });
+assert(json.name === "SyntaxError", json.name);
+assert(json instanceof SyntaxError);
+assert(String(json).startsWith("SyntaxError: "), String(json));
+
+// A template without a raw array is a TypeError, thrown by the runtime.
+const call = catchOf(fn (): void { String.raw({}); });
+assert(call.name === "TypeError", call.name);
+assert(call instanceof TypeError);
+assert(String(call).startsWith("TypeError: "), String(call));
+
+// The class is what a handler switches on, which is the point of the change.
+fn handler(body: () => void): string {
+  try {
+    body();
+  } catch (e) {
+    if (e instanceof TypeError) return "type";
+    if (e instanceof RangeError) return "range";
+    if (e instanceof SyntaxError) return "syntax";
+    return "other";
+  }
+  return "none";
+}
+assert(handler(fn (): void { String.raw({}); }) === "type");
+assert(handler(fn (): void { String.fromCodePoint(1114112); }) === "range");
+assert(handler(fn (): void { JSON.parse("{oops"); }) === "syntax");
+
+// An error the program constructs keeps its own name, so the two paths agree.
+const own = catchOf(fn (): void { throw new TypeError("mine"); });
+assert(own.name === "TypeError", own.name);
+assert(own.message === "mine", own.message);
+assert(String(own) === "TypeError: mine", String(own));
+
+println("A runtime throw carries its class");

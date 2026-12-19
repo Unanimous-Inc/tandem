@@ -22,13 +22,13 @@ assert("Ａ".normalize("NFKD") === "A");
 assert("a\u0301".normalize("NFC") === "a\u0301".normalize());
 
 // A form that is not one of the four is a RangeError, and the text below is
-// the reference's own. As in case 1027, the name lives in the message here.
+// the reference's own.
 fn caught(f: string): string {
   try {
     let bad = "a".normalize(f);
     return "no throw, " + bad;
   } catch (e) {
-    return e.message;
+    return String(e);
   }
 }
 assert(
