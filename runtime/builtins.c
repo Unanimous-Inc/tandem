@@ -3767,6 +3767,34 @@ NATIVE(date_set_full_year) {
     return date_store(self, date_from_tm(&tm, false) + frac);
 }
 
+// The second field as UTC, then optionally the millisecond. The local pair is
+// setSeconds/setMilliseconds; these name the UTC clock, so an offset that moves
+// the local reading cannot move the field this call writes.
+NATIVE(date_set_utc_seconds) {
+    (void)a2; (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setUTCSeconds", 0, 0);
+    bool has_ms = argc > 1;
+    double ms_arg = has_ms ? tandem_to_number(a1, "Date.setUTCSeconds", 0, 0) : 0.0;
+    if (cur != cur || v != v || ms_arg != ms_arg) return date_store(self, NAN);
+    double frac = has_ms ? trunc(ms_arg) : (double)date_fraction(cur);
+    double whole = cur - (double)date_fraction(cur);
+    struct tm tm = date_tm(whole, true);
+    tm.tm_sec = (int)trunc(v);
+    return date_store(self, date_from_tm(&tm, true) + frac);
+}
+
+// The millisecond field, which no broken-down time carries: the whole second
+// the UTC calendar names, plus the fraction this call writes.
+NATIVE(date_set_utc_milliseconds) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setUTCMilliseconds", 0, 0);
+    if (cur != cur || v != v) return date_store(self, NAN);
+    double whole = cur - (double)date_fraction(cur);
+    return date_store(self, whole + trunc(v));
+}
+
 // The minute field as UTC, then optionally the second and the millisecond. The
 // broken-down time comes from gmtime, so this call names the UTC clock and the
 // local clock follows the instant it produces.
@@ -3973,6 +4001,12 @@ void tandem_date_init(void) {
                             date_native((void *)date_set_month, 1, 2), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setFullYear",
                             date_native((void *)date_set_full_year, 1, 3),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setUTCSeconds",
+                            date_native((void *)date_set_utc_seconds, 1, 2),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setUTCMilliseconds",
+                            date_native((void *)date_set_utc_milliseconds, 1, 1),
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setUTCMinutes",
                             date_native((void *)date_set_utc_minutes, 1, 3),

@@ -1,0 +1,57 @@
+// Date#setUTCSeconds and Date#setUTCMilliseconds name the UTC clock.
+//
+// The setter family was complete except for these two names: `setSeconds` and
+// `setMilliseconds` existed and so did the other five UTC setters, so a program
+// that keeps UTC time could set the second and the fraction in local time but
+// not in UTC. Measured on the tree before this change: both failed to compile
+// as "Property 'setUTCSeconds' does not exist on class 'Date'".
+//
+// The case runs at UTC+05:00, so a call that wrote the local field instead of
+// the UTC one would land five hours away and say so.
+//! env: TZ=Asia/Karachi
+const base = 1700000000123; // 2023-11-14T22:13:20.123Z, 15 Nov 03:13:20.123 local
+
+const d = new Date(base);
+assert(d.setUTCSeconds(5) === 1699999985123, "[" + String(d.getTime()) + "]");
+assert(d.toISOString() === "2023-11-14T22:13:05.123Z", "[" + d.toISOString() + "]");
+assert(d.getHours() === 3 && d.getSeconds() === 5, "the local clock follows the instant");
+
+// The optional millisecond argument is written with the second.
+const e = new Date(base);
+assert(e.setUTCSeconds(5, 678) === 1699999985678, "[" + String(e.getTime()) + "]");
+assert(e.toISOString() === "2023-11-14T22:13:05.678Z", "[" + e.toISOString() + "]");
+
+// Out-of-range seconds roll the way every other component does.
+const f = new Date(base);
+assert(f.setUTCSeconds(90) === 1700000070123, "[" + String(f.getTime()) + "]");
+assert(f.toISOString() === "2023-11-14T22:14:30.123Z", "[" + f.toISOString() + "]");
+const g = new Date(base);
+assert(g.setUTCSeconds(-1) === 1699999979123, "[" + String(g.getTime()) + "]");
+assert(g.toISOString() === "2023-11-14T22:12:59.123Z", "[" + g.toISOString() + "]");
+
+const h = new Date(base);
+assert(h.setUTCMilliseconds(456) === 1700000000456, "[" + String(h.getTime()) + "]");
+assert(h.toISOString() === "2023-11-14T22:13:20.456Z", "[" + h.toISOString() + "]");
+assert(h.getUTCMinutes() === 13 && h.getUTCSeconds() === 20, "the fields before it are carried");
+
+const i = new Date(base);
+assert(i.setUTCMilliseconds(1500) === 1700000001500, "[" + String(i.getTime()) + "]");
+assert(i.toISOString() === "2023-11-14T22:13:21.500Z", "[" + i.toISOString() + "]");
+const j = new Date(base);
+assert(j.setUTCMilliseconds(-1) === 1699999999999, "[" + String(j.getTime()) + "]");
+assert(j.toISOString() === "2023-11-14T22:13:19.999Z", "[" + j.toISOString() + "]");
+
+// A value that is not a number makes the date invalid and answers NaN, and so
+// does the same call on an already-invalid date.
+const k = new Date(base);
+assert(String(k.setUTCSeconds(NaN)) === "NaN", "[" + String(k.setUTCSeconds(NaN)) + "]");
+assert(String(k.getTime()) === "NaN");
+const m = new Date(NaN);
+assert(String(m.setUTCMilliseconds(1)) === "NaN");
+
+// The return value is the new time, which is what a caller chains on.
+const n = new Date(base);
+assert(n.setUTCMilliseconds(1) === n.getTime(), "the answer is the stored time");
+assert(n.getMilliseconds() === 1, "[" + String(n.getMilliseconds()) + "]");
+
+println("the UTC second and millisecond setters name the UTC clock");
