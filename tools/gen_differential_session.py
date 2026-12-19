@@ -31,8 +31,23 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-TANDEM_HEADER = 'fn line(k: string, v: string): void { println(k + "=" + v); }\n'
-NODE_HEADER = 'const line = (k, v) => console.log(k + "=" + v);\n'
+# The zone's name in the parenthesis of a local reading is the divergence the
+# runtime already records (an abbreviation here, the long name in the reference),
+# so both sides cut it before printing: a session should fail on a value, not on
+# a difference the docs already carry.
+TANDEM_HEADER = (
+    'fn line(k: string, v: string): void { println(k + "=" + v); }\n'
+    'fn localtext(d: Date): string {\n'
+    '  const s = d.toString();\n'
+    '  const at = s.indexOf(" (");\n'
+    '  return at < 0 ? s : s.slice(0, at);\n'
+    '}\n'
+)
+NODE_HEADER = (
+    'const line = (k, v) => console.log(k + "=" + v);\n'
+    'const localtext = (d) => { const s = d.toString(); const at = s.indexOf(" (");'
+    ' return at < 0 ? s : s.slice(0, at); };\n'
+)
 
 # Hand-picked epochs, because the interesting dates are the ones a calendar makes
 # special: the epoch itself, a leap day, the end of the 32-bit range, the largest
@@ -81,7 +96,7 @@ def date_lines(rng, count):
         )
         # Local readings carry the zone, so a session in a zone with a
         # transition exercises the local calendar too.
-        lines.append(f'line("local {tag}", new Date({epoch}).toString());')
+        lines.append(f'line("local {tag}", localtext(new Date({epoch})));')
         lines.append(f'line("offset {tag}", String(new Date({epoch}).getTimezoneOffset()));')
     return lines
 
