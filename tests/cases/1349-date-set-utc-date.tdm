@@ -1,0 +1,28 @@
+// Date#setUTCDate names the day of the month in UTC, and only that day.
+//
+// At UTC+05:00 the local date is already the next day for five hours of every
+// day, so the two fields disagree before the call: the one that must move is the
+// UTC day, the time of day must be carried across untouched, and a day outside
+// the month must roll the month.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 14 Nov 22:13:20.750Z, 15 Nov 03:13:20.750 local
+assert(d.getUTCDate() === 14 && d.getDate() === 15, "the two dates disagree");
+
+assert(d.setUTCDate(3) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-11-03T22:13:20.750Z", "[" + d.toISOString() + "]");
+assert(d.getUTCHours() === 22 && d.getUTCMinutes() === 13 && d.getMilliseconds() === 750,
+       "the time of day is carried across");
+assert(d.getDate() === 4 && d.getHours() === 3, "the local clock is the same instant");
+
+// Day zero is the last day of the previous month, and a day past the end of the
+// month rolls forward instead of clamping.
+assert(d.setUTCDate(0) === d.getTime());
+assert(d.toISOString() === "2023-10-31T22:13:20.750Z", "[" + d.toISOString() + "]");
+assert(d.setUTCDate(32) === d.getTime());
+assert(d.toISOString() === "2023-11-01T22:13:20.750Z", "[" + d.toISOString() + "]");
+
+// A value that is not a number makes the date invalid.
+const e = new Date(1700000000750);
+e.setUTCDate(NaN);
+assert(e.getTime() !== e.getTime(), "invalid");
+println("date setUTCDate ok");
