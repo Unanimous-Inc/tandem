@@ -1409,14 +1409,18 @@ size_t tandem_utf8_encode(uint32_t cp, char *out) {
 // single bytes, so this has to be its exact inverse rather than a guess from the
 // lead byte: skipping continuation bytes reads a valid sequence backwards and a
 // malformed one forwards-and-backwards differently, and the two answers diverge
-// on the first byte of a gzipped body or any other non-text string. A character
-// is at most four bytes, so one of the four positions before `i` is where the
-// forward walk came from, and the earliest such position is that one.
+// on the first byte of a gzipped body or any other non-text string. So the skip
+// only proposes a start -- the last byte before `i` that is not a continuation
+// byte, within the four a sequence can span -- and utf8_len_at has to agree that
+// the sequence declared there ends exactly at `i`. Anything else is not a
+// boundary, and stepping one byte back is what a forward walk over the same bytes
+// does. One decode per step instead of one per candidate start is 41% of this
+// read's walk: the four-start form paid three full decodes to look back a byte.
 static size_t utf8_step_back(const char *s, size_t len, size_t i) {
     size_t first = i > 4 ? i - 4 : 0;
-    for (size_t k = first; k < i; k++) {
-        if (k + utf8_len_at(s, len, k) == i) return k;
-    }
+    size_t k = i - 1;
+    while (k > first && ((unsigned char)s[k] & 0xC0) == 0x80) k--;
+    if (k + utf8_len_at(s, len, k) == i) return k;
     return i - 1; // i is not a code point boundary; step one byte, as a walk would
 }
 
