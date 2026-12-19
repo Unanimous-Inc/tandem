@@ -3488,7 +3488,11 @@ NATIVE(date_get_timezone_offset) {
     memset(&local, 0, sizeof local);
     localtime_r(&sec, &local);
     time_t as_utc = timegm(&local);
-    return from_double((double)(sec - as_utc) / 60.0);
+    // A zone's own local mean time is not a whole number of minutes -- Berlin
+    // ran 53 minutes 28 seconds east of UTC until 1893 -- and the reference
+    // answers whole minutes, truncated toward zero, so the fraction never
+    // reaches a caller: -53, not -53.4666.
+    return from_double(trunc((double)(sec - as_utc) / 60.0));
 }
 
 #define DATE_GETTER(fn, field)                                                 \
