@@ -2980,6 +2980,14 @@ static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
         json_buf(out, len, cap, "{}", 2);
         return;
     }
+    // A Map or a Set has no own enumerable properties in the reference, so its
+    // JSON form is an empty object -- as an array element it is `{}`, not
+    // `undefined`. The storage tag answered undefined, which also made a whole
+    // document vanish when one stood at the root.
+    if (o->tag == T_MAP) {
+        json_buf(out, len, cap, "{}", 2);
+        return;
+    }
     if (o->tag == T_OBJMAP) {
         ObjMap *m = (ObjMap *)o;
         uint32_t room = is_arr(rep->keys) ? as_arr(rep->keys)->len : m->len;
@@ -3016,6 +3024,15 @@ static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
     // answers the value it was given from looping.
     if (o->tag == T_INST) {
         Inst *inst = (Inst *)o;
+        // A Map and a Set keep their entries in a field of the object -- `__data`
+        // -- and the reference writes neither: they have no own enumerable
+        // properties, so their JSON form is an empty object. Writing the field
+        // instead made a document read `{"__data":{}}`, and made a Map at the
+        // root make the whole answer undefined.
+        if (inst->klass == tandem_Map_class || inst->klass == tandem_Set_class) {
+            json_buf(out, len, cap, "{}", 2);
+            return;
+        }
         Class *c = as_class(inst->klass);
         uint32_t room = is_arr(rep->keys) ? as_arr(rep->keys)->len : c->nfields;
         JsonMember *members =
