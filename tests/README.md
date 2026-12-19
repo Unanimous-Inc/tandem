@@ -48,6 +48,7 @@ Blocks in use:
 | 920-947 | `tests/differential` |
 | 958-998 | `tests/differential`, the built-in coverage against node and python |
 | 1010-1049 | `tests/differential`, host builtins |
+| 1027-1029 | `tests/differential`, the reference surface: node and Tandem agree on text, number spelling and the date forms (claimed for case 1027, 1027 used) |
 | 940-959 | `tests/leaks` |
 | 1181-1199 | `tests/cases`, the host-builtin surface (async forms, sqlite detail) |
 
