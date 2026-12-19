@@ -1,0 +1,42 @@
+// Date#setMonth names the month of the local date, and optionally the day with it.
+//
+// Month 12 is January of the next year and -1 is December of the previous one. A
+// day the target month does not have rolls into the month after, which is why the
+// day is applied in the same breath as the month rather than afterwards.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 2023-11-14T22:13:20.750Z, the 15th at 03:13 local
+assert(d.getMonth() === 10 && d.getDate() === 15);
+
+assert(d.setMonth(0) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-01-14T22:13:20.750Z", "[" + d.toISOString() + "]");
+assert(d.getMonth() === 0 && d.getDate() === 15, "the day and time keep their values");
+
+// Twelve months on is January of the next year, and -1 is December of the one
+// before: the month is a count, not a value the calendar checks.
+const e = new Date(1700000000750);
+assert(e.setMonth(12) === e.getTime());
+assert(e.toISOString() === "2024-01-14T22:13:20.750Z", "[" + e.toISOString() + "]");
+assert(e.getMonth() === 0 && e.getFullYear() === 2024);
+
+const f = new Date(1700000000750);
+assert(f.setMonth(-1) === f.getTime());
+assert(f.getMonth() === 11 && f.getFullYear() === 2022, "December 2022");
+
+// A day the target month does not have rolls forward: 31 January set to February
+// is 2 March in a leap year (29 February plus three days), and naming the 29th in
+// the same call lands on the leap day itself.
+const g = new Date(Date.UTC(2024, 0, 31, 12, 0, 0));
+assert(g.setMonth(1) === g.getTime());
+assert(g.getMonth() === 2 && g.getDate() === 2,
+       "31 Jan set to February: " + String(g.getMonth()) + "/" + String(g.getDate()));
+
+const h = new Date(Date.UTC(2024, 0, 31, 12, 0, 0));
+assert(h.setMonth(1, 29) === h.getTime());
+assert(h.getMonth() === 1 && h.getDate() === 29, "February 29th in the same call");
+
+// A value that is not a number makes the date invalid.
+const i = new Date(1700000000750);
+i.setMonth(NaN);
+assert(i.getTime() !== i.getTime(), "invalid");
+assert(i.toDateString() === "Invalid Date");
+println("date setMonth ok");
