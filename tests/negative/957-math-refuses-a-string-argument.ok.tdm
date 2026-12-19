@@ -1,0 +1,4 @@
+//! stdout: ^max=2 min=1 hypot=5$
+// The same call with the conversion written out: `Number(x)` is what the
+// refused call is told to write, and it compiles, runs, and answers.
+println("max=" + Math.max(1, Number("2")) + " min=" + Math.min(1, Number("2")) + " hypot=" + Math.hypot(3, Number("4")));

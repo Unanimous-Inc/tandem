@@ -4067,6 +4067,16 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                     if (arg->kind == N_SPREAD) break;
                     Ty *at = arg->t ? arg->t : T_unknown;
                     if (sig_accepts(at, arity->sig[i])) continue;
+                    // A conversion the caller can write is worth naming: a
+                    // number argument refused here is what `Number(x)` is for,
+                    // and the alternative this language does not have is the
+                    // reference's silent coercion.
+                    if (arity->sig[i] == 'n')
+                        compile_error(arg->line, arg->col,
+                                      "argument %d of '%s' expects %s but got %s; write "
+                                      "Number(x) to convert it",
+                                      i + 1, callee->as.member.prop,
+                                      sig_expects(arity->sig[i]), ty_name(at));
                     compile_error(arg->line, arg->col,
                                   "argument %d of '%s' expects %s but got %s", i + 1,
                                   callee->as.member.prop, sig_expects(arity->sig[i]),
