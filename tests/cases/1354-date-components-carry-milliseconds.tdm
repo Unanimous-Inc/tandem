@@ -1,0 +1,34 @@
+// The component forms of Date take the milliseconds too.
+//
+// `new Date(year, month, day, hour, minute, second, millisecond)` and the same
+// seven values for `Date.UTC` are the reference's two-component-list forms, and
+// the seventh value is the one a program that keeps sub-second time passes
+// first. Here the six positional values a native function is given cannot hold
+// it: `new Date(2024, 1, 14, 22, 13, 20, 123)` threw "takes at most six
+// components" and `Date.UTC(...)` with seven did not compile at all. Measured on
+// the tree before this change.
+//! env: TZ=Asia/Karachi
+const d = new Date(2024, 1, 14, 22, 13, 20, 123); // local time, UTC+05:00
+assert(d.getMilliseconds() === 123, "[" + String(d.getMilliseconds()) + "]");
+assert(
+  d.getTime() === new Date(2024, 1, 14, 22, 13, 20, 0).getTime() + 123,
+  "the seventh component is not a fraction of a second"
+);
+assert(d.getSeconds() === 20, "[" + String(d.getSeconds()) + "]");
+
+// The same seven values in UTC name the instant the epoch number names.
+assert(Date.UTC(2024, 1, 14, 22, 13, 20, 123) === 1707948800123,
+       "[" + String(Date.UTC(2024, 1, 14, 22, 13, 20, 123)) + "]");
+assert(Date.UTC(2024, 1, 14, 22, 13, 20) === 1707948800000);
+assert(Date.UTC(2024, 1, 14, 22, 13, 20, 123) - Date.UTC(2024, 1, 14, 22, 13, 20) === 123);
+
+// The component rolls the way the other five do: a fraction of a second past
+// the second is the next second, and before zero it is the previous one.
+assert(Date.UTC(2024, 0, 1, 0, 0, 0, 1500) === Date.UTC(2024, 0, 1, 0, 0, 1, 500));
+assert(Date.UTC(2024, 0, 1, 0, 0, 0, -1) === Date.UTC(2023, 11, 31, 23, 59, 59, 999));
+
+// Six values still mean what they meant, with the fraction zero.
+assert(Date.UTC(2024, 0, 1) === 1704067200000);
+assert(new Date(2024, 0, 1, 0, 0, 0).getMilliseconds() === 0);
+
+println("the Date component forms carry the milliseconds");

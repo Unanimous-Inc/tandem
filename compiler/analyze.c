@@ -238,11 +238,11 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     static const char *const MS[] = {"ms"};
     static const char *const PATTERN[] = {"pattern"};
     static const char *const UTC[] = {"year", "month", "day", "hour", "minute",
-                                      "second"};
+                                      "second", "millisecond"};
     static const NativeMethodSpec DATE_METHODS[] = {
         {"now", PRIM_NUMBER, true, {NULL, 0, 0, false}},
         {"parse", PRIM_NUMBER, true, {PARSE, 1, 1, false}},
-        {"UTC", PRIM_NUMBER, true, {UTC, 6, 1, false}},
+        {"UTC", PRIM_NUMBER, true, {UTC, 7, 1, false}},
         {"toISOString", PRIM_STRING, true, {MS, 1, 0, false}},
         {"iso", PRIM_STRING, true, {MS, 1, 0, false}},
         {"monotonicMs", PRIM_NUMBER, true, {NULL, 0, 0, false}},
