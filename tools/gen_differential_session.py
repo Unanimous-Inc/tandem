@@ -124,9 +124,88 @@ def string_lines(rng, count):
     return lines
 
 
+def collection_lines(rng, count):
+    lines = []
+    for i in range(count // 6):
+        size = rng.randint(1, 5)
+        keys = [rng.randint(-20, 20) for _ in range(size)]
+        lines.append(
+            'const m%d = new Map();' % i
+        )
+        for k in keys:
+            lines.append('m%d.set(%d, %d);' % (i, k, k * 3))
+        lines.append('line("map %d", JSON.stringify(Array.from(m%d)));' % (i, i))
+        lines.append('line("maphas %d", String(m%d.has(%d)));' % (i, i, keys[0]))
+        lines.append('line("mapget %d", String(m%d.get(%d)));' % (i, i, keys[-1]))
+        vals = [rng.randint(-20, 20) for _ in range(size)]
+        lines.append(
+            'const s%d = new Set([%s]);' % (i, ",".join(str(v) for v in vals))
+        )
+        lines.append('line("set %d", JSON.stringify(Array.from(s%d)));' % (i, i))
+        lines.append('line("setsize %d", String(s%d.size));' % (i, i))
+    return lines
+
+
+def regex_lines(rng, count):
+    lines = []
+    alphabet = "ab1-_.Z"
+    for i in range(count // 6):
+        word = "".join(rng.choice(alphabet) for _ in range(rng.randint(2, 9)))
+        # The members a match answers, not the JSON of the whole value: its JSON
+        # shape is the `Result` tag divergence the docs record, and a session
+        # should fail on a value rather than on that difference.
+        lines.append(
+            'const mm%d = "%s".match(/[a-z]+/);' % (i, word)
+        )
+        lines.append(
+            'line("match %d", (mm%d === null ? "null" : mm%d[0] + "|" + String(mm%d.index) + "|" + String(mm%d.length)));'
+            % (i, i, i, i, i)
+        )
+        lines.append(r'const ee%d = /(\w)(\w)/.exec("%s");' % (i, word))
+        lines.append(
+            r'line("exec %d", (ee%d === null ? "null" : ee%d[0] + "|" + String(ee%d[1]) + "|" + String(ee%d[2]) + "|" + String(ee%d.index)));'
+            % (i, i, i, i, i, i)
+        )
+        lines.append('line("test %d", String(/^[a-z]+$/.test("%s")));' % (i, word))
+        lines.append('line("splitre %d", JSON.stringify("%s".split(/[._-]/)));' % (i, word))
+        lines.append(
+            'line("repl %d", "%s".replace(/[a-z]+/, "X"));' % (i, word)
+        )
+        lines.append(
+            'line("searchre %d", String("%s".search(/[0-9]/)));' % (i, word)
+        )
+    return lines
+
+
+def arrayjson_lines(rng, count):
+    lines = []
+    for i in range(count // 6):
+        nums = [rng.randint(-50, 50) for _ in range(rng.randint(1, 6))]
+        joined = ",".join(str(v) for v in nums)
+        lines.append('const a%d = [%s];' % (i, joined))
+        lines.append('line("join %d", a%d.join("-"));' % (i, i))
+        lines.append('line("slice %d", JSON.stringify(a%d.slice(1)));' % (i, i))
+        lines.append('line("indexof %d", String(a%d.indexOf(%d)));' % (i, i, nums[0]))
+        lines.append('line("sortcmp %d", JSON.stringify(a%d.slice().sort((x, y) => x - y)));' % (i, i))
+        lines.append('line("filter %d", JSON.stringify(a%d.filter((x) => x %% 2 === 0)));' % (i, i))
+        lines.append('line("reduce %d", String(a%d.reduce((acc, x) => acc + x, 0)));' % (i, i))
+        lines.append(
+            'line("jsonnest %d", JSON.stringify({ k: a%d, t: [%d, "%d"] }, null, %d));'
+            % (i, i, nums[0], nums[-1], rng.randint(0, 2))
+        )
+    return lines
+
+
 def build(seed, count):
     rng = random.Random(seed)
-    body = date_lines(rng, count) + number_lines(rng, count) + string_lines(rng, count)
+    body = (
+        date_lines(rng, count)
+        + number_lines(rng, count)
+        + string_lines(rng, count)
+        + collection_lines(rng, count)
+        + regex_lines(rng, count)
+        + arrayjson_lines(rng, count)
+    )
     return TANDEM_HEADER + "\n".join(body) + "\n", NODE_HEADER + "\n".join(body) + "\n"
 
 
