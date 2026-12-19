@@ -2890,6 +2890,25 @@ static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
         json_buf(out, len, cap, "\"", 1);
         return;
     }
+    // A value that names its own JSON form is asked for it before any of its
+    // fields are written, as the reference asks `toJSON`. That is every value
+    // that can carry a member -- an instance or a plain object -- not only an
+    // instance: a request body built from object literals is where a program is
+    // likeliest to put one, and it used to write the fields instead. An array
+    // has no member table here, so it is left alone.
+    // The depth guard stops a `toJSON` that answers the value it was given.
+    if (depth < 64 && (o->tag == T_INST || o->tag == T_OBJMAP)) {
+        Value hook = tandem_member_get_optional(v, "toJSON", 0, 0);
+        if (json_callable(hook)) {
+            Value text = tandem_call(hook, 0, NULL, 0, 0);
+            if (tandem_exception_flag) {
+                *ok = false;
+                return;
+            }
+            json_write(text, rep, sp, out, len, cap, ok, depth + 1);
+            return;
+        }
+    }
     if (o->tag == T_ARR) {
         Arr *arr = (Arr *)o;
         json_buf(out, len, cap, "[", 1);
@@ -2951,18 +2970,6 @@ static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
     // reference asks toJSON: a Date answers its ISO text rather than the
     // fields of the object it is. The depth guard stops a toJSON that
     // answers the value it was given from looping.
-    if (o->tag == T_INST && depth < 64) {
-        Value hook = tandem_member_get_optional(v, "toJSON", 0, 0);
-        if (json_callable(hook)) {
-            Value text = tandem_call(hook, 0, NULL, 0, 0);
-            if (tandem_exception_flag) {
-                *ok = false;
-                return;
-            }
-            json_write(text, rep, sp, out, len, cap, ok, depth + 1);
-            return;
-        }
-    }
     if (o->tag == T_INST) {
         Inst *inst = (Inst *)o;
         Class *c = as_class(inst->klass);
