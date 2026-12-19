@@ -1,0 +1,29 @@
+// A zone's offset is a whole number of minutes, and a fraction is truncated.
+//
+// getTimezoneOffset answered the exact offset of the zone's own local mean time
+// where the reference truncates it to minutes: for 1 Jan 1814 in Berlin, which
+// ran 53 minutes 28 seconds east of UTC before the zone was standardised, this
+// runtime answered -53.46666666666667 where the reference answers -53. Measured
+// on the tree before this change, with the same fraction showing in New York
+// (296.0333 against 296) and Karachi (-268.2 against -268).
+//
+// The zone is pinned in this case rather than inherited from the runner.
+//! env: TZ=Europe/Berlin
+const old = new Date(Date.UTC(1814, 0, 1));
+assert(old.getTimezoneOffset() === -53, "[" + String(old.getTimezoneOffset()) + "]");
+assert(Number.isInteger(old.getTimezoneOffset()), "[" + String(old.getTimezoneOffset()) + "]");
+// The clock and the offset in the same reading: the parenthesis after it is
+// the zone name, which is the documented abbreviation divergence.
+assert(old.toTimeString().startsWith("00:53:28 GMT+0053"), "[" + old.toTimeString() + "]");
+
+// The whole-minute offsets either side of the change are untouched, winter and
+// summer, so this fix did not move the readings that were already right.
+const winter = new Date(Date.UTC(2024, 0, 1, 12));
+assert(winter.getTimezoneOffset() === -60, "[" + String(winter.getTimezoneOffset()) + "]");
+const summer = new Date(Date.UTC(2024, 6, 1, 12));
+assert(summer.getTimezoneOffset() === -120, "[" + String(summer.getTimezoneOffset()) + "]");
+
+// An invalid date still answers NaN rather than a number.
+assert(String(new Date(NaN).getTimezoneOffset()) === "NaN");
+
+println("a zone offset is whole minutes");
