@@ -3829,6 +3829,27 @@ NATIVE(date_set_utc_month) {
     return date_store(self, date_from_tm(&tm, true) + frac);
 }
 
+// The year as UTC, then optionally the month and the day. There is no two-digit
+// rule here: the year the caller passes is the year that lands, and a day the
+// month cannot hold rolls the month the way the reference does.
+NATIVE(date_set_utc_full_year) {
+    (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setUTCFullYear", 0, 0);
+    bool has_mon = argc > 1;
+    bool has_day = argc > 2;
+    double mon = has_mon ? tandem_to_number(a1, "Date.setUTCFullYear", 0, 0) : 0.0;
+    double day = has_day ? tandem_to_number(a2, "Date.setUTCFullYear", 0, 0) : 0.0;
+    if (cur != cur || v != v || mon != mon || day != day) return date_store(self, NAN);
+    double frac = (double)date_fraction(cur);
+    double whole = cur - (double)date_fraction(cur);
+    struct tm tm = date_tm(whole, true);
+    tm.tm_year = (int)trunc(v) - 1900;
+    if (has_mon) tm.tm_mon = (int)trunc(mon);
+    if (has_day) tm.tm_mday = (int)trunc(day);
+    return date_store(self, date_from_tm(&tm, true) + frac);
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3947,6 +3968,9 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setUTCMonth",
                             date_native((void *)date_set_utc_month, 1, 2),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setUTCFullYear",
+                            date_native((void *)date_set_utc_full_year, 1, 3),
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toGMTString",
                             date_native((void *)date_to_utc_string, 0, 0),
