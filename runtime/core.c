@@ -2627,6 +2627,13 @@ static const MethodName str_methods[] = {
     {"match", M_STR_MATCH}, {"matchAll", M_STR_MATCH_ALL},
     {"byteLength", M_STR_BYTELENGTH}, {"codePoints", M_STR_CODEPOINTS},
     {"codePointAt", M_STR_CODEPOINTAT}, {"graphemes", M_STR_GRAPHEMES},
+    // Names the dispatch below answers, listed here too: a call through a receiver
+    // the compiler cannot resolve goes through this table, so a name missing from
+    // it failed there while the typed call beside it worked.
+    {"search", M_STR_SEARCH}, {"valueOf", M_STR_VALUEOF},
+    {"trimLeft", M_STR_TRIMLEFT}, {"trimRight", M_STR_TRIMRIGHT},
+    {"normalize", M_STR_NORMALIZE}, {"isWellFormed", M_STR_ISWELLFORMED},
+    {"toWellFormed", M_STR_TOWELLFORMED},
     {NULL, 0},
 };
 
