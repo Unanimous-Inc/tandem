@@ -1,0 +1,33 @@
+// Date.parse reads a zone-less time as a local one.
+//
+// The reference's date format lets the time carry no zone at all, and a reading
+// that names no zone is a wall clock: `"2024-02-14T22:13:20"` is quarter past ten
+// in the machine's own zone, the same instant `new Date(2024, 1, 14, 22, 13, 20)`
+// names. This parser read it as UTC, so in any zone off Greenwich it answered an
+// instant that was hours away from the one the string names. Measured on the tree
+// before this change: "2024-02-14T22:13:20" answered 1707948800000 in Berlin,
+// where the reference answers 1707945200000 -- an hour's difference on a winter
+// date, and two in summer.
+//
+// The zone is pinned in this case rather than inherited from the runner, so the
+// offset this case is about is the same on any machine.
+
+//! env: TZ=Europe/Berlin
+
+const parsed = Date.parse("2024-02-14T22:13:20");
+assert(parsed === 1707945200000, "[" + String(parsed) + "]");
+
+// The same reading the component constructor names, in that zone.
+assert(parsed === new Date(2024, 1, 14, 22, 13, 20).getTime());
+
+// A reading with a zone is an instant and does not move: this is the same wall
+// clock with Z after it, and with an offset written out.
+assert(Date.parse("2024-02-14T22:13:20Z") === 1707948800000);
+assert(Date.parse("2024-02-14T22:13:20+05:30") === 1707929000000);
+assert(Date.parse("2024-02-14T22:13:20.123Z") === 1707948800123);
+
+// A date with no time is midnight UTC in the reference, with or without a zone,
+// and stays where it was.
+assert(Date.parse("2024-02-14") === 1707868800000);
+
+println("Date.parse reads a zone-less time as a local one");
