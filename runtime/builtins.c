@@ -3403,10 +3403,38 @@ static struct tm date_tm(double ms, bool utc) {
 // and mktime with tm_isdst = -1 asks the platform which side of a daylight
 // change the local time falls on.
 static double date_from_tm(struct tm *tm, bool utc) {
-    tm->tm_isdst = -1;
-    time_t t = utc ? timegm(tm) : mktime(tm);
-    if (t == (time_t)-1) return NAN;
-    return (double)t * 1000.0;
+    if (utc) {
+        tm->tm_isdst = 0;
+        time_t t = timegm(tm);
+        return t == (time_t)-1 ? NAN : (double)t * 1000.0;
+    }
+    // A wall clock is not one-to-one with an instant in a zone that keeps
+    // daylight time: an hour is repeated when it ends and an hour is skipped
+    // when it starts. The first call normalises the fields (month 13 is
+    // January, day 32 is the next month) and is the answer when neither reading
+    // below names the same clock. Otherwise both readings are built and read
+    // back, and the earliest that round-trips is the one the reference answers:
+    // of the two instants a repeated hour names, the daylight one comes first.
+    struct tm norm = *tm;
+    norm.tm_isdst = -1;
+    time_t plain = mktime(&norm);
+    if (plain == (time_t)-1) return NAN;
+    double best = NAN;
+    for (int dst = 1; dst >= 0; dst--) {
+        struct tm cand = norm;
+        cand.tm_isdst = dst;
+        time_t t = mktime(&cand);
+        if (t == (time_t)-1) continue;
+        struct tm back;
+        if (localtime_r(&t, &back) == NULL) continue;
+        if (back.tm_year != norm.tm_year || back.tm_mon != norm.tm_mon ||
+            back.tm_mday != norm.tm_mday || back.tm_hour != norm.tm_hour ||
+            back.tm_min != norm.tm_min || back.tm_sec != norm.tm_sec)
+            continue;
+        double ms = (double)t * 1000.0;
+        if (best != best || ms < best) best = ms;
+    }
+    return best == best ? best : (double)plain * 1000.0;
 }
 
 // Years 0..99 are 1900..1999, the way they are on the platform's own calendar

@@ -142,6 +142,25 @@ Latin ligatures spell out -- are handled, because a table carries them
 (tools/gen_case_expansions.py). The sigma needs one more thing the table cannot
 carry: a look at the neighbouring characters for a cased letter. Recorded so the
 remaining difference is a decision on the page.
+## A regexp match result as JSON
+
+`JSON.stringify` of the value `String#match`, `RegExp#exec` and `String#matchAll`
+hand back.
+
+The value is a `Result` here rather than an array: it carries its captures and
+the index, input and group count as tagged fields, and `JSON.stringify` writes
+those fields. A match of `/(b+)/` in `"abbc"` is written
+
+    {"0":"abbc","1":"bb","length":2,"index":1,"input":"xabbc","groupCount":1,"match":"abbc"}
+
+where the reference writes `["abbc","bb"]`.
+
+Everything a program reads off the value answers as the reference does --
+`m[0]`, `m[i]`, `m.index`, `m.input`, `m.length` -- so the difference is only in
+the JSON text of the whole value. Closing it means the tag writing itself as an
+array, which is a decision about that tag and not a missing name; a case that
+demanded array equality would be quietly redesigning it. Recorded so the
+difference is a decision on the page rather than an omission.
 
 ## Already decided elsewhere
 
