@@ -1146,6 +1146,48 @@ const MethodInfo *method_for_type(Ty *t, const char *name) {
 // is why the count is checked here.
 
 static const MethodArity METHOD_ARITIES[] = {
+    // ---- the arithmetic half of `Math` ----------------------------------
+    //
+    // Every one of these converts its arguments with `tandem_to_number`, which
+    // refuses a string at run time. A call that cannot work is refused here
+    // instead, so the mistake is a compile error rather than a panic on the
+    // line that happens to run first.
+    {M_MATH_FLOOR, 1, 1, "n"},
+    {M_MATH_CEIL, 1, 1, "n"},
+    {M_MATH_ROUND, 1, 1, "n"},
+    {M_MATH_TRUNC, 1, 1, "n"},
+    {M_MATH_ABS, 1, 1, "n"},
+    {M_MATH_SQRT, 1, 1, "n"},
+    {M_MATH_SIGN, 1, 1, "n"},
+    {M_MATH_LOG, 1, 1, "n"},
+    {M_MATH_LOG2, 1, 1, "n"},
+    {M_MATH_LOG10, 1, 1, "n"},
+    {M_MATH_LOG1P, 1, 1, "n"},
+    {M_MATH_EXP, 1, 1, "n"},
+    {M_MATH_EXPM1, 1, 1, "n"},
+    {M_MATH_SIN, 1, 1, "n"},
+    {M_MATH_COS, 1, 1, "n"},
+    {M_MATH_TAN, 1, 1, "n"},
+    {M_MATH_ASIN, 1, 1, "n"},
+    {M_MATH_ACOS, 1, 1, "n"},
+    {M_MATH_ATAN, 1, 1, "n"},
+    {M_MATH_SINH, 1, 1, "n"},
+    {M_MATH_COSH, 1, 1, "n"},
+    {M_MATH_TANH, 1, 1, "n"},
+    {M_MATH_ASINH, 1, 1, "n"},
+    {M_MATH_ACOSH, 1, 1, "n"},
+    {M_MATH_ATANH, 1, 1, "n"},
+    {M_MATH_CBRT, 1, 1, "n"},
+    {M_MATH_FROUND, 1, 1, "n"},
+    {M_MATH_CLZ32, 1, 1, "n"},
+    {M_MATH_POW, 2, 2, "nn"},
+    {M_MATH_ATAN2, 2, 2, "nn"},
+    {M_MATH_IMUL, 2, 2, "nn"},
+    {M_MATH_RANDOM, 0, 0, NULL},
+    {M_MATH_MAX, 0, 6, "nnnnnn"},
+    {M_MATH_MIN, 0, 6, "nnnnnn"},
+    {M_MATH_HYPOT, 0, 6, "nnnnnn"},
+
     {M_ARR_PUSH, 1, INT_MAX, NULL},
     {M_ARR_UNSHIFT, 1, INT_MAX, NULL},
 

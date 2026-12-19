@@ -1,0 +1,15 @@
+//! expect: argument 2 of 'max' expects a number but got string; write Number(x) to convert it
+//! names: argument 2 of 'max' expects a number but got string
+//! line: 15
+//
+// `Math.max` and the rest of the arithmetic half of `Math` convert their
+// arguments with `tandem_to_number`, which refuses a string: this language does
+// not coerce, because a coercion on every numeric builtin is a permanent cost
+// and a silent success. The call was permitted by the analyzer and then panicked
+// at run time, so the same mistake was a compile error in one place and a crash
+// in another. It is a compile error now, and the message names the argument and
+// the conversion the caller can write instead.
+//
+// The `.ok` beside this file is the converted call, which must still compile and
+// answer what the conversion says it does.
+Math.max(1, "2");
