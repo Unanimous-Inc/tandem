@@ -894,13 +894,30 @@ static const CaseExpansion CASE_EXPANSIONS[] = {
     {0xFB17, "\xd5\x84\xd4\xbd"},
     {0, NULL},
 };
+
+// Characters whose lowercase is more than one character. Unicode has
+// exactly one, and it is not contextual: this is the same mapping in
+// every locale.
+static const CaseExpansion CASE_LOWER_EXPANSIONS[] = {
+    {0x0130, "i\xcc\x87"},
+    {0, NULL},
+};
 // ---- end generated ----
+
 
 // The uppercase of a code point, or NULL when it is one character and the
 // one-to-one map below already knows it.
 static const char *case_expansion(uint32_t cp) {
     for (int i = 0; CASE_EXPANSIONS[i].upper; i++)
         if (CASE_EXPANSIONS[i].cp == cp) return CASE_EXPANSIONS[i].upper;
+    return NULL;
+}
+
+// The lowercase of a code point, or NULL when it is one character and the
+// one-to-one map already knows it.
+static const char *lower_expansion(uint32_t cp) {
+    for (int i = 0; CASE_LOWER_EXPANSIONS[i].upper; i++)
+        if (CASE_LOWER_EXPANSIONS[i].cp == cp) return CASE_LOWER_EXPANSIONS[i].upper;
     return NULL;
 }
 
@@ -1041,14 +1058,13 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             size_t at = 0, i = 0;
             while (i < s->len) {
                 uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
-                if (id == M_STR_UPPER) {
-                    const char *wide = case_expansion(cp);
-                    if (wide != NULL) {
-                        size_t n = strlen(wide);
-                        memcpy(buf + at, wide, n);
-                        at += n;
-                        continue;
-                    }
+                const char *wide =
+                    id == M_STR_UPPER ? case_expansion(cp) : lower_expansion(cp);
+                if (wide != NULL) {
+                    size_t n = strlen(wide);
+                    memcpy(buf + at, wide, n);
+                    at += n;
+                    continue;
                 }
                 cp = id == M_STR_UPPER ? cp_to_upper(cp) : cp_to_lower(cp);
                 at += tandem_utf8_encode(cp, buf + at);
