@@ -1,0 +1,31 @@
+// Date#setUTCMinutes names the minute of the UTC time, and optionally the second
+// and the millisecond with it.
+//
+// The case runs at UTC+05:00, so the local minute and hour are never the numbers
+// the caller passes: what is pinned is that the UTC field takes the argument and
+// the local clock is then read off the instant.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 22:13:20.750Z, 03:13:20.750 local
+assert(d.getUTCMinutes() === 13 && d.getMinutes() === 13);
+
+assert(d.setUTCMinutes(45) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-11-14T22:45:20.750Z", "[" + d.toISOString() + "]");
+assert(d.getMilliseconds() === 750 && d.getSeconds() === 20,
+       "the fields the call does not name keep their values");
+assert(d.getHours() === 3, "the local clock reads the instant produced");
+
+// The second argument installs a second; the millisecond then follows the
+// instant or the third argument, and out of range rolls the hour.
+assert(d.setUTCMinutes(13, 5) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:13:05.750Z", "[" + d.toISOString() + "]");
+assert(d.setUTCMinutes(13, 5, 0) === d.getTime());
+assert(d.toISOString() === "2023-11-14T22:13:05.000Z", "[" + d.toISOString() + "]");
+assert(d.setUTCMinutes(75, 0) === d.getTime());
+assert(d.toISOString() === "2023-11-14T23:15:00.000Z", "[" + d.toISOString() + "]");
+assert(d.getUTCHours() === 23 && d.getHours() === 4);
+
+// A value that is not a number makes the date invalid.
+const e = new Date(1700000000750);
+e.setUTCMinutes(NaN);
+assert(e.getTime() !== e.getTime(), "invalid");
+println("date setUTCMinutes ok");

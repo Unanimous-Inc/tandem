@@ -3709,6 +3709,27 @@ NATIVE(date_set_full_year) {
     return date_store(self, date_from_tm(&tm, false) + frac);
 }
 
+// The minute field as UTC, then optionally the second and the millisecond. The
+// broken-down time comes from gmtime, so this call names the UTC clock and the
+// local clock follows the instant it produces.
+NATIVE(date_set_utc_minutes) {
+    (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setUTCMinutes", 0, 0);
+    bool has_s = argc > 1;
+    bool has_ms = argc > 2;
+    double s_arg = has_s ? tandem_to_number(a1, "Date.setUTCMinutes", 0, 0) : 0.0;
+    double ms_arg = has_ms ? tandem_to_number(a2, "Date.setUTCMinutes", 0, 0) : 0.0;
+    if (cur != cur || v != v || s_arg != s_arg || ms_arg != ms_arg)
+        return date_store(self, NAN);
+    double frac = has_ms ? trunc(ms_arg) : (double)date_fraction(cur);
+    double whole = cur - (double)date_fraction(cur);
+    struct tm tm = date_tm(whole, true);
+    tm.tm_min = (int)trunc(v);
+    if (has_s) tm.tm_sec = (int)trunc(s_arg);
+    return date_store(self, date_from_tm(&tm, true) + frac);
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3815,6 +3836,9 @@ void tandem_date_init(void) {
                             date_native((void *)date_set_month, 1, 2), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setFullYear",
                             date_native((void *)date_set_full_year, 1, 3),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setUTCMinutes",
+                            date_native((void *)date_set_utc_minutes, 1, 3),
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toGMTString",
                             date_native((void *)date_to_utc_string, 0, 0),
