@@ -4036,6 +4036,68 @@ static bool same_value(Value a, Value b) {
     return a == b;
 }
 
+// `Math.max`, `Math.min` and `Math.hypot` take any number of arguments in the
+// reference. This dispatch is written in six slots, so a wider call used to lose
+// everything past the sixth without a word -- `Math.max(1, 2, 3, 4, 5, 6, 7)`
+// answered 6 -- and once the analyzer learned the three signatures it refused
+// the call instead of answering it wrongly. Both the slot form and the argv form
+// land here now, and `argc` is the caller's own count in either case.
+static Value math_varargs(uint32_t id, int argc, const Value *a) {
+    if (id == M_MATH_MAX || id == M_MATH_MIN) {
+        bool is_max = id == M_MATH_MAX;
+        double best = is_max ? -(double)INFINITY : (double)INFINITY;
+        bool any = false;
+        bool pos_zero = false, neg_zero = false;
+        for (int i = 0; i < argc; i++) {
+            double d = tandem_to_number(a[i], is_max ? "Math.max" : "Math.min", 0, 0);
+            if (d != d) return from_double(NAN);
+            if (d == 0) {
+                if (signbit(d)) neg_zero = true;
+                else pos_zero = true;
+            }
+            if (!any || (is_max ? d > best : d < best)) best = d;
+            any = true;
+        }
+        // With no arguments the identity is the answer, which is what a fold
+        // over an empty array needs. Two zeros that compare equal keep the sign
+        // the reference picks: max prefers +0, min prefers -0.
+        if (best == 0) {
+            if (is_max) return from_double(neg_zero && !pos_zero ? -0.0 : 0.0);
+            return from_double(neg_zero ? -0.0 : 0.0);
+        }
+        return from_double(best);
+    }
+    // The hypot half, scaling explained where the sum is taken: an infinite
+    // side wins outright even beside a NaN, and the squares are taken in units
+    // of the largest side so a large or denormal distance survives.
+    double largest = 0;
+    bool infinite = false, not_a_number = false;
+    for (int i = 0; i < argc; i++) {
+        double d = tandem_to_number(a[i], "Math.hypot", 0, 0);
+        if (d == (double)INFINITY || d == -(double)INFINITY) infinite = true;
+        else if (d != d) not_a_number = true;
+        if (d < 0) d = -d;
+        if (d > largest) largest = d;
+    }
+    if (infinite) return from_double((double)INFINITY);
+    if (not_a_number) return from_double((double)NAN);
+    if (largest == 0) return from_double(0);
+    double sum = 0;
+    for (int i = 0; i < argc; i++) {
+        double d = tandem_to_number(a[i], "Math.hypot", 0, 0);
+        if (d < 0) d = -d;
+        double side = d / largest;
+        sum += side * side;
+    }
+    return from_double(largest * sqrt(sum));
+}
+
+Value tandem_host_method_many(uint32_t id, Value self, int argc, Value *argv) {
+    (void)self;
+    if (id != M_MATH_MAX && id != M_MATH_MIN && id != M_MATH_HYPOT) return V_UNDEF;
+    return math_varargs(id, argc, argv);
+}
+
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
@@ -4191,40 +4253,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return from_double(atanh(tandem_to_number(a0, "Math.atanh", 0, 0)));
         case M_MATH_CBRT:
             return from_double(nearest_cube_root(tandem_to_number(a0, "Math.cbrt", 0, 0)));
-        case M_MATH_HYPOT: {
-            // An infinite side makes the distance infinite whatever the others
-            // are, and the reference says so even when another argument is NaN:
-            // `Math.hypot(Infinity, NaN)` is Infinity. Summing the squares loses
-            // that, because `NaN * NaN` poisons the sum and `Infinity * Infinity`
-            // is the only way the infinity survived.
-            //
-            // Squaring also overflows where the distance itself does not:
-            // `Math.hypot(3e300, 4e300)` is 5e300, but 9e600 is Infinity. The
-            // squares are taken in units of the largest side, which cannot
-            // overflow, and the scale is put back once at the end. That also
-            // keeps a distance made of denormals off zero.
-            double sides[6];
-            double largest = 0;
-            bool infinite = false, not_a_number = false;
-            int count = argc < 6 ? argc : 6;
-            for (int i = 0; i < count; i++) {
-                double d = tandem_to_number(a[i], "Math.hypot", 0, 0);
-                if (d == (double)INFINITY || d == -(double)INFINITY) infinite = true;
-                else if (d != d) not_a_number = true;
-                if (d < 0) d = -d;
-                sides[i] = d;
-                if (d > largest) largest = d;
-            }
-            if (infinite) return from_double((double)INFINITY);
-            if (not_a_number) return from_double((double)NAN);
-            if (largest == 0) return from_double(0);
-            double sum = 0;
-            for (int i = 0; i < count; i++) {
-                double scaled = sides[i] / largest;
-                sum += scaled * scaled;
-            }
-            return from_double(largest * sqrt(sum));
-        }
+        case M_MATH_MAX:
+        case M_MATH_MIN:
+        case M_MATH_HYPOT:
+            return math_varargs(id, argc, a);
         case M_MATH_LOG2:
             return from_double(log2(tandem_to_number(a0, "Math.log2", 0, 0)));
         case M_MATH_LOG10:
@@ -4247,32 +4279,6 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_MATH_POW:
             return from_double(pow(tandem_to_number(a0, "Math.pow", 0, 0),
                                    tandem_to_number(a1, "Math.pow", 0, 0)));
-        case M_MATH_MAX:
-        case M_MATH_MIN: {
-            bool is_max = id == M_MATH_MAX;
-            double best = is_max ? -(double)INFINITY : (double)INFINITY;
-            bool any = false;
-            bool pos_zero = false, neg_zero = false;
-            for (int i = 0; i < argc && i < 6; i++) {
-                double d = tandem_to_number(a[i], is_max ? "Math.max" : "Math.min",
-                                            0, 0);
-                if (d != d) return from_double(NAN);
-                if (d == 0) {
-                    if (signbit(d)) neg_zero = true;
-                    else pos_zero = true;
-                }
-                if (!any || (is_max ? d > best : d < best)) best = d;
-                any = true;
-            }
-            // With no arguments the identity is the answer, which is what a
-            // fold over an empty array needs. Two zeros that compare equal keep
-            // the sign the reference picks: max prefers +0, min prefers -0.
-            if (best == 0) {
-                if (is_max) return from_double(neg_zero && !pos_zero ? -0.0 : 0.0);
-                return from_double(neg_zero ? -0.0 : 0.0);
-            }
-            return from_double(best);
-        }
         case M_MATH_RANDOM:
             return from_double((double)rand() / ((double)RAND_MAX + 1.0));
 

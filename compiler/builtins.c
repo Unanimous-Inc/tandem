@@ -1184,9 +1184,14 @@ static const MethodArity METHOD_ARITIES[] = {
     {M_MATH_ATAN2, 2, 2, "nn"},
     {M_MATH_IMUL, 2, 2, "nn"},
     {M_MATH_RANDOM, 0, 0, NULL},
-    {M_MATH_MAX, 0, 6, "nnnnnn"},
-    {M_MATH_MIN, 0, 6, "nnnnnn"},
-    {M_MATH_HYPOT, 0, 6, "nnnnnn"},
+    // These three take any number of arguments in the reference, and a call
+    // wider than the six slots of the host dispatch reaches the runtime through
+    // its argv form. The sixteen positions below are the ones the checker can
+    // type here; every argument past them is still refused by the runtime, which
+    // is where all of them were refused before this table existed.
+    {M_MATH_MAX, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},
+    {M_MATH_MIN, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},
+    {M_MATH_HYPOT, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},
 
     {M_ARR_PUSH, 1, INT_MAX, NULL},
     {M_ARR_UNSHIFT, 1, INT_MAX, NULL},

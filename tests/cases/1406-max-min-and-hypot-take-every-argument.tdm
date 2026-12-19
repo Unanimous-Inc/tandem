@@ -1,0 +1,47 @@
+//! stdout: ^max, min and hypot take every argument they are given$
+// `Math.max`, `Math.min` and `Math.hypot` take any number of arguments in the
+// reference. Tandem's host dispatch carries six of them, and a seventh was
+// dropped in silence: `Math.max(1, 2, 3, 4, 5, 6, 7)` answered 6, and
+// `Math.hypot(3, 4, 0, 0, 0, 0, 12)` answered 5, which is the distance of the
+// first two sides alone. A wider call now reaches the runtime through the argv
+// form the array methods already use, and the three read the whole list.
+//
+// The cases that distinguish are the ones whose answer depends on the tail: a
+// dropped seventh argument answers exactly what a six-argument call answers. The
+// other values pin that nothing ordinary changed, and every one was read from
+// node.
+assert(Math.max(1, 2, 3, 4, 5, 6, 7) === 7, "a seventh max argument did not count");
+assert(Math.min(7, 6, 5, 4, 3, 2, 1) === 1, "a seventh min argument did not count");
+assert(Math.hypot(3, 4, 0, 0, 0, 0, 12) === 13, "a seventh hypot argument did not count");
+
+// Past the slots entirely: twenty arguments, and a distance of seventeen ones
+// that only the argv form can carry.
+assert(
+  Math.max(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20) === 20,
+  "the twentieth max argument did not count"
+);
+assert(
+  Math.min(20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1) === 1,
+  "the twentieth min argument did not count"
+);
+assert(
+  Math.abs(Math.hypot(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1) - Math.sqrt(17)) <
+    1e-12,
+  "seventeen ones did not answer the root of seventeen"
+);
+
+// A wide call still scales its sides, so the two fixes meet: seven arguments at
+// 1e300 must answer 5e300 rather than Infinity.
+assert(Math.hypot(3e300, 4e300, 0, 0, 0, 0, 0) === 5e300, "a wide hypot lost its scale");
+
+// Nothing below this changed, and each is here so the wide path is not bought
+// with an ordinary call.
+assert(Math.max(3, 1, 4, 1, 5) === 5, "a five-argument max changed");
+assert(Math.min(3, 1, 4, 1, 5) === 1, "a five-argument min changed");
+assert(Math.max() === -Infinity, "max of nothing did not answer the identity");
+assert(Math.min() === Infinity, "min of nothing did not answer the identity");
+assert(1 / Math.max(-0, 0) === Infinity, "max of two zeros did not answer a positive zero");
+assert(1 / Math.min(-0, 0) === -Infinity, "min of two zeros did not answer a negative zero");
+assert(Number.isNaN(Math.max(NaN, 1, 2, 3, 4, 5, 6, 7)), "a NaN among seven did not poison max");
+
+println("max, min and hypot take every argument they are given");
