@@ -1,0 +1,41 @@
+// The string names the dispatch answers are also in the table a dynamic call
+// looks them up in.
+//
+// A call through a receiver the compiler cannot resolve does not go through the
+// typed dispatch: it asks the runtime for a method id by name, and the runtime
+// answered only for the names in its table. `search`, `valueOf`, `trimLeft`,
+// `trimRight`, `normalize`, `isWellFormed` and `toWellFormed` were missing from
+// it, so the typed call worked and the same call on an `any` answered
+// "Type error: unknown method".
+//
+// The receiver here comes out of JSON.parse, which the compiler cannot narrow: a
+// plain `const s: any = "..."` is still a string literal to the analyser and
+// would take the typed path, hiding the hole.
+const o: any = JSON.parse("{\"s\":\"  aBc  \"}");
+
+// The control: `trim` is in the table, so it answered all along.
+assert(o.s.trim() === "aBc", "[" + o.s.trim() + "]");
+
+assert(o.s.trimLeft() === "aBc  ", "[" + o.s.trimLeft() + "]");
+assert(o.s.trimRight() === "  aBc", "[" + o.s.trimRight() + "]");
+assert(o.s.valueOf() === "  aBc  ", "valueOf answers the string");
+assert(o.s.search("B") === 3, "[" + String(o.s.search("B")) + "]");
+assert(o.s.normalize() === "  aBc  ", "normalize answers the same text");
+assert(o.s.isWellFormed() === true);
+assert(o.s.toWellFormed() === "  aBc  ");
+
+// The typed call is the other half of the same control: it went through the
+// dispatch and answered for every one of these names before this change.
+assert("  aBc  ".trimLeft() === "aBc  ");
+assert("  aBc  ".trimRight() === "  aBc");
+assert("  aBc  ".search("B") === 3);
+assert("abc".normalize() === "abc");
+assert("abc".isWellFormed() === true);
+assert("abc".toWellFormed() === "abc");
+assert("abc".valueOf() === "abc");
+
+// A name that is not a method still fails: it answers "string has no method
+// 'notAMethod'" as a panic rather than a catchable exception, so there is no way
+// to observe it from inside a case -- it stops the program. That half is left to
+// the fact that this case reaches every name above through the same table.
+println("string dynamic method table ok");
