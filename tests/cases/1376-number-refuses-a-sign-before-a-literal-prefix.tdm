@@ -1,0 +1,33 @@
+// Number refuses a sign in front of a literal prefix.
+//
+// The reference's string-to-number grammar has a hex, binary or octal literal as
+// an *unsigned* form: `Number("0x10")` is 16 and `Number("-0x10")` is NaN, because
+// the sign belongs to a decimal number and not to a literal. This runtime read the
+// sign and the digits anyway -- the C library's own parser is happy to -- so
+// `Number("-0x10")` answered -16. Measured on the tree before this change.
+//
+// The unsigned literals and every signed decimal, including `-Infinity` and an
+// exponent, are unchanged and pinned here beside them.
+
+assert(String(Number("-0x10")) === "NaN", "[" + String(Number("-0x10")) + "]");
+assert(String(Number("+0x10")) === "NaN");
+assert(String(Number("-0b1")) === "NaN");
+assert(String(Number("+0o7")) === "NaN");
+assert(String(Number("-0X10")) === "NaN");
+
+// The unsigned literals still read.
+assert(Number("0x10") === 16);
+assert(Number("0b101") === 5);
+assert(Number("0o17") === 15);
+
+// A sign in front of a decimal, an exponent or the infinity word is a number.
+assert(Number("-10") === -10);
+assert(Number("+10") === 10);
+assert(Number("-1e3") === -1000);
+assert(Number("-Infinity") === -Infinity);
+assert(Number("+Infinity") === Infinity);
+
+// parseInt is a different grammar and keeps taking the prefix after a sign.
+assert(parseInt("-0x10") === -16);
+
+println("Number refuses a sign before a literal prefix");
