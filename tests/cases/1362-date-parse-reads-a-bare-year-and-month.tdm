@@ -1,0 +1,27 @@
+// Date.parse reads a year, and a year and a month, with no day.
+//
+// The reference's own date format has three reduced forms beside the full date:
+// "2024" is 1 January 2024 at midnight UTC, "2024-02" is 1 February 2024 at
+// midnight UTC, and only the third is the date this parser already read. Both
+// reduced forms answered NaN here. Measured on the tree before this change.
+assert(Date.parse("2024") === 1704067200000, "[" + String(Date.parse("2024")) + "]");
+assert(Date.parse("2024-02") === 1706745600000, "[" + String(Date.parse("2024-02")) + "]");
+assert(Date.parse("1970") === 0, "[" + String(Date.parse("1970")) + "]");
+
+// The year is the year it says, not a century window: "0099" is the year 99.
+assert(Date.parse("0099") === -59042995200000, "[" + String(Date.parse("0099")) + "]");
+
+// The full date and the dated time keep parsing exactly as they did.
+assert(Date.parse("2024-02-14") === 1707868800000, "[" + String(Date.parse("2024-02-14")) + "]");
+assert(Date.parse("2024-02-14T22:13:20.123Z") === 1707948800123);
+assert(Date.parse("2024-02-14T22:13:20+05:00") === 1707930800000);
+
+// A bare year is the whole string: nothing trailing, and no time part after a
+// month, is a reduced form.
+assert(String(Date.parse("2024x")) === "NaN");
+assert(String(Date.parse("2024-02-14x")) === "NaN");
+assert(String(Date.parse("2024-02-14T22:13:20Zjunk")) === "NaN");
+assert(String(Date.parse("nonsense")) === "NaN");
+assert(String(Date.parse("")) === "NaN");
+
+println("Date.parse reads a bare year and month");
