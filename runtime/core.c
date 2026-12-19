@@ -980,15 +980,13 @@ static size_t format_double_len(double d, char *buf, size_t cap) {
         snprintf(buf, cap, "-Infinity");
         return strlen(buf);
     }
-    if (d == floor(d) && fabs(d) < 1e21) {
-        if (fabs(d) < 9007199254740992.0 && cap >= 32)
-            return format_small_integer(d, buf);
-        // Past 2^53 the double is not an exact integer, so "%.0f" prints the
-        // exact binary value -- 12345678901234567890 comes out
-        // "12345678901234567168" -- where the reference prints the shortest
-        // decimal that reads back as the same double, "12345678901234567000".
-        // The shortest formatter already answers that for every other value.
-    }
+    // Past 2^53 the double is not an exact integer, so "%.0f" printed the exact
+    // binary value -- 12345678901234567890 came out "12345678901234567168" --
+    // where the reference prints the shortest decimal that reads back as the
+    // same double, "12345678901234567000". The shortest formatter answers that
+    // for every value, so only the exact-integer fast path remains.
+    if (d == floor(d) && fabs(d) < 9007199254740992.0 && cap >= 32)
+        return format_small_integer(d, buf);
     return tandem_numfmt(d, buf, cap);
 }
 
