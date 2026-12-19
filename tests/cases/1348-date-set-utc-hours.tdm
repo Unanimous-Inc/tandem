@@ -1,0 +1,35 @@
+// Date#setUTCHours names the hour of the UTC time, and optionally the minute, the
+// second and the millisecond with it.
+//
+// The case runs at UTC+05:00, where the UTC date and the local date differ for
+// five hours of every day: the field this call writes must be the UTC one, and the
+// local clock must be read off the instant it produces.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 22:13:20.750Z, 03:13:20.750 local next day
+assert(d.getUTCHours() === 22 && d.getHours() === 3);
+assert(d.getUTCDate() === 14 && d.getDate() === 15, "the two dates already differ");
+
+assert(d.setUTCHours(5) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-11-14T05:13:20.750Z", "[" + d.toISOString() + "]");
+assert(d.getUTCMinutes() === 13 && d.getUTCSeconds() === 20 && d.getMilliseconds() === 750,
+       "the fields the call does not name keep their values");
+assert(d.getHours() === 10 && d.getDate() === 14,
+       "the local clock reads the instant, a whole day behind the UTC date");
+
+// The longer forms install each field they name, and out of range rolls the date.
+assert(d.setUTCHours(1, 2) === d.getTime());
+assert(d.toISOString() === "2023-11-14T01:02:20.750Z", "[" + d.toISOString() + "]");
+assert(d.setUTCHours(1, 2, 3) === d.getTime());
+assert(d.toISOString() === "2023-11-14T01:02:03.750Z", "[" + d.toISOString() + "]");
+assert(d.setUTCHours(1, 2, 3, 4) === d.getTime());
+assert(d.toISOString() === "2023-11-14T01:02:03.004Z", "[" + d.toISOString() + "]");
+assert(d.setUTCHours(24) === d.getTime());
+assert(d.toISOString() === "2023-11-15T00:02:03.004Z", "[" + d.toISOString() + "]");
+assert(d.getUTCDate() === 15 && d.getDate() === 15,
+       "the rolled hour carried the UTC date and the local one with it");
+
+// A value that is not a number makes the date invalid.
+const e = new Date(1700000000750);
+e.setUTCHours(NaN);
+assert(e.getTime() !== e.getTime(), "invalid");
+println("date setUTCHours ok");

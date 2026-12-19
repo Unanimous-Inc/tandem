@@ -3747,6 +3747,30 @@ NATIVE(date_set_utc_minutes) {
     return date_store(self, date_from_tm(&tm, true) + frac);
 }
 
+// The hour field as UTC, then optionally the minute, second and millisecond. The
+// broken-down time comes from gmtime, so a local zone that crosses a date
+// boundary cannot move the field this call names.
+NATIVE(date_set_utc_hours) {
+    (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setUTCHours", 0, 0);
+    bool has_mi = argc > 1;
+    bool has_s = argc > 2;
+    bool has_ms = argc > 3;
+    double mi_arg = has_mi ? tandem_to_number(a1, "Date.setUTCHours", 0, 0) : 0.0;
+    double s_arg = has_s ? tandem_to_number(a2, "Date.setUTCHours", 0, 0) : 0.0;
+    double ms_arg = has_ms ? tandem_to_number(a3, "Date.setUTCHours", 0, 0) : 0.0;
+    if (cur != cur || v != v || mi_arg != mi_arg || s_arg != s_arg || ms_arg != ms_arg)
+        return date_store(self, NAN);
+    double frac = has_ms ? trunc(ms_arg) : (double)date_fraction(cur);
+    double whole = cur - (double)date_fraction(cur);
+    struct tm tm = date_tm(whole, true);
+    tm.tm_hour = (int)trunc(v);
+    if (has_mi) tm.tm_min = (int)trunc(mi_arg);
+    if (has_s) tm.tm_sec = (int)trunc(s_arg);
+    return date_store(self, date_from_tm(&tm, true) + frac);
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3856,6 +3880,9 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setUTCMinutes",
                             date_native((void *)date_set_utc_minutes, 1, 3),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setUTCHours",
+                            date_native((void *)date_set_utc_hours, 1, 4),
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toGMTString",
                             date_native((void *)date_to_utc_string, 0, 0),
