@@ -1,0 +1,52 @@
+//! stdout: ^hypot scales its sides so a large distance does not overflow$
+// `Math.hypot(a, b)` is the distance sqrt(a*a + b*b), and the reference answers
+// it even where the squares themselves overflow: `Math.hypot(3e300, 4e300)` is
+// 5e300, but 9e600 and 1.6e601 are both Infinity, so summing squares answers
+// Infinity for a distance that fits comfortably in a double. Tandem summed the
+// squares, so every side above about 1e154 lost its answer.
+//
+// The same sum loses the answer at the other end: 1e-320 is a denormal, its
+// square rounds to 0, and tandem answered 0 where the reference answers
+// 1.414e-320.
+//
+// Both are fixed by taking the squares in units of the largest side, which
+// cannot overflow or underflow to nothing, and putting the scale back once at
+// the end. The pinned strings were read from node, and the answers this used to
+// give -- Infinity and 0 -- are exactly what a sum of squares produces, so they
+// distinguish the two.
+
+// The overflow side. 5e300 is a distance no sum of squares can reach.
+assert(Math.hypot(3e300, 4e300) === 5e300, "a distance of 5e300 did not survive its squares");
+assert(
+  Math.hypot(3e300, 4e300) / 1e300 === 5,
+  "the large answer was not five times its scale, so it came from somewhere else"
+);
+assert(
+  String(Math.hypot(1e308, 1e308)) === "1.4142135623730951e+308",
+  "the largest finite distance lost its last digits"
+);
+assert(
+  String(Math.hypot(1e300, 1e300, 1e300)) === "1.7320508075688774e+300",
+  "three large sides did not answer root three"
+);
+assert(
+  String(Math.hypot(1e200, 1e200)) === "1.414213562373095e+200",
+  "a distance at 1e200 changed"
+);
+
+// The underflow side: a square of a denormal is 0, so scaling is what keeps it.
+assert(
+  String(Math.hypot(1e-320, 1e-320)) === "1.414e-320",
+  "two denormal sides answered zero"
+);
+assert(String(Math.hypot(5e-324, 0)) === "5e-324", "the smallest denormal did not survive");
+
+// Nothing below this changed, and each is checked so the scaling is not bought
+// with an ordinary distance.
+assert(Math.hypot(3, 4) === 5, "the 3-4-5 triangle changed");
+assert(Math.hypot(0, 0) === 0, "no distance did not answer zero");
+assert(1 / Math.hypot(0, 0) === Infinity, "hypot of no distance answered a negative zero");
+assert(Number.isNaN(Math.hypot(NaN, 3)), "a NaN side did not poison the distance");
+assert(Number.isNaN(Math.hypot(3, NaN)), "a NaN side in the second place was ignored");
+
+println("hypot scales its sides so a large distance does not overflow");

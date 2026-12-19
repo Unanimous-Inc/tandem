@@ -4173,15 +4173,33 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             // `Math.hypot(Infinity, NaN)` is Infinity. Summing the squares loses
             // that, because `NaN * NaN` poisons the sum and `Infinity * Infinity`
             // is the only way the infinity survived.
-            double sum = 0;
-            bool infinite = false;
-            for (int i = 0; i < argc && i < 6; i++) {
+            //
+            // Squaring also overflows where the distance itself does not:
+            // `Math.hypot(3e300, 4e300)` is 5e300, but 9e600 is Infinity. The
+            // squares are taken in units of the largest side, which cannot
+            // overflow, and the scale is put back once at the end. That also
+            // keeps a distance made of denormals off zero.
+            double sides[6];
+            double largest = 0;
+            bool infinite = false, not_a_number = false;
+            int count = argc < 6 ? argc : 6;
+            for (int i = 0; i < count; i++) {
                 double d = tandem_to_number(a[i], "Math.hypot", 0, 0);
                 if (d == (double)INFINITY || d == -(double)INFINITY) infinite = true;
-                sum += d * d;
+                else if (d != d) not_a_number = true;
+                if (d < 0) d = -d;
+                sides[i] = d;
+                if (d > largest) largest = d;
             }
             if (infinite) return from_double((double)INFINITY);
-            return from_double(sqrt(sum));
+            if (not_a_number) return from_double((double)NAN);
+            if (largest == 0) return from_double(0);
+            double sum = 0;
+            for (int i = 0; i < count; i++) {
+                double scaled = sides[i] / largest;
+                sum += scaled * scaled;
+            }
+            return from_double(largest * sqrt(sum));
         }
         case M_MATH_LOG2:
             return from_double(log2(tandem_to_number(a0, "Math.log2", 0, 0)));
