@@ -1,0 +1,39 @@
+// Date#setUTCFullYear names the year in UTC, and optionally the month and the day.
+//
+// The year is the one field the reference does not shorten: a two-digit argument
+// is a two-digit year, not a century window. The case runs at UTC+05:00 so the
+// year that moves has to be the UTC one, and pins the month roll that follows
+// from a day the target month cannot hold.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 14 Nov 2023 22:13:20.750Z, 15 Nov 03:13 local
+assert(d.getUTCFullYear() === 2023);
+
+assert(d.setUTCFullYear(99) === d.getTime(), "the answer is the new time");
+// The year is read from the field rather than from the ISO string: toISOString
+// pads a year below 1000 to four digits in the reference and does not here, which
+// is its own unit and not this one.
+assert(d.getUTCFullYear() === 99, "[" + d.getUTCFullYear() + "]");
+assert(d.getUTCMonth() === 10 && d.getUTCDate() === 14 && d.getUTCHours() === 22,
+       "month, day and time of day are carried across");
+assert(d.getUTCMinutes() === 13 && d.getMilliseconds() === 750, "and the fraction");
+
+const a = new Date(1700000000750);
+a.setUTCFullYear(2024, 1);
+assert(a.toISOString() === "2024-02-14T22:13:20.750Z", "[" + a.toISOString() + "]");
+a.setUTCFullYear(2024, 1, 29);
+assert(a.toISOString() === "2024-02-29T22:13:20.750Z", "[" + a.toISOString() + "]");
+
+// A day the target month cannot hold rolls the month, and Feb 29 into a common
+// year lands on 1 March rather than clamping to the 28th.
+const b = new Date(Date.UTC(2024, 0, 31));
+b.setUTCFullYear(2023, 1);
+assert(b.toISOString() === "2023-03-03T00:00:00.000Z", "[" + b.toISOString() + "]");
+const c = new Date(Date.UTC(2020, 1, 29));
+c.setUTCFullYear(2021);
+assert(c.toISOString() === "2021-03-01T00:00:00.000Z", "[" + c.toISOString() + "]");
+
+// A value that is not a number makes the date invalid.
+const e = new Date(1700000000750);
+e.setUTCFullYear(NaN);
+assert(e.getTime() !== e.getTime(), "invalid");
+println("date setUTCFullYear ok");
