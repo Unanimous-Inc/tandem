@@ -2,5 +2,11 @@
 // The intrinsic is only for an argument the checker has already proved is a
 // number. An `any` keeps the runtime call, because that call is what refuses a
 // string: answering NaN here would turn a type error into a wrong answer.
-const text: any = "4";
+//
+// The binding is a `let` rather than a `const`: a const bound to a string
+// literal is folded to that literal, the checker then sees the string, and the
+// call is refused at compile time instead -- which is what the negative suite's
+// 957 pins. A `let` holds a value the checker cannot see, so the runtime stays
+// the place the string is refused, and this case keeps proving that.
+let text: any = "4";
 println(Math.sqrt(text));
