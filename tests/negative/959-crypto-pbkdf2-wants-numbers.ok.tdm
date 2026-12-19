@@ -1,0 +1,5 @@
+//! stdout: ^pbkdf2 of 32 bytes$
+// The same call with the conversion written out: one iteration, 32 bytes.
+const derived = crypto.pbkdf2("sha256", "password", "salt", Number("1"), Number("32"));
+assert(derived.length === 64, "32 bytes of key is 64 hex characters");
+println("pbkdf2 of 32 bytes");

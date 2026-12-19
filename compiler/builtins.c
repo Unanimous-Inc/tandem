@@ -1189,6 +1189,20 @@ static const MethodArity METHOD_ARITIES[] = {
     // its argv form. The sixteen positions below are the ones the checker can
     // type here; every argument past them is still refused by the runtime, which
     // is where all of them were refused before this table existed.
+    // ---- the calls that panicked instead of refusing ----
+    //
+    // Each of these reads a number out of a slot with `tandem_to_number` and
+    // always panicked when it found something else, so the mistake could only
+    // be found by running the program. They are stated here instead, and a
+    // caller who meant a converted value is told so with `Number(x)`. A '?'
+    // position is one no letter describes -- a buffer, or a string that is
+    // already converted below the dispatch -- and the check passes it.
+    {M_MEM_WRITE, 3, INT_MAX, "?nn"},
+    {M_MEM_WRITE_STRING, 3, INT_MAX, "?ns"},
+    {M_MEM_READ_STRING, 3, INT_MAX, "?nn"},
+    {M_CRYPTO_PBKDF2, 5, INT_MAX, "sssnn"},
+    {M_UNICODE_TRUNCATE, 2, INT_MAX, "sn"},
+
     {M_MATH_MAX, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},
     {M_MATH_MIN, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},
     {M_MATH_HYPOT, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},

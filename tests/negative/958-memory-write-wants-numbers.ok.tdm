@@ -1,0 +1,5 @@
+//! stdout: ^byte zero is 65$
+// The offset written the way the refused call is told to write it.
+const buf = memory.alloc(16);
+memory.write(buf, Number("0"), 65);
+println("byte zero is " + String(memory.read(buf, Number("0"))));

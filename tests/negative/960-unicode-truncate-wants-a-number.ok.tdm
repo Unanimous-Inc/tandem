@@ -1,0 +1,5 @@
+//! stdout: ^three columns of hello is hel$
+// The same call with the conversion written out.
+const cut = unicode.truncate("hello", Number("3"));
+assert(cut === "hel", "three columns of hello is hel");
+println("three columns of hello is " + cut);

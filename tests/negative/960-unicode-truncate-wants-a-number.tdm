@@ -1,0 +1,10 @@
+//! expect: argument 2 of 'truncate' expects a number but got string; write Number\(x\) to convert it
+//! names: argument 2 of 'truncate' expects a number but got string
+//! line: 10
+//
+// `unicode.truncate(text, columns)` converts the column count with
+// `tandem_to_number`, so a string there panicked when the call ran. A caller who
+// passed a column count read from a config file found out at run time.
+//
+// The `.ok` beside this file writes the conversion the message names.
+unicode.truncate("hello", "3");
