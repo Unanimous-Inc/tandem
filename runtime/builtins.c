@@ -4111,6 +4111,34 @@ NATIVE(date_to_time_string) {
     return tandem_str_new(buf, strlen(buf));
 }
 
+// The reference's toString: the date and the time of day, both read from the
+// local calendar, joined by one space. Answering the ISO form here wrote UTC
+// text where the reference writes local text, and this is what a program gets
+// when it prints a Date or concatenates one into a string.
+NATIVE(date_to_string) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    if (ms != ms) return tandem_str_new("Invalid Date", 12);
+    struct tm tm = date_tm(ms, false);
+    time_t sec = (time_t)date_floor_sec(ms);
+    struct tm local;
+    memset(&local, 0, sizeof local);
+    localtime_r(&sec, &local);
+    char zone_buf[32];
+    zone_buf[0] = 0;
+    strftime(zone_buf, sizeof zone_buf, "%Z", &local);
+    const char *zone = zone_buf[0] ? zone_buf : "UTC";
+    long off_min = (long)((double)(timegm(&local) - sec) / 60.0);
+    long hh = labs(off_min) / 60;
+    long mm = labs(off_min) % 60;
+    char buf[96];
+    snprintf(buf, sizeof buf, "%s %s %02d %04d %02d:%02d:%02d GMT%c%02ld%02ld (%s)",
+             DATE_DAY_NAMES[tm.tm_wday % 7], DATE_MONTH_NAMES[tm.tm_mon % 12],
+             tm.tm_mday, tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec,
+             off_min < 0 ? '-' : '+', hh, mm, zone);
+    return tandem_str_new(buf, strlen(buf));
+}
+
 NATIVE(date_duration) {
     (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return date_duration_text(tandem_to_number(a0, "Date.duration", 0, 0));
@@ -4240,7 +4268,8 @@ void tandem_date_init(void) {
     tandem_class_add_method(tandem_Date_class, "toISOString",
                             date_native((void *)date_to_iso, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toString",
-                            date_native((void *)date_to_iso, 0, 0), METHOD_INSTANCE);
+                            date_native((void *)date_to_string, 0, 0),
+                            METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "format",
                             date_native((void *)date_format, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "formatUtc",
