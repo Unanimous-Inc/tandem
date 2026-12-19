@@ -3660,6 +3660,24 @@ NATIVE(date_set_hours) {
     return date_store(self, date_from_tm(&tm, false) + frac);
 }
 
+// The month of the local date, then optionally the day with it. Month 12 is
+// January of the next year, -1 is December of the previous one, and a day the
+// target month does not have rolls into the month after -- which is why the day
+// is applied in the same breath rather than afterwards.
+NATIVE(date_set_month) {
+    (void)a2; (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setMonth", 0, 0);
+    double day_arg = argc > 1 ? tandem_to_number(a1, "Date.setMonth", 0, 0) : 0.0;
+    if (cur != cur || v != v || day_arg != day_arg) return date_store(self, NAN);
+    double frac = (double)date_fraction(cur);
+    double whole = cur - frac;
+    struct tm tm = date_tm(whole, false);
+    tm.tm_mon = (int)trunc(v);
+    if (argc > 1) tm.tm_mday = (int)trunc(day_arg);
+    return date_store(self, date_from_tm(&tm, false) + frac);
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3762,6 +3780,8 @@ void tandem_date_init(void) {
                             date_native((void *)date_set_seconds, 1, 2), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setHours",
                             date_native((void *)date_set_hours, 1, 4), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setMonth",
+                            date_native((void *)date_set_month, 1, 2), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toGMTString",
                             date_native((void *)date_to_utc_string, 0, 0),
                             METHOD_INSTANCE);
