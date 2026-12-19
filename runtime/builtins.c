@@ -4878,15 +4878,26 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_FROM: {
             // An iterable contributes the units for-of walks (a string gives
-            // its code points); anything else is read as an array-like
-            // through its length and indices.
+            // its code points, a Set its members, a Map its entries); anything
+            // else is read as an array-like through its length and indices.
+            // The optional second argument maps every element of either form,
+            // which is what the reference does with it.
             Value out = tandem_array_new(8);
-            if (is_arr(a0) || is_str(a0) || is_coro(a0)) {
+            bool mapped = argc >= 2 && json_callable(a1);
+            if (is_arr(a0) || is_str(a0) || is_coro(a0) ||
+                tandem_map_iter_source(a0) != V_UNDEF) {
                 Value iter = tandem_iter_begin(a0, 0, 0);
+                uint32_t index = 0;
                 for (;;) {
                     Value item = tandem_iter_step(iter);
                     if (tandem_iter_done(iter)) break;
+                    if (mapped) {
+                        Value args[2] = {item, from_double((double)index)};
+                        item = tandem_call(a1, 2, args, 0, 0);
+                        if (tandem_exception_flag) return V_UNDEF;
+                    }
                     tandem_array_push(out, item);
+                    index++;
                 }
                 return out;
             }
@@ -4897,7 +4908,13 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             for (uint32_t i = 0; i < len; i++) {
                 char key[16];
                 snprintf(key, sizeof key, "%u", i);
-                tandem_array_push(out, tandem_member_get(a0, key, 0, 0));
+                Value item = tandem_member_get(a0, key, 0, 0);
+                if (mapped) {
+                    Value args[2] = {item, from_double((double)i)};
+                    item = tandem_call(a1, 2, args, 0, 0);
+                    if (tandem_exception_flag) return V_UNDEF;
+                }
+                tandem_array_push(out, item);
             }
             return out;
         }

@@ -1,0 +1,42 @@
+// Array.from takes an iterable and a mapper.
+//
+// Two halves of the reference call were missing. A Set or a Map is iterable --
+// `for (const x of new Set([1]))` already walked one -- but `Array.from` read
+// anything that was not an array, a string or a coroutine as an array-like
+// through its `length`, so `Array.from(new Set([3, 1, 2]))` failed with
+// "class 'Set' has no property 'length'". And the second argument, the mapper,
+// was ignored: `Array.from([1, 2, 3], x => x * 2)` answered `1,2,3` here and
+// `2,4,6` in the reference. Both measured on the tree before this change.
+const set = new Set([3, 1, 3, 2]);
+assert(set.size === 3, "[" + String(set.size) + "]");
+assert(Array.from(set).join(",") === "3,1,2", "[" + Array.from(set).join(",") + "]");
+assert(Array.from(set).length === 3);
+
+// A Map contributes its entries, which are the [key, value] arrays for-of
+// hands out.
+const map = new Map();
+map.set("a", 1);
+map.set("b", 2);
+assert(JSON.stringify(Array.from(map)) === "[[\"a\",1],[\"b\",2]]",
+       "[" + JSON.stringify(Array.from(map)) + "]");
+
+// The mapper takes the element and its index, and applies to an iterable.
+assert(Array.from([1, 2, 3], (x, i) => x * 2 + i).join(",") === "2,5,8",
+       "[" + Array.from([1, 2, 3], (x, i) => x * 2 + i).join(",") + "]");
+assert(Array.from(set, x => x * 10).join(",") === "30,10,20",
+       "[" + Array.from(set, x => x * 10).join(",") + "]");
+
+// The array-like form keeps working, and the mapper applies to it too.
+const alike = { length: 2, 0: "a", 1: "b" };
+assert(Array.from(alike).join(",") === "a,b");
+assert(Array.from(alike, x => x.toUpperCase()).join(",") === "A,B",
+       "[" + Array.from(alike, x => x.toUpperCase()).join(",") + "]");
+
+// The controls: a string still gives its code points, and for-of still walks a
+// Set, so this change did not move the paths that already worked.
+assert(Array.from("abc").join(",") === "a,b,c");
+const walked = [];
+for (const v of set) { walked.push(v); }
+assert(walked.join(",") === "3,1,2", "[" + walked.join(",") + "]");
+
+println("Array.from takes an iterable and a mapper");
