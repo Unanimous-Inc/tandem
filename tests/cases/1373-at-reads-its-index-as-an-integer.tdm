@@ -1,0 +1,31 @@
+// at reads its index as an integer.
+//
+// `String#at` takes a number the way every index in the reference does:
+// ToIntegerOrInfinity first, so NaN is zero and a fraction truncates toward zero.
+// `"abc".at(1.9)` is "b" and `"abc".at(-0.5)` is "a", because a fraction that
+// truncates to zero is the first character and not a position before it. This
+// runtime passed the unrounded number to the code-point read, which answered
+// undefined. Measured on the tree before this change: `"abc".at(1.9)` was
+// undefined where the reference answers "b".
+//
+// `Array#at` is the same rule in the other spelling and is taken as its own unit:
+// it truncates after adding the length, so a negative fraction lands one place to
+// the left of where the reference puts it.
+
+const chars = "abc";
+assert(chars.at(1) === "b", "[" + String(chars.at(1)) + "]");
+assert(chars.at(1.9) === "b", "[" + String(chars.at(1.9)) + "]");
+assert(chars.at(-1) === "c");
+assert(chars.at(-1.9) === "c");
+assert(chars.at(-0.5) === "a", "[" + String(chars.at(-0.5)) + "]");
+assert(chars.at(0.4) === "a");
+assert(chars.at(NaN) === "a", "[" + String(chars.at(NaN)) + "]");
+
+// Out of range is undefined in both directions.
+assert(chars.at(5) === undefined);
+assert(chars.at(-5) === undefined);
+
+// The index counts code points here, as the string surface does.
+assert("😀a".at(1.9) === "a");
+
+println("at reads its index as an integer");

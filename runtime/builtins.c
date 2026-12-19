@@ -1313,7 +1313,11 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             return out;
         }
         case M_STR_AT: {
-            double i = arg_number(a0, 0);
+            // An index is read as an integer here too: NaN is zero and a fraction
+            // truncates toward zero, so `at(1.9)` is the second character and
+            // `at(-0.5)` is the first. The unrounded number answered undefined.
+            double d = arg_number(a0, 0);
+            double i = (d != d) ? 0 : trunc(d);
             double cplen = cp_length(s);
             if (i < 0) i += cplen;
             if (i < 0 || i >= cplen) return V_UNDEF;
