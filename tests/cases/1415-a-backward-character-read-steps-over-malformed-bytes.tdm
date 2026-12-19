@@ -1,0 +1,69 @@
+//! stdout: ^a backward character read steps over malformed bytes$
+// A wide string is subscripted from whichever end is nearer, so a read past the
+// halfway point walks backwards, and that step has to be the exact inverse of the
+// forward one -- which treats an invalid byte as a code point of its own rather
+// than guessing a length from the lead byte. These are the reads that decide
+// whether a cheaper backward step is safe: a lone continuation byte, a truncated
+// lead at the end of the string, a five-byte lead, a lead whose continuation is
+// wrong, and a valid two-, three- and four-byte character reached from the middle
+// of a read. Every answer below is the same before and after the step stopped
+// re-decoding from four candidate starts: measured by running this program against
+// both runtimes, 56 lines identical.
+const lone = "é\x80é";
+assert(lone.byteLength() === 5, "the byte length of a malformed string changed");
+assert(lone[1].byteLength() === 1, "the lone continuation byte read as a sequence");
+assert(lone[1].charCodeAt(0) === 128, "the lone continuation byte is not the byte");
+assert(lone[2] === "é", "the character after a malformed byte is not where it was");
+
+const truncated = "éAé\xc3";
+assert(truncated[2] === "é", "the character before a truncated lead moved");
+assert(truncated[3].byteLength() === 1, "the truncated lead read as a sequence");
+assert(truncated[3].charCodeAt(0) === 195, "the truncated lead is not the byte");
+
+const five = "éA\xf8C";
+assert(five[2].byteLength() === 1, "a five-byte lead started a sequence");
+assert(five[2].charCodeAt(0) === 248, "the five-byte lead is not the byte");
+assert(five[3] === "C", "the byte after a five-byte lead is not where it was");
+
+const badContinuation = "é\xe0\x41\x42";
+assert(
+  badContinuation[1].charCodeAt(0) === 224,
+  "the lead with a wrong continuation is not the byte"
+);
+assert(badContinuation[2] === "A", "a wrong continuation moved the next character");
+assert(badContinuation[3] === "B", "the byte after a wrong continuation moved");
+
+const two = "éAé";
+assert(two[2] === "é", "a two-byte character read backwards is not itself");
+const three = "日A本";
+assert(three[1] === "A", "a three-byte character read backwards moved its neighbour");
+assert(three[2] === "本", "a three-byte character read backwards is not itself");
+const four = "\xf0\x9f\x98\x80A\xf0\x9f\x98\x80";
+assert(four[1] === "A", "the character between two four-byte characters moved");
+assert(four[2].byteLength() === 4, "a four-byte character read backwards lost bytes");
+assert(four[2].charCodeAt(0) === 128512, "a four-byte character read backwards is not itself");
+
+const stray = "é\xc2\x80\x80\x41";
+assert(stray[1].byteLength() === 2, "a valid two-byte character before a stray byte changed");
+assert(stray[2].charCodeAt(0) === 128, "a stray continuation after a sequence is not the byte");
+assert(stray[3] === "A", "the byte after a stray continuation is not where it was");
+
+// The shape that decides the rewrite: a continuation byte at the end that belongs
+// to no sequence. A step that only skips continuation bytes lands on the lead of
+// the valid sequence before it and answers two bytes; the step has to confirm that
+// the sequence it found ends at the position it was asked about, and answer the
+// stray byte on its own. Built by concatenation so its code-point count is the
+// runtime's, one code point per invalid byte.
+let trailingStray = "AB" + "\xc2\x80\x80";
+assert(trailingStray.byteLength() === 5, "the concatenated length changed");
+assert(trailingStray.length === 4, "an invalid byte is a code point of its own");
+assert(
+  trailingStray[3].byteLength() === 1,
+  "a trailing continuation byte stepped back into the sequence before it"
+);
+assert(
+  trailingStray[3].charCodeAt(0) === 128,
+  "a trailing continuation byte is not the byte"
+);
+
+println("a backward character read steps over malformed bytes");
