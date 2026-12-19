@@ -10,14 +10,18 @@
 // is exact on purpose: a doubling shows up here as exactly twice them, and a
 // root added on purpose has to be written down here rather than nudged.
 //
-// The sixteen are ten the runtime registers and six the module does. The ten
-// are the two character tables (ASCII and Latin-1), the builtin class cache,
-// the typeof cache, the pending exception, `argv`, and the Map, Set, Error and
-// Date classes. The six are the i64 globals this module defines -- its own
-// global slot, its inline-cache entries and the exception state the compiler
-// emits -- which register themselves one call each. `rootScans` is not a count
+// The thirty-seven are seventeen the runtime registers and twenty the module
+// does. The seventeen are the two character tables (ASCII and Latin-1), the
+// builtin class cache, the typeof cache, the pending exception, `argv`, and the
+// eleven class objects: Map, Set, Error, the seven named error classes and Date.
+// The twenty are the i64 globals this module defines -- its own global slot, its
+// inline-cache entries and the exception state the compiler emits -- which
+// register themselves one call each, plus two for each of the seven error
+// classes the compiler now declares, which are module globals like any other
+// class. Measured rather than reasoned: with the runtime's seven taken out the
+// count is thirty, so those fourteen are the classes. `rootScans` is not a count
 // of this program's, so it is the one that says plainly "start-up ran once".
 const stats = memory.stats();
 assert(stats.rootScans === 1, "start-up registered " + stats.rootScans + " root scans, not 1");
-assert(stats.roots === 16, "start-up registered " + stats.roots + " root ranges, not 16");
+assert(stats.roots === 37, "start-up registered " + stats.roots + " root ranges, not 37");
 println("startup registers its roots once");
