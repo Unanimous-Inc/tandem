@@ -332,6 +332,41 @@ Value tandem_b_assert(Value self, int argc, Value a0, Value a1, Value a2,
     return V_TRUE;
 }
 
+// The whitespace the reference skips is its own set, not C's: the no-break
+// space, the byte-order mark and the two line separators are in it, and those are
+// exactly what a number copied out of a document or a file saved with a BOM
+// carries. `String#trim` already used the right set; the number readers used
+// `isspace`, which is ASCII-only, so `Number("\uFEFF42")` was NaN.
+static bool js_space_cp(uint32_t cp) {
+    return cp == 0x09 || cp == 0x0A || cp == 0x0B || cp == 0x0C || cp == 0x0D ||
+           cp == 0x20 || cp == 0xA0 || cp == 0x1680 ||
+           (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 ||
+           cp == 0x202F || cp == 0x205F || cp == 0x3000 || cp == 0xFEFF;
+}
+
+// The first byte that is not one of those code points: for a terminated copy,
+// and for a string that carries its own length.
+static const char *js_space_skip(const char *p) {
+    size_t len = strlen(p), i = 0;
+    while (i < len) {
+        size_t at = i;
+        uint32_t cp = tandem_utf8_next(p, len, &at);
+        if (!js_space_cp(cp)) break;
+        i = at;
+    }
+    return p + i;
+}
+
+static size_t js_space_skip_at(const char *data, size_t len, size_t i) {
+    while (i < len) {
+        size_t at = i;
+        uint32_t cp = tandem_utf8_next(data, len, &at);
+        if (!js_space_cp(cp)) break;
+        i = at;
+    }
+    return i;
+}
+
 Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5) {
     if (is_num(a0)) return a0;
@@ -348,8 +383,7 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
             // The empty string and a string of nothing but whitespace are
             // zero, not NaN: `Number("")` is 0 in ECMAScript, and an empty
             // form field is the case a program meets.
-            const char *p = buf;
-            while (*p && isspace((unsigned char)*p)) p++;
+            const char *p = js_space_skip(buf);
             if (*p == 0) {
                 free(buf);
                 return from_double(0);
@@ -362,7 +396,7 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                 char *end = NULL;
                 double d = (double)strtoull(p + 2, &end, base);
                 bool empty = end == p + 2;
-                while (end && isspace((unsigned char)*end)) end++;
+                if (end) end = (char *)js_space_skip(end);
                 bool ok = !empty && end && *end == 0;
                 free(buf);
                 return from_double(ok ? d : NAN);
@@ -377,8 +411,7 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
             bool negative = *body == '-';
             if (*body == '+' || *body == '-') body++;
             if (strncmp(body, "Infinity", 8) == 0) {
-                const char *rest = body + 8;
-                while (*rest && isspace((unsigned char)*rest)) rest++;
+                const char *rest = js_space_skip(body + 8);
                 bool ok = *rest == 0;
                 free(buf);
                 if (!ok) return from_double(NAN);
@@ -393,10 +426,13 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                 free(buf);
                 return from_double(NAN);
             }
+            // The digits start where the whitespace ended, so the library reads
+            // from there: a byte-order mark or a no-break space in front of the
+            // number is skipped by the reference and not by strtod.
             char *end = NULL;
-            double d = strtod(buf, &end);
-            while (end && isspace((unsigned char)*end)) end++;
-            bool ok = end && end != buf && *end == 0;
+            double d = strtod((char *)p, &end);
+            if (end) end = (char *)js_space_skip(end);
+            bool ok = end && end != p && *end == 0;
             free(buf);
             return from_double(ok ? d : NAN);
         }
@@ -437,8 +473,7 @@ Value tandem_b_parseint(Value self, int argc, Value a0, Value a1, Value a2,
         radix = (int)r;
     }
     if (radix != 0 && (radix < 2 || radix > 36)) return from_double(NAN);
-    size_t i = 0;
-    while (i < s->len && isspace((unsigned char)s->data[i])) i++;
+    size_t i = js_space_skip_at(s->data, s->len, 0);
     bool neg = false;
     if (i < s->len && (s->data[i] == '+' || s->data[i] == '-')) {
         neg = s->data[i] == '-';
@@ -472,8 +507,7 @@ Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
     (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     Value text = tandem_str_from_value(a0);
     Str *s = as_str(text);
-    size_t i = 0;
-    while (i < s->len && isspace((unsigned char)s->data[i])) i++;
+    size_t i = js_space_skip_at(s->data, s->len, 0);
     size_t start = i;
     if (i < s->len && (s->data[i] == '+' || s->data[i] == '-')) i++;
     // `Infinity` is the one word this reader takes, and it is case-sensitive:
