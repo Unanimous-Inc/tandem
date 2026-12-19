@@ -1,0 +1,40 @@
+//! stdout: ^a literal length is the code points it holds$
+// A literal's code-point count is compiled into its header and is also folded
+// into `.length`, and the two used to be worked out by different rules: the
+// header decoded sequences, while the fold counted every byte that is not a
+// continuation byte. Those agree for valid UTF-8 and disagree the moment a byte
+// is invalid, because an invalid byte is a code point of its own -- so
+// `"é\x80é".length` answered 2 for a string that says 3, and a loop bounded by it
+// stopped a character early.
+const mixed = "é\x80é";
+assert(mixed.byteLength() === 5, "the literal's byte length changed");
+assert(mixed.length === 3, "a literal length dropped an invalid byte");
+assert(mixed[2] === "é", "the last character of the literal is not where it was");
+
+let seen = 0;
+for (let i = 0; i < mixed.length; i++) {
+  if (mixed[i] !== undefined) seen = seen + 1;
+}
+assert(seen === 3, "a loop bounded by the literal length skipped a character");
+
+const asciiAndInvalid = "A\x80B";
+assert(asciiAndInvalid.length === 3, "a one-byte invalid character dropped from the length");
+assert(asciiAndInvalid[1].charCodeAt(0) === 128, "the invalid byte is not the byte");
+
+const twoInvalid = "\x80\x80";
+assert(twoInvalid.length === 2, "two invalid bytes are two code points");
+const truncated = "ABé\xc3";
+assert(truncated.length === 4, "a truncated lead at the end is a code point");
+
+// Valid strings keep the counts they had, wide and ASCII alike.
+assert("éé".length === 2, "a two-byte literal changed");
+assert("日本語".length === 3, "a three-byte literal changed");
+assert("abcd".length === 4, "an ASCII literal changed");
+
+// And the runtime's own count, which the fold has to agree with.
+const holder = ["é\x80é", "A\x80B", "\x80"];
+assert(holder[0].length === mixed.length, "the literal and the runtime count disagree");
+assert(holder[1].length === asciiAndInvalid.length, "the runtime count disagrees with the literal");
+assert(holder[2].length === 1, "the runtime count of a single invalid byte changed");
+
+println("a literal length is the code points it holds");

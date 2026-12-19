@@ -5237,6 +5237,32 @@ static bool math_constant_value(const char *name, double *out) {
     return false;
 }
 
+// The code-point count of a literal's bytes, by the rule the runtime walks by:
+// a valid sequence is one code point, and a byte that does not start one -- a
+// stray continuation byte, an over-long lead, a truncated sequence -- is a code
+// point of its own. Two places need this number and they disagreed once: the
+// literal's header and the constant folded into `.length` counted continuation
+// bytes away instead of decoding, so `"é\x80é".length` answered 2 while the
+// string itself answers 3 and the loop over it stopped a character early.
+static uint32_t str_const_cp_len(const char *text, size_t len) {
+    uint32_t cplen = 0;
+    for (size_t i = 0; i < len;) {
+        unsigned char c = (unsigned char)text[i];
+        size_t n = 1;
+        if (c >= 0xC2 && c <= 0xDF) n = 2;
+        else if (c >= 0xE0 && c <= 0xEF) n = 3;
+        else if (c >= 0xF0 && c <= 0xF4) n = 4;
+        if (i + n > len) n = 1;
+        bool ok = true;
+        for (size_t k = 1; k < n; k++) {
+            if (((unsigned char)text[i + k] & 0xC0) != 0x80) ok = false;
+        }
+        i += ok ? n : 1;
+        cplen++;
+    }
+    return cplen;
+}
+
 static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
     if (e->as.member.memberKind == MK_HOST_PROP) {
         Node *obj = e->as.member.object;
@@ -5263,9 +5289,7 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
         e->as.member.object && e->as.member.object->kind == N_STR) {
         const char *lit = e->as.member.object->as.str.value;
         size_t n = e->as.member.object->as.str.len;
-        double cps = 0;
-        for (size_t i = 0; i < n; i++)
-            if (((unsigned char)lit[i] & 0xC0) != 0x80) cps++;
+        double cps = (double)str_const_cp_len(lit, n);
         Val v = {double_lit(cps), REP_DOUBLE};
         return v;
     }
@@ -6885,23 +6909,7 @@ static void build_module(IRGen *g, Analyzed *a) {
             if (c & 0x80) ascii = false;
             else cplen++;
         }
-        if (!ascii) {
-            cplen = 0;
-            for (size_t i = 0; i < s->len;) {
-                unsigned char c = (unsigned char)s->text[i];
-                size_t n = 1;
-                if (c >= 0xC2 && c <= 0xDF) n = 2;
-                else if (c >= 0xE0 && c <= 0xEF) n = 3;
-                else if (c >= 0xF0 && c <= 0xF4) n = 4;
-                if (i + n > s->len) n = 1;
-                bool ok = true;
-                for (size_t k = 1; k < n; k++) {
-                    if (((unsigned char)s->text[i + k] & 0xC0) != 0x80) ok = false;
-                }
-                i += ok ? n : 1;
-                cplen++;
-            }
-        }
+        if (!ascii) cplen = str_const_cp_len(s->text, s->len);
         size_t size = (STR_HEADER_BYTES + s->len + 1 + 7) & ~(size_t)7;
         Buf body;
         buf_init(&body);
