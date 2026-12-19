@@ -1,4 +1,4 @@
-//! expect: argument 2 of 'max' expects a number but got string; write Number(x) to convert it
+//! expect: argument 2 of 'max' expects a number but got string; write Number\(x\) to convert it
 //! names: argument 2 of 'max' expects a number but got string
 //! line: 15
 //
