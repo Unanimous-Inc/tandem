@@ -278,6 +278,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"setUTCMinutes", PRIM_NUMBER, false, {MS, 3, 1, false}},
         {"setUTCHours", PRIM_NUMBER, false, {MS, 4, 1, false}},
         {"setUTCDate", PRIM_NUMBER, false, {MS, 1, 1, false}},
+        {"setUTCMonth", PRIM_NUMBER, false, {MS, 2, 1, false}},
         {"setFullYear", PRIM_NUMBER, false, {MS, 3, 1, false}},
         {"setMonth", PRIM_NUMBER, false, {MS, 2, 1, false}},
         {"setHours", PRIM_NUMBER, false, {MS, 4, 1, false}},

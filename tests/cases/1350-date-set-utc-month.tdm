@@ -1,0 +1,35 @@
+// Date#setUTCMonth names the month of the UTC time, and optionally the day.
+//
+// At UTC+05:00 the local month can differ from the UTC month, so the field that
+// must move is the UTC one; a month outside 0-11 rolls the year instead of
+// clamping, and a day the month cannot hold rolls it too.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000750); // 14 Nov 2023 22:13:20.750Z, 15 Nov 03:13 local
+assert(d.getUTCMonth() === 10 && d.getUTCDate() === 14);
+
+assert(d.setUTCMonth(12) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2024-01-14T22:13:20.750Z", "[" + d.toISOString() + "]");
+assert(d.getUTCDate() === 14 && d.getUTCHours() === 22,
+       "the day and the time of day are carried across the year roll");
+assert(d.getMilliseconds() === 750 && d.getMonth() === 0 && d.getDate() === 15,
+       "the local clock reads the instant, a month and a day later");
+
+// Offsetting again from the year the first call produced, not from the original.
+assert(d.setUTCMonth(-1) === d.getTime());
+assert(d.toISOString() === "2023-12-14T22:13:20.750Z", "[" + d.toISOString() + "]");
+
+// The second argument installs a day, and a day the month cannot hold rolls the
+// month instead of clamping.
+const e = new Date(1706659200000); // 31 Jan 2024 00:00:00.000Z, 05:00 local
+assert(e.getUTCDate() === 31);
+assert(e.setUTCMonth(1) === e.getTime());
+assert(e.toISOString() === "2024-03-02T00:00:00.000Z", "[" + e.toISOString() + "]");
+const f = new Date(1706659200000);
+assert(f.setUTCMonth(1, 29) === f.getTime());
+assert(f.toISOString() === "2024-02-29T00:00:00.000Z", "[" + f.toISOString() + "]");
+
+// A value that is not a number makes the date invalid.
+const g = new Date(1700000000750);
+g.setUTCMonth(NaN);
+assert(g.getTime() !== g.getTime(), "invalid");
+println("date setUTCMonth ok");
