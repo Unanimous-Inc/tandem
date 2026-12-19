@@ -971,6 +971,13 @@ Value tandem_params_new(const char *text);
 // does it read as. `instanceof Error` is the ordinary class walk and does not
 // come through here.
 extern Value tandem_Error_class;
+extern Value tandem_TypeError_class;
+extern Value tandem_RangeError_class;
+extern Value tandem_SyntaxError_class;
+extern Value tandem_ReferenceError_class;
+extern Value tandem_EvalError_class;
+extern Value tandem_URIError_class;
+extern Value tandem_AggregateError_class;
 void tandem_errors_init(void);
 
 // The built-in `Date` class: one slot of milliseconds since the epoch, a

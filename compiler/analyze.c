@@ -297,8 +297,30 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         "Date", "tandem_Date_class", DATE_FIELDS, 1, {DATE_CTOR, 1, 0, true},
         DATE_METHODS, (int)(sizeof DATE_METHODS / sizeof DATE_METHODS[0])};
 
-    declare_native_class(R, root, &ERROR);
+    ClassDecl *error = declare_native_class(R, root, &ERROR);
     declare_native_class(R, root, &DATE);
+
+    // The seven classes a program catches by name are subclasses of Error, so
+    // `instanceof` walks to it and every field and method is the error's own.
+    static const struct {
+        const char *name;
+        const char *global;
+    } NAMED_ERRORS[] = {
+        {"TypeError", "tandem_TypeError_class"},
+        {"RangeError", "tandem_RangeError_class"},
+        {"SyntaxError", "tandem_SyntaxError_class"},
+        {"ReferenceError", "tandem_ReferenceError_class"},
+        {"EvalError", "tandem_EvalError_class"},
+        {"URIError", "tandem_URIError_class"},
+        {"AggregateError", "tandem_AggregateError_class"},
+    };
+    for (size_t i = 0; i < sizeof NAMED_ERRORS / sizeof NAMED_ERRORS[0]; i++) {
+        NativeClassSpec spec = {"", "", NULL, 0, {ERROR_CTOR, 1, 0, false}, NULL, 0};
+        spec.name = NAMED_ERRORS[i].name;
+        spec.global = NAMED_ERRORS[i].global;
+        ClassDecl *cls = declare_native_class(R, root, &spec);
+        cls->parent = error;
+    }
 }
 
 static void declare_builtins(Resolver *R, Scope *root) {

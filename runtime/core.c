@@ -3945,6 +3945,13 @@ void tandem_init(void) {
     tandem_gc_add_root(&tandem_Map_class);
     tandem_gc_add_root(&tandem_Set_class);
     tandem_gc_add_root(&tandem_Error_class);
+    tandem_gc_add_root(&tandem_TypeError_class);
+    tandem_gc_add_root(&tandem_RangeError_class);
+    tandem_gc_add_root(&tandem_SyntaxError_class);
+    tandem_gc_add_root(&tandem_ReferenceError_class);
+    tandem_gc_add_root(&tandem_EvalError_class);
+    tandem_gc_add_root(&tandem_URIError_class);
+    tandem_gc_add_root(&tandem_AggregateError_class);
     tandem_gc_add_root(&tandem_Date_class);
 }
 

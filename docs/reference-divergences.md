@@ -169,8 +169,22 @@ as the whole list:
 
 - String positions and lengths count **code points**, so `"😀a".indexOf("a")`
   is `1` where the reference answers `2`. See `docs/string-semantics.md`.
-- An error's *name* lives in its message: `RangeError: ...` is the message, and
-  `e.name` is `"Error"` for every runtime-thrown error. Case 1027 records it.
+- An error the *runtime raises* carries its name at the front of the **message**:
+  `(5).toString(99)` throws an error whose `message` is
+  `"RangeError: toString() radix argument must be between 2 and 36"` and whose
+  `e.name` is `"Error"`, so it reads `"Error: RangeError: ..."`. Case 1027 records
+  it. The seven named classes (`TypeError`, `RangeError`, `SyntaxError`,
+  `ReferenceError`, `EvalError`, `URIError`, `AggregateError`) are constructible by
+  a program and are subclasses of `Error`, so `e instanceof TypeError` works; an
+  error a program constructs carries its own class in `e.name` and reads
+  `"TypeError: x"`, the way the reference reads. Making the runtime's own throws go
+  through those classes, so the two read identically, is a follow-up change rather
+  than a decision.
+- **Bounds-checked indexing is deliberate.** `arr[5]` on a three-element array
+  throws `Range error: array index 5 is out of bounds` where the reference answers
+  `undefined`. That is the safety property this language chose, not an omission:
+  an index that is not in the array is a mistake in the program here, and it is
+  refused rather than read as `undefined`.
 - There is no coercion, so the whole class of reference globals that coerce
   (`isNaN("abc")`, `Number("")`) has no counterpart. `Number.isNaN` and
   `Number.isFinite` answer for numbers only, and their bare names are

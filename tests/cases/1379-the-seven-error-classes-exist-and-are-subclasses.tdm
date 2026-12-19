@@ -1,0 +1,56 @@
+// The seven error classes exist, and they are subclasses of Error.
+//
+// A program catches `TypeError` and `RangeError` by name -- `catch (e) { if (e
+// instanceof TypeError) }` is the commonest error-handling shape in the language --
+// and none of them could be written: `new TypeError("x")` was "Undefined variable
+// 'TypeError'", and the `instanceof` test inside the handler threw a fresh error.
+// Measured on the tree before this change.
+//
+// Each class is a subclass with no fields of its own, so it inherits the error's
+// three, `instanceof Error` holds, and the constructor's own name goes into the
+// name field: `String(new TypeError("x"))` reads "TypeError: x", the same text the
+// reference writes and the same text a user's own `class X extends Error` already
+// read here (case 701). An error with no message reads as its name alone, which is
+// also what the reference does.
+
+assert(String(new TypeError("x")) === "TypeError: x", String(new TypeError("x")));
+assert(String(new RangeError("x")) === "RangeError: x");
+assert(String(new SyntaxError("x")) === "SyntaxError: x");
+assert(String(new ReferenceError("x")) === "ReferenceError: x");
+assert(String(new EvalError("x")) === "EvalError: x");
+assert(String(new URIError("x")) === "URIError: x");
+assert(String(new AggregateError("x")) === "AggregateError: x");
+
+// `instanceof` is what makes them usable, and it walks to Error.
+assert(new TypeError("x") instanceof TypeError);
+assert(new RangeError("x") instanceof RangeError);
+assert(new EvalError("x") instanceof EvalError);
+assert(new URIError("x") instanceof Error);
+assert(new AggregateError("x") instanceof Error);
+assert(!(new TypeError("x") instanceof RangeError));
+
+// The fields read as the reference's do.
+const e = new TypeError("x");
+assert(e.name === "TypeError", e.name);
+assert(e.message === "x", String(e.message));
+
+// No message is the name alone.
+assert(String(new Error()) === "Error");
+assert(String(new RangeError()) === "RangeError");
+
+// Caught by the class the reference would catch, which is the shape a port needs.
+fn kind(body: () => void): string {
+  try {
+    body();
+  } catch (e) {
+    if (e instanceof TypeError) return "type";
+    if (e instanceof RangeError) return "range";
+    return "other";
+  }
+  return "none";
+}
+assert(kind(fn (): void { throw new TypeError("x"); }) === "type");
+assert(kind(fn (): void { throw new RangeError("x"); }) === "range");
+assert(kind(fn (): void { throw new Error("x"); }) === "other");
+
+println("The seven error classes exist and are subclasses of Error");
