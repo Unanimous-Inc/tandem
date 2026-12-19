@@ -779,6 +779,131 @@ Value tandem_terminal_prop(const char *name, int line, int col) {
 
 // ---- string methods -----------------------------------------------------
 
+// ---- generated: case expansions (tools/gen_case_expansions.py) ----
+// Characters whose uppercase is more than one character, in code-point
+// order. The one-to-one map cannot express these, and the reference's
+// toUpperCase uses the full mapping: a German ß is SS, and the Latin
+// ligatures spell out.
+typedef struct {
+    uint32_t cp;
+    const char *upper;
+} CaseExpansion;
+
+static const CaseExpansion CASE_EXPANSIONS[] = {
+    {0x00DF, "SS"},
+    {0x0149, "\xca\xbcN"},
+    {0x01F0, "J\xcc\x8c"},
+    {0x0390, "\xce\x99\xcc\x88\xcc\x81"},
+    {0x03B0, "\xce\xa5\xcc\x88\xcc\x81"},
+    {0x0587, "\xd4\xb5\xd5\x92"},
+    {0x1E96, "H\xcc\xb1"},
+    {0x1E97, "T\xcc\x88"},
+    {0x1E98, "W\xcc\x8a"},
+    {0x1E99, "Y\xcc\x8a"},
+    {0x1E9A, "A\xca\xbe"},
+    {0x1F50, "\xce\xa5\xcc\x93"},
+    {0x1F52, "\xce\xa5\xcc\x93\xcc\x80"},
+    {0x1F54, "\xce\xa5\xcc\x93\xcc\x81"},
+    {0x1F56, "\xce\xa5\xcc\x93\xcd\x82"},
+    {0x1F80, "\xe1\xbc\x88\xce\x99"},
+    {0x1F81, "\xe1\xbc\x89\xce\x99"},
+    {0x1F82, "\xe1\xbc\x8a\xce\x99"},
+    {0x1F83, "\xe1\xbc\x8b\xce\x99"},
+    {0x1F84, "\xe1\xbc\x8c\xce\x99"},
+    {0x1F85, "\xe1\xbc\x8d\xce\x99"},
+    {0x1F86, "\xe1\xbc\x8e\xce\x99"},
+    {0x1F87, "\xe1\xbc\x8f\xce\x99"},
+    {0x1F88, "\xe1\xbc\x88\xce\x99"},
+    {0x1F89, "\xe1\xbc\x89\xce\x99"},
+    {0x1F8A, "\xe1\xbc\x8a\xce\x99"},
+    {0x1F8B, "\xe1\xbc\x8b\xce\x99"},
+    {0x1F8C, "\xe1\xbc\x8c\xce\x99"},
+    {0x1F8D, "\xe1\xbc\x8d\xce\x99"},
+    {0x1F8E, "\xe1\xbc\x8e\xce\x99"},
+    {0x1F8F, "\xe1\xbc\x8f\xce\x99"},
+    {0x1F90, "\xe1\xbc\xa8\xce\x99"},
+    {0x1F91, "\xe1\xbc\xa9\xce\x99"},
+    {0x1F92, "\xe1\xbc\xaa\xce\x99"},
+    {0x1F93, "\xe1\xbc\xab\xce\x99"},
+    {0x1F94, "\xe1\xbc\xac\xce\x99"},
+    {0x1F95, "\xe1\xbc\xad\xce\x99"},
+    {0x1F96, "\xe1\xbc\xae\xce\x99"},
+    {0x1F97, "\xe1\xbc\xaf\xce\x99"},
+    {0x1F98, "\xe1\xbc\xa8\xce\x99"},
+    {0x1F99, "\xe1\xbc\xa9\xce\x99"},
+    {0x1F9A, "\xe1\xbc\xaa\xce\x99"},
+    {0x1F9B, "\xe1\xbc\xab\xce\x99"},
+    {0x1F9C, "\xe1\xbc\xac\xce\x99"},
+    {0x1F9D, "\xe1\xbc\xad\xce\x99"},
+    {0x1F9E, "\xe1\xbc\xae\xce\x99"},
+    {0x1F9F, "\xe1\xbc\xaf\xce\x99"},
+    {0x1FA0, "\xe1\xbd\xa8\xce\x99"},
+    {0x1FA1, "\xe1\xbd\xa9\xce\x99"},
+    {0x1FA2, "\xe1\xbd\xaa\xce\x99"},
+    {0x1FA3, "\xe1\xbd\xab\xce\x99"},
+    {0x1FA4, "\xe1\xbd\xac\xce\x99"},
+    {0x1FA5, "\xe1\xbd\xad\xce\x99"},
+    {0x1FA6, "\xe1\xbd\xae\xce\x99"},
+    {0x1FA7, "\xe1\xbd\xaf\xce\x99"},
+    {0x1FA8, "\xe1\xbd\xa8\xce\x99"},
+    {0x1FA9, "\xe1\xbd\xa9\xce\x99"},
+    {0x1FAA, "\xe1\xbd\xaa\xce\x99"},
+    {0x1FAB, "\xe1\xbd\xab\xce\x99"},
+    {0x1FAC, "\xe1\xbd\xac\xce\x99"},
+    {0x1FAD, "\xe1\xbd\xad\xce\x99"},
+    {0x1FAE, "\xe1\xbd\xae\xce\x99"},
+    {0x1FAF, "\xe1\xbd\xaf\xce\x99"},
+    {0x1FB2, "\xe1\xbe\xba\xce\x99"},
+    {0x1FB3, "\xce\x91\xce\x99"},
+    {0x1FB4, "\xce\x86\xce\x99"},
+    {0x1FB6, "\xce\x91\xcd\x82"},
+    {0x1FB7, "\xce\x91\xcd\x82\xce\x99"},
+    {0x1FBC, "\xce\x91\xce\x99"},
+    {0x1FC2, "\xe1\xbf\x8a\xce\x99"},
+    {0x1FC3, "\xce\x97\xce\x99"},
+    {0x1FC4, "\xce\x89\xce\x99"},
+    {0x1FC6, "\xce\x97\xcd\x82"},
+    {0x1FC7, "\xce\x97\xcd\x82\xce\x99"},
+    {0x1FCC, "\xce\x97\xce\x99"},
+    {0x1FD2, "\xce\x99\xcc\x88\xcc\x80"},
+    {0x1FD3, "\xce\x99\xcc\x88\xcc\x81"},
+    {0x1FD6, "\xce\x99\xcd\x82"},
+    {0x1FD7, "\xce\x99\xcc\x88\xcd\x82"},
+    {0x1FE2, "\xce\xa5\xcc\x88\xcc\x80"},
+    {0x1FE3, "\xce\xa5\xcc\x88\xcc\x81"},
+    {0x1FE4, "\xce\xa1\xcc\x93"},
+    {0x1FE6, "\xce\xa5\xcd\x82"},
+    {0x1FE7, "\xce\xa5\xcc\x88\xcd\x82"},
+    {0x1FF2, "\xe1\xbf\xba\xce\x99"},
+    {0x1FF3, "\xce\xa9\xce\x99"},
+    {0x1FF4, "\xce\x8f\xce\x99"},
+    {0x1FF6, "\xce\xa9\xcd\x82"},
+    {0x1FF7, "\xce\xa9\xcd\x82\xce\x99"},
+    {0x1FFC, "\xce\xa9\xce\x99"},
+    {0xFB00, "FF"},
+    {0xFB01, "FI"},
+    {0xFB02, "FL"},
+    {0xFB03, "FFI"},
+    {0xFB04, "FFL"},
+    {0xFB05, "ST"},
+    {0xFB06, "ST"},
+    {0xFB13, "\xd5\x84\xd5\x86"},
+    {0xFB14, "\xd5\x84\xd4\xb5"},
+    {0xFB15, "\xd5\x84\xd4\xbb"},
+    {0xFB16, "\xd5\x8e\xd5\x86"},
+    {0xFB17, "\xd5\x84\xd4\xbd"},
+    {0, NULL},
+};
+// ---- end generated ----
+
+// The uppercase of a code point, or NULL when it is one character and the
+// one-to-one map below already knows it.
+static const char *case_expansion(uint32_t cp) {
+    for (int i = 0; CASE_EXPANSIONS[i].upper; i++)
+        if (CASE_EXPANSIONS[i].cp == cp) return CASE_EXPANSIONS[i].upper;
+    return NULL;
+}
+
 // Simple one-code-point case mapping for the scripts a small runtime can
 // cover honestly: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic.
 // Characters whose case mapping is not one-to-one (like ß) are left alone.
@@ -909,11 +1034,22 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
     switch (id) {
         case M_STR_UPPER:
         case M_STR_LOWER: {
-            // At most four bytes per code point.
-            char *buf = (char *)tandem_alloc((size_t)len * 4 + 1);
+            // Four bytes per code point would hold a one-to-one mapping, but a
+            // hundred characters map to two or three (ß is SS), so the buffer
+            // carries the widest expansion of any input byte.
+            char *buf = (char *)tandem_alloc((size_t)len * 8 + 1);
             size_t at = 0, i = 0;
             while (i < s->len) {
                 uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+                if (id == M_STR_UPPER) {
+                    const char *wide = case_expansion(cp);
+                    if (wide != NULL) {
+                        size_t n = strlen(wide);
+                        memcpy(buf + at, wide, n);
+                        at += n;
+                        continue;
+                    }
+                }
                 cp = id == M_STR_UPPER ? cp_to_upper(cp) : cp_to_lower(cp);
                 at += tandem_utf8_encode(cp, buf + at);
             }

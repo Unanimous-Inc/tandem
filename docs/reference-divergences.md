@@ -128,6 +128,21 @@ differ in exactly that parenthesis.
 The instance forms need a method table on object and instance values that does
 not exist today; they are a decision about that table, not a door.
 
+## A final sigma
+
+`String#toLowerCase` on a capital sigma at the end of a word.
+
+Unicode's lowercase mapping is contextual in one place: a capital sigma is `ς`
+at the end of a word and `σ` everywhere else, so the reference answers
+`"οδος"` for `"ΟΔΟΣ"` where this runtime answers `"οδοσ"`. The mapping here is
+per code point and a word boundary is not a code point.
+
+The characters whose uppercase is more than one character -- German ß is SS, the
+Latin ligatures spell out -- are handled, because a table carries them
+(tools/gen_case_expansions.py). The sigma needs one more thing the table cannot
+carry: a look at the neighbouring characters for a cased letter. Recorded so the
+remaining difference is a decision on the page.
+
 ## Already decided elsewhere
 
 These are divergences that already have a home, listed so this note is not read
