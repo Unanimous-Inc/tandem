@@ -1,0 +1,35 @@
+// A global match that finds nothing is null.
+//
+// `"abc".match(/x/g)` is `null` in the reference, the same answer the pattern
+// without the flag gives. This runtime answered an empty array, so the two
+// spellings of the same question disagreed, and code that tested the result for
+// null -- which is the documented way to ask whether a match was found -- read a
+// miss as a hit. Measured on the tree before this change:
+// `String("abc".match(/x/g))` answered "" where the reference answers "null".
+//
+// A search that does find something is unchanged, and so is the null the
+// pattern without the flag has always answered.
+
+const miss = "abc".match(/x/g);
+assert(miss === null, "[" + String(miss) + "]");
+assert(String("abc".match(/x/g)) === "null");
+assert(JSON.stringify("abc".match(/x/g)) === "null");
+
+// The hit is unchanged in both spellings.
+const hit = "a1b2".match(/\d/g);
+assert(hit !== null);
+assert(hit.length === 2);
+assert(hit.join(",") === "1,2");
+assert("abc".match(/b/g).length === 1);
+
+// The non-global answer was already null and stays null.
+assert("abc".match(/x/) === null);
+assert("abc".match(/(?:)/) !== null);
+
+// A pattern that matches the empty string still finds one match at every
+// position, so it is a hit and not a miss.
+const empties = "abc".match(/(?:)/g);
+assert(empties !== null);
+assert(empties.length === 4, "[" + String(empties.length) + "]");
+
+println("A global match that finds nothing is null");
