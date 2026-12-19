@@ -32,8 +32,8 @@ const deep = `{
 }`;
 assert(JSON.stringify(nested, null, 2) === deep, "three levels of nesting");
 
-// The spacer is clamped to the eight spaces JavaScript uses as its ceiling.
-assert(JSON.stringify([1], null, 20) === "[\n        1\n]", "a wide spacer is clamped to eight");
+// The spacer is clamped to the ten spaces JavaScript uses as its ceiling.
+assert(JSON.stringify([1], null, 20) === "[\n          1\n]", "a wide spacer is clamped to ten");
 
 // An empty container stays on one line, as in JavaScript.
 assert(JSON.stringify([], null, 2) === "[]", "an empty array does not open up");

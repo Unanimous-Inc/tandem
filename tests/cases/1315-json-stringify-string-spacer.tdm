@@ -22,7 +22,7 @@ assert(long === '{\nabcdefghij"a": {\nabcdefghijabcdefghij"b": 1\nabcdefghij}\n}
 assert(JSON.stringify({ a: [], b: {} }, null, "\t") === '{\n\t"a": [],\n\t"b": {}\n}',
        "empty children: " + JSON.stringify(JSON.stringify({ a: [], b: {} }, null, "\t")));
 
-// A number spacer still works, and twenty is still clamped to eight here.
+// A number spacer still works, and twenty is still clamped to ten here.
 assert(JSON.stringify({ a: 1 }, null, 2) === '{\n  "a": 1\n}');
-assert(JSON.stringify([1], null, 20) === "[\n        1\n]");
+assert(JSON.stringify([1], null, 20) === "[\n          1\n]");
 println("json stringify string spacer ok");
