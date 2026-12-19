@@ -1,0 +1,12 @@
+//! expect: argument 4 of 'pbkdf2' expects a number but got string; write Number\(x\) to convert it
+//! names: argument 4 of 'pbkdf2' expects a number but got string
+//! line: 12
+//
+// `crypto.pbkdf2(algo, password, salt, iterations, keyLength)` converts its last
+// two arguments with `tandem_to_number`, so a string there panicked after the
+// program had already started. This is the one place in the survey where the
+// panic sat on a security path, and a derived key is not a place to discover a
+// type mistake by running the program.
+//
+// The `.ok` beside this file writes the conversion the message names.
+crypto.pbkdf2("sha256", "password", "salt", "1", 32);

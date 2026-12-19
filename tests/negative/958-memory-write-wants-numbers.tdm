@@ -1,0 +1,16 @@
+//! expect: argument 2 of 'write' expects a number but got string; write Number\(x\) to convert it
+//! names: argument 2 of 'write' expects a number but got string
+//! line: 16
+//
+// `memory.write(buffer, offset, value)` converts its offset and value with
+// `tandem_to_number`, which panics on anything else. The call was permitted,
+// so a mistake here cost a run: the program started, allocated, and died on the
+// line that happened to reach the write first.
+//
+// It is a compile error now. The offset below is the kind of value that panicked
+// -- a string that looks like the number the caller meant, which is why the
+// message names the conversion to write instead.
+//
+// The `.ok` beside this file is the same call with `Number(x)` written out.
+const buf = memory.alloc(16);
+memory.write(buf, "0", 65);
