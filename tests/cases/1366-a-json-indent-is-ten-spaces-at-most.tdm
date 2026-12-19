@@ -1,0 +1,40 @@
+// A JSON indent is ten spaces at most.
+//
+// `JSON.stringify(value, null, space)` indents by the number of spaces it is
+// given, and the reference takes ten at most. This runtime clamped the count to
+// eight, because the buffer it wrote the spaces into held eight: the count it
+// reported for anything above eight was silently fewer spaces than asked for.
+// Measured on the tree before this change: a space of 10 and a space of 20 both
+// indented by 8, where the reference indents by 10.
+//
+// A count is read the way ToInteger reads it, so an infinite count is ten spaces
+// and a count that is not a number -- NaN -- is no indent at all, as the
+// reference answers.
+
+fn indent(space: any): number {
+  const lines = JSON.stringify({ a: 1 }, null, space).split("\n");
+  if (lines.length < 2) return 0;
+  return lines[1].length - lines[1].trimStart().length;
+}
+
+assert(indent(2) === 2, "[" + String(indent(2)) + "]");
+assert(indent(5) === 5);
+assert(indent(8) === 8);
+assert(indent(9) === 9);
+assert(indent(10) === 10, "[" + String(indent(10)) + "]");
+assert(indent(20) === 10, "[" + String(indent(20)) + "]");
+assert(indent(1e9) === 10);
+
+// A count the reference reads as none, or as ten.
+assert(indent(0) === 0);
+assert(indent(-1) === 0);
+assert(indent(1.9) === 1);
+assert(indent(NaN) === 0);
+assert(indent(Infinity) === 10, "[" + String(indent(Infinity)) + "]");
+assert(indent(-Infinity) === 0);
+
+// A string spacer is its own text, ten characters at most, unchanged.
+assert(JSON.stringify({ a: 1 }, null, "\t") === "{\n\t\"a\": 1\n}");
+assert(JSON.stringify({ a: 1 }, null, "0123456789abcdef") === "{\n0123456789\"a\": 1\n}");
+
+println("A JSON indent is ten spaces at most");

@@ -4900,11 +4900,15 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             // It used to read the number only, so a tab spacer -- the commonest
             // way to ask for one -- was documented as accepted and silently
             // ignored, and the document came back compact.
-            char space_buf[9];
+            char space_buf[11];
             JsonSpacer spacer = {"", 0};
             if (argc >= 3 && is_num(a2)) {
-                int n = (int)to_double(a2);
-                if (n > 8) n = 8;
+                // The reference indents by ten spaces at most, and reads the
+                // count the way ToInteger does: an infinite count is ten, and a
+                // count that is not a number is none. The clamp is compared as a
+                // double so an infinite count cannot reach the int conversion.
+                double want = to_double(a2);
+                int n = want > 10.0 ? 10 : (want > 0.0 ? (int)want : 0);
                 if (n > 0) {
                     for (int i = 0; i < n; i++) space_buf[i] = ' ';
                     space_buf[n] = 0;
