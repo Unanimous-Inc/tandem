@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""Run one randomised differential session against node.
+
+A differential case (tests/differential/) pins the expressions someone thought
+to write down. This tool generates the ones nobody thought of: a seeded program
+of date, number and string expressions, the same source through Tandem and
+through node, and a byte-for-byte diff of the two stdouts. Every disagreement it
+reports is a real divergence or a real bug; the session that found the two Date
+component defects and the daylight-time reading was one of these.
+
+    tools/gen_differential_session.py --seed 7
+
+The seed is printed, and it is the whole session: the same seed regenerates the
+same expressions on any machine, so a bug found at 03:00 can be re-run at noon.
+The generated files are left in the session directory for the commit message or
+the case that follows.
+
+    tools/gen_differential_session.py --seed 7 --keep /tmp/session-7
+    tools/gen_differential_session.py --seed 3 --count 400 --zone Europe/Berlin
+
+Exit status is 0 when both sides agree, 1 when they do not (the diff is printed),
+and 2 when node or the built compiler is missing.
+"""
+
+import argparse
+import os
+import random
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+TANDEM_HEADER = 'fn line(k: string, v: string): void { println(k + "=" + v); }\n'
+NODE_HEADER = 'const line = (k, v) => console.log(k + "=" + v);\n'
+
+# Hand-picked epochs, because the interesting dates are the ones a calendar makes
+# special: the epoch itself, a leap day, the end of the 32-bit range, the largest
+# time value a double names exactly, and the year 9999.
+FIXED_EPOCHS = [
+    0, -1, 1, 86399999, 86400000, -86400001, 1700000000123, 1709164800000,
+    1234567890123, 4102444800000, 253402300799999, -62135596800000, 8.64e14 - 1,
+    1e12 + 7, 7258118400000,
+]
+
+
+def date_lines(rng, count):
+    lines = []
+    for epoch in FIXED_EPOCHS:
+        tag = str(epoch).replace(".", "_").replace("-", "n")
+        lines.append(f'line("iso {tag}", new Date({epoch}).toISOString());')
+        lines.append(f'line("utcstr {tag}", new Date({epoch}).toUTCString());')
+        lines.append(
+            'line("fields %s", [%s].join(","));'
+            % (
+                tag,
+                ",".join(
+                    f"new Date({epoch}).{getter}()"
+                    for getter in (
+                        "getUTCFullYear",
+                        "getUTCMonth",
+                        "getUTCDate",
+                        "getUTCHours",
+                        "getUTCMinutes",
+                        "getUTCSeconds",
+                        "getUTCMilliseconds",
+                        "getUTCDay",
+                    )
+                ),
+            )
+        )
+    for i in range(count // 5):
+        days = rng.randint(-100000, 100000)
+        epoch = days * 86400000 + rng.randint(0, 86399999)
+        tag = f"r{i}"
+        lines.append(f'line("iso {tag}", new Date({epoch}).toISOString());')
+        lines.append(
+            'line("parts %s", new Date(%d).getUTCFullYear() + ":" + '
+            "new Date(%d).getUTCMonth() + \":\" + new Date(%d).getUTCDate());"
+            % (tag, epoch, epoch, epoch)
+        )
+        # Local readings carry the zone, so a session in a zone with a
+        # transition exercises the local calendar too.
+        lines.append(f'line("local {tag}", new Date({epoch}).toString());')
+        lines.append(f'line("offset {tag}", String(new Date({epoch}).getTimezoneOffset()));')
+    return lines
+
+
+def number_lines(rng, count):
+    lines = []
+    for i in range(count // 5):
+        value = round(rng.uniform(-1e6, 1e6), rng.randint(0, 6))
+        lines.append(f'line("num {i}", String({value}));')
+        lines.append(f'line("fix {i}", ({value}).toFixed({rng.randint(0, 6)}));')
+        lines.append(f'line("prec {i}", ({value}).toPrecision({rng.randint(1, 10)}));')
+        lines.append(f'line("exp {i}", ({value}).toExponential({rng.randint(0, 6)}));')
+    return lines
+
+
+def string_lines(rng, count):
+    pieces = ["a", "B", "x", " ", "-", "1", "z", "\\u00e9", "\\u00df", "."]
+    lines = []
+    for i in range(count // 5):
+        word = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 8)))
+        lines.append(f'line("upper {i}", "{word}".toUpperCase());')
+        lines.append(f'line("slash {i}", "{word}".split("-").join("|"));')
+        lines.append(f'line("trim {i}", "[" + "{word}".trim() + "]");')
+        lines.append(f'line("find {i}", String("{word}".indexOf("a")));')
+    return lines
+
+
+def build(seed, count):
+    rng = random.Random(seed)
+    body = date_lines(rng, count) + number_lines(rng, count) + string_lines(rng, count)
+    return TANDEM_HEADER + "\n".join(body) + "\n", NODE_HEADER + "\n".join(body) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--seed", type=int, default=None, help="session seed (printed)")
+    parser.add_argument("--count", type=int, default=200, help="expressions to generate")
+    parser.add_argument("--zone", default="UTC", help="TZ for both sides")
+    parser.add_argument("--keep", default=None, help="directory to keep the session in")
+    args = parser.parse_args()
+
+    seed = args.seed if args.seed is not None else random.randrange(1 << 30)
+    tandem_src, node_src = build(seed, args.count)
+
+    out_dir = args.keep or tempfile.mkdtemp(prefix=f"tandem-session-{seed}-")
+    os.makedirs(out_dir, exist_ok=True)
+    tdm = os.path.join(out_dir, "session.tdm")
+    js = os.path.join(out_dir, "session.js")
+    with open(tdm, "w") as f:
+        f.write(tandem_src)
+    with open(js, "w") as f:
+        f.write(node_src)
+
+    tandem_bin = os.path.join(ROOT, "bin", "tandem")
+    if not os.path.exists(tandem_bin):
+        print(f"differential session: build the compiler first ({tandem_bin})", file=sys.stderr)
+        return 2
+
+    env = dict(os.environ, TZ=args.zone)
+    try:
+        node_out = subprocess.run(["node", js], capture_output=True, text=True, env=env)
+    except FileNotFoundError:
+        print("differential session: node is missing", file=sys.stderr)
+        return 2
+    tandem_out = subprocess.run([tandem_bin, "run", tdm], capture_output=True, text=True, env=env)
+
+    with open(os.path.join(out_dir, "node.out"), "w") as f:
+        f.write(node_out.stdout)
+    with open(os.path.join(out_dir, "tandem.out"), "w") as f:
+        f.write(tandem_out.stdout)
+
+    lines = len(node_out.stdout.splitlines())
+    print(f"session seed {seed}  zone {args.zone}  {lines} lines  {out_dir}")
+    if node_out.returncode != 0 or tandem_out.returncode != 0:
+        print("node exit %d, tandem exit %d" % (node_out.returncode, tandem_out.returncode))
+        if node_out.stderr:
+            print("--- node stderr ---\n" + node_out.stderr.strip())
+        if tandem_out.stderr:
+            print("--- tandem stderr ---\n" + tandem_out.stderr.strip())
+        return 1
+
+    same = node_out.stdout == tandem_out.stdout
+    if same:
+        print("sides agree on every line")
+        return 0
+    import difflib
+
+    diff = difflib.unified_diff(
+        node_out.stdout.splitlines(),
+        tandem_out.stdout.splitlines(),
+        fromfile="node",
+        tofile="tandem",
+        lineterm="",
+        n=1,
+    )
+    print("\n".join(diff))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
