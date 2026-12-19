@@ -1736,6 +1736,13 @@ void tandem_gc_clear_caches(void) { res_cache_clear(); }
 #define ERROR_FIELD_STACK 2u
 
 Value tandem_Error_class;
+Value tandem_TypeError_class;
+Value tandem_RangeError_class;
+Value tandem_SyntaxError_class;
+Value tandem_ReferenceError_class;
+Value tandem_EvalError_class;
+Value tandem_URIError_class;
+Value tandem_AggregateError_class;
 
 // What an error reads as: the text of `String(e)`, `e + ""` and an uncaught
 // report.
@@ -1746,8 +1753,12 @@ Value tandem_error_to_string(Value v) {
     char *buf = NULL;
     size_t len = 0, cap = 0;
     tandem_buf_str(&buf, &len, &cap, as_str(name)->data);
-    tandem_buf_str(&buf, &len, &cap, ": ");
-    tandem_buf_str(&buf, &len, &cap, as_str(msg)->data);
+    // An error with no message reads as its name alone: `String(new Error())` is
+    // "Error", not "Error: " with the separator hanging.
+    if (as_str(msg)->len > 0) {
+        tandem_buf_str(&buf, &len, &cap, ": ");
+        tandem_buf_str(&buf, &len, &cap, as_str(msg)->data);
+    }
     Value out = tandem_str_new(buf ? buf : "", len);
     free(buf);
     return out;
@@ -1829,6 +1840,26 @@ void tandem_errors_init(void) {
     tandem_class_add_method(tandem_Error_class, "toString",
                             native_fn((void *)error_to_string_method, 0, 0),
                             METHOD_INSTANCE);
+    // The seven classes a program catches by name. Each is a subclass with no
+    // fields of its own, so it inherits the error's three -- which is what makes
+    // `instanceof Error` hold and keeps `error_ctor`'s field indices valid. The
+    // name field takes the class that was constructed, so `String(e)` reads
+    // "TypeError: x", exactly as a user subclass of Error already reads.
+    static const char *const named[] = {
+        "TypeError", "RangeError", "SyntaxError", "ReferenceError",
+        "EvalError", "URIError", "AggregateError"};
+    Value *slots[] = {&tandem_TypeError_class, &tandem_RangeError_class,
+                      &tandem_SyntaxError_class, &tandem_ReferenceError_class,
+                      &tandem_EvalError_class, &tandem_URIError_class,
+                      &tandem_AggregateError_class};
+    for (size_t i = 0; i < sizeof named / sizeof named[0]; i++) {
+        Value cls = tandem_class_new(named[i], tandem_Error_class, 0, NULL, 0, NULL);
+        tandem_class_set_ctor(cls, native_fn((void *)error_ctor, 0, 1));
+        tandem_class_add_method(cls, "toString",
+                                native_fn((void *)error_to_string_method, 0, 0),
+                                METHOD_INSTANCE);
+        *slots[i] = cls;
+    }
 }
 
 // ---- structuredClone ------------------------------------------------------

@@ -10,7 +10,8 @@ assert(e instanceof Error);
 // The message is coerced the way `String` coerces it, and no message at all is
 // an empty one.
 assert(String(new Error(404)) === "Error: 404");
-assert(String(new Error()) === "Error: ");
+// An error with no message reads as its name alone, as the reference reads it.
+assert(String(new Error()) === "Error");
 
 class Other {
   n: number = 1;
