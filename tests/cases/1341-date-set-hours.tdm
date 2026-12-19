@@ -1,0 +1,40 @@
+// Date#setHours names the hour of the local time, then optionally the minute,
+// second and millisecond.
+//
+// The hour is a *local* field, so this is the setter that walks through a
+// daylight change: the value names a clock reading and the instant behind it is
+// whatever that reading means in this zone. The fields the call does not name
+// keep their values, and a value out of range rolls the day.
+//! env: TZ=America/New_York
+// July, so the zone is on daylight time: 02:30Z is 22:30 the evening before.
+const d = new Date(1688178600000);
+assert(d.getHours() === 22 && d.getDate() === 30);
+
+assert(d.setHours(9) === d.getTime(), "the answer is the new time");
+assert(d.toISOString() === "2023-06-30T13:30:00.000Z", "[" + d.toISOString() + "]");
+assert(d.getMinutes() === 30 && d.getSeconds() === 0,
+       "the fields the call does not name keep their values");
+
+// The later arguments install theirs.
+assert(d.setHours(9, 15) === d.getTime());
+assert(d.toISOString() === "2023-06-30T13:15:00.000Z", "[" + d.toISOString() + "]");
+assert(d.setHours(9, 15, 30, 250) === d.getTime());
+assert(d.toISOString() === "2023-06-30T13:15:30.250Z", "[" + d.toISOString() + "]");
+
+// Out of range rolls the day, and the date follows.
+assert(d.setHours(30, 0, 0, 0) === d.getTime());
+assert(d.getDate() === 1 && d.getMonth() === 6, "July 1st: " + String(d.getDate()));
+
+// A winter reading in the same zone is an hour off in UTC, which is the check
+// that the hour is local rather than a fixed offset from UTC.
+const jan = new Date(1704070800000); // 2024-01-01T01:00:00Z, 20:00 on the 31st
+assert(jan.getHours() === 20);
+jan.setHours(9, 0, 0, 0);
+assert(jan.toISOString() === "2023-12-31T14:00:00.000Z", "[" + jan.toISOString() + "]");
+
+// A value that is not a number makes the date invalid.
+const e = new Date(1688178600000);
+e.setHours(NaN);
+assert(e.getTime() !== e.getTime(), "invalid");
+assert(e.toDateString() === "Invalid Date");
+println("date setHours ok");
