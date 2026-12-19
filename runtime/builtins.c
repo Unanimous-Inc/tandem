@@ -3221,6 +3221,12 @@ static Value date_native(void *code, int min, int max) {
                               (uint32_t)max);
 }
 
+// The argv form, for the two component calls that read seven values.
+static Value date_native_mem(void *code, int min, int max) {
+    return tandem_closure_new(code, (uint32_t)max, FN_BUILTIN | FN_MEM, 0,
+                              (uint32_t)min, (uint32_t)max);
+}
+
 // A time value is a whole number of milliseconds, so the fraction is dropped
 // here rather than leaking into every timestamp a program prints.
 static double date_now_ms(void) {
@@ -3271,33 +3277,32 @@ static double date_from_tm(struct tm *tm, bool utc) {
 // functions and in JavaScript.
 static int date_year(int y) { return y >= 0 && y <= 99 ? y + 1900 : y; }
 
-NATIVE(date_ctor) {
-    Value a[6] = {a0, a1, a2, a3, a4, a5};
+// The component forms take milliseconds as a seventh value, and six slots hold
+// six, so both read the whole argument list instead.
+static Value date_ctor_mem(Value self, int argc, Value *argv) {
     Inst *inst = as_inst(self);
     double ms;
     if (argc == 0) {
         ms = date_now_ms();
-    } else if (argc == 1 && is_str(a0)) {
-        ms = date_parse(as_str(a0)->data);
-    } else if (argc > 6) {
-        // A native function is called with six positional values at most, so
-        // the seventh component (milliseconds) cannot be read.
-        tandem_throw(tandem_error_new(
-            "new Date() takes at most six components: year, month, day, hour, "
-            "minute, second"));
-        return V_UNDEF;
+    } else if (argc == 1 && is_str(argv[0])) {
+        ms = date_parse(as_str(argv[0])->data);
     } else if (argc == 1) {
-        ms = tandem_to_number(a0, "new Date()", 0, 0);
+        ms = tandem_to_number(argv[0], "new Date()", 0, 0);
     } else {
         struct tm tm;
         memset(&tm, 0, sizeof tm);
-        tm.tm_year = date_year((int)tandem_to_number(a0, "new Date()", 0, 0)) - 1900;
-        tm.tm_mon = (int)tandem_to_number(a1, "new Date()", 0, 0);
-        tm.tm_mday = argc > 2 ? (int)tandem_to_number(a[2], "new Date()", 0, 0) : 1;
-        tm.tm_hour = argc > 3 ? (int)tandem_to_number(a[3], "new Date()", 0, 0) : 0;
-        tm.tm_min = argc > 4 ? (int)tandem_to_number(a[4], "new Date()", 0, 0) : 0;
-        tm.tm_sec = argc > 5 ? (int)tandem_to_number(a[5], "new Date()", 0, 0) : 0;
+        tm.tm_year =
+            date_year((int)tandem_to_number(argv[0], "new Date()", 0, 0)) - 1900;
+        tm.tm_mon = (int)tandem_to_number(argv[1], "new Date()", 0, 0);
+        tm.tm_mday = argc > 2 ? (int)tandem_to_number(argv[2], "new Date()", 0, 0) : 1;
+        tm.tm_hour = argc > 3 ? (int)tandem_to_number(argv[3], "new Date()", 0, 0) : 0;
+        tm.tm_min = argc > 4 ? (int)tandem_to_number(argv[4], "new Date()", 0, 0) : 0;
+        tm.tm_sec = argc > 5 ? (int)tandem_to_number(argv[5], "new Date()", 0, 0) : 0;
         ms = date_from_tm(&tm, false);
+        // The seventh component is the fraction of the second, and the
+        // reference adds it after the calendar arithmetic rather than inside
+        // it: 1500 rolls the second over, -1 rolls it back.
+        if (argc > 6) ms += tandem_to_number(argv[6], "new Date()", 0, 0);
     }
     inst->fields[DATE_FIELD_MS] = from_double(ms);
     return V_UNDEF;
@@ -3433,17 +3438,19 @@ NATIVE(date_to_iso_static) {
     return date_iso(ms);
 }
 
-NATIVE(date_utc) {
-    Value a[6] = {a0, a1, a2, a3, a4, a5};
+static Value date_utc_mem(Value self, int argc, Value *argv) {
+    (void)self;
     struct tm tm;
     memset(&tm, 0, sizeof tm);
-    tm.tm_year = date_year((int)tandem_to_number(a0, "Date.UTC", 0, 0)) - 1900;
-    tm.tm_mon = argc > 1 ? (int)tandem_to_number(a1, "Date.UTC", 0, 0) : 0;
-    tm.tm_mday = argc > 2 ? (int)tandem_to_number(a[2], "Date.UTC", 0, 0) : 1;
-    tm.tm_hour = argc > 3 ? (int)tandem_to_number(a[3], "Date.UTC", 0, 0) : 0;
-    tm.tm_min = argc > 4 ? (int)tandem_to_number(a[4], "Date.UTC", 0, 0) : 0;
-    tm.tm_sec = argc > 5 ? (int)tandem_to_number(a[5], "Date.UTC", 0, 0) : 0;
-    return from_double(date_from_tm(&tm, true));
+    tm.tm_year = date_year((int)tandem_to_number(argv[0], "Date.UTC", 0, 0)) - 1900;
+    tm.tm_mon = argc > 1 ? (int)tandem_to_number(argv[1], "Date.UTC", 0, 0) : 0;
+    tm.tm_mday = argc > 2 ? (int)tandem_to_number(argv[2], "Date.UTC", 0, 0) : 1;
+    tm.tm_hour = argc > 3 ? (int)tandem_to_number(argv[3], "Date.UTC", 0, 0) : 0;
+    tm.tm_min = argc > 4 ? (int)tandem_to_number(argv[4], "Date.UTC", 0, 0) : 0;
+    tm.tm_sec = argc > 5 ? (int)tandem_to_number(argv[5], "Date.UTC", 0, 0) : 0;
+    double ms = date_from_tm(&tm, true);
+    if (argc > 6) ms += tandem_to_number(argv[6], "Date.UTC", 0, 0);
+    return from_double(ms);
 }
 
 // ---- formatting -----------------------------------------------------------
@@ -3920,13 +3927,14 @@ NATIVE(date_duration) {
 void tandem_date_init(void) {
     static const char *date_fields[] = {"time"};
     tandem_Date_class = tandem_class_new("Date", V_UNDEF, 1, date_fields, 0, NULL);
-    tandem_class_set_ctor(tandem_Date_class, date_native((void *)date_ctor, 0, 7));
+    tandem_class_set_ctor(tandem_Date_class, date_native_mem((void *)date_ctor_mem, 0, 7));
 
     tandem_class_add_method(tandem_Date_class, "now", date_native((void *)date_now, 0, 0),
                             METHOD_STATIC);
     tandem_class_add_method(tandem_Date_class, "parse",
                             date_native((void *)date_parse_static, 1, 1), METHOD_STATIC);
-    tandem_class_add_method(tandem_Date_class, "UTC", date_native((void *)date_utc, 1, 6),
+    tandem_class_add_method(tandem_Date_class, "UTC",
+                            date_native_mem((void *)date_utc_mem, 1, 7),
                             METHOD_STATIC);
     tandem_class_add_method(tandem_Date_class, "toISOString",
                             date_native((void *)date_to_iso_static, 0, 1), METHOD_STATIC);
