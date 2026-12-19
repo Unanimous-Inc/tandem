@@ -1,0 +1,40 @@
+// JSON writes a Map and a Set as an empty object.
+//
+// A Map and a Set have no own enumerable properties in the reference, so their
+// JSON form is `{}`: `JSON.stringify(new Map([["a", 1]]))` is "{}", and inside a
+// document it is `{"m":{}}`. This runtime keeps the entries in a field of the
+// object, and the field was written instead: the answer was `{"__data":{}}`, and a
+// Map at the root made the whole answer undefined, which is the shape of a request
+// body disappearing. Measured on the tree before this change:
+// `String(JSON.stringify(new Map()))` was undefined where the reference answers
+// "{}".
+//
+// A class of the program's own still writes its fields, which is what makes this
+// about the two built-in classes rather than about instances in general.
+
+const map = new Map([["a", 1]]);
+assert(JSON.stringify(map) === "{}", JSON.stringify(map));
+assert(JSON.stringify(new Set([1, 2])) === "{}");
+assert(JSON.stringify(new Map()) === "{}");
+
+// Inside a document, at any depth, and as an array element.
+assert(JSON.stringify({ m: new Map([["a", 1]]), s: new Set([3]) }) ===
+       '{"m":{},"s":{}}', JSON.stringify({ m: new Map([["a", 1]]), s: new Set([3]) }));
+assert(JSON.stringify([new Map(), new Set()]) === "[{},{}]");
+assert(JSON.stringify({ outer: new Map([["k", new Map([["x", 1]])]]) }) ===
+       '{"outer":{}}');
+
+// A regular expression was already written as an empty object.
+assert(JSON.stringify(/a/g) === "{}");
+
+// A class of the program's own keeps writing its fields.
+class Point {
+  x: number = 1;
+  y: number = 2;
+}
+assert(JSON.stringify(new Point()) === '{"x":1,"y":2}', JSON.stringify(new Point()));
+
+// Plain objects and arrays are untouched.
+assert(JSON.stringify({ a: 1, b: [2] }) === '{"a":1,"b":[2]}');
+
+println("JSON writes a Map and a Set as an empty object");
