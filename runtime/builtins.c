@@ -3678,6 +3678,27 @@ NATIVE(date_set_month) {
     return date_store(self, date_from_tm(&tm, false) + frac);
 }
 
+// The year of the local date, then optionally the month and the day. Unlike the
+// constructor, a year below 100 is that year and not 1900 more: setFullYear(99)
+// is the year 99, which is the rule the reference keeps and the one a port gets
+// wrong by reusing the constructor's window.
+NATIVE(date_set_full_year) {
+    (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setFullYear", 0, 0);
+    double mon_arg = argc > 1 ? tandem_to_number(a1, "Date.setFullYear", 0, 0) : 0.0;
+    double day_arg = argc > 2 ? tandem_to_number(a2, "Date.setFullYear", 0, 0) : 0.0;
+    if (cur != cur || v != v || mon_arg != mon_arg || day_arg != day_arg)
+        return date_store(self, NAN);
+    double frac = (double)date_fraction(cur);
+    double whole = cur - frac;
+    struct tm tm = date_tm(whole, false);
+    tm.tm_year = (int)trunc(v) - 1900;
+    if (argc > 1) tm.tm_mon = (int)trunc(mon_arg);
+    if (argc > 2) tm.tm_mday = (int)trunc(day_arg);
+    return date_store(self, date_from_tm(&tm, false) + frac);
+}
+
 // The reference's two local-zone strings, built from the same broken-down time
 // the getters use. toDateString is exact; toTimeString names the zone from
 // libc's abbreviation (UTC, PKT, EST) rather than the reference's long zone name,
@@ -3782,6 +3803,9 @@ void tandem_date_init(void) {
                             date_native((void *)date_set_hours, 1, 4), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setMonth",
                             date_native((void *)date_set_month, 1, 2), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setFullYear",
+                            date_native((void *)date_set_full_year, 1, 3),
+                            METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "toGMTString",
                             date_native((void *)date_to_utc_string, 0, 0),
                             METHOD_INSTANCE);
