@@ -1,0 +1,40 @@
+// A capital sigma at the end of a word lowercases to final sigma.
+//
+// Unicode's lowercase mapping is contextual in exactly one place: a capital sigma
+// is U+03C2 (ς) at the end of a word and U+03C3 (σ) everywhere else, so the
+// reference answers "οδος" for "ΟΔΟΣ". This runtime mapped per code point, with no
+// look at the neighbours, and answered "οδοσ". Measured on the tree before this
+// change: `"ΟΔΟΣ".toLowerCase()` ended in the ordinary sigma.
+//
+// The rule is the one Unicode states: the letter is final when a cased letter
+// stands before it -- with only case-ignorable characters between, an apostrophe
+// or a full stop or a combining mark -- and no cased letter stands after it.
+
+assert("ΟΔΟΣ".toLowerCase() === "οδος", JSON.stringify("ΟΔΟΣ".toLowerCase()));
+assert("ΑΣ".toLowerCase() === "ας");
+assert("ΣΑΣ".toLowerCase() === "σας");
+assert("ΣΣ".toLowerCase() === "σς");
+
+// A word on its own is still a word: a space after the word does not make the
+// sigma medial, because a space is not a cased letter.
+assert("ΟΔΟΣ Α".toLowerCase() === "οδος α");
+
+// Case-ignorable characters do not break the word.
+assert("ΑΣ.".toLowerCase() === "ας.");
+assert("ΟΣ'".toLowerCase() === "ος'");
+
+// A digit after the sigma is not a cased letter, so the sigma is still final.
+assert("ΑΣ1".toLowerCase() === "ας1");
+
+// A cased letter after the sigma makes it medial.
+assert("ΑΣΑ".toLowerCase() === "ασα");
+
+// A sigma with nothing cased before it is medial, not final.
+assert("Σ".toLowerCase() === "σ");
+assert("Σ ΟΔΟΣ".toLowerCase() === "σ οδος");
+
+// Ordinary letters and the rest of the mapping are unchanged.
+assert("ΑΒΓ".toLowerCase() === "αβγ");
+assert("İ".toLowerCase().length === 2);
+
+println("A capital sigma at the end of a word lowercases to final");

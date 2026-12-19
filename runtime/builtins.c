@@ -924,6 +924,31 @@ static const char *lower_expansion(uint32_t cp) {
 // Simple one-code-point case mapping for the scripts a small runtime can
 // cover honestly: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic.
 // Characters whose case mapping is not one-to-one (like ß) are left alone.
+static uint32_t cp_to_upper(uint32_t cp);
+static uint32_t cp_to_lower(uint32_t cp);
+
+// A letter that has a case: either mapping changes it.
+static bool cp_is_cased(uint32_t cp) {
+    return cp_to_lower(cp) != cp || cp_to_upper(cp) != cp;
+}
+
+// The characters Unicode lets a final-sigma decision look past: combining marks,
+// format characters, and the small set of punctuation a word can carry inside it
+// (an apostrophe, a full stop, a middle dot). The mark ranges are the common
+// blocks rather than the whole Extend table, which lives in unicode_tables.h and
+// is not in this file; a mark outside them ends a word here where the reference
+// looks past it.
+static bool cp_is_case_ignorable(uint32_t cp) {
+    static const uint32_t punct[] = {0x0027, 0x002E, 0x003A, 0x00B7, 0x0387,
+                                     0x2018, 0x2019, 0x2024, 0xFF07, 0xFF0E, 0xFF1A};
+    for (size_t i = 0; i < sizeof punct / sizeof punct[0]; i++)
+        if (cp == punct[i]) return true;
+    return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x0483 && cp <= 0x0489) ||
+           (cp >= 0x0591 && cp <= 0x05BD) || (cp >= 0x0610 && cp <= 0x061A) ||
+           (cp >= 0x064B && cp <= 0x065F) || (cp >= 0x0E31 && cp <= 0x0E3A) ||
+           (cp >= 0x20D0 && cp <= 0x20F0) || (cp >= 0xFE20 && cp <= 0xFE2F);
+}
+
 static uint32_t cp_to_upper(uint32_t cp) {
     if (cp >= 'a' && cp <= 'z') return cp - 32;
     if (cp >= 0xE0 && cp <= 0xFE && cp != 0xF7) return cp - 32;
@@ -1056,8 +1081,27 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             // carries the widest expansion of any input byte.
             char *buf = (char *)tandem_alloc((size_t)len * 8 + 1);
             size_t at = 0, i = 0;
+            // Whether a cased letter stands before this point, with only
+            // case-ignorable characters between: half of the final-sigma rule.
+            bool cased_before = false;
             while (i < s->len) {
                 uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+                uint32_t source = cp;
+                if (id == M_STR_LOWER && cp == 0x3A3) {
+                    // A capital sigma is `ς` at the end of a word and `σ`
+                    // elsewhere, which is the one place the reference's lowercase
+                    // mapping looks at its neighbours: there is a cased letter
+                    // before it, and none after it.
+                    bool cased_after = false;
+                    size_t ahead = i;
+                    while (ahead < s->len) {
+                        uint32_t next = tandem_utf8_next(s->data, s->len, &ahead);
+                        if (cp_is_case_ignorable(next)) continue;
+                        cased_after = cp_is_cased(next);
+                        break;
+                    }
+                    cp = cased_before && !cased_after ? 0x3C2 : 0x3C3;
+                }
                 const char *wide =
                     id == M_STR_UPPER ? case_expansion(cp) : lower_expansion(cp);
                 if (wide != NULL) {
@@ -1066,8 +1110,11 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                     at += n;
                     continue;
                 }
-                cp = id == M_STR_UPPER ? cp_to_upper(cp) : cp_to_lower(cp);
+                if (cp != 0x3C2 || id == M_STR_UPPER)
+                    cp = id == M_STR_UPPER ? cp_to_upper(cp) : cp_to_lower(cp);
                 at += tandem_utf8_encode(cp, buf + at);
+                if (cp_is_cased(source)) cased_before = true;
+                else if (!cp_is_case_ignorable(source)) cased_before = false;
             }
             return tandem_str_new(buf, at);
         }
