@@ -1,0 +1,67 @@
+// A string literal holding multi-byte characters carries the same count and the
+// same characters as the identical text built at run time.
+//
+// The two are different objects on purpose. An all-ASCII literal is emitted as a
+// const object: its count is its byte length and its index is its byte offset, so
+// nothing is gained by a copy. A literal with any byte of 0x80 or above cannot
+// answer that way -- its index has to be translated to a byte offset, and the
+// translation wants somewhere to keep the last position it looked from. Const
+// data has no such field, so the read re-walked the string from the nearest known
+// end every time: 5,159 instructions a character against 218 for the same text
+// allocated, measured by `benchmarks/wide-literal-sweep/`. Such a literal is now
+// allocated once at start-up instead and behaves like any other string.
+//
+// What this case pins is the property the representation must not change: the
+// literal answers the count and the characters the runtime's own string answers,
+// for a string held in an array and read by index. A representation that got the
+// count from the byte length passed every check about text it held and failed on
+// this comparison, which is why it is written here rather than assumed.
+
+const dense = "héllo wörld";
+const arr = [dense];
+const s = arr[0];
+
+// The same text, built at run time, so the two can be compared directly.
+let built: string = "";
+for (let i: number = 0; i < 1; i++) {
+  built = built + "héllo wörld";
+}
+
+assert(s.length === built.length, "the literal's count disagreed: " + s.length + " vs " + built.length);
+assert(s.length === 11, String(s.length));
+for (let i: number = 0; i < s.length; i++) {
+  assert(s.charCodeAt(i) === built.charCodeAt(i), "character " + i + " disagreed");
+  assert(s[i] === built[i], "the subscript at " + i + " disagreed");
+}
+assert(s === built, "the literal and the built string are not equal");
+assert(s.charCodeAt(1) === 233, "the two-byte character read back as " + s.charCodeAt(1));
+assert(s.indexOf("wörld") === 6, "a substring past the multi-byte characters was found at " + s.indexOf("wörld"));
+
+// An astral character is one code point of four bytes, and the sweep has to count
+// it once.
+const face = "😀ab";
+assert(face.length === 3, "an astral literal counted " + face.length);
+// One code point, so one character and the code point itself -- the code-point
+// semantics `docs/string-semantics.md` records, not JavaScript's surrogate pair.
+assert(face.charCodeAt(0) === 128512, "an astral literal read back as " + face.charCodeAt(0));
+assert(face[0] === "😀", "the astral character was not one subscript");
+assert(face[1] === "a", "the subscript after an astral character disagreed");
+
+// A lone high byte is the shape the ASCII rule has to get right: as many code
+// points as bytes, and still not ASCII. It is one code point, it reads back as
+// the byte that was written, and it takes the wide path like any other.
+//
+// The same shape with an ordinary character in front, so the literal is not
+// just the bad byte: two bytes, two code points, and still not ASCII.
+const highByte = "A\xc3";
+assert(highByte.length === 2, "a high byte after an 'A' counted " + highByte.length);
+assert(highByte.charCodeAt(0) === 65, "the 'A' before a high byte read back wrongly");
+assert(highByte.charCodeAt(1) === 195, "the high byte read back as " + highByte.charCodeAt(1));
+assert(highByte.byteLength() === 2, "two bytes reported " + highByte.byteLength());
+
+const lone = "\xc3";
+assert(lone.length === 1, "a lone high byte counted " + lone.length);
+assert(lone.charCodeAt(0) === 195, "a lone high byte read back as " + lone.charCodeAt(0));
+assert(lone.byteLength() === 1, "a lone high byte is " + lone.byteLength() + " bytes");
+
+println("A wide literal agrees with the string it spells");

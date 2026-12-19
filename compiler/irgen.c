@@ -210,6 +210,15 @@ typedef struct {
     char *text;
     size_t len;
     char *name;
+    // A literal whose byte length differs from its code-point length -- one
+    // holding a multi-byte or invalid byte -- is not handed to a program as the
+    // const object below. Const data has no capacity word, so the runtime never
+    // records a seek on it, and a sweep that reads it by index walked from the
+    // nearest end on every character: 5,159 instructions a character against
+    // 218 for the identical allocated string. Such a literal is allocated once
+    // at start-up into `@strv_<name>` and stays const data only for the append
+    // fast path, which reads its bytes and never writes the object.
+    bool wide;
 } StrConst;
 
 typedef struct {
@@ -488,6 +497,17 @@ static int str_const(IRGen *g, const char *text, size_t len) {
     s->text = arena_strndup(text, len);
     s->len = len;
     s->name = str_fmt(".s%d", g->nstrings);
+    {
+        // The header's own rule: a literal is ASCII when no byte is 0x80 or
+        // above. Not "every byte is a lead byte" -- a lone 0xC3 with no
+        // continuation after it has as many code points as bytes and is still
+        // not ASCII, and it is exactly the shape whose index read must not walk
+        // the string.
+        bool ascii = true;
+        for (size_t i = 0; i < len; i++)
+            if ((unsigned char)text[i] >= 0x80) { ascii = false; break; }
+        s->wide = !ascii;
+    }
     g->nstrings++;
     int at = (int)(h & (uint32_t)mask);
     while (g->stringBuckets[at]) at = (at + 1) & mask;
@@ -528,6 +548,15 @@ static char *string_value(IRGen *g, FnEmitter *f, const char *text, size_t len) 
     // str_const may move the table, so index it only after it has run.
     int index = str_const(g, text, len);
     char *name = g->strings[index].name;
+    if (g->strings[index].wide) {
+        // The allocated copy, made once at start-up: a const object cannot
+        // carry a seek, and every index read of a wide one walked the string.
+        char *p = tmp(f);
+        emit(f, "%s = load i64, ptr @strv_%s, align 8", p, name);
+        char *v = tmp(f);
+        emit(f, "%s = or i64 %s, %s", v, p, u64s(TAG_PTR));
+        return v;
+    }
     char *p = tmp(f);
     emit(f, "%s = ptrtoint ptr @%s to i64", p, name);
     char *v = tmp(f);
@@ -1413,6 +1442,19 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
             emit(f, "%s = call i64 @tandem_cell_new(i64 %s)", cell, u64s(V_UNDEF));
             emit(f, "store i64 %s, ptr @cell_%d, align 8", cell, s->id);
         }
+        // A wide literal -- one whose byte length differs from its code-point
+        // length -- is allocated once, before any Tandem code runs, so the value
+        // a program holds is a string with a capacity word: the runtime records a
+        // seek on it and an index walk is linear rather than a re-walk from the
+        // nearest end on every read. The allocations are emitted by write_module
+        // after every function, because emitting this function is itself what
+        // interns the literals of the rest of the module.
+        // The function is defined ahead of every other function in the module,
+        // because a declaration followed by a definition of the same name is a
+        // redefinition in the LLVM this tree builds against.
+        declare(g, "tandem_str_new", "i64 (ptr, i64)");
+        char *lits = tmp(f);
+        emit(f, "%s = call i64 @tandem_str_lits(i64 %s)", lits, u64s(V_UNDEF));
         // Imported modules initialise first, deepest dependency first.
         Program *prog = g->a->prog;
         for (int i = 0; i < prog->initOrder.len; i++) {
@@ -6923,6 +6965,8 @@ static void build_module(IRGen *g, Analyzed *a) {
                            s->len + 1),
                    "constant", body.data);
         free(body.data);
+        if (s->wide)
+            add_global(g, str_fmt("@strv_%s", s->name), "i64", "global", "0");
     }
     for (int i = 0; i < g->nmessages; i++) {
         MsgConst *m = &g->messages[i];
@@ -7082,6 +7126,31 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
     }
     buf_str(out, "\n");
 
+    // The wide literals, allocated once, defined ahead of every function so the
+    // call `tandem_entry` makes needs no declaration of its own. An ASCII literal
+    // stays the const object: its count is its byte length and its index is its
+    // byte offset, so nothing is gained by a copy, and the corpus pays nothing
+    // for the shape that needs one. An ASCII literal stays the const object: its count is its
+    // byte length and its index is its byte offset, so nothing is gained by a
+    // copy, and the corpus pays nothing for the shape that needs one.
+    int entry_part = -1;
+    for (int i = 0; i < g->nfns; i++) {
+        if (g->fns[i] == g->entry) entry_part = assign[i];
+    }
+    if (partition == entry_part) {
+        buf_str(out, "define i64 @tandem_str_lits(i64 %self) {\nentry:\n");
+        for (int i = 0; i < g->nstrings; i++) {
+            StrConst *s = &g->strings[i];
+            if (!s->wide) continue;
+            buf_printf(out,
+                       "  %%lit%d = call i64 @tandem_str_new(ptr getelementptr (i8, "
+                       "ptr @%s, i64 %d), i64 %zu)\n  store i64 %%lit%d, ptr "
+                       "@strv_%s, align 8\n",
+                       i, s->name, STR_HEADER_BYTES, s->len, i, s->name);
+        }
+        buf_printf(out, "  ret i64 %s\n}\n\n", u64s(V_UNDEF));
+    }
+
     for (int i = 0; i < g->nfns; i++) {
         if (assign[i] != partition) continue;
         FnEmitter *f = g->fns[i];
@@ -7092,6 +7161,7 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         if (!f->terminated) buf_printf(out, "  ret i64 %s\n", u64s(V_UNDEF));
         buf_str(out, "}\n\n");
     }
+
 }
 
 static int compare_by_size_desc(const void *pa, const void *pb) {

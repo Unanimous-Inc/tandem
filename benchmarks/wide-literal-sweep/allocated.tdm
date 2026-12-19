@@ -1,0 +1,15 @@
+// The same 512 code points, built at run time instead of compiled in, so the
+// string has a capacity word. Its sweep is the target the literal must reach.
+let h: number = 0;
+let base: string = "";
+for (let k: number = 0; k < 512; k++) {
+  base = base + "\u00e9";
+}
+const arr = [base];
+for (let r: number = 0; r < 2000; r++) {
+  const s = arr[0];
+  for (let i: number = 0; i < s.length; i++) {
+    h += s.charCodeAt(i);
+  }
+}
+println(String(h));
