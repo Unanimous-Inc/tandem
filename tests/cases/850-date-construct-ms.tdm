@@ -4,7 +4,12 @@
 // `String(d)` is the ISO 8601 text.
 const d = new Date(1577934245678);
 assert(d.getTime() === 1577934245678);
-assert(String(d) === "2020-01-02T03:04:05.678Z");
+// `String(d)` is the local date and time, not the ISO text: the reference's
+// Date#toString is the clock on the wall, so under a pinned UTC zone this is the
+// GMT reading of the same instant. (The zone's name in the parenthesis is the
+// documented abbreviation divergence, so the assertion stops before it.)
+assert(String(d) === d.toString(), "[" + String(d) + "]");
+assert(d.toString().startsWith("Thu Jan 02 2020 03:04:05 GMT+0000"), "[" + d.toString() + "]");
 assert(d.toISOString() === "2020-01-02T03:04:05.678Z");
 assert(d instanceof Date);
 assert(!(d instanceof Error));
