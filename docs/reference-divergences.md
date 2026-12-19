@@ -162,6 +162,20 @@ array, which is a decision about that tag and not a missing name; a case that
 demanded array equality would be quietly redesigning it. Recorded so the
 difference is a decision on the page rather than an omission.
 
+## A number in a base that is not a power of two
+
+`Number#toString(radix)` for a fraction, and for a value past 2^53, in a base that
+is not a power of two.
+
+A double is a binary number, so in base 2, 4, 8, 16 and 32 it ends: `(255.5)` in
+base 16 is exactly `ff.8`, and this runtime writes that, integers up to 2^127
+included. In base 3 the same value repeats forever, and the reference answers the
+shortest string that reads back as the same double -- for 10^21 in base 36 that is
+`5v1j4f4ds7c000`, thirteen digits, where the exact expansion is
+`5v1j4f4ds79m9s`. Writing the exact expansion there would be a different number in
+a shorter-looking form, so the two cases above keep the base ten form
+(`1e+21`) until this runtime can do the shortest-round-trip search itself.
+
 ## Already decided elsewhere
 
 These are divergences that already have a home, listed so this note is not read
