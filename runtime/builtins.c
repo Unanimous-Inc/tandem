@@ -3578,8 +3578,12 @@ static struct tm date_tm(double ms, bool utc) {
 static double date_from_tm(struct tm *tm, bool utc) {
     if (utc) {
         tm->tm_isdst = 0;
+        // -1 is the second before the epoch as well as the platform's failure
+        // answer, so the error is read from errno and not from the value: a
+        // reading at 1969-12-31T23:59:59Z names a real instant.
+        errno = 0;
         time_t t = timegm(tm);
-        return t == (time_t)-1 ? NAN : (double)t * 1000.0;
+        return errno != 0 ? NAN : (double)t * 1000.0;
     }
     // A wall clock is not one-to-one with an instant in a zone that keeps
     // daylight time: an hour is repeated when it ends and an hour is skipped

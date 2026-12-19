@@ -1,0 +1,30 @@
+// The second before the epoch is an instant, not an error.
+//
+// `timegm` answers -1 both for the second before 1970 and for a failure, and this
+// runtime read -1 as the failure: every calendar reading in the second
+// 1969-12-31T23:59:59Z answered NaN. Measured on the tree before this change:
+// `Date.UTC(1969, 11, 31, 23, 59, 59)` answered NaN where the reference answers
+// -1000, `Date.parse("1969-12-31T23:59:59.000Z")` answered NaN, and
+// `new Date(Date.UTC(1969, 11, 31, 23, 59, 59))` was an invalid date.
+//
+// The readings either side of that second were always right, so the case pins
+// them too: the error was one second wide and nothing else.
+
+assert(Date.UTC(1969, 11, 31, 23, 59, 59) === -1000, "[" + String(Date.UTC(1969, 11, 31, 23, 59, 59)) + "]");
+assert(Date.parse("1969-12-31T23:59:59.000Z") === -1000);
+assert(Date.parse("1969-12-31T23:59:59.999Z") === -1);
+
+const d = new Date(Date.UTC(1969, 11, 31, 23, 59, 59));
+assert(d.getTime() === -1000);
+assert(d.toISOString() === "1969-12-31T23:59:59.000Z");
+
+// The seconds either side are untouched.
+assert(Date.UTC(1969, 11, 31, 23, 59, 58) === -2000);
+assert(Date.UTC(1970, 0, 1, 0, 0, 0) === 0);
+assert(Date.parse("1969-12-31T23:59:58.999Z") === -1001);
+assert(Date.parse("1970-01-01T00:00:00.000Z") === 0);
+
+// A reading that genuinely does not exist is still NaN rather than zero.
+assert(String(Date.parse("not a date")) === "NaN");
+
+println("The second before the epoch is an instant");
