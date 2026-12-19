@@ -1,0 +1,15 @@
+//! stdout: ^one two three four five six seven$
+// `os.execl(path, arg...)` takes any number of arguments in the reference, and
+// the child's own argument list is the thing to check: a call whose tail was
+// dropped still succeeds, still runs the right program, and still exits 0, so
+// only the child can say what it was handed.
+//
+// The runtime's dispatch carries six values in slots, and this call used to be
+// cut at six -- the path plus five arguments. The seven below came out as
+// "one two three four five", measured on the tree before the fix: two arguments
+// missing from a command line nobody can inspect after the fact.
+//
+// The case runs a real exec rather than inspecting the call's arity, because an
+// exec replaces this process: what follows the call never runs, and the line
+// below is printed by /bin/echo as the child.
+os.execl("/bin/echo", "one", "two", "three", "four", "five", "six", "seven");

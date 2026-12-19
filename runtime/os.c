@@ -2513,7 +2513,7 @@ static Value os_execl_value(bool use_path, int argc, Value *a,
     const char *path = os_arg_string(a[0], name);
     StrVec sv = {0};
     sv_push(&sv, path);
-    for (int i = 1; i < argc && i < 6; i++)
+    for (int i = 1; i < argc; i++)
         sv_push(&sv, os_arg_string(a[i], "argument"));
     fflush(NULL);
     if (use_path) execvp(path, sv.v);
@@ -2892,9 +2892,9 @@ static Value os_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_OS_EXECVPE:
             return os_execv_value(true, true, argc, a, "os.execvpe");
         case M_OS_EXECL:
-            return os_execl_value(false, argc, a, "os.execl");
+            return os_execl_value(false, argc < 6 ? argc : 6, a, "os.execl");
         case M_OS_EXECLP:
-            return os_execl_value(true, argc, a, "os.execlp");
+            return os_execl_value(true, argc < 6 ? argc : 6, a, "os.execlp");
         case M_OS_WAIT: {
             int status = 0;
             pid_t p;
@@ -3137,6 +3137,17 @@ static Value os_async_method(uint32_t id, int argc, Value a0, Value a1,
     }
     os_jmp = prev;
     return os_command_async(j);
+}
+
+// `os.execl` and `os.execlp` take any number of arguments in the reference, and
+// the six slots this dispatch is written in could not carry more: a seventh was
+// dropped, so the child ran a command line the caller never wrote. A call wider
+// than six slots arrives here with the whole argv and returns V_UNDEF for every
+// other method.
+Value tandem_os_method_many(uint32_t id, int argc, Value *argv) {
+    if (id == M_OS_EXECL) return os_execl_value(false, argc, argv, "os.execl");
+    if (id == M_OS_EXECLP) return os_execl_value(true, argc, argv, "os.execlp");
+    return V_UNDEF;
 }
 
 Value tandem_os_method(uint32_t id, int argc, Value a0, Value a1, Value a2,

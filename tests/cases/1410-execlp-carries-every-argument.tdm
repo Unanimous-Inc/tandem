@@ -1,0 +1,9 @@
+//! stdout: ^a b c d e f g h i$
+// `os.execlp` resolves its program against the path and otherwise takes the same
+// any-number argument list as `os.execl`; it was capped by the same six slots.
+// Nine arguments, and the child prints all nine: measured on the tree before the
+// fix this answered "a b c d e", four arguments short.
+//
+// The program is named without a directory, so the case also proves the lookup
+// still happens on the resolved path.
+os.execlp("echo", "a", "b", "c", "d", "e", "f", "g", "h", "i");
