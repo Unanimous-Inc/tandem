@@ -196,6 +196,73 @@ def arrayjson_lines(rng, count):
     return lines
 
 
+def indexarg_lines(rng, count):
+    """A number in an index position, which is ToIntegerOrInfinity first.
+
+    Every one of these was wrong in the runtime in one night: `charAt` and
+    `String#at` passed the fraction through to the read and answered undefined,
+    and `Array#at` added the length before truncating. A session that only ever
+    indexes with whole numbers cannot see any of it.
+    """
+    lines = []
+    words = ["abc", "a", "", "aXbXc", "\u00e9t\u00e9", "a b"]
+    for i in range(count // 6):
+        word = rng.choice(words)
+        index = rng.choice(["1.9", "-1.9", "-0.5", "0.4", "2.5", "NaN", "-2.5", "1"])
+        lines.append(
+            'line("charat %d", String("%s".charAt(%s)));' % (i, word, index)
+        )
+        lines.append('line("at %d", String("%s".at(%s)));' % (i, word, index))
+        nums = ",".join(str(rng.randint(-9, 9)) for _ in range(rng.randint(1, 4)))
+        lines.append('const ia%d = [%s];' % (i, nums))
+        lines.append('line("arrat %d", String(ia%d.at(%s)));' % (i, i, index))
+        lines.append(
+            'line("slice %d", JSON.stringify("%s".slice(%s)));' % (i, word, index)
+        )
+    return lines
+
+
+def numberparse_lines(rng, count):
+    """Reading a number out of text, which is where a BOM and a no-break space live.
+
+    The whitespace both sets skip was wrong in one night, and a sign in front of a
+    hexadecimal literal was accepted where the reference refuses it. Neither is
+    reachable from a session that only ever parses clean digits.
+    """
+    texts = [
+        "42", " 42 ", "\uFEFF42", "\u00A042", "\u300042", "\u202842",
+        "42\u00A0", "\u00A0", "-0x10", "0x10", "0b101", "0o17", "4.5e2",
+        "  7abc", "-", "0.", ".5", "1_0", "Infinity", "-Infinity",
+    ]
+    lines = []
+    for i in range(count // 6):
+        text = rng.choice(texts)
+        lines.append('line("num %d", String(Number("%s")));' % (i, text))
+        lines.append('line("pint %d", String(parseInt("%s", 10)));' % (i, text))
+        lines.append('line("pfloat %d", String(parseFloat("%s")));' % (i, text))
+        number = rng.choice([0.5, 255.5, 1.5, -2.25, 0.1, 16])
+        base = rng.choice([2, 4, 8, 16, 32])
+        lines.append('line("radix %d", (%r).toString(%d));' % (i, number, base))
+    return lines
+
+
+def tojson_lines(rng, count):
+    """A value that names its own JSON form.
+
+    The hook was asked of class instances only, so a plain object literal -- the
+    shape a request body is built from -- had its fields written instead.
+    """
+    lines = []
+    for i in range(count // 6):
+        text = rng.choice(["custom", "x", "0"])
+        lines.append(
+            'const tj%d = { a: %d, toJSON: () => "%s" };'
+            % (i, rng.randint(0, 9), text)
+        )
+        lines.append('line("tojson %d", JSON.stringify(tj%d));' % (i, i))
+    return lines
+
+
 def build(seed, count):
     rng = random.Random(seed)
     body = (
@@ -205,6 +272,9 @@ def build(seed, count):
         + collection_lines(rng, count)
         + regex_lines(rng, count)
         + arrayjson_lines(rng, count)
+        + indexarg_lines(rng, count)
+        + numberparse_lines(rng, count)
+        + tojson_lines(rng, count)
     )
     return TANDEM_HEADER + "\n".join(body) + "\n", NODE_HEADER + "\n".join(body) + "\n"
 
