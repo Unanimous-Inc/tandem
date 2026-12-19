@@ -1,0 +1,42 @@
+// Date#toString writes the local date and time, not the ISO form.
+//
+// The name was bound to the ISO writer, so `new Date(0).toString()` answered
+// "1970-01-01T00:00:00.000Z" here and "Thu Jan 01 1970 05:00:00 GMT+0500 (...) "
+// in the reference, and a program that printed a date or concatenated one into
+// a string got UTC text where the reference writes the clock on the wall.
+// Measured on the tree before this change.
+//
+// The zone name in the parenthesis is the one documented divergence: this
+// runtime has no long-name table, so it writes the abbreviation tzdata gives
+// (PKT) where the reference spells the zone out. Everything around it is the
+// reference's, and the assertions below name the abbreviation rather than a
+// whole string so a long-name table landing later cannot make this case wrong.
+//! env: TZ=Asia/Karachi
+const d = new Date(1700000000123); // 2023-11-14T22:13:20.123Z, 15 Nov 03:13:20.123 local
+
+assert(d.toString() === d.toDateString() + " " + d.toTimeString(),
+       "[" + d.toString() + "]");
+assert(d.toString().startsWith("Wed Nov 15 2023 03:13:20 GMT+0500"),
+       "[" + d.toString() + "]");
+assert(d.toString().endsWith("(PKT)"), "[" + d.toString() + "]");
+
+// The ISO form is untouched: this case is about the name that changed, and the
+// two must not be the same text any more.
+assert(d.toISOString() === "2023-11-14T22:13:20.123Z", "[" + d.toISOString() + "]");
+assert(d.toString() !== d.toISOString(), "toString still answers the ISO form");
+
+// Concatenating a date into a string uses the same text, which is the shape a
+// program prints a date in.
+assert("at " + d === "at " + d.toString(), "[" + "at " + d + "]");
+assert(String(d) === d.toString(), "[" + String(d) + "]");
+
+// An invalid date answers the reference's two words.
+const bad = new Date(NaN);
+assert(bad.toString() === "Invalid Date", "[" + bad.toString() + "]");
+
+// The UTC and local families are separate methods and stay so.
+const u = new Date(0);
+assert(u.toUTCString() === "Thu, 01 Jan 1970 00:00:00 GMT", "[" + u.toUTCString() + "]");
+assert(u.toString().indexOf("05:00:00") !== -1, "[" + u.toString() + "]");
+
+println("Date#toString writes the local date and time");
