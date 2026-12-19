@@ -1,0 +1,35 @@
+//! stdout: ^a high byte keeps the ASCII flag clear$
+// A string with as many code points as bytes has one byte per code point, which
+// is true of every ASCII string and of a string holding an invalid byte as well,
+// because such a byte is a code point of its own. Two writers took the equality
+// as proof that the string was ASCII and minted the ASCII flag from it, and the
+// flag is trusted by the character read -- which then indexes the one-character
+// table, whose range is 128, with a byte of 0xC3 and answers whatever word
+// follows it. These are the two writers, and the reads that used to see them.
+// The string half comes out of an array so the compiler cannot fold the
+// concatenation into a literal: this has to reach the runtime's own writer.
+const parts = ["\xc3"];
+const glued = parts[0] + 1;
+assert(glued.byteLength() === 2, "a string and a number have the wrong byte length");
+assert(typeof glued[0] === "string", "the high byte read as something that is not a string");
+assert(glued[0].byteLength() === 1, "the high byte read as part of another sequence");
+assert(glued[0].charCodeAt(0) === 195, "the high byte is not the byte");
+assert(glued[1] === "1", "the number after a high byte is not where it was");
+
+// The append path, which decides the same question for the string being added.
+let appended = "";
+for (let k = 0; k < 4; k++) {
+  appended = appended + "x";
+}
+appended = appended + "\xc3";
+assert(appended.byteLength() === 5, "the append path changed the byte length");
+assert(typeof appended[4] === "string", "an appended high byte read as something else");
+assert(appended[4].charCodeAt(0) === 195, "an appended high byte is not the byte");
+
+// And a string whose count equals its length because it is ASCII keeps both the
+// answers and the fast path.
+assert(("ab" + 1)[1] === "b", "an ASCII character after a number changed");
+assert(("ab" + 1).length === 3, "an ASCII string and a number have the wrong length");
+assert(("\xc3" + "x")[1] === "x", "the character after a high byte moved");
+
+println("a high byte keeps the ASCII flag clear");

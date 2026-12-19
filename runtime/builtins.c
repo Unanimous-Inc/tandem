@@ -1098,9 +1098,12 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         // below tests the flag, counts, and decodes a UTF-8 sequence.
         //
         // The flag answers for every allocated string. A literal is emitted
-        // with no capacity word to hold it, but it carries its code-point
-        // count, and a UTF-8 string has as many code points as bytes only when
-        // every byte is ASCII, so its count answers the same question.
+        // with no capacity word to hold it and answers with its code-point
+        // count instead -- which is enough here, because this arm answers the
+        // byte itself: a string with as many code points as bytes has one byte
+        // per code point even when a byte is not ASCII, and the code point of
+        // such a byte is that byte. (It is not proof of ASCII, so anything that
+        // mints the flag from the count would be wrong; nothing does.)
         if (i >= 0 && i < (double)s->len &&
             ((s->cap & STR_ASCII) || s->cplen == s->len))
             return from_double((double)(unsigned char)s->data[(size_t)i]);
