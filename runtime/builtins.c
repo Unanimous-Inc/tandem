@@ -1790,23 +1790,49 @@ Value tandem_num_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             double whole = trunc(radix);
             if (!(whole >= 2 && whole <= 36)) return num_radix_error();
             int base = (int)whole;
-            if (base == 10 || d != floor(d) || fabs(d) > 9.2e18) {
+            // A double is a binary number, so it ends in a power-of-two base: the
+            // fraction of `(255.5).toString(16)` is exactly "ff.8". The integer
+            // part of a double is exact too, up to 2^127, which is why the digits
+            // are carried in 128 bits: `(1e21).toString(16)` is eighteen hex
+            // digits and its last four are zeros, not an exponent.
+            //
+            // Two cases fall back to the base ten form, and both are the
+            // reference's shortest-round-trip search rather than an expansion this
+            // runtime can write out: a base that is not a power of two with a
+            // fraction in it, whose expansion repeats, and a value past 2^53 in such
+            // a base, where the exact expansion is longer than the shortest string
+            // that reads back. `docs/reference-divergences.md` records the pair.
+            bool power_of_two = (base & (base - 1)) == 0;
+            double mag = fabs(d);
+            if (base == 10 || mag >= 1.7014118346046923e38 ||
+                (!power_of_two && (mag != floor(mag) || mag >= 9007199254740992.0))) {
                 tandem_format_double(d, buf, sizeof buf);
                 return tandem_str_new(buf, strlen(buf));
             }
             bool negative = d < 0;
-            uint64_t u = (uint64_t)fabs(d);
-            char digits[80];
+            __int128 u = (__int128)floor(mag);
+            char digits[160];
             int n = 0;
             if (u == 0) digits[n++] = '0';
-            while (u) {
-                int digit = (int)(u % (uint64_t)base);
+            while (u > 0) {
+                int digit = (int)(u % base);
                 digits[n++] = (char)(digit < 10 ? '0' + digit : 'a' + digit - 10);
-                u /= (uint64_t)base;
+                u /= base;
             }
             int at = 0;
             if (negative) buf[at++] = '-';
             while (n) buf[at++] = digits[--n];
+            double frac = mag - floor(mag);
+            if (frac > 0) {
+                buf[at++] = '.';
+                while (frac > 0 && at < 120) {
+                    frac *= (double)base;
+                    int digit = (int)floor(frac);
+                    if (digit >= base) digit = base - 1;
+                    buf[at++] = (char)(digit < 10 ? '0' + digit : 'a' + digit - 10);
+                    frac -= (double)digit;
+                }
+            }
             buf[at] = 0;
             return tandem_str_new(buf, (size_t)at);
         }
