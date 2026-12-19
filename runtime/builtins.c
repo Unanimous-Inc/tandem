@@ -3177,8 +3177,17 @@ static Value date_iso(double ms) {
     struct tm tm;
     gmtime_r(&sec, &tm);
     char buf[64];
-    int n = strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%S", &tm);
-    n += snprintf(buf + n, sizeof buf - (size_t)n, ".%03dZ", frac);
+    // The year is formatted here rather than by strftime: "%Y" prints a year below
+    // 1000 unpadded, and the reference pads every year in 0-9999 to four digits and
+    // writes anything outside that range as six digits with a sign.
+    char year[16];
+    int y = tm.tm_year + 1900;
+    if (y >= 0 && y <= 9999) snprintf(year, sizeof year, "%04d", y);
+    else if (y < 0) snprintf(year, sizeof year, "-%06d", -y);
+    else snprintf(year, sizeof year, "+%06d", y);
+    int n = snprintf(buf, sizeof buf, "%s-%02d-%02dT%02d:%02d:%02d.%03dZ", year,
+                     tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, frac);
+    if (n < 0 || (size_t)n >= sizeof buf) return V_UNDEF;
     return tandem_str_new(buf, (size_t)n);
 }
 

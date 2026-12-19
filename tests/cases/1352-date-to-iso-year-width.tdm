@@ -1,0 +1,31 @@
+// Date#toISOString pads the year to four digits, and widens it outside 0-9999.
+//
+// The reference writes every year in 0-9999 as four digits and anything outside
+// that range as six digits with a sign: the year 99 is "0099", the year before 1
+// is "-000001" and the year 10000 is "+010000". Printing the year unpadded makes
+// a string that no other JavaScript reads back as the date it names.
+const a = new Date(0);
+assert(a.toISOString() === "1970-01-01T00:00:00.000Z", "[" + a.toISOString() + "]");
+
+// The instants are written as milliseconds because the year is the thing under
+// test: 1 Jan of 99, of 1, of the year before 1, and of 10000.
+const b = new Date(-59042995200000);
+assert(b.toISOString() === "0099-01-01T00:00:00.000Z", "[" + b.toISOString() + "]");
+assert(b.toJSON() === "0099-01-01T00:00:00.000Z", "toJSON reads the same string");
+
+const c = new Date(-62108127999250); // 14 Nov of the year 1
+assert(c.toISOString() === "0001-11-14T22:13:20.750Z", "[" + c.toISOString() + "]");
+
+const d = new Date(-62198755200000);
+assert(d.toISOString() === "-000001-01-01T00:00:00.000Z", "[" + d.toISOString() + "]");
+
+const e = new Date(253402300800000);
+assert(e.toISOString() === "+010000-01-01T00:00:00.000Z", "[" + e.toISOString() + "]");
+
+// The width changes and nothing else does: a date inside the ordinary range is
+// still twenty-four characters, and the same round trip returns the same instant.
+const f = new Date(1700000000750);
+assert(f.toISOString() === "2023-11-14T22:13:20.750Z", "[" + f.toISOString() + "]");
+assert(f.toISOString().length === 24);
+assert(new Date(f.toISOString()).getTime() === f.getTime(), "round trip");
+println("date toISOString year width ok");
