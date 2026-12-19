@@ -89,15 +89,14 @@ const kept = [1, 2, 3];
 assert(kept.with(0, 9).join(",") === "9,2,3");
 assert(kept.join(",") === "1,2,3");
 
-// An index with no element behind it throws rather than answering undefined.
-// The message carries the reference's text; the error's own name is "Error"
-// here and "RangeError" there, the same divergence case 1027 records.
+// An index with no element behind it throws rather than answering undefined,
+// as a RangeError named as the reference names it.
 fn caught(f: () => number[]): string {
   try {
     let bad = f();
     return "no throw, length " + bad.length;
   } catch (e) {
-    return e.message;
+    return String(e);
   }
 }
 assert(caught(() => [1, 2, 3].with(3, 9)) === "RangeError: Invalid index : 3");

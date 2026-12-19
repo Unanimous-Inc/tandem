@@ -9,14 +9,10 @@
 // one-code-point string of three bytes. Rejecting it here while accepting it
 // one function over was the second half of the same bug.
 //
-// Known divergence, recorded rather than implied: the reference's error is
-// `e.name === "RangeError"` with `e.message === "Invalid code point 1114112"`,
-// and Tandem's is `e.name === "Error"` with the name carried in the message,
-// `"RangeError: Invalid code point 1114112"`. Every runtime-thrown error in
-// Tandem has that shape — `JSON.parse` does the same with SyntaxError — so a
-// program that branches on `e.name` needs the Error type to gain real
-// subclasses. The message is compared here because the prefix is what a
-// `catch` can match today.
+// The error is a RangeError in both runtimes: `e.name === "RangeError"`, and
+// `String(e)` reads "RangeError: Invalid code point 1114112" because the name and
+// the sentence are joined for display. The wording of the sentence is Tandem's
+// own, which is what the rest of this case pins.
 
 const surrogate = String.fromCodePoint(55296);
 assert(surrogate.length === 1, "a surrogate code point was not one code point");
@@ -38,7 +34,9 @@ const threwFor = (code: string): string => {
     String.fromCodePoint(Number(code));
     return "no throw";
   } catch (e) {
-    return e.message;
+    assert(e.name === "RangeError", e.name);
+    assert(e instanceof RangeError, "a runtime throw was not a RangeError");
+    return String(e);
   }
 };
 

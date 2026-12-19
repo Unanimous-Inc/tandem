@@ -16,7 +16,7 @@ for (let i = 0; i < bad.length; i += 1) {
   try {
     http.validateHeaderValue("x-bad", bad[i]);
   } catch (e) {
-    message = e.message;
+    message = String(e);
   }
   assert(message === "TypeError: Invalid character in header content [\"x-bad\"]");
 }
@@ -27,7 +27,7 @@ let wrongType = "";
 try {
   http.validateHeaderValue("x-boolean", true);
 } catch (e) {
-  wrongType = e.message;
+  wrongType = String(e);
 }
 assert(wrongType === "TypeError: Invalid value for header \"x-boolean\"");
 

@@ -35,7 +35,7 @@ try {
 } catch (e) {
   caught = String(e);
 }
-assert(caught === "Error: Type error: String.raw needs a template object whose raw is an array");
+assert(caught === "TypeError: String.raw needs a template object whose raw is an array", caught);
 
 // A raw that is present but not an array is the same TypeError: the reference
 // would accept any array-like, and an object without a length is not one.
@@ -45,7 +45,7 @@ try {
 } catch (e) {
   caught = String(e);
 }
-assert(caught === "Error: Type error: String.raw needs a template object whose raw is an array");
+assert(caught === "TypeError: String.raw needs a template object whose raw is an array", caught);
 
 // ---- the program survives both throws ----
 assert(String.raw({ raw: ["still", "here"] }, "-") === "still-here");

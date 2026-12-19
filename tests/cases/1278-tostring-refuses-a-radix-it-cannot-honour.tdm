@@ -8,18 +8,16 @@
 // truncated, as the reference truncates it: 10.9 is ten and 36.9 is
 // thirty-six, and both answer.
 //
-// Known divergence, the same one every runtime-thrown error has (see
-// `1027-fromcodepoint-throws-what-it-cannot-hold`): the reference's error is
-// `e.name === "RangeError"` with `e.message === "toString() radix argument must
-// be between 2 and 36"`, and Tandem's is `e.name === "Error"` with the name
-// carried in the message. The message is compared here because the prefix is
-// what a `catch` can match today.
+// The refusal is a RangeError, as the reference's is: `e.name === "RangeError"`
+// and `String(e)` reads `"RangeError: toString() radix argument must be between
+// 2 and 36"`. The sentence after the colon is Tandem's own, which is what the
+// assertions below pin.
 
 const refused = (radix: number): string => {
   try {
     return (5).toString(radix);
   } catch (e) {
-    return e.message;
+    return String(e);
   }
 };
 

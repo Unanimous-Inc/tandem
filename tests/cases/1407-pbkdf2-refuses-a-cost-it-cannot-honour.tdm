@@ -21,7 +21,7 @@ const messageOf = (f: () => string): string => {
     f();
     return "answered";
   } catch (e) {
-    return e.message;
+    return String(e);
   }
 };
 
