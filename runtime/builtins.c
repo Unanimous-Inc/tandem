@@ -3256,8 +3256,11 @@ static Value env_all(void) {
 
 // ISO 8601 date/time, the subset Date.parse accepts:
 // YYYY-MM-DD[(T| )HH:MM[:SS[.mmm]][Z|±HH:MM]]
+static double date_from_tm(struct tm *tm, bool utc);
+
 static double date_parse(const char *s) {
     int y = 0, mo = 1, d = 1, h = 0, mi = 0, sec = 0, ms = 0, off = 0;
+    int zoned = 1;
     int consumed = 0;
     bool bare = false;
     if (sscanf(s, "%d-%d-%d%n", &y, &mo, &d, &consumed) < 3) {
@@ -3282,6 +3285,9 @@ static double date_parse(const char *s) {
     }
     if (!bare && (*s == 'T' || *s == ' ')) {
         s++;
+        // A time with no zone after it is a wall clock; a date with no time is
+        // midnight UTC. Only the second is an instant by itself.
+        zoned = 0;
         consumed = 0;
         if (sscanf(s, "%d:%d%n", &h, &mi, &consumed) < 2) return NAN;
         s += consumed;
@@ -3302,12 +3308,14 @@ static double date_parse(const char *s) {
         }
         if (*s == 'Z') {
             s++;
+            zoned = 1;
         } else if (*s == '+' || *s == '-') {
             int sign = *s == '-' ? -1 : 1;
             int oh = 0, om = 0;
             s++;
             if (sscanf(s, "%d:%d", &oh, &om) >= 1) off = sign * (oh * 60 + om);
             while (*s == '+' || *s == '-' || *s == ':' || (*s >= '0' && *s <= '9')) s++;
+            zoned = 1;
         }
         if (*s != '\0') return NAN;
     }
@@ -3319,8 +3327,13 @@ static double date_parse(const char *s) {
     tm.tm_hour = h;
     tm.tm_min = mi;
     tm.tm_sec = sec;
-    time_t t = timegm(&tm);
-    return (double)t * 1000.0 + ms - (double)off * 60000.0;
+    // A reading that names no zone is a wall clock, not a UTC one: the reference
+    // reads `"2024-02-14T22:13:20"` as quarter past ten in the machine's own zone
+    // and `"2024-02-14T22:13:20Z"` as the instant. Only the second is UTC, so a
+    // zoned reading keeps the platform's UTC arithmetic unchanged.
+    double base = zoned ? (double)timegm(&tm) * 1000.0 : date_from_tm(&tm, false);
+    if (base != base) return NAN;
+    return base + (double)ms - (double)off * 60000.0;
 }
 
 static Value date_iso(double ms) {
