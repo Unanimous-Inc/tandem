@@ -3311,6 +3311,11 @@ static double date_parse(const char *s) {
         }
         if (*s != '\0') return NAN;
     }
+    // The format names a month and a day of the month, so a month outside 1..12
+    // or a day outside 1..31 is not a date. The calendar still rolls a day the
+    // month is too short for -- "2024-02-30" is 1 March, as it is in the
+    // reference -- because that day exists in the format.
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return NAN;
     struct tm tm;
     memset(&tm, 0, sizeof tm);
     tm.tm_year = y - 1900;
