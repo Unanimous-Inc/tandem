@@ -388,6 +388,16 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                 free(buf);
                 return from_double(NAN);
             }
+            // A literal prefix belongs to an unsigned literal. `Number("-0x10")`
+            // is NaN in the reference, and strtod reads the sign and the hex
+            // digits happily, so the prefix is refused whenever a sign came
+            // first.
+            if (body != p && body[0] == '0' &&
+                (body[1] == 'x' || body[1] == 'X' || body[1] == 'b' ||
+                 body[1] == 'B' || body[1] == 'o' || body[1] == 'O')) {
+                free(buf);
+                return from_double(NAN);
+            }
             if (body[0] == '0' && (body[1] == 'x' || body[1] == 'X') &&
                 (strchr(body, 'p') || strchr(body, 'P'))) {
                 free(buf);
