@@ -1421,6 +1421,42 @@ if wanted case-count-flags; then
     fi
 fi
 
+# ------------------------------------------------------- conflict markers
+#
+# A conflict marker that reaches a commit is a night of the crew's time: a
+# committed marker in src/core.tdm surfaced as a parse error at a line nowhere
+# near it, and one in tests/README.md made every branch that touched the block
+# table conflict on a marker that no longer existed on its own side. Neither was
+# caught by anything, because a marker is legal text to every tool in the tree.
+#
+# The marker lines checked are the three that open a conflict block, each with
+# its trailing space: `<<<<<<< ours`, `||||||| base` and `>>>>>>> theirs`. A bare
+# `=======` is deliberately not checked -- it is the underline of a Markdown
+# heading and appears in these documents by design.
+if wanted tree; then
+    markers_in() {
+        git -C "$1" grep -lE '^(<<<<<<< |\|\|\|\|\|\|\| |>>>>>>> )' -- . 2>/dev/null
+    }
+
+    # The check must fire on a tree that carries one, or a clean answer below
+    # proves only that the pattern matches nothing.
+    mkdir -p "$work/marked"
+    git -C "$work/marked" init -q 2>/dev/null
+    printf 'a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> other\n' >"$work/marked/conflict.txt"
+    git -C "$work/marked" add -A 2>/dev/null
+    if markers_in "$work/marked" >/dev/null; then
+        ok "tree (the marker check fires on a tree that has one)"
+    else
+        bad tree "the marker check found nothing in a tree it was just given a marker in"
+    fi
+
+    if out=$(markers_in "$root"); then
+        bad tree "tracked files carry conflict markers: $(printf '%s' "$out" | tr '\n' ' ')"
+    else
+        ok "tree (no tracked file carries a conflict marker)"
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
