@@ -1,0 +1,39 @@
+//! stdout: ^codePointAt past the end answers undefined$
+// `String#codePointAt` answers `undefined` for an index that is not in the
+// string, and Tandem answered NaN. The difference is not cosmetic: the loop a
+// reader writes to walk a string is
+//
+//     let i = 0;
+//     while (s.codePointAt(i) !== undefined) { use(s.codePointAt(i)); i = i + 1; }
+//
+// and NaN is never equal to undefined, so that loop never stopped. `charCodeAt`
+// keeps its NaN, because the reference gives NaN there -- the two are pinned
+// beside each other here so neither can drift into the other's rule.
+//
+// Negative indexes and an index past the last code point are the two ways to be
+// out of range, and both answer undefined.
+
+assert("abc".codePointAt(0) === 97, "the first code point changed");
+assert("abc".codePointAt(2) === 99, "the last code point changed");
+assert("é".codePointAt(0) === 233, "a two-byte code point changed");
+assert("𝒳".codePointAt(0) === 119987, "an astral code point changed");
+
+assert("abc".codePointAt(3) === undefined, "an index past the end was not undefined");
+assert("abc".codePointAt(99) === undefined, "a far index past the end was not undefined");
+assert("abc".codePointAt(-1) === undefined, "a negative index was not undefined");
+assert("".codePointAt(0) === undefined, "the empty string answered a code point");
+
+// The walk that the bug broke, run for real.
+let walked = 0;
+let i = 0;
+while ("héllo".codePointAt(i) !== undefined) {
+  walked = walked + 1;
+  i = i + 1;
+}
+assert(walked === 5, "walking a five-code-point string counted " + walked);
+
+// `charCodeAt` is the other rule and must stay NaN.
+assert("abc".charCodeAt(3) !== "abc".charCodeAt(3), "charCodeAt past the end stopped answering NaN");
+assert("abc".charCodeAt(0) === 97, "charCodeAt changed inside the string");
+
+println("codePointAt past the end answers undefined");

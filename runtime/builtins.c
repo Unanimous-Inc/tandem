@@ -1124,8 +1124,16 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                                   from_double((double)tandem_utf8_next(s->data, s->len, &i)));
             return out;
         }
-        case M_STR_CODEPOINTAT:
-            return from_double(tandem_str_cp_at(self, arg_number(a0, 0)));
+        case M_STR_CODEPOINTAT: {
+            // An index that is not in the string is not a code point of it, and
+            // the reference answers `undefined` rather than NaN: a caller that
+            // loops `while (s.codePointAt(i) !== undefined)` stops, where NaN
+            // would have kept it going for as long as it asked.
+            double index = arg_number(a0, 0);
+            if (!(index >= 0)) return V_UNDEF;
+            if (tandem_str_byte_index(s, index) >= s->len) return V_UNDEF;
+            return from_double(tandem_str_cp_at(self, index));
+        }
         case M_STR_GRAPHEMES: {
             // Extended grapheme clusters per UAX #29 (see core.c).
             Value out = tandem_array_new(8);
