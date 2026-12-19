@@ -892,9 +892,14 @@ Value tandem_str_append(Value *slot, Value add) {
         bool add_ascii = true;
         if (is_str(add)) {
             Str *y = as_str(add);
-            // A literal carries its count and no capacity word, so its flag is
-            // not in `cap`; one code point to the byte, though, is ASCII.
-            add_ascii = (y->cap & STR_ASCII) != 0 || y->cplen == y->len;
+            // An allocated string carries its flag. A literal carries no
+            // capacity word to hold one, and its code-point count is not a
+            // substitute for it: a byte of 0x80..0xBF that starts no sequence
+            // counts as a code point of its own, so a string can have as many
+            // code points as bytes while holding a byte that is not ASCII. Its
+            // bytes answer, and a literal is short enough to look at.
+            add_ascii = (y->cap & STR_ASCII) != 0 ||
+                        (y->cap == 0 && str_bytes_are_ascii(y->data, y->len));
         } else if (!is_num(add)) {
             add_ascii = str_bytes_are_ascii(ydata, ylen);
         }
@@ -1213,7 +1218,14 @@ Value tandem_str_from_value(Value v) {
 // when the string half is, and the counts add up when both are known.
 static void concat_text_number_flags(Str *s, const Str *x, size_t nlen) {
     size_t len = (size_t)x->len + nlen;
-    if ((x->cap & STR_ASCII) || x->cplen == x->len) {
+    // The same rule as the append path: a flag where the string has one, and
+    // the bytes where it does not. `x->cplen == x->len` is not evidence of
+    // ASCII -- an invalid byte is a code point of its own, so it counts one and
+    // makes the counts equal -- and the flag minted from it here was trusted by
+    // every read that saw the result.
+    bool text_ascii = (x->cap & STR_ASCII) != 0 ||
+                      (x->cap == 0 && str_bytes_are_ascii(x->data, x->len));
+    if (text_ascii) {
         s->cap |= STR_ASCII;
         s->cplen = (uint32_t)len;
     } else if (x->cplen != STR_CPLEN_UNKNOWN) {
