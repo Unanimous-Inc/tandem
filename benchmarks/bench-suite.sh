@@ -80,6 +80,49 @@ stamp=$(date -u +%Y%m%dT%H%M%SZ)
 csv=$results/$stamp.csv
 bad=0
 
+# Platform compatibility: Linux reads /proc and /sys; Darwin uses sysctl.
+# The rest of the suite stays compatible with bash 3.2, which is what
+# /usr/bin/env bash finds on a stock macOS.
+load1() {
+    if [ -r /proc/loadavg ]; then
+        awk '{print $1}' /proc/loadavg
+    elif [ "$(uname -s)" = "Darwin" ] && command -v sysctl >/dev/null 2>&1; then
+        sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'
+    else
+        uptime | sed 's/.*load averages*: //' | awk '{print $1}'
+    fi
+}
+
+case "$(uname -s)" in
+    Darwin)
+        cpu_model=$(sysctl -n machdep.cpu.brand_string 2>/dev/null)
+        threads=$(sysctl -n hw.ncpu 2>/dev/null)
+        cores=$(sysctl -n hw.physicalcpu 2>/dev/null)
+        ;;
+    *)
+        cpu_model=$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null)
+        threads=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null)
+        cores=$(awk -F: '/^core id/{print $2}' /proc/cpuinfo 2>/dev/null | sort -u | wc -l)
+        ;;
+esac
+[ -n "${cpu_model:-}" ] || cpu_model="unknown CPU"
+[ -n "${threads:-}" ] || threads=$(getconf _NPROCESSORS_ONLN 2>/dev/null)
+[ -n "${threads:-}" ] || threads=1
+[ -n "${cores:-}" ] || cores=$threads
+[ "$cores" -ge 1 ] 2>/dev/null || cores=$threads
+
+# macOS ships neither GNU timeout nor necessarily coreutils; fall back to
+# Perl's alarm, which survives exec and terminates the child.
+if command -v timeout >/dev/null 2>&1; then
+    run_timeout() { timeout "$timeout_s" "$@"; }
+elif command -v gtimeout >/dev/null 2>&1; then
+    run_timeout() { gtimeout "$timeout_s" "$@"; }
+else
+    run_timeout() {
+        perl -e 'my $t = shift; alarm $t; exec @ARGV or exit 127' "$timeout_s" "$@"
+    }
+fi
+
 # The toolchain is part of the measurement, so it is captured before any build
 # and printed with the table rather than left to whoever copies the numbers.
 first_line() { head -n 1 2>/dev/null; }
@@ -89,10 +132,6 @@ clang_id=$(command -v clang >/dev/null 2>&1 && clang --version 2>/dev/null | fir
 [ -n "$clang_id" ] || clang_id="clang: not installed"
 py_id=$("$py" -VV 2>&1 | first_line)
 [ -n "$py_id" ] || py_id="$py (version unknown)"
-cpu_model=$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo)
-threads=$(nproc)
-cores=$(awk -F: '/^core id/{print $2}' /proc/cpuinfo | sort -u | wc -l)
-[ "$cores" -ge 1 ] 2>/dev/null || cores=$threads
 kernel=$(uname -sr)
 governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null)
 turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null)
@@ -100,7 +139,7 @@ turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null)
 # The package temperature, from lm-sensors when it is installed. A benchmark
 # that runs after a fifteen-minute build on the same box is measuring the
 # thermal state of the CPU as much as the code.
-package_temp() { sensors 2>/dev/null | grep -E '^(Package id 0|Tctl|Tdie)' | head -n 1 | sed -n 's/.*: *+\([0-9.]*\)°C.*/\1/p'; }
+package_temp() { command -v sensors >/dev/null 2>&1 || return 0; sensors 2>/dev/null | grep -E '^(Package id 0|Tctl|Tdie)' | head -n 1 | sed -n 's/.*: *+\([0-9.]*\)°C.*/\1/p'; }
 temp_start=$(package_temp)
 tandem_sha=$(git -C "$root" rev-parse HEAD 2>/dev/null)
 if [ -z "$tandem_sha" ]; then
@@ -110,7 +149,7 @@ elif git -C "$root" status --porcelain --untracked-files=no 2>/dev/null | grep -
 else
     tandem_sha=$tandem_sha"-clean"
 fi
-load_start=$(awk '{print $1}' /proc/loadavg)
+load_start=$(load1)
 thermal="${governor:-unknown governor}, $turbo${temp_start:+, package ${temp_start}C}"
 toolchain="c compiler: $cc_id | clang: $clang_id | python: $py_id | tandem: $tandem_sha | $threads threads on $cores cores, $cpu_model | $kernel | $thermal | load $load_start at start"
 printf '%s\n' "$toolchain" >"$results/$stamp.meta"
@@ -146,7 +185,7 @@ parse_elapsed() { sed -n 's/^elapsed: \([0-9][0-9.]*\) ms$/\1/p' | tail -n 1; }
 parse_result()  { grep -v '^elapsed:' ; }
 
 run_bin() { # run_bin <binary> <args...> : prints stdout, fails on nonzero exit
-    timeout "$timeout_s" "$@"
+    run_timeout "$@"
 }
 
 printf 'building\n'
@@ -203,8 +242,8 @@ for name in $workloads; do
         langs="tdm c py"
         [ -f "$here/$name-push.c" ] && langs="tdm c cpush py"
 
-        unset cold_of min_of mean_of median_of share_of line_of
-        declare -A cold_of min_of mean_of median_of share_of line_of
+        cold_tdm="" cold_c="" cold_cpush="" cold_py=""
+        line_tdm="" line_c="" line_cpush="" line_py=""
 
         lang_label() {
             case $1 in
@@ -213,14 +252,14 @@ for name in $workloads; do
         }
         invoke() { # invoke <lang> <stdout> <stderr>
             case $1 in
-                py)    timeout "$timeout_s" "$py" "$here/$name.py" $args >"$2" 2>"$3" ;;
-                tdm)   timeout "$timeout_s" "$work/$name-tdm" $args >"$2" 2>"$3" ;;
-                c)     timeout "$timeout_s" "$work/$name-c" $args >"$2" 2>"$3" ;;
-                cpush) timeout "$timeout_s" "$work/$name-cpush" $args >"$2" 2>"$3" ;;
+                py)    run_timeout "$py" "$here/$name.py" $args >"$2" 2>"$3" ;;
+                tdm)   run_timeout "$work/$name-tdm" $args >"$2" 2>"$3" ;;
+                c)     run_timeout "$work/$name-c" $args >"$2" 2>"$3" ;;
+                cpush) run_timeout "$work/$name-cpush" $args >"$2" 2>"$3" ;;
             esac
         }
 
-        load_before=$(awk '{print $1}' /proc/loadavg)
+        load_before=$(load1)
         rm -f "$work"/rep.*
         # Round 0 is the cold run of each binary, round 1 is discarded as warm,
         # rounds 2..reps+1 are measured. Every language runs inside every round,
@@ -243,25 +282,26 @@ for name in $workloads; do
                 line=$(grep -v '^elapsed:' "$work/out")
                 read -r real user sys <"$work/time"
                 if [ "$round" -eq 0 ]; then
-                    cold_of[$lang]=${wall:-0}
-                    line_of[$lang]=$line
+                    printf -v "cold_$lang" '%s' "${wall:-0}"
+                    printf -v "line_$lang" '%s' "$line"
                 elif [ "$round" -ge 2 ]; then
                     share=$(awk -v u="$user" -v s="$sys" -v r="$real" 'BEGIN { if (r + 0 > 0) printf "%.2f", (u + s) / r; else print "-" }')
                     [ -n "$wall" ] && printf '%s %s\n' "$wall" "$share" >>"$work/rep.$lang"
                     # The correctness gate does not weaken: a row whose three
                     # implementations disagree is still a hard failure, and so is
                     # a program that answers differently from round to round.
-                    if [ "${line_of[$lang]:-}" != "$line" ]; then
+                    prevvar="line_$lang"
+                    if [ "${!prevvar}" != "$line" ]; then
                         echo "$name $spec $label_lang: result line changed between rounds" >&2
-                        printf '  first: %s\n  now:   %s\n' "${line_of[$lang]:-}" "$line" >&2
+                        printf '  first: %s\n  now:   %s\n' "${!prevvar}" "$line" >&2
                         bad=1
                     fi
                 fi
             done
         done
 
-        line_tdm=${line_of[tdm]:-} line_c=${line_of[c]:-} line_py=${line_of[py]:-}
-        line_cpush=${line_of[cpush]:-}
+        line_tdm=${line_tdm:-} line_c=${line_c:-} line_py=${line_py:-}
+        line_cpush=${line_cpush:-}
         if [ -n "$line_cpush" ] && [ "$line_cpush" != "$line_tdm" ]; then
             echo "$name $spec: c-push result line differs from tandem" >&2
             printf '  tandem: %s\n  c-push: %s\n' "$line_tdm" "$line_cpush" >&2
@@ -280,9 +320,11 @@ for name in $workloads; do
             share=$(awk 'NR == 1 { print $2 }' "$work/rep.$lang.sorted" 2>/dev/null)
             mean=$(awk '{s+=$1} END {if (NR) printf "%.3f", s/NR}' "$work/rep.$lang" 2>/dev/null)
             median=$(awk '{a[NR]=$1} END {if (NR) printf "%.3f", (NR % 2) ? a[(NR+1)/2] : (a[NR/2]+a[NR/2+1])/2}' "$work/rep.$lang.sorted" 2>/dev/null)
-            load_after=$(awk '{print $1}' /proc/loadavg)
+            coldvar="cold_$lang"
+            cold_val=${!coldvar}
+            load_after=$(load1)
             printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' "$name" "$label" \
-                "$label_lang" "${cold_of[$lang]:-}" "${min:--}" "${median:--}" "${mean:--}" \
+                "$label_lang" "$cold_val" "${min:--}" "${median:--}" "${mean:--}" \
                 "$reps" "$load_before" "$load_after" "${share:--}" "$stamp" >>"$csv"
             case $label_lang in
                 tandem) results_tdm=$min ;;
@@ -302,7 +344,7 @@ md=$results/$stamp.md
 {
     echo "# Benchmarks: tandem vs C (-O2) vs Python 3"
     echo
-    echo "Run $stamp. At end: load $(awk '{print $1}' /proc/loadavg), ${governor:-unknown governor}, $turbo${temp_end:+, package ${temp_end}C}."
+    echo "Run $stamp. At end: load $(load1), ${governor:-unknown governor}, $turbo${temp_end:+, package ${temp_end}C}."
     echo
     echo "$toolchain"
     echo
