@@ -1,0 +1,36 @@
+// JSON.stringify asks a plain object for its toJSON.
+//
+// The reference asks any value that has a callable `toJSON` for its JSON form
+// before it writes that value's fields, wherever the value stands in the document.
+// This runtime asked only class instances, so a plain object literal with a
+// `toJSON` member had its fields written instead -- the commonest place to put one
+// is a request body, which is exactly the shape that is built from literals.
+// Measured on the tree before this change: `JSON.stringify({a: 1, toJSON: () =>
+// "custom"})` answered {"a":1} where the reference answers "custom".
+//
+// A value that is not callable under that name is written as a field, and a value
+// with no hook is unchanged.
+
+const custom: any = { a: 1, toJSON: fn (): string { return "custom"; } };
+assert(JSON.stringify(custom) === "\"custom\"", JSON.stringify(custom));
+
+// The hook is asked wherever the value stands, at any depth.
+const nested: any = { x: { toJSON: fn (): number[] { return [1, 2]; } } };
+assert(JSON.stringify(nested) === '{"x":[1,2]}', JSON.stringify(nested));
+
+const deep: any = { x: { y: { toJSON: fn (): string { return "z"; } } } };
+assert(JSON.stringify(deep) === '{"x":{"y":"z"}}', JSON.stringify(deep));
+
+// Inside an array as well, which is where a list of records stands.
+const list: any = [{ toJSON: fn (): number { return 7; } }];
+assert(JSON.stringify(list) === "[7]", JSON.stringify(list));
+
+// A member called toJSON that is not callable is written like any other field.
+const notCallable: any = { a: 1, toJSON: 5 };
+assert(JSON.stringify(notCallable) === '{"a":1,"toJSON":5}');
+
+// Nothing without the hook moves, and a Date still answers its ISO text.
+assert(JSON.stringify({ a: 1, b: [1, 2] }) === '{"a":1,"b":[1,2]}');
+assert(JSON.stringify({ d: new Date(0) }) === '{"d":"1970-01-01T00:00:00.000Z"}');
+
+println("JSON.stringify asks a plain object for its toJSON");
