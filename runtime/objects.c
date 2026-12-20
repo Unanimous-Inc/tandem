@@ -1060,6 +1060,36 @@ NATIVE(map_set) {
     return self;
 }
 
+// `Map#getOrInsert(key, value)`: the value already stored under the key, or the
+// one given, which is then stored. It is one hash probe rather than a `has` and
+// then a `get`, and it returns the stored value either way, so a program that
+// seeds defaults does not write the same key twice.
+NATIVE(map_get_or_insert) {
+    (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *m = map_store(self);
+    int at = tmap_find(m, a0);
+    if (at >= 0) return m->vals[at];
+    tmap_put(m, a0, a1);
+    return a1;
+}
+
+// `Map#getOrInsertComputed(key, compute)`: the same call, with the default made
+// only when it is needed. The callback is handed the key, as the reference
+// hands it, and its answer is stored and returned. A compute argument that is
+// not a function is refused before the map is touched.
+NATIVE(map_get_or_insert_computed) {
+    (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
+    TMap *m = map_store(self);
+    int at = tmap_find(m, a0);
+    if (at >= 0) return m->vals[at];
+    // The call itself refuses a compute that is not a function, with the
+    // language's own sentence, and it does so before the map is written.
+    Value argv[1] = {a0};
+    Value made = tandem_call(a1, 1, argv, 0, 0);
+    tmap_put(m, a0, made);
+    return made;
+}
+
 NATIVE(map_has) {
     (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return tmap_find(map_store(self), a0) >= 0 ? V_TRUE : V_FALSE;
@@ -1629,6 +1659,12 @@ void tandem_maps_init(void) {
     tandem_class_add_method(tandem_Map_class, "get", native_fn((void *)map_get, 1, 1),
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Map_class, "set", native_fn((void *)map_set, 2, 2),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "getOrInsert",
+                            native_fn((void *)map_get_or_insert, 2, 2),
+                            METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Map_class, "getOrInsertComputed",
+                            native_fn((void *)map_get_or_insert_computed, 2, 2),
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Map_class, "has", native_fn((void *)map_has, 1, 1),
                             METHOD_INSTANCE);
