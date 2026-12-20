@@ -960,8 +960,9 @@ collections share is in [`docs/collections.md`](docs/collections.md)).
 ```tandem
 Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
                               // assign, fromEntries
-Array.isArray([1])            // true; Array.from copies an array, splits a
-                             // string into code points, or reads {length, ...}
+Array.isArray([1])            // true; Array.from copies an array, walks a
+                             // string, Set, Map or generator, or reads
+                             // {length, ...}
 parseInt("42px")              // 42; stops at the first non-digit, NaN if none
 encodeURIComponent("👍 &")    // "%F0%9F%91%8D%20%26"; also encodeURI,
                              // decodeURI and decodeURIComponent, which throw
