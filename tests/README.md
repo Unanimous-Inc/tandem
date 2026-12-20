@@ -39,6 +39,7 @@ Blocks in use:
 | 1290-1299 | `tests/cases`, the irgen truthiness case renumbered off 1263, the literal-length fold, the number written into a string, and a closure's arguments and identity (cases 1290-1296) |
 | 1300-1349 | `tests/cases`, the reference surface: set algebra, `Map.groupBy`, primitive `valueOf`, `Date#valueOf`/`toJSON`, the JSON replacer and reviver, `Promise.resolve` adoption, a member call past six arguments, `Function#call`/`apply`/`bind`, the nine `fs.promises` names, `Function#length`/`#name`, and the `Date` local-zone strings and setters (claimed for case 1300, cases 1300-1340 used) |
 | 1350-1399 | `tests/cases`, the same lane, granted 19 Dec: the last two `Date` setters and the next reference-surface family (claimed for case 1350, cases 1350-1375 used) |
+| 1419-1429 | `tests/cases`, `Array.from`'s iterable arm and its refusals (claimed for case 1419, cases 1419-1423 used) |
 | 1280-1289 | `tests/cases`, the string emitter's inline character read (claimed for case 1280) |
 | 1070-1079 | `tests/cases`, the Array/Object/String parity work (second block, taken when 1010-1019 filled) |
 | 1080-1089 | `tests/cases`, the built-in lane's repair cases |
