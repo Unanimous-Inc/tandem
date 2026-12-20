@@ -1,0 +1,15 @@
+//! expect: 1423-a-set-is-not-an-array-like\.tdm:15:16: Type error: parameter 'x' of 'countAlike' expects ArrayLike but got Set
+// A Set is iterable, not array-like. Array.from takes it because it can walk
+// it; a function that reads a `length` still refuses it, and the refusal names
+// both the parameter and the value. The two answers are different questions and
+// this case keeps them apart.
+interface ArrayLike {
+  length: number;
+}
+
+fn countAlike(x: ArrayLike): number {
+  return x.length;
+}
+
+const s = new Set([1, 2]);
+println(String(countAlike(s)));

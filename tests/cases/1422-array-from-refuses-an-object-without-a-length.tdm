@@ -1,0 +1,7 @@
+//! expect: 1422-array-from-refuses-an-object-without-a-length\.tdm:6:13: Type error: Array\.from needs an iterable or an array-like object but got object
+// An object with no `length` is not an array-like either. Its answer used to be
+// a panic about a number that did not exist; it now names the requirement and
+// the value, at the call.
+const o = { a: 1 };
+const out = Array.from(o);
+println(String(out.length));

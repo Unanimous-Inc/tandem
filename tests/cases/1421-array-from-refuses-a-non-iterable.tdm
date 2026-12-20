@@ -1,0 +1,8 @@
+//! expect: 1421-array-from-refuses-a-non-iterable\.tdm:7:13: Type error: Array\.from needs an iterable or an array-like object but got number
+// A number is neither iterable nor array-like, and Array.from says so at the
+// call: it reports what it was handed instead of answering an empty array. A
+// silent [] here is the failure that hides a wrong argument until far from the
+// line that made it.
+const n = 42;
+const out = Array.from(n);
+println(String(out.length));
