@@ -257,6 +257,10 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"getTime", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"valueOf", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getTimezoneOffset", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        // The deprecated pair: `getYear` reads the year as an offset from 1900
+        // inside the twentieth century and as the year itself outside it, and
+        // `setYear` is its inverse. Kept because reference code calls them.
+        {"getYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getMonth", PRIM_NUMBER, false, {NULL, 0, 0, false}},
         {"getDate", PRIM_NUMBER, false, {NULL, 0, 0, false}},
@@ -289,6 +293,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"setUTCMonth", PRIM_NUMBER, false, {MS, 2, 1, false}},
         {"setUTCFullYear", PRIM_NUMBER, false, {MS, 3, 1, false}},
         {"setFullYear", PRIM_NUMBER, false, {MS, 3, 1, false}},
+        {"setYear", PRIM_NUMBER, false, {MS, 1, 1, false}},
         {"setMonth", PRIM_NUMBER, false, {MS, 2, 1, false}},
         {"setHours", PRIM_NUMBER, false, {MS, 4, 1, false}},
         {"setSeconds", PRIM_NUMBER, false, {MS, 2, 1, false}},

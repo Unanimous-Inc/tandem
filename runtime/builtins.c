@@ -4342,6 +4342,35 @@ static Value date_store(Value self, double ms) {
     return from_double(t);
 }
 
+// The deprecated year accessors, which the reference still has and a ported
+// program still calls. The two are not each other's inverse, which is the trap:
+// `getYear` is the year **minus 1900 with no window at all** -- 2026 reads 126,
+// 1899 reads -1, 2100 reads 200 -- because that is the whole of its algorithm
+// (YearFromTime - 1900). `setYear` is the one with a window: 0..99 names a year
+// in the 1900s, and anything else is the year it says. A first version put the
+// window on both sides and read 2026 as 2026; case 1389 caught it.
+NATIVE(date_get_legacy_year) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double ms = date_ms(self);
+    if (ms != ms) return from_double(NAN);
+    struct tm tm = date_tm(ms, false);
+    return from_double((double)tm.tm_year);
+}
+
+NATIVE(date_set_legacy_year) {
+    (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    double cur = date_ms(self);
+    double v = tandem_to_number(a0, "Date.setYear", 0, 0);
+    if (cur != cur || v != v) return date_store(self, NAN);
+    double frac = (double)date_fraction(cur);
+    double whole = cur - frac;
+    struct tm tm = date_tm(whole, false);
+    double y = trunc(v);
+    if (y >= 0 && y <= 99) y += 1900;
+    tm.tm_year = (int)y - 1900;
+    return date_store(self, date_from_tm(&tm, false) + frac);
+}
+
 NATIVE(date_set_time) {
     (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return date_store(self, tandem_to_number(a0, "Date.setTime", 0, 0));
@@ -4732,6 +4761,9 @@ void tandem_date_init(void) {
                             date_native((void *)date_set_hours, 1, 4), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setMonth",
                             date_native((void *)date_set_month, 1, 2), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "setYear",
+                            date_native((void *)date_set_legacy_year, 1, 1),
+                            METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "setFullYear",
                             date_native((void *)date_set_full_year, 1, 3),
                             METHOD_INSTANCE);
@@ -4772,6 +4804,9 @@ void tandem_date_init(void) {
                             METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "getFullYear",
                             date_native((void *)date_get_year, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Date_class, "getYear",
+                            date_native((void *)date_get_legacy_year, 0, 0),
+                            METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "getMonth",
                             date_native((void *)date_get_month, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Date_class, "getDate",
