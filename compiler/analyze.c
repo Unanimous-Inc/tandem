@@ -221,12 +221,17 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
                                                    {"stack", PRIM_STRING},
                                                    {"cause", PRIM_UNKNOWN}};
     static const char *const ERROR_CTOR[] = {"message", "options"};
+    static const char *const ERROR_VALUE[] = {"value"};
     static const NativeMethodSpec ERROR_METHODS[] = {
         {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
+        // `Error.isError(v)`: whether the value is an error, whatever class it
+        // was raised as. A static on Error, found through the parent chain, so
+        // the seven subclasses answer it too.
+        {"isError", PRIM_BOOLEAN, true, {ERROR_VALUE, 1, 1, false}},
     };
     static const NativeClassSpec ERROR = {
         "Error", "tandem_Error_class", ERROR_FIELDS, 4, {ERROR_CTOR, 2, 0, false},
-        ERROR_METHODS, 1};
+        ERROR_METHODS, 2};
 
     // `Date` is one number: milliseconds since the epoch. The getters are all
     // zero-argument (the local set reads through the platform's timezone, the
