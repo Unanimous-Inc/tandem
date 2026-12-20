@@ -549,7 +549,8 @@
     X(M_MATH_FROUND, 956) \
     X(M_MATH_IMUL, 957) \
     X(M_MATH_CLZ32, 958) \
-    X(M_MATH_EXT_LAST, 958) \
+    X(M_MATH_F16ROUND, 959) \
+    X(M_MATH_EXT_LAST, 959) \
     X(M_FS_SCAN_FILES_ASYNC, 930) \
     /* memory.stats(): allocation and collection counts, added after the */ \
     /* memory range 99..107 was full. */ \
