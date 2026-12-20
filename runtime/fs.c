@@ -1504,6 +1504,79 @@ static bool glob_match(const char *p, const char *s) {
     return *s == 0;
 }
 
+// A pattern is matched with its braces expanded: `a.{js,ts}` stands for two
+// patterns, and they nest. It is done inside the matcher rather than by
+// rewriting a list before the walk, because both callers -- the walk and the
+// exclude list -- hold one pattern each and would otherwise each need the
+// expansion step.
+//
+// Two rules are the reference's and both look like accidents until they are
+// written down: a group with no top-level comma is not an alternation and
+// matches nothing (`*.{js}` finds no file, even one called `a.js`), and an
+// unmatched `{` is a literal brace. The alternative is built into a fixed
+// buffer, and a pattern that does not fit simply does not match -- the same
+// answer the walk gives a path too long to hold.
+static bool glob_match_any(const char *p, const char *s);
+
+static bool glob_match_brace(const char *p, const char *s) {
+    const char *open = strchr(p, '{');
+    if (!open) return glob_match(p, s);
+    int depth = 0;
+    const char *close = NULL;
+    for (const char *q = open; *q; q++) {
+        if (*q == '\\' && q[1]) {
+            q++;
+            continue;
+        }
+        if (*q == '{') depth++;
+        else if (*q == '}' && --depth == 0) {
+            close = q;
+            break;
+        }
+    }
+    if (!close) return glob_match(p, s);
+    int inner = 0;
+    size_t commas = 0;
+    for (const char *q = open + 1; q < close; q++) {
+        if (*q == '\\' && q[1]) {
+            q++;
+            continue;
+        }
+        if (*q == '{') inner++;
+        else if (*q == '}') inner--;
+        else if (*q == ',' && inner == 0) commas++;
+    }
+    if (commas == 0) return false;
+    size_t prefix = (size_t)(open - p);
+    const char *alt = open + 1;
+    inner = 0;
+    for (const char *q = open + 1;; q++) {
+        bool end = q == close;
+        if (!end) {
+            if (*q == '\\' && q[1]) {
+                q++;
+                continue;
+            }
+            if (*q == '{') inner++;
+            else if (*q == '}') inner--;
+        }
+        if (end || (*q == ',' && inner == 0)) {
+            char buf[FS_PATH_MAX];
+            int n = snprintf(buf, sizeof buf, "%.*s%.*s%s", (int)prefix, p,
+                             (int)(q - alt), alt, close + 1);
+            if (n > 0 && (size_t)n < sizeof buf && glob_match_any(buf, s)) return true;
+            if (end) break;
+            alt = q + 1;
+        }
+    }
+    return false;
+}
+
+// One entry point for a candidate, so the two call sites cannot drift apart.
+static bool glob_match_any(const char *p, const char *s) {
+    return glob_match_brace(p, s);
+}
+
 typedef struct {
     char **items;
     size_t len, cap;
@@ -1531,7 +1604,7 @@ static int cmp_str(const void *a, const void *b) {
 // a job that carries no Tandem values.
 static bool glob_excluded(StrList *exclude, const char *candidate) {
     for (size_t i = 0; i < exclude->len; i++)
-        if (glob_match(exclude->items[i], candidate)) return true;
+        if (glob_match_any(exclude->items[i], candidate)) return true;
     return false;
 }
 
@@ -1555,7 +1628,7 @@ static void glob_walk(const char *dir_path, const char *rel, const char *display
                 (int)sizeof cand)
             continue;
         bool excluded = glob_excluded(exclude, cand);
-        if (!excluded && glob_match(pattern, cand))
+        if (!excluded && glob_match_any(pattern, cand))
             strlist_push(out, strdup(cand));
         struct stat st;
         if (fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
