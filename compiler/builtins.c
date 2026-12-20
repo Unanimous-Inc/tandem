@@ -191,6 +191,8 @@ const BuiltinInfo BUILTINS[] = {
     // object it returns is a literal's object, so `.test`, `.exec`, `.source`
     // and `.flags` are already there.
     {"RegExp", B_REGEXP, 0, 2, b_object},
+    // RegExp.escape: the text a pattern reads as the string it came from.
+    {"RegExp.escape", B_REGEXP_ESCAPE, 1, 1, b_string},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
     {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},

@@ -35,6 +35,7 @@ enum {
     B_STRUCTUREDCLONE,
     B_STRINGRAW,
     B_REGEXP,
+    B_REGEXP_ESCAPE,
 };
 
 typedef struct {

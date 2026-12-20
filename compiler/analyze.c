@@ -4028,6 +4028,9 @@ static int static_builtin_id(int base, const char *prop) {
         if (strcmp(prop, "parseInt") == 0) return B_PARSEINT;
         if (strcmp(prop, "parseFloat") == 0) return B_PARSEFLOAT;
     }
+    if (base == B_REGEXP) {
+        if (strcmp(prop, "escape") == 0) return B_REGEXP_ESCAPE;
+    }
     return 0;
 }
 
