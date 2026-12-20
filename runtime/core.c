@@ -3331,17 +3331,23 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col) 
     (void)v;
 }
 
+// The one answer to "can this be walked": for-of, spread and Array.from all ask
+// it, so they cannot disagree about what an iterable is. A Map and a Set are
+// walked through the array their iteration makes, so they answer here without
+// being arrays themselves.
+bool tandem_is_iterable(Value v) {
+    return is_arr(v) || is_str(v) || is_coro(v) ||
+           tandem_map_iter_source(v) != V_UNDEF;
+}
+
 Value tandem_iter_begin(Value v, int line, int col) {
     Value map_src = tandem_map_iter_source(v);
     if (map_src != V_UNDEF) return tandem_iter_begin(map_src, line, col);
-    int kind;
-    if (is_arr(v)) kind = 0;
-    else if (is_str(v)) kind = 1;
-    else if (is_coro(v)) kind = 2;
-    else {
+    if (!tandem_is_iterable(v)) {
         tandem_panic_value("Type error: ", v, " is not iterable", line, col);
         return V_UNDEF;
     }
+    int kind = is_str(v) ? 1 : is_coro(v) ? 2 : 0;
     Iter *it = (Iter *)tandem_alloc(sizeof(Iter));
     it->h.tag = T_ITER;
     it->h.size = sizeof(Iter);
