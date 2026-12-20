@@ -1,0 +1,58 @@
+// A glob pattern expands its braces, so one pattern names several shapes.
+//
+// `src/*.{js,ts}` is the pattern a person writes first, and it matched nothing
+// here: the matcher read `{`, `j`, `s` as literal characters. The reference
+// expands a brace group into the list of alternatives it stands for, nesting
+// included, so the expansion belongs inside the matcher -- both callers (the
+// walk and the exclude list) hold one pattern each.
+//
+// Two of the reference's rules look like accidents until they are pinned:
+// a group with no top-level comma is not an alternation and matches nothing
+// (`*.{js}` finds no file, even `a.js`), and an unmatched `{` is a literal
+// brace. The expected lists below are node's own answers for the same tree.
+
+const dir = fs.mkdtemp("/tmp/tandem-glob-brace-");
+fs.writeFile(dir + "/a.js", "");
+fs.writeFile(dir + "/b.ts", "");
+fs.writeFile(dir + "/c.md", "");
+fs.mkdir(dir + "/sub");
+fs.writeFile(dir + "/sub/d.js", "");
+
+// One group, two alternatives, in one segment.
+assert(fs.glob("*.{js,ts}", { cwd: dir }).join(",") === "a.js,b.ts",
+       "[" + fs.glob("*.{js,ts}", { cwd: dir }).join(",") + "]");
+assert(fs.glob("{a,b}.*", { cwd: dir }).join(",") === "a.js,b.ts",
+       "[" + fs.glob("{a,b}.*", { cwd: dir }).join(",") + "]");
+
+// Across segments, where the walk descends as it did before.
+assert(fs.glob("**/*.{js,ts,md}", { cwd: dir }).join(",") ===
+           "a.js,b.ts,c.md,sub/d.js",
+       "[" + fs.glob("**/*.{js,ts,md}", { cwd: dir }).join(",") + "]");
+
+// An alternative with nothing behind it adds nothing, and nesting works.
+assert(fs.glob("*.{js,css}", { cwd: dir }).join(",") === "a.js",
+       "[" + fs.glob("*.{js,css}", { cwd: dir }).join(",") + "]");
+assert(fs.glob("{a,{b,c}}.*", { cwd: dir }).join(",") === "a.js,b.ts,c.md",
+       "[" + fs.glob("{a,{b,c}}.*", { cwd: dir }).join(",") + "]");
+
+// A group with no comma is not an alternation: the reference matches nothing
+// with it rather than reading the braces literally.
+assert(fs.glob("*.{js}", { cwd: dir }).length === 0,
+       "[" + fs.glob("*.{js}", { cwd: dir }).join(",") + "]");
+assert(fs.glob("{a}.js", { cwd: dir }).length === 0,
+       "[" + fs.glob("{a}.js", { cwd: dir }).join(",") + "]");
+
+// An unmatched brace is a literal, and no file here has one.
+assert(fs.glob("*.{js", { cwd: dir }).length === 0,
+       "[" + fs.glob("*.{js", { cwd: dir }).join(",") + "]");
+
+// The exclude list takes braces the same way.
+assert(fs.glob("*", { cwd: dir, exclude: "*.{md,ts}" }).join(",") === "a.js,sub",
+       "[" + fs.glob("*", { cwd: dir, exclude: "*.{md,ts}" }).join(",") + "]");
+
+// A pattern without braces answers what it always did, and the two forms of the
+// name agree on a pattern that has one.
+assert(fs.glob("*.js", { cwd: dir }).join(",") === "a.js",
+       "[" + fs.glob("*.js", { cwd: dir }).join(",") + "]");
+const got = await fs.promises.glob("*.{js,ts}", { cwd: dir });
+assert(got.join(",") === "a.js,b.ts", "[" + got.join(",") + "]");
