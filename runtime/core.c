@@ -2658,6 +2658,9 @@ static const MethodName str_methods[] = {
     {"trimLeft", M_STR_TRIMLEFT}, {"trimRight", M_STR_TRIMRIGHT},
     {"normalize", M_STR_NORMALIZE}, {"isWellFormed", M_STR_ISWELLFORMED},
     {"toWellFormed", M_STR_TOWELLFORMED},
+    // The legacy HTML wrappers: deprecated in the reference and still called by
+    // code that was ported from it, each one a tag around the receiver.
+    {"anchor", M_STR_ANCHOR}, {"big", M_STR_BIG}, {"blink", M_STR_BLINK}, {"bold", M_STR_BOLD}, {"fixed", M_STR_FIXED}, {"fontcolor", M_STR_FONTCOLOR}, {"fontsize", M_STR_FONTSIZE}, {"italics", M_STR_ITALICS}, {"link", M_STR_LINK}, {"small", M_STR_SMALL}, {"strike", M_STR_STRIKE}, {"sub", M_STR_SUB}, {"sup", M_STR_SUP},
     {NULL, 0},
 };
 

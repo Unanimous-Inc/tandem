@@ -1190,6 +1190,58 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                                                       Value a2, Value a3, Value a4,
                                                       Value a5);
 
+// The legacy String HTML wrappers: a tag around the receiver, with the four
+// attribute forms writing String() of their argument -- so a call with no
+// argument writes "undefined", which is what the reference writes for one. The
+// text is not escaped on the way in: this is the one place the reference's own
+// answer is markup, and a wrapper that escaped it would not be this function.
+static Value html_wrap(uint32_t id, Value self, int argc, Value a0) {
+    Str *s = as_str(self);
+    const char *open = NULL;
+    const char *close = NULL;
+    bool attribute = false;
+    switch (id) {
+    case M_STR_ANCHOR: open = "<a name=\""; close = "</a>"; attribute = true; break;
+    case M_STR_LINK: open = "<a href=\""; close = "</a>"; attribute = true; break;
+    case M_STR_FONTCOLOR: open = "<font color=\""; close = "</font>"; attribute = true; break;
+    case M_STR_FONTSIZE: open = "<font size=\""; close = "</font>"; attribute = true; break;
+    case M_STR_BIG: open = "<big>"; close = "</big>"; break;
+    case M_STR_BLINK: open = "<blink>"; close = "</blink>"; break;
+    case M_STR_BOLD: open = "<b>"; close = "</b>"; break;
+    case M_STR_FIXED: open = "<tt>"; close = "</tt>"; break;
+    case M_STR_ITALICS: open = "<i>"; close = "</i>"; break;
+    case M_STR_SMALL: open = "<small>"; close = "</small>"; break;
+    case M_STR_STRIKE: open = "<strike>"; close = "</strike>"; break;
+    case M_STR_SUB: open = "<sub>"; close = "</sub>"; break;
+    case M_STR_SUP: open = "<sup>"; close = "</sup>"; break;
+    default: return self;
+    }
+    Str *attr = NULL;
+    if (attribute) attr = as_str(tandem_str_from_value(argc >= 1 ? a0 : V_UNDEF));
+    size_t open_len = strlen(open);
+    size_t attr_len = attr ? attr->len : 0;
+    size_t close_len = strlen(close);
+    size_t total = open_len + attr_len + (attribute ? 2 : 0) + s->len + close_len;
+    char *buf = (char *)malloc(total + 1);
+    if (!buf) abort();
+    size_t at = 0;
+    memcpy(buf + at, open, open_len);
+    at += open_len;
+    if (attribute) {
+        memcpy(buf + at, attr->data, attr_len);
+        at += attr_len;
+        buf[at++] = '"';
+        buf[at++] = '>';
+    }
+    memcpy(buf + at, s->data, s->len);
+    at += s->len;
+    memcpy(buf + at, close, close_len);
+    at += close_len;
+    Value out = tandem_str_new(buf, at);
+    free(buf);
+    return out;
+}
+
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     // A string method called on something that is not a string: `s[5]` past the
@@ -1452,6 +1504,20 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             memcpy(buf + at + repl, s->data + at + f->len, after);
             return tandem_str_new(buf, total);
         }
+        case M_STR_ANCHOR:
+        case M_STR_BIG:
+        case M_STR_BLINK:
+        case M_STR_BOLD:
+        case M_STR_FIXED:
+        case M_STR_FONTCOLOR:
+        case M_STR_FONTSIZE:
+        case M_STR_ITALICS:
+        case M_STR_LINK:
+        case M_STR_SMALL:
+        case M_STR_STRIKE:
+        case M_STR_SUB:
+        case M_STR_SUP:
+            return html_wrap(id, self, argc, a0);
         case M_STR_REPEAT: {
             double n = arg_number(a0, 0);
             // ToIntegerOrInfinity first: NaN is zero and a fraction truncates, so
