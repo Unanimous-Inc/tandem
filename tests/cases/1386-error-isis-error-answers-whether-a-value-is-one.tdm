@@ -1,0 +1,43 @@
+// Error.isError answers whether a value is an error, whatever class it is.
+//
+// The question a program actually asks when it catches something is "is this an
+// error at all", and until now the only way to ask it was `e instanceof Error`,
+// which is a different test: it fails on a value that arrived from another
+// realm's constructor and it needs the class to be in scope. Error.isError is
+// the reference's answer to the plain question, and it is inherited: TypeError
+// answers it too, through the same static.
+//
+// What it must not do is judge by shape. A plain object with a `message`, the
+// text "Error: x" and a function all answer false -- an error is an instance
+// whose class chain reaches Error, not anything that looks like one.
+
+assert(Error.isError(new Error("boom")) === true, "an Error");
+assert(Error.isError(new TypeError("boom")) === true, "a TypeError");
+assert(Error.isError(new RangeError("boom")) === true, "a RangeError");
+assert(Error.isError(new SyntaxError("boom")) === true, "a SyntaxError");
+assert(Error.isError(new ReferenceError("boom")) === true, "a ReferenceError");
+
+// The whole error family is one class chain, so any of them answers the
+// question from any of the others' names.
+assert(TypeError.isError(new Error("boom")) === true, "TypeError.isError");
+assert(RangeError.isError(new RangeError("boom")) === true, "RangeError.isError");
+
+// A value that merely looks like an error is not one.
+const shape: any = { message: "boom", name: "Error" };
+assert(Error.isError(shape) === false, "a plain object with a message");
+assert(Error.isError("Error: boom") === false, "its text");
+assert(Error.isError(undefined) === false, "undefined");
+assert(Error.isError(null) === false, "null");
+assert(Error.isError(42) === false, "a number");
+assert(Error.isError(new Date(0)) === false, "a Date");
+assert(Error.isError([1, 2]) === false, "an array");
+
+// An error the runtime raises is one too: the class matters, not who made it.
+let raised: any = undefined;
+try {
+  JSON.parse("{oops");
+} catch (e) {
+  raised = e;
+}
+assert(Error.isError(raised) === true, "a runtime-raised JSON error");
+assert(raised instanceof SyntaxError, "and it is a SyntaxError");

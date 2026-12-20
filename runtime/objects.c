@@ -1881,6 +1881,11 @@ NATIVE(error_ctor) {
     return V_UNDEF;
 }
 
+NATIVE(error_is_error_static) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_is_error(a0) ? V_TRUE : V_FALSE;
+}
+
 NATIVE(error_to_string_method) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return tandem_error_to_string(self);
@@ -1893,6 +1898,11 @@ void tandem_errors_init(void) {
     tandem_class_add_method(tandem_Error_class, "toString",
                             native_fn((void *)error_to_string_method, 0, 0),
                             METHOD_INSTANCE);
+    // Every error answers this, including the seven subclasses: the lookup walks
+    // the chain, so `TypeError.isError(x)` reaches the same function.
+    tandem_class_add_method(tandem_Error_class, "isError",
+                            native_fn((void *)error_is_error_static, 1, 1),
+                            METHOD_STATIC);
     // The seven classes a program catches by name. Each is a subclass with no
     // fields of its own, so it inherits the error's three -- which is what makes
     // `instanceof Error` hold and keeps `error_ctor`'s field indices valid. The
