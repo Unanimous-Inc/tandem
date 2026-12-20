@@ -4859,6 +4859,26 @@ static Value math_varargs(uint32_t id, int argc, const Value *a) {
     return from_double(largest * sqrt(sum));
 }
 
+// The `length` of a value Array.from is about to read as an array-like, or
+// V_UNDEF when the value has no property table to carry one. A number, a
+// boolean, null and undefined are refused rather than read: there is nothing on
+// them to read, and the reference's answer for a length they do not have is a
+// question this runtime does not ask.
+static Value array_like_length(Value v) {
+    if (!is_ptr(v)) return V_UNDEF;
+    switch (((Obj *)to_ptr(v))->tag) {
+        case T_OBJMAP:
+        case T_INST:
+        case T_FN:
+        case T_BOUND:
+        case T_MBOUND:
+        case T_PARTIAL:
+            return tandem_member_get_optional(v, "length", 0, 0);
+        default:
+            return V_UNDEF;
+    }
+}
+
 // `path.join` and `path.resolve` take any number of parts, so a call wider than
 // the six slots of the host dispatch used to build a shorter path out of a
 // longer one without a word. The path block sits outside every method family,
@@ -5302,8 +5322,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             // which is what the reference does with it.
             Value out = tandem_array_new(8);
             bool mapped = argc >= 2 && json_callable(a1);
-            if (is_arr(a0) || is_str(a0) || is_coro(a0) ||
-                tandem_map_iter_source(a0) != V_UNDEF) {
+            if (tandem_is_iterable(a0)) {
                 Value iter = tandem_iter_begin(a0, 0, 0);
                 uint32_t index = 0;
                 for (;;) {
@@ -5319,8 +5338,19 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 }
                 return out;
             }
-            double d = tandem_to_number(tandem_member_get(a0, "length", 0, 0),
-                                        "Array.from", 0, 0);
+            // What is left has to be an array-like: a value carrying a length.
+            // A number has none and neither has a plain { a: 1 }, and answering
+            // an empty array for either hides the mistake, so the call is
+            // refused at its own span instead.
+            Value length = array_like_length(a0);
+            if (length == V_UNDEF) {
+                tandem_panic_value(
+                    "Type error: Array.from needs an iterable or an array-like "
+                    "object but got ",
+                    a0, "", 0, 0);
+                return V_UNDEF;
+            }
+            double d = tandem_to_number(length, "Array.from", 0, 0);
             if (d != d || d <= 0) return out;
             uint32_t len = (uint32_t)d;
             for (uint32_t i = 0; i < len; i++) {
