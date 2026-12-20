@@ -369,6 +369,7 @@ static const MethodInfo MATH_METHODS[] = {
     {"fround", M_MATH_FROUND, FAM_HOST, ret_number, false},
     {"imul", M_MATH_IMUL, FAM_HOST, ret_number, false},
     {"clz32", M_MATH_CLZ32, FAM_HOST, ret_number, false},
+    {"f16round", M_MATH_F16ROUND, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

@@ -2702,7 +2702,7 @@ static const MethodName math_methods[] = {
     {"atanh", M_MATH_ATANH}, {"cbrt", M_MATH_CBRT}, {"hypot", M_MATH_HYPOT},
     {"log2", M_MATH_LOG2}, {"log10", M_MATH_LOG10}, {"log1p", M_MATH_LOG1P},
     {"expm1", M_MATH_EXPM1}, {"fround", M_MATH_FROUND}, {"imul", M_MATH_IMUL},
-    {"clz32", M_MATH_CLZ32},
+    {"clz32", M_MATH_CLZ32}, {"f16round", M_MATH_F16ROUND},
     {"pow", M_MATH_POW}, {"max", M_MATH_MAX}, {"min", M_MATH_MIN},
     {"random", M_MATH_RANDOM}, {"sign", M_MATH_SIGN}, {"log", M_MATH_LOG},
     {"exp", M_MATH_EXP}, {"sin", M_MATH_SIN}, {"cos", M_MATH_COS},

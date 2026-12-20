@@ -4851,6 +4851,35 @@ static double nearest_cube_root(double x) {
     return best;
 }
 
+// f16round asks for the nearest value a half-precision float can hold, widened
+// back to a double. The 11-bit significand and the 5-bit exponent are the whole
+// answer: above 65504 the result is infinity, below 2^-14 it lands on the 2^-24
+// grid, and every rounding is ties-to-even -- which is what nearbyint asks for
+// in the default mode, so 1024.5 rounds to 1024. Both paths were checked
+// against the reference at the boundaries and at the ties (case 1385).
+static double half_round(double d) {
+    if (d != d || isinf(d) || d == 0.0) return d;
+    int e = 0;
+    double m = frexp(fabs(d), &e); // |d| = m * 2^e, with m in [0.5, 1)
+    if (e < -13) {
+        // A subnormal half, or zero: the answer is a multiple of 2^-24, and a
+        // value that rounds up to 1024 of them is the smallest normal, which
+        // the same product already yields.
+        double r = nearbyint(fabs(d) * 16777216.0); // 2^24
+        if (r >= 1024.0) r = 1024.0;
+        double out = r / 16777216.0;
+        return d < 0 ? -out : out;
+    }
+    double q = nearbyint(m * 2048.0); // the significand, 1024..2048
+    if (q >= 2048.0) {
+        q = 1024.0;
+        e++;
+    }
+    double out = ldexp(q, e - 11);
+    if (out > 65504.0) out = INFINITY;
+    return d < 0 ? -out : out;
+}
+
 static Value log_emit(int level, Value msg, Value fields) {
     log_ensure();
     if (level < g_log.level) return V_UNDEF;
@@ -5200,6 +5229,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             uint32_t x = (uint32_t)(long long)tandem_to_number(a0, "Math.clz32", 0, 0);
             return from_double(x ? (double)__builtin_clz(x) : 32.0);
         }
+        case M_MATH_F16ROUND:
+            return from_double(half_round(tandem_to_number(a0, "Math.f16round", 0, 0)));
         case M_MATH_POW:
             return from_double(pow(tandem_to_number(a0, "Math.pow", 0, 0),
                                    tandem_to_number(a1, "Math.pow", 0, 0)));
