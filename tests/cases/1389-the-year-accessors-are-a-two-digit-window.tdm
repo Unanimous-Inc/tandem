@@ -11,12 +11,13 @@
 //
 // The expected values are node's own answers for the same calls.
 
-// The read side, on a date in this century, in the window, and before it.
+// The read side is the year minus 1900 with no window: the window belongs to
+// setYear alone, and a version that put it on both sides read 2026 as 2026.
 assert(new Date(2026, 0, 15).getYear() === 126, String(new Date(2026, 0, 15).getYear()));
 assert(new Date(1999, 5, 1).getYear() === 99, String(new Date(1999, 5, 1).getYear()));
 assert(new Date(1900, 0, 1).getYear() === 0, String(new Date(1900, 0, 1).getYear()));
 assert(new Date(1899, 5, 1).getYear() === -1, String(new Date(1899, 5, 1).getYear()));
-assert(new Date(2100, 0, 1).getYear() === 2100, String(new Date(2100, 0, 1).getYear()));
+assert(new Date(2100, 0, 1).getYear() === 200, String(new Date(2100, 0, 1).getYear()));
 
 // The write side: 0..99 is the 1900s, anything else is the year itself.
 const windowed = new Date(2026, 0, 15);

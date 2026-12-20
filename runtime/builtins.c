@@ -4277,18 +4277,18 @@ static Value date_store(Value self, double ms) {
 }
 
 // The deprecated year accessors, which the reference still has and a ported
-// program still calls. `getYear` is an offset from 1900 for a date in the
-// twentieth century and the year itself outside it -- 2026 reads 126 and 1899
-// reads -1 -- and `setYear` is the inverse: 0..99 names a year in the 1900s,
-// anything else is the year it says. Using the full year here would read a
-// hundred years early, which is why the pair is a unit rather than an alias.
+// program still calls. The two are not each other's inverse, which is the trap:
+// `getYear` is the year **minus 1900 with no window at all** -- 2026 reads 126,
+// 1899 reads -1, 2100 reads 200 -- because that is the whole of its algorithm
+// (YearFromTime - 1900). `setYear` is the one with a window: 0..99 names a year
+// in the 1900s, and anything else is the year it says. A first version put the
+// window on both sides and read 2026 as 2026; case 1389 caught it.
 NATIVE(date_get_legacy_year) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     double ms = date_ms(self);
     if (ms != ms) return from_double(NAN);
     struct tm tm = date_tm(ms, false);
-    double y = (double)(tm.tm_year + 1900);
-    return from_double(y >= 1900 && y <= 1999 ? y - 1900 : y);
+    return from_double((double)tm.tm_year);
 }
 
 NATIVE(date_set_legacy_year) {
