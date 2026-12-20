@@ -1,0 +1,63 @@
+// Math.f16round answers the nearest value a half-precision float can hold.
+//
+// The name is new to the reference (ES2025) and the answers are its own, so
+// every expected value here was read off node for the same input: the 11-bit
+// significand, the 2^-24 grid below the smallest normal, the 65504 boundary and
+// the ties-to-even rule are all pinned, including the two shapes a wrong
+// implementation still passes -- 1024.5, which a half-up rule would answer 1025,
+// and -1e-8, whose answer is a negative zero that only a reciprocal shows.
+//
+// A double that is already exact in the format must come back unchanged, which
+// is what the round trip at the end asserts.
+
+// The nearest half, widened back: a value the format holds keeps its digits.
+assert(Math.f16round(1.5) === 1.5, String(Math.f16round(1.5)));
+assert(Math.f16round(1023.5) === 1023.5, String(Math.f16round(1023.5)));
+assert(Math.f16round(2047) === 2047, String(Math.f16round(2047)));
+
+// A value that needs the tenth bit rounds, and the sign carries through.
+assert(Math.f16round(1.337) === 1.3369140625, String(Math.f16round(1.337)));
+assert(Math.f16round(0.1) === 0.0999755859375, String(Math.f16round(0.1)));
+assert(Math.f16round(-0.1) === -0.0999755859375, String(Math.f16round(-0.1)));
+assert(Math.f16round(0.3333) === 0.333251953125, String(Math.f16round(0.3333)));
+
+// Integers above the significand round to the nearest representable even one.
+assert(Math.f16round(2049) === 2048, String(Math.f16round(2049)));
+assert(Math.f16round(2050) === 2050, String(Math.f16round(2050)));
+assert(Math.f16round(2051) === 2052, String(Math.f16round(2051)));
+assert(Math.f16round(4097) === 4096, String(Math.f16round(4097)));
+assert(Math.f16round(4099) === 4100, String(Math.f16round(4099)));
+
+// Ties go to the even significand: 1024.5 is exactly between two halves.
+assert(Math.f16round(1024.5) === 1024, String(Math.f16round(1024.5)));
+
+// The largest half is 65504; above it, rounding reaches infinity at 65520.
+assert(Math.f16round(65504) === 65504, String(Math.f16round(65504)));
+assert(Math.f16round(65505) === 65504, String(Math.f16round(65505)));
+assert(Math.f16round(65519) === 65504, String(Math.f16round(65519)));
+assert(Math.f16round(65520) === Number.POSITIVE_INFINITY, String(Math.f16round(65520)));
+assert(Math.f16round(70000) === Number.POSITIVE_INFINITY, String(Math.f16round(70000)));
+assert(Math.f16round(-65520) === Number.NEGATIVE_INFINITY, String(Math.f16round(-65520)));
+
+// Below the smallest normal the answers sit on the 2^-24 grid, and a value that
+// rounds to nothing is zero -- with the sign it was given.
+assert(Math.f16round(1e-8) === 0, String(Math.f16round(1e-8)));
+assert(Math.f16round(3e-8) === 5.960464477539063e-8, String(Math.f16round(3e-8)));
+assert(Math.f16round(9e-8) === 1.1920928955078125e-7, String(Math.f16round(9e-8)));
+assert(Math.f16round(1.5e-7) === 1.7881393432617188e-7, String(Math.f16round(1.5e-7)));
+assert(1 / Math.f16round(-1e-8) === Number.NEGATIVE_INFINITY,
+       String(1 / Math.f16round(-1e-8)));
+assert(1 / Math.f16round(1e-8) === Number.POSITIVE_INFINITY,
+       String(1 / Math.f16round(1e-8)));
+
+// Nothing that is already a half moves: the call is a projection, not a change.
+const values = [1.5, 0.1, 1.337, 65504, 3e-8, -0.1, 1024.5, 1e-8];
+for (let i = 0; i < values.length; i++) {
+  const once = Math.f16round(values[i]);
+  assert(Math.f16round(once) === once, String(values[i]) + " -> " + String(once));
+}
+
+// NaN stays NaN and the infinities stay themselves.
+assert(Math.f16round(Number.NaN) !== Math.f16round(Number.NaN), "NaN");
+assert(Math.f16round(Number.POSITIVE_INFINITY) === Number.POSITIVE_INFINITY, "inf");
+assert(Math.f16round(Number.NEGATIVE_INFINITY) === Number.NEGATIVE_INFINITY, "-inf");
