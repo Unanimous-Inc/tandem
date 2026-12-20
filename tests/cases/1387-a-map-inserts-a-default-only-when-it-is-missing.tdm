@@ -1,0 +1,73 @@
+// Map#getOrInsert and #getOrInsertComputed answer a default only when it is needed.
+//
+// Seeding a map with defaults is the commonest thing a program does with one,
+// and until now it took a `has` and a `get` around every insert -- two probes,
+// and a window in which a second branch could think the key was missing. The
+// reference's answer is one call: the value already stored, or the one given,
+// which is stored on the way out.
+//
+// The two halves of the shape are what a wrong implementation gets wrong. An
+// existing key must keep its value even when the default is falsey -- a
+// `get(key) || value` spelling loses a stored 0 -- and the computed form must
+// not run its callback at all when the key is there, which is the reason the
+// name exists: the default is expensive or has an effect.
+
+const m = new Map([["a", 1]]);
+assert(m.getOrInsert("a", 2) === 1, String(m.getOrInsert("a", 2)));
+assert(m.get("a") === 1, String(m.get("a")));
+assert(m.size === 1, String(m.size));
+
+// A key that is not there takes the default, which is stored.
+assert(m.getOrInsert("b", 2) === 2, String(m.getOrInsert("b", 2)));
+assert(m.get("b") === 2, String(m.get("b")));
+assert(m.has("b") === true);
+assert(m.size === 2, String(m.size));
+
+// A falsey default is a value like any other: a stored zero is not replaced,
+// and a fresh key keeps the zero it was given.
+const zeros = new Map([["z", 0]]);
+assert(zeros.getOrInsert("z", 5) === 0, String(zeros.getOrInsert("z", 5)));
+const fresh = new Map();
+assert(fresh.getOrInsert("z", 0) === 0, String(fresh.getOrInsert("z", 0)));
+assert(fresh.has("z") === true, "zero was stored");
+
+// `undefined` is a value too, so the key exists afterwards.
+const undef = new Map();
+assert(undef.getOrInsert("u", undefined) === undefined, "undefined default");
+assert(undef.has("u") === true, "undefined was stored");
+assert(undef.size === 1, String(undef.size));
+
+// The computed form makes the default once, and hands the callback the key it
+// was asked about.
+let calls: number = 0;
+const c = new Map();
+const first = c.getOrInsertComputed("k", (k: string): string => {
+  calls = calls + 1;
+  return "v:" + k;
+});
+assert(first === "v:k", String(first));
+assert(calls === 1, String(calls));
+assert(c.get("k") === "v:k", String(c.get("k")));
+
+// A key that is already there answers from the map: the callback is not run,
+// which is the whole difference between this and `get(key) ?? computed()`.
+const second = c.getOrInsertComputed("k", (k: string): string => {
+  calls = calls + 1;
+  return "other:" + k;
+});
+assert(second === "v:k", String(second));
+assert(calls === 1, "the callback ran " + String(calls) + " times");
+assert(c.size === 1, String(c.size));
+
+// The two forms agree on a key neither has seen, and the map keeps one entry
+// whichever way it was seeded.
+const both = new Map();
+assert(both.getOrInsert("x", 1) === 1);
+assert(both.getOrInsertComputed("x", (k: string): number => 2) === 1, "a seeded key");
+assert(both.size === 1, String(both.size));
+
+// A number key is found by value, the way `get` finds it.
+const nums = new Map();
+assert(nums.getOrInsert(2, "two") === "two");
+assert(nums.getOrInsert(2, "other") === "two", String(nums.getOrInsert(2, "other")));
+assert(nums.has(2) === true);
