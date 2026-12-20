@@ -1,0 +1,49 @@
+// The other iterable shapes Array.from takes: a Map's entries, a string's code
+// points, and a generator.
+//
+// A Map contributes [key, value] pairs, which is the reference's answer and the
+// same pair for-of hands out -- not its keys. A string is walked by code point
+// as for-of walks it, and a generator is a coroutine here, so it is walked the
+// way for-of walks one: one step per `yield`, ending when the function returns.
+const m = new Map();
+m.set("a", 1);
+m.set("b", 2);
+
+assert(JSON.stringify(Array.from(m)) === "[[\"a\",1],[\"b\",2]]",
+       "[" + JSON.stringify(Array.from(m)) + "]");
+assert(Array.from(m).length === 2);
+assert(Array.from(m)[0][0] === "a");
+assert(Array.from(m)[0][1] === 1);
+assert(Array.from(new Map()).length === 0);
+
+// The controls: for-of and spread walk the same entries.
+const walked: string[] = [];
+for (const [k, v] of m) {
+  walked.push(k + "=" + String(v));
+}
+assert(walked.join(",") === "a=1,b=2", "[" + walked.join(",") + "]");
+assert(JSON.stringify([...m]) === "[[\"a\",1],[\"b\",2]]", "[" + JSON.stringify([...m]) + "]");
+
+// A string gives its code points -- an accented character is one element, not
+// two bytes.
+assert(JSON.stringify(Array.from("héllo")) === "[\"h\",\"é\",\"l\",\"l\",\"o\"]",
+       "[" + JSON.stringify(Array.from("héllo")) + "]");
+assert(Array.from("").length === 0);
+
+fn* count(n: number): number {
+  let i = 1;
+  while (i <= n) {
+    yield i;
+    i++;
+  }
+  return;
+}
+
+assert(Array.from(count(3)).join(",") === "1,2,3",
+       "[" + Array.from(count(3)).join(",") + "]");
+assert(Array.from(count(3), (v: number, i: number): number => v * 100 + i).join(",") ===
+           "100,201,302",
+       "[" + Array.from(count(3), (v: number, i: number): number => v * 100 + i).join(",") + "]");
+assert(Array.from(count(0)).length === 0);
+
+println("Array.from takes a Map, a string and a generator");
