@@ -885,7 +885,8 @@ static inline bool method_is_str(int id) {
            id == M_STR_SEARCH || id == M_STR_VALUEOF ||
            id == M_STR_TRIMLEFT || id == M_STR_TRIMRIGHT ||
            id == M_STR_NORMALIZE || id == M_STR_ISWELLFORMED ||
-           id == M_STR_TOWELLFORMED;
+           id == M_STR_TOWELLFORMED ||
+           (id >= M_STR_HTML_MIN && id <= M_STR_HTML_MAX);
 }
 static inline bool method_is_arr(int id) {
     return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||

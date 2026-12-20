@@ -1,0 +1,55 @@
+// The legacy String HTML wrappers wrap the receiver, and write the attribute raw.
+//
+// Deprecated in the reference and still reached by code ported from it, so the
+// names are a gap rather than a decision: each one is a tag around the
+// receiver, and the four with an attribute write String() of their argument --
+// so a call with no argument writes "undefined", a number writes its digits, and
+// the text is not escaped, because a wrapper that escaped it would not be the
+// function the reference has.
+//
+// The expected strings are node's own answers for the same calls. The case
+// pins the whole set, both so nothing is silently left half-wired into the
+// table and so the attribute forms are checked against coercion rather than
+// against an assumption about it.
+
+// The nine tags that take no attribute.
+assert("ab".bold() === "<b>ab</b>", "[" + "ab".bold() + "]");
+assert("ab".italics() === "<i>ab</i>", "[" + "ab".italics() + "]");
+assert("ab".small() === "<small>ab</small>", "[" + "ab".small() + "]");
+assert("ab".big() === "<big>ab</big>", "[" + "ab".big() + "]");
+assert("ab".fixed() === "<tt>ab</tt>", "[" + "ab".fixed() + "]");
+assert("ab".strike() === "<strike>ab</strike>", "[" + "ab".strike() + "]");
+assert("ab".sub() === "<sub>ab</sub>", "[" + "ab".sub() + "]");
+assert("ab".sup() === "<sup>ab</sup>", "[" + "ab".sup() + "]");
+assert("ab".blink() === "<blink>ab</blink>", "[" + "ab".blink() + "]");
+
+// The four attribute forms, which close the tag with `">` before the receiver.
+assert("ab".anchor("n") === "<a name=\"n\">ab</a>", "[" + "ab".anchor("n") + "]");
+assert("ab".link("http://x") === "<a href=\"http://x\">ab</a>",
+       "[" + "ab".link("http://x") + "]");
+assert("ab".fontcolor("red") === "<font color=\"red\">ab</font>",
+       "[" + "ab".fontcolor("red") + "]");
+assert("ab".fontsize("7") === "<font size=\"7\">ab</font>",
+       "[" + "ab".fontsize("7") + "]");
+
+// The attribute is String() of the argument: no argument is the word
+// "undefined", a number is its digits, and a call is not refused.
+assert("ab".anchor() === "<a name=\"undefined\">ab</a>", "[" + "ab".anchor() + "]");
+assert("x".link(undefined) === "<a href=\"undefined\">x</a>", "[" + "x".link(undefined) + "]");
+assert("x".fontsize(3.5) === "<font size=\"3.5\">x</font>", "[" + "x".fontsize(3.5) + "]");
+assert("x".anchor(7) === "<a name=\"7\">x</a>", "[" + "x".anchor(7) + "]");
+
+// Nothing is escaped and nothing is trimmed: a quote in the receiver, a newline
+// and a character above ASCII all come out as they went in.
+assert("a\"b".fontcolor("x") === "<font color=\"x\">a\"b</font>",
+       "[" + "a\"b".fontcolor("x") + "]");
+assert("a\nb".sup() === "<sup>a\nb</sup>", "[" + "a\nb".sup() + "]");
+assert("é".sub() === "<sub>é</sub>", "[" + "é".sub() + "]");
+
+// The empty string still gets its tags, and the wrapper is a pure function of
+// its receiver: calling one twice answers the same text twice.
+assert("".bold() === "<b></b>", "[" + "".bold() + "]");
+assert("".anchor("n") === "<a name=\"n\"></a>", "[" + "".anchor("n") + "]");
+const twice = "ab".bold();
+assert("ab".bold() === twice, "[" + twice + "]");
+assert("ab" === "ab", "the receiver is unchanged");

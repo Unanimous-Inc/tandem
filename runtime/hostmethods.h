@@ -256,6 +256,21 @@
     /* string helpers that accept a regexp 262..263 */ \
     X(M_STR_MATCH, 262) \
     X(M_STR_MATCH_ALL, 263) \
+    /* The legacy String HTML wrappers. They have no family to join -- the */ \
+    /* string blocks are full -- so they take their own at 987..999. */ \
+    X(M_STR_ANCHOR, 987) \
+    X(M_STR_BIG, 988) \
+    X(M_STR_BLINK, 989) \
+    X(M_STR_BOLD, 990) \
+    X(M_STR_FIXED, 991) \
+    X(M_STR_FONTCOLOR, 992) \
+    X(M_STR_FONTSIZE, 993) \
+    X(M_STR_ITALICS, 994) \
+    X(M_STR_LINK, 995) \
+    X(M_STR_SMALL, 996) \
+    X(M_STR_STRIKE, 997) \
+    X(M_STR_SUB, 998) \
+    X(M_STR_SUP, 999) \
     /* process and POSIX extras 212..226 */ \
     X(M_FS_CWD, 212) \
     X(M_FS_CHDIR, 213) \
@@ -703,6 +718,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_REGEX_MAX M_REGEX_TOSTRING
 #define M_STR3_MIN M_STR_MATCH
 #define M_STR3_MAX M_STR_MATCH_ALL
+#define M_STR_HTML_MIN M_STR_ANCHOR
+#define M_STR_HTML_MAX M_STR_SUP
 #define M_PROMISE2_MIN M_PROMISE_ALL_SETTLED
 #define M_PROMISE2_MAX M_PROMISE_ANY
 #define M_HOST4_MIN M_DATE_PARSE
@@ -749,6 +766,8 @@ _Static_assert(M_H2_MIN == M_H2_CONNECT, "m_h2 must start at 156");
 _Static_assert(M_FS_MIN == M_FS_READ_FILE && M_FS_MAX == M_FS_COPY_FILE_ASYNC, "m_fs must stay 164..254");
 _Static_assert(M_REGEX_MIN == M_REGEX_TEST && M_REGEX_MAX == M_REGEX_TOSTRING, "m_regex must stay 255..261");
 _Static_assert(M_STR3_MIN == M_STR_MATCH && M_STR3_MAX == M_STR_MATCH_ALL, "m_str3 must stay 262..263");
+_Static_assert(M_STR_HTML_MIN == M_STR_ANCHOR && M_STR_HTML_MAX == M_STR_SUP,
+               "the html wrapper block must stay 987..999");
 _Static_assert(M_PROMISE2_MIN == M_PROMISE_ALL_SETTLED && M_PROMISE2_MAX == M_PROMISE_ANY, "m_promise2 must stay 264..266");
 _Static_assert(M_HOST4_MIN == M_DATE_PARSE && M_HOST4_MAX == M_ARR_FROM, "m_host4 must stay 267..280");
 // m_gzip runs 500..503 with the rest of its range reserved for more ids.
