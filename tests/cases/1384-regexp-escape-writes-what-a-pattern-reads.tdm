@@ -1,0 +1,72 @@
+// RegExp.escape writes text a pattern reads back as what it started from.
+//
+// The name existed only as a declaration: `RegExp.escape("a")` typechecked and
+// then failed at start-up with "undefined has no method 'escape'". What it has
+// to answer is not a reading of the grammar but the reference's own text, so the
+// classes below were read off node's answers for every code point through 0x2FF
+// and the marks beyond it, and the expected strings here are node's output.
+//
+// Two classes look like omissions and are not. A control character is written
+// as itself -- only the five with a short spelling use it -- because it cannot
+// end a pattern's meaning; and an ASCII letter or digit is escaped only as the
+// first code point, where a reader could mistake what the pattern opens with.
+// `_` is a name character and is never escaped.
+
+// The syntax characters take a backslash.
+assert(RegExp.escape("^$*+?") === "\\^\\$\\*\\+\\?",
+       "[" + RegExp.escape("^$*+?") + "]");
+assert(RegExp.escape("a.b") === "\\x61\\.b", "[" + RegExp.escape("a.b") + "]");
+assert(RegExp.escape("a/b") === "\\x61\\/b", "[" + RegExp.escape("a/b") + "]");
+assert(RegExp.escape("()[]{}|") === "\\(\\)\\[\\]\\{\\}\\|",
+       "[" + RegExp.escape("()[]{}|") + "]");
+
+// A punctuation mark or a space that is not syntax is a hex escape, and so is
+// the first code point when it is a word character.
+assert(RegExp.escape(" ") === "\\x20", "[" + RegExp.escape(" ") + "]");
+assert(RegExp.escape("1+1") === "\\x31\\+1", "[" + RegExp.escape("1+1") + "]");
+assert(RegExp.escape("ab1") === "\\x61b1", "[" + RegExp.escape("ab1") + "]");
+assert(RegExp.escape("x-1") === "\\x78\\x2d1", "[" + RegExp.escape("x-1") + "]");
+
+// `_` is a name character: escaped nowhere, not even first.
+assert(RegExp.escape("_x") === "_x", "[" + RegExp.escape("_x") + "]");
+
+// The five control characters with a short spelling use it.
+assert(RegExp.escape("\n") === "\\n", "[" + RegExp.escape("\n") + "]");
+assert(RegExp.escape("\t\r\v\f") === "\\t\\r\\v\\f",
+       "[" + RegExp.escape("\t\r\v\f") + "]");
+
+// A character above ASCII keeps its bytes when it is text; a space does not.
+assert(RegExp.escape("héllo") === "\\x68éllo", "[" + RegExp.escape("héllo") + "]");
+assert(RegExp.escape("a\u00a0b") === "\\x61\\xa0b",
+       "[" + RegExp.escape("a\u00a0b") + "]");
+
+// The empty string stays empty, and the whole answer round-trips: a pattern
+// built from it matches the text it was made from and nothing else.
+assert(RegExp.escape("") === "", "[" + RegExp.escape("") + "]");
+const texts = [
+  "plain words",
+  "a.b*c",
+  "2 + 2 = 4",
+  "^start|end$",
+  "héllo wörld",
+  "a\u00a0b",
+  "_x_",
+  "1+1",
+];
+for (let i = 0; i < texts.length; i++) {
+  const text = texts[i];
+  const pattern = new RegExp("^" + RegExp.escape(text) + "$");
+  assert(pattern.test(text),
+         "round trip of [" + text + "] as [" + RegExp.escape(text) + "]");
+}
+
+// The argument is a string and nothing else: the reference does not coerce, so
+// a number is refused with a sentence naming the call.
+let refused: string = "";
+try {
+  const n: any = 1;
+  RegExp.escape(n);
+} catch (e) {
+  refused = String(e);
+}
+assert(refused.indexOf("RegExp.escape") >= 0, "[" + refused + "]");

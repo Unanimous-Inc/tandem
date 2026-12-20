@@ -586,7 +586,8 @@ static Val emit_builtin_call(IRGen *g, FnEmitter *f, Node *e, int builtinId,
                                         "cleartimeout", "clearinterval",
                                         "encodeuri", "encodeuricomponent",
                                         "decodeuri", "decodeuricomponent",
-                                        "structuredclone", "stringraw", "regexp"};
+                                        "structuredclone", "stringraw", "regexp",
+                                        "regexpescape"};
     // Indexed by builtin id, so a new id in compiler/builtins.h needs its
     // name here or the call names a symbol that does not exist.
     const char *fn_name = str_fmt("tandem_b_%s", NAMES[builtinId - 1]);

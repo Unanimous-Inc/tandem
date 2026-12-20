@@ -745,6 +745,124 @@ Value tandem_b_stringraw_mem(Value self, int argc, Value *argv) {
     return string_raw(argc, argv);
 }
 
+// ---- RegExp.escape ------------------------------------------------------
+
+// A character a pattern would read as syntax takes a backslash; everything else
+// that is not plainly readable takes a hex escape. The classes are the
+// reference's own, pinned character by character in case 1384 rather than read
+// off the grammar, because two of them look like omissions: a control character
+// is written as itself (only the five with a short spelling use it), and an
+// ASCII letter or digit is escaped only as the first code point, where a reader
+// could mistake what the pattern opens with.
+static bool regexp_escape_syntax(uint32_t cp) {
+    switch (cp) {
+    case '^': case '$': case '\\': case '.': case '*': case '+': case '?':
+    case '(': case ')': case '[': case ']': case '{': case '}': case '|':
+    case '/':
+        return true;
+    default:
+        return false;
+    }
+}
+
+// The spaces and the two line separators above ASCII: the reference escapes
+// these, and a pattern's meaning does not survive a line break inside it.
+static bool regexp_escape_space(uint32_t cp) {
+    if (cp == 0xA0 || cp == 0x1680 || cp == 0xFEFF || cp == 0x202F ||
+        cp == 0x205F || cp == 0x3000)
+        return true;
+    if (cp >= 0x2000 && cp <= 0x200A) return true;
+    return cp == 0x2028 || cp == 0x2029;
+}
+
+// `RegExp.escape(s)`: `s` written so a pattern matches the text it started from.
+// The argument is a string and nothing else -- the reference does not coerce
+// here, so a number is refused with a sentence a caller can catch rather than
+// written out and escaped as if it had been one.
+Value tandem_b_regexpescape(Value self, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5) {
+    (void)self; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    if (argc < 1 || !is_str(a0)) {
+        tandem_throw(tandem_error_new("Type error: RegExp.escape needs a string"));
+        return V_UNDEF;
+    }
+    static const char HEX[] = "0123456789abcdef";
+    Str *s = as_str(a0);
+    // Four bytes out is the worst a byte in can cost -- "\xhh" for a byte of a
+    // string that is not UTF-8, or a first code point spelled as one.
+    char *out = (char *)malloc(s->len * 4 + 1);
+    if (!out) abort();
+    size_t at = 0;
+    for (size_t i = 0; i < s->len;) {
+        size_t from = i;
+        uint32_t cp = tandem_utf8_next(s->data, s->len, &i);
+        size_t width = i - from;
+        if (regexp_escape_syntax(cp)) {
+            out[at++] = '\\';
+            memcpy(out + at, s->data + from, width);
+            at += width;
+            continue;
+        }
+        const char *short_form = NULL;
+        switch (cp) {
+        case '\t': short_form = "\\t"; break;
+        case '\n': short_form = "\\n"; break;
+        case '\v': short_form = "\\v"; break;
+        case '\f': short_form = "\\f"; break;
+        case '\r': short_form = "\\r"; break;
+        default: break;
+        }
+        if (short_form) {
+            out[at++] = short_form[0];
+            out[at++] = short_form[1];
+            continue;
+        }
+        // A byte that is not UTF-8 has no code point to name, so it is escaped
+        // as the byte it is; the reference can only be handed well-formed text.
+        if (width == 1 && (unsigned char)s->data[from] >= 0x80) {
+            unsigned char b = (unsigned char)s->data[from];
+            out[at++] = '\\';
+            out[at++] = 'x';
+            out[at++] = HEX[b >> 4];
+            out[at++] = HEX[b & 15];
+            continue;
+        }
+        if (cp < 0x80) {
+            bool word = (cp >= '0' && cp <= '9') || (cp >= 'a' && cp <= 'z') ||
+                        (cp >= 'A' && cp <= 'Z');
+            // A word character is itself unless it opens the pattern, and `_`
+            // is itself either way: the reference reads it as a name character,
+            // not as one of the marks it escapes.
+            if (cp == '_' || (cp >= 0x20 && word && from != 0)) {
+                out[at++] = (char)cp;
+                continue;
+            }
+            if (cp < 0x20 || cp == 0x7F) {
+                memcpy(out + at, s->data + from, width);
+                at += width;
+                continue;
+            }
+            out[at++] = '\\';
+            out[at++] = 'x';
+            out[at++] = HEX[cp >> 4];
+            out[at++] = HEX[cp & 15];
+            continue;
+        }
+        if (regexp_escape_space(cp)) {
+            int n;
+            if (cp <= 0xFF) n = snprintf(out + at, 5, "\\x%02x", (unsigned)cp);
+            else n = snprintf(out + at, 7, "\\u%04x", (unsigned)cp);
+            at += (size_t)n;
+            continue;
+        }
+        memcpy(out + at, s->data + from, width);
+        at += width;
+    }
+    Value r = tandem_str_new(out, at);
+    free(out);
+    return r;
+}
+
 // Number.isInteger and Number.isFinite: they answer for numbers only, and do
 // not coerce a string the way Number() would.
 Value tandem_b_isinteger(Value self, int argc, Value a0, Value a1, Value a2,
