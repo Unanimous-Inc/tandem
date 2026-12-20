@@ -1,0 +1,55 @@
+// Date#getYear and #setYear are the year as a two-digit window, and its inverse.
+//
+// The pair is older than `getFullYear` and still called by code ported from the
+// reference. The rule is the thing a port gets wrong: inside the twentieth
+// century the year is an offset from 1900 -- 2026 reads 126, 1999 reads 99 --
+// and outside it the year is itself, so 1899 reads -1. `setYear` runs the rule
+// backwards: 0..99 names a year in the 1900s, and anything else is the year it
+// says, so setYear(0) is 1900 while setYear(1899) is 1899 and setYear(100) is
+// the year 100. Both read and write the local clock, like getFullYear and
+// setFullYear, and the setter leaves the fields it was not asked about alone.
+//
+// The expected values are node's own answers for the same calls.
+
+// The read side, on a date in this century, in the window, and before it.
+assert(new Date(2026, 0, 15).getYear() === 126, String(new Date(2026, 0, 15).getYear()));
+assert(new Date(1999, 5, 1).getYear() === 99, String(new Date(1999, 5, 1).getYear()));
+assert(new Date(1900, 0, 1).getYear() === 0, String(new Date(1900, 0, 1).getYear()));
+assert(new Date(1899, 5, 1).getYear() === -1, String(new Date(1899, 5, 1).getYear()));
+assert(new Date(2100, 0, 1).getYear() === 2100, String(new Date(2100, 0, 1).getYear()));
+
+// The write side: 0..99 is the 1900s, anything else is the year itself.
+const windowed = new Date(2026, 0, 15);
+const t = windowed.setYear(99);
+assert(windowed.getFullYear() === 1999, String(windowed.getFullYear()));
+assert(windowed.getYear() === 99, String(windowed.getYear()));
+assert(t === windowed.getTime(), "setYear answers the new time");
+
+const zero = new Date(2026, 0, 15);
+zero.setYear(0);
+assert(zero.getFullYear() === 1900, String(zero.getFullYear()));
+
+const century = new Date(2026, 0, 15);
+century.setYear(100);
+assert(century.getFullYear() === 100, String(century.getFullYear()));
+
+const oldOne = new Date(2026, 0, 15);
+oldOne.setYear(1899);
+assert(oldOne.getFullYear() === 1899, String(oldOne.getFullYear()));
+
+const plain = new Date(2026, 0, 15);
+plain.setYear(2000);
+assert(plain.getFullYear() === 2000, String(plain.getFullYear()));
+
+// The fields the call did not name keep their values, down to the minutes.
+const kept = new Date(2026, 4, 20, 13, 45, 30);
+kept.setYear(50);
+assert(kept.getFullYear() === 1950, String(kept.getFullYear()));
+assert(kept.getMonth() === 4, String(kept.getMonth()));
+assert(kept.getDate() === 20, String(kept.getDate()));
+assert(kept.getHours() === 13, String(kept.getHours()));
+assert(kept.getMinutes() === 45, String(kept.getMinutes()));
+assert(kept.getSeconds() === 30, String(kept.getSeconds()));
+
+// An invalid date answers NaN rather than a year, the way the other getters do.
+assert(new Date(Number.NaN).getYear() !== new Date(Number.NaN).getYear(), "an invalid date");
