@@ -1,0 +1,44 @@
+// Array.from walks a Set, including the Set the set algebra answers.
+//
+// `Array.from(a.union(b))` is the shape a reader meets first: an operation
+// answers a Set, and handing that Set to Array.from used to fail because the
+// builtin read anything that was not an array, a string or a coroutine as an
+// array-like through its `length`, and a Set has none. Array.from now asks the
+// same "can this be walked" question for-of asks, so every method that answers
+// a Set answers an array when it is handed to Array.from.
+const a = new Set([1, 2, 3]);
+const b = new Set([3, 4]);
+
+assert(Array.from(a.union(b)).join(",") === "1,2,3,4",
+       "[" + Array.from(a.union(b)).join(",") + "]");
+assert(Array.from(a.intersection(b)).join(",") === "3",
+       "[" + Array.from(a.intersection(b)).join(",") + "]");
+assert(Array.from(a.difference(b)).join(",") === "1,2",
+       "[" + Array.from(a.difference(b)).join(",") + "]");
+assert(Array.from(a.symmetricDifference(b)).join(",") === "1,2,4",
+       "[" + Array.from(a.symmetricDifference(b)).join(",") + "]");
+assert(Array.from(a.union(b)).length === 4, "[" + String(Array.from(a.union(b)).length) + "]");
+assert(Array.from(new Set([3, 1, 3, 2])).join(",") === "3,1,2",
+       "[" + Array.from(new Set([3, 1, 3, 2])).join(",") + "]");
+
+// The path that already worked keeps its answer.
+assert(Array.from(a.union(b).values()).join(",") === "1,2,3,4",
+       "[" + Array.from(a.union(b).values()).join(",") + "]");
+
+// A mapper applies to a Set as it does to an array: the value and its index.
+assert(Array.from(a.union(b), (v: number, i: number): number => v * 10 + i).join(",") ===
+           "10,21,32,43",
+       "[" + Array.from(a.union(b), (v: number, i: number): number => v * 10 + i).join(",") + "]");
+
+// An empty Set is an empty array, not an error.
+const empty = new Set([1]).difference(new Set([1]));
+assert(Array.from(empty).length === 0);
+
+// The control: for-of walks the same result, in the same order.
+const walked: number[] = [];
+for (const v of a.union(b)) {
+  walked.push(v);
+}
+assert(walked.join(",") === "1,2,3,4", "[" + walked.join(",") + "]");
+
+println("Array.from walks a Set, including a Set result");
