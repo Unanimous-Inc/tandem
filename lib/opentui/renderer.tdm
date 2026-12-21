@@ -80,7 +80,7 @@ fn cellOf(ch: string, fg: number, bg: number, attrs: string): TextCell {
 // The clusters a string is made of: a base code point and the zero-width marks
 // that follow it, which are one cell however many code points they take. A
 // newline is its own cluster, because it ends a line and occupies no column.
-fn clustersOf(text: string): string[] {
+export fn clustersOf(text: string): string[] {
   const out: string[] = [];
   let i = 0;
   while (i < text.length) {
