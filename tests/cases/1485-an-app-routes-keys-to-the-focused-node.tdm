@@ -1,0 +1,110 @@
+//! stdout: ^the app routes keys to the focused node$
+
+// The interaction layer: a ring of focus stops, tab and shift-tab moving it,
+// a key going to the focused node first and to the app's own handler after
+// that, and a resize laying the same tree out at a new size. The frames below
+// are the two cursors of two inputs as the ring moves, derived from the frame
+// format rather than recorded.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as input from "../../lib/opentui/input.tdm";
+import * as app from "../../lib/opentui/app.tdm";
+
+const ESC = "\x1b";
+
+fn press(name: string, sequence: string): any {
+  return { name: name, sequence: sequence, raw: sequence, ctrl: false, shift: false, meta: false, eventType: "press" };
+}
+
+fn build(): app.App {
+  const screen = new app.App(12, 2);
+  const row = new ui.Renderable({ flexDirection: "row", gap: 1, height: 1 });
+  const first = new input.InputRenderable({ width: 5, height: 1 });
+  const second = new input.InputRenderable({ width: 5, height: 1 });
+  row.add(first);
+  row.add(second);
+  screen.mount(row);
+  screen.stop(first);
+  screen.stop(second);
+  return screen;
+}
+
+// ---- the first stop registered has the focus ----
+{
+  const screen = build();
+  assert(screen.focusedIndex === 0, "focused index " + screen.focusedIndex);
+  const frame = screen.draw();
+  // One reversed cell at the first input's cursor, eleven blanks, and a blank
+  // second row: the terminal has been sent none of it.
+  assert(
+    frame === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7m " + ESC + "[0m" + "           " + ESC + "[2;1H            " + ESC + "[0m",
+    "first frame: " + frame
+  );
+}
+
+// ---- a key goes to the focused node, and tab moves the ring ----
+{
+  const screen = build();
+  screen.draw();
+  tui.feed("a");
+  assert(screen.step() === ESC + "[?25l" + ESC + "[1;1H" + "a" + ESC + "[0;7m " + ESC + "[0m", "typed into the first");
+
+  tui.feed("\t");
+  const tabbed = screen.step();
+  assert(screen.focusedIndex === 1, "tab moved the ring to " + screen.focusedIndex);
+  // The first input's cursor goes out and the second's comes on, so two cells
+  // move and no others: column 2 loses the reverse cell and column 7 gains one,
+  // a gap of one cell between the five-wide inputs.
+  assert(
+    tabbed === ESC + "[?25l" + ESC + "[1;2H" + " " + ESC + "[1;7H" + ESC + "[0;7m " + ESC + "[0m",
+    "after tab: " + tabbed
+  );
+
+  tui.feed("b");
+  assert(
+    screen.step() === ESC + "[?25l" + ESC + "[1;7Hb" + ESC + "[0;7m " + ESC + "[0m",
+    "typed into the second"
+  );
+
+  // shift-tab walks the ring backwards.
+  tui.feed("\x1b[Z");
+  screen.step();
+  assert(screen.focusedIndex === 0, "shift-tab moved the ring to " + screen.focusedIndex);
+}
+
+// ---- what no node uses goes to the app's own handler, and nowhere if there
+// is not one ----
+{
+  const screen = build();
+  assert(screen.handleKey(press("f5", "")) === false, "nobody took f5");
+
+  let seen = "";
+  screen.onKey = fn (key: any): void {
+    seen = key.name;
+  };
+  assert(screen.handleKey(press("f5", "")) === true, "the app took f5");
+  assert(seen === "f5", "the handler saw " + seen);
+}
+
+// ---- a resize lays the same tree out again at the new size ----
+{
+  const screen = build();
+  screen.draw();
+  screen.resize(20, 3);
+  const frame = screen.draw();
+  assert(screen.screen.width === 20 && screen.screen.height === 3, "renderer size");
+  const root = screen.screen.root.layout;
+  assert(root.width === 20 && root.height === 3, "root " + root.width + "x" + root.height);
+  // The whole 20x3 screen is repainted because the frame is a new allocation.
+  assert(frame.length > 20 * 3, "resized frame length " + frame.length);
+}
+
+// ---- the loop stops when the app quits ----
+{
+  const screen = build();
+  assert(screen.running === true, "running");
+  screen.quit();
+  assert(screen.running === false, "quit stops the loop flag");
+}
+
+println("the app routes keys to the focused node");
