@@ -4,7 +4,10 @@ assert(true && "yes" === "yes");
 assert(false || "fallback" === "fallback");
 assert(0 || "zero is falsy" === "zero is falsy");
 assert(!0 === true);
-assert(kind 42 === "number" && kind "x" === "string" && kind (() => 1) === "function");
+// `(` after `kind` is a call, not the operator, so an operand that is itself
+// parenthesised is named first: the boundary is pinned in case 1379.
+const fnValue = () => 1;
+assert(kind 42 === "number" && kind "x" === "string" && kind fnValue === "function");
 let acc = 1;
 acc *= 5; acc -= 2; acc /= 3;
 assert(acc === 1);
