@@ -93,7 +93,7 @@ fn step(screen: app.App, sequence: string): string {
   assert(box.scrollX === 1, "and did not scroll sideways: " + box.scrollX);
 }
 
-// ---- a child whose width is measured is only as wide as the window ----
+// ---- a child whose width is measured is as wide as its content ----
 {
   const box = new scroll.ScrollBoxRenderable({ width: 4, height: 1 });
   box.add(new ui.TextRenderable({ content: "abcdefghij", wrapMode: "none" }));
@@ -101,13 +101,14 @@ fn step(screen: app.App, sequence: string): string {
   screen.mount(box);
   screen.stop(box);
   screen.draw();
-  // The layout gave the child the four columns it was offered, so the content
-  // is four wide and there is nothing to scroll to: the window is the content.
-  assert(box.contentWidth === 4, "a measured child is the window's width: " + box.contentWidth);
-  step(screen, ESC + "[C");
-  assert(box.scrollX === 0, "nothing to scroll to: " + box.scrollX);
-  const frame = screen.draw();
-  assert(frame === "" || frame.indexOf("abcd") >= 0, "the first four columns: " + frame);
+  // A viewport measures its children against their own content, so a measured
+  // child is ten columns wide in a four-column window and the window moves over
+  // it. (This block used to assert the opposite — four, and nothing to scroll —
+  // because the layout stretched every child to the box it was offered.)
+  assert(box.contentWidth === 10, "a measured child keeps its content width: " + box.contentWidth);
+  const moved = step(screen, ESC + "[C");
+  assert(box.scrollX === 1, "the window moved over it: " + box.scrollX);
+  assert(moved.indexOf("bcde") >= 0, "one column along: " + moved);
 }
 
 // ---- a tree that fits is not scrollable at all ----
@@ -120,9 +121,9 @@ fn step(screen: app.App, sequence: string): string {
   screen.draw();
   step(screen, ESC + "[C");
   assert(box.scrollX === 0, "nothing to scroll to: " + box.scrollX);
-  // The layout stretches a measured child to the box it was given, so the
-  // content is exactly the window and there is no column to scroll to.
-  assert(box.contentWidth === 6, "a short child fills the window: " + box.contentWidth);
+  // The content is three columns in a six-column window: the box keeps its own
+  // width and the content is not stretched to fill it.
+  assert(box.contentWidth === 3, "a short child is its own width: " + box.contentWidth);
 }
 
 println("a scroll box windows a wider tree sideways");
