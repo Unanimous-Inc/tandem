@@ -2796,6 +2796,14 @@ static const MethodName crypto_methods[] = {
     {"aesDecrypt", M_CRYPTO_AES_DECRYPT}, {"equal", M_CRYPTO_EQUAL}, {NULL, 0},
 };
 
+static const MethodName tui_methods[] = {
+    {"start", M_TUI_START}, {"stop", M_TUI_STOP}, {"attached", M_TUI_ATTACHED},
+    {"size", M_TUI_SIZE}, {"resize", M_TUI_RESIZE}, {"clear", M_TUI_CLEAR},
+    {"text", M_TUI_TEXT}, {"box", M_TUI_BOX}, {"cursor", M_TUI_CURSOR},
+    {"present", M_TUI_PRESENT}, {"feed", M_TUI_FEED}, {"key", M_TUI_KEY},
+    {NULL, 0},
+};
+
 static const MethodName log_methods[] = {
     {"debug", M_LOG_DEBUG}, {"info", M_LOG_INFO}, {"warn", M_LOG_WARN},
     {"error", M_LOG_ERROR}, {"setLevel", M_LOG_SET_LEVEL},
@@ -3100,6 +3108,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_ZLIB) return lookup(zlib_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
     if (recv == HOST_LOG) return lookup(log_methods, name);
+    if (recv == HOST_TUI) return lookup(tui_methods, name);
     if (recv == HOST_UNICODE) return lookup(unicode_methods, name);
     if (recv == HOST_SQLITE) return lookup(sqlite_methods, name);
     if (recv == HOST_MEMORY) return lookup(memory_methods, name);

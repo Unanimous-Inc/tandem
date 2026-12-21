@@ -1,0 +1,7 @@
+//! expect: Type error: tui.text takes attributes from "bdiur"
+
+// An attribute letter that means nothing is refused by name rather than
+// dropped: a program that misspells "u" as "U" gets the frame it asked for or
+// an error, never a frame that silently lacks its underline.
+tui.resize(10, 2);
+tui.text(0, 0, "underlined", 7, -1, "U");

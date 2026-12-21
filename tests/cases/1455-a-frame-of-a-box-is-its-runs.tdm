@@ -1,0 +1,24 @@
+//! stdout: ^a box is one run per side$
+
+// Each row of a box is a run of changed cells, and a row whose middle is
+// untouched is two runs: the left side and the right side. This is the shape
+// that makes a menu cheap to repaint -- the border is drawn once and later
+// frames carry only what moved inside it.
+tui.resize(4, 3);
+tui.clear();
+tui.present();
+
+tui.box(0, 0, 4, 3);
+const frame = tui.present();
+const want = "\x1b[?25l\x1b[1;1H\u250c\u2500\u2500\u2510" +
+             "\x1b[2;1H\u2502\x1b[2;4H\u2502" +
+             "\x1b[3;1H\u2514\u2500\u2500\u2518\x1b[0m";
+assert(frame === want, "a box frame changed shape: " + frame);
+assert(tui.present() === "");
+
+// Text inside the border changes only its own cell.
+tui.text(1, 1, "x");
+const inner = tui.present();
+assert(inner === "\x1b[?25l\x1b[2;2Hx\x1b[0m", inner);
+
+println("a box is one run per side");
