@@ -5993,9 +5993,6 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
         // crypto: AES-256-GCM, ciphertext and tag as one base64 string
         case M_CRYPTO_AES_ENCRYPT: {
-            if (getenv("TDM_DBG")) fprintf(stderr, "DBG argc=%d a0=%s a1=%s a2=%s a3=%s\n", argc,
-                    tandem_value_type_name(a0), tandem_value_type_name(a1),
-                    tandem_value_type_name(a2), tandem_value_type_name(a3));
             if (!is_str(a0)) return crypto_string_error("crypto.aesEncrypt", "key", a0);
             if (!is_str(a1)) return crypto_string_error("crypto.aesEncrypt", "iv", a1);
             if (!is_str(a2))

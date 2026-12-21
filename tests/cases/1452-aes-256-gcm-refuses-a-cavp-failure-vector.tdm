@@ -1,0 +1,12 @@
+//! expect: crypto.aesDecrypt: authentication failed
+
+// gcmDecrypt256.rsp (CAVP, Taglen = 128), the first record whose expected
+// result is FAIL: an empty ciphertext and an empty AAD with a tag that does not
+// belong to them. The reference program must answer INVALID, so this program
+// must not answer plaintext.
+const key = base64.decode("5agSPy4uAH1OO5uhFKL7ZubhP1fHTk5PAmSUBTsAqDE=");
+const iv = base64.decode("UeQzhb9TPhgUJ+HhrQ==");
+const tag = base64.decode("OP6EXGbmZtuITCrNr9KA5g==");
+
+assert(crypto.aesDecrypt(key, iv, base64.encode(tag)) === "");
+println("a failing tag was accepted");
