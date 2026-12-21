@@ -1263,8 +1263,12 @@ typedef struct Frame Frame;
 // The shadow stack: one frame per function in flight, pushed by generated
 // code. The frame lives in the function's own stack slot and the chain hangs
 // off the running coroutine, so a suspended coroutine keeps its own frames.
+// The top of the shadow stack; generated code pushes and pops it inline, and a
+// coroutine switch swaps it beside the stack pointer.
+extern Frame *tandem_frame_top;
 void tandem_frame_push(Frame *f, const char *name);
 void tandem_frame_pop(Frame *f);
+void tandem_frame_pop_mismatch(Frame *f);
 size_t tandem_frame_trace(char *buf, size_t cap);
 
 extern int tandem_here_line;

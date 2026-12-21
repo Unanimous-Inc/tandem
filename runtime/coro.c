@@ -1104,10 +1104,15 @@ bool tandem_coro_resume_raw(Value coro, Value sent, Value *out) {
     Coro *prev = tandem_current_coro;
     c->sent = sent;
     c->resumer = prev;
+    Frame *prev_frames = tandem_frame_top;
+    if (prev) prev->frame_top = prev_frames;
+    tandem_frame_top = c->frame_top;
     tandem_current_coro = c;
     if (c->state == 0) c->state = 1;
     tandem_coro_switch(prev ? &prev->sp : &tandem_scheduler_sp, c->sp);
     tandem_current_coro = prev;
+    if (prev) c->frame_top = tandem_frame_top;
+    tandem_frame_top = prev_frames;
     if (c->state == 2) {
         Value result = c->result;
         coro_free(c);
@@ -1322,10 +1327,14 @@ Value tandem_async_iter_next(Value state) {
 static void resume_from_scheduler(Coro *c) {
     c->resumer = NULL;
     c->sent = V_UNDEF;
+    Frame *sched_frames = tandem_frame_top;
+    tandem_frame_top = c->frame_top;
     tandem_current_coro = c;
     if (c->state == 0) c->state = 1;
     tandem_coro_switch(&tandem_scheduler_sp, c->sp);
     tandem_current_coro = NULL;
+    c->frame_top = tandem_frame_top;
+    tandem_frame_top = sched_frames;
     if (tandem_exception_flag) tandem_uncaught();
     if (c->state == 2) coro_free(c);
 }

@@ -395,10 +395,18 @@ static void declare_exception_globals(IRGen *g) {
 // The statement in flight, which the runtime names when it panics or reports
 // an uncaught exception. These are plain i32s, not Values, so they are not
 // collector roots.
+static void declare(IRGen *g, const char *name, const char *sig);
+
 static void declare_location_globals(IRGen *g) {
     add_global(g, "@tandem_here_line", "i32", "global", "0");
     add_global(g, "@tandem_here_col", "i32", "global", "0");
     add_global(g, "@tandem_here_file", "ptr", "global", "null");
+    // The shadow stack's head. Generated code writes it, and a coroutine switch
+    // swaps it beside the stack pointer: the frames are stack slots in the
+    // coroutine they belong to, so a suspended coroutine keeps exactly the frames
+    // it is inside without this being thread-local or per-coroutine state the
+    // push has to resolve through a pointer.
+    add_global(g, "@tandem_frame_top", "ptr", "global", "null");
     // The span captured when the pending exception was raised. Statements run
     // while it unwinds (a finally body, a defer) overwrite the live location,
     // so the report reads these instead.
@@ -1348,9 +1356,14 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
         // Synthesised functions (the entry point, a module initialiser, a
         // field-initialiser body) have no source name and no call site worth
         // printing, so they keep no frame.
+        //
+        // The five stores below are `tandem_frame_push` written where it runs.
+        // Frame is { name, file, line, col, prev }; `line` and `col` are the
+        // call site's, which the caller stored in the live-location globals
+        // before this call, exactly as the runtime function read them.
+        char *slot = alloca_(f, "[5 x i64]", str_fmt("frame%d", f->frameCount++));
         declare(g, "tandem_frame_push", "void (ptr, ptr)");
         declare(g, "tandem_frame_pop", "void (ptr)");
-        char *slot = alloca_(f, "[5 x i64]", str_fmt("frame%d", f->frameCount++));
         emit(f, "call void @tandem_frame_push(ptr %s, ptr @%s)", slot,
              msg_const(g, fn->name));
         f->frameSlot = slot;
