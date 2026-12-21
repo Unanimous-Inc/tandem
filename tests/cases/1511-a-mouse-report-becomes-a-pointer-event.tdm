@@ -1,0 +1,51 @@
+//! stdout: ^a mouse report becomes a pointer event$
+
+// The terminal reports the pointer as an escape sequence, and a program that
+// had to read `\x1b[<0;5;3M` would be parsing a terminal instead of writing a
+// screen. `tui.mouse` asks for the reporting and `tui.key` answers a record:
+// which button, which cell, and whether it went down or up.
+tui.resize(10, 5);
+
+// No terminal is behind this program, so there is nothing to ask: the mode is
+// refused rather than pretended.
+assert(tui.mouse(true) === false, "mouse mode without a terminal");
+
+fn pressOf(): any {
+  return tui.key();
+}
+
+// A left press at column 5, row 3 -- the terminal counts from 1.
+tui.feed("\x1b[<0;5;3M");
+const down = pressOf();
+assert(down.name === "mouse", "name " + down.name);
+assert(down.button === 0, "button " + down.button);
+assert(down.x === 5 && down.y === 3, "cell " + down.x + "," + down.y);
+assert(down.pressed === true && down.eventType === "press", "press " + down.eventType);
+
+// The same cell, the button let go: the report is the lower-case final.
+tui.feed("\x1b[<0;5;3m");
+const up = pressOf();
+assert(up.pressed === false && up.eventType === "release", "release " + up.eventType);
+assert(up.button === 0 && up.x === 5 && up.y === 3, "release cell");
+
+// The wheel is two buttons of its own, and a right click is another.
+tui.feed("\x1b[<64;2;1M\x1b[<65;2;1M\x1b[<2;9;4M");
+assert(pressOf().button === 64, "wheel up");
+assert(pressOf().button === 65, "wheel down");
+const right = pressOf();
+assert(right.button === 2 && right.x === 9 && right.y === 4, "right click " + right.button);
+
+// The modifier bits travel with the button rather than replacing it.
+tui.feed("\x1b[<16;1;1M\x1b[<4;1;1M\x1b[<8;1;1M");
+const ctrlClick = pressOf();
+assert(ctrlClick.button === 0 && ctrlClick.ctrl === true, "ctrl click");
+const shiftClick = pressOf();
+assert(shiftClick.button === 0 && shiftClick.shift === true, "shift click");
+const metaClick = pressOf();
+assert(metaClick.button === 0 && metaClick.meta === true, "meta click");
+
+// A key after a pointer report is still a key: the parser did not eat the stream.
+tui.feed("\x1b[A");
+assert(pressOf().name === "up", "a key after a report");
+
+println("a mouse report becomes a pointer event");

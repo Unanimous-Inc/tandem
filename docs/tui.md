@@ -62,12 +62,41 @@ frame instead of guessing at it.
 | `sequence` | The characters the key produced, or the bytes of the sequence. |
 | `raw` | The bytes that arrived. |
 | `ctrl`, `shift`, `meta` | Modifiers. `meta` is what a terminal without the Kitty protocol reports for `Alt`. |
-| `eventType` | `"press"`. |
+| `eventType` | `"press"`, or `"release"` for a pointer event. |
 
 The sequence table covers the arrows in both forms (`CSI A` and `SS3 A`), home,
 end, insert, delete, page up/down, `F1`..`F12`, shift-tab, return, tab,
 backspace, escape, the control letters, and UTF-8 text. A lone escape byte is
 decided by a 30 ms grace period, because no byte ends that sequence.
+
+## Mouse events
+
+A terminal reports the pointer as an escape sequence, and a program that had to
+read `\x1b[<0;5;3M` would be parsing a terminal instead of writing a screen.
+`tui.mouse(true)` asks the terminal for the SGR form of reporting — one report
+per event, carrying the cell the pointer is on — and `tui.key()` then answers
+pointer events as records like any other key:
+
+| Field | Meaning |
+|---|---|
+| `name` | `"mouse"`. |
+| `button` | `0` left, `1` middle, `2` right, `64` wheel up, `65` wheel down. A report caused by the pointer moving while a button is held carries that button plus `32` (`32` left, `33` middle, `34` right, `35` nothing held). |
+| `x`, `y` | The cell the pointer is over, counted from **1** the way the terminal counts. |
+| `pressed` | `true` for a button going down, `false` for it coming up. |
+| `eventType` | `"press"` or `"release"`. |
+| `ctrl`, `shift`, `meta` | The modifier bits travel with the report rather than replacing the button. |
+
+The call answers `true` only when the mode was actually installed. With no
+terminal behind the program — a test, a frame written to a file — there is
+nothing to ask, so it answers `false` and installs nothing; a terminal that
+ignores the sequence is the same case as far as the program can tell, so an app
+that needs the pointer reads the answer instead of waiting for events that will
+never come. `tui.stop()` turns the reporting off again, because a terminal left
+in mouse mode writes escape sequences where a shell expects typing.
+
+Reporting is SGR only (`1006`), on top of `1000` for presses and releases and
+`1002` for the motion a drag needs. The older X10 and UTF-8 forms are not
+decoded, and a report in those forms arrives as `unknown`.
 
 ## What it does not do
 
@@ -76,8 +105,10 @@ decided by a 30 ms grace period, because no byte ends that sequence.
 - **No wide characters.** One code point is one cell, so a CJK glyph or an emoji
   occupies one and leaves the column after it alone. A program that writes them
   gets the glyph and a hole, not a shifted row.
-- **No mouse decoding.** A mouse report arrives as an escape sequence and is
-  reported as `unknown`.
+- **No hit-testing.** `tui` says which cell the pointer is on; which widget
+  that cell belongs to is the layer above, which knows where its boxes went.
+- **No drag or hover state of its own.** `1002` reports the motion; the
+  program keeps whatever "still dragging" means for it.
 - **One terminal per process.** A second `tui.start()` reattaches rather than
   nesting, and there is no second framebuffer.
 
