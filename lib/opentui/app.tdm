@@ -23,6 +23,7 @@ export class App {
   focusedIndex: number = -1;
   running: boolean = true;
   onKey: fn | null = null;
+  onMouse: fn | null = null;
 
   constructor(width: number, height: number) {
     this.screen = makeScreen(width, height);
@@ -71,6 +72,9 @@ export class App {
   // Tab moves the ring. Everything else is the focused node's first, the app's
   // own handler second, and nobody's third.
   handleKey(key: any): boolean {
+    // A pointer event is routed by where it happened, not by the focus ring:
+    // the node under the pointer is the one the click is about.
+    if (key.name === "mouse") return this.handleMouse(key);
     if (key.name === "tab") {
       if (key.shift === true) this.focusPrev();
       else this.focusNext();
@@ -83,6 +87,35 @@ export class App {
     const handler = this.onKey;
     if (handler !== null) {
       handler(key);
+      return true;
+    }
+    return false;
+  }
+
+  // A click or a wheel report: find the node under the pointer, move the ring
+  // to the nearest focus stop at or above it, then let the node and its
+  // ancestors take the event; what nobody uses goes to the app's own handler.
+  handleMouse(event: any): boolean {
+    // The terminal counts cells from 1 and the layout counts from 0, so the one
+    // place the two meet is here; a node's own handler converts the same way.
+    const target = this.screen.root.hitTest(event.x - 1, event.y - 1);
+    if (target === null) return false;
+    let node: ui.Renderable | null = target;
+    while (node !== null) {
+      let at = -1;
+      for (let i = 0; i < this.stops.length; i++) {
+        if (this.stops[i] === node) at = i;
+      }
+      if (at >= 0) {
+        this.focus(at);
+        break;
+      }
+      node = node.parent;
+    }
+    if (target.dispatchMouse(event)) return true;
+    const handler = this.onMouse;
+    if (handler !== null) {
+      handler(event);
       return true;
     }
     return false;

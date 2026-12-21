@@ -1,0 +1,116 @@
+//! stdout: ^a click lands on the box under it$
+
+// Pointer routing: which node owns a cell, the later sibling painted over the
+// earlier one, a clipped viewport answering with the row that is drawn there,
+// and the app offering a report to the node under the pointer before its own
+// handler. Every coordinate here is derived from the layout the tree asks for,
+// not read back from a run.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as sb from "../../lib/opentui/scrollbox.tdm";
+import * as sel from "../../lib/opentui/select.tdm";
+import * as inp from "../../lib/opentui/input.tdm";
+import * as app from "../../lib/opentui/app.tdm";
+
+// ---- the deepest node owns the cell, and nothing outside a box owns it ----
+{
+  const screen = ui.createRenderer(20, 6);
+  const outer = new ui.BoxRenderable({ border: 1, flexGrow: 1 });
+  // The outer box is 20x6 with a border, so its content box starts at (1,1) and
+  // the inner 8x3 box sits in that corner.
+  const inner = new ui.BoxRenderable({ border: 1, width: 8, height: 3 });
+  outer.add(inner);
+  screen.root.add(outer);
+  screen.render();
+  assert(outer.hitTest(0, 0) === outer, "a border cell belongs to the box");
+  assert(outer.hitTest(3, 2) === inner, "a cell inside the inner box belongs to it");
+  assert(outer.hitTest(10, 4) === outer, "a cell only the outer box covers");
+  assert(outer.hitTest(20, 2) === null, "a cell past the right edge is nobody's");
+}
+
+// ---- two boxes over one cell: the one painted later is the one a click finds ----
+{
+  const screen = ui.createRenderer(10, 4);
+  const under = new ui.BoxRenderable({ position: "absolute", left: 0, top: 0, width: 6, height: 3 });
+  const over = new ui.BoxRenderable({ position: "absolute", left: 2, top: 1, width: 6, height: 3 });
+  screen.root.add(under);
+  screen.root.add(over);
+  screen.render();
+  assert(screen.root.hitTest(3, 2) === over, "the overlap belongs to the second box");
+  assert(screen.root.hitTest(1, 1) === under, "the cell only the first box covers");
+  assert(screen.root.hitTest(9, 3) === screen.root, "the cell neither box covers");
+}
+
+// ---- a viewport answers with the row it drew, not the row the layout kept ----
+{
+  const screen = ui.createRenderer(10, 3);
+  const view = new sb.ScrollBoxRenderable({ width: 10, height: 3, scrollbar: false, flexDirection: "column" });
+  const rows: ui.TextRenderable[] = [];
+  for (let i = 0; i < 5; i++) {
+    const line = new ui.TextRenderable({ content: "row " + i, height: 1 });
+    rows.push(line);
+    view.add(line);
+  }
+  screen.root.add(view);
+  screen.render();
+
+  // Five rows in a three-row window: nothing is scrolled, so the second row of
+  // the screen is the second child.
+  assert(view.hitTest(0, 1) === rows[1], "the unscrolled window");
+  view.scrollBy(2);
+  // Two rows down: the top of the window now draws the third child, so a click
+  // on that cell is a click on it and not on the child whose layout sits there.
+  assert(view.hitTest(0, 0) === rows[2], "the scrolled window");
+  assert(view.hitTest(0, 2) === rows[4], "the bottom row of the scrolled window");
+  assert(view.hitTest(0, 3) === null, "a cell below the window belongs to nobody");
+}
+
+// ---- a report goes to the node under it, and a click moves the focus ring ----
+{
+  const screen = new app.App(20, 6);
+  const list = new sel.SelectRenderable({ items: ["one", "two", "three"] });
+  const field = new inp.InputRenderable({ value: "abcd", height: 1 });
+  screen.mount(list);
+  screen.mount(field);
+  screen.stop(list);
+  screen.stop(field);
+  screen.draw();
+  assert(screen.focusedIndex === 0, "the first stop starts focused");
+
+  // A left press on the third row of the list, which is the second child. The
+  // terminal counts from 1, so column 2 is the cell of the first character.
+  tui.feed("\x1b[<0;2;3M");
+  const click = tui.key(0);
+  assert(click.name === "mouse" && click.y === 3, "the report is a pointer event");
+  screen.handleKey(click);
+  assert(list.selected === 2, "the clicked row is selected: " + list.selected);
+
+  // The wheel is a button of its own and moves the selection by one.
+  tui.feed("\x1b[<64;2;1M");
+  screen.handleKey(tui.key(0));
+  assert(list.selected === 1, "the wheel moves the selection: " + list.selected);
+
+  // A click on the input below the list focuses it and puts the cursor on the
+  // character that was clicked: column 2 is index 1 of the value.
+  tui.feed("\x1b[<0;2;4M");
+  screen.handleKey(tui.key(0));
+  assert(screen.focusedIndex === 1, "the click focused the input: " + screen.focusedIndex);
+  assert(field.cursor === 1, "the cursor is on the clicked cell: " + field.cursor);
+}
+
+// ---- what no node takes goes to the app's own handler ----
+{
+  const screen = new app.App(10, 3);
+  const box = new ui.BoxRenderable({ border: 1, flexGrow: 1 });
+  screen.mount(box);
+  screen.draw();
+  let seen = 0;
+  screen.onMouse = fn (event: any): undefined {
+    seen = event.x;
+  };
+  tui.feed("\x1b[<0;3;2M");
+  screen.handleKey(tui.key(0));
+  assert(seen === 3, "the app's handler saw the click: " + seen);
+}
+
+println("a click lands on the box under it");

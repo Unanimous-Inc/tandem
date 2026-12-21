@@ -376,6 +376,9 @@ fn layoutNodeFor(style: flex.LayoutStyle): flex.LayoutNode {
 export class Renderable {
   layout: flex.LayoutNode;
   children: Renderable[] = [];
+  // The node this one is mounted in: a pointer event bubbles up this chain, and
+  // a click focuses the nearest focus stop above the node it landed on.
+  parent: Renderable | null = null;
   fg: number = -1;
   bg: number = -1;
   visible: boolean = true;
@@ -397,6 +400,7 @@ export class Renderable {
   add(...children: Renderable[]): void {
     for (const child of children) {
       this.children.push(child);
+      child.parent = this;
       this.layout.add(child.layout);
     }
   }
@@ -406,6 +410,7 @@ export class Renderable {
     for (let i = 0; i < this.children.length; i++) {
       if (this.children[i] === child) {
         this.children.splice(i, 1);
+        child.parent = null;
         return;
       }
     }
@@ -414,6 +419,42 @@ export class Renderable {
   // A node that takes no keys answers false, which is what lets a key travel
   // from the focused node outward until something uses it.
   handleKey(key: any): boolean {
+    return false;
+  }
+
+  // The same for the pointer: a widget that has nothing to say about a click
+  // answers false and the event keeps travelling outward.
+  handleMouse(event: any): boolean {
+    return false;
+  }
+
+  // The deepest visible node that owns a cell, which is what a click lands on.
+  // Children are searched last-first because a later sibling is painted over an
+  // earlier one, and a box that clips its children owns nothing outside its
+  // content box, so a row scrolled out of a viewport belongs to the viewport.
+  hitTest(x: number, y: number): Renderable | null {
+    if (!this.visible) return null;
+    if (x < this.layout.x || x >= this.layout.x + this.layout.width) return null;
+    if (y < this.layout.y || y >= this.layout.y + this.layout.height) return null;
+    if (this.clipChildren) {
+      if (x < this.layout.cx || x >= this.layout.cx + this.layout.cw) return null;
+      if (y < this.layout.cy || y >= this.layout.cy + this.layout.ch) return null;
+    }
+    for (let i = this.children.length - 1; i >= 0; i--) {
+      const hit = this.children[i].hitTest(x, y);
+      if (hit !== null) return hit;
+    }
+    return this;
+  }
+
+  // Offer an event to this node and then to everything it is mounted in, which
+  // is how a click on a label inside a card reaches the card.
+  dispatchMouse(event: any): boolean {
+    let node: Renderable | null = this;
+    while (node !== null) {
+      if (node.handleMouse(event)) return true;
+      node = node.parent;
+    }
     return false;
   }
 
