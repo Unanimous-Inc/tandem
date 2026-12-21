@@ -3325,9 +3325,18 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
         label_line(f, widedo);
         declare(g, "tandem_str_cp_at", "double (i64, double)");
         emit_call_here(f, e->line, e->col);
+        // ToIntegerOrInfinity before the read: a fraction truncates toward
+        // zero, so `charCodeAt(-0.5)` is the first character and not an index
+        // below it. The method arm this replaces truncates the same way; a
+        // direct call that passed the fraction through would answer NaN where
+        // the call answers a character.
+        char *wide_i = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", wide_i, idx);
+        char *wide_d = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", wide_d, wide_i);
         char *wcp = tmp(f);
         emit(f, "%s = call double @tandem_str_cp_at(i64 %s, double %s)", wcp, recv,
-             idx);
+             wide_d);
         outwide = tmp(f);
         emit(f, "%s = bitcast double %s to i64", outwide, wcp);
         br(f, done);
