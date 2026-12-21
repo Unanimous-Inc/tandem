@@ -1,0 +1,552 @@
+// Markdown as styled lines.
+//
+// A cell grid has no second font size, so a document is rendered as what the
+// terminal can actually show: headings bold, inline code reversed, emphasis in
+// italic, quotes behind a rule, lists with a marker and a hanging indent, and
+// fenced code kept verbatim behind a dim gutter. Nothing here measures a font
+// or asks a terminal for anything it cannot do.
+//
+// Wrapping is done in this module rather than handed to a text node because a
+// list item wraps to its own continuation column: the marker is on the first
+// line and the text below it starts under the text, not under the bullet. The
+// parse is exposed as blocks and the layout as lines, so a program can assert
+// what a document says without a terminal, and `MarkdownRenderable` is the node
+// that draws it.
+
+import * as flex from "./layout.tdm";
+import * as ui from "./renderer.tdm";
+
+// ---- blocks ----
+
+// One block of a document, before it is laid out. `kind` is "heading",
+// "paragraph", "item", "code", "quote", "rule" or "blank"; `level` is a
+// heading's level or a list's depth; `marker` is what the line starts with
+// ("•", "1.", "│ "); `text` is the raw markdown of the block's line.
+export class Block {
+  kind: string = "paragraph";
+  level: number = 0;
+  marker: string = "";
+  text: string = "";
+}
+
+fn blockOf(kind: string, level: number, marker: string, text: string): Block {
+  const block = new Block();
+  block.kind = kind;
+  block.level = level;
+  block.marker = marker;
+  block.text = text;
+  return block;
+}
+
+// Leading spaces, counting a tab as two.
+fn indentOf(line: string): number {
+  let width = 0;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line.charAt(i);
+    if (ch === " ") width++;
+    else if (ch === "\t") width += 2;
+    else break;
+  }
+  return width;
+}
+
+fn trimmed(line: string): string {
+  let from = 0;
+  let to = line.length;
+  while (from < to) {
+    const ch = line.charAt(from);
+    if (ch !== " " && ch !== "\t") break;
+    from++;
+  }
+  while (to > from) {
+    const ch = line.charAt(to - 1);
+    if (ch !== " " && ch !== "\t") break;
+    to--;
+  }
+  return line.slice(from, to);
+}
+
+// A fence, a heading, a quote, a list marker or a rule, decided without a
+// regular expression so the scanner reads as the grammar it implements.
+fn headingLevel(line: string): number {
+  let level = 0;
+  while (level < line.length && line.charAt(level) === "#") level++;
+  if (level < 1 || level > 6) return 0;
+  if (level < line.length && line.charAt(level) !== " ") return 0;
+  return level;
+}
+
+fn isRule(line: string): boolean {
+  const text = trimmed(line);
+  if (text.length < 3) return false;
+  const first = text.charAt(0);
+  if (first !== "-" && first !== "*" && first !== "_") return false;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charAt(i) !== first) return false;
+  }
+  return true;
+}
+
+// The marker of a list item, or "" for a line that is not one: a bullet is
+// "-", "*" or "+" and an ordered item is digits and a dot, each followed by a
+// space, which is the whole difference between a list and an asterisk.
+fn listMarkerOf(line: string): string {
+  const indent = indentOf(line);
+  const rest = line.slice(indent);
+  if (rest.length < 2) return "";
+  const first = rest.charAt(0);
+  if ((first === "-" || first === "*" || first === "+") && rest.charAt(1) === " ") return "•";
+  let digits = 0;
+  while (digits < rest.length && rest.charAt(digits) >= "0" && rest.charAt(digits) <= "9") digits++;
+  if (digits === 0) return "";
+  if (digits >= rest.length || rest.charAt(digits) !== ".") return "";
+  if (digits + 1 >= rest.length || rest.charAt(digits + 1) !== " ") return "";
+  return rest.slice(0, digits) + ".";
+}
+
+fn listDepthOf(line: string): number {
+  const indent = indentOf(line);
+  return Math.floor(indent / 2);
+}
+
+fn quoteDepth(line: string): number {
+  let depth = 0;
+  let at = indentOf(line);
+  while (at < line.length && line.charAt(at) === ">") {
+    depth++;
+    at++;
+    if (at < line.length && line.charAt(at) === " ") at++;
+  }
+  return depth;
+}
+
+fn quoteBody(line: string): string {
+  const depth = quoteDepth(line);
+  let at = indentOf(line);
+  for (let i = 0; i < depth; i++) {
+    if (at < line.length && line.charAt(at) === ">") at++;
+    if (at < line.length && line.charAt(at) === " ") at++;
+  }
+  return line.slice(at);
+}
+
+export fn parseMarkdown(source: string): Block[] {
+  const blocks: Block[] = [];
+  const lines = source.split("\n");
+  let paragraph = "";
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith("```")) {
+      if (paragraph.length > 0) {
+        blocks.push(blockOf("paragraph", 0, "", paragraph));
+        paragraph = "";
+      }
+      i++;
+      while (i < lines.length && !lines[i].startsWith("```")) {
+        blocks.push(blockOf("code", 0, "", lines[i]));
+        i++;
+      }
+      // The closing fence, or the end of an unterminated block: a document that
+      // stops mid-fence keeps the code it has rather than dropping it.
+      i++;
+      continue;
+    }
+    if (trimmed(line).length === 0) {
+      if (paragraph.length > 0) {
+        blocks.push(blockOf("paragraph", 0, "", paragraph));
+        paragraph = "";
+      }
+      blocks.push(blockOf("blank", 0, "", ""));
+      i++;
+      continue;
+    }
+    const level = headingLevel(line);
+    if (level > 0) {
+      if (paragraph.length > 0) {
+        blocks.push(blockOf("paragraph", 0, "", paragraph));
+        paragraph = "";
+      }
+      blocks.push(blockOf("heading", level, "", trimmed(line.slice(level))));
+      i++;
+      continue;
+    }
+    if (isRule(line)) {
+      if (paragraph.length > 0) {
+        blocks.push(blockOf("paragraph", 0, "", paragraph));
+        paragraph = "";
+      }
+      blocks.push(blockOf("rule", 0, "", ""));
+      i++;
+      continue;
+    }
+    const quote = quoteDepth(line);
+    if (quote > 0) {
+      if (paragraph.length > 0) {
+        blocks.push(blockOf("paragraph", 0, "", paragraph));
+        paragraph = "";
+      }
+      blocks.push(blockOf("quote", Math.min(quote, 4), "", quoteBody(line)));
+      i++;
+      continue;
+    }
+    const marker = listMarkerOf(line);
+    if (marker.length > 0) {
+      if (paragraph.length > 0) {
+        blocks.push(blockOf("paragraph", 0, "", paragraph));
+        paragraph = "";
+      }
+      const indent = indentOf(line);
+      const body = line.slice(indent + marker.length + 1);
+      blocks.push(blockOf("item", Math.min(listDepthOf(line), 4), marker, body));
+      i++;
+      continue;
+    }
+    // A soft break inside a paragraph is a space: two source lines are one
+    // sentence, which is what markdown means by them.
+    if (paragraph.length > 0) paragraph += " ";
+    paragraph += trimmed(line);
+    i++;
+  }
+  if (paragraph.length > 0) blocks.push(blockOf("paragraph", 0, "", paragraph));
+  return blocks;
+}
+
+// ---- inline styling ----
+
+fn withAttr(attrs: string, add: string): string {
+  if (add.length === 0) return attrs;
+  let out = attrs;
+  for (let i = 0; i < "bdiur".length; i++) {
+    const letter = "bdiur".charAt(i);
+    if (add.indexOf(letter) < 0) continue;
+    if (out.indexOf(letter) < 0) out += letter;
+  }
+  // Keep the run's attrs in the runtime's own order, so two runs that read the
+  // same are one run on screen and one SGR on the wire.
+  let sorted = "";
+  for (let i = 0; i < "bdiur".length; i++) {
+    const letter = "bdiur".charAt(i);
+    if (out.indexOf(letter) >= 0) sorted += letter;
+  }
+  return sorted;
+}
+
+fn chunkOf(text: string, fg: number, bg: number, attrs: string): ui.TextChunk {
+  return new ui.TextChunk(text, fg, bg, attrs);
+}
+
+fn pushRun(out: ui.TextChunk[], run: string, attrs: string): void {
+  if (run.length === 0) return;
+  out.push(chunkOf(run, -1, -1, attrs));
+}
+
+// The inline span between `from` and the next occurrence of `marker`, or -1.
+fn closingAt(text: string, from: number, marker: string): number {
+  return text.indexOf(marker, from);
+}
+
+// A line of markdown read into styled chunks: `**bold**` and `__bold__`,
+// `*italic*` and `_italic_`, `` `code` `` reversed, `[label](url)` underlined
+// with the address dimmed beside it, and `\` to keep a marker as text. Emphasis
+// nests, so a code span inside bold keeps both.
+export fn inlineChunks(text: string, attrs: string): ui.TextChunk[] {
+  const out: ui.TextChunk[] = [];
+  let run = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    if (ch === "\\" && i + 1 < text.length) {
+      run += text.charAt(i + 1);
+      i += 2;
+      continue;
+    }
+    if (ch === "`") {
+      const end = closingAt(text, i + 1, "`");
+      if (end < 0) {
+        run += ch;
+        i++;
+        continue;
+      }
+      pushRun(out, run, attrs);
+      run = "";
+      // A code span keeps the attributes around it: bold code is asked for.
+      pushRun(out, text.slice(i + 1, end), withAttr(attrs, "r"));
+      i = end + 1;
+      continue;
+    }
+    if (ch === "[" && attrs.indexOf("u") < 0) {
+      const close = closingAt(text, i + 1, "]");
+      if (close > 0 && close + 1 < text.length && text.charAt(close + 1) === "(") {
+        const paren = closingAt(text, close + 2, ")");
+        if (paren > close) {
+          const label = text.slice(i + 1, close);
+          const url = text.slice(close + 2, paren);
+          pushRun(out, run, attrs);
+          run = "";
+          for (const chunk of inlineChunks(label, withAttr(attrs, "u"))) out.push(chunk);
+          pushRun(out, " (" + url + ")", withAttr(attrs, "d"));
+          i = paren + 1;
+          continue;
+        }
+      }
+    }
+    if (ch === "*" || ch === "_") {
+      // An underscore inside a word is part of the word: `tui_methods` is not
+      // emphasis, and no markdown flattener would read it as such.
+      if (ch === "_" && i > 0) {
+        const before = text.charAt(i - 1);
+        if (before !== " " && before !== "(" && before !== "[") {
+          run += ch;
+          i++;
+          continue;
+        }
+      }
+      const double = i + 1 < text.length && text.charAt(i + 1) === ch;
+      const marker = double ? ch + ch : ch;
+      const end = closingAt(text, i + marker.length, marker);
+      if (end > i + marker.length - 1) {
+        pushRun(out, run, attrs);
+        run = "";
+        const inner = text.slice(i + marker.length, end);
+        const innerAttrs = withAttr(attrs, double ? "b" : "i");
+        for (const chunk of inlineChunks(inner, innerAttrs)) out.push(chunk);
+        i = end + marker.length;
+        continue;
+      }
+    }
+    run += ch;
+    i++;
+  }
+  pushRun(out, run, attrs);
+  return out;
+}
+
+// ---- lines ----
+
+// A styled character on its way to a line: the parse produces chunks, and
+// wrapping is per cell, so the two are joined here rather than in a text node.
+class Glyph {
+  ch: string;
+  fg: number = -1;
+  bg: number = -1;
+  attrs: string = "";
+
+  constructor(ch: string, fg: number, bg: number, attrs: string) {
+    this.ch = ch;
+    this.fg = fg;
+    this.bg = bg;
+    this.attrs = attrs;
+  }
+}
+
+fn glyphsOf(chunks: ui.TextChunk[]): Glyph[] {
+  const glyphs: Glyph[] = [];
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.text.length; i++) {
+      glyphs.push(new Glyph(chunk.text.charAt(i), chunk.fg, chunk.bg, chunk.attrs));
+    }
+  }
+  return glyphs;
+}
+
+fn spaces(count: number, attrs: string): Glyph[] {
+  const glyphs: Glyph[] = [];
+  for (let i = 0; i < count; i++) glyphs.push(new Glyph(" ", -1, -1, attrs));
+  return glyphs;
+}
+
+// Greedy word wrapping: a line takes words while they fit, and breaks at the
+// space before the word that does not. A word longer than the line is cut,
+// because there is nothing else to do with it.
+fn wrapGlyphs(glyphs: Glyph[], width: number): Glyph[][] {
+  const lines: Glyph[][] = [];
+  const limit = Math.max(1, width);
+  let line: Glyph[] = [];
+  for (const glyph of glyphs) {
+    if (glyph.ch === "\n") {
+      lines.push(line);
+      line = [];
+      continue;
+    }
+    line.push(glyph);
+    if (line.length > limit) {
+      let cut = limit;
+      let space = false;
+      for (let k = line.length - 1; k > 0; k--) {
+        if (line[k].ch === " ") {
+          cut = k;
+          space = true;
+          break;
+        }
+      }
+      const head: Glyph[] = [];
+      for (let k = 0; k < cut; k++) head.push(line[k]);
+      lines.push(head);
+      const tail: Glyph[] = [];
+      for (let k = space ? cut + 1 : cut; k < line.length; k++) tail.push(line[k]);
+      line = tail;
+    }
+  }
+  lines.push(line);
+  return lines;
+}
+
+fn prefixed(lines: Glyph[][], first: Glyph[], rest: Glyph[]): Glyph[][] {
+  const out: Glyph[][] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line: Glyph[] = [];
+    const prefix = i === 0 ? first : rest;
+    for (const glyph of prefix) line.push(glyph);
+    for (const glyph of lines[i]) line.push(glyph);
+    out.push(line);
+  }
+  return out;
+}
+
+fn styledOf(glyphs: Glyph[]): ui.StyledText {
+  const styled = new ui.StyledText();
+  let i = 0;
+  while (i < glyphs.length) {
+    const first = glyphs[i];
+    let run = "";
+    let k = i;
+    while (k < glyphs.length && glyphs[k].fg === first.fg && glyphs[k].bg === first.bg && glyphs[k].attrs === first.attrs) {
+      run += glyphs[k].ch;
+      k++;
+    }
+    styled.add(chunkOf(run, first.fg, first.bg, first.attrs));
+    i = k;
+  }
+  return styled;
+}
+
+fn pushWrapped(out: ui.StyledText[], chunks: ui.TextChunk[], width: number, first: Glyph[], rest: Glyph[]): void {
+  const room = Math.max(1, width - first.length);
+  const lines = wrapGlyphs(glyphsOf(chunks), room);
+  for (const line of prefixed(lines, first, rest)) out.push(styledOf(line));
+}
+
+// The document as lines of styled text at a width: what `MarkdownRenderable`
+// paints, and what a case can read without a terminal.
+export fn markdownLines(source: string, width: number): ui.StyledText[] {
+  const out: ui.StyledText[] = [];
+  const limit = Math.max(1, width);
+  for (const block of parseMarkdown(source)) {
+    if (block.kind === "blank") {
+      out.push(new ui.StyledText());
+      continue;
+    }
+    if (block.kind === "rule") {
+      // A rule is the width it is given: there is no other measure in the grid.
+      const line: Glyph[] = [];
+      for (let i = 0; i < limit; i++) line.push(new Glyph("─", -1, -1, "d"));
+      out.push(styledOf(line));
+      continue;
+    }
+    if (block.kind === "heading") {
+      const text = inlineChunks(block.text, "b");
+      pushWrapped(out, text, limit, [], []);
+      continue;
+    }
+    if (block.kind === "code") {
+      // Code is verbatim: no wrapping, no inline parsing, a dim gutter.
+      const line: Glyph[] = [];
+      for (const glyph of spaces(2, "d")) line.push(glyph);
+      for (let i = 0; i < block.text.length; i++) line.push(new Glyph(block.text.charAt(i), -1, -1, ""));
+      out.push(styledOf(line));
+      continue;
+    }
+    if (block.kind === "quote") {
+      const gutter: Glyph[] = [];
+      for (let i = 0; i < block.level; i++) {
+        gutter.push(new Glyph("│", -1, -1, "d"));
+        gutter.push(new Glyph(" ", -1, -1, ""));
+      }
+      // The rule runs down every line of the quote, not just the first: the
+      // bar is what says the line belongs to the passage.
+      pushWrapped(out, inlineChunks(block.text, "i"), limit, gutter, gutter);
+      continue;
+    }
+    if (block.kind === "item") {
+      const indent = spaces(block.level * 2, "");
+      const first: Glyph[] = [];
+      for (const glyph of indent) first.push(glyph);
+      for (let i = 0; i < block.marker.length; i++) first.push(new Glyph(block.marker.charAt(i), -1, -1, ""));
+      first.push(new Glyph(" ", -1, -1, ""));
+      // The text below the first line starts under the text, not under the
+      // marker, which is what makes a wrapped list item readable.
+      const rest = spaces(first.length, "");
+      pushWrapped(out, inlineChunks(block.text, ""), limit, first, rest);
+      continue;
+    }
+    pushWrapped(out, inlineChunks(block.text, ""), limit, [], []);
+  }
+  // A document that ends with a newline is not a document with a blank line
+  // after it: the trailing blank rows of the source are not rows of the screen.
+  while (out.length > 0 && out[out.length - 1].plain().length === 0) out.pop();
+  return out;
+}
+
+export fn renderMarkdown(source: string, width: number): string {
+  let out = "";
+  for (const line of markdownLines(source, width)) {
+    out += line.plain() + "\n";
+  }
+  if (out.length > 0) out = out.slice(0, out.length - 1);
+  return out;
+}
+
+// ---- the renderable ----
+
+// The document as a node: a column of lines sized by the measure pass at the
+// width the layout gives it, painted a row at a time. `content` carries the
+// markdown, the same field a `TextRenderable` takes its text in.
+export class MarkdownRenderable extends ui.Renderable {
+  source: string = "";
+
+  constructor(options: ui.Options = {}) {
+    super(options);
+    this.source = options.content === undefined ? "" : options.content;
+    const self = this;
+    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      const lines = markdownLines(self.source, maxWidth);
+      let widest = 0;
+      for (const line of lines) {
+        const width = line.plain().length;
+        if (width > widest) widest = width;
+      }
+      if (maxWidth > 0 && widest > maxWidth) widest = maxWidth;
+      return { width: widest, height: lines.length };
+    };
+  }
+
+  setSource(source: string): void {
+    this.source = source;
+  }
+
+  plain(): string {
+    return renderMarkdown(this.source, Math.max(1, this.layout.cw));
+  }
+
+  paint(canvas: ui.Canvas): void {
+    if (!this.visible) return;
+    if (this.bg >= 0) {
+      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+    }
+    const lines = markdownLines(this.source, this.layout.cw);
+    const rows = Math.min(lines.length, this.layout.ch);
+    for (let i = 0; i < rows; i++) {
+      let x = this.layout.cx;
+      let j = 0;
+      const chunks = lines[i].chunks;
+      while (j < chunks.length) {
+        const chunk = chunks[j];
+        canvas.text(x, this.layout.cy + i, chunk.text, chunk.fg, chunk.bg, chunk.attrs);
+        x += chunk.text.length;
+        j++;
+      }
+    }
+    this.paintChildren(canvas);
+  }
+}

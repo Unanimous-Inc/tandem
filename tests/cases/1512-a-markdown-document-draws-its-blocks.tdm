@@ -1,0 +1,143 @@
+//! stdout: ^a markdown document draws its blocks$
+
+// Markdown in a cell grid: a document is read into blocks, styled inline, and
+// laid out as lines a renderable can paint. Every line asserted here is
+// hand-derived from the rules this module states — a heading is bold, a list
+// marker is followed by a hanging indent, a quote sits behind a dim rule, code
+// keeps its spaces — so a change in what a document looks like has to be
+// argued for rather than pasted from a run.
+
+import * as md from "../../lib/opentui/markdown.tdm";
+import * as ui from "../../lib/opentui/renderer.tdm";
+
+const ESC = "\x1b";
+
+// ---- a document is blocks, and a paragraph is the lines between blank ones ----
+{
+  const source =
+    "# Title\n" +
+    "\n" +
+    "An intro line\n" +
+    "that continues.\n" +
+    "\n" +
+    "- one\n" +
+    "  - two\n" +
+    "1. first\n" +
+    "\n" +
+    "> quoted\n" +
+    "\n" +
+    "```\n" +
+    "keep  spacing\n" +
+    "```\n" +
+    "\n" +
+    "---\n";
+  const blocks = md.parseMarkdown(source);
+  // The parse is faithful to the source, so the newline the document ends with
+  // is a blank block; the renderer drops it, because it is not a row of text.
+  assert(blocks.length === 14, "block count " + blocks.length);
+  assert(blocks[0].kind === "heading" && blocks[0].level === 1, "heading");
+  assert(blocks[0].text === "Title", "heading text " + blocks[0].text);
+  // A soft break joins two source lines into one paragraph, which is what
+  // markdown means by them.
+  assert(blocks[2].kind === "paragraph", "paragraph");
+  assert(blocks[2].text === "An intro line that continues.", "joined " + blocks[2].text);
+  assert(blocks[4].kind === "item" && blocks[4].level === 0 && blocks[4].marker === "•", "bullet");
+  assert(blocks[4].text === "one", "bullet text " + blocks[4].text);
+  // Two spaces of indent is one level deeper, so the marker travels with it.
+  assert(blocks[5].level === 1 && blocks[5].text === "two", "nested bullet");
+  // An ordered item keeps the number it was written with.
+  assert(blocks[6].marker === "1." && blocks[6].text === "first", "ordered " + blocks[6].marker);
+  assert(blocks[8].kind === "quote" && blocks[8].level === 1, "quote level");
+  assert(blocks[8].text === "quoted", "quote text " + blocks[8].text);
+  // Code is verbatim: two spaces of the source are two spaces on screen.
+  assert(blocks[10].kind === "code" && blocks[10].text === "keep  spacing", "code line");
+  assert(blocks[12].kind === "rule", "rule");
+  assert(blocks[13].kind === "blank", "the trailing newline is a blank block");
+}
+
+// ---- a heading is bold, emphasis is an attribute, code is reversed ----
+{
+  const chunks = md.inlineChunks("a **b** and `c` plus [d](http://x)", "");
+  assert(chunks.length === 7, "chunk count " + chunks.length);
+  assert(chunks[0].text === "a " && chunks[0].attrs === "", "plain run");
+  assert(chunks[1].text === "b" && chunks[1].attrs === "b", "bold run " + chunks[1].attrs);
+  assert(chunks[2].text === " and " && chunks[2].attrs === "", "run between");
+  assert(chunks[3].text === "c" && chunks[3].attrs === "r", "code run " + chunks[3].attrs);
+  assert(chunks[4].text === " plus " && chunks[4].attrs === "", "run before the link");
+  assert(chunks[5].text === "d" && chunks[5].attrs === "u", "link label " + chunks[5].attrs);
+  // The address is dimmed beside the words rather than replacing them.
+  assert(chunks[6].text === " (http://x)" && chunks[6].attrs === "d", "link address " + chunks[6].text);
+
+  // Emphasis nests, and the attributes stay in the runtime's order.
+  const nested = md.inlineChunks("**bold with `code`**", "");
+  assert(nested.length === 2, "nested count " + nested.length);
+  assert(nested[0].text === "bold with " && nested[0].attrs === "b", "outer bold");
+  assert(nested[1].text === "code" && nested[1].attrs === "br", "bold code " + nested[1].attrs);
+
+  // An underscore inside a word is a letter, not emphasis.
+  const snake = md.inlineChunks("tui_methods", "");
+  assert(snake.length === 1 && snake[0].text === "tui_methods" && snake[0].attrs === "", "snake case");
+}
+
+// ---- lines, wrapping and the markers a list and a quote put in front ----
+{
+  // Sixteen cells: `alpha beta gamma` fills the row and `delta` does not, and
+  // the blank line of the document is a blank line of the screen.
+  const page = md.renderMarkdown("# Hi\n\nalpha beta gamma delta\n", 16);
+  assert(page === "Hi\n\nalpha beta gamma\ndelta", "paragraph wrap: [" + page + "]");
+
+  // A bullet is two cells, and the text below it starts under the text.
+  const list = md.renderMarkdown("- alpha beta gamma", 12);
+  assert(list === "• alpha beta\n  gamma", "hanging indent: [" + list + "]");
+
+  // A quote is a rule per level; code is two cells in and keeps its spacing; a
+  // rule is the width it is given because the grid has no other measure.
+  const quoted = md.renderMarkdown("> hi there\n\n---\n\n```\nx = 1\n```\n", 8);
+  assert(quoted === "│ hi\n│ there\n\n────────\n\n  x = 1", "quote, rule and code: [" + quoted + "]");
+}
+
+// ---- the wrap boundary is the width itself ----
+//
+// The bug this pins: a box exactly as wide as its text wrapped, because the
+// break was decided on the arrival of the cell after the line was already full.
+// A case at nine and eleven cells passes on that code — only "equal" fails — so
+// all three widths are asserted here, byte for byte.
+// The node is given the box's width, because a text node otherwise measures
+// itself to its widest line and would never be wrapping at the width under test.
+fn boxFrame(width: number, height: number): string {
+  const screen = ui.createRenderer(width, height);
+  screen.root.add(new ui.TextRenderable({ content: "abc defghi", width: width }));
+  return screen.render();
+}
+
+{
+  // Nine cells: one cell short, so the line breaks at the space before `defghi`.
+  assert(
+    boxFrame(9, 2) === ESC + "[?25l" + ESC + "[1;1Habc      " + ESC + "[2;1Hdefghi   " + ESC + "[0m",
+    "one cell short wraps"
+  );
+  // Ten cells: exactly the text's width, so nothing wraps and nothing is added.
+  assert(boxFrame(10, 1) === ESC + "[?25l" + ESC + "[1;1Habc defghi" + ESC + "[0m", "exactly full does not wrap");
+  // Eleven cells: one cell over, so the row is the text and a blank the terminal
+  // has never been sent.
+  assert(boxFrame(11, 1) === ESC + "[?25l" + ESC + "[1;1Habc defghi " + ESC + "[0m", "one cell over does not wrap");
+}
+
+// ---- the node paints the lines it says it has ----
+{
+  const screen = ui.createRenderer(8, 1);
+  const card = new md.MarkdownRenderable({ content: "# Hi" });
+  screen.root.add(card);
+  // A heading is bold, and the cells the tree does not paint are still sent,
+  // blank, because the terminal has never seen them.
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;1mHi" + ESC + "[0m" + "      " + ESC + "[0m",
+    "heading frame"
+  );
+  // A document is armed again by replacing its source, and the frame after it
+  // is a diff of the one cell that changed.
+  card.setSource("# Ho");
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;2H" + ESC + "[0;1mo" + ESC + "[0m", "one cell diff");
+}
+
+println("a markdown document draws its blocks");
