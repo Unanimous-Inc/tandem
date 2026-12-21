@@ -1,5 +1,11 @@
 //! env: ROOT=$ROOT
 //! stdout: ^block-census ok$
+//! timeout: 180
+// The budget is not the program's: this case walks the compiler. It writes a
+// source file and spawns `tandem build` inside itself, then runs the binary
+// twice, so its wall clock is a compile on a loaded shard -- at the default 60 s
+// watchdog it timed out on main (exit 124) while the same tree passed on its own
+// pull request. The assertions are unchanged; only the limit is declared.
 // The block census answers "which constructor is this row's mass" by counting
 // blocks per creating site. It is compiled out of every build that does not ask
 // for it -- `-DTANDEM_BLOCK_CENSUS` on the runtime -- because a runtime flag was
