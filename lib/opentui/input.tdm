@@ -67,7 +67,23 @@ export class InputRenderable extends ui.Renderable {
   // Editing. Every branch leaves the cursor somewhere that can be drawn.
   handleKey(key: any): boolean {
     const name = key.name;
-    if (key.ctrl === true || key.meta === true) return false;
+    // ctrl with an arrow moves by a word, over the same rule the renderer states
+    // for both widgets. Every other ctrl key and every meta key is not the
+    // field's, so it answers false and the caller keeps it.
+    if (key.ctrl === true) {
+      if (name === "left") {
+        this.cursor = ui.wordBefore(this.value, this.cursor);
+        this.follow();
+        return true;
+      }
+      if (name === "right") {
+        this.cursor = ui.wordAfter(this.value, this.cursor);
+        this.follow();
+        return true;
+      }
+      return false;
+    }
+    if (key.meta === true) return false;
     if (name === "left") {
       this.cursor = this.before(this.cursor);
       this.follow();

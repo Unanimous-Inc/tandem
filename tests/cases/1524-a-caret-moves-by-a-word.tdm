@@ -1,0 +1,343 @@
+//! stdout: ^a caret moves by a word$
+
+// Ctrl-left and ctrl-right walk a text field's caret by a word. The rule the
+// frames below are derived from is stated once, in the renderer beside the
+// clusters it is defined in terms of:
+//
+//   A word is a maximal run of word characters -- a letter, a digit or an
+//   underscore, ASCII or not. Every other character is a separator: whitespace
+//   and ASCII punctuation. A word move skips the separators on its side, then
+//   one word run, and stops where that run starts (left) or ends (right). A run
+//   of separators is never a stopping place, and the move is idempotent at both
+//   ends of the value.
+//
+// Two things had to exist for the rule to be reachable. The decoder dropped the
+// parameters of a CSI sequence, so `CSI 1 ; 5 D` -- ctrl-left from a real
+// terminal -- arrived as a plain left; the second parameter is now read as the
+// modifier. And a field refused every ctrl key, so the refusal had to become a
+// movement without swallowing the keys that are still not the field's.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as input from "../../lib/opentui/input.tdm";
+import * as ta from "../../lib/opentui/textarea.tdm";
+import * as app from "../../lib/opentui/app.tdm";
+
+const ESC = "\x1b";
+
+fn press(name: string, sequence: string): any {
+  return { name: name, sequence: sequence, raw: sequence, ctrl: false, shift: false, meta: false, eventType: "press" };
+}
+
+fn ctrl(name: string): any {
+  return { name: name, sequence: "", raw: "", ctrl: true, shift: false, meta: false, eventType: "press" };
+}
+
+fn meta(name: string): any {
+  return { name: name, sequence: "", raw: "", ctrl: false, shift: false, meta: true, eventType: "press" };
+}
+
+// A field of `value` in a box of `width`, walked by ctrl-arrow `count` times
+// from `from` and then painted on a screen that has drawn nothing yet, so the
+// frame is the whole row rather than the cells that moved. Every frame below
+// ends with a reset, because the last run the presenter sends is plain: a frame
+// that ends inside the reversed caret cell is the only one that does not.
+fn walked(value: string, width: number, from: string, direction: string, count: number): string {
+  const field = new input.InputRenderable({ value: value, width: width, height: 1 });
+  field.focused = true;
+  if (from === "start") field.handleKey(press("home", ""));
+  let i = 0;
+  while (i < count) {
+    field.handleKey(ctrl(direction));
+    i++;
+  }
+  const screen = ui.createRenderer(width, 1);
+  screen.root.add(field);
+  return screen.render();
+}
+
+// The same walk, answering the caret index it left the field at.
+fn walkedTo(value: string, from: string, direction: string, count: number): number {
+  const field = new input.InputRenderable({ value: value, width: 40, height: 1 });
+  if (from === "start") field.handleKey(press("home", ""));
+  let i = 0;
+  while (i < count) {
+    field.handleKey(ctrl(direction));
+    i++;
+  }
+  return field.cursor;
+}
+
+// ---- the decoder keeps the modifier a CSI sequence carries ----
+// The second parameter is one past a bitfield: 1 shift, 2 alt, 4 ctrl. A plain
+// arrow carries none, and both of its spellings still answer no modifier.
+{
+  tui.resize(10, 2);
+  tui.feed("\x1b[1;5D\x1b[1;5C\x1b[1;2D\x1b[1;3C\x1b[1;8A\x1b[3;5~\x1b[D\x1bOD");
+  const wordLeft = tui.key();
+  assert(wordLeft.name === "left", "ctrl-left is left: " + wordLeft.name);
+  assert(wordLeft.ctrl === true, "and it is ctrl");
+  assert(wordLeft.shift === false && wordLeft.meta === false, "and nothing else");
+  const wordRight = tui.key();
+  assert(wordRight.name === "right" && wordRight.ctrl === true, "ctrl-right: " + wordRight.name);
+  const shiftLeft = tui.key();
+  assert(shiftLeft.name === "left" && shiftLeft.shift === true && shiftLeft.ctrl === false, "shift-left");
+  const altRight = tui.key();
+  assert(altRight.name === "right" && altRight.meta === true && altRight.ctrl === false, "alt-right");
+  const allArrows = tui.key();
+  assert(allArrows.name === "up" && allArrows.ctrl === true && allArrows.shift === true && allArrows.meta === true, "ctrl-alt-shift-up");
+  const ctrlDelete = tui.key();
+  assert(ctrlDelete.name === "delete" && ctrlDelete.ctrl === true, "ctrl-delete: " + ctrlDelete.name);
+  // The control: the same key without a parameter is still the plain arrow, in
+  // both of the spellings a terminal uses for it.
+  const plainLeft = tui.key();
+  assert(plainLeft.name === "left" && plainLeft.ctrl === false, "a plain csi left");
+  const ss3 = tui.key();
+  assert(ss3.name === "left" && ss3.ctrl === false, "ss3 left");
+}
+
+// ---- the rule itself, over the cases a person actually types ----
+{
+  // `new_world` is one word, so one press from the end lands where it starts.
+  assert(ui.wordBefore("hello, brave new_world", 22) === 13, "back over new_world: " + ui.wordBefore("hello, brave new_world", 22));
+  // ... and punctuation is a separator, so the caret goes through `,` and ` ` in
+  // one press rather than stopping on the comma.
+  assert(ui.wordBefore("hello, brave new_world", 13) === 7, "back over brave");
+  assert(ui.wordBefore("hello, brave new_world", 7) === 0, "through the comma to hello");
+  assert(ui.wordBefore("hello, brave new_world", 5) === 0, "from after hello");
+
+  assert(ui.wordAfter("hello, brave new_world", 0) === 5, "forward over hello");
+  assert(ui.wordAfter("hello, brave new_world", 5) === 12, "forward over brave");
+  assert(ui.wordAfter("hello, brave new_world", 12) === 22, "forward over new_world");
+  assert(ui.wordAfter("hello, brave new_world", 13) === 22, "from inside the last word");
+
+  // Idempotent at both ends: repeated, the caret does not leave the value.
+  assert(ui.wordBefore("hello, brave new_world", 0) === 0, "left at the start");
+  assert(ui.wordAfter("hello, brave new_world", 22) === 22, "right at the end");
+
+  // Punctuation separates but is never a stop of its own.
+  assert(ui.wordBefore("a.b(c)", 6) === 4, "back over c");
+  assert(ui.wordBefore("a.b(c)", 4) === 2, "back over b");
+  assert(ui.wordBefore("a.b(c)", 2) === 0, "back over a");
+  assert(ui.wordAfter("a.b(c)", 0) === 1, "forward over a");
+  assert(ui.wordAfter("a.b(c)", 1) === 3, "forward over b");
+  assert(ui.wordAfter("a.b(c)", 3) === 5, "forward over c");
+  assert(ui.wordAfter("a.b(c)", 5) === 6, "past the last separator");
+
+  // Trailing whitespace is skipped rather than stopped in.
+  assert(ui.wordBefore("ab   ", 5) === 0, "through the trailing spaces");
+  assert(ui.wordAfter("ab   ", 0) === 2, "to the end of the word");
+  assert(ui.wordAfter("ab   ", 2) === 5, "and then the end of the value");
+  // A value of separators only goes to the side it is moving toward.
+  assert(ui.wordBefore("   ", 3) === 0, "left over blanks");
+  assert(ui.wordAfter("   ", 0) === 3, "right over blanks");
+
+  // A non-ASCII letter is a word character, so a run of CJK glyphs is one word
+  // and an accented letter does not split one.
+  assert(ui.wordBefore("日本語 x", 5) === 4, "forward of the glyphs");
+  assert(ui.wordBefore("日本語 x", 4) === 0, "the glyph run is one word");
+  assert(ui.wordAfter("日本語 x", 0) === 3, "and three code points wide");
+  // A mark rides its base, so `café` is one word: from the space after it, one
+  // press reaches the start of `c` rather than stopping at the `e`.
+  assert(ui.wordBefore("cafe\u0301 au lait", 7) === 6, "back over au: " + ui.wordBefore("cafe\u0301 au lait", 7));
+  assert(ui.wordBefore("cafe\u0301 au lait", 6) === 0, "over the space to cafe: " + ui.wordBefore("cafe\u0301 au lait", 6));
+}
+
+// ---- a text field: the caret lands where the rule says, and the frame shows it ----
+{
+  const value = "hello, brave new_world";
+  // The painted row, derived from the rule: the caret is drawn over the
+  // character it stands before, so one press from the end reverses the `n` of
+  // `new_world` and leaves everything after it plain.
+  assert(
+    walked(value, 22, "end", "left", 1) === ESC + "[?25l" + ESC + "[1;1H" + "hello, brave " + ESC + "[0;7m" + "n" + ESC + "[0m" + "ew_world" + ESC + "[0m",
+    "one word left: " + walked(value, 22, "end", "left", 1)
+  );
+  assert(
+    walked(value, 22, "end", "left", 2) === ESC + "[?25l" + ESC + "[1;1H" + "hello, " + ESC + "[0;7m" + "b" + ESC + "[0m" + "rave new_world" + ESC + "[0m",
+    "two words left: " + walked(value, 22, "end", "left", 2)
+  );
+  assert(
+    walked(value, 22, "end", "left", 3) === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7m" + "h" + ESC + "[0m" + "ello, brave new_world" + ESC + "[0m",
+    "three words left: " + walked(value, 22, "end", "left", 3)
+  );
+  // A fourth press at the start paints the same row, because there is nowhere
+  // else for the caret to be.
+  assert(walked(value, 22, "end", "left", 4) === walked(value, 22, "end", "left", 3), "idempotent at the start");
+
+  // Rightward from the start: past `hello`, past `, ` and `brave`, then the end.
+  // Home puts the caret at the start, so the row begins with a reversed `h`.
+  assert(
+    walked(value, 22, "start", "right", 0) === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7m" + "h" + ESC + "[0m" + "ello, brave new_world" + ESC + "[0m",
+    "home: " + walked(value, 22, "start", "right", 0)
+  );
+  assert(
+    walked(value, 22, "start", "right", 1) === ESC + "[?25l" + ESC + "[1;1H" + "hello" + ESC + "[0;7m" + "," + ESC + "[0m" + " brave new_world" + ESC + "[0m",
+    "one word right: " + walked(value, 22, "start", "right", 1)
+  );
+  assert(
+    walked(value, 22, "start", "right", 2) === ESC + "[?25l" + ESC + "[1;1H" + "hello, brave" + ESC + "[0;7m" + " " + ESC + "[0m" + "new_world" + ESC + "[0m",
+    "two words right: " + walked(value, 22, "start", "right", 2)
+  );
+  assert(walkedTo(value, "start", "right", 1) === 5, "right one: " + walkedTo(value, "start", "right", 1));
+  assert(walkedTo(value, "start", "right", 2) === 12, "right two: " + walkedTo(value, "start", "right", 2));
+  assert(walkedTo(value, "start", "right", 3) === 22, "right three: " + walkedTo(value, "start", "right", 3));
+  assert(walkedTo(value, "end", "left", 1) === 13, "left one: " + walkedTo(value, "end", "left", 1));
+  assert(walkedTo(value, "end", "left", 2) === 7, "left two: " + walkedTo(value, "end", "left", 2));
+  assert(walkedTo(value, "end", "left", 3) === 0, "left three: " + walkedTo(value, "end", "left", 3));
+}
+
+// ---- the boundaries: an empty field, one word, the start, trailing blanks, punctuation ----
+{
+  // An empty field has nothing to walk to, and the caret is still drawn in the
+  // first cell rather than vanishing.
+  assert(
+    walked("", 4, "end", "left", 1) === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7m " + ESC + "[0m" + "   " + ESC + "[0m",
+    "empty left: " + walked("", 4, "end", "left", 1)
+  );
+  assert(walkedTo("", "end", "left", 2) === 0, "empty stays at 0");
+  assert(walkedTo("", "end", "right", 2) === 0, "empty to the right");
+  assert(walked("", 4, "end", "left", 1) === walked("", 4, "end", "right", 1), "empty is the same both ways");
+
+  // One word: left goes to its start, right to its end, and no further.
+  assert(
+    walked("solo", 6, "end", "left", 1) === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7m" + "s" + ESC + "[0m" + "olo  " + ESC + "[0m",
+    "one word left: " + walked("solo", 6, "end", "left", 1)
+  );
+  assert(walkedTo("solo", "end", "left", 1) === 0, "solo left");
+  assert(walkedTo("solo", "end", "left", 2) === 0, "solo left twice");
+  assert(walkedTo("solo", "start", "right", 1) === 4, "solo right");
+  assert(walkedTo("solo", "start", "right", 2) === 4, "solo right twice");
+
+  // The caret after trailing blanks goes back over the word, not into the blanks.
+  assert(walkedTo("ab   ", "end", "left", 1) === 0, "trailing blanks: " + walkedTo("ab   ", "end", "left", 1));
+  assert(walkedTo("ab   ", "start", "right", 1) === 2, "and forward to the word's end: " + walkedTo("ab   ", "start", "right", 1));
+  assert(walkedTo("ab   ", "start", "right", 2) === 5, "and then the value's end: " + walkedTo("ab   ", "start", "right", 2));
+  assert(
+    walked("ab   ", 8, "end", "left", 1) === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7m" + "a" + ESC + "[0m" + "b      " + ESC + "[0m",
+    "trailing blanks painted: " + walked("ab   ", 8, "end", "left", 1)
+  );
+
+  // Punctuation is walked over: three presses from the end of `a.b(c)` stop
+  // before each letter and never on the dot or the bracket.
+  assert(
+    walked("a.b(c)", 7, "end", "left", 1) === ESC + "[?25l" + ESC + "[1;1H" + "a.b(" + ESC + "[0;7m" + "c" + ESC + "[0m" + ") " + ESC + "[0m",
+    "punctuation left: " + walked("a.b(c)", 7, "end", "left", 1)
+  );
+  assert(walkedTo("a.b(c)", "end", "left", 2) === 2, "second press: " + walkedTo("a.b(c)", "end", "left", 2));
+  assert(walkedTo("a.b(c)", "end", "left", 3) === 0, "third press: " + walkedTo("a.b(c)", "end", "left", 3));
+  assert(walkedTo("a.b(c)", "end", "left", 4) === 0, "and it stays at the start");
+}
+
+// ---- the refusal is still a refusal: the keys that are not a word move stay the caller's ----
+{
+  const field = new input.InputRenderable({ value: "hello world", width: 12, height: 1 });
+  field.focused = true;
+  // A ctrl key that is not an arrow is not the field's, so a caller still sees it.
+  assert(field.handleKey(ctrl("c")) === false, "ctrl-c is not the field's");
+  assert(field.handleKey(ctrl("a")) === false, "ctrl-a is not the field's");
+  assert(field.handleKey(ctrl("backspace")) === false, "ctrl-backspace is still the caller's");
+  // Neither is an alt arrow.
+  assert(field.handleKey(meta("left")) === false, "alt-left is not the field's");
+  assert(field.handleKey(meta("right")) === false, "alt-right is not the field's");
+  // An unmodified arrow is still one character, so the word move did not replace
+  // the cell move it sits beside.
+  field.cursor = 11;
+  assert(field.handleKey(press("left", "")) === true, "a plain left is handled");
+  assert(field.cursor === 10, "one character left: " + field.cursor);
+  assert(field.handleKey(ctrl("left")) === true, "ctrl-left is handled");
+  assert(field.cursor === 6, "then one word left: " + field.cursor);
+  // The value is untouched by every one of these.
+  assert(field.value === "hello world", "the value: " + field.value);
+
+  // The same refusal in a text area: it used to answer a plain left for a ctrl
+  // arrow because it never looked at the modifier.
+  const area = new ta.TextareaRenderable({ value: "hello world", width: 12, height: 1 });
+  assert(area.handleKey(ctrl("c")) === false, "the area's ctrl-c is not its own");
+  assert(area.handleKey(meta("left")) === false, "the area's alt-left is not its own");
+  assert(area.handleKey(ctrl("left")) === true, "the area's ctrl-left is");
+  assert(area.cursor === 6, "and it landed on the word: " + area.cursor);
+}
+
+// ---- a text area walks across lines, because a newline is a separator ----
+{
+  const value = "first line\nsecond line";
+  const area = new ta.TextareaRenderable({ value: value, width: 20, height: 2 });
+  area.focused = true;
+  assert(area.cursor === 22, "the area starts at its end: " + area.cursor);
+  assert(area.handleKey(ctrl("left")) === true, "ctrl-left is handled");
+  assert(area.cursor === 18, "back to `line` on the second line: " + area.cursor);
+  let line = area.lines(20)[area.cursorLine(20)];
+  assert(line[0] === 11 && line[1] === 22, "the caret is on the second line");
+  assert(area.columnIn(line) === 7, "seven columns in: " + area.columnIn(line));
+  area.handleKey(ctrl("left"));
+  assert(area.cursor === 11, "back to `second`: " + area.cursor);
+  area.handleKey(ctrl("left"));
+  assert(area.cursor === 6, "over the newline to `line`: " + area.cursor);
+  line = area.lines(20)[area.cursorLine(20)];
+  assert(line[0] === 0 && line[1] === 10, "which is on the first line");
+  assert(area.columnIn(line) === 6, "six columns into it: " + area.columnIn(line));
+  area.handleKey(ctrl("left"));
+  assert(area.cursor === 0, "and then `first`: " + area.cursor);
+  area.handleKey(ctrl("left"));
+  assert(area.cursor === 0, "which is idempotent at the start");
+
+  // The frame paints the caret on the row its index is on.
+  const painted = new ta.TextareaRenderable({ value: value, width: 20, height: 2 });
+  painted.focused = true;
+  painted.handleKey(ctrl("left"));
+  const screen = ui.createRenderer(20, 2);
+  screen.root.add(painted);
+  assert(
+    screen.render() === ESC + "[?25l" +
+      ESC + "[1;1H" + "first line" + "          " +
+      ESC + "[2;1H" + "second " + ESC + "[0;7m" + "l" + ESC + "[0m" + "ine" + "         " +
+      ESC + "[0m",
+    "the area's caret: " + screen.render()
+  );
+
+  // Rightward crosses the newline the same way, landing at the end of each word.
+  const forward = new ta.TextareaRenderable({ value: value, width: 20, height: 2 });
+  // From the value's start: `home` in a text area is the start of its line, so
+  // the caret is placed here rather than walked.
+  forward.cursor = 0;
+  const stops: number[] = [];
+  let i = 0;
+  while (i < 4) {
+    forward.handleKey(ctrl("right"));
+    stops.push(forward.cursor);
+    i++;
+  }
+  assert(stops[0] === 5 && stops[1] === 10 && stops[2] === 17 && stops[3] === 22, "forward stops: " + stops[0] + "," + stops[1] + "," + stops[2] + "," + stops[3]);
+}
+
+// ---- an app still sees the keys its field does not take ----
+{
+  const screen = new app.App(8, 1);
+  const box = new ui.BoxRenderable({ width: 8, height: 1 });
+  screen.mount(box);
+  screen.stop(box);
+  const seen: string[] = [];
+  screen.onKey = fn (key: any): void {
+    seen.push(key.name + (key.ctrl === true ? "+ctrl" : ""));
+  };
+  assert(screen.handleKey(ctrl("left")) === true, "a box refuses it");
+  assert(seen.length === 1 && seen[0] === "left+ctrl", "so the app's handler sees ctrl-left: " + seen.length);
+
+  // A focused field takes it instead, and the app's handler is not called.
+  const held = new app.App(12, 1);
+  const field = new input.InputRenderable({ value: "hello world", width: 12, height: 1 });
+  held.mount(field);
+  held.stop(field);
+  const also: string[] = [];
+  held.onKey = fn (key: any): void {
+    also.push(key.name);
+  };
+  assert(held.handleKey(ctrl("left")) === true, "the field takes ctrl-left");
+  assert(field.cursor === 6, "and moved: " + field.cursor);
+  assert(also.length === 0, "the handler was not called: " + also.length);
+  // A key the field refuses still reaches the handler.
+  assert(held.handleKey(ctrl("c")) === true, "ctrl-c went on");
+  assert(also.length === 1 && also[0] === "c", "to the app: " + also.length);
+}
+
+println("a caret moves by a word");
