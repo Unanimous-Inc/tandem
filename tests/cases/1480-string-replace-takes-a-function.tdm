@@ -1,0 +1,59 @@
+// String#replace takes a function, not only a string.
+//
+// The reference reads a replacement by kind: a string is expanded with the
+// `$&`-style substitutions, anything callable is *called* with the matched
+// text, its offset in the subject and the subject itself, and whatever it
+// answers is stringified into the result. This runtime read every replacement
+// as a string, so a function landed in the output as its own source:
+// `"abc".replace("b", (m: string) => m.toUpperCase())` answered
+// "a" + the function + "c".
+//
+// Every expected value below was read from node for the same expression.
+
+// ---- the matched text is argument one ----
+assert("abc".replace("b", (m: string) => m.toUpperCase()) === "aBc");
+assert("abc".replace("b", (m: string) => "[" + m + "]") === "a[b]c");
+
+// ---- the offset is argument two, counted in characters ----
+assert("a-b-c".replace("-", (m: string, at: number) => "(" + at + ")") === "a(1)b-c");
+// Not bytes: a two-byte character before the match still counts as one, so the
+// offset of the match here is 1 and not 2.
+assert("é-x".replace("-", (m: string, at: number) => "(" + at + ")") === "é(1)x");
+// Nor code points beyond the match: the search may match later in the subject.
+assert("abcdef".replace("cd", (m: string, at: number) => "(" + at + ")") === "ab(2)ef");
+
+// ---- the subject is argument three ----
+// The subject is the whole string, so answering with it puts the subject
+// where the match was: "a" + "abc" + "c".
+assert("abc".replace("b", (m: string, at: number, s: string) => s) === "aabcc");
+assert("abc".replace("b", (m: string, at: number, s: string) => s.length) === "a3c");
+
+// ---- the answer is stringified, whatever its type ----
+assert("abc".replace("b", (m: string) => 42) === "a42c");
+assert("abc".replace("b", (m: string) => true) === "atruec");
+// An array answer is stringified the way the reference stringifies it.
+assert("abc".replace("b", (m: string) => [m]) === "abc");
+assert("abc".replace("b", (m: string) => [m, m]) === "ab,bc");
+
+// ---- the string arm is unchanged ----
+assert("abc".replace("b", "[$&]") === "a[b]c");
+assert("abc".replace("b", "x") === "axc");
+assert("abc".replace("", "-") === "-abc");
+
+// ---- nothing matched: the subject is returned and the function is not called ----
+let calls = 0;
+const counted = (m: string) => {
+  calls++;
+  return "!";
+};
+assert("abc".replace("z", counted) === "abc");
+assert(calls === 0);
+
+// ---- a bound function is callable too ----
+const shout = (suffix: string, m: string) => m.toUpperCase() + suffix;
+assert("abc".replace("b", shout.bind(null, "!")) === "aB!c");
+
+// ---- only the first match, as replace always was ----
+assert("aaaa".replace("a", "b") === "baaa");
+
+println("replace-fn ok");

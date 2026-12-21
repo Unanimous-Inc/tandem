@@ -199,6 +199,16 @@ static size_t byte_of_cp(Str *s, double index) {
 
 static double cp_of_byte(Str *s, size_t at) { return tandem_str_cp_index(s, at); }
 
+// Whether a value is something a builtin may call as a callback: a function, or
+// one of its bound and partially applied forms. The replacement argument of
+// `replace` is either this or a string, and the two are told apart by tag, so
+// the same four tags answer here as in the regexp replacer.
+static bool is_callable(Value v) {
+    if (!is_ptr(v)) return false;
+    uint32_t tag = ((Obj *)to_ptr(v))->tag;
+    return tag == T_FN || tag == T_BOUND || tag == T_MBOUND || tag == T_PARTIAL;
+}
+
 // Calls a callback, skipping the general dispatch when it is an ordinary
 // Tandem function. The higher-order array methods call back once per element,
 // so this is the difference between three tag checks and a direct call.
@@ -1486,15 +1496,27 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                 return tandem_regex_method(M_REGEX_REPLACE, a0, argc, self, a1,
                                            V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
             Value from = tandem_str_from_value(a0);
-            Value to = tandem_str_from_value(a1);
             Str *f = as_str(from);
-            Str *t = as_str(to);
             if (f->len > s->len) return self;
             const char *first = tandem_find_bytes(s->data, s->len, f->data, f->len);
             if (!first) return self;
             // An empty search matches at the start, so the replacement is
             // inserted before the whole subject.
             size_t at = (size_t)(first - s->data);
+            // A replacement that is a function is called with the matched text,
+            // its offset in the subject and the subject itself, and its answer
+            // replaces the match -- the reference stringifies only a replacement
+            // that cannot be called. Reading a function as a string here wrote
+            // its source into the result instead ("a" + the function + "c").
+            Value to;
+            if (is_callable(a1)) {
+                Value matched = tandem_str_new(s->data + at, f->len);
+                Value answered = call3(a1, matched, from_double(cp_of_byte(s, at)), self);
+                to = tandem_str_from_value(answered);
+            } else {
+                to = tandem_str_from_value(a1);
+            }
+            Str *t = as_str(to);
             size_t after = (size_t)len - at - f->len;
             size_t repl = subs_len(t, at, after, f->len);
             size_t total = at + repl + after;

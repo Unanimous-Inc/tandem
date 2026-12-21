@@ -40,6 +40,7 @@ Blocks in use:
 | 1300-1349 | `tests/cases`, the reference surface: set algebra, `Map.groupBy`, primitive `valueOf`, `Date#valueOf`/`toJSON`, the JSON replacer and reviver, `Promise.resolve` adoption, a member call past six arguments, `Function#call`/`apply`/`bind`, the nine `fs.promises` names, `Function#length`/`#name`, and the `Date` local-zone strings and setters (claimed for case 1300, cases 1300-1340 used) |
 | 1350-1399 | `tests/cases`, the same lane, granted 19 Dec: the last two `Date` setters, the differential defects, the wide-literal pair and the start-up probe's successors (claimed for case 1350, cases 1350-1384 used) |
 | 1419-1429 | `tests/cases`, `Array.from`'s iterable arm and its refusals (claimed for case 1419, cases 1419-1423 used) |
+| 1480-1489 | `tests/cases`, `String#replace` with a function replacement: the match, its offset and the subject passed to the callback, and the string arm unchanged (claimed for case 1480, case 1480 used) |
 | 1450-1479 | `tests/cases`, the AES-256-GCM audit: NIST CAVP known answers in 1450, a CAVP failure vector in 1452 and a key of the wrong length in 1453; then the `tui` surface — a diffed frame in 1454 and 1455, key records in 1456 and a refused attribute in 1457 (claimed for case 1450, cases 1450-1457 used) |
 | 1480-1499 | `tests/cases`, the OpenTUI rewrite: the flex layout engine's hand-computed rectangles, then the renderer and each widget (claimed for case 1480) |
 | 1280-1289 | `tests/cases`, the string emitter's inline character read (claimed for case 1280) |
