@@ -1,0 +1,206 @@
+// A text area: several lines, a cursor that walks them, and soft wrapping.
+//
+// The value is one string with newlines in it, the visual lines are what the
+// box's width makes of it, and the cursor is an index into the value — so the
+// same arithmetic answers "which line am I on" for a key and for a frame.
+
+import * as flex from "./layout.tdm";
+import * as ui from "./renderer.tdm";
+
+export class TextareaRenderable extends ui.Renderable {
+  value: string = "";
+  cursor: number = 0;
+  wrapMode: string = "word";
+  cursorAttrs: string = "r";
+  textFg: number = -1;
+  // The first visual line on screen: the window follows the cursor.
+  offset: number = 0;
+
+  constructor(options: ui.Options = {}) {
+    super(options);
+    const given = options.value;
+    this.value = kind given === "string" ? given as string : "";
+    this.wrapMode = options.wrapMode === undefined ? "word" : options.wrapMode;
+    this.textFg = this.fg;
+    this.cursor = this.value.length;
+    const self = this;
+    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      const height = self.lines(Math.max(1, maxWidth)).length;
+      return { width: Math.max(1, self.widest()), height: height };
+    };
+  }
+
+  plain(): string {
+    return this.value;
+  }
+
+  widest(): number {
+    let widest = 0;
+    let run = 0;
+    for (let i = 0; i < this.value.length; i++) {
+      if (this.value.charAt(i) === "\n") {
+        if (run > widest) widest = run;
+        run = 0;
+      } else {
+        run++;
+      }
+    }
+    if (run > widest) widest = run;
+    return widest;
+  }
+
+  setValue(value: string): void {
+    this.value = value;
+    this.cursor = value.length;
+  }
+
+  // Visual lines as [start, end] offsets into the value. A newline ends a line
+  // and is not drawn; a line wider than the box breaks at the last space that
+  // fits, and at the box's edge when there is no space.
+  lines(width: number): number[][] {
+    const out: number[][] = [];
+    const limit = Math.max(1, width);
+    let start = 0;
+    let at = 0;
+    let lastSpace = -1;
+    while (at < this.value.length) {
+      const ch = this.value.charAt(at);
+      if (ch === "\n") {
+        out.push([start, at]);
+        at++;
+        start = at;
+        lastSpace = -1;
+        continue;
+      }
+      if (at - start >= limit) {
+        let cut = at;
+        if (this.wrapMode === "word" && lastSpace > start) cut = lastSpace;
+        out.push([start, cut]);
+        start = cut;
+        if (this.value.charAt(start) === " ") start++;
+        at = start;
+        lastSpace = -1;
+        continue;
+      }
+      if (ch === " ") lastSpace = at;
+      at++;
+    }
+    out.push([start, at]);
+    // A line that fills the box exactly leaves nowhere for a cursor at its
+    // end, so the wrap makes one more line for it: a person typing to the edge
+    // sees the cursor arrive on the next row.
+    if (out.length > 0 && at - start >= limit) out.push([at, at]);
+    return out;
+  }
+
+  cursorLine(width: number): number {
+    const all = this.lines(width);
+    for (let i = 0; i < all.length; i++) {
+      const span = all[i];
+      if (this.cursor >= span[0] && this.cursor <= span[1]) return i;
+    }
+    return all.length - 1;
+  }
+
+  // Move the cursor to a line and a column inside it, clamped to the line.
+  goto(line: number, column: number): void {
+    const all = this.lines(this.layout.cw);
+    let index = line;
+    if (index < 0) index = 0;
+    if (index > all.length - 1) index = all.length - 1;
+    const span = all[index];
+    let at = span[0] + column;
+    if (at > span[1]) at = span[1];
+    if (at < span[0]) at = span[0];
+    this.cursor = at;
+  }
+
+  handleKey(key: any): boolean {
+    const name = key.name;
+    const width = this.layout.cw;
+    if (name === "left") {
+      if (this.cursor > 0) this.cursor--;
+      return true;
+    }
+    if (name === "right") {
+      if (this.cursor < this.value.length) this.cursor++;
+      return true;
+    }
+    if (name === "up") {
+      const line = this.cursorLine(width);
+      const column = this.cursor - this.lines(width)[line][0];
+      this.goto(line - 1, column);
+      return true;
+    }
+    if (name === "down") {
+      const line = this.cursorLine(width);
+      const column = this.cursor - this.lines(width)[line][0];
+      this.goto(line + 1, column);
+      return true;
+    }
+    if (name === "home") {
+      this.cursor = this.lines(width)[this.cursorLine(width)][0];
+      return true;
+    }
+    if (name === "end") {
+      this.cursor = this.lines(width)[this.cursorLine(width)][1];
+      return true;
+    }
+    if (name === "backspace") {
+      if (this.cursor > 0) {
+        this.value = this.value.slice(0, this.cursor - 1) + this.value.slice(this.cursor);
+        this.cursor--;
+      }
+      return true;
+    }
+    if (name === "delete") {
+      if (this.cursor < this.value.length) {
+        this.value = this.value.slice(0, this.cursor) + this.value.slice(this.cursor + 1);
+      }
+      return true;
+    }
+    if (name === "return") {
+      this.value = this.value.slice(0, this.cursor) + "\n" + this.value.slice(this.cursor);
+      this.cursor++;
+      return true;
+    }
+    const sequence = key.sequence;
+    if (sequence !== undefined && kind sequence === "string" && sequence.length === 1 && sequence >= " ") {
+      this.value = this.value.slice(0, this.cursor) + sequence + this.value.slice(this.cursor);
+      this.cursor++;
+      return true;
+    }
+    return false;
+  }
+
+  paint(canvas: ui.Canvas): void {
+    if (!this.visible) return;
+    if (this.bg >= 0) {
+      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+    }
+    const x = this.layout.cx;
+    const y = this.layout.cy;
+    const width = this.layout.cw;
+    const height = this.layout.ch;
+    const all = this.lines(width);
+    const at = this.cursorLine(width);
+    let offset = this.offset;
+    if (at - offset > height - 1) offset = at - (height - 1);
+    if (offset > at) offset = at;
+    if (offset < 0) offset = 0;
+    this.offset = offset;
+    for (let i = 0; i < height; i++) {
+      const index = offset + i;
+      if (index >= all.length) break;
+      const span = all[index];
+      const text = this.value.slice(span[0], span[1]);
+      if (text.length > 0) canvas.text(x, y + i, text.slice(0, width), this.textFg, this.bg, "");
+    }
+    if (!this.focused) return;
+    const line = all[at];
+    const column = this.cursor - line[0];
+    if (column < 0 || column >= width) return;
+    const under = this.value.charAt(this.cursor) === "" || this.value.charAt(this.cursor) === "\n" ? " " : this.value.charAt(this.cursor);
+    canvas.put(x + column, y + (at - offset), under, this.textFg, this.bg, this.cursorAttrs);
+  }
+}
