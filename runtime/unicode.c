@@ -285,6 +285,11 @@ static int uni_cp_width(uint32_t cp) {
     return 1;
 }
 
+// The same table the `unicode` host answers from, for the terminal painter: one
+// implementation of "how wide is this code point", asked by measuring and by
+// drawing alike.
+int tandem_cp_width(uint32_t cp) { return uni_cp_width(cp); }
+
 static double uni_width(Value text) {
     const char *s = as_str(text)->data;
     size_t len = as_str(text)->len, i = 0;
