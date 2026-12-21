@@ -1,0 +1,24 @@
+//! stdout: ^one column is not enough for a wide glyph$
+
+// The last column of a frame has one cell and 表 needs two. Painting the glyph
+// there hands the terminal a character wider than the space it was given, and
+// the terminal decides the rest: it wraps the row, clips the half, or pushes the
+// next row across -- all three mean the program's columns are no longer its own.
+// The cell is blank instead, and the frame proves it: the "x" that was there is
+// replaced by a space rather than by half a glyph.
+tui.resize(5, 1);
+tui.clear();
+tui.present();
+
+tui.text(4, 0, "x");
+assert(tui.present() === "\x1b[?25l\x1b[1;5Hx\x1b[0m");
+
+// 表 starts at the last column and has nowhere to put its second cell.
+tui.text(4, 0, "\u8868");
+assert(tui.present() === "\x1b[?25l\x1b[1;5H \x1b[0m", "a wide glyph was drawn in one cell");
+
+// One column further left it fits: two cells, and the row is now exactly full.
+tui.text(3, 0, "\u8868");
+assert(tui.present() === "\x1b[?25l\x1b[1;4H\u8868\x1b[0m");
+
+println("one column is not enough for a wide glyph");

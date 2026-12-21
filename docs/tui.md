@@ -12,7 +12,7 @@ terminal UI is built on, and the layer a TUI library's core is.
 | `tui.size()` | `number[]` | `[columns, rows]` of the frame. |
 | `tui.resize(cols, rows)` | `undefined` | Sizes the frame yourself: 1..1000 columns, 1..500 rows. What a program without a terminal uses, and what a program that owns part of the screen uses. |
 | `tui.clear()` | `undefined` | Every cell blank, default colours. |
-| `tui.text(x, y, text, fg?, bg?, attrs?)` | `undefined` | Writes `text` from cell `(x, y)`. |
+| `tui.text(x, y, text, fg?, bg?, attrs?)` | `undefined` | Writes `text` from cell `(x, y)`. A wide glyph covers two cells and a combining mark rides on the cell before it. |
 | `tui.box(x, y, w, h, fg?, bg?)` | `undefined` | A single-line border, `w` by `h` cells, corners included. |
 | `tui.cursor(x, y)` | `undefined` | Puts the cursor there on the next frame; a negative `x` or `y` hides it. |
 | `tui.present()` | `string` | Writes the cells that changed since the last frame and returns those bytes. |
@@ -102,15 +102,43 @@ decoded, and a report in those forms arrives as `unknown`.
 
 - **No layout.** Positions are cells the caller names. Flexbox is a library on
   top; this is what such a library draws into.
-- **No wide characters.** One code point is one cell, so a CJK glyph or an emoji
-  occupies one and leaves the column after it alone. A program that writes them
-  gets the glyph and a hole, not a shifted row.
 - **No hit-testing.** `tui` says which cell the pointer is on; which widget
   that cell belongs to is the layer above, which knows where its boxes went.
 - **No drag or hover state of its own.** `1002` reports the motion; the
   program keeps whatever "still dragging" means for it.
 - **One terminal per process.** A second `tui.start()` reattaches rather than
   nesting, and there is no second framebuffer.
+
+## Width: two cells, one cell, or none
+
+The framebuffer counts **display columns, not code points**, and it asks the same
+rule `unicode.width` answers from: East Asian Wide and Fullwidth characters take
+two cells, combining marks and control characters take none, everything else
+takes one. Three consequences, and each one is a case:
+
+- **A wide glyph owns both of its cells.** The second cell is a continuation that
+  never draws: the terminal already advanced two columns when it painted the
+  glyph, so anything written there would push the rest of the row right by one.
+  Cases 1458 (a wide column holds its columns at 20, 24, 30 and 40 cells) and 1461
+  (a wide label clipped to whole glyphs).
+- **One column left is not enough for a wide glyph**, so the cell is blank rather
+  than half a glyph — a terminal handed a wide character in a single column
+  decides for itself whether to wrap, clip or shift the row. Case 1459.
+- **Overwriting either half clears the other**, so a narrow character written
+  where a wide one stood does not leave its second half behind.
+
+## Narrow terminals: a strip elides, it does not shift
+
+A tab strip whose last label does not fit has two honest answers: scroll it, or
+keep it still and cut it. `tui` pins nothing itself — a strip is a program — but
+the rule this tree's cases use is **elide**, because a frame is a still picture:
+scrolling needs state between frames and a way for the reader to learn the strip
+moved, while an elided strip says the same thing every frame.
+
+The strip keeps whole labels while each fits beside its `" | "` separator, skips
+the first label that does not fit, and gives the ellipsis the column its
+separator would have taken. Case 1460 pins the three strips that fall out of that
+rule at 16, 20 and 30 columns.
 
 ## Why not link OpenTUI itself
 

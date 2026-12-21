@@ -1,0 +1,52 @@
+//! stdout: ^a tab strip elides instead of shifting$
+
+// A tab strip whose last label does not fit has two honest answers: shift the
+// strip (scroll) or keep it still and cut it (elide). This pins **elide**, because
+// a frame is a still picture: scrolling needs state between frames and a way for
+// the reader to know the strip moved, while eliding says the same thing every
+// frame -- the strip starts at the first label and ends in an ellipsis.
+//
+// The rule, derived from the widths and not from a run: whole labels stay while
+// they fit beside their three-column separator; the first label that does not fit
+// is not drawn; and if one column is left, the ellipsis takes the place of its
+// separator.
+const labels: string[] = ["main", "diff", "\u5bbd\u8868", "\u8bbe\u7f6e"]; // 4, 4, 4, 4
+
+fn strip(cols: number): string {
+  let out = "";
+  for (let i = 0; i < labels.length; i++) {
+    const sep = i === 0 ? "" : " | ";
+    const used = unicode.width(out);
+    if (used + unicode.width(sep) + unicode.width(labels[i]) <= cols) {
+      out += sep + labels[i];
+      continue;
+    }
+    if (used + 1 <= cols) out += "\u2026";
+    break;
+  }
+  return out;
+}
+
+// 16 columns: "main | diff" is 11, so 宽表 (4) with its separator (3) does not
+// fit and one column is left for the ellipsis.
+assert(strip(16) === "main | diff\u2026");
+// 20 columns: three labels are 18, so the fourth does not fit and the ellipsis
+// takes the 19th column.
+assert(strip(20) === "main | diff | \u5bbd\u8868\u2026");
+// 30 columns: all four fit -- 4+3+4+3+4+3+4 = 25.
+assert(strip(30) === "main | diff | \u5bbd\u8868 | \u8bbe\u7f6e");
+
+// And the frame the strip draws is inside its width at every one of them, with
+// no cell beyond the last column touched.
+for (const cols of [16, 20, 30]) {
+  tui.resize(cols, 3);
+  tui.clear();
+  tui.present();
+  const text = strip(cols);
+  assert(unicode.width(text) <= cols, "a strip wider than its frame");
+  tui.text(0, 1, text);
+  const frame = tui.present();
+  assert(frame.indexOf("\x1b[2;" + (cols + 1) + "H") < 0, "a strip wrote past its last column");
+}
+
+println("a tab strip elides instead of shifting");
