@@ -1,0 +1,11 @@
+//! expect: :11:9: Unterminated regular expression literal
+//! names: Unterminated regular expression literal
+//! line: 11
+//
+// A pattern with no closing slash is reported where it opened, and this is the one lexer
+// refusal that names its own mechanism: what the reader needs to know is that a `/` in that
+// position began a pattern. A `*/` with no comment open used to land here too, and no longer
+// does (case 967): that one is about a comment.
+//
+let a = 1;
+let r = /abc;

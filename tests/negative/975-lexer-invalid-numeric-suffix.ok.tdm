@@ -1,0 +1,6 @@
+//! stdout: 31
+//
+// The same literal with a real hex digit in place of the G.
+
+let n = 0x1F;
+println(n);

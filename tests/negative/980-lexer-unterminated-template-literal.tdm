@@ -1,0 +1,10 @@
+//! expect: :10:9: Unterminated template literal: expected a closing '`' before the end of the file
+//! names: Unterminated template literal: expected a closing '`' before the end of the file
+//! line: 10
+//
+// An unclosed template literal names the backtick it is waiting for and is reported where it
+// opened. A template is the one literal allowed to span lines, so its end is the end of the
+// file rather than a newline.
+//
+let a = 1;
+let t = `open;

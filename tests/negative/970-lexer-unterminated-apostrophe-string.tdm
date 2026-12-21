@@ -1,0 +1,14 @@
+//! expect: :14:9: Unterminated string: expected a closing "'"
+//! names: expected a closing "'"
+//! line: 14
+//
+// The apostrophe form of the unclosed string names its own quote. A single-quoted string is
+// closed by an apostrophe and not by a double quote, so the sentence has to say which one is
+// missing; the position is the opening quote's.
+//
+// The two quote kinds are separate rules, not one rule with an example: case 966 is the
+// double-quoted half.
+//
+let a = 1;
+let b = 2;
+let s = 'open;

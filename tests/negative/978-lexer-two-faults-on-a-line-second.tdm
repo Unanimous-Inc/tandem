@@ -1,0 +1,10 @@
+//! expect: :10:22: Unterminated string: expected a closing '"'
+//! names: Unterminated string: expected a closing '"' before the end of the file
+//! line: 10
+//
+// The same line with the number fixed: the string's fault is now the one reported, at column
+// 22 -- the quote that opened it -- and not at column 1 or at the number's old column. Between
+// this case and the one beside it, the reporting is per fault: each message carries the
+// position of the thing it is about.
+//
+let n = 0x1; let s = "open;

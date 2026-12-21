@@ -1,5 +1,0 @@
-//! stdout: x
-//
-// The same program written correctly, so over-rejection fails here.
-println("x");
-/* a note */

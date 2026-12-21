@@ -1,0 +1,6 @@
+//! stdout: true
+//
+// The same pattern, closed.
+
+let r = /abc/;
+println(r.test("xabc"));
