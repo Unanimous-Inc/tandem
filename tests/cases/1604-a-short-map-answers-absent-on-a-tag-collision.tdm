@@ -1,0 +1,42 @@
+//! stdout: ^scan ok$
+// A map with eight members or fewer has no hash index: a lookup scans the
+// entries and compares each `key_tag()` word before any strcmp. The tag is the
+// first eight bytes of the key, so two keys that share those eight bytes carry
+// the same tag, and a scan that stopped at the tag would answer the wrong
+// member -- or answer "present" for a key that was never inserted.
+//
+// Every assertion here is on a map short enough to take the scan path.
+const m: any = {};
+m["abcdefgh1"] = "one";
+m["abcdefgh2"] = "two"; // same eight-byte tag as the key above
+m["abc"] = "short";
+m["abcdefgh"] = "exactly eight"; // and the same tag as both long ones
+
+assert(m["abcdefgh1"] === "one", "a tag-sharing key answered " + m["abcdefgh1"]);
+assert(m["abcdefgh2"] === "two", "a tag-sharing key answered " + m["abcdefgh2"]);
+assert(m["abcdefgh"] === "exactly eight", "the eight-byte key answered " + m["abcdefgh"]);
+assert(m["abc"] === "short", "a prefix key answered " + m["abc"]);
+assert(m["abcdefgh3"] === undefined, "a key that was never inserted answered " + m["abcdefgh3"]);
+assert(m["abcdefg"] === undefined, "a prefix of an inserted key answered " + m["abcdefg"]);
+assert("abcdefgh3" in m === false, "a key that was never inserted is 'in' the map");
+assert("abcdefgh1" in m === true, "an inserted key is not 'in' the map");
+
+// A delete shifts the entries a scan walks, so the key that moved has to keep
+// answering and the one that was deleted must stop answering -- while its
+// tag-twin stays put.
+delete m["abcdefgh1"];
+assert(m["abcdefgh1"] === undefined, "the deleted key still answers " + m["abcdefgh1"]);
+assert(m["abcdefgh2"] === "two", "the deleted key's tag-twin moved under the reader: " + m["abcdefgh2"]);
+assert(m["abcdefgh"] === "exactly eight", "a later key moved under the reader: " + m["abcdefgh"]);
+assert(Object.keys(m).length === 3, "key count after delete: " + Object.keys(m).length);
+
+// The same three questions asked of a map that is over the threshold, so the
+// index and the scan cannot disagree about what "absent" means.
+const big: any = {};
+for (let i = 0; i < 12; i++) big["k" + i] = i;
+assert(big["k12"] === undefined, "an absent key answered in an indexed map: " + big["k12"]);
+delete big["k4"];
+assert(big["k4"] === undefined, "a deleted key answered in an indexed map: " + big["k4"]);
+assert(big["k5"] === 5, "a key beside the hole moved in an indexed map: " + big["k5"]);
+
+print("scan ok");

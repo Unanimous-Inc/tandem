@@ -792,6 +792,13 @@ static char *intern_key(const char *key) {
     return NULL;
 }
 
+// Below the index threshold a map is a short list and a scan beats a hash: the
+// entries carry key_tag(), so a probe compares one word before any strcmp, and
+// the hash the index would probe with is not computed at all.
+#ifndef OBJMAP_LINEAR
+#define OBJMAP_LINEAR 8
+#endif
+
 static void objmap_index_refill(ObjMap *o) {
     if (!o->slots) return;
     memset(o->slots, 0xff, sizeof(int32_t) * o->slot_cap);
@@ -804,6 +811,9 @@ static void objmap_index_refill(ObjMap *o) {
 }
 
 static void objmap_index_reserve(ObjMap *o, uint32_t want) {
+    // The first OBJMAP_LINEAR entries need no index at all, which is where a
+    // plain object from a literal or a parsed document lives its whole life.
+    if (!o->slots && want <= OBJMAP_LINEAR) return;
     uint32_t cap = o->slot_cap ? o->slot_cap : 8;
     // Two thirds full at most, so a probe that misses reaches an empty slot.
     while ((uint64_t)want * 3 > (uint64_t)cap * 2) cap *= 2;
@@ -816,7 +826,12 @@ static void objmap_index_reserve(ObjMap *o, uint32_t want) {
 }
 
 static int objmap_find_tagged(const ObjMap *o, uint64_t tag, const char *key) {
-    if (!o->slots) return -1;
+    if (!o->slots) {
+        for (uint32_t i = 0; i < o->len; i++) {
+            if (o->tags[i] == tag && strcmp(o->keys[i], key) == 0) return (int)i;
+        }
+        return -1;
+    }
     uint32_t mask = o->slot_cap - 1;
     uint32_t at = (uint32_t)objmap_hash(key) & mask;
     for (;;) {
@@ -845,6 +860,12 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
     }
     if (o->len == o->cap) {
         uint32_t cap = o->cap ? o->cap * 2 : 4;
+        // The three entry arrays stay three blocks on purpose. The collector
+        // walks a block's words and resolves each word that lands inside the
+        // arena to the block that holds it; `vals` and `tags` pointing into the
+        // middle of a shared block is an interior pointer it cannot resolve, and
+        // a map built that way crashed on the first collection. One block saved
+        // is not worth a collector that has to know about interiors.
         tandem_census_add(SITE_OBJMAP_ARRAY, sizeof(char *) * cap + sizeof(Value) * cap +
                                               sizeof(uint64_t) * cap);
         char **keys = (char **)tandem_alloc(sizeof(char *) * cap);
@@ -868,10 +889,12 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
         memcpy(copy, key, n);
     }
     objmap_index_reserve(o, o->len + 1);
-    uint32_t mask = o->slot_cap - 1;
-    uint32_t slot = (uint32_t)objmap_hash(key) & mask;
-    while (o->slots[slot] >= 0) slot = (slot + 1) & mask;
-    o->slots[slot] = (int32_t)o->len;
+    if (o->slots) {
+        uint32_t mask = o->slot_cap - 1;
+        uint32_t slot = (uint32_t)objmap_hash(key) & mask;
+        while (o->slots[slot] >= 0) slot = (slot + 1) & mask;
+        o->slots[slot] = (int32_t)o->len;
+    }
     o->keys[o->len] = copy;
     o->vals[o->len] = v;
     o->tags[o->len] = tag;

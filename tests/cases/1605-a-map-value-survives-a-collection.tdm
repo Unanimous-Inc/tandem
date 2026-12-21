@@ -1,0 +1,58 @@
+//! stdout: ^collector ok$
+// A map's values can be heap objects, and a collection must keep them alive:
+// the collector walks a block's words and marks what it can resolve, and the
+// entry arrays of a map are ordinary blocks, so a value stored there has to
+// survive a forced collection whatever the map's shape -- a short map read by
+// scan and a long one read through its index.
+//
+// The second half measures the shape rather than believing it: a three-member
+// object costs one header and three entry arrays, and no index block.
+const short: any = {};
+short["a"] = { mark: "a", n: 1 };
+short["b"] = { mark: "b", n: 2 };
+short["c"] = { mark: "c", n: 3 };
+
+const long: any = {};
+for (let i = 0; i < 12; i++) {
+  long["k" + i] = { mark: "v" + i, n: i };
+}
+
+for (let i = 0; i < 3; i++) memory.collect();
+
+assert(short["a"].mark === "a" && short["a"].n === 1, "a value in a scanned map was collected");
+assert(short["c"].mark === "c", "the last value of a scanned map was collected");
+let sum = 0;
+let letters = 0;
+for (let i = 0; i < 12; i++) {
+  sum += long["k" + i].n;
+  letters += long["k" + i].mark.length;
+}
+assert(sum === 66, "an indexed map lost a value: sum " + sum);
+assert(letters === 26, "an indexed map lost a value's field: " + letters);
+
+// The same values after the objects have been touched again and re-collected,
+// which is when a marker that read a hash word as a pointer would have gone on
+// marking the wrong block.
+long["k7"] = { mark: "replaced", n: 70 };
+for (let i = 0; i < 3; i++) memory.collect();
+assert(long["k7"].mark === "replaced" && long["k7"].n === 70, "a replaced value did not survive");
+assert(long["k0"].n === 0, "a neighbour of the replaced value was collected");
+
+// Shape, measured rather than believed: the blocks one three-member object
+// costs, isolated by building ten and then twenty and taking the difference, so
+// whatever the loop's own lowering costs cancels out.
+const b1 = (memory.stats() as any).allocs as number;
+for (let i = 0; i < 10; i++) {
+  const o: any = { a: i, b: i + 1, c: i + 2 };
+  if (o.c !== i + 2) assert(false, "the object under measurement is wrong");
+}
+const a1 = (memory.stats() as any).allocs as number;
+const b2 = (memory.stats() as any).allocs as number;
+for (let i = 0; i < 20; i++) {
+  const o: any = { a: i, b: i + 1, c: i + 2 };
+}
+const a2 = (memory.stats() as any).allocs as number;
+const perObject = ((a2 - b2) - (a1 - b1)) / 10;
+assert(perObject === 4, "a three-member object cost " + perObject + " blocks, not four");
+
+print("collector ok");
