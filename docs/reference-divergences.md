@@ -172,7 +172,7 @@ as the whole list:
 - An error's class is its `name` on both paths. A caught runtime error answers
   `e.name` with the class it was raised as -- `"RangeError"` for
   `String.fromCodePoint(1114112)`, `"SyntaxError"` for `JSON.parse("{oops")` --
-  `e instanceof RangeError` holds, and an error a program constructs reads the
+  `e is RangeError` holds, and an error a program constructs reads the
   same way, so both `String(e)` forms are `"RangeError: <sentence>"`. What is this
   language's own is the **wording of the sentence** after the colon: cases pin the
   sentence they were given (`"Invalid code point 1114112"`), not the reference's.

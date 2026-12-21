@@ -12,7 +12,7 @@
 //
 // The thirty-seven are seventeen the runtime registers and twenty the module
 // does. The seventeen are the two character tables (ASCII and Latin-1), the
-// builtin class cache, the typeof cache, the pending exception, `argv`, and the
+// builtin class cache, the kind cache, the pending exception, `argv`, and the
 // eleven class objects: Map, Set, Error, the seven named error classes and Date.
 // The twenty are the i64 globals this module defines -- its own global slot, its
 // inline-cache entries and the exception state the compiler emits -- which

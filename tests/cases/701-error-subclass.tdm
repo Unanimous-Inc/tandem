@@ -1,6 +1,6 @@
 //! stdout: ^error-subclass ok$
 // A class that extends Error is an error: `super(message)` fills the fields in,
-// `instanceof Error` holds, and the name defaults to the subclass's own name.
+// `is Error` holds, and the name defaults to the subclass's own name.
 class NotFound extends Error {
   path: string;
   constructor(path: string) {
@@ -10,14 +10,14 @@ class NotFound extends Error {
 }
 
 const e = new NotFound("/etc/missing");
-assert(e instanceof NotFound);
-assert(e instanceof Error);
+assert(e is NotFound);
+assert(e is Error);
 assert(e.message === "no such file: /etc/missing");
 assert(e.name === "NotFound");
 assert(String(e) === "NotFound: no such file: /etc/missing");
 assert(e.path === "/etc/missing");
 
-// Caught, it is still an Error, and `instanceof` narrows the binding enough to
+// Caught, it is still an Error, and `is` narrows the binding enough to
 // read the subclass's own field.
 fn load(): string {
   throw new NotFound("/etc/other");
@@ -26,9 +26,9 @@ try {
   load();
   assert(false, "unreachable");
 } catch (err) {
-  assert(err instanceof Error);
-  assert(err instanceof NotFound);
-  if (err instanceof NotFound) assert(err.path === "/etc/other");
+  assert(err is Error);
+  assert(err is NotFound);
+  if (err is NotFound) assert(err.path === "/etc/other");
 }
 
 // A subclass that adds nothing at all still forwards the message, and one that
@@ -37,12 +37,12 @@ class DatabaseError extends Error {}
 class TimeoutError extends DatabaseError {}
 
 const t = new TimeoutError("waited 30s");
-assert(t instanceof TimeoutError);
-assert(t instanceof DatabaseError);
-assert(t instanceof Error);
+assert(t is TimeoutError);
+assert(t is DatabaseError);
+assert(t is Error);
 assert(t.name === "TimeoutError");
 assert(String(t) === "TimeoutError: waited 30s");
 
 // The base still works on its own, and the classes are distinct.
-assert(!(new Error("plain") instanceof NotFound));
+assert(!(new Error("plain") is NotFound));
 println("error-subclass ok");

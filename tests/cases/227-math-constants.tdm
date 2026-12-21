@@ -8,5 +8,5 @@ assert(Math.LN2 > 0.69314718 && Math.LN2 < 0.69314719);
 assert(Math.SQRT2 > 1.41421356 && Math.SQRT2 < 1.41421357);
 
 const anyMath: any = Math;
-println("" + String(anyMath.PI === Math.PI) + " " + String(typeof Math.E === "number"));
+println("" + String(anyMath.PI === Math.PI) + " " + String(kind Math.E === "number"));
 println(Math.sqrt(2) === Math.SQRT2);

@@ -153,8 +153,8 @@ static bool brace_is_block_kind(const Token *prev, bool after_type) {
     case TOK_KW: {
         static const char *const object[] = {"return", "throw",  "case", "yield",
                                              "import", "export", "let",  "const",
-                                             "typeof", "await",  "in",   "of",
-                                             "instanceof", "delete", NULL};
+                                             "await",  "in",     "of",   "delete",
+                                             NULL};
         return !kw_in(prev, object);
     }
     default:

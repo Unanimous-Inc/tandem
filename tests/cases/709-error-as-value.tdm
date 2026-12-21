@@ -4,7 +4,7 @@
 const factory = Error;
 const a = new factory("through a variable");
 assert(String(a) === "Error: through a variable");
-assert(a instanceof Error);
+assert(a is Error);
 
 fn make(kind: Error, text: string): Error {
   kind.message = text;

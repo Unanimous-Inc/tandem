@@ -594,7 +594,7 @@ class Rect extends Shape implements Sized {
 }
 
 const r = new Rect(2, 3);
-r instanceof Shape;         // true
+r is Shape;         // true
 ```
 
 The class rules are part of the language, not implementation trivia:
@@ -621,7 +621,7 @@ The class rules are part of the language, not implementation trivia:
   created when the block runs, and their methods capture the enclosing scope
   like any closure. A class value always lives in a global cell, so methods of
   a nested class can reach their own class; two live invocations of the same
-  declaration share that cell (the latest class wins for `instanceof`-style
+  declaration share that cell (the latest class wins for `is`-style
   checks).
 - `String(instance)` calls a user-defined `toString()` when there is one, and
   `JSON.stringify` writes the fields as an object.
@@ -1024,7 +1024,7 @@ moment it matters".
 
 Language exceptions have a type. `Error` is a real class -- `message`, `name`
 and `stack` -- that the analyser types and the runtime builds, so a program can
-subclass it, test a caught value with `instanceof`, and read its fields instead
+subclass it, test a caught value with `is`, and read its fields instead
 of guessing at the shape of a bare value:
 
 ```tandem
@@ -1036,13 +1036,13 @@ class NotFound extends Error {
 try {
   throw new NotFound("/etc/hosts.bak");
 } catch (e) {
-  if (e instanceof Error) println(e.name + ": " + e.message);
+  if (e is Error) println(e.name + ": " + e.message);
 }
 ```
 
 `throw` still accepts any value, and that is deliberate: the untyped form is
 what every existing program and every runtime operation already raises, so
-`catch` sees the same mechanism either way and `instanceof Error` is what tells
+`catch` sees the same mechanism either way and `is Error` is what tells
 the two apart.
 
 `.stack` is the error's text, then the line that constructed it, then every

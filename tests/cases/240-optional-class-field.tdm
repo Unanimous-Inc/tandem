@@ -24,4 +24,4 @@ if (s !== undefined) shown = s;
 
 println("" + String(startsUndefined) + " " + String(defaulted) + " " +
         String(p.score === undefined) + " " + shown + " " + String(p.rank) + " " +
-        String(typeof p.nick === "string"));
+        String(kind p.nick === "string"));

@@ -35,8 +35,8 @@ class Wide extends Rect {}
 const w = new Wide(5, 6);
 assert(w.area() === 30);
 
-assert(s instanceof Square && s instanceof Rect && s instanceof Shape);
-assert(!(r instanceof Square));
+assert(s is Square && s is Rect && s is Shape);
+assert(!(r is Square));
 
 // Base fields come first, so a derived class can add its own.
 class P3 extends Rect {

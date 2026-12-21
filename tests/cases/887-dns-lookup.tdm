@@ -5,7 +5,7 @@ assert(Array.isArray(local) === true);
 assert(local.length >= 1);
 let looped = false;
 for (const addr of local) {
-  assert(typeof addr === "string");
+  assert(kind addr === "string");
   assert(addr.length > 0);
   if (addr === "127.0.0.1" || addr === "::1") looped = true;
 }

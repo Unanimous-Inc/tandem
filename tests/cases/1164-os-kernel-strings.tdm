@@ -3,7 +3,7 @@
 // release and kernelRelease are the same fact under two names, and the uname
 // record carries the same values, so a caller can reach any of them.
 
-assert(typeof os.kernelVersion() === "string");
+assert(kind os.kernelVersion() === "string");
 assert(os.kernelVersion().length > 0);
 assert(os.kernelRelease() === os.release);
 assert(os.type().length > 0);

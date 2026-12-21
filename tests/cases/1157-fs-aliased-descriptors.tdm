@@ -8,7 +8,7 @@ const dir = fs.mkdtemp("/tmp/tandem-host-fd-");
 const f = dir + "/data.bin";
 
 const fd = fs.openSync(f, fs.O_RDWR + fs.O_CREAT + fs.O_TRUNC, 0o600);
-assert(typeof fd === "number");
+assert(kind fd === "number");
 assert(fd >= 0);
 
 assert(fs.writeSync(fd, [97, 98, 99]) === 3);

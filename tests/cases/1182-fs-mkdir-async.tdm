@@ -7,10 +7,10 @@ const dir = fs.mkdtemp("/tmp/tandem-host-amk-");
 
 const made = await fs.mkdirAsync(dir + "/x/y", { recursive: true });
 assert(fs.statSync(dir + "/x/y").isDirectory === true);
-assert(made === undefined || typeof made === "string");
+assert(made === undefined || kind made === "string");
 
 const fresh = await fs.mkdtempAsync("/tmp/tandem-host-amt-");
-assert(typeof fresh === "string");
+assert(kind fresh === "string");
 assert(fs.statSync(fresh).isDirectory === true);
 assert(fresh.startsWith("/tmp/tandem-host-amt-"));
 

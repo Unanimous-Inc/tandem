@@ -195,7 +195,7 @@ a typed variable, assignment to a typed array element, assignment to a typed
 field, and calls through a function-typed variable.
 
 Conditions narrow what is known about a variable for the region they guard:
-inside `if (typeof x === "string")` x is a string, `x instanceof C` narrows it
+inside `if (kind x === "string")` x is a string, `x is C` narrows it
 to `C`, `"key" in x` gives x that key, `x !== null` and `x != null` remove the
 nullish members, `&&` narrows its right operand, and a branch that never falls
 through (`if (!x) return;`) narrows the rest of the block.
@@ -342,8 +342,8 @@ println(String(e));               // Error: disk full
 try {
   throw new NotFound("/etc/motd");
 } catch (err) {
-  println(err instanceof Error);  // true
-  println(err instanceof NotFound); // true, narrowed: err.path is readable
+  println(err is Error);  // true
+  println(err is NotFound); // true, narrowed: err.path is readable
   println(String(err));           // NotFound: no such file: /etc/motd
 }
 ```
@@ -361,7 +361,7 @@ try {
 
 `throw` still accepts any value, from `throw "text"` to an object literal, and
 a caught bare value behaves exactly as before: `catch (e)` binds whatever was
-thrown, so `e instanceof Error` is what separates the two. Every runtime
+thrown, so `e is Error` is what separates the two. Every runtime
 operation that raises today -- a filesystem failure, a rejected `await`, a
 regexp error -- raises a plain string, which a handler reads as text.
 
@@ -515,7 +515,7 @@ class Rect extends Shape implements Sized {
 }
 
 const r = new Rect(2, 3);
-r instanceof Shape;         // true
+r is Shape;         // true
 ```
 
 - Fields have an optional type and an optional initialiser. Initialisers run
@@ -541,7 +541,7 @@ r instanceof Shape;         // true
   scope like any closure. A class value always lives in a global cell, so
   methods of a nested class can reach their own class; two live invocations
   of the same declaration share that cell (the latest class wins for
-  `instanceof`-style checks).
+  `is`-style checks).
 - `String(instance)` calls a user-defined `toString()` when there is one, and
   `JSON.stringify` writes the fields as an object.
 - Methods may be `async`, generators (`*name()`), or take a method as a value
@@ -1061,7 +1061,7 @@ fs.close(out);
 
 A `Date` is one number -- milliseconds since the epoch -- with the constructor
 and getters to read it as a calendar. It is a built-in class, so it can be
-tested with `instanceof` and subclassed like any other class.
+tested with `is` and subclassed like any other class.
 
 ```tandem
 const now = new Date();                   // the current instant

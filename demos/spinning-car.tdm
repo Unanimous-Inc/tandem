@@ -1095,7 +1095,7 @@ class ManualCell {
 }
 
 fn describeError(err: unknown): string {
-  if (typeof err === "string") {
+  if (kind err === "string") {
     return err;
   }
   return JSON.stringify(err);

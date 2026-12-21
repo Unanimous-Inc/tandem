@@ -7,7 +7,7 @@ static const char *const KEYWORDS[] = {
     "let", "const", "fn", "return", "if", "else", "while", "do", "for", "of",
     "in", "switch", "case",
     "break", "continue", "true", "false", "null", "undefined", "async", "await",
-    "yield", "typeof", "class", "new", "this", "super", "instanceof", "import",
+    "yield", "class", "new", "this", "super", "import",
     "export", "throw", "try", "catch", "finally", NULL,
 };
 

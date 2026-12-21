@@ -19,7 +19,7 @@ assert(p.scaled(2).x === 6);
 assert(String(p) === "(3, 4)");
 assert(p.toString() === "(3, 4)");
 assert(JSON.stringify(p) === "{\"x\":3,\"y\":4}");
-assert(typeof p === "object");
+assert(kind p === "object");
 
 // Fields are initialised in declaration order, before the constructor body.
 class Defaults {
@@ -39,4 +39,4 @@ assert(e.v === 7);
 // Class values can be stored and passed around.
 const C = Point;
 const q = new C(1, 1);
-assert(q instanceof Point);
+assert(q is Point);

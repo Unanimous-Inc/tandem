@@ -31,6 +31,6 @@ const inline = [(x: number): number => x * 2][0];
 assert(inline.name === "", "an inline callback: [" + inline.name + "]");
 
 // Name is a string, and reading it does not change what the function does.
-assert(typeof named.name === "string");
+assert(kind named.name === "string");
 assert(named(7) === 7);
 println("function name ok");

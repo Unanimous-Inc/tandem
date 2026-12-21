@@ -1,7 +1,7 @@
 // Error.isError answers whether a value is an error, whatever class it is.
 //
 // The question a program actually asks when it catches something is "is this an
-// error at all", and until now the only way to ask it was `e instanceof Error`,
+// error at all", and until now the only way to ask it was `e is Error`,
 // which is a different test: it fails on a value that arrived from another
 // realm's constructor and it needs the class to be in scope. Error.isError is
 // the reference's answer to the plain question, and it is inherited: TypeError
@@ -40,4 +40,4 @@ try {
   raised = e;
 }
 assert(Error.isError(raised) === true, "a runtime-raised JSON error");
-assert(raised instanceof SyntaxError, "and it is a SyntaxError");
+assert(raised is SyntaxError, "and it is a SyntaxError");

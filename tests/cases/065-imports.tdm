@@ -21,7 +21,7 @@ assert(made === 2);
 const u = new units.Unit("km", 1000);
 assert(u.name === "km");
 assert(u.convert(new Vec(1, 2)).x === 1000);
-assert(new units.Vec(0, 0) instanceof Vec);
+assert(new units.Vec(0, 0) is Vec);
 
 const named: units.Named = u;
 assert(named.name === "km");

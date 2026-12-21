@@ -23,7 +23,7 @@ while (i < 26) {
 }
 
 // A held character is a string, and the string it is.
-assert(typeof ascii[0] === "string", "a subscript is not a string");
+assert(kind ascii[0] === "string", "a subscript is not a string");
 assert(ascii[0] === "a", "the first character is not a");
 assert(ascii[25] === "z", "the last character is not z");
 assert(ascii[0] === ascii[0], "the same read twice is not equal");

@@ -5,7 +5,7 @@
 // the process back where it found it.
 
 const start = process.cwd();
-assert(typeof start === "string");
+assert(kind start === "string");
 assert(start.length > 0);
 
 process.chdir("/tmp");

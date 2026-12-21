@@ -11,21 +11,21 @@
 // and not a convenience.
 const d = new Date(1700000000000);
 const cd: any = structuredClone(d);
-assert(cd instanceof Date, "a cloned Date is a Date");
+assert(cd is Date, "a cloned Date is a Date");
 assert(cd.getTime() === 1700000000000, "a cloned Date keeps its time");
 assert((cd as any) !== d, "the clone is a different object");
 
 const m: any = new Map();
 m.set("k", { x: 1 });
 const cm: any = structuredClone(m);
-assert(cm instanceof Map, "a cloned Map is a Map");
+assert(cm is Map, "a cloned Map is a Map");
 assert(cm.get("k").x === 1, "a cloned Map answers get");
 assert(cm.get("k") !== m.get("k"), "the Map's values are cloned too");
 
 const st: any = new Set();
 st.add("a");
 const cst: any = structuredClone(st);
-assert(cst instanceof Set && cst.has("a"), "a cloned Set still answers has");
+assert(cst is Set && cst.has("a"), "a cloned Set still answers has");
 
 class Point {
   a: number = 1;
@@ -34,8 +34,8 @@ class Point {
 const p: any = new Point();
 const cp: any = structuredClone(p);
 assert(cp.a === 1, "an instance's field is copied");
-assert(typeof cp.m === "undefined", "an instance clones to a plain object");
-assert(!(cp instanceof Point), "the prototype is not kept");
+assert(kind cp.m === "undefined", "an instance clones to a plain object");
+assert(!(cp is Point), "the prototype is not kept");
 
 const cyc: any = { n: "root" };
 cyc.self = cyc;

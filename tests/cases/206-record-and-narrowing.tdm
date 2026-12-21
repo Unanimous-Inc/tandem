@@ -39,13 +39,13 @@ class Point {
 }
 
 fn describe(x: unknown): string {
-  if (typeof x === "string") return x.toUpperCase();
-  if (typeof x === "number") return x.toFixed(1);
-  if (typeof x === "boolean") return x ? "yes" : "no";
-  if (x instanceof Point) return "point:" + x.x;
+  if (kind x === "string") return x.toUpperCase();
+  if (kind x === "number") return x.toFixed(1);
+  if (kind x === "boolean") return x ? "yes" : "no";
+  if (x is Point) return "point:" + x.x;
   if (x === null) return "null";
   if (x === undefined) return "undefined";
-  if (typeof x === "object") return "object";
+  if (kind x === "object") return "object";
   return "other";
 }
 assert(describe("hi") === "HI");
@@ -66,7 +66,7 @@ assert(len("abcd") === 4);
 
 // Excluding the other union members leaves one type.
 fn show(x: string | number | null): string {
-  if (typeof x === "string") return x;
+  if (kind x === "string") return x;
   if (x === null) return "null";
   return x.toFixed(1);
 }
@@ -81,7 +81,7 @@ fn firstChar(x: string | null): string {
 assert(firstChar("abc") === "a");
 
 fn reassign(x: unknown): number {
-  if (typeof x === "string") {
+  if (kind x === "string") {
     x = 5;
     return x + 1;
   }
@@ -91,7 +91,7 @@ assert(reassign("s") === 6);
 
 // `in` gives unknown the key, with an index signature for the rest.
 fn nameOf(x: unknown): string {
-  if (typeof x.name === "string") return x.name;
+  if (kind x.name === "string") return x.name;
   return "?";
 }
 fn hasName(x: unknown): string {
@@ -105,7 +105,7 @@ assert(hasName({ other: 1 }) === "no name");
 const payload: Record<string, unknown> = JSON.parse("{\"name\":\"bot\",\"count\":3}");
 assert(payload.name === "bot");
 assert(payload.missing === undefined);
-if (typeof payload.count === "number") {
+if (kind payload.count === "number") {
   assert(payload.count + 1 === 4);
 }
 

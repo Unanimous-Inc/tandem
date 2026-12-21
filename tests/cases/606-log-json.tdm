@@ -22,7 +22,7 @@ assert(first.level === "debug");
 assert(first.msg === "first");
 assert(first.user === "ada");
 assert(first.n === 2);
-assert(typeof first.time === "string");
+assert(kind first.time === "string");
 assert(first.time.endsWith("Z"));
 
 const second: any = JSON.parse(lines[1]);

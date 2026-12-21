@@ -5,7 +5,7 @@ try {
   unicode.normalize("abc", "NFX");
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   // The reference's own text: "The normalization form should be one of NFC,
   // NFD, NFKC, NFKD." Tandem carries the name in the message and answers
   // "Error" for e.name, as case 1027 records.
@@ -15,7 +15,7 @@ try {
   unicode.normalize("abc", 5);
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(String(e).includes("NFKC"), String(e));
 }
 // A missing form is NFC, not an error.

@@ -1464,12 +1464,41 @@ static Node *parse_assign(Parser *p) {
     return n;
 }
 
+// `kind` and `is` are the two operator words. They are not keywords: a program
+// may still name a variable `kind` or `is`, and `Object.is` keeps working,
+// because each reads as the operator only in the position its operand sits in.
+static bool is_operator_word(const Token *t, const char *word) {
+    return t->type == TOK_NAME && strcmp(t->text, word) == 0;
+}
+
+// Can this token start an operand? `kind` before one of these is the operator;
+// before `;`, `)`, `,`, `=` and friends it is the program's own name.
+static bool starts_operand(const Token *t) {
+    switch (t->type) {
+        case TOK_NAME: case TOK_NUM: case TOK_STR: case TOK_REGEX: case TOK_TPL_START:
+            return true;
+        case TOK_KW:
+            return strcmp(t->text, "case") != 0 && strcmp(t->text, "else") != 0 &&
+                   strcmp(t->text, "of") != 0 && strcmp(t->text, "in") != 0 &&
+                   strcmp(t->text, "catch") != 0 && strcmp(t->text, "finally") != 0;
+        case TOK_OP:
+            return strcmp(t->text, "!") == 0 || strcmp(t->text, "-") == 0 ||
+                   strcmp(t->text, "~") == 0 || strcmp(t->text, "++") == 0 ||
+                   strcmp(t->text, "--") == 0 || strcmp(t->text, "&") == 0 ||
+                   strcmp(t->text, "...") == 0;
+        case TOK_PUNC:
+            return t->text[0] == '(' || t->text[0] == '[' || t->text[0] == '{';
+        default:
+            return false;
+    }
+}
+
 static int binary_precedence(const Token *t, BinOp *op) {
+    if (is_operator_word(t, "is")) {
+        *op = OP_ASSIGN; // unused; `is` builds its own node
+        return 7;
+    }
     if (t->type == TOK_KW) {
-        if (strcmp(t->text, "instanceof") == 0) {
-            *op = OP_ASSIGN; // unused; instanceof builds its own node
-            return 7;
-        }
         if (strcmp(t->text, "in") == 0) {
             *op = OP_IN;
             return 7;
@@ -1531,7 +1560,7 @@ static Node *parse_binary(Parser *p, int min_prec) {
         p->i++;
         Node *right = parse_binary(p, prec);
         Node *n;
-        if (t->type == TOK_KW && strcmp(t->text, "instanceof") == 0) {
+        if (is_operator_word(t, "is")) {
             n = node(p, N_INSTANCEOF, start);
             n->as.instanceOf.value = left;
             n->as.instanceOf.clsExpr = right;
@@ -1605,14 +1634,21 @@ static Node *parse_unary_inner(Parser *p) {
         n->as.unary.arg = arg;
         return n;
     }
+    if (at_name(p, "kind") && starts_operand(cur(p, 1))) {
+        p->i++;
+        Node *arg = parse_unary(p);
+        Node *n = node(p, N_UNARY, t);
+        n->as.unary.op = OP_TYPEOF;
+        n->as.unary.arg = arg;
+        return n;
+    }
     if (at_op(p, "!") || at_op(p, "-") || at_op(p, "~") || at_op(p, "++") ||
-        at_op(p, "--") || at_kw(p, "typeof")) {
+        at_op(p, "--")) {
         p->i++;
         Node *arg = parse_unary(p);
         UnOp op = OP_NOT;
         if (strcmp(t->text, "-") == 0) op = OP_NEG;
         else if (strcmp(t->text, "~") == 0) op = OP_BNOT;
-        else if (strcmp(t->text, "typeof") == 0) op = OP_TYPEOF;
         else if (strcmp(t->text, "++") == 0) op = OP_INC;
         else if (strcmp(t->text, "--") == 0) op = OP_DEC;
         if (op == OP_INC || op == OP_DEC) check_target(p, arg);

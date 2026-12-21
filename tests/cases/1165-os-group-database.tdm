@@ -4,7 +4,7 @@
 // resolves back to group zero.
 
 const g = os.getgrgid(0);
-assert(typeof g.name === "string");
+assert(kind g.name === "string");
 assert(g.name.length > 0);
 assert(g.gid === 0);
 const byName = os.getgrnam(g.name);

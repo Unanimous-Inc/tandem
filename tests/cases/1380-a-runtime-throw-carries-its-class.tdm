@@ -1,10 +1,10 @@
-// An error the runtime raises answers `e.name` with its class, and `instanceof`
+// An error the runtime raises answers `e.name` with its class, and `is`
 // with it, the same way an error the program constructs does.
 //
 // The runtime used to write the class at the front of the *message*: a caught
 // `String.fromCodePoint(1114112)` had `e.name === "Error"` and
 // `e.message === "RangeError: Invalid code point 1114112"`, so the only way to
-// recognise it was to look at the text of the message. `e instanceof RangeError`
+// recognise it was to look at the text of the message. `e is RangeError`
 // was false and `switch (e.name)` fell through every arm, which is the shape a
 // port that handles errors writes first. Measured on the tree before this change.
 //
@@ -25,22 +25,22 @@ const catchOf = (body: () => void): any => {
 // A code point the string cannot hold is a RangeError.
 const cp = catchOf(fn (): void { String.fromCodePoint(1114112); });
 assert(cp.name === "RangeError", cp.name);
-assert(cp instanceof RangeError);
-assert(cp instanceof Error);
-assert(!(cp instanceof TypeError));
+assert(cp is RangeError);
+assert(cp is Error);
+assert(!(cp is TypeError));
 assert(cp.message === "Invalid code point 1114112", cp.message);
 assert(String(cp) === "RangeError: Invalid code point 1114112", String(cp));
 
 // A broken JSON document is a SyntaxError, as it is in the reference.
 const json = catchOf(fn (): void { JSON.parse("{oops"); });
 assert(json.name === "SyntaxError", json.name);
-assert(json instanceof SyntaxError);
+assert(json is SyntaxError);
 assert(String(json).startsWith("SyntaxError: "), String(json));
 
 // A template without a raw array is a TypeError, thrown by the runtime.
 const call = catchOf(fn (): void { String.raw({}); });
 assert(call.name === "TypeError", call.name);
-assert(call instanceof TypeError);
+assert(call is TypeError);
 assert(String(call).startsWith("TypeError: "), String(call));
 
 // The class is what a handler switches on, which is the point of the change.
@@ -48,9 +48,9 @@ fn handler(body: () => void): string {
   try {
     body();
   } catch (e) {
-    if (e instanceof TypeError) return "type";
-    if (e instanceof RangeError) return "range";
-    if (e instanceof SyntaxError) return "syntax";
+    if (e is TypeError) return "type";
+    if (e is RangeError) return "range";
+    if (e is SyntaxError) return "syntax";
     return "other";
   }
   return "none";

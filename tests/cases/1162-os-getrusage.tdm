@@ -4,11 +4,11 @@
 // a number rather than a missing member.
 
 const r = os.getrusage();
-assert(typeof r.userCPUTime === "number");
-assert(typeof r.systemCPUTime === "number");
-assert(typeof r.maxRSS === "number");
-assert(typeof r.minorPageFault === "number");
-assert(typeof r.voluntaryContextSwitches === "number");
+assert(kind r.userCPUTime === "number");
+assert(kind r.systemCPUTime === "number");
+assert(kind r.maxRSS === "number");
+assert(kind r.minorPageFault === "number");
+assert(kind r.voluntaryContextSwitches === "number");
 assert(r.userCPUTime >= 0);
 assert(r.systemCPUTime >= 0);
 assert(r.maxRSS >= 0);

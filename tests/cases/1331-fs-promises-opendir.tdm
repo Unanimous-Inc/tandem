@@ -17,7 +17,7 @@ fs.writeFile(dir + "/b.txt", "b");
 fs.mkdir(dir + "/sub");
 
 const fd = await fs.promises.opendir(dir);
-assert(typeof fd === "number", "a descriptor, which is the divergence: " + typeof fd);
+assert(kind fd === "number", "a descriptor, which is the divergence: " + kind fd);
 assert(fd > 2, "and a real one: " + String(fd));
 
 // The descriptor is the directory, so readdir on it answers its entries -- the
