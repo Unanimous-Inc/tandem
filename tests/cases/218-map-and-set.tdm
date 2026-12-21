@@ -17,9 +17,9 @@ assert(m.delete("b") === true);
 assert(m.delete("b") === false);
 assert(m.size === 1);
 
-assert(m.keys().join(",") === "a");
-assert(m.values().join(",") === "3");
-const entries = m.entries();
+assert([...m.keys()].join(",") === "a");
+assert([...m.values()].join(",") === "3");
+const entries = [...m.entries()];
 assert(entries.length === 1 && entries[0][0] === "a" && entries[0][1] === 3);
 
 // Keys are compared by value, and any value can be a key.
@@ -52,7 +52,7 @@ s.add(4);
 assert(s.size === 4);
 assert(s.delete(1) === true);
 assert(s.size === 3);
-assert(s.values().join(",") === "2,3,4");
+assert([...s.values()].join(",") === "2,3,4");
 
 let total = 0;
 for (const v of s) total += v;

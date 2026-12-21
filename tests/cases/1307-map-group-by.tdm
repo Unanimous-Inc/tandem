@@ -19,8 +19,8 @@ assert(Map.groupBy([1, 2], (n: number): number => 0 / 0).size === 1);
 
 // Groups keep the order their key was first seen in.
 const mixed = Map.groupBy([1, 2, 3], (n: number): string => (n === 1 ? "x" : "y"));
-assert(JSON.stringify(mixed.entries()) === '[["x",[1]],["y",[2,3]]]',
-       "order: " + JSON.stringify(mixed.entries()));
+assert(JSON.stringify([...mixed.entries()]) === '[["x",[1]],["y",[2,3]]]',
+       "order: " + JSON.stringify([...mixed.entries()]));
 
 // An empty source is an empty map, not an error.
 assert(Map.groupBy([], (n: number): number => n).size === 0);

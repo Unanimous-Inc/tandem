@@ -17,7 +17,7 @@ assert(m.has("k7") === true && m.has("nope") === false, "has and has-not");
 // order: the key was there first, so it stays first.
 m.set("k0", -1);
 assert(m.get("k0") === -1 && m.size === 20000, "overwrite does not add");
-const keys = m.keys();
+const keys = [...m.keys()];
 assert(keys.length === 20000, "keys length");
 assert(keys[0] === "k0" && keys[1] === "k1", "an overwritten key keeps its place");
 assert(keys[19999] === "k19999", "the last key is last");
@@ -26,7 +26,7 @@ assert(keys[19999] === "k19999", "the last key is last");
 assert(m.delete("k1") === true, "delete an existing key");
 assert(m.delete("k1") === false, "delete it twice");
 assert(m.has("k1") === false && m.size === 19999, "delete removes it");
-const after = m.keys();
+const after = [...m.keys()];
 assert(after[0] === "k0" && after[1] === "k2", "the gap closes in order");
 assert(m.get("k19999") === 19999, "the tail is still found after a delete");
 
