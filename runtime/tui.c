@@ -67,20 +67,49 @@ static struct {
     size_t in_len, in_cap;
 } tuist = {.cols = 80, .rows = 24, .cursor_x = -1, .cursor_y = -1};
 
+// The bytes that put a terminal back the way it was found: the three mouse
+// reporting modes off, the attributes reset, the cursor shown again and the
+// shell's own screen restored. The mouse half is a no-op in a terminal that was
+// never asked for reports, and it is here unconditionally for the program that
+// dies while reporting: the exit path used to leave the mode switched on, which
+// is a shell that prints escape sequences on every move of the pointer.
+//
+// One string, because three places end a program -- `tui.stop()`,
+// `tui.restore()` and the exit handler -- and three copies of a sequence is how
+// they drift apart.
+static const char TUI_RESTORE[] = "\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[0m\x1b[?25h\x1b[?1049l";
+
+static void tui_write_all(const char *p, size_t n) {
+    size_t at = 0;
+    while (at < n) {
+        ssize_t w = write(STDOUT_FILENO, p + at, n - at);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        at += (size_t)w;
+    }
+}
+
+// The terminal's own mode back, and the one flag that says a tty is behind us
+// cleared, so a second restore writes nothing.
+static void tui_release_tty(void) {
+    if (tuist.saved_tty) {
+        tcsetattr(STDIN_FILENO, TCSAFLUSH, &tuist.saved);
+        tuist.saved_tty = false;
+    }
+    tuist.attached = false;
+    tuist.started = false;
+    tuist.mouse_on = false;
+}
+
 // Restores the terminal even when the program dies somewhere that never reached
 // `tui.stop()`: a panic, an uncaught throw, an exit() from a host call. Without
 // this a runtime error leaves the caller's shell in raw mode on the alternate
 // screen, which reads as a hang.
 static void tui_restore_at_exit(void) {
-    if (tuist.attached) {
-        static const char show[] = "\x1b[0m\x1b[?25h\x1b[?1049l";
-        ssize_t ignored = write(STDOUT_FILENO, show, sizeof show - 1);
-        (void)ignored;
-    }
-    if (tuist.saved_tty) {
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &tuist.saved);
-        tuist.saved_tty = false;
-    }
+    if (tuist.attached) tui_write_all(TUI_RESTORE, sizeof TUI_RESTORE - 1);
+    tui_release_tty();
 }
 
 static void tui_alloc(int cols, int rows) {
@@ -766,32 +795,18 @@ static void tui_start(void) {
     }
 }
 
+// Put the terminal back and answer the bytes that did it, whether or not a
+// terminal was there to receive them: a headless program gets the sequence
+// itself, which is what makes the restore something a case can read rather than
+// a promise the code makes about a screen nobody is looking at.
+static Value tui_restore(void) {
+    if (tuist.attached) tui_write_all(TUI_RESTORE, sizeof TUI_RESTORE - 1);
+    tui_release_tty();
+    return tandem_str_new(TUI_RESTORE, sizeof TUI_RESTORE - 1);
+}
+
 static void tui_stop(void) {
-    if (tuist.mouse_on && tuist.attached) {
-        const char *off = "\x1b[?1000l\x1b[?1002l\x1b[?1006l";
-        size_t len = strlen(off);
-        size_t at = 0;
-        while (at < len) {
-            ssize_t w = write(STDOUT_FILENO, off + at, len - at);
-            if (w < 0) {
-                if (errno == EINTR) continue;
-                break;
-            }
-            at += (size_t)w;
-        }
-        tuist.mouse_on = false;
-    }
-    if (tuist.attached) {
-        static const char leave[] = "\x1b[0m\x1b[?25h\x1b[?1049l";
-        ssize_t ignored = write(STDOUT_FILENO, leave, sizeof leave - 1);
-        (void)ignored;
-    }
-    if (tuist.saved_tty) {
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &tuist.saved);
-        tuist.saved_tty = false;
-    }
-    tuist.attached = false;
-    tuist.started = false;
+    tui_restore();
 }
 
 Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Value a3,
@@ -804,6 +819,8 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
         case M_TUI_STOP:
             tui_stop();
             return V_UNDEF;
+        case M_TUI_RESTORE:
+            return tui_restore();
         case M_TUI_ATTACHED:
             return tuist.attached ? V_TRUE : V_FALSE;
         case M_TUI_SIZE: {

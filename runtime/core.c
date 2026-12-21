@@ -2930,7 +2930,7 @@ static const MethodName tui_methods[] = {
     {"size", M_TUI_SIZE}, {"resize", M_TUI_RESIZE}, {"clear", M_TUI_CLEAR},
     {"text", M_TUI_TEXT}, {"box", M_TUI_BOX}, {"cursor", M_TUI_CURSOR},
     {"present", M_TUI_PRESENT}, {"feed", M_TUI_FEED}, {"key", M_TUI_KEY},
-    {"mouse", M_TUI_MOUSE},
+    {"mouse", M_TUI_MOUSE}, {"restore", M_TUI_RESTORE},
     {NULL, 0},
 };
 

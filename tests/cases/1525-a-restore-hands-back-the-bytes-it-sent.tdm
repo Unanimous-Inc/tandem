@@ -1,0 +1,54 @@
+//! stdout: ^a restore hands back the bytes it sent$
+
+// A program that takes the alternate screen has to give it back, with the
+// cursor shown, the attributes reset and the mouse reporting it asked for turned
+// off again. That sequence used to exist in two copies -- one in `tui.stop()`,
+// which turned the mouse modes off, and one in the exit handler, which did not,
+// so a program that panicked while reporting left the caller's shell sending
+// escape sequences wherever the pointer moved.
+//
+// It is one string now, and `tui.restore()` answers it: a headless program gets
+// the bytes a terminal would have received instead of a promise about a screen
+// nobody is looking at. That is what makes this case possible at all, and the
+// rule it pins is the order, which is the part a copy gets wrong.
+
+// The order is the rule: every mouse reporting mode off (1000 press, 1002 drag,
+// 1006 the SGR encoding), then the attributes reset, then the cursor shown
+// again, then the shell's own screen back. A cursor hidden at the end would
+// leave a shell that draws nothing; the alternate screen left on would leave a
+// shell that scrolls into a screen with its prompt gone.
+const EXPECTED = "\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[0m\x1b[?25h\x1b[?1049l";
+
+tui.resize(10, 3);
+assert(tui.attached() === false, "this program has no terminal behind it");
+
+const seq = tui.restore();
+assert(seq === EXPECTED, "the restore: " + seq);
+// Counted from the four parts: three 8-byte mode resets, a 4-byte reset, a
+// 6-byte cursor show and the 8-byte screen switch.
+assert(seq.length === 42, "the restore is 42 bytes: " + seq.length);
+
+// The halves a copy of this sequence gets wrong: it must not hide the cursor
+// again, must not enter the alternate screen, and must end by leaving it.
+assert(seq.length - 8 > 0 && seq.slice(seq.length - 8, seq.length) === "\x1b[?1049l", "it ends by leaving the screen");
+assert(seq.slice(0, 8) === "\x1b[?1000l", "it starts by turning the mouse off");
+// A hidden cursor is the one byte among these that a person notices as a hang.
+assert(seq.slice(0, 6) !== "\x1b[?25l", "the restore does not hide the cursor");
+
+// Nothing in it is conditional, so calling it again sends the same bytes and
+// leaves the same state: a second restore is not a different sequence, which is
+// what lets the exit handler and `tui.stop()` be the same call.
+const again = tui.restore();
+assert(again === seq, "a second restore is the same sequence: " + again);
+assert(tui.attached() === false, "and the program is still unattached");
+
+// `tui.stop()` is that same call, so it is safe after it and answers nothing.
+tui.stop();
+assert(tui.attached() === false, "stop after restore is harmless");
+// A program that restores and then keeps drawing still draws: the framebuffer
+// is not what the restore put back.
+tui.text(0, 0, "still drawing");
+const frame = tui.present();
+assert(frame.length > 0, "the framebuffer still answers a frame");
+
+println("a restore hands back the bytes it sent");
