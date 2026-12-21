@@ -249,6 +249,10 @@ export class Canvas {
     if (this.isWide(x, y)) return false;
     const width = unicode.width(ch);
     if (width <= 0) return false;
+    // A wide character that cannot be drawn whole is not drawn at all: half a
+    // glyph is worse than a missing one, because the reader's column arithmetic
+    // is wrong from there to the end of the line. The cell stays blank.
+    if (width > 1 && x + width > this.clipX + this.clipW) return false;
     tui.text(x, y, ch, fg, bg, attrs);
     this.unmark(x, y);
     this.unmark(x + 1, y);

@@ -1,0 +1,57 @@
+//! stdout: ^a wide character that does not fit is a blank, not half a glyph$
+
+// The rule at a clip edge. A wide character is two columns and a box can end
+// after the first of them; drawing the glyph there would put a two-column glyph
+// in a one-column space, and a terminal answers that by moving everything after
+// it one column right — the reader's arithmetic is then wrong to the end of the
+// line. So a glyph that cannot be drawn whole is not drawn at all: the cell
+// stays blank.
+//
+// A wrap is not a clip: where the box is wide enough and the line runs out,
+// the glyph moves to the next row and is drawn whole. The last two frames here
+// are those two answers to the same one-column-short situation.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+
+const ESC = "\x1b";
+
+// ---- one column short: a blank, and the glyph does not appear ----
+{
+  const screen = ui.createRenderer(1, 1);
+  screen.root.add(new ui.TextRenderable({ content: "日", wrapMode: "none" }));
+  // 日 needs two columns and the box has one, so nothing is painted: the frame
+  // is the blank the terminal already had.
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H" + " " + ESC + "[0m", "one column short: " + screen.render());
+}
+
+// ---- exactly wide enough: the glyph is drawn ----
+{
+  const screen = ui.createRenderer(2, 1);
+  screen.root.add(new ui.TextRenderable({ content: "日", wrapMode: "none" }));
+  // The control for the frame above: two columns hold the glyph, so the same
+  // glyph in a box one column wider is painted.
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H" + "日" + ESC + "[0m", "exactly wide enough: " + screen.render());
+}
+
+// ---- a glyph at the edge of an unwrapped line is dropped, not split ----
+{
+  const screen = ui.createRenderer(2, 1);
+  // `x` takes the first column and 日 wants the two after it: one is outside the
+  // box. The line is `x` and a blank rather than `x` and half a glyph.
+  screen.root.add(new ui.TextRenderable({ content: "x日", wrapMode: "none" }));
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H" + "x" + " " + ESC + "[0m", "dropped at the edge: " + screen.render());
+}
+
+// ---- and the same line, wrapped, draws the glyph whole on the next row ----
+{
+  const screen = ui.createRenderer(2, 2);
+  // Wrapping counts columns, so 日 does not straddle the boundary: it moves to
+  // the second row, where the box is two columns wide and holds it.
+  screen.root.add(new ui.TextRenderable({ content: "x日", wrapMode: "char" }));
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + "x" + " " + ESC + "[2;1H" + "日" + ESC + "[0m",
+    "wrapped whole: " + screen.render()
+  );
+}
+
+println("a wide character that does not fit is a blank, not half a glyph");
