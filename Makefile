@@ -105,12 +105,24 @@ examples: bin/tandem
 	./examples/run-all.sh
 	./demos/build-all.sh
 
+# The C-control harness: every row is the same workload in Tandem and in C, both
+# -O2, interleaved, medians, and the ratio published. This is the table an
+# optimization claim has to appear in; see benchmarks/control/README.md.
 bench: bin/tandem
+	./benchmarks/control/bench-control.sh
+
+# The older Tandem-against-hand-written-C table at -O3, kept because its numbers
+# are quoted in docs/benchmark-results.md.
+bench-legacy: bin/tandem
 	./benchmarks/bench.sh
+
+# Tandem, C and Python on the same workloads (benchmarks/README-bench.md).
+bench-suite: bin/tandem
+	./benchmarks/bench-suite.sh
 
 clean:
 	rm -rf bin $(COMPILER_OBJS) $(DEPS) compiler/version.h runtime/version.h
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard test-gc examples bench clean
+.PHONY: all test test-tools test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean

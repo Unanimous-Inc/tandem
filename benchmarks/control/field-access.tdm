@@ -1,0 +1,42 @@
+// Struct/field access in a loop: the same workload as field-access.c.
+//
+//   field-access [n]      default 200000
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 200000;
+
+class Particle {
+  x: number;
+  y: number;
+  id: number;
+  constructor(x: number, y: number, id: number) {
+    this.x = x;
+    this.y = y;
+    this.id = id;
+  }
+  step(): void {
+    this.x += this.y;
+    this.y *= 0.99;
+  }
+}
+
+const ps: Particle[] = [];
+for (let i = 0; i < N; i++) {
+  ps.push(new Particle(i, 1, i));
+}
+
+const __t0 = Date.now();
+for (let k = 0; k < 10; k++) {
+  for (let i = 0; i < N; i++) {
+    const p = ps[i];
+    p.x += p.y;
+    p.y *= 0.99;
+  }
+}
+let total = 0;
+for (let i = 0; i < N; i++) {
+  total += ps[i].x + ps[i].id;
+}
+const __ms = Date.now() - __t0;
+
+println("field-access n=" + N + " total=" + Math.round(total));
+println("elapsed: " + __ms + " ms");

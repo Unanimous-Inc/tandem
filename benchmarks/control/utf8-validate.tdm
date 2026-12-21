@@ -1,0 +1,55 @@
+// UTF-8 validation: the same workload as utf8-validate.c. A text of n code
+// points, 70% ASCII, the rest two-, three- and four-byte characters, built
+// outside the timer; then one pass checking every code point is a Unicode
+// scalar. A Tandem string holds UTF-8 bytes and hands back decoded code points,
+// so this pass checks scalar ranges and not continuation bytes.
+//
+//   utf8-validate [n]     default 2000000
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 2000000;
+const CHUNK = 4096;
+
+const parts: string[] = [];
+let s = 12345;
+let built = 0;
+while (built < N) {
+  let buf = "";
+  const n = Math.min(CHUNK, N - built);
+  for (let j = 0; j < n; j++) {
+    s = (s * 16807) % 2147483647;
+    const r = s % 100;
+    let cp = 97 + (s % 26);
+    if (r >= 70 && r < 85) {
+      cp = 233;
+    } else if (r >= 85 && r < 95) {
+      cp = 8364;
+    } else if (r >= 95) {
+      cp = 128512;
+    }
+    buf += String.fromCharCode(cp);
+  }
+  parts.push(buf);
+  built += n;
+}
+const text = parts.join("");
+
+const __t0 = Date.now();
+let cps = 0;
+let valid = 1;
+const len = text.length;
+for (let i = 0; i < len; i++) {
+  const cp = text.charCodeAt(i);
+  if (cp >= 55296 && cp <= 57343) {
+    valid = 0;
+    break;
+  }
+  if (cp > 1114111) {
+    valid = 0;
+    break;
+  }
+  cps += 1;
+}
+const __ms = Date.now() - __t0;
+
+println("utf8-validate cps=" + cps + " valid=" + valid);
+println("elapsed: " + __ms + " ms");

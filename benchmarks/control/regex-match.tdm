@@ -1,0 +1,49 @@
+// Regex matching: the same workload as regex-match.c, with the same pattern and
+// the same generated lines.
+//
+//   regex-match [n]       default 200000
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 200000;
+
+const letters = "abcdefghijklmnopqrstuvwxyz";
+const digits = "0123456789";
+const lines: string[] = [];
+let s = 12345;
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  const len = 8 + (s % 12);
+  let w = "";
+  for (let k = 0; k < len; k++) {
+    s = (s * 16807) % 2147483647;
+    const r = s % 100;
+    s = (s * 16807) % 2147483647;
+    if (r < 70) {
+      w += letters[s % 2];
+    } else if (r < 80) {
+      w += digits[s % 10];
+    } else {
+      w += letters[3 + (s % 20)];
+    }
+  }
+  if ((i & 3) === 0) {
+    const d0 = i % 10;
+    const d1 = Math.floor(i / 10) % 10;
+    const d2 = Math.floor(i / 100) % 10;
+    w = "aabbbac" + d0 + d1 + d2;
+  }
+  lines.push(w);
+}
+
+const re = /^([ab]+)c[0-9]{3}$/;
+
+const __t0 = Date.now();
+let hits = 0;
+for (let i = 0; i < N; i++) {
+  if (re.test(lines[i])) {
+    hits += 1;
+  }
+}
+const __ms = Date.now() - __t0;
+
+println("regex-match n=" + N + " hits=" + hits);
+println("elapsed: " + __ms + " ms");

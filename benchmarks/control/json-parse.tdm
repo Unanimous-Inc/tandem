@@ -1,0 +1,34 @@
+// JSON parse: the same workload as json-parse.c. A document of n objects, each
+// {"id":i,"name":"n<i>","v":<f>}, built outside the timer, then parsed and
+// checksummed inside it.
+//
+//   json-parse [n]        default 20000
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 20000;
+
+let s = 12345;
+const parts: string[] = ["{\"items\":["];
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  const r = s % 1000;
+  const sep = i ? "," : "";
+  parts.push(sep + "{\"id\":" + i + ",\"name\":\"n" + i + "\",\"v\":" + Math.floor(r / 10) + "." + (r % 10) + "}");
+}
+parts.push("]}");
+const text = parts.join("");
+
+const __t0 = Date.now();
+const doc: any = JSON.parse(text);
+let sum = 0;
+let namelen = 0;
+let count = 0;
+for (const item of doc.items) {
+  sum += item.id;
+  sum += item.v;
+  namelen += item.name.length;
+  count += 1;
+}
+const __ms = Date.now() - __t0;
+
+println("json-parse objects=" + count + " bytes=" + text.length + " sum=" + Math.round(sum) + " namelen=" + namelen);
+println("elapsed: " + __ms + " ms");

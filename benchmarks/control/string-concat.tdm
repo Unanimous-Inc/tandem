@@ -1,0 +1,18 @@
+// String concatenation churn: the same workload as string-concat.c. Each
+// iteration builds a new string from a literal, a number, another literal and
+// another number, folds its length into a hash and drops it.
+//
+//   string-concat [n]     default 200000
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 200000;
+
+const __t0 = Date.now();
+let h = 0;
+for (let i = 0; i < N; i++) {
+  const s = "item" + i + "-" + (i * 3);
+  h = (h * 131 + s.length) % 4294967296;
+}
+const __ms = Date.now() - __t0;
+
+println("string-concat n=" + N + " hash=" + h);
+println("elapsed: " + __ms + " ms");

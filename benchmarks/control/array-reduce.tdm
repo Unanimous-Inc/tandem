@@ -1,0 +1,31 @@
+// Array iteration and reduction: the same workload as array-reduce.c.
+//
+//   array-reduce [n] [passes]  default 4000000 1
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 4000000;
+const PASSES = argv.length > 1 ? parseInt(argv[1], 10) : 1;
+
+const xs: number[] = [];
+let s = 12345;
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  xs.push((s % 100000) / 1024);
+}
+
+const __t0 = Date.now();
+let sum = 0;
+let max = -1e300;
+const len = xs.length;
+for (let pass = 0; pass < PASSES; pass++) {
+  for (let i = 0; i < len; i++) {
+    const v = xs[i];
+    sum += v;
+    if (v > max) {
+      max = v;
+    }
+  }
+}
+const __ms = Date.now() - __t0;
+
+println("array-reduce n=" + N + " passes=" + PASSES + " sum=" + Math.round(sum) + " max=" + max.toFixed(3));
+println("elapsed: " + __ms + " ms");

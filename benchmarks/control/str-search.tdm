@@ -1,0 +1,50 @@
+// substring search: the same workload as str-search.c. The haystack is built in
+// 2000-byte chunks (outside the timer) with a run of 'z' planted at the start of
+// every tenth chunk, so both programs must find the same number of occurrences.
+//
+//   str-search [n] [reps]  default 4000000 256
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 4000000;
+const REPS = argv.length > 1 ? parseInt(argv[1], 10) : 1;
+const CHUNK = 2000;
+const PLANT_EVERY = 10;
+
+const alpha = "abcdefghijklmnopqrstuvwxy";
+const parts: string[] = [];
+let s = 12345;
+let built = 0;
+let chunkNo = 0;
+while (built < N) {
+  let buf = "";
+  const n = Math.min(CHUNK, N - built);
+  for (let j = 0; j < n; j++) {
+    s = (s * 16807) % 2147483647;
+    buf += alpha[s % 25];
+  }
+  if (chunkNo % PLANT_EVERY === 1 && n >= 16) {
+    buf = "zzzzzzzzzzzzzzzz" + buf.substring(16);
+  }
+  parts.push(buf);
+  built += n;
+  chunkNo += 1;
+}
+const hay = parts.join("");
+const needle = "zzzzzzzzzzzzzzzz";
+
+const __t0 = Date.now();
+let found = 0;
+for (let pass = 0; pass < REPS; pass++) {
+  let pos = 0;
+  for (;;) {
+    const hit = hay.indexOf(needle, pos);
+    if (hit < 0) {
+      break;
+    }
+    found += 1;
+    pos = hit + 16;
+  }
+}
+const __ms = Date.now() - __t0;
+
+println("str-search n=" + N + " reps=" + REPS + " found=" + found);
+println("elapsed: " + __ms + " ms");
