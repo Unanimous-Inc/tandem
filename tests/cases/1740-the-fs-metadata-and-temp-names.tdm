@@ -1,0 +1,70 @@
+//! stdout: ^fs names ok$
+// Four names the reference has and this `fs` surface did not: the `*Sync`
+// spellings of the three calls that already existed under async names, and the
+// anonymous-file pair.
+//
+// The shape questions each one turns on, answered the way the reference answers
+// them (`fchmodSync(fd, 0o600)`, `futimesSync(fd, 1000, 2000)`,
+// `lutimesSync(link, 5000, 6000)` and `mkstempSync(prefix)` in node):
+//
+//   - `fchmodSync` and `futimesSync` take a **descriptor**, so they change the
+//     file the descriptor points at, not a path that might have been replaced.
+//   - `lutimesSync` takes a **path and does not follow it**: the link's own
+//     timestamps move and its target's do not. The two-answer test below is what
+//     tells `lutimes` from `utimes`, which is otherwise invisible.
+//   - `mkstempSync` answers **both** halves -- where the file is and how to use
+//     it -- because the file is already open when it arrives.
+
+const dir = fs.mkdtempSync(os.tmpdir() + "/tandem-fsnames-");
+const file = dir + "/work.txt";
+fs.writeFileSync(file, "payload");
+
+// ---- a descriptor, not a path ----
+const fd = fs.openSync(file, "r+");
+assert((fs.statSync(file).mode & 511).toString(8) !== "600", "the fixture started at 600");
+
+fs.fchmodSync(fd, 384); // 0o600
+assert((fs.statSync(file).mode & 511).toString(8) === "600", "fchmodSync did not set the mode");
+
+fs.futimesSync(fd, 1000, 2000);
+assert(fs.statSync(file).mtime === 2000, "futimesSync did not set the modification time");
+assert(fs.statSync(file).atime === 1000, "futimesSync did not set the access time");
+fs.closeSync(fd);
+
+// ---- a path, and it is not followed ----
+const link = dir + "/work.link";
+fs.symlinkSync(file, link);
+assert(fs.lstatSync(link).isSymbolicLink(), "the fixture is not a symlink");
+
+fs.lutimesSync(link, 5000, 6000);
+assert(fs.lstatSync(link).mtime === 6000, "lutimesSync did not set the link's own time");
+assert(fs.statSync(file).mtime === 2000,
+  "lutimesSync followed the link and changed its target");
+assert(fs.lstatSync(link).atime === 5000, "lutimesSync did not set the link's access time");
+
+// ---- an anonymous file answers a path and a descriptor ----
+const made = fs.mkstempSync(dir + "/tmp-");
+assert(made.path.startsWith(dir + "/tmp-"), "mkstempSync's path is not under its prefix");
+assert(fs.existsSync(made.path), "mkstempSync answered a path that does not exist");
+assert(made.fd >= 0, "mkstempSync answered no descriptor");
+assert(fs.statSync(made.path).isFile(), "mkstempSync did not create a file");
+
+// The descriptor is open and writable, which is the half a path alone cannot
+// give: the caller writes through it and reads the bytes back by path.
+fs.writeSync(made.fd, "hello temp");
+fs.closeSync(made.fd);
+assert(fs.readFileSync(made.path, "utf8") === "hello temp",
+  "the descriptor mkstempSync answered did not write the file");
+
+// Two calls never answer the same path -- that is the property `mkstemp` exists
+// for -- and the second spelling answers the same pair.
+const other = fs.mkstempSync(dir + "/tmp-");
+assert(other.path !== made.path, "two mkstempSync calls answered the same path");
+fs.closeSync(other.fd);
+const plain = fs.mkstemp(dir + "/tmp-");
+assert(plain.path.startsWith(dir + "/tmp-") && plain.fd >= 0,
+  "the unsuffixed spelling did not answer the same pair");
+fs.closeSync(plain.fd);
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("fs names ok");

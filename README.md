@@ -945,6 +945,10 @@ fs.writeFile(dir + "/logs/a.log", "hello\n", 0o600);
 fs.appendFile(dir + "/logs/a.log", "world\n");
 println(fs.readFile(dir + "/logs/a.log"));
 
+const temp = fs.mkstemp("/tmp/app-");  // { path, fd }: the file is already open
+fs.fchmodSync(temp.fd, 0o600);        // also futimesSync(fd, at, mt)
+fs.lutimesSync(dir + "/link", at, mt); // does not follow the link
+
 const fd = fs.open(dir + "/raw.bin", fs.O_RDWR + fs.O_CREAT, 0o600);
 fs.write(fd, [0, 1, 2, 255]);
 fs.lseek(fd, 0, "set");

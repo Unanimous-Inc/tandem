@@ -941,6 +941,7 @@ static inline bool method_is_host(int id) {
            (id >= M_FS_JOB_MIN && id <= M_FS_JOB_MAX) ||
            (id >= M_CRYPTO2_MIN && id <= M_CRYPTO2_MAX) ||
            (id >= M_ZLIB2_MIN && id <= M_ZLIB2_MAX) ||
+           (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
            id == M_FS_RMDIR_ASYNC ||
            (id >= M_MATH_ASIN && id <= M_MATH_EXT_LAST);

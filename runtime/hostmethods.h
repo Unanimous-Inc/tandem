@@ -413,7 +413,24 @@
     X(M_CRYPTO2_GET_FIPS, 2015) \
     X(M_CRYPTO2_SET_FIPS, 2016) \
     X(M_CRYPTO2_MAX, 2016) \
-    /* host: zlib2 2020..2027 (the reference's zlib names that answer bytes or */     /* a checksum rather than opening a stream). */     X(M_ZLIB2_MIN, 2020)     X(M_ZLIB2_DEFLATE_SYNC, 2020)     X(M_ZLIB2_INFLATE_SYNC, 2021)     X(M_ZLIB2_DEFLATE_RAW_SYNC, 2022)     X(M_ZLIB2_INFLATE_RAW_SYNC, 2023)     X(M_ZLIB2_GZIP_SYNC, 2024)     X(M_ZLIB2_GUNZIP_SYNC, 2025)     X(M_ZLIB2_CRC32, 2026)     X(M_ZLIB2_CRC32C, 2027)     X(M_ZLIB2_MAX, 2027)     /* host: gzip 500..503 (compression and decompression) */ \
+    /* host: zlib2 2020..2027 (the reference's zlib names that answer bytes or */ \
+    /* a checksum rather than opening a stream). */ \
+    X(M_ZLIB2_MIN, 2020) \
+    X(M_ZLIB2_DEFLATE_SYNC, 2020) \
+    X(M_ZLIB2_INFLATE_SYNC, 2021) \
+    X(M_ZLIB2_DEFLATE_RAW_SYNC, 2022) \
+    X(M_ZLIB2_INFLATE_RAW_SYNC, 2023) \
+    X(M_ZLIB2_GZIP_SYNC, 2024) \
+    X(M_ZLIB2_GUNZIP_SYNC, 2025) \
+    X(M_ZLIB2_CRC32, 2026) \
+    X(M_ZLIB2_CRC32C, 2027) \
+    X(M_ZLIB2_MAX, 2027) \
+    /* host: fs temp 2030..2031 (the reference's anonymous-file pair, which */ \
+    /* answers a path and a descriptor together). */ \
+    X(M_FS_TEMP_MIN, 2030) \
+    X(M_FS_MKSTEMP, 2030) \
+    X(M_FS_TEMP_MAX, 2030) \
+    /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
     X(M_GZIP_MAX, 519) \
@@ -862,5 +879,7 @@ _Static_assert(M_CRYPTO2_MIN == M_CRYPTO2_RANDOM_UUID && M_CRYPTO2_MAX == M_CRYP
                "m_crypto2 must stay 2010..2016");
 _Static_assert(M_ZLIB2_MIN == M_ZLIB2_DEFLATE_SYNC && M_ZLIB2_MAX == M_ZLIB2_CRC32C,
                "m_zlib2 must stay 2020..2027");
+_Static_assert(M_FS_TEMP_MIN == M_FS_MKSTEMP && M_FS_TEMP_MAX == M_FS_MKSTEMP,
+               "m_fs_temp is the one id the anonymous-file pair shares");
 
 #endif
