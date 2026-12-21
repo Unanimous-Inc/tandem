@@ -2873,6 +2873,9 @@ static __attribute__((noinline)) Value crypto_string_error(const char *what,
     return V_UNDEF;
 }
 
+// setFips records the request; nothing in this build changes with it.
+static bool crypto_fips_requested;
+
 static Value hex_string(const uint8_t *digest, size_t len) {
     char *hex = (char *)malloc(len * 2 + 1);
     tandem_hex_encode(digest, len, hex);
@@ -6126,6 +6129,121 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 diff |= (unsigned char)(x->data[i] ^ y->data[i]);
             return diff == 0 ? V_TRUE : V_FALSE;
         }
+
+        // ---- crypto: the reference's names -------------------------------
+        //
+        // The reference answers a Buffer for the two derived keys. Every
+        // digest in this runtime answers a hex string, so these answer hex too
+        // and the bytes are the reference's own -- which is what a case can
+        // check against the reference's output rather than against itself.
+        case M_CRYPTO2_RANDOM_UUID: {
+            char buf[37];
+            if (!tandem_uuid_v4(buf))
+                tandem_panic("crypto: no secure random source is available", 0, 0);
+            return tandem_str_new(buf, 36);
+        }
+
+        // pbkdf2Sync(password, salt, iterations, keyLength, digest): the
+        // reference's argument order, which puts the digest last.
+        case M_CRYPTO2_PBKDF2_SYNC: {
+            Str *pw = str_arg(a0);
+            Str *salt = str_arg(a1);
+            double iterations = tandem_to_number(a2, "crypto.pbkdf2Sync iterations", 0, 0);
+            double key_len = tandem_to_number(a3, "crypto.pbkdf2Sync keyLength", 0, 0);
+            TandemHash algo;
+            hash_algo(a4, &algo, "crypto.pbkdf2Sync");
+            if (!(iterations >= 1 && iterations <= 1e9) || iterations != floor(iterations))
+                return crypto_range_error("RangeError: crypto.pbkdf2Sync iterations must be "
+                                          "a whole number from 1 to 1000000000");
+            if (!(key_len >= 1 && key_len <= 1024) || key_len != floor(key_len))
+                return crypto_range_error("RangeError: crypto.pbkdf2Sync keyLength must be "
+                                          "a whole number from 1 to 1024");
+            size_t n = (size_t)key_len;
+            uint8_t *out = (uint8_t *)malloc(n);
+            tandem_pbkdf2(algo, (const uint8_t *)pw->data, pw->len,
+                          (const uint8_t *)salt->data, salt->len,
+                          (uint32_t)iterations, out, n);
+            Value r = hex_string(out, n);
+            free(out);
+            return r;
+        }
+
+        // hkdfSync(digest, ikm, salt, info, keyLength): HKDF as RFC 5869
+        // writes it -- extract with the salt as the HMAC key, then expand one
+        // block at a time over the previous block, the info and a counter.
+        case M_CRYPTO2_HKDF_SYNC: {
+            TandemHash algo;
+            hash_algo(a0, &algo, "crypto.hkdfSync");
+            Str *ikm = str_arg(a1);
+            Str *salt = str_arg(a2);
+            Str *info = str_arg(a3);
+            double key_len = tandem_to_number(a4, "crypto.hkdfSync keyLength", 0, 0);
+            size_t hlen = tandem_hash_size(algo);
+            // 255 blocks is the format's own ceiling: the counter is one byte.
+            if (!(key_len >= 1 && key_len <= (double)(255 * hlen)) ||
+                key_len != floor(key_len))
+                return crypto_range_error("RangeError: crypto.hkdfSync keyLength must be a "
+                                          "whole number from 1 to 255 times the digest size");
+            uint8_t prk[64];
+            size_t prk_len = hlen;
+            tandem_hmac(algo, (const uint8_t *)salt->data, salt->len,
+                        (const uint8_t *)ikm->data, ikm->len, prk, &prk_len);
+            size_t want = (size_t)key_len;
+            uint8_t *okm = (uint8_t *)malloc(want);
+            uint8_t block[64];
+            size_t block_len = 0, done = 0;
+            uint8_t counter = 1;
+            while (done < want && counter) {
+                size_t msg_len = block_len + info->len + 1;
+                uint8_t *msg = (uint8_t *)malloc(msg_len);
+                if (block_len) memcpy(msg, block, block_len);
+                if (info->len) memcpy(msg + block_len, info->data, info->len);
+                msg[msg_len - 1] = counter;
+                block_len = hlen;
+                tandem_hmac(algo, prk, prk_len, msg, msg_len, block, &block_len);
+                free(msg);
+                size_t take = want - done < block_len ? want - done : block_len;
+                memcpy(okm + done, block, take);
+                done += take;
+                counter++;
+            }
+            Value r = hex_string(okm, want);
+            free(okm);
+            return r;
+        }
+
+        // timingSafeEqual(a, b): the reference refuses two inputs of different
+        // lengths rather than answering false, because a length difference is a
+        // caller's mistake, not a comparison result.
+        case M_CRYPTO2_TIMING_SAFE_EQUAL: {
+            Str *x = str_arg(a0);
+            Str *y = str_arg(a1);
+            if (x->len != y->len)
+                return crypto_range_error("RangeError: crypto.timingSafeEqual inputs must "
+                                          "have the same byte length");
+            unsigned char diff = 0;
+            for (uint32_t i = 0; i < x->len; i++)
+                diff |= (unsigned char)(x->data[i] ^ y->data[i]);
+            return diff == 0 ? V_TRUE : V_FALSE;
+        }
+
+        // getHashes: the digest names this runtime can actually take, rather
+        // than the reference's list widened with names that answer nothing.
+        case M_CRYPTO2_GET_HASHES: {
+            static const char *const names[] = {"md5", "sha1", "sha256", "sha512"};
+            Value arr = tandem_array_new(4);
+            for (int i = 0; i < 4; i++)
+                tandem_array_push(arr, tandem_str_new(names[i], strlen(names[i])));
+            return arr;
+        }
+
+        // FIPS: this build has no validated module, so the flag records the
+        // request and the crypto does not change -- which is exactly what the
+        // reference does on a build without FIPS support.
+        case M_CRYPTO2_GET_FIPS: return from_double(crypto_fips_requested ? 1.0 : 0.0);
+        case M_CRYPTO2_SET_FIPS:
+            crypto_fips_requested = (a0 == V_TRUE || (is_num(a0) && to_double(a0) != 0.0));
+            return V_UNDEF;
 
         // manual memory
         case M_MEM_ALLOC:

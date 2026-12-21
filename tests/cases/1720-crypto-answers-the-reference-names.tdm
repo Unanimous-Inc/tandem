@@ -1,0 +1,61 @@
+//! stdout: ^crypto names ok$
+// The reference's own spelling of what this runtime already answers, plus the
+// two names it answered nothing for. Each expected digest below is the bytes the
+// reference produces for the same input (`crypto.pbkdf2Sync("password", "salt",
+// 1000, 32, "sha256")` in node answers exactly this hex), so the case pins the
+// reference's *answer* and not this runtime's opinion of it.
+//
+// One divergence is the shape of the answer: the reference returns a Buffer and
+// every digest here answers a hex string, so the bytes are compared as hex.
+
+assert(
+  crypto.pbkdf2Sync("password", "salt", 1000, 32, "sha256") ===
+    "632c2812e46d4604102ba7618e9d6d7d2f8128f6266b4a03264d2a0460b7dcb3",
+  "pbkdf2Sync did not answer the reference's bytes"
+);
+// The reference's order puts the digest last; the same call in this runtime's
+// own `pbkdf2` has it first. Both reach the same derivation.
+assert(
+  crypto.pbkdf2("sha256", "password", "salt", 1000, 32) ===
+    crypto.pbkdf2Sync("password", "salt", 1000, 32, "sha256"),
+  "the two spellings derived different keys"
+);
+
+// A version 4 UUID: 36 characters, four hyphens, the version nibble and the
+// variant nibble where RFC 4122 puts them.
+const uuidShaped = (s: string): boolean => {
+  if (s.length !== 36) return false;
+  if (s.charAt(8) !== "-" || s.charAt(13) !== "-" || s.charAt(18) !== "-" || s.charAt(23) !== "-")
+    return false;
+  if (s.charAt(14) !== "4") return false;
+  const variant = s.charAt(19);
+  return variant === "8" || variant === "9" || variant === "a" || variant === "b";
+};
+assert(uuidShaped(crypto.randomUUID()), "randomUUID did not answer a version 4 UUID");
+assert(crypto.randomUUID() !== crypto.randomUUID(), "two calls answered the same UUID");
+// The name this runtime shipped first keeps answering the same shape.
+assert(uuidShaped(crypto.uuid()), "the uuid spelling stopped answering a UUID");
+
+assert(crypto.timingSafeEqual("abc", "abc") === true, "equal inputs did not compare equal");
+assert(crypto.timingSafeEqual("abc", "abd") === false, "different inputs compared equal");
+assert(crypto.timingSafeEqual("", "") === true, "two empty inputs did not compare equal");
+
+// A length difference is a caller's mistake rather than a comparison result, and
+// the reference refuses it: `timingSafeEqual` there throws rather than answering
+// false, because false reads as "the bytes differ" and invites the caller on.
+const refusedDifferentLengths = (): string => {
+  try {
+    crypto.timingSafeEqual("abc", "ab");
+    return "no throw";
+  } catch (e) {
+    assert(e.name === "RangeError", e.name);
+    return String(e);
+  }
+};
+assert(
+  refusedDifferentLengths() ===
+    "RangeError: crypto.timingSafeEqual inputs must have the same byte length",
+  "inputs of different lengths were compared instead of refused"
+);
+
+println("crypto names ok");

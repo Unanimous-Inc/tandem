@@ -2896,7 +2896,11 @@ static const MethodName crypto_methods[] = {
     {"pbkdf2", M_CRYPTO_PBKDF2}, {"randomBytes", M_CRYPTO_RANDOM_BYTES},
     {"randomHex", M_CRYPTO_RANDOM_HEX}, {"randomInt", M_CRYPTO_RANDOM_INT},
     {"uuid", M_CRYPTO_UUID}, {"aesEncrypt", M_CRYPTO_AES_ENCRYPT},
-    {"aesDecrypt", M_CRYPTO_AES_DECRYPT}, {"equal", M_CRYPTO_EQUAL}, {NULL, 0},
+    {"aesDecrypt", M_CRYPTO_AES_DECRYPT}, {"equal", M_CRYPTO_EQUAL},
+    {"randomUUID", M_CRYPTO2_RANDOM_UUID}, {"pbkdf2Sync", M_CRYPTO2_PBKDF2_SYNC},
+    {"hkdfSync", M_CRYPTO2_HKDF_SYNC}, {"timingSafeEqual", M_CRYPTO2_TIMING_SAFE_EQUAL},
+    {"getHashes", M_CRYPTO2_GET_HASHES}, {"getFips", M_CRYPTO2_GET_FIPS},
+    {"setFips", M_CRYPTO2_SET_FIPS}, {NULL, 0},
 };
 
 static const MethodName tui_methods[] = {

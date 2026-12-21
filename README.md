@@ -1080,6 +1080,13 @@ crypto.randomBytes(16)   // number[]; also randomHex(n), randomInt(min, max), uu
 crypto.aesEncrypt(key, iv, plaintext, aad?)        // base64 of ciphertext + tag
 crypto.aesDecrypt(key, iv, data, aad?)             // plaintext; fails if tampered
 crypto.equal(a, b)      // constant-time comparison
+crypto.pbkdf2Sync(password, salt, iterations, keyLength, digest)  // hex, digest last
+crypto.hkdfSync(digest, ikm, salt, info, keyLength)               // hex (RFC 5869)
+crypto.timingSafeEqual(a, b)  // `equal` under the reference's name; refuses lengths that differ
+crypto.randomUUID()      // v4 UUID; `uuid()` is the same bytes
+crypto.getHashes()       // the digest names the calls above take
+crypto.getFips()         // 0: this build has no validated module
+crypto.setFips(on)       // records the request; the crypto does not change
 ```
 
 The hashes, HMAC, PBKDF2 and AES-256-GCM are implemented in the runtime

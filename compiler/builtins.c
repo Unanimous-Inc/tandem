@@ -598,6 +598,17 @@ static const MethodInfo CRYPTO_METHODS[] = {
     {"aesEncrypt", M_CRYPTO_AES_ENCRYPT, FAM_HOST, ret_string, false},
     {"aesDecrypt", M_CRYPTO_AES_DECRYPT, FAM_HOST, ret_string, false},
     {"equal", M_CRYPTO_EQUAL, FAM_HOST, ret_boolean, false},
+    // The reference's spelling of what this tree already answers, and the four
+    // names it answers nothing for: a digest name is a string in both, and the
+    // derived key is the hex string every other digest here answers rather than
+    // a buffer.
+    {"randomUUID", M_CRYPTO2_RANDOM_UUID, FAM_HOST, ret_string, false},
+    {"pbkdf2Sync", M_CRYPTO2_PBKDF2_SYNC, FAM_HOST, ret_string, false},
+    {"hkdfSync", M_CRYPTO2_HKDF_SYNC, FAM_HOST, ret_string, false},
+    {"timingSafeEqual", M_CRYPTO2_TIMING_SAFE_EQUAL, FAM_HOST, ret_boolean, false},
+    {"getHashes", M_CRYPTO2_GET_HASHES, FAM_HOST, ret_string_array, false},
+    {"getFips", M_CRYPTO2_GET_FIPS, FAM_HOST, ret_number, false},
+    {"setFips", M_CRYPTO2_SET_FIPS, FAM_HOST, ret_undefined, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -1260,6 +1271,16 @@ static const MethodArity METHOD_ARITIES[] = {
     {M_MEM_WRITE_STRING, 3, INT_MAX, "?ns"},
     {M_MEM_READ_STRING, 3, INT_MAX, "?nn"},
     {M_CRYPTO_PBKDF2, 5, INT_MAX, "sssnn"},
+    // The reference puts the digest last and the derived-key length before it,
+    // so a call written in its order is refused here rather than reading the
+    // digest as a length in the runtime.
+    {M_CRYPTO2_PBKDF2_SYNC, 5, 5, "ssnns"},
+    {M_CRYPTO2_HKDF_SYNC, 5, 5, "ssssn"},
+    {M_CRYPTO2_TIMING_SAFE_EQUAL, 2, 2, "ss"},
+    {M_CRYPTO2_SET_FIPS, 1, 1, "b"},
+    {M_CRYPTO2_RANDOM_UUID, 0, 0, NULL},
+    {M_CRYPTO2_GET_HASHES, 0, 0, NULL},
+    {M_CRYPTO2_GET_FIPS, 0, 0, NULL},
     {M_UNICODE_TRUNCATE, 2, INT_MAX, "sn"},
 
     {M_MATH_MAX, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},

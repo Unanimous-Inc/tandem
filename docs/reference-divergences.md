@@ -229,6 +229,24 @@ shortest string that reads back as the same double -- for 10^21 in base 36 that 
 a shorter-looking form, so the two cases above keep the base ten form
 (`1e+21`) until this runtime can do the shortest-round-trip search itself.
 
+## A derived key is a hex string
+
+The host `crypto` surface answers a **hex string** where the reference answers a
+`Buffer`: `crypto.pbkdf2Sync("password", "salt", 1000, 32, "sha256")` and
+`crypto.hkdfSync("sha256", ikm, salt, info, 42)` produce the reference's own bytes,
+written as hex, the way every digest in this runtime already answers
+(`tests/cases/1720-crypto-answers-the-reference-names.tdm` compares them against
+the hex the reference produces for the same inputs). There is no `Buffer` here,
+and a byte string that is hex end to end is the shape the rest of this surface
+already uses.
+
+The names the reference has that this surface does not answer are the ones that
+need a **second object** rather than a value: `createHash`, `createHmac`,
+`createCipheriv`, `createSign`, `generateKeyPair`, the key and `DiffieHellman`
+classes, `scrypt`, and the prime search. Those are streams and key objects, not
+members, so they are absent rather than faked; `getHashes()` answers the digest
+names the calls above accept, not the reference's full list.
+
 ## Already decided elsewhere
 
 These are divergences that already have a home, listed so this note is not read
