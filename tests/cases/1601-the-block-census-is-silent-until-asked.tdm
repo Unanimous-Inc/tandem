@@ -1,11 +1,4 @@
-//! env: ROOT=$ROOT
 //! stdout: ^block-census ok$
-//! timeout: 180
-// The budget is not the program's: this case walks the compiler. It writes a
-// source file and spawns `tandem build` inside itself, then runs the binary
-// twice, so its wall clock is a compile on a loaded shard -- at the default 60 s
-// watchdog it timed out on main (exit 124) while the same tree passed on its own
-// pull request. The assertions are unchanged; only the limit is declared.
 // The block census answers "which constructor is this row's mass" by counting
 // blocks per creating site. It is compiled out of every build that does not ask
 // for it -- `-DTANDEM_BLOCK_CENSUS` on the runtime -- because a runtime flag was
@@ -13,34 +6,42 @@
 // perturbs what it measures is worse than no counter.
 //
 // So the contract this case holds is the one every build must keep: a program
-// run without the flag prints no census anywhere, on stdout or stderr, whatever
+// built without the flag prints no census anywhere, on stdout or stderr, whatever
 // it allocates. The enabled arm is a separate build and is measured in the pull
 // request that added this, not asserted here.
+//
+// The subject is this program's own binary. The runner builds every case without
+// the flag, so this one is already the build under test; re-executing it through
+// `os.argv0` under an inner-mode variable keeps the compiler out of the case's
+// own watchdog. It was in it before: the case wrote a source file and spawned
+// `tandem build` inside itself, so its wall clock was a compile on a loaded
+// shard, and it timed out on main at the 60 s limit (exit 124) while the same
+// tree passed on its pull request. The budget was raised to 180 s for a program
+// whose own work is one fifty-element loop, which is a case in the wrong place:
+// the instrument was the compiler, not the census. Nothing is compiled between
+// the two runs below, so the case measures the census and needs no directive.
+const inner = os.getenv("CENSUS_INNER") === "1";
+const parts: string[] = [];
+for (let i = 0; i < 50; i++) { parts.push("n" + i); }
+const o: any = { a: 1, b: 2 };
+const allocated = "allocated " + parts.length + " " + (o.a + o.b) + "\n";
 
-const dir = os.tmpdir();
-const src = dir + "/tandem-census-" + os.getpid() + ".tdm";
-const bin = src + ".bin";
-fs.writeFileSync(
-  src,
-  "const parts: string[] = [];\n" +
-    "for (let i = 0; i < 50; i++) { parts.push(\"n\" + i); }\n" +
-    "const o: any = { a: 1, b: 2 };\n" +
-    "println(\"allocated \" + parts.length + \" \" + (o.a + o.b));\n"
-);
+if (inner) {
+  print(allocated);
+} else {
+  const self = os.argv0;
+  assert(self.length > 0, "no argv0 to re-execute");
 
-const tandem = os.getenv("ROOT") + "/bin/tandem";
-const built = os.spawnSync(tandem, ["build", src, "-o", bin]);
-assert(built.status === 0, "build failed: " + built.stderr);
+  const run = os.spawnSync(self, [], { env: { CENSUS_INNER: "1" } });
+  assert(run.status === 0, "run failed: " + run.stderr);
+  assert(run.stdout === allocated);
+  assert(!run.stderr.includes("block census"), "the census spoke in a default build");
+  assert(!run.stdout.includes("block census"), "the census spoke on stdout");
 
-const run = os.spawnSync(bin, []);
-assert(run.status === 0, "run failed: " + run.stderr);
-assert(run.stdout === "allocated 50 3\n");
-assert(!run.stderr.includes("block census"), "the census spoke in a default build");
-assert(!run.stdout.includes("block census"), "the census spoke on stdout");
+  // The variable alone must not turn it on in a build that did not compile it in.
+  const asked = os.spawnSync(self, [], { env: { CENSUS_INNER: "1", TANDEM_BLOCK_CENSUS: "1" } });
+  assert(asked.status === 0, "run with the variable failed: " + asked.stderr);
+  assert(!asked.stderr.includes("block census"), "an environment variable turned on a compiled-out census");
 
-// The variable alone must not turn it on in a build that did not compile it in.
-const asked = os.spawnSync(bin, [], { env: { TANDEM_BLOCK_CENSUS: "1" } });
-assert(asked.status === 0, "run with the variable failed: " + asked.stderr);
-assert(!asked.stderr.includes("block census"), "an environment variable turned on a compiled-out census");
-
-println("block-census ok");
+  println("block-census ok");
+}
