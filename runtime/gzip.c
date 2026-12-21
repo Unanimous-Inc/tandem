@@ -256,23 +256,51 @@ static bool inflate_raw(Bits *b, Out *o) {
 }
 
 // ---- CRC32 ---------------------------------------------------------------
+//
+// One table per polynomial, built on first use. `crc32_of` is the gzip
+// container's own check; the two exported functions are what `zlib.crc32` and
+// `zlib.crc32c` answer, and they take the value a previous call answered so a
+// caller can checksum a stream it reads in pieces -- zero starts a fresh one,
+// which is what zlib's own `crc32(crc, buf)` means by it.
 
 static uint32_t crc_table[256];
 static bool crc_ready = false;
 
-static uint32_t crc32_of(const unsigned char *data, size_t len) {
+static void crc_table_build(uint32_t *table, uint32_t poly) {
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t c = i;
+        for (int k = 0; k < 8; k++) c = (c & 1) ? poly ^ (c >> 1) : c >> 1;
+        table[i] = c;
+    }
+}
+
+uint32_t tandem_crc32_run(uint32_t seed, const unsigned char *data, size_t len) {
     if (!crc_ready) {
-        for (uint32_t i = 0; i < 256; i++) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            crc_table[i] = c;
-        }
+        crc_table_build(crc_table, 0xEDB88320u);
         crc_ready = true;
     }
-    uint32_t crc = 0xFFFFFFFFu;
+    uint32_t crc = seed ^ 0xFFFFFFFFu;
     for (size_t i = 0; i < len; i++)
         crc = crc_table[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
     return crc ^ 0xFFFFFFFFu;
+}
+
+// CRC-32C (Castagnoli), the polynomial `crc32c` names: 0x1EDC6F41 reversed.
+uint32_t tandem_crc32c_run(uint32_t seed, const unsigned char *data, size_t len) {
+    static uint32_t table[256];
+    static bool ready = false;
+    if (!ready) {
+        crc_table_build(table, 0x82F63B78u);
+        ready = true;
+    }
+    uint32_t crc = seed ^ 0xFFFFFFFFu;
+    for (size_t i = 0; i < len; i++)
+        crc = table[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
+    return crc ^ 0xFFFFFFFFu;
+}
+
+static uint32_t crc32_of(const unsigned char *data, size_t len) {
+    return tandem_crc32_run(0, data, len);
 }
 
 // ---- gzip container ------------------------------------------------------

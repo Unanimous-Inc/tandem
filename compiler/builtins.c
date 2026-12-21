@@ -554,6 +554,17 @@ static const MethodInfo ZLIB_METHODS[] = {
     {"inflate", M_ZLIB_INFLATE, FAM_HOST, ret_string, false},
     {"deflateRaw", M_ZLIB_DEFLATE_RAW, FAM_HOST, ret_string, false},
     {"inflateRaw", M_ZLIB_INFLATE_RAW, FAM_HOST, ret_string, false},
+    // The reference's spellings of the four above, plus the two gzip calls and
+    // the two checksums. `deflateSync(text)` and `deflate(text)` are one code
+    // path, which is the claim the case makes.
+    {"deflateSync", M_ZLIB2_DEFLATE_SYNC, FAM_HOST, ret_string, false},
+    {"inflateSync", M_ZLIB2_INFLATE_SYNC, FAM_HOST, ret_string, false},
+    {"deflateRawSync", M_ZLIB2_DEFLATE_RAW_SYNC, FAM_HOST, ret_string, false},
+    {"inflateRawSync", M_ZLIB2_INFLATE_RAW_SYNC, FAM_HOST, ret_string, false},
+    {"gzipSync", M_ZLIB2_GZIP_SYNC, FAM_HOST, ret_string, false},
+    {"gunzipSync", M_ZLIB2_GUNZIP_SYNC, FAM_HOST, ret_string, false},
+    {"crc32", M_ZLIB2_CRC32, FAM_HOST, ret_number, false},
+    {"crc32c", M_ZLIB2_CRC32C, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -1281,6 +1292,14 @@ static const MethodArity METHOD_ARITIES[] = {
     {M_CRYPTO2_RANDOM_UUID, 0, 0, NULL},
     {M_CRYPTO2_GET_HASHES, 0, 0, NULL},
     {M_CRYPTO2_GET_FIPS, 0, 0, NULL},
+    {M_ZLIB2_DEFLATE_SYNC, 1, 2, "sn"},
+    {M_ZLIB2_INFLATE_SYNC, 1, 1, "s"},
+    {M_ZLIB2_DEFLATE_RAW_SYNC, 1, 2, "sn"},
+    {M_ZLIB2_INFLATE_RAW_SYNC, 1, 1, "s"},
+    {M_ZLIB2_GZIP_SYNC, 1, 1, "s"},
+    {M_ZLIB2_GUNZIP_SYNC, 1, 1, "s"},
+    {M_ZLIB2_CRC32, 1, 2, "sn"},
+    {M_ZLIB2_CRC32C, 1, 2, "sn"},
     {M_UNICODE_TRUNCATE, 2, INT_MAX, "sn"},
 
     {M_MATH_MAX, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},

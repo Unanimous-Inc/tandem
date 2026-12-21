@@ -2871,6 +2871,11 @@ static const MethodName stream_methods[] = {
 static const MethodName zlib_methods[] = {
     {"deflate", M_ZLIB_DEFLATE}, {"inflate", M_ZLIB_INFLATE},
     {"deflateRaw", M_ZLIB_DEFLATE_RAW}, {"inflateRaw", M_ZLIB_INFLATE_RAW},
+    {"deflateSync", M_ZLIB2_DEFLATE_SYNC}, {"inflateSync", M_ZLIB2_INFLATE_SYNC},
+    {"deflateRawSync", M_ZLIB2_DEFLATE_RAW_SYNC},
+    {"inflateRawSync", M_ZLIB2_INFLATE_RAW_SYNC},
+    {"gzipSync", M_ZLIB2_GZIP_SYNC}, {"gunzipSync", M_ZLIB2_GUNZIP_SYNC},
+    {"crc32", M_ZLIB2_CRC32}, {"crc32c", M_ZLIB2_CRC32C},
     {NULL, 0},
 };
 

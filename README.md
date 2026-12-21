@@ -1073,6 +1073,9 @@ base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
 gzip.compress(text)      // gzip bytes; gzip.decompress reverses it
 zlib.deflate(text, level?)    // RFC 1950 bytes; zlib.inflate reverses it
 zlib.deflateRaw(text, level?)  // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
+zlib.deflateSync / inflateSync / deflateRawSync / inflateRawSync  // the reference's names, same bytes
+zlib.gzipSync(text)      // the same container gzip.compress writes; gunzipSync reverses it
+zlib.crc32(data, value?) // the standard CRC-32; crc32c is Castagnoli; `value` carries a running sum
 crypto.sha256("abc")     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data)                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength)   // hex

@@ -5864,7 +5864,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
 
         // gzip
-        case M_GZIP_COMPRESS: {
+        case M_GZIP_COMPRESS:
+        case M_ZLIB2_GZIP_SYNC: {
             Str *s = str_arg(a0);
             unsigned char *out = NULL;
             size_t n = 0;
@@ -5874,7 +5875,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             free(out);
             return r;
         }
-        case M_GZIP_DECOMPRESS: {
+        case M_GZIP_DECOMPRESS:
+        case M_ZLIB2_GUNZIP_SYNC: {
             Str *s = str_arg(a0);
             unsigned char *out = NULL;
             size_t n = 0;
@@ -5887,9 +5889,14 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
         // zlib: raw DEFLATE and the zlib container around the same encoder.
         case M_ZLIB_DEFLATE:
-        case M_ZLIB_DEFLATE_RAW: {
-            bool wrap = id == M_ZLIB_DEFLATE;
-            const char *name = wrap ? "zlib.deflate" : "zlib.deflateRaw";
+        case M_ZLIB_DEFLATE_RAW:
+        case M_ZLIB2_DEFLATE_SYNC:
+        case M_ZLIB2_DEFLATE_RAW_SYNC: {
+            bool wrap = id == M_ZLIB_DEFLATE || id == M_ZLIB2_DEFLATE_SYNC;
+            const char *name = id == M_ZLIB2_DEFLATE_SYNC     ? "zlib.deflateSync"
+                               : id == M_ZLIB2_DEFLATE_RAW_SYNC ? "zlib.deflateRawSync"
+                               : wrap                           ? "zlib.deflate"
+                                                                : "zlib.deflateRaw";
             Str *s = str_arg(a0);
             int level = zlib_level(a1, name);
             unsigned char *out = NULL;
@@ -5909,10 +5916,33 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             free(out);
             return r;
         }
+        // The reference's two checksums, over a running value the caller can
+        // carry: zero starts a fresh one and a value a previous call answered
+        // continues it, so a stream read in pieces checksums the same as the
+        // whole buffer.
+        case M_ZLIB2_CRC32:
+        case M_ZLIB2_CRC32C: {
+            Str *s = str_arg(a0);
+            double seed = argc >= 2 && a1 != V_UNDEF
+                              ? tandem_to_number(a1, "zlib.crc32 value", 0, 0)
+                              : 0.0;
+            uint32_t crc =
+                id == M_ZLIB2_CRC32
+                    ? tandem_crc32_run((uint32_t)seed, (const unsigned char *)s->data, s->len)
+                    : tandem_crc32c_run((uint32_t)seed, (const unsigned char *)s->data,
+                                        s->len);
+            return from_double((double)crc);
+        }
+
         case M_ZLIB_INFLATE:
-        case M_ZLIB_INFLATE_RAW: {
-            bool wrap = id == M_ZLIB_INFLATE;
-            const char *name = wrap ? "zlib.inflate" : "zlib.inflateRaw";
+        case M_ZLIB_INFLATE_RAW:
+        case M_ZLIB2_INFLATE_SYNC:
+        case M_ZLIB2_INFLATE_RAW_SYNC: {
+            bool wrap = id == M_ZLIB_INFLATE || id == M_ZLIB2_INFLATE_SYNC;
+            const char *name = id == M_ZLIB2_INFLATE_SYNC     ? "zlib.inflateSync"
+                               : id == M_ZLIB2_INFLATE_RAW_SYNC ? "zlib.inflateRawSync"
+                               : wrap                           ? "zlib.inflate"
+                                                                : "zlib.inflateRaw";
             Str *s = str_arg(a0);
             unsigned char *out = NULL;
             size_t n = 0;
