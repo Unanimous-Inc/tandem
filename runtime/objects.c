@@ -212,6 +212,7 @@ Value tandem_inst_new(Value cls) {
         tandem_panic_value("Type error: expected a class but got ", cls, "", 0, 0);
     Class *c = as_class(cls);
     size_t size = sizeof(Inst) + sizeof(Value) * (size_t)c->nfields;
+    tandem_census_add(SITE_INST, size);
     Inst *inst = (Inst *)tandem_alloc(size);
     inst->h.tag = T_INST;
     inst->h.size = (uint32_t)size;
@@ -687,6 +688,8 @@ Value tandem_inst_tostring_method(Value v) {
 // arena, so the storage is allocated, never freed.
 
 Value tandem_objmap_new(void) {
+    stat_objmaps++;
+    tandem_census_add(SITE_OBJMAP, sizeof(ObjMap));
     ObjMap *o = (ObjMap *)tandem_alloc(sizeof(ObjMap));
     o->h.tag = T_OBJMAP;
     o->h.size = sizeof(ObjMap);
@@ -744,6 +747,7 @@ static void objmap_index_reserve(ObjMap *o, uint32_t want) {
     // Two thirds full at most, so a probe that misses reaches an empty slot.
     while ((uint64_t)want * 3 > (uint64_t)cap * 2) cap *= 2;
     if (cap == o->slot_cap) return;
+    tandem_census_add(SITE_OBJMAP_ARRAY, sizeof(int32_t) * cap);
     o->slots = (int32_t *)tandem_alloc(sizeof(int32_t) * cap);
     memset(o->slots, 0xff, sizeof(int32_t) * cap);
     o->slot_cap = cap;
@@ -780,6 +784,8 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
     }
     if (o->len == o->cap) {
         uint32_t cap = o->cap ? o->cap * 2 : 4;
+        tandem_census_add(SITE_OBJMAP_ARRAY, sizeof(char *) * cap + sizeof(Value) * cap +
+                                              sizeof(uint64_t) * cap);
         char **keys = (char **)tandem_alloc(sizeof(char *) * cap);
         Value *vals = (Value *)tandem_alloc(sizeof(Value) * cap);
         uint64_t *tags = (uint64_t *)tandem_alloc(sizeof(uint64_t) * cap);
@@ -794,6 +800,7 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
         o->cap = cap;
     }
     size_t n = strlen(key) + 1;
+    tandem_census_add(SITE_MAP, n);
     char *copy = (char *)tandem_alloc(n);
     memcpy(copy, key, n);
     objmap_index_reserve(o, o->len + 1);
