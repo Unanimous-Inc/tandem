@@ -1,0 +1,126 @@
+// The interaction layer: which node has focus, where a key goes, and the loop
+// that reads one, draws, and waits for the next.
+//
+// A screen is a `Renderer` with a tree in it; an `App` adds the ring of focus
+// stops and the routing. Tab and shift-tab always move the ring, because a
+// caller that never mentions them still expects them to work; every other key
+// goes to the focused node first, and what no node used goes to the app's own
+// handler. A resize re-lays the same tree out at the new size — the layout
+// engine is a pure function of the tree and the cells it is given.
+
+import * as flex from "./layout.tdm";
+import * as ui from "./renderer.tdm";
+
+// A constructor cannot name an import's member (`ui.createRenderer` there is
+// "undefined variable"), so the one place the screen is built goes through this.
+fn makeScreen(width: number, height: number): ui.Renderer {
+  return ui.createRenderer(width, height);
+}
+
+export class App {
+  screen: ui.Renderer;
+  stops: ui.Renderable[] = [];
+  focusedIndex: number = -1;
+  running: boolean = true;
+  onKey: fn | null = null;
+
+  constructor(width: number, height: number) {
+    this.screen = makeScreen(width, height);
+  }
+
+  // Put a node in the tree. Focus stops are mounted the same way; `stop` only
+  // says the ring visits it.
+  mount(child: ui.Renderable): void {
+    this.screen.root.add(child);
+  }
+
+  // Register a focus stop and answer it, so a caller can mount and register in
+  // one line. The first stop registered takes the focus.
+  stop(widget: ui.Renderable): ui.Renderable {
+    widget.focusable = true;
+    this.stops.push(widget);
+    if (this.focusedIndex < 0) this.focus(0);
+    return widget;
+  }
+
+  focus(index: number): void {
+    if (this.stops.length === 0) {
+      this.focusedIndex = -1;
+      return;
+    }
+    let at = index;
+    if (at < 0) at = this.stops.length - 1;
+    if (at >= this.stops.length) at = 0;
+    this.focusedIndex = at;
+    for (let k = 0; k < this.stops.length; k++) this.stops[k].focused = k === at;
+  }
+
+  focusNext(): void {
+    this.focus(this.focusedIndex + 1);
+  }
+
+  focusPrev(): void {
+    this.focus(this.focusedIndex - 1);
+  }
+
+  focused(): ui.Renderable | null {
+    if (this.focusedIndex < 0 || this.focusedIndex >= this.stops.length) return null;
+    return this.stops[this.focusedIndex];
+  }
+
+  // Tab moves the ring. Everything else is the focused node's first, the app's
+  // own handler second, and nobody's third.
+  handleKey(key: any): boolean {
+    if (key.name === "tab") {
+      if (key.shift === true) this.focusPrev();
+      else this.focusNext();
+      return true;
+    }
+    const node = this.focused();
+    if (node !== null) {
+      if (node.handleKey(key)) return true;
+    }
+    const handler = this.onKey;
+    if (handler !== null) {
+      handler(key);
+      return true;
+    }
+    return false;
+  }
+
+  draw(): string {
+    return this.screen.render();
+  }
+
+  resize(width: number, height: number): void {
+    this.screen.resize(width, height);
+  }
+
+  // One pass of the loop: take a key if one is waiting, then draw. Answers the
+  // frame, which is "" when nothing changed.
+  step(): string {
+    const key = tui.key(0);
+    if (key !== null) this.handleKey(key);
+    return this.draw();
+  }
+
+  // The loop itself: one key, one frame, until quit(). A key that changes
+  // nothing still draws, and the renderer answers "" for it.
+  run(): void {
+    this.draw();
+    while (this.running) {
+      const key = tui.key();
+      if (key === null) continue;
+      this.handleKey(key);
+      this.draw();
+    }
+  }
+
+  quit(): void {
+    this.running = false;
+  }
+}
+
+export fn createApp(width: number, height: number): App {
+  return new App(width, height);
+}
