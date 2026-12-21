@@ -3298,7 +3298,40 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
         emit(f, "%s = and i1 %s, %s", guard, ok1, numeric);
     }
     char *fast = label(f, "ccafast");
-    cond_br(f, guard, fast, slow);
+    // A string that is not ASCII, at an index that is a number inside it, is a
+    // code-point read: `tandem_str_cp_at` answers it, and it is a call to one
+    // small function rather than to the runtime's method switch. The guard
+    // proves the receiver is a string and the index is a number in range; every
+    // other index -- negative, fractional, NaN, past the end -- still leaves for
+    // the method call, which is the enforcer of the rule.
+    // An index the emitter already holds as a double needs no number test: it
+    // is a number by construction, so the same arm serves it with the range
+    // test alone.
+    bool idx_is_number = numeric != NULL || av.rep == REP_DOUBLE;
+    char *widerecv = label(f, "ccawide");
+    char *widedo = NULL;
+    char *outwide = NULL;
+    cond_br(f, guard, fast, idx_is_number ? widerecv : slow);
+    if (idx_is_number) {
+        label_line(f, widerecv);
+        widedo = label(f, "ccawidedo");
+        if (numeric) {
+            char *wide_ok = tmp(f);
+            emit(f, "%s = and i1 %s, %s", wide_ok, in_str, numeric);
+            cond_br(f, wide_ok, widedo, slow);
+        } else {
+            cond_br(f, in_str, widedo, slow);
+        }
+        label_line(f, widedo);
+        declare(g, "tandem_str_cp_at", "double (i64, double)");
+        emit_call_here(f, e->line, e->col);
+        char *wcp = tmp(f);
+        emit(f, "%s = call double @tandem_str_cp_at(i64 %s, double %s)", wcp, recv,
+             idx);
+        outwide = tmp(f);
+        emit(f, "%s = bitcast double %s to i64", outwide, wcp);
+        br(f, done);
+    }
 
     label_line(f, fast);
     char *i = tmp(f);
@@ -3330,8 +3363,13 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
 
     label_line(f, done);
     char *out = tmp(f);
-    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", out, outfast, fast,
-         outslow, slow);
+    if (widedo) {
+        emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ], [ %s, %%%s ]", out,
+             outfast, fast, outwide, widedo, outslow, slow);
+    } else {
+        emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", out, outfast, fast,
+             outslow, slow);
+    }
     Val v = {out, REP_I64};
     return v;
 }

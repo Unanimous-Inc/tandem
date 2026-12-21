@@ -1530,9 +1530,42 @@ double tandem_str_cp_length_at(Value v, int line, int col) {
 }
 
 // The code point at a code-point index, or NAN when out of range.
+//
+// A walk that asks for the index after the one the header remembers -- which is
+// every pass of `for (let i = 0; i < s.length; i++) s.charCodeAt(i)` -- decodes
+// one sequence and steps the header to the next one. The general path below
+// would decode that sequence twice: once inside cp_to_byte, to find where the
+// character starts, and again here, to read it. On a non-ASCII string that
+// double decode is most of what a per-character loop costs.
 double tandem_str_cp_at(Value v, double index) {
     Str *s = as_str(v);
     if (index < 0) return NAN;
+    // The sequential arm is refused unless the index really is the next integer
+    // after the remembered one: a fraction, a NaN, a double too large to be an
+    // index and a lookup that went backwards all take the walk, and the answer
+    // is the walk's. The byte bound is the cheap form of "inside this string":
+    // a code-point index is never at or past the byte length.
+    if (!(s->cap & STR_ASCII) && index >= 1 && index < (double)s->len &&
+        index == (double)(size_t)index) {
+        uint64_t cached = atomic_load_explicit(&s->seek, memory_order_relaxed);
+        if (cached) {
+            size_t cached_cp = (size_t)(cached >> 32);
+            size_t cached_byte = (size_t)(cached & 0xFFFFFFFFu);
+            if (cached_cp + 1 == (size_t)index && cached_byte < s->len) {
+                // The header holds where the previous code point starts, so the
+                // one asked for starts after its bytes end.
+                size_t off = cached_byte + utf8_len_at(s->data, s->len, cached_byte);
+                if (off < s->len) {
+                    size_t n;
+                    uint32_t cp = utf8_decode_at(s->data, s->len, off, &n);
+                    atomic_store_explicit(&s->seek,
+                                          ((uint64_t)cached_cp + 1) << 32 | (uint64_t)off,
+                                          memory_order_relaxed);
+                    return (double)cp;
+                }
+            }
+        }
+    }
     size_t i = cp_to_byte(s, index);
     if (i >= s->len) return NAN;
     size_t n;
