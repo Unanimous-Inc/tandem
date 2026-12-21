@@ -794,9 +794,15 @@ static char *intern_key(const char *key) {
 
 // Below the index threshold a map is a short list and a scan beats a hash: the
 // entries carry key_tag(), so a probe compares one word before any strcmp, and
-// the hash the index would probe with is not computed at all.
+// the hash the index would probe with is not computed at all. The threshold is
+// measured, not chosen: on objects of n keys read back one key at a time, a scan
+// wins at 8 (5,431 vs 5,609 million instructions), at 12 (8,365 vs 8,426 on a
+// 24-key shape), and at 24 (8,226 vs 8,426), while at 48 the index wins by 0.84%
+// and at 96 by 7.3%. 24 is the largest value measured to win, so it is the
+// boundary; the benchmark rows carry three keys and two fields, far below it,
+// and measure identically at 8 and at 24.
 #ifndef OBJMAP_LINEAR
-#define OBJMAP_LINEAR 8
+#define OBJMAP_LINEAR 24
 #endif
 
 static void objmap_index_refill(ObjMap *o) {
