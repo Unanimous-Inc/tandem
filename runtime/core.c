@@ -3008,6 +3008,8 @@ static const MethodName http_methods[] = {
     {"request", M_HTTP_REQUEST}, {"get", M_HTTP_GET}, {"post", M_HTTP_POST},
     {"listen", M_HTTP_LISTEN}, {"serve", M_HTTP_SERVE},
     {"serveOnce", M_HTTP_SERVE_ONCE}, {"urlEncode", M_HTTP_URL_ENCODE},
+    {"isValidHeaderName", M_HTTP3_IS_VALID_HEADER_NAME},
+    {"isValidHeaderValue", M_HTTP3_IS_VALID_HEADER_VALUE},
     {"urlDecode", M_HTTP_URL_DECODE}, {"put", M_HTTP_PUT},
     {"patch", M_HTTP_PATCH}, {"delete", M_HTTP_DELETE}, {"head", M_HTTP_HEAD},
     {"statusText", M_HTTP_STATUS_TEXT},

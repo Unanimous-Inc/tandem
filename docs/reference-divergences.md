@@ -309,6 +309,30 @@ need:
 - `fileURLToPathBuffer` — a `Buffer`. The path form answers a string, and there
   is no `Buffer` here.
 
+## A header's validity is one question with two spellings
+
+`http.isValidHeaderName(name)` and `http.isValidHeaderValue(value)` answer a
+boolean where this tree's `validateHeaderName` and `validateHeaderValue` raise.
+The two spellings now run the **same character test** — the predicate answers it,
+the validator raises its sentence when the answer is no — so a program cannot be
+told a header is fine and then have it refused at send time, or the reverse.
+`tests/cases/1780-the-header-validity-questions-answer.tdm` asserts that
+agreement input by input rather than asserting the two tables separately.
+
+Two shapes the reference has and this does not answer:
+
+- `isValidHeaderValue(value, options)` — the second argument names a **relaxed**
+  validation mode. This runtime has one mode, so the call takes one argument and
+  a second is a compile error rather than a mode read and ignored.
+- `isValidHeaderName(1)` — the reference throws `ERR_INVALID_ARG_TYPE` for a name
+  that is not a string; here the argument is typed, so it is a compile error.
+
+The rest of the reference's `http` module stays absent, and each needs a class
+this tree does not have: `Agent`, `ClientRequest`, `IncomingMessage`,
+`OutgoingMessage`, `Server`, `ServerResponse`, `createServer` and the
+`WebSocket`/`CloseEvent`/`MessageEvent` trio. `websocketMask`/`websocketUnmask`
+are byte functions over a `Buffer`, and there is no `Buffer` here.
+
 ## Already decided elsewhere
 
 These are divergences that already have a home, listed so this note is not read

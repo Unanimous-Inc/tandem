@@ -1,0 +1,68 @@
+//! stdout: ^header validity ok$
+// `http.isValidHeaderName` and `http.isValidHeaderValue` are the reference's own
+// validity questions: they answer a boolean where this tree's `validateHeaderName`
+// and `validateHeaderValue` raise. Both spellings now ask the same question -- one
+// character test behind both -- so the last section here is the control that keeps
+// them the same answer: every input the predicate calls invalid is one the
+// validator refuses.
+//
+// Expected values are node's. The name is a non-empty run of RFC 7230 token
+// characters; a value is field-content, which is HTAB, visible ASCII and opaque
+// bytes above 0x7f, and no other control character.
+
+// ---- names ----
+assert(http.isValidHeaderName("content-type") === true);
+assert(http.isValidHeaderName("Content-Type") === true);
+assert(http.isValidHeaderName("x-forwarded-for") === true);
+assert(http.isValidHeaderName("a!#$%&'*+-.^_`|~9") === true);
+
+assert(http.isValidHeaderName("") === false, "an empty name is not a token");
+assert(http.isValidHeaderName("x y") === false, "a space ends a token");
+assert(http.isValidHeaderName("bad name") === false);
+assert(http.isValidHeaderName("a:b") === false, "the colon is the separator, not a token character");
+assert(http.isValidHeaderName("ü-name") === false, "a token is ASCII");
+assert(http.isValidHeaderName("x\ty") === false, "a tab is not a token character");
+
+// ---- values ----
+assert(http.isValidHeaderValue("text/plain") === true);
+assert(http.isValidHeaderValue("") === true, "an empty value is a value");
+assert(http.isValidHeaderValue("\ttabbed") === true, "HTAB is field-content");
+assert(http.isValidHeaderValue("ü") === true, "opaque bytes above 0x7f are field-content");
+assert(http.isValidHeaderValue(42) === true, "a number is a value the reference accepts");
+
+assert(http.isValidHeaderValue("a\nb") === false, "a line feed would split the header");
+assert(http.isValidHeaderValue("a\rb") === false, "a carriage return likewise");
+
+// ---- the control: the two spellings are one question ----
+// A predicate that answered false where the validator accepted would be a
+// program told to reject a header this runtime would happily send; the reverse
+// would be a header refused at send time that the program had blessed.
+let refused = 0;
+for (const name of ["content-type", "a!#$%&'*+-.^_`|~9", "", "x y", "a:b", "ü-name"]) {
+  const answers = http.isValidHeaderName(name);
+  let threw = false;
+  try {
+    http.validateHeaderName(name);
+  } catch (e) {
+    threw = true;
+  }
+  assert(answers !== threw, "the two spellings disagree about the name [" + name + "]");
+  if (threw) refused++;
+}
+assert(refused === 4, "four of the six names are refused, got " + String(refused));
+
+let valueRefused = 0;
+for (const value of ["text/plain", "", "\ttabbed", "ü", 42, "a\nb", "a\rb"]) {
+  const answers = http.isValidHeaderValue(value);
+  let threw = false;
+  try {
+    http.validateHeaderValue("x-test", value);
+  } catch (e) {
+    threw = true;
+  }
+  assert(answers !== threw, "the two spellings disagree about a value");
+  if (threw) valueRefused++;
+}
+assert(valueRefused === 2, "two of the seven values are refused, got " + String(valueRefused));
+
+println("header validity ok");

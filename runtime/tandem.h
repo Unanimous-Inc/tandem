@@ -956,6 +956,7 @@ static inline bool method_is_host(int id) {
            id == M_OBJ_GETOWNNAMES || id == M_OBJ_IS ||
            id == M_OBJ_GROUPBY || id == M_OBJ_GETOWNDESCRIPTOR ||
            (id >= M_URL2_MIN && id <= M_URL2_MAX) ||
+           (id >= M_HTTP3_MIN && id <= M_HTTP3_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
            id == M_FS_RMDIR_ASYNC ||
            (id >= M_MATH_ASIN && id <= M_MATH_EXT_LAST);
