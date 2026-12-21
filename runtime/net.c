@@ -1246,12 +1246,17 @@ Value tandem_dns_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             else if (!strcmp(want->data, "ipv4first")) dns_order = 1;
             else if (!strcmp(want->data, "ipv6first")) dns_order = 2;
             else {
+                // A value the call cannot use is thrown rather than panicked, so a
+                // program that reads its order from a configuration file can catch
+                // it and keep the default -- the way `crypto.pbkdf2` reports a bad
+                // parameter, and unlike a broken type, which ends the program.
                 char buf[200];
                 snprintf(buf, sizeof buf,
-                         "Type error: dns.setDefaultResultOrder expects 'verbatim', "
+                         "Range error: dns.setDefaultResultOrder expects 'verbatim', "
                          "'ipv4first' or 'ipv6first' but got '%s'",
                          want->data);
-                tandem_panic(buf, 0, 0);
+                tandem_throw(tandem_error_new(buf));
+                return V_UNDEF;
             }
             return V_UNDEF;
         }
@@ -1272,15 +1277,21 @@ Value tandem_dns_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                 struct sockaddr_in6 *a = (struct sockaddr_in6 *)&ss;
                 a->sin6_family = AF_INET6;
                 a->sin6_port = htons((unsigned short)portd);
-                if (inet_pton(AF_INET6, addr->data, &a->sin6_addr) != 1)
-                    net_panic("dns.lookupService", "the address is not an IP address");
+                if (inet_pton(AF_INET6, addr->data, &a->sin6_addr) != 1) {
+                    tandem_throw(tandem_error_new(
+                        "Range error: dns.lookupService: the address is not an IP address"));
+                    return V_UNDEF;
+                }
                 sslen = sizeof *a;
             } else {
                 struct sockaddr_in *a = (struct sockaddr_in *)&ss;
                 a->sin_family = AF_INET;
                 a->sin_port = htons((unsigned short)portd);
-                if (inet_pton(AF_INET, addr->data, &a->sin_addr) != 1)
-                    net_panic("dns.lookupService", "the address is not an IP address");
+                if (inet_pton(AF_INET, addr->data, &a->sin_addr) != 1) {
+                    tandem_throw(tandem_error_new(
+                        "Range error: dns.lookupService: the address is not an IP address"));
+                    return V_UNDEF;
+                }
                 sslen = sizeof *a;
             }
             host[0] = '\0';
