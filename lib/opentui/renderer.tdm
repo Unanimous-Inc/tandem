@@ -278,6 +278,9 @@ export interface Options {
   frame?: number;
   label?: string;
   labelFg?: number;
+  // A markdown document draws its code fences with token attributes unless it
+  // is told not to; the flag changes no cell, only the SGR over it.
+  highlight?: boolean;
   columns?: string[];
   headerFg?: number;
   headerAttrs?: string;

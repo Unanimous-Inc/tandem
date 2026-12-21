@@ -27,6 +27,9 @@ export class Block {
   level: number = 0;
   marker: string = "";
   text: string = "";
+  // The tag on a fence decides which tokens a code block knows, and nothing
+  // else about the block: a fence is laid out the same with or without it.
+  language: string = "";
 }
 
 fn blockOf(kind: string, level: number, marker: string, text: string): Block {
@@ -35,6 +38,12 @@ fn blockOf(kind: string, level: number, marker: string, text: string): Block {
   block.level = level;
   block.marker = marker;
   block.text = text;
+  return block;
+}
+
+fn codeBlockOf(text: string, language: string): Block {
+  const block = blockOf("code", 0, "", text);
+  block.language = language;
   return block;
 }
 
@@ -142,9 +151,10 @@ export fn parseMarkdown(source: string): Block[] {
         blocks.push(blockOf("paragraph", 0, "", paragraph));
         paragraph = "";
       }
+      const language = trimmed(line.slice(3));
       i++;
       while (i < lines.length && !lines[i].startsWith("```")) {
-        blocks.push(blockOf("code", 0, "", lines[i]));
+        blocks.push(codeBlockOf(lines[i], language));
         i++;
       }
       // The closing fence, or the end of an unterminated block: a document that
@@ -322,6 +332,106 @@ export fn inlineChunks(text: string, attrs: string): ui.TextChunk[] {
   return out;
 }
 
+// ---- code fences ----
+
+// The words a fence knows, per family. A tag that is not one of these families
+// is not highlighted at all: a fence in an unknown language stays the text it
+// was written as, which is the honest answer rather than a guess.
+const C_WORDS = " fn let const var class return if else while for of in export import interface new this true false null undefined any string number boolean break continue switch case default kind is match throws async await ";
+const PY_WORDS = " def return if elif else for while import from class and or not in with as try except finally lambda True False None pass global break continue ";
+const SH_WORDS = " echo if then fi for do done while export local return function cd set source exit ";
+
+fn familyOf(language: string): string {
+  if (language === "tdm" || language === "js" || language === "ts" || language === "json") return "clike";
+  if (language === "py" || language === "python") return "py";
+  if (language === "sh" || language === "bash" || language === "shell") return "sh";
+  return "";
+}
+
+fn isKeyword(word: string, family: string): boolean {
+  if (family === "clike") return C_WORDS.indexOf(" " + word + " ") >= 0;
+  if (family === "py") return PY_WORDS.indexOf(" " + word + " ") >= 0;
+  if (family === "sh") return SH_WORDS.indexOf(" " + word + " ") >= 0;
+  return false;
+}
+
+fn wordChar(ch: string): boolean {
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch === "_";
+}
+
+fn digitChar(ch: string): boolean {
+  return ch >= "0" && ch <= "9";
+}
+
+// One line of code as styled runs: a comment dim, a string italic, a keyword
+// bold, a number underlined, everything else in the fence's own attributes.
+//
+// Every run is a slice of the line it came from, so the text is unchanged and a
+// highlighted fence occupies exactly the cells an unhighlighted one does. That
+// is the invariant the case checks, by rendering the same document both ways.
+export fn highlightChunks(text: string, language: string, attrs: string): ui.TextChunk[] {
+  const out: ui.TextChunk[] = [];
+  const family = familyOf(language);
+  if (family === "") {
+    pushRun(out, text, attrs);
+    return out;
+  }
+  let i = 0;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    const rest = text.slice(i);
+    if (ch === "#" && family !== "clike") {
+      pushRun(out, rest, withAttr(attrs, "d"));
+      break;
+    }
+    if (rest.startsWith("//") && family === "clike") {
+      pushRun(out, rest, withAttr(attrs, "d"));
+      break;
+    }
+    if (ch === "\"" || ch === "'" || ch === "`") {
+      let j = i + 1;
+      while (j < text.length) {
+        const inside = text.charAt(j);
+        if (inside === "\\") {
+          j = j + 2;
+          continue;
+        }
+        if (inside === ch) {
+          j++;
+          break;
+        }
+        j++;
+      }
+      pushRun(out, text.slice(i, j), withAttr(attrs, "i"));
+      i = j;
+      continue;
+    }
+    if (digitChar(ch) && (i === 0 || !wordChar(text.charAt(i - 1)))) {
+      let j = i;
+      while (j < text.length) {
+        const inside = text.charAt(j);
+        if (digitChar(inside) || inside === "_" || inside === ".") j++;
+        else break;
+      }
+      pushRun(out, text.slice(i, j), withAttr(attrs, "u"));
+      i = j;
+      continue;
+    }
+    if (wordChar(ch)) {
+      let j = i;
+      while (j < text.length && wordChar(text.charAt(j))) j++;
+      const word = text.slice(i, j);
+      if (isKeyword(word, family)) pushRun(out, word, withAttr(attrs, "b"));
+      else pushRun(out, word, attrs);
+      i = j;
+      continue;
+    }
+    pushRun(out, ch, attrs);
+    i++;
+  }
+  return out;
+}
+
 // ---- lines ----
 
 // A styled character on its way to a line: the parse produces chunks, and
@@ -429,7 +539,7 @@ fn pushWrapped(out: ui.StyledText[], chunks: ui.TextChunk[], width: number, firs
 
 // The document as lines of styled text at a width: what `MarkdownRenderable`
 // paints, and what a case can read without a terminal.
-export fn markdownLines(source: string, width: number): ui.StyledText[] {
+export fn markdownLines(source: string, width: number, highlight: boolean = true): ui.StyledText[] {
   const out: ui.StyledText[] = [];
   const limit = Math.max(1, width);
   for (const block of parseMarkdown(source)) {
@@ -450,10 +560,13 @@ export fn markdownLines(source: string, width: number): ui.StyledText[] {
       continue;
     }
     if (block.kind === "code") {
-      // Code is verbatim: no wrapping, no inline parsing, a dim gutter.
+      // Code is verbatim: no wrapping and no inline parsing, a dim gutter, and
+      // — when the block says how — one attribute per token. The runs are
+      // slices of the line, so the row is the same cells either way.
       const line: Glyph[] = [];
       for (const glyph of spaces(2, "d")) line.push(glyph);
-      for (let i = 0; i < block.text.length; i++) line.push(new Glyph(block.text.charAt(i), -1, -1, ""));
+      const tag = highlight ? block.language : "";
+      for (const glyph of glyphsOf(highlightChunks(block.text, tag, ""))) line.push(glyph);
       out.push(styledOf(line));
       continue;
     }
@@ -488,9 +601,9 @@ export fn markdownLines(source: string, width: number): ui.StyledText[] {
   return out;
 }
 
-export fn renderMarkdown(source: string, width: number): string {
+export fn renderMarkdown(source: string, width: number, highlight: boolean = true): string {
   let out = "";
-  for (const line of markdownLines(source, width)) {
+  for (const line of markdownLines(source, width, highlight)) {
     out += line.plain() + "\n";
   }
   if (out.length > 0) out = out.slice(0, out.length - 1);
@@ -504,13 +617,15 @@ export fn renderMarkdown(source: string, width: number): string {
 // markdown, the same field a `TextRenderable` takes its text in.
 export class MarkdownRenderable extends ui.Renderable {
   source: string = "";
+  highlight: boolean = true;
 
   constructor(options: ui.Options = {}) {
     super(options);
     this.source = options.content === undefined ? "" : options.content;
+    this.highlight = options.highlight === undefined ? true : options.highlight;
     const self = this;
     this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
-      const lines = markdownLines(self.source, maxWidth);
+      const lines = markdownLines(self.source, maxWidth, self.highlight);
       let widest = 0;
       for (const line of lines) {
         const width = line.plain().length;
@@ -526,7 +641,7 @@ export class MarkdownRenderable extends ui.Renderable {
   }
 
   plain(): string {
-    return renderMarkdown(this.source, Math.max(1, this.layout.cw));
+    return renderMarkdown(this.source, Math.max(1, this.layout.cw), this.highlight);
   }
 
   paint(canvas: ui.Canvas): void {
@@ -534,7 +649,7 @@ export class MarkdownRenderable extends ui.Renderable {
     if (this.bg >= 0) {
       canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
     }
-    const lines = markdownLines(this.source, this.layout.cw);
+    const lines = markdownLines(this.source, this.layout.cw, this.highlight);
     const rows = Math.min(lines.length, this.layout.ch);
     for (let i = 0; i < rows; i++) {
       let x = this.layout.cx;
