@@ -93,6 +93,30 @@ export class TextareaRenderable extends ui.Renderable {
     return out;
   }
 
+  // A click places the cursor on the cell it landed on: the visual line under
+  // the pointer first, then the column inside that line, clamped to the line's
+  // own end. Clamping to the line is what makes a click past the end of a
+  // wrapped row land on that row's last character instead of on a character
+  // that is drawn somewhere else.
+  handleMouse(event: any): boolean {
+    if (event.pressed !== true || event.button !== 0) return false;
+    const width = Math.max(1, this.layout.cw);
+    const column = event.x - 1 - this.layout.cx;
+    if (column < 0) return false;
+    const row = event.y - 1 - this.layout.cy + this.offset;
+    const all = this.lines(width);
+    if (all.length === 0) return false;
+    let line = row;
+    if (line < 0) line = 0;
+    if (line > all.length - 1) line = all.length - 1;
+    const span = all[line];
+    let index = span[0] + column;
+    if (index > span[1]) index = span[1];
+    if (index < span[0]) index = span[0];
+    this.cursor = index;
+    return true;
+  }
+
   cursorLine(width: number): number {
     const all = this.lines(width);
     for (let i = 0; i < all.length; i++) {
