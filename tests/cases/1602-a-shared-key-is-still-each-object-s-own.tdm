@@ -1,0 +1,42 @@
+//! stdout: ^keys ok$
+// Every map used to own a copy of each key, so a document of n objects with m
+// members allocated n*m key blocks -- 360,001 of them in one json-parse row,
+// where 120,000 objects carry the same three keys 360,000 times. One table of
+// interned keys now hands the same key to every object that asks for it.
+//
+// What this case holds is that the sharing is unobservable. Two objects that
+// arrive with the same key are still two objects, writing through a key in one
+// does not reach the other, deleting one leaves the other alone, and a table
+// that has filled up stops sharing rather than losing a key: the fallback is the
+// per-map copy every map had before.
+const a: any = JSON.parse('{"k":1,"j":2}');
+const b: any = JSON.parse('{"k":3,"j":4}');
+assert(a !== b, "two parsed objects are two objects");
+a.k = 10;
+delete a.j;
+assert(b.k === 3, "writing through one object's key reached another: " + b.k);
+assert(b.j === 4, "deleting a key in one object deleted it in another: " + b.j);
+assert(Object.keys(a).join(",") === "k", "the deleted key stayed in its own object");
+
+// The same key reached a third object by a different road, and one of them is a
+// plain literal rather than a parsed one: the table is shared by both.
+const c: any = { k: 7, j: 8 };
+c["j"] = 9;
+assert(b.j === 4, "a literal's write reached a parsed object's key");
+assert(JSON.stringify(b) === '{"k":3,"j":4}', "a parsed object changed: " + JSON.stringify(b));
+
+// 2,000 distinct keys is more than the table holds, so the keys past its end are
+// copied per map exactly as before. Every one of them still has to come back.
+const parts: string[] = [];
+for (let i = 0; i < 2000; i++) {
+  parts.push('"k' + i + '":' + i);
+}
+const wide: any = JSON.parse("{" + parts.join(",") + "}");
+let sum = 0;
+for (let i = 0; i < 2000; i++) {
+  sum += wide["k" + i];
+}
+assert(sum === 1999000, "an object wider than the table lost a key: sum " + sum);
+assert(Object.keys(wide).length === 2000, "key count changed: " + Object.keys(wide).length);
+
+print("keys ok");

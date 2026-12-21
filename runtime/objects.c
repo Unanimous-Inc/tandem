@@ -745,6 +745,53 @@ static uint64_t objmap_hash(const char *key) {
     return h;
 }
 
+// One copy of each key, shared by every map that takes it. A document of n
+// objects with three members each answers the same three keys 3n times, and
+// before this each one was a fresh block: 360,001 of them in the json-parse row.
+// The copies live outside the collector on purpose. A block in the arena is
+// swept once nothing marks it, and a shared key has to outlive whichever map the
+// collector frees first, so an interned key is malloc'd and owned by this table
+// for the life of the process. The table is bounded and never cleared, which is
+// also the bound on that memory: at most INTERN_SLOTS keys are ever interned.
+//
+// A slot is only ever filled, never replaced or evicted, so a key that a map
+// holds can never be handed back to the allocator or reused for another key --
+// that is the one way sharing could become observable, and the table cannot do
+// it. When it reaches INTERN_LIMIT it stops taking new keys and the caller takes
+// its own copy, which is the per-map allocation this had before; keys already in
+// the table keep being found, so the limit costs a short probe rather than the
+// whole win.
+#define INTERN_SLOTS 1024
+// Three quarters full at most: a miss then walks a short cluster instead of the
+// whole table, which is what makes "stop interning" cheap rather than a cliff.
+#define INTERN_LIMIT (INTERN_SLOTS * 3 / 4)
+static char *intern_keys[INTERN_SLOTS];
+static uint64_t intern_hashes[INTERN_SLOTS];
+static uint32_t intern_used;
+
+static char *intern_key(const char *key) {
+    uint64_t h = objmap_hash(key);
+    uint32_t mask = INTERN_SLOTS - 1;
+    uint32_t at = (uint32_t)h & mask;
+    for (uint32_t probes = 0; probes < INTERN_SLOTS; probes++) {
+        char *slot = intern_keys[at];
+        if (!slot) {
+            if (intern_used == INTERN_LIMIT) return NULL;
+            size_t n = strlen(key) + 1;
+            char *owned = (char *)malloc(n);
+            if (!owned) return NULL;
+            memcpy(owned, key, n);
+            intern_keys[at] = owned;
+            intern_hashes[at] = h;
+            intern_used++;
+            return owned;
+        }
+        if (intern_hashes[at] == h && strcmp(slot, key) == 0) return slot;
+        at = (at + 1) & mask;
+    }
+    return NULL;
+}
+
 static void objmap_index_refill(ObjMap *o) {
     if (!o->slots) return;
     memset(o->slots, 0xff, sizeof(int32_t) * o->slot_cap);
@@ -813,10 +860,13 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
         o->tags = tags;
         o->cap = cap;
     }
-    size_t n = strlen(key) + 1;
-    tandem_census_add(SITE_MAP, n);
-    char *copy = (char *)tandem_alloc(n);
-    memcpy(copy, key, n);
+    char *copy = intern_key(key);
+    if (!copy) {
+        size_t n = strlen(key) + 1;
+        tandem_census_add(SITE_MAP, n);
+        copy = (char *)tandem_alloc(n);
+        memcpy(copy, key, n);
+    }
     objmap_index_reserve(o, o->len + 1);
     uint32_t mask = o->slot_cap - 1;
     uint32_t slot = (uint32_t)objmap_hash(key) & mask;
