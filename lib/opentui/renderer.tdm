@@ -97,6 +97,73 @@ export fn clustersOf(text: string): string[] {
   return out;
 }
 
+// A word is a maximal run of word characters: a letter, a digit or an
+// underscore, ASCII or not. Every other character is a separator -- whitespace
+// and the ASCII punctuation marks alike -- and a run of separators is never a
+// place the caret stops. So `new_world` is one word, `a.b(c)` is three, and a
+// run of CJK glyphs is one, because a glyph is a letter and not punctuation.
+//
+// The rule lives here, beside the clusters it is defined in terms of, because
+// two widgets move their caret by it: a text field and a text area that walked
+// words differently would be a difference nobody could see in either frame.
+fn isWordCluster(cluster: string): boolean {
+  const code = cluster.charCodeAt(0);
+  if (code >= 0x30 && code <= 0x39) return true;
+  if (code >= 0x41 && code <= 0x5A) return true;
+  if (code >= 0x61 && code <= 0x7A) return true;
+  if (code === 0x5F) return true;
+  return code >= 0x80;
+}
+
+// The first index of every cluster and one past the last, so a caret can be
+// answered as a cluster boundary rather than a code point count.
+fn clusterBounds(text: string): number[][] {
+  const bounds: number[][] = [];
+  let upto = 0;
+  for (const cluster of clustersOf(text)) {
+    bounds.push([upto, upto + cluster.length]);
+    upto += cluster.length;
+  }
+  return bounds;
+}
+
+// The index one word to the left of `index`: back over the separators in front
+// of the caret, then over the word they were in front of, answering where that
+// word starts. At the start of the value there is nowhere to go and the answer
+// is where the caret already is.
+export fn wordBefore(text: string, index: number): number {
+  if (index <= 0) return 0;
+  const bounds = clusterBounds(text);
+  let at = -1;
+  for (let i = 0; i < bounds.length; i++) {
+    if (bounds[i][0] < index) at = i;
+  }
+  while (at >= 0 && !isWordCluster(text.slice(bounds[at][0], bounds[at][1]))) at--;
+  if (at < 0) return 0;
+  while (at > 0 && isWordCluster(text.slice(bounds[at - 1][0], bounds[at - 1][1]))) at--;
+  return bounds[at][0];
+}
+
+// The index one word to the right: past the separators after the caret, then
+// past the word beyond them, answering one past its last character. At the end
+// of the value the caret stays where it is.
+export fn wordAfter(text: string, index: number): number {
+  if (index >= text.length) return text.length;
+  const bounds = clusterBounds(text);
+  let at = -1;
+  for (let i = 0; i < bounds.length; i++) {
+    if (bounds[i][1] > index) {
+      at = i;
+      break;
+    }
+  }
+  if (at < 0) return text.length;
+  while (at < bounds.length && !isWordCluster(text.slice(bounds[at][0], bounds[at][1]))) at++;
+  if (at >= bounds.length) return text.length;
+  while (at + 1 < bounds.length && isWordCluster(text.slice(bounds[at + 1][0], bounds[at + 1][1]))) at++;
+  return bounds[at][1];
+}
+
 fn cellsOf(chunks: TextChunk[]): TextCell[] {
   const cells: TextCell[] = [];
   for (const chunk of chunks) {

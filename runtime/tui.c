@@ -551,6 +551,34 @@ static size_t tui_parse(const char *buf, size_t n, TuiKey *k) {
                 k->raw_len = used;
                 return used;
             }
+            // CSI <p1> ; <p2> <final>: the second parameter is the modifier,
+            // one past a bitfield (1 shift, 2 alt, 4 ctrl), so ctrl-left is
+            // `CSI 1 ; 5 D`. Dropping the parameters read that as a plain left.
+            int params[4] = {0, 0, 0, 0};
+            int count = 0;
+            int cur = 0;
+            for (size_t j = 2; j < i; j++) {
+                if (p[j] >= '0' && p[j] <= '9') {
+                    cur = cur * 10 + (p[j] - '0');
+                } else if (p[j] == ';' || p[j] == ':') {
+                    if (count < 4) params[count] = cur;
+                    count++;
+                    cur = 0;
+                } else {
+                    count = 4;  // not a parameter list; leave the modifiers alone
+                    break;
+                }
+            }
+            if (count < 4) {
+                params[count] = cur;
+                count++;
+            }
+            if (count >= 2 && params[1] > 1) {
+                int mod = params[1] - 1;
+                k->shift = (mod & 1) != 0;
+                k->meta = (mod & 2) != 0;
+                k->ctrl = (mod & 4) != 0;
+            }
             if (final == 'Z') {
                 k->name = "tab";
                 k->shift = true;
@@ -562,10 +590,9 @@ static size_t tui_parse(const char *buf, size_t n, TuiKey *k) {
             } else if (final == 'F') {
                 k->name = "end";
             } else if (final == '~') {
-                int num = 0;
-                for (size_t j = 2; j < i; j++) {
-                    if (p[j] >= '0' && p[j] <= '9') num = num * 10 + (p[j] - '0');
-                }
+                // The first parameter names the key; `CSI 3 ; 5 ~` is ctrl-delete
+                // and the `5` is a modifier, not a digit of the name.
+                int num = params[0];
                 switch (num) {
                     case 1: case 7: k->name = "home"; break;
                     case 2: k->name = "insert"; break;
