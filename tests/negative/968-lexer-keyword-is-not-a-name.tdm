@@ -1,0 +1,9 @@
+//! expect: Expected a variable name but found 'if'
+//! names: Expected a variable name but found 'if'
+//! line: 9
+//
+// A keyword is never a name anywhere. A name may *contain* a keyword -- `ifx`,
+// `forall`, `trueish` are ordinary names -- but the boundary is one-way, and the
+// parser says which word it found.
+//
+let if = 1;

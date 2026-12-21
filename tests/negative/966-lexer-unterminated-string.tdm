@@ -1,0 +1,9 @@
+//! expect: Unterminated string
+//! names: Unterminated string
+//! line: 9
+//
+// A quote that never closes is refused, and so is a backslash at end of input.
+// What is *not* refused is a literal newline inside the quotes: this lexer ends
+// a string at its quote rather than at a line (case 1504 pins that).
+//
+let label = "open;

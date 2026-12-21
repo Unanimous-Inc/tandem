@@ -1,0 +1,9 @@
+//! expect: A numeric separator must sit between two digits
+//! names: A numeric separator must sit between two digits
+//! line: 9
+//
+// A `_` inside a number must have a digit on each side: `1_`, `1__0` and
+// `0x_1` are all refused, and the diagnostic points at the separator rather
+// than at the number.
+//
+let count = 1_;

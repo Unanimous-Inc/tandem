@@ -1,0 +1,9 @@
+//! expect: Expected ';' after let declaration but found 'e'
+//! names: Expected ';' after let declaration but found 'e'
+//! line: 9
+//
+// An exponent continues the number only when a digit follows the `e`, so `1e`
+// is a number `1` and a name `e` rather than a broken double. The reference
+// refuses the source outright.
+//
+let scale = 1e;

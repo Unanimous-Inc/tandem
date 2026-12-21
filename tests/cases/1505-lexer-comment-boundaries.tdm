@@ -1,0 +1,37 @@
+// Comments and whitespace: where a comment ends.
+//
+// The rule is in docs/lexer-boundaries.md; the refusal that goes with it (a
+// stray `*/` starts a regular expression literal, not a comment error) is
+// tests/negative/967.
+
+// ---- a line comment runs to the newline ----
+let a = 1; // this is a comment, and a = 1
+assert(a === 1);
+
+// ---- a block comment does not nest ----
+// Under nesting this next block would swallow the declaration below it and the
+// case would fail to compile. It ends at the first close instead, which is the
+// reference rule and C's.
+/* outer /* inner */
+let b = 2;
+assert(b === 2);
+
+/* one /* two */ let c = 3; /*
+*/
+assert(c === 3);
+
+// ---- block comments may span lines and carry anything except a close ----
+// Not a nesting comment, so the text inside is bytes: an opener is text, and
+// the first close is the end -- which is why a comment cannot contain one.
+/*
+   let notCode = "never lexed"; /* an opener in here is just bytes
+*/
+assert(true);
+
+// ---- the six whitespace bytes separate tokens ----
+let	d = 4;
+assert(d === 4);
+
+println("comment-boundaries ok");
+// This file ends with a line comment and no newline: a comment at end of input
+// is complete, which is the boundary this last line pins.

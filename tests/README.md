@@ -49,7 +49,7 @@ Blocks in use:
 | 1730-1739 | `tests/cases`, the host `zlib` surface's reference names: the four `*Sync` spellings of the calls the tree already had, `gzipSync`/`gunzipSync` over the same container, and `crc32`/`crc32c` against the published check values (claimed for case 1723, cases 1723-1724 used) |
 | 1720-1729 | `tests/cases`, the host `crypto` surface's reference names: `pbkdf2Sync`, `hkdfSync`, `timingSafeEqual`, `randomUUID`, `getHashes`, `getFips`/`setFips`, each against the reference's own bytes (claimed for case 1720, cases 1720-1722 used) |
 | 1710-1719 | `tests/cases`, the same protocol's checker: a class the checker can name and that declares no `iterate` is refused before it builds, while a union arm and an unnameable value keep the run-time sentence, and a subclass that inherits `iterate` is not refused (claimed for case 1710, cases 1710-1713 used) |
-| 1500-1509 | `tests/cases`, the string replace family's function arm: `String#replace` in 1500 and `String#replaceAll` in 1501 (claimed for case 1500, cases 1500-1501 used) |
+| 1500-1509 | `tests/cases`, the string replace family's function arm: `String#replace` in 1500 and `String#replaceAll` in 1501; then the lexer's token boundaries -- names and keywords in 1502, numbers in 1503, strings in 1504 and comments in 1505, with the rules written in `docs/lexer-boundaries.md` (claimed for case 1500, cases 1500-1505 used) |
 | 1450-1479 | `tests/cases`, the AES-256-GCM audit: NIST CAVP known answers in 1450, a CAVP failure vector in 1452 and a key of the wrong length in 1453; then the `tui` surface — a diffed frame in 1454 and 1455, key records in 1456 and a refused attribute in 1457 (claimed for case 1450, cases 1450-1457 used) |
 | 1490-1499 | `tests/cases`, the OpenTUI rewrite: the flex layout engine's hand-computed rectangles, then the renderer and each widget (claimed for case 1490, cases 1490-1499 used) |
 | 1510-1599 | `tests/cases`, the OpenTUI rewrite, allocated by the Captain: the text area and every widget and interaction case that follows it (claimed for case 1510) |
@@ -61,6 +61,7 @@ Blocks in use:
 | 1200-1219 | `tests/cases`, the host surface: net (second block, taken when 1100-1119 filled) |
 | 1220-1229 | `tests/cases`, string building and allocation |
 | 900-919 | `tests/negative` |
+| 961-979 | `tests/negative`, the lexer's boundary refusals: a number and a name that do not fuse in 961, a trailing dot in 962, a fraction without a leading digit in 963, an exponent without digits in 964, a base prefix without digits in 965, an unterminated string in 966, a stray comment close in 967, a keyword used as a name in 968 and a separator outside the digits in 969 (cases 961-969 used) |
 | 920-947 | `tests/differential` |
 | 958-998 | `tests/differential`, the built-in coverage against node and python |
 | 1010-1049 | `tests/differential`, host builtins |

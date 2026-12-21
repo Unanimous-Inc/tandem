@@ -1,0 +1,5 @@
+//! stdout: 31
+//
+// The same program written correctly, so over-rejection fails here.
+let mask = 0x1F;
+println(mask);

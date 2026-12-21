@@ -1,0 +1,9 @@
+//! expect: Unexpected '\.'
+//! names: Unexpected '.'
+//! line: 9
+//
+// A fraction needs a digit before the dot: the lexer starts a number only at a
+// digit, so a leading `.` reaches the parser as punctuation with nothing to
+// attach to.
+//
+let half = .5;

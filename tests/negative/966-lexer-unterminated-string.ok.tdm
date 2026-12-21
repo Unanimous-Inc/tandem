@@ -1,0 +1,5 @@
+//! stdout: open
+//
+// The same program written correctly, so over-rejection fails here.
+let label = "open";
+println(label);

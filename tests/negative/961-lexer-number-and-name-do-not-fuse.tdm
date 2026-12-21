@@ -1,0 +1,10 @@
+//! expect: Expected ';' after let declaration but found 'px'
+//! names: Expected ';' after let declaration but found 'px'
+//! line: 10
+//
+// The lexer ends the number at the first byte that cannot continue it, so
+// `2px` is a number `2` and a name `px` and the refusal belongs to the
+// parser. The reference refuses the same source at the lexer
+// (Invalid or unexpected token): same door, different room.
+//
+let width = 2px;

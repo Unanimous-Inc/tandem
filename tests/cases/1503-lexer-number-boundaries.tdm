@@ -1,0 +1,49 @@
+// Numbers: where a numeric literal ends.
+//
+// Three of these differ from the mainstream reference and they all follow from
+// one decision -- the dot after a run of digits belongs to member access, not to
+// the number (docs/lexer-boundaries.md). The refusals that go with this case are
+// tests/negative/961-965 and 969.
+
+// ---- separators sit between digits, and only there ----
+assert(1_000 === 1000);
+assert(1_0.5 === 10.5);
+assert(1_000e3 === 1000000);
+assert(1_000_000 === 1000000);
+
+// ---- the three base prefixes ----
+assert(0x1F === 31);
+assert(0X1f === 31);
+assert(0o17 === 15);
+assert(0b1010 === 10);
+
+// ---- exponents, with and without a sign ----
+assert(1e3 === 1000);
+assert(1E3 === 1000);
+assert(1.5e-2 === 0.015);
+assert(2.5E+2 === 250);
+
+// ---- the dot boundary ----
+// A float has digits on both sides of the dot, so a member read on an integer
+// literal is one dot and no more. The reference is the exact inverse: it reads
+// `1.toString()` as a broken fraction and wants `1..toString()`.
+assert((1.0).toString() === "1");
+assert(1.toString() === "1");
+assert((255).toString(16) === "ff");
+
+// Only one dot: `1..toString()` is refused here (tests/negative) because the
+// second dot asks for a property name.
+assert(1e0.toString() === "1");
+
+// ---- a number and a name never fuse ----
+// `2px` is refused by the parser, not the lexer (negative 961), so the pair can
+// be written with the operator that was meant:
+let px = 7;
+assert(2 * px === 14);
+assert(1 + 2 === 3);
+
+// ---- the value a literal carries is the same however it was written ----
+assert(0x1F === 31 && 31 === 3.1e1);
+assert(1_000 === 0x3E8);
+
+println("number-boundaries ok");
