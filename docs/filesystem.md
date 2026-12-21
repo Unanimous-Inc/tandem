@@ -326,3 +326,20 @@ Not implemented: Node's `FSWatcher`/`Dir`/`FileHandle` objects, streams
 expansion in `glob`, and `openAsBlob`. `fs.watchFile` is the polling watcher
 above; Node's `{ persistent, interval }` options object is not taken -- the
 interval is the third argument.
+
+## The path namespace
+
+`path.basename(p)`, `path.dirname(p)`, `path.extname(p)` and
+`path.normalize(p)` answer the string parts of a path, `path.isAbsolute(p)` is a
+boolean, and `path.sep` / `path.delimiter` are the two constants (`"/"` and
+`":"` here). `path.join(...)` and `path.resolve(...)` are above.
+
+## The POSIX-shaped calls
+
+| Call | Returns | Notes |
+|---|---|---|
+| `fs.lseekSync(fd, offset, whence?)` | `number` | New offset; `whence` is `0`/`1`/`2` (`"set"`, `"cur"`, `"end"` accepted). |
+| `fs.readvSync(fd, buffers)` | `number` | Bytes read, scattered into the given byte arrays. |
+| `fs.writevSync(fd, buffers)` | `number` | Bytes written from the given byte arrays. |
+| `fs.statfsSync(path)` | object | `{ type, bsize, blocks, bfree, bavail, files, ffree, ... }`. |
+| `fs.globSync(pattern, options?)` | `string[]` | Matches without brace expansion; see the glob section above. |

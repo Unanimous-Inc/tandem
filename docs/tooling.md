@@ -319,3 +319,40 @@ the executable's path and `process.argv` is `argv` with that path in front, as
 [`process.argv`'s own contract](process.md) says. Nothing is inspected or
 rewritten on the way: a program's `-g` is the program's, not the compiler's, so
 `tandem run app.tdm -g` forwards `-g` and does not turn on debug info.
+
+## The host surface register — `tests/hostsurface.mjs`
+
+The host surface has four descriptions and nothing compared them:
+
+| where | what it says |
+| --- | --- |
+| `tests/hostids.txt` | every id, in declaration order, as a promise that no number moves |
+| `compiler/builtins.c` | which member name each id is, and which host object owns the table |
+| `runtime/builtins.c` | which dispatcher answers an id |
+| `README.md` and `docs/` | what a user is told exists |
+
+The register (`tests/tooling.sh surface`) reads all four and fails on any
+disagreement, printing both sides:
+
+- **a member the compiler has and no document names** — a method a user cannot
+  find;
+- **a name a document gives a call to and the compiler does not have** — a
+  method a user cannot call;
+- **a method whose parent family is not the family the router answers it with**,
+  or which no dispatcher answers at all — the fifth edit, from the surface side;
+- **the two hand-written range lists drifting from the router**
+  (`method_is_host` in `runtime/tandem.h` and `in_family_range` in
+  `tests/hostids.c`), which is the drift this register found on its first run:
+  neither knew `M_NET2`, `M_HTTP2` or `M_FS2`.
+
+An exception is a line in `tests/surface-exempt.txt` naming the method (or a
+whole family, `fs.*`) and a reason. A line without a reason fails, a line that
+stops describing anything fails, and a family-wide exemption never covers the
+"documented but absent" direction — a document claiming a method exists is
+always a specific claim. The register prints how many exemptions are in force, so
+the number is visible and can be shrunk.
+
+The register has its own controls in the same group: a copy of the tree is broken
+in four ways, once per direction, and each one has to be caught and named. A
+reader with no controls is a reader nobody knows the shape of — this register's
+first run is why `M_NET2` is in both lists today.

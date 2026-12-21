@@ -88,3 +88,7 @@ reference answers and what `url.parse` here answers, and the parsed object's
 `slashes` field (`true`, or `null` when the reference string had none) is what
 `url.format` reads to put the marker back. Without it `file:///x` came back from
 a parse-then-format as `file:/x`, which is a different reference.
+
+`url.encodeComponent(text)` and `url.decodeComponent(text)` are the same two
+escapes for a value rather than a whole URI: the component form escapes the
+reserved characters (so a value can sit inside a query), the URI form keeps them.
