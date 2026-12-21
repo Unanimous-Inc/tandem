@@ -1110,10 +1110,30 @@ static const PropInfo OS_PROPS[] = {
     {NULL, NULL},
 };
 
+// The terminal as a grid: a frame of cells, presented as the cells that changed,
+// and key events parsed into a named record. Positions are cells the caller
+// names; nothing here lays anything out.
+static const MethodInfo TUI_METHODS[] = {
+    {"start", M_TUI_START, FAM_HOST, ret_boolean, false},
+    {"stop", M_TUI_STOP, FAM_HOST, ret_undefined, false},
+    {"attached", M_TUI_ATTACHED, FAM_HOST, ret_boolean, false},
+    {"size", M_TUI_SIZE, FAM_HOST, ret_number_array, false},
+    {"resize", M_TUI_RESIZE, FAM_HOST, ret_undefined, false},
+    {"clear", M_TUI_CLEAR, FAM_HOST, ret_undefined, false},
+    {"text", M_TUI_TEXT, FAM_HOST, ret_undefined, false},
+    {"box", M_TUI_BOX, FAM_HOST, ret_undefined, false},
+    {"cursor", M_TUI_CURSOR, FAM_HOST, ret_undefined, false},
+    {"present", M_TUI_PRESENT, FAM_HOST, ret_string, false},
+    {"feed", M_TUI_FEED, FAM_HOST, ret_undefined, false},
+    {"key", M_TUI_KEY, FAM_HOST, ret_object, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const HostInfo HOSTS[] = {
     {"Math", HOST_MATH, MATH_METHODS, MATH_PROPS, false},
     {"JSON", HOST_JSON, JSON_METHODS, NULL, false},
     {"Promise", HOST_PROMISE, PROMISE_METHODS, NULL, false},
+    {"tui", HOST_TUI, TUI_METHODS, NULL, false},
     {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS, false},
     {"base64", HOST_BASE64, BASE64_METHODS, NULL, false},
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},

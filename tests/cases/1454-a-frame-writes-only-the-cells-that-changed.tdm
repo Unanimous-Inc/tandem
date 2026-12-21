@@ -1,0 +1,30 @@
+//! stdout: ^the second frame wrote nothing$
+
+// A frame is a diff, not a redraw: the bytes a program's frame costs are the
+// cells that moved. Without that, a loop that presents ten times a second sends
+// the whole screen ten times a second.
+tui.resize(12, 3);
+tui.clear();
+
+// The first frame has nothing to compare against, so it draws every cell.
+assert(tui.present().length > 12 * 3);
+
+// No terminal is attached here, so present() hands the bytes back instead of
+// writing them: the cursor position, the colours, the text, the reset.
+tui.text(1, 1, "hi", 2, 3);
+assert(tui.present() === "\x1b[?25l\x1b[2;2H\x1b[0;38;5;2;48;5;3mhi\x1b[0m");
+
+// Same cells, same colours: nothing moved, so nothing is sent.
+assert(tui.present() === "");
+
+// One cell changes: the frame carries that cell and no other. The "h" at the
+// start of the run did not move, so it is not in the frame.
+tui.text(1, 1, "ho", 2, 3);
+assert(tui.present() === "\x1b[?25l\x1b[2;3H\x1b[0;38;5;2;48;5;3mo\x1b[0m");
+
+// A run of changed cells in the middle of a row is one cursor move and the
+// text: the two cells either side of it are untouched and are not rewritten.
+tui.text(3, 0, "bb");
+assert(tui.present() === "\x1b[?25l\x1b[1;4Hbb\x1b[0m");
+
+println("the second frame wrote nothing");

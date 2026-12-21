@@ -1,0 +1,60 @@
+// A terminal UI in the runtime, with no library: a box, a list, a highlight and
+// a keypress that moves it. Run it in a terminal; press q to leave.
+//
+//   ./bin/tandem run demos/tui-palette.tdm
+
+const items = ["new file", "open", "save", "settings", "quit"];
+let selected = 0;
+let status = "ready";
+
+if (!tui.start()) {
+  println("this demo wants a terminal: it draws a frame and reads keys");
+  process.exit(1);
+}
+
+const width = 34;
+const height = items.length + 6;
+tui.resize(width, height);
+
+fn draw(): void {
+  tui.clear();
+  tui.box(0, 0, width, height, 4);
+  tui.text(2, 1, "tandem", 15, -1, "b");
+  tui.text(width - 9, 1, "tui", 8);
+
+  for (let i = 0; i < items.length; i++) {
+    const row = 3 + i;
+    if (i === selected) {
+      tui.text(1, row, " ".repeat(width - 2), 0, 4);
+      tui.text(2, row, "> " + items[i], 15, 4, "b");
+    } else {
+      tui.text(2, row, "  " + items[i], 7);
+    }
+  }
+
+  tui.text(2, height - 2, status, 8);
+  tui.present();
+}
+
+draw();
+
+for (;;) {
+  const key = tui.key();
+  if (key === null) continue;
+
+  if (key.name === "q" || key.name === "escape") break;
+  if (key.name === "down" || key.name === "j") {
+    selected = (selected + 1) % items.length;
+  } else if (key.name === "up" || key.name === "k") {
+    selected = (selected + items.length - 1) % items.length;
+  } else if (key.name === "return") {
+    status = "chose " + items[selected];
+  } else {
+    status = "key: " + key.name + (key.ctrl ? " (ctrl)" : "") + (key.meta ? " (alt)" : "");
+  }
+
+  draw();
+}
+
+tui.stop();
+println("left the menu from " + items[selected]);

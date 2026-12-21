@@ -88,6 +88,7 @@ enum {
     HOST_SQLITE = 46,
     HOST_ZLIB = 47,
     HOST_STREAM = 48,
+    HOST_TUI = 49,
 };
 
 // ---- methods -------------------------------------------------------------

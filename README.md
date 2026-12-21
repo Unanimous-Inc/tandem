@@ -974,7 +974,7 @@ const same = await import(name);                   // specifier from a value
 `parseInt(text, radix?)`, `structuredClone`, `encodeURI`, `encodeURIComponent`, `decodeURI`
 and `decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
-`gzip`, `zlib`, `stream`, `crypto`, `memory`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
+`gzip`, `zlib`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
 addresses ([`docs/dns.md`](docs/dns.md)), the `env` object and the `argv` array. `process` is the program seen from the inside: its arguments, its
 streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes (the key rule both
@@ -997,6 +997,10 @@ const m = new Map();          // get, set, has, delete, clear, keys, values,
 m.set("k", 1);                // entries, forEach, size; any value can be a key
 const s = new Set([1, 2, 2]);  // add, has, delete, clear, values, forEach, size
 terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
+tui.start()              // raw mode and the alternate screen; false without a tty
+tui.text(1, 1, "hi", 2)  // a cell grid: fg, bg, "bdiur" attributes
+tui.present()            // writes the cells that changed, returns those bytes
+tui.key()                // {name, ctrl, shift, meta, ...}: "up", "escape", "q"
 base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
 gzip.compress(text)      // gzip bytes; gzip.decompress reverses it
 zlib.deflate(text, level?)    // RFC 1950 bytes; zlib.inflate reverses it

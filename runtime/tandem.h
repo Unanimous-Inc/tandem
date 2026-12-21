@@ -54,8 +54,8 @@ typedef uint64_t Value;
 // numbers below are asserted against these macros and walked for duplicates by
 // tests/hostids.c.
 //
-// Taken: 16-30, 32-36, 39-43, 45, 47. Free: 19 (was Date, retired when Date
-// became a class), 31, 37, 38, 44, 46, 48-63. A new object takes a number from
+// Taken: 16-30, 32-36, 39-43, 45, 47-49. Free: 19 (was Date, retired when
+// Date became a class), 31, 37, 38, 44, 46, 50-63. A new object takes a number from
 // the free list and adds its row here in the same commit.
 #define TANDEM_HOST_TAG_LIST(X) \
     X(HOST_MATH, 16) \
@@ -85,7 +85,8 @@ typedef uint64_t Value;
     X(HOST_UNICODE, 45) \
     X(HOST_SQLITE, 46) \
     X(HOST_ZLIB, 47) \
-    X(HOST_STREAM, 48)
+    X(HOST_STREAM, 48) \
+    X(HOST_TUI, 49)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -118,6 +119,7 @@ typedef uint64_t Value;
 #define HOST_SQLITE   (TAG_IMM | 46ULL)
 #define HOST_ZLIB     (TAG_IMM | 47ULL)
 #define HOST_STREAM   (TAG_IMM | 48ULL)
+#define HOST_TUI      (TAG_IMM | 49ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -914,6 +916,7 @@ static inline bool method_is_host(int id) {
            (id >= M_LOG_MIN && id <= M_LOG_MAX) ||
            (id >= M_UNICODE_MIN && id <= M_UNICODE_MAX) ||
            (id >= M_SQLITE_MIN && id <= M_SQLITE_MAX) ||
+           (id >= M_TUI_MIN && id <= M_TUI_MAX) ||
            (id >= M_FS_JOB_MIN && id <= M_FS_JOB_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
            id == M_FS_RMDIR_ASYNC ||
@@ -1105,6 +1108,8 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5);
 Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5);
+Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Value a3,
+                        Value a4, Value a5);
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5);
 Value tandem_coro_method(uint32_t id, Value self, int argc, Value a0, Value a1,

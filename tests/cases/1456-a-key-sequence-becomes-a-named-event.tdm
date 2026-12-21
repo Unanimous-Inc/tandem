@@ -1,0 +1,57 @@
+//! stdout: ^keys are records$
+
+// Bytes arrive from a terminal and leave as records. A program compares
+// names -- "up", "return", "escape" -- rather than matching escape sequences,
+// which is the whole difference between reading a keyboard and parsing it.
+tui.resize(10, 2);
+
+// The arrows have two spellings depending on the terminal's mode.
+tui.feed("\x1b[A\x1bOB\x1b[C\x1bOD");
+assert(tui.key().name === "up");
+assert(tui.key().name === "down");
+assert(tui.key().name === "right");
+assert(tui.key().name === "left");
+
+// Editing and function keys.
+tui.feed("\x1b[3~\x1b[5~\x1b[15~\x1b[H\x1b[F\x1b[Z");
+assert(tui.key().name === "delete");
+assert(tui.key().name === "pageup");
+assert(tui.key().name === "f5");
+assert(tui.key().name === "home");
+assert(tui.key().name === "end");
+const shiftTab = tui.key();
+assert(shiftTab.name === "tab" && shiftTab.shift === true);
+
+// The keys with a name of their own, and the control letters.
+tui.feed("\r\t\x7f ");
+assert(tui.key().name === "return");
+assert(tui.key().name === "tab");
+assert(tui.key().name === "backspace");
+assert(tui.key().name === "space");
+
+tui.feed("\x03");
+const ctrlC = tui.key();
+assert(ctrlC.name === "c" && ctrlC.ctrl === true, "ctrl-c is not c with ctrl");
+assert(ctrlC.raw === "\x03");
+
+// A lone escape is the escape key: no byte ends that sequence, so the parser
+// decides on a grace period rather than waiting forever.
+tui.feed("\x1b");
+assert(tui.key().name === "escape");
+
+// Alt is escape followed by the key, which is how a terminal without the Kitty
+// protocol reports it.
+tui.feed("\x1ba");
+const altA = tui.key();
+assert(altA.name === "a" && altA.meta === true && altA.raw === "\x1ba");
+
+// Text is itself, in one cell or several bytes.
+tui.feed("q\u00e9");
+assert(tui.key().name === "q");
+assert(tui.key().name === "\u00e9");
+
+// Nothing left to read and no terminal attached: null, not a block.
+assert(tui.key() === null);
+assert(tui.key(0) === null);
+
+println("keys are records");

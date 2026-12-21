@@ -1,0 +1,96 @@
+# The terminal as a grid (`tui`)
+
+`tui` is the terminal UI host object. It owns raw mode, the alternate screen, a
+cell framebuffer and the parsing of key bytes into named events — the layer a
+terminal UI is built on, and the layer a TUI library's core is.
+
+| Call | Returns | Notes |
+|---|---|---|
+| `tui.start()` | `boolean` | Raw mode and the alternate screen. `true` when a terminal is attached, `false` when the program has no tty — the framebuffer still works then. |
+| `tui.stop()` | `undefined` | Restores the terminal. Also runs at exit, so a panic does not leave the caller's shell in raw mode. |
+| `tui.attached()` | `boolean` | Whether `start()` found a terminal. |
+| `tui.size()` | `number[]` | `[columns, rows]` of the frame. |
+| `tui.resize(cols, rows)` | `undefined` | Sizes the frame yourself: 1..1000 columns, 1..500 rows. What a program without a terminal uses, and what a program that owns part of the screen uses. |
+| `tui.clear()` | `undefined` | Every cell blank, default colours. |
+| `tui.text(x, y, text, fg?, bg?, attrs?)` | `undefined` | Writes `text` from cell `(x, y)`. |
+| `tui.box(x, y, w, h, fg?, bg?)` | `undefined` | A single-line border, `w` by `h` cells, corners included. |
+| `tui.cursor(x, y)` | `undefined` | Puts the cursor there on the next frame; a negative `x` or `y` hides it. |
+| `tui.present()` | `string` | Writes the cells that changed since the last frame and returns those bytes. |
+| `tui.feed(bytes)` | `undefined` | Pushes input bytes as if the terminal had sent them. |
+| `tui.key(timeoutMs?)` | `object` or `null` | The next key event, or `null` when the wait ran out. No timeout waits until a key arrives. |
+
+Colours are 256-colour indexes (`0`..`255`), or `-1` for the terminal's own
+default. Attributes are the letters `b` (bold), `d` (dim), `i` (italic), `u`
+(underline) and `r` (reverse), in any order: `tui.text(1, 0, "error", 1, -1, "b")`.
+
+```tandem
+if (!tui.start()) {
+  println("this demo wants a terminal");
+  process.exit(1);
+}
+tui.resize(40, 8);
+tui.box(0, 0, 40, 8, 4);
+tui.text(2, 1, "press q to leave", 15, -1, "b");
+tui.present();
+
+for (;;) {
+  const key = tui.key();
+  if (key === null) continue;
+  if (key.name === "q") break;
+  tui.text(2, 3, key.name + (key.ctrl ? " with ctrl" : ""), 11);
+  tui.present();
+}
+tui.stop();
+```
+
+## A frame is a diff
+
+`tui.present()` compares the frame against the one the terminal already has and
+writes only what changed: one cursor move per run of changed cells, then the
+cells, then the attributes they need. A frame where nothing moved writes nothing
+and returns `""`. The bytes come back to the caller as well, because a program
+without a terminal — a test, a renderer writing to a file — can then assert its
+frame instead of guessing at it.
+
+## Key events
+
+`tui.key()` answers an object with the fields a UI library reports:
+
+| Field | Meaning |
+|---|---|
+| `name` | `"a"`, `"space"`, `"return"`, `"escape"`, `"up"`, `"pageup"`, `"f5"`, … A printable character is itself. |
+| `sequence` | The characters the key produced, or the bytes of the sequence. |
+| `raw` | The bytes that arrived. |
+| `ctrl`, `shift`, `meta` | Modifiers. `meta` is what a terminal without the Kitty protocol reports for `Alt`. |
+| `eventType` | `"press"`. |
+
+The sequence table covers the arrows in both forms (`CSI A` and `SS3 A`), home,
+end, insert, delete, page up/down, `F1`..`F12`, shift-tab, return, tab,
+backspace, escape, the control letters, and UTF-8 text. A lone escape byte is
+decided by a 30 ms grace period, because no byte ends that sequence.
+
+## What it does not do
+
+- **No layout.** Positions are cells the caller names. Flexbox is a library on
+  top; this is what such a library draws into.
+- **No wide characters.** One code point is one cell, so a CJK glyph or an emoji
+  occupies one and leaves the column after it alone. A program that writes them
+  gets the glyph and a hole, not a shifted row.
+- **No mouse decoding.** A mouse report arrives as an escape sequence and is
+  reported as `unknown`.
+- **One terminal per process.** A second `tui.start()` reattaches rather than
+  nesting, and there is no second framebuffer.
+
+## Why not link OpenTUI itself
+
+OpenTUI's native core is a Zig library with an experimental C ABI
+(`opentui.h`, `ot_*`, ABI version 2 — "this header does not stabilize the
+library's legacy renderer, Yoga, or other FFI exports", and the C and Zig
+guides both build it from a source checkout with `bun install` and
+`prepare:zig`). A Tandem program's runtime is compiled into the binary and links
+nothing platform-specific, so a per-platform, version-locked shared library is a
+different project: an FFI door and a vendored native dependency. What is here is
+the surface OpenTUI's renderer needs from its host — cells, a diffed frame,
+named key events — so a program written against this shape can be ported to
+OpenTUI's component tree, and a binding to `opentui.h` becomes an addition
+beside `runtime/tui.c` rather than a redesign of it.

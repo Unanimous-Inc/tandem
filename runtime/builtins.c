@@ -5166,6 +5166,20 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_UNICODE_WIDTH:
         case M_UNICODE_TRUNCATE:
             return tandem_unicode_method(id, argc, a0, a1);
+        // tui: one entry point for the namespace, in runtime/tui.c
+        case M_TUI_START:
+        case M_TUI_STOP:
+        case M_TUI_ATTACHED:
+        case M_TUI_SIZE:
+        case M_TUI_RESIZE:
+        case M_TUI_CLEAR:
+        case M_TUI_TEXT:
+        case M_TUI_BOX:
+        case M_TUI_CURSOR:
+        case M_TUI_PRESENT:
+        case M_TUI_FEED:
+        case M_TUI_KEY:
+            return tandem_tui_method(id, argc, a0, a1, a2, a3, a4, a5);
         // sqlite: one entry point for the namespace, in runtime/sqlite.c
         case M_SQLITE_OPEN:
         case M_SQLITE_CLOSE:
