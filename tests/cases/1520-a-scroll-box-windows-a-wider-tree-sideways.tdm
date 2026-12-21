@@ -1,0 +1,128 @@
+//! stdout: ^a scroll box windows a wider tree sideways$
+
+// The other axis. A child wider than the box is cut at the box's edge and moved
+// one column at a time, clamped so the last column of the content is the last
+// column on screen, and the vertical keys leave the sideways offset alone — the
+// same window rule as the rows, applied to columns.
+//
+// The boundary is the layout's, and this case pins it on both sides: a child
+// whose width is measured is laid out no wider than the box it was given, so
+// there is nothing to scroll sideways to; a child given a width of its own is
+// wider than the window and the window moves over it.
+//
+// The keys are the bytes a terminal sends, read back through `tui.key`.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as app from "../../lib/opentui/app.tdm";
+import * as scroll from "../../lib/opentui/scrollbox.tdm";
+
+const ESC = "\x1b";
+
+// Ten columns of text in a four-column box, one row tall, so the box has no
+// vertical scrollbar to overwrite the cells this case is reading.
+fn wide(width: number): ui.TextRenderable {
+  return new ui.TextRenderable({ content: "abcdefghij", wrapMode: "none", width: width, height: 1 });
+}
+
+fn boxed(): scroll.ScrollBoxRenderable {
+  const box = new scroll.ScrollBoxRenderable({ width: 4, height: 1 });
+  box.add(wide(10));
+  return box;
+}
+
+fn screenWith(box: scroll.ScrollBoxRenderable): app.App {
+  const screen = new app.App(4, 1);
+  screen.mount(box);
+  screen.stop(box);
+  return screen;
+}
+
+// A key and the frame it produced, which for a sideways move is the whole row.
+fn step(screen: app.App, sequence: string): string {
+  tui.feed(sequence);
+  screen.handleKey(tui.key(0));
+  return screen.draw();
+}
+
+// ---- a wide child is cut at the box and moved one column at a time ----
+{
+  const box = boxed();
+  const screen = screenWith(box);
+
+  // The clip: four cells of a ten-cell line, nothing past the box. The first
+  // draw is the whole frame, because the terminal has been sent none of it.
+  const first = screen.draw();
+  assert(box.contentWidth === 10, "content width " + box.contentWidth);
+  assert(box.scrollX === 0 && box.scrollY === 0, "no offset yet");
+  assert(first.indexOf("abcd") >= 0, "the window starts at the first column: " + first);
+
+  const moved = step(screen, ESC + "[C");
+  assert(box.scrollX === 1, "one column: " + box.scrollX);
+  assert(moved.indexOf("bcde") >= 0, "the window moved by one column: " + moved);
+
+  // Seven more columns is past the end of the content, so the clamp holds it at
+  // six: the last four columns of a ten-column line in a four-column box.
+  for (let i = 0; i < 7; i++) step(screen, ESC + "[C");
+  assert(box.scrollX === 6, "clamped to the last column: " + box.scrollX);
+  const last = step(screen, ESC + "[D");
+  assert(box.scrollX === 5, "left moves back one column: " + box.scrollX);
+  assert(last.indexOf("fghi") >= 0, "and the window followed: " + last);
+}
+
+// ---- the vertical keys are the rows' and leave the sideways offset alone ----
+{
+  const box = boxed();
+  const screen = screenWith(box);
+  step(screen, ESC + "[C");
+  assert(box.scrollX === 1, "one column: " + box.scrollX);
+
+  // The tree is one row tall in a one-row box, so there is nothing to scroll
+  // down to: End is the end of the rows, not of the columns.
+  tui.feed(ESC + "[F");
+  assert(screen.handleKey(tui.key(0)) === true, "end is the box's");
+  assert(box.scrollY === 0, "no rows to scroll: " + box.scrollY);
+  assert(box.scrollX === 1, "and the sideways offset was left alone: " + box.scrollX);
+
+  tui.feed(ESC + "[6~");
+  screen.handleKey(tui.key(0));
+  assert(box.scrollY === 0 && box.scrollX === 1, "a page down does not scroll sideways");
+
+  // A wheel moves the rows too, and a box with no row below does nothing.
+  box.handleMouse({ name: "mouse", x: 1, y: 1, button: 65, pressed: true });
+  assert(box.scrollY === 0, "the wheel found no row below: " + box.scrollY);
+  assert(box.scrollX === 1, "and did not scroll sideways: " + box.scrollX);
+}
+
+// ---- a child whose width is measured is only as wide as the window ----
+{
+  const box = new scroll.ScrollBoxRenderable({ width: 4, height: 1 });
+  box.add(new ui.TextRenderable({ content: "abcdefghij", wrapMode: "none" }));
+  const screen = new app.App(4, 1);
+  screen.mount(box);
+  screen.stop(box);
+  screen.draw();
+  // The layout gave the child the four columns it was offered, so the content
+  // is four wide and there is nothing to scroll to: the window is the content.
+  assert(box.contentWidth === 4, "a measured child is the window's width: " + box.contentWidth);
+  step(screen, ESC + "[C");
+  assert(box.scrollX === 0, "nothing to scroll to: " + box.scrollX);
+  const frame = screen.draw();
+  assert(frame === "" || frame.indexOf("abcd") >= 0, "the first four columns: " + frame);
+}
+
+// ---- a tree that fits is not scrollable at all ----
+{
+  const box = new scroll.ScrollBoxRenderable({ width: 6, height: 2 });
+  box.add(new ui.TextRenderable({ content: "abc", wrapMode: "none" }));
+  const screen = new app.App(6, 2);
+  screen.mount(box);
+  screen.stop(box);
+  screen.draw();
+  step(screen, ESC + "[C");
+  assert(box.scrollX === 0, "nothing to scroll to: " + box.scrollX);
+  // The layout stretches a measured child to the box it was given, so the
+  // content is exactly the window and there is no column to scroll to.
+  assert(box.contentWidth === 6, "a short child fills the window: " + box.contentWidth);
+}
+
+println("a scroll box windows a wider tree sideways");
