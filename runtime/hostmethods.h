@@ -446,6 +446,12 @@
     X(M_URL2_PATH_TO_FILE_URL, 2050) \
     X(M_URL2_FILE_URL_TO_PATH, 2051) \
     X(M_URL2_MAX, 2051) \
+    /* host: http3 2060..2061 (the reference's non-throwing spelling of the two */ \
+    /* header checks this tree already throws for). */ \
+    X(M_HTTP3_MIN, 2060) \
+    X(M_HTTP3_IS_VALID_HEADER_NAME, 2060) \
+    X(M_HTTP3_IS_VALID_HEADER_VALUE, 2061) \
+    X(M_HTTP3_MAX, 2061) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
@@ -906,5 +912,8 @@ _Static_assert(M_OBJ2_MIN == M_OBJ2_IS_FROZEN && M_OBJ2_MAX == M_OBJ2_GET_OWN_DE
                "m_obj2 must stay 2040..2043");
 _Static_assert(M_URL2_MIN == M_URL2_PATH_TO_FILE_URL && M_URL2_MAX == M_URL2_FILE_URL_TO_PATH,
                "m_url2 must stay 2050..2051");
+_Static_assert(M_HTTP3_MIN == M_HTTP3_IS_VALID_HEADER_NAME &&
+                   M_HTTP3_MAX == M_HTTP3_IS_VALID_HEADER_VALUE,
+               "m_http3 must stay 2060..2061");
 
 #endif

@@ -794,6 +794,11 @@ static const MethodInfo HTTP_METHODS[] = {
     {"statusText", M_HTTP_STATUS_TEXT, FAM_HOST, ret_string, false},
     {"validateHeaderName", M_HTTP_VALIDATE_HEADER_NAME, FAM_HOST, ret_undefined, false},
     {"validateHeaderValue", M_HTTP_VALIDATE_HEADER_VALUE, FAM_HOST, ret_undefined, false},
+    // The reference's own validity questions, which answer instead of throwing.
+    // The two `validate*` names above refuse a bad header by raising it; these
+    // answer the same question as a boolean, through the same character test.
+    {"isValidHeaderName", M_HTTP3_IS_VALID_HEADER_NAME, FAM_HOST, ret_boolean, false},
+    {"isValidHeaderValue", M_HTTP3_IS_VALID_HEADER_VALUE, FAM_HOST, ret_boolean, false},
     {"dateHeader", M_HTTP_DATE_HEADER, FAM_HOST, ret_string, false},
     {"parseDateHeader", M_HTTP_PARSE_DATE_HEADER, FAM_HOST, ret_number, false},
     {"parseCookie", M_HTTP_PARSE_COOKIE, FAM_HOST, ret_object, false},
@@ -1401,6 +1406,12 @@ static const MethodArity METHOD_ARITIES[] = {
     {M_HTTP_SERVE_ONCE, 2, INT_MAX, "nf"},
     {M_HTTP_URL_ENCODE, 1, INT_MAX, NULL},
     {M_HTTP_URL_DECODE, 1, INT_MAX, NULL},
+    // The two validity questions take one argument each. A second one is the
+    // reference's `options` for a relaxed mode, which is a mode this runtime does
+    // not have: refused here rather than read and ignored.
+    {M_HTTP3_IS_VALID_HEADER_NAME, 1, 1, "s"},
+    // A value may be a number, which the throwing validator accepts too.
+    {M_HTTP3_IS_VALID_HEADER_VALUE, 1, 1, NULL},
 };
 
 const MethodArity *method_arity(int id) {

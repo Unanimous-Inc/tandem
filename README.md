@@ -837,7 +837,10 @@ The header and cookie surface is small and complete enough to build a request
 without string handling: `http.header(headers, name)` reads a field by name
 whatever case it was written in, `http.validateHeaderName(name)` and
 `http.validateHeaderValue(name, value)` raise the reference's own message for a
-name or value a message may not carry, and `http.statusText(code)` names the
+name or value a message may not carry -- and `http.isValidHeaderName(name)` and
+`http.isValidHeaderValue(value)` ask the same two questions and answer a boolean
+instead of raising, so a program can check a header before it builds one. Both
+spellings are one character test, so they cannot disagree. `http.statusText(code)` names the
 reason phrase a status carries (`"Not Found"` for 404, `undefined` for a code
 the table does not have). `http.dateHeader(ms?)` writes a date in the format a
 message uses and `http.parseDateHeader(text)` reads one back to milliseconds

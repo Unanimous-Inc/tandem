@@ -2022,10 +2022,17 @@ static bool header_token_char(unsigned char c) {
     return c != 0 && strchr("!#$%&'*+-.^_`|~", (int)c) != NULL;
 }
 
-static void check_header_name(Str *name) {
+// The question `validateHeaderName` raises for and `isValidHeaderName` answers:
+// a non-empty run of HTTP token characters.
+static bool header_name_is_valid(Str *name) {
     bool ok = name->len > 0;
     for (size_t i = 0; ok && i < name->len; i++)
         ok = header_token_char((unsigned char)name->data[i]);
+    return ok;
+}
+
+static void check_header_name(Str *name) {
+    bool ok = header_name_is_valid(name);
     if (!ok) {
         char quoted[400];
         snprintf(quoted, sizeof quoted, "%.*s", (int)(name->len > 380 ? 380 : name->len),
@@ -2040,26 +2047,35 @@ static void check_header_name(Str *name) {
 // A header value carries field-content: HTAB, visible ASCII and opaque bytes
 // above 0x7f, and no CR, LF, NUL or other control character. A number is a
 // value the reference accepts too, and anything else it refuses as a value.
-static void check_header_value(Str *name, Value value) {
-    if (is_num(value)) return;
-    if (!is_str(value)) {
-        char msg[512];
-        snprintf(msg, sizeof msg, "TypeError: Invalid value for header \"%s\"",
-                 name->data);
-        tandem_throw(tandem_error_new(msg));
-        return;
-    }
+// A value is field-content: HTAB, visible ASCII and opaque bytes above 0x7f, and
+// no CR, LF, NUL or other control character. A number is a value the reference
+// accepts too, and anything else it refuses as a value. This is the question both
+// spellings ask, so the predicate and the throwing validator cannot drift.
+static bool header_value_is_valid(Value value) {
+    if (is_num(value)) return true;
+    if (!is_str(value)) return false;
     Str *s = as_str(value);
     for (size_t i = 0; i < s->len; i++) {
         unsigned char c = (unsigned char)s->data[i];
         if (c == '\t' || (c >= 0x20 && c != 0x7f)) continue;
-        char msg[512];
+        return false;
+    }
+    return true;
+}
+
+static void check_header_value(Str *name, Value value) {
+    if (header_value_is_valid(value)) return;
+    char msg[512];
+    // Two sentences, because the two refusals are different mistakes: a value
+    // that is not text at all, and text carrying a character a header cannot.
+    if (!is_str(value) && !is_num(value))
+        snprintf(msg, sizeof msg, "TypeError: Invalid value for header \"%s\"",
+                 name->data);
+    else
         snprintf(msg, sizeof msg,
                  "TypeError: Invalid character in header content [\"%s\"]",
                  name->data);
-        tandem_throw(tandem_error_new(msg));
-        return;
-    }
+    tandem_throw(tandem_error_new(msg));
 }
 
 // A date a message may carry, in the one format a sender writes (RFC 9110
@@ -5327,6 +5343,10 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             check_header_name(str_arg(a0));
             return V_UNDEF;
         }
+        case M_HTTP3_IS_VALID_HEADER_NAME:
+            return header_name_is_valid(str_arg(a0)) ? V_TRUE : V_FALSE;
+        case M_HTTP3_IS_VALID_HEADER_VALUE:
+            return header_value_is_valid(a0) ? V_TRUE : V_FALSE;
         case M_HTTP_FORMAT_SET_COOKIE:
             return format_set_cookie_header(str_arg(a0), a1, argc >= 3 ? a2 : V_UNDEF);
         case M_HTTP_PARSE_SET_COOKIE:
