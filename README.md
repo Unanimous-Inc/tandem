@@ -210,6 +210,49 @@ and `at(-1)` is the method that reads from the end. A write is checked against
 the same range, so an array does not grow by assignment: `xs[xs.length] = v` is
 a range panic, and `push`/`unshift` are how an array is appended to.
 
+### Operator words
+
+`kind` and `is` are operators, not keywords. `kind x` is the name of a value's
+type as a string and `x is C` asks whether a value is a `C`; both are ordinary
+identifiers too, and a program may use either as a name:
+
+```tandem
+class Flagged { kind: string = "flagged"; is: boolean = false; }
+
+const kind: string = "local";                  // a variable
+const is: boolean = false;                     // and a second one
+const box = { kind: "prop", is: true };        // an object key ...
+const take = (s: string, b: boolean): string => s + "/" + String(b);
+const flagged = new Flagged();
+
+println(kind);                                 // "local": the variable
+println(box.kind);                             // "prop": the property it names
+println(take(kind, is));                       // "local/false": an argument
+println(kind kind);                            // "string": the operator, on the name
+println(String(flagged is Flagged));           // "true"
+println(String(box.is) + "/" + String(kind box === "object"));  // "true/true"
+```
+
+The parser decides by what follows the word. `kind` is the operator only when
+the next token can only be its operand — a literal, a name, a keyword that
+cannot end a value (`new`, `fn`, `async`, `true`, `false`, `null`,
+`undefined`, `this`, `super`, `await`, `yield`, `class`, `import`), or `{`.
+A `(`, a `[` or any operator after it is the program's own name: `kind(x)` is a
+call, `kind[0]` an index, `kind - 1` a subtraction. `is` is the operator
+wherever a binary operator can sit, between two operands, and a name everywhere
+else — after a `.`, as a key, or where a declaration or a parameter binds it.
+Two names in a row are not valid, so `kind x` and `x is C` have one reading
+each, and the name readings cost the operator nothing. Both directions are
+pinned in `tests/cases/1391-kind-and-is-are-names.tdm`, and the call reading
+`kind(` in the case that declares a function of that name.
+
+The rule behind this is that **a keyword in tandem is contextual whenever it can
+be**: a word a program could plausibly use as a name is decided by position
+rather than reserved, and `kind` and `is` are operator words for exactly that
+reason. So adding or renaming one is a corpus migration — measured over every
+`.tdm` file in every tree that holds one, never counted by eye — and never a
+reservation that silently breaks a program bound to the old name.
+
 ### Regular expressions
 
 `/pattern/flags` is a regular expression literal; flags are `g`, `i`, `m`,
