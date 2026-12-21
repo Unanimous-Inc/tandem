@@ -1,9 +1,16 @@
 // Object.getOwnPropertyNames answers the own keys of an object in insertion
-// order. In this runtime that is exactly what Object.keys answers: every field
-// here is enumerable, so the two names cannot be told apart by a program. It
-// exists so that reference code that reaches for it runs unchanged, not
-// because it adds a view of an object that Object.keys does not give.
-// Expected values are node's.
+// order, which in this runtime is exactly what Object.keys answers: every field
+// here is enumerable, so for an object or a class instance the two names cannot
+// be told apart. It exists so that reference code that reaches for it runs
+// unchanged, not because it adds a view of an object that Object.keys does not
+// give.
+//
+// An array is the one place the reference can tell them apart, and this runtime
+// cannot: `length` is a property here but not a field of the walk, so the last
+// group below pins this runtime's answer where node's differs. That difference
+// is recorded in docs/reference-divergences.md rather than closed, and it is
+// asserted here so it cannot drift in silence. Every other expected value is
+// node's.
 
 const plain = { b: 2, a: 1 };
 assert(Object.getOwnPropertyNames(plain).join(",") === "b,a");
@@ -43,6 +50,13 @@ class Point {
 const p = new Point();
 assert(Object.getOwnPropertyNames(p).join(",") === "y,x");
 assert(Object.getOwnPropertyNames(p).join(",") === Object.keys(p).join(","));
+
+// ---- an array answers its indices, without `length` ----
+// node: Object.getOwnPropertyNames([1, 2]) is ["0", "1", "length"].
+const arr: number[] = [1, 2];
+assert(Object.getOwnPropertyNames(arr).join(",") === "0,1");
+assert(Object.getOwnPropertyNames(arr).join(",") === Object.keys(arr).join(","));
+assert(Object.getOwnPropertyNames(arr).length === 2);
 
 // The result is a fresh array each call.
 const names = Object.getOwnPropertyNames(plain);
