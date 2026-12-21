@@ -1,0 +1,120 @@
+//! stdout: ^the input edits a value and draws its cursor$
+
+// A single-line input: a value, a cursor, and the keys that edit them. The
+// frames below are derived from the frame format the runtime documents — the
+// first frame after a resize is a full repaint, later frames carry only cells
+// that changed, and a cursor cell is the cell it sits on with the reverse
+// attribute — so a change in what an input does has to be argued for.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as input from "../../lib/opentui/input.tdm";
+
+const ESC = "\x1b";
+
+fn press(name: string, sequence: string): any {
+  return { name: name, sequence: sequence, raw: sequence, ctrl: false, shift: false, meta: false, eventType: "press" };
+}
+
+// ---- an empty input with focus draws its cursor on the first cell ----
+{
+  const screen = ui.createRenderer(4, 1);
+  const field = new input.InputRenderable({ width: 4, height: 1 });
+  field.focused = true;
+  screen.root.add(field);
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7m " + ESC + "[0m" + "   " + ESC + "[0m",
+    "empty cursor frame"
+  );
+}
+
+// ---- typing moves the cursor and only the cells that changed are sent ----
+{
+  const screen = ui.createRenderer(8, 1);
+  const field = new input.InputRenderable({ width: 8, height: 1, value: "ab" });
+  field.focused = true;
+  screen.root.add(field);
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1Hab" + ESC + "[0;7m " + ESC + "[0m" + "     " + ESC + "[0m",
+    "initial frame"
+  );
+
+  assert(field.handleKey(press("c", "c")) === true, "typing is handled");
+  assert(field.value === "abc" && field.cursor === 3, "value after typing");
+  // The cell the cursor left becomes the character that was typed; the cursor
+  // moves to the cell after it.
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;3Hc" + ESC + "[0;7m " + ESC + "[0m",
+    "after typing"
+  );
+
+  assert(field.handleKey(press("backspace", "\x7f")) === true, "backspace is handled");
+  assert(field.value === "ab" && field.cursor === 2, "value after backspace");
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;3H" + ESC + "[0;7m " + ESC + "[0m " + ESC + "[0m",
+    "after backspace"
+  );
+
+  // Left puts the cursor back on the "b", which is drawn reversed.
+  assert(field.handleKey(press("left", "")) === true, "left is handled");
+  assert(field.cursor === 1, "cursor after left");
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;2H" + ESC + "[0;7mb" + ESC + "[0m " + ESC + "[0m",
+    "after left"
+  );
+
+  // Home walks to the front; delete removes what the cursor is on. Only the two
+  // cells that changed are sent: the cursor's new cell, and the one it left.
+  assert(field.handleKey(press("home", "")) === true, "home is handled");
+  assert(field.handleKey(press("delete", "")) === true, "delete is handled");
+  assert(field.value === "b" && field.cursor === 0, "value after delete");
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7mb" + ESC + "[0m " + ESC + "[0m",
+    "after delete"
+  );
+}
+
+// ---- a placeholder shows while there is nothing to show, and only when the
+// input does not have focus ----
+{
+  const screen = ui.createRenderer(6, 1);
+  const field = new input.InputRenderable({ width: 6, height: 1, placeholder: "name" });
+  screen.root.add(field);
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;2;38;5;8mname" + ESC + "[0m  " + ESC + "[0m",
+    "placeholder"
+  );
+
+  field.focused = true;
+  // With focus the placeholder is gone and the cursor is on the first cell; the
+  // three characters it replaced are blanked, and the two cells that were
+  // already blank are not sent.
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;7m " + ESC + "[0m" + "   " + ESC + "[0m",
+    "placeholder with focus"
+  );
+}
+
+// ---- a value wider than the box scrolls so the cursor stays visible ----
+{
+  const screen = ui.createRenderer(5, 1);
+  const field = new input.InputRenderable({ width: 5, height: 1, value: "abcdefgh" });
+  field.focused = true;
+  screen.root.add(field);
+  // Eight characters in five cells leaves four behind: the frame shows the last
+  // four cells with the cursor in the fifth, and the window follows the cursor.
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1Hefgh" + ESC + "[0;7m " + ESC + "[0m",
+    "scrolled"
+  );
+  assert(field.offset === 4, "offset " + field.offset);
+}
+
+// ---- keys the input does not use are left for the layer above ----
+{
+  const field = new input.InputRenderable({ width: 4, height: 1, value: "x" });
+  assert(field.handleKey(press("tab", "\t")) === false, "tab is not the input's");
+  assert(field.handleKey(press("return", "\r")) === false, "return is not the input's");
+  assert(field.handleKey(press("a", "a")) === true, "a character is the input's");
+}
+
+println("the input edits a value and draws its cursor");

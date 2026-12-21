@@ -1,0 +1,141 @@
+// A single-line text input: the first widget with state of its own.
+//
+// It is a `TextRenderable`'s sibling in the tree — a renderable with a layout
+// node — plus a value, a cursor and a focus flag. `handleKey` edits the value
+// from the runtime's key events, and `paint` draws the value (or the
+// placeholder) with the cursor cell reversed when the widget has focus. The
+// focus ring that decides *which* widget gets the keys is the interaction layer
+// above this; a widget only has to say whether it is the one.
+
+import * as flex from "./layout.tdm";
+import * as ui from "./renderer.tdm";
+
+export class InputRenderable extends ui.Renderable {
+  value: string = "";
+  cursor: number = 0;
+  placeholder: string = "";
+  focused: boolean = false;
+  textFg: number = -1;
+  placeholderFg: number = 8;
+  cursorAttrs: string = "r";
+  // The first character of the value that is on screen: a value wider than the
+  // box scrolls rather than hiding the cursor.
+  offset: number = 0;
+
+  constructor(options: ui.Options = {}) {
+    super(options);
+    this.value = options.value === undefined ? "" : options.value;
+    this.placeholder = options.placeholder === undefined ? "" : options.placeholder;
+    this.cursor = this.value.length;
+    this.textFg = this.fg;
+    this.placeholderFg = options.placeholderFg === undefined ? 8 : options.placeholderFg;
+    const self = this;
+    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      const width = Math.max(1, self.plain().length);
+      return { width: width, height: 1 };
+    };
+  }
+
+  plain(): string {
+    if (this.value.length > 0) return this.value;
+    return this.placeholder;
+  }
+
+  setValue(value: string): void {
+    this.value = value;
+    this.cursor = value.length;
+    this.follow();
+  }
+
+  // Editing. Every branch leaves the cursor somewhere that can be drawn.
+  handleKey(key: any): boolean {
+    const name = key.name;
+    if (key.ctrl === true || key.meta === true) return false;
+    if (name === "left") {
+      if (this.cursor > 0) this.cursor--;
+      this.follow();
+      return true;
+    }
+    if (name === "right") {
+      if (this.cursor < this.value.length) this.cursor++;
+      this.follow();
+      return true;
+    }
+    if (name === "home") {
+      this.cursor = 0;
+      this.follow();
+      return true;
+    }
+    if (name === "end") {
+      this.cursor = this.value.length;
+      this.follow();
+      return true;
+    }
+    if (name === "backspace") {
+      if (this.cursor > 0) {
+        this.value = this.value.slice(0, this.cursor - 1) + this.value.slice(this.cursor);
+        this.cursor--;
+      }
+      this.follow();
+      return true;
+    }
+    if (name === "delete") {
+      if (this.cursor < this.value.length) {
+        this.value = this.value.slice(0, this.cursor) + this.value.slice(this.cursor + 1);
+      }
+      this.follow();
+      return true;
+    }
+    const sequence = key.sequence;
+    if (sequence !== undefined && kind sequence === "string" && sequence.length === 1 && sequence >= " ") {
+      this.value = this.value.slice(0, this.cursor) + sequence + this.value.slice(this.cursor);
+      this.cursor++;
+      this.follow();
+      return true;
+    }
+    return false;
+  }
+
+  // Keep the cursor inside the box: the value scrolls left as the cursor walks
+  // past the right edge, and back once it comes inside again. This is what a
+  // frame does before it draws, so a widget painted before it is laid out still
+  // shows the cursor; `follow` is the same rule for a caller that wants it now.
+  window(width: number): number {
+    if (width <= 0) return this.offset;
+    let offset = this.offset;
+    if (this.cursor - offset > width - 1) offset = this.cursor - (width - 1);
+    if (offset > this.cursor) offset = this.cursor;
+    if (offset < 0) offset = 0;
+    return offset;
+  }
+
+  follow(): void {
+    this.offset = this.window(this.layout.cw);
+  }
+
+  paint(canvas: ui.Canvas): void {
+    if (!this.visible) return;
+    if (this.bg >= 0) {
+      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+    }
+    const x = this.layout.cx;
+    const y = this.layout.cy;
+    const width = this.layout.cw;
+    if (this.value.length === 0) {
+      if (this.placeholder.length > 0 && !this.focused) {
+        canvas.text(x, y, this.placeholder.slice(0, width), this.placeholderFg, this.bg, "d");
+        return;
+      }
+    }
+    const offset = this.window(width);
+    this.offset = offset;
+    const shown = this.value.slice(offset, offset + width);
+    if (shown.length > 0) canvas.text(x, y, shown, this.textFg, this.bg, "");
+    if (!this.focused) return;
+    // The cursor is the cell it sits on, or the blank after the last character.
+    const at = this.cursor - offset;
+    if (at < 0 || at >= width) return;
+    const under = at < shown.length ? shown.charAt(at) : " ";
+    canvas.put(x + at, y, under, this.textFg, this.bg, this.cursorAttrs);
+  }
+}

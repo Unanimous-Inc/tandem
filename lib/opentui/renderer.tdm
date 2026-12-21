@@ -252,6 +252,12 @@ export interface Options {
   styled?: StyledText;
   wrapMode?: string;
   align?: string;
+  // The widget layers read their own fields out of the same bag, the way
+  // OpenTUI's renderable options carry a widget's own settings beside its
+  // layout's.
+  value?: string;
+  placeholder?: string;
+  placeholderFg?: number;
   flexDirection?: string;
   flexWrap?: string;
   justifyContent?: string;
