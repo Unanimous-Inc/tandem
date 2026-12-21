@@ -27,5 +27,7 @@ for (let pass = 0; pass < PASSES; pass++) {
 }
 const __ms = Date.now() - __t0;
 
-println("array-reduce n=" + N + " passes=" + PASSES + " sum=" + Math.round(sum) + " max=" + max.toFixed(3));
+println(
+  "array-reduce n=" + N + " passes=" + PASSES + " sum=" + Math.round(sum) + " max=" + max.toFixed(3)
+);
 println("elapsed: " + __ms + " ms");

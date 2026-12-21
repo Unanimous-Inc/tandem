@@ -12,7 +12,9 @@ for (let i = 0; i < N; i++) {
   s = (s * 16807) % 2147483647;
   const r = s % 1000;
   const sep = i ? "," : "";
-  parts.push(sep + "{\"id\":" + i + ",\"name\":\"n" + i + "\",\"v\":" + Math.floor(r / 10) + "." + (r % 10) + "}");
+  parts.push(
+    sep + "{\"id\":" + i + ",\"name\":\"n" + i + "\",\"v\":" + Math.floor(r / 10) + "." + (r % 10) + "}"
+  );
 }
 parts.push("]}");
 const text = parts.join("");
@@ -30,5 +32,7 @@ for (const item of doc.items) {
 }
 const __ms = Date.now() - __t0;
 
-println("json-parse objects=" + count + " bytes=" + text.length + " sum=" + Math.round(sum) + " namelen=" + namelen);
+println(
+  "json-parse objects=" + count + " bytes=" + text.length + " sum=" + Math.round(sum) + " namelen=" + namelen
+);
 println("elapsed: " + __ms + " ms");
