@@ -42,7 +42,7 @@ Blocks in use:
 | 1419-1429 | `tests/cases`, `Array.from`'s iterable arm and its refusals (claimed for case 1419, cases 1419-1423 used) |
 | 1500-1509 | `tests/cases`, `String#replace` with a function replacement: the match, its offset and the subject passed to the callback, and the string arm unchanged (claimed for case 1500, case 1500 used) |
 | 1450-1479 | `tests/cases`, the AES-256-GCM audit: NIST CAVP known answers in 1450, a CAVP failure vector in 1452 and a key of the wrong length in 1453; then the `tui` surface — a diffed frame in 1454 and 1455, key records in 1456 and a refused attribute in 1457 (claimed for case 1450, cases 1450-1457 used) |
-| 1480-1499 | `tests/cases`, the OpenTUI rewrite: the flex layout engine's hand-computed rectangles, then the renderer and each widget (claimed for case 1480) |
+| 1490-1499 | `tests/cases`, the OpenTUI rewrite: the flex layout engine's hand-computed rectangles, then the renderer and each widget (claimed for case 1490) |
 | 1280-1289 | `tests/cases`, the string emitter's inline character read (claimed for case 1280) |
 | 1070-1079 | `tests/cases`, the Array/Object/String parity work (second block, taken when 1010-1019 filled) |
 | 1080-1089 | `tests/cases`, the built-in lane's repair cases |
