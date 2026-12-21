@@ -1,0 +1,39 @@
+//! stdout: ^a wide column holds its columns at every width$
+
+// A table whose first column is wide text. 表, 語 and 意 are two cells each
+// (East Asian Wide), so the number column starts at cell 4 in every row, and a
+// renderer that advanced one cell per code point would put it at 3 in those
+// rows and at 4 in an ASCII row -- the columns would walk.
+//
+// The frame is the same at every width because the table is left-aligned and a
+// cell that did not change is not written: after the first frame the rest of
+// each row is already blank, so widening the terminal adds nothing to the diff.
+const rows: string[][] = [["\u8868", "12"], ["\u8a9e", "34"], ["\u610f", "56"]];
+assert(unicode.width("\u8868") === 2, "the width rule moved: a wide glyph is two cells");
+
+fn table(cols: number): string {
+  tui.resize(cols, 6);
+  tui.clear();
+  tui.present(); // the first frame draws every cell; the ones after it are a diff
+  for (let r = 0; r < rows.length; r++) {
+    tui.text(1, 1 + r, rows[r][0]);
+    tui.text(4, 1 + r, rows[r][1]);
+  }
+  return tui.present();
+}
+
+// Derived from the rule, not from a run: row r holds its glyph at cells 1-2 and
+// its number at cells 4-5, so the frame is two runs per row -- cursor to column
+// 2, write the two-cell glyph; cursor to column 5, write the number.
+const want = "\x1b[?25l" +
+             "\x1b[2;2H\u8868" + "\x1b[2;5H12" +
+             "\x1b[3;2H\u8a9e" + "\x1b[3;5H34" +
+             "\x1b[4;2H\u610f" + "\x1b[4;5H56" + "\x1b[0m";
+
+const at20 = table(20);
+assert(at20 === want, "the table at 20 columns: " + at20);
+assert(table(24) === want, "the table moved at 24 columns");
+assert(table(30) === want, "the table moved at 30 columns");
+assert(table(40) === want, "the table moved at 40 columns");
+
+println("a wide column holds its columns at every width");

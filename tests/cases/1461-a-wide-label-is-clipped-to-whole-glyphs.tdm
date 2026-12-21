@@ -1,0 +1,33 @@
+//! stdout: ^a clipped wide label keeps its glyphs whole$
+
+// Mixed: a wide label inside a clipped tab. 置表设置 is four cells; the room left
+// after the first tab and its separator is four columns minus one for the
+// ellipsis, so the label is cut to 置表 -- two glyphs, four columns -- and never
+// to 置 plus half of the next one.
+const first = "main";                 // 4 cells
+const sep = " | ";                    // 3 cells
+const label = "\u7f6e\u8868\u8bbe\u7f6e"; // 8 cells
+assert(unicode.width(label) === 8);
+
+const cols = 12;
+const room = cols - unicode.width(first) - unicode.width(sep); // 5
+const cut = unicode.truncate(label, room - 1);                 // 4 columns
+assert(cut === "\u7f6e\u8868", "the clip did not stop on a glyph boundary: " + cut);
+
+const strip = first + sep + cut + "\u2026";
+assert(unicode.width(strip) === 11);
+
+tui.resize(cols, 3);
+tui.clear();
+tui.present();
+tui.text(0, 1, strip);
+
+// Derived from the rule: cells 0-3 are "main", 4-6 the separator, 7-8 the first
+// wide glyph and 9-10 the second, 11 the ellipsis. The frame is one run from
+// cell 0 to cell 11, and the two wide glyphs cover four of those columns.
+const want = "\x1b[?25l\x1b[2;1Hmain | \u7f6e\u8868\u2026\x1b[0m";
+const frame = tui.present();
+assert(frame === want, "the clipped tab frame: " + frame);
+assert(tui.present() === "");
+
+println("a clipped wide label keeps its glyphs whole");

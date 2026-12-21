@@ -869,6 +869,16 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
                 int w = tandem_cp_width(cp);
                 if (w == 0) {
                     if (last >= 0) tui_put_mark(last, y, cp);
+                } else if (w > 1 && cx + 1 >= tuist.cols) {
+                    // One column left is not enough for the glyph: the cell is
+                    // blank instead. Drawing the leader alone would hand the
+                    // terminal a wide character with no second column for it to
+                    // cover, and the terminal then decides for itself how the row
+                    // ends -- a wrap, a clipped half, or a column of the row
+                    // after it. A blank is the only honest answer at that edge.
+                    tui_put(cx, y, ' ', fg, bg, attrs);
+                    last = cx;
+                    cx += w;
                 } else {
                     tui_put(cx, y, cp, fg, bg, attrs);
                     if (w > 1) tui_put_continuation(cx + 1, y, fg, bg, attrs);
