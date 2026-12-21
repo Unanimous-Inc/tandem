@@ -1,0 +1,117 @@
+//! stdout: ^the select list moves its selection$
+
+// A select list: a window of items, one selected, moved by the keys a list
+// uses. The frames are the list drawn twice with different numbers — the
+// selected row filled with its own colours while the list has focus, underlined
+// when it does not — derived from the documented frame format, not from what the
+// widget happened to answer.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as select from "../../lib/opentui/select.tdm";
+
+const ESC = "\x1b";
+
+fn press(name: string, sequence: string): any {
+  return { name: name, sequence: sequence, raw: sequence, ctrl: false, shift: false, meta: false, eventType: "press" };
+}
+
+// ---- the selected row carries its own colours, across the width ----
+{
+  const screen = ui.createRenderer(8, 3);
+  const list = new select.SelectRenderable({ items: ["one", "two", "three"] });
+  list.focused = true;
+  screen.root.add(list);
+  const frame = screen.render();
+  assert(
+    frame ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + ESC + "[0;38;5;0;48;5;4mone     " +
+      ESC + "[2;1H" + ESC + "[0mtwo     " +
+      ESC + "[3;1Hthree   " +
+      ESC + "[0m",
+    "first frame: " + frame
+  );
+
+  // One row down: the row it left loses the fill and the row it entered takes
+  // it, so both whole rows are sent and the third row is not. The row that lost
+  // the fill is the terminal's default style, which a frame starts in, so it
+  // needs no SGR of its own.
+  assert(list.handleKey(press("down", "")) === true, "down is handled");
+  assert(list.selected === 1, "selected " + list.selected);
+  const moved = screen.render();
+  assert(
+    moved ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + "one     " +
+      ESC + "[2;1H" + ESC + "[0;38;5;0;48;5;4m" + "two     " +
+      ESC + "[0m",
+    "after down: " + moved
+  );
+}
+
+// ---- without focus the selection is marked by an underline, not a fill ----
+{
+  const screen = ui.createRenderer(6, 2);
+  const list = new select.SelectRenderable({ items: ["ab", "cd"] });
+  screen.root.add(list);
+  const frame = screen.render();
+  assert(
+    frame ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + ESC + "[0;4m" + "ab" + ESC + "[0m" + "    " +
+      ESC + "[2;1H" + "cd    " +
+      ESC + "[0m",
+    "unfocused: " + frame
+  );
+}
+
+// ---- the window scrolls so the selection stays on screen ----
+{
+  const screen = ui.createRenderer(6, 2);
+  // A list in a window it does not fill: two rows for four items.
+  const list = new select.SelectRenderable({ items: ["a", "b", "c", "d"], selected: 3, height: 2 });
+  list.focused = true;
+  screen.root.add(list);
+  screen.render();
+  // Four items in two rows with the last selected: the window starts at 2.
+  assert(list.offset === 2, "offset " + list.offset);
+  assert(list.handleKey(press("up", "")) === true, "up is handled");
+  assert(list.handleKey(press("up", "")) === true, "up is handled");
+  screen.render();
+  // The selection moved above the window, so the window scrolls up with it and
+  // the selection sits on the first row of two.
+  assert(list.selected === 1, "selected " + list.selected);
+  assert(list.offset === 1, "offset after up " + list.offset);
+}
+
+// ---- the keys a list owns, and the one that answers ----
+{
+  const list = new select.SelectRenderable({ items: ["a", "b", "c"] });
+  assert(list.handleKey(press("end", "")) === true && list.selected === 2, "end");
+  assert(list.handleKey(press("home", "")) === true && list.selected === 0, "home");
+  assert(list.handleKey(press("j", "j")) === true && list.selected === 1, "j moves down like a vim user expects");
+  assert(list.handleKey(press("k", "k")) === true && list.selected === 0, "k moves up");
+  assert(list.handleKey(press("tab", "\t")) === false, "tab is not the list's");
+
+  let picked = "";
+  let pickedIndex = -1;
+  list.onSelect = fn (index: number, item: string): void {
+    pickedIndex = index;
+    picked = item;
+  };
+  assert(list.handleKey(press("return", "\r")) === true, "return is the list's");
+  assert(pickedIndex === 0 && picked === "a", "onSelect got " + pickedIndex + " " + picked);
+}
+
+// ---- an empty list draws nothing and moves nowhere ----
+{
+  const screen = ui.createRenderer(4, 1);
+  const list = new select.SelectRenderable({ items: [] });
+  list.focused = true;
+  screen.root.add(list);
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H    " + ESC + "[0m", "empty list");
+  assert(list.handleKey(press("down", "")) === true, "down on an empty list is still the list's");
+  assert(list.selected === 0, "selected stays 0");
+}
+
+println("the select list moves its selection");

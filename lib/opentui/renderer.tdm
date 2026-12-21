@@ -252,12 +252,17 @@ export interface Options {
   styled?: StyledText;
   wrapMode?: string;
   align?: string;
+  focusable?: boolean;
   // The widget layers read their own fields out of the same bag, the way
   // OpenTUI's renderable options carry a widget's own settings beside its
   // layout's.
   value?: string;
   placeholder?: string;
   placeholderFg?: number;
+  items?: string[];
+  selected?: number;
+  selectedFg?: number;
+  selectedBg?: number;
   flexDirection?: string;
   flexWrap?: string;
   justifyContent?: string;
@@ -355,12 +360,17 @@ export class Renderable {
   bg: number = -1;
   visible: boolean = true;
   clipChildren: boolean = false;
+  // Focus and keys are the base renderable's, so a ring of stops can hold any
+  // node and routing a key is one virtual call.
+  focusable: boolean = false;
+  focused: boolean = false;
 
   constructor(options: Options = {}) {
     this.fg = options.fg === undefined ? -1 : options.fg;
     this.bg = options.bg === undefined ? -1 : options.bg;
     this.visible = options.visible === undefined ? true : options.visible;
     this.clipChildren = options.overflow === "hidden";
+    this.focusable = options.focusable === undefined ? false : options.focusable;
     this.layout = layoutNodeFor(layoutStyleOf(options));
   }
 
@@ -379,6 +389,12 @@ export class Renderable {
         return;
       }
     }
+  }
+
+  // A node that takes no keys answers false, which is what lets a key travel
+  // from the focused node outward until something uses it.
+  handleKey(key: any): boolean {
+    return false;
   }
 
   paint(canvas: Canvas): void {

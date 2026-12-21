@@ -1,0 +1,132 @@
+// A select list: items in a window, one of them selected, moved by the keys a
+// list uses. Everything it draws is derived from `selected` and `offset`, so a
+// frame is the same list drawn twice with different numbers.
+
+import * as flex from "./layout.tdm";
+import * as ui from "./renderer.tdm";
+
+export class SelectRenderable extends ui.Renderable {
+  items: string[] = [];
+  selected: number = 0;
+  offset: number = 0;
+  itemFg: number = -1;
+  itemBg: number = -1;
+  selectedFg: number = 0;
+  selectedBg: number = 4;
+  onSelect: fn | null = null;
+
+  constructor(options: ui.Options = {}) {
+    super(options);
+    this.items = options.items === undefined ? [] : options.items;
+    this.selected = options.selected === undefined ? 0 : options.selected;
+    this.itemFg = this.fg;
+    this.itemBg = this.bg;
+    this.selectedFg = options.selectedFg === undefined ? 0 : options.selectedFg;
+    this.selectedBg = options.selectedBg === undefined ? 4 : options.selectedBg;
+    this.clampSelected();
+    const self = this;
+    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      let widest = 0;
+      for (const item of self.items) {
+        if (item.length > widest) widest = item.length;
+      }
+      return { width: widest, height: self.items.length };
+    };
+  }
+
+  setItems(items: string[], selected: number = 0): void {
+    this.items = items;
+    this.selected = selected;
+    this.offset = 0;
+    this.clampSelected();
+  }
+
+  clampSelected(): void {
+    if (this.selected < 0) this.selected = 0;
+    if (this.selected > this.items.length - 1) this.selected = Math.max(0, this.items.length - 1);
+  }
+
+  // Move the selection by `by` rows and keep it inside the list.
+  move(by: number): void {
+    this.selected = this.selected + by;
+    this.clampSelected();
+  }
+
+  handleKey(key: any): boolean {
+    const name = key.name;
+    if (name === "down" || name === "j") {
+      this.move(1);
+      return true;
+    }
+    if (name === "up" || name === "k") {
+      this.move(-1);
+      return true;
+    }
+    if (name === "home") {
+      this.selected = 0;
+      return true;
+    }
+    if (name === "end") {
+      this.selected = this.items.length - 1;
+      this.clampSelected();
+      return true;
+    }
+    if (name === "pagedown") {
+      this.move(Math.max(1, this.layout.ch - 1));
+      return true;
+    }
+    if (name === "pageup") {
+      this.move(-Math.max(1, this.layout.ch - 1));
+      return true;
+    }
+    if (name === "return") {
+      const onSelect = this.onSelect;
+      if (onSelect !== null) onSelect(this.selected, this.items[this.selected]);
+      return true;
+    }
+    return false;
+  }
+
+  // The first item that is on screen: enough rows to hold the selection, never
+  // past the end of the list.
+  window(height: number): number {
+    if (height <= 0) return 0;
+    let offset = this.offset;
+    if (this.selected - offset > height - 1) offset = this.selected - (height - 1);
+    if (offset > this.selected) offset = this.selected;
+    const most = Math.max(0, this.items.length - height);
+    if (offset > most) offset = most;
+    if (offset < 0) offset = 0;
+    return offset;
+  }
+
+  paint(canvas: ui.Canvas): void {
+    if (!this.visible) return;
+    const x = this.layout.cx;
+    const y = this.layout.cy;
+    const width = this.layout.cw;
+    const height = this.layout.ch;
+    if (this.bg >= 0) {
+      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+    }
+    const offset = this.window(height);
+    this.offset = offset;
+    const rows = Math.max(0, Math.min(height, this.items.length - offset));
+    for (let i = 0; i < rows; i++) {
+      const index = offset + i;
+      const item = this.items[index];
+      const row = y + i;
+      if (index === this.selected) {
+        if (this.focused) {
+          canvas.fill(x, row, width, 1, " ", this.selectedFg, this.selectedBg, "");
+          canvas.text(x, row, item.slice(0, width), this.selectedFg, this.selectedBg, "");
+        } else {
+          canvas.text(x, row, item.slice(0, width), this.itemFg, this.itemBg, "u");
+        }
+      } else {
+        canvas.text(x, row, item.slice(0, width), this.itemFg, this.itemBg, "");
+      }
+    }
+    this.paintChildren(canvas);
+  }
+}
