@@ -3461,6 +3461,31 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             if (ftruncate(fd, len) != 0) fs_fail_fd("ftruncate", fd, errno);
             return V_UNDEF;
         }
+        // mkstemp answers the pair the reference answers -- the file exists, it
+        // is already open, and the caller owns the descriptor from here -- and
+        // `mkstempSync` is its own spelling, the way `readFileSync` is
+        // `readFile`'s. Both are synchronous here, like every `fs` call whose
+        // name has no `Async` suffix in this runtime.
+        case M_FS_MKSTEMP: {
+            fs_need(argc, 1, "fs.mkstemp");
+            const char *prefix = arg_path(a0, "fs.mkstemp prefix");
+            size_t len = strlen(prefix);
+            char *tmpl = (char *)malloc(len + 7);
+            if (!tmpl) fs_fail("mkstemp", prefix, ENOMEM);
+            memcpy(tmpl, prefix, len);
+            memcpy(tmpl + len, "XXXXXX", 7);
+            int fd = mkstemp(tmpl);
+            if (fd < 0) {
+                int err = errno;
+                free(tmpl);
+                fs_fail("mkstemp", prefix, err);
+            }
+            Value o = tandem_objmap_new();
+            tandem_objmap_set(o, "path", str_value(tmpl, strlen(tmpl)));
+            obj_num(o, "fd", (double)fd);
+            free(tmpl);
+            return o;
+        }
         case M_FS_FCHMOD: {
             fs_need(argc, 2, "fs.fchmod");
             int fd = arg_fd(a0, "fs.fchmod fd");

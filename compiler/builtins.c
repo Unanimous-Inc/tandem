@@ -831,6 +831,10 @@ static const MethodInfo FS_METHODS[] = {
     {"mkdirSync", M_FS_MKDIR, FAM_HOST, ret_undefined, false},
     {"mkdtemp", M_FS_MKDTEMP, FAM_HOST, ret_string, false},
     {"mkdtempSync", M_FS_MKDTEMP, FAM_HOST, ret_string, false},
+    // An anonymous file answers two things at once -- where it is and how to read
+    // it -- so this is an object, as the reference's `{ path, fd }` is.
+    {"mkstemp", M_FS_MKSTEMP, FAM_HOST, ret_object, false},
+    {"mkstempSync", M_FS_MKSTEMP, FAM_HOST, ret_object, false},
     {"readdir", M_FS_READDIR, FAM_HOST, ret_unknown_array, false},
     {"readdirSync", M_FS_READDIR, FAM_HOST, ret_unknown_array, false},
     {"rmdir", M_FS_RMDIR, FAM_HOST, ret_undefined, false},
@@ -862,6 +866,11 @@ static const MethodInfo FS_METHODS[] = {
     {"utimes", M_FS_UTIMES, FAM_HOST, ret_undefined, false},
     {"utimesSync", M_FS_UTIMES, FAM_HOST, ret_undefined, false},
     {"lutimes", M_FS_LUTIMES, FAM_HOST, ret_undefined, false},
+    // The reference's `*Sync` spellings of the three descriptor and link-metadata
+    // calls above. They are the same dispatch, so they cannot disagree.
+    {"fchmodSync", M_FS_FCHMOD, FAM_HOST, ret_undefined, false},
+    {"futimesSync", M_FS_FUTIMES, FAM_HOST, ret_undefined, false},
+    {"lutimesSync", M_FS_LUTIMES, FAM_HOST, ret_undefined, false},
     {"truncate", M_FS_TRUNCATE, FAM_HOST, ret_undefined, false},
     {"truncateSync", M_FS_TRUNCATE, FAM_HOST, ret_undefined, false},
     {"open", M_FS_OPEN, FAM_HOST, ret_number, false},
@@ -1300,6 +1309,7 @@ static const MethodArity METHOD_ARITIES[] = {
     {M_ZLIB2_GUNZIP_SYNC, 1, 1, "s"},
     {M_ZLIB2_CRC32, 1, 2, "sn"},
     {M_ZLIB2_CRC32C, 1, 2, "sn"},
+    {M_FS_MKSTEMP, 1, 1, "s"},
     {M_UNICODE_TRUNCATE, 2, INT_MAX, "sn"},
 
     {M_MATH_MAX, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},
