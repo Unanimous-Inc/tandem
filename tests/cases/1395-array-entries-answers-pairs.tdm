@@ -1,0 +1,36 @@
+// `Array#entries()` answers an iterator over `[index, value]` pairs. The pair is
+// an array of two, so a program reads it the way the reference's pair is read:
+// position 0 is the index and position 1 the element.
+//
+// Expected values are node's.
+
+const src: string[] = ["a", "b"];
+const it: any = src.entries();
+
+const first: any = it.next();
+assert(first.done === false);
+assert(first.value.length === 2);
+assert(first.value[0] === 0);
+assert(first.value[1] === "a");
+
+const second: any = it.next();
+assert(second.value[0] === 1);
+assert(second.value[1] === "b");
+
+const end: any = it.next();
+assert(end.done === true);
+assert(end.value === undefined);
+
+// ---- the walk gives the same pairs ----
+const pairs: any[] = [...src.entries()];
+assert(pairs.length === 2);
+assert(pairs[0].length === 2);
+assert(pairs[0].join(":") === "0:a");
+assert(pairs[1].join(":") === "1:b");
+
+// ---- and the loop form reads both halves ----
+const joined: any[] = [];
+for (const pair of src.entries()) joined.push(pair[0] + "=" + pair[1]);
+assert(joined.join(",") === "0=a,1=b");
+
+println("entries answers pairs");

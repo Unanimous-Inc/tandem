@@ -700,6 +700,8 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col);
 
 bool tandem_is_iterable(Value v);
 bool tandem_iter_is_value(Value v);
+// An iterator over an array: kind 0 values, 3 keys, 4 entries.
+Value tandem_iter_over_array(Value arr, int32_t kind);
 // The `{ value, done }` shape a program's `next()` call answers.
 Value tandem_iter_result_next(Value iter);
 Value tandem_iter_begin(Value v, int line, int col);
