@@ -334,12 +334,54 @@ static void cond_br(FnEmitter *f, const char *cond, const char *then,
     f->terminated = true;
 }
 
+// Whether the shadow frame is written inline in generated code. On by default;
+// TANDEM_IR_FRAMES=0 restores the two runtime calls, which is the arm this unit
+// was measured against and the one to bisect with if a trace regresses.
+static bool ir_frames_off(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        const char *v = getenv("TANDEM_IR_FRAMES");
+        cached = (v && *v && strcmp(v, "0") == 0) ? 1 : 0;
+    }
+    return cached == 1;
+}
+
+// The address `off` bytes into a frame slot, which is an [5 x i64] alloca.
+static char *field_ptr(FnEmitter *f, const char *slot, int off) {
+    char *p = tmp(f);
+    emit(f, "%s = getelementptr inbounds i8, ptr %s, i64 %d", p, slot, off);
+    return p;
+}
+
 static void ret(FnEmitter *f, const char *value) {
     if (f->terminated) return;
     // Every exit runs through here, including the unwind block, so the frame
     // an assertion failure walks stays balanced.
-    if (f->framePushed)
+    if (f->framePushed && ir_frames_off()) {
         emit(f, "call void @tandem_frame_pop(ptr %s)", f->frameSlot);
+    } else if (f->framePushed) {
+        // The anchored check `tandem_frame_pop` carries, written where the pop
+        // is: a pop that is not the head means the chain is not this frame's,
+        // and it aborts with the runtime's own assertion rather than silently
+        // shortening the next trace. Both paths check, and both check behind
+        // `assert` -- this tree builds the runtime -O2 with no -DNDEBUG, so the
+        // guard is live in every build and costs four instructions.
+        char *cprev = field_ptr(f, f->frameSlot, 24);
+        char *prev = tmp(f);
+        emit(f, "%s = load ptr, ptr %s, align 8", prev, cprev);
+        char *head = tmp(f);
+        emit(f, "%s = load ptr, ptr @tandem_frame_top, align 8", head);
+        char *anchored = tmp(f);
+        emit(f, "%s = icmp eq ptr %s, %s", anchored, head, f->frameSlot);
+        char *bad = label(f, "frame.mismatch");
+        char *ok = label(f, "frame.popped");
+        emit(f, "br i1 %s, label %%%s, label %%%s", anchored, ok, bad);
+        label_line(f, bad);
+        emit(f, "call void @tandem_frame_pop_mismatch(ptr %s)", f->frameSlot);
+        br(f, ok);
+        label_line(f, ok);
+        emit(f, "store ptr %s, ptr @tandem_frame_top, align 8", prev);
+    }
     emit(f, "ret i64 %s", value);
     f->terminated = true;
 }
@@ -401,12 +443,10 @@ static void declare_location_globals(IRGen *g) {
     add_global(g, "@tandem_here_line", "i32", "global", "0");
     add_global(g, "@tandem_here_col", "i32", "global", "0");
     add_global(g, "@tandem_here_file", "ptr", "global", "null");
-    // The shadow stack's head. Generated code writes it, and a coroutine switch
-    // swaps it beside the stack pointer: the frames are stack slots in the
-    // coroutine they belong to, so a suspended coroutine keeps exactly the frames
-    // it is inside without this being thread-local or per-coroutine state the
-    // push has to resolve through a pointer.
+    // The shadow stack's head, written by the inline frame emission below and
+    // swapped at a coroutine switch in coro.c.
     add_global(g, "@tandem_frame_top", "ptr", "global", "null");
+    declare(g, "tandem_frame_pop_mismatch", "void (ptr)");
     // The span captured when the pending exception was raised. Statements run
     // while it unwinds (a finally body, a defer) overwrite the live location,
     // so the report reads these instead.
@@ -1362,12 +1402,36 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
         // call site's, which the caller stored in the live-location globals
         // before this call, exactly as the runtime function read them.
         char *slot = alloca_(f, "[5 x i64]", str_fmt("frame%d", f->frameCount++));
-        declare(g, "tandem_frame_push", "void (ptr, ptr)");
-        declare(g, "tandem_frame_pop", "void (ptr)");
-        emit(f, "call void @tandem_frame_push(ptr %s, ptr @%s)", slot,
-             msg_const(g, fn->name));
+        if (ir_frames_off()) {
+            declare(g, "tandem_frame_push", "void (ptr, ptr)");
+            declare(g, "tandem_frame_pop", "void (ptr)");
+            emit(f, "call void @tandem_frame_push(ptr %s, ptr @%s)", slot,
+                 msg_const(g, fn->name));
+            f->frameSlot = slot;
+            f->framePushed = true;
+            goto frame_done;
+        }
+        emit(f, "store ptr @%s, ptr %s, align 8", msg_const(g, fn->name), slot);
+        char *cf = field_ptr(f, slot, 8);
+        char *file = tmp(f);
+        emit(f, "%s = load ptr, ptr @tandem_here_file, align 8", file);
+        emit(f, "store ptr %s, ptr %s, align 8", file, cf);
+        char *cline = field_ptr(f, slot, 16);
+        char *line = tmp(f);
+        emit(f, "%s = load i32, ptr @tandem_here_line, align 4", line);
+        emit(f, "store i32 %s, ptr %s, align 4", line, cline);
+        char *ccol = field_ptr(f, slot, 20);
+        char *col = tmp(f);
+        emit(f, "%s = load i32, ptr @tandem_here_col, align 4", col);
+        emit(f, "store i32 %s, ptr %s, align 4", col, ccol);
+        char *cprev = field_ptr(f, slot, 24);
+        char *prev = tmp(f);
+        emit(f, "%s = load ptr, ptr @tandem_frame_top, align 8", prev);
+        emit(f, "store ptr %s, ptr %s, align 8", prev, cprev);
+        emit(f, "store ptr %s, ptr @tandem_frame_top, align 8", slot);
         f->frameSlot = slot;
         f->framePushed = true;
+    frame_done:;
     }
 
     if (info->captures.len) {

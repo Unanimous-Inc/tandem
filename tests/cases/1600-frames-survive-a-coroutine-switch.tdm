@@ -1,0 +1,63 @@
+//! stdout: ^frames-survive-a-coroutine-switch ok$
+// The shadow stack's head is saved when a coroutine suspends and restored when
+// it resumes, so a trace made after a resume still names the functions the
+// coroutine was inside when it yielded. Both switches are covered: a generator's
+// `yield` and an async function's `await`, which leaves through the scheduler.
+//
+// This is the invariant behind emitting the frame inline: the head became one
+// global the compiler writes, and a global that is not swapped at a switch hands
+// a resumed coroutine another coroutine's frames, or none at all.
+//
+// The comparison is the chain of function names, not the whole text: the two
+// traces are made by calls written on different lines, so their call sites
+// differ by design and only the chain has to match.
+
+fn fail(): void {
+  throw new Error("boom");
+}
+
+fn wrap(): string {
+  try {
+    fail();
+    return "";
+  } catch (err) {
+    return err.stack;
+  }
+}
+
+// The function names a trace names, outermost last, with the span dropped.
+fn chainNames(stack: string): string {
+  const names: string[] = [];
+  for (const line of stack.split("\n")) {
+    const text = line.trim();
+    if (!text.startsWith("at ")) continue;
+    const open = text.indexOf(" (");
+    names.push(open < 0 ? text.slice(3) : text.slice(3, open));
+  }
+  return names.join(" > ");
+}
+
+fn* chain() {
+  const before = chainNames(wrap());
+  yield before;
+  const after = chainNames(wrap());
+  yield after;
+}
+
+const c = chain();
+const before = c.next().value;
+const after = c.next().value;
+assert(before === after);
+assert(after.includes("fail > wrap > chain"));
+
+async fn step() {
+  const pre = chainNames(wrap());
+  await null;
+  const post = chainNames(wrap());
+  assert(pre === post);
+  assert(post.includes("fail > wrap > step"));
+  return post;
+}
+
+assert((await step()).includes("fail > wrap > step"));
+println("frames-survive-a-coroutine-switch ok");
