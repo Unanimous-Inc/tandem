@@ -117,6 +117,41 @@ is not the measurement's precision. Override one without editing the script:
 
     BENCH_ARGV_SORT_1M=200000 ./benchmarks/control/bench-control.sh sort-1m
 
+## Where the blocks come from
+
+A row says how long a job takes; the block census says where its allocations are,
+which is what a runtime change aimed at a row needs first. The census is compiled
+out of every ordinary build — `-DTANDEM_BLOCK_CENSUS` on the runtime, then
+`TANDEM_BLOCK_CENSUS=1` at run time — because a counter that perturbs what it
+measures is worse than no counter: the same table behind a run-time flag cost
+2.3% of this row with the census off.
+
+    zig cc -O2 -DTANDEM_BLOCK_CENSUS -c runtime/*.c   # runtime objects, not the compiler
+    TANDEM_BLOCK_CENSUS=1 ./json-parse 120000         # table to stderr at exit
+
+The first run, on `json-parse 120000`, attributed 90.5% of the row's 2,520,234
+blocks:
+
+| site | blocks | payload bytes |
+|---|---:|---:|
+| `string_concat` | 1,080,009 | 29,716,656 |
+| `str_new` | 480,001 | 1,568,895 |
+| `objmap` key copies | 360,001 | 1,200,006 |
+| `objmap` arrays | 240,002 | 15,360,128 |
+| `objmap` | 120,001 | 6,720,056 |
+| `array_grow` | 29 | 2,097,288 |
+| `str_alloc` | 1 | 4,565,762 |
+| `cell` / `array_new` / `inst` / `closure` | 11 | 240 |
+
+**Read that table beside a build-only control.** A row builds its own input
+outside the timer, and in this row the largest constructor — `string_concat`,
+1,080,009 blocks — is entirely the benchmark's *own* builder. A table sorted by
+mass without the control points the next change at the harness. With the control,
+the parse itself is 1.2M blocks and the 360,001 copied keys are 30% of it, which
+is the unit that came next: one interned copy of a key per process instead of one
+per object, measured at 1,440,047 blocks for the same parse before it and
+1,080,035 after.
+
 ## Notes on individual rows
 
 - **`str-search`** — Tandem's `indexOf` runs `tandem_find_bytes`, a `memchr` +
