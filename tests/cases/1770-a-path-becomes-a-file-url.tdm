@@ -44,4 +44,16 @@ assert(rel.href === "file://" + os.cwd() + "/rel.txt", rel.href);
 assert(url.pathToFileURL("/tmp/a b.txt").pathname === "/tmp/a%20b.txt");
 assert(url.parse("file:///tmp/a%20b.txt").pathname === "/tmp/a%20b.txt");
 
+// ---- the authority marker is part of the reference, and survives a round trip ----
+// `file:///x` and `file:/x` are different references, so a parser that answers
+// the second for the first has already lost something the caller can compare.
+// This is the field url.parse carries for it (`true` when the marker was there,
+// `null` when it was not) and what url.format reads to put it back. The answer
+// here is that parsed object's field, which is what this `pathToFileURL` answers;
+// the reference answers a WHATWG URL, which carries no such field.
+assert(u.slashes === true, "the parsed file URL lost its authority marker");
+assert(url.format(u) === "file:///tmp/x.js", url.format(u));
+assert(url.parse("/a/b").slashes === null, "a relative reference has no authority marker");
+assert(url.format(url.parse("/a/b")) === "/a/b", url.format(url.parse("/a/b")));
+
 println("file url ok");
