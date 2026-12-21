@@ -115,6 +115,7 @@ static int in_family_range(int id) {
     return (id >= M_NET_MIN && id <= M_NET_MAX) ||
            (id >= M_HTTP_MIN && id <= M_HTTP_MAX) ||
            (id >= M_HTTP2_MIN && id <= M_HTTP2_MAX) ||
+           (id >= M_HTTP3_MIN && id <= M_HTTP3_MAX) ||
            (id >= M_WS_MIN && id <= M_WS_MAX) ||
            (id >= M_H2_MIN && id <= M_H2_MAX) ||
            (id >= M_FS_MIN && id <= M_FS_MAX) ||
