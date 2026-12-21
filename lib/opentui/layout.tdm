@@ -37,6 +37,10 @@ export interface LayoutStyle {
   flexGrow?: number;
   flexShrink?: number;
   flexBasis?: Dimension;
+  // A viewport whose content is allowed to be wider than it is: its children are
+  // measured against their own content instead of the box's width, which is what
+  // a scroll box needs to have something to scroll sideways over.
+  unboundWidth?: boolean;
   width?: Dimension;
   height?: Dimension;
   minWidth?: Dimension;
@@ -217,6 +221,10 @@ fn flowChildren(node: LayoutNode): LayoutNode[] {
 }
 
 // The border-box size of a node given at most availWidth by availHeight.
+// The width an unbound viewport offers its children: larger than any terminal,
+// so a measured child answers with its own content and never with the box.
+const UNBOUND = 1000000;
+
 fn measureNode(node: LayoutNode, availWidth: number, availHeight: number): Size {
   const style = node.style;
   if (style.display === "none") return { width: 0, height: 0 };
@@ -242,8 +250,9 @@ fn measureNode(node: LayoutNode, availWidth: number, availHeight: number): Size 
     const row = rowDirection(style);
     const gap = mainGap(style);
     const lineGap = crossGap(style);
-    const mainAvail = row ? innerW : innerH;
-    const crossAvail = row ? innerH : innerW;
+    const free = style.unboundWidth === true;
+    const mainAvail = row ? (free ? UNBOUND : innerW) : innerH;
+    const crossAvail = row ? innerH : (free ? UNBOUND : innerW);
     let longest = 0;
     let lineMain = 0;
     let lineCross = 0;
@@ -455,16 +464,18 @@ fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: nu
     // Cross sizes: a definite one stands, an automatic one comes from the
     // child's own content, and align-self: stretch then fills the line.
     const align = style.alignItems === undefined ? "stretch" : style.alignItems;
+    const unbound = style.unboundWidth === true;
+    const crossAllowed = unbound ? UNBOUND : crossSize;
     const crossSizes: number[] = [];
     for (let i = 0; i < count; i++) crossSizes.push(0);
     let lineCross = 0;
     for (const i of line) {
       const child = flow[i];
       let cross = crossFixed[i];
-      if (auto(cross)) {
+      if (auto(cross) || unbound) {
         const size = row
-          ? measureNode(child, finalMain[i], crossSize)
-          : measureNode(child, crossSize, finalMain[i]);
+          ? measureNode(child, finalMain[i], crossAllowed)
+          : measureNode(child, crossAllowed, finalMain[i]);
         cross = row ? size.height : size.width;
       }
       crossSizes[i] = cross;
@@ -475,7 +486,7 @@ fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: nu
     for (const i of line) {
       const child = flow[i];
       const childAlign = child.style.alignSelf === undefined ? align : child.style.alignSelf;
-      if (childAlign === "stretch" && auto(crossFixed[i])) {
+      if (!unbound && childAlign === "stretch" && auto(crossFixed[i])) {
         crossSizes[i] = Math.max(0, lineCross - crossBefore[i] - crossAfter[i]);
       }
     }

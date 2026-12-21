@@ -385,6 +385,7 @@ export interface Options {
   flexGrow?: number;
   flexShrink?: number;
   flexBasis?: number | string;
+  unboundWidth?: boolean;
   width?: number | string;
   height?: number | string;
   minWidth?: number | string;
@@ -425,6 +426,7 @@ fn layoutStyleOf(options: Options): flex.LayoutStyle {
   style.flexGrow = options.flexGrow;
   style.flexShrink = options.flexShrink;
   style.flexBasis = options.flexBasis;
+  style.unboundWidth = options.unboundWidth;
   style.width = options.width;
   style.height = options.height;
   style.minWidth = options.minWidth;

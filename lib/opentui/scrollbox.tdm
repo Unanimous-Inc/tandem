@@ -23,6 +23,10 @@ export class ScrollBoxRenderable extends ui.Renderable {
   constructor(options: ui.Options = {}) {
     super(options);
     this.clipChildren = true;
+    // The box is a window and its content is whatever it is: a child that wants
+    // to be wider than the window is measured against its own content, which is
+    // what gives `scrollX` something to move over.
+    this.layout.style.unboundWidth = true;
     this.scrollbar = options.scrollbar === undefined ? true : options.scrollbar;
     this.scrollbarFg = options.scrollbarFg === undefined ? 8 : options.scrollbarFg;
     this.scrollbarBg = options.scrollbarBg === undefined ? this.bg : options.scrollbarBg;
