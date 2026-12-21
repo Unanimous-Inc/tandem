@@ -928,10 +928,13 @@ static inline bool method_is_host(int id) {
            (id >= M_HOST3_MIN && id <= M_HOST3_MAX) ||
            (id >= M_PROMISE2_MIN && id <= M_PROMISE2_MAX) ||
            (id >= M_NET_MIN && id <= M_NET_MAX) ||
+           (id >= M_NET2_MIN && id <= M_NET2_MAX) ||
            (id >= M_HTTP_MIN && id <= M_HTTP_MAX) ||
+           (id >= M_HTTP2_MIN && id <= M_HTTP2_MAX) ||
            (id >= M_WS_MIN && id <= M_WS_MAX) ||
            (id >= M_H2_MIN && id <= M_H2_MAX) ||
            (id >= M_FS_MIN && id <= M_FS_MAX) ||
+           (id >= M_FS2_MIN && id <= M_FS2_MAX) ||
            (id >= M_FS_SCAN_LOAD && id <= M_FS_SCAN_RELEASE) ||
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_HOST4_MIN && id <= M_HOST4_MAX) ||

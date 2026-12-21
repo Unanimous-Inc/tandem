@@ -526,7 +526,8 @@ const tick = async (ms: number) => { await delay(ms); return "done"; };
 ```
 
 Three more combinators take an array of promises and join concurrent work:
-`Promise.allSettled` waits for every input and resolves with one
+`Promise.withResolvers()` answers `{ promise, resolve, reject }` for a promise
+a callback has to settle later. `Promise.allSettled` waits for every input and resolves with one
 `{ status: "fulfilled", value }` or `{ status: "rejected", reason }` per
 input; `Promise.race` settles with the first input to settle; `Promise.any`
 resolves with the first fulfilment and, when everything rejects, rejects with
@@ -1071,12 +1072,15 @@ url.fileURLToPath("file:///tmp/a%20b")  // file URL and back, "/tmp/a b"; the
                               // answer is url.parse's object, not a URL class
 Array.isArray([1])            // true; Array.from copies an array, walks a
                              // string, Set, Map or generator, or reads
-                             // {length, ...}
+                             // {length, ...}; Array.fromAsync is the promise
+                             // form of the same walk
 parseInt("42px")              // 42; stops at the first non-digit, NaN if none
 encodeURIComponent("👍 &")    // "%F0%9F%91%8D%20%26"; also encodeURI,
                              // decodeURI and decodeURIComponent, which throw
                              // URIError on malformed input
 Math.PI                       // also Math.E, Math.LN2, Math.SQRT2
+log.setLevel("debug")         // also setFormat(fn), setOutput(fn); level is a name
+unicode.normalize(text, "NFC")   // also equalFold(a, b): a case-insensitive compare
 env.get("HOME")               // also env.HOME, env.has(name), env.all()
 argv                          // command-line arguments after the program name
 const m = new Map();          // get, set, has, delete, clear, keys, values,

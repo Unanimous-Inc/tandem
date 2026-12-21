@@ -1,0 +1,26 @@
+# The host surface register's exemptions (tests/hostsurface.mjs).
+#
+# One per line:
+#
+#     <name> <reason>
+#
+# A name is a method (`fs.readFileSync`), a whole family (`fs.*`), or bare
+# member (`on`). A line without a reason fails the register: an exemption is a
+# claim that something is deliberate, and a claim needs a sentence. An exemption
+# whose name is no longer undocumented also fails -- a stale one is a claim about
+# a tree that has moved. The register prints how many are in force, so the number
+# is visible and can be shrunk.
+#
+# Family-wide exemptions are for a family the documents describe as a family.
+# They are deliberately few: each one hides members, and the count is the
+# measure of how much is hidden.
+
+fs.* the thirty-four are the *Sync spellings of calls docs/filesystem.md lists one row each (fs.readFile, fs.stat, fs.mkdir, ...); the document names the call once and the register matches names, not spellings
+Math.* README names Math as a namespace and lists its constants (`Math.PI // also Math.E, Math.LN2, Math.SQRT2`); the arithmetic functions are the C library's own names and no document enumerates them
+
+# Named as absent, or named to say what this tree calls the same thing. Each of
+# these is deliberate prose rather than a missing row.
+
+process.on docs/os.md names Node's spelling in the sentence that says this tree calls it `os.onExit`
+Object.getPrototypeOf docs/reference-divergences.md lists it among the names this language has no prototype chain for
+Object.defineProperty docs/reference-divergences.md lists it among the names whose property-definition surface this language does not have

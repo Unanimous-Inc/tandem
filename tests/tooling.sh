@@ -965,6 +965,90 @@ if wanted version; then
     fi
 fi
 
+# ------------------------------------------------------------------ surface
+#
+# The host surface register: four descriptions of one surface -- the ids in
+# tests/hostids.txt, the member table in compiler/builtins.c, the router in
+# runtime/builtins.c, and what README.md and docs/ tell a user -- asserted to
+# describe the same methods. See tests/hostsurface.mjs for the three ways they
+# can disagree.
+#
+# It is a reader like any other reader, so it has controls: a copy of the tree is
+# broken in four ways, one per direction, and each must be caught and named. A
+# register that cannot be made to fail is a register nobody knows the shape of.
+
+if wanted surface; then
+    if ! command -v node >/dev/null 2>&1; then
+        skip_group surface "no node here (tests/differential needs one too)"
+    else
+        if out=$(node "$root/tests/hostsurface.mjs" "$root" 2>&1); then
+            ok surface-register
+            printf '      %s\n' "$out"
+        else
+            bad surface-register "$(printf '%s' "$out" | tr '\n' '|')"
+        fi
+
+        # A copy of what the register reads, small enough to mutate four times.
+        surf=$work/surface
+        mkdir -p "$surf/tests" "$surf/compiler" "$surf/runtime" "$surf/docs"
+        cp "$root/tests/hostids.txt" "$root/tests/surface-exempt.txt" \
+           "$root/tests/hostids.c" "$surf/tests/"
+        cp "$root/compiler/builtins.c" "$surf/compiler/"
+        cp "$root/runtime/builtins.c" "$root/runtime/tandem.h" "$root/runtime/hostmethods.h" "$surf/runtime/"
+        cp "$root/README.md" "$surf/"
+        cp "$root"/docs/*.md "$surf/docs/"
+
+        # The control: the copy as it stands must pass, or every mutation below
+        # would be "caught" by whatever else is wrong with it.
+        if node "$root/tests/hostsurface.mjs" "$surf" >"$work/surface-copy.out" 2>&1; then
+            ok surface-copy
+        else
+            bad surface-copy "$(tr '\n' '|' <"$work/surface-copy.out")"
+        fi
+
+        # 1. a method with no dispatcher: the fifth edit, from the surface side.
+        sed -i.bak 's/id >= M_DNS_MIN && id <= M_DNS_MAX/0/' "$surf/runtime/builtins.c"
+        if node "$root/tests/hostsurface.mjs" "$surf" 2>&1 | grep -q 'routing: .* no dispatcher answers.*dns.lookup'; then
+            ok surface-catches-unrouted
+        else
+            bad surface-catches-unrouted "a removed router branch was not reported as no dispatcher"
+        fi
+        mv "$surf/runtime/builtins.c.bak" "$surf/runtime/builtins.c"
+
+        # 2. a documented method the compiler does not have.
+        printf '\n`fs.notAMethod(...)` is not a method.\n' >>"$surf/docs/filesystem.md"
+        if node "$root/tests/hostsurface.mjs" "$surf" 2>&1 | grep -q 'documented: .*fs\.notAMethod'; then
+            ok surface-catches-documented-absent
+        else
+            bad surface-catches-documented-absent "a name in a document with no member behind it was not reported"
+        fi
+        sed -i.bak '$d' "$surf/docs/filesystem.md"
+        mv "$surf/docs/filesystem.md.bak" "$surf/docs/filesystem.md"
+
+        # 3. the guard's family list drifting from the router: the drift this
+        #    register found on its first run.
+        sed -i.bak 's/id >= M_NET2_MIN && id <= M_NET2_MAX/0/' "$surf/tests/hostids.c"
+        if node "$root/tests/hostsurface.mjs" "$surf" 2>&1 | grep -q 'mirror: tests/hostids.c in_family_range lacks'; then
+            ok surface-catches-mirror-drift
+        else
+            bad surface-catches-mirror-drift "a range the router dispatches by, missing from in_family_range, was not reported"
+        fi
+        mv "$surf/tests/hostids.c.bak" "$surf/tests/hostids.c"
+
+        # 4. an exemption with no reason.
+        printf 'fs.readFileSync\n' >>"$surf/tests/surface-exempt.txt"
+        if node "$root/tests/hostsurface.mjs" "$surf" 2>&1 | grep -q 'exemptions: .* name(s*\b'; then
+            ok surface-catches-unreasoned-exemption
+        else
+            if node "$root/tests/hostsurface.mjs" "$surf" 2>&1 | grep -q 'no reason'; then
+                ok surface-catches-unreasoned-exemption
+            else
+                bad surface-catches-unreasoned-exemption "an exemption line without a reason was accepted"
+            fi
+        fi
+    fi
+fi
+
 # ---------------------------------------------------------------------- ids
 #
 # The host and method ids, and the host tags: no two names may share a number,

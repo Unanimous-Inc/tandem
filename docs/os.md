@@ -249,3 +249,13 @@ descriptors.
 `os.platform` is a lowercase uname (`"linux"`); `os.arch` is Node's name
 (`"x64"`, `"arm64"`, `"ia32"`, ...). `os.exitCode` and `os.title` can be
 assigned; the other properties are read-only.
+
+## Terminal, warnings and the next tick
+
+| Call | Returns | Notes |
+|---|---|---|
+| `os.isatty(fd)` | `boolean` | Whether the descriptor is a terminal. |
+| `os.ttyname(fd)` | `string` or `undefined` | The terminal's own name; `undefined` when the descriptor is not one. |
+| `os.setTitle(text)` | `undefined` | The method form of assigning `os.title`. |
+| `os.emitWarning(message, type?)` | `undefined` | Writes one warning line to stderr, the way Node does. |
+| `os.nextTick(fn)` | `undefined` | Runs `fn` before the loop's next turn: sooner than `setTimeout(fn, 0)`, and it keeps the loop alive until it has run. |

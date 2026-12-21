@@ -113,6 +113,7 @@ static void print_manifest(void) {
 // by hand. Either way it has to answer true from method_is_host.
 static int in_family_range(int id) {
     return (id >= M_NET_MIN && id <= M_NET_MAX) ||
+           (id >= M_NET2_MIN && id <= M_NET2_MAX) ||
            (id >= M_HTTP_MIN && id <= M_HTTP_MAX) ||
            (id >= M_HTTP2_MIN && id <= M_HTTP2_MAX) ||
            (id >= M_HTTP3_MIN && id <= M_HTTP3_MAX) ||
