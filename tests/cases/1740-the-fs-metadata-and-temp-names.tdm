@@ -34,7 +34,7 @@ fs.closeSync(fd);
 // ---- a path, and it is not followed ----
 const link = dir + "/work.link";
 fs.symlinkSync(file, link);
-assert(fs.lstatSync(link).isSymbolicLink(), "the fixture is not a symlink");
+assert(fs.lstatSync(link).isSymbolicLink, "the fixture is not a symlink");
 
 fs.lutimesSync(link, 5000, 6000);
 assert(fs.lstatSync(link).mtime === 6000, "lutimesSync did not set the link's own time");
@@ -47,7 +47,7 @@ const made = fs.mkstempSync(dir + "/tmp-");
 assert(made.path.startsWith(dir + "/tmp-"), "mkstempSync's path is not under its prefix");
 assert(fs.existsSync(made.path), "mkstempSync answered a path that does not exist");
 assert(made.fd >= 0, "mkstempSync answered no descriptor");
-assert(fs.statSync(made.path).isFile(), "mkstempSync did not create a file");
+assert(fs.statSync(made.path).isFile, "mkstempSync did not create a file");
 
 // The descriptor is open and writable, which is the half a path alone cannot
 // give: the caller writes through it and reads the bytes back by path.
