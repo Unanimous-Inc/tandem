@@ -1,0 +1,556 @@
+// Flex layout over integer terminal cells.
+//
+// This is the piece OpenTUI gets from Yoga: a tree of boxes with CSS-ish flex
+// properties, resolved into rectangles. The subset is Yoga's, and so are the
+// defaults — flex-direction is column, flex-shrink is 0, align-items is
+// stretch — so a tree written for OpenTUI lays out the same way here.
+//
+// Two passes. `measure` gives a node its border-box size, from a definite
+// width/height, from a leaf's measure callback (a text run needs a width before
+// it can answer a height), or from its children's content. `place` gives a node
+// a rectangle and resolves its children as flex items: bases, wrapped lines,
+// grow and shrink with min/max clamping, justify and align, gap and margins,
+// padding and border. An absolute child is placed against the parent's content
+// box and takes no part in the flow.
+//
+// A size is cells. A number is cells, "50%" is a percentage of the parent's
+// content box on that axis, and "auto" (or an absent value) asks for the
+// content size. A node's `x`/`y` are relative to its parent's border box, and
+// `cx`/`cy`/`cw`/`ch` are the content box it lays its children into, so a
+// renderer never recomputes padding.
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+export type Dimension = number | string;
+
+export type MeasureFn = (maxWidth: number, maxHeight: number) => Size;
+
+export interface LayoutStyle {
+  flexDirection?: string;
+  flexWrap?: string;
+  justifyContent?: string;
+  alignItems?: string;
+  alignSelf?: string;
+  flexGrow?: number;
+  flexShrink?: number;
+  flexBasis?: Dimension;
+  width?: Dimension;
+  height?: Dimension;
+  minWidth?: Dimension;
+  maxWidth?: Dimension;
+  minHeight?: Dimension;
+  maxHeight?: Dimension;
+  padding?: number;
+  paddingTop?: number;
+  paddingRight?: number;
+  paddingBottom?: number;
+  paddingLeft?: number;
+  margin?: number;
+  marginTop?: number;
+  marginRight?: number;
+  marginBottom?: number;
+  marginLeft?: number;
+  border?: number;
+  borderTop?: number;
+  borderRight?: number;
+  borderBottom?: number;
+  borderLeft?: number;
+  gap?: number;
+  rowGap?: number;
+  columnGap?: number;
+  position?: string;
+  left?: Dimension;
+  top?: Dimension;
+  right?: Dimension;
+  bottom?: Dimension;
+  display?: string;
+}
+
+// A node in the layout tree. The style is the flexbox subset above; children
+// arrive through add(). `measure` is what a leaf with content of its own — a
+// run of text, an image — uses to answer its size inside a given space.
+export class LayoutNode {
+  style: LayoutStyle;
+  children: LayoutNode[] = [];
+  measure: MeasureFn | null = null;
+
+  // The border box, relative to the parent's border box.
+  x: number = 0;
+  y: number = 0;
+  width: number = 0;
+  height: number = 0;
+
+  // The content box: border and padding removed.
+  cx: number = 0;
+  cy: number = 0;
+  cw: number = 0;
+  ch: number = 0;
+
+  constructor(style: LayoutStyle = {}) {
+    this.style = style;
+  }
+
+  add(...children: LayoutNode[]): LayoutNode {
+    for (const child of children) this.children.push(child);
+    return this;
+  }
+
+  remove(child: LayoutNode): void {
+    for (let i = 0; i < this.children.length; i++) {
+      if (this.children[i] === child) {
+        this.children.splice(i, 1);
+        return;
+      }
+    }
+  }
+}
+
+const UNBOUNDED: number = 1e9;
+
+fn auto(value: number): boolean {
+  return value < 0;
+}
+
+// Side values with the shorthand as the default for the sides not named, the
+// way Yoga reads padding: 1, paddingTop: 0.
+fn edgesOf(base: number | undefined, top: number | undefined, right: number | undefined, bottom: number | undefined, left: number | undefined): number[] {
+  const all = base === undefined ? 0 : base;
+  return [
+    top === undefined ? all : top,
+    right === undefined ? all : right,
+    bottom === undefined ? all : bottom,
+    left === undefined ? all : left,
+  ];
+}
+
+fn paddingOf(node: LayoutNode): number[] {
+  const style = node.style;
+  return edgesOf(style.padding, style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft);
+}
+
+fn borderOf(node: LayoutNode): number[] {
+  const style = node.style;
+  return edgesOf(style.border, style.borderTop, style.borderRight, style.borderBottom, style.borderLeft);
+}
+
+fn marginOf(style: LayoutStyle): number[] {
+  return edgesOf(style.margin, style.marginTop, style.marginRight, style.marginBottom, style.marginLeft);
+}
+
+// A dimension in cells, or -1 when it asks for the content size. `base` is the
+// content box a percentage resolves against.
+fn dimOf(value: Dimension | undefined, base: number): number {
+  if (value === undefined) return -1;
+  if (kind value === "number") {
+    const n = value as number;
+    return n < 0 ? -1 : n;
+  }
+  const text = value as string;
+  if (text === "auto" || text.length === 0) return -1;
+  if (text.charAt(text.length - 1) === "%") {
+    const percent = parseFloat(text.slice(0, text.length - 1));
+    if (!Number.isFinite(percent)) return -1;
+    const n = Math.round(Math.max(0, base) * percent / 100);
+    return n < 0 ? 0 : n;
+  }
+  const n = parseFloat(text);
+  if (!Number.isFinite(n) || n < 0) return -1;
+  return n;
+}
+
+fn limitOf(value: Dimension | undefined, base: number, fallback: number): number {
+  const n = dimOf(value, base);
+  return auto(n) ? fallback : n;
+}
+
+fn clampTo(value: number, low: number, high: number): number {
+  let out = value;
+  if (out < low) out = low;
+  if (out > high) out = high;
+  return out;
+}
+
+fn rowDirection(style: LayoutStyle): boolean {
+  return style.flexDirection === "row" || style.flexDirection === "row-reverse";
+}
+
+fn reversed(style: LayoutStyle): boolean {
+  return style.flexDirection === "row-reverse" || style.flexDirection === "column-reverse";
+}
+
+fn wraps(style: LayoutStyle): boolean {
+  return style.flexWrap === "wrap" || style.flexWrap === "wrap-reverse";
+}
+
+fn mainGap(style: LayoutStyle): number {
+  if (style.gap !== undefined) return style.gap;
+  if (rowDirection(style)) return style.columnGap === undefined ? 0 : style.columnGap;
+  return style.rowGap === undefined ? 0 : style.rowGap;
+}
+
+fn crossGap(style: LayoutStyle): number {
+  if (style.gap !== undefined) return style.gap;
+  if (rowDirection(style)) return style.rowGap === undefined ? 0 : style.rowGap;
+  return style.columnGap === undefined ? 0 : style.columnGap;
+}
+
+// Border plus padding, as [top, right, bottom, left]: what the border box has
+// to give up before a child sees any of it.
+fn insetOf(node: LayoutNode): number[] {
+  const pad = paddingOf(node);
+  const border = borderOf(node);
+  return [border[0] + pad[0], border[1] + pad[1], border[2] + pad[2], border[3] + pad[3]];
+}
+
+fn flowChildren(node: LayoutNode): LayoutNode[] {
+  const flow: LayoutNode[] = [];
+  for (const child of node.children) {
+    if (child.style.display === "none") continue;
+    if (child.style.position === "absolute") continue;
+    flow.push(child);
+  }
+  return flow;
+}
+
+// The border-box size of a node given at most availWidth by availHeight.
+fn measureNode(node: LayoutNode, availWidth: number, availHeight: number): Size {
+  const style = node.style;
+  if (style.display === "none") return { width: 0, height: 0 };
+  const inset = insetOf(node);
+  const availW = Math.max(0, availWidth);
+  const availH = Math.max(0, availHeight);
+  let width = dimOf(style.width, availW);
+  let height = dimOf(style.height, availH);
+  const innerW = Math.max(0, (auto(width) ? availW : width) - inset[1] - inset[3]);
+  const innerH = Math.max(0, (auto(height) ? availH : height) - inset[0] - inset[2]);
+  const flow = flowChildren(node);
+
+  if (flow.length === 0) {
+    const measure = node.measure;
+    if (measure !== null) {
+      const got = measure(innerW, innerH);
+      if (auto(width)) width = got.width + inset[1] + inset[3];
+      if (auto(height)) height = got.height + inset[0] + inset[2];
+    }
+    if (auto(width)) width = inset[1] + inset[3];
+    if (auto(height)) height = inset[0] + inset[2];
+  } else {
+    const row = rowDirection(style);
+    const gap = mainGap(style);
+    const lineGap = crossGap(style);
+    const mainAvail = row ? innerW : innerH;
+    const crossAvail = row ? innerH : innerW;
+    let longest = 0;
+    let lineMain = 0;
+    let lineCross = 0;
+    let crossTotal = 0;
+    let lines = 0;
+    for (const child of flow) {
+      const size = row
+        ? measureNode(child, mainAvail, crossAvail)
+        : measureNode(child, crossAvail, mainAvail);
+      const childMain = row ? size.width : size.height;
+      const childCross = row ? size.height : size.width;
+      if (lines === 0) {
+        lines = 1;
+        lineMain = childMain;
+        lineCross = childCross;
+      } else if (wraps(style) && lineMain > 0 && lineMain + gap + childMain > mainAvail) {
+        if (lineMain > longest) longest = lineMain;
+        crossTotal += lineCross + lineGap;
+        lines++;
+        lineMain = childMain;
+        lineCross = childCross;
+      } else {
+        lineMain += gap + childMain;
+        if (childCross > lineCross) lineCross = childCross;
+      }
+    }
+    if (lineMain > longest) longest = lineMain;
+    crossTotal += lineCross;
+    if (auto(width)) width = (row ? longest : crossTotal) + inset[1] + inset[3];
+    if (auto(height)) height = (row ? crossTotal : longest) + inset[0] + inset[2];
+  }
+
+  const lowW = limitOf(style.minWidth, availW, 0);
+  const highW = limitOf(style.maxWidth, availW, UNBOUNDED);
+  const lowH = limitOf(style.minHeight, availH, 0);
+  const highH = limitOf(style.maxHeight, availH, UNBOUNDED);
+  return {
+    width: Math.max(0, clampTo(width, lowW, highW)),
+    height: Math.max(0, clampTo(height, lowH, highH)),
+  };
+}
+
+fn placeNode(node: LayoutNode, x: number, y: number, width: number, height: number): void {
+  node.x = x;
+  node.y = y;
+  node.width = width;
+  node.height = height;
+  const inset = insetOf(node);
+  const cx = x + inset[3];
+  const cy = y + inset[0];
+  const cw = Math.max(0, width - inset[1] - inset[3]);
+  const ch = Math.max(0, height - inset[0] - inset[2]);
+  node.cx = cx;
+  node.cy = cy;
+  node.cw = cw;
+  node.ch = ch;
+
+  const flow: LayoutNode[] = [];
+  const absolute: LayoutNode[] = [];
+  for (const child of node.children) {
+    const style = child.style;
+    if (style.display === "none") {
+      child.x = cx;
+      child.y = cy;
+      child.width = 0;
+      child.height = 0;
+      child.cx = cx;
+      child.cy = cy;
+      child.cw = 0;
+      child.ch = 0;
+      continue;
+    }
+    if (style.position === "absolute") absolute.push(child);
+    else flow.push(child);
+  }
+  if (flow.length > 0) flexFlow(node, flow, cx, cy, cw, ch);
+  for (const child of absolute) placeAbsolute(child, cx, cy, cw, ch);
+}
+
+fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: number, ch: number): void {
+  const style = node.style;
+  const row = rowDirection(style);
+  const reverse = reversed(style);
+  const mainSize = row ? cw : ch;
+  const crossSize = row ? ch : cw;
+  const gap = mainGap(style);
+  const lineGap = crossGap(style);
+  const count = flow.length;
+
+  const basis: number[] = [];
+  const grow: number[] = [];
+  const shrink: number[] = [];
+  const mainBefore: number[] = [];
+  const mainAfter: number[] = [];
+  const crossBefore: number[] = [];
+  const crossAfter: number[] = [];
+  const mainLow: number[] = [];
+  const mainHigh: number[] = [];
+  const crossFixed: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const child = flow[i];
+    const childStyle = child.style;
+    const margin = marginOf(childStyle);
+    mainBefore.push(row ? margin[3] : margin[0]);
+    mainAfter.push(row ? margin[1] : margin[2]);
+    crossBefore.push(row ? margin[0] : margin[3]);
+    crossAfter.push(row ? margin[2] : margin[1]);
+
+    let base = dimOf(childStyle.flexBasis, mainSize);
+    if (auto(base)) base = dimOf(row ? childStyle.width : childStyle.height, mainSize);
+    if (auto(base)) {
+      const size = row
+        ? measureNode(child, mainSize, crossSize)
+        : measureNode(child, crossSize, mainSize);
+      base = row ? size.width : size.height;
+    }
+    const low = limitOf(row ? childStyle.minWidth : childStyle.minHeight, mainSize, 0);
+    const high = limitOf(row ? childStyle.maxWidth : childStyle.maxHeight, mainSize, UNBOUNDED);
+    mainLow.push(low);
+    mainHigh.push(high);
+    base = clampTo(base, low, high);
+    basis.push(base);
+    grow.push(childStyle.flexGrow === undefined ? 0 : Math.max(0, childStyle.flexGrow));
+    shrink.push(childStyle.flexShrink === undefined ? 0 : Math.max(0, childStyle.flexShrink));
+    crossFixed.push(dimOf(row ? childStyle.height : childStyle.width, crossSize));
+  }
+
+  // Greedy line packing: an item that does not fit the main axis as packed so
+  // far starts a new line.
+  const lines: number[][] = [];
+  let packing: number[] = [];
+  let filled = 0;
+  for (let i = 0; i < count; i++) {
+    const outer = basis[i] + mainBefore[i] + mainAfter[i];
+    if (packing.length > 0 && wraps(style) && filled + gap + outer > mainSize) {
+      lines.push(packing);
+      packing = [];
+      filled = 0;
+    }
+    if (packing.length > 0) filled += gap;
+    filled += outer;
+    packing.push(i);
+  }
+  if (packing.length > 0) lines.push(packing);
+
+  const finalMain: number[] = [];
+  for (let i = 0; i < count; i++) finalMain.push(basis[i]);
+
+  let crossCursor = 0;
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li];
+    const n = line.length;
+
+    let usedMain = gap * (n - 1);
+    for (const i of line) usedMain += finalMain[i] + mainBefore[i] + mainAfter[i];
+    const free = mainSize - usedMain;
+
+    if (free !== 0) {
+      const factors: number[] = [];
+      for (let i = 0; i < count; i++) factors.push(0);
+      let factorTotal = 0;
+      for (const i of line) {
+        const factor = free > 0 ? grow[i] : shrink[i] * basis[i];
+        factors[i] = factor;
+        factorTotal += factor;
+      }
+      if (factorTotal > 0) {
+        const frozen: boolean[] = [];
+        for (let i = 0; i < count; i++) frozen.push(false);
+        let remaining = free;
+        for (let pass = 0; pass < 8; pass++) {
+          let available = 0;
+          for (const i of line) if (!frozen[i]) available += factors[i];
+          if (available <= 0) break;
+          let moved = 0;
+          for (const i of line) {
+            if (frozen[i]) continue;
+            const want = finalMain[i] + remaining * factors[i] / available;
+            const got = clampTo(want, mainLow[i], mainHigh[i]);
+            if (got !== want) frozen[i] = true;
+            moved += got - finalMain[i];
+            finalMain[i] = got;
+          }
+          remaining = remaining - moved;
+          if (Math.abs(remaining) < 0.5) break;
+        }
+        // Cells are integers, so the line still has to end at its container:
+        // the last item that is not at a limit absorbs the rounding.
+        let total = gap * (n - 1);
+        for (const i of line) {
+          finalMain[i] = Math.max(0, Math.round(finalMain[i]));
+          total += finalMain[i] + mainBefore[i] + mainAfter[i];
+        }
+        const slack = mainSize - total;
+        if (slack !== 0) {
+          for (let k = n - 1; k >= 0; k--) {
+            const i = line[k];
+            const next = clampTo(finalMain[i] + slack, mainLow[i], mainHigh[i]);
+            if (next !== finalMain[i]) {
+              finalMain[i] = next;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Cross sizes: a definite one stands, an automatic one comes from the
+    // child's own content, and align-self: stretch then fills the line.
+    const align = style.alignItems === undefined ? "stretch" : style.alignItems;
+    const crossSizes: number[] = [];
+    for (let i = 0; i < count; i++) crossSizes.push(0);
+    let lineCross = 0;
+    for (const i of line) {
+      const child = flow[i];
+      let cross = crossFixed[i];
+      if (auto(cross)) {
+        const size = row
+          ? measureNode(child, finalMain[i], crossSize)
+          : measureNode(child, crossSize, finalMain[i]);
+        cross = row ? size.height : size.width;
+      }
+      crossSizes[i] = cross;
+      const outer = cross + crossBefore[i] + crossAfter[i];
+      if (outer > lineCross) lineCross = outer;
+    }
+    if (!wraps(style)) lineCross = crossSize;
+    for (const i of line) {
+      const child = flow[i];
+      const childAlign = child.style.alignSelf === undefined ? align : child.style.alignSelf;
+      if (childAlign === "stretch" && auto(crossFixed[i])) {
+        crossSizes[i] = Math.max(0, lineCross - crossBefore[i] - crossAfter[i]);
+      }
+    }
+
+    const justify = style.justifyContent === undefined ? "flex-start" : style.justifyContent;
+    let remaining = mainSize - gap * (n - 1);
+    for (const i of line) remaining -= finalMain[i] + mainBefore[i] + mainAfter[i];
+    let leading = 0;
+    let between = 0;
+    if (justify === "center") leading = remaining / 2;
+    else if (justify === "flex-end" || justify === "end") leading = remaining;
+    else if (justify === "space-between") {
+      if (n > 1) between = remaining / (n - 1);
+    } else if (justify === "space-around") {
+      between = remaining / n;
+      leading = between / 2;
+    } else if (justify === "space-evenly") {
+      between = remaining / (n + 1);
+      leading = between;
+    }
+
+    let cursor = leading;
+    for (let k = 0; k < n; k++) {
+      const i = reverse ? line[n - 1 - k] : line[k];
+      const child = flow[i];
+      const childAlign = child.style.alignSelf === undefined ? align : child.style.alignSelf;
+      const outerCross = crossSizes[i] + crossBefore[i] + crossAfter[i];
+      let crossOffset = 0;
+      if (childAlign === "center") crossOffset = (lineCross - outerCross) / 2;
+      else if (childAlign === "flex-end" || childAlign === "end") crossOffset = lineCross - outerCross;
+
+      const alongMain = cursor + mainBefore[i];
+      const acrossMain = crossCursor + crossBefore[i] + crossOffset;
+      cursor = cursor + finalMain[i] + mainBefore[i] + mainAfter[i] + gap + between;
+
+      const width = row ? finalMain[i] : crossSizes[i];
+      const height = row ? crossSizes[i] : finalMain[i];
+      const x = row ? cx + Math.round(alongMain) : cx + Math.round(acrossMain);
+      const y = row ? cy + Math.round(acrossMain) : cy + Math.round(alongMain);
+      placeNode(child, x, y, Math.max(0, Math.round(width)), Math.max(0, Math.round(height)));
+    }
+    crossCursor += lineCross + lineGap;
+  }
+}
+
+fn placeAbsolute(child: LayoutNode, cx: number, cy: number, cw: number, ch: number): void {
+  const style = child.style;
+  const left = dimOf(style.left, cw);
+  const right = dimOf(style.right, cw);
+  const top = dimOf(style.top, ch);
+  const bottom = dimOf(style.bottom, ch);
+  let width = dimOf(style.width, cw);
+  let height = dimOf(style.height, ch);
+  if (auto(width)) {
+    if (!auto(left) && !auto(right)) width = Math.max(0, cw - left - right);
+    else width = measureNode(child, cw, ch).width;
+  }
+  if (auto(height)) {
+    if (!auto(top) && !auto(bottom)) height = Math.max(0, ch - top - bottom);
+    else height = measureNode(child, width, ch).height;
+  }
+  let x = cx;
+  let y = cy;
+  if (!auto(left)) x = cx + left;
+  else if (!auto(right)) x = cx + cw - right - width;
+  if (!auto(top)) y = cy + top;
+  else if (!auto(bottom)) y = cy + ch - bottom - height;
+  const margin = marginOf(style);
+  placeNode(child, x + margin[3], y + margin[0], width, height);
+}
+
+// Lay a tree out into a viewport of width by height cells. The root keeps its
+// own width/height when its style names them, so a fixed-size screen inside a
+// larger viewport stays the size it asked for.
+export fn layout(root: LayoutNode, width: number, height: number): void {
+  const w = dimOf(root.style.width, width);
+  const h = dimOf(root.style.height, height);
+  placeNode(root, 0, 0, auto(w) ? Math.max(0, width) : w, auto(h) ? Math.max(0, height) : h);
+}

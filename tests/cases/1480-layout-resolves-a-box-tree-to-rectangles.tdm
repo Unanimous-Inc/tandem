@@ -1,0 +1,280 @@
+//! stdout: ^layout resolves every case$
+
+// A flex layout engine over cells. Every rectangle here is worked out by hand
+// from the flexbox rules the engine implements, so this case pins the
+// arithmetic rather than whatever the engine happened to answer: a container
+// with a border and padding, justify and align, grow and shrink with limits,
+// percentages, content sizing, wrapping, absolute children and a leaf whose
+// height depends on the width it is given.
+
+import * as flex from "../../lib/opentui/layout.tdm";
+
+fn rect(node: flex.LayoutNode): string {
+  return node.x + "," + node.y + "," + node.width + "," + node.height;
+}
+
+fn content(node: flex.LayoutNode): string {
+  return node.cx + "," + node.cy + "," + node.cw + "," + node.ch;
+}
+
+fn child(style: flex.LayoutStyle): flex.LayoutNode {
+  return new flex.LayoutNode(style);
+}
+
+// add() answers the parent, so a child that the case wants a name for is added
+// and returned here rather than inline.
+fn inside(parent: flex.LayoutNode, style: flex.LayoutStyle): flex.LayoutNode {
+  const node = child(style);
+  parent.add(node);
+  return node;
+}
+
+// ---- a fixed container: border and padding push the children in ----
+{
+  const row = child({ flexDirection: "row", width: 20, height: 6, padding: 1, border: 1, gap: 2 });
+  const a = inside(row, { width: 4, height: 2 });
+  const b = inside(row, { width: 3, height: 2 });
+  flex.layout(row, 30, 10);
+
+  // The container keeps the size it asked for rather than the viewport's.
+  assert(rect(row) === "0,0,20,6", "row " + rect(row));
+  // One border cell and one padding cell on each side: the first child is at 2,2.
+  assert(rect(a) === "2,2,4,2", "a " + rect(a));
+  // 2 + 4 + the 2-cell gap.
+  assert(rect(b) === "8,2,3,2", "b " + rect(b));
+  // The content box a renderer draws into, border and padding removed.
+  assert(content(row) === "2,2,16,2", "content " + content(row));
+}
+
+// ---- justify along the main axis ----
+fn justifiedOne(mode: string): string {
+  const row = child({ flexDirection: "row", width: 10, height: 1, justifyContent: mode });
+  const only = inside(row, { width: 2, height: 1 });
+  flex.layout(row, 10, 1);
+  return rect(only);
+}
+
+fn justifiedPair(mode: string, width: number): string {
+  const row = child({ flexDirection: "row", width: width, height: 1, justifyContent: mode });
+  const a = inside(row, { width: 2, height: 1 });
+  const b = inside(row, { width: 2, height: 1 });
+  flex.layout(row, width, 1);
+  return rect(a) + " " + rect(b);
+}
+
+{
+  // A 2-cell child in 10 cells: 8 free cells go before, half before, after.
+  assert(justifiedOne("flex-start") === "0,0,2,1", "start " + justifiedOne("flex-start"));
+  assert(justifiedOne("center") === "4,0,2,1", "center " + justifiedOne("center"));
+  assert(justifiedOne("flex-end") === "8,0,2,1", "end " + justifiedOne("flex-end"));
+  // 12 wide, 4 used: space-between puts the 8 cells between the two.
+  assert(justifiedPair("space-between", 12) === "0,0,2,1 10,0,2,1", "between " + justifiedPair("space-between", 12));
+  // space-around: 4 between each item and 2 at each edge.
+  assert(justifiedPair("space-around", 12) === "2,0,2,1 8,0,2,1", "around " + justifiedPair("space-around", 12));
+  // space-evenly: 6 free in 10 cells is 2 before, between and after.
+  assert(justifiedPair("space-evenly", 10) === "2,0,2,1 6,0,2,1", "evenly " + justifiedPair("space-evenly", 10));
+}
+
+// ---- grow shares the free space by factor, and a limit is respected ----
+{
+  const row = child({ flexDirection: "row", width: 12, height: 1 });
+  const a = inside(row, { flexGrow: 1, height: 1 });
+  const b = inside(row, { flexGrow: 2, height: 1 });
+  flex.layout(row, 12, 1);
+  assert(rect(a) === "0,0,4,1", "grow a " + rect(a));
+  assert(rect(b) === "4,0,8,1", "grow b " + rect(b));
+
+  const capped = child({ flexDirection: "row", width: 12, height: 1 });
+  const small = inside(capped, { flexGrow: 1, maxWidth: 3, height: 1 });
+  const rest = inside(capped, { flexGrow: 1, height: 1 });
+  flex.layout(capped, 12, 1);
+  // Both wanted 6; the capped one stops at 3 and the other takes what is left.
+  assert(rect(small) === "0,0,3,1", "capped " + rect(small));
+  assert(rect(rest) === "3,0,9,1", "rest " + rect(rest));
+}
+
+// ---- shrink: 8 + 8 in 10 cells loses 3 each; and no shrink at all by
+// default, which is Yoga's default and the reason a child overflows ----
+{
+  const row = child({ flexDirection: "row", width: 10, height: 1 });
+  const a = inside(row, { width: 8, height: 1, flexShrink: 1 });
+  const b = inside(row, { width: 8, height: 1, flexShrink: 1 });
+  flex.layout(row, 10, 1);
+  assert(rect(a) === "0,0,5,1", "shrink a " + rect(a));
+  assert(rect(b) === "5,0,5,1", "shrink b " + rect(b));
+
+  const tight = child({ flexDirection: "row", width: 6, height: 2, alignItems: "flex-start" });
+  const wide = inside(tight, { width: 10, height: 5 });
+  flex.layout(tight, 6, 2);
+  assert(rect(tight) === "0,0,6,2", "tight " + rect(tight));
+  // flex-shrink defaults to 0, so the child keeps its width and overflows.
+  assert(rect(wide) === "0,0,10,5", "overflow " + rect(wide));
+}
+
+// ---- percentages resolve against the parent's content box ----
+{
+  const row = child({ flexDirection: "row", width: 40, height: 10, padding: 2 });
+  const half = inside(row, { width: "50%", height: "100%" });
+  flex.layout(row, 40, 10);
+  // 40 - 4 of padding is 36 wide and 6 tall.
+  assert(content(row) === "2,2,36,6", "percent content " + content(row));
+  assert(rect(half) === "2,2,18,6", "percent half " + rect(half));
+
+  const bare = child({ flexDirection: "row", width: 20, height: 1 });
+  const quarter = inside(bare, { width: "25%", height: 1, flexGrow: 1 });
+  const fixed = inside(bare, { width: "25%", height: 1 });
+  flex.layout(bare, 20, 1);
+  // Two 5-cell bases in 20 cells: the growing one takes the other 10.
+  assert(rect(quarter) === "0,0,15,1", "percent grow " + rect(quarter));
+  assert(rect(fixed) === "15,0,5,1", "percent fixed " + rect(fixed));
+}
+
+// ---- a container with no size of its own is as big as its children ----
+{
+  const root = child({ width: 30, height: 20, alignItems: "flex-start" });
+  const box = inside(root, { flexDirection: "row", gap: 1, padding: 1, flexShrink: 0 });
+  const a = inside(box, { width: 3, height: 2 });
+  const b = inside(box, { width: 5, height: 4 });
+  flex.layout(root, 30, 20);
+  // 3 + 1 + 5 across, the taller child plus padding down: the box asks for no
+  // size, so it is exactly its content.
+  assert(rect(box) === "0,0,11,6", "auto " + rect(box));
+  assert(rect(a) === "1,1,3,2", "auto a " + rect(a));
+  assert(rect(b) === "5,1,5,4", "auto b " + rect(b));
+}
+
+// ---- wrapping: lines pack greedily and the second line starts below the
+// tallest item of the first, plus the row gap ----
+{
+  const wrap = child({
+    flexDirection: "row",
+    flexWrap: "wrap",
+    width: 10,
+    height: 7,
+    columnGap: 1,
+    rowGap: 1,
+    alignItems: "flex-start",
+  });
+  const a = inside(wrap, { width: 4, height: 2 });
+  const b = inside(wrap, { width: 4, height: 3 });
+  const c = inside(wrap, { width: 4, height: 1 });
+  flex.layout(wrap, 10, 7);
+  assert(rect(a) === "0,0,4,2", "wrap a " + rect(a));
+  assert(rect(b) === "5,0,4,3", "wrap b " + rect(b));
+  // 4 + 1 + 4 is 9; a third 4 would need 14, so it wraps to y = 3 + 1.
+  assert(rect(c) === "0,4,4,1", "wrap c " + rect(c));
+}
+
+// ---- a column stacks down the main axis ----
+{
+  const column = child({ width: 4, height: 10, justifyContent: "flex-end", gap: 1 });
+  const a = inside(column, { width: 2, height: 2 });
+  const b = inside(column, { width: 2, height: 3 });
+  flex.layout(column, 4, 10);
+  // 2 + 1 + 3 is 6, so 4 cells are free above.
+  assert(rect(a) === "0,4,2,2", "column a " + rect(a));
+  assert(rect(b) === "0,7,2,3", "column b " + rect(b));
+}
+
+// ---- align on the cross axis, and align-self against it ----
+{
+  const row = child({ flexDirection: "row", width: 10, height: 5, alignItems: "center" });
+  const a = inside(row, { width: 2, height: 3 });
+  const b = inside(row, { width: 2, height: 1, alignSelf: "flex-end" });
+  const c = inside(row, { width: 2, height: 1 });
+  flex.layout(row, 10, 5);
+  assert(rect(a) === "0,1,2,3", "align a " + rect(a));
+  assert(rect(b) === "2,4,2,1", "align b " + rect(b));
+  // The line is 5 cells tall: a 3-cell child centred loses 1 above and below.
+  assert(rect(c) === "4,2,2,1", "align c " + rect(c));
+
+  const stretch = child({ flexDirection: "row", width: 6, height: 4 });
+  const fill = inside(stretch, { width: 3 });
+  const fixed = inside(stretch, { width: 3, height: 2 });
+  flex.layout(stretch, 6, 4);
+  // The default alignItems is stretch: an automatic cross size fills the line,
+  // a definite one stands.
+  assert(rect(fill) === "0,0,3,4", "stretch " + rect(fill));
+  assert(rect(fixed) === "3,0,3,2", "fixed cross " + rect(fixed));
+}
+
+// ---- margins sit outside the border box ----
+{
+  const row = child({ flexDirection: "row", width: 10, height: 4, alignItems: "flex-start" });
+  const a = inside(row, { width: 2, height: 2, marginLeft: 1, marginTop: 1, marginRight: 2 });
+  const b = inside(row, { width: 3, height: 1 });
+  flex.layout(row, 10, 4);
+  assert(rect(a) === "1,1,2,2", "margin a " + rect(a));
+  // 1 + 2 + 2 of margins, then the second child.
+  assert(rect(b) === "5,0,3,1", "margin b " + rect(b));
+}
+
+// ---- absolute children are placed against the content box and take no part
+// in the flow ----
+{
+  const box = child({ width: 20, height: 10, padding: 2, border: 1 });
+  const corner = inside(box, { position: "absolute", right: 1, bottom: 1, width: 4, height: 2 });
+  const fill = inside(box, { position: "absolute", left: 0, top: 0, right: 0, bottom: 1 });
+  const flowKid = inside(box, { width: 3, height: 3 });
+  flex.layout(box, 20, 10);
+  assert(content(box) === "3,3,14,4", "absolute content " + content(box));
+  assert(rect(corner) === "12,4,4,2", "corner " + rect(corner));
+  assert(rect(fill) === "3,3,14,3", "fill " + rect(fill));
+  // The only flowing child starts at the content origin, as if the two
+  // absolute ones were not there.
+  assert(rect(flowKid) === "3,3,3,3", "flow " + rect(flowKid));
+}
+
+// ---- display: none leaves no trace in the flow ----
+{
+  const row = child({ flexDirection: "row", width: 10, height: 1 });
+  const hidden = inside(row, { display: "none", width: 5, height: 1 });
+  const shown = inside(row, { width: 3, height: 1 });
+  flex.layout(row, 10, 1);
+  assert(rect(shown) === "0,0,3,1", "hidden " + rect(shown));
+  assert(rect(hidden) === "0,0,0,0", "display none " + rect(hidden));
+}
+
+// ---- a leaf with a measure callback: a text run answers height for width ----
+{
+  let askedWidth = -1;
+  const leaf = child({ width: 10 });
+  leaf.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    askedWidth = maxWidth;
+    return { width: 10, height: Math.ceil(23 / Math.max(1, maxWidth)) };
+  };
+  const doc = child({ flexDirection: "column", width: 20 });
+  doc.add(leaf);
+  flex.layout(doc, 20, 10);
+  assert(askedWidth === 10, "measure width " + askedWidth);
+  // 23 cells of text in a 10-cell column is three lines.
+  assert(rect(leaf) === "0,0,10,3", "measured " + rect(leaf));
+}
+
+// ---- nesting: a card's header lays out against the card's content box ----
+{
+  const card = child({
+    width: 24,
+    height: 9,
+    border: 1,
+    paddingTop: 1, paddingLeft: 2, paddingRight: 1,
+    flexDirection: "column",
+  });
+  const header = inside(card, { flexDirection: "row", height: 1, justifyContent: "space-between" });
+  const left = inside(header, { width: 4, height: 1 });
+  const right = inside(header, { width: 3, height: 1 });
+  const body = inside(card, { flexGrow: 1 });
+  flex.layout(card, 24, 9);
+
+  // 24 - 2 of border - 3 of padding is 19 wide; 9 - 2 of border - 1 of top
+  // padding is 6 tall.
+  assert(content(card) === "3,2,19,6", "card content " + content(card));
+  assert(rect(header) === "3,2,19,1", "header " + rect(header));
+  assert(rect(left) === "3,2,4,1", "header left " + rect(left));
+  assert(rect(right) === "19,2,3,1", "header right " + rect(right));
+  // The header takes one row, the body grows into the other five and stretches
+  // to the content width.
+  assert(rect(body) === "3,3,19,5", "body " + rect(body));
+}
+
+println("layout resolves every case");
