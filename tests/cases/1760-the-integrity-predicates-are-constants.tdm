@@ -39,10 +39,14 @@ assert(Object.isExtensible(arr) === true, "an array was reported not extensible"
 // The reason the three answers are what they are, asked as a question the
 // predicates only imply: a field added after the questions is simply there, and
 // it is an own key, so nothing prevented the extension the third one reports.
-plain.b = 2;
-assert(plain.b === 2, "a field added after the predicates did not arrive");
-assert(Object.keys(plain).join(",") === "a,b", "the added field is not an own key");
-assert(Object.hasOwn(plain, "b") === true, "the added field is not owned");
+// The object is declared `any` because the checker tracks a literal's fields and
+// refuses a write to one it was not declared with; the run-time state is what the
+// predicates answer about, and it is what is being asked here.
+const growing: any = { a: 1 };
+growing.b = 2;
+assert(growing.b === 2, "a field added after the predicates did not arrive");
+assert(Object.keys(growing).join(",") === "a,b", "the added field is not an own key");
+assert(Object.hasOwn(growing, "b") === true, "the added field is not owned");
 
 // A second object is in the same state, so the answers are about the language
 // rather than about one object that happened to be created first.
