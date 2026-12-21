@@ -1,0 +1,107 @@
+//! stdout: ^the textarea edits and wraps its lines$
+
+// A text area keeps one string, and its visual lines are what the box's width
+// makes of it. The cursor is an index into the value, so the same arithmetic
+// answers "which line am I on" for a key and for a frame.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as area from "../../lib/opentui/textarea.tdm";
+
+const ESC = "\x1b";
+
+fn press(name: string, sequence: string): any {
+  return { name: name, sequence: sequence, raw: sequence, ctrl: false, shift: false, meta: false, eventType: "press" };
+}
+
+// ---- newlines are lines, and the cursor sits where the value ends ----
+{
+  const screen = ui.createRenderer(8, 2);
+  const field = new area.TextareaRenderable({ width: 8, height: 2, value: "ab\ncdef" });
+  field.focused = true;
+  screen.root.add(field);
+  const frame = screen.render();
+  // Two lines: "ab" and "cdef" with the cursor in the fifth cell of the second.
+  assert(
+    frame ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + "ab" + "      " +
+      ESC + "[2;1H" + "cdef" + ESC + "[0;7m " + ESC + "[0m" + "   " +
+      ESC + "[0m",
+    "two lines: " + frame
+  );
+
+  // Typing lands at the cursor, and only the two cells that move are sent.
+  assert(field.handleKey(press("g", "g")) === true, "typing is handled");
+  assert(field.value === "ab\ncdefg", "value " + field.value);
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[2;5H" + "g" + ESC + "[0;7m " + ESC + "[0m",
+    "after typing"
+  );
+}
+
+// ---- return breaks the line, and the window follows the cursor ----
+{
+  const screen = ui.createRenderer(8, 2);
+  const field = new area.TextareaRenderable({ width: 8, height: 2, value: "ab\ncdefg" });
+  field.focused = true;
+  screen.root.add(field);
+  screen.render();
+  assert(field.handleKey(press("return", "\r")) === true, "return is handled");
+  assert(field.value === "ab\ncdefg\n" && field.cursor === 9, "value after return " + field.value.length);
+  const after = screen.render();
+  // Three lines in two rows: the frame shows the second and third, and the
+  // window follows the cursor to the second line.
+  assert(field.offset === 1, "offset " + field.offset);
+  assert(
+    after ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + "cdefg" +
+      ESC + "[2;1H" + ESC + "[0;7m " + ESC + "[0m" + "     " +
+      ESC + "[0m",
+    "after return"
+  );
+  // Up walks back a line at the same column.
+  assert(field.handleKey(press("up", "")) === true, "up is handled");
+  assert(field.cursor === 3, "cursor after up " + field.cursor);
+}
+
+// ---- soft wrapping: a line wider than the box breaks, and a full line leaves
+// a row for the cursor after it ----
+{
+  const field = new area.TextareaRenderable({ width: 4, height: 4, value: "abcdefgh" });
+  const lines = field.lines(4);
+  assert(lines.length === 3, "wrapped into " + lines.length);
+  assert(lines[0][0] === 0 && lines[0][1] === 4, "first line " + lines[0][0] + "-" + lines[0][1]);
+  assert(lines[1][0] === 4 && lines[1][1] === 8, "second line " + lines[1][0] + "-" + lines[1][1]);
+  assert(lines[2][0] === 8 && lines[2][1] === 8, "the cursor line is empty");
+
+  // A word break prefers the space that fits.
+  const words = new area.TextareaRenderable({ width: 4, height: 4, value: "ab cd" });
+  const broken = words.lines(4);
+  assert(broken[0][1] === 2, "the first line breaks at the space: " + broken[0][1]);
+}
+
+// ---- the keys it owns and the ones it leaves alone ----
+{
+  const screen = ui.createRenderer(6, 3);
+  const field = new area.TextareaRenderable({ width: 6, height: 3, value: "one\ntwo" });
+  screen.root.add(field);
+  // The keys answer for the lines the box's width makes, so the box is laid out
+  // before they are pressed.
+  screen.render();
+  assert(field.handleKey(press("home", "")) === true && field.cursor === 4, "home is the line's start");
+  assert(field.handleKey(press("end", "")) === true && field.cursor === 7, "end is the line's end");
+  assert(field.handleKey(press("tab", "\t")) === false, "tab is the ring's");
+  assert(field.handleKey(press("backspace", "\x7f")) === true, "backspace is the area's");
+  assert(field.value === "one\ntw", "value after backspace " + field.value);
+  // Backspace left the cursor at the end, so delete has nothing in front of it.
+  assert(field.handleKey(press("delete", "")) === true, "delete is the area's");
+  assert(field.value === "one\ntw", "value after delete at the end " + field.value);
+  // With the cursor back on the first character of the second line it removes
+  // that one.
+  field.cursor = 4;
+  assert(field.handleKey(press("delete", "")) === true, "delete is the area's");
+  assert(field.value === "one\nw", "value after delete " + field.value);
+}
+
+println("the textarea edits and wraps its lines");
