@@ -1690,11 +1690,49 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                                            V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
             }
             Value from = tandem_str_from_value(a0);
-            Value to = tandem_str_from_value(a1);
             Str *f = as_str(from);
-            Str *t = as_str(to);
             if (f->len > s->len) return self;
             size_t slen = (size_t)len;
+            if (is_callable(a1)) {
+                // A function replacement is called once per match, left to
+                // right, with the same three arguments `replace` passes. The
+                // string arm below measures the result with `subs_len` and then
+                // writes it with `subs_write`, which would run a callback twice
+                // per match and in the wrong order, so this arm appends as it
+                // goes instead.
+                char *out = NULL;
+                size_t olen = 0, ocap = 0, i = 0;
+                if (f->len == 0) {
+                    for (;;) {
+                        Value answered = call3(a1, tandem_str_new(s->data + i, 0),
+                                               from_double(cp_of_byte(s, i)), self);
+                        Str *ts = as_str(tandem_str_from_value(answered));
+                        tandem_buf_add(&out, &olen, &ocap, ts->data, ts->len);
+                        if (i == slen) break;
+                        size_t next = i;
+                        tandem_utf8_next(s->data, slen, &next);
+                        tandem_buf_add(&out, &olen, &ocap, s->data + i, next - i);
+                        i = next;
+                    }
+                } else {
+                    while (i + f->len <= slen) {
+                        const char *hit = tandem_find_bytes(s->data + i, slen - i,
+                                                            f->data, f->len);
+                        if (!hit) break;
+                        size_t at = (size_t)(hit - s->data);
+                        tandem_buf_add(&out, &olen, &ocap, s->data + i, at - i);
+                        Value answered = call3(a1, tandem_str_new(s->data + at, f->len),
+                                               from_double(cp_of_byte(s, at)), self);
+                        Str *ts = as_str(tandem_str_from_value(answered));
+                        tandem_buf_add(&out, &olen, &ocap, ts->data, ts->len);
+                        i = at + f->len;
+                    }
+                    if (i < slen) tandem_buf_add(&out, &olen, &ocap, s->data + i, slen - i);
+                }
+                return out ? tandem_str_new(out, olen) : tandem_str_new("", 0);
+            }
+            Value to = tandem_str_from_value(a1);
+            Str *t = as_str(to);
             size_t total = 0, i = 0;
             if (f->len == 0) {
                 // An empty search matches at every code-point boundary,

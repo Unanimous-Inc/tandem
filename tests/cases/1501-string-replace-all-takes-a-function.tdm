@@ -1,0 +1,48 @@
+// String#replaceAll takes a function replacement too.
+//
+// `replace` gained its function arm in the case beside this one; `replaceAll`
+// still read every replacement as a string, so a function landed in the output
+// as its own source. Its builder measures the answer with `subs_len` and then
+// writes it with `subs_write`, which is why the callback could not simply be
+// called there: it would run twice per match, and the two runs would be in
+// different orders. This arm appends as it walks instead, so the callback runs
+// once per match, left to right.
+//
+// Every expected value below was read from node for the same expression.
+
+// ---- every match, not just the first ----
+assert("a-b-c".replaceAll("-", (m: string) => "+") === "a+b+c");
+assert("aaaa".replaceAll("a", (m: string) => "b") === "bbbb");
+assert("abc".replaceAll("z", (m: string) => "!") === "abc");
+
+// ---- the arguments are the ones replace passes ----
+assert("a-b-c".replaceAll("-", (m: string, at: number) => "(" + at + ")") === "a(1)b(3)c");
+assert("abc".replaceAll("b", (m: string, at: number, s: string) => s) === "aabcc");
+
+// ---- the answer is stringified ----
+assert("a1b".replaceAll("1", (m: string) => 7) === "a7b");
+assert("xy".replaceAll("y", (m: string) => "[" + m + "]") === "x[y]");
+
+// ---- an empty search matches at every boundary, including the end ----
+assert("ab".replaceAll("", (m: string) => "-") === "-a-b-");
+assert("ab".replaceAll("", (m: string, at: number) => "" + at) === "0a1b2");
+assert("".replaceAll("", (m: string) => "-") === "-");
+
+// ---- matches do not overlap ----
+assert("aaa".replaceAll("aa", (m: string) => "b") === "ba");
+
+// ---- the string arm is unchanged ----
+assert("a-b-c".replaceAll("-", "+") === "a+b+c");
+assert("aaa".replaceAll("a", "$&$&") === "aaaaaa");
+assert("ab".replaceAll("", "-") === "-a-b-");
+
+// ---- the callback runs once per match ----
+let calls = 0;
+const counted = (m: string) => {
+  calls++;
+  return m;
+};
+assert("a-b-c".replaceAll("-", counted) === "a-b-c");
+assert(calls === 2);
+
+println("replaceAll-fn ok");
