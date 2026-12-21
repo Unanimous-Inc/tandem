@@ -1,0 +1,39 @@
+// `kind` and `is` are operator words, not keywords. A program may name a
+// variable, a field, an argument and an object key with either one, and the
+// operator still reads where nothing but its operand can follow it.
+//
+// This is not a hypothetical: discord-tdm's `src/client.tdm` binds a variable
+// named `kind` and compares it with `===`, and it compiles because the parser
+// asks what follows the word rather than reserving it. A rename that reserved
+// either noun would have broken every such program to buy nothing.
+//
+// The operator readings are pinned beside the name readings on purpose: a case
+// that only proves `kind x` works would pass just as happily on a reserved
+// word, which is the thing this case exists to forbid.
+
+class Flagged {
+  kind: string = "flagged";
+  is: boolean = false;
+}
+
+fn shapes(input: any): string {
+  const kind: string = "local";
+  const is: boolean = false;
+  const box = { kind: "prop", is: true };
+  const take = (s: string, b: boolean): string => s + "/" + String(b);
+  const parts: string[] = [];
+  parts.push(kind);
+  parts.push(box.kind);
+  parts.push(take(kind, is));
+  parts.push(kind kind);
+  parts.push(kind box);
+  parts.push(String(input is Flagged));
+  parts.push(String(kind input === "object" && box.is && is === false));
+  parts.push(String(input.kind === "flagged" && input.is === false));
+  return parts.join(" ");
+}
+
+const got: string = shapes(new Flagged());
+assert(got === "local prop local/false string object true true true",
+       "[" + got + "]");
+println("kind and is are names as well as operators");
