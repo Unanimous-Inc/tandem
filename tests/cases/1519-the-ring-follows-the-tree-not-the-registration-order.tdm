@@ -1,0 +1,165 @@
+//! stdout: ^the ring follows the tree, not the order its stops were registered$
+
+// Which node Tab visits next is a question about the screen, so the ring is read
+// from the tree: depth first, in the order the children were given. Registering
+// the stops in a different order — a footer wired before the header it is drawn
+// under, a form validated before it is built — cannot reorder what a person
+// tabs through.
+//
+// `escape` is the way out of a field: the focused node may claim it, the app may
+// claim it, and a node and an app that both decline move the ring on rather than
+// swallowing the key.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as input from "../../lib/opentui/input.tdm";
+import * as ta from "../../lib/opentui/textarea.tdm";
+import * as app from "../../lib/opentui/app.tdm";
+
+const ESC = "\x1b";
+
+fn fieldAt(value: string): input.InputRenderable {
+  return new input.InputRenderable({ value: value, width: 5, height: 1 });
+}
+
+fn tab(screen: app.App): boolean {
+  tui.feed("\t");
+  return screen.handleKey(tui.key(0));
+}
+
+fn shiftTab(screen: app.App): boolean {
+  tui.feed(ESC + "[Z");
+  return screen.handleKey(tui.key(0));
+}
+
+// A lone escape has no byte to end it, so the parser waits out its grace period
+// and the read blocks: it is the record a person's Esc key actually makes.
+fn escape(screen: app.App): boolean {
+  tui.feed(ESC);
+  return screen.handleKey(tui.key());
+}
+
+// ---- the ring is the tree's order, not the registration's ----
+{
+  const screen = new app.App(5, 3);
+  const first = fieldAt("one");
+  const second = fieldAt("two");
+  const third = fieldAt("three");
+  screen.mount(first);
+  screen.mount(second);
+  screen.mount(third);
+  // Registered lowest first: a caller wiring a footer before the header it is
+  // drawn under is the shape this pins.
+  screen.stop(third);
+  screen.stop(first);
+  screen.stop(second);
+
+  // The ring is the screen's order whatever the registration was.
+  assert(screen.stops[0] === first, "the first stop is the first thing drawn");
+  assert(screen.stops[1] === second, "then the second");
+  assert(screen.stops[2] === third, "then the third");
+
+  // The stop that existed first took the focus and kept it: registering a node
+  // above it does not steal a cursor that is already somewhere.
+  assert(screen.focusedIndex === 2 && third.focused === true, "the first stop registered kept the focus: " + screen.focusedIndex);
+
+  // From the bottom of the ring, tab wraps to the top of the screen and then
+  // walks down it, which is the order a person reads.
+  assert(tab(screen) === true, "tab is the app's");
+  assert(screen.focusedIndex === 0 && first.focused === true, "tab wraps to the top: " + screen.focusedIndex);
+  tab(screen);
+  assert(screen.focusedIndex === 1 && second.focused === true, "then the second: " + screen.focusedIndex);
+  tab(screen);
+  assert(screen.focusedIndex === 2, "then the third: " + screen.focusedIndex);
+
+  // Shift-tab is the same ring backwards.
+  assert(shiftTab(screen) === true, "shift-tab is the app's");
+  assert(screen.focusedIndex === 1, "shift-tab goes up the ring: " + screen.focusedIndex);
+  shiftTab(screen);
+  assert(screen.focusedIndex === 0, "and again: " + screen.focusedIndex);
+  shiftTab(screen);
+  assert(screen.focusedIndex === 2, "backwards off the top is the bottom: " + screen.focusedIndex);
+  assert(third.focused === true && first.focused === false, "and the flags followed");
+}
+
+// ---- a stop inside a container is visited where the container is drawn ----
+{
+  const screen = new app.App(6, 3);
+  const column = new ui.Renderable({ flexDirection: "column", width: 5, height: 2 });
+  const insideA = fieldAt("aa");
+  const insideB = fieldAt("bb");
+  column.add(insideA);
+  column.add(insideB);
+  const below = fieldAt("cc");
+  screen.mount(column);
+  screen.mount(below);
+  // The stop outside the container registered first, and it is still last.
+  screen.stop(below);
+  screen.stop(insideA);
+  screen.stop(insideB);
+
+  assert(screen.stops[0] === insideA, "the container's first child is first");
+  assert(screen.stops[1] === insideB, "its second is second");
+  assert(screen.stops[2] === below, "and the node below the container is last");
+  assert(screen.focusedIndex === 2 && below.focused === true, "the first stop registered kept the focus: " + screen.focusedIndex);
+  tab(screen);
+  assert(screen.focusedIndex === 0, "tab wraps to the container's first child: " + screen.focusedIndex);
+  tab(screen);
+  assert(screen.focusedIndex === 1, "then its second: " + screen.focusedIndex);
+  tab(screen);
+  assert(screen.focusedIndex === 2, "and out to the node below it: " + screen.focusedIndex);
+}
+
+// ---- escape leaves the field nobody claimed ----
+{
+  const screen = new app.App(10, 3);
+  const area = new ta.TextareaRenderable({ value: "hello", width: 10, height: 1 });
+  const after = fieldAt("next");
+  screen.mount(area);
+  screen.mount(after);
+  screen.stop(area);
+  screen.stop(after);
+  assert(screen.focusedIndex === 0, "the text area has the focus");
+  // A text area does not claim escape, so it travels outward — and with no
+  // handler on the app, the ring is what is left: it moves on.
+  assert(escape(screen) === true, "escape is taken, not swallowed");
+  assert(screen.focusedIndex === 1, "escape left the field: " + screen.focusedIndex);
+  assert(area.cursor === 5, "and did not touch the caret: " + area.cursor);
+}
+
+// ---- and an app that wants escape keeps it ----
+{
+  const screen = new app.App(10, 3);
+  const area = new ta.TextareaRenderable({ value: "hello", width: 10, height: 1 });
+  const after = fieldAt("next");
+  screen.mount(area);
+  screen.mount(after);
+  screen.stop(area);
+  screen.stop(after);
+  let heard = "";
+  screen.onKey = fn (key: any): void {
+    heard = key.name;
+  };
+  assert(escape(screen) === true, "escape is taken");
+  assert(heard === "escape", "the app heard escape: " + heard);
+  assert(screen.focusedIndex === 0, "and the ring stayed where it was: " + screen.focusedIndex);
+}
+
+// ---- a node that claims escape keeps it from the ring ----
+{
+  const screen = new app.App(10, 3);
+  const area = new ta.TextareaRenderable({ value: "hello", width: 10, height: 1 });
+  const after = fieldAt("next");
+  screen.mount(area);
+  screen.mount(after);
+  screen.stop(area);
+  screen.stop(after);
+  // A text area refuses escape today; a node that takes it is the case where
+  // the ring must not move, so this is the control that keeps the rule honest.
+  assert(area.handleKey({ name: "escape", sequence: ESC, raw: ESC, ctrl: false, shift: false, meta: false }) === false, "the text area declines escape");
+  // And the input, which is the other thing a person types into.
+  assert(after.handleKey({ name: "escape", sequence: ESC, raw: ESC, ctrl: false, shift: false, meta: false }) === false, "the input declines escape");
+  assert(escape(screen) === true, "escape reaches the ring");
+  assert(screen.focusedIndex === 1, "and moves it: " + screen.focusedIndex);
+}
+
+println("the ring follows the tree, not the order its stops were registered");

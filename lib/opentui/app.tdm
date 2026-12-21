@@ -5,8 +5,14 @@
 // stops and the routing. Tab and shift-tab always move the ring, because a
 // caller that never mentions them still expects them to work; every other key
 // goes to the focused node first, and what no node used goes to the app's own
-// handler. A resize re-lays the same tree out at the new size — the layout
-// engine is a pure function of the tree and the cells it is given.
+// handler. `escape` is the way out of a field: a node that does not claim it
+// and an app that does not claim it both leave the ring to move on.
+//
+// The ring is the tree's order, not the order the stops were registered in: a
+// person tabs through what they see, top to bottom and left to right, and a
+// caller that mounts a header after registering a footer's stop cannot reorder
+// the screen by accident. A resize re-lays the same tree out at the new size —
+// the layout engine is a pure function of the tree and the cells it is given.
 
 import * as flex from "./layout.tdm";
 import * as ui from "./renderer.tdm";
@@ -15,6 +21,15 @@ import * as ui from "./renderer.tdm";
 // "undefined variable"), so the one place the screen is built goes through this.
 fn makeScreen(width: number, height: number): ui.Renderer {
   return ui.createRenderer(width, height);
+}
+
+// Every focus stop under a node, in the order the tree draws them: depth first,
+// and within a node the order it was given its children.
+fn collectStops(node: ui.Renderable, out: ui.Renderable[]): void {
+  for (const child of node.children) {
+    if (child.focusable) out.push(child);
+    collectStops(child, out);
+  }
 }
 
 export class App {
@@ -29,22 +44,46 @@ export class App {
     this.screen = makeScreen(width, height);
   }
 
-  // Put a node in the tree. Focus stops are mounted the same way; `stop` only
-  // says the ring visits it.
+  // Put a node in the tree. A focus stop is a node with `focusable` set, so a
+  // widget mounted focusable joins the ring whether or not `stop` was used.
   mount(child: ui.Renderable): void {
     this.screen.root.add(child);
+    this.refresh();
   }
 
   // Register a focus stop and answer it, so a caller can mount and register in
   // one line. The first stop registered takes the focus.
   stop(widget: ui.Renderable): ui.Renderable {
     widget.focusable = true;
-    this.stops.push(widget);
-    if (this.focusedIndex < 0) this.focus(0);
+    this.refresh();
+    if (this.focusedIndex < 0) this.setFocus(0);
     return widget;
   }
 
+  // Re-read the ring from the tree. The stop that had the focus keeps it, which
+  // is what makes a tree that grows under a running app not steal the cursor.
+  refresh(): void {
+    const was = this.focused();
+    const found: ui.Renderable[] = [];
+    collectStops(this.screen.root, found);
+    this.stops = found;
+    if (was !== null) {
+      for (let i = 0; i < found.length; i++) {
+        if (found[i] === was) {
+          this.focusedIndex = i;
+          return;
+        }
+      }
+    }
+    if (this.focusedIndex > found.length - 1) this.focusedIndex = found.length - 1;
+  }
+
   focus(index: number): void {
+    this.refresh();
+    this.setFocus(index);
+  }
+
+  setFocus(index: number): void {
     if (this.stops.length === 0) {
       this.focusedIndex = -1;
       return;
@@ -57,11 +96,11 @@ export class App {
   }
 
   focusNext(): void {
-    this.focus(this.focusedIndex + 1);
+    this.setFocus(this.focusedIndex + 1);
   }
 
   focusPrev(): void {
-    this.focus(this.focusedIndex - 1);
+    this.setFocus(this.focusedIndex - 1);
   }
 
   focused(): ui.Renderable | null {
@@ -70,12 +109,14 @@ export class App {
   }
 
   // Tab moves the ring. Everything else is the focused node's first, the app's
-  // own handler second, and nobody's third.
+  // own handler second, and nobody's third — except escape, whose last resort is
+  // to leave the field it was pressed in rather than to be swallowed.
   handleKey(key: any): boolean {
     // A pointer event is routed by where it happened, not by the focus ring:
     // the node under the pointer is the one the click is about.
     if (key.name === "mouse") return this.handleMouse(key);
     if (key.name === "tab") {
+      this.refresh();
       if (key.shift === true) this.focusPrev();
       else this.focusNext();
       return true;
@@ -89,6 +130,13 @@ export class App {
       handler(key);
       return true;
     }
+    // Nobody claimed the escape, so it does the one thing it is always expected
+    // to do in a form: it gets the person out of the field.
+    if (key.name === "escape") {
+      this.refresh();
+      this.focusNext();
+      return true;
+    }
     return false;
   }
 
@@ -100,6 +148,7 @@ export class App {
     // place the two meet is here; a node's own handler converts the same way.
     const target = this.screen.root.hitTest(event.x - 1, event.y - 1);
     if (target === null) return false;
+    this.refresh();
     let node: ui.Renderable | null = target;
     while (node !== null) {
       let at = -1;
