@@ -3364,6 +3364,21 @@ static void json_str_push(char **buf, size_t *len, size_t *cap, unsigned cp) {
 
 static Value json_string(JsonParser *jp) {
     jp->p++; // opening quote
+    // The fast path: no escape and no control character, which is every key and
+    // almost every value in a document a machine wrote. The string is made
+    // directly from the document's own bytes -- one allocation, no scratch
+    // buffer, no copy -- and anything with an escape in it falls through to the
+    // reader below, which is the one that defines every rule.
+    {
+        const char *start = jp->p;
+        const char *q = start;
+        while (*q && *q != '"' && *q != '\\' && (unsigned char)*q >= 0x20) q++;
+        if (*q == '"') {
+            jp->p = q + 1;
+            return tandem_str_new(start, (size_t)(q - start));
+        }
+        jp->p = start;
+    }
     size_t cap = 32, len = 0;
     char *buf = (char *)malloc(cap);
     while (*jp->p && *jp->p != '"') {
