@@ -1,0 +1,54 @@
+// `Map#entries`, `#keys` and `#values` answer iterators over the map's own
+// storage, so the walk a `for..of` already makes is the walk these three give:
+// `[key, value]` pairs, the keys, and the values.
+//
+// Expected values are node's.
+
+const m: any = new Map();
+m.set("a", 1);
+m.set("b", 2);
+
+// ---- entries: the key at position 0, the value at position 1 ----
+const e: any = m.entries();
+const first: any = e.next();
+assert(first.done === false);
+assert(first.value.length === 2);
+assert(first.value[0] === "a");
+assert(first.value[1] === 1);
+
+const second: any = e.next();
+assert(second.value[0] === "b");
+assert(second.value[1] === 2);
+
+const end: any = e.next();
+assert(end.done === true);
+assert(end.value === undefined);
+// Exhaustion is the same answer however many times it is asked.
+assert(e.next().done === true);
+
+// ---- keys and values ----
+const keys: any[] = [...m.keys()];
+assert(keys.length === 2);
+assert(keys.join(",") === "a,b");
+
+const values: any[] = [...m.values()];
+assert(values.join(",") === "1,2");
+
+// ---- the loop form reads both halves ----
+const seen: any[] = [];
+for (const pair of m.entries()) seen.push(pair[0] + "=" + pair[1]);
+assert(seen.join(",") === "a=1,b=2");
+
+// ---- two iterators over one map are independent ----
+const k1: any = m.keys();
+const k2: any = m.keys();
+k1.next();
+assert(k2.next().value === "a");
+
+// ---- insertion order is the walk's order ----
+const later: any = new Map();
+later.set("z", 1);
+later.set("a", 2);
+assert([...later.keys()].join(",") === "z,a");
+
+println("a map answers entries, keys and values");

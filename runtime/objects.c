@@ -443,7 +443,18 @@ static Value iter_next_method(Value self, int argc, Value a0, Value a1, Value a2
     return tandem_iter_result_next(self);
 }
 
+// A Map and a Set answer the same three names over their own storage; the
+// bodies live beside map_collect, which is this file's one walk of a container.
+static Value container_method(Value recv, const char *name);
+
 Value tandem_own_method(Value recv, const char *name) {
+    if (is_inst(recv)) {
+        Value cls = as_inst(recv)->klass;
+        if ((cls == tandem_Map_class || cls == tandem_Set_class) &&
+            (strcmp(name, "entries") == 0 || strcmp(name, "keys") == 0 ||
+             strcmp(name, "values") == 0))
+            return container_method(recv, name);
+    }
     if (strcmp(name, "hasOwnProperty") == 0)
         return own_bound(recv, (void *)own_has_own_property);
     if (strcmp(name, "propertyIsEnumerable") == 0)
@@ -1140,6 +1151,34 @@ static Value map_collect(Value self, int mode) {
         }
     }
     return out;
+}
+
+// The three forms differ only in what map_collect yields, and the modes happen
+// to be the same three meanings for both containers: a Set stores its element
+// as the key and the value, so its keys are its values, and its entry is
+// `[element, element]` -- which is what the reference answers for it.
+static Value container_keys(Value self, int argc, Value a0, Value a1, Value a2,
+                            Value a3, Value a4, Value a5) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_iter_over_array(map_collect(self, 0), 0);
+}
+
+static Value container_values(Value self, int argc, Value a0, Value a1,
+                              Value a2, Value a3, Value a4, Value a5) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_iter_over_array(map_collect(self, 1), 0);
+}
+
+static Value container_entries(Value self, int argc, Value a0, Value a1,
+                               Value a2, Value a3, Value a4, Value a5) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_iter_over_array(map_collect(self, 2), 0);
+}
+
+static Value container_method(Value recv, const char *name) {
+    if (strcmp(name, "keys") == 0) return own_bound(recv, (void *)container_keys);
+    if (strcmp(name, "values") == 0) return own_bound(recv, (void *)container_values);
+    return own_bound(recv, (void *)container_entries);
 }
 
 #define NATIVE(name)                                                           \

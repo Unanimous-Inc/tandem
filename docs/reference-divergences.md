@@ -109,16 +109,17 @@ object and names this as the one place the two names can be told apart.
 
 ## Iteration
 
-`Map#entries`, `Map#keys`, `Map#values`, the `Set` forms and the user-class
-iteration protocol.
+The user-class iteration protocol, and `Symbol.iterator`.
 
-`Array#values`, `Array#keys` and `Array#entries` exist and answer real
-iterators: a value a program can store, step with `next()` and walk
-(`tests/cases/1393-array-values-answers-an-iterator.tdm`,
+`Array#values`, `Array#keys`, `Array#entries` and the `Map` and `Set` forms of
+all three exist and answer real iterators: a value a program can store, step
+with `next()` and walk (`tests/cases/1393-array-values-answers-an-iterator.tdm`,
 `1394-array-keys-answers-the-indices`,
-`1395-array-entries-answers-pairs`). `next()` answers `{ value, done }`, an
-exhausted iterator keeps answering `{ value: undefined, done: true }`, and a
-pair from `entries()` is an array of two, as the reference's is.
+`1395-array-entries-answers-pairs`, `1396-map-answers-entries-keys-values`,
+`1397-set-answers-values-keys-entries`). `next()` answers `{ value, done }`, an
+exhausted iterator keeps answering `{ value: undefined, done: true }`, a pair
+from `entries()` is an array of two with the key at position 0, and a Set's
+entry pairs its element with itself, as the reference's does.
 
 The difference that cannot be closed is the protocol, not the shape: the
 reference's iterator is keyed by `Symbol.iterator` and returns itself through
@@ -126,9 +127,8 @@ it, while this language has no `Symbol` and answers "can this be walked" with
 one function (`tandem_is_iterable`) that `for..of`, spread and `Array.from` all
 ask. An iterator here is iterable because that function says so and its `next`
 is an ordinary member, so `it[Symbol.iterator]` is not a call that can be
-written. The `Map` and `Set` forms are the same shape over a different walk, and
-the user-class protocol -- a class supplying its own iterator -- is the open
-decision behind them.
+written. Whether a *class* can declare itself iterable, and what that member
+would be called, is still an open decision rather than an omission.
 
 ## Grouping
 
