@@ -1,0 +1,65 @@
+// `hasOwnProperty` and `propertyIsEnumerable` are the reference's instance
+// forms: every object, array and class instance answers them. Neither needs a
+// prototype chain to answer -- they are questions about own fields -- so this
+// runtime answers both where it cannot answer `isPrototypeOf`, which takes a
+// prototype object that does not exist here.
+//
+// `hasOwnProperty` is the own check and not `in`. The instance group below pins
+// the two together on purpose: a method is reachable through `in` and is not an
+// own field, so a substitute built out of `in` would answer true where the
+// reference answers false.
+//
+// Expected values are node's.
+
+const o: any = { a: 1, b: "two" };
+
+// ---- an object's own fields ----
+assert(o.hasOwnProperty("a") === true);
+assert(o.hasOwnProperty("b") === true);
+assert(o.hasOwnProperty("c") === false);
+assert(o.hasOwnProperty("toString") === false);
+
+// Every field of an object is enumerable here, so both answers agree on one.
+assert(o.propertyIsEnumerable("a") === true);
+assert(o.propertyIsEnumerable("c") === false);
+
+// ---- an array's indices are own and `length` is not enumerable ----
+const arr: number[] = [7, 8];
+assert(arr.hasOwnProperty(0) === true);
+assert(arr.hasOwnProperty(1) === true);
+assert(arr.hasOwnProperty(2) === false);
+assert(arr.hasOwnProperty("length") === true);
+assert(arr.propertyIsEnumerable(0) === true);
+assert(arr.propertyIsEnumerable(2) === false);
+assert(arr.propertyIsEnumerable("length") === false);
+
+// ---- an instance's fields are own, its methods are not ----
+class Counter {
+  total: number = 0;
+  label: string = "n";
+  bump(): number {
+    this.total = this.total + 1;
+    return this.total;
+  }
+}
+
+const c = new Counter();
+assert(c.hasOwnProperty("total") === true);
+assert(c.hasOwnProperty("label") === true);
+assert(c.hasOwnProperty("bump") === false);
+assert(c.hasOwnProperty("missing") === false);
+assert(c.propertyIsEnumerable("total") === true);
+assert(c.propertyIsEnumerable("bump") === false);
+
+// The method is reachable through `in`, which is the answer `hasOwnProperty`
+// must not give for it.
+assert(("bump" in c) === true);
+assert(("total" in c) === true);
+assert(("missing" in c) === false);
+
+// ---- the method is a value, not only a call ----
+const has = o.hasOwnProperty;
+assert(has("a") === true);
+assert(has("c") === false);
+
+println("the instance forms answer their own fields");

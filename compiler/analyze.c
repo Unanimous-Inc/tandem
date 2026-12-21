@@ -3473,6 +3473,21 @@ static Node *enum_name_lookup(Analyzer *A, Node *value, EnumDecl *decl) {
 // a shape keep the dynamic path, which is what interop needs. `?.` is no
 // exemption: the receiver of `n?.foo` is a number, not null, so the access is
 // attempted and fails at run time exactly as `n.foo` does.
+// The reference's instance forms: every object and instance answers
+// `hasOwnProperty` and `propertyIsEnumerable`, and no type declares them, so a
+// typed receiver would reject the call as a missing property. They resolve at
+// run time like any other dynamic member (tandem_own_method), which is also why
+// they cost a type nothing: there is no table row to keep in step.
+//
+// `isPrototypeOf` is not here on purpose: it takes a prototype object as its
+// receiver, this language has no such value, and answering `false` for every
+// pair would be a wrong value rather than a missing name. That is recorded in
+// docs/reference-divergences.md.
+static bool is_own_method_name(const char *prop) {
+    return strcmp(prop, "hasOwnProperty") == 0 ||
+           strcmp(prop, "propertyIsEnumerable") == 0;
+}
+
 static void check_primitive_member(Ty *ot, const char *prop, int line, int col) {
     if (ot->k != TY_NUMBER && ot->k != TY_STRING && ot->k != TY_BOOLEAN) return;
     compile_error(line, col, "Property '%s' does not exist on %s", prop, ty_name(ot));
@@ -3500,6 +3515,14 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         }
     }
     const char *prop = e->as.member.prop;
+
+    if (is_own_method_name(prop)) {
+        // Every object and instance answers this name, so no type has to
+        // declare it and no receiver can be missing it.
+        e->as.member.memberKind = MK_DYNAMIC;
+        e->t = T_unknown;
+        return e;
+    }
 
     // Number's constants are values the checker folds: `Number.MAX_SAFE_INTEGER`
     // is a number literal by the time the program is generated, so there is no
@@ -4193,7 +4216,12 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                              e->col);
             e->t = ct->gen ? T_coroutine : ct->async ? ty_promise(ct->ret) : ct->ret;
         } else {
-            e->t = T_unknown;
+            // The instance forms answer a boolean, and the shape they are
+            // called in is a condition or an assert, both of which want one.
+            e->t = (callee->kind == N_MEMBER &&
+                    is_own_method_name(callee->as.member.prop))
+                       ? T_boolean
+                       : T_unknown;
         }
         return e;
     }
