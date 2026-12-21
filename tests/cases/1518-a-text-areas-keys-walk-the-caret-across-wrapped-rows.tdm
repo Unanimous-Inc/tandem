@@ -1,0 +1,127 @@
+//! stdout: ^a text area's keys walk the caret across wrapped rows$
+
+// The caret is an index into the value and the rows are what the box's width
+// makes of it, so a horizontal key moves one character and a vertical one moves
+// one *visual* row: `Home` goes to the start of the row the caret is drawn on,
+// not to the start of the paragraph it belongs to, and the column survives a
+// move across a wrapped boundary.
+//
+// The keys are the bytes a terminal sends, read back through `tui.key`.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as app from "../../lib/opentui/app.tdm";
+import * as ta from "../../lib/opentui/textarea.tdm";
+
+const ESC = "\x1b";
+
+// "hello world again" in ten cells wraps to `hello` / `world` / `again`, so the
+// rows are the value's 0-4, 6-10 and 12-16 and the wrap points are 6 and 12.
+fn field(value: string, width: number, height: number): ta.TextareaRenderable {
+  return new ta.TextareaRenderable({ value: value, width: width, height: height });
+}
+
+fn screenWith(box: ta.TextareaRenderable, width: number, height: number): app.App {
+  const screen = new app.App(width, height);
+  screen.mount(box);
+  screen.stop(box);
+  screen.draw();
+  return screen;
+}
+
+fn pressed(screen: app.App, sequence: string): boolean {
+  tui.feed(sequence);
+  return screen.handleKey(tui.key(0));
+}
+
+fn step(screen: app.App, sequence: string): boolean {
+  const taken = pressed(screen, sequence);
+  screen.draw();
+  return taken;
+}
+
+// ---- Home and End are the row's, not the paragraph's ----
+{
+  const box = field("hello world again", 10, 3);
+  const screen = screenWith(box, 10, 3);
+  // A text area starts with the caret at the end of its value.
+  assert(box.cursor === 17, "caret starts at the end: " + box.cursor);
+
+  // `Home` on the third row is the start of that row — the `a` of `again` — and
+  // not the start of the value: the wrap is a row boundary for a person reading
+  // it, and the caret belongs where the eyes are.
+  assert(step(screen, ESC + "[H") === true, "home is the text area's");
+  assert(box.cursor === 12, "start of the wrapped row, not of the value: " + box.cursor);
+  assert(step(screen, ESC + "[H") === true, "home at a row start again");
+  assert(box.cursor === 12, "already there: " + box.cursor);
+
+  assert(step(screen, ESC + "[F") === true, "end is the text area's");
+  assert(box.cursor === 17, "end of the last row: " + box.cursor);
+
+  // One row up keeps the column, and the row above is a different wrap segment:
+  // from the end of the value, `Home` then `Up` is the start of the first row.
+  step(screen, ESC + "[H");
+  assert(box.cursor === 12, "home: " + box.cursor);
+  assert(step(screen, ESC + "[A") === true, "up is the text area's");
+  assert(box.cursor === 6, "up to the same column on the row above: " + box.cursor);
+  assert(step(screen, ESC + "[A") === true, "up again");
+  assert(box.cursor === 0, "and to the first row: " + box.cursor);
+  assert(step(screen, ESC + "[B") === true, "down is the text area's");
+  assert(box.cursor === 6, "down to the second row: " + box.cursor);
+}
+
+// ---- a horizontal key moves one character and crosses a wrap ----
+{
+  const box = field("hello world again", 10, 3);
+  const screen = screenWith(box, 10, 3);
+  step(screen, ESC + "[H");
+  assert(box.cursor === 12, "home: " + box.cursor);
+  // Left off the start of a wrapped row lands on the character before it, which
+  // is the last character of the row above.
+  assert(step(screen, ESC + "[D") === true, "left is the text area's");
+  assert(box.cursor === 11, "left across the wrap: " + box.cursor);
+  assert(step(screen, ESC + "[H") === true, "home on the second row");
+  assert(box.cursor === 6, "second row start: " + box.cursor);
+  step(screen, ESC + "[C");
+  step(screen, ESC + "[C");
+  assert(box.cursor === 8, "two right: " + box.cursor);
+  // Up keeps the column inside the shorter row above rather than the value's
+  // offset, so the caret is on the same glyph column a person sees.
+  assert(step(screen, ESC + "[A") === true, "up");
+  assert(box.cursor === 2, "column two of the first row: " + box.cursor);
+  assert(step(screen, ESC + "[B") === true, "down");
+  assert(box.cursor === 8, "and back: " + box.cursor);
+}
+
+// ---- a page is the rows the box shows ----
+{
+  const box = field("a\nb\nc\nd\ne", 1, 2);
+  const screen = screenWith(box, 1, 2);
+  assert(box.cursor === 9, "caret at the end of five rows: " + box.cursor);
+  assert(step(screen, ESC + "[H") === true, "home");
+  assert(box.cursor === 8, "start of the fifth row: " + box.cursor);
+  assert(step(screen, ESC + "[5~") === true, "pageup is the text area's");
+  assert(box.cursor === 4, "a page is the two rows the box shows: " + box.cursor);
+  assert(step(screen, ESC + "[5~") === true, "pageup again");
+  assert(box.cursor === 0, "the top: " + box.cursor);
+  assert(step(screen, ESC + "[6~") === true, "pagedown is the text area's");
+  assert(box.cursor === 4, "two rows down: " + box.cursor);
+  assert(step(screen, ESC + "[6~") === true, "pagedown past the end");
+  assert(box.cursor === 8, "clamped to the last row: " + box.cursor);
+}
+
+// ---- the keys the text area does not own travel outward ----
+{
+  const box = field("abc", 5, 1);
+  const screen = screenWith(box, 5, 1);
+  let heard = "";
+  screen.onKey = fn (key: any): void {
+    heard = key.name;
+  };
+  // A function key is nobody's but the app's, so the caret is not moved and the
+  // record arrives whole: a text area does not eat the keyboard around it.
+  assert(step(screen, ESC + "[15~") === true, "f5 is the app's");
+  assert(heard === "f5", "the app heard f5: " + heard);
+  assert(box.cursor === 3, "the caret did not move: " + box.cursor);
+}
+
+println("a text area's keys walk the caret across wrapped rows");
