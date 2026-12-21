@@ -35,7 +35,7 @@ const threwFor = (code: string): string => {
     return "no throw";
   } catch (e) {
     assert(e.name === "RangeError", e.name);
-    assert(e instanceof RangeError, "a runtime throw was not a RangeError");
+    assert(e is RangeError, "a runtime throw was not a RangeError");
     return String(e);
   }
 };

@@ -2,7 +2,7 @@
 const names = dns.reverse("127.0.0.1");
 assert(Array.isArray(names) === true);
 assert(names.length >= 1);
-assert(typeof names[0] === "string");
+assert(kind names[0] === "string");
 assert(names[0].length > 0);
 
 // ::1 is loopback too, and the reverse of an address with no name is an error

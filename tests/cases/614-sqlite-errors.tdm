@@ -8,7 +8,7 @@ try {
   sqlite.exec(db, "create tabel oops (x integer)");
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(String(e).includes("sqlite.exec"), String(e));
   assert(String(e).includes("syntax error"), String(e));
 }
@@ -17,7 +17,7 @@ try {
   const st = sqlite.prepare(db, "select from where");
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(String(e).includes("sqlite.prepare"), String(e));
 }
 
@@ -28,7 +28,7 @@ try {
   sqlite.bind(st, 5, 1);
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(String(e).includes("sqlite.bind"), String(e));
 }
 sqlite.finalize(st);
@@ -36,7 +36,7 @@ try {
   sqlite.finalize(st);
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(String(e).includes("no open statement handle"), String(e));
 }
 
@@ -46,7 +46,7 @@ try {
   sqlite.column(sel, 3);
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(String(e).includes("out of range"), String(e));
 }
 sqlite.finalize(sel);
@@ -55,7 +55,7 @@ try {
   sqlite.exec(db, "create table after_close (n integer)");
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(String(e).includes("no open database handle"), String(e));
 }
 
@@ -64,7 +64,7 @@ try {
   sqlite.open("/tandem-nonexistent-dir/data.db");
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(String(e).includes("sqlite.open"), String(e));
 }
 

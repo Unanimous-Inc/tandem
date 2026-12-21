@@ -4,6 +4,6 @@
 println(JSON.stringify(Object.groupBy([1, 2, 3, 4, 5], (n: number): string => (n % 2 === 0 ? "even" : "odd"))));
 println(JSON.stringify(Object.groupBy([1, 2, 3, 4, 5, 6], (n: number): string => String(n % 3))));
 println(JSON.stringify(Object.groupBy(["a", "b", "c"], (v: string, i: number): string => (i === 0 ? "first" : "rest"))));
-println(JSON.stringify(Object.groupBy([0.5, -0, true, null], (v: unknown): string => typeof v)));
+println(JSON.stringify(Object.groupBy([0.5, -0, true, null], (v: unknown): string => kind v)));
 println(JSON.stringify(Object.groupBy([], (x: number): string => "k")));
 println("keys=" + Object.keys(Object.groupBy([1, 2], (n: number): string => String(n))).join(","));

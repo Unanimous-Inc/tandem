@@ -19,7 +19,7 @@ assert(all.TANDEM_TEST_VALUE === "hello");
 assert(Array.isArray(argv) === true);
 assert(argv.length === 0);
 for (const arg of argv) {
-  assert(typeof arg === "string");
+  assert(kind arg === "string");
 }
 
 println("env and argv ok");

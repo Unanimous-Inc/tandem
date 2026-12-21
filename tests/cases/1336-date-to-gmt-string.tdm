@@ -20,6 +20,6 @@ assert(new Date(NaN).toGMTString() === "Invalid Date");
 assert(new Date(NaN).toGMTString() === new Date(NaN).toUTCString());
 
 // It is a string, and reading it does not disturb the instant.
-assert(typeof instant.toGMTString() === "string");
+assert(kind instant.toGMTString() === "string");
 assert(instant.getTime() === 1700000000000);
 println("date toGMTString ok");

@@ -18,7 +18,7 @@ assert(1_000e3 === 1000000, "1_000e3");
 assert(1e1_0 === 10000000000, "1e1_0");
 
 // The exponent is part of the literal, not an identifier glued to a number.
-assert(typeof 1e6 === "number", "1e6 is a number");
+assert(kind 1e6 === "number", "1e6 is a number");
 assert(1e6 / 1e3 === 1000, "exponents divide as doubles");
 
 // A literal beyond the double range is infinity, and one below it underflows

@@ -1,7 +1,7 @@
 // A namespace import is a value: an object holding the module's exports.
 import * as g from "./lib/geometry.tdm";
 
-assert(typeof g === "object");
+assert(kind g === "object");
 assert(g["ORIGIN_X"] === 0);
 assert(g["double"](21) === 42);
 assert(g["default"]() === "1.0");

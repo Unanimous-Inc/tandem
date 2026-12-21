@@ -7,7 +7,7 @@ const dir = fs.mkdtemp("/tmp/tandem-host-sql4-");
 assert(sqlite.available() === true);
 
 const v = sqlite.version();
-assert(typeof v === "string");
+assert(kind v === "string");
 assert(v.length > 0);
 const parts = v.split(".");
 assert(parts.length >= 2);

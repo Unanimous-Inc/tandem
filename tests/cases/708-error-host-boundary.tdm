@@ -6,7 +6,7 @@ try {
   fs.readFile("/tandem-definitely-missing-error-type");
   assert(false, "unreachable");
 } catch (e) {
-  assert(!(e instanceof Error));
+  assert(!(e is Error));
   assert(String(e).includes("ENOENT"));
   println("error-host-boundary ok");
 }

@@ -5034,7 +5034,7 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                  strcmp(cls_sym->hostName, "URLSearchParams") == 0);
             if (!cls_sym || (cls_sym->kind != SYM_CLASS && !builtin_class))
                 compile_error(e->line, e->col,
-                              "'instanceof' expects a class on the right-hand side");
+                              "'is' expects a class on the right-hand side");
             if (cls_sym->kind == SYM_CLASS) e->as.instanceOf.cls = cls_sym->cls;
             e->t = T_boolean;
             return e;

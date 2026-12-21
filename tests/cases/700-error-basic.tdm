@@ -5,7 +5,7 @@ const e = new Error("disk full");
 assert(e.name === "Error");
 assert(e.message === "disk full");
 assert(String(e) === "Error: disk full");
-assert(e instanceof Error);
+assert(e is Error);
 
 // The message is coerced the way `String` coerces it, and no message at all is
 // an empty one.
@@ -16,7 +16,7 @@ assert(String(new Error()) === "Error");
 class Other {
   n: number = 1;
 }
-assert(!(e instanceof Other));
+assert(!(e is Other));
 
 // A field is a field: `e.name` is not a read-only view of the class name.
 e.name = "DiskError";

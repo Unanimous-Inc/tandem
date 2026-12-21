@@ -11,8 +11,8 @@ assert(d.getTime() === 1577934245678);
 assert(String(d) === d.toString(), "[" + String(d) + "]");
 assert(d.toString().startsWith("Thu Jan 02 2020 03:04:05 GMT+0000"), "[" + d.toString() + "]");
 assert(d.toISOString() === "2020-01-02T03:04:05.678Z");
-assert(d instanceof Date);
-assert(!(d instanceof Error));
+assert(d is Date);
+assert(!(d is Error));
 
 // No argument is now, and the epoch is a date like any other.
 const now = new Date();

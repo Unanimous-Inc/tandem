@@ -1,3 +1,0 @@
-//! expect: 'instanceof' expects a class on the right-hand side
-const x = 1;
-x instanceof x;

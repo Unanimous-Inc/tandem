@@ -40,7 +40,7 @@ assert(Object.values({ b: 2, a: 1 }).join(",") === "2,1");
 // value: findIndex, findLast, findLastIndex and reduceRight were in the
 // compiler's method list but missing from the runtime's name table.
 const findIndex = [1, 2, 3].findIndex;
-assert(typeof findIndex === "function");
+assert(kind findIndex === "function");
 assert(findIndex(v => v > 1) === 1);
 const findLast = [1, 2, 3].findLast;
 assert(findLast(v => v < 3) === 2);

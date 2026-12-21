@@ -18,11 +18,11 @@ assert(outer.cause === inner, "the cause was not kept");
 assert(outer.cause.message === "disk full", "the cause's message was lost");
 assert(String(outer) === "Error: could not save", String(outer));
 assert(outer.name === "Error", outer.name);
-assert(outer instanceof Error);
+assert(outer is Error);
 
 // A named error takes the same second argument.
 const typed = new TypeError("not a function", { cause: inner });
-assert(typed instanceof TypeError);
+assert(typed is TypeError);
 assert(typed.cause === inner, "a named error dropped its cause");
 assert(String(typed) === "TypeError: not a function", String(typed));
 

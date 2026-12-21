@@ -10,7 +10,7 @@ try {
   parse("");
   assert(false, "unreachable");
 } catch (e) {
-  assert(e instanceof Error);
+  assert(e is Error);
   assert(e.message === "empty input");
   assert(e.name === "Error");
   assert(String(e) === "Error: empty input");
@@ -22,7 +22,7 @@ try {
   throw "plain text";
 } catch (e) {
   assert(String(e) === "plain text");
-  assert(!(e instanceof Error));
+  assert(!(e is Error));
   println("caught " + e);
 }
 
@@ -35,7 +35,7 @@ async fn main(): void {
   try {
     await boom();
   } catch (e) {
-    assert(e instanceof Error);
+    assert(e is Error);
     assert(String(e) === "Error: async boom");
   }
   // A coroutine's generator carries it too.
@@ -46,7 +46,7 @@ async fn main(): void {
   try {
     for (const v of gen()) assert(v === 1);
   } catch (e) {
-    assert(e instanceof Error);
+    assert(e is Error);
     assert(e.message === "gen boom");
   }
   println("error-catch ok");

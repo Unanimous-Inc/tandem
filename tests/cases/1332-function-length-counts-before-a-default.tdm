@@ -49,6 +49,6 @@ const boundMethod = new Adder().plus;
 assert(boundMethod.length === 2, "a method value: " + String(boundMethod.length));
 
 // Length is a number, not a string, and it is stable across reads.
-assert(typeof two.length === "number");
+assert(kind two.length === "number");
 assert(two.length === two.length);
 println("function length ok");

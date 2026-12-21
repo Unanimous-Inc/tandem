@@ -62,5 +62,5 @@ assert(!sb.includes("failA"));
 // The trace is a property of errors, not of every object.
 const plain = {};
 assert(plain.stack === undefined);
-assert(typeof plain.stack === "undefined");
+assert(kind plain.stack === "undefined");
 println("error-stack-balanced ok");

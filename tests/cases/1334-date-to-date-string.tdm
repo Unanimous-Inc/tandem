@@ -28,6 +28,6 @@ assert(epoch.toDateString() === "Thu Jan 01 1970", "[" + epoch.toDateString() + 
 assert(new Date(NaN).toDateString() === "Invalid Date");
 
 // It is a string and reading it does not disturb the instant.
-assert(typeof jul.toDateString() === "string");
+assert(kind jul.toDateString() === "string");
 assert(jul.getTime() === 1688178600000);
 println("date toDateString ok");

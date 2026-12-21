@@ -6,7 +6,7 @@ const log: string[] = [];
 
 const late = setTimeout((): void => { log.push("late"); }, 25);
 const early = setTimeout((tag: string): void => { log.push(tag); }, 5, "early");
-assert(typeof late === "number");
+assert(kind late === "number");
 assert(late !== early);
 
 setTimeout(async (): void => {

@@ -17,7 +17,7 @@ const byIndex = Object.groupBy(["a", "b", "c"], (v: string, i: number): string =
 assert(JSON.stringify(byIndex) === '{"first":["a"],"rest":["b","c"]}');
 
 // ---- every kind of element is grouped by its own key ----
-const byType = Object.groupBy([0.5, -0, true, null], (v: unknown): string => typeof v);
+const byType = Object.groupBy([0.5, -0, true, null], (v: unknown): string => kind v);
 assert(JSON.stringify(byType) === '{"number":[0.5,0],"boolean":[true],"object":[null]}');
 
 // ---- an empty array has no buckets at all ----

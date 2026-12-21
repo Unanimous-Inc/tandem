@@ -1,8 +1,8 @@
 // Map and Set: native collections with non-string keys.
 
 const m = new Map();
-assert(m instanceof Map);
-assert(!(m instanceof Set));
+assert(m is Map);
+assert(!(m is Set));
 assert(m.size === 0);
 assert(m.get("a") === undefined);
 
@@ -44,7 +44,7 @@ assert(counts.get("a") === 2 && counts.get("b") === 1);
 
 // ---- Set ----
 const s = new Set([1, 2, 2, 3]);
-assert(s instanceof Set);
+assert(s is Set);
 assert(s.size === 3);
 assert(s.has(2) === true);
 s.add(4);
