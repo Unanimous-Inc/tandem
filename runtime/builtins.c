@@ -5320,6 +5320,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_TUI_FEED:
         case M_TUI_KEY:
         case M_TUI_MOUSE:
+        case M_TUI_RESTORE:
             return tandem_tui_method(id, argc, a0, a1, a2, a3, a4, a5);
         // sqlite: one entry point for the namespace, in runtime/sqlite.c
         case M_SQLITE_OPEN:

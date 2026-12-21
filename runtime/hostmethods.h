@@ -741,7 +741,8 @@
     X(M_TUI_PRESENT, 1309) \
     X(M_TUI_FEED, 1310) \
     X(M_TUI_KEY, 1311) \
-    X(M_TUI_MOUSE, 1312)
+    X(M_TUI_MOUSE, 1312) \
+    X(M_TUI_RESTORE, 1313)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -784,7 +785,7 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_BOOL_MIN M_BOOL_TOSTRING
 #define M_BOOL_MAX M_BOOL_TOSTRING
 #define M_TUI_MIN M_TUI_START
-#define M_TUI_MAX M_TUI_MOUSE
+#define M_TUI_MAX M_TUI_RESTORE
 #define M_HOST2_MIN M_BASE64_ENCODE
 #define M_HOST2_MAX M_CRYPTO_EQUAL
 #define M_STR2_MIN M_STR_BYTELENGTH
@@ -845,7 +846,7 @@ _Static_assert(M_PROMISE_MIN == M_PROMISE_THEN && M_PROMISE_MAX == M_PROMISE_CAT
 _Static_assert(M_NUM_MIN == M_NUM_TOFIXED && M_NUM_MAX == M_NUM_TOEXPONENTIAL, "m_num must stay 72..75");
 _Static_assert(M_BOOL_MIN == M_BOOL_TOSTRING && M_BOOL_MAX == M_BOOL_TOSTRING, "m_bool must stay 76..76");
 _Static_assert(M_HOST2_MIN == M_BASE64_ENCODE && M_HOST2_MAX == M_CRYPTO_EQUAL, "m_host2 must stay 77..94");
-_Static_assert(M_TUI_MIN == M_TUI_START && M_TUI_MAX == M_TUI_MOUSE, "m_tui must stay 1300..1312");
+_Static_assert(M_TUI_MIN == M_TUI_START && M_TUI_MAX == M_TUI_RESTORE, "m_tui must stay 1300..1313");
 _Static_assert(M_STR2_MIN == M_STR_BYTELENGTH && M_STR2_MAX == M_STR_GRAPHEMES, "m_str2 must stay 95..98");
 _Static_assert(M_HOST3_MIN == M_MEM_ALLOC && M_HOST3_MAX == M_MEM_LIVE, "m_host3 must stay 99..107");
 // m_net runs 108..131 with the top of the range reserved for more ids.
