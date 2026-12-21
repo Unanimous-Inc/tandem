@@ -139,6 +139,16 @@ export class TextareaRenderable extends ui.Renderable {
     this.cursor = at;
   }
 
+  // A page moves the caret by the visual rows the box shows, keeping its
+  // column, so a long value is walkable a screen at a time.
+  page(direction: number): void {
+    const width = Math.max(1, this.layout.cw);
+    const rows = Math.max(1, this.layout.ch);
+    const line = this.cursorLine(width);
+    const column = this.cursor - this.lines(width)[line][0];
+    this.goto(line + direction * rows, column);
+  }
+
   handleKey(key: any): boolean {
     const name = key.name;
     const width = this.layout.cw;
@@ -164,6 +174,14 @@ export class TextareaRenderable extends ui.Renderable {
     }
     if (name === "home") {
       this.cursor = this.lines(width)[this.cursorLine(width)][0];
+      return true;
+    }
+    if (name === "pagedown") {
+      this.page(1);
+      return true;
+    }
+    if (name === "pageup") {
+      this.page(-1);
       return true;
     }
     if (name === "end") {
