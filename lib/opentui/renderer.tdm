@@ -263,6 +263,9 @@ export interface Options {
   selected?: number;
   selectedFg?: number;
   selectedBg?: number;
+  scrollbar?: boolean;
+  scrollbarFg?: number;
+  scrollbarBg?: number;
   flexDirection?: string;
   flexWrap?: string;
   justifyContent?: string;

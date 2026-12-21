@@ -1,0 +1,95 @@
+//! stdout: ^the scroll box windows a taller tree$
+
+// A scroll box: a window onto a tree taller than the box, with a scrollbar
+// whose thumb is sized by how much of the content is on screen. The two frames
+// below are the same tree at two offsets, each derived from the frame format
+// and from the thumb arithmetic — three rows of six, so a thumb of two.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as scroll from "../../lib/opentui/scrollbox.tdm";
+
+const ESC = "\x1b";
+
+fn press(name: string, sequence: string): any {
+  return { name: name, sequence: sequence, raw: sequence, ctrl: false, shift: false, meta: false, eventType: "press" };
+}
+
+fn lines(): ui.TextRenderable {
+  return new ui.TextRenderable({ content: "one\ntwo\nthree\nfour\nfive\nsix", wrapMode: "none" });
+}
+
+// ---- the top of the tree, with the thumb at the top of its track ----
+{
+  const screen = ui.createRenderer(6, 3);
+  const box = new scroll.ScrollBoxRenderable({ width: 6, height: 3 });
+  box.add(lines());
+  screen.root.add(box);
+  const frame = screen.render();
+  // Six rows in three: the third row of text is cut at the box's edge, the
+  // scrollbar's last column overwrites the sixth cell of each row, and a thumb
+  // of round(3 * 3 / 6) = 2 cells starts at the top.
+  assert(
+    frame ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + "one  " + ESC + "[0;38;5;8m" + "█" +
+      ESC + "[2;1H" + ESC + "[0m" + "two  " + ESC + "[0;38;5;8m" + "█" +
+      ESC + "[3;1H" + ESC + "[0m" + "three" + ESC + "[0;38;5;8m" + "│" +
+      ESC + "[0m",
+    "top frame: " + frame
+  );
+  assert(box.contentHeight === 6, "content height " + box.contentHeight);
+}
+
+// ---- scrolled down two rows: the window moves and the thumb moves with it ----
+{
+  const screen = ui.createRenderer(6, 3);
+  const box = new scroll.ScrollBoxRenderable({ width: 6, height: 3 });
+  box.add(lines());
+  screen.root.add(box);
+  box.scrollTo(2);
+  const frame = screen.render();
+  // Rows three to five, and a thumb that starts one row down: the room above is
+  // 2 * (3 - 2) / (6 - 3) rounded.
+  assert(
+    frame ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + "three" + ESC + "[0;38;5;8m" + "│" +
+      ESC + "[2;1H" + ESC + "[0m" + "four " + ESC + "[0;38;5;8m" + "█" +
+      ESC + "[3;1H" + ESC + "[0m" + "five " + ESC + "[0;38;5;8m" + "█" +
+      ESC + "[0m",
+    "scrolled frame: " + frame
+  );
+  assert(box.scrollY === 2, "scrollY " + box.scrollY);
+}
+
+// ---- the keys a window owns, and the end of the content as its limit ----
+{
+  const screen = ui.createRenderer(6, 3);
+  const box = new scroll.ScrollBoxRenderable({ width: 6, height: 3 });
+  box.add(lines());
+  screen.root.add(box);
+  screen.render();
+  assert(box.handleKey(press("down", "")) === true, "down");
+  assert(box.scrollY === 1, "scrollY after down " + box.scrollY);
+  assert(box.handleKey(press("end", "")) === true, "end");
+  // Six rows of content in three rows of box: three rows of scroll, no more.
+  assert(box.scrollY === 3, "scrollY at the end " + box.scrollY);
+  assert(box.handleKey(press("down", "")) === true, "down at the end");
+  assert(box.scrollY === 3, "scrollY stays at the end " + box.scrollY);
+  assert(box.handleKey(press("home", "")) === true, "home");
+  assert(box.scrollY === 0, "scrollY at home " + box.scrollY);
+  assert(box.handleKey(press("pagedown", "")) === true, "pagedown");
+  assert(box.scrollY === 2, "a page is the window less one row " + box.scrollY);
+  assert(box.handleKey(press("tab", "\t")) === false, "tab is not the window's");
+}
+
+// ---- a tree that fits draws no scrollbar ----
+{
+  const screen = ui.createRenderer(6, 2);
+  const box = new scroll.ScrollBoxRenderable({ width: 6, height: 2, scrollbar: true });
+  box.add(new ui.TextRenderable({ content: "one\ntwo", wrapMode: "none" }));
+  screen.root.add(box);
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1Hone   " + ESC + "[2;1Htwo   " + ESC + "[0m", "no bar when it fits");
+}
+
+println("the scroll box windows a taller tree");
