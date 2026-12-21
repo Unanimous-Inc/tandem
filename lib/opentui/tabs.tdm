@@ -76,6 +76,33 @@ export class TabSelectRenderable extends ui.Renderable {
     return false;
   }
 
+  // The tab a column belongs to, or -1 for the rule between two. The strip is
+  // painted one label at a time, so the same walk answers the click.
+  tabAt(column: number): number {
+    let at = 0;
+    for (let i = 0; i < this.tabs.length; i++) {
+      const width = this.tabs[i].length + 2;
+      if (column >= at && column < at + width) return i;
+      at += width;
+      if (i < this.tabs.length - 1) {
+        if (column === at) return -1;
+        at += 1;
+      }
+    }
+    return -1;
+  }
+
+  handleMouse(event: any): boolean {
+    if (event.pressed !== true || event.button !== 0) return false;
+    // A report's cell is counted from 1 and a column from 0.
+    const index = this.tabAt(event.x - 1 - this.layout.cx);
+    if (index < 0) return false;
+    this.selected = index;
+    const onSelect = this.onSelect;
+    if (onSelect !== null) onSelect(index, this.tabs[index]);
+    return true;
+  }
+
   paint(canvas: ui.Canvas): void {
     if (!this.visible) return;
     const x = this.layout.cx;

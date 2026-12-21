@@ -68,6 +68,36 @@ export class ScrollBoxRenderable extends ui.Renderable {
     this.scrollTo(this.scrollY + by);
   }
 
+  // A click lands on the row that is drawn at that cell, so the content is
+  // searched with the scroll applied — the same shift `paint` makes, in the
+  // other direction. Without it a click on a scrolled list would answer with
+  // whichever child happens to sit at those unwindowed coordinates.
+  hitTest(x: number, y: number): ui.Renderable | null {
+    if (!this.visible) return null;
+    if (x < this.layout.cx || x >= this.layout.cx + this.layout.cw) return null;
+    if (y < this.layout.cy || y >= this.layout.cy + this.layout.ch) return null;
+    for (let i = this.children.length - 1; i >= 0; i--) {
+      const hit = this.children[i].hitTest(x + this.scrollX, y + this.scrollY);
+      if (hit !== null) return hit;
+    }
+    return this;
+  }
+
+  // The wheel moves the window by a row, which is the only pointer gesture a
+  // viewport needs: where the pointer is inside the box does not matter.
+  handleMouse(event: any): boolean {
+    if (event.pressed !== true) return false;
+    if (event.button === 64) {
+      this.scrollBy(-1);
+      return true;
+    }
+    if (event.button === 65) {
+      this.scrollBy(1);
+      return true;
+    }
+    return false;
+  }
+
   handleKey(key: any): boolean {
     const name = key.name;
     const page = Math.max(1, this.layout.ch - 1);

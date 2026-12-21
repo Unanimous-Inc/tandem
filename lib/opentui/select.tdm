@@ -87,6 +87,29 @@ export class SelectRenderable extends ui.Renderable {
     return false;
   }
 
+  // A click selects the row under the pointer, and the wheel moves the
+  // selection by one: the list is the same list the keys move.
+  handleMouse(event: any): boolean {
+    if (event.pressed !== true) return false;
+    if (event.button === 64) {
+      this.move(-1);
+      return true;
+    }
+    if (event.button === 65) {
+      this.move(1);
+      return true;
+    }
+    if (event.button !== 0) return false;
+    // A report's cell is counted from 1 and a row from 0.
+    const row = event.y - 1 - this.layout.cy + this.window(this.layout.ch);
+    if (row < 0 || row > this.items.length - 1) return false;
+    this.selected = row;
+    this.clampSelected();
+    const onSelect = this.onSelect;
+    if (onSelect !== null) onSelect(this.selected, this.items[this.selected]);
+    return true;
+  }
+
   // The first item that is on screen: enough rows to hold the selection, never
   // past the end of the list.
   window(height: number): number {

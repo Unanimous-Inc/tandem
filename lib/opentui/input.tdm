@@ -47,6 +47,20 @@ export class InputRenderable extends ui.Renderable {
     this.follow();
   }
 
+  // A click moves the cursor to the cell it landed on, inside the window the
+  // value is drawn through.
+  handleMouse(event: any): boolean {
+    if (event.pressed !== true || event.button !== 0) return false;
+    // Cells are counted from 1 and cursor indexes from 0, so the cell a click
+    // landed on is the character it edits.
+    let cursor = event.x - 1 - this.layout.cx + this.offset;
+    if (cursor < 0) cursor = 0;
+    if (cursor > this.value.length) cursor = this.value.length;
+    this.cursor = cursor;
+    this.follow();
+    return true;
+  }
+
   // Editing. Every branch leaves the cursor somewhere that can be drawn.
   handleKey(key: any): boolean {
     const name = key.name;
