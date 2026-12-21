@@ -1,0 +1,50 @@
+// `Set#values`, `#keys` and `#entries`. A Set stores its element as both the key
+// and the value, so its keys are its values and an entry pairs the element with
+// itself -- which is what the reference answers, and why `Set#keys` and
+// `Set#values` are the same walk here rather than two.
+//
+// Expected values are node's.
+
+const s: any = new Set([1, 2, 2, 3]);
+assert(s.size === 3);
+
+// ---- values: one of each, in insertion order ----
+const values: any[] = [...s.values()];
+assert(values.length === 3);
+assert(values.join(",") === "1,2,3");
+
+// ---- keys are the same walk ----
+const keys: any[] = [...s.keys()];
+assert(keys.join(",") === "1,2,3");
+
+// ---- entries pair the element with itself ----
+const entries: any[] = [...s.entries()];
+assert(entries.length === 3);
+assert(entries[0].length === 2);
+assert(entries[0][0] === 1);
+assert(entries[0][1] === 1);
+assert(entries[2][0] === 3);
+assert(entries[2][1] === 3);
+
+// ---- stepping, and the exhausted answer ----
+const it: any = s.values();
+assert(it.next().value === 1);
+assert(it.next().value === 2);
+assert(it.next().value === 3);
+const end: any = it.next();
+assert(end.done === true);
+assert(end.value === undefined);
+assert(it.next().done === true);
+
+// ---- two iterators over one set are independent ----
+const a: any = s.values();
+const b: any = s.values();
+a.next();
+assert(b.next().value === 1);
+
+// ---- the loop form ----
+const walked: any[] = [];
+for (const v of s.values()) walked.push(v * 2);
+assert(walked.join(",") === "2,4,6");
+
+println("a set answers values, keys and entries");
