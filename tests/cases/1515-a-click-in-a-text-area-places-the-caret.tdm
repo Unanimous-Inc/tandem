@@ -1,0 +1,87 @@
+//! stdout: ^a click in a text area puts the caret where it landed$
+
+// The caret as a click target: the visual line under the pointer first, then the
+// column inside it. The last assertion is the one a naive column-to-index gets
+// wrong — a click past the end of a wrapped row must land on that row's last
+// character, not on a character drawn on the row below.
+
+import * as ta from "../../lib/opentui/textarea.tdm";
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as app from "../../lib/opentui/app.tdm";
+
+// The value "hello world again" in ten cells wraps to `hello` / `world` /
+// `again`, so the value's own offsets are 0-4, 6-10 and 12-16.
+// Drawn before it is clicked: a box has no content width until the layout has
+  // given it one, and a click on a screen that was never drawn is not a thing.
+fn field(): ta.TextareaRenderable {
+  const screen = ui.createRenderer(10, 3);
+  const box = new ta.TextareaRenderable({ value: "hello world again", width: 10, height: 3 });
+  screen.root.add(box);
+  screen.render();
+  return box;
+}
+
+fn click(x: number, y: number): any {
+  return { name: "mouse", x: x, y: y, button: 0, pressed: true, eventType: "press", ctrl: false, shift: false, meta: false };
+}
+
+// ---- the cell that was clicked is the character the caret goes to ----
+{
+  const box = field();
+  const lines = box.lines(10);
+  assert(lines.length === 3, "line count " + lines.length);
+  assert(lines[0][0] === 0 && lines[0][1] === 5, "first line");
+  assert(lines[1][0] === 6 && lines[1][1] === 11, "second line starts after the space");
+  assert(lines[2][0] === 12 && lines[2][1] === 17, "third line");
+
+  // Column 2 of the second row is the `r` of `world`.
+  assert(box.handleMouse(click(3, 2)) === true, "a press in the box is taken");
+  assert(box.cursor === 8, "caret at the clicked character: " + box.cursor);
+
+  // Column 0 of the first row is the start of the value.
+  box.handleMouse(click(1, 1));
+  assert(box.cursor === 0, "caret at the first character: " + box.cursor);
+}
+
+// ---- past the end of a row is the end of that row ----
+{
+  const box = field();
+  // Cell 9 of row 2 is past `world`'s five characters; the character at that
+  // column on the row below is `g` of `again`, and the caret must not go there.
+  box.handleMouse(click(9, 2));
+  assert(box.cursor === 11, "end of the wrapped row: " + box.cursor);
+  // Past the end of the last row is the end of the value.
+  box.handleMouse(click(10, 3));
+  assert(box.cursor === 17, "end of the value: " + box.cursor);
+  // Below the last row is still the last row.
+  box.handleMouse(click(10, 6));
+  assert(box.cursor === 17, "below the box clamps to the last row: " + box.cursor);
+  // A wheel report is not a click and moves nothing.
+  box.cursor = 4;
+  assert(box.handleMouse({ name: "mouse", x: 2, y: 2, button: 65, pressed: true }) === false, "wheel is not a click");
+  assert(box.cursor === 4, "the wheel left the caret alone");
+}
+
+// ---- a scrolled window answers for the row it drew ----
+{
+  const box = field();
+  box.offset = 2;
+  // The top row of the window now draws the third visual line.
+  box.handleMouse(click(1, 1));
+  assert(box.cursor === 12, "the row drawn at the top: " + box.cursor);
+}
+
+// ---- and a real report through the app reaches it ----
+{
+  const screen = new app.App(10, 3);
+  const box = field();
+  screen.mount(box);
+  screen.stop(box);
+  screen.draw();
+  tui.feed("\x1b[<0;3;2M");
+  screen.handleKey(tui.key(0));
+  assert(box.focused === true, "the click focused the box");
+  assert(box.cursor === 8, "the report put the caret on the clicked cell: " + box.cursor);
+}
+
+println("a click in a text area puts the caret where it landed");
