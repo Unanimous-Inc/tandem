@@ -3403,23 +3403,31 @@ static void json_str_push(char **buf, size_t *len, size_t *cap, unsigned cp) {
     *len += n;
 }
 
+// The bytes of a string that needs no unescaping, as a span of the document.
+// `jp->p` must sit on the opening quote. On success both quotes are consumed and
+// the span is returned; on failure nothing is consumed, so a caller that wants
+// the reader below can hand the same position straight to it.
+static bool json_string_span(JsonParser *jp, const char **start, size_t *len) {
+    const char *s = jp->p + 1;
+    const char *q = s;
+    while (*q && *q != '"' && *q != '\\' && (unsigned char)*q >= 0x20) q++;
+    if (*q != '"') return false;
+    *start = s;
+    *len = (size_t)(q - s);
+    jp->p = q + 1;
+    return true;
+}
+
 static Value json_string(JsonParser *jp) {
-    jp->p++; // opening quote
     // The fast path: no escape and no control character, which is every key and
     // almost every value in a document a machine wrote. The string is made
     // directly from the document's own bytes -- one allocation, no scratch
     // buffer, no copy -- and anything with an escape in it falls through to the
     // reader below, which is the one that defines every rule.
-    {
-        const char *start = jp->p;
-        const char *q = start;
-        while (*q && *q != '"' && *q != '\\' && (unsigned char)*q >= 0x20) q++;
-        if (*q == '"') {
-            jp->p = q + 1;
-            return tandem_str_new(start, (size_t)(q - start));
-        }
-        jp->p = start;
-    }
+    const char *span;
+    size_t span_len;
+    if (json_string_span(jp, &span, &span_len)) return tandem_str_new(span, span_len);
+    jp->p++; // opening quote: the reader below starts at the first character
     size_t cap = 32, len = 0;
     char *buf = (char *)malloc(cap);
     while (*jp->p && *jp->p != '"') {
@@ -3565,8 +3573,19 @@ static Value json_value(JsonParser *jp) {
                 json_fail(jp, "expected a quoted key in an object");
                 return V_UNDEF;
             }
-            Value key = json_string(jp);
-            if (tandem_exception_flag) return V_UNDEF;
+            // A key with no escape in it is placed straight from the document:
+            // the map hashes those bytes and keeps its own copy either way, so
+            // making a Str first was a block per key that nothing read. An
+            // escaped key is materialised and goes through the string path, so
+            // the two ways cannot disagree about what a key means.
+            const char *kstart;
+            size_t klen;
+            bool raw = json_string_span(jp, &kstart, &klen);
+            Value key = V_UNDEF;
+            if (!raw) {
+                key = json_string(jp);
+                if (tandem_exception_flag) return V_UNDEF;
+            }
             json_skip(jp);
             if (*jp->p != ':') {
                 json_fail(jp, "expected a colon after a key");
@@ -3575,7 +3594,8 @@ static Value json_value(JsonParser *jp) {
             jp->p++;
             Value v = json_value(jp);
             if (tandem_exception_flag) return V_UNDEF;
-            tandem_objmap_set(obj, as_str(key)->data, v);
+            if (raw) tandem_objmap_set_bytes(obj, kstart, klen, v);
+            else tandem_objmap_set(obj, as_str(key)->data, v);
             json_skip(jp);
             if (*jp->p == ',') {
                 jp->p++;

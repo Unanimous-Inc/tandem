@@ -426,6 +426,10 @@ typedef struct {
 
 Value tandem_objmap_new(void);
 void tandem_objmap_set(Value obj, const char *key, Value v);
+// The same insertion for a key that is a span of bytes rather than a C string: a
+// JSON key is a range of the document, and building a Str for it first was half
+// the json-parse row's parse-side allocation for strings nothing then read.
+void tandem_objmap_set_bytes(Value obj, const char *key, size_t len, Value v);
 Value tandem_objmap_get(Value obj, const char *key, int line, int col);
 bool tandem_objmap_has(Value obj, const char *key);
 
