@@ -3,9 +3,9 @@
 // changed by asking.
 const a = new Set([3, 1, 2]);
 const b = new Set([2, 4]);
-assert(a.difference(b).values().join(",") === "3,1", "order: " + a.difference(b).values().join(","));
+assert([...a.difference(b).values()].join(",") === "3,1", "order: " + [...a.difference(b).values()].join(","));
 assert(a.difference(new Set()).size === 3);
 assert(new Set().difference(a).size === 0);
-assert(b.difference(a).values().join(",") === "4");
+assert([...b.difference(a).values()].join(",") === "4");
 assert(a.size === 3 && b.size === 2);
 println("set difference ok");
