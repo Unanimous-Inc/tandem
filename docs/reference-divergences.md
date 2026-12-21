@@ -109,25 +109,26 @@ object and names this as the one place the two names can be told apart.
 
 ## Iteration
 
-`Array#keys`, `Array#entries`, `Map#entries` and the rest of the iterator
-surface beyond `Array#values`.
+`Map#entries`, `Map#keys`, `Map#values`, the `Set` forms and the user-class
+iteration protocol.
 
-`Array#values` exists: it answers the iterator the language's own walk already
-uses, so the value is a real iterator a program can store and step
-(`tests/cases/1393-array-values-answers-an-iterator.tdm`), `next()` answers
-`{ value, done }`, and an exhausted one keeps answering
-`{ value: undefined, done: true }`.
+`Array#values`, `Array#keys` and `Array#entries` exist and answer real
+iterators: a value a program can store, step with `next()` and walk
+(`tests/cases/1393-array-values-answers-an-iterator.tdm`,
+`1394-array-keys-answers-the-indices`,
+`1395-array-entries-answers-pairs`). `next()` answers `{ value, done }`, an
+exhausted iterator keeps answering `{ value: undefined, done: true }`, and a
+pair from `entries()` is an array of two, as the reference's is.
 
 The difference that cannot be closed is the protocol, not the shape: the
 reference's iterator is keyed by `Symbol.iterator` and returns itself through
 it, while this language has no `Symbol` and answers "can this be walked" with
 one function (`tandem_is_iterable`) that `for..of`, spread and `Array.from` all
-ask. An iterator here is iterable because that function says so, and its `next`
-is an ordinary member rather than a prototype method -- so `it[Symbol.iterator]`
-is not a call that can be written, and code that reaches for one still needs the
-names it is replacing. `keys` and `entries` are the same shape as `values` and
-are their own unit; the user-class iteration protocol is the open decision
-behind them.
+ask. An iterator here is iterable because that function says so and its `next`
+is an ordinary member, so `it[Symbol.iterator]` is not a call that can be
+written. The `Map` and `Set` forms are the same shape over a different walk, and
+the user-class protocol -- a class supplying its own iterator -- is the open
+decision behind them.
 
 ## Grouping
 

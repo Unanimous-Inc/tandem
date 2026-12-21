@@ -3439,6 +3439,21 @@ Value tandem_iter_begin(Value v, int line, int col) {
     return ptr_value(it);
 }
 
+// An iterator over an array's own walk. `kind` 0 is the values `for..of` walks,
+// 3 is the keys and 4 the entries, so the three array methods share one step
+// rather than three implementations of one.
+Value tandem_iter_over_array(Value arr, int32_t kind) {
+    Iter *it = (Iter *)tandem_alloc(sizeof(Iter));
+    it->h.tag = T_ITER;
+    it->h.size = sizeof(Iter);
+    it->kind = kind;
+    it->done = 0;
+    it->index = 0;
+    it->src = arr;
+    it->value = V_UNDEF;
+    return ptr_value(it);
+}
+
 Value tandem_iter_step(Value iter) {
     Iter *it = as_iter(iter);
     switch (it->kind) {
@@ -3462,6 +3477,28 @@ Value tandem_iter_step(Value iter) {
             unsigned char ch = (unsigned char)s->data[i];
             if (n == 1 && ch < 128) return ascii_char(ch);
             return tandem_str_new(s->data + i, n);
+        }
+        case 3: {
+            // A key is the index itself: the array's own fields are its
+            // elements, so the walk is the same one and only the answer moves.
+            Arr *a = as_arr(it->src);
+            if (it->index >= (double)a->len) {
+                it->done = 1;
+                return V_UNDEF;
+            }
+            return from_double(it->index++);
+        }
+        case 4: {
+            Arr *a = as_arr(it->src);
+            if (it->index >= (double)a->len) {
+                it->done = 1;
+                return V_UNDEF;
+            }
+            Value pair = tandem_array_new(2);
+            tandem_array_push(pair, from_double(it->index));
+            tandem_array_push(pair, a->data[(size_t)it->index]);
+            it->index += 1;
+            return pair;
         }
         case 2: {
             // Stepping a coroutine used to allocate a Result object per

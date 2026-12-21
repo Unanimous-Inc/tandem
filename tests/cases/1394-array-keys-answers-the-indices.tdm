@@ -1,0 +1,34 @@
+// `Array#keys()` answers an iterator over the positions, not the values. It is
+// the same walk `values()` makes, so the shape a program reads is identical and
+// only what a step produces differs.
+//
+// Expected values are node's.
+
+const src: string[] = ["a", "b"];
+const it: any = src.keys();
+
+const first: any = it.next();
+assert(first.value === 0);
+assert(first.done === false);
+
+const second: any = it.next();
+assert(second.value === 1);
+assert(second.done === false);
+
+const end: any = it.next();
+assert(end.value === undefined);
+assert(end.done === true);
+
+// ---- the positions, whatever the elements are ----
+const walked: any[] = [];
+for (const k of src.keys()) walked.push(k);
+assert(walked.join(",") === "0,1");
+
+const copied: any[] = [...src.keys()];
+assert(copied.join(",") === "0,1");
+
+// A key is a number, so an empty array has none of them.
+const empty: number[] = [];
+assert([...empty.keys()].length === 0);
+
+println("keys answers the indices");
