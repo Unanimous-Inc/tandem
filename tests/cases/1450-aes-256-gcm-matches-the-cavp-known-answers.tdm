@@ -1,0 +1,118 @@
+// NIST CAVP AES-256-GCM known answers: gcmEncryptExtIV256.rsp from the
+// Cryptographic Algorithm Validation Program (gcmtestvectors.zip, "GCM Encrypt
+// with keysize 256 test information", Taglen = 128), two records from each
+// shape this API can express: IV of 1, 12 and 128 bytes (the general J0 path as
+// well as the 12-byte shortcut), plaintext of 0 to 51 bytes (the empty
+// plaintext still carries a real tag) and AAD of 0 to 90.
+//
+// A vector is bytes, not text, so inputs and answers travel as base64: the
+// answer is the ciphertext with the 16-byte tag appended, exactly what
+// crypto.aesEncrypt returns.
+
+let bad = 0;
+
+fn check(name: string, key: string, iv: string, pt: string, aad: string, want: string): void {
+  const got = aad.length === 0 ? crypto.aesEncrypt(key, iv, pt) : crypto.aesEncrypt(key, iv, pt, aad);
+  if (got !== want) { bad += 1; println("encrypt " + name); return; }
+  const back = aad.length === 0 ? crypto.aesDecrypt(key, iv, got) : crypto.aesDecrypt(key, iv, got, aad);
+  if (back !== pt) { bad += 1; println("decrypt " + name); }
+}
+
+check("cavp0/iv12/pt0/aad90",
+      base64.decode("A8y328e4QlRlwsP8Oe0Fk5Kf/QKkX/WDvYm3nG9kb+k="), base64.decode("/RGZhVM71VILMB0S"),
+      base64.decode(""), base64.decode("mOaMEL9LWuYtQ0ko/GQFFHxjAUFzA+86cD3P0sDDOaTQqJvSn+Yf7PEGarBtelwxpI/7/tIvdJsX6b0Nwcb4+9b9RYcYTblk1UVhMhBteCM4w/EX7AUimwiZ"),
+      "z1TnFBNJtm8kgVRCeBDIeg==");
+check("cavp1/iv12/pt0/aad90",
+      base64.decode("V+ESzUXyxX3bgZ6mUcIGdjFj7wFs7q1cTq5A8rvg5LQ="), base64.decode("GIAiwhJdKx/Pnkdp"),
+      base64.decode(""), base64.decode("Ccj0Rc5bcUZWlfg4xLsrAGJKHJGFo9VSVG2dLuSHAAeq8wBwCPiumv+3WIuI0JqQ5YtFf4jx43UuP7lJzjeGcLZ6lfjPf1x862UO/XNdvGUsrgblRqXb2GG9"),
+      "nvzd+gviFYKgV0n0BQ0p/g==");
+check("cavp2/iv12/pt16/aad20",
+      base64.decode("g2iN60r4AH+bcTtHz6bHPjXqejqk7NtBTd7QO/eg/To="), base64.decode("C0WXJJBOAQpGkBzz"),
+      base64.decode("M9iTohFM4G/BXVXkVM+Qww=="), base64.decode("eUoUzNF4yOv9E3nccExeII+dhCQ="),
+      "zGa+5CPj/NTAhlcV6Vhmlg+ykb09upSh39iyhs+5esU=");
+check("cavp3/iv12/pt16/aad20",
+      base64.decode("AT9Umvnswu4CWdX8IxEFnLbxD2zWztO1Q7q+dDioglE="), base64.decode("5F51mjv+S2Utxm1b"),
+      base64.decode("eUkNTSM7pZTs4RQuMQqYVw=="), base64.decode("tf5TCluvznrnmzwVRx+mgzSrN44="),
+      "YZRDA05EN7iTpFpMifrYUW2oqZG2kP9qRCCHo1b46eM=");
+check("cavp4/iv12/pt13/aad0",
+      base64.decode("gsTxLu7DstPRV7D5ktKSsjdHjSzswdXxYTibl/mZBXo="), base64.decode("e0CyD185cXeZDvLR"),
+      base64.decode("mCopbuHNcIavrZdpRQ=="), base64.decode(""),
+      "7I4FoEcda0OlnKUzXxE93q/GI3PKwvWVG7kWUkk=");
+check("cavp5/iv12/pt13/aad0",
+      base64.decode("20NAry+DWmxtfqDKnYPKgboCwpt0EPIhy2BxEU45MkA="), base64.decode("QOQ4NX3YCoXKwzSe"),
+      base64.decode("jdszl71ChTGTyw+AyQ=="), base64.decode(""),
+      "tpQRjIXEGr9p4inLD8B/G4qvvRUvaX62fyqF/kU=");
+check("cavp6/iv12/pt51/aad90",
+      base64.decode("FIV5o8vKhtVSDWbA7HHKX35BunjlbcbuvVZv7VR/5pE="), base64.decode("sIpeoZJ0mcbsv9Tg"),
+      base64.decode("nQsV/fG9WV+R+LOrwPfeySff1HmZNaF5XZzgDJuHlDRCD+QsJ1p817OdY4+4HKUrSdxB"), base64.decode("5Plj8BX/u5nuM0m7r36OjmwqccIwpI+dWYYKKQkdJ0fgGlylcjR+JH0l9Wunro4FzeK+PJeTEpLAI3Agjs0JfvaSaH/s8vQZ0yABYqZIClfa1Aig3+tJLixd"),
+      "IJfjcpUKXpODxnXonuocMU+ZkVn1YRNEspjNpF5ihDcW8hX4LuZjkZxkACpcGY14eP0/rb7NsNXCIk2ATSiG/5pXYA==");
+check("cavp7/iv12/pt51/aad90",
+      base64.decode("5JrxkYL67w6+66ny074ETnexISNYNm5O9Z4AiuvNl4g="), base64.decode("5/N9eaakh6WnA+27"),
+      base64.decode("RhzQyvdCej1EQI2CXtcZI3Jy7NUDuQlNH2LJfWPtg6C1C9yAT/3XmR2npbbc9I1LzSy8"), base64.decode("Gamhz8ZHNGeBvvUe2QcNBfmaDgGSoiPFzSUi29+X2XOd05+xeK3jM55od0sFiqA+miCpogW8BfMjgd9NYzlu9pH+/VpxtJoq2C1epCh3jKR+4TmHknYkE8/0"),
+      "Mso1iOPlbrTIMBsAnYuEuKkAsriMo8IZRCBendcxF1e1E5SukNi7OAe0cWd2FPQZivkJPkA9A1xx2I8b4aJWyJumrQ==");
+check("cavp8/iv1/pt0/aad0",
+      base64.decode("pw8vPJa5UrLRd/zl1e2sfJOSWevT/3NU3z2GEA8L5aw="), base64.decode("aQ=="),
+      base64.decode(""), base64.decode(""),
+      "LUhPg0oxO/P5ol8KdgSoaQ==");
+check("cavp9/iv1/pt0/aad0",
+      base64.decode("6ytSx4pt9phCjL+S37FsiobPXBlyw1aH10NHdapFZ88="), base64.decode("1Q=="),
+      base64.decode(""), base64.decode(""),
+      "jMcnHCW7KaXFo0XOiGioSg==");
+check("cavp10/iv1/pt16/aad90",
+      base64.decode("NtWchXIm0svJTHCHv4mb5gh0V8996dUm8YxgyZI5CdQ="), base64.decode("Gg=="),
+      base64.decode("AmvyJee6HGhDxdRXqin9Ow=="), base64.decode("KVUbNUNTpchqQ9RyoESqzGLyN+amovZ8Pwl4ItaRQ6WvdT4BCxScweC5iyxrGViiZPIxEPSkx2d5cfRGRQjn2FWPJPVKSapm2tBvCF+LiKMSOLxd4XU0Idrk"),
+      "rLII5Hbr2K8hoiczEyUGXwc4Lfl9e4duYIgDb2yq2pM=");
+check("cavp11/iv1/pt16/aad90",
+      base64.decode("S8mvo5RnZBQtwK2oTsVKD+2DjOilg+eXIAJYlsfz+Jo="), base64.decode("aQ=="),
+      base64.decode("HiM1OsCBmTQfCZGrHE/LGw=="), base64.decode("yoiKj+2cdRQVe0klqzkPXkMIaeeW9epD9f+7rezMBEwIYJLqkD17HFr/XKh0oZ0x1tcjWqmpuVFEqfvCt1eP5lK6JUYF3MbnjWIu6mWdMOIYbVUw6RlFkfqT"),
+      "x+diZP0L4F3RiCYy++wVr2XOuEbFbjdH2rOSdUPtkRI=");
+check("cavp12/iv1/pt13/aad20",
+      base64.decode("v+Wo+vZ5G9oxOmAmvrkdjiMnTHknboB+JdMKoA1EDac="), base64.decode("nQ=="),
+      base64.decode("YW3VTnPAE5cSoCMXiA=="), base64.decode("YXWgj0wWBFRa2ebsY1S2mmOwNO4="),
+      "KAMndLyFB98CJrhCex+Ncdi2bp25p5A9hej8ET0=");
+check("cavp13/iv1/pt13/aad20",
+      base64.decode("tSF/7KFdb7JOg78YlK/7YGRhJ4uBqhFoYs0nZiCfkbs="), base64.decode("ew=="),
+      base64.decode("NB4M33ot1JOei3OPoQ=="), base64.decode("7pa2KLUsCJRqRIGV3TWFkNc7OpY="),
+      "QgMcvcPES6TWD2DBMs4tugm6y7WEmLnni8MBzqE=");
+check("cavp14/iv1/pt51/aad16",
+      base64.decode("+/WWv+8NSVh1/ZogB+2EyW7/gmP+qEAIUBL5M7uJYAE="), base64.decode("WA=="),
+      base64.decode("Cqh79X0LBt6EYfMNYkprJq/zJA/2oT2xkrP/vXS2Kg5n+jh8yuF+dNcPLA3vqH9TwMcq"), base64.decode("tOYoO6l7lmR5nJ4EkcsOVQ=="),
+      "p9A0FqqiIiCGGvHvUalymrN7CoL3zIjVYQBGKkEVsP4uTO/zbpAP63ChRnGv4Cpcz1j1HRjmCHluvvbEB1d35OC/nA==");
+check("cavp15/iv1/pt51/aad16",
+      base64.decode("GiSCZxubcq+4yVxvh2GjbHJIdrwciZ/EjyTKnPLH2r4="), base64.decode("jw=="),
+      base64.decode("eSVbGiKmimjMhWSGEoyxjZWgpo65YLlN7J3MCnXy9eGZ9pxeJmZq0qkQSJmK/kq4r737"), base64.decode("mA+aWkkd/2S50GnlLOPzUQ=="),
+      "gJoNbBpsRCdBUw8NQ2NDVlGqMb5/i20+Zs6oGmSL0rw6x+z2HpEXyBJTD84EMaMdpzHo1i0YSFfXmAT8N4cqDmjrVw==");
+check("cavp16/iv128/pt0/aad20",
+      base64.decode("qyPt0i8X8Sur6fulTNr2AgOSsBSvlpX0DKsi61KX2qw="), base64.decode("AeQU4rCTl67a3XAyCFq/CVnuypLkZHb5K9GBCchhaSsBOW0jh8gcgnu0Bm+6Bh26yoUGrMyc4TJoHGcFZYL191PVsfFYr2nhLhauGkSvOBa1duvU7ODUBwbm01NS99I6qJ8+Jv24HnCgtTVSMxvOC1IezUdvPC0qqCsk9KFgFAY="),
+      base64.decode(""), base64.decode("RppcMMbH8JyVqGgS2C4aZIcVNlE="),
+      "82+bjcmzcmRLKfsqlFNvQg==");
+check("cavp17/iv128/pt0/aad20",
+      base64.decode("bER9LmqntDU3Z5lbeKlBgCFVt5roZhFt59XmRDzxk/Q="), base64.decode("pe4PnTY96FuFzC2u3fwJ+GkR70Xkm6QqK0GAhx21N1kohgZg4SR19KBA034QlcMBI8F/G6Ngighg01EQIbPZstPA6Mh6NCdtqRtzd5HPa61FBpHngvqkaWrGdukq6RFGo3oJkK3Ts/UGGhMSUaihQIgEjxDfaMQxbDDTI3XPV18="),
+      base64.decode(""), base64.decode("HYFhEd3M9y+NlDGNXvo7gsu5O8E="),
+      "Djnj6s/kQ86qkx3zigbhmw==");
+check("cavp18/iv128/pt16/aad0",
+      base64.decode("0MJnwZ8w2AuJFLu/ty9zuNPNX2p4cBWEinsw448W8Ys="), base64.decode("ttzalayZd3Ylrof4o6ndZNebvV9KDlTKGp+i4/RfX8LOp7YUEm/wr/0+FzVuoBYJ3aE/2N3z30/LGEm4s2ksXU+tMJEIvL4kAQ++nPtPXRl/TFOwlZCsex97oJnh80hU0PypzJH4H5tsmuDcY+p9Kkp9pe1oVydraODyuFFQjT0="),
+      base64.decode("uLaINkTiNN8kMpEHT+NvgQ=="), base64.decode(""),
+      "/0+z8/miUdSCwr7z4tDs7b0GOAn34cRyDvLqY9uZbCE=");
+check("cavp19/iv128/pt16/aad0",
+      base64.decode("vyprJw/XG78HjGIZ2UROlUsNGplneMAU4J86BPTRU7Y="), base64.decode("vHK1t0FGsJY+XdwwVlFybFTMovR46KbPOZZjGDF6U8TMglG+8KBGlV0cJo/wo8UmgGxj5ZdkEASIO8ucwfEEicrTTtjMe+WR/ZHvVnmWxMvXuXpL/sMOUzvsIpjmoVfqlwqQenFUutsq74r/iPOXSk/qL5uM1ogEwmQDfeJbz6g="),
+      base64.decode("y1eyAjAMvbt+gDMLo1M4SQ=="), base64.decode(""),
+      "gvw8RacLfq/1YGRGfC6/+wqDH4a/ttAZ8kMqrpFoRWg=");
+check("cavp20/iv128/pt13/aad90",
+      base64.decode("5oV7n5dDpOwVk9K7wrfuDjcL73bx2jsr9bzFPlRGgy8="), base64.decode("z3H5KOdDQwQ9/Vb5EhBy+xK6nqc1gDhPmTV+q2kNFiVOTO4uhEeVnRa77OjioGlt6Q6n89odbopDbQTN9RAG/ty3bYVmryV4jDry+fV6xktaZ8Ev/C4P/TOSVjYaL4/j1OEvfHmuZH9ScrIInDThn78YYO0TP45dveW2iYJym2w="),
+      base64.decode("/LyvLe/sqHGBWte4Qg=="), base64.decode("UnwQWdoxjV+cVVy0fX7CFJI5f94khvZa0g5svuxQsjTOXd34osetxjfiFOPH/opXVOvfyRPtaiTV4bzkla8YvErKA3fQzmC8yNTJpJtyz/9T4U49vwIikCfm"),
+      "kFs6waucTBqtsrFJJL0T5hbV8IYy7gZpNq5/Bko=");
+check("cavp21/iv128/pt13/aad90",
+      base64.decode("Qt+Wy5qsLkpIQt0VgBDGSkqUr4RPc5iEtenEvrhndvo="), base64.decode("nuK501zcO8HyPB6VRMZ2qTi0zLLgfcGDxq0fjgd89YNgeH8Nz+C1e6G6ch7RVMPvchBvBIXJgZg5VnbmDXdyrwHE2v9VZGfP1ZlR7OSN43tQrkIhTPGv+vP8z74yAnd3xKXPWtWI/ZG53k3i09IcUBpWh49Bi/+PP7eXzDPuCIc="),
+      base64.decode("DwmxOo61uK0AayspBw=="), base64.decode("DOziwqdKqcJO17F+uowmKL67trx3hSdg7PmCj83UFNED2mzCfsf2DRZyk8pEzYX/R9AEsJQIRuqanEXt0uRvur4Zap7t7TzCf4bnWnNJZlxQM8INpySJxC39"),
+      "oYcRWFv3C0xTbNuvAWVJs16qwv0ClDk2MLBA9HE=");
+check("cavp22/iv128/pt51/aad20",
+      base64.decode("oV0u08doeuntZCzcFAlnNImhRZ28rg7wJ+4hioWi10o="), base64.decode("+qRIRuWkjA7osz2Dc0NtD2eVCJfC9g2OhC0eUqCHkuhUUjsGkEjwlnZMCsGG3wa3O9dekt5c4VsNSpzjiOTOVom3iLUxmfLkefxyDqvLNqnUonZRThLO2CsVrU/KnOBcl1r5ORExMrhZ6+uow/yqDyVzKRdg8PgrXdbbUVB3YGg="),
+      base64.decode("vZEjoZg5O0ZNE9UDQblzE8F9Uc5ScTaFevCzaN4ptrz2Zt/tABb5Y6zSFzLHqyFiqBqV"), base64.decode("Rf0TmtaZefSNFUsA7oHkF8pQDvk="),
+      "BouJVAqFgjwy1s79lHVTGZpdFX9aJhHUWCAIuCxdF21D6UrNnwzdPGpIQ2FKv3GlJC2dusZpknSf0XgLIcnUGxKI1A==");
+check("cavp23/iv128/pt51/aad20",
+      base64.decode("vKBAr2wFtBTYsV0jSDH/YcUgGE0RxWcsy3QhM4SUZFQ="), base64.decode("eImErMmKfavg44ytjvIowqMiZT+TvY2iXDcTcPdSPVM97C8OxMFEbh/GoJp8zH/YUbbEtGxtpHbiZAkY3xTG/iXGwCOQ5IH7Fsgv3M+0o+cimFHDRnKK2FoLk3xdd8ptYk0daFXKReQentOGV97+jconxBVp51fVftzAzUA0mPo="),
+      base64.decode("iGtlIxINbMdssTZnjApmxa7F5gyT7YStn9RHfZdaloVIWp5Y/jLkuzqzQ5fNZk3hraSM"), base64.decode("is4n2ftFJxy1oHqjhK3DwNNzEV8="),
+      "QKNXPFbTLY28bGDbFPsWmoccD02ndvGTwv0xowi7eW5+8JP6kr7Q4917VAA3KIbswsVoYoRakuetvAgvNMvb2kpNhA==");
+
+assert(bad === 0, "NIST CAVP AES-256-GCM known answers");

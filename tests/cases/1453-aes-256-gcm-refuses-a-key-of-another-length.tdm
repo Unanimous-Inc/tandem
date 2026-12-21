@@ -1,0 +1,8 @@
+//! expect: crypto.aesEncrypt expects a 32-byte key
+
+// A 16-byte key is the AES-128 length. Accepting it here would either encrypt
+// under a key the caller did not choose or fail somewhere less legible, so the
+// call refuses instead of guessing.
+const key = base64.decode("MDEyMzQ1Njc4OWFiY2RlZg=="); // 16 bytes
+const iv = base64.decode("YWJjZGVmZ2hpamts");
+println(crypto.aesEncrypt(key, iv, "no"));
