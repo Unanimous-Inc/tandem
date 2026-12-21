@@ -32,10 +32,17 @@ const level = (sync: boolean): string => {
     return String(e);
   }
 };
-assert(level(false) === "Range error: zlib.deflate level must be an integer from 0 to 9",
-  "an out-of-range level was not refused by the older spelling");
-assert(level(true) === "Range error: zlib.deflateSync level must be an integer from 0 to 9",
-  "an out-of-range level was not refused by the reference's spelling");
+// The sentence is matched by its body rather than end to end, the way the case
+// that already pins this refusal reads it (`973-zlib-raw-and-container`): what
+// matters is that each spelling refuses *and* names itself.
+const plainRefusal = level(false);
+const syncRefusal = level(true);
+assert(plainRefusal.includes("zlib.deflate level must be an integer from 0 to 9"),
+  "an out-of-range level was not refused by the older spelling: " + plainRefusal);
+assert(!plainRefusal.includes("deflateSync"),
+  "the older spelling named the new one in its refusal: " + plainRefusal);
+assert(syncRefusal.includes("zlib.deflateSync level must be an integer from 0 to 9"),
+  "an out-of-range level was not refused by the reference's spelling: " + syncRefusal);
 
 assert(zlib.gzipSync(subject) === gzip.compress(subject),
   "gzipSync and gzip.compress are not the same encoder");
