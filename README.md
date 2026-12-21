@@ -1063,6 +1063,9 @@ Object.isFrozen(o)            // false, and isSealed(o) is false too: nothing
 Object.isExtensible(o)        // here can freeze or seal an object. true: nothing
                               // prevents adding a field either. The three are
                               // constants -- see docs/reference-divergences.md
+url.pathToFileURL("/tmp/a b") // {href: "file:///tmp/a%20b", ...}: a path as a
+url.fileURLToPath("file:///tmp/a%20b")  // file URL and back, "/tmp/a b"; the
+                              // answer is url.parse's object, not a URL class
 Array.isArray([1])            // true; Array.from copies an array, walks a
                              // string, Set, Map or generator, or reads
                              // {length, ...}

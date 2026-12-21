@@ -1,0 +1,71 @@
+//! stdout: ^file path ok$
+// `url.fileURLToPath` is the way back: a file URL (or the object `url.parse`
+// answers) becomes the path on this machine. It decodes every escape, takes
+// `localhost` as this machine and no other host, and refuses the three inputs it
+// cannot convert rather than guessing -- each of those refusals is thrown, so a
+// program validating an address before it opens a file can catch it.
+
+assert(url.fileURLToPath("file:///tmp/a%20b.txt") === "/tmp/a b.txt",
+  url.fileURLToPath("file:///tmp/a%20b.txt"));
+assert(url.fileURLToPath("file:///tmp/a%23b%3Fc") === "/tmp/a#b?c");
+assert(url.fileURLToPath("file:///tmp/100%25.txt") === "/tmp/100%.txt");
+assert(url.fileURLToPath("file:///tmp/%C3%BC.txt") === "/tmp/ü.txt");
+assert(url.fileURLToPath("file:///tmp/x.js") === "/tmp/x.js");
+
+// `localhost` is the one host that names this machine; the path is the same one.
+assert(url.fileURLToPath("file://localhost/tmp/x") === "/tmp/x");
+
+// The object `url.parse` answers is taken as well as the string, which is what
+// makes the pair composable: nothing has to be formatted back out and re-parsed.
+assert(url.fileURLToPath(url.parse("file:///tmp/x%20y")) === "/tmp/x y");
+
+// ---- the pair round-trips, which is the property a caller relies on ----
+const paths = ["/tmp/x.js", "/tmp/a b.txt", "/tmp/a#b?c", "/tmp/100%.txt", "/tmp/ü.txt"];
+for (const p of paths) {
+  assert(url.fileURLToPath(url.pathToFileURL(p)) === p, p);
+}
+
+// ---- the three inputs it refuses, each catchable ----
+let caught = "";
+try {
+  url.fileURLToPath("https://example.com/x");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught === "TypeError: url.fileURLToPath needs a file: URL, not a https: one", caught);
+
+// A host is a network location and this runtime reads files on this machine.
+caught = "";
+try {
+  url.fileURLToPath("file://otherhost/tmp/x");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught ===
+  "TypeError: url.fileURLToPath needs a file: URL whose host is empty or localhost", caught);
+
+// An escaped '/' would name a separator the URL does not have.
+caught = "";
+try {
+  url.fileURLToPath("file:///tmp/a%2Fb");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught ===
+  "TypeError: url.fileURLToPath cannot convert a path with an encoded '/' (%2F)", caught);
+
+// A '%' that is not an escape is the strict decoder's URIError, not a lenient
+// pass-through: the lenient `url.decode` would have answered "100%.txt".
+caught = "";
+try {
+  url.fileURLToPath("file:///tmp/100%.txt");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught === "URIError: URI malformed", caught);
+
+// ---- the program survives every refusal, and the working call still works ----
+assert(url.fileURLToPath("file:///tmp/after%20the%20throws.txt") ===
+  "/tmp/after the throws.txt");
+
+println("file path ok");

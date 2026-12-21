@@ -50,3 +50,35 @@ node and compares stdout byte for byte, including the malformed cases; the
 divergence file would record any difference rather than absorb it.
 `tests/cases/985-uri-functions-match-ecmascript.tdm` states the rules and the
 `URIError` message for a reader.
+
+## File URLs
+
+`url.pathToFileURL(path)` and `url.fileURLToPath(url)` are the reference's pair
+for moving between a path on this machine and a `file:` URL, and the encoder is
+the whole subject: a file name may contain `%`, `?` and `#`, and each written
+literally changes what the URL means.
+
+| character | in the URL |
+| --- | --- |
+| `A-Z a-z 0-9` and `- _ . ~ ! $ & ' ( ) * + , ; = : @` | literal |
+| `/` | literal: it stays a separator |
+| `%` `?` `#` `\`, space, every byte above `0x7F`, every control byte | a UTF-8 percent escape in upper case |
+
+So `/tmp/a b.txt` is `file:///tmp/a%20b.txt`, `/tmp/a#b?c` is
+`file:///tmp/a%23b%3Fc`, `/tmp/100%.txt` is `file:///tmp/100%25.txt` and
+`/tmp/ü.txt` is `file:///tmp/%C3%BC.txt`. A relative path is resolved against the
+working directory first, the way the reference resolves it.
+
+The way back decodes every escape with the **strict** decoder, so a `%` that is
+not an escape throws `URIError: URI malformed` — the lenient `url.decode` would
+have answered the literal text, which is not the file it names. Three inputs are
+refused with a `TypeError` a program can catch:
+
+- a URL whose scheme is not `file:`;
+- a host other than an empty one or `localhost`, because a host is a network
+  location and this runtime reads files on this machine;
+- a path with an encoded `/` (`%2F`), because that would name a directory
+  separator the URL does not have.
+
+`url.fileURLToPath` takes the string or the object `url.parse` answers, so the
+pair composes without formatting anything back out.
