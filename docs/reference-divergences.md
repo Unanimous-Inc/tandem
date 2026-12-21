@@ -127,14 +127,20 @@ value the reference does not have, and the cases that leaned on it
 (`1300-set-union`, `1301-set-intersection`, `1302-set-difference`) now spread
 first, which is what the same program says in the reference.
 
-The difference that cannot be closed is the protocol, not the shape: the
-reference's iterator is keyed by `Symbol.iterator` and returns itself through
-it, while this language has no `Symbol` and answers "can this be walked" with
-one function (`tandem_is_iterable`) that `for..of`, spread and `Array.from` all
-ask. An iterator here is iterable because that function says so and its `next`
-is an ordinary member, so `it[Symbol.iterator]` is not a call that can be
-written. Whether a *class* can declare itself iterable, and what that member
-would be called, is still an open decision rather than an omission.
+A class declares itself walkable with a member called `iterate`, which answers
+anything the runtime can walk (`tests/cases/1700-a-class-that-defines-iterate-is-walked.tdm`,
+and `1701`/`1702` for the two refusals). That is a **decision** rather than the
+reference's spelling: the reference keys iteration with `Symbol.iterator`, this
+language has no `Symbol`, so the member name is the whole protocol. A class
+ported from the reference renames its member; a class here that has an
+`iterate` for some other purpose becomes walkable, which is why the name is
+documented rather than discovered.
+
+The difference that cannot be closed is the protocol, not the shape: this
+language answers "can this be walked" with one function (`tandem_is_iterable`)
+that `for..of`, spread and `Array.from` all ask, an iterator is iterable
+because that function says so, and its `next` is an ordinary member -- so
+`it[Symbol.iterator]` is not a call that can be written in either direction.
 
 ## Grouping
 

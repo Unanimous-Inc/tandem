@@ -1,0 +1,62 @@
+// A class declares itself walkable with a member called `iterate`, which answers
+// something the runtime already walks. There is no Symbol here, so the member
+// name is the whole protocol, and `for..of`, spread and `Array.from` reach it
+// through the same path an array takes.
+//
+// What the shape promises: the loop steps what `iterate` answered, an iterator
+// the caller holds is stepped by the caller alone, and exhaustion reads the same
+// as everywhere else in this language.
+
+class Countdown {
+  from: number;
+  constructor(n: number) {
+    this.from = n;
+  }
+  iterate(): any {
+    const out: number[] = [];
+    for (let i = this.from; i > 0; i--) out.push(i);
+    return out;
+  }
+}
+
+// ---- the loop walks what iterate answered ----
+const three = new Countdown(3);
+const walked: any[] = [];
+for (const v of three) walked.push(v);
+assert(walked.length === 3);
+assert(walked.join(",") === "3,2,1");
+
+// ---- spread asks the same question ----
+const two = new Countdown(2);
+const copied: any[] = [...two];
+assert(copied.join(",") === "2,1");
+
+// ---- an iterator the class answers is the caller's to step ----
+class Pair {
+  iterate(): any {
+    return [7, 8].values();
+  }
+}
+
+const holder = new Pair();
+const it: any = holder.iterate();
+assert(it.next().value === 7);
+assert(it.next().value === 8);
+const end: any = it.next();
+assert(end.done === true);
+assert(end.value === undefined);
+// A second step past the end stays done rather than throwing or restarting.
+assert(it.next().done === true);
+
+// ---- two iterators from one class step separately ----
+const one: any = holder.iterate();
+const other: any = holder.iterate();
+one.next();
+assert(other.next().value === 7);
+
+// ---- and the loop still works after a caller has stepped its own copy ----
+const again: any[] = [];
+for (const v of holder) again.push(v);
+assert(again.join(",") === "7,8");
+
+println("a class that defines iterate is walked");

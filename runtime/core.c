@@ -3475,7 +3475,7 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col) 
 // being arrays themselves.
 bool tandem_is_iterable(Value v) {
     return is_arr(v) || is_str(v) || is_coro(v) || tandem_iter_is_value(v) ||
-           tandem_map_iter_source(v) != V_UNDEF;
+           tandem_map_iter_source(v) != V_UNDEF || tandem_obj_declares_iterate(v);
 }
 
 // Is this value an iterator the runtime made? `values()` hands one to a
@@ -3492,7 +3492,39 @@ Value tandem_iter_begin(Value v, int line, int col) {
     // An iterator walks itself, the way a reference iterator answers its own
     // Symbol.iterator with itself: re-wrapping one would restart it.
     if (tandem_iter_is_value(v)) return v;
+    // A class declares itself walkable with a member called `iterate`, which is
+    // the whole protocol: there is no Symbol to key one with, so the name is
+    // the contract and the answer is walked by this same call.
+    if (tandem_obj_declares_iterate(v)) {
+        const char *cls = as_class(as_inst(v)->klass)->name;
+        Value src = tandem_obj_iterate(v, line, col);
+        char buf[256];
+        if (src == v) {
+            snprintf(buf, sizeof buf,
+                     "Type error: %s.iterate() answered its own receiver", cls);
+            tandem_panic(buf, line, col);
+            return V_UNDEF;
+        }
+        if (!tandem_is_iterable(src)) {
+            snprintf(buf, sizeof buf,
+                     "Type error: %s.iterate() answered %s, which cannot be walked",
+                     cls, tandem_value_type_name(src));
+            tandem_panic(buf, line, col);
+            return V_UNDEF;
+        }
+        return tandem_iter_begin(src, line, col);
+    }
     if (!tandem_is_iterable(v)) {
+        // An instance names the member that would make it walkable rather than
+        // only the type it is: the answer a program's author needs.
+        if (is_inst(v)) {
+            char buf[256];
+            snprintf(buf, sizeof buf,
+                     "Type error: %s is not iterable -- define iterate() on the class to walk it",
+                     as_class(as_inst(v)->klass)->name);
+            tandem_panic(buf, line, col);
+            return V_UNDEF;
+        }
         tandem_panic_value("Type error: ", v, " is not iterable", line, col);
         return V_UNDEF;
     }

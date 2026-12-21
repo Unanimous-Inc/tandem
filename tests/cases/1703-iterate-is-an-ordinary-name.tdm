@@ -1,0 +1,35 @@
+// `iterate` is an ordinary member name, and the protocol costs no reserved word:
+// a plain function may be called `iterate`, an object may hold a field with that
+// name, and a class may define a method with it that nothing ever walks.
+//
+// The last group is the point: the name is contextual, so defining it changes
+// nothing about calling it as a method.
+
+fn iterate(n: number): number {
+  return n * 2;
+}
+assert(iterate(21) === 42);
+
+const box = { iterate: "kept" };
+assert(box.iterate === "kept");
+
+class Ledger {
+  rows: number = 0;
+  iterate(): number {
+    this.rows = this.rows + 1;
+    return this.rows;
+  }
+}
+
+const l = new Ledger();
+assert(l.iterate() === 1);
+assert(l.iterate() === 2);
+assert(l.rows === 2);
+
+// A class field may carry the name too.
+class Holds {
+  iterate: string = "text";
+}
+assert(new Holds().iterate === "text");
+
+println("iterate is an ordinary name");

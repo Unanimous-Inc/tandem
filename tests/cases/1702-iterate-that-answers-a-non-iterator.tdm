@@ -1,0 +1,15 @@
+//! expect: 1702-iterate-that-answers-a-non-iterator\.tdm:[0-9]+:[0-9]+: Type error: Wrong\.iterate\(\) answered number, which cannot be walked
+// The near-miss control: a member named `iterate` that answers something the
+// runtime cannot walk fails saying so -- not a crash inside the loop, and not
+// silently zero iterations.
+
+class Wrong {
+  iterate(): any {
+    return 5;
+  }
+}
+
+const w = new Wrong();
+for (const v of w) {
+  println(v);
+}
