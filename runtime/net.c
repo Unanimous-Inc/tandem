@@ -1090,6 +1090,31 @@ static void host_job_message(HostJob *r, const char *what, char *out, size_t cap
 
 // Runs on the event-loop thread, so building the array here is what lets the
 // promise form resolve with the addresses themselves.
+// The order `dns.setDefaultResultOrder` asks for. "verbatim" keeps the
+// resolver's own order; the two family orders put one family first and keep the
+// resolver's order inside each family, which is what the reference means by them.
+static int dns_order = 0; // 0 verbatim, 1 ipv4first, 2 ipv6first
+
+static const char *dns_order_name(void) {
+    return dns_order == 1 ? "ipv4first" : dns_order == 2 ? "ipv6first" : "verbatim";
+}
+
+static void dns_push_addresses(Value out, char **found, int count) {
+    if (dns_order == 0) {
+        for (int i = 0; i < count; i++)
+            tandem_array_push(out, tandem_str_new(found[i], strlen(found[i])));
+        return;
+    }
+    for (int pass = 0; pass < 2; pass++) {
+        bool want_v4 = (dns_order == 1) == (pass == 0);
+        for (int i = 0; i < count; i++) {
+            bool v4 = strchr(found[i], ':') == NULL;
+            if (v4 != want_v4) continue;
+            tandem_array_push(out, tandem_str_new(found[i], strlen(found[i])));
+        }
+    }
+}
+
 static void host_job_done(void *arg) {
     HostJob *r = (HostJob *)arg;
     r->finished = true;
@@ -1100,9 +1125,7 @@ static void host_job_done(void *arg) {
         tandem_promise_reject(r->promise, tandem_error_new(message));
     } else {
         Value out = tandem_array_new(4);
-        for (int i = 0; i < r->count; i++)
-            tandem_array_push(out,
-                              tandem_str_new(r->found[i], strlen(r->found[i])));
+        dns_push_addresses(out, r->found, r->count);
         tandem_promise_resolve(r->promise, out);
     }
     host_job_release(r);
@@ -1168,8 +1191,7 @@ static Value dns_query(Value namev, bool reverse, bool as_promise) {
         host_job_release(r);
         tandem_panic(message, 0, 0);
     }
-    for (int i = 0; i < r->count; i++)
-        tandem_array_push(out, tandem_str_new(r->found[i], strlen(r->found[i])));
+    dns_push_addresses(out, r->found, r->count);
     host_job_release(r);
     return out;
 }
@@ -1193,6 +1215,85 @@ Value tandem_dns_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                                    1, 1, argc, 0, 0);
             return dns_query(a0, id == M_DNS_REVERSE || id == M_DNS_REVERSE_ASYNC,
                              id == M_DNS_LOOKUP_ASYNC || id == M_DNS_REVERSE_ASYNC);
+        // The nameservers the system resolver is using, read from the file the
+        // resolver itself reads. This runtime resolves through getaddrinfo, so
+        // there is no list of its own to answer with and none to set: a
+        // `setServers` here could only pretend.
+        case M_DNS_GET_SERVERS: {
+            Value out = tandem_array_new(4);
+            FILE *f = fopen("/etc/resolv.conf", "r");
+            if (!f) return out;
+            char line[512];
+            while (fgets(line, sizeof line, f)) {
+                char *p = line;
+                while (*p == ' ' || *p == '\t') p++;
+                if (strncmp(p, "nameserver", 10) != 0) continue;
+                p += 10;
+                while (*p == ' ' || *p == '\t') p++;
+                size_t len = strcspn(p, " \t\r\n");
+                if (len) tandem_array_push(out, tandem_str_new(p, len));
+            }
+            fclose(f);
+            return out;
+        }
+
+        case M_DNS_GET_RESULT_ORDER:
+            return tandem_str_new(dns_order_name(), strlen(dns_order_name()));
+
+        case M_DNS_SET_RESULT_ORDER: {
+            Str *want = str_arg(a0);
+            if (!strcmp(want->data, "verbatim")) dns_order = 0;
+            else if (!strcmp(want->data, "ipv4first")) dns_order = 1;
+            else if (!strcmp(want->data, "ipv6first")) dns_order = 2;
+            else {
+                char buf[200];
+                snprintf(buf, sizeof buf,
+                         "Type error: dns.setDefaultResultOrder expects 'verbatim', "
+                         "'ipv4first' or 'ipv6first' but got '%s'",
+                         want->data);
+                tandem_panic(buf, 0, 0);
+            }
+            return V_UNDEF;
+        }
+
+        // The service name for an address and port, through getnameinfo -- the
+        // same system call `dns.lookup` uses in the other direction. It answers
+        // both names at once, so it answers an object; the reference hands them
+        // to a callback instead, and this runtime has no callbacks.
+        case M_DNS_LOOKUP_SERVICE: {
+            Str *addr = str_arg(a0);
+            double portd = tandem_to_number(a1, "dns.lookupService port", 0, 0);
+            char host[256];
+            char service[64];
+            struct sockaddr_storage ss;
+            socklen_t sslen = 0;
+            memset(&ss, 0, sizeof ss);
+            if (strchr(addr->data, ':')) {
+                struct sockaddr_in6 *a = (struct sockaddr_in6 *)&ss;
+                a->sin6_family = AF_INET6;
+                a->sin6_port = htons((unsigned short)portd);
+                if (inet_pton(AF_INET6, addr->data, &a->sin6_addr) != 1)
+                    net_panic("dns.lookupService", "the address is not an IP address");
+                sslen = sizeof *a;
+            } else {
+                struct sockaddr_in *a = (struct sockaddr_in *)&ss;
+                a->sin_family = AF_INET;
+                a->sin_port = htons((unsigned short)portd);
+                if (inet_pton(AF_INET, addr->data, &a->sin_addr) != 1)
+                    net_panic("dns.lookupService", "the address is not an IP address");
+                sslen = sizeof *a;
+            }
+            host[0] = '\0';
+            service[0] = '\0';
+            if (getnameinfo((struct sockaddr *)&ss, sslen, host, sizeof host, service,
+                            sizeof service, 0) != 0)
+                net_panic("dns.lookupService", "the address has no name");
+            Value o = tandem_objmap_new();
+            tandem_objmap_set(o, "hostname", tandem_str_new(host, strlen(host)));
+            tandem_objmap_set(o, "service", tandem_str_new(service, strlen(service)));
+            return o;
+        }
+
         default:
             tandem_panic("Type error: unknown dns method", 0, 0);
             return V_UNDEF;

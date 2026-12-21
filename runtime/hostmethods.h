@@ -666,6 +666,10 @@
     X(M_DNS_LOOKUP_ASYNC, 1031) \
     X(M_DNS_REVERSE, 1032) \
     X(M_DNS_REVERSE_ASYNC, 1033) \
+    X(M_DNS_GET_SERVERS, 1034) \
+    X(M_DNS_GET_RESULT_ORDER, 1035) \
+    X(M_DNS_SET_RESULT_ORDER, 1036) \
+    X(M_DNS_LOOKUP_SERVICE, 1037) \
     X(M_DNS_MAX, 1039) \
     /* host: log 1040..1059: structured logging, four levels with a */ \
     /* threshold, a text form and a JSON line form, stderr by default. The */ \

@@ -2962,6 +2962,10 @@ static const MethodName memory_methods[] = {
 
 static const MethodName dns_methods[] = {
     {"lookup", M_DNS_LOOKUP}, {"lookupAsync", M_DNS_LOOKUP_ASYNC},
+    {"getServers", M_DNS_GET_SERVERS},
+    {"getDefaultResultOrder", M_DNS_GET_RESULT_ORDER},
+    {"setDefaultResultOrder", M_DNS_SET_RESULT_ORDER},
+    {"lookupService", M_DNS_LOOKUP_SERVICE},
     {"reverse", M_DNS_REVERSE}, {"reverseAsync", M_DNS_REVERSE_ASYNC},
     {NULL, 0},
 };

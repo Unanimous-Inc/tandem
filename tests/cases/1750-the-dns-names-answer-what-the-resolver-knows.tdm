@@ -1,0 +1,63 @@
+//! stdout: ^dns names ok$
+// Four `dns` names the reference has and this surface did not. Two report what
+// the system resolver is doing and one asks it a second question; the shapes are
+// the ones the reference uses, checked against it on this box
+// (`getServers()` → the nameservers, `getDefaultResultOrder()` → "verbatim",
+// `lookupService("127.0.0.1", 22)` → host and service names).
+//
+// One divergence is stated rather than papered over: `lookupService` answers an
+// object where the reference hands two arguments to a callback, because this
+// runtime's `dns` names answer directly and only the `*Async` forms are promises.
+
+// ---- the nameservers in use ----
+const servers = dns.getServers();
+assert(servers.length > 0, "getServers answered nothing while /etc/resolv.conf names a server");
+assert(servers[0].length > 0, "getServers answered an empty nameserver");
+assert(!servers[0].includes("nameserver"), "getServers answered the directive, not the address");
+// What it answers is what the system's own resolver file says, which is the
+// only claim worth making about a name this runtime cannot set.
+assert(fs.readFileSync("/etc/resolv.conf", "utf8").includes(servers[0]),
+  "getServers answered an address that is not in /etc/resolv.conf");
+
+// ---- the answer order is a setting this runtime applies ----
+assert(dns.getDefaultResultOrder() === "verbatim", "the default answer order was not verbatim");
+dns.setDefaultResultOrder("ipv4first");
+assert(dns.getDefaultResultOrder() === "ipv4first", "setDefaultResultOrder did not take");
+dns.setDefaultResultOrder("ipv6first");
+assert(dns.getDefaultResultOrder() === "ipv6first", "setDefaultResultOrder did not take a second value");
+dns.setDefaultResultOrder("verbatim");
+assert(dns.getDefaultResultOrder() === "verbatim", "setDefaultResultOrder could not be put back");
+
+const refused = (order: string): string => {
+  try {
+    dns.setDefaultResultOrder(order);
+    return "no throw";
+  } catch (e) {
+    return String(e);
+  }
+};
+assert(refused("nope").includes("dns.setDefaultResultOrder expects"),
+  "an unknown answer order was accepted");
+
+// ---- the other direction: an address and a port come back as names ----
+const local = dns.lookupService("127.0.0.1", 22);
+assert(local.hostname.length > 0, "lookupService answered no hostname");
+assert(local.service.length > 0, "lookupService answered no service");
+// Port 22 is ssh in any service database worth the name, and 127.0.0.1 is the
+// one address every host in the world names the same way.
+assert(local.service === "ssh" || local.service === "22",
+  "lookupService did not name the service on port 22: " + local.service);
+assert(local.hostname === "localhost" || local.hostname === "127.0.0.1",
+  "lookupService did not name the loopback address: " + local.hostname);
+
+const bad = (): string => {
+  try {
+    dns.lookupService("not-an-address", 22);
+    return "no throw";
+  } catch (e) {
+    return String(e);
+  }
+};
+assert(bad().includes("not an IP address"), "an address that is not one was accepted");
+
+println("dns names ok");

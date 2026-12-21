@@ -532,6 +532,10 @@ static const MethodInfo DNS_METHODS[] = {
     {"lookup", M_DNS_LOOKUP, FAM_HOST, ret_string_array, false},
     {"lookupAsync", M_DNS_LOOKUP_ASYNC, FAM_HOST, ret_promise_unknown, false},
     {"reverse", M_DNS_REVERSE, FAM_HOST, ret_string_array, false},
+    {"getServers", M_DNS_GET_SERVERS, FAM_HOST, ret_string_array, false},
+    {"getDefaultResultOrder", M_DNS_GET_RESULT_ORDER, FAM_HOST, ret_string, false},
+    {"setDefaultResultOrder", M_DNS_SET_RESULT_ORDER, FAM_HOST, ret_undefined, false},
+    {"lookupService", M_DNS_LOOKUP_SERVICE, FAM_HOST, ret_object, false},
     {"reverseAsync", M_DNS_REVERSE_ASYNC, FAM_HOST, ret_promise_unknown, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
@@ -1310,6 +1314,10 @@ static const MethodArity METHOD_ARITIES[] = {
     {M_ZLIB2_CRC32, 1, 2, "sn"},
     {M_ZLIB2_CRC32C, 1, 2, "sn"},
     {M_FS_MKSTEMP, 1, 1, "s"},
+    {M_DNS_GET_SERVERS, 0, 0, NULL},
+    {M_DNS_GET_RESULT_ORDER, 0, 0, NULL},
+    {M_DNS_SET_RESULT_ORDER, 1, 1, "s"},
+    {M_DNS_LOOKUP_SERVICE, 2, 2, "sn"},
     {M_UNICODE_TRUNCATE, 2, INT_MAX, "sn"},
 
     {M_MATH_MAX, 0, INT_MAX, "nnnnnnnnnnnnnnnn"},
