@@ -1,0 +1,154 @@
+//! stdout: ^renderables draw the frame they describe$
+
+// The renderer over the cell grid: a tree of boxes and text lays itself out,
+// paints into the framebuffer and presents a diff.
+//
+// Every expected frame here is written out byte for byte from what the runtime's
+// documented frame format says — one cursor move per run of changed cells, an
+// SGR restated from a reset whenever the style changes, a reset at the end — so
+// a frame that changes shape has to be argued for, not accepted.
+//
+// One runtime rule shapes every first frame below: a cell the terminal has never
+// been sent counts as changed (`tui_alloc` marks it 0xffffffff), so the frame
+// after `tui.resize` is a full repaint of the screen and the cells a tree does
+// not paint still arrive as blanks. A frame after that is a true diff.
+
+import * as flex from "../../lib/opentui/layout.tdm";
+import * as ui from "../../lib/opentui/renderer.tdm";
+
+const ESC = "\x1b";
+
+// ---- a border is the box's own cells: corners and edges, and a full repaint
+// the first time ----
+{
+  const screen = ui.createRenderer(6, 2);
+  screen.root.add(new ui.BoxRenderable({ border: 1, borderStyle: "rounded", flexGrow: 1 }));
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H╭────╮" + ESC + "[2;1H╰────╯" + ESC + "[0m",
+    "rounded border frame"
+  );
+  // The same tree again: the frame is a diff, so nothing is sent.
+  assert(screen.render() === "", "second frame wrote " + screen.render());
+}
+
+// ---- text carries its own colours, and one changed cell is one run ----
+{
+  const screen = ui.createRenderer(8, 1);
+  // A text node with a background paints its own box, so it is given the width
+  // of its text here. The six cells the tree does not paint are still sent,
+  // blank, because the terminal has never seen them.
+  const line = new ui.TextRenderable({ content: "hi", fg: 2, bg: 3, width: 2 });
+  screen.root.add(line);
+  assert(
+    screen.render() ===
+      ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;38;5;2;48;5;3mhi" + ESC + "[0m" + "      " + ESC + "[0m",
+    "coloured text"
+  );
+
+  // Now the terminal has the frame: only the second cell moves, so the diff
+  // carries that cell and no other.
+  line.setText("ho");
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;2H" + ESC + "[0;38;5;2;48;5;3mo" + ESC + "[0m", "one cell diff");
+}
+
+// ---- a box has a title in its border line, and the border is drawn under it ----
+{
+  const screen = ui.createRenderer(10, 3);
+  screen.root.add(new ui.BoxRenderable({ border: 1, title: "hi", flexGrow: 1 }));
+  assert(
+    screen.render() ===
+      ESC + "[?25l" +
+      ESC + "[1;1H┌ hi ────┐" +
+      ESC + "[2;1H│        │" +
+      ESC + "[3;1H└────────┘" +
+      ESC + "[0m",
+    "titled box"
+  );
+}
+
+// ---- text wraps at the width it is given, at a word boundary ----
+{
+  const screen = ui.createRenderer(6, 2);
+  screen.root.add(new ui.TextRenderable({ content: "hello world" }));
+  // `world` is five cells in a six-cell row, so the sixth cell of the second
+  // row is the blank the terminal has not been sent yet.
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1Hhello " + ESC + "[2;1Hworld " + ESC + "[0m", "word wrap");
+
+  // wrapMode: none keeps one line, which the box then clips at the row's end.
+  const single = ui.createRenderer(6, 1);
+  single.root.add(new ui.TextRenderable({ content: "hello world", wrapMode: "none" }));
+  assert(single.render() === ESC + "[?25l" + ESC + "[1;1Hhello " + ESC + "[0m", "no wrap");
+}
+
+// ---- a box that hides its overflow clips its children to its content box ----
+{
+  const screen = ui.createRenderer(10, 3);
+  const window = new ui.BoxRenderable({ width: 4, height: 2, overflow: "hidden" });
+  window.add(new ui.TextRenderable({ content: "abcdefghij", width: 10, height: 1, wrapMode: "none" }));
+  screen.root.add(window);
+  const frame = screen.render();
+  // Four cells of the ten-character line reach the screen, and nothing else.
+  assert(frame === ESC + "[?25l" + ESC + "[1;1Habcd      " + ESC + "[2;1H          " + ESC + "[3;1H          " + ESC + "[0m", "clip " + frame);
+}
+
+// ---- alignment is the box's, not the text's ----
+{
+  const screen = ui.createRenderer(10, 1);
+  screen.root.add(new ui.TextRenderable({ content: "x", align: "right" }));
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H         x" + ESC + "[0m", "right align");
+
+  const centre = ui.createRenderer(9, 1);
+  centre.root.add(new ui.TextRenderable({ content: "x", align: "center" }));
+  assert(centre.render() === ESC + "[?25l" + ESC + "[1;1H    x    " + ESC + "[0m", "centre align");
+}
+
+// ---- styled spans carry a style per run ----
+{
+  const screen = ui.createRenderer(4, 1);
+  const styled = new ui.StyledText(new ui.TextChunk("ab", 1), new ui.TextChunk("cd", 2, -1, "b"));
+  screen.root.add(new ui.TextRenderable({ styled: styled }));
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;38;5;1mab" + ESC + "[0;1;38;5;2mcd" + ESC + "[0m",
+    "styled spans"
+  );
+}
+
+// ---- a background is painted under everything the box covers ----
+{
+  const screen = ui.createRenderer(3, 1);
+  screen.root.add(new ui.BoxRenderable({ bg: 4, width: 3, height: 1 }));
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;48;5;4m   " + ESC + "[0m", "background");
+}
+
+// ---- hidden trees paint nothing ----
+{
+  const screen = ui.createRenderer(4, 2);
+  screen.root.add(new ui.TextRenderable({ content: "gone", visible: false, height: 1 }));
+  screen.root.add(new ui.TextRenderable({ content: "kept", display: "none", height: 1 }));
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H    " + ESC + "[2;1H    " + ESC + "[0m", "hidden painted " + screen.render());
+}
+
+// ---- the whole thing together: layout decides the cells, the renderer draws
+// them, and every cell of a box is accounted for ----
+{
+  const screen = ui.createRenderer(12, 5);
+  const card = new ui.BoxRenderable({ border: 1, padding: 1, flexGrow: 1, flexDirection: "column" });
+  card.add(new ui.TextRenderable({ content: "tandem", fg: 15, attributes: "b" }));
+  screen.root.add(card);
+  const frame = screen.render();
+  // The card's border and padding put the text at cell 2 of row 2, and the
+  // bold run ends before the three blank cells and the right border.
+  assert(
+    frame ===
+      ESC + "[?25l" +
+      ESC + "[1;1H┌──────────┐" +
+      ESC + "[2;1H│          │" +
+      ESC + "[3;1H│ " + ESC + "[0;1;38;5;15mtandem" + ESC + "[0m" + "   │" +
+      ESC + "[4;1H│          │" +
+      ESC + "[5;1H└──────────┘" +
+      ESC + "[0m",
+    "card frame: " + frame
+  );
+}
+
+println("renderables draw the frame they describe");

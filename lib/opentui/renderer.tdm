@@ -1,0 +1,563 @@
+// Renderables: a tree of boxes and text that lays itself out and draws into the
+// runtime's cell grid.
+//
+// The shape is OpenTUI's. A `Renderer` owns a root renderable and the screen;
+// `BoxRenderable` and `TextRenderable` are nodes in that tree, built from one
+// options object (the flex properties of `layout.tdm`, plus colour, attributes,
+// border style and, for text, content and wrapping). `render()` lays the tree
+// out, paints it into `tui`'s framebuffer and presents: the frame is a diff, so
+// a screen that did not change writes no bytes.
+//
+// A cell is one code point — the runtime has no wide-character cells yet — so
+// text is measured in characters. Painting is clipped: a node that hides its
+// overflow (`overflow: "hidden"`, what a scroll viewport is built from) draws
+// only inside its content box, and everything clips to the screen.
+
+import * as flex from "./layout.tdm";
+
+// ---- colours, attributes, text ----
+
+// A colour is a 256-colour index, or -1 for the terminal's default. Attributes
+// are the runtime's letters: b bold, d dim, i italic, u underline, r reverse.
+
+export class TextChunk {
+  text: string;
+  fg: number;
+  bg: number;
+  attrs: string;
+
+  constructor(text: string, fg: number = -1, bg: number = -1, attrs: string = "") {
+    this.text = text;
+    this.fg = fg;
+    this.bg = bg;
+    this.attrs = attrs;
+  }
+}
+
+// A run of text in more than one style: OpenTUI's `StyledText`.
+export class StyledText {
+  chunks: TextChunk[] = [];
+
+  constructor(...chunks: TextChunk[]) {
+    for (const chunk of chunks) this.chunks.push(chunk);
+  }
+
+  add(chunk: TextChunk): StyledText {
+    this.chunks.push(chunk);
+    return this;
+  }
+
+  plain(): string {
+    let out = "";
+    for (const chunk of this.chunks) out += chunk.text;
+    return out;
+  }
+}
+
+class TextCell {
+  ch: string = " ";
+  fg: number = -1;
+  bg: number = -1;
+  attrs: string = "";
+}
+
+fn cellOf(ch: string, fg: number, bg: number, attrs: string): TextCell {
+  const cell = new TextCell();
+  cell.ch = ch;
+  cell.fg = fg;
+  cell.bg = bg;
+  cell.attrs = attrs;
+  return cell;
+}
+
+fn cellsOf(chunks: TextChunk[]): TextCell[] {
+  const cells: TextCell[] = [];
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.text.length; i++) {
+      cells.push(cellOf(chunk.text.charAt(i), chunk.fg, chunk.bg, chunk.attrs));
+    }
+  }
+  return cells;
+}
+
+// Greedy wrapping at a width in cells. `word` breaks at the last space that
+// fits and drops it, `char` breaks wherever the width runs out, and `none`
+// keeps one line and lets it overflow the box.
+fn wrapCells(cells: TextCell[], width: number, mode: string): TextCell[][] {
+  const lines: TextCell[][] = [];
+  let line: TextCell[] = [];
+  const limit = Math.max(1, width);
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    if (cell.ch === "\n") {
+      lines.push(line);
+      line = [];
+      continue;
+    }
+    if (mode === "none") {
+      line.push(cell);
+      continue;
+    }
+    if (line.length >= limit) {
+      let cut = line.length;
+      if (mode === "word") {
+        for (let k = line.length - 1; k > 0; k--) {
+          if (line[k].ch === " ") {
+            cut = k;
+            break;
+          }
+        }
+      }
+      const head: TextCell[] = [];
+      for (let k = 0; k < cut; k++) head.push(line[k]);
+      lines.push(head);
+      const tail: TextCell[] = [];
+      for (let k = cut; k < line.length; k++) tail.push(line[k]);
+      line = [];
+      for (const rest of tail) {
+        if (rest.ch !== " " || line.length > 0) line.push(rest);
+      }
+    }
+    line.push(cell);
+  }
+  lines.push(line);
+  return lines;
+}
+
+fn measureText(chunks: TextChunk[], wrapMode: string, maxWidth: number): flex.Size {
+  const lines = wrapCells(cellsOf(chunks), maxWidth, wrapMode);
+  let widest = 0;
+  for (const line of lines) {
+    if (line.length > widest) widest = line.length;
+  }
+  if (widest > maxWidth && maxWidth > 0 && wrapMode !== "none") widest = maxWidth;
+  return { width: widest, height: lines.length };
+}
+
+// ---- the canvas ----
+
+// Drawing with a clip rectangle: every write is trimmed to the current clip, so
+// a node that hides its overflow cannot paint outside it. Writes go into the
+// runtime's framebuffer; nothing reaches the terminal until `present()`.
+export class Canvas {
+  clipX: number = 0;
+  clipY: number = 0;
+  clipW: number = 0;
+  clipH: number = 0;
+  saved: number[][] = [];
+
+  constructor(width: number, height: number) {
+    this.clipW = width;
+    this.clipH = height;
+  }
+
+  save(): void {
+    this.saved.push([this.clipX, this.clipY, this.clipW, this.clipH]);
+  }
+
+  restore(): void {
+    const frame = this.saved.pop();
+    if (frame === undefined) return;
+    this.clipX = frame[0];
+    this.clipY = frame[1];
+    this.clipW = frame[2];
+    this.clipH = frame[3];
+  }
+
+  clip(x: number, y: number, w: number, h: number): void {
+    const left = Math.max(this.clipX, x);
+    const top = Math.max(this.clipY, y);
+    const right = Math.min(this.clipX + this.clipW, x + w);
+    const bottom = Math.min(this.clipY + this.clipH, y + h);
+    this.clipX = left;
+    this.clipY = top;
+    this.clipW = Math.max(0, right - left);
+    this.clipH = Math.max(0, bottom - top);
+  }
+
+  inside(x: number, y: number): boolean {
+    return x >= this.clipX && y >= this.clipY && x < this.clipX + this.clipW && y < this.clipY + this.clipH;
+  }
+
+  text(x: number, y: number, text: string, fg: number, bg: number, attrs: string): void {
+    if (y < this.clipY || y >= this.clipY + this.clipH) return;
+    const from = Math.max(x, this.clipX);
+    const to = Math.min(x + text.length, this.clipX + this.clipW);
+    if (to <= from) return;
+    tui.text(from, y, text.slice(from - x, to - x), fg, bg, attrs);
+  }
+
+  put(x: number, y: number, ch: string, fg: number, bg: number, attrs: string): void {
+    if (!this.inside(x, y)) return;
+    tui.text(x, y, ch, fg, bg, attrs);
+  }
+
+  fill(x: number, y: number, w: number, h: number, ch: string, fg: number, bg: number, attrs: string): void {
+    if (w <= 0 || h <= 0) return;
+    const row = ch.repeat(w);
+    for (let j = 0; j < h; j++) this.text(x, y + j, row, fg, bg, attrs);
+  }
+}
+
+// [topLeft, topRight, bottomLeft, bottomRight, horizontal, vertical]
+fn borderGlyphs(style: string): string[] {
+  if (style === "rounded") return ["╭", "╮", "╰", "╯", "─", "│"];
+  if (style === "double") return ["╔", "╗", "╚", "╝", "═", "║"];
+  if (style === "heavy") return ["┏", "┓", "┗", "┛", "━", "┃"];
+  return ["┌", "┐", "└", "┘", "─", "│"];
+}
+
+// A box edge as one run: the horizontal line, the vertical line, and the
+// corners only where two sides meet.
+fn drawBorder(canvas: Canvas, x: number, y: number, w: number, h: number, sides: number[], style: string, fg: number, bg: number): void {
+  if (w <= 0 || h <= 0) return;
+  const glyphs = borderGlyphs(style);
+  const top = sides[0] > 0;
+  const right = sides[1] > 0;
+  const bottom = sides[2] > 0;
+  const left = sides[3] > 0;
+  if (top) canvas.fill(x, y, w, 1, glyphs[4], fg, bg, "");
+  if (bottom) canvas.fill(x, y + h - 1, w, 1, glyphs[4], fg, bg, "");
+  for (let j = 0; j < h; j++) {
+    if (left) canvas.put(x, y + j, glyphs[5], fg, bg, "");
+    if (right) canvas.put(x + w - 1, y + j, glyphs[5], fg, bg, "");
+  }
+  if (top && left) canvas.put(x, y, glyphs[0], fg, bg, "");
+  if (top && right) canvas.put(x + w - 1, y, glyphs[1], fg, bg, "");
+  if (bottom && left) canvas.put(x, y + h - 1, glyphs[2], fg, bg, "");
+  if (bottom && right) canvas.put(x + w - 1, y + h - 1, glyphs[3], fg, bg, "");
+}
+
+// ---- options ----
+
+// One options object for the whole tree, the way OpenTUI takes one: the flex
+// properties go to the layout node, the rest to the renderable.
+export interface Options {
+  fg?: number;
+  bg?: number;
+  attributes?: string;
+  visible?: boolean;
+  overflow?: string;
+  border?: number;
+  borderTop?: number;
+  borderRight?: number;
+  borderBottom?: number;
+  borderLeft?: number;
+  borderStyle?: string;
+  borderColor?: number;
+  title?: string;
+  titleAlignment?: string;
+  bottomTitle?: string;
+  content?: string;
+  styled?: StyledText;
+  wrapMode?: string;
+  align?: string;
+  flexDirection?: string;
+  flexWrap?: string;
+  justifyContent?: string;
+  alignItems?: string;
+  alignSelf?: string;
+  flexGrow?: number;
+  flexShrink?: number;
+  flexBasis?: number | string;
+  width?: number | string;
+  height?: number | string;
+  minWidth?: number | string;
+  maxWidth?: number | string;
+  minHeight?: number | string;
+  maxHeight?: number | string;
+  padding?: number;
+  paddingTop?: number;
+  paddingRight?: number;
+  paddingBottom?: number;
+  paddingLeft?: number;
+  margin?: number;
+  marginTop?: number;
+  marginRight?: number;
+  marginBottom?: number;
+  marginLeft?: number;
+  gap?: number;
+  rowGap?: number;
+  columnGap?: number;
+  position?: string;
+  left?: number | string;
+  top?: number | string;
+  right?: number | string;
+  bottom?: number | string;
+  display?: string;
+}
+
+// The layout half of the options, as the layout engine's own type. Fields are
+// copied one at a time: a non-empty object literal does not type as another
+// module's interface, but an empty one assigns and then takes its fields.
+fn layoutStyleOf(options: Options): flex.LayoutStyle {
+  const style: flex.LayoutStyle = {};
+  style.flexDirection = options.flexDirection;
+  style.flexWrap = options.flexWrap;
+  style.justifyContent = options.justifyContent;
+  style.alignItems = options.alignItems;
+  style.alignSelf = options.alignSelf;
+  style.flexGrow = options.flexGrow;
+  style.flexShrink = options.flexShrink;
+  style.flexBasis = options.flexBasis;
+  style.width = options.width;
+  style.height = options.height;
+  style.minWidth = options.minWidth;
+  style.maxWidth = options.maxWidth;
+  style.minHeight = options.minHeight;
+  style.maxHeight = options.maxHeight;
+  style.padding = options.padding;
+  style.paddingTop = options.paddingTop;
+  style.paddingRight = options.paddingRight;
+  style.paddingBottom = options.paddingBottom;
+  style.paddingLeft = options.paddingLeft;
+  style.margin = options.margin;
+  style.marginTop = options.marginTop;
+  style.marginRight = options.marginRight;
+  style.marginBottom = options.marginBottom;
+  style.marginLeft = options.marginLeft;
+  style.border = options.border;
+  style.borderTop = options.borderTop;
+  style.borderRight = options.borderRight;
+  style.borderBottom = options.borderBottom;
+  style.borderLeft = options.borderLeft;
+  style.gap = options.gap;
+  style.rowGap = options.rowGap;
+  style.columnGap = options.columnGap;
+  style.position = options.position;
+  style.left = options.left;
+  style.top = options.top;
+  style.right = options.right;
+  style.bottom = options.bottom;
+  style.display = options.display;
+  return style;
+}
+
+// A constructor cannot name a class through an import (`new flex.LayoutNode`
+// there is "undefined variable"), so the one place a renderable builds its
+// layout node goes through this.
+fn layoutNodeFor(style: flex.LayoutStyle): flex.LayoutNode {
+  return new flex.LayoutNode(style);
+}
+
+// ---- renderables ----
+
+export class Renderable {
+  layout: flex.LayoutNode;
+  children: Renderable[] = [];
+  fg: number = -1;
+  bg: number = -1;
+  visible: boolean = true;
+  clipChildren: boolean = false;
+
+  constructor(options: Options = {}) {
+    this.fg = options.fg === undefined ? -1 : options.fg;
+    this.bg = options.bg === undefined ? -1 : options.bg;
+    this.visible = options.visible === undefined ? true : options.visible;
+    this.clipChildren = options.overflow === "hidden";
+    this.layout = layoutNodeFor(layoutStyleOf(options));
+  }
+
+  add(...children: Renderable[]): void {
+    for (const child of children) {
+      this.children.push(child);
+      this.layout.add(child.layout);
+    }
+  }
+
+  remove(child: Renderable): void {
+    this.layout.remove(child.layout);
+    for (let i = 0; i < this.children.length; i++) {
+      if (this.children[i] === child) {
+        this.children.splice(i, 1);
+        return;
+      }
+    }
+  }
+
+  paint(canvas: Canvas): void {
+    if (!this.visible) return;
+    if (this.clipChildren) {
+      canvas.save();
+      canvas.clip(this.layout.cx, this.layout.cy, this.layout.cw, this.layout.ch);
+    }
+    if (this.bg >= 0) {
+      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+    }
+    this.paintChildren(canvas);
+    if (this.clipChildren) canvas.restore();
+  }
+
+  paintChildren(canvas: Canvas): void {
+    for (const child of this.children) child.paint(canvas);
+  }
+}
+
+export class BoxRenderable extends Renderable {
+  borderStyle: string = "single";
+  borderColor: number = -1;
+  title: string = "";
+  titleAlignment: string = "left";
+  bottomTitle: string = "";
+
+  constructor(options: Options = {}) {
+    super(options);
+    this.borderStyle = options.borderStyle === undefined ? "single" : options.borderStyle;
+    this.borderColor = options.borderColor === undefined ? this.fg : options.borderColor;
+    this.title = options.title === undefined ? "" : options.title;
+    this.titleAlignment = options.titleAlignment === undefined ? "left" : options.titleAlignment;
+    this.bottomTitle = options.bottomTitle === undefined ? "" : options.bottomTitle;
+  }
+
+  paint(canvas: Canvas): void {
+    if (!this.visible) return;
+    const x = this.layout.x;
+    const y = this.layout.y;
+    const w = this.layout.width;
+    const h = this.layout.height;
+    if (this.bg >= 0) canvas.fill(x, y, w, h, " ", this.fg, this.bg, "");
+    drawBorder(canvas, x, y, w, h, flex.borderOf(this.layout), this.borderStyle, this.borderColor, this.bg);
+    if (this.title.length > 0) this.paintTitle(canvas, x, y, w, this.title);
+    if (this.bottomTitle.length > 0) this.paintTitle(canvas, x, y + h - 1, w, this.bottomTitle);
+    if (this.clipChildren) {
+      canvas.save();
+      canvas.clip(this.layout.cx, this.layout.cy, this.layout.cw, this.layout.ch);
+    }
+    this.paintChildren(canvas);
+    if (this.clipChildren) canvas.restore();
+  }
+
+  // A title sits in the top (or bottom) border line, one cell in from the
+  // corner, with a blank cell either side of the words.
+  paintTitle(canvas: Canvas, x: number, y: number, w: number, title: string): void {
+    const label = " " + title + " ";
+    let at = x + 1;
+    if (this.titleAlignment === "center") at = x + Math.floor((w - label.length) / 2);
+    else if (this.titleAlignment === "right") at = x + w - label.length - 1;
+    if (at < x + 1) at = x + 1;
+    if (at + label.length > x + w - 1) {
+      const room = Math.max(0, x + w - 1 - at);
+      canvas.text(at, y, label.slice(0, room), this.fg, this.bg, "");
+      return;
+    }
+    canvas.text(at, y, label, this.fg, this.bg, "");
+  }
+}
+
+export class TextRenderable extends Renderable {
+  chunks: TextChunk[] = [];
+  wrapMode: string = "word";
+  align: string = "left";
+  attrs: string = "";
+
+  constructor(options: Options = {}) {
+    super(options);
+    this.wrapMode = options.wrapMode === undefined ? "word" : options.wrapMode;
+    this.align = options.align === undefined ? "left" : options.align;
+    this.attrs = options.attributes === undefined ? "" : options.attributes;
+    this.setContent(options.content, options.styled);
+    const self = this;
+    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      return measureText(self.chunks, self.wrapMode, maxWidth);
+    };
+  }
+
+  setContent(content: string | undefined, styled: StyledText | undefined): void {
+    this.chunks = [];
+    if (styled !== undefined) {
+      for (const chunk of styled.chunks) this.chunks.push(chunk);
+      return;
+    }
+    if (content !== undefined) this.chunks.push(new TextChunk(content, this.fg, this.bg, this.attrs));
+  }
+
+  setStyled(styled: StyledText): void {
+    this.setContent(undefined, styled);
+  }
+
+  setText(text: string): void {
+    this.chunks = [];
+    this.chunks.push(new TextChunk(text, this.fg, this.bg, this.attrs));
+  }
+
+  plain(): string {
+    let out = "";
+    for (const chunk of this.chunks) out += chunk.text;
+    return out;
+  }
+
+  paint(canvas: Canvas): void {
+    if (!this.visible) return;
+    if (this.bg >= 0) {
+      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+    }
+    const lines = wrapCells(cellsOf(this.chunks), this.layout.cw, this.wrapMode);
+    const rows = Math.min(lines.length, this.layout.ch);
+    for (let i = 0; i < rows; i++) {
+      const line = lines[i];
+      let x = this.layout.cx;
+      if (this.align === "center") x += Math.floor((this.layout.cw - line.length) / 2);
+      else if (this.align === "right") x += this.layout.cw - line.length;
+      paintCells(canvas, x, this.layout.cy + i, line);
+    }
+    this.paintChildren(canvas);
+  }
+}
+
+// One text call per run of cells that share a style, not one per cell.
+fn paintCells(canvas: Canvas, x: number, y: number, cells: TextCell[]): void {
+  let i = 0;
+  while (i < cells.length) {
+    const first = cells[i];
+    let run = "";
+    let k = i;
+    while (k < cells.length && cells[k].fg === first.fg && cells[k].bg === first.bg && cells[k].attrs === first.attrs) {
+      run += cells[k].ch;
+      k++;
+    }
+    canvas.text(x + i, y, run, first.fg, first.bg, first.attrs);
+    i = k;
+  }
+}
+
+// ---- the screen ----
+
+export class Renderer {
+  width: number = 80;
+  height: number = 24;
+  root: Renderable;
+  canvas: Canvas;
+
+  constructor(width: number, height: number, root: Renderable = rootRenderable()) {
+    this.width = width;
+    this.height = height;
+    this.root = root;
+    this.canvas = new Canvas(width, height);
+    tui.resize(width, height);
+  }
+
+  resize(width: number, height: number): void {
+    this.width = width;
+    this.height = height;
+    this.canvas = new Canvas(width, height);
+    tui.resize(width, height);
+  }
+
+  // Lay the tree out, paint it, and present: the bytes that reached the
+  // terminal, which is "" when the frame did not change.
+  render(): string {
+    flex.layout(this.root.layout, this.width, this.height);
+    tui.clear();
+    this.canvas = new Canvas(this.width, this.height);
+    this.root.paint(this.canvas);
+    return tui.present();
+  }
+}
+
+fn rootRenderable(): Renderable {
+  return new Renderable({ flexDirection: "column" });
+}
+
+export fn createRenderer(width: number, height: number, root: Renderable = rootRenderable()): Renderer {
+  return new Renderer(width, height, root);
+}
