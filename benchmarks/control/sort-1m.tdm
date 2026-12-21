@@ -1,0 +1,23 @@
+// Sorting a million integers: the same workload as sort-1m.c.
+//
+//   sort-1m [n]           default 1000000
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 1000000;
+
+const xs: number[] = [];
+let s = 12345;
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  xs.push(s % 1000000);
+}
+
+const __t0 = Date.now();
+xs.sort((a, b) => a - b);
+let sum = 0;
+for (let i = 0; i < N; i++) {
+  sum += xs[i] * (i % 7);
+}
+const __ms = Date.now() - __t0;
+
+println("sort-1m n=" + N + " first=" + xs[0] + " last=" + xs[N - 1] + " sum=" + sum);
+println("elapsed: " + __ms + " ms");

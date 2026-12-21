@@ -1,0 +1,32 @@
+// Allocating a million small objects: the same workload as alloc-1m.c.
+//
+//   alloc-1m [n]          default 1000000
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 1000000;
+
+class Node {
+  v: number;
+  next: Node | null;
+  constructor(v: number, next: Node | null) {
+    this.v = v;
+    this.next = next;
+  }
+}
+
+const __t0 = Date.now();
+let head: Node | null = null;
+for (let i = 0; i < N; i++) {
+  head = new Node(i, head);
+}
+let total = 0;
+let count = 0;
+let p = head;
+while (p !== null) {
+  total += p.v;
+  count += 1;
+  p = p.next;
+}
+const __ms = Date.now() - __t0;
+
+println("alloc-1m n=" + N + " count=" + count + " total=" + Math.round(total));
+println("elapsed: " + __ms + " ms");

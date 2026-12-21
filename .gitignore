@@ -5,3 +5,5 @@ bin/
 benchmarks/results/
 compiler/version.h
 runtime/version.h
+benchmarks/control/.build/
+benchmarks/control/results.csv

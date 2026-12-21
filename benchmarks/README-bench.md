@@ -10,6 +10,13 @@ The older `bench.sh` / `bench-fast.sh` table (Tandem against hand-written C at
 `-O3`) still exists and is unchanged; this suite is the one that answers
 "how does Tandem compare to C and to Python on the same laptop".
 
+This suite answers "how does Tandem compare to C and to Python". The table an
+optimization claim has to appear in is a different one and lives next door:
+[`control/README.md`](control/README.md) runs each workload twice — Tandem and C,
+both `-O2` — interleaved, five rounds, medians, and publishes the ratio with the
+command that produced it. `make bench` runs that one; `make bench-legacy` runs
+the `-O3` table in this directory and `make bench-suite` runs `bench-suite.sh`.
+
 ## What is measured
 
 Every workload is a separate process. The program takes its size from `argv`, so
