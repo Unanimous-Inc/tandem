@@ -62,6 +62,10 @@ export class TextareaRenderable extends ui.Renderable {
     const limit = Math.max(1, width);
     let start = 0;
     let at = 0;
+    // Columns, not characters: a wide character is two of the box's cells and a
+    // combining mark is none, so the same arithmetic that draws a line decides
+    // where it wraps.
+    let cols = 0;
     let lastSpace = -1;
     while (at < this.value.length) {
       const ch = this.value.charAt(at);
@@ -69,27 +73,31 @@ export class TextareaRenderable extends ui.Renderable {
         out.push([start, at]);
         at++;
         start = at;
+        cols = 0;
         lastSpace = -1;
         continue;
       }
-      if (at - start >= limit) {
+      const w = unicode.width(ch);
+      if (cols + w > limit) {
         let cut = at;
         if (this.wrapMode === "word" && lastSpace > start) cut = lastSpace;
         out.push([start, cut]);
         start = cut;
         if (this.value.charAt(start) === " ") start++;
         at = start;
+        cols = 0;
         lastSpace = -1;
         continue;
       }
       if (ch === " ") lastSpace = at;
+      cols += w;
       at++;
     }
     out.push([start, at]);
     // A line that fills the box exactly leaves nowhere for a cursor at its
     // end, so the wrap makes one more line for it: a person typing to the edge
     // sees the cursor arrive on the next row.
-    if (out.length > 0 && at - start >= limit) out.push([at, at]);
+    if (out.length > 0 && cols >= limit) out.push([at, at]);
     return out;
   }
 
@@ -109,11 +117,7 @@ export class TextareaRenderable extends ui.Renderable {
     let line = row;
     if (line < 0) line = 0;
     if (line > all.length - 1) line = all.length - 1;
-    const span = all[line];
-    let index = span[0] + column;
-    if (index > span[1]) index = span[1];
-    if (index < span[0]) index = span[0];
-    this.cursor = index;
+    this.cursor = this.indexAt(all[line], column);
     return true;
   }
 
@@ -127,16 +131,34 @@ export class TextareaRenderable extends ui.Renderable {
   }
 
   // Move the cursor to a line and a column inside it, clamped to the line.
+  // The caret's column inside a visual line: the width of everything on that
+  // line before it.
+  columnIn(span: number[]): number {
+    return unicode.width(this.value.slice(span[0], this.cursor));
+  }
+
+  // The index of the cluster boundary at or before `column` in a line, which is
+  // how a click in a wide character and a page of the caret arithmetic agree.
+  indexAt(span: number[], column: number): number {
+    let at = span[0];
+    let col = 0;
+    let upto = span[0];
+    for (const cluster of ui.clustersOf(this.value.slice(span[0], span[1]))) {
+      if (col > column) break;
+      at = upto;
+      upto += cluster.length;
+      col += unicode.width(cluster);
+    }
+    if (col <= column) at = upto;
+    return at;
+  }
+
   goto(line: number, column: number): void {
     const all = this.lines(this.layout.cw);
     let index = line;
     if (index < 0) index = 0;
     if (index > all.length - 1) index = all.length - 1;
-    const span = all[index];
-    let at = span[0] + column;
-    if (at > span[1]) at = span[1];
-    if (at < span[0]) at = span[0];
-    this.cursor = at;
+    this.cursor = this.indexAt(all[index], column);
   }
 
   // A page moves the caret by the visual rows the box shows, keeping its
@@ -145,7 +167,7 @@ export class TextareaRenderable extends ui.Renderable {
     const width = Math.max(1, this.layout.cw);
     const rows = Math.max(1, this.layout.ch);
     const line = this.cursorLine(width);
-    const column = this.cursor - this.lines(width)[line][0];
+    const column = this.columnIn(this.lines(width)[line]);
     this.goto(line + direction * rows, column);
   }
 
@@ -162,14 +184,12 @@ export class TextareaRenderable extends ui.Renderable {
     }
     if (name === "up") {
       const line = this.cursorLine(width);
-      const column = this.cursor - this.lines(width)[line][0];
-      this.goto(line - 1, column);
+      this.goto(line - 1, this.columnIn(this.lines(width)[line]));
       return true;
     }
     if (name === "down") {
       const line = this.cursorLine(width);
-      const column = this.cursor - this.lines(width)[line][0];
-      this.goto(line + 1, column);
+      this.goto(line + 1, this.columnIn(this.lines(width)[line]));
       return true;
     }
     if (name === "home") {
@@ -240,7 +260,7 @@ export class TextareaRenderable extends ui.Renderable {
     }
     if (!this.focused) return;
     const line = all[at];
-    const column = this.cursor - line[0];
+    const column = this.columnIn(line);
     if (column < 0 || column >= width) return;
     const under = this.value.charAt(this.cursor) === "" || this.value.charAt(this.cursor) === "\n" ? " " : this.value.charAt(this.cursor);
     canvas.put(x + column, y + (at - offset), under, this.textFg, this.bg, this.cursorAttrs);

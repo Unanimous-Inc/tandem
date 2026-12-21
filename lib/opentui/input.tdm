@@ -1,8 +1,11 @@
 // A single-line text input: the first widget with state of its own.
 //
 // It is a `TextRenderable`'s sibling in the tree — a renderable with a layout
-// node — plus a value, a cursor and a focus flag. `handleKey` edits the value
-// from the runtime's key events, and `paint` draws the value (or the
+// node — plus a value, a cursor and a focus flag. The cursor is an index into
+// the value and every column it is drawn at is a display column, so a wide
+// character moves the caret two cells and a combining mark moves it none.
+// `handleKey` edits the value from the runtime's key events, and `paint` draws
+// the value (or the
 // placeholder) with the cursor cell reversed when the widget has focus. The
 // focus ring that decides *which* widget gets the keys is the interaction layer
 // above this; a widget only has to say whether it is the one.
@@ -51,12 +54,12 @@ export class InputRenderable extends ui.Renderable {
   // value is drawn through.
   handleMouse(event: any): boolean {
     if (event.pressed !== true || event.button !== 0) return false;
-    // Cells are counted from 1 and cursor indexes from 0, so the cell a click
-    // landed on is the character it edits.
-    let cursor = event.x - 1 - this.layout.cx + this.offset;
-    if (cursor < 0) cursor = 0;
-    if (cursor > this.value.length) cursor = this.value.length;
-    this.cursor = cursor;
+    // Cells are counted from 1 and columns from 0, so the cell a click landed
+    // on is the column it edits — and the caret goes to the cluster boundary at
+    // or before it, because a wide character is not two places to stand.
+    let column = event.x - 1 - this.layout.cx + this.offset;
+    if (column < 0) column = 0;
+    this.cursor = this.indexAt(column);
     this.follow();
     return true;
   }
@@ -66,12 +69,12 @@ export class InputRenderable extends ui.Renderable {
     const name = key.name;
     if (key.ctrl === true || key.meta === true) return false;
     if (name === "left") {
-      if (this.cursor > 0) this.cursor--;
+      this.cursor = this.before(this.cursor);
       this.follow();
       return true;
     }
     if (name === "right") {
-      if (this.cursor < this.value.length) this.cursor++;
+      this.cursor = this.after(this.cursor);
       this.follow();
       return true;
     }
@@ -86,16 +89,18 @@ export class InputRenderable extends ui.Renderable {
       return true;
     }
     if (name === "backspace") {
-      if (this.cursor > 0) {
-        this.value = this.value.slice(0, this.cursor - 1) + this.value.slice(this.cursor);
-        this.cursor--;
+      const from = this.before(this.cursor);
+      if (from < this.cursor) {
+        this.value = this.value.slice(0, from) + this.value.slice(this.cursor);
+        this.cursor = from;
       }
       this.follow();
       return true;
     }
     if (name === "delete") {
-      if (this.cursor < this.value.length) {
-        this.value = this.value.slice(0, this.cursor) + this.value.slice(this.cursor + 1);
+      const to = this.after(this.cursor);
+      if (to > this.cursor) {
+        this.value = this.value.slice(0, this.cursor) + this.value.slice(to);
       }
       this.follow();
       return true;
@@ -116,11 +121,69 @@ export class InputRenderable extends ui.Renderable {
   // shows the cursor; `follow` is the same rule for a caller that wants it now.
   window(width: number): number {
     if (width <= 0) return this.offset;
+    const caret = this.column(this.cursor);
     let offset = this.offset;
-    if (this.cursor - offset > width - 1) offset = this.cursor - (width - 1);
-    if (offset > this.cursor) offset = this.cursor;
+    if (caret - offset > width - 1) offset = caret - (width - 1);
+    if (offset > caret) offset = caret;
     if (offset < 0) offset = 0;
     return offset;
+  }
+
+  // The column the caret is drawn at: the width of everything before it.
+  column(index: number): number {
+    return unicode.width(this.value.slice(0, index));
+  }
+
+  // The part of the value that fits in `width` columns from `from`, so a line of
+  // wide characters never draws past the box it was given.
+  shownIn(from: number, width: number): string {
+    let out = "";
+    let col = 0;
+    for (const cluster of ui.clustersOf(this.value.slice(from))) {
+      const w = unicode.width(cluster);
+      if (col + w > width) break;
+      out = out + cluster;
+      col += w;
+    }
+    return out;
+  }
+
+  // The index of the cluster boundary at or before `column`, which is where a
+  // click in a wide character puts the caret.
+  indexAt(column: number): number {
+    let at = 0;
+    let col = 0;
+    let upto = 0;
+    for (const cluster of ui.clustersOf(this.value)) {
+      if (col > column) break;
+      at = upto;
+      upto += cluster.length;
+      col += unicode.width(cluster);
+    }
+    if (col <= column) at = upto;
+    return at;
+  }
+
+  // The boundary before and after an index: a caret stands between clusters,
+  // never between a base character and its mark or inside a wide glyph.
+  before(index: number): number {
+    let at = 0;
+    let upto = 0;
+    for (const cluster of ui.clustersOf(this.value)) {
+      upto += cluster.length;
+      if (upto >= index) break;
+      at = upto;
+    }
+    return at;
+  }
+
+  after(index: number): number {
+    let upto = 0;
+    for (const cluster of ui.clustersOf(this.value)) {
+      upto += cluster.length;
+      if (upto > index) return upto;
+    }
+    return this.value.length;
   }
 
   follow(): void {
@@ -143,13 +206,24 @@ export class InputRenderable extends ui.Renderable {
     }
     const offset = this.window(width);
     this.offset = offset;
-    const shown = this.value.slice(offset, offset + width);
+    const from = this.indexAt(offset);
+    const shown = this.shownIn(from, width);
     if (shown.length > 0) canvas.text(x, y, shown, this.textFg, this.bg, "");
     if (!this.focused) return;
-    // The cursor is the cell it sits on, or the blank after the last character.
-    const at = this.cursor - offset;
+    // The cursor is the cell it sits on, or the blank after the last character,
+    // counted in display columns so a wide character moved it two cells.
+    const at = this.column(this.cursor) - offset;
     if (at < 0 || at >= width) return;
-    const under = at < shown.length ? shown.charAt(at) : " ";
+    // The cluster drawn at the caret's column, or the blank after the last one.
+    let under = " ";
+    let col = 0;
+    for (const cluster of ui.clustersOf(shown)) {
+      if (col === at) {
+        under = cluster;
+        break;
+      }
+      col += unicode.width(cluster);
+    }
     canvas.put(x + at, y, under, this.textFg, this.bg, this.cursorAttrs);
   }
 }
