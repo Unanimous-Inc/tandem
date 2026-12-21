@@ -4,13 +4,13 @@
 const a = new Set([3, 1, 2]);
 const b = new Set([2, 4]);
 assert(a.union(b).size === 4);
-assert(a.union(b).values().join(",") === "3,1,2,4",
-       "order: " + a.union(b).values().join(","));
-assert(b.union(a).values().join(",") === "2,4,3,1");
+assert([...a.union(b).values()].join(",") === "3,1,2,4",
+       "order: " + [...a.union(b).values()].join(","));
+assert([...b.union(a).values()].join(",") === "2,4,3,1");
 assert(a.size === 3 && b.size === 2);
 // SameValueZero decides what is unseen, so a NaN in the argument adds nothing.
 assert(new Set([0 / 0]).union(new Set([0 / 0])).size === 1);
 // A Map is a set of its keys, as the reference's set-like protocol reads it.
 const m = new Map([[1, "x"], [9, "y"]]);
-assert(new Set([1]).union(m).values().join(",") === "1,9");
+assert([...new Set([1]).union(m).values()].join(",") === "1,9");
 println("set union ok");

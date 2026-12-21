@@ -4,7 +4,7 @@
 // holding a NaN intersects another set holding one.
 const a = new Set([3, 1, 2]);
 const b = new Set([2, 3]);
-assert(a.intersection(b).values().join(",") === "3,2", "order: " + a.intersection(b).values().join(","));
+assert([...a.intersection(b).values()].join(",") === "3,2", "order: " + [...a.intersection(b).values()].join(","));
 assert(a.intersection(new Set()).size === 0);
 assert(a.intersection(a).size === 3);
 assert(a.size === 3 && b.size === 2);

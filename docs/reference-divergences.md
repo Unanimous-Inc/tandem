@@ -111,15 +111,21 @@ object and names this as the one place the two names can be told apart.
 
 The user-class iteration protocol, and `Symbol.iterator`.
 
-`Array#values`, `Array#keys`, `Array#entries` and the `Map` and `Set` forms of
-all three exist and answer real iterators: a value a program can store, step
-with `next()` and walk (`tests/cases/1393-array-values-answers-an-iterator.tdm`,
-`1394-array-keys-answers-the-indices`,
-`1395-array-entries-answers-pairs`, `1396-map-answers-entries-keys-values`,
-`1397-set-answers-values-keys-entries`). `next()` answers `{ value, done }`, an
-exhausted iterator keeps answering `{ value: undefined, done: true }`, a pair
-from `entries()` is an array of two with the key at position 0, and a Set's
-entry pairs its element with itself, as the reference's does.
+`Array#values`, `Array#keys`, `Array#entries` and the same three on `Map` and
+`Set` exist and answer real iterators: a value a program can store, step with
+`next()` and walk (`tests/cases/1393-array-values-answers-an-iterator.tdm`
+through `1397-set-answers-values-keys-entries`). `next()` answers
+`{ value, done }`, an exhausted iterator keeps answering
+`{ value: undefined, done: true }`, a pair from `entries()` is an array of two
+with the key at position 0, and a Set's entry pairs its element with itself, as
+the reference's does.
+
+The container forms answer an **iterator**, not an array. That mattered: they
+used to answer arrays, which are walkable here, so `for..of` over one worked and
+the difference only showed in the other direction -- `m.keys().join(",")` read a
+value the reference does not have, and the cases that leaned on it
+(`1300-set-union`, `1301-set-intersection`, `1302-set-difference`) now spread
+first, which is what the same program says in the reference.
 
 The difference that cannot be closed is the protocol, not the shape: the
 reference's iterator is keyed by `Symbol.iterator` and returns itself through

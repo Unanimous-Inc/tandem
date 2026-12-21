@@ -442,18 +442,7 @@ static Value iter_next_method(Value self, int argc, Value a0, Value a1, Value a2
     return tandem_iter_result_next(self);
 }
 
-// A Map and a Set answer the same three names over their own storage; the
-// bodies live beside map_collect, which is this file's one walk of a container.
-static Value container_method(Value recv, const char *name);
-
 Value tandem_own_method(Value recv, const char *name) {
-    if (is_inst(recv)) {
-        Value cls = as_inst(recv)->klass;
-        if ((cls == tandem_Map_class || cls == tandem_Set_class) &&
-            (strcmp(name, "entries") == 0 || strcmp(name, "keys") == 0 ||
-             strcmp(name, "values") == 0))
-            return container_method(recv, name);
-    }
     if (strcmp(name, "hasOwnProperty") == 0)
         return own_bound(recv, (void *)own_has_own_property);
     if (strcmp(name, "propertyIsEnumerable") == 0)
@@ -1146,34 +1135,6 @@ static Value map_collect(Value self, int mode) {
     return out;
 }
 
-// The three forms differ only in what map_collect yields, and the modes happen
-// to be the same three meanings for both containers: a Set stores its element
-// as the key and the value, so its keys are its values, and its entry is
-// `[element, element]` -- which is what the reference answers for it.
-static Value container_keys(Value self, int argc, Value a0, Value a1, Value a2,
-                            Value a3, Value a4, Value a5) {
-    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return tandem_iter_over_array(map_collect(self, 0), 0);
-}
-
-static Value container_values(Value self, int argc, Value a0, Value a1,
-                              Value a2, Value a3, Value a4, Value a5) {
-    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return tandem_iter_over_array(map_collect(self, 1), 0);
-}
-
-static Value container_entries(Value self, int argc, Value a0, Value a1,
-                               Value a2, Value a3, Value a4, Value a5) {
-    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return tandem_iter_over_array(map_collect(self, 2), 0);
-}
-
-static Value container_method(Value recv, const char *name) {
-    if (strcmp(name, "keys") == 0) return own_bound(recv, (void *)container_keys);
-    if (strcmp(name, "values") == 0) return own_bound(recv, (void *)container_values);
-    return own_bound(recv, (void *)container_entries);
-}
-
 #define NATIVE(name)                                                           \
     static Value name(Value self, int argc, Value a0, Value a1, Value a2,       \
                       Value a3, Value a4, Value a5)
@@ -1259,19 +1220,23 @@ NATIVE(map_clear) {
     return V_UNDEF;
 }
 
+// A container's three forms are iterators, not arrays: the reference answers an
+// iterator, and an array was the one shape a program could tell apart -- `[...]`
+// on either works, but `.join` on the answer does not exist in the reference.
+// The walk is still map_collect, so there is one of those and three names.
 NATIVE(map_keys) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return map_collect(self, 0);
+    return tandem_iter_over_array(map_collect(self, 0), 0);
 }
 
 NATIVE(map_values) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return map_collect(self, 1);
+    return tandem_iter_over_array(map_collect(self, 1), 0);
 }
 
 NATIVE(map_entries) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return map_collect(self, 2);
+    return tandem_iter_over_array(map_collect(self, 2), 0);
 }
 
 // Map.groupBy(items, key): the callback's answer is the key itself, not its
@@ -1373,7 +1338,19 @@ NATIVE(set_clear) {
 
 NATIVE(set_values) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return map_collect(self, 1);
+    return tandem_iter_over_array(map_collect(self, 1), 0);
+}
+
+// A Set stores its element as the key and the value, so its keys are its values
+// and an entry is `[element, element]` -- what the reference answers for both.
+NATIVE(set_keys) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_iter_over_array(map_collect(self, 1), 0);
+}
+
+NATIVE(set_entries) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_iter_over_array(map_collect(self, 2), 0);
 }
 
 NATIVE(set_foreach) {
@@ -1850,8 +1827,10 @@ void tandem_maps_init(void) {
                             native_fn((void *)set_clear, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "values",
                             native_fn((void *)set_values, 0, 0), METHOD_INSTANCE);
+    tandem_class_add_method(tandem_Set_class, "keys",
+                            native_fn((void *)set_keys, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "entries",
-                            native_fn((void *)set_values, 0, 0), METHOD_INSTANCE);
+                            native_fn((void *)set_entries, 0, 0), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "forEach",
                             native_fn((void *)set_foreach, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Set_class, "union",
