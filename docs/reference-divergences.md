@@ -14,10 +14,15 @@ answers instead. Read it before "fixing" any of them by copying the name.
 Each section states a behaviour, not an opinion: the point is that the *value*
 a program computes would differ, so a compatibility name would be a lie.
 
+This note is a claim about a tree, so it is struck the moment the tree moves: a
+name that lands later leaves its section in the same PR that adds it, the way a
+case number leaves `tests/README.md`. `Array#toLocaleString` and
+`Object.getOwnPropertyDescriptor` both sat below after they had shipped, which
+made this list say a name was forbidden while the runtime answered it.
+
 ## Collation
 
-`String#localeCompare`, `String#toLocaleUpperCase`, `String#toLocaleLowerCase`,
-`Array#toLocaleString`.
+`String#localeCompare`, `String#toLocaleUpperCase`, `String#toLocaleLowerCase`.
 
 The reference's `localeCompare` is collation, not comparison: it is not `<`.
 Same input, two different answers:
@@ -31,9 +36,17 @@ Same input, two different answers:
 So `localeCompare` cannot be spelled with the operators this language has, and
 a name that returned code point order would sort `"B"` before `"a"` where the
 reference sorts `"a"` first. `toLocaleUpperCase`/`toLocaleLowerCase` are
-locale-tailored in the reference and have no locale here; `toLocaleString` on
-an array delegates to each element's `toLocaleString`, which for a number
-groups digits and inserts separators.
+locale-tailored in the reference and have no locale here.
+
+`String#toLocaleString` and `Array#toLocaleString` *do* exist: with no locale
+argument the reference defers to each element's own `toString`, which is
+`join(",")` for an array, and this runtime answers that, pinned by
+`tests/cases/1019-tolocalestring.tdm` and compared against node by
+`956-tolocalestring`. The divergence left is the element whose `toLocaleString`
+is not its `toString`: in the reference's default locale a number groups its
+digits, so `[1000, 2000].toLocaleString()` is `"1,000,2,000"` there and
+`"1000,2000"` here. Hand either form a locale argument and the two answers part
+company further, which is why the cases pin the no-argument call only.
 
 What to do if one of these is needed: decide the collation first, then add a
 function whose name says which one it is (`compareCodepoints`,
@@ -68,16 +81,31 @@ here.
 
 ## Property descriptors
 
-`Object.defineProperty`, `Object.getOwnPropertyDescriptor`,
-`Object.getOwnPropertyDescriptors`.
+`Object.defineProperty`, `Object.getOwnPropertyDescriptors`.
 
-Every field of an object and of a class instance is enumerable here, so
-`Object.keys` and `Object.getOwnPropertyNames` are the same list — that
-equivalence is what case 1032 pins. A descriptor would have to report
-`{enumerable: true, writable: true, configurable: true}` for everything, and
-`Object.defineProperty(o, "x", {value: 1, enumerable: false})` could not be
-honoured: the reference then hides `x` from `Object.keys` (`[1, 0, 1]` for the
-value, key count and name count) and this runtime has no hidden field.
+`Object.getOwnPropertyDescriptor` exists and answers the reference's four fields
+for a plain data property, and `undefined` for a key the value does not own
+(`tests/cases/1018-object-descriptor.tdm`, compared against node by
+`955-object-descriptor`). The flags are the reference's where the runtime has
+something to say: `enumerable: false` and `configurable: false` for an array's
+and a string's `length`, and `writable: false` for a string's `length` and for a
+character read out of a string.
+
+What is missing is the ability to *set* an attribute. Every field of an object
+and of a class instance is enumerable here, so `Object.defineProperty(o, "x",
+{value: 1, enumerable: false})` could not be honoured: the reference then hides
+`x` from `Object.keys` (`[1, 0, 1]` for the value, key count and name count)
+and this runtime has no hidden field.
+
+## An array's own names
+
+`Object.getOwnPropertyNames` answers exactly what `Object.keys` answers, and on
+an array that is the indices without `length`: `Object.getOwnPropertyNames([1,
+2])` is `["0", "1"]` where the reference answers `["0", "1", "length"]`.
+`length` is a property the runtime reads, and one a descriptor reports, but it
+is not among the names this walk yields.
+`tests/cases/1032-getownpropertynames-is-keys.tdm` pins the sameness on a plain
+object and names this as the one place the two names can be told apart.
 
 ## Iteration
 
