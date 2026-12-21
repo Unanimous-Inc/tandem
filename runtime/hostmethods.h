@@ -402,6 +402,17 @@
     X(M_FS_GLOB_ASYNC, 2007) \
     X(M_FS_OPENDIR_ASYNC, 2008) \
     X(M_FS_JOB_MAX, 2008) \
+    /* host: crypto2 2010..2016 (the reference's crypto names that answer a */ \
+    /* value rather than open a stream or a key object). */ \
+    X(M_CRYPTO2_MIN, 2010) \
+    X(M_CRYPTO2_RANDOM_UUID, 2010) \
+    X(M_CRYPTO2_PBKDF2_SYNC, 2011) \
+    X(M_CRYPTO2_HKDF_SYNC, 2012) \
+    X(M_CRYPTO2_TIMING_SAFE_EQUAL, 2013) \
+    X(M_CRYPTO2_GET_HASHES, 2014) \
+    X(M_CRYPTO2_GET_FIPS, 2015) \
+    X(M_CRYPTO2_SET_FIPS, 2016) \
+    X(M_CRYPTO2_MAX, 2016) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
@@ -847,5 +858,7 @@ _Static_assert(M_DNS_MIN == M_DNS_LOOKUP, "m_dns must start at 1030");
 _Static_assert(M_LOG_MIN == M_LOG_DEBUG, "m_log must start at 1040");
 _Static_assert(M_UNICODE_MIN == M_UNICODE_NORMALIZE, "m_unicode must start at 1080");
 _Static_assert(M_SQLITE_MIN == M_SQLITE_OPEN, "m_sqlite must start at 1100");
+_Static_assert(M_CRYPTO2_MIN == M_CRYPTO2_RANDOM_UUID && M_CRYPTO2_MAX == M_CRYPTO2_SET_FIPS,
+               "m_crypto2 must stay 2010..2016");
 
 #endif

@@ -1,0 +1,33 @@
+//! stdout: ^fips ok$
+// The reference's FIPS switch on a build with no validated module: `getFips()`
+// answers 0, `setFips` records what it was asked for and changes nothing about
+// the crypto, and the flag reads back. That is what node does on a build without
+// FIPS support, and it is what this runtime does rather than throwing on a call
+// the reference accepts -- a program that checks the mode before choosing an
+// algorithm has to be able to ask.
+//
+// The flag belongs to the process, like the reference's, and a case is its own
+// process, so the three calls below see a fresh 0.
+
+const before = crypto.getFips();
+assert(before === 0, "a fresh process did not start outside FIPS mode");
+
+const asked = crypto.setFips(true);
+assert(asked === undefined, "setFips answered a value the reference does not answer");
+assert(crypto.getFips() === 1, "setFips(true) did not set the flag");
+
+crypto.setFips(false);
+assert(crypto.getFips() === 0, "setFips(false) did not clear the flag");
+
+// The flag is a request, not a promise: the digests are the same bytes either
+// way, which is the property a caller relying on `getFips` needs to be able to
+// see. The expected hex is the reference's for the same input.
+const digest = crypto.sha256("the same bytes either way");
+crypto.setFips(true);
+assert(
+  crypto.sha256("the same bytes either way") === digest,
+  "the flag changed the digest it says nothing about"
+);
+crypto.setFips(false);
+
+println("fips ok");

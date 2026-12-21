@@ -1,0 +1,58 @@
+//! stdout: ^hkdf ok$
+// HKDF as RFC 5869 writes it: extract with the salt as the HMAC key, then
+// expand one block at a time over the previous block, the info and a counter.
+//
+// Both expected strings are the reference's own bytes for the same inputs —
+// `Buffer.from(crypto.hkdfSync("sha256", Buffer.from("ikm-bytes"),
+// Buffer.from("salt-bytes"), Buffer.from("info-bytes"), 42)).toString("hex")` —
+// so the case checks the derivation against the reference rather than against a
+// second implementation of it.
+//
+// The second call is the empty-salt case, which is the one an implementation
+// usually gets wrong: an absent salt is HMAC keyed with nothing, and the padding
+// HMAC applies to a short key is what makes that the same as a zero key.
+
+assert(
+  crypto.hkdfSync("sha256", "ikm-bytes", "salt-bytes", "info-bytes", 42) ===
+    "dbf4748c5f084930d02bc4290f43a1b514a3b222ed330c83265089a29e6e996b44e00d34da1a06d100bd",
+  "hkdfSync did not answer the reference's bytes"
+);
+assert(
+  crypto.hkdfSync("sha256", "ikm-bytes", "", "", 16) === "86de0003f4ef48748cb2dc8a3e993288",
+  "hkdfSync with an empty salt and info did not answer the reference's bytes"
+);
+
+// The output is a prefix family: asking for more of the same derivation extends
+// it rather than starting again, which is what the block counter is for.
+const short = crypto.hkdfSync("sha256", "ikm-bytes", "salt-bytes", "info-bytes", 16);
+assert(
+  crypto.hkdfSync("sha256", "ikm-bytes", "salt-bytes", "info-bytes", 42).startsWith(short),
+  "a longer keyLength was not an extension of the shorter one"
+);
+
+// The counter is one byte, so 255 blocks is the format's ceiling and a longer
+// request is refused instead of silently wrapping the counter.
+const refusedLength = (): string => {
+  try {
+    crypto.hkdfSync("sha256", "ikm-bytes", "", "", 255 * 32 + 1);
+    return "no throw";
+  } catch (e) {
+    assert(e.name === "RangeError", e.name);
+    return String(e);
+  }
+};
+assert(
+  refusedLength() ===
+    "RangeError: crypto.hkdfSync keyLength must be a whole number from 1 to 255 times the digest size",
+  "a keyLength past the counter's ceiling was not refused"
+);
+
+// `getHashes` is the list the calls above accept, in the reference's plain
+// digest names rather than the reference's list widened with names that would
+// answer nothing here.
+assert(
+  crypto.getHashes().join(",") === "md5,sha1,sha256,sha512",
+  "getHashes answered names this runtime cannot take"
+);
+
+println("hkdf ok");
