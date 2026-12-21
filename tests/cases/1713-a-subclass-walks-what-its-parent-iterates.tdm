@@ -1,0 +1,27 @@
+//! stdout: ^inherited 10 child$
+// The control that keeps the refusal honest: a class that does not declare
+// `iterate` itself is still walkable when a parent does, and the checker must
+// not read "not declared here" as "not declared". Case 1700 is the same shape
+// with the member in the class the loop names; together they are what stops the
+// refusal from passing by refusing everything.
+
+class Base {
+  upto: number;
+  constructor(n: number) {
+    this.upto = n;
+  }
+  iterate(): any {
+    const out: number[] = [];
+    for (let i = this.upto; i > 0; i--) out.push(i);
+    return out;
+  }
+}
+
+class Child extends Base {
+  label: string = "child";
+}
+
+const c = new Child(4);
+let sum = 0;
+for (const v of c) sum += v;
+println("inherited " + sum + " " + c.label);

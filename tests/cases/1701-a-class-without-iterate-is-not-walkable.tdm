@@ -3,6 +3,11 @@
 // refusal names the member that is missing rather than only the value's type.
 // Without this, the feature is indistinguishable from `for..of` accepting
 // anything at all.
+//
+// The checker makes this refusal whenever it can name the class, which is here:
+// the value is a local whose type is a class. The same sentence still comes from
+// the runtime for the cases it cannot name, which is what cases 1711 and 1712
+// hold -- one wording in both places, by design.
 
 class Plain {
   n: number = 1;

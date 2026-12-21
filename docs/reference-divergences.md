@@ -129,8 +129,15 @@ first, which is what the same program says in the reference.
 
 A class declares itself walkable with a member called `iterate`, which answers
 anything the runtime can walk (`tests/cases/1700-a-class-that-defines-iterate-is-walked.tdm`,
-and `1701`/`1702` for the two refusals). That is a **decision** rather than the
-reference's spelling: the reference keys iteration with `Symbol.iterator`, this
+and `1701`/`1702` for the two refusals). The absence is a **check** refusal when the
+loop's receiver is a class the checker can name, and the same sentence at run time when
+it cannot (`tests/cases/1710-a-walk-refuses-the-class-it-can-name.tdm`,
+`1711-a-union-reaches-the-run-time-refusal.tdm`, `1712-an-unnameable-value-reaches-the-run-time-refusal.tdm`,
+and `1713-a-subclass-walks-what-its-parent-iterates.tdm` for the control): a class whose
+parent declares `iterate` counts as declaring it, and a union or an `any` is left to the
+loop, because refusing there would be the compiler guessing.
+
+That is a **decision** rather than the reference's spelling: the reference keys iteration with `Symbol.iterator`, this
 language has no `Symbol`, so the member name is the whole protocol. A class
 ported from the reference renames its member; a class here that has an
 `iterate` for some other purpose becomes walkable, which is why the name is

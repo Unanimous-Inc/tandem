@@ -1,0 +1,34 @@
+//! expect: 1711-a-union-reaches-the-run-time-refusal\.tdm:[0-9]+:[0-9]+: Type error: Plain is not iterable -- define iterate\(\) on the class to walk it
+// A checker that refuses too much is worse than one that refuses nothing: it
+// turns programs that work into programs that do not compile, and the person
+// reading the error cannot tell which one is the bug.
+//
+// So this is the arm the checker must leave alone. The loop is written once over
+// a union where only one arm has `iterate`, which is statically undecidable at
+// the loop site, and the refusal therefore happens when the value is actually
+// walked -- same sentence, same place in the program's life as before the
+// checker learned to refuse the nameable case.
+
+class Countdown {
+  from: number;
+  constructor(n: number) {
+    this.from = n;
+  }
+  iterate(): any {
+    const out: number[] = [];
+    for (let i = this.from; i > 0; i--) out.push(i);
+    return out;
+  }
+}
+
+class Plain {
+  n: number = 1;
+}
+
+fn total(x: Countdown | Plain): number {
+  let sum = 0;
+  for (const v of x) sum += v;
+  return sum;
+}
+
+println("" + total(new Plain()));

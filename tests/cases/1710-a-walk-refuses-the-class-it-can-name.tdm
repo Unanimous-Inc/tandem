@@ -1,0 +1,25 @@
+//! expect: 1710-a-walk-refuses-the-class-it-can-name\.tdm:[0-9]+:[0-9]+: Type error: Entries is not iterable -- define iterate\(\) on the class to walk it
+// The refusal is the checker's whenever it can name the class, and it is the
+// runtime's own sentence when it cannot -- one wording, whether the compiler
+// caught the loop or the loop caught the value.
+//
+// The receiver here is a member rather than a local, so this also pins that the
+// refusal follows the declared type through a property, and reaches a loop body
+// that nothing in the program ever calls: a walk that cannot work is refused
+// whether or not it runs.
+
+class Entries {
+  n: number = 1;
+}
+
+class Ledger {
+  entries: Entries = new Entries();
+  total(): number {
+    let sum = 0;
+    for (const v of this.entries) sum += v;
+    return sum;
+  }
+}
+
+const l = new Ledger();
+println("" + l.total());

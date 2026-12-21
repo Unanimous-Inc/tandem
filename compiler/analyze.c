@@ -2445,6 +2445,19 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
             if (st->as.forOf.isAwait) A->hasThrow = true;
             Node *iter = analyze_expr(A, st->as.forOf.iter);
             st->as.forOf.iter = iter;
+            // A class the checker can name is the one case where a missing
+            // `iterate` is known here rather than at the loop: an instance of a
+            // class with no such member cannot be walked by any path, because
+            // fields must be declared. The words are the runtime's own, so a
+            // program that dodges the checker (a union, an unresolved value)
+            // reads the same sentence when the loop runs.
+            if (iter->t && iter->t->k == TY_CLASS && iter->t->cls &&
+                class_find_member(iter->t->cls, "iterate", false, false).kind ==
+                    MEM_NONE)
+                compile_error(
+                    iter->line, iter->col,
+                    "Type error: %s is not iterable -- define iterate() on the class to walk it",
+                    iter->t->cls->name);
             Sym *sym = st->as.forOf.sym;
             Ty *item_ty = iter->t && iter->t->k == TY_STRING
                               ? T_string

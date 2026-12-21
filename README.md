@@ -352,8 +352,10 @@ it means to be walkable. There is no `Symbol` in this language, so the member
 name is the whole protocol: a class written against the reference's
 `[Symbol.iterator]` renames its member to `iterate`, and nothing else changes.
 A class with no `iterate()` that is handed to a loop is refused with a message
-naming that member, and an `iterate()` that answers something unwalkable is
-refused saying so rather than looping zero times.
+naming that member: at check time when the receiver is a class the checker can
+name, and when the loop runs when it cannot -- a union, or a value typed `any`,
+where refusing would be the compiler guessing. An `iterate()` that answers
+something unwalkable is refused saying so rather than looping zero times.
 
 ### Exceptions
 
