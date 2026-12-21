@@ -3679,6 +3679,68 @@ static bool object_has_own(Value v, Value key) {
     return false;
 }
 
+// One own property as the reference describes it: a plain data property with a
+// `value` and the three flags. Every property this runtime can hold is a plain
+// data property, so those four fields are the only answer there is; what varies
+// is which of them are false for a string's index and for `length`. Answers
+// false when the value does not own the key.
+static bool obj_own_descriptor(Value target, Value name, Value *out) {
+    const char *key = as_str(name)->data;
+    bool writable = true, enumerable = true, configurable = true;
+    Value val;
+    // An array or string key may name an index even when it arrives as a
+    // string, which is how `getOwnPropertyDescriptor(arr, "1")` reaches it in
+    // the reference.
+    long idx = -1;
+    char *end = NULL;
+    double as_num = strtod(key, &end);
+    if (end && *end == '\0' && as_num >= 0 && as_num == (double)(long)as_num)
+        idx = (long)as_num;
+    if (is_arr(target)) {
+        long len = (long)as_arr(target)->len;
+        if (strcmp(key, "length") == 0) {
+            val = from_double((double)len);
+            enumerable = false;
+            configurable = false;
+        } else if (idx >= 0 && idx < len) {
+            val = as_arr(target)->data[idx];
+        } else {
+            return false;
+        }
+    } else if (is_str(target)) {
+        long len = (long)tandem_str_cp_length(target);
+        if (strcmp(key, "length") == 0) {
+            // A string's length counts code points here, the way length does
+            // everywhere else in this runtime.
+            val = from_double((double)len);
+            writable = false;
+            enumerable = false;
+            configurable = false;
+        } else if (idx >= 0 && idx < len) {
+            // A string is indexed by code point, and only by a number:
+            // tandem_member_get with a string key panics on a string receiver,
+            // so read the character the way charAt does.
+            val = tandem_str_char(target, (double)idx);
+            writable = false;
+            configurable = false;
+        } else {
+            return false;
+        }
+    } else if (object_has_own(target, name)) {
+        val = is_inst(target) ? tandem_obj_get(target, key, 0, 0)
+                              : tandem_member_get(target, key, 0, 0);
+    } else {
+        return false;
+    }
+    Value d = tandem_objmap_new();
+    tandem_objmap_set(d, "value", val);
+    tandem_objmap_set(d, "writable", writable ? V_TRUE : V_FALSE);
+    tandem_objmap_set(d, "enumerable", enumerable ? V_TRUE : V_FALSE);
+    tandem_objmap_set(d, "configurable", configurable ? V_TRUE : V_FALSE);
+    *out = d;
+    return true;
+}
+
 static Value env_all(void) {
     Value out = tandem_objmap_new();
     for (char **e = environ; e && *e; e++) {
@@ -5572,62 +5634,55 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return out;
         }
         case M_OBJ_GETOWNDESCRIPTOR: {
-            // Every property this runtime can hold is a plain data property, so
-            // the four fields are the only answer there is; what varies is which
-            // of them are false for a string's index and for `length`.
             Value name = tandem_str_from_value(a1);
-            const char *key = as_str(name)->data;
-            bool writable = true, enumerable = true, configurable = true;
-            Value val;
-            // An array or string key may name an index even when it arrives as a
-            // string, which is how `getOwnPropertyDescriptor(arr, "1")` reaches
-            // it in the reference.
-            long idx = -1;
-            char *end = NULL;
-            double as_num = strtod(key, &end);
-            if (end && *end == '\0' && as_num >= 0 && as_num == (double)(long)as_num)
-                idx = (long)as_num;
-            if (is_arr(a0)) {
-                long len = (long)as_arr(a0)->len;
-                if (strcmp(key, "length") == 0) {
-                    val = from_double((double)len);
-                    enumerable = false;
-                    configurable = false;
-                } else if (idx >= 0 && idx < len) {
-                    val = as_arr(a0)->data[idx];
-                } else {
-                    return V_UNDEF;
-                }
-            } else if (is_str(a0)) {
-                long len = (long)tandem_str_cp_length(a0);
-                if (strcmp(key, "length") == 0) {
-                    // A string's length counts code points here, the way length
-                    // does everywhere else in this runtime.
-                    val = from_double((double)len);
-                    writable = false;
-                    enumerable = false;
-                    configurable = false;
-                } else if (idx >= 0 && idx < len) {
-                    // A string is indexed by code point, and only by a number:
-                    // tandem_member_get with a string key panics on a string
-                    // receiver, so read the character the way charAt does.
-                    val = tandem_str_char(a0, (double)idx);
-                    writable = false;
-                    configurable = false;
-                } else {
-                    return V_UNDEF;
-                }
-            } else if (object_has_own(a0, name) || object_has_own(a0, a1)) {
-                val = is_inst(a0) ? tandem_obj_get(a0, key, 0, 0)
-                                  : tandem_member_get(a0, key, 0, 0);
-            } else {
-                return V_UNDEF;
-            }
+            Value d;
+            if (!obj_own_descriptor(a0, name, &d)) return V_UNDEF;
+            return d;
+        }
+        // The reference's three integrity predicates, on a language that cannot
+        // change an object's integrity at all: `freeze`, `seal` and
+        // `preventExtensions` are absent, so nothing here can make an object
+        // frozen or sealed, and nothing prevents a field being added. The honest
+        // answers follow from that and they are constants -- a program that
+        // branches on them is branching on nothing -- which the divergence note
+        // says in as many words so nobody later "fixes" isFrozen to true because
+        // a port looked happier.
+        case M_OBJ2_IS_FROZEN:
+        case M_OBJ2_IS_SEALED:
+            return V_FALSE;
+        case M_OBJ2_IS_EXTENSIBLE:
+            return V_TRUE;
+        case M_OBJ2_GET_OWN_DESCRIPTORS: {
+            // The plural of getOwnPropertyDescriptor over the object's own keys,
+            // so the two agree key for key. An array and a string answer their
+            // indices and `length` here, which object_enumerate does not answer
+            // for a string.
             Value out = tandem_objmap_new();
-            tandem_objmap_set(out, "value", val);
-            tandem_objmap_set(out, "writable", writable ? V_TRUE : V_FALSE);
-            tandem_objmap_set(out, "enumerable", enumerable ? V_TRUE : V_FALSE);
-            tandem_objmap_set(out, "configurable", configurable ? V_TRUE : V_FALSE);
+            if (is_arr(a0) || is_str(a0)) {
+                long len = is_arr(a0) ? (long)as_arr(a0)->len
+                                      : (long)tandem_str_cp_length(a0);
+                for (long i = 0; i < len; i++) {
+                    char buf[24];
+                    int n = snprintf(buf, sizeof buf, "%ld", i);
+                    Value k = tandem_str_new(buf, (size_t)n);
+                    Value d;
+                    if (obj_own_descriptor(a0, k, &d))
+                        tandem_objmap_set(out, buf, d);
+                }
+                Value lk = tandem_str_new("length", 6);
+                Value d;
+                if (obj_own_descriptor(a0, lk, &d))
+                    tandem_objmap_set(out, "length", d);
+            } else {
+                Value keys = object_enumerate(a0, 0);
+                Arr *ka = as_arr(keys);
+                for (uint32_t i = 0; i < ka->len; i++) {
+                    Value k = ka->data[i];
+                    Value d;
+                    if (obj_own_descriptor(a0, k, &d))
+                        tandem_objmap_set(out, as_str(k)->data, d);
+                }
+            }
             return out;
         }
         case M_ARR_ISARRAY:

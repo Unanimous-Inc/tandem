@@ -2833,7 +2833,14 @@ static const MethodName object_methods[] = {
     {"keys", M_OBJ_KEYS}, {"values", M_OBJ_VALUES}, {"entries", M_OBJ_ENTRIES},
     {"hasOwn", M_OBJ_HASOWN}, {"assign", M_OBJ_ASSIGN},
     {"fromEntries", M_OBJ_FROM_ENTRIES}, {"groupBy", M_OBJ_GROUPBY},
-    {"getOwnPropertyDescriptor", M_OBJ_GETOWNDESCRIPTOR}, {NULL, 0},
+    {"getOwnPropertyDescriptor", M_OBJ_GETOWNDESCRIPTOR},
+    // Two names the compiler has answered since they landed and this table
+    // never did, so a receiver whose type is only known at run time could not
+    // reach them.
+    {"getOwnPropertyNames", M_OBJ_GETOWNNAMES}, {"is", M_OBJ_IS},
+    {"isFrozen", M_OBJ2_IS_FROZEN}, {"isSealed", M_OBJ2_IS_SEALED},
+    {"isExtensible", M_OBJ2_IS_EXTENSIBLE},
+    {"getOwnPropertyDescriptors", M_OBJ2_GET_OWN_DESCRIPTORS}, {NULL, 0},
 };
 
 static const MethodName array_static_methods[] = {

@@ -247,6 +247,41 @@ classes, `scrypt`, and the prime search. Those are streams and key objects, not
 members, so they are absent rather than faked; `getHashes()` answers the digest
 names the calls above accept, not the reference's full list.
 
+## An object's integrity cannot change, so the three predicates are constants
+
+The reference asks three questions about an object's integrity and answers them
+from the object's state: `isFrozen`, `isSealed`, `isExtensible`. Nothing in this
+language can change that state — there is no `freeze`, no `seal`, no
+`preventExtensions`, and no property write for them to prevent — so every answer
+here is a **constant**, and it is the answer an object has rather than a stub:
+
+| call | answer | because |
+| --- | --- | --- |
+| `Object.isFrozen(o)` | `false` | nothing here can freeze an object, so no object is frozen |
+| `Object.isSealed(o)` | `false` | the same, for sealing |
+| `Object.isExtensible(o)` | `true` | nothing prevents a field being added |
+
+**A program that branches on these is branching on nothing.** That is the fact
+worth writing down: the calls exist so reference code that reaches for them runs
+and reads the same way it does there, and the one behaviour a caller can still
+rely on is the one the table states. `tests/cases/1760-the-integrity-predicates-are-constants.tdm`
+pins all three, and pins the field it adds afterwards still arriving, so a later
+change cannot quietly make `isFrozen` answer `true` because a port looked
+happier with it.
+
+Two gaps this leaves, both deliberate rather than pending:
+
+- **A primitive.** The reference answers `true`, `true` and `false` for a
+  primitive, because a primitive has no integrity to change. Here the answer is
+  the constant, which is the same answer an object gets. A program that asks
+  these questions about a number is asking about something that cannot differ.
+- **The rest of the reference's `Object` statics.** `getPrototypeOf`,
+  `setPrototypeOf`, `defineProperty`, `defineProperties`, `create` and
+  `getOwnPropertySymbols` describe a prototype chain and a property-definition
+  surface this language does not have (there is no `Symbol`), so they are absent
+  rather than faked. `getOwnPropertyDescriptors` is present because it is pure
+  reflection over the keys `Object.keys` already answers.
+
 ## Already decided elsewhere
 
 These are divergences that already have a home, listed so this note is not read

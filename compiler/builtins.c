@@ -409,6 +409,16 @@ static const MethodInfo OBJECT_METHODS[] = {
     // them apart.
     {"getOwnPropertyNames", M_OBJ_GETOWNNAMES, FAM_HOST, ret_string_array, false},
     {"is", M_OBJ_IS, FAM_HOST, ret_boolean, false},
+    // The reference's integrity predicates answer constants here, because
+    // nothing in this language can change an object's integrity: no object is
+    // frozen or sealed, and every object is extensible. They are typed as the
+    // booleans they are, so a program that branches on one compiles and is
+    // branching on nothing -- the divergence note says so.
+    {"isFrozen", M_OBJ2_IS_FROZEN, FAM_HOST, ret_boolean, false},
+    {"isSealed", M_OBJ2_IS_SEALED, FAM_HOST, ret_boolean, false},
+    {"isExtensible", M_OBJ2_IS_EXTENSIBLE, FAM_HOST, ret_boolean, false},
+    // The plural of getOwnPropertyDescriptor, over the same own keys.
+    {"getOwnPropertyDescriptors", M_OBJ2_GET_OWN_DESCRIPTORS, FAM_HOST, ret_object, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
