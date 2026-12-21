@@ -618,6 +618,20 @@ Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int li
     return V_UNDEF;
 }
 
+// A class declares itself walkable with a member called `iterate`, which
+// answers something the runtime can walk. There is no Symbol here, so the name
+// is the whole protocol. Declaring is a lookup, not a call: the iterable
+// question is asked more than once per loop and a method with side effects must
+// not run twice.
+bool tandem_obj_declares_iterate(Value v) {
+    if (!is_inst(v)) return false;
+    return resolve(as_inst(v)->klass, "iterate")->method != V_UNDEF;
+}
+
+Value tandem_obj_iterate(Value v, int line, int col) {
+    return tandem_obj_call(v, "iterate", 0, NULL, line, col);
+}
+
 Value tandem_obj_call_cached(Value obj, const char *name, int argc, Value *argv,
                              int line, int col, Value *cache_cls, Value *cache_fn) {
     if (is_ptr(obj) && ((Obj *)to_ptr(obj))->tag == T_INST) {

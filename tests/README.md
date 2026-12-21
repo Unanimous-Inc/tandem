@@ -42,6 +42,7 @@ Blocks in use:
 | 1419-1429 | `tests/cases`, `Array.from`'s iterable arm and its refusals (claimed for case 1419, cases 1419-1423 used) |
 | 1500-1509 | `tests/cases`, `String#replace` with a function replacement: the match, its offset and the subject passed to the callback, and the string arm unchanged (claimed for case 1500, case 1500 used) |
 | 1600-1609 | `tests/cases`, the shadow stack emitted inline in generated code: a coroutine `yield` and an async `await` keep the frame chain they suspended inside (claimed for case 1600, case 1600 used) |
+| 1700-1709 | `tests/cases`, the user-class iteration protocol as the Captain ruled it (`iterate()` as a member, no keyword): a class that defines it is walked, the absence and non-iterator refusals, and the name staying ordinary (claimed for case 1700, cases 1700-1703 used) |
 | 1450-1479 | `tests/cases`, the AES-256-GCM audit: NIST CAVP known answers in 1450, a CAVP failure vector in 1452 and a key of the wrong length in 1453; then the `tui` surface — a diffed frame in 1454 and 1455, key records in 1456 and a refused attribute in 1457 (claimed for case 1450, cases 1450-1457 used) |
 | 1490-1499 | `tests/cases`, the OpenTUI rewrite: the flex layout engine's hand-computed rectangles, then the renderer and each widget (claimed for case 1490, cases 1490-1499 used) |
 | 1510-1599 | `tests/cases`, the OpenTUI rewrite, allocated by the Captain: the text area and every widget and interaction case that follows it (claimed for case 1510) |

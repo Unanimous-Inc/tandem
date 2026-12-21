@@ -315,7 +315,7 @@ const sign = x > 0 ? "pos" : "neg";
 while (cond) { … }
 do { … } while (cond);
 for (let i = 0; i < 10; i++) { … }
-for (const item of items) { … }      // arrays, strings and coroutines
+for (const item of items) { … }      // anything walkable, see below
 for (const key in object) { … }      // own keys; on an instance, fields too (inherited)
 switch (n) {                        // no implicit fallthrough rules: cases
   case 0: …; break;                 // fall into the next one until `break`
@@ -331,6 +331,29 @@ outer: for (const row of grid) {     // a loop may be labelled
 
 `break label` and `continue label` name the loop they leave or resume; a label
 that names no enclosing loop is a parse error.
+
+Something is walkable when it is an array, a string, a coroutine, a `Map`, a
+`Set`, an iterator, or an instance of a class that defines `iterate()`:
+
+```tandem
+class Countdown {
+  from: number;
+  constructor(n: number) { this.from = n; }
+  iterate(): any { return [this.from, this.from - 1]; }
+}
+
+const countdown = new Countdown(2);
+for (const n of countdown) { println(n); }   // 2, then 1
+```
+
+`iterate()` answers anything already walkable, and `for..of`, spread and
+`Array.from` all reach it through one answer, so they cannot disagree about what
+it means to be walkable. There is no `Symbol` in this language, so the member
+name is the whole protocol: a class written against the reference's
+`[Symbol.iterator]` renames its member to `iterate`, and nothing else changes.
+A class with no `iterate()` that is handed to a loop is refused with a message
+naming that member, and an `iterate()` that answers something unwalkable is
+refused saying so rather than looping zero times.
 
 ### Exceptions
 
