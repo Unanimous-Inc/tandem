@@ -1,0 +1,76 @@
+//! stdout: ^descriptors ok$
+// Object.getOwnPropertyDescriptors is the plural of getOwnPropertyDescriptor
+// over the object's own keys, and the two agree key for key -- that agreement is
+// what a ported program reads it for, so it is what this case asserts rather
+// than a hand-written descriptor list that could drift from the singular's.
+// Expected values are node's.
+
+// ---- a plain object: every own key, in insertion order ----
+const plain = { a: 1, b: "two" };
+assert(
+  JSON.stringify(Object.getOwnPropertyDescriptors(plain)) ===
+    '{"a":{"value":1,"writable":true,"enumerable":true,"configurable":true},' +
+      '"b":{"value":"two","writable":true,"enumerable":true,"configurable":true}}'
+);
+assert(Object.keys(Object.getOwnPropertyDescriptors(plain)).join(",") === "a,b");
+
+// ---- an array answers its indices and its length ----
+const arr = [10, 20];
+const arrDesc: any = Object.getOwnPropertyDescriptors(arr);
+assert(Object.keys(arrDesc).join(",") === "0,1,length");
+assert(JSON.stringify(arrDesc.length) ===
+  '{"value":2,"writable":true,"enumerable":false,"configurable":false}');
+assert(JSON.stringify(arrDesc[0]) ===
+  '{"value":10,"writable":true,"enumerable":true,"configurable":true}');
+
+// ---- a string answers its code points and its length ----
+const strDesc: any = Object.getOwnPropertyDescriptors("ab");
+assert(Object.keys(strDesc).join(",") === "0,1,length");
+// readable, not writable, not enumerable, for the same reason the singular
+// answers that
+assert(JSON.stringify(strDesc.length) ===
+  '{"value":2,"writable":false,"enumerable":false,"configurable":false}');
+// and an index is readable and not writable
+assert(JSON.stringify(strDesc[0]) ===
+  '{"value":"a","writable":false,"enumerable":true,"configurable":false}');
+
+// ---- an instance answers its fields ----
+class Point {
+  x: number = 5;
+  y: number = 6;
+}
+const pointDesc: any = Object.getOwnPropertyDescriptors(new Point());
+assert(Object.keys(pointDesc).join(",") === "x,y");
+assert(JSON.stringify(pointDesc.y) ===
+  '{"value":6,"writable":true,"enumerable":true,"configurable":true}');
+
+// ---- an empty object answers an empty object ----
+assert(JSON.stringify(Object.getOwnPropertyDescriptors({})) === "{}");
+
+// ---- the plural is the singular, key for key ----
+// The loop is the assertion: one descriptor written by hand could match while
+// the rest disagree, and a program that reads the plural and the singular for
+// the same key has to get the same answer.
+function agrees(target: any): number {
+  const many: any = Object.getOwnPropertyDescriptors(target);
+  const keys: string[] = Object.keys(many);
+  for (const k of keys) {
+    const one = Object.getOwnPropertyDescriptor(target, k);
+    assert(
+      JSON.stringify(many[k]) === JSON.stringify(one),
+      "the plural and the singular disagree for key " + k
+    );
+  }
+  // A key the value does not own is absent from the plural, where the singular
+  // answers undefined for it.
+  assert(Object.getOwnPropertyDescriptor(target, "absent-key") === undefined);
+  assert(Object.hasOwn(many, "absent-key") === false);
+  return keys.length;
+}
+
+assert(agrees({ a: 1, b: 2 }) === 2);
+assert(agrees([10, 20]) === 3); // two indices and length
+assert(agrees("ab") === 3);
+assert(agrees(new Point()) === 2);
+
+println("descriptors ok");

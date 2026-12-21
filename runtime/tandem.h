@@ -945,6 +945,12 @@ static inline bool method_is_host(int id) {
            (id >= M_CRYPTO2_MIN && id <= M_CRYPTO2_MAX) ||
            (id >= M_ZLIB2_MIN && id <= M_ZLIB2_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
+           (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
+           // The Object statics numbered one by one after the ranges were
+           // fixed. Named here because a blanket range over 285..299 would
+           // route a string method (search, 288) into the host router.
+           id == M_OBJ_GETOWNNAMES || id == M_OBJ_IS ||
+           id == M_OBJ_GROUPBY || id == M_OBJ_GETOWNDESCRIPTOR ||
            id == M_FS_SCAN_FILES_ASYNC ||
            id == M_FS_RMDIR_ASYNC ||
            (id >= M_MATH_ASIN && id <= M_MATH_EXT_LAST);

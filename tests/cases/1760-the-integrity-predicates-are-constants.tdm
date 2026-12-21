@@ -1,0 +1,53 @@
+//! stdout: ^object integrity ok$
+// The reference's three integrity predicates, on a language that cannot change
+// an object's integrity at all: `freeze`, `seal` and `preventExtensions` are
+// absent (there is no property write for them to prevent), so nothing here can
+// make an object frozen or sealed and nothing stops a field being added.
+//
+// The honest answers follow from that, and they are constants -- a program that
+// branches on them is branching on nothing:
+//
+//   isFrozen(obj)     -> false, because nothing can freeze an object
+//   isSealed(obj)     -> false, for the same reason
+//   isExtensible(obj) -> true, because nothing prevents extension
+//
+// The reference answers true/true/false for a primitive, since a primitive has
+// no integrity to change; here the answer is the constant, which is the answer
+// an object gets. docs/reference-divergences.md carries that difference, and
+// this case pins the constants so nobody "fixes" isFrozen to true because a
+// ported program looked happier.
+
+const plain = { a: 1 };
+class User {
+  name: string = "ada";
+}
+const user = new User();
+const arr = [1, 2];
+
+assert(Object.isFrozen(plain) === false, "a plain object was reported frozen");
+assert(Object.isFrozen(user) === false, "an instance was reported frozen");
+assert(Object.isFrozen(arr) === false, "an array was reported frozen");
+
+assert(Object.isSealed(plain) === false, "a plain object was reported sealed");
+assert(Object.isSealed(user) === false, "an instance was reported sealed");
+assert(Object.isSealed(arr) === false, "an array was reported sealed");
+
+assert(Object.isExtensible(plain) === true, "a plain object was reported not extensible");
+assert(Object.isExtensible(user) === true, "an instance was reported not extensible");
+assert(Object.isExtensible(arr) === true, "an array was reported not extensible");
+
+// The reason the three answers are what they are, asked as a question the
+// predicates only imply: a field added after the questions is simply there, and
+// it is an own key, so nothing prevented the extension the third one reports.
+plain.b = 2;
+assert(plain.b === 2, "a field added after the predicates did not arrive");
+assert(Object.keys(plain).join(",") === "a,b", "the added field is not an own key");
+assert(Object.hasOwn(plain, "b") === true, "the added field is not owned");
+
+// A second object is in the same state, so the answers are about the language
+// rather than about one object that happened to be created first.
+const other = { z: 1 };
+assert(Object.isFrozen(other) === false && Object.isSealed(other) === false);
+assert(Object.isExtensible(other) === true);
+
+println("object integrity ok");

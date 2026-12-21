@@ -430,6 +430,16 @@
     X(M_FS_TEMP_MIN, 2030) \
     X(M_FS_MKSTEMP, 2030) \
     X(M_FS_TEMP_MAX, 2030) \
+    /* host: object2 2040..2043 (the Object statics the reference has and this */ \
+    /* tree did not: three predicates about an integrity nothing here can */ \
+    /* change, and the plural read of the descriptor the singular already */ \
+    /* answers). */ \
+    X(M_OBJ2_MIN, 2040) \
+    X(M_OBJ2_IS_FROZEN, 2040) \
+    X(M_OBJ2_IS_SEALED, 2041) \
+    X(M_OBJ2_IS_EXTENSIBLE, 2042) \
+    X(M_OBJ2_GET_OWN_DESCRIPTORS, 2043) \
+    X(M_OBJ2_MAX, 2043) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
@@ -885,5 +895,7 @@ _Static_assert(M_ZLIB2_MIN == M_ZLIB2_DEFLATE_SYNC && M_ZLIB2_MAX == M_ZLIB2_CRC
                "m_zlib2 must stay 2020..2027");
 _Static_assert(M_FS_TEMP_MIN == M_FS_MKSTEMP && M_FS_TEMP_MAX == M_FS_MKSTEMP,
                "m_fs_temp is the one id the anonymous-file pair shares");
+_Static_assert(M_OBJ2_MIN == M_OBJ2_IS_FROZEN && M_OBJ2_MAX == M_OBJ2_GET_OWN_DESCRIPTORS,
+               "m_obj2 must stay 2040..2043");
 
 #endif

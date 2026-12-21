@@ -1054,7 +1054,15 @@ collections share is in [`docs/collections.md`](docs/collections.md)).
 
 ```tandem
 Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
-                              // assign, fromEntries
+                              // assign, fromEntries, is, getOwnPropertyNames
+Object.getOwnPropertyDescriptor({ a: 1 }, "a")  // {value, writable,
+                              // enumerable, configurable}; undefined for a key
+                              // it does not own, and the plural form
+                              // getOwnPropertyDescriptors answers them all
+Object.isFrozen(o)            // false, and isSealed(o) is false too: nothing
+Object.isExtensible(o)        // here can freeze or seal an object. true: nothing
+                              // prevents adding a field either. The three are
+                              // constants -- see docs/reference-divergences.md
 Array.isArray([1])            // true; Array.from copies an array, walks a
                              // string, Set, Map or generator, or reads
                              // {length, ...}
