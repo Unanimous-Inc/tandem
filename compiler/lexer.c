@@ -31,10 +31,17 @@ static bool is_space(int c) {
            c == '\f';
 }
 
+// The first byte decides which spellings a run of identifier bytes could be:
+// `while` cannot be `for` however the rest of the bytes compare. Asking that
+// before the length matters because this is the question the front end asks
+// most often -- once per identifier and once per operator -- and a strlen and a
+// memcmp against every entry cost more than the scan that produced the bytes.
 static bool is_keyword(const char *s, size_t len) {
+    char first = s[0];
     for (int i = 0; KEYWORDS[i]; i++) {
-        if (strlen(KEYWORDS[i]) == len && memcmp(KEYWORDS[i], s, len) == 0)
-            return true;
+        const char *k = KEYWORDS[i];
+        if (k[0] != first) continue;
+        if (strlen(k) == len && memcmp(k, s, len) == 0) return true;
     }
     return false;
 }
@@ -492,6 +499,10 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
         // Operators first: "..." starts with '.', which is also punctuation.
         bool matched = false;
         for (int i = 0; OPERATORS[i]; i++) {
+            // Same rule as the keywords: an operator that does not start with
+            // this byte cannot match, and checking that is one load instead of a
+            // strlen and a memcmp. Still longest-first, so "===" wins over "==".
+            if (OPERATORS[i][0] != c) continue;
             size_t oplen = strlen(OPERATORS[i]);
             if (lx->pos + oplen <= lx->len &&
                 memcmp(lx->src + lx->pos, OPERATORS[i], oplen) == 0) {
