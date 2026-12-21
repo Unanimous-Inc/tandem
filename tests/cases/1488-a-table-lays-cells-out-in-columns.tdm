@@ -1,0 +1,63 @@
+//! stdout: ^the table lays cells out in columns$
+
+// A table is its content: columns are as wide as their widest cell, each cell
+// has one space either side, and columns are separated by a rule. The frame
+// below is that arithmetic written out, header, rule, then rows.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as table from "../../lib/opentui/table.tdm";
+
+const ESC = "\x1b";
+
+// ---- two columns, a header, and the rule under it ----
+{
+  const screen = ui.createRenderer(8, 4);
+  const grid = new table.TableRenderable({ columns: ["a", "bb"], rows: [["1", "2"], ["3", "4"]] });
+  screen.root.add(grid);
+  // Column widths are 1 and 2, so a row of two is 3 + 1 + 4 = 8 cells.
+  assert(grid.width() === 8, "width " + grid.width());
+  assert(grid.height() === 4, "height " + grid.height());
+  const frame = screen.render();
+  assert(
+    frame ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + ESC + "[0;1;38;5;15m" + " a │ bb " +
+      ESC + "[2;1H" + ESC + "[0;2m" + "───┼────" +
+      ESC + "[3;1H" + ESC + "[0m" + " 1 │ 2  " +
+      ESC + "[4;1H" + " 3 │ 4  " +
+      ESC + "[0m",
+    "table frame: " + frame
+  );
+}
+
+// ---- a wider cell widens its column, and a short row is padded ----
+{
+  const grid = new table.TableRenderable({ columns: ["id", "name"], rows: [["1", "ada"], ["22"]] });
+  // Two cells of content and two of padding for the first column, four and two
+  // for the second, and the rule between them.
+  assert(grid.columnWidth(0) === 2, "first column " + grid.columnWidth(0));
+  assert(grid.columnWidth(1) === 4, "second column " + grid.columnWidth(1));
+  assert(grid.width() === 4 + 1 + 6, "width " + grid.width());
+  assert(grid.line(["22"], -1, "") === " 22 │      ", "short row padded: " + grid.line(["22"], -1, ""));
+  assert(grid.ruleLine() === "────┼──────", "rule " + grid.ruleLine());
+}
+
+// ---- a table taller than its box is cut at the box ----
+{
+  const screen = ui.createRenderer(8, 2);
+  const grid = new table.TableRenderable({ columns: ["a", "b"], rows: [["1", "2"], ["3", "4"]], width: 8, height: 2 });
+  screen.root.add(grid);
+  // Two rows of box: the header and the rule. The table is seven cells wide in
+  // an eight-cell screen, so each row ends with the blank the terminal has not
+  // been sent yet.
+  assert(
+    screen.render() ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + ESC + "[0;1;38;5;15m" + " a │ b " + ESC + "[0m" + " " +
+      ESC + "[2;1H" + ESC + "[0;2m" + "───┼───" + ESC + "[0m" + " " +
+      ESC + "[0m",
+    "clipped table"
+  );
+}
+
+println("the table lays cells out in columns");

@@ -256,7 +256,9 @@ export interface Options {
   // The widget layers read their own fields out of the same bag, the way
   // OpenTUI's renderable options carry a widget's own settings beside its
   // layout's.
-  value?: string;
+  // An input's value is text and a progress bar's is a number: one name, the
+  // widget resolves it.
+  value?: string | number;
   placeholder?: string;
   placeholderFg?: number;
   items?: string[];
@@ -266,6 +268,22 @@ export interface Options {
   scrollbar?: boolean;
   scrollbarFg?: number;
   scrollbarBg?: number;
+  max?: number;
+  barFg?: number;
+  barBg?: number;
+  trackFg?: number;
+  trackBg?: number;
+  full?: string;
+  empty?: string;
+  frames?: string[];
+  frame?: number;
+  label?: string;
+  labelFg?: number;
+  columns?: string[];
+  headerFg?: number;
+  headerAttrs?: string;
+  rows?: string[][];
+  tabs?: string[];
   flexDirection?: string;
   flexWrap?: string;
   justifyContent?: string;

@@ -1,0 +1,50 @@
+//! stdout: ^the progress bar fills whole cells$
+
+// A progress bar is arithmetic drawn as cells: the filled part is the fraction
+// rounded to whole cells, so the bar never reads full before the value does.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as progress from "../../lib/opentui/progress.tdm";
+
+const ESC = "\x1b";
+
+// ---- a ten-cell bar at forty percent is four cells ----
+{
+  const screen = ui.createRenderer(10, 1);
+  const bar = new progress.ProgressRenderable({ value: 40, max: 100 });
+  screen.root.add(bar);
+  assert(
+    screen.render() ===
+      ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;38;5;2m" + "████" + ESC + "[0;38;5;8m" + "░░░░░░" + ESC + "[0m",
+    "forty percent"
+  );
+}
+
+// ---- the ends of the range, and the rounding in between ----
+{
+  const bar = new progress.ProgressRenderable({ value: 0, max: 100, width: 10 });
+  assert(bar.filled(10) === 0, "zero fills nothing");
+  bar.setValue(30);
+  assert(bar.filled(10) === 3, "thirty percent of ten");
+  bar.setValue(35);
+  assert(bar.filled(10) === 4, "three and a half cells round up");
+  bar.setValue(100);
+  assert(bar.filled(10) === 10, "a hundred percent fills the bar");
+  bar.setValue(140);
+  assert(bar.filled(10) === 10, "past the maximum is the maximum");
+  bar.setValue(-20);
+  assert(bar.filled(10) === 0, "below zero fills nothing");
+  // A maximum of zero has no fraction to draw, and must not divide by it.
+  bar.max = 0;
+  assert(bar.filled(10) === 0, "no maximum is no bar");
+}
+
+// ---- the text forms are the caller's, and an ascii bar is one option ----
+{
+  const screen = ui.createRenderer(4, 1);
+  const bar = new progress.ProgressRenderable({ value: 50, max: 100, width: 4, full: "#", empty: "-" });
+  screen.root.add(bar);
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;38;5;2m##" + ESC + "[0;38;5;8m--" + ESC + "[0m", "ascii bar");
+}
+
+println("the progress bar fills whole cells");

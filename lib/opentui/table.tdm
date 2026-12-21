@@ -1,0 +1,116 @@
+// A table: a header row, a rule, and rows of cells in columns.
+//
+// Column widths are the widest cell in the column, so a table is as wide as its
+// content and never guesses. Each cell is its text with one space either side,
+// and columns are separated by a vertical rule, so a row of two columns is
+// ` a │ bb `.
+
+import * as flex from "./layout.tdm";
+import * as ui from "./renderer.tdm";
+
+export class TableRenderable extends ui.Renderable {
+  columns: string[] = [];
+  rows: string[][] = [];
+  headerFg: number = 15;
+  headerAttrs: string = "b";
+  rule: string = "─";
+  vertical: string = "│";
+  crossing: string = "┼";
+
+  constructor(options: ui.Options = {}) {
+    super(options);
+    this.columns = options.columns === undefined ? [] : options.columns;
+    this.rows = options.rows === undefined ? [] : options.rows;
+    this.headerFg = options.headerFg === undefined ? 15 : options.headerFg;
+    const self = this;
+    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      return { width: self.width(), height: self.height() };
+    };
+  }
+
+  setData(columns: string[], rows: string[][]): void {
+    this.columns = columns;
+    this.rows = rows;
+  }
+
+  columnCount(): number {
+    let count = this.columns.length;
+    for (const row of this.rows) {
+      if (row.length > count) count = row.length;
+    }
+    return count;
+  }
+
+  columnWidth(index: number): number {
+    let widest = 0;
+    if (index < this.columns.length && this.columns[index].length > widest) widest = this.columns[index].length;
+    for (const row of this.rows) {
+      if (index < row.length && row[index].length > widest) widest = row[index].length;
+    }
+    return widest;
+  }
+
+  // Every row is padded to the same number of cells: cells are one space wider
+  // than the column either side, and the rules are one cell each.
+  width(): number {
+    const count = this.columnCount();
+    if (count === 0) return 0;
+    let total = count - 1;
+    for (let i = 0; i < count; i++) total += this.columnWidth(i) + 2;
+    return total;
+  }
+
+  height(): number {
+    if (this.rows.length === 0) return 0;
+    return this.rows.length + 2;
+  }
+
+  cell(text: string, width: number): string {
+    let out = " " + text;
+    while (out.length < width + 1) out += " ";
+    return out + " ";
+  }
+
+  line(row: string[], fg: number, attrs: string): string {
+    const count = this.columnCount();
+    let out = "";
+    for (let i = 0; i < count; i++) {
+      const text = i < row.length ? row[i] : "";
+      out += this.cell(text, this.columnWidth(i));
+      if (i < count - 1) out += this.vertical;
+    }
+    return out;
+  }
+
+  ruleLine(): string {
+    const count = this.columnCount();
+    let out = "";
+    for (let i = 0; i < count; i++) {
+      out += this.rule.repeat(this.columnWidth(i) + 2);
+      if (i < count - 1) out += this.crossing;
+    }
+    return out;
+  }
+
+  paint(canvas: ui.Canvas): void {
+    if (!this.visible) return;
+    const x = this.layout.cx;
+    const y = this.layout.cy;
+    const width = this.layout.cw;
+    const height = this.layout.ch;
+    if (width <= 0 || height <= 0) return;
+    let row = 0;
+    if (this.columns.length > 0) {
+      canvas.text(x, y, this.line(this.columns, this.headerFg, this.headerAttrs).slice(0, width), this.headerFg, this.bg, this.headerAttrs);
+      row = 1;
+    }
+    if (row < height) {
+      canvas.text(x, y + row, this.ruleLine().slice(0, width), this.fg, this.bg, "d");
+      row++;
+    }
+    for (let i = 0; i < this.rows.length && row < height; i++) {
+      canvas.text(x, y + row, this.line(this.rows[i], this.fg, "").slice(0, width), this.fg, this.bg, "");
+      row++;
+    }
+  }
+}
