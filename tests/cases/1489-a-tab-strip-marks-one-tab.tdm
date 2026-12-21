@@ -1,0 +1,65 @@
+//! stdout: ^the tab strip marks one tab$
+
+// A tab strip is one line of names with the selected one marked in bold and
+// underline, and a rule between tabs. Left and right walk the strip, home and
+// end take the ends, and return answers the tab that is showing.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as tabs from "../../lib/opentui/tabs.tdm";
+
+const ESC = "\x1b";
+
+fn press(name: string, sequence: string): any {
+  return { name: name, sequence: sequence, raw: sequence, ctrl: false, shift: false, meta: false, eventType: "press" };
+}
+
+// ---- the first tab is marked, the second is not ----
+{
+  const screen = ui.createRenderer(11, 1);
+  const strip = new tabs.TabSelectRenderable({ tabs: ["one", "two"] });
+  screen.root.add(strip);
+  assert(
+    screen.render() ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + ESC + "[0;1;4m" + " one " + ESC + "[0;2m" + "│" + ESC + "[0m" + " two " +
+      ESC + "[0m",
+    "first tab marked"
+  );
+
+  // One tab right: the mark moves and the rule between them does not.
+  assert(strip.handleKey(press("right", "")) === true, "right is handled");
+  assert(strip.selected === 1, "selected " + strip.selected);
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + " one " + ESC + "[1;7H" + ESC + "[0;1;4m" + " two " + ESC + "[0m",
+    "second tab marked"
+  );
+}
+
+// ---- the ends, and the key that answers ----
+{
+  const strip = new tabs.TabSelectRenderable({ tabs: ["a", "b", "c"] });
+  assert(strip.handleKey(press("end", "")) === true && strip.selected === 2, "end");
+  assert(strip.selected === 2, "end selects the last");
+  assert(strip.handleKey(press("left", "")) === true && strip.selected === 1, "left");
+  assert(strip.handleKey(press("home", "")) === true && strip.selected === 0, "home");
+  assert(strip.handleKey(press("tab", "\t")) === false, "tab belongs to the focus ring");
+
+  let picked = "";
+  strip.onSelect = fn (index: number, tab: string): void {
+    picked = tab;
+  };
+  assert(strip.handleKey(press("return", "\r")) === true, "return is the strip's");
+  assert(picked === "a", "onSelect saw " + picked);
+}
+
+// ---- the width is the labels and their rules, and an empty strip has none ----
+{
+  const strip = new tabs.TabSelectRenderable({ tabs: ["one", "two"] });
+  assert(strip.width() === 11, "width " + strip.width());
+  const empty = new tabs.TabSelectRenderable({ tabs: [] });
+  assert(empty.width() === 0, "empty width " + empty.width());
+  assert(empty.handleKey(press("left", "")) === true, "left on an empty strip is the strip's");
+  assert(empty.selected === 0, "empty strip stays at zero");
+}
+
+println("the tab strip marks one tab");

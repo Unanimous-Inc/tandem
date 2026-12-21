@@ -1,0 +1,64 @@
+// A progress bar: a value between zero and its maximum, drawn as cells.
+//
+// The bar is the only widget whose drawing is pure arithmetic on a number, so
+// what a person sees is a fraction rounded to whole cells — never a bar that
+// says "done" before the value does.
+
+import * as flex from "./layout.tdm";
+import * as ui from "./renderer.tdm";
+
+export class ProgressRenderable extends ui.Renderable {
+  value: number = 0;
+  max: number = 100;
+  barFg: number = 2;
+  barBg: number = -1;
+  trackFg: number = 8;
+  trackBg: number = -1;
+  full: string = "█";
+  empty: string = "░";
+
+  constructor(options: ui.Options = {}) {
+    super(options);
+    const given = options.value;
+    this.value = kind given === "number" ? given as number : 0;
+    this.max = options.max === undefined ? 100 : options.max;
+    this.barFg = options.barFg === undefined ? 2 : options.barFg;
+    this.barBg = options.barBg === undefined ? this.bg : options.barBg;
+    this.trackFg = options.trackFg === undefined ? 8 : options.trackFg;
+    this.trackBg = options.trackBg === undefined ? this.bg : options.trackBg;
+    this.full = options.full === undefined ? "█" : options.full;
+    this.empty = options.empty === undefined ? "░" : options.empty;
+    const self = this;
+    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      return { width: 10, height: 1 };
+    };
+  }
+
+  setValue(value: number): void {
+    this.value = value;
+  }
+
+  // The fraction of the bar that is filled, clamped and rounded to cells so the
+  // last cell is only filled when the value has reached it.
+  filled(width: number): number {
+    if (this.max <= 0) return 0;
+    let fraction = this.value / this.max;
+    if (fraction < 0) fraction = 0;
+    if (fraction > 1) fraction = 1;
+    const cells = Math.round(fraction * width);
+    if (cells < 0) return 0;
+    if (cells > width) return width;
+    return cells;
+  }
+
+  paint(canvas: ui.Canvas): void {
+    if (!this.visible) return;
+    const x = this.layout.cx;
+    const y = this.layout.cy;
+    const width = this.layout.cw;
+    if (width <= 0) return;
+    const done = this.filled(width);
+    if (done > 0) canvas.text(x, y, this.full.repeat(done), this.barFg, this.barBg, "");
+    if (done < width) canvas.text(x + done, y, this.empty.repeat(width - done), this.trackFg, this.trackBg, "");
+  }
+}

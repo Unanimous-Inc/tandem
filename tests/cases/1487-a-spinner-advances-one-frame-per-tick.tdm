@@ -1,0 +1,41 @@
+//! stdout: ^the spinner advances one frame per tick$
+
+// A spinner draws one frame of its cycle and nothing else: time belongs to the
+// caller's loop, so a tick is a frame and a frame is a re-render that carries
+// only the cell that changed.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as spinner from "../../lib/opentui/spinner.tdm";
+
+const ESC = "\x1b";
+
+// ---- the first frame of the default cycle, with a label ----
+{
+  const screen = ui.createRenderer(6, 1);
+  const spin = new spinner.SpinnerRenderable({ label: "load" });
+  screen.root.add(spin);
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H" + "⠋ load" + ESC + "[0m", "first frame");
+
+  // One tick is one frame of the cycle, and the frame carries that one cell.
+  spin.tick();
+  assert(screen.render() === ESC + "[?25l" + ESC + "[1;1H" + "⠙" + ESC + "[0m", "second frame");
+}
+
+// ---- the cycle is the caller's, and it wraps ----
+{
+  const spin = new spinner.SpinnerRenderable({ frames: ["a", "b"] });
+  assert(spin.glyph() === "a", "first glyph");
+  spin.tick();
+  assert(spin.glyph() === "b", "second glyph");
+  spin.tick();
+  assert(spin.glyph() === "a", "the cycle wraps");
+  spin.frame = 4;
+  assert(spin.glyph() === "a", "a frame past the end wraps too");
+  // An empty cycle still draws something, and ticking it changes nothing.
+  spin.frames = [];
+  assert(spin.glyph() === " ", "an empty cycle draws a blank");
+  spin.tick();
+  assert(spin.frame === 4, "ticking an empty cycle does nothing");
+}
+
+println("the spinner advances one frame per tick");

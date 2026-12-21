@@ -23,7 +23,8 @@ export class InputRenderable extends ui.Renderable {
 
   constructor(options: ui.Options = {}) {
     super(options);
-    this.value = options.value === undefined ? "" : options.value;
+    const given = options.value;
+    this.value = kind given === "string" ? given as string : "";
     this.placeholder = options.placeholder === undefined ? "" : options.placeholder;
     this.cursor = this.value.length;
     this.textFg = this.fg;

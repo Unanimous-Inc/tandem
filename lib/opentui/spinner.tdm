@@ -1,0 +1,47 @@
+// A spinner: one frame of a cycle, plus a label.
+//
+// Time is the caller's: `tick()` advances the cycle and a program that owns a
+// loop decides how often to call it. Nothing here sleeps, so a spinner is
+// testable as the frames it draws.
+
+import * as flex from "./layout.tdm";
+import * as ui from "./renderer.tdm";
+
+export class SpinnerRenderable extends ui.Renderable {
+  frames: string[] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+  frame: number = 0;
+  label: string = "";
+  labelFg: number = -1;
+
+  constructor(options: ui.Options = {}) {
+    super(options);
+    if (options.frames !== undefined && options.frames.length > 0) this.frames = options.frames;
+    this.frame = options.frame === undefined ? 0 : options.frame;
+    this.label = options.label === undefined ? "" : options.label;
+    this.labelFg = options.labelFg === undefined ? this.fg : options.labelFg;
+    const self = this;
+    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      return { width: self.glyph().length + 1 + self.label.length, height: 1 };
+    };
+  }
+
+  glyph(): string {
+    if (this.frames.length === 0) return " ";
+    let at = this.frame % this.frames.length;
+    if (at < 0) at = at + this.frames.length;
+    return this.frames[at];
+  }
+
+  tick(): void {
+    if (this.frames.length === 0) return;
+    this.frame = (this.frame + 1) % this.frames.length;
+  }
+
+  paint(canvas: ui.Canvas): void {
+    if (!this.visible) return;
+    const x = this.layout.cx;
+    const y = this.layout.cy;
+    canvas.text(x, y, this.glyph(), this.fg, this.bg, "");
+    if (this.label.length > 0) canvas.text(x + 2, y, this.label, this.labelFg, this.bg, "");
+  }
+}
