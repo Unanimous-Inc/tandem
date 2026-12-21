@@ -150,11 +150,20 @@ differ in exactly that parenthesis.
 
 ## Instance forms
 
-`obj.hasOwnProperty(k)`, `obj.isPrototypeOf(k)`, `obj.propertyIsEnumerable(k)`.
+`obj.isPrototypeOf(k)`.
 
-`Object.hasOwn` exists and answers the same question for this runtime's values.
-The instance forms need a method table on object and instance values that does
-not exist today; they are a decision about that table, not a door.
+`obj.hasOwnProperty(k)` and `obj.propertyIsEnumerable(k)` exist and answer as
+the reference does for an object, an array and a class instance: an own field is
+own, a class's method is not, and an array's `length` is owned and not
+enumerable (`tests/cases/1392-instance-forms-answer-own-fields.tdm`). They are
+looked up only where a member read or a call has already missed, so no value
+carries a method table and nothing weighs more until one of the two names is
+asked for.
+
+`isPrototypeOf` is absent, and it is a decision rather than a gap: its receiver
+is a prototype object, this language has no such value -- `Parent.prototype` is
+not a name that can be written -- so every pair would answer `false` where the
+reference can answer `true`.
 
 ## A regexp match result as JSON
 

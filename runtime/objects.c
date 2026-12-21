@@ -356,6 +356,74 @@ static Value mbound_new(Value recv, Value fn) {
     return ptr_value(b);
 }
 
+// ---- the own-property methods every value answers ------------------------
+//
+// `hasOwnProperty` and `propertyIsEnumerable` ask about a value's own fields,
+// which is a question this runtime can answer without a prototype chain: there
+// is no inherited field to confuse with an own one, and a class's methods are
+// not own fields of its instances. They are looked up only after a member read
+// or a call has already missed, so an object carries no extra field and pays
+// nothing until a program asks for one of these names.
+//
+// `isPrototypeOf` is deliberately absent and is not a gap: it needs a prototype
+// object to name as its receiver (`Parent.prototype.isPrototypeOf(x)`), this
+// language has no such value, and answering `false` for every pair would be a
+// wrong value rather than a missing name.
+
+static Value own_bound(Value recv, void *code) {
+    return mbound_new(recv, tandem_closure_new(code, 1, FN_BUILTIN, 0, 1, 1));
+}
+
+// A string key against an object map or an instance's declared fields, and an
+// index or `length` against an array or a string.
+static bool own_holds(Value v, Value key) {
+    const char *k = as_str(tandem_str_from_value(key))->data;
+    if (is_objmap(v)) return tandem_objmap_has(v, k);
+    if (is_inst(v)) return resolve(as_inst(v)->klass, k)->field >= 0;
+    if (is_arr(v) || is_str(v)) {
+        if (strcmp(k, "length") == 0) return true;
+        if (*k == '\0') return false;
+        char *end = NULL;
+        double d = strtod(k, &end);
+        if (!end || *end != '\0' || d < 0 || d != (double)(long)d) return false;
+        double len = is_arr(v) ? (double)as_arr(v)->len : tandem_str_cp_length(v);
+        return d < len;
+    }
+    return false;
+}
+
+// Every field of an object map or an instance is enumerable; an array's and a
+// string's `length` is not, which is the one false answer the runtime already
+// gives -- the same one Object.getOwnPropertyDescriptor reports for it.
+static bool own_is_enumerable(Value v, Value key) {
+    const char *k = as_str(tandem_str_from_value(key))->data;
+    if ((is_arr(v) || is_str(v)) && strcmp(k, "length") == 0) return false;
+    return own_holds(v, key);
+}
+
+static Value own_has_own_property(Value self, int argc, Value a0, Value a1,
+                                  Value a2, Value a3, Value a4, Value a5) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return own_holds(self, a0) ? V_TRUE : V_FALSE;
+}
+
+static Value own_property_is_enumerable(Value self, int argc, Value a0, Value a1,
+                                        Value a2, Value a3, Value a4, Value a5) {
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    if (!own_holds(self, a0)) return V_FALSE;
+    return own_is_enumerable(self, a0) ? V_TRUE : V_FALSE;
+}
+
+// The method one of those names asks for, bound to `recv`, or V_UNDEF when the
+// name is not one of them. Callers ask this only after their own lookup missed.
+Value tandem_own_method(Value recv, const char *name) {
+    if (strcmp(name, "hasOwnProperty") == 0)
+        return own_bound(recv, (void *)own_has_own_property);
+    if (strcmp(name, "propertyIsEnumerable") == 0)
+        return own_bound(recv, (void *)own_property_is_enumerable);
+    return V_UNDEF;
+}
+
 // The closure a method was defined as. A method's `self` is its receiver (the
 // instance, or the class for statics), so the captured cells cannot be read
 // from it; they live in the method closure stored in the class's table. This
@@ -389,6 +457,8 @@ Value tandem_obj_get(Value obj, const char *name, int line, int col) {
         }
         if (r->field >= 0) return inst->fields[r->field];
         if (r->method != V_UNDEF) return mbound_new(obj, r->method);
+        Value own = tandem_own_method(obj, name);
+        if (own != V_UNDEF) return own;
         fail_member("property", name, obj, line, col);
         return V_UNDEF;
     }
@@ -415,7 +485,7 @@ Value tandem_obj_get_optional(Value obj, const char *name, int line, int col) {
         }
         if (r->field >= 0) return inst->fields[r->field];
         if (r->method != V_UNDEF) return mbound_new(obj, r->method);
-        return V_UNDEF;
+        return tandem_own_method(obj, name);
     }
     if (is_class(obj)) {
         const ResEntry *r = resolve(obj, name);
@@ -479,6 +549,8 @@ Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int li
         if (r->method != V_UNDEF)
             return tandem_invoke(obj, r->method, argc, argv, line, col);
         if (r->field >= 0) return tandem_call(inst->fields[r->field], argc, argv, line, col);
+        Value own = tandem_own_method(obj, name);
+        if (own != V_UNDEF) return tandem_call(own, argc, argv, line, col);
         fail_member("method", name, obj, line, col);
         return V_UNDEF;
     }
@@ -493,9 +565,15 @@ Value tandem_obj_call(Value obj, const char *name, int argc, Value *argv, int li
         return V_UNDEF;
     }
     if (is_objmap(obj)) {
+        if (!tandem_objmap_has(obj, name)) {
+            Value own = tandem_own_method(obj, name);
+            if (own != V_UNDEF) return tandem_call(own, argc, argv, line, col);
+        }
         Value fn = tandem_objmap_get(obj, name, line, col);
         return tandem_call(fn, argc, argv, line, col);
     }
+    Value own = tandem_own_method(obj, name);
+    if (own != V_UNDEF) return tandem_call(own, argc, argv, line, col);
     int id = tandem_method_id(obj, name);
     if (id) return tandem_method_call((uint32_t)id, obj, argc, argv, line, col);
     char buf[256];

@@ -428,6 +428,12 @@ Value tandem_objmap_new(void);
 void tandem_objmap_set(Value obj, const char *key, Value v);
 Value tandem_objmap_get(Value obj, const char *key, int line, int col);
 bool tandem_objmap_has(Value obj, const char *key);
+
+// The bound method `hasOwnProperty` or `propertyIsEnumerable` asks for, or
+// V_UNDEF when the name is not one of them. Ask it only after a member read or
+// a call has already missed: these are the reference's instance forms, which
+// every object and instance answers without owning a method table.
+Value tandem_own_method(Value recv, const char *name);
 bool tandem_objmap_delete(Value obj, const char *key);
 uint32_t tandem_objmap_order(ObjMap *o, uint32_t *order);
 void tandem_objmap_spread(Value target, Value source, int line, int col);

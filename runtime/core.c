@@ -3260,7 +3260,13 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
         fail_here(buf, line, col);
     }
     if (is_inst(obj) || is_class(obj)) return tandem_obj_get(obj, name, line, col);
-    if (is_objmap(obj)) return tandem_objmap_get(obj, name, line, col);
+    if (is_objmap(obj)) {
+        if (!tandem_objmap_has(obj, name)) {
+            Value own = tandem_own_method(obj, name);
+            if (own != V_UNDEF) return own;
+        }
+        return tandem_objmap_get(obj, name, line, col);
+    }
     if (obj == HOST_TERMINAL) return tandem_terminal_prop(name, line, col);
     if (obj == HOST_FS) return tandem_fs_prop(name);
     if (obj == HOST_OS) return tandem_os_prop(name);
@@ -3337,6 +3343,8 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
                 return r->unicode_sets ? V_TRUE : V_FALSE;
         }
     }
+    Value own = tandem_own_method(obj, name);
+    if (own != V_UNDEF) return own;
     int id = tandem_method_id(obj, name);
     if (id) return tandem_bound_new(obj, (uint32_t)id);
     if (obj == HOST_ENV) {
