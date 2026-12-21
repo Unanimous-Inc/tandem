@@ -694,6 +694,11 @@ static const MethodInfo URL_METHODS[] = {
     {"encodeComponent", M_URL_ENCODE_COMPONENT, FAM_HOST, ret_string, false},
     {"decodeComponent", M_URL_DECODE_COMPONENT, FAM_HOST, ret_string, false},
     {"searchParams", M_URL_SEARCH_PARAMS, FAM_HOST, ret_object, false},
+    // The reference's file-URL pair. `pathToFileURL` answers the parsed URL this
+    // runtime answers for every URL -- there is no URL class here -- and
+    // `fileURLToPath` takes that object or the href it carries.
+    {"pathToFileURL", M_URL2_PATH_TO_FILE_URL, FAM_HOST, ret_object, false},
+    {"fileURLToPath", M_URL2_FILE_URL_TO_PATH, FAM_HOST, ret_string, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

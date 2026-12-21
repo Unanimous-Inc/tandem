@@ -440,6 +440,12 @@
     X(M_OBJ2_IS_EXTENSIBLE, 2042) \
     X(M_OBJ2_GET_OWN_DESCRIPTORS, 2043) \
     X(M_OBJ2_MAX, 2043) \
+    /* host: url2 2050..2051 (the reference's file-URL pair: a path answered as */ \
+    /* a file URL, and a file URL answered as a path). */ \
+    X(M_URL2_MIN, 2050) \
+    X(M_URL2_PATH_TO_FILE_URL, 2050) \
+    X(M_URL2_FILE_URL_TO_PATH, 2051) \
+    X(M_URL2_MAX, 2051) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
@@ -897,5 +903,7 @@ _Static_assert(M_FS_TEMP_MIN == M_FS_MKSTEMP && M_FS_TEMP_MAX == M_FS_MKSTEMP,
                "m_fs_temp is the one id the anonymous-file pair shares");
 _Static_assert(M_OBJ2_MIN == M_OBJ2_IS_FROZEN && M_OBJ2_MAX == M_OBJ2_GET_OWN_DESCRIPTORS,
                "m_obj2 must stay 2040..2043");
+_Static_assert(M_URL2_MIN == M_URL2_PATH_TO_FILE_URL && M_URL2_MAX == M_URL2_FILE_URL_TO_PATH,
+               "m_url2 must stay 2050..2051");
 
 #endif

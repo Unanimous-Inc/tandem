@@ -427,3 +427,31 @@ char *tandem_uri_decode(const char *s, bool component, size_t *len) {
     *len = at;
     return out;
 }
+
+// The path portion of a file URL. A filesystem path and a URL path are not the
+// same string: '%', '?' and '#' in a file name would change what the URL means,
+// and a space or a non-ASCII byte is not legal there unescaped. What stays
+// literal is the unreserved set, the sub-delimiters, ':' and '@' (which a POSIX
+// file name may contain) and the '/' separator; every other byte becomes a
+// UTF-8 percent escape in upper case, which is what the reference produces.
+char *tandem_file_path_escape(const char *path) {
+    size_t n = strlen(path);
+    char *out = (char *)malloc(n * 3 + 1);
+    if (!out) abort();
+    static const char hex[] = "0123456789ABCDEF";
+    size_t at = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)path[i];
+        bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                    (c >= '0' && c <= '9') || (c != 0 && strchr("-._~!$&'()*+,;=:@/", c) != NULL);
+        if (keep) {
+            out[at++] = (char)c;
+        } else {
+            out[at++] = '%';
+            out[at++] = hex[c >> 4];
+            out[at++] = hex[c & 0x0f];
+        }
+    }
+    out[at] = '\0';
+    return out;
+}

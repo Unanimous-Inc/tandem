@@ -3194,7 +3194,9 @@ static const MethodName url_methods[] = {
     {"encode", M_URL_ENCODE}, {"decode", M_URL_DECODE},
     {"encodeComponent", M_URL_ENCODE_COMPONENT},
     {"decodeComponent", M_URL_DECODE_COMPONENT},
-    {"searchParams", M_URL_SEARCH_PARAMS}, {NULL, 0},
+    {"searchParams", M_URL_SEARCH_PARAMS},
+    {"pathToFileURL", M_URL2_PATH_TO_FILE_URL},
+    {"fileURLToPath", M_URL2_FILE_URL_TO_PATH}, {NULL, 0},
 };
 
 // The members a function value carries. They are looked up by the tag of the

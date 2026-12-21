@@ -282,6 +282,33 @@ Two gaps this leaves, both deliberate rather than pending:
   rather than faked. `getOwnPropertyDescriptors` is present because it is pure
   reflection over the keys `Object.keys` already answers.
 
+## A file URL is this runtime's parsed URL object, not a URL class
+
+`url.pathToFileURL(path)` answers the object `url.parse` answers — `href`,
+`protocol`, `host`, `hostname`, `port`, `pathname`, `search`, `hash` — where the
+reference answers a `URL` instance. There is no `URL` class here (the host object
+`URLSearchParams` is a constructor, `URL` is not), so the answer is the shape
+every other URL in this runtime has, and `url.fileURLToPath` takes either that
+object or the string.
+
+The names in the reference's `url` module that stay absent, and what each would
+need:
+
+- `URL` and `Url` — a class with methods (`searchParams`, `toString`,
+  `toJSON`) hanging off an instance. `URLSearchParams` exists because it is a
+  collection; `URL` is a class this language has no place for yet, and
+  `url.parse` answers the same fields as a plain object.
+- `URLPattern` — the path-to-regexp surface plus a `URL` to match into.
+- `resolveObject` — RFC 3986 relative-reference resolution over two parsed
+  objects. `url.resolve` is deprecated in the reference and is not here either;
+  what a program needs from it, it gets from `url.parse` and `url.format`.
+- `domainToASCII` and `domainToUnicode` — IDNA. That is not punycode alone
+  (`xn--` is the last step of a label-to-ASCII map with its own normalisation),
+  and nothing in this tree does it; a name that needs it is a name this runtime
+  cannot answer for.
+- `fileURLToPathBuffer` — a `Buffer`. The path form answers a string, and there
+  is no `Buffer` here.
+
 ## Already decided elsewhere
 
 These are divergences that already have a home, listed so this note is not read

@@ -951,6 +951,7 @@ static inline bool method_is_host(int id) {
            // route a string method (search, 288) into the host router.
            id == M_OBJ_GETOWNNAMES || id == M_OBJ_IS ||
            id == M_OBJ_GROUPBY || id == M_OBJ_GETOWNDESCRIPTOR ||
+           (id >= M_URL2_MIN && id <= M_URL2_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
            id == M_FS_RMDIR_ASYNC ||
            (id >= M_MATH_ASIN && id <= M_MATH_EXT_LAST);
@@ -1111,6 +1112,11 @@ char *tandem_uri_encode(const char *s, bool component);
 char *tandem_uri_decode(const char *s, bool component, size_t *len);
 Value tandem_url_parse_value(const char *s);
 char *tandem_url_format_value(Value obj);
+// The path portion of a file URL: a filesystem path with everything that would
+// change the URL's meaning ('%', '?', '#'), everything outside the unreserved
+// set and the sub-delimiters, and every non-ASCII byte written as a UTF-8
+// percent escape in upper case. The '/' separator stays a separator.
+char *tandem_file_path_escape(const char *path);
 void tandem_os_set_prop(const char *name, Value v, int line, int col);
 void tandem_os_run_exit_handlers(void);
 // main() hands the process arguments to the os host object and reads back the

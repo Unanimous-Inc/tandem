@@ -1,0 +1,47 @@
+//! stdout: ^file url ok$
+// `url.pathToFileURL` answers a path as a file URL. The subject is the encoder:
+// a file name may contain '%', '?' and '#', and each written literally would
+// change what the URL means; a space and a non-ASCII byte are not legal in a URL
+// unescaped. The unreserved set, the sub-delimiters, ':' and '@' are legal and
+// stay as they are, because a POSIX file name may contain them. Expected hrefs
+// are node's, and the answer is this runtime's parsed URL object because there is
+// no URL class here (docs/reference-divergences.md).
+
+const u = url.pathToFileURL("/tmp/x.js");
+assert(u.href === "file:///tmp/x.js", u.href);
+assert(u.protocol === "file:", u.protocol);
+assert(u.host === "", "[" + u.host + "]");
+assert(u.pathname === "/tmp/x.js", u.pathname);
+
+// ---- the three characters that would change what the URL means ----
+assert(url.pathToFileURL("/tmp/a#b?c").href === "file:///tmp/a%23b%3Fc",
+  url.pathToFileURL("/tmp/a#b?c").href);
+assert(url.pathToFileURL("/tmp/100%.txt").href === "file:///tmp/100%25.txt",
+  url.pathToFileURL("/tmp/100%.txt").href);
+
+// ---- and the two that are simply not legal unescaped ----
+assert(url.pathToFileURL("/tmp/a b.txt").href === "file:///tmp/a%20b.txt",
+  url.pathToFileURL("/tmp/a b.txt").href);
+assert(url.pathToFileURL("/tmp/ü.txt").href === "file:///tmp/%C3%BC.txt",
+  url.pathToFileURL("/tmp/ü.txt").href);
+// a backslash is neither a separator here nor legal in the path
+assert(url.pathToFileURL("/tmp/a\\b").href === "file:///tmp/a%5Cb",
+  url.pathToFileURL("/tmp/a\\b").href);
+
+// ---- the control: what is legal stays literal ----
+assert(url.pathToFileURL("/tmp/a+b,c;d=e@f:g.txt").href ===
+  "file:///tmp/a+b,c;d=e@f:g.txt", url.pathToFileURL("/tmp/a+b,c;d=e@f:g.txt").href);
+assert(url.pathToFileURL("/tmp/dir/plain-file_name.js").href ===
+  "file:///tmp/dir/plain-file_name.js");
+
+// ---- a relative path is resolved against the working directory ----
+// The reference resolves it rather than refusing it, and the working directory is
+// where a program's own relative paths land, so the two have to agree.
+const rel = url.pathToFileURL("rel.txt");
+assert(rel.href === "file://" + os.cwd() + "/rel.txt", rel.href);
+
+// ---- the pathname is the escaped one, and the singular parse agrees ----
+assert(url.pathToFileURL("/tmp/a b.txt").pathname === "/tmp/a%20b.txt");
+assert(url.parse("file:///tmp/a%20b.txt").pathname === "/tmp/a%20b.txt");
+
+println("file url ok");

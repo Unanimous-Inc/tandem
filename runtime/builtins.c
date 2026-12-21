@@ -5292,6 +5292,14 @@ Value tandem_host_method_many(uint32_t id, Value self, int argc, Value *argv) {
     return math_varargs(id, argc, argv);
 }
 
+// A file URL this runtime cannot turn into a path is thrown rather than
+// panicked: a program validating an address before it touches the filesystem
+// needs to be able to catch it.
+static __attribute__((noinline)) Value url_type_error(const char *why) {
+    tandem_throw(tandem_error_new(why));
+    return V_UNDEF;
+}
+
 Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                          Value a2, Value a3, Value a4, Value a5) {
     Value a[6] = {a0, a1, a2, a3, a4, a5};
@@ -5953,6 +5961,75 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             char *out = tandem_url_decode(sp->data);
             Value r = tandem_str_new(out, strlen(out));
             free(out);
+            return r;
+        }
+
+        // The reference's file-URL pair. `pathToFileURL` answers the parsed URL
+        // this runtime answers for every other URL -- there is no URL class here
+        // -- and `fileURLToPath` takes that object or the href it carries.
+        case M_URL2_PATH_TO_FILE_URL: {
+            Str *sp = str_arg(a0);
+            // The reference resolves the path first, so a relative path is
+            // answered against the working directory rather than refused.
+            const char *parts[1] = {sp->data};
+            char *abs = tandem_path_resolve(1, parts);
+            char *escaped = tandem_file_path_escape(abs);
+            free(abs);
+            size_t n = strlen(escaped) + 8;
+            char *href = (char *)malloc(n);
+            if (!href) abort();
+            snprintf(href, n, "file://%s", escaped);
+            free(escaped);
+            Value out = tandem_url_parse_value(href);
+            free(href);
+            return out;
+        }
+        case M_URL2_FILE_URL_TO_PATH: {
+            Str *href = NULL;
+            if (is_str(a0)) {
+                href = as_str(a0);
+            } else if (is_objmap(a0) && tandem_objmap_has(a0, "href")) {
+                Value h = tandem_objmap_get(a0, "href", 0, 0);
+                if (is_str(h)) href = as_str(h);
+            }
+            if (!href)
+                return url_type_error("Type error: url.fileURLToPath needs a file URL or the "
+                                      "object url.parse answers");
+            UrlParts u;
+            if (!tandem_url_split(href->data, &u))
+                return url_type_error("Type error: url.fileURLToPath got a malformed URL");
+            if (strcmp(u.scheme, "file") != 0) {
+                char why[128];
+                snprintf(why, sizeof why,
+                         "Type error: url.fileURLToPath needs a file: URL, not a %s: one",
+                         u.scheme[0] ? u.scheme : "(none)");
+                tandem_url_parts_clear(&u);
+                return url_type_error(why);
+            }
+            // A host is a network location, and this runtime reads files on this
+            // machine: the reference refuses every host but an empty one and
+            // localhost, and so does this.
+            if (u.host[0] && strcmp(u.host, "localhost") != 0) {
+                tandem_url_parts_clear(&u);
+                return url_type_error("Type error: url.fileURLToPath needs a file: URL whose "
+                                      "host is empty or localhost");
+            }
+            // An escaped '/' would name a directory separator the URL does not
+            // have, so the reference refuses the conversion rather than decoding
+            // it into a path nobody wrote.
+            for (const char *p = u.path; p[0] && p[1] && p[2]; p++) {
+                if (p[0] == '%' && p[1] == '2' && (p[2] == 'f' || p[2] == 'F')) {
+                    tandem_url_parts_clear(&u);
+                    return url_type_error("Type error: url.fileURLToPath cannot convert a path "
+                                          "with an encoded '/' (%2F)");
+                }
+            }
+            size_t len = 0;
+            char *path = tandem_uri_decode(u.path, true, &len);
+            tandem_url_parts_clear(&u);
+            if (!path) return V_UNDEF; // URIError has already been thrown
+            Value r = tandem_str_new(path, len);
+            free(path);
             return r;
         }
 
