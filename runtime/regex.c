@@ -2001,12 +2001,95 @@ static bool regex_parse(const Regex *re, RNode **root, int *ngroups,
     return true;
 }
 
+// ---- the compiled program, kept -------------------------------------------
+//
+// `regex_run` used to parse the pattern on every attempt, so two hundred
+// thousand tests of one `/re/` parsed it two hundred thousand times: the parse
+// was most of what a short match cost, and it was pure repetition. A program is
+// now kept for the patterns this process has already built, keyed by the source
+// text and the flags.
+//
+// The cache is bounded, so a program that forms patterns from input cannot grow
+// it without limit, and a pattern that names its captures is not cached: the
+// name table belongs to the object that owns it, and a cached tree would be
+// shared with an object whose names were never filled in. Those patterns take
+// the parse they always took.
+#define PROG_CACHE_MAX 32
+
+typedef struct {
+    char *key;   // "pattern/flags", malloc'd; the object's strings are collected
+    size_t klen;
+    RNode *root;
+    int ngroups;
+} ProgEntry;
+
+static ProgEntry prog_cache[PROG_CACHE_MAX];
+static int prog_cache_count;
+
+static char *prog_key(const Regex *re, size_t *klen) {
+    Str *p = as_str(re->source), *f = as_str(re->flags);
+    char *k = malloc(p->len + f->len + 2);
+    if (!k) return NULL;
+    memcpy(k, p->data, p->len);
+    k[p->len] = '/';
+    memcpy(k + p->len + 1, f->data, f->len);
+    *klen = (size_t)p->len + 1 + f->len;
+    return k;
+}
+
+static RNode *prog_find(const Regex *re, int *ngroups) {
+    size_t klen = 0;
+    char *k = prog_key(re, &klen);
+    if (!k) return NULL;
+    RNode *root = NULL;
+    for (int i = 0; i < prog_cache_count; i++) {
+        if (prog_cache[i].klen == klen &&
+            memcmp(prog_cache[i].key, k, klen) == 0) {
+            root = prog_cache[i].root;
+            *ngroups = prog_cache[i].ngroups;
+            break;
+        }
+    }
+    free(k);
+    return root;
+}
+
+// Keeps `root` for later runs of the same pattern.
+static void prog_keep(const Regex *re, RNode *root, int ngroups) {
+    if (prog_cache_count >= PROG_CACHE_MAX) return;
+    size_t klen = 0;
+    char *k = prog_key(re, &klen);
+    if (!k) return;
+    prog_cache[prog_cache_count].key = k;
+    prog_cache[prog_cache_count].klen = klen;
+    prog_cache[prog_cache_count].root = root;
+    prog_cache[prog_cache_count].ngroups = ngroups;
+    prog_cache_count++;
+}
+
+// Whether the pattern can only match at byte zero: it starts with `^` and the
+// `m` flag is off. A scan that tries every offset pays for a match attempt per
+// byte of every line that does not match, which for an anchored pattern is all
+// of them but the first.
+static bool prog_starts_at_zero(const RNode *n) {
+    if (!n) return false;
+    if (n->kind == RN_BOL) return true;
+    if (n->kind == RN_GROUP && n->nkids == 1) return prog_starts_at_zero(n->kids[0]);
+    if (n->kind == RN_SEQ && n->nkids > 0) return prog_starts_at_zero(n->kids[0]);
+    return false;
+}
+
 // Runs the pattern at or after `start`; with `anchored` only at `start`.
 static bool regex_run(const Regex *re, const char *str, size_t len, size_t start,
                       bool anchored, Run *run) {
     RNode *root = NULL;
     int ngroups = 0;
-    if (!regex_parse(re, &root, &ngroups, NULL, NULL)) return false;
+    bool owned = false;
+    root = prog_find(re, &ngroups);
+    if (!root) {
+        if (!regex_parse(re, &root, &ngroups, NULL, NULL)) return false;
+        owned = true;
+    }
     if (start > len) start = len;
 
     Match m;
@@ -2021,6 +2104,7 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
     m.unicode = re->unicode || re->unicode_sets;
 
     bool found = false;
+    bool pinned = !re->multiline && prog_starts_at_zero(root);
     for (size_t at = start; at <= len; at++) {
         for (int i = 0; i < m.ncaps; i++) m.caps[i] = -1;
         m.depth = 0;
@@ -2035,9 +2119,11 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
             found = true;
             break;
         }
-        if (anchored) break;
+        // A pattern that begins with `^`, with no `m`, cannot match anywhere
+        // but byte zero, so a failed attempt there is the answer.
+        if (anchored || pinned) break;
     }
-    rnode_free(root);
+    if (owned) rnode_free(root);
     return found;
 }
 
@@ -2141,8 +2227,11 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
                      as_str(pattern)->data);
         tandem_panic(buf, line, col);
     }
-    rnode_free(root);
     re->ngroups = ngroups;
+    if (re->names == V_UNDEF)
+        prog_keep(re, root, ngroups); // kept for this pattern's next run
+    else
+        rnode_free(root); // a named pattern is not cached; its table is per object
     return ptr_value(re);
 }
 
