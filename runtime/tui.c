@@ -42,8 +42,11 @@ enum {
 };
 
 typedef struct {
-    uint32_t cp; // the code point in this cell, 0 for a blank
-    int16_t fg;  // 0..255, or -1 for the terminal's default
+    uint32_t cp;       // the cell's first code point, 0 for a blank
+    uint32_t marks[4]; // combining marks drawn on top of it, in order
+    uint8_t nmarks;
+    uint8_t cont;      // the second half of a wide glyph: its leader draws it
+    int16_t fg;        // 0..255, or -1 for the terminal's default
     int16_t bg;
     uint8_t attrs;
 } TuiCell;
@@ -166,13 +169,57 @@ static uint8_t tui_attrs(Value v, const char *call) {
 
 // ---- drawing -------------------------------------------------------------
 
+static TuiCell *tui_cell_at(int x, int y) {
+    if (x < 0 || y < 0 || x >= tuist.cols || y >= tuist.rows || !tuist.cur) return NULL;
+    return &tuist.cur[(size_t)y * (size_t)tuist.cols + (size_t)x];
+}
+
 static void tui_put(int x, int y, uint32_t cp, int fg, int bg, uint8_t attrs) {
-    if (x < 0 || y < 0 || x >= tuist.cols || y >= tuist.rows || !tuist.cur) return;
-    TuiCell *c = &tuist.cur[(size_t)y * (size_t)tuist.cols + (size_t)x];
+    TuiCell *c = tui_cell_at(x, y);
+    if (!c) return;
     c->cp = cp;
+    c->nmarks = 0;
+    c->cont = 0;
     c->fg = (int16_t)fg;
     c->bg = (int16_t)bg;
     c->attrs = attrs;
+    // A narrow character written where a wide one stood leaves the wide glyph's
+    // second half behind, and a stale half is a row off by one column. Clearing
+    // it here is the same rule the library's canvas keeps, in the one place that
+    // touches the framebuffer.
+    TuiCell *right = tui_cell_at(x + 1, y);
+    if (right && right->cont) {
+        right->cont = 0;
+        right->cp = ' ';
+        right->nmarks = 0;
+        right->fg = (int16_t)fg;
+        right->bg = (int16_t)bg;
+        right->attrs = attrs;
+    }
+}
+
+// The second column of a wide glyph. It carries the cell's style so a repaint of
+// the style alone reaches it, but it draws nothing: the leader's glyph already
+// covers this column, and a terminal that was sent a second character here would
+// put the rest of the row one column to the right.
+static void tui_put_continuation(int x, int y, int fg, int bg, uint8_t attrs) {
+    TuiCell *c = tui_cell_at(x, y);
+    if (!c) return;
+    c->cp = 0;
+    c->nmarks = 0;
+    c->cont = 1;
+    c->fg = (int16_t)fg;
+    c->bg = (int16_t)bg;
+    c->attrs = attrs;
+}
+
+// A combining mark belongs to the cell it is drawn on, not to a cell of its own:
+// it occupies no column, so it rides on the code point before it.
+static void tui_put_mark(int x, int y, uint32_t cp) {
+    TuiCell *c = tui_cell_at(x, y);
+    if (!c || c->cont) return;
+    if (c->nmarks >= 4) return;
+    c->marks[c->nmarks++] = cp;
 }
 
 // Decodes one UTF-8 sequence. A malformed lead byte is drawn as the replacement
@@ -290,6 +337,18 @@ static void out_style(TuiOut *o, TuiCell *now, TuiCell *was) {
 
 // ---- the frame -----------------------------------------------------------
 
+// Two cells are the same when everything the terminal would be sent about them
+// is the same: the leading code point, the marks riding on it, whether it is the
+// second half of a wide glyph, and the style.
+static bool tui_cell_same(const TuiCell *a, const TuiCell *b) {
+    if (a->cp != b->cp || a->cont != b->cont || a->nmarks != b->nmarks) return false;
+    if (a->fg != b->fg || a->bg != b->bg || a->attrs != b->attrs) return false;
+    for (int i = 0; i < a->nmarks; i++) {
+        if (a->marks[i] != b->marks[i]) return false;
+    }
+    return true;
+}
+
 static Value tui_present(void) {
     TuiOut body = {0};
     // The style the terminal is in *now*, carried across the frame: a run of
@@ -301,8 +360,7 @@ static Value tui_present(void) {
         while (x < tuist.cols) {
             TuiCell *now = &tuist.cur[(size_t)y * (size_t)tuist.cols + (size_t)x];
             TuiCell *was = &tuist.prev[(size_t)y * (size_t)tuist.cols + (size_t)x];
-            if (now->cp == was->cp && now->fg == was->fg && now->bg == was->bg &&
-                now->attrs == was->attrs) {
+            if (tui_cell_same(now, was)) {
                 x++;
                 continue;
             }
@@ -312,17 +370,23 @@ static Value tui_present(void) {
             for (; x < tuist.cols; x++) {
                 now = &tuist.cur[(size_t)y * (size_t)tuist.cols + (size_t)x];
                 was = &tuist.prev[(size_t)y * (size_t)tuist.cols + (size_t)x];
-                if (now->cp == was->cp && now->fg == was->fg && now->bg == was->bg &&
-                    now->attrs == was->attrs) {
-                    break;
-                }
+                if (tui_cell_same(now, was)) break;
                 out_style(&body, now, &style_now);
                 style_now.attrs = now->attrs;
                 style_now.fg = now->fg;
                 style_now.bg = now->bg;
-                char utf[4];
-                size_t n = tui_utf8_encode(now->cp ? now->cp : ' ', utf);
-                out_add(&body, utf, n);
+                // A wide glyph is drawn by its first column and covers its
+                // second, so the second half sends nothing — the terminal's
+                // cursor already moved past that column.
+                if (!now->cont) {
+                    char utf[4];
+                    size_t drawn = tui_utf8_encode(now->cp ? now->cp : ' ', utf);
+                    out_add(&body, utf, drawn);
+                    for (int m = 0; m < now->nmarks; m++) {
+                        size_t mark = tui_utf8_encode(now->marks[m], utf);
+                        out_add(&body, utf, mark);
+                    }
+                }
                 *was = *now;
             }
         }
@@ -754,11 +818,19 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
             const unsigned char *p = (const unsigned char *)s->data;
             size_t n = s->len;
             int cx = x;
+            int last = -1; // the cell a zero-width code point would attach to
             while (n > 0) {
                 uint32_t cp = 0;
                 size_t used = tui_utf8(p, n, &cp);
-                tui_put(cx, y, cp, fg, bg, attrs);
-                cx++;
+                int w = tandem_cp_width(cp);
+                if (w == 0) {
+                    if (last >= 0) tui_put_mark(last, y, cp);
+                } else {
+                    tui_put(cx, y, cp, fg, bg, attrs);
+                    if (w > 1) tui_put_continuation(cx + 1, y, fg, bg, attrs);
+                    last = cx;
+                    cx += w;
+                }
                 p += used;
                 n -= used;
             }

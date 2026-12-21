@@ -1,0 +1,81 @@
+//! stdout: ^a wide character is two columns and a combining mark is none$
+
+// A terminal cell is a column, not a code point. A wide character (the East
+// Asian forms) draws across two columns and its second column is marked so the
+// painter can refuse to put anything there; a combining mark draws on the cell
+// before it and takes no column at all. Both rules live in one place — the
+// runtime's width table — so what a frame measures and what it paints cannot
+// disagree.
+//
+// The assertions are about the painted frame: the column each glyph starts at,
+// which is the thing a person sees and the thing a `length` comparison would
+// have missed on the broken tree.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+
+const ESC = "\x1b";
+
+// ---- a wide character occupies two columns, and the one after it starts at 2 ----
+{
+  const screen = ui.createRenderer(6, 1);
+  screen.root.add(new ui.TextRenderable({ content: "日本x", wrapMode: "none" }));
+  // Five columns of glyph in a six-column screen: 日 at 0..1, 本 at 2..3, x at 4,
+  // and the sixth column blank. The second half of each wide glyph sends no
+  // bytes at all, which is what keeps `x` at column 4 instead of column 2.
+  assert(
+    screen.render() === ESC + "[?25l" + ESC + "[1;1H" + "日本x" + " " + ESC + "[0m",
+    "wide glyphs: " + screen.render()
+  );
+}
+
+// ---- a combining mark is part of its base cell and takes no column ----
+{
+  const screen = ui.createRenderer(4, 1);
+  // `e` + U+0301 COMBINING ACUTE ACCENT: two code points, one column, and the
+  // mark arrives in the same cell as the letter it is drawn on.
+  screen.root.add(new ui.TextRenderable({ content: "e\u0301x", wrapMode: "none" }));
+  const frame = screen.render();
+  assert(frame === ESC + "[?25l" + ESC + "[1;1H" + "e\u0301x" + "  " + ESC + "[0m", "accent: " + frame);
+  // A mark on its own occupies nothing: it is not a column of its own, so a
+  // screen with only a mark on it draws blanks.
+  const empty = ui.createRenderer(2, 1);
+  empty.root.add(new ui.TextRenderable({ content: "\u0301", wrapMode: "none" }));
+  assert(empty.render() === ESC + "[?25l" + ESC + "[1;1H" + "  " + ESC + "[0m", "a lone mark draws nothing: " + empty.render());
+}
+
+// ---- a write aimed at the second half of a wide character is refused ----
+{
+  const screen = ui.createRenderer(5, 1);
+  screen.root.add(new ui.TextRenderable({ content: "日本", wrapMode: "none" }));
+  const first = screen.render();
+  assert(first === ESC + "[?25l" + ESC + "[1;1H" + "日本" + " " + ESC + "[0m", "the line to start from: " + first);
+
+  // Column 1 is the second half of 日. The canvas answers false, and the frame
+  // that follows is empty: the terminal's picture did not change, which is the
+  // evidence a next reader sees when this rule is still true.
+  assert(screen.canvas.put(1, 0, "X", -1, -1, "") === false, "the second half refuses a write");
+  assert(tui.present() === "", "and the frame is unchanged: " + tui.present());
+
+  // The control: column 4 is past the two glyphs, so the same write is taken and
+  // the frame carries it. Without this the refusal above could be a canvas that
+  // refuses everything.
+  assert(screen.canvas.put(4, 0, "Y", -1, -1, "") === true, "a free column takes the write");
+  const changed = tui.present();
+  assert(changed.indexOf("Y") >= 0, "and the frame carries it: " + changed);
+}
+
+// ---- wrapping counts columns, so a wide character is never split ----
+{
+  const screen = ui.createRenderer(3, 2);
+  // 日本 is four columns in a three-column box: no line can hold both, so each
+  // gets its own row. Splitting the second would leave half a glyph at column 3
+  // of the first row.
+  screen.root.add(new ui.TextRenderable({ content: "日本", wrapMode: "char" }));
+  const frame = screen.render();
+  assert(
+    frame === ESC + "[?25l" + ESC + "[1;1H" + "日" + " " + ESC + "[2;1H" + "本" + " " + ESC + "[0m",
+    "a wide glyph wraps whole: " + frame
+  );
+}
+
+println("a wide character is two columns and a combining mark is none");

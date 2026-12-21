@@ -8,8 +8,11 @@
 // out, paints it into `tui`'s framebuffer and presents: the frame is a diff, so
 // a screen that did not change writes no bytes.
 //
-// A cell is one code point — the runtime has no wide-character cells yet — so
-// text is measured in characters. Painting is clipped: a node that hides its
+// A cell is one column: a cluster of code points — a base character and the
+// combining marks that ride on it — whose display width the runtime answers for.
+// A wide character is two columns, and the second is marked so that a write into
+// it can be refused rather than corrupting the line. Painting is clipped: a node
+// that hides its
 // overflow (`overflow: "hidden"`, what a scroll viewport is built from) draws
 // only inside its content box, and everything clips to the screen.
 
@@ -56,6 +59,9 @@ export class StyledText {
 
 class TextCell {
   ch: string = " ";
+  // The columns this cell occupies: 2 for a wide character, 1 for anything else,
+  // 0 for a mark or a control character that draws nothing of its own.
+  width: number = 1;
   fg: number = -1;
   bg: number = -1;
   attrs: string = "";
@@ -64,20 +70,49 @@ class TextCell {
 fn cellOf(ch: string, fg: number, bg: number, attrs: string): TextCell {
   const cell = new TextCell();
   cell.ch = ch;
+  cell.width = unicode.width(ch);
   cell.fg = fg;
   cell.bg = bg;
   cell.attrs = attrs;
   return cell;
 }
 
+// The clusters a string is made of: a base code point and the zero-width marks
+// that follow it, which are one cell however many code points they take. A
+// newline is its own cluster, because it ends a line and occupies no column.
+fn clustersOf(text: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text.charAt(i) === "\n") {
+      out.push("\n");
+      i++;
+      continue;
+    }
+    let at = i + 1;
+    while (at < text.length && text.charAt(at) !== "\n" && unicode.width(text.charAt(at)) === 0) at++;
+    out.push(text.slice(i, at));
+    i = at;
+  }
+  return out;
+}
+
 fn cellsOf(chunks: TextChunk[]): TextCell[] {
   const cells: TextCell[] = [];
   for (const chunk of chunks) {
-    for (let i = 0; i < chunk.text.length; i++) {
-      cells.push(cellOf(chunk.text.charAt(i), chunk.fg, chunk.bg, chunk.attrs));
+    for (const cluster of clustersOf(chunk.text)) {
+      cells.push(cellOf(cluster, chunk.fg, chunk.bg, chunk.attrs));
     }
   }
   return cells;
+}
+
+// How many columns a run of cells covers, which is not its length: one wide
+// character is one cell and two columns.
+fn cellsWidth(cells: TextCell[]): number {
+  let total = 0;
+  for (const cell of cells) total += cell.width;
+  return total;
 }
 
 // Greedy wrapping at a width in cells. `word` breaks at the space before the
@@ -100,11 +135,19 @@ fn wrapCells(cells: TextCell[], width: number, mode: string): TextCell[][] {
       continue;
     }
     line.push(cell);
-    if (mode === "none" || line.length <= limit) continue;
-    let cut = limit;
+    if (mode === "none" || cellsWidth(line) <= limit) continue;
+    // The break is a column count, so a wide character at the edge moves to the
+    // next line whole rather than being split across two.
+    let cut = 0;
+    let used = 0;
+    for (let k = 0; k < line.length; k++) {
+      if (used + line[k].width > limit) break;
+      used += line[k].width;
+      cut = k + 1;
+    }
     let atSpace = false;
     if (mode === "word") {
-      for (let k = line.length - 1; k > 0; k--) {
+      for (let k = cut - 1; k > 0; k--) {
         if (line[k].ch === " ") {
           cut = k;
           atSpace = true;
@@ -127,7 +170,8 @@ fn measureText(chunks: TextChunk[], wrapMode: string, maxWidth: number): flex.Si
   const lines = wrapCells(cellsOf(chunks), maxWidth, wrapMode);
   let widest = 0;
   for (const line of lines) {
-    if (line.length > widest) widest = line.length;
+    const columns = cellsWidth(line);
+    if (columns > widest) widest = columns;
   }
   if (widest > maxWidth && maxWidth > 0 && wrapMode !== "none") widest = maxWidth;
   return { width: widest, height: lines.length };
@@ -143,11 +187,19 @@ export class Canvas {
   clipY: number = 0;
   clipW: number = 0;
   clipH: number = 0;
+  width: number = 0;
+  height: number = 0;
   saved: number[][] = [];
+  // The columns that are the second half of a wide character, one list per row.
+  // A write aimed at one is refused: the glyph's first column draws both, and a
+  // second character there would move the rest of the row one column right.
+  wides: number[][] = [];
 
   constructor(width: number, height: number) {
     this.clipW = width;
     this.clipH = height;
+    this.width = width;
+    this.height = height;
   }
 
   save(): void {
@@ -178,23 +230,62 @@ export class Canvas {
     return x >= this.clipX && y >= this.clipY && x < this.clipX + this.clipW && y < this.clipY + this.clipH;
   }
 
+  // One column per cluster, so a run of text is placed by its display width and
+  // a wide character covers the column after it rather than being written twice.
   text(x: number, y: number, text: string, fg: number, bg: number, attrs: string): void {
     if (y < this.clipY || y >= this.clipY + this.clipH) return;
-    const from = Math.max(x, this.clipX);
-    const to = Math.min(x + text.length, this.clipX + this.clipW);
-    if (to <= from) return;
-    tui.text(from, y, text.slice(from - x, to - x), fg, bg, attrs);
+    let at = x;
+    for (const cluster of clustersOf(text)) {
+      this.put(at, y, cluster, fg, bg, attrs);
+      at += unicode.width(cluster);
+    }
   }
 
-  put(x: number, y: number, ch: string, fg: number, bg: number, attrs: string): void {
-    if (!this.inside(x, y)) return;
+  // One cell. Answers false when the write was refused — outside the clip, a
+  // mark that occupies no column, or the second half of a wide character — so a
+  // caller can see the refusal instead of reading a frame that quietly moved.
+  put(x: number, y: number, ch: string, fg: number, bg: number, attrs: string): boolean {
+    if (!this.inside(x, y)) return false;
+    if (this.isWide(x, y)) return false;
+    const width = unicode.width(ch);
+    if (width <= 0) return false;
     tui.text(x, y, ch, fg, bg, attrs);
+    this.unmark(x, y);
+    this.unmark(x + 1, y);
+    if (width > 1) this.mark(x + 1, y);
+    return true;
   }
 
   fill(x: number, y: number, w: number, h: number, ch: string, fg: number, bg: number, attrs: string): void {
     if (w <= 0 || h <= 0) return;
-    const row = ch.repeat(w);
-    for (let j = 0; j < h; j++) this.text(x, y + j, row, fg, bg, attrs);
+    const width = unicode.width(ch);
+    if (width <= 0) return;
+    for (let j = 0; j < h; j++) {
+      for (let i = 0; i < w; i += width) this.put(x + i, y + j, ch, fg, bg, attrs);
+    }
+  }
+
+  isWide(x: number, y: number): boolean {
+    if (y < 0 || y >= this.wides.length) return false;
+    const row = this.wides[y];
+    for (let i = 0; i < row.length; i++) {
+      if (row[i] === x) return true;
+    }
+    return false;
+  }
+
+  mark(x: number, y: number): void {
+    if (y < 0 || y >= this.height || x < 0 || x >= this.width) return;
+    while (this.wides.length <= y) this.wides.push([]);
+    this.wides[y].push(x);
+  }
+
+  unmark(x: number, y: number): void {
+    if (y < 0 || y >= this.wides.length) return;
+    const row = this.wides[y];
+    for (let i = row.length - 1; i >= 0; i--) {
+      if (row[i] === x) row.splice(i, 1);
+    }
   }
 }
 

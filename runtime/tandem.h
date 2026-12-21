@@ -601,6 +601,9 @@ const char *tandem_find_bytes(const char *hay, size_t hlen, const char *needle,
 uint32_t tandem_utf8_next(const char *s, size_t len, size_t *i);
 size_t tandem_utf8_encode(uint32_t cp, char *out);
 size_t tandem_grapheme_next(const char *s, size_t len, size_t at);
+// How many columns one code point covers: 0 for a combining mark or a control
+// character, 2 for a wide (East Asian) character, 1 otherwise.
+int tandem_cp_width(uint32_t cp);
 Value tandem_typeof(Value v);
 Value tandem_array_from_range(Value *argv, int from, int argc);
 
