@@ -80,9 +80,14 @@ fn cellsOf(chunks: TextChunk[]): TextCell[] {
   return cells;
 }
 
-// Greedy wrapping at a width in cells. `word` breaks at the last space that
-// fits and drops it, `char` breaks wherever the width runs out, and `none`
-// keeps one line and lets it overflow the box.
+// Greedy wrapping at a width in cells. `word` breaks at the space before the
+// word that does not fit and drops that space, `char` breaks wherever the width
+// runs out, and `none` keeps one line and lets it overflow the box.
+//
+// The break is decided after the overflowing cell is added, not before: a line
+// that is exactly as wide as the box has not overflowed, and breaking it on the
+// next cell's arrival would push the last whole word that fitted onto the next
+// line.
 fn wrapCells(cells: TextCell[], width: number, mode: string): TextCell[][] {
   const lines: TextCell[][] = [];
   let line: TextCell[] = [];
@@ -94,31 +99,25 @@ fn wrapCells(cells: TextCell[], width: number, mode: string): TextCell[][] {
       line = [];
       continue;
     }
-    if (mode === "none") {
-      line.push(cell);
-      continue;
-    }
-    if (line.length >= limit) {
-      let cut = line.length;
-      if (mode === "word") {
-        for (let k = line.length - 1; k > 0; k--) {
-          if (line[k].ch === " ") {
-            cut = k;
-            break;
-          }
+    line.push(cell);
+    if (mode === "none" || line.length <= limit) continue;
+    let cut = limit;
+    let atSpace = false;
+    if (mode === "word") {
+      for (let k = line.length - 1; k > 0; k--) {
+        if (line[k].ch === " ") {
+          cut = k;
+          atSpace = true;
+          break;
         }
       }
-      const head: TextCell[] = [];
-      for (let k = 0; k < cut; k++) head.push(line[k]);
-      lines.push(head);
-      const tail: TextCell[] = [];
-      for (let k = cut; k < line.length; k++) tail.push(line[k]);
-      line = [];
-      for (const rest of tail) {
-        if (rest.ch !== " " || line.length > 0) line.push(rest);
-      }
     }
-    line.push(cell);
+    const head: TextCell[] = [];
+    for (let k = 0; k < cut; k++) head.push(line[k]);
+    lines.push(head);
+    const tail: TextCell[] = [];
+    for (let k = atSpace ? cut + 1 : cut; k < line.length; k++) tail.push(line[k]);
+    line = tail;
   }
   lines.push(line);
   return lines;
