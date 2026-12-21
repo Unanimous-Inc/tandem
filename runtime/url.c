@@ -68,6 +68,7 @@ bool tandem_url_split(const char *s, UrlParts *u) {
     }
 
     if (p[0] == '/' && p[1] == '/') {
+        u->slashes = true;
         p += 2;
         const char *authority_end = p + strcspn(p, "/?#");
         const char *at = NULL;
@@ -133,7 +134,7 @@ char *tandem_url_join(const UrlParts *u) {
     if (!out) abort();
     size_t at = 0;
     if (u->scheme[0]) at += (size_t)snprintf(out + at, total - at, "%s:", u->scheme);
-    if (u->host[0] || u->userinfo[0] || u->port[0]) {
+    if (u->slashes || u->host[0] || u->userinfo[0] || u->port[0]) {
         at += (size_t)snprintf(out + at, total - at, "//");
         if (u->userinfo[0]) at += (size_t)snprintf(out + at, total - at, "%s@", u->userinfo);
         at += (size_t)snprintf(out + at, total - at, "%s", u->host);
@@ -245,6 +246,11 @@ Value tandem_url_parse_value(const char *s) {
     tandem_objmap_set(o, "hash", tandem_str_new(hash, strlen(hash)));
     free(hash);
     tandem_objmap_set(o, "userinfo", tandem_str_new(u.userinfo, strlen(u.userinfo)));
+    // The reference's own field: true when the reference string carried the
+    // '//' authority marker, null when it did not. It exists so that format can
+    // rebuild the same string, and without it `file:///x` comes back as
+    // `file:/x`.
+    tandem_objmap_set(o, "slashes", u.slashes ? V_TRUE : V_NULL);
     tandem_url_parts_clear(&u);
     return o;
 }
@@ -264,6 +270,14 @@ char *tandem_url_format_value(Value obj) {
     if (!u.scheme || !u.userinfo || !u.host || !u.port || !u.path || !u.query ||
         !u.fragment)
         abort();
+    // A `slashes` field decides the authority marker; without one, a non-empty
+    // authority component says the reference had one, which is how every URL
+    // this tree answers before now was written.
+    u.slashes = false;
+    if (tandem_objmap_has(obj, "slashes")) {
+        Value slashes = tandem_objmap_get(obj, "slashes", 0, 0);
+        u.slashes = slashes == V_TRUE || (is_num(slashes) && to_double(slashes) != 0.0);
+    }
     size_t n = strlen(u.scheme);
     if (n && u.scheme[n - 1] == ':') u.scheme[n - 1] = 0;
     if (u.query[0] == '?') memmove(u.query, u.query + 1, strlen(u.query));

@@ -82,3 +82,9 @@ refused with a `TypeError` a program can catch:
 
 `url.fileURLToPath` takes the string or the object `url.parse` answers, so the
 pair composes without formatting anything back out.
+
+A `file:` URL always carries its authority marker: `file:///tmp/x.js` is what the
+reference answers and what `url.parse` here answers, and the parsed object's
+`slashes` field (`true`, or `null` when the reference string had none) is what
+`url.format` reads to put the marker back. Without it `file:///x` came back from
+a parse-then-format as `file:/x`, which is a different reference.

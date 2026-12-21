@@ -1098,6 +1098,10 @@ typedef struct {
     char *path;
     char *query;    // without the '?'
     char *fragment; // without the '#'
+    // The reference string carried the '//' authority marker, so it belongs in
+    // the rebuilt one even when every authority component is empty. `file:///x`
+    // and `file:/x` are different references and the reference keeps them apart.
+    bool slashes;
 } UrlParts;
 
 bool tandem_url_split(const char *s, UrlParts *u);
