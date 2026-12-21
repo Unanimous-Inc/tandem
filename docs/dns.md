@@ -16,6 +16,10 @@ const names = dns.reverse("127.0.0.1");        // ["localhost"]
 | `dns.lookupAsync(host)` | `Promise<string[]>` | The same answer, as a promise. |
 | `dns.reverse(address)` | `string[]` | The names the address maps to. `"127.0.0.1"`, `"::1"` and literals are accepted. |
 | `dns.reverseAsync(address)` | `Promise<string[]>` | The same, as a promise. |
+| `dns.lookupService(address, port)` | `{ hostname, service }` | The names for an address and a port, through `getnameinfo`. The reference hands both to a callback; this runtime has none, so they come back together. |
+| `dns.getServers()` | `string[]` | The nameservers the system resolver is using, read from `/etc/resolv.conf`. There is no `setServers`: this runtime resolves through `getaddrinfo`, so a list of its own would be a promise it could not keep. |
+| `dns.getDefaultResultOrder()` | `string` | `"verbatim"`, `"ipv4first"` or `"ipv6first"`. |
+| `dns.setDefaultResultOrder(order)` | `undefined` | Reorders the addresses `lookup` answers: the named family first, the resolver's order kept inside each family. An unknown order is refused. |
 
 Both queries run on the worker pool, so a slow resolver does not stall the
 event loop: timers, sockets and other coroutines keep running while the query is
