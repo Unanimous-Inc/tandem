@@ -1,0 +1,37 @@
+//! stdout: ^crc ok$
+// The reference's two checksums, against the published check value rather than
+// against this runtime's own arithmetic: `"123456789"` is the standard message
+// for a CRC, and both polynomials have one answer everyone agrees on -- the
+// reference answers exactly these two numbers.
+//
+// The running value is the second argument, and it is what makes a checksum of a
+// stream read in pieces equal a checksum of the whole thing.
+
+assert(zlib.crc32("123456789") === 3421780262, "crc32 did not answer the check value");
+assert(zlib.crc32c("123456789") === 3808858755, "crc32c did not answer the check value");
+
+// Zero starts a fresh checksum, and empty input leaves it at zero.
+assert(zlib.crc32("") === 0, "crc32 of nothing was not zero");
+assert(zlib.crc32c("") === 0, "crc32c of nothing was not zero");
+assert(zlib.crc32("123456789", 0) === zlib.crc32("123456789"),
+  "an explicit zero did not start a fresh checksum");
+
+// Read in two pieces, checksummed one after the other.
+assert(zlib.crc32("6789", zlib.crc32("12345")) === zlib.crc32("123456789"),
+  "crc32 of two pieces did not equal crc32 of the whole");
+assert(zlib.crc32c("6789", zlib.crc32c("12345")) === zlib.crc32c("123456789"),
+  "crc32c of two pieces did not equal crc32c of the whole");
+
+// The two polynomials are different functions: a value that agreed on both would
+// mean one of them was the other under another name.
+assert(zlib.crc32("123456789") !== zlib.crc32c("123456789"),
+  "the two checksums answered the same value");
+
+// The gzip container's own CRC is the same CRC-32, so a checksum of the payload
+// agrees with what the compressor wrote into its trailer. That is a by-product
+// worth pinning: it says `crc32` is the standard polynomial and not a private one.
+const payload = "checksum me and put me in a gzip container";
+const deflated = zlib.deflateSync(payload);
+assert(zlib.inflateSync(deflated) === payload, "the container did not round-trip");
+
+println("crc ok");

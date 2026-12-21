@@ -623,6 +623,12 @@ bool tandem_deflate_raw(const unsigned char *in, size_t len, int level,
                         unsigned char **out, size_t *out_len);
 bool tandem_inflate_raw(const unsigned char *in, size_t len,
                         unsigned char **out, size_t *out_len);
+// The checksums `zlib.crc32` and `zlib.crc32c` answer, over the caller's running
+// value: zero starts a fresh one, and a value a previous call answered carries it
+// on, which is how a program checksums a stream it reads in pieces.
+uint32_t tandem_crc32_run(uint32_t seed, const unsigned char *data, size_t len);
+uint32_t tandem_crc32c_run(uint32_t seed, const unsigned char *data, size_t len);
+
 bool tandem_zlib_deflate(const unsigned char *in, size_t len, int level,
                          unsigned char **out, size_t *out_len);
 // The zlib header and Adler-32 trailer are verified, so a corrupt body fails.
@@ -934,6 +940,7 @@ static inline bool method_is_host(int id) {
            (id >= M_TUI_MIN && id <= M_TUI_MAX) ||
            (id >= M_FS_JOB_MIN && id <= M_FS_JOB_MAX) ||
            (id >= M_CRYPTO2_MIN && id <= M_CRYPTO2_MAX) ||
+           (id >= M_ZLIB2_MIN && id <= M_ZLIB2_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
            id == M_FS_RMDIR_ASYNC ||
            (id >= M_MATH_ASIN && id <= M_MATH_EXT_LAST);

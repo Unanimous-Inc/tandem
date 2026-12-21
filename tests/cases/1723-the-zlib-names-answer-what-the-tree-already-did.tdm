@@ -1,0 +1,55 @@
+//! stdout: ^zlib names ok$
+// The reference's `*Sync` spellings of the four calls this runtime shipped first,
+// and the two gzip calls it kept in its own `gzip` host. Each is one code path in
+// the runtime rather than a second implementation, so the claim a caller can rely
+// on is exact equality: `deflateSync` and `deflate` answer the same bytes.
+//
+// What the case does not claim is the compressed bytes themselves: those belong
+// to the encoder, not to the name, and the existing zlib and gzip cases already
+// pin the containers. What it does pin is that each spelling round-trips through
+// its own inverse, and that the reference's spelling of a step is byte-identical
+// to the name this runtime already had for it.
+
+const subject = "hello hello hello, and again the same text so it compresses";
+
+assert(zlib.deflateSync(subject) === zlib.deflate(subject),
+  "deflateSync and deflate are not the same encoder");
+assert(zlib.inflateSync(zlib.deflateSync(subject)) === subject,
+  "deflateSync did not round-trip through inflateSync");
+assert(zlib.deflateRawSync(subject) === zlib.deflateRaw(subject),
+  "deflateRawSync and deflateRaw are not the same encoder");
+assert(zlib.inflateRawSync(zlib.deflateRawSync(subject)) === subject,
+  "deflateRawSync did not round-trip through inflateRawSync");
+
+// A level the encoder refuses is refused by both spellings, and the sentence
+// names the call the program actually made rather than a shared one.
+const level = (sync: boolean): string => {
+  try {
+    if (sync) zlib.deflateSync(subject, 12);
+    else zlib.deflate(subject, 12);
+    return "no throw";
+  } catch (e) {
+    return String(e);
+  }
+};
+assert(level(false) === "Range error: zlib.deflate level must be an integer from 0 to 9",
+  "an out-of-range level was not refused by the older spelling");
+assert(level(true) === "Range error: zlib.deflateSync level must be an integer from 0 to 9",
+  "an out-of-range level was not refused by the reference's spelling");
+
+assert(zlib.gzipSync(subject) === gzip.compress(subject),
+  "gzipSync and gzip.compress are not the same encoder");
+assert(zlib.gunzipSync(zlib.gzipSync(subject)) === subject,
+  "gzipSync did not round-trip through gunzipSync");
+assert(zlib.gunzipSync(gzip.compress(subject)) === subject,
+  "gunzipSync did not read the bytes gzip.compress wrote");
+
+// Both containers keep their own format bytes: the zlib stream starts 0x78 and
+// gzip starts 1f 8b, which is what makes them readable by anything else.
+assert(zlib.deflateSync(subject).charCodeAt(0) === 0x78,
+  "deflateSync did not write a zlib header");
+assert(zlib.gzipSync(subject).charCodeAt(0) === 0x1f &&
+    zlib.gzipSync(subject).charCodeAt(1) === 0x8b,
+  "gzipSync did not write a gzip header");
+
+println("zlib names ok");

@@ -413,7 +413,7 @@
     X(M_CRYPTO2_GET_FIPS, 2015) \
     X(M_CRYPTO2_SET_FIPS, 2016) \
     X(M_CRYPTO2_MAX, 2016) \
-    /* host: gzip 500..503 (compression and decompression) */ \
+    /* host: zlib2 2020..2027 (the reference's zlib names that answer bytes or */     /* a checksum rather than opening a stream). */     X(M_ZLIB2_MIN, 2020)     X(M_ZLIB2_DEFLATE_SYNC, 2020)     X(M_ZLIB2_INFLATE_SYNC, 2021)     X(M_ZLIB2_DEFLATE_RAW_SYNC, 2022)     X(M_ZLIB2_INFLATE_RAW_SYNC, 2023)     X(M_ZLIB2_GZIP_SYNC, 2024)     X(M_ZLIB2_GUNZIP_SYNC, 2025)     X(M_ZLIB2_CRC32, 2026)     X(M_ZLIB2_CRC32C, 2027)     X(M_ZLIB2_MAX, 2027)     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
     X(M_GZIP_MAX, 519) \
@@ -860,5 +860,7 @@ _Static_assert(M_UNICODE_MIN == M_UNICODE_NORMALIZE, "m_unicode must start at 10
 _Static_assert(M_SQLITE_MIN == M_SQLITE_OPEN, "m_sqlite must start at 1100");
 _Static_assert(M_CRYPTO2_MIN == M_CRYPTO2_RANDOM_UUID && M_CRYPTO2_MAX == M_CRYPTO2_SET_FIPS,
                "m_crypto2 must stay 2010..2016");
+_Static_assert(M_ZLIB2_MIN == M_ZLIB2_DEFLATE_SYNC && M_ZLIB2_MAX == M_ZLIB2_CRC32C,
+               "m_zlib2 must stay 2020..2027");
 
 #endif
