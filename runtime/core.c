@@ -3496,7 +3496,7 @@ Value tandem_iter_begin(Value v, int line, int col) {
     // the whole protocol: there is no Symbol to key one with, so the name is
     // the contract and the answer is walked by this same call.
     if (tandem_obj_declares_iterate(v)) {
-        const char *cls = as_class(as_inst(v)->klass)->name;
+        const char *cls = as_str(as_class(as_inst(v)->klass)->name)->data;
         Value src = tandem_obj_iterate(v, line, col);
         char buf[256];
         if (src == v) {
@@ -3521,7 +3521,7 @@ Value tandem_iter_begin(Value v, int line, int col) {
             char buf[256];
             snprintf(buf, sizeof buf,
                      "Type error: %s is not iterable -- define iterate() on the class to walk it",
-                     as_class(as_inst(v)->klass)->name);
+                     as_str(as_class(as_inst(v)->klass)->name)->data);
             tandem_panic(buf, line, col);
             return V_UNDEF;
         }
