@@ -1010,6 +1010,21 @@ static bool tmap_key_eq(Value a, Value b) {
 
 // The position `key` is filed under, or -1. `h` is the key's hash, computed by
 // the caller so that a put does not pay for it twice.
+// Two keys that hash to the same tag, compared where they stand: a string key
+// is the common one, and `tmap_key_eq` sends it through `tandem_strict_eq` and
+// `tandem_str_eq` -- two calls across a translation unit, so the probe paid a
+// prologue for a length compare. The bits compare catches the same string
+// object and two equal doubles; the numeric fallback keeps -0/0 and NaN.
+static inline bool tmap_same_key(Value stored, Value key) {
+    if (stored == key) return true;
+    if (is_str(stored) && is_str(key)) {
+        Str *x = as_str(stored);
+        Str *y = as_str(key);
+        return x->len == y->len && memcmp(x->data, y->data, x->len) == 0;
+    }
+    return tmap_key_eq(stored, key);
+}
+
 static int tmap_find_hash(const TMap *m, Value key, uint64_t h) {
     if (!m->slots) return -1;
     uint32_t mask = m->slot_cap - 1;
@@ -1023,8 +1038,24 @@ static int tmap_find_hash(const TMap *m, Value key, uint64_t h) {
     }
 }
 
+// The lookup a read takes. It is the same probe as `tmap_find_hash` with the
+// string compare inlined: a table read is the case where that compare is paid
+// on every hit, and a write can keep the smaller code path.
+static int tmap_find_hash_read(const TMap *m, Value key, uint64_t h) {
+    if (!m->slots) return -1;
+    uint32_t mask = m->slot_cap - 1;
+    uint32_t tag = tmap_tag(h);
+    uint32_t at = (uint32_t)h & mask;
+    for (;;) {
+        TMapSlot slot = m->slots[at];
+        if (slot.at < 0) return -1;
+        if (slot.tag == tag && tmap_same_key(m->keys[slot.at], key)) return (int)slot.at;
+        at = (at + 1) & mask;
+    }
+}
+
 static int tmap_find(const TMap *m, Value key) {
-    return tmap_find_hash(m, key, tmap_hash(key));
+    return tmap_find_hash_read(m, key, tmap_hash(key));
 }
 
 static void tmap_reserve(TMap *m, uint32_t want) {
