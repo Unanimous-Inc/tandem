@@ -2114,38 +2114,40 @@ struct Frame {
     Frame *prev;
 };
 
-// For code that is not running in a coroutine: the entry point's own callers.
-static _Thread_local Frame *g_frame_top;
+// The top of the shadow stack. Generated code pushes and pops inline -- see the
+// frame emission in the compiler -- so the head is a global the compiler
+// defines, like `tandem_here_line`, and a coroutine switch saves and restores it
+// beside the stack pointer: the frames are stack slots in the coroutine they
+// belong to, so a suspended coroutine keeps exactly the frames it is inside.
 
-static Frame **frame_head(void) {
-    return tandem_current_coro ? &tandem_current_coro->frame_top : &g_frame_top;
-}
-
+// The call form, kept for the fallback emission a build can ask for with
+// TANDEM_IR_FRAMES=0: a frame costs 131 instructions per constructor call this
+// way, which is why generated code writes the same stores where they run.
 void tandem_frame_push(Frame *f, const char *name) {
     f->name = name;
     f->file = tandem_here_file;
     f->line = tandem_here_line;
     f->col = tandem_here_col;
-    Frame **head = frame_head();
-    f->prev = *head;
-    *head = f;
+    f->prev = tandem_frame_top;
+    tandem_frame_top = f;
 }
 
 void tandem_frame_pop(Frame *f) {
-    Frame **head = frame_head();
-    // Anchored: a pop that is not the head would truncate a chain that is not
-    // its own -- silently, since the next trace would simply be shorter. Every
-    // path generated today is balanced, so this can only fire if a frame
-    // outlives the coroutine that pushed it.
-    assert(*head == f);
-    if (*head == f) *head = f->prev;
+    assert(tandem_frame_top == f);
+    if (tandem_frame_top == f) tandem_frame_top = f->prev;
 }
 
-// "\n  at name (file:line:col)" for every function in flight, innermost
-// first. Returns what it wrote, so a caller can append it to a message.
+// The same check, reached from the inline pop, so both emissions guard the
+// chain behind the one flag: `assert` from <assert.h>, live in every build this
+// tree makes because the runtime is compiled -O2 with no -DNDEBUG.
+void tandem_frame_pop_mismatch(Frame *f) {
+    assert(tandem_frame_top == f);
+    if (tandem_frame_top == f) tandem_frame_top = f->prev;
+}
+
 size_t tandem_frame_trace(char *buf, size_t cap) {
     size_t used = 0;
-    for (Frame *f = *frame_head(); f && used + 1 < cap; f = f->prev) {
+    for (Frame *f = tandem_frame_top; f && used + 1 < cap; f = f->prev) {
         const char *name = f->name ? f->name : "anonymous";
         const char *file = f->file ? f->file : "tandem";
         int n;
