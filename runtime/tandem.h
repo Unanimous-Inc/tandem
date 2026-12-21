@@ -1261,6 +1261,29 @@ void tandem_frame_push(Frame *f, const char *name);
 void tandem_frame_pop(Frame *f);
 size_t tandem_frame_trace(char *buf, size_t cap);
 
+// Plain object maps created, and the block census by creating site. The census
+// is off unless TANDEM_BLOCK_CENSUS=1, and when it is off this costs one load
+// and one test: the counter itself lives in a cold function, because a call per
+// constructor measured 2.5% of the json-parse row -- a counter that perturbs
+// what it measures is worse than no counter.
+extern size_t stat_objmaps;
+void tandem_census_record(int site, size_t bytes);
+// Compiled out by default. A runtime flag was measured at 2.3% of the
+// json-parse row with the census off -- twelve instructions per constructor --
+// so this is a build flag instead: `-DTANDEM_BLOCK_CENSUS` on the runtime and
+// the counter costs nothing in a build that does not ask for it.
+#ifdef TANDEM_BLOCK_CENSUS
+#define tandem_census_add(site, bytes) tandem_census_record((site), (bytes))
+#else
+#define tandem_census_add(site, bytes) ((void)0)
+#endif
+enum {
+    SITE_STR_NEW, SITE_STR_ALLOC, SITE_STRING_CONCAT, SITE_ARRAY_NEW,
+    SITE_ARRAY_GROW, SITE_OBJMAP, SITE_OBJMAP_ARRAY, SITE_INST,
+    SITE_CLOSURE, SITE_CELL, SITE_MAP, SITE_COUNT
+};
+
+
 extern int tandem_here_line;
 extern int tandem_here_col;
 extern const char *tandem_here_file;

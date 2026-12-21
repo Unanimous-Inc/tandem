@@ -139,6 +139,7 @@ static size_t stat_alloc_calls = 0; // calls to tandem_alloc
 static size_t stat_alloc_bytes = 0; // payload bytes handed out, all time
 static size_t stat_gc_runs = 0;
 static size_t stat_gc_freed_bytes = 0; // payload bytes reclaimed by sweeps
+size_t stat_objmaps = 0;           // plain object maps created
 static size_t stat_live_peak = 0;
 // What the interior-pointer lookup did: how often it ran, and how many bitmap
 // words those lookups read. Counted only under TANDEM_GC_STRESS, where the
@@ -482,6 +483,11 @@ Value tandem_mem_stats(void) {
     tandem_objmap_set(o, "bytes", from_double((double)stat_alloc_bytes));
     tandem_objmap_set(o, "gcRuns", from_double((double)stat_gc_runs));
     tandem_objmap_set(o, "gcFreed", from_double((double)stat_gc_freed_bytes));
+    // Plain object maps are one block each, plus up to four array blocks
+    // (keys, vals, tags, slots) allocated as the object grows. Counting them is
+    // one increment on a path that already allocates, so a row can say how many
+    // blocks an object costs instead of assuming it.
+    tandem_objmap_set(o, "objmaps", from_double((double)stat_objmaps));
     tandem_objmap_set(o, "live", from_double((double)gc_live));
     tandem_objmap_set(o, "peak", from_double((double)stat_live_peak));
     tandem_objmap_set(o, "blockLookups", from_double((double)stat_block_lookups));
@@ -648,11 +654,65 @@ void *tandem_alloc_extend_tail(void *payload, size_t size, size_t want) {
 
 // Called once at start-up with the top of the main C stack: from here on
 // allocations are collected.
+
+// ---- the block census ----------------------------------------------------
+// Where the blocks come from, by creating site. One branch per constructor (not
+// per allocation) and nothing else when the census is off, which is why it can
+// stay in the tree: `TANDEM_BLOCK_CENSUS=1` reads the environment once at
+// start-up and prints the table to stderr at exit. A number that says which
+// constructor to attack is worth more than a profile of the allocator, because
+// the allocator is the same cost wherever the block came from.
+static const char *const census_names[SITE_COUNT] = {
+    "str_new", "str_alloc", "string_concat", "array_new", "array_grow",
+    "objmap", "objmap_array", "inst", "closure", "cell", "map",
+};
+
+#ifdef TANDEM_BLOCK_CENSUS
+static bool census_on = true;
+#endif
+static size_t census_calls[SITE_COUNT];
+static size_t census_bytes[SITE_COUNT];
+
+void tandem_census_record(int site, size_t bytes) {
+#ifdef TANDEM_BLOCK_CENSUS
+    if (!census_on || site < 0 || site >= SITE_COUNT) return;
+    census_calls[site]++;
+    census_bytes[site] += bytes;
+#else
+    (void)site;
+    (void)bytes;
+#endif
+}
+
+static int census_cmp(const void *a, const void *b) {
+    int x = *(const int *)a, y = *(const int *)b;
+    if (census_calls[x] < census_calls[y]) return 1;
+    if (census_calls[x] > census_calls[y]) return -1;
+    return 0;
+}
+
+#ifdef TANDEM_BLOCK_CENSUS
+static void census_report(void) {
+    int order[SITE_COUNT];
+    for (int i = 0; i < SITE_COUNT; i++) order[i] = i;
+    qsort(order, SITE_COUNT, sizeof order[0], census_cmp);
+    fprintf(stderr, "block census: site blocks bytes\n");
+    for (int i = 0; i < SITE_COUNT; i++) {
+        int s = order[i];
+        fprintf(stderr, "block census: %-14s %10zu %12zu\n", census_names[s],
+                census_calls[s], census_bytes[s]);
+    }
+}
+#endif
+
 void tandem_gc_start(void *stack_top) {
     stack_high = (char *)stack_top;
     const char *off = getenv("TANDEM_GC_OFF");
     if (off && *off) return; // escape hatch: keep the old never-free behaviour
     gc_enabled = true;
+#ifdef TANDEM_BLOCK_CENSUS
+    atexit(census_report);
+#endif
     const char *stress = getenv("TANDEM_GC_STRESS");
     if (stress && *stress) {
         // A number sets the collection threshold in bytes (default: every
@@ -667,6 +727,7 @@ void tandem_gc_start(void *stack_top) {
 // ---- object helpers -----------------------------------------------------
 
 Value tandem_cell_new(Value v) {
+    tandem_census_add(SITE_CELL, sizeof(Cell));
     Cell *c = (Cell *)tandem_alloc(sizeof(Cell));
     c->h.tag = T_CELL;
     c->h.size = sizeof(Cell);
@@ -678,6 +739,7 @@ Value tandem_closure_new(void *code, uint32_t nparams, uint32_t flags,
                          uint32_t ncells, uint32_t min_args,
                          uint32_t max_args) {
     size_t size = sizeof(Fn) + (size_t)ncells * sizeof(Value);
+    tandem_census_add(SITE_CLOSURE, size);
     Fn *f = (Fn *)tandem_alloc(size);
     f->h.tag = T_FN;
     f->h.size = (uint32_t)size;
@@ -767,6 +829,7 @@ static size_t format_double_len(double d, char *buf, size_t cap);
 static bool is_callable(Value v);
 
 Value tandem_str_new(const char *data, size_t len) {
+    tandem_census_add(SITE_STR_NEW, len);
     Str *s = str_alloc(len, len);
     memcpy(s->data, data, len);
     s->data[len] = 0;
@@ -781,6 +844,7 @@ Value tandem_str_new(const char *data, size_t len) {
 // allocated at its final size and the caller writes data[] and then len, the
 // terminator and STR_ASCII. Nothing is copied here, which is the whole point.
 Str *tandem_str_alloc(size_t len) {
+    tandem_census_add(SITE_STR_ALLOC, len);
     return str_alloc(0, len);
 }
 
@@ -1273,6 +1337,7 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
             }
             s->data[len] = 0;
             concat_text_number_flags(s, x, nlen);
+            tandem_census_add(SITE_STRING_CONCAT, len);
             return ptr_value(s);
         }
     }
@@ -1289,6 +1354,7 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
     }
     s->data[len] = 0;
     concat_text_number_flags(s, x, nlen);
+    tandem_census_add(SITE_STRING_CONCAT, len);
     return ptr_value(s);
 }
 
@@ -1310,7 +1376,7 @@ Value tandem_str_concat(Value a, Value b) {
     if ((x->cap & STR_ASCII) && (y->cap & STR_ASCII)) s->cap |= STR_ASCII;
     if (x->cplen != STR_CPLEN_UNKNOWN && y->cplen != STR_CPLEN_UNKNOWN)
         s->cplen = x->cplen + y->cplen;
-    return ptr_value(s);
+    tandem_census_add(SITE_STRING_CONCAT, len); return ptr_value(s);
 }
 
 bool tandem_str_eq(Value a, Value b) {
@@ -1878,6 +1944,7 @@ static void array_payload_write(Arr *a, Value v) {
 }
 
 Value tandem_array_new(size_t cap) {
+    tandem_census_add(SITE_ARRAY_NEW, cap * sizeof(Value));
     if (cap < 4) cap = 4;
     Arr *a = (Arr *)tandem_alloc(sizeof(Arr));
     a->h.tag = T_ARR;
@@ -1913,6 +1980,7 @@ void tandem_array_forget_numbers(Value arr) {
 
 static void array_reserve(Arr *a, size_t want) {
     if (want <= a->cap) return;
+    tandem_census_add(SITE_ARRAY_GROW, want * sizeof(Value));
     size_t cap = a->cap ? a->cap : 4;
     while (cap < want) cap *= 2;
     // A loop that fills one array allocates nothing else, so its buffer is the
