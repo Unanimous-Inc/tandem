@@ -16,12 +16,25 @@ export class TableRenderable extends ui.Renderable {
   rule: string = "─";
   vertical: string = "│";
   crossing: string = "┼";
+  // The selected body row, or -1 when no key has selected one: a table nobody
+  // has moved through is a plain grid, so its frame is the same frame as before
+  // the keyboard existed.
+  selected: number = -1;
+  // The first body row drawn, which is derived from `selected` on every paint
+  // and kept between frames so a selection that is already on screen does not
+  // scroll it.
+  offset: number = 0;
+  selectedFg: number = 0;
+  selectedBg: number = 4;
 
   constructor(options: ui.Options = {}) {
     super(options);
     this.columns = options.columns === undefined ? [] : options.columns;
     this.rows = options.rows === undefined ? [] : options.rows;
     this.headerFg = options.headerFg === undefined ? 15 : options.headerFg;
+    this.selected = options.selected === undefined ? -1 : options.selected;
+    this.selectedFg = options.selectedFg === undefined ? 0 : options.selectedFg;
+    this.selectedBg = options.selectedBg === undefined ? 4 : options.selectedBg;
     const self = this;
     this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
       return { width: self.width(), height: self.height() };
@@ -63,6 +76,78 @@ export class TableRenderable extends ui.Renderable {
   height(): number {
     if (this.rows.length === 0) return 0;
     return this.rows.length + 2;
+  }
+
+  clampSelected(): void {
+    if (this.selected < -1) this.selected = -1;
+    if (this.selected > this.rows.length - 1) this.selected = this.rows.length - 1;
+  }
+
+  // Move the selection by `by` body rows. The first move in a table nobody has
+  // selected lands on the near end — the top going down, the bottom going up —
+  // rather than one row in from a row that was never there.
+  move(by: number): void {
+    if (this.rows.length === 0) {
+      this.selected = -1;
+      return;
+    }
+    if (this.selected < 0) this.selected = by > 0 ? 0 : this.rows.length - 1;
+    else this.selected = this.selected + by;
+    this.clampSelected();
+  }
+
+  // The rows the layout leaves for the body, which is what a page is: the
+  // header and the rule each take one row.
+  bodyHeight(): number {
+    let rows = this.layout.ch;
+    if (this.columns.length > 0) rows -= 1;
+    rows -= 1;
+    return rows < 0 ? 0 : rows;
+  }
+
+  // The first body row that is on screen: enough rows to hold the selection,
+  // never past the end of the table, and unchanged while the selection is
+  // already visible.
+  window(height: number): number {
+    if (height <= 0) return 0;
+    let offset = this.offset;
+    if (this.selected - offset > height - 1) offset = this.selected - (height - 1);
+    if (this.selected >= 0 && offset > this.selected) offset = this.selected;
+    const most = Math.max(0, this.rows.length - height);
+    if (offset > most) offset = most;
+    if (offset < 0) offset = 0;
+    return offset;
+  }
+
+  // The keys a table owns. A page is the rows the layout left visible, and a
+  // row key moves one; anything else is not the table's and travels outward.
+  handleKey(key: any): boolean {
+    const name = key.name;
+    if (name === "down" || name === "j") {
+      this.move(1);
+      return true;
+    }
+    if (name === "up" || name === "k") {
+      this.move(-1);
+      return true;
+    }
+    if (name === "home") {
+      this.selected = this.rows.length === 0 ? -1 : 0;
+      return true;
+    }
+    if (name === "end") {
+      this.selected = this.rows.length === 0 ? -1 : this.rows.length - 1;
+      return true;
+    }
+    if (name === "pagedown") {
+      this.move(Math.max(1, this.bodyHeight()));
+      return true;
+    }
+    if (name === "pageup") {
+      this.move(-Math.max(1, this.bodyHeight()));
+      return true;
+    }
+    return false;
   }
 
   cell(text: string, width: number): string {
@@ -108,8 +193,23 @@ export class TableRenderable extends ui.Renderable {
       canvas.text(x, y + row, this.ruleLine().slice(0, width), this.fg, this.bg, "d");
       row++;
     }
-    for (let i = 0; i < this.rows.length && row < height; i++) {
-      canvas.text(x, y + row, this.line(this.rows[i], this.fg, "").slice(0, width), this.fg, this.bg, "");
+    this.clampSelected();
+    const offset = this.window(height - row);
+    this.offset = offset;
+    for (let i = offset; i < this.rows.length && row < height; i++) {
+      const text = this.line(this.rows[i], this.fg, "").slice(0, width);
+      if (i === this.selected) {
+        // A focused table fills the selected row; an unfocused one underlines
+        // it, which is the same two states the list uses.
+        if (this.focused) {
+          canvas.fill(x, y + row, width, 1, " ", this.selectedFg, this.selectedBg, "");
+          canvas.text(x, y + row, text, this.selectedFg, this.selectedBg, "");
+        } else {
+          canvas.text(x, y + row, text, this.fg, this.bg, "u");
+        }
+      } else {
+        canvas.text(x, y + row, text, this.fg, this.bg, "");
+      }
       row++;
     }
   }

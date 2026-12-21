@@ -1,0 +1,133 @@
+//! stdout: ^a focus ring keeps each list's window where it was$
+
+// Two lists on one screen, and the ring between them. Each list keeps its own
+// selection and its own window: a key moves the selected row and scrolls only
+// when the row it wants is off the screen, and Tab hands the ring over without
+// touching either list's window, so what comes back into focus is where it was
+// left.
+//
+// The keys are the bytes a terminal sends, read back through `tui.key`.
+
+import * as app from "../../lib/opentui/app.tdm";
+import * as select from "../../lib/opentui/select.tdm";
+
+const ESC = "\x1b";
+
+fn items(prefix: string, count: number): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) out.push(prefix + i);
+  return out;
+}
+
+fn list(prefix: string, height: number): select.SelectRenderable {
+  return new select.SelectRenderable({ items: items(prefix, 6), width: 2, height: height });
+}
+
+fn screenWith(first: select.SelectRenderable, second: select.SelectRenderable): app.App {
+  const screen = new app.App(2, 6);
+  screen.mount(first);
+  screen.mount(second);
+  screen.stop(first);
+  screen.stop(second);
+  screen.draw();
+  return screen;
+}
+
+fn pressed(screen: app.App, sequence: string): boolean {
+  tui.resize(2, 6);
+  tui.feed(sequence);
+  return screen.handleKey(tui.key(0));
+}
+
+// The window's offset is derived on the paint, so every assertion about it is
+// made after a frame.
+fn step(screen: app.App, sequence: string): boolean {
+  const taken = pressed(screen, sequence);
+  screen.draw();
+  return taken;
+}
+
+// ---- arrows move the selected row; the window moves only when it must ----
+{
+  const a = list("a", 3);
+  const b = list("b", 3);
+  const screen = screenWith(a, b);
+  assert(a.layout.cy === 0 && a.layout.ch === 3, "the first list is three rows at the top: " + a.layout.cy + " " + a.layout.ch);
+  assert(b.layout.cy === 3 && b.layout.ch === 3, "the second is the three below it: " + b.layout.cy + " " + b.layout.ch);
+  assert(screen.focusedIndex === 0 && a.focused === true, "the first stop took the focus");
+
+  // A list starts on its first item, so three rows of a three-row window make
+  // the third row the last one visible: moving into it scrolls nothing.
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  assert(a.selected === 2, "second down: " + a.selected);
+  assert(a.offset === 0, "a row already on screen scrolls nothing: " + a.offset);
+
+  // The one that matters: the row below the window scrolls it by one row. A
+  // page here is two rows, so an answer of 0 or 2 is a different widget.
+  step(screen, ESC + "[B");
+  assert(a.selected === 3, "third down: " + a.selected);
+  assert(a.offset === 1, "one row, not a page: " + a.offset);
+
+  // Back up: the row it re-enters is already on screen, so nothing scrolls
+  // until the selection leaves the window's top edge.
+  step(screen, ESC + "[A");
+  assert(a.selected === 2 && a.offset === 1, "inside the window: " + a.selected + " " + a.offset);
+  step(screen, ESC + "[A");
+  assert(a.selected === 1 && a.offset === 1, "still inside: " + a.selected + " " + a.offset);
+  step(screen, ESC + "[A");
+  assert(a.selected === 0 && a.offset === 0, "off the top: " + a.selected + " " + a.offset);
+}
+
+// ---- Tab is the ring's, and it is the only key that moves it ----
+{
+  const a = list("a", 3);
+  const b = list("b", 3);
+  const screen = screenWith(a, b);
+
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  assert(a.selected === 4 && a.offset === 2, "the first list is scrolled: " + a.selected + " " + a.offset);
+  assert(screen.focusedIndex === 0, "the arrows did not move the ring: " + screen.focusedIndex);
+
+  // Tab: the ring moves to the second list, and neither list's window moves.
+  assert(step(screen, "\t") === true, "tab is the app's");
+  assert(screen.focusedIndex === 1 && b.focused === true && a.focused === false, "the ring is on the second list");
+  assert(a.selected === 4 && a.offset === 2, "the list it left kept its window: " + a.selected + " " + a.offset);
+  assert(b.selected === 0 && b.offset === 0, "the list it entered starts at its top: " + b.selected + " " + b.offset);
+
+  // Shift-Tab is the other way round, with the same windows on both sides.
+  assert(step(screen, ESC + "[Z") === true, "shift-tab is the app's");
+  assert(screen.focusedIndex === 0 && a.focused === true, "back on the first list");
+  assert(a.selected === 4 && a.offset === 2, "and it is where it was left: " + a.selected + " " + a.offset);
+}
+
+// ---- a page is the rows the window shows ----
+{
+  const a = list("a", 3);
+  const b = list("b", 3);
+  const screen = screenWith(a, b);
+
+  assert(step(screen, ESC + "[6~") === true, "pagedown is the list's");
+  assert(a.selected === 2, "a page from the top: " + a.selected);
+  assert(a.offset === 0, "the selection is still on screen: " + a.offset);
+  assert(step(screen, ESC + "[6~") === true, "pagedown again");
+  assert(a.selected === 4, "two pages: " + a.selected);
+  assert(a.offset === 2, "and the window followed it: " + a.offset);
+  assert(step(screen, ESC + "[6~") === true, "past the last row");
+  assert(a.selected === 5 && a.offset === 3, "the window ends at the last row: " + a.selected + " " + a.offset);
+
+  assert(step(screen, ESC + "[5~") === true, "pageup is the list's");
+  assert(a.selected === 3 && a.offset === 3, "a page back, still inside the window: " + a.selected + " " + a.offset);
+  assert(step(screen, ESC + "[5~") === true, "pageup again");
+  assert(a.selected === 1 && a.offset === 1, "the window scrolled up with it: " + a.selected + " " + a.offset);
+
+  assert(step(screen, ESC + "[F") === true, "end is the list's");
+  assert(a.selected === 5 && a.offset === 3, "end: " + a.selected + " " + a.offset);
+  assert(step(screen, ESC + "[H") === true, "home is the list's");
+  assert(a.selected === 0 && a.offset === 0, "home: " + a.selected + " " + a.offset);
+}
+
+println("a focus ring keeps each list's window where it was");

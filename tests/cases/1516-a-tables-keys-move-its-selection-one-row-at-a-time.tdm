@@ -1,0 +1,221 @@
+//! stdout: ^a table's keys move its selection one row at a time$
+
+// A table is a grid until a key selects a row, and then the selection is the
+// table's own: the ring does not move, the window follows the selection, and a
+// row that is already on screen scrolls nothing.
+//
+// The keys arrive as bytes: this case feeds the sequences a terminal sends and
+// asks `tui.key` for the record, so what is exercised is the path a person's
+// arrow key takes rather than a key object the case made up.
+
+import * as ui from "../../lib/opentui/renderer.tdm";
+import * as app from "../../lib/opentui/app.tdm";
+import * as table from "../../lib/opentui/table.tdm";
+
+const ESC = "\x1b";
+
+// Six body rows in a four-row box: the header and the rule leave two rows for
+// the body, so the window can only ever hold a pair of rows and a page is two.
+fn grid(height: number = 4): table.TableRenderable {
+  return new table.TableRenderable({
+    columns: ["n"],
+    rows: [["a"], ["b"], ["c"], ["d"], ["e"], ["f"]],
+    width: 3,
+    height: height,
+  });
+}
+
+fn screenWith(grid: table.TableRenderable): app.App {
+  const screen = new app.App(3, 4);
+  screen.mount(grid);
+  screen.stop(grid);
+  screen.draw();
+  return screen;
+}
+
+// One key press, as the bytes a terminal sends and the record `tui.key` reads
+// back from them.
+fn pressed(screen: app.App, sequence: string): boolean {
+  tui.resize(3, 4);
+  tui.feed(sequence);
+  return screen.handleKey(tui.key(0));
+}
+
+// A key and the frame it produced: the window's offset is derived on the paint,
+// so a case that reads it without drawing is reading the last frame's answer.
+fn step(screen: app.App, sequence: string): string {
+  const taken = pressed(screen, sequence);
+  return screen.draw() + (taken ? "" : " (unused)");
+}
+
+// ---- a table nobody has moved through is a plain grid ----
+{
+  const grid1 = grid();
+  const screen = screenWith(grid1);
+  assert(grid1.selected === -1, "no row is selected before a key: " + grid1.selected);
+  assert(grid1.offset === 0, "offset " + grid1.offset);
+  assert(grid1.bodyHeight() === 2, "a four-row box holds two body rows: " + grid1.bodyHeight());
+  assert(grid1.focused === true, "the stop took the focus");
+}
+
+// ---- Down walks the rows and the window follows one row at a time ----
+{
+  const grid1 = grid();
+  const screen = screenWith(grid1);
+
+  // The first Down is the top row: the ring is on the table but no row was ever
+  // selected, so there is no row above to step down from.
+  assert(pressed(screen, ESC + "[B") === true, "down is the table's");
+  assert(grid1.selected === 0, "first down selects the first row: " + grid1.selected);
+  assert(grid1.offset === 0, "offset after the first down: " + grid1.offset);
+
+  // Row 1 is the last row the box can show, so moving into it is the whole
+  // change and nothing scrolls.
+  step(screen, ESC + "[B");
+  assert(grid1.selected === 1, "second down: " + grid1.selected);
+  assert(grid1.offset === 0, "a row already on screen scrolls nothing: " + grid1.offset);
+
+  // The assertion this layer exists for: leaving the last visible row scrolls
+  // by exactly one row. A page here is two rows, so an answer of 0 or 2 is a
+  // different widget.
+  step(screen, ESC + "[B");
+  assert(grid1.selected === 2, "third down: " + grid1.selected);
+  assert(grid1.offset === 1, "one row, not a page: " + grid1.offset);
+
+  // The ring did not move: the arrows are the table's, and only Tab is the
+  // ring's.
+  assert(screen.focusedIndex === 0, "the arrow keys left the ring alone: " + screen.focusedIndex);
+  assert(grid1.focused === true, "the table is still focused");
+}
+
+// ---- the ends of the window, not the ends of a page ----
+{
+  const grid1 = grid();
+  const screen = screenWith(grid1);
+
+  // Six Downs from no selection: the first lands on row 0, so the sixth is the
+  // last row.
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  step(screen, ESC + "[B");
+  assert(grid1.selected === 5, "the last of six rows: " + grid1.selected);
+  assert(grid1.offset === 4, "the window ends at the last row: " + grid1.offset);
+
+  // One more Down is the end of the table: the selection and the window both
+  // stay put rather than scrolling past the last row.
+  step(screen, ESC + "[B");
+  assert(grid1.selected === 5 && grid1.offset === 4, "past the end: " + grid1.selected + " " + grid1.offset);
+
+  // Up from the last row leaves the selection inside the window, so it does not
+  // scroll; Up again off the window's top edge scrolls it up with the row.
+  step(screen, ESC + "[A");
+  assert(grid1.selected === 4, "up: " + grid1.selected);
+  assert(grid1.offset === 4, "still inside the window: " + grid1.offset);
+  step(screen, ESC + "[A");
+  step(screen, ESC + "[A");
+  assert(grid1.selected === 2, "three rows up: " + grid1.selected);
+  assert(grid1.offset === 2, "the window followed up: " + grid1.offset);
+}
+
+// ---- Home, End and the page keys ----
+{
+  const grid1 = grid();
+  const screen = screenWith(grid1);
+
+  assert(pressed(screen, ESC + "[F") === true, "end is the table's");
+  screen.draw();
+  assert(grid1.selected === 5 && grid1.offset === 4, "end: " + grid1.selected + " " + grid1.offset);
+  assert(pressed(screen, ESC + "[H") === true, "home is the table's");
+  screen.draw();
+  assert(grid1.selected === 0 && grid1.offset === 0, "home: " + grid1.selected + " " + grid1.offset);
+
+  // A page is the two rows the box shows, so PageDown from the top lands two
+  // rows in with the window scrolled to hold it.
+  assert(pressed(screen, ESC + "[6~") === true, "pagedown is the table's");
+  screen.draw();
+  assert(grid1.selected === 2, "one page from the top: " + grid1.selected);
+  assert(grid1.offset === 1, "the window followed the page: " + grid1.offset);
+  assert(pressed(screen, ESC + "[5~") === true, "pageup is the table's");
+  screen.draw();
+  assert(grid1.selected === 0, "back a page: " + grid1.selected);
+  assert(grid1.offset === 0, "and back to the top: " + grid1.offset);
+
+  // A key the table has no use for is not eaten: it reaches the app's handler.
+  let heard = "";
+  screen.onKey = fn (key: any): void {
+    heard = key.name;
+  };
+  assert(pressed(screen, ESC + "[C") === true, "right is the app's");
+  assert(heard === "right", "the app heard the key the table does not use: " + heard);
+}
+
+// ---- the row keys the list has are the table's too ----
+{
+  const grid1 = grid();
+  const screen = screenWith(grid1);
+  assert(pressed(screen, "j") === true, "j is the table's");
+  assert(grid1.selected === 0, "j is down: " + grid1.selected);
+  assert(pressed(screen, "j") === true, "j again");
+  assert(grid1.selected === 1, "j again: " + grid1.selected);
+  assert(pressed(screen, "k") === true, "k is the table's");
+  assert(grid1.selected === 0, "k is up: " + grid1.selected);
+}
+
+// ---- a table with no rows has nothing to select and still answers ----
+{
+  const empty = new table.TableRenderable({ columns: ["n"], rows: [], width: 3, height: 4 });
+  const screen = new app.App(3, 4);
+  screen.mount(empty);
+  screen.stop(empty);
+  screen.draw();
+  assert(pressed(screen, ESC + "[B") === true, "down on an empty table is still the table's");
+  assert(empty.selected === -1, "there is no row to select: " + empty.selected);
+  assert(empty.offset === 0, "offset " + empty.offset);
+  assert(pressed(screen, ESC + "[F") === true, "end on an empty table is the table's");
+  assert(empty.selected === -1, "end selects nothing: " + empty.selected);
+}
+
+// ---- the selected row is filled while the table has focus ----
+{
+  const grid1 = grid();
+  const screen = screenWith(grid1);
+  step(screen, ESC + "[B");
+  const shown = step(screen, ESC + "[B");
+  // The window starts at 0, so rows a and b are drawn and b is the selection:
+  // header, rule, the row it is not, the row it is. The fill is the list's own
+  // pair of colours, because a selected row in a table is a selected row.
+  assert(
+    shown ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + ESC + "[0;1;38;5;15m" + " n " +
+      ESC + "[2;1H" + ESC + "[0;2m" + "───" +
+      ESC + "[3;1H" + ESC + "[0m" + " a " +
+      ESC + "[4;1H" + ESC + "[0;38;5;0;48;5;4m" + " b " +
+      ESC + "[0m",
+    "focused selection: " + shown
+  );
+}
+
+// ---- and underlined while it does not ----
+{
+  const screen = ui.createRenderer(3, 4);
+  const grid1 = grid();
+  grid1.selected = 1;
+  screen.root.add(grid1);
+  const shown = screen.render();
+  assert(
+    shown ===
+      ESC + "[?25l" +
+      ESC + "[1;1H" + ESC + "[0;1;38;5;15m" + " n " +
+      ESC + "[2;1H" + ESC + "[0;2m" + "───" +
+      ESC + "[3;1H" + ESC + "[0m" + " a " +
+      ESC + "[4;1H" + ESC + "[0;4m" + " b " +
+      ESC + "[0m",
+    "unfocused selection: " + shown
+  );
+}
+
+println("a table's keys move its selection one row at a time");
