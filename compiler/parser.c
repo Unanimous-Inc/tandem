@@ -1471,23 +1471,27 @@ static bool is_operator_word(const Token *t, const char *word) {
     return t->type == TOK_NAME && strcmp(t->text, word) == 0;
 }
 
-// Can this token start an operand? `kind` before one of these is the operator;
-// before `;`, `)`, `,`, `=` and friends it is the program's own name.
-static bool starts_operand(const Token *t) {
+// `kind` is the operator when what follows it can only be its operand: a
+// literal, a name, a keyword that cannot end a value, or `{`. A `(`, `[` or an
+// operator after it is the program's own name -- `kind(x)`, `kind[0]`,
+// `kind - 1` -- because two names in a row are not valid and the operator is
+// the rarer reading of the two. That boundary is pinned by cases in
+// tests/cases/1379, which declares a function named `kind`.
+static bool kind_operand_follows(const Token *t) {
     switch (t->type) {
         case TOK_NAME: case TOK_NUM: case TOK_STR: case TOK_REGEX: case TOK_TPL_START:
             return true;
-        case TOK_KW:
-            return strcmp(t->text, "case") != 0 && strcmp(t->text, "else") != 0 &&
-                   strcmp(t->text, "of") != 0 && strcmp(t->text, "in") != 0 &&
-                   strcmp(t->text, "catch") != 0 && strcmp(t->text, "finally") != 0;
-        case TOK_OP:
-            return strcmp(t->text, "!") == 0 || strcmp(t->text, "-") == 0 ||
-                   strcmp(t->text, "~") == 0 || strcmp(t->text, "++") == 0 ||
-                   strcmp(t->text, "--") == 0 || strcmp(t->text, "&") == 0 ||
-                   strcmp(t->text, "...") == 0;
+        case TOK_KW: {
+            static const char *const CANNOT_END_A_VALUE[] = {
+                "new", "fn", "async", "true", "false", "null", "undefined",
+                "this", "super", "await", "yield", "class", "import", NULL};
+            for (int i = 0; CANNOT_END_A_VALUE[i]; i++) {
+                if (strcmp(t->text, CANNOT_END_A_VALUE[i]) == 0) return true;
+            }
+            return false;
+        }
         case TOK_PUNC:
-            return t->text[0] == '(' || t->text[0] == '[' || t->text[0] == '{';
+            return t->text[0] == '{';
         default:
             return false;
     }
@@ -1634,7 +1638,7 @@ static Node *parse_unary_inner(Parser *p) {
         n->as.unary.arg = arg;
         return n;
     }
-    if (at_name(p, "kind") && starts_operand(cur(p, 1))) {
+    if (at_name(p, "kind") && kind_operand_follows(cur(p, 1))) {
         p->i++;
         Node *arg = parse_unary(p);
         Node *n = node(p, N_UNARY, t);

@@ -53,4 +53,29 @@ assert(kind(fn (): void { throw new TypeError("x"); }) === "type");
 assert(kind(fn (): void { throw new RangeError("x"); }) === "range");
 assert(kind(fn (): void { throw new Error("x"); }) === "other");
 
+// `kind` and `is` are operator words, not keywords: where a call, an index or
+// arithmetic follows `kind`, that is the program's own name. The operator reads
+// only when what follows it can be nothing but its operand -- a literal, a name,
+// or `{` -- which is why the three shapes below are the ones worth pinning.
+{
+  const kind = [10, 20];
+  assert(kind[1] === 20, "an index after the name");
+  assert(kind.length === 2);
+}
+{
+  const kind = 5;
+  assert(kind - 1 === 4, "arithmetic after the name");
+  assert(kind + 1 === 6);
+}
+{
+  const kind = (v: number): number => v + 1;
+  assert(kind(41) === 42, "a call after the name");
+}
+// The operator still reads where only an operand can follow.
+const kindValue: number = 42;
+assert((kind kindValue) === "number", "a name operand");
+assert(kind 42 === "number", "a number operand");
+assert(kind "text" === "string", "a string operand");
+assert(kind {a: 1} === "object", "an object operand");
+
 println("The seven error classes exist and are subclasses of Error");
