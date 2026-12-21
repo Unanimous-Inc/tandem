@@ -21,41 +21,44 @@ binaries go (default `benchmarks/control/.build`).
 ## Current table
 
 Measured on **Giorno** (Intel i5-3320M, Ivy Bridge: SSE4.2 and AVX, **no
-AVX2**), 4 cores, load 17-21 from other work, `clang 22.1.8`, `tandem 4.12.0`,
-five rounds per row, medians. Both sides built `-O2`. Ratio is
-**tandem / C**, so under 1.00 means Tandem is faster. Reproduce with `make
-bench`; the numbers move with the machine, the shape of the table does not.
+AVX2**), 4 cores, **load 29 falling to 21** from other work, `clang 22.1.8`,
+`tandem 4.12.0`, five rounds per row, medians. Both sides built `-O2` — the
+level is passed, not inherited, because Tandem's own default is `-O3` and a row
+where one side was optimised harder than the other is not a comparison. Ratio is
+**tandem / C**, so under 1.00 means Tandem is faster. Reproduce with
+`make bench`; the numbers move with the machine, the shape of the table does not.
 
 | row | tandem | C | ratio | verdict | what the C is |
 |---|---:|---:|---:|---|---|
-| `str-search` | 149 ms | 471 ms | 0.32 | **3.12x faster** | `memmem` loop |
-| `utf8-validate` | 230 ms | 29 ms | 7.93 | 7.93x slower | byte-wise validator |
-| `json-parse` | 557 ms | 113 ms | 4.93 | 4.93x slower | recursive descent + arena |
-| `hashmap` | 513 ms | 286 ms | 1.79 | 1.79x slower | open addressing, FNV-1a |
-| `sort-1m` | 828 ms | 355 ms | 2.33 | 2.33x slower | `qsort` |
-| `array-reduce` | 684 ms | 267 ms | 2.56 | 2.56x slower | triple-pass `double` loop |
-| `field-access` | 341 ms | 113 ms | 3.02 | 3.02x slower | struct array |
-| `string-concat` | 384 ms | 354 ms | 1.08 | 1.08x slower | `snprintf` + `malloc` |
-| `alloc-1m` | 146 ms | 298 ms | 0.49 | **2.04x faster** | `malloc`/`free` per node |
-| `regex-match` | 923 ms | 108 ms | 8.55 | 8.55x slower | POSIX `regexec` |
-| `matmul` | 2531 ms | 573 ms | 4.42 | 4.42x slower | plain `i-j-k` loop |
+| `str-search` | 410 ms | 671 ms | 0.61 | **1.64x faster** | `memmem` loop |
+| `utf8-validate` | 768 ms | 78 ms | 9.85 | 9.85x slower | byte-wise validator |
+| `json-parse` | 1111 ms | 284 ms | 3.91 | 3.91x slower | recursive descent + arena |
+| `hashmap` | 1961 ms | 1039 ms | 1.89 | 1.89x slower | open addressing, FNV-1a |
+| `sort-1m` | 1384 ms | 865 ms | 1.60 | 1.60x slower | `qsort` |
+| `array-reduce` | 652 ms | 281 ms | 2.32 | 2.32x slower | triple-pass `double` loop |
+| `field-access` | 386 ms | 134 ms | 2.88 | 2.88x slower | struct array |
+| `string-concat` | 567 ms | 478 ms | 1.19 | 1.19x slower | `snprintf` + `malloc` |
+| `alloc-1m` | 292 ms | 330 ms | 0.88 | **1.14x faster** | `malloc`/`free` per node |
+| `regex-match` | 1410 ms | 135 ms | 10.44 | 10.44x slower | POSIX `regexec` |
+| `matmul` | 2882 ms | 665 ms | 4.33 | 4.33x slower | plain `i-j-k` loop |
 
 Two rows are Tandem wins, both for the same reason and both worth stating
 plainly rather than hiding:
 
-- **`alloc-1m`** — Tandem allocates a million two-field objects twice as fast as
+- **`alloc-1m`** — Tandem allocates a million two-field objects faster than
   `malloc`/`free` does, because the runtime's collector hands out from a bump
-  region and `malloc` has to maintain the free lists. This is the arena claim of
-  the brief measured where it is true, and it is the shape a mark-sweep
-  collector cannot lose.
-- **`str-search`** — 3.1x faster than `memmem`, **and this one needs the caveat
+  region and `malloc` has to maintain the free lists. This is the arena claim
+  measured where it is true. It read 2.04x faster at `-O3` on a quieter box and
+  1.14x at `-O2` on this one, which is the honest range for the row rather than
+  the better of the two numbers.
+- **`str-search`** — 1.6x faster than `memmem`, **and this one needs the caveat
   in the same breath**: `memmem` is glibc's two-way algorithm, which is not the
   algorithm a needle-at-a-time search uses. A hand-written C loop over
   `memchr` + `memcmp` — the algorithm Tandem actually runs — measured 394 ms
   and 450 ms on the same box in the same session, against Tandem's 292-532 ms.
   So the win is over the library's generic path, not over C as such, and the
-  honest reading of this row is **parity with a hand-written C scanner and 2-3x
-  over the library**.
+  honest reading of this row is **parity with a hand-written C scanner and
+  1.6-3x over the library**.
 
 The losses are honest too and they are the work: `regex-match` (8.55x) is a
 backtracking matcher against glibc's DFA; `utf8-validate` (7.93x) is a per-code
