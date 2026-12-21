@@ -717,33 +717,46 @@ Value tandem_objmap_new(void) {
     return ptr_value(o);
 }
 
-// A key's word: its first eight bytes, low byte first, stopping at the
-// terminator. A lookup compares these before it touches the strings, so an
-// entry that cannot be the one asked for costs a load and a compare instead of
-// a strcmp call. For a key of eight bytes or fewer the packing is injective,
-// and a matching word is confirmed with strcmp anyway so a longer key that
+// A key's word: its first eight bytes, low byte first, stopping at the end of
+// the key. A lookup compares these before it touches the strings, so an entry
+// that cannot be the one asked for costs a load and a compare instead of a
+// strcmp call. For a key of eight bytes or fewer the packing is injective, and a
+// matching word is confirmed against the bytes anyway, so a longer key that
 // shares a prefix can never return the wrong slot.
-static uint64_t key_tag(const char *key) {
+//
+// The primitives take a length because a key that came out of a document is a
+// span of bytes rather than a C string, and it is deliberately never made into
+// one: the parser used to build a Str for every key and throw it away, 360,000
+// blocks on the json-parse row, because the map hashes and copies those bytes
+// anyway.
+static uint64_t key_tag_n(const char *key, size_t len) {
     uint64_t tag = 0;
-    for (int i = 0; i < 8; i++) {
-        unsigned char b = (unsigned char)key[i];
-        if (!b) break;
-        tag |= (uint64_t)b << (8 * i);
-    }
+    for (size_t i = 0; i < 8 && i < len; i++) tag |= (uint64_t)(unsigned char)key[i] << (8 * i);
     return tag;
 }
 
-// The hash a key is filed under. FNV-1a over the whole key, because the
-// eight-byte tag is only a cheap pre-filter inside a probe: two keys that share
-// their first eight bytes must still land where their full text says.
-static uint64_t objmap_hash(const char *key) {
+static uint64_t objmap_hash_n(const char *key, size_t len) {
     uint64_t h = 1469598103934665603ULL;
-    for (const unsigned char *p = (const unsigned char *)key; *p; p++) {
-        h ^= (uint64_t)*p;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint64_t)(unsigned char)key[i];
         h *= 1099511628211ULL;
     }
     return h;
 }
+
+// A stored key is NUL-terminated, so a span matches it when the lengths agree and
+// the bytes do. Comparing the length first keeps memcmp from reading past a
+// shorter stored key.
+static bool key_is_span(const char *stored, const char *key, size_t len) {
+    return strlen(stored) == len && memcmp(stored, key, len) == 0;
+}
+
+static uint64_t key_tag(const char *key) { return key_tag_n(key, strlen(key)); }
+
+// The hash a key is filed under. FNV-1a over the whole key, because the
+// eight-byte tag is only a cheap pre-filter inside a probe: two keys that share
+// their first eight bytes must still land where their full text says.
+static uint64_t objmap_hash(const char *key) { return objmap_hash_n(key, strlen(key)); }
 
 // One copy of each key, shared by every map that takes it. A document of n
 // objects with three members each answers the same three keys 3n times, and
@@ -769,38 +782,45 @@ static char *intern_keys[INTERN_SLOTS];
 static uint64_t intern_hashes[INTERN_SLOTS];
 static uint32_t intern_used;
 
-static char *intern_key(const char *key) {
-    uint64_t h = objmap_hash(key);
+static char *intern_key_n(const char *key, size_t len) {
+    uint64_t h = objmap_hash_n(key, len);
     uint32_t mask = INTERN_SLOTS - 1;
     uint32_t at = (uint32_t)h & mask;
     for (uint32_t probes = 0; probes < INTERN_SLOTS; probes++) {
         char *slot = intern_keys[at];
         if (!slot) {
             if (intern_used == INTERN_LIMIT) return NULL;
-            size_t n = strlen(key) + 1;
-            char *owned = (char *)malloc(n);
+            char *owned = (char *)malloc(len + 1);
             if (!owned) return NULL;
-            memcpy(owned, key, n);
+            memcpy(owned, key, len);
+            owned[len] = 0;
             intern_keys[at] = owned;
             intern_hashes[at] = h;
             intern_used++;
             return owned;
         }
-        if (intern_hashes[at] == h && strcmp(slot, key) == 0) return slot;
+        if (intern_hashes[at] == h && key_is_span(slot, key, len)) return slot;
         at = (at + 1) & mask;
     }
     return NULL;
 }
 
+static char *intern_key(const char *key) { return intern_key_n(key, strlen(key)); }
+
 // Below the index threshold a map is a short list and a scan beats a hash: the
 // entries carry key_tag(), so a probe compares one word before any strcmp, and
 // the hash the index would probe with is not computed at all. The threshold is
-// measured, not chosen: on objects of n keys read back one key at a time, a scan
-// wins at 8 (5,431 vs 5,609 million instructions), at 12 (8,365 vs 8,426 on a
-// 24-key shape), and at 24 (8,226 vs 8,426), while at 48 the index wins by 0.84%
-// and at 96 by 7.3%. 24 is the largest value measured to win, so it is the
-// boundary; the benchmark rows carry three keys and two fields, far below it,
-// and measure identically at 8 and at 24.
+// measured, not chosen. On objects of n keys read back one key at a time (200k
+// objects, three reps, one session on one tree), with `v` the threshold and a
+// threshold of n meaning a map of n keys still scans:
+//
+//   24-key row: v=24 (scan)     16,209,869,019   v=8 (index at 9) 16,516,892,339
+//   32-key row: v=24 (index at 25) 21,011,600,568  v=32 (scan)    21,042,470,657
+//
+// So a scan wins by 1.86% at 24 keys, and at 32 keys indexing from the 25th wins
+// by 0.147%: the crossing is between 24 and 32, and 24 is the largest value
+// measured to win. A map of 24 members scans; one of 25 indexes at 25. The
+// benchmark rows carry three keys and two fields, far below it.
 #ifndef OBJMAP_LINEAR
 #define OBJMAP_LINEAR 24
 #endif
@@ -831,21 +851,25 @@ static void objmap_index_reserve(ObjMap *o, uint32_t want) {
     objmap_index_refill(o);
 }
 
-static int objmap_find_tagged(const ObjMap *o, uint64_t tag, const char *key) {
+static int objmap_find_tagged_n(const ObjMap *o, uint64_t tag, const char *key, size_t len) {
     if (!o->slots) {
         for (uint32_t i = 0; i < o->len; i++) {
-            if (o->tags[i] == tag && strcmp(o->keys[i], key) == 0) return (int)i;
+            if (o->tags[i] == tag && key_is_span(o->keys[i], key, len)) return (int)i;
         }
         return -1;
     }
     uint32_t mask = o->slot_cap - 1;
-    uint32_t at = (uint32_t)objmap_hash(key) & mask;
+    uint32_t at = (uint32_t)objmap_hash_n(key, len) & mask;
     for (;;) {
         int32_t pos = o->slots[at];
         if (pos < 0) return -1;
-        if (o->tags[pos] == tag && strcmp(o->keys[pos], key) == 0) return (int)pos;
+        if (o->tags[pos] == tag && key_is_span(o->keys[pos], key, len)) return (int)pos;
         at = (at + 1) & mask;
     }
+}
+
+static int objmap_find_tagged(const ObjMap *o, uint64_t tag, const char *key) {
+    return objmap_find_tagged_n(o, tag, key, strlen(key));
 }
 
 static int objmap_find(const ObjMap *o, const char *key) {
@@ -857,9 +881,20 @@ bool tandem_objmap_has(Value obj, const char *key) {
 }
 
 void tandem_objmap_set(Value obj, const char *key, Value v) {
+    tandem_objmap_set_bytes(obj, key, strlen(key), v);
+}
+
+// The same insertion, with the key as the span of bytes it already is. This is
+// the one a parser calls: a key from a document is a range of the document, and
+// copying it into a Str first only to have this function copy it again was half
+// the parse side's allocation. Everything the caller can observe is unchanged --
+// the stored key is still one NUL-terminated copy, shared through the intern
+// table -- because the length is only how the bytes are found, never how they are
+// kept.
+void tandem_objmap_set_bytes(Value obj, const char *key, size_t len, Value v) {
     ObjMap *o = (ObjMap *)to_ptr(obj);
-    uint64_t tag = key_tag(key);
-    int at = objmap_find_tagged(o, tag, key);
+    uint64_t tag = key_tag_n(key, len);
+    int at = objmap_find_tagged_n(o, tag, key, len);
     if (at >= 0) {
         o->vals[at] = v;
         return;
@@ -887,17 +922,18 @@ void tandem_objmap_set(Value obj, const char *key, Value v) {
         o->tags = tags;
         o->cap = cap;
     }
-    char *copy = intern_key(key);
+    char *copy = intern_key_n(key, len);
     if (!copy) {
-        size_t n = strlen(key) + 1;
+        size_t n = len + 1;
         tandem_census_add(SITE_MAP, n);
         copy = (char *)tandem_alloc(n);
-        memcpy(copy, key, n);
+        memcpy(copy, key, len);
+        copy[len] = 0;
     }
     objmap_index_reserve(o, o->len + 1);
     if (o->slots) {
         uint32_t mask = o->slot_cap - 1;
-        uint32_t slot = (uint32_t)objmap_hash(key) & mask;
+        uint32_t slot = (uint32_t)objmap_hash_n(key, len) & mask;
         while (o->slots[slot] >= 0) slot = (slot + 1) & mask;
         o->slots[slot] = (int32_t)o->len;
     }

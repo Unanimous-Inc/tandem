@@ -1,0 +1,74 @@
+//! stdout: ^keys ok$
+// A JSON key is now placed from the document's own bytes instead of being built
+// into a Str first and thrown away -- 360,000 blocks on one json-parse row, for
+// strings nothing ever read. The fast path is only safe if the other path still
+// means exactly what it meant, so this case holds both to the same answers: a key
+// with an escape in it is materialised and goes the old way, and the two roads
+// have to agree on what the key *is*.
+//
+// One helper builds the escaped documents, because a backslash has to survive
+// the source file to reach the parser as a backslash.
+const bs = String.fromCharCode(92);
+const nl = String.fromCharCode(10);
+const eacute = String.fromCharCode(233);
+
+// A newline, an escape in the middle of a key, and an escaped quote: the three
+// escapes a document is most likely to carry in a key.
+{
+  const o: any = JSON.parse('{"a' + bs + 'nb":1,"c' + bs + 'td":2,"e' + bs + '"f":3}');
+  assert(o["a" + nl + "b"] === 1, "an escaped newline in a key did not read back");
+  assert(o["c" + String.fromCharCode(9) + "d"] === 2, "an escaped tab in a key did not read back");
+  assert(o['e"f'] === 3, "an escaped quote in a key did not read back");
+  assert(Object.keys(o).length === 3, "key count: " + Object.keys(o).length);
+}
+
+// A `\u` escape and the same character written raw are the same key, so the
+// materialised path and the byte-span path have to land on one entry, not two.
+{
+  const escaped: any = JSON.parse('{"' + bs + 'u00e9":1}');
+  const raw: any = JSON.parse('{"' + eacute + '":1}');
+  assert(escaped[eacute] === 1, "a \\u00e9 key did not equal the raw character");
+  assert(raw[eacute] === 1, "a raw multi-byte key did not read back");
+  assert(Object.keys(escaped).length === 1, "key count: " + Object.keys(escaped).length);
+}
+
+// A surrogate pair is one character above U+FFFF, written as two escapes. The
+// comparison is between the two roads rather than against a third opinion built
+// by fromCharCode, because what is being proved is that they agree on the same
+// string, not how this language spells a code point.
+{
+  const escaped: any = JSON.parse('{"' + bs + 'ud83d' + bs + 'ude00":7}');
+  const raw: any = JSON.parse('{"😀":7}');
+  const ek = Object.keys(escaped)[0];
+  const rk = Object.keys(raw)[0];
+  assert(ek === rk, "the escaped pair and the raw character are different keys");
+  assert(escaped[ek] === 7, "a surrogate pair in a key did not read back");
+  assert(raw[rk] === 7, "the same character written raw did not read back");
+  assert(ek.length === rk.length, "the two roads disagree about the key's length");
+}
+
+// The sharpest one: an escaped key that materialises onto a key already placed
+// from the bytes. JavaScript overwrites a duplicate key, so the two roads have
+// to be looking at the same entry or the object ends up with two "ab"s.
+{
+  const o: any = JSON.parse('{"a' + bs + 'u0062":1,"ab":2}');
+  assert(o["ab"] === 2, "the duplicate-key overwrite did not happen: " + o["ab"]);
+  assert(Object.keys(o).length === 1, "the two roads made two keys: " + Object.keys(o).join(","));
+}
+
+// Keys that share their first eight bytes are still two keys: the span path
+// compares length and bytes after the tag, exactly as the strcmp path did.
+{
+  const o: any = JSON.parse('{"abcdefgh1":1,"abcdefgh2":2,"abcdefgh":3}');
+  assert(o["abcdefgh1"] === 1 && o["abcdefgh2"] === 2 && o["abcdefgh"] === 3,
+         "a tag collision lost a key");
+}
+
+// An empty key, and a long one whose distinguishing bytes are past the tag.
+{
+  const o: any = JSON.parse('{"":3,"a' + bs + 'u0061bcdefghijklmnop":5}');
+  assert(o[""] === 3, "an empty key did not read back");
+  assert(o["aabcdefghijklmnop"] === 5, "a long escaped key did not read back");
+}
+
+print("keys ok");
