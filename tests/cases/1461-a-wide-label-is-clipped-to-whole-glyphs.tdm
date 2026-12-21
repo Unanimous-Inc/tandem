@@ -14,8 +14,10 @@ const room = cols - unicode.width(first) - unicode.width(sep); // 5
 const cut = unicode.truncate(label, room - 1);                 // 4 columns
 assert(cut === "\u7f6e\u8868", "the clip did not stop on a glyph boundary: " + cut);
 
+// "main" 4 + " | " 3 + the two glyphs 4 + the ellipsis 1 = 12, which is exactly
+// the frame: the ellipsis lands in the last column.
 const strip = first + sep + cut + "\u2026";
-assert(unicode.width(strip) === 11);
+assert(unicode.width(strip) === 12, "the strip is " + unicode.width(strip) + " columns");
 
 tui.resize(cols, 3);
 tui.clear();
