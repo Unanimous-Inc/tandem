@@ -1,0 +1,75 @@
+//! stdout: ^a code fence colours its tokens and keeps its cells$
+
+// Highlighting a fence is an attribute per token and nothing else: the same
+// document rendered with and without it occupies the same rows and the same
+// columns, so a following paragraph and the closing fence do not move. That is
+// the invariant every assertion here is built on, and it is why the runs are
+// slices of the line rather than anything rebuilt.
+
+import * as md from "../../lib/opentui/markdown.tdm";
+import * as ui from "../../lib/opentui/renderer.tdm";
+
+const ESC = "\x1b";
+
+// ---- a token is an attribute on the text it came from ----
+{
+  // keyword bold, a comment dim, and the spaces between them untouched.
+  const line = md.highlightChunks("fn main() { // hi", "tdm", "");
+  assert(line.length === 9, "chunk count " + line.length);
+  assert(line[0].text === "fn" && line[0].attrs === "b", "keyword " + line[0].attrs);
+  assert(line[2].text === "main" && line[2].attrs === "", "name");
+  assert(line[8].text === "// hi" && line[8].attrs === "d", "comment " + line[8].attrs);
+
+  // A number is underlined, and a string is italic, each as its own run.
+  const num = md.highlightChunks("let n = 42", "tdm", "");
+  assert(num[6].text === "42" && num[6].attrs === "u", "number " + num[6].attrs);
+  const str = md.highlightChunks("x = \"hi\"", "tdm", "");
+  assert(str[4].text === "\"hi\"" && str[4].attrs === "i", "string " + str[4].attrs);
+
+  // A fence in a language this module does not know is left as the text it was
+  // written as: one run, no attribute, rather than a guess at its tokens.
+  const unknown = md.highlightChunks("fn main", "cobol", "");
+  assert(unknown.length === 1 && unknown[0].attrs === "", "unknown language");
+}
+
+// ---- the cells do not move ----
+{
+  const doc = "```tdm\nfn main() {\n  let n = 42; // note\n}\n```\n\nafter the fence\n";
+  const on = md.markdownLines(doc, 20, true);
+  const off = md.markdownLines(doc, 20, false);
+  assert(on.length === off.length, "row count " + on.length + " vs " + off.length);
+  for (let i = 0; i < on.length; i++) {
+    assert(on[i].plain() === off[i].plain(), "row " + i + ": [" + on[i].plain() + "] vs [" + off[i].plain() + "]");
+  }
+  // The document reads the same either way, gutter included, and the paragraph
+  // after the fence is the last row both times.
+  assert(md.renderMarkdown(doc, 20, true) === md.renderMarkdown(doc, 20, false), "same text");
+  assert(
+    md.renderMarkdown(doc, 20, false) === "  fn main() {\n    let n = 42; // note\n  }\n\nafter the fence",
+    "rendered: [" + md.renderMarkdown(doc, 20, false) + "]"
+  );
+}
+
+// ---- and the attributes reach the terminal ----
+{
+  const screen = ui.createRenderer(12, 1);
+  const card = new md.MarkdownRenderable({ content: "```tdm\nfn\n```" });
+  screen.root.add(card);
+  // The gutter is dim, the keyword bold, and the cells the tree does not paint
+  // are still sent because the terminal has never seen them.
+  assert(
+    screen.render() ===
+      ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;2m  " + ESC + "[0;1mfn" + ESC + "[0m" + "        " + ESC + "[0m",
+    "highlighted frame"
+  );
+  // Told not to highlight, the same fence is the same cells with no bold.
+  const plainScreen = ui.createRenderer(12, 1);
+  const plainCard = new md.MarkdownRenderable({ content: "```tdm\nfn\n```", highlight: false });
+  plainScreen.root.add(plainCard);
+  assert(
+    plainScreen.render() === ESC + "[?25l" + ESC + "[1;1H" + ESC + "[0;2m  " + ESC + "[0m" + "fn        " + ESC + "[0m",
+    "plain frame"
+  );
+}
+
+println("a code fence colours its tokens and keeps its cells");
