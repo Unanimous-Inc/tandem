@@ -699,6 +699,9 @@ Value tandem_member_get_optional(Value obj, const char *name, int line, int col)
 void tandem_member_set(Value obj, const char *name, Value v, int line, int col);
 
 bool tandem_is_iterable(Value v);
+bool tandem_iter_is_value(Value v);
+// The `{ value, done }` shape a program's `next()` call answers.
+Value tandem_iter_result_next(Value iter);
 Value tandem_iter_begin(Value v, int line, int col);
 Value tandem_iter_step(Value iter);
 bool tandem_iter_done(Value iter);

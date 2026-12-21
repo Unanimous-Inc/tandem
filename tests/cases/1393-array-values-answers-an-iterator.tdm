@@ -1,0 +1,58 @@
+// `Array#values()` answers an iterator: a value a program can store, step with
+// `next()`, and walk. There is no Symbol in this language, so the iterator is
+// iterable through the one answer the runtime has for "can this be walked" --
+// the same path `for..of`, spread and `Array.from` ask -- and `next` is an
+// ordinary member rather than a prototype method.
+//
+// What the reference answers and this must match is the two shapes a program
+// reads: `next()` gives `{ value, done }`, and an exhausted iterator keeps
+// answering `{ value: undefined, done: true }` however many times it is asked.
+//
+// Expected values are node's.
+
+const src: number[] = [10, 20];
+const it: any = src.values();
+
+// ---- next() steps once per call ----
+const first: any = it.next();
+assert(first.value === 10);
+assert(first.done === false);
+assert(Object.keys(first).join(",") === "value,done");
+
+const second: any = it.next();
+assert(second.value === 20);
+assert(second.done === false);
+
+// ---- the end, and past the end ----
+const end: any = it.next();
+assert(end.value === undefined);
+assert(end.done === true);
+
+const again: any = it.next();
+assert(again.value === undefined);
+assert(again.done === true);
+
+// ---- the iterator walks through the language's own path ----
+const walked: any[] = [];
+for (const v of src.values()) walked.push(v);
+assert(walked.length === 2);
+assert(walked.join(",") === "10,20");
+
+const copied: any[] = [...src.values()];
+assert(copied.length === 2);
+assert(copied.join(",") === "10,20");
+
+// ---- an empty array's iterator is done before it is asked ----
+const empty: number[] = [];
+const none: any = empty.values();
+const nothing: any = none.next();
+assert(nothing.value === undefined);
+assert(nothing.done === true);
+
+// ---- two iterators over one array are independent ----
+const a: any = src.values();
+const b: any = src.values();
+a.next();
+assert(b.next().value === 10);
+
+println("values answers an iterator");

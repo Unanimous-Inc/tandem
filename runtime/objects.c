@@ -416,11 +416,29 @@ static Value own_property_is_enumerable(Value self, int argc, Value a0, Value a1
 
 // The method one of those names asks for, bound to `recv`, or V_UNDEF when the
 // name is not one of them. Callers ask this only after their own lookup missed.
+// `values()` walks the array itself, so it answers the iterator the loop already
+// uses rather than a second implementation of one.
+static Value arr_values_method(Value self, int argc, Value a0, Value a1,
+                               Value a2, Value a3, Value a4, Value a5) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_iter_begin(self, 0, 0);
+}
+
+static Value iter_next_method(Value self, int argc, Value a0, Value a1, Value a2,
+                              Value a3, Value a4, Value a5) {
+    (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    return tandem_iter_result_next(self);
+}
+
 Value tandem_own_method(Value recv, const char *name) {
     if (strcmp(name, "hasOwnProperty") == 0)
         return own_bound(recv, (void *)own_has_own_property);
     if (strcmp(name, "propertyIsEnumerable") == 0)
         return own_bound(recv, (void *)own_property_is_enumerable);
+    if (is_arr(recv) && strcmp(name, "values") == 0)
+        return own_bound(recv, (void *)arr_values_method);
+    if (tandem_iter_is_value(recv) && strcmp(name, "next") == 0)
+        return own_bound(recv, (void *)iter_next_method);
     return V_UNDEF;
 }
 

@@ -109,15 +109,25 @@ object and names this as the one place the two names can be told apart.
 
 ## Iteration
 
-`Array#entries`, `Array#keys`, `Array#values`, `Map#entries` and the rest of the
-iterator surface.
+`Array#keys`, `Array#entries`, `Map#entries` and the rest of the iterator
+surface beyond `Array#values`.
 
-These return iterator objects. `T_ITER` exists in the runtime and `for..of`
-uses it (`tandem_iter_begin` in `runtime/core.c`), but no *value* a program can
-name has that tag: an iterator returned from a method could not be stored,
-passed, or written in a type annotation. The user-class iteration protocol is
-the open decision behind rank 4 of the audit, and these three names wait on it
-rather than on a table row.
+`Array#values` exists: it answers the iterator the language's own walk already
+uses, so the value is a real iterator a program can store and step
+(`tests/cases/1393-array-values-answers-an-iterator.tdm`), `next()` answers
+`{ value, done }`, and an exhausted one keeps answering
+`{ value: undefined, done: true }`.
+
+The difference that cannot be closed is the protocol, not the shape: the
+reference's iterator is keyed by `Symbol.iterator` and returns itself through
+it, while this language has no `Symbol` and answers "can this be walked" with
+one function (`tandem_is_iterable`) that `for..of`, spread and `Array.from` all
+ask. An iterator here is iterable because that function says so, and its `next`
+is an ordinary member rather than a prototype method -- so `it[Symbol.iterator]`
+is not a call that can be written, and code that reaches for one still needs the
+names it is replacing. `keys` and `entries` are the same shape as `values` and
+are their own unit; the user-class iteration protocol is the open decision
+behind them.
 
 ## Grouping
 

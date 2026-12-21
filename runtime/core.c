@@ -3404,13 +3404,24 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col) 
 // walked through the array their iteration makes, so they answer here without
 // being arrays themselves.
 bool tandem_is_iterable(Value v) {
-    return is_arr(v) || is_str(v) || is_coro(v) ||
+    return is_arr(v) || is_str(v) || is_coro(v) || tandem_iter_is_value(v) ||
            tandem_map_iter_source(v) != V_UNDEF;
+}
+
+// Is this value an iterator the runtime made? `values()` hands one to a
+// program, and that value is walked by the same answer everything else uses --
+// there is no protocol of its own and no Symbol to key one with, so an iterator
+// is iterable here because `tandem_is_iterable` says so.
+bool tandem_iter_is_value(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_ITER;
 }
 
 Value tandem_iter_begin(Value v, int line, int col) {
     Value map_src = tandem_map_iter_source(v);
     if (map_src != V_UNDEF) return tandem_iter_begin(map_src, line, col);
+    // An iterator walks itself, the way a reference iterator answers its own
+    // Symbol.iterator with itself: re-wrapping one would restart it.
+    if (tandem_iter_is_value(v)) return v;
     if (!tandem_is_iterable(v)) {
         tandem_panic_value("Type error: ", v, " is not iterable", line, col);
         return V_UNDEF;
@@ -3470,6 +3481,19 @@ Value tandem_iter_step(Value iter) {
 
 bool tandem_iter_done(Value iter) {
     return as_iter(iter)->done != 0;
+}
+
+// The `{ value, done }` a `.next()` call answers, built on the same step the
+// loop uses, so the two cannot disagree about where an iterator is. An
+// exhausted iterator keeps answering `{ value: undefined, done: true }`, as the
+// reference's does, rather than failing or rewinding.
+Value tandem_iter_result_next(Value iter) {
+    Iter *it = as_iter(iter);
+    Value v = it->done ? V_UNDEF : tandem_iter_step(iter);
+    Value out = tandem_objmap_new();
+    tandem_objmap_set(out, "value", it->done ? V_UNDEF : v);
+    tandem_objmap_set(out, "done", it->done ? V_TRUE : V_FALSE);
+    return out;
 }
 
 Value tandem_spread(Value v, int line, int col) {
