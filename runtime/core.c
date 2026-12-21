@@ -344,6 +344,16 @@ static void drain_marks(void) {
         // A payload of numbers holds no pointer, so there is nothing here to
         // mark and the walk of it is the whole cost.
         if (b->kind == BLOCK_KIND_NUMBERS) continue;
+        // Every word is offered, and `mark_word` resolves it only when it lands
+        // inside the arena span, where `block_of` can name the block that holds
+        // it. That resolution assumes the address is a block's start: an
+        // interior pointer -- into the middle of a larger block -- is resolved
+        // to nothing, so a structure that carves sub-arrays out of one block is
+        // invisible to this walk even though it is alive. ObjMap was built that
+        // way once (header plus keys/vals/tags in a single block) and the first
+        // collection after a parsed document segfaulted; its arrays are three
+        // blocks for that reason. Any new composite must keep every pointer it
+        // stores at a block boundary.
         // Four words an iteration: the reject is four instructions, so the
         // loop's own bookkeeping is most of what an all-numbers block costs.
         // Eight is slower (a stack array the compiler does not unroll), and

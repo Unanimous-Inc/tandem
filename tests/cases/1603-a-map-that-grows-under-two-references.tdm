@@ -1,0 +1,52 @@
+//! stdout: ^growth ok$
+// A map owns one header block and three entry arrays. What changed is that the
+// hash index is not built until a map is longer than a short list, so the layout
+// a map has at three members is not the layout it has at nine. Neither may make
+// a map move under a reference that already holds it.
+//
+// So the subject here is two live references to one object across the growth
+// that builds the index (the ninth key) and across a delete, then straight back
+// at the map through both. A dangling pointer would not show in a benchmark: the
+// row builds each object, fills it, and never touches it again.
+const o: any = { a: 1 };
+const alias: any = o;
+
+// Nine keys: while the map is at eight it is a scan, and the ninth is what
+// builds the index, so everything below runs on a map that just changed layout.
+for (let i = 0; i < 8; i++) {
+  o["k" + i] = i * 10;
+}
+assert(alias.a === 1, "the alias lost the seeded member: " + alias.a);
+assert(o === alias, "the alias stopped being the same object");
+assert(Object.keys(o).length === 9, "key count after growth: " + Object.keys(o).length);
+
+// Written through the alias, read through the original, and the other way round.
+alias["k3"] = 33;
+assert(o["k3"] === 33, "a write through the alias was lost: " + o["k3"]);
+o["k7"] = 77;
+assert(alias["k7"] === 77, "a write through the original was lost: " + alias["k7"]);
+
+// A delete shifts the entries the index points at, so the index has to be
+// rebuilt: the keys either side of the hole must still answer.
+delete alias["k3"];
+assert(o["k3"] === undefined, "the deleted key still answers: " + o["k3"]);
+assert(o["k2"] === 20 && o["k4"] === 40, "a key beside the hole moved under the reader");
+assert(alias["k6"] === 60, "a key past the hole moved under the alias");
+assert(Object.keys(o).length === 8, "key count after delete: " + Object.keys(o).length);
+
+// The same road from the other side: a parsed map that is born past the
+// threshold, read entirely, and read again after a delete.
+const big: any = JSON.parse("{" + (() => {
+  const parts: string[] = [];
+  for (let i = 0; i < 12; i++) parts.push('"p' + i + '":' + i);
+  return parts.join(",");
+})() + "}");
+let sum = 0;
+for (let i = 0; i < 12; i++) sum += big["p" + i];
+assert(sum === 66, "an indexed map lost a member: sum " + sum);
+delete big["p5"];
+let after = 0;
+for (let i = 0; i < 12; i++) after += big["p" + i] === undefined ? 0 : big["p" + i];
+assert(after === 61, "reading an indexed map after a delete: " + after);
+
+print("growth ok");
