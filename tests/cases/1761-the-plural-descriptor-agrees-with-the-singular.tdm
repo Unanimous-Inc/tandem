@@ -51,7 +51,7 @@ assert(JSON.stringify(Object.getOwnPropertyDescriptors({})) === "{}");
 // The loop is the assertion: one descriptor written by hand could match while
 // the rest disagree, and a program that reads the plural and the singular for
 // the same key has to get the same answer.
-function agrees(target: any): number {
+fn agrees(target: any): number {
   const many: any = Object.getOwnPropertyDescriptors(target);
   const keys: string[] = Object.keys(many);
   for (const k of keys) {
