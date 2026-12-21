@@ -1126,6 +1126,7 @@ static const MethodInfo TUI_METHODS[] = {
     {"present", M_TUI_PRESENT, FAM_HOST, ret_string, false},
     {"feed", M_TUI_FEED, FAM_HOST, ret_undefined, false},
     {"key", M_TUI_KEY, FAM_HOST, ret_object, false},
+    {"mouse", M_TUI_MOUSE, FAM_HOST, ret_boolean, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

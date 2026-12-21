@@ -54,6 +54,7 @@ static struct {
     bool attached;    // a tty is behind us and raw mode is installed
     bool started;     // start() ran, so stop() has something to undo
     bool saved_tty;   // `saved` holds the mode to restore
+    bool mouse_on;    // mouse reporting is installed in the terminal
     struct termios saved;
     int cols, rows;
     int cursor_x, cursor_y; // -1 hides the cursor
@@ -404,6 +405,10 @@ typedef struct {
     const char *sequence;
     size_t raw_len;
     bool ctrl, shift, meta;
+    bool mouse;      // a pointer report, not a key
+    bool pressed;    // the button went down (M) rather than up (m)
+    int button;      // 0 left, 1 middle, 2 right, 64 wheel up, 65 wheel down
+    int x, y;        // the cell the pointer is over, counted from 1
 } TuiKey;
 
 // The name of a key that is one character: letters, digits and punctuation are
@@ -438,6 +443,33 @@ static size_t tui_parse(const char *buf, size_t n, TuiKey *k) {
             if (i >= n) return 0;
             char final = (char)p[i];
             size_t used = i + 1;
+            // SGR mouse reporting: CSI < b ; x ; y M (press) or m (release).
+            if (p[2] == '<' && (final == 'M' || final == 'm') && i > 3) {
+                int vals[3] = {0, 0, 0};
+                int which = 0;
+                int cur = 0;
+                for (size_t j = 3; j < i; j++) {
+                    if (p[j] >= '0' && p[j] <= '9') {
+                        cur = cur * 10 + (p[j] - '0');
+                    } else if (p[j] == ';') {
+                        if (which < 3) vals[which] = cur;
+                        which++;
+                        cur = 0;
+                    }
+                }
+                if (which < 3) vals[which] = cur;
+                k->name = "mouse";
+                k->mouse = true;
+                k->pressed = final == 'M';
+                k->button = vals[0] & ~(4 | 8 | 16);
+                k->shift = (vals[0] & 4) != 0;
+                k->meta = (vals[0] & 8) != 0;
+                k->ctrl = (vals[0] & 16) != 0;
+                k->x = vals[1];
+                k->y = vals[2];
+                k->raw_len = used;
+                return used;
+            }
             if (p[1] == 'O') {
                 switch (final) {
                     case 'A': k->name = "up"; break;
@@ -553,6 +585,14 @@ static Value tui_key_value(TuiKey *k, const char *raw, size_t raw_len) {
     tandem_objmap_set(o, "shift", k->shift ? V_TRUE : V_FALSE);
     tandem_objmap_set(o, "meta", k->meta ? V_TRUE : V_FALSE);
     tandem_objmap_set(o, "eventType", tandem_str_new("press", 5));
+    if (k->mouse) {
+        tandem_objmap_set(o, "button", from_double((double)k->button));
+        tandem_objmap_set(o, "x", from_double((double)k->x));
+        tandem_objmap_set(o, "y", from_double((double)k->y));
+        tandem_objmap_set(o, "pressed", k->pressed ? V_TRUE : V_FALSE);
+        const char *kind = k->pressed ? "press" : "release";
+        tandem_objmap_set(o, "eventType", tandem_str_new(kind, strlen(kind)));
+    }
     return o;
 }
 
@@ -636,6 +676,20 @@ static void tui_start(void) {
 }
 
 static void tui_stop(void) {
+    if (tuist.mouse_on && tuist.attached) {
+        const char *off = "\x1b[?1000l\x1b[?1002l\x1b[?1006l";
+        size_t len = strlen(off);
+        size_t at = 0;
+        while (at < len) {
+            ssize_t w = write(STDOUT_FILENO, off + at, len - at);
+            if (w < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            at += (size_t)w;
+        }
+        tuist.mouse_on = false;
+    }
     if (tuist.attached) {
         static const char leave[] = "\x1b[0m\x1b[?25h\x1b[?1049l";
         ssize_t ignored = write(STDOUT_FILENO, leave, sizeof leave - 1);
@@ -755,6 +809,30 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
             int timeout = -1;
             if (argc >= 1 && a0 != V_UNDEF) timeout = tui_int(a0, "tui.key");
             return tui_next_key(timeout);
+        }
+        case M_TUI_MOUSE: {
+            tui_need(argc, 1, "tui.mouse");
+            bool on = tandem_truthy(a0);
+            tuist.mouse_on = on;
+            if (tuist.attached) {
+                // 1000 is "report presses and releases", 1002 adds the motion
+                // a drag needs, and 1006 is the SGR form: one report per event,
+                // with the cell the pointer is on, instead of the old
+                // coordinate encoding that ran out at column 223.
+                const char *seq = on ? "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
+                                     : "\x1b[?1000l\x1b[?1002l\x1b[?1006l";
+                size_t len = strlen(seq);
+                size_t off = 0;
+                while (off < len) {
+                    ssize_t w = write(STDOUT_FILENO, seq + off, len - off);
+                    if (w < 0) {
+                        if (errno == EINTR) continue;
+                        break;
+                    }
+                    off += (size_t)w;
+                }
+            }
+            return on && tuist.attached ? V_TRUE : V_FALSE;
         }
         default:
             return V_UNDEF;
