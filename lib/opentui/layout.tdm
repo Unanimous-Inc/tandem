@@ -93,9 +93,10 @@ export class LayoutNode {
     this.style = style;
   }
 
-  add(...children: LayoutNode[]): LayoutNode {
+  // add() answers nothing on purpose: `const a = parent.add(child)` reads as
+  // though it named the child, and it does not.
+  add(...children: LayoutNode[]): void {
     for (const child of children) this.children.push(child);
-    return this;
   }
 
   remove(child: LayoutNode): void {
@@ -126,12 +127,12 @@ fn edgesOf(base: number | undefined, top: number | undefined, right: number | un
   ];
 }
 
-fn paddingOf(node: LayoutNode): number[] {
+export fn paddingOf(node: LayoutNode): number[] {
   const style = node.style;
   return edgesOf(style.padding, style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft);
 }
 
-fn borderOf(node: LayoutNode): number[] {
+export fn borderOf(node: LayoutNode): number[] {
   const style = node.style;
   return edgesOf(style.border, style.borderTop, style.borderRight, style.borderBottom, style.borderLeft);
 }
