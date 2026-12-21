@@ -1,0 +1,16 @@
+//! expect: 1712-an-unnameable-value-reaches-the-run-time-refusal\.tdm:[0-9]+:[0-9]+: Type error: Plain is not iterable -- define iterate\(\) on the class to walk it
+// The second arm the checker must leave alone: a value it cannot type. Refusing
+// here would be the compiler guessing about a program it cannot see, and the
+// guess would be wrong the moment the value is something walkable.
+//
+// The run-time message is the answer, and it names the class the value turned
+// out to be rather than the `any` it was declared as.
+
+class Plain {
+  n: number = 1;
+}
+
+const anything: any = new Plain();
+for (const v of anything) {
+  println(v);
+}
