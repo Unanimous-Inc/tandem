@@ -7,6 +7,12 @@
 #   ./benchmarks/control/bench-control.sh sort hashmap only these rows
 #   BENCH_REPS=7 ./benchmarks/control/bench-control.sh more rounds a row
 #   BENCH_ARGV_SORT_1M=200000 ./benchmarks/control/bench-control.sh a smaller input
+#   BENCH_LEVEL=-O3 ./benchmarks/control/bench-control.sh at a different level
+#
+# Both sides are built at -O2 by default. Tandem's own default is -O3, and the
+# harness passes the level deliberately rather than inheriting it: a row where
+# one side was optimised harder than the other is not a comparison. A level is
+# part of the measurement, so it is printed with the table and kept in the CSV.
 #
 # What makes the numbers mean something on a shared box:
 #
@@ -28,6 +34,7 @@ root=$(cd "$here/../.." && pwd)
 tandem=$root/bin/tandem
 cc=${BENCH_CC:-clang}
 reps=${BENCH_REPS:-5}
+level=${BENCH_LEVEL:--O2}
 build=${BENCH_BUILD_DIR:-$here/.build}
 csv=${BENCH_CSV:-$here/results.csv}
 
@@ -79,6 +86,7 @@ results=$build/results.tsv
 echo "# C-control harness: tandem vs C, both -O2, $reps rounds, medians"
 echo "# tandem:   $("$tandem" --version 2>&1 | head -n 1)"
 echo "# compiler: $("$cc" --version 2>&1 | head -n 1)"
+echo "# level:    $level (both sides)"
 echo "# load:     $(cut -d' ' -f1-3 /proc/loadavg) at start"
 echo
 
@@ -91,13 +99,13 @@ for row in $rows; do
         status=1
         continue
     fi
-    if ! "$tandem" build "$tdm" -o "$build/$row-tandem" >"$build/$row.tandem.log" 2>&1; then
+    if ! "$tandem" build "$level" "$tdm" -o "$build/$row-tandem" >"$build/$row.tandem.log" 2>&1; then
         echo "bench-control: tandem build failed for $row" >&2
         tail -n 20 "$build/$row.tandem.log" >&2
         status=1
         continue
     fi
-    if ! "$cc" -O2 -std=c11 -o "$build/$row-c" "$csrc" >"$build/$row.c.log" 2>&1; then
+    if ! "$cc" "$level" -std=c11 -o "$build/$row-c" "$csrc" >"$build/$row.c.log" 2>&1; then
         echo "bench-control: C build failed for $row" >&2
         tail -n 20 "$build/$row.c.log" >&2
         status=1
