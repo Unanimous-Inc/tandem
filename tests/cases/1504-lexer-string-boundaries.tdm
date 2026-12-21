@@ -1,0 +1,41 @@
+// Strings: what a quote run does and does not end at.
+//
+// The rule is in docs/lexer-boundaries.md. The refusals are tests/negative/966
+// (a quote that never closes, and a backslash at end of input).
+
+// ---- a comment opener inside a string is text ----
+// The string arm consumes bytes before the comment arm sees them, so neither of
+// these starts anything.
+assert("// not a comment" === "// not a comment");
+assert("// not a comment".length === 16);
+assert("/* nor this */".length === 14);
+assert("a // b".includes("//"));
+
+// ---- a quote of one kind inside a string of the other ----
+assert('say "hi"' === "say \"hi\"");
+assert("it's".length === 4);
+
+// ---- escapes ----
+assert("a\tb".length === 3);
+assert("a\nb".length === 3);
+assert("x\qy" === "xqy");            // an unknown escape keeps its character
+assert("\x41" === "A");
+assert("\u0041" === "A");
+assert("\u{1F600}".length === 1);    // this runtime counts code points
+
+// ---- a literal newline inside the quotes is part of the value ----
+// The reference refuses a newline inside a "..." string. This lexer ends a
+// string at its quote rather than at a line, so the newline is a character in
+// the value and the literal is allowed to span lines.
+const spanning = "one
+two";
+assert(spanning.length === 7);
+assert(spanning.includes("\n"));
+assert(spanning === "one" + "\n" + "two");
+
+// The same text written with an escape is the same value, which is what makes
+// the literal form a convenience rather than a second semantics.
+const escaped = "one\ntwo";
+assert(spanning === escaped);
+
+println("string-boundaries ok");

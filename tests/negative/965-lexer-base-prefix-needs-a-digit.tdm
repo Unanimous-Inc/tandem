@@ -1,0 +1,8 @@
+//! expect: Expected digits after the base prefix
+//! names: Expected digits after the base prefix
+//! line: 8
+//
+// `0x`, `0o` and `0b` are read in their base and need at least one digit; a
+// prefix with nothing behind it is a lexical error and says so.
+//
+let mask = 0x;

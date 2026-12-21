@@ -1,0 +1,11 @@
+//! expect: Expected a property name but found ';'
+//! names: Expected a property name but found ';'
+//! line: 11
+//
+// The dot after a run of digits belongs to member access, not to the number,
+// so `1.` asks for a property and finds a semicolon. A float is written with
+// digits on both sides of the dot or in exponent form. The reference reads
+// `1.` as the number 1 -- the one place these two disagree in the permissive
+// direction is `1.toString()`, which works here and is refused there.
+//
+let half = 1.;

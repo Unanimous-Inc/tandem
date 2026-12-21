@@ -1,0 +1,5 @@
+//! stdout: 1
+//
+// The same program written correctly, so over-rejection fails here.
+let half = 1.0;
+println(half);

@@ -1,0 +1,5 @@
+//! stdout: 1000
+//
+// The same program written correctly, so over-rejection fails here.
+let scale = 1e3;
+println(scale);

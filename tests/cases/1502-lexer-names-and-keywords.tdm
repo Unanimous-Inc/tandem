@@ -1,0 +1,56 @@
+// Names and keywords: an identifier is the longest run of [A-Za-z0-9_] and the
+// *whole* run is looked up in the keyword table, never a prefix of it. Each
+// assertion below is one keyword that is a prefix of a name, so a lexer that
+// matched prefixes would answer a keyword here instead of the binding.
+//
+// The rule is in docs/lexer-boundaries.md; the refusals that go with it (a
+// keyword is never a name) are tests/negative/968.
+
+let ifx = 1;
+let forall = 2;
+let elsewhere = 3;
+let trueish = 4;
+let whilex = 5;
+let classy = 6;
+let constx = 7;
+let newx = 8;
+let returnx = 9;
+let throwx = 10;
+let awaitx = 11;
+let yieldx = 12;
+let exportx = 13;
+
+assert(ifx === 1);
+assert(forall === 2);
+assert(elsewhere === 3);
+assert(trueish === 4);
+assert(whilex === 5);
+assert(classy === 6);
+assert(constx === 7);
+assert(newx === 8);
+assert(returnx === 9);
+assert(throwx === 10);
+assert(awaitx === 11);
+assert(yieldx === 12);
+assert(exportx === 13);
+
+// The same bytes are names at three lengths, and every one of them is distinct:
+// the lexer never splits a name because a keyword begins it.
+let ifxifx = ifx + forall;
+assert(ifxifx === 3);
+
+// The other side of the boundary: the keyword splits at the first byte that
+// cannot continue it, which is the parenthesis and not a space.
+let seen = 0;
+if(ifx === 1) { seen = 1; }
+assert(seen === 1);
+if (trueish === 4) { seen = 2; }
+assert(seen === 2);
+
+// A name is not forced to avoid keyword spellings by case either: the table is
+// lowercase only, so `If` and `IF` are names.
+let If = 21;
+let IF = 22;
+assert(If + IF === 43);
+
+println("names-and-keywords ok");

@@ -1,0 +1,6 @@
+//! stdout: 14
+//
+// The same program written correctly, so over-rejection fails here.
+let px = 7;
+let width = 2 * px;
+println(width);
