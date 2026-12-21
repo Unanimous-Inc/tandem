@@ -1,0 +1,11 @@
+//! expect: :11:10: Invalid code point U\+110000 in a \\u escape
+//! names: Invalid code point U+110000 in a \u escape
+//! line: 11
+//
+// A code point past the last one a character can be is refused with the number in the sentence,
+// and the column points at the backslash that started the escape: the fault is the escape, not
+// the quote after it. Ten hex digits is not a test of patience -- U+110000 is sixteen times the
+// last code point Unicode assigns.
+//
+let a = 1;
+let s = "\u{110000}";

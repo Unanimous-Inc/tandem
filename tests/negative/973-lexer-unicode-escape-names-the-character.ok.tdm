@@ -1,0 +1,6 @@
+//! stdout: A
+//
+// The same escape with four real hex digits.
+
+let s = "\u0041";
+println(s);

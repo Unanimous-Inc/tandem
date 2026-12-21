@@ -1,0 +1,15 @@
+//! expect: :15:1: Unexpected
+//! names: Unexpected '*/': no block comment is open
+//! line: 15
+//
+// A comment close with no comment open is refused by name, at the '*' that
+// starts the pair. It used to be reported as an unterminated regular
+// expression: the '*' was lexed as an operator (nothing could have been
+// multiplied there) and the '/' then began a pattern that ran to the end of
+// the line, so the reader was told their regex was unterminated when what they
+// had written was the second half of a comment. The sentence now describes
+// what they wrote.
+//
+// A '*' that a multiplication could have used is still a multiplication:
+// `a*/x/.source.length` is 1, and the case for that is in tests/cases.
+*/

@@ -1,0 +1,6 @@
+//! stdout: 1
+//
+// The last code point that is a character.
+
+let s = "\u{10FFFF}";
+println(s.length);

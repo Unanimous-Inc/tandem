@@ -1,0 +1,10 @@
+//! expect: :10:14: \\u needs four hex digits, but 'g' is not one
+//! names: but 'g' is not one
+//! line: 10
+//
+// A `\u` escape takes four hex digits, and the column points at the first slot that is not one.
+// So `"\u12g4"` fails at the `g`, not at the start of the digits, and `"\u12"` fails at its
+// closing quote -- the escape is short by two digits and the quote is the character that ends it.
+//
+let a = 1;
+let s = "\u12g4";

@@ -1,0 +1,6 @@
+//! stdout: closed
+//
+// The same program with its apostrophe.
+
+let s = 'closed';
+println(s);

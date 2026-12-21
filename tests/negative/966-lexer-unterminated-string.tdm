@@ -1,9 +1,13 @@
-//! expect: Unterminated string
-//! names: Unterminated string
-//! line: 9
+//! expect: :13:13: Unterminated string: expected a closing '"' before the end of the file
+//! names: expected a closing '"' before the end of the file
+//! line: 13
 //
-// A quote that never closes is refused, and so is a backslash at end of input.
-// What is *not* refused is a literal newline inside the quotes: this lexer ends
-// a string at its quote rather than at a line (case 1504 pins that).
+// A quote that never closes is refused, and the sentence names what is missing
+// rather than only what happened. The position is the opening quote's, not the
+// end of the file: when the fault is mid-token the column points at the part
+// of the token the reader has to look at, and for an unclosed string that is
+// where it opened. What is *not* refused is a literal newline inside the
+// quotes: this lexer ends a string at its quote rather than at a line (case
+// 1504 pins that).
 //
 let label = "open;

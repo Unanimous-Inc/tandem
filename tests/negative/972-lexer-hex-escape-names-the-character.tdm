@@ -1,0 +1,12 @@
+//! expect: :12:12: \\x needs two hex digits, but 'G' is not one
+//! names: but 'G' is not one
+//! line: 12
+//
+// A `\x` escape takes two hex digits, and the column points at the character that is not one
+// rather than at the backslash: the reader has to look at the `G`, and naming it says which of
+// the six characters on that line is the fault.
+//
+// `\x41` is `A`; the twin beside this case is that program.
+//
+let a = 1;
+let s = "\xGG";

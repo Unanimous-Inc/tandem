@@ -1,0 +1,6 @@
+//! stdout: A
+//
+// The same escape with a digit and a close.
+
+let s = "\u{41}";
+println(s);

@@ -1,0 +1,12 @@
+//! expect: :12:11: Expected a property name but found number 5
+//! names: Expected a property name but found number 5
+//! line: 12
+//
+// `.5` after a value is a member access, so the number that follows has no name to be: the
+// refusal names the number it saw and the property name it wanted, at the digit.
+//
+// A fraction needs a leading digit (case 963), which is why `.5` at the *start* of an
+// expression is `Unexpected '.'` rather than a number.
+//
+let o = {a: 1};
+let v = o.5;

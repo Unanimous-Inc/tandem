@@ -1,0 +1,6 @@
+//! stdout: A
+//
+// The same escape with two real hex digits.
+
+let s = "\x41";
+println(s);

@@ -1,0 +1,11 @@
+//! expect: :11:13: \\u\{\.\.\.\} needs one to six hex digits and a closing '\}'
+//! names: \u{...} needs one to six hex digits and a closing '}'
+//! line: 11
+//
+// The braced form of `\u` says what it wants in one sentence: between one and six hex digits,
+// then a `}`. The column points at the `}` that arrived without them.
+//
+// Six is the most a code point can need; seven digits is a number no code point has.
+//
+let a = 1;
+let s = "\u{}";

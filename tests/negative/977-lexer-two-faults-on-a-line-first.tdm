@@ -1,0 +1,12 @@
+//! expect: :12:9: Expected digits after the base prefix
+//! names: Expected digits after the base prefix
+//! line: 12
+//
+// Two faults on one line are reported one per run, and the first one is reported where it is:
+// the column is the `;` that arrived where the base prefix's digits should have been, not
+// column 1.
+//
+// Its twin fixes both faults; the case beside this one fixes only the number and shows the
+// string's fault reported at its own column on the same line.
+//
+let n = 0x; let s = "open;

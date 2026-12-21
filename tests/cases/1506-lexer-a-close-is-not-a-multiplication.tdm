@@ -1,0 +1,27 @@
+// The line a refusal must not cross: a `*` that a multiplication could use is a
+// multiplication, and a `*/` inside a pattern is part of the pattern.
+//
+// The rule is in docs/lexer-boundaries.md. The refusal itself is
+// tests/negative/967 (a comment close with no comment open), and the point of
+// this case is that it fires only where nothing could have been multiplied.
+
+// ---- a value on the left makes `*` a multiplication ----
+// No space is needed for this to be a division-shaped expression, and the
+// stray-close refusal must not claim it.
+let a = 2;
+assert(a * /x/.source.length === 2);
+assert(a * 3 === 6);
+
+// ---- a pattern may contain `*` right before its closing slash ----
+// `*/` inside a regular expression is two pattern characters, not a comment
+// close: the pattern arm consumes them before the refusal can see them.
+assert(/a*/.test("baaa"));
+assert(/a*/.test("") === true);
+assert(/a*/g.source === "a*");
+
+// ---- a division still divides, and a comment still opens ----
+assert(6 / 2 === 3);
+/* a block comment, opened the normal way */
+assert(6 / 3 === 2);
+
+println("lexer-comment-boundary ok");

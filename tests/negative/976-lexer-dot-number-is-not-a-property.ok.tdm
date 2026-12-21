@@ -1,0 +1,7 @@
+//! stdout: 1
+//
+// The same member access with a name that is one.
+
+let o = {a: 1};
+let v = o.a;
+println(v);

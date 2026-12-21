@@ -1,0 +1,6 @@
+//! stdout: 1
+//
+// Both halves, which is one character.
+
+let s = "\uD83D\uDE00";
+println(s.length);

@@ -1,0 +1,10 @@
+//! expect: :10:10: U\+D800 is half a surrogate pair in a \\u escape
+//! names: U+D800 is half a surrogate pair in a \u escape
+//! line: 10
+//
+// A single `\u` that names the high half of a surrogate pair is refused where it stands, and
+// the sentence says what the number is: half of a pair. The pair written as two escapes is a
+// character (the twin beside this case), and this runtime counts it as one.
+//
+let a = 1;
+let s = "\uD800";

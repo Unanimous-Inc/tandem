@@ -1,0 +1,6 @@
+//! stdout: 1
+//
+// The same program with the close where a comment was really opened.
+let value = 1;
+/* a real comment */
+println(value);

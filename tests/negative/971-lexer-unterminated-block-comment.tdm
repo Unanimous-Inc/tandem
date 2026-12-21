@@ -1,0 +1,13 @@
+//! expect: :12:1: Unterminated block comment: expected '\*/' before the end of the file
+//! names: Unterminated block comment: expected '*/' before the end of the file
+//! line: 12
+//
+// An unclosed block comment names the opener it is still waiting for, and is reported at the
+// `/*` rather than at the end of the file.
+//
+// This lexer does not nest comments: the first `*/` closes the comment whatever opened it
+// (case 1505 pins that), so an unclosed comment at EOF means there was no close at all.
+//
+let a = 1;
+/* this comment never closes
+let b = 2;

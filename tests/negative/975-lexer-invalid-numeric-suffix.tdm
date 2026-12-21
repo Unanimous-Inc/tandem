@@ -1,0 +1,12 @@
+//! expect: :12:12: Expected ';' after let declaration but found 'G'
+//! names: Expected ';' after let declaration but found 'G'
+//! line: 12
+//
+// `0x1G` is a number and a name, not one broken token: the lexer ends the number at the last
+// digit it can use and `G` is lexed as an identifier, so the refusal is the parser's and it
+// arrives at the `G` with the expectation spelled out. That is the same shape as `2px` and
+// `1abc` in case 1503, and it is deliberately not the lexer's: a numeric suffix that is a name
+// could be the start of something the parser can still use (`0x1 instanceof Number`).
+//
+let a = 1;
+let n = 0x1G;

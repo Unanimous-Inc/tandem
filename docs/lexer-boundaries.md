@@ -1,8 +1,9 @@
 # Where a token ends
 
 The lexer's boundary rules, written down because four of them differ from the mainstream and one of them is the
-opposite of it. Each rule below is pinned by a case: the four groups are
-`tests/cases/1502`-`1505`, and the refusals are `tests/negative/961`-`971`.
+opposite of it. Each rule below is pinned by a case: the groups are `tests/cases/1502`-`1506`, and the refusals are
+`tests/negative/961`-`982`. The sentences those refusals print are in the table at the end, because a rule a person
+cannot read on failure is half a rule.
 
 ## Names and keywords
 
@@ -42,8 +43,9 @@ the lexer with *Invalid or unexpected token*. Same door closed, different room.
 ## Strings
 
 `'` and `"` strings are read byte by byte until the matching quote; `\` starts an escape, including `\n`, `\t`, `\xNN`,
-`\uNNNN`, `\u{...}`, and an unknown escape keeps its character (`"\q"` is `q`). A backslash at end of input and a quote
-that never closes are both *Unterminated string*.
+`\uNNNN`, `\u{...}`, and an unknown escape keeps its character (`"\q"` is `q`). A quote that never closes and a
+backslash at end of input are both *Unterminated string*, with different sentences: the first names the quote it wanted
+and the second says the backslash escapes nothing.
 
 **A `"` string may span lines.** A literal newline inside the quotes is part of the value — `"one\ntwo"` written across
 two lines is seven characters in a code-point-counted string. The reference refuses this (*Invalid or unexpected token*),
@@ -56,9 +58,49 @@ consumes bytes before the comment arm ever sees them.
 ## Comments and whitespace
 
 `//` runs to the next newline **or to end of input**, so a file whose last line is a comment is complete. `/* */` is
-*not* nested: it ends at the first `*/`, which is the reference's rule and C's. A `*/` with no opener is not reported as
-a stray comment close — a `/` where an expression may start begins a regular-expression literal, so the diagnostic is
-*Unterminated regular expression literal*. That is the honest description of what the lexer did: it did not see a
-comment, it saw a regex.
+*not* nested: it ends at the first `*/`, which is the reference's rule and C's, so a file that opens two comments and
+closes one still ends with an open comment.
+
+A `*/` with no opener is refused by name — *Unexpected '*/': no block comment is open* — at the `*`. It used to be
+reported as an unterminated regular expression, which was true of the mechanism and useless to the reader: the `*` was
+lexed as an operator because nothing could have been multiplied there, the `/` then began a pattern, and the pattern ran
+to the end of the line. The refusal now describes the source.
+
+**What that refusal must not swallow is a real multiplication.** `a*/x/` is `a * /x/` when a value precedes the `*`,
+and a pattern may contain `*/` (`/a*/` is a pattern of two characters and a slash): case 1506 pins both, because a
+diagnostic that fires on valid arithmetic is worse than the vague one it replaced.
 
 Whitespace is space, tab, newline, carriage return, vertical tab and form feed. Nothing else separates tokens.
+
+## What the refusals say
+
+Every message carries `file:line:col`; the table adds what the sentence says and where the column lands. When the fault
+is mid-token the column points at the character the reader has to look at, not at the token's start — that is the
+difference a reader feels, and each row below is pinned by the case named beside it.
+
+| source | the sentence | column points at | case |
+|---|---|---|---|
+| `"open` | *Unterminated string: expected a closing '"' before the end of the file* | the opening quote | 966 |
+| `'open` | the same, naming the apostrophe | the opening quote | 970 |
+| `"a` + backslash at EOF | *Unterminated string: the backslash at the end of the file escapes nothing* | the opening quote | 966 |
+| `` `open `` | *Unterminated template literal: expected a closing '`' before the end of the file* | the opening backtick | 980 |
+| `/* open` | *Unterminated block comment: expected '*/' before the end of the file* | the `/*` | 971 |
+| `*/` with no opener | *Unexpected '*/': no block comment is open* | the `*` | 967 |
+| `"\xGG"` | *\x needs two hex digits, but 'G' is not one* | the first non-hex character | 972 |
+| `"\u12g4"` | *\u needs four hex digits, but 'g' is not one* | the first slot that is not a hex digit | 973 |
+| `"\u{}"` | *\u{...} needs one to six hex digits and a closing '}'* | the `}` that arrived without them | 974 |
+| `"\u{110000}"` | *Invalid code point U+110000 in a \u escape* | the backslash that opened the escape | 979 |
+| `"\uD800"` | *U+D800 is half a surrogate pair in a \u escape* | the backslash that opened the escape | 982 |
+| `0x` | *Expected digits after the base prefix* | the byte after the prefix | 965 |
+| `1_`, `1__0`, `0x_1` | *A numeric separator must sit between two digits* | the offending `_` | 969 |
+| `0x1G` | *Expected ';' after let declaration but found 'G'* | the `G` | 975 |
+| `o.5` | *Expected a property name but found number 5* | the digit | 976 |
+| `let if = 1` | *Expected a variable name but found 'if'* | the keyword | 968 |
+| `/abc` | *Unterminated regular expression literal* | the opening `/` | 981 |
+
+Two faults on one line are reported one per run, each at its own column: case 977 has a broken number and an unclosed
+string on one line and reports the number at its `;`, and case 978 fixes the number and reports the string at its own
+quote — neither at column 1.
+
+An unknown escape is **not** a refusal. `"\q"` is `q`, `"\b"` is a backspace and `"\f"` a form feed, which is the
+reference's rule for a string and the reason the escape table names the control characters it once missed.

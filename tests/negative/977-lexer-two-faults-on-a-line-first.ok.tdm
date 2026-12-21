@@ -1,0 +1,7 @@
+//! stdout: 1
+//
+// Both faults on the line fixed.
+
+let n = 0x1; let s = "open";
+println(n);
+println(s);
