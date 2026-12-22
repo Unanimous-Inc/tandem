@@ -965,6 +965,11 @@ static inline bool method_is_host(int id) {
            // route a string method (search, 288) into the host router.
            id == M_OBJ_GETOWNNAMES || id == M_OBJ_IS ||
            id == M_OBJ_GROUPBY || id == M_OBJ_GETOWNDESCRIPTOR ||
+           // Array.of and Array.fromAsync share the block for the same reason,
+           // and are named for the same reason: 287 is not in a range at all,
+           // and 299 is the last id before the fs.promises block at 2000.
+           // Array.from itself is 280, the top of the host4 range above.
+           id == M_ARR_OF || id == M_ARR_FROM_ASYNC ||
            (id >= M_URL2_MIN && id <= M_URL2_MAX) ||
            (id >= M_HTTP3_MIN && id <= M_HTTP3_MAX) ||
            id == M_FS_SCAN_FILES_ASYNC ||
