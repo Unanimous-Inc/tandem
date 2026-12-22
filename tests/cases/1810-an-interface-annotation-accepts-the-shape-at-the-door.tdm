@@ -1,0 +1,56 @@
+//! stdout: ^five positions, one answer$
+// A method's, an arrow's and a constructor's parameter carries no bound symbol
+// for the checker to prove an argument with, so the parameter is marked and the
+// generated code asks the door on every call. The door answered an interface by
+// class membership alone, so a literal that an annotated `fn` had just accepted
+// was refused one frame in: the same program could not write both.
+//
+// The check now reads the members the interface declares, which is what the
+// checker read when it let the call through. Every position is pinned in one
+// program, because a fix that only reached the method path would leave the arrow
+// and the constructor refusing -- and those are the two a program writes most.
+//
+// The constructor is reached through a value the checker cannot resolve on
+// purpose. A constructor whose every `new` site the checker can see is checked
+// there instead, so the entry check exists only when some construction went
+// through a callee it could not name; `const K: any = Box` is that callee.
+
+interface By { by: number; }
+
+fn grow(p: By): number {
+  return p.by;
+}
+
+class Counter {
+  total: number = 0;
+  add(p: By): void {
+    this.total = this.total + p.by;
+  }
+}
+
+class Stepper {
+  step: (p: By) => number = (p: By): number => p.by;
+}
+
+class Box {
+  by: number;
+  constructor(p: By) {
+    this.by = p.by;
+  }
+}
+
+const arrow = (p: By): number => p.by;
+
+assert(grow({ by: 3 }) === 3, "a fn declaration refused the shape");
+const c = new Counter();
+c.add({ by: 4 });
+assert(c.total === 4, "a method refused the shape: " + String(c.total));
+assert(arrow({ by: 5 }) === 5, "an arrow in a variable refused the shape");
+assert(new Stepper().step({ by: 6 }) === 6, "an arrow in a field refused the shape");
+assert(new Box({ by: 7 }).by === 7, "a constructor refused the shape at its own new site");
+
+const K: any = Box;
+const built = new K({ by: 8 });
+assert(built.by === 8, "a constructor refused the shape at the door: " + String(built.by));
+
+println("five positions, one answer");
