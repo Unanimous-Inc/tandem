@@ -2856,8 +2856,13 @@ static const MethodName object_methods[] = {
     {"getOwnPropertyDescriptors", M_OBJ2_GET_OWN_DESCRIPTORS}, {NULL, 0},
 };
 
+// What the Array object itself carries. `from` and `of` were the same hole the
+// six instance doors were: the compiler has had both since they landed, and a
+// value typed as the Array object -- `const A: any = Array; A.from(xs)` -- was
+// told "object has no method 'from'" for the want of these two rows.
 static const MethodName array_static_methods[] = {
-    {"isArray", M_ARR_ISARRAY}, {"fromAsync", M_ARR_FROM_ASYNC}, {NULL, 0},
+    {"isArray", M_ARR_ISARRAY}, {"from", M_ARR_FROM}, {"of", M_ARR_OF},
+    {"fromAsync", M_ARR_FROM_ASYNC}, {NULL, 0},
 };
 
 static const MethodName env_methods[] = {
