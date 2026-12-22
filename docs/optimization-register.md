@@ -493,6 +493,46 @@ rediscover them.
   read is 80% of it and the biggest line inside the read is a decline that has
   already been written down once.
 
+- **The join built in one pass, and what the measure walk really cost** (December
+  2026). The phase split above priced `array_join_with`'s first walk -- sum the
+  piece lengths, decide the flag -- at 6.0 a piece, and a prototype that guessed
+  eight bytes a piece and never grew measured -1.20M on the probe. That
+  prototype turned out to be measuring two things at once, and this is the shape
+  built properly and priced against the shipped one, `icount`, three reps
+  interleaved, load 6.06-9.99, every arm on one tree at `0d04ca3`:
+
+  | shape | `join("")`, 200k pieces | `join(",")`, 200k pieces | row |
+  | --- | --- | --- | --- |
+  | two passes, shipped | 9,538,900 | 12,538,400 | 47,746,100 |
+  | one pass, general loop (converted pieces, separator, growth in the loop) | 11,939,000 (+25.2%) | 13,538,000 (+8.0%) | 50,145,600 (+5.0%) |
+  | one pass, string loop with a tag test and a capacity test | 9,739,300 (+2.1%) | 11,738,500 (-6.4%) | 47,945,700 (+0.4%) |
+  | the same without the capacity test | 9,139,000 (-4.2%) | -- | -- |
+  | the same without the tag test | 8,139,200 (-14.7%) | -- | -- |
+  | the same without either | 6,338,900 (-33.6%) | -- | -- |
+
+  So the walk is really worth 6.0 a piece, and **giving it up costs about the
+  same again**, in three parts that only show up when each is removed on its own:
+  the capacity test is 0.60M (3.0 a piece), the per-element tag test is 1.00M
+  (5.0 a piece), and the rest of the general loop's structure -- conversion
+  tests, separator boundary, flag, all inside the copy loop -- is 2.40M (12.0 a
+  piece). A join with a separator still wins, because the second walk paid that
+  boundary test twice (-6.4%); the null-separator join the row uses does not
+  (+2.1%), and `string-parts` moves 47,746,100 -> 47,945,700, **7.59x -> 7.56x**.
+
+  The 5.0 a piece the tag test costs is not the test: it is that a data-dependent
+  `break` stops clang unrolling the copy loop. That is why the only shapes that
+  reach the prototype's number are the ones that do not ask each element what it
+  is -- and why the shape to build next is not this function but a fact about the
+  array. Two ways to have it: the emitter can name a join for a `string[]` it can
+  see (sound only while no cast can put anything else in that array), or the
+  array can carry an element kind that `push` and `set` maintain, which costs two
+  instructions on a path that already costs 14.7 and makes the join's typed loop
+  a `load` instead of a judgement. The second is the one that can be defended;
+  the first is the one that is cheap. **Not shipped**, and the case written for
+  the shape (converted pieces, nullish fields, separator, 20k pieces past the
+  first capacity, a non-ASCII separator, the flag read through indexing) is kept
+  for whoever builds it.
+
 ## Phase 5
 
 All five notes are written: `docs/tagged-values.md`, `docs/gc-evolution.md`,
