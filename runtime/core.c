@@ -2786,11 +2786,16 @@ const char *tandem_str_method_name(int id) {
 static const MethodName num_methods[] = {
     {"toFixed", M_NUM_TOFIXED}, {"toString", M_NUM_TOSTRING},
     {"toPrecision", M_NUM_TOPRECISION}, {"toExponential", M_NUM_TOEXPONENTIAL},
+    // valueOf is the value itself, the way the reference's is, and it is the one
+    // name here the compiler has always answered and this table never did.
+    {"valueOf", M_NUM_VALUEOF},
     {NULL, 0},
 };
 
 static const MethodName bool_methods[] = {
-    {"toString", M_BOOL_TOSTRING}, {NULL, 0},
+    {"toString", M_BOOL_TOSTRING},
+    {"valueOf", M_BOOL_VALUEOF},
+    {NULL, 0},
 };
 
 static const MethodName arr_methods[] = {

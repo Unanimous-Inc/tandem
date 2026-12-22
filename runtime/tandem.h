@@ -979,11 +979,16 @@ static inline bool method_is_coro(int id) {    return id >= M_CORO_MIN && id <= 
 static inline bool method_is_promise(int id) {
     return (id >= M_PROMISE_MIN && id <= M_PROMISE_MAX) || id == M_PROMISE_FINALLY;
 }
+// valueOf on the two primitives sits outside both ranges because it was numbered
+// after they were fixed (293 and 294), and a receiver whose type the checker
+// cannot name binds it by id and comes back through tandem_method_call, which
+// routes on these two lists: without the two names here it would register,
+// compile, and then fail as "unknown method".
 static inline bool method_is_num(int id) {
-    return id >= M_NUM_MIN && id <= M_NUM_MAX;
+    return (id >= M_NUM_MIN && id <= M_NUM_MAX) || id == M_NUM_VALUEOF;
 }
 static inline bool method_is_bool(int id) {
-    return id >= M_BOOL_MIN && id <= M_BOOL_MAX;
+    return (id >= M_BOOL_MIN && id <= M_BOOL_MAX) || id == M_BOOL_VALUEOF;
 }
 // The members every callable carries. Their ids sit outside every family range
 // because the receiver family is a tag, not a type: `f.call` resolves by the
