@@ -15,10 +15,11 @@ verified and what happened. "Done" means code + test + docs in this tree.
 | 6 | WebSocket UTF-8 and close-handshake validation (E3) | **Done.** Strict UTF-8 for reassembled text, close-code validation and echo, 1007/1002 responses. Test 192. |
 | 7 | Callback specialization, unboxed ABI, HOF fusion (B1-B5) | **Not implemented.** See `docs/tagged-values.md` and `docs/dynamic-dispatch.md` for the staged proposal. This is backend work across the ABI and cannot be a small diff. |
 | 8 | epoll scheduler and O(1) waiter removal (D1) | **Partial.** Waiter removal is now O(1) with an intrusive doubly-linked list. `poll` itself is still O(n) per turn; an epoll/kqueue backend is a separate scheduler change. |
+| 9 | Adversarial corpus and fair benchmarks (H) | **Partial.** The suite now has limit, malformed-input, isolation and timeout cases; `generator.c` and `array-pipeline.c` are semantic translations instead of a plain loop and a fused loop. A fuzz corpus and a performance gate are still missing. |
 | 10 | A string's length, loaded once per loop (B.7) | **Done.** `tandem_str_cp_length` was called on every pass of `for (let i = 0; i < s.length; i++)`. A string cannot be changed in place, so the count only moves if the *name* is rebound, and the hoist is refused exactly then: an assignment or increment of the name, or any closure in the function. A method call on the string does not refuse it. **Measured** with `icount` on a one-million-character probe: an empty loop 34.4M -> 29.4M instructions (**34 -> 29.4 per iteration**, -5.0) and the rolling-hash loop 138.4M -> 130.4M (**138 -> 130**, -8.0, -5.8%). The remaining 29 per iteration is the loop's own machinery -- an alloca-backed counter and a tagged-boolean `select`/`icmp` per test -- which is unboxing work, not this. Case 1170. **The literal case (18 December).** The hoist keys on a name, and constant propagation replaces a reference to a module-scope `const` string with the literal itself, so `for (let i = 0; i < s.length; i++)` over such a binding reached irgen with an `N_STR` object, missed the hoist at its first test, and called `tandem_str_cp_length_at` on every pass. A literal's code-point count is now folded at compile time; a name keeps the hoist, and a global that a call could rebind keeps the refusal -- which is why this is a fold and not a wider hoist. **Measured** with `icount` on an 800,000-character literal, three reps, load 2.7: 70,280,671 -> 34,280,983 instructions (**87.9 -> 42.9 per character**, -45.0). No row in the suite has the shape -- its own loops hoist correctly, `string-parts` 47,087,301 vs 47,087,762 and `levenshtein-batch 512 512` 5,293,528,821 vs 5,293,529,801, both unchanged -- so the win is for user programs that hash a module-scope string constant. Case 1291. |
 | 11 | Where `map-set`'s gap goes: collector, allocation, or the table (B.9) | **Measured, open.** At N=1,000,000 `map-set` is now **1,973.8M instructions against C's 1,385.1M: 1.43x, a 588.7M gap** (the twenty-two-row pass at `27cbd4c` in `docs/benchmark-results.md`; the key build's digit writer, its text half and the emitter's named case took 224.7M of it). When this item was opened it was 2,318.8M against C's 1,385.1M (`cc -O2 benchmarks/map-set.c`): **1.67x, a 934M gap**, and the 2.05x / 2,585.7M figure recorded below is 262M stale. Of the 2,318.8M, key-string building is 1,095.2M (47.2%), the Map's own `set` 352.9M and `has` 131.7M (20.9% together), the Set's `add` 216.3M and `has` 198.9M (17.9%), the LCG loops 232.7M (10.0%), and 91.1M of residual marking on a retained million-entry Map. The collector is **495.6M, 21.4%**, measured with `TANDEM_GC_OFF=1` (2,318.8M -> 1,823.2M) rather than inferred from a residual. Per operation: **353 an insert, 132 a lookup**, 216 a Set `add`, 199 a Set `has`, and **~426 to build the key that a lookup or an insert needs** -- so the largest single item in the program is our key construction, not their table. A key's cost is not the same work in the two programs: C formats into a reused stack buffer and copies the bytes into a bump arena, so it never allocates a key, while Tandem must allocate a `Str` per key because the Map retains it. The row's ratio therefore cannot reach 1.0 on our side of that difference, and none of these numbers is a promise about the row. Probes: `q0`, `q_str`, `q_conv`, `q_1digit`, `q_drop`, `q1`-`q4` in `~/.capy/work/ms`, each with the collector on and off. |
 | 12 | Every call of a user function is a generic dispatch (B.10) | **Measured, priced, not started.** `const g = (x) => x; g(i)` emits `tandem_call(fn, argc, argv)` into `tandem_invoke`, because the language has no function declarations -- `function f` and `export function f` both fail to parse -- so a callee is always a value, and the analyzer sets a direct call target only for `SYM_FN` (module imports) and for methods. The value is **not** heap-boxed: the IR carries the double bitcast into an i64 from the caller through the callee and back, so the tax is the dispatch and the argv scratch, not a box. **Measured** with `icount`, one million elements, three reps at load 5.41, reps agreeing to 1,000 instructions: a loop that pushes `i % 97` costs **70.0 an element**, the same loop pushing `g(i % 97)` costs **160.0** (**+90** a call, of which 3 is moving the modulo inside the callee), and a `.map(g)` pipeline costs **+36 an element** against the same loop written inline. `collection` makes **three closure calls per element** -- `map`, `filter`, `map` -- and its entire gap to C is **198 an element**, 197.8M in total: to first order **the row's gap to C is the cost of three generic calls per element**. A direct call, using the `emit_direct_call` the emitter already has, would cost perhaps 15 rather than 70; the ceiling is the whole gap, `collection` 2.51x -> **about 1.25x**. The change is to resolve a `const`-bound arrow that is never reassigned to its `FnNode` at the call site, and it must refuse every shape the direct path cannot honour: default or rest parameters, a spread call, optional chaining, generics, `async`, generators, and any symbol whose value escapes. **What the suite would not catch:** it has no case for default parameters or rest arguments on an arrow call, none that calls a closure with fewer arguments than it declares, and none that pins `f === g` for two closures bound to the same function -- so a direct path that skipped argv normalization would pass every case and break the first user who writes `const f = (x, y = 2) => x + y` and calls `f(1)`. **Shipped, and what it did:** a `const` bound to an arrow now resolves to its `FnNode`, so `g(i)` takes the emitter's existing direct-call path. Measured, one million elements, three reps at load 2.36: a by-name closure call 160.68M -> **83.68M (-77 a call)**, a closure doing its own work 163.68M -> **82.68M (-81)**. **It moves no row of the twenty-two**, because `xs.map(g)` hands the closure to a builtin and the call inside `map` is the runtime's callback arm, not a call site the emitter can see -- `collection` is unchanged at 328.81M and the other four rows measured are identical to the digit. The half that row needs is callback specialisation inside the array builtins (B1-B5), which is a different change in a different place. Cases 1295 (defaults, an explicit undefined, a spread call, a per-call default), 1296 (identity, a `let` rebound, a closure through an array and an object field) and negative 956 (fewer arguments than declared, with its positive twin). **The report had to move with it:** taking the direct path moved the argument type check from the value-call arm, which names the identifier the caller wrote, to `check_call_args`, which named the parameter and the function -- so `g("x")` on `const g = (a: number) => a` said `parameter 'a' of anonymous function expects number but got string` where negative 940 pins `argument 1 of 'g' expects number but got string`. The check now uses the caller's name for a value call and keeps `parameter 'a' of 'f'` for a declared function, which 902 pins; both cases pass. |
-| 13 | The `charCodeAt` guard the wide read added to the ASCII arm | **Done.** `string-parts` was the only row of the twenty-two that went backwards between `974e725` and `27cbd4c`: **50,946,497 against 47,087,301, +8.2%**, bisected to `2b670cc`, the string lane's wide character read — its parent `d7bc6bb` measures 47,144,814 and it measures 50,344,086, **+3.20M (+6.8%) in one step**. That commit was measuring the non-ASCII arm and was right about it; what went wrong is that the ASCII arm's guard was an `and` chain, and with a third arm hanging off the same value clang computed the chain as packed selects — `cmpltsd`, `andpd`, `movd`, `testb` and a `movsd` reload of the constant in place of two `ucomisd`/`jbe` pairs — so the byte load stopped being the fall-through. **The two range tests are branches in the emitted IR now, the wide arm hanging off the point where the index is already in range, and nothing is reverted.** Measured on beasted, `icount`, three reps of each arm interleaved in one pass, load 6.49-6.71, identical answers on all four probes: `ascii-read` 46,738,465 -> **43,538,568** (against 43,537,375 before the wide read, +0.003%), `string-parts` 50,946,063 -> **47,746,274** (3.20M of the 3.80M recovered; the 0.60M left is layout in the join half of the program, which the emitter does not touch), `utf8-validate` 1,463,294,683 -> **1,453,295,374** and `acc-read` 527,180,729 -> **519,180,983** — both wide probes 0.7% and 1.5% better than the arm that caused the regression, because the wide arm no longer re-tests the range it was handed. Case 1803. || 9 | Adversarial corpus and fair benchmarks (H) | **Partial.** The suite now has limit, malformed-input, isolation and timeout cases; `generator.c` and `array-pipeline.c` are semantic translations instead of a plain loop and a fused loop. A fuzz corpus and a performance gate are still missing. |
+| 13 | The `charCodeAt` guard the wide read added to the ASCII arm | **Done.** `string-parts` was the only row of the twenty-two that went backwards between `974e725` and `27cbd4c`: **50,946,497 against 47,087,301, +8.2%**, bisected to `2b670cc`, the string lane's wide character read — its parent `d7bc6bb` measures 47,144,814 and it measures 50,344,086, **+3.20M (+6.8%) in one step**. That commit was measuring the non-ASCII arm and was right about it; what went wrong is that the ASCII arm's guard was an `and` chain, and with a third arm hanging off the same value clang computed the chain as packed selects — `cmpltsd`, `andpd`, `movd`, `testb` and a `movsd` reload of the constant in place of two `ucomisd`/`jbe` pairs — so the byte load stopped being the fall-through. **The two range tests are branches in the emitted IR now, the wide arm hanging off the point where the index is already in range, and nothing is reverted.** Measured on beasted, `icount`, three reps of each arm interleaved in one pass, load 6.49-6.71, identical answers on all four probes: `ascii-read` 46,738,465 -> **43,538,568** (against 43,537,375 before the wide read, +0.003%), `string-parts` 50,946,063 -> **47,746,274** (3.20M of the 3.80M recovered; the 0.60M left is layout in the join half of the program, which the emitter does not touch -- that half is split by phase and priced under "The join half of `string-parts`, priced by phase" below), `utf8-validate` 1,463,294,683 -> **1,453,295,374** and `acc-read` 527,180,729 -> **519,180,983** — both wide probes 0.7% and 1.5% better than the arm that caused the regression, because the wide arm no longer re-tests the range it was handed. Case 1803. |
 
 ## Remaining register items
 
@@ -430,6 +431,65 @@ rediscover them.
   shipped and the question stays open, not answered. What it would need is a
   measurement that interleaves both binaries on one machine at a load low enough
   to see a few percent.
+
+- **The join half of `string-parts`, priced by phase** (December 2026). Item 13
+  left `string-parts` at 47,746,504 instructions (7.59x) and 0.60M of its
+  regression unexplained: "layout in the join half of the program, which the
+  emitter does not touch". This is that half, split the way the `map-set` key
+  build was -- a probe per phase, `icount`, three reps, the load printed, every
+  arm on one tree at `0d04ca3` with identical answers.
+
+  | phase | probe | instructions | per unit | of the row |
+  | --- | --- | --- | --- | --- |
+  | the push loop alone | 200,000 `push("abcd")` | 2,939,174 | 14.7 a push | 6.2% |
+  | `+ join("")` | the same, then the join | 9,538,802 | 33.0 a piece | 13.8% |
+  | the join, added cost | difference | 6,599,628 | 33.0 a piece | 13.8% |
+  | the read, added cost | row 47,746,504 - the join probe | 38,207,702 | 47.8 a char | 80.0% |
+
+  The 1.8M of the join probe that is not the join is the push loop (2.2M,
+  callgrind agrees) plus process entry; callgrind on the whole probe reads
+  9,573,924 against `icount`'s 9,538,802, **0.4% apart**, and attributes
+  4,800,069 to `array_join_with` and 1,800,005 more to the helpers it inlines.
+  Two instruments landing on 6.60M from opposite directions is what makes the
+  phase split usable rather than decorative.
+
+  **The read half is where the row is**, and inside it the modulo is the single
+  largest line. Four probes over `"abcd".repeat(200000)` -- 800,000 characters,
+  every arm including the construction, so the deltas are the loop's:
+
+  | probe | instructions | delta | per char |
+  | --- | --- | --- | --- |
+  | bare loop, `h = h + i` | 9,138,668 | -- | -- |
+  | `h = h + code` | 23,538,469 | +14.40M | +18.0 |
+  | `h = h * 131 + code` | 24,340,957 | +15.20M | +19.0 |
+  | the same, `% 4294967296` | 43,538,324 | +19.20M | **+24.0** |
+
+  So the character read and the multiply are 19.0 a character and **the modulo
+  is 24.0 -- 19.20M, 40% of the row** -- which is the number the earlier
+  "power-of-two modulo as a mask" entry found from the other end (23.8 a
+  character, `496c2ec`) and explains: the mask removes 4.0 a character of
+  `srem`, and proving the sign semantics require adds 4.0 back, so a mask on
+  this loop is a wash. That entry stands and this row is not the place to
+  reopen it; what the decomposition adds is that the 24.0 is the *guard
+  machinery* around a constant power-of-two divisor, and no cheaper division
+  removes it.
+
+  **The join's second pass has a price.** `array_join_with` walks the array
+  twice: once to sum the piece lengths and decide ASCII, once to copy. Taking
+  the first walk out -- a prototype that guesses eight bytes a piece, allocates
+  that, and doubles on overflow instead of measuring -- took the probe from
+  **9,538,889 to 8,338,624 instructions, -1.20M (-12.6%), -6.0 a piece**, with
+  identical output at 200,000 pieces. On the row that is **-2.5%, 7.59x ->
+  about 7.40x**, and it is the shape to build if this half is picked up again:
+  one pass, a capacity guess grown by doubling, and the ASCII flag carried by
+  the pieces as the copy sees them. The prototype is a price, not a patch -- it
+  assumes every piece is a string and no separator, and a shipped version owes
+  the non-string, separator, growth and flag paths.
+
+  **Nothing here is shipped.** The two priced lines are -1.20M and a wash, and
+  together they cannot move the row out of the 7.4x-7.6x band; the row's own
+  read is 80% of it and the biggest line inside the read is a decline that has
+  already been written down once.
 
 ## Phase 5
 
