@@ -2823,6 +2823,19 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
     return V_UNDEF;
 }
 
+// The read a destructuring slot makes. A pattern may name more slots than its
+// source holds, so a slot past the end is undefined there -- the default is
+// what happens next, or the binding itself when the pattern gives none. Every
+// other answer and every refusal stays tandem_index_get's: a source that holds
+// no index at all still stops with the same sentence.
+Value tandem_index_get_soft(Value obj, Value index, int line, int col) {
+    if (is_arr(obj) && is_num(index)) {
+        double i = to_double(index);
+        if (!(i >= 0 && i < (double)as_arr(obj)->len)) return V_UNDEF;
+    }
+    return tandem_index_get(obj, index, line, col);
+}
+
 // `delete obj[index]`. Array slots become undefined but keep the length, like
 // a hole in JavaScript; object-map keys are removed entirely.
 Value tandem_delete_index(Value obj, Value index, int line, int col) {

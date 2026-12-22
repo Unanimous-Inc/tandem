@@ -736,6 +736,10 @@ Value tandem_ge(Value a, Value b, int line, int col);
 double tandem_to_number(Value v, const char *what, int line, int col);
 
 Value tandem_index_get(Value obj, Value index, int line, int col);
+// The read a destructuring slot makes: an array index past the end answers
+// undefined rather than the range refusal, because a pattern may be longer than
+// its source. Every other answer, refusal included, is tandem_index_get's.
+Value tandem_index_get_soft(Value obj, Value index, int line, int col);
 void tandem_index_set(Value obj, Value index, Value v, int line, int col);
 Value tandem_member_get(Value obj, const char *name, int line, int col);
 Value tandem_member_get_optional(Value obj, const char *name, int line, int col);
