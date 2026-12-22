@@ -2175,7 +2175,7 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
         Param *p = fn->params.data[i];
         if (!p->def) continue;
         p->def = analyze_expr(A, p->def);
-        char *what = str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
+        char *what = str_fmt("parameter '%s' of %s", param_label(p), fn_label(fn));
         p->def = check(A, p->def, p->ann, what, p->line, p->col);
     }
     if (escapes) {
@@ -3843,7 +3843,7 @@ static void check_call_args(Analyzer *A, FnNode *fn, NodeVec *args, bool has_spr
         Ty *at = args->data[i]->t ? args->data[i]->t : T_unknown;
         if ((p->def || p->optional) && at->k == TY_UNDEFINED) continue;
         char *what = named ? str_fmt("argument %d of %s", i + 1, label)
-                           : str_fmt("parameter '%s' of %s", p->name, fn_label(fn));
+                           : str_fmt("parameter '%s' of %s", param_label(p), fn_label(fn));
         args->data[i] = check(A, args->data[i], p->ann, what, line, col);
     }
 }

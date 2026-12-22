@@ -651,6 +651,97 @@ static Node *parse_defer(Parser *p) {
     return n;
 }
 
+// ---- parameter patterns --------------------------------------------------
+//
+// A parameter written as a pattern -- `fn f({ x, y }: Point)`,
+// `rows.map(({ id }) => id)` -- is desugared into what every other binding
+// position already does: the parameter keeps a hidden name, and the pattern
+// becomes the declarations `parse_binding` emits for `const { x } = value`,
+// prepended to the body once it has been parsed. An arrow whose body is an
+// expression is already wrapped into a block by `parse_arrow_body`, so both
+// forms take one path, and neither the checker nor the emitter sees a node it
+// did not already handle.
+//
+// The hidden name comes from the same `$d` counter as a declaration's temporary,
+// and `$` cannot appear in a user identifier, so it cannot shadow or collide.
+
+typedef struct {
+    Pat *pat;
+    char *name; // the hidden parameter the pattern reads
+    int line;
+    int col;
+} PendingPat;
+VEC_DECL(PendingPatVec, PendingPat);
+
+static Param *new_param(void) {
+    Param *param = (Param *)arena_alloc(sizeof(Param));
+    memset(param, 0, sizeof *param);
+    return param;
+}
+
+// One parameter: a name, or a pattern, each with the optional marker, the
+// annotation and the default that the position allows.
+static Param *parse_param(Parser *p, FnNode *fn, PendingPatVec *pending) {
+    const Token *pt = cur(p, 0);
+    Param *param = new_param();
+    param->rest = accept(p, TOK_OP, "...") != NULL;
+    bool pattern = at_punc(p, "{") || at_punc(p, "[");
+    if (pattern) {
+        Pat *pat = parse_pattern(p);
+        if (at_punc(p, ":")) {
+            p->i++;
+            param->ann = parse_type(p);
+        }
+        if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
+        param->name = fresh_tmp(p);
+        param->display = pat->object ? "{...}" : "[...]";
+        param->line = pt->line;
+        param->col = pt->col;
+        vec_push(fn->params, param);
+        PendingPat pp = {pat, param->name, pt->line, pt->col};
+        vec_push(*pending, pp);
+        return param;
+    }
+    param->name = arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
+    param->optional = accept(p, TOK_PUNC, "?") != NULL;
+    if (at_punc(p, ":")) {
+        p->i++;
+        param->ann = parse_type(p);
+    }
+    if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
+    param->line = pt->line;
+    param->col = pt->col;
+    vec_push(fn->params, param);
+    return param;
+}
+
+// The bindings a pattern parameter makes, at the top of the body, in the order
+// they were written. A pattern is bound with `let` semantics, not `const`: a
+// parameter can be reassigned, and so can a name destructured out of one.
+static void bind_param_patterns(Parser *p, FnNode *fn, PendingPatVec *pending) {
+    if (!pending->len) return;
+    if (!fn->body) {
+        Token at;
+        memset(&at, 0, sizeof at);
+        at.line = pending->data[0].line;
+        at.col = pending->data[0].col;
+        parse_error(&at, "A parameter pattern needs a body to bind in");
+    }
+    NodeVec *items = &fn->body->as.block.items;
+    int n = pending->len;
+    int at = 0;
+    for (int k = 0; k < n; k++) vec_push(*items, NULL);
+    memmove(items->data + at + n, items->data + at,
+            (size_t)(items->len - n - at) * sizeof(Node *));
+    for (int k = 0; k < n; k++) {
+        PendingPat *pp = &pending->data[k];
+        Node *d = node_at(p, N_DESTRUCTURE, pp->line, pp->col);
+        emit_pattern(p, &d->as.destructure.items, pp->pat,
+                     mk_name(p, pp->name, pp->line, pp->col), false, pp->line, pp->col);
+        items->data[at + k] = d;
+    }
+}
+
 static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
     const Token *t = cur(p, 0);
     bool is_async = accept(p, TOK_KW, "async") != NULL;
@@ -666,22 +757,10 @@ static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
     }
     FnNode *fn = fn_node(p, t, name, is_async, is_gen, true, false);
     parse_generic_params(p, &fn->tparams);
+    PendingPatVec pending = {NULL, 0, 0};
     expect(p, TOK_PUNC, "(", "'('");
     while (!at_punc(p, ")")) {
-        const Token *pt = cur(p, 0);
-        Param *param = (Param *)arena_alloc(sizeof(Param));
-        memset(param, 0, sizeof *param);
-        param->rest = accept(p, TOK_OP, "...") != NULL;
-        param->name = arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
-        param->optional = accept(p, TOK_PUNC, "?") != NULL;
-        if (at_punc(p, ":")) {
-            p->i++;
-            param->ann = parse_type(p);
-        }
-        if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
-        param->line = pt->line;
-        param->col = pt->col;
-        vec_push(fn->params, param);
+        parse_param(p, fn, &pending);
         if (at_punc(p, ",")) {
             p->i++;
             continue;
@@ -694,6 +773,7 @@ static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
         fn->ret = parse_type(p);
     }
     fn->body = parse_block(p);
+    bind_param_patterns(p, fn, &pending);
     Node *n = node(p, N_FN_DECL, t);
     n->as.fnDecl.fn = fn;
     n->as.fnDecl.exported = exported;
@@ -845,6 +925,7 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
                         is_abstract ? "abstract" : "a generator");
         FnNode *fn = fn_node(p, t, name, is_async, is_gen, false, false);
         parse_generic_params(p, &fn->tparams);
+        PendingPatVec pending = {NULL, 0, 0};
         fn->owner = cls;
         fn->isStatic = is_static;
         fn->isAbstract = is_abstract;
@@ -873,21 +954,7 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
         } else {
             expect(p, TOK_PUNC, "(", "'('");
             while (!at_punc(p, ")")) {
-                const Token *pt = cur(p, 0);
-                Param *param = (Param *)arena_alloc(sizeof(Param));
-                memset(param, 0, sizeof *param);
-                param->rest = accept(p, TOK_OP, "...") != NULL;
-                param->name =
-                    arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
-                param->optional = accept(p, TOK_PUNC, "?") != NULL;
-                if (at_punc(p, ":")) {
-                    p->i++;
-                    param->ann = parse_type(p);
-                }
-                if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
-                param->line = pt->line;
-                param->col = pt->col;
-                vec_push(fn->params, param);
+                parse_param(p, fn, &pending);
                 if (at_punc(p, ",")) {
                     p->i++;
                     continue;
@@ -907,6 +974,7 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
         } else {
             fn->body = parse_block(p);
         }
+        bind_param_patterns(p, fn, &pending);
         if (is_ctor) {
             if (cls->ctor) parse_error(name_tok, "Class '%s' has more than one constructor", cls->name);
             cls->ctor = fn;
@@ -1899,7 +1967,8 @@ static Node *parse_unary(Parser *p) {
 }
 
 // Speculative: is this "(" an arrow function's parameter list?
-static bool try_parse_paren_params(Parser *p, ParamVec *params, TypeAnn **ret) {
+static bool try_parse_paren_params(Parser *p, ParamVec *params, TypeAnn **ret,
+                                   PendingPatVec *pending) {
     if (!at_punc(p, "(")) return false;
     int save = p->i;
     ErrFrame frame;
@@ -1910,20 +1979,13 @@ static bool try_parse_paren_params(Parser *p, ParamVec *params, TypeAnn **ret) {
         return false;
     }
     p->i++;
+    // The patterns are collected against a function node built here and handed
+    // back to the caller, which owns the body they are bound in; the parameters
+    // themselves go through the shared parameter parser.
+    FnNode scratch;
+    memset(&scratch, 0, sizeof scratch);
     while (!at_punc(p, ")")) {
-        const Token *pt = cur(p, 0);
-        Param *param = (Param *)arena_alloc(sizeof(Param));
-        memset(param, 0, sizeof *param);
-        param->rest = accept(p, TOK_OP, "...") != NULL;
-        param->name = arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
-        param->optional = accept(p, TOK_PUNC, "?") != NULL;
-        if (at_punc(p, ":")) {
-            p->i++;
-            param->ann = parse_type(p);
-        }
-        if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
-        param->line = pt->line;
-        param->col = pt->col;
+        Param *param = parse_param(p, &scratch, pending);
         vec_push(*params, param);
         if (at_punc(p, ",")) {
             p->i++;
@@ -1944,6 +2006,7 @@ static bool try_parse_paren_params(Parser *p, ParamVec *params, TypeAnn **ret) {
     if (!ok) {
         p->i = save;
         params->len = 0;
+        pending->len = 0;
         return false;
     }
     *ret = ret_ann;
@@ -1971,22 +2034,10 @@ static FnNode *parse_fn_expr(Parser *p, bool is_async) {
     }
     FnNode *fn = fn_node(p, t, name, is_async, is_gen, false, false);
     parse_generic_params(p, &fn->tparams);
+    PendingPatVec pending = {NULL, 0, 0};
     expect(p, TOK_PUNC, "(", "'('");
     while (!at_punc(p, ")")) {
-        const Token *pt = cur(p, 0);
-        Param *param = (Param *)arena_alloc(sizeof(Param));
-        memset(param, 0, sizeof *param);
-        param->rest = accept(p, TOK_OP, "...") != NULL;
-        param->name = arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
-        param->optional = accept(p, TOK_PUNC, "?") != NULL;
-        if (at_punc(p, ":")) {
-            p->i++;
-            param->ann = parse_type(p);
-        }
-        if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
-        param->line = pt->line;
-        param->col = pt->col;
-        vec_push(fn->params, param);
+        parse_param(p, fn, &pending);
         if (at_punc(p, ",")) {
             p->i++;
             continue;
@@ -1999,6 +2050,7 @@ static FnNode *parse_fn_expr(Parser *p, bool is_async) {
         fn->ret = parse_type(p);
     }
     fn->body = parse_block(p);
+    bind_param_patterns(p, fn, &pending);
     return fn;
 }
 
@@ -2161,13 +2213,15 @@ static Node *parse_primary(Parser *p) {
         int save = p->i;
         p->i++;
         ParamVec params = {NULL, 0, 0};
+        PendingPatVec pending = {NULL, 0, 0};
         TypeAnn *ret = NULL;
-        if (try_parse_paren_params(p, &params, &ret) && at_op(p, "=>")) {
+        if (try_parse_paren_params(p, &params, &ret, &pending) && at_op(p, "=>")) {
             p->i++;
             FnNode *fn = fn_node(p, t, NULL, true, false, false, true);
             fn->params = params;
             fn->ret = ret;
             fn->body = parse_arrow_body(p);
+            bind_param_patterns(p, fn, &pending);
             Node *n = node(p, N_FN, t);
             n->as.fnExpr.fn = fn;
             return n;
@@ -2183,21 +2237,11 @@ static Node *parse_primary(Parser *p) {
         parse_generic_params(p, &tparams);
         expect(p, TOK_PUNC, "(", "'('");
         ParamVec params = {NULL, 0, 0};
+        FnNode scratch;
+        memset(&scratch, 0, sizeof scratch);
+        PendingPatVec pending = {NULL, 0, 0};
         while (!at_punc(p, ")")) {
-            const Token *pt = cur(p, 0);
-            Param *param = (Param *)arena_alloc(sizeof(Param));
-            memset(param, 0, sizeof *param);
-            param->rest = accept(p, TOK_OP, "...") != NULL;
-            param->name =
-                arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
-            param->optional = accept(p, TOK_PUNC, "?") != NULL;
-            if (at_punc(p, ":")) {
-                p->i++;
-                param->ann = parse_type(p);
-            }
-            if (accept(p, TOK_OP, "=")) param->def = parse_assign(p);
-            param->line = pt->line;
-            param->col = pt->col;
+            Param *param = parse_param(p, &scratch, &pending);
             vec_push(params, param);
             if (at_punc(p, ",")) {
                 p->i++;
@@ -2217,6 +2261,7 @@ static Node *parse_primary(Parser *p) {
         fn->params = params;
         fn->ret = ret;
         fn->body = parse_arrow_body(p);
+        bind_param_patterns(p, fn, &pending);
         Node *n = node(p, N_FN, t);
         n->as.fnExpr.fn = fn;
         return n;
@@ -2225,13 +2270,15 @@ static Node *parse_primary(Parser *p) {
     if (at_punc(p, "(")) {
         int save = p->i;
         ParamVec params = {NULL, 0, 0};
+        PendingPatVec pending = {NULL, 0, 0};
         TypeAnn *ret = NULL;
-        if (try_parse_paren_params(p, &params, &ret) && at_op(p, "=>")) {
+        if (try_parse_paren_params(p, &params, &ret, &pending) && at_op(p, "=>")) {
             p->i++;
             FnNode *fn = fn_node(p, t, NULL, false, false, false, true);
             fn->params = params;
             fn->ret = ret;
             fn->body = parse_arrow_body(p);
+            bind_param_patterns(p, fn, &pending);
             Node *n = node(p, N_FN, t);
             n->as.fnExpr.fn = fn;
             return n;
