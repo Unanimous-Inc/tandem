@@ -237,6 +237,19 @@ static Node *clone_name(Parser *p, Node *base) {
     return mk_name(p, base->as.name.value, base->line, base->col);
 }
 
+// One slot of a pattern over an iterable: the next element of `iter`, tagged
+// with the source and the position the checker types it by.
+static Node *mk_slot(Parser *p, Node *iter, Node *source, int index, int line,
+                     int col) {
+    Node *n = node_at(p, N_PAT_SLOT, line, col);
+    n->as.patSlot.iter = clone_name(p, iter);
+    n->as.patSlot.source = clone_name(p, source);
+    Node *at = node_at(p, N_NUM, line, col);
+    at->as.num.value = index;
+    n->as.patSlot.index = at;
+    return n;
+}
+
 static Pat *pat_new(Parser *p, bool object, int line, int col) {
     Pat *pat = (Pat *)arena_alloc(sizeof(Pat));
     memset(pat, 0, sizeof *pat);
@@ -417,16 +430,18 @@ static void emit_pattern(Parser *p, NodeVec *items, Pat *pat, Node *base,
             emit_binding(p, items, en->target, access, en->def, isConst, line, col);
             vec_push(taken, en->key);
         } else {
-            if (!en->target) { // elided slot
+            if (!en->target) {
+                // An elided slot names nothing but still steps the iterator:
+                // `[a, , c]` reads the second element and throws it away, so
+                // the third slot is the third element and not the second.
+                char *skip = fresh_tmp(p);
+                vec_push(*items,
+                         mk_decl(p, skip, mk_slot(p, base, source, index, line, col),
+                                 true, line, col));
                 index++;
                 continue;
             }
-            Node *access = node_at(p, N_PAT_SLOT, line, col);
-            access->as.patSlot.iter = clone_name(p, base);
-            access->as.patSlot.source = clone_name(p, source);
-            Node *at = node_at(p, N_NUM, line, col);
-            at->as.num.value = index;
-            access->as.patSlot.index = at;
+            Node *access = mk_slot(p, base, source, index, line, col);
             emit_binding(p, items, en->target, access, en->def, isConst, line, col);
             index++;
         }
