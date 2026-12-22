@@ -267,6 +267,8 @@ static Pat *parse_pattern(Parser *p) {
                 p->i++;
                 entry.rest = true;
                 entry.target = pat_name(p);
+                if (at_op(p, "="))
+                    parse_error(cur(p, 0), "A rest element cannot have a default");
             } else {
                 const Token *kt = cur(p, 0);
                 if (kt->type != TOK_NAME && kt->type != TOK_STR &&
@@ -291,6 +293,9 @@ static Pat *parse_pattern(Parser *p) {
             }
             vec_push(pat->entries, entry);
             if (at_punc(p, ",")) {
+                if (entry.rest)
+                    parse_error(cur(p, 0),
+                                "A rest element must be last in a pattern");
                 p->i++;
                 continue;
             }
@@ -314,12 +319,21 @@ static Pat *parse_pattern(Parser *p) {
                 p->i++;
                 entry.rest = true;
                 entry.target = pat_name(p);
+                // A rest element is the remaining elements, so it is not a slot
+                // that can be missing -- a default on it reads as if it were.
+                if (at_op(p, "="))
+                    parse_error(cur(p, 0), "A rest element cannot have a default");
             } else {
                 entry.target = parse_pattern(p);
                 if (accept(p, TOK_OP, "=")) entry.def = parse_assign(p);
             }
             vec_push(pat->entries, entry);
             if (at_punc(p, ",")) {
+                // Anything after the rest has nowhere to read from: it used to
+                // be dropped here, which lost the binding without a word.
+                if (entry.rest)
+                    parse_error(cur(p, 0),
+                                "A rest element must be last in a pattern");
                 p->i++;
                 continue;
             }
@@ -339,10 +353,12 @@ static void emit_pattern(Parser *p, NodeVec *items, Pat *pat, Node *base,
 static void emit_binding(Parser *p, NodeVec *items, Pat *target, Node *access,
                          Node *def, bool isConst, int line, int col) {
     if (def) {
-        // A default covers a key or index that is not there: read it the
-        // tolerant way instead of letting the type checker reject it.
+        // A default covers a key that is not there: read it the tolerant way
+        // instead of letting the type checker reject it. An array slot needs
+        // nothing here -- `tolerant` is set on every slot, with or without a
+        // default, because the reference binds `undefined` for a slot past the
+        // end and the default is what happens next.
         if (access->kind == N_MEMBER) access->as.member.optional = true;
-        if (access->kind == N_INDEX) access->as.index.optional = true;
         char *vt = fresh_tmp(p);
         vec_push(*items, mk_decl(p, vt, access, true, line, col));
         Node *cond = node_at(p, N_BINARY, line, col);
@@ -392,6 +408,7 @@ static void emit_pattern(Parser *p, NodeVec *items, Pat *pat, Node *base,
                 continue;
             }
             Node *access = mk_index(p, clone_name(p, base), index, line, col);
+            access->as.index.tolerant = true;
             emit_binding(p, items, en->target, access, en->def, isConst, line, col);
             index++;
         }
