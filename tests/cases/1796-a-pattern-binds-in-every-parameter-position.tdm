@@ -1,0 +1,70 @@
+//! stdout: ^patterns in the other positions ok$
+// The same pattern in every function position that takes a parameter list: an
+// arrow with an expression body, an arrow with a block body, a generic arrow, a
+// named function expression, a class method, and a constructor.
+//
+// `rows.map(({ id }) => id)` is the shape this exists for, and it is the reason
+// the cases separate the positions rather than testing one: the parser reaches a
+// parameter list from five places, and a desugaring that only works in a `fn`
+// declaration would still refuse the one form a program writes most.
+//
+// The constructor is pinned twice on purpose. A derived class must reach
+// `super(...)` before it touches the instance, so the pattern's bindings go after
+// that call rather than in front of it; a base class's constructor has no such
+// rule and the bindings go first.
+
+// The arrows, the method and the two constructors take `any` patterns here on
+// purpose: an interface-annotated parameter of a method or an arrow is checked at
+// the function's entry as an instance, so a plain object literal is refused there
+// -- a rule of the language that predates this work and applies to a plain
+// parameter just the same (`fn f(p: By)` in a method refuses `{ by: 3 }` too).
+// The `fn` positions in 1794 and 1797 carry the interface annotations.
+
+const expr = ({ id }: any): number => id + 1;
+assert(expr({ id: 1 }) === 2, "an arrow with an expression body did not bind the pattern");
+
+const block = ({ id }: any): number => {
+  return id * 2;
+};
+assert(block({ id: 2 }) === 4, "an arrow with a block body did not bind the pattern");
+
+const generic = <T>({ id }: any, extra: T): string => String(id) + String(extra);
+assert(generic({ id: 3 }, "x") === "3x", "a generic arrow did not bind the pattern");
+
+const named = fn self({ id }: any): number { return id; };
+assert(named({ id: 5 }) === 5, "a named function expression did not bind the pattern");
+
+const rows = [{ id: 10 }, { id: 11 }];
+assert(rows.map(({ id }) => id).join(",") === "10,11", "map with a destructuring callback");
+
+class Box {
+  w: number;
+  constructor({ w }: any) {
+    this.w = w;
+  }
+  scale({ by }: any): number {
+    return this.w * by;
+  }
+}
+const box = new Box({ w: 2 });
+assert(box.w === 2, "a base constructor did not bind the pattern");
+assert(box.scale({ by: 3 }) === 6, "a method did not bind the pattern");
+
+class Base {
+  label: string = "";
+  constructor(label: string) {
+    this.label = label;
+  }
+}
+class Derived extends Base {
+  extra: number = 0;
+  constructor({ id }: any) {
+    super("derived");
+    this.extra = id;
+  }
+}
+const derived = new Derived({ id: 7 });
+assert(derived.label === "derived", "super() did not run");
+assert(derived.extra === 7, "a derived constructor did not bind the pattern after super()");
+
+println("patterns in the other positions ok");

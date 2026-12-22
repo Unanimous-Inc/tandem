@@ -1,0 +1,44 @@
+//! stdout: ^array pattern parameter ok$
+// A destructuring pattern in parameter position, array form.
+//
+// The array half of 1794. What is pinned: an elided slot (`[a, , c]`), a default
+// for a slot, a rest element that answers the remaining elements, a tuple
+// annotation (positional types, not one element type), and an array nested
+// inside an object pattern -- `{ xs: [first] }` -- which is how a caller hands a
+// row and its list together.
+
+interface Bag { xs: number[]; }
+interface Labels { labels: string[]; }
+
+fn sumFirstAndThird([a, , c]: number[]): number { return a + c; }
+assert(sumFirstAndThird([1, 2, 3]) === 4, "an elided slot shifted the later bindings");
+
+fn headAndTail([head, ...tail]: number[]): string {
+  return String(head) + "/" + String(tail.length);
+}
+assert(headAndTail([1, 2, 3]) === "1/2", "the rest element did not collect the tail");
+
+// A slot default fires on an element that is `undefined`, not on one that is
+// missing: reading past the end of an array is the language's bounds refusal
+// before a default can be consulted, and a declaration behaves the same way
+// (`const [a, b = 10] = [1]` is a range error here). Pinned with an element that
+// is there, so this cannot drift into claiming the other reading.
+const optional: (number | undefined)[] = [1, undefined];
+fn defaulted([a, b = 10]: (number | undefined)[]): number {
+  return (a as number) + (b as number);
+}
+assert(defaulted(optional) === 11, "a slot default did not cover an undefined element");
+assert(defaulted([1, 2]) === 3, "a slot default overrode an element that was there");
+
+// A tuple annotation types each position on its own, so the second name is a
+// number and the first is a string.
+fn pair([label, n]: [string, number]): string { return label + String(n + 1); }
+assert(pair(["a", 1]) === "a2", "a tuple annotation did not type the positions");
+
+fn firstOf({ xs: [first] }: Bag): number { return first; }
+assert(firstOf({ xs: [7, 8] }) === 7, "an array pattern inside an object pattern did not bind");
+
+fn labelOf({ labels: [label] }: Labels): string { return label; }
+assert(labelOf({ labels: ["p", "q"] }) === "p", "an array inside an object pattern did not bind");
+
+println("array pattern parameter ok");
