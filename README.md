@@ -188,6 +188,15 @@ asserts a type the checker cannot prove: trusted for a class or interface (a
 wrong one fails at its first use) and enforced for `number`, `string` and
 `boolean`, whose representation has to change.
 
+A destructuring pattern may name more slots than its source holds, and a slot
+with nothing behind it binds `undefined`: `const [a, b] = [1]` gives `1` and
+`undefined`, `const [a, b = 10] = [1]` gives `1` and `10`, `const [a, , c] =
+[1, 2]` gives `1` and `undefined`, and `const [h, ...t] = [1]` leaves `t` empty.
+The same holds in a parameter's pattern. This is the destructuring read only —
+indexing a value is still bounds-checked, so `xs[5]` on a three-element array
+stops with a range error. A pattern's slot is typed by the element type, like
+any other index read.
+
 Annotations are checked. The compiler proves what it can and reports those
 errors at compile time; whatever it cannot prove is checked at run time, at the
 point where a value is bound: `let`/`const`, parameters, returns, assignment to
