@@ -1360,6 +1360,24 @@ static void concat_text_number_flags(Str *s, const Str *x, size_t nlen) {
     }
 }
 
+// The text half of a concatenation, copied into the front of the result. A piece
+// of up to eight bytes is one load and one store: the source's payload is rounded
+// up to eight bytes, and the result's block is rounded the same way and is never
+// smaller than eight, so neither the read nor the write leaves its block. A piece
+// longer than that keeps the `memcpy`, which is where the call earns its keep.
+// Writing over the bytes behind the text is what the append path already does --
+// they are rewritten by whatever follows and are never read past the terminator.
+static void copy_text_first(char *dst, const Str *x) {
+    size_t n = (size_t)x->len;
+    if (n <= 8) {
+        uint64_t word;
+        memcpy(&word, x->data, sizeof word);
+        memcpy(dst, &word, sizeof word);
+        return;
+    }
+    memcpy(dst, x->data, n);
+}
+
 // A string and a number is how a key is built: `"k" + n` writes the number into
 // the result instead of formatting it into a string of its own and copying that.
 // One allocation and one copy of the digits go away, and the text is the same
@@ -1386,9 +1404,12 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
             if (number_first) {
                 if (negative) *w++ = '-';
                 u64_write_digits(w, u, ndigits);
+                // The digits are in front of the text here, so the wide copy has
+                // no eight bytes of its own to write over and the piece goes in
+                // by length.
                 memcpy(w + ndigits, x->data, x->len);
             } else {
-                memcpy(w, x->data, x->len);
+                copy_text_first(w, x);
                 w += x->len;
                 if (negative) *w++ = '-';
                 u64_write_digits(w, u, ndigits);
