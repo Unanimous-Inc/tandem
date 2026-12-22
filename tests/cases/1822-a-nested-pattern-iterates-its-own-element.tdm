@@ -1,0 +1,29 @@
+//! stdout: ^a nested pattern iterates its own element$
+// The design question this unit had to answer: an iterable cannot be read twice
+// cheaply, so what happens when a pattern nests? One iterator is made per pattern
+// level, over that level's own value -- the outer pattern steps its source once
+// per slot, and the inner pattern iterates the element it was handed, never the
+// outer source again. Nothing is read twice and nothing is copied.
+//
+// The reference's answers, taken first:
+//
+//   const [a, [b]] = new Set([[1, 2], [3]])    a [1, 2],  b 3
+//   const [x, [y, z = 9]] = [[1], [2]]         x [1],     y 2,  z 9
+//
+// The second line is the case that would break silently: the inner pattern's
+// source is short, so its exhausted slot must still reach the default.
+
+const [a, [b]] = new Set([[1, 2], [3]]);
+assert(a.join(",") === "1,2", "the outer slot did not bind the element: " + a.join(","));
+assert(b === 3, "a nested pattern did not iterate its own element: " + String(b));
+
+const [x, [y, z = 9]] = [[1], [2]];
+assert(x.join(",") === "1", "a nested pattern over an array stopped binding: " + x.join(","));
+assert(y === 2, "the inner slot did not bind: " + String(y));
+assert(z === 9, "an exhausted inner source did not reach its default: " + String(z));
+
+const [first, [second, third]] = new Set([[1], [2, 3]]);
+assert(first.join(",") === "1", "the first element of a Set of arrays did not bind");
+assert(second === 2 && third === 3, "the nested Set element did not iterate: " + String(third));
+
+println("a nested pattern iterates its own element");

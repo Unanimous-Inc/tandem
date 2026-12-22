@@ -1,0 +1,45 @@
+//! stdout: ^a pattern pulls only what it names$
+// A pattern is a pull, not a copy. That is observable twice, and both are the
+// reference's answers:
+//
+//   const [a] = g()          -- a generator runs to its first yield and stops
+//   const [a, b] = gen       -- a generator read by a second pattern answers
+//                               undefined: the value *is* the iterator, so the
+//                               second read resumes the same spent one
+//   const [a] = set          -- a Set hands out a new iterator each time, so a
+//                               second pattern over the same Set starts over
+//
+// This is why the desugaring steps an iterator instead of materializing the
+// source into an array first: a copy would run the generator to completion, and
+// an unbounded one would never finish.
+
+const log: string[] = [];
+fn* counted() {
+  log.push("first");
+  yield 1;
+  log.push("second");
+  yield 2;
+}
+
+const [one] = counted();
+assert(one === 1, "a generator's first element did not bind: " + String(one));
+assert(log.join(",") === "first", "the pattern ran the generator past what it named: " + log.join(","));
+
+const [a, b] = new Set([1, 2]);
+const [c, d] = new Set([3, 4]);
+assert(a === 1 && b === 2 && c === 3 && d === 4, "two patterns over two Sets shared an iterator");
+
+const shared = new Set([5, 6]);
+const [e] = shared;
+const [f] = shared;
+assert(e === 5 && f === 5, "a Set did not hand out a fresh iterator: " + String(e) + "," + String(f));
+
+const spent = counted();
+const [g] = spent;
+const [h] = spent;
+assert(g === 1 && h === undefined, "a second pattern over a generator did not resume it: " + String(h));
+
+const [i, ...rest] = new Set([7, 8, 9]);
+assert(i === 7 && rest.join(",") === "8,9", "a rest did not drain what the slots left");
+
+println("a pattern pulls only what it names");
