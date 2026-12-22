@@ -1,0 +1,25 @@
+//! expect: 1793-the-door-refuses-what-the-receiver-does-not-have\.tdm:[0-9]+:[0-9]+: Type error: array has no method 'padStart'
+// The refusal half of the receiver door. The door now answers the names the
+// compiler's table carries; a name it does not carry has to stay a clean
+// tandem sentence with the call's span rather than a fault or an invented
+// answer, because the door is also the one place a name that was never there
+// reaches a receiver nobody typed.
+//
+// Two sentences are pinned in this pair of files: this one, for a name that is
+// not on the receiver at all -- a string method asked of an array, the way a
+// ported program asks it -- and the misuse beside it, an index that is not in
+// the array, which is the reference's catchable RangeError rather than a
+// refusal: `xs.with(5, 9)` stops with "RangeError: Invalid index : 5", and the
+// program catches it and carries on. A door that turned that into a panic would
+// be a different program's answer.
+
+const xs: any = [1, 2];
+try {
+  xs.with(5, 9);
+  println("with(5, 9) did not throw");
+} catch (e) {
+  assert(String(e) === "RangeError: Invalid index : 5", "the wrong sentence: " + String(e));
+}
+assert(xs.with(1, 9).join(",") === "1,9", "with stopped answering after the refusal");
+
+println(xs.padStart(3));
