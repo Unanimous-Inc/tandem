@@ -1083,6 +1083,39 @@ if wanted surface; then
     fi
 fi
 
+# ---------------------------------------------------------------- receivers
+#
+# The receiver register: the language's own values -- a string, an array, a
+# number, a boolean and the Array object -- described once by the compiler's
+# tables and once by the runtime's, asserted to describe the same surface. A
+# typed call never consults these tables; a call on a value whose type the
+# checker cannot name is bound by name at run time, and needs the name table, the
+# family predicate and a dispatcher arm to agree before it answers.
+#
+# See tests/receivers.mjs for the four ways the descriptions can disagree. Its
+# controls live in tests/receivers-selftest.mjs: a copy of the tree is broken
+# once per site and each break has to be caught and named.
+
+if wanted receivers; then
+    if ! command -v node >/dev/null 2>&1; then
+        skip_group receivers "no node here (tests/differential needs one too)"
+    else
+        if out=$(node "$root/tests/receivers.mjs" "$root" 2>&1); then
+            ok receivers-register
+            printf '      %s\n' "$out"
+        else
+            bad receivers-register "$(printf '%s' "$out" | tr '\n' '|')"
+        fi
+        while IFS= read -r line; do
+            case $line in
+                ok\ *) ok "receivers-controls ${line#ok    }" ;;
+                FAIL\ *) bad "receivers-controls ${line#FAIL  }" "the control did not catch its break" ;;
+                *) [ -n "$line" ] && printf '      %s\n' "$line" ;;
+            esac
+        done <<<"$(node "$root/tests/receivers-selftest.mjs" "$root" 2>&1)"
+    fi
+fi
+
 # ---------------------------------------------------------------------- ids
 #
 # The host and method ids, and the host tags: no two names may share a number,
