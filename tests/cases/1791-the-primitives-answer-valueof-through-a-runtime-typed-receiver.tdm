@@ -1,0 +1,35 @@
+//! stdout: ^valueof door ok$
+// Number#valueOf and Boolean#valueOf through a receiver the checker cannot name.
+//
+// Both are in the compiler's table, and both were missing from the runtime's:
+// `const n: any = 1.5; n.valueOf()` stopped with "Type error: number has no
+// method 'valueOf'" while `(1.5).valueOf()` answered. valueOf answers the
+// receiver itself -- not a converted number, not a string -- so this pins what
+// the value is as well as that it arrives, and pins it on both primitives,
+// since the two tables were the two halves of one omission.
+//
+// The typed receiver is compared against the door on every line: a behaviour
+// that only works through one of the two paths is how this table drifted.
+
+const n: any = 1.5;
+assert(n.valueOf() === 1.5, "a number's valueOf is not the number");
+assert(kind n.valueOf() === "number", "a number's valueOf is not a number");
+assert(n.valueOf() === (1.5).valueOf(), "the door and the typed call disagree");
+
+const whole: any = 7;
+assert(whole.valueOf() === 7, "an integer's valueOf is not the integer");
+assert(whole.valueOf() === whole, "valueOf is not the value itself");
+
+const yes: any = true;
+const no: any = false;
+assert(yes.valueOf() === true, "true's valueOf is not true");
+assert(no.valueOf() === false, "false's valueOf is not false");
+assert(kind no.valueOf() === "boolean", "a boolean's valueOf is not a boolean");
+assert(yes.valueOf() === true.valueOf(), "the door and the typed call disagree on true");
+
+// A number that came through arithmetic is the same door: the receiver is the
+// computed value, so valueOf answers it and not the literal it started from.
+const computed: any = whole.valueOf() * 2;
+assert(computed.valueOf() === 14, "valueOf on a computed number is not that number");
+
+println("valueof door ok");
