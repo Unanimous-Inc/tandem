@@ -2806,6 +2806,14 @@ static const MethodName arr_methods[] = {
     {"findIndex", M_ARR_FINDINDEX}, {"findLast", M_ARR_FINDLAST},
     {"findLastIndex", M_ARR_FINDLASTINDEX}, {"reduceRight", M_ARR_REDUCERIGHT},
     {"toLocaleString", M_ARR_TOLOCALESTRING},
+    // The six names the compiler's table has carried since they landed and this
+    // one never did, so a receiver whose type the checker cannot name could not
+    // reach them: `const xs: any = [3, 1]; xs.toSorted()` stopped with "array has
+    // no method 'toSorted'" while the typed call beside it answered. Every one of
+    // them is dispatched already, so this is the whole of the edit.
+    {"lastIndexOf", M_ARR_LASTINDEXOF}, {"toString", M_ARR_TOSTRING},
+    {"toReversed", M_ARR_TOREVERSED}, {"toSorted", M_ARR_TOSORTED},
+    {"toSpliced", M_ARR_TOSPLICED}, {"with", M_ARR_WITH},
     {NULL, 0},
 };
 
