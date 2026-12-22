@@ -729,7 +729,15 @@ static void bind_param_patterns(Parser *p, FnNode *fn, PendingPatVec *pending) {
     }
     NodeVec *items = &fn->body->as.block.items;
     int n = pending->len;
+    // A derived constructor must reach `super(...)` before it touches the
+    // instance, and the resolver refuses a `super(...)` that is not the first
+    // statement. The bindings read only the parameters, so they are safe after
+    // it, and there they go when the body already starts with the call.
     int at = 0;
+    if (items->len && items->data[0]->kind == N_EXPR_STMT &&
+        items->data[0]->as.exprStmt.expr &&
+        items->data[0]->as.exprStmt.expr->kind == N_SUPER_CALL)
+        at = 1;
     for (int k = 0; k < n; k++) vec_push(*items, NULL);
     memmove(items->data + at + n, items->data + at,
             (size_t)(items->len - n - at) * sizeof(Node *));
