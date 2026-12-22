@@ -1437,6 +1437,24 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
     return ptr_value(s);
 }
 
+// A string and a number with both static types known: `"k" + n` is how a key is
+// built, and the compiler can name the case instead of asking the general
+// concatenation to work out which one it has. The tests stay -- a static type is
+// not a guarantee, because a subscript past the end of a string is statically a
+// string and answers `undefined` -- but the dispatch between the two orders and
+// the general path happens once rather than twice.
+Value tandem_str_concat_text_num(Value text, Value num) {
+    if (is_str(text) && is_num(num))
+        return concat_text_number(as_str(text), to_double(num), false);
+    return tandem_str_concat(text, num);
+}
+
+Value tandem_str_concat_num_text(Value num, Value text) {
+    if (is_num(num) && is_str(text))
+        return concat_text_number(as_str(text), to_double(num), true);
+    return tandem_str_concat(num, text);
+}
+
 Value tandem_str_concat(Value a, Value b) {
     if (is_str(a) && is_num(b)) return concat_text_number(as_str(a), to_double(b), false);
     if (is_num(a) && is_str(b)) return concat_text_number(as_str(b), to_double(a), true);

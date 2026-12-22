@@ -6155,8 +6155,26 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     Ty *rt = right->t ? right->t : T_unknown;
 
     if (op == OP_ADD && (lt->k == TY_STRING || rt->k == TY_STRING)) {
-        declare(g, "tandem_str_concat", "i64 (i64, i64)");
         char *out = tmp(f);
+        // `"k" + n`: both operand types are known, so the case can be named
+        // rather than discovered by the general concatenation. Ordered text
+        // first, which is how a key is built and the order the digit writer
+        // takes without a temporary.
+        if (lt->k == TY_STRING && rt->k == TY_NUMBER) {
+            declare(g, "tandem_str_concat_text_num", "i64 (i64, i64)");
+            emit(f, "%s = call i64 @tandem_str_concat_text_num(i64 %s, i64 %s)", out,
+                 box(f, lv), box(f, rv));
+            Val v = {out, REP_I64};
+            return v;
+        }
+        if (lt->k == TY_NUMBER && rt->k == TY_STRING) {
+            declare(g, "tandem_str_concat_num_text", "i64 (i64, i64)");
+            emit(f, "%s = call i64 @tandem_str_concat_num_text(i64 %s, i64 %s)", out,
+                 box(f, lv), box(f, rv));
+            Val v = {out, REP_I64};
+            return v;
+        }
+        declare(g, "tandem_str_concat", "i64 (i64, i64)");
         emit(f, "%s = call i64 @tandem_str_concat(i64 %s, i64 %s)", out, box(f, lv),
              box(f, rv));
         Val v = {out, REP_I64};
