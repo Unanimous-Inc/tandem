@@ -1,0 +1,69 @@
+// A character read whose index is not known to be a number until it runs.
+//
+// The compiler inlines `s.charCodeAt(i)` twice: a byte load for an ASCII string
+// and a code-point read for anything above ASCII. Which one answers is decided
+// by a guard, and the guard has to establish three things before either arm may
+// run: the receiver is a string, the index is a number, and the index is inside
+// the string. When the index arrives boxed -- from an `any`, or from a value the
+// checker cannot name -- the number test is a runtime one, and an arm that ran
+// without it would read whatever bits a string index happened to be as a double.
+//
+// Every expected value here is what the method call answers for the same
+// expression, which is the rule the inline arms only keep while they agree with
+// it. Cases 1281 and 1282 pin the range rules themselves; this pins the boxed
+// index, on a string that takes the byte load and on one that takes the
+// code-point read.
+//
+// The boxed index is asserted as a number and as a missing value. It is not
+// asserted as a numeric *string*: this tree answers `charCodeAt("1")` with the
+// first character where node answers the second, because a non-number index is
+// taken as zero rather than coerced, and that is a divergence the repository
+// records rather than something this case should freeze.
+
+const ascii: string = "AB";
+// "é" is two bytes, so this string is not ASCII and its reads take the other arm.
+const wide: string = "héllo";
+
+// ---- a boxed number that is in range answers the character ----
+const zero: any = 0;
+const one: any = 1;
+const two: any = 2;
+assert(ascii.charCodeAt(zero) === 65);
+assert(ascii.charCodeAt(one) === 66);
+assert(wide.charCodeAt(zero) === 104);
+assert(wide.charCodeAt(one) === 233);
+assert(wide.charCodeAt(two) === 108);
+
+// ---- a boxed fraction truncates toward zero, in both arms ----
+const frac: any = 1.5;
+assert(ascii.charCodeAt(frac) === 66);
+assert(wide.charCodeAt(frac) === 233);
+
+// ---- a boxed index out of range is no character, in both arms ----
+const past: any = 99;
+const neg: any = -1;
+assert(ascii.charCodeAt(past) !== ascii.charCodeAt(past));
+assert(wide.charCodeAt(past) !== wide.charCodeAt(past));
+assert(ascii.charCodeAt(neg) !== ascii.charCodeAt(neg));
+assert(wide.charCodeAt(neg) !== wide.charCodeAt(neg));
+
+// ---- a missing index is zero, and an explicit undefined takes the same path ----
+const undef: any = undefined;
+assert(ascii.charCodeAt(undef) === 65);
+assert(wide.charCodeAt(undef) === 104);
+
+// ---- the two arms agree where the characters are the same ----
+const plain: string = "abc";
+const accented: string = "aéc";
+for (let i = 0; i < 1; i++) {
+  assert(plain.charCodeAt(i) === accented.charCodeAt(i));
+}
+assert(accented.charCodeAt(1) === 233);
+assert(plain.charCodeAt(2) === accented.charCodeAt(2));
+
+// ---- a receiver the checker cannot name is still the method's business ----
+const a: any = "AB";
+const w: any = "héllo";
+assert(a.charCodeAt(1) === 66);
+assert(w.charCodeAt(1) === 233);
+assert(a.charCodeAt(5) !== a.charCodeAt(5));
