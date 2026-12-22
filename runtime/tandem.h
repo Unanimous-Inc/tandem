@@ -545,6 +545,36 @@ typedef struct {
     int32_t pad;
 } AnnNode;
 
+// An interface is two things at run time. A class that names it answers the
+// annotation nominally, and an object that carries what the interface declares
+// answers it structurally -- the same two ways the checker proved the value.
+// The members below are emitted for the second way:
+//
+//   tandem_ifacemems[]  every interface's members, one run per interface
+//   tandem_ifacerange[] that run for each id: { start, count }
+//
+// flags bit 0   optional: the member may be absent
+// flags bit 1   method: the member is a function the value must carry
+// ann -1        any value, for a member typed by a bare type parameter
+typedef struct {
+    const char *name;
+    int32_t ann;
+    int32_t flags;
+} IfaceMemNode;
+
+enum {
+    IFACE_MEM_OPTIONAL = 1,
+    IFACE_MEM_METHOD = 2,
+};
+
+typedef struct {
+    int32_t start;
+    int32_t count;
+} IfaceMemRange;
+
+extern const IfaceMemNode tandem_ifacemems[];
+extern const IfaceMemRange tandem_ifacerange[];
+
 extern const AnnNode tandem_anns[];
 extern const int32_t tandem_annparams[];
 // Each entry points at an i64 global that holds a class value once the class
