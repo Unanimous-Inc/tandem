@@ -1,0 +1,66 @@
+// The same digit writer behind the other three doors.
+//
+// `"k" + n` is not the only way a number becomes text: `String(n)` and a
+// template's interpolation format into a string of their own, and `"" + n` is a
+// concatenation with an empty text half, which is the case where the text half
+// contributes no bytes at all. All four go through the same pair table, so a
+// table index that is out by one shows in all of them at once -- and this case
+// is what says so when only one of the doors was tried.
+//
+// The values arrive through a function parameter again, so nothing is folded at
+// compile time.
+
+const viaString = (n: number): string => String(n);
+const viaTemplate = (n: number): string => `${n}`;
+const viaEmpty = (n: number): string => "" + n;
+const viaKey = (n: number): string => "k" + n;
+
+// ---- the four doors agree with each other at every length ----
+let p = 1;
+for (let d = 0; d < 16; d++) {
+  const text = "1" + "0".repeat(d);
+  assert(viaString(p) === text);
+  assert(viaTemplate(p) === text);
+  assert(viaEmpty(p) === text);
+  assert(viaKey(p) === "k" + text);
+  if (d > 0) {
+    const nines = "9".repeat(d);
+    assert(viaString(p - 1) === nines);
+    assert(viaTemplate(p - 1) === nines);
+    assert(viaEmpty(p - 1) === nines);
+    assert(viaKey(p - 1) === "k" + nines);
+  }
+  p = p * 10;
+}
+
+// ---- a sign travels through all four ----
+assert(viaString(-4321) === "-4321");
+assert(viaTemplate(-4321) === "-4321");
+assert(viaEmpty(-4321) === "-4321");
+assert(viaKey(-4321) === "k-4321");
+
+// ---- zero, and negative zero, which is spelled the same by every door ----
+assert(viaString(0) === "0");
+assert(viaTemplate(0) === "0");
+assert(viaEmpty(0) === "0");
+const minusZero = -0;
+assert(viaString(minusZero) === "0");
+assert(viaKey(minusZero) === "k0");
+
+// ---- the empty text half contributes no bytes, so the digits start at zero ----
+assert(viaEmpty(1) === "1");
+assert(viaEmpty(1).length === 1);
+assert(viaEmpty(100).length === 3);
+assert(viaEmpty(100).charCodeAt(0) === 49); // '1'
+
+// ---- a template with text on both sides of the number ----
+const framed = (n: number): string => `[${n}]`;
+assert(framed(7) === "[7]");
+assert(framed(1234567) === "[1234567]");
+assert(framed(1234567).length === 9);
+assert(framed(-1234567) === "[-1234567]");
+
+// ---- the count of code points, which is the length for ASCII digits ----
+assert(viaKey(123456789).length === 10);
+assert(viaString(123456789).length === 9);
+assert(viaKey(123456789).charCodeAt(1) === 49); // '1'
