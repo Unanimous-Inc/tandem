@@ -66,6 +66,32 @@ verified and what happened. "Done" means code + test + docs in this tree.
 Changes that landed with a number behind them, so the register says what each one
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
+- **A number's digits are written one pair at a time, into the string they belong
+  to** — after 4.12.0. `map-set` builds two million keys as `"k" + n`, and after
+  #360's number-into-string path each key still paid for its digits twice: they
+  were written backwards into a scratch buffer and copied out in reverse, and the
+  one-byte text half went through a call to `memcpy` around them. **Where the
+  232.3 a key that were left after #360 actually went**, by `callgrind` per
+  function and per line
+  (`p_key` in `~/.capy/work/mapset`, 1M keys, agreeing with `icount` to 0.006%):
+  extracting a digit one at a time 76.6, copying the digits back in reverse 26.5,
+  `tandem_alloc` 63.0, the collector 26.9, the concatenation's own dispatch and
+  tag tests 34.0, `memcpy` 16.0, and a preamble of range and integrality tests
+  26.0. **Three changes, each measured on its own against the previous commit**,
+  `icount`, three reps, before and after interleaved, load 9.5-11.4:
+  the count is now asked for before the block exists (`__builtin_clzll` corrected
+  both ways against the powers of ten) and the digits go straight into the
+  allocated string two at a time from a 200-byte pair table (**447.6 -> 373.3 a
+  key**); the text half is one load and one store rather than a `memcpy` call
+  (**-15.0**); and the emitter names the string-and-number case instead of
+  leaving the general concatenation to discover it (**-21.0** text first,
+  **-26.0** number first). **`map-set` 2,198.6M -> 1,973.8M, -224.7M, -10.2%,
+  1.587x C -> 1.425x**, against C at 1,385.1M. What is left of the build is the
+  allocation (63 + 27 of collector), which the register has already priced twice
+  and declined, and the loop around it. Cases 1800 (every power of ten on both
+  sides, both operand orders), 1801 (three families of built key round-tripping
+  through a map, which is what a stray byte behind a terminator would fail) and
+  1802 (`String`, a template and an empty text half through the same writer).
 - **A truthiness test on an untyped value is decided inline** — 4.12.0.
   `to_cond` sent every condition whose type it did not know — `if
   (map.has(k))`, a flag handed back by a closure — through `tandem_truthy`.
