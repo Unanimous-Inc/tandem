@@ -38,6 +38,11 @@
 #define FN_ASYNC 2
 #define FN_MEM 8
 
+// The member flags of an interface's emitted member table; must match
+// IFACE_MEM_* in runtime/tandem.h.
+#define IFACE_MEM_OPTIONAL 1
+#define IFACE_MEM_METHOD 2
+
 // Must match the runtime's object tags and layouts in runtime/tandem.h.
 #define TAG_FN 4
 #define TAG_INST 12
@@ -7050,9 +7055,14 @@ static void build_module(IRGen *g, Analyzed *a) {
     // Interface names are interned first: doing so may add message constants.
     int nifaces = prog->nextIfaceId;
     {
-        Buf body;
+        Buf body, mems, ranges;
         buf_init(&body);
+        buf_init(&mems);
+        buf_init(&ranges);
         buf_str(&body, "[");
+        buf_str(&mems, "[");
+        buf_str(&ranges, "[");
+        int nmems = 0;
         if (nifaces > 0) {
             IfaceDecl **by_id =
                 (IfaceDecl **)calloc((size_t)nifaces, sizeof(IfaceDecl *));
@@ -7071,15 +7081,51 @@ static void build_module(IRGen *g, Analyzed *a) {
                 buf_printf(&body, "ptr @%s",
                            msg_const(g, by_id[i] ? by_id[i]->name : "?"));
             }
+            // What each interface declares, so the run-time check can accept a
+            // value by its shape and not only by its class: the checker proves
+            // a call against these members, and a method or arrow parameter is
+            // checked again at the door. A method member is a field holding a
+            // function; a member typed by a type parameter has no run-time
+            // annotation and anything satisfies it.
+            for (int i = 0; i < nifaces; i++) {
+                if (i) buf_str(&ranges, ", ");
+                buf_printf(&ranges, "{ i32, i32 } { i32 %d, i32 %d }", nmems,
+                           by_id[i] ? by_id[i]->members.len : 0);
+                if (!by_id[i]) continue;
+                for (int j = 0; j < by_id[i]->members.len; j++) {
+                    IfaceMember *m = by_id[i]->members.data[j];
+                    int flags = (m->optional ? IFACE_MEM_OPTIONAL : 0) |
+                                (m->isMethod ? IFACE_MEM_METHOD : 0);
+                    int ann = m->isMethod ? -1 : ann_table_intern(&a->anns, m->ann);
+                    if (nmems++) buf_str(&mems, ", ");
+                    buf_printf(&mems,
+                               "{ ptr, i32, i32 } { ptr @%s, i32 %d, i32 %d }",
+                               msg_const(g, m->name), ann, flags);
+                }
+            }
             free(by_id);
         } else {
             buf_str(&body, "ptr null");
         }
         buf_str(&body, "]");
+        buf_str(&ranges, "]");
+        buf_str(&mems, "]");
+        if (nmems == 0)
+            buf_str(&mems, "{ ptr, i32, i32 } { ptr null, i32 -1, i32 0 }");
+        if (nifaces == 0)
+            buf_str(&ranges, "{ i32, i32 } { i32 0, i32 0 }");
         add_global(g, "@tandem_ifacenames",
                    str_fmt("[%d x ptr]", nifaces > 0 ? nifaces : 1), "constant",
                    body.data);
+        add_global(g, "@tandem_ifacemems",
+                   str_fmt("[%d x { ptr, i32, i32 }]", nmems > 0 ? nmems : 1),
+                   "constant", mems.data);
+        add_global(g, "@tandem_ifacerange",
+                   str_fmt("[%d x { i32, i32 }]", nifaces > 0 ? nifaces : 1),
+                   "constant", ranges.data);
         free(body.data);
+        free(mems.data);
+        free(ranges.data);
     }
 
     for (int i = 0; i < g->nstrings; i++) {
