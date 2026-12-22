@@ -14,11 +14,10 @@
 // rule and the bindings go first.
 
 // The arrows, the method and the two constructors take `any` patterns here on
-// purpose: an interface-annotated parameter of a method or an arrow is checked at
-// the function's entry as an instance, so a plain object literal is refused there
-// -- a rule of the language that predates this work and applies to a plain
-// parameter just the same (`fn f(p: By)` in a method refuses `{ by: 3 }` too).
-// The `fn` positions in 1794 and 1797 carry the interface annotations.
+// purpose: this case is about where a pattern binds, so the annotations that
+// would say what the pattern's members are belong in 1794 and 1797, which carry
+// them. An interface annotation works in these positions too -- the entry check
+// reads the members the interface declares (cases 1810-1814).
 
 const expr = ({ id }: any): number => id + 1;
 assert(expr({ id: 1 }) === 2, "an arrow with an expression body did not bind the pattern");

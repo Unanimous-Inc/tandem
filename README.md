@@ -649,7 +649,17 @@ s.size();
 
 An interface is a compile-time contract: `implements` checks that the class
 provides every member with a compatible type, and an interface-typed value is
-checked at run time to be an instance of a class that implements it.
+checked at run time against the same members. A value that is an instance of a
+class implementing the interface passes, and so does an object carrying what the
+interface declares — each member with the annotation it was given, an optional
+member allowed to be absent, and a `method` member a field holding a function.
+That is the check the compiler already made when it proved the call, so a
+parameter annotated with an interface accepts the same literal `x: Sized`
+accepts, wherever the parameter is written: a `fn`, a method, an arrow or a
+constructor. A method's, an arrow's and a constructor's parameter has no call
+site the checker can prove the argument with, so this check runs at the
+function's entry on every call, and its refusal names the parameter and the
+value that missed.
 
 ### Generics
 
