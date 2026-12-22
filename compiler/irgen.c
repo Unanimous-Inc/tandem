@@ -1348,7 +1348,7 @@ static void bind_params(IRGen *g, FnEmitter *f, FnNode *fn) {
             chk.line = p->line;
             chk.col = p->col;
             chk.as.check.ann = p->ann;
-            chk.as.check.what = str_fmt("parameter '%s' of %s", p->name,
+            chk.as.check.what = str_fmt("parameter '%s' of %s", param_label(p),
                                         fn->name ? str_fmt("'%s'", fn->name)
                                                  : "anonymous function");
             arg = emit_check(g, f, &chk, arg);

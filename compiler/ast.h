@@ -381,6 +381,10 @@ Sym *scope_lookup_local(Scope *scope, const char *name);
 
 struct Param {
     char *name;
+    // What a diagnostic calls this parameter. A parameter written as a pattern
+    // has a hidden name and no name of its own, so it answers with the shape of
+    // the pattern rather than with the `$d` temporary it binds.
+    const char *display;
     TypeAnn *ann;
     bool optional;
     bool rest;
@@ -389,6 +393,10 @@ struct Param {
     int col;
     Sym *sym;
 };
+
+static inline const char *param_label(const Param *p) {
+    return p->display ? p->display : p->name;
+}
 
 typedef struct {
     int id;
