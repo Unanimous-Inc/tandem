@@ -1,0 +1,36 @@
+//! stdout: ^every source shape answers not there$
+// The same read in the positions that are not a `const` over a typed array: a
+// parameter's pattern, a nested pattern, a source whose type the checker cannot
+// name, and a string.
+//
+// The parameter is the shape a program writes most -- `rows.map(([k, v]) =>
+// ...)` over rows that may be short -- and it reaches the read through the same
+// desugaring, so it is pinned separately rather than assumed. A source typed
+// `any` takes the dynamic read, which is a different function in the runtime and
+// refused a missing slot on its own; a string already answered undefined past
+// its end and stays that way.
+
+const short: number[] = [1];
+const [fromParam] = ((src: number[]): number[] => {
+  const [x, y] = src;
+  assert(y === undefined, "a parameter's slot past the end did not bind undefined: " + String(y));
+  return [x];
+})(short);
+assert(fromParam === 1, "the parameter's first slot did not bind: " + String(fromParam));
+
+const [[inner], second] = [[9]] as number[][];
+assert(inner === 9, "a nested slot did not bind: " + String(inner));
+assert(second === undefined, "a nested pattern past the end did not bind undefined");
+
+const loose: any = [4];
+const [l1, l2] = loose;
+assert(l1 === 4, "a slot from a source typed any did not bind: " + String(l1));
+assert(l2 === undefined, "a slot past the end of a source typed any did not bind undefined");
+
+const [s1, s2] = "a";
+assert(s1 === "a" && s2 === undefined, "a string source stopped answering not there");
+
+const [...all] = short;
+assert(all.length === 1, "a rest over a short source is not the source: " + String(all.length));
+
+println("every source shape answers not there");

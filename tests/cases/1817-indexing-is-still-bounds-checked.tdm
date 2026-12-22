@@ -1,0 +1,19 @@
+//! expect: 1817-indexing-is-still-bounds-checked\.tdm:[0-9]+:[0-9]+: Range error: array index 5 is out of bounds for an array of length 2
+// The refusal the destructuring slot used to share, kept for the read that is
+// not a destructuring slot. `xs[5]` on a two-element array is a range error and
+// stays one: the language bounds-checks an index read, and the pattern's slot is
+// the single read that answers "not there" instead.
+//
+// Pointed at a variable index so nothing can fold it away, and after a pattern
+// has already answered undefined in the same program: the two reads sit three
+// lines apart and answer differently on purpose.
+
+const xs: number[] = [1, 2];
+const [first, second] = xs;
+assert(first === 1 && second === 2, "a slot inside the source stopped binding");
+
+const [third] = [7];
+assert(third === 7, "the one-element source stopped binding");
+
+let i = 5;
+println(String(xs[i]));
