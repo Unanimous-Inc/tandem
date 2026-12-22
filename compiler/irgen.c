@@ -5207,9 +5207,7 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     // header's length is not needed and neither test is emitted.
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, e, &len, &len_d, &data);
-    // A destructuring slot never takes the proved path: its whole point is that
-    // the index may be past the end.
-    if (!e->as.index.tolerant && (index_is_proven(f, e) || index_is_guarded(f, e))) {
+    if (index_is_proven(f, e) || index_is_guarded(f, e)) {
         if (!hoisted) {
             char *data_slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
@@ -5285,26 +5283,16 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     br(f, cont);
     // An index outside 0..length-1 is a range panic at this expression, so the
     // out-of-range edge never yields a value: no `undefined` can reach a slot
-    // the checker calls `number`. A destructuring slot is the one exception, and
-    // it is the parser that marks it: a pattern may be longer than its source,
-    // and there the missing element is `undefined` for a default, or for the
-    // binding itself when the pattern gives none.
+    // the checker calls `number`. A destructuring slot is not this read -- it
+    // steps the pattern's iterator, which answers undefined instead.
     label_line(f, outside);
-    if (e->as.index.tolerant) {
-        br(f, cont);
-    } else {
-        declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
-        emit(f, "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
-             index, len_d, e->line, e->col);
-        emit(f, "unreachable");
-    }
+    declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
+    emit(f, "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
+         index, len_d, e->line, e->col);
+    emit(f, "unreachable");
     label_line(f, cont);
     char *phi = tmp(f);
-    if (e->as.index.tolerant)
-        emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, value, inside,
-             u64s(V_UNDEF), outside);
-    else
-        emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, inside);
+    emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, inside);
     Val out = {phi, REP_I64};
     return out;
 }
@@ -6675,11 +6663,9 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             char *obj = box(f, obj_val);
             Val idx_val = emit_expr(g, f, e->as.index.index);
             char *idx = box(f, idx_val);
-            const char *get = e->as.index.tolerant ? "tandem_index_get_soft"
-                                                   : "tandem_index_get";
-            declare(g, get, "i64 (i64, i64, i32, i32)");
+            declare(g, "tandem_index_get", "i64 (i64, i64, i32, i32)");
             char *v = tmp(f);
-            emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, i32 %d)", v, get,
+            emit(f, "%s = call i64 @tandem_index_get(i64 %s, i64 %s, i32 %d, i32 %d)", v,
                  obj, idx, e->line, e->col);
             Val out = {v, REP_I64};
             return out;
@@ -6781,13 +6767,37 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         }
         case N_SPREAD:
             return emit_expr(g, f, e->as.spread.arg);
+        case N_PAT_ITER: {
+            Val src = emit_expr(g, f, e->as.patIter.source);
+            declare(g, "tandem_iter_begin", "i64 (i64, i32, i32)");
+            char *it = tmp(f);
+            emit(f, "%s = call i64 @tandem_iter_begin(i64 %s, i32 %d, i32 %d)", it,
+                 box(f, src), e->line, e->col);
+            Val v = {it, REP_I64};
+            return v;
+        }
+        case N_PAT_SLOT: {
+            Val it = emit_expr(g, f, e->as.patSlot.iter);
+            declare(g, "tandem_iter_slot", "i64 (i64)");
+            char *out = tmp(f);
+            emit(f, "%s = call i64 @tandem_iter_slot(i64 %s)", out, box(f, it));
+            Val v = {out, REP_I64};
+            return v;
+        }
         case N_REST: {
             Val src = emit_expr(g, f, e->as.rest.source);
             if (!e->as.rest.object) {
-                declare(g, "tandem_array_rest", "i64 (i64, i32)");
+                // A rest over a pattern's iterator is whatever the iterator has
+                // left; over an array it is the tail after the slots.
+                const char *fn = e->as.rest.iter ? "tandem_spread" : "tandem_array_rest";
+                declare(g, fn, e->as.rest.iter ? "i64 (i64, i32, i32)" : "i64 (i64, i32)");
                 char *out = tmp(f);
-                emit(f, "%s = call i64 @tandem_array_rest(i64 %s, i32 %d)", out,
-                     box(f, src), e->as.rest.from);
+                if (e->as.rest.iter)
+                    emit(f, "%s = call i64 @%s(i64 %s, i32 %d, i32 %d)", out, fn,
+                         box(f, src), e->line, e->col);
+                else
+                    emit(f, "%s = call i64 @%s(i64 %s, i32 %d)", out, fn, box(f, src),
+                         e->as.rest.from);
                 Val v = {out, REP_I64};
                 return v;
             }

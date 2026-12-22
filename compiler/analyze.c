@@ -1481,6 +1481,14 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
         case N_REST:
             resolve_expr(R, e->as.rest.source, scope, false);
             return;
+        case N_PAT_ITER:
+            resolve_expr(R, e->as.patIter.source, scope, false);
+            return;
+        case N_PAT_SLOT:
+            resolve_expr(R, e->as.patSlot.iter, scope, false);
+            resolve_expr(R, e->as.patSlot.source, scope, false);
+            resolve_expr(R, e->as.patSlot.index, scope, false);
+            return;
         case N_BORROW:
             resolve_expr(R, e->as.borrow.expr, scope, false);
             return;
@@ -4834,6 +4842,29 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             return e;
         }
 
+        // A pattern's iterator is a runtime value the checker does not name,
+        // but a slot's type is the element the source would have at that index:
+        // that is what an array or tuple pattern binds today, and a program that
+        // reads the slot must go on seeing the element type.
+        case N_PAT_ITER:
+            e->as.patIter.source = analyze_expr(A, e->as.patIter.source);
+            e->t = T_unknown;
+            return e;
+        case N_PAT_SLOT: {
+            e->as.patSlot.iter = analyze_expr(A, e->as.patSlot.iter);
+            Node *src = analyze_expr(A, e->as.patSlot.source);
+            e->as.patSlot.source = src;
+            e->as.patSlot.index = analyze_expr(A, e->as.patSlot.index);
+            Ty *st = src->t ? src->t : T_unknown;
+            if (st->k == TY_ARRAY || st->k == TY_TUPLE)
+                e->t = obj_index_type(st, e->as.patSlot.index, false, e->line, e->col);
+            else if (st->k == TY_STRING)
+                e->t = T_string;
+            else
+                e->t = T_unknown;
+            return e;
+        }
+
         case N_BORROW:
             e->as.borrow.expr = analyze_expr(A, e->as.borrow.expr);
             e->t = e->as.borrow.expr->t ? e->as.borrow.expr->t : T_unknown;
@@ -5433,6 +5464,11 @@ static void own_expr(OwnState *st, Node *e) {
             return;
         case N_SPREAD: own_expr(st, e->as.spread.arg); return;
         case N_REST: own_expr(st, e->as.rest.source); return;
+        case N_PAT_ITER: own_expr(st, e->as.patIter.source); return;
+        case N_PAT_SLOT:
+            own_expr(st, e->as.patSlot.iter);
+            own_expr(st, e->as.patSlot.source);
+            return;
         case N_NAMED_ARG: own_expr(st, e->as.namedArg.value); return;
         // A borrow reads the buffer but does not take ownership.
         case N_BORROW: {
