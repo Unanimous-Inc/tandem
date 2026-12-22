@@ -326,6 +326,88 @@ the loop that produces the number. The row is not at 1.0 and cannot be by this
 route: C formats into a reused stack buffer and copies into a bump arena, and a
 language whose `Map` retains the key has to allocate one.
 
+## The twenty-two rows at `27cbd4c`, and the row that went backwards
+
+The table above is at `974e725` and is four days of landings old. This is the
+same twenty-two rows at **`27cbd4c`**, three reps of Tandem and three of the C
+reference, both built from this tree in the same pass, one process at a time with
+no suite or build alongside it. Load was **4.85 to 9.61** and is recorded per rep
+in `~/.capy/work/ms2/rows.tsv` (median per cell: `rows.clean.tsv`).
+
+| workload | size | tandem | C -O2 | tandem/C | tandem since `974e725` |
+|---|---|---|---|---|---|
+| levenshtein-matrix | 8 x4000 | 25.5M | 5.5M | 4.60x | -7.2% |
+| levenshtein-matrix | 32 x300 | 14.2M | 5.2M | 2.70x | -14.7% |
+| levenshtein-matrix | 128 x20 | 11.4M | 5.3M | 2.15x | -18.5% |
+| levenshtein-matrix | 512 | 8.8M | 4.3M | 2.04x | -19.0% |
+| levenshtein-matrix | 2048 | 117.8M | 63.4M | 1.86x | -22.1% |
+| levenshtein-rows | 8 x4000 | 15.3M | 5.8M | 2.66x | -9.9% |
+| levenshtein-rows | 32 x300 | 10.8M | 5.2M | 2.08x | -16.6% |
+| levenshtein-rows | 128 x20 | 10.3M | 5.3M | 1.95x | -17.9% |
+| levenshtein-rows | 512 | 8.5M | 4.3M | 1.99x | -17.3% |
+| levenshtein-rows | 2048 | 116.6M | 63.4M | 1.84x | -20.1% |
+| levenshtein-batch | one run | 17.7M | 8.4M | 2.12x | -16.7% |
+| nbody | 200,000 | 147.7M | 122.4M | 1.21x | -1.4% |
+| nbody | 1,000,000 | 735.7M | 611.2M | 1.20x | -1.5% |
+| bintree | depth 14 x2 | 20.4M | 22.3M | 0.91x | -7.9% |
+| bintree | depth 16 x4 | 157.5M | 177.1M | 0.89x | -8.2% |
+| collection | 20,000 | 7.2M | 2.8M | 2.56x | -0.2% |
+| collection | 50,000 | 16.9M | 6.8M | 2.49x | -1.6% |
+| collection | 100,000 | 33.0M | 13.3M | 2.48x | -1.5% |
+| collection | 200,000 | 65.4M | 26.5M | 2.47x | -1.7% |
+| collection | 1,000,000 | 323.1M | 131.1M | 2.47x | -1.7% |
+| string-parts | one run | 50.9M | 6.3M | 8.10x | **+8.2%** |
+| map-set | one run | 1.97B | 1.39B | 1.43x | -9.5% |
+
+**Geomean tandem/C over the twenty-two rows is 2.090x**, from 2.32x at
+`974e725`. **No row is at or below 0.75x**; the two bintree rows are the closest,
+at 0.91x and 0.89x, where they were 0.99x and 0.97x. **The worst row is
+`string-parts` at 8.10x.**
+
+The C column is the instrument's own check: every cell equals its `974e725`
+value within the three significant figures that table was printed at, so the box
+and `cc` are the same as then and the two passes are comparable. Two cells of the
+new table need their spread carried with them. `map-set`'s reps agree to 0.39% for
+Tandem but only **1.34% for C** — that program's count depends on the alignment
+its `strcmp` and `memcmp` read at, so its ratio carries about ±0.7% and 1.43x is
+one significant figure past the decimal. `string-parts`' reps agree to 0.001% on
+both sides, which is what makes the regression below a measurement and not a
+scheduling accident. Three C reps were dropped as `icount` fork failures (2,838
+and 2,840 instructions, the wrapper's own start-up) and measured again.
+
+Python is not in this table. Its column is the interpreter's own instruction
+count, roughly ten times the work per row, and this pass is about the ratio to C;
+the `974e725` Python values are still on the page above and are four days old.
+
+### The row that went backwards: `string-parts` +8.2%
+
+**`string-parts` is 50,946,497 at `27cbd4c` against 47,087,301 at `974e725`,
++3.86M, and it is the only row above the 0.05% band in the upward direction.**
+It was bisected by building the compiler at each candidate and counting the row
+with `icount`: the first bad commit is **`2b670cc` "runtime: a character read
+above ASCII is one decode, not a method call"** (21 December, the string lane's
+work), and it is nearly all of the movement — its parent `d7bc6bb` measures
+47,144,814 and the commit itself 50,344,086, **+3.20M (+6.8%)** in one step, on
+three reps that agree to 0.002%.
+
+The mechanism is the *guard*, not the read. That commit added a wide arm to the
+emitter's `charCodeAt`, and the guard that chooses between the arms changed shape
+in the generated code as a result: where the old build emitted two
+`ucomisd`/`jbe` pairs and a flag test — eleven instructions before the byte load —
+the new build emits the comparisons as packed SSE selects (`cmpltsd`, `andpd`,
+`movd`, `testb`) and reloads the `-1.0` constant with `movsd` instead of comparing
+against memory, which is thirteen. The rest of the four instructions a character
+that the row pays is layout: the read's block is no longer the fall-through out of
+the guard. `string-parts` reads 800,000 characters in its final loop, so four a
+character is 3.2M.
+
+The commit's own measurements were about the non-ASCII arm and were right about
+it: `utf8-validate` at 2,000,000 fell 6.7% and the accented read 20% a character.
+The row it hurt is the all-ASCII one, whose guard it did not intend to touch —
+and the two rows live in different lanes' tables, which is how a trade like this
+goes unseen. **The next unit on this row is to restore the two-branch guard while
+keeping the wide arm**: 3.2M is 6.3% of the row and would put it back near 7.6x.
+
 ## What the numbers say
 
 **Tandem is close to C on loops that do not allocate, and falls away wherever the
