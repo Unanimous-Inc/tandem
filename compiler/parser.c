@@ -686,8 +686,14 @@ static Param *parse_param(Parser *p, FnNode *fn, PendingPatVec *pending) {
     Param *param = new_param();
     param->rest = accept(p, TOK_OP, "...") != NULL;
     bool pattern = at_punc(p, "{") || at_punc(p, "[");
+    if (param->rest && pattern)
+        parse_error(pt, "A rest parameter must be a name, not a pattern");
     if (pattern) {
         Pat *pat = parse_pattern(p);
+        if (at_punc(p, "?"))
+            parse_error(
+                cur(p, 0),
+                "A destructuring parameter is not optional: give the pattern a default instead");
         if (at_punc(p, ":")) {
             p->i++;
             param->ann = parse_type(p);
