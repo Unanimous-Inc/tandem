@@ -928,7 +928,13 @@ static void resolve_stmts(Resolver *R, NodeVec *body, Scope *scope, bool declare
             } else if (st->kind == N_DESTRUCTURE) {
                 for (int k = 0; k < st->as.destructure.items.len; k++) {
                     Node *item = st->as.destructure.items.data[k];
-                    if (item->kind != N_DECL || item->as.decl.sym) continue;
+                    // `sym->scope != scope` is a second resolution of the same
+                    // statement -- a constructor is resolved once as the class's
+                    // constructor and once as a method -- and the names have to
+                    // enter the new scope, or the body cannot see them.
+                    if (item->kind != N_DECL ||
+                        (item->as.decl.sym && item->as.decl.sym->scope == scope))
+                        continue;
                     item->as.decl.sym =
                         sym_add(R, item->as.decl.name,
                                 item->as.decl.isConst ? SYM_CONST : SYM_LET,
@@ -1024,7 +1030,8 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             for (int i = 0; i < st->as.destructure.items.len; i++) {
                 Node *item = st->as.destructure.items.data[i];
                 // In a for initializer there was no declaration pre-pass.
-                if (item->kind == N_DECL && !item->as.decl.sym)
+                if (item->kind == N_DECL &&
+                    (!item->as.decl.sym || item->as.decl.sym->scope != scope))
                     item->as.decl.sym =
                         sym_add(R, item->as.decl.name,
                                 item->as.decl.isConst ? SYM_CONST : SYM_LET,
