@@ -7101,12 +7101,15 @@ static void build_module(IRGen *g, Analyzed *a) {
             buf_str(&body, "ptr null");
         }
         buf_str(&body, "]");
-        buf_str(&ranges, "]");
-        buf_str(&mems, "]");
+        // A table with no run still has to hold one entry: the array type is
+        // written with a length of at least one, so an empty initializer is not
+        // a valid constant.
         if (nmems == 0)
             buf_str(&mems, "{ ptr, i32, i32 } { ptr null, i32 -1, i32 0 }");
         if (nifaces == 0)
             buf_str(&ranges, "{ i32, i32 } { i32 0, i32 0 }");
+        buf_str(&ranges, "]");
+        buf_str(&mems, "]");
         add_global(g, "@tandem_ifacenames",
                    str_fmt("[%d x ptr]", nifaces > 0 ? nifaces : 1), "constant",
                    body.data);
