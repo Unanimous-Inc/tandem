@@ -140,23 +140,85 @@ const runtimeFiles = fs
   .readdirSync(path.join(root, 'runtime'))
   .filter((f) => f.endsWith('.c') || f.endsWith('.h'))
   .map((f) => path.join('runtime', f));
-const switchCases = new Set();
+// The functions the router hands an id to. A `case M_X:` inside one of these
+// answers nothing on its own: the branch that calls the function is what makes
+// the case reachable, so a member whose only mention sits in a dispatcher body
+// still needs the router to cover it.
+const routerCallables = new Set();
+// Every place a member macro is named as a decision, with the function it sits in,
+// so the register can tell an independent answer from a dispatcher's own arm.
+const caseSites = new Map();
+const atSite = (macro, fn) => {
+  if (!caseSites.has(macro)) caseSites.set(macro, new Set());
+  caseSites.get(macro).add(fn);
+};
 const familyGuards = new Set(); // `method_is_promise` answers every id of a family
+const guardForwards = new Set(); // a guard whose body hands the id to a dispatcher anyway
 const runtimeText = runtimeFiles.map((f) => [f, read(f)]);
+// The router is `tandem_host_method` in runtime/builtins.c; a call to a family
+// dispatcher from anywhere else (core.c's guard dispatch, `tandem_arr_method`)
+// is a caller that reached the dispatcher without the router.
+const routerBody = (() => {
+  const text = runtime;
+  const def = /Value\s+tandem_host_method\s*\(/.exec(text);
+  if (!def) return '';
+  const at = def.index;
+  const open = text.indexOf('{', text.indexOf(')', text.indexOf('(', at)));
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '{') depth++;
+    else if (text[i] === '}' && --depth === 0) return text.slice(open, i + 1);
+  }
+  return text.slice(open);
+})();
+for (const m of routerBody.matchAll(/return\s+tandem_(\w+)_method\s*\(/g)) {
+  routerCallables.add(`tandem_${m[1]}_method`);
+}
 for (const [, text] of runtimeText) {
-  for (const m of text.matchAll(/case\s+(M_\w+)\s*:/g)) switchCases.add(m[1]);
+  const defs = [...text.matchAll(/^(?:static\s+)?[A-Za-z_][\w \t\*]*?\b(tandem_\w+|\w+)\s*\(/gm)]
+    .map((m) => ({ at: m.index, name: m[1] }))
+    .sort((a, b) => a.at - b.at);
+  const enclosing = (at) => {
+    let name = '<top>';
+    for (const d of defs) {
+      if (d.at > at) break;
+      name = d.name;
+    }
+    return name;
+  };
+  const lineAt = (at) => text.slice(text.lastIndexOf('\n', at) + 1, text.indexOf('\n', at));
+  for (const m of text.matchAll(/case\s+(M_\w+)\s*:/g)) atSite(m[1], enclosing(m.index));
   // A module answers an id with whatever local name holds it: `id == M_X` in the
   // host switch, `method == M_PROMISE_FINALLY` in core.c's promise dispatch. Any
-  // equality test against a member macro is that macro being answered.
-  for (const m of text.matchAll(/==\s*(M_\w+)\b/g)) switchCases.add(m[1]);
+  // equality test against a member macro is that macro being answered -- but a
+  // `_Static_assert` compares a macro to a range bound, which answers nothing.
+  for (const m of text.matchAll(/==\s*(M_\w+)\b/g)) {
+    if (lineAt(m.index).includes('_Static_assert')) continue;
+    atSite(m[1], enclosing(m.index));
+  }
   // A whole family answered by a class predicate: `method_is_promise(method)`
   // routes every promise id, including the ones whose own arm is the fallback
   // (`then` is `!catch && !finally`, so no equality test names it).
   for (const m of text.matchAll(/bool\s+method_is_(\w+)\s*\(/g)) familyGuards.add(m[1]);
+  // Some families are dispatched by the guard itself: `method_is_promise` hands
+  // every promise id to `tandem_promise_then`, so `then` is answered by the
+  // fallback argument and no `case` or `==` ever names it. A guard whose body
+  // returns a dispatcher call answers its whole family; one that returns nothing
+  // is the case the guarded-only message is for.
+  const guardAt = /method_is_(\w+)\s*\(\s*method\s*\)/g;
+  for (let g = guardAt.exec(text); g; g = guardAt.exec(text)) {
+    const semi = text.indexOf(';', g.index);
+    const win = text.slice(g.index, semi < 0 ? g.index + 400 : semi + 1);
+    // `method_is_host` forwards into the router, which is the thing this register
+    // audits: counting it as an answer would exempt every host family from the
+    // question by definition.
+    if (/return\s+tandem_host_method\s*\(/.test(win)) continue;
+    if (/return\s+tandem_\w+\s*\(/.test(win)) guardForwards.add(g[1]);
+  }
 }
 
-// Which branch answers a given member, if any.
-const answeredBy = (macro) => {
+// Which router branch answers a given member, if any.
+const routerAnswers = (macro) => {
   const hits = new Set();
   for (const b of branches) {
     if (b.named.includes(macro)) { hits.add(b.name); continue; }
@@ -169,8 +231,28 @@ const answeredBy = (macro) => {
     });
     if (inRange) hits.add(b.name);
   }
-  if (switchCases.has(macro)) hits.add('switch');
   return [...hits];
+};
+
+// A member answered somewhere the router did not have to reach: a `case M_X:` or
+// `id == M_X` in a function nothing routes to, or a class predicate that answers
+// the family by range. A site inside a dispatcher the router calls is that
+// dispatcher's own arm and proves nothing about reachability.
+const ownSites = (macro) =>
+  [...(caseSites.get(macro) ?? [])].filter((fn) => !routerCallables.has(fn));
+const otherwiseAnswered = (macro) => ownSites(macro).length > 0;
+
+// The dispatcher a family's mentions live in, when the router is the only way in.
+const routerOf = (macro) => {
+  const sites = [...(caseSites.get(macro) ?? [])].filter((fn) => routerCallables.has(fn));
+  if (!sites.length) return null;
+  return sites[0].replace(/^tandem_/, '').replace(/_method$/, '');
+};
+
+const answeredBy = (macro) => {
+  const hits = routerAnswers(macro);
+  if (otherwiseAnswered(macro)) hits.push('switch');
+  return hits;
 };
 
 // The ranges the router dispatches by, as `MIN..MAX` macro pairs.
@@ -333,10 +415,22 @@ for (const f of families.values()) {
   // a switch that has no arm for it.
   const guard = f.name.toLowerCase();
   const guardName = familyGuards.has(guard) ? guard : null;
+  let viaRouter = null;
   for (const macro of f.members) {
-    const hits = answeredBy(macro);
-    if (hits.length) {
-      for (const h of hits) dispatchers.set(h, (dispatchers.get(h) ?? 0) + 1);
+    const routed = routerAnswers(macro);
+    if (routed.length) {
+      for (const h of routed) dispatchers.set(h, (dispatchers.get(h) ?? 0) + 1);
+      continue;
+    }
+    // Not in the router. That is an answer only when nothing here needs the router
+    // to get to it.
+    if (otherwiseAnswered(macro)) {
+      dispatchers.set('switch', (dispatchers.get('switch') ?? 0) + 1);
+      continue;
+    }
+    viaRouter = viaRouter ?? routerOf(macro);
+    if (guardName && guardForwards.has(guardName)) {
+      dispatchers.set('guard', (dispatchers.get('guard') ?? 0) + 1);
       continue;
     }
     if (guardName) guardedOnly.push(macro);
@@ -344,14 +438,16 @@ for (const f of families.values()) {
   }
   if (unanswered.length === f.members.length && !exempted('routing', f.name)) {
     problems.push(
-      `routing: M_${f.name} answers nothing -- ${unanswered.length} member(s) and no dispatcher: ` +
+      `routing: M_${f.name} answers nothing -- ${unanswered.length} member(s) and ` +
+        `${viaRouter ? `the router's ${viaRouter} branch does not cover them` : 'no dispatcher'}: ` +
         `${short(unanswered)} -- the call would panic "unknown host method". Answer it, or add ` +
         `routing:${f.name} to ${exemptPath} with the reason`,
     );
   } else if (unanswered.length && !exempted('routing', f.name)) {
     problems.push(
       `routing: M_${f.name} is half answered -- ${unanswered.length} of ${f.members.length} member(s) ` +
-        `have no dispatcher: ${short(unanswered)}`,
+        `${viaRouter ? `fall outside the router's ${viaRouter} branch` : 'have no dispatcher'}: ` +
+        `${short(unanswered)}`,
     );
   }
   if (guardedOnly.length && !exempted('routing', f.name)) {
@@ -362,7 +458,8 @@ for (const f of families.values()) {
         `${exemptPath} with the reason`,
     );
   }
-  const byName = [...dispatchers.keys()].filter((d) => d !== 'switch');
+  // `switch` and `guard` are not branch names, so they cannot be the wrong one.
+  const byName = [...dispatchers.keys()].filter((d) => d !== 'switch' && d !== 'guard');
   const derived = f.name.toLowerCase().replace(/\d+$/, '');
   const strangers = byName.filter((d) => d !== derived && !f.name.toLowerCase().startsWith(d));
   if (byName.length > 0 && strangers.length === byName.length && !exempted('routing', f.name)) {

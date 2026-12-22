@@ -147,6 +147,24 @@ control(
   },
 );
 
+// A real family that loses its router arm: the reachability half, from the
+// register's side. `M_NET2` is dispatched by a range in runtime/builtins.c, and
+// removing that one arm must red it by name rather than by member.
+control(
+  'families-catches-lost-arm',
+  /routing: M_NET2 answers nothing/,
+  () => {
+    // Empty the arm rather than delete the line: the branch is one of two
+    // ranges chained by `||`, so deleting the line would leave a dangling
+    // operator and the register would be reading a broken file, not a broken
+    // route.
+    edit('runtime/builtins.c', (s) =>
+      s.replace(/id >= M_NET2_MIN && id <= M_NET2_MAX/, 'id >= M_NET2_MAX && id <= M_NET2_MIN'),
+    );
+  },
+  () => restore('runtime/builtins.c'),
+);
+
 control(
   'families-catches-inverted-bounds',
   /enum: M_FAKE2_MIN is 2199 and M_FAKE2_MAX is 2100/,
