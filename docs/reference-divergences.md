@@ -358,4 +358,8 @@ as the whole list:
 - There is no coercion, so the whole class of reference globals that coerce
   (`isNaN("abc")`, `Number("")`) has no counterpart. `Number.isNaN` and
   `Number.isFinite` answer for numbers only, and their bare names are
-  deliberately undefined.
+  deliberately undefined. The same rule reaches a method's index:
+  `"AB".charCodeAt("1")` answers the **first** character here and the second in
+  the reference, because the index is a number or it is not, and a non-number is
+  answered the way `NaN` is rather than converted from a string. Cases 1281 and
+  1803 pin the range rule and the boxed index on that reading.
