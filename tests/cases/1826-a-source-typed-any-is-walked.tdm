@@ -1,0 +1,22 @@
+//! stdout: ^a source the checker cannot name is walked$
+// The same read when the source's type is `any`: the pattern's iterator is made
+// from the value at run time, so a Set that reached the pattern through a value
+// the checker could not name is walked exactly like one it could.
+//
+// The rest element is here because it is the one part of the pattern that reads
+// more than a slot: over an iterable it drains what is left rather than copying a
+// tail by index, and that path is separate from the slot path.
+
+const loose: any = new Set([7, 8]);
+const [m, n] = loose;
+assert(m === 7 && n === 8, "a Set through `any` did not bind: " + String(m) + "," + String(n));
+
+const more: any = new Set([1, 2, 3]);
+const [head, ...tail] = more;
+assert(head === 1 && tail.join(",") === "2,3", "a rest through `any` did not drain: " + tail.join(","));
+
+const walkable: any = "ab";
+const [x, y] = walkable;
+assert(x === "a" && y === "b", "a string through `any` did not iterate");
+
+println("a source the checker cannot name is walked");
