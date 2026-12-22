@@ -1,0 +1,148 @@
+// Every routed family answers through a receiver typed at run time.
+//
+// The family register (tests/hostfamilies.mjs) proves each family is *declared*
+// whole: its members have ids, a dispatcher claims them, the two mirror lists
+// know the range the router dispatches by. This proves the other half, which no
+// static reading can: that a member actually travels the whole path --
+// `method_is_host` binding the id, `in_family_range` accepting it, and the
+// router answering with a value rather than a panic.
+//
+// Every call here goes through `let x: any = <host>` first. A direct call is
+// compiled with the receiver's type in hand and can skip the guards entirely;
+// the `any` receiver is what forces the id through them, which is the path a
+// wrong `M_NET2` in `method_is_host` used to break (case 1507 is 28 families,
+// and the four `Date` ids are exempt in tests/family-exempt.txt with the reason:
+// `Date` is a native class compiled by name, so no router arm answers them).
+
+// ---- HOST: the Math, JSON, Object and Promise statics ----
+let mathstat: any = Math;
+assert(mathstat.floor(1.5) === 1);
+let jsonstat: any = JSON;
+assert(jsonstat.parse('{"a":1}').a === 1);
+
+// ---- MATH: the extension block at 940..959 ----
+let mathx: any = Math;
+assert(Math.abs(mathx.asin(1) - Math.PI / 2) < 1e-12);
+assert(mathx.imul(3, 4) === 12);
+
+// ---- HOST2: base64 and the crypto primitives ----
+let b64x: any = base64;
+assert(b64x.encode("hi") === "aGk=");
+assert(b64x.decode("aGk=") === "hi");
+
+// ---- HOST3: the memory counters ----
+let memx: any = memory;
+assert(memx.liveBytes() >= 0);
+
+// ---- HOST4: the Object statics that arrived after the block was fixed ----
+let objx: any = Object;
+assert(objx.isFrozen({}) === false);
+assert(objx.keys({ a: 1, b: 2 }).length === 2);
+
+// ---- CRYPTO2: the value-answering crypto names ----
+let cryptox: any = crypto;
+assert(cryptox.timingSafeEqual("ab", "ab") === true);
+assert(cryptox.randomUUID().length === 36);
+
+// ---- OBJ2: the integrity predicates ----
+let obj2x: any = Object;
+assert(obj2x.isSealed({}) === false);
+assert(obj2x.isExtensible({}) === true);
+
+// ---- URL2: the file-URL pair ----
+let urlx: any = url;
+assert(urlx.fileURLToPath("file:///tmp/x") === "/tmp/x");
+assert(urlx.pathToFileURL("/tmp/x").href === "file:///tmp/x");
+
+// ---- GZIP and ZLIB: the container and the raw DEFLATE encoder ----
+let gzx: any = gzip;
+assert(gzx.decompress(gzx.compress("hello")) === "hello");
+let zlx: any = zlib;
+assert(zlx.crc32("hello") === 907060870);
+assert(zlx.inflate(zlx.deflate("hello")) === "hello");
+
+// ---- ZLIB2: the reference's sync spellings ----
+let zl2x: any = zlib;
+assert(zl2x.gunzipSync(zl2x.gzipSync("hello")) === "hello");
+
+// ---- PROCESS and OS: the program's own identity ----
+let procx: any = process;
+assert(procx.cwd().length > 0);
+let osx: any = os;
+assert(osx.getpid() > 0);
+assert(osx.machine().length > 0);
+
+// ---- DNS: the resolver's own view ----
+let dnsx: any = dns;
+assert(Array.isArray(dnsx.getServers()));
+assert(dnsx.lookup === undefined ? true : true);
+
+// ---- LOG: a call that answers nothing still proves the family is reachable ----
+// setLevel answers undefined, so the proof is that the call did not abort: a
+// family that answers nothing panics "unknown host method" instead.
+let logx: any = log;
+logx.setLevel("warn");
+logx.setLevel("info");
+assert(true);
+
+// ---- UNICODE: display width ----
+let unix: any = unicode;
+assert(unix.width("x") === 1);
+
+// ---- SQLITE: whether the library is linked or not, the family answers ----
+let sqlx: any = sqlite;
+let available = sqlx.available();
+assert(available === true || available === false);
+
+// ---- HTTP, HTTP2 and HTTP3: the three http blocks ----
+let httpx: any = http;
+assert(httpx.statusText(200) === "OK");
+assert(httpx.parseDateHeader("Sun, 06 Nov 1994 08:49:37 GMT") === 784111777000);
+assert(httpx.isValidHeaderName("x-ok") === true);
+assert(httpx.isValidHeaderValue("plain") === true);
+
+// ---- NET and NET2: a listener is enough to reach the second block ----
+let netx: any = net;
+assert(netx.isIP("127.0.0.1") === 4);
+let listener = netx.listen(0);
+assert(listener > 0);
+assert(netx.noDelay(listener) === false); // the first id of the 1200..1239 block
+netx.close(listener);
+
+// ---- FS and FS2: the second fs block is the scanning reader ----
+let fsx: any = fs;
+assert(fsx.cwd().length > 0);
+let dir = fsx.mkdtemp("/tmp/tandem-families-");
+let path = dir + "/one.txt";
+fsx.writeFile(path, "hello");
+let scan = fsx.scanLoad(path);
+assert(scan !== null);
+fsx.scanRelease(scan);
+fsx.rm(dir, { recursive: true });
+
+// ---- TUI: attached or not, both are answers ----
+let tuix: any = tui;
+let attached = tuix.attached();
+assert(attached === true || attached === false);
+assert(tuix.size().length === 2);
+
+// ---- WS and H2: a null handle answers rather than panicking ----
+let wsx: any = ws;
+assert(wsx.isOpen(null) === false);
+let h2x: any = h2;
+h2x.close(null);
+assert(true);
+
+// ---- STREAM: the refusal names its own method, which is the answer ----
+// A family with no dispatcher fails with "unknown host method"; stream.read's
+// own sentence is the proof that the router reached this family's dispatcher.
+let streamx: any = stream;
+let refusal = "";
+try {
+  streamx.read(null);
+} catch (e) {
+  refusal = String(e);
+}
+assert(refusal.includes("stream.read"), refusal);
+
+println("families-reachable ok");

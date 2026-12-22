@@ -370,7 +370,7 @@ it is the one that fires the moment a family exists:
 | --- | --- |
 | `runtime/hostmethods.h` | does `M_<FAM>_MIN .. M_<FAM>_MAX` resolve, and hold any member? |
 | `tests/hostids.txt` | does every member have an id? |
-| `runtime/*.c`, `runtime/*.h` | does a router range, a `case M_X:`, an `id == M_X` test or a `method_is_<family>` predicate answer it? |
+| `runtime/*.c`, `runtime/*.h` | does a router range, a `case M_X:`, an `id == M_X` test or a `method_is_<family>` predicate answer it -- and when the router calls the family's dispatcher, does the router's own branch reach the member? |
 | `runtime/tandem.h`, `tests/hostids.c` | is the family's range mirrored in `method_is_host` and `in_family_range` when the router dispatches by it? |
 | `README.md`, `docs/` | does a document call a method of the family's host object? |
 
@@ -378,6 +378,37 @@ A family whose dispatcher is not named after it (a `net2` id answered by
 `tandem_http_method`) and a member that a class predicate lets through to a switch
 with no arm for it are both findings, because both are how #525's three missing
 ranges happened.
+
+**A `case` label is an arm, not a route.** `tandem_net_method` opens with
+`case M_NET_NO_DELAY:` for every member it can serve, so counting case labels alone
+said the `NET2` family answered even with the router's `net` branch narrowed to
+nothing -- the one state where every `net2` call panics
+`unknown host method`. The register therefore reads the router first: it takes the
+body of `tandem_host_method`, notes which family dispatchers that body returns into,
+and for those a `case M_X:` or `id == M_X` inside the dispatcher counts as the
+dispatcher's own arm and nothing more. A member is routed when the router's branch
+covers it by range or names it, and a family whose members are mentioned only inside
+a dispatcher the router calls reds `routing: M_<FAM> answers nothing` with the
+branch that failed to reach them.
+
+The two ways a family is answered without the router are written down here because
+both are easy to break in the other direction:
+
+- **A `method_is_<family>` guard that returns a dispatcher answers its whole family.**
+  `runtime/core.c`'s promise arm hands every promise id to `tandem_promise_then`,
+  with `then` as the fallback argument, so no `case` or `==` ever names
+  `M_PROMISE_THEN`. The register follows a guard into a `return tandem_*()` and
+  counts the family answered -- except for `method_is_host`, which forwards into the
+  router, the very thing being audited.
+- **A `_Static_assert` is not an answer.** `_Static_assert(M_NET2_MIN ==
+  M_NET_RECV_BYTES, ...)` compares a macro to a bound; an equality test on a
+  `_Static_assert` line is skipped, or the assert that documents a range would
+  certify that range's members are routed.
+
+`M_MATH_MIN` and `M_MATH_MAX` are 53 and 52 -- `Math.min` and `Math.max`, in the
+order the reference lists them -- and they stay that way: an inverted pair a member
+is named after is worth this sentence, and renumbering an enum to tidy a name buys
+no behaviour.
 
 Four families are deliberately not what the register expects, and each says why in
 `tests/family-exempt.txt`: `MATH`, whose `M_MATH_MIN` and `M_MATH_MAX` are the
@@ -389,5 +420,15 @@ The controls are in `tests/families-selftest.mjs` and run from the same group: a
 fake family is declared in a copy of the tree, then given an id, a dispatcher under
 another family's name, a documented member, and inverted bounds in turn, and each
 site has to red by name. The unbroken copy has to pass first, or a control would be
-"caught" by whatever else was wrong with it.
+"caught" by whatever else was wrong with it. One control is a lost route rather than
+a lost declaration: the copy inverts the router's `net2` range so it covers no
+member, and the register has to name `M_NET2` -- the shape that compiles, passes
+`ids`, and panics on the first `net2` call.
+
+`tests/cases/1507-every-family-answers-through-a-runtime-receiver.tdm` is the same
+question end to end: one member of every routed family is called through a
+runtime-typed `any` receiver, which is the path that makes the compiler emit the id
+instead of resolving the call by name. A family that the register excuses as
+answered elsewhere is exactly the family this case has to reach, so the two disagree
+loudly if the register is wrong about a route.
 
