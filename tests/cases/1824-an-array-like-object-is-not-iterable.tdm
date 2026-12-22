@@ -1,0 +1,12 @@
+//! expect: 1824-an-array-like-object-is-not-iterable\.tdm:[0-9]+:[0-9]+: Type error: .+ is not iterable
+// An object with a length and numbered keys is not an iterable, and the reference
+// refuses it: `const [z] = { length: 1, 0: "x" }` throws. Before this unit the
+// pattern read `src[0]` and would have bound "x" out of it -- a value nobody
+// meant to be destructurable, read as if it were an array.
+//
+// This is the refusal that the index read used to make impossible, so it is
+// pinned next to `any` rather than left to the sentence.
+
+const src: any = { length: 1, 0: "x" };
+const [z] = src;
+println(String(z));
