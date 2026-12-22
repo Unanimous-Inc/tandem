@@ -1,0 +1,42 @@
+//! stdout: ^pattern typing ok$
+// What the checker knows about the names a pattern binds.
+//
+// A pattern parameter is typed by its annotation, or inferred from the call sites
+// the way any other parameter is, and the names inside it are typed from that --
+// through an interface member, through a tuple position, through an array's
+// element type. The point of pinning it is that the desugaring must not turn a
+// typed parameter into an `any`: a program that gets `number` from
+// `{ count }` should be refused when it treats the name as a string.
+
+interface Counted { count: number; }
+interface Named { name: string; }
+
+fn annotated({ count }: Counted): number { return count; }
+const n: number = annotated({ count: 4 });
+assert(n === 4, "an annotated pattern did not type its binding");
+
+// No annotation at all: the parameter's type comes from the call site, and the
+// member read off it is typed from that, so this is a number and not `any`.
+fn inferred({ size }) { return size * 2; }
+const doubled: number = inferred({ size: 3 });
+assert(doubled === 6, "an inferred pattern did not type its binding");
+
+// A tuple position is typed on its own, so the second name is a number even
+// though the first is a string.
+fn second([, value]: [string, number]): number { return value * 3; }
+const tripled: number = second(["a", 2]);
+assert(tripled === 6, "a tuple pattern did not type its positions");
+
+// The element type of an array flows into an array pattern.
+fn lengths([a, b]: string[]): number { return a.length + b.length; }
+assert(lengths(["ab", "c"]) === 3, "an array pattern did not use the element type");
+
+// A name bound by a pattern is a `let`: it can be reassigned, and the assignment
+// is checked against the type it was bound with.
+fn bumps({ count }: Counted): number {
+  count = count + 1;
+  return count;
+}
+assert(bumps({ count: 1 }) === 2, "a pattern binding is not writable");
+
+println("pattern typing ok");

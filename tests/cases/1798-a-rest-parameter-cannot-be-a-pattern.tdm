@@ -1,0 +1,12 @@
+//! expect: 1798-a-rest-parameter-cannot-be-a-pattern\.tdm:8:12: A rest parameter must be a name, not a pattern
+// The refusal half. A rest parameter collects the remaining *arguments*, which is
+// a list, not a value a pattern can be read out of -- `...{ x }` would have to
+// mean "destructure each remaining argument", which is not what a rest parameter
+// is. Refusing it at the parameter keeps the two ideas apart and names the
+// call's span, rather than accepting the syntax and binding something surprising.
+
+fn collect(...{ x }: any): number {
+  return 1;
+}
+
+println(String(collect({ x: 1 })));

@@ -1,0 +1,49 @@
+//! stdout: ^object pattern parameter ok$
+// A destructuring pattern in parameter position, object form.
+//
+// `const { x, y: renamed, missing = 0 } = value` is documented (README, "Values
+// and declarations") and works in a declaration and in a `for`-`of` binding.
+// The parameter list is the one other place the language binds a name, and every
+// pattern written there used to be refused by the parser with
+// "Expected a parameter name but found '{'".
+//
+// What is pinned: the shorthand binding, a renamed key (`id: key`), a default
+// for a key that is not there, a default that runs only when the key is absent,
+// nesting through two levels, the object rest element, and the fact that a
+// destructured parameter binds like `let` rather than `const`, because a
+// parameter can be reassigned.
+
+interface Point { x: number; y: number; }
+interface Row { name: string; count?: number; }
+interface Inner { deep: string; }
+interface Rest { a: string; b: string; c: string; }
+
+fn dist({ x, y }: Point): number { return x + y; }
+assert(dist({ x: 1, y: 2 }) === 3, "the shorthand binding did not arrive");
+
+fn renamed({ id: key }: any): string { return key; }
+assert(renamed({ id: "k" }) === "k", "a renamed key did not bind the new name");
+
+fn counted({ name, count = 1 }: Row): string { return name + "x" + String(count); }
+assert(counted({ name: "a", count: 3 }) === "ax3", "the key itself did not bind");
+assert(counted({ name: "a" }) === "ax1", "the default did not cover the missing key");
+
+// `any`, because an object literal nested inside another does not satisfy a
+// nested interface at the checker (a plain parameter has the same limit:
+// `nest({ inner: { deep: "d" } })` against `interface Outer { inner: Inner }` is
+// refused today). The pattern's own nesting is what this line pins.
+fn nested({ inner: { deep } }: any): string { return deep; }
+assert(nested({ inner: { deep: "d" } }) === "d", "a nested pattern did not reach the inner key");
+
+fn spread({ a, ...more }: Rest): string { return a + "/" + more.b + more.c; }
+assert(spread({ a: "a", b: "b", c: "c" }) === "a/bc", "the rest element did not collect the remaining keys");
+
+// A pattern parameter binds like `let`: a parameter is writable, and so is what
+// is destructured out of one.
+fn mutate({ value }: any): number {
+  value = value + 1;
+  return value;
+}
+assert(mutate({ value: 1 }) === 2, "a destructured parameter is not writable");
+
+println("object pattern parameter ok");
