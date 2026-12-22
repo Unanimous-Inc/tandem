@@ -833,6 +833,11 @@ struct Node {
             Node *object;
             Node *index;
             bool optional;   // `obj?.[index]`
+            // A destructuring slot: an index past the end reads undefined
+            // instead of the range refusal, because a pattern may be longer
+            // than its source and the slot's default -- or nothing -- is the
+            // answer. Only the parser sets this, for the reads it desugars.
+            bool tolerant;
         } index;
         struct {
             UnOp op;
