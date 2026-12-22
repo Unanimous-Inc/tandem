@@ -1,0 +1,112 @@
+// The join, path by path.
+//
+// `Array#join` is one function with several shapes in it: an array of strings
+// with no separator -- the builder a program writes -- an array with a
+// separator, a piece that has to be converted to text, a nullish piece that
+// contributes an empty field, a nested array, a piece longer than a word, and a
+// result long enough that the buffer has to grow while the pieces are being
+// copied. Each shape has its own way of getting the bytes wrong, and the row
+// that measures this function (`string-parts`) exercises exactly one of them.
+//
+// Expected values are what the language says a join produces, which is node's
+// answer for the same expression: a nullish piece is an empty field rather than
+// the word, a nested array is joined by the same rule and then copied, and
+// `toString` is `join` with the default separator.
+//
+// The ASCII flag is not observable directly, so it is checked through what it
+// answers: a join that carries the flag and one that does not must agree on the
+// characters they hold, and a join of accented pieces must be indexed by code
+// point rather than by byte.
+
+// ---- an array of strings, no separator: the shape a builder has ----
+const four: string[] = ["abcd", "efgh", "ij"];
+assert(four.join("") === "abcdefghij");
+assert(four.join().length === 14);
+
+// ---- a piece that has to be converted is converted exactly once ----
+const mixed: any[] = ["a", 1, true, "b"];
+assert(mixed.join("") === "a1trueb");
+assert(mixed.join("-") === "a-1-true-b");
+assert(mixed.join("|") === "a|1|true|b");
+
+// ---- a number piece goes through the number's own text ----
+assert([0.5, -1, 2].join(" ") === "0.5 -1 2");
+assert([1e21].join("") === "1e+21");
+
+// ---- a nullish piece is an empty field, not the word ----
+const holes: any[] = [1, null, 2, undefined, 3];
+assert(holes.join("") === "123");
+assert(holes.join("-") === "1--2--3");
+
+// ---- a nested array is joined by the nested rule, then copied ----
+const nested: any[] = [[1, 2], [3]];
+assert(nested.join("-") === "1,2-3");
+assert(nested.join("") === "1,23");
+
+// ---- an empty array is the empty string, with and without a separator ----
+const none: string[] = [];
+assert(none.join("") === "");
+assert(none.join(",") === "");
+assert(none.join(",").length === 0);
+const noneAny: any[] = [];
+assert(noneAny.join("--") === "");
+
+// ---- a single piece has no separator before it ----
+assert(["solo"].join("--") === "solo");
+assert(["solo"].join("") === "solo");
+
+// ---- empty pieces keep their separators and add no text of their own ----
+const blanks: string[] = ["", "", ""];
+assert(blanks.join("") === "");
+assert(blanks.join("-") === "--");
+assert(["", "x", ""].join("::") === "::x::");
+
+// ---- a long join grows past its first capacity and keeps the bytes in order ----
+const many: string[] = [];
+for (let i = 0; i < 20000; i++) {
+  many.push("abcd");
+}
+const big = many.join("");
+assert(big.length === 80000);
+assert(big.substring(0, 8) === "abcdabcd");
+assert(big.substring(79992) === "abcdabcd");
+let bigHash = 0;
+for (let i = 0; i < big.length; i++) {
+  bigHash = (bigHash + big.charCodeAt(i)) % 1000003;
+}
+assert(bigHash === (many.length * 4 * (97 + 98 + 99 + 100)) % 1000003);
+const bigSep = many.join(",");
+assert(bigSep.length === 80000 + 19999);
+assert(bigSep.substring(0, 9) === "abcd,abcd");
+assert(bigSep.charCodeAt(4) === 44);
+
+// ---- pieces longer than a word take the copy path, and growth keeps them ----
+const chunk = "0123456789abcdefghij";
+const longs: string[] = [];
+for (let i = 0; i < 300; i++) {
+  longs.push(chunk);
+}
+const longJoin = longs.join("");
+assert(longJoin.length === 6000);
+assert(longJoin.substring(0, 20) === chunk);
+assert(longJoin.substring(5980) === chunk);
+assert(longs.join("|").length === 6000 + 299);
+
+// ---- a separator that is not ASCII still produces the right bytes ----
+assert(["a", "b"].join("é") === "aéb");
+assert(["a", "b"].join("é").charCodeAt(1) === 233);
+assert(["é", "b"].join("") === "éb");
+assert(["é", "b"].join("").charCodeAt(0) === 233);
+
+// ---- the ASCII flag is what makes an index a byte read, so both agree ----
+const asciiJoin = ["ab", "cd"].join("");
+const wideJoin = ["aé", "cd"].join("");
+assert(asciiJoin.charCodeAt(1) === 98);
+assert(wideJoin.charCodeAt(1) === 233);
+assert(wideJoin.charCodeAt(2) === 99);
+assert(asciiJoin.length === wideJoin.length);
+
+// ---- toString is the join with the default separator ----
+const asAny: any = ["x", "y"];
+assert(asAny.toString() === "x,y");
+assert(String(["x", "y"]) === "x,y");
