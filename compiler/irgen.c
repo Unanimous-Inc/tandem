@@ -5207,7 +5207,9 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     // header's length is not needed and neither test is emitted.
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, e, &len, &len_d, &data);
-    if (index_is_proven(f, e) || index_is_guarded(f, e)) {
+    // A destructuring slot never takes the proved path: its whole point is that
+    // the index may be past the end.
+    if (!e->as.index.tolerant && (index_is_proven(f, e) || index_is_guarded(f, e))) {
         if (!hoisted) {
             char *data_slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
@@ -5283,15 +5285,26 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     br(f, cont);
     // An index outside 0..length-1 is a range panic at this expression, so the
     // out-of-range edge never yields a value: no `undefined` can reach a slot
-    // the checker calls `number`.
+    // the checker calls `number`. A destructuring slot is the one exception, and
+    // it is the parser that marks it: a pattern may be longer than its source,
+    // and there the missing element is `undefined` for a default, or for the
+    // binding itself when the pattern gives none.
     label_line(f, outside);
-    declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
-    emit(f, "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
-         index, len_d, e->line, e->col);
-    emit(f, "unreachable");
+    if (e->as.index.tolerant) {
+        br(f, cont);
+    } else {
+        declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
+        emit(f, "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
+             index, len_d, e->line, e->col);
+        emit(f, "unreachable");
+    }
     label_line(f, cont);
     char *phi = tmp(f);
-    emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, inside);
+    if (e->as.index.tolerant)
+        emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, value, inside,
+             u64s(V_UNDEF), outside);
+    else
+        emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, inside);
     Val out = {phi, REP_I64};
     return out;
 }
@@ -6662,9 +6675,11 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             char *obj = box(f, obj_val);
             Val idx_val = emit_expr(g, f, e->as.index.index);
             char *idx = box(f, idx_val);
-            declare(g, "tandem_index_get", "i64 (i64, i64, i32, i32)");
+            const char *get = e->as.index.tolerant ? "tandem_index_get_soft"
+                                                   : "tandem_index_get";
+            declare(g, get, "i64 (i64, i64, i32, i32)");
             char *v = tmp(f);
-            emit(f, "%s = call i64 @tandem_index_get(i64 %s, i64 %s, i32 %d, i32 %d)", v,
+            emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, i32 %d)", v, get,
                  obj, idx, e->line, e->col);
             Val out = {v, REP_I64};
             return out;
