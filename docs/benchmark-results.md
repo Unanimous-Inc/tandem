@@ -359,8 +359,9 @@ in `~/.capy/work/ms2/rows.tsv` (median per cell: `rows.clean.tsv`).
 | string-parts | one run | 50.9M | 6.3M | 8.10x | **+8.2%** |
 | map-set | one run | 1.97B | 1.39B | 1.43x | -9.5% |
 
-**Geomean tandem/C over the twenty-two rows is 2.090x**, from 2.32x at
-`974e725`. **No row is at or below 0.75x**; the two bintree rows are the closest,
+**Geomean tandem/C over the twenty-two rows is 2.090x** -- the geomean of that
+one pass at `27cbd4c`, not a standing number for this tree, and it moves with the
+tree -- from 2.32x at `974e725`. **No row is at or below 0.75x**; the two bintree rows are the closest,
 at 0.91x and 0.89x, where they were 0.99x and 0.97x. **The worst row is
 `string-parts` at 8.10x.**
 
