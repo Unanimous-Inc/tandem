@@ -1,0 +1,41 @@
+//! stdout: ^a pattern may be longer than its source$
+// A pattern may name more slots than its source holds. Until now the element
+// read was the indexing read, so the missing slot hit the bounds refusal before
+// a default could be consulted and `const [a, b = 10] = [1]` panicked. The read
+// a destructuring slot makes now answers "not there", which is what the default
+// machinery was always written for.
+//
+// Every answer below was taken from the reference first, and each line names it:
+//
+//   const [a, b] = [1]            a 1,   b undefined
+//   const [a, b = 10] = [1]       a 1,   b 10
+//   const [a, , c] = [1, 2]       a 1,   c undefined
+//   const [h, ...t] = [1]         h 1,   t []
+//   const [p = 1, q = 2] = []     p 1,   q 2
+//   const [m = 7] = [undefined]   m 7     -- undefined is what a default catches
+//   const [n = 7] = [null]        n null  -- null is not
+
+const [a, b] = [1];
+assert(a === 1, "the slot that is there did not bind: " + String(a));
+assert(b === undefined, "a slot past the end did not bind undefined: " + String(b));
+
+const [c, d = 10] = [1];
+assert(c === 1 && d === 10, "a default did not fire on a missing slot: " + String(d));
+
+const [e, , f] = [1, 2];
+assert(e === 1, "the slot before a hole did not bind: " + String(e));
+assert(f === undefined, "a hole and the slot after it are not undefined: " + String(f));
+
+const [h, ...t] = [1];
+assert(h === 1 && t.length === 0, "a rest past the end is not empty: " + String(t.length));
+
+const [p = 1, q = 2] = [] as number[];
+assert(p === 1 && q === 2, "defaults on an empty source did not fire");
+
+const [m = 7] = [undefined] as (number | undefined)[];
+assert(m === 7, "undefined did not reach the default: " + String(m));
+
+const [n = 7] = [null] as (number | null)[];
+assert(n === null, "null reached the default instead of binding: " + String(n));
+
+println("a pattern may be longer than its source");
