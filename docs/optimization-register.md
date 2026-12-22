@@ -436,22 +436,23 @@ rediscover them.
   left `string-parts` at 47,746,504 instructions (7.59x) and 0.60M of its
   regression unexplained: "layout in the join half of the program, which the
   emitter does not touch". This is that half, split the way the `map-set` key
-  build was -- a probe per phase, `icount`, three reps, the load printed, every
-  arm on one tree at `0d04ca3` with identical answers.
+  build was -- a probe per phase, `icount`, three reps interleaved in one pass at
+  load 7.90, every arm on one tree at `0d04ca3` with identical answers. The reps
+  agree to 0.04% on the largest probe; the figures below are that pass.
 
   | phase | probe | instructions | per unit | of the row |
   | --- | --- | --- | --- | --- |
-  | the push loop alone | 200,000 `push("abcd")` | 2,939,174 | 14.7 a push | 6.2% |
-  | `+ join("")` | the same, then the join | 9,538,802 | 33.0 a piece | 13.8% |
-  | the join, added cost | difference | 6,599,628 | 33.0 a piece | 13.8% |
-  | the read, added cost | row 47,746,504 - the join probe | 38,207,702 | 47.8 a char | 80.0% |
+  | the push loop alone | 200,000 `push("abcd")` | 2,938,733 | 14.7 a push | 6.2% |
+  | `+ join("")` | the same, then the join | 9,539,242 | -- | 20.0% |
+  | the join, added cost | difference | 6,600,509 | 33.0 a piece | 13.8% |
+  | the read, added cost | row 47,746,504 - the join probe | 38,207,262 | 47.8 a char | 80.0% |
 
-  The 1.8M of the join probe that is not the join is the push loop (2.2M,
-  callgrind agrees) plus process entry; callgrind on the whole probe reads
-  9,573,924 against `icount`'s 9,538,802, **0.4% apart**, and attributes
-  4,800,069 to `array_join_with` and 1,800,005 more to the helpers it inlines.
-  Two instruments landing on 6.60M from opposite directions is what makes the
-  phase split usable rather than decorative.
+  Both probes include process entry, so the difference is cleanly the join and
+  the 2.94M that is left is the push loop. Callgrind on the whole probe reads
+  9,573,924 against `icount`'s 9,539,242, **0.36% apart**, and attributes 4,800,069
+  to `array_join_with` and 1,800,005 more to the helpers it inlines -- 6.60M, which
+  is the `icount` delta. Two instruments landing on the same number from opposite
+  directions is what makes the phase split usable rather than decorative.
 
   **The read half is where the row is**, and inside it the modulo is the single
   largest line. Four probes over `"abcd".repeat(200000)` -- 800,000 characters,
@@ -459,10 +460,10 @@ rediscover them.
 
   | probe | instructions | delta | per char |
   | --- | --- | --- | --- |
-  | bare loop, `h = h + i` | 9,138,668 | -- | -- |
-  | `h = h + code` | 23,538,469 | +14.40M | +18.0 |
-  | `h = h * 131 + code` | 24,340,957 | +15.20M | +19.0 |
-  | the same, `% 4294967296` | 43,538,324 | +19.20M | **+24.0** |
+  | bare loop, `h = h + i` | 9,138,197 | -- | -- |
+  | `h = h + code` | 23,538,285 | +14.40M | +18.0 |
+  | `h = h * 131 + code` | 24,338,927 | +15.20M | +19.0 |
+  | the same, `% 4294967296` | 43,538,536 | +19.20M | **+24.0** |
 
   So the character read and the multiply are 19.0 a character and **the modulo
   is 24.0 -- 19.20M, 40% of the row** -- which is the number the earlier
@@ -478,8 +479,9 @@ rediscover them.
   twice: once to sum the piece lengths and decide ASCII, once to copy. Taking
   the first walk out -- a prototype that guesses eight bytes a piece, allocates
   that, and doubles on overflow instead of measuring -- took the probe from
-  **9,538,889 to 8,338,624 instructions, -1.20M (-12.6%), -6.0 a piece**, with
-  identical output at 200,000 pieces. On the row that is **-2.5%, 7.59x ->
+  **9,538,889 to 8,338,624 instructions, -1.20M (-12.6%), -6.0 a piece**, three
+  interleaved A/B pairs (9,538,889 / 9,539,392 / 9,539,764 against 8,338,624 /
+  8,339,056 / 8,338,194), with identical output at 200,000 pieces. On the row that is **-2.5%, 7.59x ->
   about 7.40x**, and it is the shape to build if this half is picked up again:
   one pass, a capacity guess grown by doubling, and the ASCII flag carried by
   the pieces as the copy sees them. The prototype is a price, not a patch -- it
