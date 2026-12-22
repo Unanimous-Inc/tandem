@@ -965,6 +965,40 @@ if wanted version; then
     fi
 fi
 
+
+# ----------------------------------------------------------------- families
+#
+# The family register: every `M_<FAM>_MIN` .. `M_<FAM>_MAX` family the id enum
+# declares is whole -- its members have ids, a dispatcher answers them, the
+# router's own ranges are mirrored in method_is_host and in_family_range, and a
+# family that owns a host object is named by a document. The surface register
+# compares the four descriptions of the *members*; this asks the family-shaped
+# question it cannot see, which is whether a family exists and answers nothing.
+#
+# Its controls live in tests/families-selftest.mjs: a fake family is declared in
+# a copy of the tree and each site has to red by name. A register that cannot be
+# made to fail is a register nobody knows the shape of.
+
+if wanted families; then
+    if ! command -v node >/dev/null 2>&1; then
+        skip_group families "no node here (tests/differential needs one too)"
+    else
+        if out=$(node "$root/tests/hostfamilies.mjs" "$root" 2>&1); then
+            ok families-register
+            printf '      %s\n' "$out"
+        else
+            bad families-register "$(printf '%s' "$out" | tr '\n' '|')"
+        fi
+        while IFS= read -r line; do
+            case $line in
+                ok\ *) ok "families-controls ${line#ok    }" ;;
+                FAIL\ *) bad "families-controls ${line#FAIL  }" "the control did not catch its break" ;;
+                *) [ -n "$line" ] && printf '      %s\n' "$line" ;;
+            esac
+        done <<<"$(node "$root/tests/families-selftest.mjs" "$root" 2>&1)"
+    fi
+fi
+
 # ------------------------------------------------------------------ surface
 #
 # The host surface register: four descriptions of one surface -- the ids in

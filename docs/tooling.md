@@ -356,3 +356,38 @@ The register has its own controls in the same group: a copy of the tree is broke
 in four ways, once per direction, and each one has to be caught and named. A
 reader with no controls is a reader nobody knows the shape of — this register's
 first run is why `M_NET2` is in both lists today.
+
+## The host family register -- `tests/hostfamilies.mjs`
+
+The surface register compares descriptions of the *members*. It is blind to a
+family that has no members in a table yet, and to a family created and then
+answered by nothing: a fake `M_FAKE2` added to the enum produces no finding at all
+there, because a family with no compiler rows is not part of any of the four
+descriptions it reads. The family register is the family-shaped check instead, and
+it is the one that fires the moment a family exists:
+
+| where | the question |
+| --- | --- |
+| `runtime/hostmethods.h` | does `M_<FAM>_MIN .. M_<FAM>_MAX` resolve, and hold any member? |
+| `tests/hostids.txt` | does every member have an id? |
+| `runtime/*.c`, `runtime/*.h` | does a router range, a `case M_X:`, an `id == M_X` test or a `method_is_<family>` predicate answer it? |
+| `runtime/tandem.h`, `tests/hostids.c` | is the family's range mirrored in `method_is_host` and `in_family_range` when the router dispatches by it? |
+| `README.md`, `docs/` | does a document call a method of the family's host object? |
+
+A family whose dispatcher is not named after it (a `net2` id answered by
+`tandem_http_method`) and a member that a class predicate lets through to a switch
+with no arm for it are both findings, because both are how #525's three missing
+ranges happened.
+
+Four families are deliberately not what the register expects, and each says why in
+`tests/family-exempt.txt`: `MATH`, whose `M_MATH_MIN` and `M_MATH_MAX` are the
+methods `Math.min` and `Math.max` rather than bounds; `FS_ASYNC`, a sub-range of
+`FS` by design; and the `Date` ids, which the analyser compiles by name because
+`Date` is a native class.
+
+The controls are in `tests/families-selftest.mjs` and run from the same group: a
+fake family is declared in a copy of the tree, then given an id, a dispatcher under
+another family's name, a documented member, and inverted bounds in turn, and each
+site has to red by name. The unbroken copy has to pass first, or a control would be
+"caught" by whatever else was wrong with it.
+
