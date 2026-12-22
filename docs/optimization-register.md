@@ -528,10 +528,11 @@ rediscover them.
   array can carry an element kind that `push` and `set` maintain, which costs two
   instructions on a path that already costs 14.7 and makes the join's typed loop
   a `load` instead of a judgement. The second is the one that can be defended;
-  the first is the one that is cheap. **Not shipped**, and the case written for
-  the shape (converted pieces, nullish fields, separator, 20k pieces past the
-  first capacity, a non-ASCII separator, the flag read through indexing) is kept
-  for whoever builds it.
+  the first is the one that is cheap. **Not shipped**, and the case that pins
+  every path of the join (converted pieces, nullish fields, the separator, 20k
+  pieces past the first capacity, a non-ASCII separator, the flag read through
+  indexing) landed with this record: case 1804, which holds whatever shape comes
+  next to the answers the language already gives.
 
 ## Phase 5
 
