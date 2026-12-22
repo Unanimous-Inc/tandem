@@ -1,0 +1,22 @@
+//! expect: 1814-the-door-refuses-a-method-member-that-is-not-callable\.tdm:[0-9]+:[0-9]+: Type error: parameter 'p' of 'Reader\.go' expects HasRun but got object
+// A `method` member of an interface is a field holding a function, which is how
+// the checker reads `{ run: () => "ran" }`. The door reads it the same way, so a
+// field under that name holding a number is refused instead of being called and
+// faulting one frame in with no sentence about the parameter.
+//
+// This is the one shape the annotation cannot check by type: the interface's
+// `run(): string` has parameters and a return type of its own, and the value is
+// any function at all.
+
+interface HasRun {
+  run(): string;
+}
+
+class Reader {
+  go(p: HasRun): string {
+    return p.run();
+  }
+}
+
+const loose: any = { run: 5 };
+println(new Reader().go(loose));
