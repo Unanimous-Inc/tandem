@@ -688,6 +688,8 @@ double tandem_str_cp_length_at(Value v, int line, int col);
 Value tandem_array_new_numbers(size_t cap);
 void tandem_array_forget_numbers(Value arr);
 void tandem_array_note_write(Value arr, Value v);
+bool tandem_array_all_strings(Value arr);
+void tandem_array_set_all_strings(Value arr, bool all);
 void tandem_array_reserve(Value arr, size_t want);
 void *tandem_alloc_coro(size_t size);
 void *tandem_alloc_extend_tail(void *payload, size_t size, size_t want);
@@ -736,6 +738,10 @@ Value tandem_ge(Value a, Value b, int line, int col);
 double tandem_to_number(Value v, const char *what, int line, int col);
 
 Value tandem_index_get(Value obj, Value index, int line, int col);
+// The read a destructuring slot makes: an array index past the end answers
+// undefined rather than the range refusal, because a pattern may be longer than
+// its source. Every other answer, refusal included, is tandem_index_get's.
+Value tandem_index_get_soft(Value obj, Value index, int line, int col);
 void tandem_index_set(Value obj, Value index, Value v, int line, int col);
 Value tandem_member_get(Value obj, const char *name, int line, int col);
 Value tandem_member_get_optional(Value obj, const char *name, int line, int col);
@@ -753,9 +759,6 @@ Value tandem_iter_over_array(Value arr, int32_t kind);
 Value tandem_iter_result_next(Value iter);
 Value tandem_iter_begin(Value v, int line, int col);
 Value tandem_iter_step(Value iter);
-// A destructuring slot's read: the next element, or undefined when the source
-// has none left. A pattern may name more slots than its source holds.
-Value tandem_iter_slot(Value iter);
 bool tandem_iter_done(Value iter);
 Value tandem_spread(Value v, int line, int col);
 

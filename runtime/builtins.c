@@ -2380,95 +2380,168 @@ Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv) {
     }
 }
 
+// Room for `need` more bytes of join, holding `at` already. The result's length
+// is not known until the last piece is read, so the buffer doubles here instead
+// of being measured first. Inlined because it sits in the loop that copies a
+// piece, and a call there costs more than the test that keeps it out of the way:
+// every local the copy loop keeps -- the buffer, the offset, the capacity --
+// would otherwise live on the stack and be reloaded a piece.
+//
+// The buffer is usually the newest block in the arena, because a join of strings
+// allocates nothing between pieces, and a block there extends where it stands:
+// no copy, no second region to fault in. When something else was allocated
+// since -- a piece that had to be converted, say -- the text moves into a
+// doubled buffer instead.
+static inline char *join_grow(Str **sp, char **buf, size_t *cap, size_t at,
+                              size_t need) {
+    Str *s = *sp;
+    size_t want = at + need;
+    size_t grown = *cap;
+    while (grown < want) grown *= 2;
+    size_t before = (sizeof(Str) + (size_t)*cap + 1 + 7u) & ~(size_t)7u;
+    size_t after = (sizeof(Str) + grown + 1 + 7u) & ~(size_t)7u;
+    if (tandem_alloc_extend_tail(s->data, before, after)) {
+        s->cap = (uint32_t)grown;
+        *cap = grown;
+        return s->data;
+    }
+    Str *bigger = tandem_str_alloc(grown);
+    memcpy(bigger->data, *buf, at);
+    *sp = bigger;
+    *buf = bigger->data;
+    *cap = grown;
+    return *buf;
+}
+
 // The join, shared by Array#join and Array#toString: the separator defaults to
 // a comma, and an element that is nullish is an empty field rather than the
 // word (tandem_join_item).
 //
-// Written the way `string-parts` needs it to be: the result is measured first,
-// allocated once at exactly its final size, and then filled. It used to be
-// built in a scratch buffer and handed to tandem_str_new, which copied the
-// whole thing a second time -- two walks of the array, two full-size
-// allocations and two full-size copies for one string. A field that is already
-// a string is now measured from its header and copied from its bytes with no
-// conversion call at all; only a field that needs converting pays for that,
-// and it pays twice, which is what it paid before.
+// One pass. This used to measure the result first -- a walk over every piece to
+// sum the lengths and decide the flag, then a walk that copied -- and the first
+// walk is what the phase split in docs/optimization-register.md priced at 6.0
+// instructions a piece. Each piece is now copied as it is read and the buffer
+// grows by doubling when one does not fit, worth 6.4% on a join with a
+// separator; on a null separator it only pays once the per-element test goes
+// away, which is what the two loops at the top are for.
+//
+// An array whose every element is a string says so (BLOCK_KIND_STRINGS, kept by
+// the array's write helpers), and for that array the copy loop needs no tag
+// test per piece. That test is 5.0 a piece, and not because of the branch: a
+// data-dependent `break` stops clang unrolling the loop. Everything else takes
+// the general loop below, one element of it tested twice at worst and no piece
+// read or converted twice.
+//
+// A piece that needs converting can allocate and can throw. The buffer's length
+// stays zero until the last piece is in, so a collection inside a conversion
+// finds an empty string rather than a half-built one, and a throwing conversion
+// propagates with the same error and leaves the same reachable state as before:
+// nothing, because the string the caller asked for was never built.
 static Value array_join_with(Value self, Value sep_arg, int argc) {
     Arr *arr = as_arr(self);
     long len = (long)arr->len;
+    Str *sep_str = NULL;
     const char *sep = ",";
     size_t sep_len = 1;
     if (argc >= 1 && sep_arg != V_UNDEF) {
-        Value sep_value = tandem_str_from_value(sep_arg);
-        sep = as_str(sep_value)->data;
-        sep_len = as_str(sep_value)->len;
+        sep_str = as_str(tandem_str_from_value(sep_arg));
+        sep = sep_str->data;
+        sep_len = sep_str->len;
     }
-    size_t total = len > 0 ? sep_len * (size_t)(len - 1) : 0;
-    // Whether the bytes are all below 0x80 is known as the pieces are measured,
-    // so a join of strings that carry the flag needs no scan of the result.
-    bool ascii = true;
-    // An array of strings needs no conversion in either walk, and that is the
-    // array a program builds: the copy walk then re-decides nothing, and reads
-    // only the piece it is about to move.
-    bool plain = true;
-    for (long i = 0; i < len; i++) {
-        Value e = arr->data[i];
-        if (is_str(e)) {
-            Str *piece = as_str(e);
-            total += piece->len;
-            ascii = ascii && (piece->cap & STR_ASCII) != 0;
+    // The separators are the only part of the result whose size is known before
+    // any piece is read, and most pieces are a few bytes, so two a piece is the
+    // guess. Nothing depends on it being right: a join of long pieces doubles a
+    // few times and copies what it has, which is the walk it just stopped doing.
+    size_t cap = len > 0 ? sep_len * (size_t)(len - 1) : 0;
+    cap += (size_t)len * 2 + 16;
+    Str *s = tandem_str_alloc(cap);
+    char *buf = s->data;
+    size_t at = 0;
+    // A separator with no bytes says nothing about the result, and it is the one
+    // a builder passes: an empty literal need not carry the flag, so the length
+    // is asked first.
+    bool ascii = sep_len == 0 || (sep_str->cap & STR_ASCII) != 0;
+    long i = 0;
+    // Eight bytes of slack: a short piece moves as one 8-byte load and one
+    // 8-byte store, and the store is allowed to run past the text it wrote.
+    if (len > 0 && tandem_array_all_strings(self)) {
+        if (sep_len == 0) {
+            for (; i < len; i++) {
+                Str *piece = as_str(arr->data[i]);
+                size_t n = piece->len;
+                if (at + n + 8 > cap) buf = join_grow(&s, &buf, &cap, at, n + 8);
+                if (n <= 8) {
+                    uint64_t word;
+                    memcpy(&word, piece->data, sizeof word);
+                    memcpy(buf + at, &word, sizeof word);
+                } else {
+                    memcpy(buf + at, piece->data, n);
+                }
+                at += n;
+                ascii = ascii && (piece->cap & STR_ASCII) != 0;
+            }
         } else {
-            plain = false;
-            if (e != V_NULL && e != V_UNDEF) {
-                Str *piece = as_str(tandem_join_item(e));
-                total += piece->len;
+            for (; i < len; i++) {
+                Str *piece = as_str(arr->data[i]);
+                size_t n = piece->len;
+                size_t need = n + sep_len + 8;
+                if (at + need > cap) buf = join_grow(&s, &buf, &cap, at, need);
+                if (i) {
+                    if (sep_len <= 8) {
+                        uint64_t word;
+                        memcpy(&word, sep, sizeof word);
+                        memcpy(buf + at, &word, sizeof word);
+                    } else {
+                        memcpy(buf + at, sep, sep_len);
+                    }
+                    at += sep_len;
+                }
+                if (n <= 8) {
+                    uint64_t word;
+                    memcpy(&word, piece->data, sizeof word);
+                    memcpy(buf + at, &word, sizeof word);
+                } else {
+                    memcpy(buf + at, piece->data, n);
+                }
+                at += n;
                 ascii = ascii && (piece->cap & STR_ASCII) != 0;
             }
         }
     }
-    // Eight bytes of slack: a short piece moves as one 8-byte load and one
-    // 8-byte store, and the store is allowed to run past the text it wrote.
-    Str *s = tandem_str_alloc(total + 8);
-    char *buf = s->data;
-    size_t at = 0;
-    if (plain && sep_len == 0) {
-        // No separator -- `join("")`, the shape a builder has -- so the walk has
-        // no field boundary to test for, and the short piece it almost always
-        // moves is one 8-byte load and one 8-byte store written here rather
-        // than through a call per piece.
-        for (long i = 0; i < len; i++) {
-            Str *piece = as_str(arr->data[i]);
-            size_t n = piece->len;
+    for (; i < len; i++) {
+        Value e = arr->data[i];
+        Str *piece;
+        if (is_str(e)) {
+            piece = as_str(e);
+        } else if (e == V_NULL || e == V_UNDEF) {
+            piece = NULL;
+        } else {
+            piece = as_str(tandem_join_item(e));
+        }
+        size_t n = piece ? piece->len : 0;
+        size_t add = n + (i && sep_len ? sep_len : 0);
+        if (at + add + 8 > cap) buf = join_grow(&s, &buf, &cap, at, add + 8);
+        if (i && sep_len) {
+            if (sep_len <= 8) {
+                uint64_t word;
+                memcpy(&word, sep, sizeof word);
+                memcpy(buf + at, &word, sizeof word);
+            } else {
+                memcpy(buf + at, sep, sep_len);
+            }
+            at += sep_len;
+        }
+        if (n) {
             if (n <= 8) {
                 uint64_t word;
-                memcpy(&word, piece->data, 8);
-                memcpy(buf + at, &word, 8);
+                memcpy(&word, piece->data, sizeof word);
+                memcpy(buf + at, &word, sizeof word);
             } else {
                 memcpy(buf + at, piece->data, n);
             }
             at += n;
         }
-    } else if (plain) {
-        for (long i = 0; i < len; i++) {
-            if (i) {
-                tandem_copy_piece(buf + at, sep, sep_len);
-                at += sep_len;
-            }
-            Str *piece = as_str(arr->data[i]);
-            tandem_copy_piece(buf + at, piece->data, piece->len);
-            at += piece->len;
-        }
-    } else {
-        for (long i = 0; i < len; i++) {
-            if (i) {
-                tandem_copy_piece(buf + at, sep, sep_len);
-                at += sep_len;
-            }
-            Value e = arr->data[i];
-            if (e == V_NULL || e == V_UNDEF) continue;
-            Str *piece = is_str(e) ? as_str(e) : as_str(tandem_join_item(e));
-            tandem_copy_piece(buf + at, piece->data, piece->len);
-            at += piece->len;
-        }
+        if (piece) ascii = ascii && (piece->cap & STR_ASCII) != 0;
     }
     buf[at] = 0;
     s->len = (uint32_t)at;
@@ -2513,18 +2586,29 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_MAP: {
             // The result has exactly `len` elements, so write them straight
-            // into the pre-sized buffer instead of pushing one at a time.
+            // into the pre-sized buffer instead of pushing one at a time. The
+            // writes bypass the flag a join reads, so the buffer says it does
+            // not know what it holds -- unless the receiver was all strings and
+            // every result is one, which is the shape a map keeps.
             Value out = tandem_array_new((size_t)len);
             Arr *o = as_arr(out);
+            bool strings = len > 0 &&
+                tandem_array_all_strings(self);
             for (long i = 0; i < len; i++) {
-                o->data[i] = call3(a0, arr->data[i], from_double((double)i), self);
+                Value v = call3(a0, arr->data[i], from_double((double)i), self);
+                if (strings && !is_str(v)) strings = false;
+                o->data[i] = v;
             }
             o->len = (uint32_t)len;
+            if (strings) tandem_array_set_all_strings(out, true);
             return out;
         }
         case M_ARR_FILTER: {
             Value out = tandem_array_new((size_t)len);
             Arr *o = as_arr(out);
+            // A filter moves elements rather than writing new ones, so the
+            // result is all strings exactly when the receiver was.
+            bool strings = len > 0 && tandem_array_all_strings(self);
             uint32_t kept = 0;
             for (long i = 0; i < len; i++) {
                 Value item = arr->data[i];
@@ -2532,6 +2616,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 if (tandem_truthy(keep)) o->data[kept++] = item;
             }
             o->len = kept;
+            if (strings && kept > 0) tandem_array_set_all_strings(out, true);
             return out;
         }
         case M_ARR_FOREACH: {
@@ -2657,6 +2742,8 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             merge_sort(arr->data, tmp, (size_t)len, a0, use_cmp);
             return self;
         }
+        // A sort and a reverse permute the slots, so the buffer keeps saying
+        // whatever it said about its elements.
         case M_ARR_REVERSE: {
             for (long i = 0, j = len - 1; i < j; i++, j--) {
                 Value t = arr->data[i];
@@ -2740,8 +2827,12 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
             Value removed = tandem_array_new((size_t)del);
             Arr *rm = as_arr(removed);
+            // The removed elements are a subset of the receiver's, so they are
+            // all strings exactly when it was.
+            bool removed_strings = del > 0 && tandem_array_all_strings(self);
             for (long i = 0; i < del; i++) rm->data[i] = arr->data[start + i];
             rm->len = (uint32_t)del;
+            if (removed_strings) tandem_array_set_all_strings(removed, true);
 
             // Grow to the final length first, then move slots and write the
             // inserted ones directly: nothing allocates after this point, so a

@@ -65,6 +65,16 @@ typedef struct Block {
 // flag lives on the data block, which is the block the marker walks, and it is
 // cleared by every write that can put something else there.
 #define BLOCK_KIND_NUMBERS 2
+// A Value buffer whose every element written so far is a string. It says
+// nothing the collector needs -- such a payload is scanned like any other --
+// but a join can read it once and copy without asking each element what it is,
+// which is worth 5 instructions a piece. The flag lives on the data block for
+// the same reason NUMBERS does: it is written by the allocator's own paths and
+// cleared by every write that could put something else there, so a path that
+// forgets to maintain it makes an array slow rather than wrong. Only a buffer
+// that is `BLOCK_KIND_STRINGS` at the moment of the read is trusted, and every
+// element of it was written through `array_payload_write`.
+#define BLOCK_KIND_STRINGS 3
 
 typedef struct FreeBlock {
     struct FreeBlock *next;
@@ -2036,8 +2046,22 @@ static Block *block_before(void *payload) {
 // A write that can put a pointer into an array's payload. Called by every write
 // path that stores a caller's Value; V_UNDEF and numbers are safe, because
 // neither can be a pointer.
+//
+// The same call keeps BLOCK_KIND_STRINGS, which is the only fact here that is
+// read back: the buffer is all strings while every value written into it has
+// been one. An empty buffer becomes one on its first string (`a->len` is still
+// the count of elements written, because this runs before the store and before
+// the length moves), and any other value clears it for good -- the later writes
+// have no way to know what came before.
 static void array_payload_write(Arr *a, Value v) {
-    if (!is_num(v) && v != V_UNDEF) block_before(a->data)->kind = BLOCK_KIND_BYTES;
+    Block *b = block_before(a->data);
+    if (!is_num(v) && v != V_UNDEF) b->kind = BLOCK_KIND_BYTES;
+    if (is_str(v)) {
+        if (a->len == 0 && b->kind == BLOCK_KIND_BYTES)
+            b->kind = BLOCK_KIND_STRINGS;
+    } else if (b->kind == BLOCK_KIND_STRINGS) {
+        b->kind = BLOCK_KIND_BYTES;
+    }
 }
 
 Value tandem_array_new(size_t cap) {
@@ -2065,6 +2089,24 @@ Value tandem_array_new_numbers(size_t cap) {
 // flagged as numbers, and the value may be anything.
 void tandem_array_note_write(Value arr, Value v) {
     array_payload_write(as_arr(arr), v);
+}
+
+// Whether every element written into an array so far is a string, and the way
+// a path that writes elements without going through the write helpers says so.
+// True is a promise about every element already in the array and every one the
+// caller is about to write; false is always safe and costs a join the general
+// loop. See BLOCK_KIND_STRINGS.
+bool tandem_array_all_strings(Value arr) {
+    return block_before(as_arr(arr)->data)->kind == BLOCK_KIND_STRINGS;
+}
+
+void tandem_array_set_all_strings(Value arr, bool all) {
+    Block *b = block_before(as_arr(arr)->data);
+    if (all) {
+        b->kind = BLOCK_KIND_STRINGS;
+    } else if (b->kind == BLOCK_KIND_STRINGS) {
+        b->kind = BLOCK_KIND_BYTES;
+    }
 }
 
 // A write the compiler could not prove is a number -- through a variable whose
@@ -2132,7 +2174,9 @@ int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
     size_t start = a->len;
     array_reserve(a, start + n);
     if (v == 0) {
-        // +0.0 is an all-zero word, so a row of zeroes is a memset.
+        // +0.0 is an all-zero word, so a row of zeroes is a memset -- which no
+        // write helper sees, so an array that was all strings stops saying so.
+        tandem_array_set_all_strings(arr, false);
         memset(a->data + start, 0, n * sizeof(Value));
     } else {
         array_payload_write(a, v);
@@ -2196,6 +2240,9 @@ void tandem_array_set(Value arr, double index, Value v) {
     if (index < 0) return;
     size_t i = (size_t)index;
     array_reserve(a, i + 1);
+    // The holes below `i` are undefined rather than strings, and no write helper
+    // sees them, so an array that was all strings says it no longer is.
+    if (i > a->len) tandem_array_set_all_strings(arr, false);
     for (size_t k = a->len; k < i; k++) a->data[k] = V_UNDEF;
     array_payload_write(a, v);
     a->data[i] = v;
@@ -2823,6 +2870,19 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
     return V_UNDEF;
 }
 
+// The read a destructuring slot makes. A pattern may name more slots than its
+// source holds, so a slot past the end is undefined there -- the default is
+// what happens next, or the binding itself when the pattern gives none. Every
+// other answer and every refusal stays tandem_index_get's: a source that holds
+// no index at all still stops with the same sentence.
+Value tandem_index_get_soft(Value obj, Value index, int line, int col) {
+    if (is_arr(obj) && is_num(index)) {
+        double i = to_double(index);
+        if (!(i >= 0 && i < (double)as_arr(obj)->len)) return V_UNDEF;
+    }
+    return tandem_index_get(obj, index, line, col);
+}
+
 // `delete obj[index]`. Array slots become undefined but keep the length, like
 // a hole in JavaScript; object-map keys are removed entirely.
 Value tandem_delete_index(Value obj, Value index, int line, int col) {
@@ -2833,7 +2893,12 @@ Value tandem_delete_index(Value obj, Value index, int line, int col) {
     if (is_arr(obj) && is_num(index)) {
         Arr *a = as_arr(obj);
         double d = to_double(index);
-        if (d >= 0 && d < (double)a->len) a->data[(size_t)d] = V_UNDEF;
+        if (d >= 0 && d < (double)a->len) {
+            // A hole is not a string, so the buffer stops being one.
+            if (block_before(a->data)->kind == BLOCK_KIND_STRINGS)
+                block_before(a->data)->kind = BLOCK_KIND_BYTES;
+            a->data[(size_t)d] = V_UNDEF;
+        }
         return V_TRUE;
     }
     tandem_panic_value("Type error: cannot delete an index of ", obj, "", line, col);
@@ -3799,12 +3864,6 @@ bool tandem_iter_done(Value iter) {
 // loop uses, so the two cannot disagree about where an iterator is. An
 // exhausted iterator keeps answering `{ value: undefined, done: true }`, as the
 // reference's does, rather than failing or rewinding.
-Value tandem_iter_slot(Value iter) {
-    Iter *it = as_iter(iter);
-    if (it->done) return V_UNDEF;
-    return tandem_iter_step(iter);
-}
-
 Value tandem_iter_result_next(Value iter) {
     Iter *it = as_iter(iter);
     Value v = it->done ? V_UNDEF : tandem_iter_step(iter);
@@ -4285,6 +4344,9 @@ Value tandem_array_from_range(Value *argv, int from, int argc) {
     if (n < 0) n = 0;
     Value arr = tandem_array_new((size_t)n + 1);
     Arr *a = as_arr(arr);
+    // Written straight into the buffer, so the all-strings flag is not
+    // maintained here and the buffer says it does not know.
+    if (n > 0) block_before(a->data)->kind = BLOCK_KIND_BYTES;
     for (int i = 0; i < n; i++) a->data[a->len++] = argv[from + i];
     return arr;
 }
