@@ -2459,8 +2459,10 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     size_t at = 0;
     // A separator with no bytes says nothing about the result, and it is the one
     // a builder passes: an empty literal need not carry the flag, so the length
-    // is asked first.
-    bool ascii = sep_len == 0 || (sep_str->cap & STR_ASCII) != 0;
+    // is asked first. A join with no argument at all has no separator object at
+    // all -- the default comma is a literal here -- and asking that for its flags
+    // is how this read a null pointer.
+    bool ascii = sep_str == NULL || sep_len == 0 || (sep_str->cap & STR_ASCII) != 0;
     long i = 0;
     // Eight bytes of slack: a short piece moves as one 8-byte load and one
     // 8-byte store, and the store is allowed to run past the text it wrote.
