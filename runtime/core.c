@@ -2463,6 +2463,35 @@ static bool matches_fn(Value v, const AnnNode *n) {
     return (int32_t)f->min_args <= n->b;
 }
 
+// The structural half of an interface annotation: a plain object carries every
+// member the interface declares, each holding what its annotation says. This is
+// what the checker proved when it let the call through, so the door has to
+// accept the same value -- an interface-annotated parameter of a method, an
+// arrow or a constructor is checked here on every call, and only the class
+// route answered before.
+//
+// A member typed by a bare type parameter carries no annotation (-1) and
+// anything satisfies it. An optional member may be absent, but a `method`
+// member is a field holding a function, which is how the checker reads one.
+static bool iface_shape_ok(Value v, int32_t id) {
+    if (!is_objmap(v)) return false;
+    const IfaceMemRange *range = &tandem_ifacerange[id];
+    for (int32_t i = 0; i < range->count; i++) {
+        const IfaceMemNode *m = &tandem_ifacemems[range->start + i];
+        if (!tandem_objmap_has(v, m->name)) {
+            if (m->flags & IFACE_MEM_OPTIONAL) continue;
+            return false;
+        }
+        Value got = tandem_objmap_get(v, m->name, 0, 0);
+        if (m->flags & IFACE_MEM_METHOD) {
+            if (!is_callable(got)) return false;
+        } else if (m->ann >= 0 && !tandem_is(got, m->ann)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool tandem_is(Value v, int32_t index) {
     if (index < 0) return true;
     const AnnNode *n = &tandem_anns[index];
@@ -2502,14 +2531,16 @@ bool tandem_is(Value v, int32_t index) {
             return tandem_instanceof(v, *(uint64_t *)ref);
         }
         case A_INTERFACE: {
-            if (!is_inst(v)) return false;
-            for (Value c = as_inst(v)->klass; is_class(c); c = as_class(c)->parent) {
-                Class *k = as_class(c);
-                for (uint32_t i = 0; i < k->nifaces; i++) {
-                    if (k->ifaces[i] == n->a) return true;
+            if (is_inst(v)) {
+                for (Value c = as_inst(v)->klass; is_class(c);
+                     c = as_class(c)->parent) {
+                    Class *k = as_class(c);
+                    for (uint32_t i = 0; i < k->nifaces; i++) {
+                        if (k->ifaces[i] == n->a) return true;
+                    }
                 }
             }
-            return false;
+            return iface_shape_ok(v, n->a);
         }
         case A_OBJECT: {
             if (!is_objmap(v)) return false;
