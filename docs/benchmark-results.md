@@ -290,6 +290,42 @@ landings were aimed at:
 instructions then, 792 million now), so the three gaps are now of comparable
 size rather than one row dominating.
 
+## `map-set`'s key build, one pass over the digits
+
+The row above is at `974e725`. What moved it since is the key a `Map.set` is
+given: `"k" + n` builds two million of them, and each one was paying for its
+digits twice -- extract a digit at a time backwards, then copy them out in
+reverse -- with a `memcpy` call for the one-byte text half around them.
+
+**Where the 232.3 instructions a key that were left after #360 went**, read
+at `6dd9266` (this pass's last code commit) with `callgrind` per function and
+per line on a one-million-key probe (`p_key`, `~/.capy/work/mapset`; the total
+agrees with `icount` to 0.006%):
+76.6 extracting a digit at a time, 26.5 copying the digits back, 63.0 the
+allocation, 26.9 the collector, 34.0 the concatenation's dispatch and tag
+tests, 16.0 `memcpy`, 26.0 the range and integrality preamble. Three changes
+came out of that, each measured against the previous commit on `beasted` with
+`icount`, three reps, before and after interleaved:
+
+| change | key-build probe, per key | `map-set` |
+| --- | --- | --- |
+| digits counted first, then written forwards two at a time | 447.6 -> 373.3 | 2,198.6M -> 2,049.8M |
+| the text half as one load and one store | -> 358.3 | -> 2,019.8M |
+| the emitter names the string-and-number case | -> 337.3 | -> 1,973.8M |
+
+**`map-set` 2,198,568,564 -> 1,973,844,758 instructions, -224.7M (-10.2%),
+1.587x C -> 1.425x** against C's 1,385,081,606 (`cc -O2 benchmarks/map-set.c`).
+The reps agree to 0.005% within an arm and the load was 9.5 to 11.4 through the
+pass, recorded beside each rep in this table. The two concatenation orders were
+measured separately on the same runtime so that only the emitter differed:
+`"k" + n` 358,267,290 -> 337,267,027 and `n + "k"` 377,268,797 -> 351,267,531.
+
+What is left in a key is the allocation (63) and the collector's 27 on a key
+that dies immediately, both priced and declined earlier in the register, plus
+the loop that produces the number. The row is not at 1.0 and cannot be by this
+route: C formats into a reused stack buffer and copies into a bump arena, and a
+language whose `Map` retains the key has to allocate one.
+
 ## What the numbers say
 
 **Tandem is close to C on loops that do not allocate, and falls away wherever the
