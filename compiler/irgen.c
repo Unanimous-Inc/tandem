@@ -3361,45 +3361,52 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
     // may take is `-1 < i < len`: below zero truncates out of range, at or above
     // the length is out of range, and a NaN compares false to both tests and
     // leaves for the call.
+    //
+    // The two tests are branches rather than a chain of `and`s on purpose. An
+    // `and` chain makes the guard a value, and a value the codegen is free to
+    // compute with packed compares and a single branch -- which is what it did
+    // once a third arm hung off the same guard, at four instructions a character
+    // on `string-parts`' 800,000-character ASCII loop. As branches, the ASCII
+    // arm reaches its byte load through the two compares it always had, and the
+    // wide arm hangs off the point where the index is already known to be in the
+    // string.
     char *above = tmp(f);
     emit(f, "%s = fcmp ogt double %s, %s", above, idx, double_lit(-1.0));
+    char *after_above = label(f, "ccalo");
+    cond_br(f, above, after_above, slow);
+    label_line(f, after_above);
     char *below = tmp(f);
     emit(f, "%s = fcmp olt double %s, %s", below, idx, len_d);
-    char *in_str = tmp(f);
-    emit(f, "%s = and i1 %s, %s", in_str, above, below);
-    char *ok1 = tmp(f);
-    emit(f, "%s = and i1 %s, %s", ok1, in_str, isascii);
-    char *guard = ok1;
+    char *in_range = label(f, "ccainrange");
     if (numeric) {
-        guard = tmp(f);
-        emit(f, "%s = and i1 %s, %s", guard, ok1, numeric);
+        char *num_test = label(f, "ccanum");
+        cond_br(f, below, num_test, slow);
+        label_line(f, num_test);
+        char *num_ok = label(f, "ccanumok");
+        cond_br(f, numeric, num_ok, slow);
+        label_line(f, num_ok);
+    } else {
+        cond_br(f, below, in_range, slow);
+        label_line(f, in_range);
     }
     char *fast = label(f, "ccafast");
-    // A string that is not ASCII, at an index that is a number inside it, is a
-    // code-point read: `tandem_str_cp_at` answers it, and it is a call to one
-    // small function rather than to the runtime's method switch. The guard
-    // proves the receiver is a string and the index is a number in range; every
-    // other index -- negative, fractional, NaN, past the end -- still leaves for
-    // the method call, which is the enforcer of the rule.
+    // A string that is not ASCII is a code-point read: `tandem_str_cp_at`
+    // answers it, and it is a call to one small function rather than to the
+    // runtime's method switch. Every index that reaches this point is inside the
+    // string and, when the index was boxed, a number; every other index left for
+    // the method call at one of the branches above, and the call stays the
+    // enforcer of the rule.
     // An index the emitter already holds as a double needs no number test: it
     // is a number by construction, so the same arm serves it with the range
-    // test alone.
+    // tests alone.
     bool idx_is_number = numeric != NULL || av.rep == REP_DOUBLE;
     char *widerecv = label(f, "ccawide");
     char *widedo = NULL;
     char *outwide = NULL;
-    cond_br(f, guard, fast, idx_is_number ? widerecv : slow);
+    cond_br(f, isascii, fast, idx_is_number ? widerecv : slow);
     if (idx_is_number) {
         label_line(f, widerecv);
-        widedo = label(f, "ccawidedo");
-        if (numeric) {
-            char *wide_ok = tmp(f);
-            emit(f, "%s = and i1 %s, %s", wide_ok, in_str, numeric);
-            cond_br(f, wide_ok, widedo, slow);
-        } else {
-            cond_br(f, in_str, widedo, slow);
-        }
-        label_line(f, widedo);
+        widedo = widerecv;
         declare(g, "tandem_str_cp_at", "double (i64, double)");
         emit_call_here(f, e->line, e->col);
         // ToIntegerOrInfinity before the read: a fraction truncates toward
