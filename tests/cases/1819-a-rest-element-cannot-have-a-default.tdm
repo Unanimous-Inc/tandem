@@ -1,0 +1,11 @@
+//! expect: 1819-a-rest-element-cannot-have-a-default\.tdm:[0-9]+:[0-9]+: A rest element cannot have a default
+// A rest element collects the remaining elements, so it is never a slot that can
+// be missing -- which is what a default asserts. `const [...rest = 1] = [1, 2]`
+// used to stop at `Expected ']' but found '='`, a sentence about the bracket
+// rather than about the default, and the same for `{ ...rest = 1 }`.
+//
+// A default belongs on a slot: `const [first = 1, ...rest] = []` binds 1 and an
+// empty rest, which case 1815 pins as the accepting side.
+
+const [...rest = 1] = [1, 2];
+println(String(rest.length));

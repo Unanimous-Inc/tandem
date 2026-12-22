@@ -1,0 +1,12 @@
+//! expect: 1818-a-rest-element-must-be-last\.tdm:[0-9]+:[0-9]+: A rest element must be last in a pattern
+// The refusal that was missing. `const [a, ...rest, b] = [1, 2, 3]` parsed and
+// then dropped `b` without a word: the emitter returns at the rest element, so
+// nothing after it was ever bound and a program that used `b` was told it was an
+// undefined variable rather than that its pattern could not mean anything.
+//
+// The reference refuses this as a syntax error, and so does the object form
+// (`{ ...rest, b }`). Both spellings are refused here; this case pins the array
+// one, which a reader writes first.
+
+const [a, ...rest, b] = [1, 2, 3];
+println(String(a) + String(rest.length) + String(b));
