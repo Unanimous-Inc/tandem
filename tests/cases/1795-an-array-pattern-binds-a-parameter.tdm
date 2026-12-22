@@ -18,11 +18,10 @@ fn headAndTail([head, ...tail]: number[]): string {
 }
 assert(headAndTail([1, 2, 3]) === "1/2", "the rest element did not collect the tail");
 
-// A slot default fires on an element that is `undefined`, not on one that is
-// missing: reading past the end of an array is the language's bounds refusal
-// before a default can be consulted, and a declaration behaves the same way
-// (`const [a, b = 10] = [1]` is a range error here). Pinned with an element that
-// is there, so this cannot drift into claiming the other reading.
+// A slot default fires on an element that is `undefined`, and on a slot that is
+// missing too -- `const [a, b = 10] = [1]` binds 10 since case 1815. The element
+// is pinned here as well because a default that only covered a missing slot
+// would leave this one unbound.
 const optional: (number | undefined)[] = [1, undefined];
 fn defaulted([a, b = 10]: (number | undefined)[]): number {
   return (a as number) + (b as number);
