@@ -920,7 +920,14 @@ static inline bool method_is_str(int id) {
 }
 static inline bool method_is_arr(int id) {
     return (id >= M_ARR_MIN && id <= M_ARR_MAX) ||
-           (id >= M_ARR_FLATMAP && id <= M_ARR_REDUCERIGHT);
+           (id >= M_ARR_FLATMAP && id <= M_ARR_REDUCERIGHT) ||
+           // The run that landed lastIndexOf, toString, toReversed, toSorted,
+           // toSpliced, with and toLocaleString sits at 907..914, split in two
+           // because 910 is Promise#finally: a single range would route a
+           // promise's own method into the array dispatcher, where it would
+           // read an array that is not there.
+           (id >= M_ARR_LASTINDEXOF && id <= M_ARR_TOREVERSED) ||
+           (id >= M_ARR_TOSORTED && id <= M_ARR_TOLOCALESTRING);
 }
 static inline bool method_is_host(int id) {
     return (id >= M_HOST_MIN && id <= M_HOST_MAX) ||
