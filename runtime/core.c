@@ -1018,6 +1018,69 @@ Value tandem_str_append(Value *slot, Value add) {
     return out;
 }
 
+// The digits of a non-negative integer, and the count of them.
+//
+// Every number-to-text path in this file needs both, and it needs the count
+// first: a string's block is allocated at its final length, so a writer that
+// learns the digit count only after producing the digits has to build them
+// backwards in a scratch buffer and copy them out in reverse. Here the count is
+// one load and a correction, which lets the digits be written once, forwards,
+// where they belong. Two digits leave the value per division and one table
+// lookup names them, so a division buys two digits of progress instead of one.
+static const char decimal_pairs[200] =
+    "00010203040506070809"
+    "10111213141516171819"
+    "20212223242526272829"
+    "30313233343536373839"
+    "40414243444546474849"
+    "50515253545556575859"
+    "60616263646566676869"
+    "70717273747576777879"
+    "80818283848586878889"
+    "90919293949596979899";
+
+static const uint64_t decimal_pow10[20] = {
+    1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL, 100000ULL, 1000000ULL, 10000000ULL,
+    100000000ULL, 1000000000ULL, 10000000000ULL, 100000000000ULL, 1000000000000ULL,
+    10000000000000ULL, 100000000000000ULL, 1000000000000000ULL, 10000000000000000ULL,
+    100000000000000000ULL, 1000000000000000000ULL, 10000000000000000000ULL,
+};
+
+// How many decimal digits `u` has: at least one, because zero is one digit.
+// `(bits * 1233) >> 12` is floor(bits * log10 2) to within a thousandth at the
+// widths a uint64 reaches, so it is the digit count for the largest value of that
+// width and the correction decides which side of the power of ten `u` sits on.
+// The correction reads both neighbours rather than trusting the estimate: an
+// underestimate would answer one digit short, and one digit short is a string
+// written past the end of its block.
+static int u64_digits(uint64_t u) {
+    if (u == 0) return 1;
+    int bits = 64 - __builtin_clzll(u);
+    int d = (bits * 1233) >> 12;
+    if (u < decimal_pow10[d]) d--;
+    else if (d < 19 && u >= decimal_pow10[d + 1]) d++;
+    return d + 1;
+}
+
+// Writes `nd` digits of `u` into `dst` (which must have room for them). The last
+// pair goes in first so the leftover single digit, when there is one, lands at the
+// front where it belongs.
+static void u64_write_digits(char *dst, uint64_t u, int nd) {
+    char *w = dst + nd;
+    while (u >= 100) {
+        unsigned r = (unsigned)(u % 100);
+        u /= 100;
+        w -= 2;
+        memcpy(w, decimal_pairs + r * 2, 2);
+    }
+    if (u >= 10) {
+        w -= 2;
+        memcpy(w, decimal_pairs + u * 2, 2);
+    } else {
+        *--w = (char)('0' + u);
+    }
+}
+
 // Writes the decimal form of an integral double without going through
 // snprintf, which costs more than the rest of a small number-to-string
 // conversion put together. Only used below 2^53, where the double is exactly
@@ -1026,17 +1089,12 @@ Value tandem_str_append(Value *slot, Value add) {
 static size_t format_small_integer(double d, char *buf) {
     bool negative = d < 0;
     uint64_t u = (uint64_t)(negative ? -d : d);
-    char digits[24];
-    int n = 0;
-    do {
-        digits[n++] = (char)('0' + (u % 10));
-        u /= 10;
-    } while (u);
     size_t at = 0;
     if (negative) buf[at++] = '-';
-    while (n) buf[at++] = digits[--n];
-    buf[at] = 0;
-    return at;
+    int nd = u64_digits(u);
+    u64_write_digits(buf + at, u, nd);
+    buf[at + (size_t)nd] = 0;
+    return at + (size_t)nd;
 }
 
 // Returns the length written, so callers that only need the digits do not have
@@ -1087,18 +1145,13 @@ Value tandem_str_from_double(double d) {
         if ((double)n == d) {
             bool negative = n < 0;
             uint64_t u = negative ? (uint64_t)(-n) : (uint64_t)n;
-            char digits[24];
-            int ndigits = 0;
-            do {
-                digits[ndigits++] = (char)('0' + (u % 10));
-                u /= 10;
-            } while (u);
+            int ndigits = u64_digits(u);
             size_t len = (size_t)ndigits + (negative ? 1u : 0u);
             Str *s = str_alloc(0, len);
             char *w = s->data;
             if (negative) *w++ = '-';
-            while (ndigits) *w++ = digits[--ndigits];
-            *w = 0;
+            u64_write_digits(w, u, ndigits);
+            s->data[len] = 0;
             s->len = (uint32_t)len;
             s->cap |= STR_ASCII;
             s->cplen = (uint32_t)len;
@@ -1325,25 +1378,20 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
         if ((double)n == d) {
             bool negative = n < 0;
             uint64_t u = negative ? (uint64_t)(-n) : (uint64_t)n;
-            char digits[24];
-            int ndigits = 0;
-            do {
-                digits[ndigits++] = (char)('0' + (u % 10));
-                u /= 10;
-            } while (u);
+            int ndigits = u64_digits(u);
             size_t nlen = (size_t)ndigits + (negative ? 1u : 0u);
             size_t len = (size_t)x->len + nlen;
             Str *s = str_alloc(len, len);
             char *w = s->data;
             if (number_first) {
                 if (negative) *w++ = '-';
-                while (ndigits) *w++ = digits[--ndigits];
-                memcpy(w, x->data, x->len);
+                u64_write_digits(w, u, ndigits);
+                memcpy(w + ndigits, x->data, x->len);
             } else {
                 memcpy(w, x->data, x->len);
                 w += x->len;
                 if (negative) *w++ = '-';
-                while (ndigits) *w++ = digits[--ndigits];
+                u64_write_digits(w, u, ndigits);
             }
             s->data[len] = 0;
             concat_text_number_flags(s, x, nlen);
