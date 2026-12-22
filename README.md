@@ -298,6 +298,10 @@ fn tag(label: string, suffix?: string): string { … }              // optional
 fn total(...values: number[]): number { … }                       // rest
 total(...[1, 2, 3]);                                              // spread
 greet(greeting: "Hi", name: "Ada");                               // named arguments
+
+fn dist({ x, y }: Point): number { … }             // a parameter can destructure
+fn head([first, ...rest]: number[]): number { … }  // an array pattern
+rows.map(({ id }) => id);                          // and so can a callback
 ```
 
 Function declarations are hoisted within their block, so mutual recursion
@@ -305,6 +309,18 @@ works. A named function expression (`fn self(n) { … }`) can call itself.
 Named arguments may follow positional ones, and a callback may declare fewer
 parameters than its function type (the extra arguments are ignored, as in
 JavaScript). Every statement ends with `;`.
+
+A parameter may be a destructuring pattern -- the same `{ … }` and `[ … ]` forms
+a `const` takes, with renamed keys, defaults, nesting, an elided slot and a rest
+element -- in every position that takes a parameter list: a `fn` declaration or
+expression, an arrow, a method or a constructor. The pattern is typed by the
+parameter's annotation, an interface or a tuple or an array's element type, or
+with no annotation inferred from the call sites like any other parameter, and the
+names it binds are `let` bindings: writable, and checked against the type they
+were bound with. A pattern cannot be a rest parameter (`...{ x }` collects the
+remaining arguments, which is a list rather than a value a pattern reads) and
+cannot be optional (`{ x }?`: a missing argument would leave the pattern nothing
+to bind, so a default is the spelling for that).
 
 ### Control flow
 
