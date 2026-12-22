@@ -1215,6 +1215,17 @@ matches, and `reduceRight` folds backwards with the same callback shape
 `reduce` takes. Neither fold passes an index to its callback; see
 [`docs/arrays.md`](docs/arrays.md).
 
+A call reaches the same methods when the checker cannot name the receiver's
+type. A value held as `any` binds the member by name at run time, so
+`const xs: any = [3, 1, 2]; xs.toSorted()` answers what the typed call answers,
+`valueOf` answers the number or the boolean itself, and `Array.from` and
+`Array.of` are reachable through a value typed as `Array`. A name the receiver
+does not carry is an error naming the call's line and column
+(`Type error: array has no method 'padStart'`), never a fault and never an
+invented answer. `tests/receivers.mjs` holds the compiler's member tables and
+the runtime's name tables to the same surface
+([`docs/tooling.md`](docs/tooling.md)).
+
 `parseFloat` takes the longest numeric prefix (`parseFloat("12px")` is 12) and
 reads the word `Infinity` when it is written exactly; `Number(text)` takes the
 numeric literal grammar and no more, so `Number("Infinity")` is the value while

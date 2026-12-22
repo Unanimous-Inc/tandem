@@ -432,3 +432,45 @@ instead of resolving the call by name. A family that the register excuses as
 answered elsewhere is exactly the family this case has to reach, so the two disagree
 loudly if the register is wrong about a route.
 
+## The receiver register — `tests/receivers.mjs`
+
+The two registers above are about the host objects. The language's own values
+have the same problem and had no register: a string, an array, a number, a
+boolean and the `Array` object are described by the compiler's member tables in
+`compiler/builtins.c`, and again by the runtime's name tables in
+`runtime/core.c`, and nothing compared the two.
+
+A typed call never reads either table — the compiler emits the id — so a name
+missing from one of them compiles, passes every case that calls it on a typed
+receiver, and then fails on the first call through a receiver whose type the
+checker cannot name:
+
+```tandem
+const xs: any = [3, 1, 2];
+const s = [3, 1, 2].toSorted();   // direct call: answers
+xs.toSorted();                    // by name at run time: used to stop here
+```
+
+The register asks four questions of each name:
+
+| where | the question |
+| --- | --- |
+| `runtime/core.c` | is the name in the family's name table? Without it the call stops as `array has no method 'toSorted'` |
+| `runtime/tandem.h` | does `method_is_<family>` route the id? Without it the call stops as `unknown method`, which does not even name the member |
+| `runtime/builtins.c` | does a `case` or an `id == ` answer the id? Without it the routed call falls through the dispatcher's default |
+| `compiler/builtins.c` | and, in the other direction, does the name exist in the compiler's table at all? A row the runtime answers and the compiler does not is a member no typed program can reach |
+
+Its first run, on 22 Dec, named twelve: the six array methods `lastIndexOf`,
+`toString`, `toReversed`, `toSorted`, `toSpliced` and `with`; `valueOf` on a
+number and a boolean; `Array.from`, `Array.of` and `Array.fromAsync`; and
+`Array#toLocaleString`, which was in the name table and missing from the
+routing predicate. The predicate's own comment records `toLocaleString` being
+added the same way once before, which is why the check is a register and not
+another repair.
+
+`tests/receivers-selftest.mjs` is the controls, run from the same group: the
+unbroken copy has to pass, and then a row is deleted from the name table, a
+range is dropped from the predicate, a dispatcher arm is renamed, and a row no
+compiler table carries is added, each caught by name. Cases 1790-1793 are the
+same question end to end — each name called through an `any` receiver, with the
+reference's answers pinned, and the refusals pinned beside them.
