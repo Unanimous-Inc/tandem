@@ -355,9 +355,8 @@ static void emit_binding(Parser *p, NodeVec *items, Pat *target, Node *access,
     if (def) {
         // A default covers a key that is not there: read it the tolerant way
         // instead of letting the type checker reject it. An array slot needs
-        // nothing here -- `tolerant` is set on every slot, with or without a
-        // default, because the reference binds `undefined` for a slot past the
-        // end and the default is what happens next.
+        // nothing here -- the iterator answers `undefined` past the end, and the
+        // default is what happens next.
         if (access->kind == N_MEMBER) access->as.member.optional = true;
         char *vt = fresh_tmp(p);
         vec_push(*items, mk_decl(p, vt, access, true, line, col));
@@ -384,12 +383,27 @@ static void emit_pattern(Parser *p, NodeVec *items, Pat *pat, Node *base,
                          bool isConst, int line, int col) {
     StrVec taken = {NULL, 0, 0};
     int index = 0;
+    // An array pattern reads its source the way `for..of` does, one element at a
+    // time: a `[...]` destructures any iterable, not only an array, and the
+    // reference pulls exactly the elements the pattern names. One iterator is
+    // made per pattern, so a nested pattern iterates its own element and the
+    // source is never read twice. `source` keeps the value for the slot's static
+    // type, which the checker still reads as an index.
+    Node *source = base;
+    if (!pat->object) {
+        char *it = fresh_tmp(p);
+        Node *begin = node_at(p, N_PAT_ITER, line, col);
+        begin->as.patIter.source = clone_name(p, base);
+        vec_push(*items, mk_decl(p, it, begin, true, line, col));
+        base = mk_name(p, it, line, col);
+    }
     for (int i = 0; i < pat->entries.len; i++) {
         PatEntry *en = &pat->entries.data[i];
         if (en->rest) {
             Node *rest = node_at(p, N_REST, line, col);
             rest->as.rest.source = clone_name(p, base);
             rest->as.rest.object = pat->object;
+            rest->as.rest.iter = !pat->object;
             rest->as.rest.from = index;
             rest->as.rest.keys = taken;
             if (!en->target->isName)
@@ -407,8 +421,12 @@ static void emit_pattern(Parser *p, NodeVec *items, Pat *pat, Node *base,
                 index++;
                 continue;
             }
-            Node *access = mk_index(p, clone_name(p, base), index, line, col);
-            access->as.index.tolerant = true;
+            Node *access = node_at(p, N_PAT_SLOT, line, col);
+            access->as.patSlot.iter = clone_name(p, base);
+            access->as.patSlot.source = clone_name(p, source);
+            Node *at = node_at(p, N_NUM, line, col);
+            at->as.num.value = index;
+            access->as.patSlot.index = at;
             emit_binding(p, items, en->target, access, en->def, isConst, line, col);
             index++;
         }

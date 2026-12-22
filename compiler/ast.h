@@ -592,6 +592,10 @@ typedef enum {
     N_OBJECT,
     N_SPREAD,
     N_REST,
+    // A destructuring pattern over any iterable: an iterator over the source,
+    // and one slot's next element.
+    N_PAT_ITER,
+    N_PAT_SLOT,
     N_NAMED_ARG,
     N_CALL,
     N_MEMBER,
@@ -794,13 +798,26 @@ struct Node {
         } namedArg;
         // The `...rest` of a destructuring pattern. For an object, `keys` are
         // the names already taken by earlier entries; for an array, `from` is
-        // the first index left.
+        // the first index left, unless `iter` is set: then `source` is the
+        // pattern's iterator and the rest is what it has left.
         struct {
             Node *source;
             bool object;
+            bool iter;
             int from;
             StrVec keys;
         } rest;
+        // The iterator an array pattern reads, and one slot of it. `source` and
+        // `index` are there for the slot's static type: the checker reads them
+        // the way it reads an index, the runtime steps the iterator.
+        struct {
+            Node *source;
+        } patIter;
+        struct {
+            Node *iter;
+            Node *source;
+            Node *index;
+        } patSlot;
         // N_OBJECT: an object literal. keys[i] names values[i]; keys are
         // unique after analysis (a later duplicate wins).
         struct {
@@ -833,11 +850,6 @@ struct Node {
             Node *object;
             Node *index;
             bool optional;   // `obj?.[index]`
-            // A destructuring slot: an index past the end reads undefined
-            // instead of the range refusal, because a pattern may be longer
-            // than its source and the slot's default -- or nothing -- is the
-            // answer. Only the parser sets this, for the reads it desugars.
-            bool tolerant;
         } index;
         struct {
             UnOp op;
