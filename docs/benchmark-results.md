@@ -405,8 +405,35 @@ The commit's own measurements were about the non-ASCII arm and were right about
 it: `utf8-validate` at 2,000,000 fell 6.7% and the accented read 20% a character.
 The row it hurt is the all-ASCII one, whose guard it did not intend to touch —
 and the two rows live in different lanes' tables, which is how a trade like this
-goes unseen. **The next unit on this row is to restore the two-branch guard while
-keeping the wide arm**: 3.2M is 6.3% of the row and would put it back near 7.6x.
+goes unseen.
+
+### Repaired after the pass
+
+The two range tests are branches in the emitted IR again, with the wide arm
+hanging off the point where the index is already inside the string; nothing is
+reverted and the wide read still answers a character above ASCII in one decode.
+Measured on `beasted` at the repair's head, `icount`, three reps of each of the
+three arms interleaved in one pass, load 6.49-6.71, identical answers on every
+probe:
+
+| probe | before the wide read | at `27cbd4c` | repaired |
+| --- | --- | --- | --- |
+| `string-parts`, 800,000 ASCII characters | 47,144,473 | 50,946,063 | **47,746,274** |
+| the same loop alone, 800,000 | 43,537,375 | 46,738,465 | **43,538,568** |
+| `utf8-validate`, 2,000,000 | 1,604,290,518 | 1,463,294,683 | **1,453,295,374** |
+| the accented read, 2,000,000 code points | 673,179,641 | 527,180,729 | **519,180,983** |
+
+The ASCII loop is back to where it was (+0.003%, 1,193 instructions on 43.5M)
+and `string-parts` recovered 3.20M of the 3.80M, so the row stands at **7.59x**
+against the same C at 6,291,356. The 0.60M it keeps is layout in the join half of
+that program, which the emitter does not touch. Both wide probes are now 0.7% and
+1.5% *better* than the arm that caused the regression, because the wide arm no
+longer re-tests a range it was handed.
+
+**The table above is still the pass at `27cbd4c` and its geomean is still
+2.090x.** This repair was measured on the three probes it was aimed at, not on
+all twenty-two rows, so it is not folded into that number; several rows read
+characters in their inner loops and would move with it.
 
 ## What the numbers say
 
