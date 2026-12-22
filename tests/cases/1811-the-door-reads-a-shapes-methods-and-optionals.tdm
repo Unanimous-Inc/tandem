@@ -1,0 +1,53 @@
+//! stdout: ^what a shape may carry$
+// What the door reads in a shape, and what it lets pass beside it.
+//
+// A member is satisfied by its annotation, an optional member may be absent, a
+// member the interface declares as a method is a field holding a function (the
+// same reading the checker makes of `{ run: () => "ran" }`), and a member the
+// interface does not declare is none of the door's business -- an object built
+// somewhere the checker could not see it carries whatever it carries.
+//
+// The instance is here so the nominal answer stays pinned beside the structural
+// one: a class that names the interface passes without the shape walk, and a
+// class that does not name it is refused by the checker, not by the door.
+
+interface Opt {
+  name: string;
+  age?: number;
+}
+
+interface HasRun {
+  run(): string;
+}
+
+interface By {
+  by: number;
+}
+
+class Reader {
+  label(p: Opt): string {
+    return p.name;
+  }
+  go(p: HasRun): string {
+    return p.run();
+  }
+  count(p: By): number {
+    return p.by;
+  }
+}
+
+class Named implements By {
+  by: number = 11;
+}
+
+const r = new Reader();
+
+assert(r.label({ name: "ada" }) === "ada", "an absent optional member was refused");
+assert(r.label({ name: "bob", age: 3 }) === "bob", "a present optional member was refused");
+assert(r.go({ run: (): string => "ran" }) === "ran", "a method member refused a function field");
+
+const loose: any = { by: 7, extra: "not the door's business" };
+assert(r.count(loose) === 7, "a member the interface does not declare was refused");
+assert(r.count(new Named()) === 11, "a class that names the interface stopped answering");
+
+println("what a shape may carry");

@@ -1,0 +1,21 @@
+//! expect: 1813-the-door-refuses-a-member-of-the-wrong-type\.tdm:[0-9]+:[0-9]+: Type error: parameter 'p' of 'Reader\.count' expects By but got object
+// A member that is present and wrong is refused as firmly as one that is
+// missing. The name is there, so a check that only asked whether the key exists
+// would let this through and the `p.by + 1` inside would add a number to
+// whatever the value turned out to be.
+//
+// The value arrives through `any` again: the literal's own type would have been
+// refused at the call site, and the point of the case is the door.
+
+interface By {
+  by: number;
+}
+
+class Reader {
+  count(p: By): number {
+    return p.by + 1;
+  }
+}
+
+const loose: any = { by: "three" };
+println(String(new Reader().count(loose)));

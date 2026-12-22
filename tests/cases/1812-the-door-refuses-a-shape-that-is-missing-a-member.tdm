@@ -1,0 +1,26 @@
+//! expect: 1812-the-door-refuses-a-shape-that-is-missing-a-member\.tdm:[0-9]+:[0-9]+: Type error: parameter 'p' of 'Reader\.count' expects By but got object
+// The refusal half of the structural check: a value that genuinely lacks a
+// member is still stopped, with the parameter and the value named.
+//
+// The value arrives through `any`, so no call site could have refused it -- this
+// is the door's own answer to a shape that does not match, which is what a
+// program ported from a dynamically typed original runs into.
+//
+// The three members of the pair are the three ways a shape can miss: nothing
+// under the name, the name holding another type, and a method name holding
+// something that cannot be called. Each is refused here rather than accepted
+// because the annotation is a promise the call depends on: `p.by` reads the
+// number, and a method member is called.
+
+interface By {
+  by: number;
+}
+
+class Reader {
+  count(p: By): number {
+    return p.by;
+  }
+}
+
+const loose: any = { wrong: 1 };
+println(String(new Reader().count(loose)));
