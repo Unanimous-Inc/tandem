@@ -1,0 +1,13 @@
+# Families that are deliberately not what the register expects, one per line:
+#
+#     <site>:<FAMILY> <reason>
+#
+# site is one of enum, manifest, routing, mirror, docs. A line with no reason
+# fails, and so does a line that no longer describes anything, for the same
+# reason the surface register's exemptions do: an exemption is a claim that
+# something is deliberate, and a claim needs a sentence.
+#
+enum:MATH M_MATH_MIN and M_MATH_MAX are the methods Math.min and Math.max, numbered 53 and 52, so the pair is not a family's bounds and no range is ever built from it.
+enum:FS_ASYNC The async fs calls are a sub-range of FS (228..254 inside 164..254), named separately so the synchronous guard in runtime/fs.c can refuse them; one id belonging to two families is the point.
+routing:HOST M_DATE_NOW is Date.now and Date is a native class: the analyser's DATE spec compiles the call by name, so no host switch arm answers the id, and nothing outside tests/hostids.c's sentinel list refers to it.
+routing:HOST4 M_DATE_TO_ISO and M_DATE_UTC are Date.prototype.toISOString and Date.UTC, compiled by name through the same DATE spec as M_DATE_NOW; no dispatcher tests either of them.
