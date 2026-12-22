@@ -2397,15 +2397,23 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     long len = (long)arr->len;
     const char *sep = ",";
     size_t sep_len = 1;
+    // The separator's own bytes are part of the result, and its flag is the only
+    // thing that says whether they are ASCII: a join of two ASCII pieces with a
+    // separator that is not one used to answer a string claiming to be ASCII,
+    // and then `.length` counted four bytes for "aéb" and `charCodeAt(1)`
+    // answered 195 instead of 233.
+    Str *sep_str = NULL;
     if (argc >= 1 && sep_arg != V_UNDEF) {
-        Value sep_value = tandem_str_from_value(sep_arg);
-        sep = as_str(sep_value)->data;
-        sep_len = as_str(sep_value)->len;
+        sep_str = as_str(tandem_str_from_value(sep_arg));
+        sep = sep_str->data;
+        sep_len = sep_str->len;
     }
     size_t total = len > 0 ? sep_len * (size_t)(len - 1) : 0;
     // Whether the bytes are all below 0x80 is known as the pieces are measured,
-    // so a join of strings that carry the flag needs no scan of the result.
-    bool ascii = true;
+    // so a join of strings that carry the flag needs no scan of the result. A
+    // separator with no bytes says nothing about it, and one with bytes says
+    // only what its own flag says.
+    bool ascii = sep_str == NULL || sep_len == 0 || (sep_str->cap & STR_ASCII) != 0;
     // An array of strings needs no conversion in either walk, and that is the
     // array a program builds: the copy walk then re-decides nothing, and reads
     // only the piece it is about to move.
