@@ -1,0 +1,66 @@
+// The digits of a number, at every length the value can have.
+//
+// The digits are written two at a time into the string that was allocated for
+// them, from the back, so a value with an odd number of digits leaves one digit
+// behind the last pair and a value with an even number leaves none. Every power
+// of ten is the boundary between one length and the next, and every one of them
+// is where a digit count that is one out writes past the end of its block.
+//
+// The values come through a function parameter: a literal `"k" + 100` is folded
+// at compile time and would never reach the writer this case is about. The
+// expected text is built from `repeat`, not from another concatenation, so the
+// assertion cannot agree with the code by making the same mistake.
+
+const key = (n: number): string => "k" + n;
+const numberFirst = (n: number): string => n + "k";
+
+// ---- one digit, then the boundary where the second arrives ----
+assert(key(0) === "k0");
+assert(key(9) === "k9");
+assert(key(10) === "k10");
+assert(key(99) === "k99");
+assert(key(100) === "k100");
+
+// ---- every power of ten, and the value on each side of it ----
+let p = 1;
+for (let d = 0; d < 16; d++) {
+  const text = "k" + "1" + "0".repeat(d);
+  assert(key(p) === text);
+  assert(text.length === 2 + d);
+  assert(key(p).length === 2 + d);
+  assert(numberFirst(p) === ("1" + "0".repeat(d) + "k"));
+  if (d > 0) {
+    assert(key(p - 1) === "k" + "9".repeat(d));
+    assert(key(p - 1).length === 1 + d);
+  }
+  p = p * 10;
+}
+
+// ---- an even and an odd count of digits, which are the two halves of the loop ----
+assert(key(1234) === "k1234");
+assert(key(12345) === "k12345");
+assert(key(123456) === "k123456");
+assert(key(1234567) === "k1234567");
+assert(key(12345678) === "k12345678");
+assert(key(123456789) === "k123456789");
+
+// ---- the sign is not a digit: it goes in front of them ----
+assert(key(-1234567) === "k-1234567");
+assert(numberFirst(-12345678) === "-12345678k");
+
+// ---- a pair of equal digits, which a wrong table index reads as its mirror ----
+assert(key(1122) === "k1122");
+assert(key(8899) === "k8899");
+assert(key(8080) === "k8080");
+assert(key(9900) === "k9900");
+
+// ---- a longer value after a shorter one, and the other way round ----
+assert(key(7) === "k7");
+assert(key(1234567) === "k1234567");
+assert(key(7) === "k7");
+
+// ---- the length the string reports is the length it holds ----
+const k = key(1000003);
+assert(k.length === 8);
+assert(k === "k1000003");
+assert((numberFirst(1000003)).length === 8);

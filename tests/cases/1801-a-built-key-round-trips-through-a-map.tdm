@@ -1,0 +1,49 @@
+// A key built by `"k" + n` is a string a map keeps, and the copy of the text
+// half writes a whole word where the text is one byte long. The bytes behind the
+// terminator are therefore not part of the string's answer, and a hash or a
+// comparison that read past the length would find them there.
+//
+// This case builds three families of key -- one byte of text, none, and more
+// than one word -- and looks every one of them back up with a key built again
+// from scratch, so a key that only matched itself, or that carried a byte of
+// another key, would fail.
+
+const key = (n: number): string => "k" + n;
+const bare = (n: number): string => "" + n;
+const longKey = (n: number): string => "a-long-prefix-" + n;
+
+const m = new Map<string, number>();
+const N = 20000;
+for (let i = 0; i < N; i++) {
+  m.set(key(i), i);
+  m.set(bare(i), i + 1);
+  m.set(longKey(i), i + 2);
+}
+
+assert(m.size === 3 * N);
+
+// Every key is found by a key built again, and answers the value it was given.
+let wrong = 0;
+for (let i = 0; i < N; i++) {
+  if (m.get(key(i)) !== i) wrong += 1;
+  if (m.get(bare(i)) !== i + 1) wrong += 1;
+  if (m.get(longKey(i)) !== i + 2) wrong += 1;
+}
+assert(wrong === 0);
+
+// A key that was never inserted is absent, and one digit away is a different key.
+assert(m.has(key(N + 1)) === false);
+assert(m.get(key(12345)) === 12345);
+
+// The families are distinct from one another: no key of one answers another's.
+assert(m.get("k1") === 1);
+assert(m.get("1") === 2);
+assert(m.get("k1") !== m.get("1"));
+
+// A key's length is its own: the text half and the digits, nothing else.
+assert(key(7).length === 2);
+assert(key(1234567).length === 8);
+assert(bare(1234567).length === 7);
+assert(longKey(7).length === 15);
+assert(longKey(12345).length === 19);
+assert(m.get(longKey(12345)) === 12347);
