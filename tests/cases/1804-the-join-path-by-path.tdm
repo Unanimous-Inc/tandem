@@ -21,7 +21,7 @@
 // ---- an array of strings, no separator: the shape a builder has ----
 const four: string[] = ["abcd", "efgh", "ij"];
 assert(four.join("") === "abcdefghij");
-assert(four.join().length === 14);
+assert(four.join() === "abcd,efgh,ij");
 
 // ---- a piece that has to be converted is converted exactly once ----
 const mixed: any[] = ["a", 1, true, "b"];
@@ -74,7 +74,7 @@ let bigHash = 0;
 for (let i = 0; i < big.length; i++) {
   bigHash = (bigHash + big.charCodeAt(i)) % 1000003;
 }
-assert(bigHash === (many.length * 4 * (97 + 98 + 99 + 100)) % 1000003);
+assert(bigHash === (20000 * (97 + 98 + 99 + 100)) % 1000003);
 const bigSep = many.join(",");
 assert(bigSep.length === 80000 + 19999);
 assert(bigSep.substring(0, 9) === "abcd,abcd");
