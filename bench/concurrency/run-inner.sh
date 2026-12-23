@@ -5,6 +5,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 mode=${1:-all}
 
+# The crew's clang-23, the same compiler the CI image uses. The `clang` on this
+# box's PATH is a zig shim that reports 22.1.8, and the cached runtime IR it
+# emits is refused by the system llvm-link (23.1.7), so tandem is pointed at the
+# real 23 here rather than at whatever PATH resolves.
+if [ -x "$HOME/.local/opt/tc/root/usr/bin/clang-23" ]; then
+    export TANDEM_CC=${TANDEM_CC:-$HOME/.local/opt/tc/root/usr/bin/clang-23}
+    export LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-$HOME/.local/opt/tc/root/usr/lib}
+fi
+
 if [ ! -x "$root/bin/tandem" ]; then
     echo "building the tandem compiler (make -j2)"
     ( cd "$root" && make -j2 >/tmp/conc-build-tandem.log 2>&1 ) || {
