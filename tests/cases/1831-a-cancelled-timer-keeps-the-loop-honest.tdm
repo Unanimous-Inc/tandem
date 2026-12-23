@@ -1,0 +1,40 @@
+// Cancelling a timer must leave the timers around it exactly as they were.
+//
+// The scheduler keeps a count of the timers that hold the program open, and
+// `clearTimeout` used to adjust that count from the heap slots the removed
+// timer left behind rather than from the timers that stayed: a live timer in
+// one of those slots was counted as cancelled, the count underflowed when that
+// timer later fired, and the program never ended. This case ends at 200 ms; a
+// run that hangs is the regression.
+
+const order: string[] = [];
+const first = setTimeout(
+  (): void => {
+    order.push("a");
+  },
+  50
+);
+const cancelled = setTimeout(
+  (): void => {
+    order.push("b");
+  },
+  30
+);
+const last = setTimeout(
+  (): void => {
+    order.push("c");
+  },
+  80
+);
+const canceller = setTimeout(
+  (): void => {
+    clearTimeout(cancelled);
+    order.push("cancel");
+  },
+  10
+);
+
+await delay(200);
+assert(order.join(",") === "cancel,a,c");
+assert(first !== cancelled && cancelled !== last && last !== canceller);
+println("clearTimeout left the other timers alone");
