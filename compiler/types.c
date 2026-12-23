@@ -1143,6 +1143,21 @@ static bool ty_disjoint(Ty *a, Ty *b) {
     return false;
 }
 
+
+// Whether a value of this type may be a number: the numeric widths, a union
+// whose every option is one, and the unconstrained types the checker cannot
+// pin down. A char is not a number, so it answers no.
+bool ty_is_numeric(Ty *ty) {
+    if (!ty) return true;
+    if (ty->k == TY_UNKNOWN || ty->k == TY_NEVER || ty->k == TY_NUMBER) return true;
+    if (ty->k == TY_UNION) {
+        for (int i = 0; i < ty->noptions; i++)
+            if (!ty_is_numeric(ty->options[i])) return false;
+        return true;
+    }
+    return false;
+}
+
 bool ann_is_disjoint(Ty *ty, TypeAnn *ann) {
     if (!ann) return false;
     if (ann->kind == ANN_NAMED && ann->as.named.tparam) return false;

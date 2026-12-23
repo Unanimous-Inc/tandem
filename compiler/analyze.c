@@ -3124,7 +3124,6 @@ static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int
 static void check_operands(BinOp op, Node *left, Node *right, int line, int col) {
     Ty *lt = left->t ? left->t : T_unknown;
     Ty *rt = right->t ? right->t : T_unknown;
-    TypeAnn *number_ann = ann_prim(PRIM_F64);
     TypeAnn *string_ann = ann_prim(PRIM_STRING);
     if (op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
         op == OP_BAND || op == OP_BOR || op == OP_BXOR || op == OP_SHL ||
@@ -3132,7 +3131,7 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
         Node *nodes[2] = {left, right};
         Ty *types[2] = {lt, rt};
         for (int i = 0; i < 2; i++) {
-            if (ann_is_disjoint(types[i], number_ann))
+            if (!ty_is_numeric(types[i]))
                 compile_error(nodes[i]->line, nodes[i]->col,
                               "Type error: expected a number for '%s' but got %s",
                               op_text(op), ty_name(types[i]));
@@ -3140,7 +3139,7 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
         return;
     }
     if (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE) {
-        bool numbers = !ann_is_disjoint(lt, number_ann) && !ann_is_disjoint(rt, number_ann);
+        bool numbers = ty_is_numeric(lt) && ty_is_numeric(rt);
         bool strings = !ann_is_disjoint(lt, string_ann) && !ann_is_disjoint(rt, string_ann);
         if (!numbers && !strings)
             compile_error(line, col, "Type error: cannot compare %s with %s",

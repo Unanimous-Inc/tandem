@@ -251,6 +251,7 @@ Ty *ann_to_ty(TypeAnn *ann);
 char *ann_to_string(TypeAnn *ann);
 bool ann_is_subtype(Ty *ty, TypeAnn *ann);
 bool ann_is_disjoint(Ty *ty, TypeAnn *ann);
+bool ty_is_numeric(Ty *ty);
 bool ann_is_voidish(TypeAnn *ann);
 
 // The annotation table the runtime checks against. Indices into `nodes` are
