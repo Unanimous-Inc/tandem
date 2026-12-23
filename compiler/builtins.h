@@ -109,8 +109,9 @@ enum {
     HOST_YAML = 61,
     HOST_PROTO = 62,
     HOST_MD = 63,
+    HOST_IMAGE = 64,
+    HOST_CANVAS = 65,
 };
-
 // ---- methods -------------------------------------------------------------
 
 // The few methods whose body has no meaning without an argument. Everything

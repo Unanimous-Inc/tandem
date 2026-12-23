@@ -376,10 +376,9 @@ static void declare_builtins(Resolver *R, Scope *root) {
     }
     static const char *const HOST_NAMES[] = {"Math", "JSON", "Promise",
                                              "terminal", "base64", "gzip",
-                                             "zlib", "stream", "tar", "zip", "lz4", "snappy", "zstd", "xz", "csv", "toml", "cbor", "msgpack", "yaml", "proto", "md", "crypto",
+                                             "zlib", "stream", "tar", "zip", "lz4", "snappy", "zstd", "xz", "csv", "toml", "cbor", "msgpack", "yaml", "proto", "md", "image", "canvas", "crypto",
                                              "memory", "log", "unicode", "sqlite", "tui",
-                                             "net", "http", "ws", "h2", "fs",
-                                             "os", "path", "url", "process", "dns",
+                                             "net", "http", "ws", "h2", "fs",                                             "os", "path", "url", "process", "dns",
                                              "Object", "Array", "env", "argv", "dyn",
                                              "Map", "Set", "URLSearchParams", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {

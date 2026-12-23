@@ -13,12 +13,12 @@ static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
     "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c",
+    "image.c", "png.c", "jpeg.c", "gif.c", "resize.c", "canvas.c", "font.c",
     "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", NULL,
 };
 // One slot per runtime file: the source list, object paths, IR paths, and
 // the linker argv built from them all live in arrays of this length.
 #define RUNTIME_MAX_FILES 96
-
 // `version.h` is generated from VERSION by the Makefile and carries the version
 // string os.c reports, so it belongs in the content hash: a version bump has to
 // recompile the runtime rather than reuse objects that answer the old one.
@@ -27,7 +27,7 @@ static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmetho
                                                "numfmt.h",
                                                "unicode_tables.h",
                                                "unicode_norm_tables.h",
-                                               "hpack_tables.h", NULL};
+                                               "hpack_tables.h", "img.h", "font.h", "canvas.h", NULL};
 
 static char *g_runtime_dir = NULL;
 
