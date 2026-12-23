@@ -218,13 +218,27 @@ An annotation is one of these names, an array or tuple or union of them, the
 name of a class, an interface or an enum, or a `type` alias of any of them:
 
 ```
-any   bool     boolean  fn       null    number   string   undefined
-unknown  void
+any      bool      boolean    char    f64     fn
+i8       i16       i32        i64     null    string
+u8       u16       u32        u64     undefined  unknown  void
 ```
 
+The integers come in widths — `i8`, `i16`, `i32`, `i64` and `u8`, `u16`, `u32`,
+`u64` — and there is one float width, `f64`. `char` holds one Unicode scalar.
 `bool` is `boolean` under a second spelling, and both are accepted. `null` and
 `undefined` are annotations as well as values: a variable annotated with either
 holds that one nullish value. `fn` is any function.
+
+An integer annotation is checked against the value that crosses it:
+
+```tandem
+let n: i64 = 9007199254740992;   // an integer is exact to 2^53 in this tree
+let d: f64 = 7 / 2;              // division answers f64: 3.5
+```
+
+`let a: u8 = 256` does not compile: `a` expects `u8` and the value is out of
+range. Neither does `let x: i64 = 7 / 2`, because `/` answers `f64` and
+assignment does not narrow an `f64` to an integer.
 
 ### Values and declarations
 
