@@ -3,7 +3,7 @@
 `VERSION` at the repository root holds the one version string in this tree:
 
 ```
-4.9.100
+4.12.1
 ```
 
 The Makefile turns it into `compiler/version.h` and `runtime/version.h`, both
@@ -11,14 +11,14 @@ generated and neither committed, so a checkout that has never been built has no
 stale copy to report. The compiler answers `tandem --version` with
 `tandem <version>` and exits 0; the runtime answers `os.versions.tandem` and
 `os.version` with the same string. A release is tagged `v<version>`, so the tag
-`v4.9.100` and `VERSION` are the same fact written twice in a place a check can
+`v4.12.1` and `VERSION` are the same fact written twice in a place a check can
 compare them, and `.github/workflows/release.yml` refuses to publish when they
 disagree.
 
 ## The scheme
 
 Tandem has **no compatibility contract yet**. Nothing here promises that a
-program which ran under 4.9.100 runs under 4.10.0, and nothing promises that it
+program which ran under 4.12.0 runs under 4.12.1, and nothing promises that it
 does not. What the numbers do is describe the *shape* of a change, so someone
 reading two versions can tell whether they are looking at a repair, a new door,
 or a new generation of the language:
@@ -26,8 +26,8 @@ or a new generation of the language:
 | number | moves when | example |
 | --- | --- | --- |
 | **MAJOR** (`4`) | the language generation changes: a door is removed, an existing name or syntax answers differently by decision rather than by repair, or a program that compiled and ran now does not. | 5.0.0 |
-| **MINOR** (`9`) | a door is added: a builtin, a method on an existing object, a module, a syntax form that previously only produced a diagnostic. Every program that ran before still runs and answers the same. | 4.10.0 |
-| **PATCH** (`100`) | an answer is repaired, a crash is fixed, or the work is invisible to programs: performance, diagnostics wording, documentation, the test suite. | 4.9.101 |
+| **MINOR** (`12`) | a door is added: a builtin, a method on an existing object, a module, a syntax form that previously only produced a diagnostic. Every program that ran before still runs and answers the same. | 4.13.0 |
+| **PATCH** (`1`) | an answer is repaired, a crash is fixed, or the work is invisible to programs: performance, diagnostics wording, documentation, the test suite. | 4.12.2 |
 
 Two rules make the table usable rather than decorative:
 
@@ -36,17 +36,17 @@ Two rules make the table usable rather than decorative:
   the clearest patch there is: the surface did not grow, an answer became right.
 - **A minor is additive only.** If a change would make a program that already
   ran fail to compile or answer differently, it is not a minor, however small
-  the change looks. That is what makes 4.10.x safe to try without reading it
+  the change looks. That is what makes 4.13.x safe to try without reading it
   first — the only thing that can be new is something no program was using.
 
-### What 4.9.101 would be
+### What 4.12.2 would be
 
 The next release that only repairs: `Array#sort` stable under ties, `toFixed`
 rounding halves the way the reference does, a diagnostic naming the right line,
 a benchmark regression fixed, a case added for a hole that turned out not to be
 one. Nothing appears that a program could have used and did not have.
 
-### What 4.10.0 would be
+### What 4.13.0 would be
 
 The next release that adds a door: `Array#group`, a new `os` method, a module
 that did not exist — the shape of the wave that landed `Array#toSorted`,

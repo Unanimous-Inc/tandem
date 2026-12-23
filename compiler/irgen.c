@@ -2288,6 +2288,11 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
         return true;
     }
 
+    // The loop's stores go straight into the payload, so the buffer has to be
+    // told what they are before it starts: every one of them a string, or not.
+    declare(g, "tandem_array_note_loop_strings", "void (i64, i32)");
+    emit(f, "call void @tandem_array_note_loop_strings(i64 %s, i32 %d)",
+         box(f, arr), is_string_expr(arg) ? 1 : 0);
     declare(g, "tandem_array_reserve_loop", "i32 (i64, i64, i64, i32)");
     char *res = tmp(f);
     char *slow = label(f, "resslow");
@@ -3148,6 +3153,19 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     char *len_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, obj, OFF_ARR_LEN);
     emit(f, "store i32 %d, ptr %s, align 4", elements->len, len_slot);
+    // These stores go straight into the payload, so nothing else tells the
+    // buffer what it holds: tandem_array_new starts it saying every element is
+    // a string, and only these elements can make that false. A literal whose
+    // elements are all strings leaves the flag alone; one with anything else
+    // forgets it, which is what `["a", 1, true, "b"]` was missing when the join
+    // read element 1 as a string.
+    bool all_strings = true;
+    for (int i = 0; i < elements->len; i++)
+        if (!is_string_expr(elements->data[i])) all_strings = false;
+    if (!numbers && !all_strings) {
+        declare(g, "tandem_array_forget_strings", "void (i64)");
+        emit(f, "call void @tandem_array_forget_strings(i64 %s)", arr);
+    }
     Val out = {arr, REP_I64};
     return out;
 }
@@ -3568,6 +3586,14 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             br(f, done);
 
             label_line(f, store);
+            // A value the checker cannot call a string clears the buffer's
+            // all-strings flag, because this store never reaches the helper that
+            // maintains it. A push of a string says nothing: an empty buffer
+            // starts out all strings and stays one.
+            if (!is_string_expr(e->as.call.args.data[0])) {
+                declare(g, "tandem_array_forget_strings", "void (i64)");
+                emit(f, "call void @tandem_array_forget_strings(i64 %s)", recv);
+            }
             char *data = tmp(f);
             emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
             char *slot = tmp(f);

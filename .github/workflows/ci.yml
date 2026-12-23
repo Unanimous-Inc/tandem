@@ -112,6 +112,37 @@ jobs:
       - name: Tooling checks
         run: make test-tools
 
+  # The documents are checked against the compiler, not against a list: a
+  # keyword table, a primitive type name, a flag or a Tandem block that the
+  # binary no longer agrees with fails here, naming the file, the line and what
+  # the compiler answers. `fetch-depth: 0` is what makes the README's "checked
+  # against <commit>" line verifiable -- the check proves that commit is in this
+  # branch's history, and a shallow clone cannot.
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Build
+        run: make -j2
+
+      - name: Documented facts
+        run: make test-docs
+
   negative:
     name: negative
     runs-on: ubuntu-latest
@@ -215,7 +246,7 @@ jobs:
   # disagree with. `!cancelled()` so a superseded run skips instead of failing.
   build-and-test:
     name: build + test
-    needs: [cases, tooling, negative, differential, gc-and-guard]
+    needs: [cases, tooling, docs, negative, differential, gc-and-guard]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Tandem
+GenericName=Tandem compiler
+Comment=Compile Tandem (.tdm) programs to native code
+Exec=tandem
+Icon=tandem
+Terminal=true
+Categories=Development;
+Keywords=tandem;compiler;language;tdm;
