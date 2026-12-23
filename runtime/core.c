@@ -3461,6 +3461,11 @@ static const MethodName path_methods[] = {
     {"sep", M_PATH_SEP}, {"delimiter", M_PATH_DELIMITER}, {NULL, 0},
 };
 
+static const MethodName dyn_methods[] = {
+    {"open", M_DYN_OPEN}, {"sym", M_DYN_SYM}, {"value", M_DYN_VALUE},
+    {"libs", M_DYN_LIBS}, {NULL, 0},
+};
+
 static const MethodName url_methods[] = {
     {"parse", M_URL_PARSE}, {"format", M_URL_FORMAT},
     {"encode", M_URL_ENCODE}, {"decode", M_URL_DECODE},
@@ -3530,6 +3535,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_H2) return lookup(h2_methods, name);
     if (recv == HOST_FS) return lookup(fs_methods, name);
     if (recv == HOST_PATH) return lookup(path_methods, name);
+    if (recv == HOST_DYN) return lookup(dyn_methods, name);
     if (recv == HOST_URL) return lookup(url_methods, name);
     if (recv == HOST_OS) return lookup(os_methods, name);
     if (recv == HOST_PROCESS) return lookup(process_methods, name);
@@ -3662,6 +3668,16 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     }
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
+        // A loaded library answers the four things a program asks about it. The
+        // handle is otherwise opaque: there is no unload to expose.
+        if (o->tag == T_LIB) {
+            DynLib *lib = (DynLib *)o;
+            if (strcmp(name, "name") == 0) return lib->name;
+            if (strcmp(name, "path") == 0) return lib->path;
+            if (strcmp(name, "version") == 0) return lib->version;
+            if (strcmp(name, "exports") == 0) return lib->exports;
+            if (strcmp(name, "abi") == 0) return from_double((double)lib->abi);
+        }
         // The same answer the typed path gives: the number of code points, not
         // of bytes. A member read on a dynamic value used to report the byte
         // count, so "héllo".length was 5 when the compiler knew the type and 6

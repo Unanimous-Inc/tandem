@@ -1051,6 +1051,8 @@ struct ExportSpec {
 struct ExportEntry {
     char *name;
     Sym *sym;
+    int line; // where the export names it, for a shared build's diagnostics
+    int col;
 };
 
 VEC_DECL(ExportEntryVec, ExportEntry);
@@ -1159,8 +1161,38 @@ typedef struct {
     bool hasDynamicNew;
 } Analyzed;
 
+// ---- shared library surfaces --------------------------------------------
+
+// One loadable symbol a `tandem build --shared` exports: its name, whether it
+// is a function or a constant, the function when it is one, and the signature
+// text a caller states when it loads it.
+typedef struct DynExport DynExport;
+typedef struct DynSurface DynSurface;
+
+// The entry module's export list, validated: every exported function fully
+// annotated, no coroutine and no class. Refuses at compile time what cannot
+// cross safely.
+DynSurface *dyn_surface(Analyzed *a);
+// The text the library carries: magic, ABI, runtime version, and one line per
+// export. This is what a loader reads out of the file before it loads it.
+void dyn_surface_manifest(DynSurface *s, Buf *out);
+int dyn_surface_len(DynSurface *s);
+DynExport *dyn_surface_at(DynSurface *s, int i);
+const char *dyn_export_name(DynExport *e);
+const char *dyn_export_sig(DynExport *e);
+FnNode *dyn_export_fn(DynExport *e);
+Sym *dyn_export_sym(DynExport *e);
+bool dyn_export_is_fn(DynExport *e);
+// The manifest a compiled library carries, read from the file; NULL when the
+// file is not a Tandem library. `tandem exports` prints it.
+char *dyn_manifest_in_file(const char *path);
+int exports_command(const char *path);
+
 void analyze(Program *prog, Analyzed *out);
 void generate_ir(Analyzed *a, Buf *out);
+// The same code generation for `tandem build --shared`: every internal symbol
+// hidden, the export wrappers and the manifest visible.
+void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out);
 // Splits the program into up to `max_parts` modules that can be compiled in
 // parallel and linked together. `outs` must have room for `max_parts` Bufs,
 // each initialised. Returns how many were written. Emits the program once, so

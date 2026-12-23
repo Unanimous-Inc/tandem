@@ -1,0 +1,31 @@
+// A Tandem library built as a plugin: `tandem build --shared greet.tdm -o
+// plugins/greet.so`. Everything this module exports becomes part of the
+// library's surface, and nothing else does.
+//
+// The boundary is narrow on purpose: numbers, booleans and strings cross by
+// value, strings are copied by the collector like any other string, and an
+// exported function has to state its whole signature so a loader can refuse a
+// library whose `greet` is not the `greet` it expected.
+
+let served = 0;
+
+export fn greet(name: string): string {
+  served = served + 1;
+  return "hello, " + name + " (call " + String(served) + ")";
+}
+
+// An export whose signature the loader checks character for character: a
+// program that expects `(string) => string` and finds `(string, string) =>
+// string` is told so instead of calling through the wrong shape.
+export fn salute(greeting: string, name: string): string {
+  return greeting + ", " + name + "!";
+}
+
+// A constant crosses as a value read once from the library's own module slot.
+export const LIMIT: number = 3;
+
+// A function that fails the way a plugin fails: with an exception the host's
+// `catch` can see, because both sides are one process with one exception state.
+export fn refuse(why: string): string {
+  throw new Error("greet refused: " + why);
+}

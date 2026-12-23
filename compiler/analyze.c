@@ -348,7 +348,7 @@ static void declare_builtins(Resolver *R, Scope *root) {
                                              "memory", "log", "unicode", "sqlite", "tui",
                                              "net", "http", "ws", "h2", "fs",
                                              "os", "path", "url", "process", "dns",
-                                             "Object", "Array", "env", "argv",
+                                             "Object", "Array", "env", "argv", "dyn",
                                              "Map", "Set", "URLSearchParams", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
         Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
@@ -655,7 +655,7 @@ static void collect_ns_exports(Resolver *R, Module *m, ExportEntryVec *out,
         // object holds values, so the namespace does not carry it.
         if (s && s->kind == SYM_ALIAS) continue;
         if (s) {
-            ExportEntry entry = {spec->name, s};
+            ExportEntry entry = {spec->name, s, spec->line, spec->col};
             vec_push(*out, entry);
         }
     }

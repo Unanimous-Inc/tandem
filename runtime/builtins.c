@@ -6073,6 +6073,16 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_PATH_SEP: return tandem_str_new("/", 1);
         case M_PATH_DELIMITER: return tandem_str_new(":", 1);
 
+        // dyn: a library loaded at run time.
+        // the host dispatch carries no span, so the site is the one generated
+        // code recorded for the call in flight -- which is where the DynError
+        // should point.
+        case M_DYN_OPEN: return tandem_dyn_open(a0, tandem_here_line, tandem_here_col);
+        case M_DYN_SYM: return tandem_dyn_sym(a0, a1, a2, tandem_here_line, tandem_here_col);
+        case M_DYN_VALUE:
+            return tandem_dyn_value(a0, a1, a2, tandem_here_line, tandem_here_col);
+        case M_DYN_LIBS: return tandem_dyn_libs();
+
         // url
         case M_URL_PARSE: {
             Str *sp = str_arg(a0);

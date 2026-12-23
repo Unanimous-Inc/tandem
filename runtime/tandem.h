@@ -54,7 +54,7 @@ typedef uint64_t Value;
 // numbers below are asserted against these macros and walked for duplicates by
 // tests/hostids.c.
 //
-// Taken: 16-30, 32-36, 39-43, 45, 47-49. Free: 19 (was Date, retired when
+// Taken: 16-30, 32-36, 39-43, 45-50. Free: 19 (was Date, retired when
 // Date became a class), 31, 37, 38, 44, 46, 50-63. A new object takes a number from
 // the free list and adds its row here in the same commit.
 #define TANDEM_HOST_TAG_LIST(X) \
@@ -88,7 +88,8 @@ typedef uint64_t Value;
     X(HOST_STREAM, 48) \
     X(HOST_TUI, 49) \
     X(HOST_TAR, 50) \
-    X(HOST_ZIP, 51)
+    X(HOST_ZIP, 51) \
+    X(HOST_DYN, 52)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -124,6 +125,7 @@ typedef uint64_t Value;
 #define HOST_TUI      (TAG_IMM | 49ULL)
 #define HOST_TAR      (TAG_IMM | 50ULL)
 #define HOST_ZIP      (TAG_IMM | 51ULL)
+#define HOST_DYN      (TAG_IMM | 52ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -192,6 +194,7 @@ enum {
     T_MAP = 17, // the storage behind a Map or Set instance
     T_PARTIAL = 18, // a function bound to leading arguments: `f.bind(receiver, a)`
     T_FOREIGN = 19, // a C address: a `cstring` or a `ptr` (runtime/ffi.c)
+    T_LIB = 20, // a dynamically loaded library: `dyn.open`'s handle
 };
 
 typedef struct {
@@ -486,6 +489,36 @@ void tandem_manual_write(Value buf, double offset, double byte, int line, int co
 Value tandem_manual_read_string(Value buf, double offset, double len, int line, int col);
 void tandem_manual_write_string(Value buf, double offset, Value text, int line, int col);
 bool is_manual(Value v);
+
+// ---- dynamically loaded libraries ---------------------------------------
+//
+// A handle is a heap object so the collector traces the strings it carries;
+// the dlopen handle and the parsed manifest are plain pointers beside them.
+// The handle is immortal for the life of the process: see runtime/dyn.c for why
+// unloading cannot be made safe when the library may have installed a callback
+// the host still holds, or returned a closure whose code lives in its image.
+typedef struct {
+    Obj h;         // 0
+    Value path;    // string, the file that was loaded
+    Value name;    // string, the library's name from its manifest
+    Value version; // string, the tandem version it was built against
+    Value exports; // array of strings, each "<name>\t<signature>"
+    void *handle;  // dlopen handle
+    int32_t abi;   // the ABI number the manifest declared
+    int32_t pad;
+} DynLib;
+
+// A library failure: an Error subclass carrying a `code` from the closed set
+// the loader documents. Declared beside the loader because every path in it
+// reports this way.
+void tandem_dyn_error(const char *code, const char *message);
+Value tandem_dyn_open(Value spec, int line, int col);
+Value tandem_dyn_sym(Value lib, Value name, Value expect, int line, int col);
+Value tandem_dyn_value(Value lib, Value name, Value expect, int line, int col);
+Value tandem_dyn_libs(void);
+// The manifest a compiled library carries, read out of the file without
+// running any of its code. malloc'd and NUL-terminated, or NULL.
+char *tandem_dyn_manifest_in_file(const char *path);
 
 // Offsets the compiler relies on, in runtime/layout.h so that the literal
 // encoding in compiler/irgen.c reads the same numbers.

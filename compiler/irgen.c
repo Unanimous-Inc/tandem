@@ -267,6 +267,11 @@ typedef struct {
     int capGdefs;
     bool hasExceptions; // the program can raise: emit a check after each call
     FnEmitter *entry;   // the tandem_entry emitter, for late root registration
+    // A shared build: every emitted symbol is hidden so that two libraries in
+    // one process cannot interpose on each other's `t_fn_7`, and the surface
+    // below is what is visible instead.
+    bool shared;
+    DynSurface *surface;
 } IRGen;
 
 // ---- small helpers -------------------------------------------------------
@@ -7261,6 +7266,86 @@ static void emit_ns_function(IRGen *g, Module *m) {
     ret(f, cached);
 }
 
+// One wrapper per export, under the stable name the loader looks up. The body
+// is the call the library would make itself: same argument slots, same boxed
+// convention, so a wrapper adds one call and changes no answer. `self` is the
+// caller's (the loader passes undefined): an exported function is a
+// declaration, and a declaration's body never reads its own receiver.
+static void emit_export_wrapper(IRGen *g, DynExport *e) {
+    FnNode *target = dyn_export_fn(e);
+    if (!target) return;
+    if (!target->info->emitted) {
+        target->info->emitted = true;
+        emit_function(g, target, str_fmt("t_fn_%d", target->info->id));
+    }
+    FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
+    memset(fn, 0, sizeof *fn);
+    fn->name = str_fmt("tdm_export_%s", dyn_export_name(e));
+    fn->line = target->line;
+    fn->col = target->col;
+    fn->mod = target->mod;
+    FnInfo *info = (FnInfo *)arena_alloc(sizeof(FnInfo));
+    memset(info, 0, sizeof *info);
+    info->retTy = T_unknown;
+    fn->info = info;
+
+    FnEmitter *f = (FnEmitter *)arena_alloc(sizeof(FnEmitter));
+    memset(f, 0, sizeof *f);
+    buf_init(&f->lines);
+    buf_init(&f->allocas);
+    f->fn = fn;
+    f->name = fn->name;
+    f->current = arena_strdup("entry");
+    f->entryBlock = arena_strdup("entry");
+    if (g->nfns == g->capFns) {
+        g->capFns = g->capFns ? g->capFns * 2 : 32;
+        g->fns = (FnEmitter **)realloc(g->fns, (size_t)g->capFns * sizeof(FnEmitter *));
+    }
+    g->fns[g->nfns++] = f;
+
+    // A constant's wrapper ignores its arguments and answers the value the
+    // library's module slot holds; a function's forwards all six.
+    if (dyn_export_is_fn(e)) {
+        char *r = tmp(f);
+        emit(f, "%s = call i64 @t_fn_%d(i64 %%self, i32 %%argc, i64 %%a0, i64 %%a1, "
+                "i64 %%a2, i64 %%a3, i64 %%a4, i64 %%a5)",
+             r, target->info->id);
+        ret(f, r);
+    } else {
+        declare_storage(g, f, dyn_export_sym(e));
+        Val v = read_sym(g, f, dyn_export_sym(e));
+        ret(f, box(f, v));
+    }
+}
+
+// What a shared build makes visible: the manifest, the loader's entry point,
+// and the wrappers. Everything else the module emits is hidden.
+static void emit_shared_surface(IRGen *g, Buf *out) {
+    Buf man;
+    buf_init(&man);
+    dyn_surface_manifest(g->surface, &man);
+    buf_printf(out, "@tdm_manifest = global [%zu x i8] c\"", man.len + 1);
+    escape_bytes(out, man.data ? man.data : "", man.len);
+    buf_str(out, "\\00\"\n\n");
+    free(man.data);
+
+    // The module's own initialiser, run once, on the first load. The flag is
+    // what makes a second `dyn.open` of the same library a no-op rather than a
+    // second round of top-level statements.
+    buf_str(out, "@tdm_loaded = hidden global i64 0\n\n");
+    buf_str(out, "define i64 @tdm_lib_load() {\nentry:\n");
+    buf_str(out, "  %was = load i64, ptr @tdm_loaded, align 8\n");
+    buf_str(out, "  %seen = icmp ne i64 %was, 0\n");
+    buf_str(out, "  br i1 %seen, label %done, label %run\n");
+    buf_str(out, "run:\n");
+    buf_str(out, "  store i64 1, ptr @tdm_loaded, align 8\n");
+    buf_printf(out, "  %%e = call i64 @tandem_entry(i64 %s, i32 0, i64 %s, i64 %s, "
+                    "i64 %s, i64 %s, i64 %s, i64 %s)\n",
+               u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF),
+               u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF));
+    buf_str(out, "  br label %done\ndone:\n  ret i64 0\n}\n\n");
+}
+
 static const char *signature(FnNode *fn) {
     if (fn->info->isMem) return "i64 %self, i32 %argc, ptr %argv";
     return "i64 %self, i32 %argc, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5";
@@ -7292,6 +7377,13 @@ static void build_module(IRGen *g, Analyzed *a) {
     }
 
     for (int i = 0; i < prog->modules.len; i++) emit_ns_function(g, prog->modules.data[i]);
+
+    // A shared build's visible surface, made last: every function it forwards
+    // to is already emitted by now.
+    if (g->shared) {
+        for (int i = 0; i < dyn_surface_len(g->surface); i++)
+            emit_export_wrapper(g, dyn_surface_at(g->surface, i));
+    }
 
     // Tables used by `import(expr)` when the path is only known at run time.
     {
@@ -7545,6 +7637,12 @@ static void build_module(IRGen *g, Analyzed *a) {
     }
 }
 
+// `hidden ` for a shared build, nothing for a program. A library's internal
+// symbols must not be interposable: two plugins in one process both define
+// `t_fn_7` and `cell_62`, and with default visibility the second one's
+// references would bind to the first one's storage.
+static const char *visibility(IRGen *g) { return g->shared ? "hidden " : ""; }
+
 // Writes one partition of the module: partition 0 defines every global and the
 // others declare them, and each partition defines only its own functions.
 //
@@ -7574,7 +7672,8 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
             // Defined by the runtime: every partition just declares it.
             buf_printf(out, "%s = %s %s\n", d->name, d->linkage, d->type);
         } else if (partition == 0) {
-            buf_printf(out, "%s = %s %s %s\n", d->name, d->linkage, d->type, d->body);
+            buf_printf(out, "%s = %s%s %s %s\n", d->name, visibility(g), d->linkage,
+                       d->type, d->body);
         } else {
             buf_printf(out, "%s = external %s %s\n", d->name, d->linkage, d->type);
         }
@@ -7608,7 +7707,7 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         if (g->fns[i] == g->entry) entry_part = assign[i];
     }
     if (partition == entry_part) {
-        buf_str(out, "define i64 @tandem_str_lits(i64 %self) {\nentry:\n");
+        buf_printf(out, "define %si64 @tandem_str_lits(i64 %%self) {\nentry:\n", visibility(g));
         for (int i = 0; i < g->nstrings; i++) {
             StrConst *s = &g->strings[i];
             if (!s->wide) continue;
@@ -7624,14 +7723,14 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
     for (int i = 0; i < g->nfns; i++) {
         if (assign[i] != partition) continue;
         FnEmitter *f = g->fns[i];
-        buf_printf(out, "define i64 @%s(%s) {\n", f->name, signature(f->fn));
+        buf_printf(out, "define %si64 @%s(%s) {\n", visibility(g), f->name, signature(f->fn));
         buf_str(out, "entry:\n");
         buf_add(out, f->allocas.data ? f->allocas.data : "", f->allocas.len);
         buf_add(out, f->lines.data ? f->lines.data : "", f->lines.len);
         if (!f->terminated) buf_printf(out, "  ret i64 %s\n", u64s(V_UNDEF));
         buf_str(out, "}\n\n");
     }
-
+    if (g->shared && partition == 0) emit_shared_surface(g, out);
 }
 
 static int compare_by_size_desc(const void *pa, const void *pb) {
@@ -7693,6 +7792,21 @@ static void check_all_functions_emitted(IRGen *g) {
 void generate_ir(Analyzed *a, Buf *out) {
     IRGen g;
     memset(&g, 0, sizeof g);
+    build_module(&g, a);
+    check_all_functions_emitted(&g);
+    int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));
+    write_module(&g, out, assign, 0);
+    free(assign);
+}
+
+// The whole library surface in one module. A library is small (it is an entry
+// module and whatever it imports) and its symbols are hidden, so splitting it
+// would buy nothing and cost a merge of the manifest and the entry point.
+void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out) {
+    IRGen g;
+    memset(&g, 0, sizeof g);
+    g.shared = true;
+    g.surface = d;
     build_module(&g, a);
     check_all_functions_emitted(&g);
     int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));

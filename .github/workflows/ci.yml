@@ -143,6 +143,37 @@ jobs:
       - name: Documented facts
         run: make test-docs
 
+  plugins:
+    name: plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Dynamic library tests
+        run: make test-plugins
+
   negative:
     name: negative
     runs-on: ubuntu-latest
@@ -246,7 +277,7 @@ jobs:
   # disagree with. `!cancelled()` so a superseded run skips instead of failing.
   build-and-test:
     name: build + test
-    needs: [cases, tooling, docs, negative, differential, gc-and-guard]
+    needs: [cases, tooling, docs, plugins, negative, differential, gc-and-guard]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

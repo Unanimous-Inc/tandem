@@ -1,0 +1,37 @@
+// `dyn` refuses a library it cannot load as a typed, catchable error instead of
+// aborting: a missing file, a file that is not a Tandem library, and a name
+// that is not a function of the namespace.
+//
+// The cases that need a compiled plugin live in tests/plugins.sh, because a
+// case file is one program and cannot build a shared object first.
+
+fn code_of(f: () => void): string {
+  try {
+    f();
+  } catch (e) {
+    return String(e.code);
+  }
+  return "none";
+}
+
+// Nothing at this path.
+assert(code_of(() => { dyn.open("/nonexistent/tandem-test/nope.so"); }) === "ENOPATH");
+
+// A file that exists and is not a Tandem library: no manifest to read.
+assert(code_of(() => { dyn.open("/etc/hostname"); }) === "ENOMANIFEST");
+
+// The error is an Error, and its name and message read the way an error's do.
+let caught: any = null;
+try {
+  dyn.open("/nonexistent/tandem-test/nope.so");
+} catch (e) {
+  caught = e;
+}
+assert(caught !== null);
+assert(caught instanceof Error);
+assert(caught.name === "DynError");
+assert(caught.code === "ENOPATH");
+assert(caught.message.includes("no library named"));
+
+// Nothing is loaded by any of the failures.
+assert(dyn.libs().length === 0);
