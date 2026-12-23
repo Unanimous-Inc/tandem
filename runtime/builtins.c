@@ -5482,6 +5482,15 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_SQLITE_ERRMSG:
         case M_SQLITE_AVAILABLE:
         case M_SQLITE_VERSION:
+        case M_SQLITE_OPEN_WITH:
+        case M_SQLITE_COLUMN_BLOB:
+        case M_SQLITE_COLUMN_COUNT:
+        case M_SQLITE_COLUMN_NAME:
+        case M_SQLITE_ERROR_CODE:
+        case M_SQLITE_ERROR_NAME:
+        case M_SQLITE_BIND_COUNT:
+        case M_SQLITE_COLUMN_DECLTYPE:
+        case M_SQLITE_RESET:
             return tandem_sqlite_method(id, argc, a0, a1, a2);
         // log
         case M_LOG_DEBUG: return log_emit(LOG_DEBUG, a0, a1);

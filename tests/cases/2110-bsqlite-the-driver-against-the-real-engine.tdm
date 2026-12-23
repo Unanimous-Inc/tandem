@@ -1,0 +1,245 @@
+//! timeout: 120
+//! stdout: ^bsqlite ok$
+// The SQLite driver against the real engine: a file and a private database, a
+// quote and a NULL and an empty blob and a megabyte of bytes through the
+// parameter list, typed reads that refuse the wrong column, a transaction that
+// leaves nothing behind, the engine's own result codes, and a read-only open
+// that cannot write.
+//
+// Nothing here is mocked. Every door below reaches libsqlite3, so a change that
+// breaks parameter binding or a storage class breaks this case.
+
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+// ---- a private database, every value kind -------------------------------
+
+const db = sql.open(":memory:");
+assert(db.driver() === "bsqlite");
+assert(db.isClosed() === false);
+assert(sql.available());
+assert(sql.version().length > 0);
+
+db.exec("create table t(id integer primary key, n integer, f real, s text, b blob)", []);
+assert(db.changes() === 0);
+
+const ins = db.prepare("insert into t(n, f, s, b) values(?, ?, ?, ?)");
+// A quote in a value is a byte in a value. This is the whole reason the
+// interface takes an array and not a string of SQL.
+ins.bind([1, 1.5, "it's a quote; drop table t; --", []]);
+assert(ins.step() === false);
+ins.bind([null, -0.25, "", [0, 1, 254, 255]]);
+assert(ins.step() === false);
+
+let megabytes: number[] = [];
+for (let i = 0; i < 1024 * 1024; i++) megabytes.push(i % 256);
+ins.bind([2, 7.25, "megabyte", megabytes]);
+assert(ins.step() === false);
+ins.finalize();
+
+const read = db.prepare("select n, f, s, b from t order by id");
+assert(read.columns().length === 4);
+assert(read.columns()[0].name === "n");
+assert(read.columns()[0].type === "INTEGER");
+assert(read.columns()[3].type === "BLOB");
+
+let row = 0;
+while (read.step()) {
+  row += 1;
+  if (row === 1) {
+    assert(read.int(0) === 1);
+    assert(read.float(1) === 1.5);
+    assert(read.text(2) === "it's a quote; drop table t; --");
+    assert(read.blob(3).length === 0);
+    assert(read.isNull(3) === false);
+  }
+  if (row === 2) {
+    assert(read.isNull(0));
+    assert(read.isNull(1) === false);
+    assert(read.float(1) === -0.25);
+    assert(read.text(2) === "");
+    assert(read.blob(3).join(",") === "0,1,254,255");
+  }
+  if (row === 3) {
+    assert(read.int(0) === 2);
+    assert(read.text(2) === "megabyte");
+    const back = read.blob(3);
+    assert(back.length === 1024 * 1024);
+    assert(back[0] === 0 && back[255] === 255 && back[256] === 0);
+    assert(back[1024 * 1024 - 1] === 255);
+  }
+}
+assert(row === 3);
+read.finalize();
+
+// A typed read of the wrong storage class names the column and what it holds
+// instead of converting, and it is a SqlError like everything else.
+const mixed = db.prepare("select s, f from t where id = 1");
+assert(mixed.step());
+try {
+  mixed.int(0);
+  assert(false, "text read as an integer");
+} catch (err) {
+  assert(err is sql.SqlError);
+  if (err is sql.SqlError) {
+    assert(err.code === "SQLITE_MISMATCH");
+    assert(err.message === "column 's' holds text, not an integer");
+  }
+}
+try {
+  mixed.text(1);
+  assert(false, "a real read as text");
+} catch (err) {
+  assert(err is sql.SqlError);
+}
+// An integer reads as a float when the caller says it knows the widening.
+assert(mixed.float(1) === 1.5);
+mixed.finalize();
+
+// ---- rows by name, streamed and bounded ---------------------------------
+
+const byName = db.prepare("select id, s from t order by id");
+byName.step();
+const first = byName.rowObject();
+assert(first["id"] === 1);
+assert(first["s"] === "it's a quote; drop table t; --");
+byName.finalize();
+
+// `each` streams; `all(maxRows)` bounds. Both are built on `step`, so neither
+// materialises more than the caller asked for.
+let seen = 0;
+db.prepare("select id from t").each((r: sql.Row) => {
+  seen += 1;
+  assert(kind r[0] === "number");
+});
+assert(seen === 3);
+assert(db.query("select id from t order by id", []).length === 3);
+const capped = db.prepare("select id from t");
+assert(capped.all(2).length === 2);
+capped.finalize();
+
+// A statement reused after a reset answers the same rows again without a new
+// bind, which is what a caller looping over a fixed query expects.
+const again = db.prepare("select id from t order by id");
+again.bind([]);
+assert(again.step() === true);
+again.reset();
+assert(again.step() === true);
+again.finalize();
+
+// A parameter list of the wrong length is refused here, with both counts, and
+// never reaches the engine.
+try {
+  db.exec("insert into t(n) values(?)", [1, 2]);
+  assert(false, "two values for one placeholder");
+} catch (err) {
+  assert(err is sql.SqlError);
+  if (err is sql.SqlError) assert(err.code === "SQLITE_RANGE");
+}
+
+// ---- transactions -------------------------------------------------------
+
+const before = db.query("select count(*) from t", [])[0][0];
+db.transaction(() => {
+  db.exec("insert into t(n) values(99)", []);
+  assert(db.inTransaction());
+  const inside = db.query("select count(*) from t", [])[0][0];
+  assert(inside === before + 1);
+});
+assert(db.inTransaction() === false);
+assert(db.query("select count(*) from t", [])[0][0] === before + 1);
+
+// The one that matters: a body that throws leaves nothing behind.
+try {
+  db.transaction(() => {
+    db.exec("insert into t(n) values(100)", []);
+    throw new sql.SqlError("stop", "TEST", "bsqlite");
+  });
+  assert(false, "the body threw");
+} catch (err) {
+  assert(err is sql.SqlError);
+}
+assert(db.inTransaction() === false);
+assert(db.query("select count(*) from t", [])[0][0] === before + 1);
+assert(db.query("select count(*) from t where n = 100", [])[0][0] === 0);
+
+// A transaction inside a transaction is a savepoint: the inner one can be
+// rolled back alone and the outer one still commits.
+db.transaction(() => {
+  db.exec("insert into t(n) values(200)", []);
+  try {
+    db.transaction(() => {
+      db.exec("insert into t(n) values(201)", []);
+      throw new sql.SqlError("inner", "TEST", "bsqlite");
+    });
+  } catch (err) {
+    assert(err is sql.SqlError);
+  }
+});
+assert(db.query("select count(*) from t where n = 200", [])[0][0] === 1);
+assert(db.query("select count(*) from t where n = 201", [])[0][0] === 0);
+
+// ---- the engine's own codes ---------------------------------------------
+
+try {
+  db.exec("insert into t(id, n) values(1, 500)", []);
+  assert(false, "a duplicate primary key");
+} catch (err) {
+  assert(err is sql.SqlError);
+  if (err is sql.SqlError) {
+    // The extended symbol, not a message scraped for a word, and the statement
+    // that was refused travels with it.
+    assert(err.code === "SQLITE_CONSTRAINT_PRIMARYKEY");
+    assert(err.message.indexOf("UNIQUE constraint failed") >= 0);
+    assert(err.query === "insert into t(id, n) values(1, 500)");
+    assert(err.fatal === false);
+    assert(err.driver === "bsqlite");
+    assert(err.sqlState === "");
+  }
+}
+
+try {
+  db.prepare("select * from no_such_table");
+  assert(false, "a missing table");
+} catch (err) {
+  assert(err is sql.SqlError);
+  if (err is sql.SqlError) assert(err.code === "SQLITE_ERROR");
+}
+
+// ---- a file, and the flags that open it ---------------------------------
+
+const dir = "/tmp/tandem-bsqlite-" + String(process.pid);
+fs.mkdir(dir, { recursive: true });
+const file = dir + "/app.db";
+
+const writer = sql.open(file);
+writer.exec("create table k(v text)", []);
+writer.exec("insert into k values(?)", ["persisted"]);
+writer.close();
+assert(writer.isClosed());
+
+const reader = sql.open(file, { readOnly: true });
+assert(reader.query("select v from k", [])[0][0] === "persisted");
+try {
+  reader.exec("insert into k values(?)", ["nope"]);
+  assert(false, "a write to a read-only database");
+} catch (err) {
+  assert(err is sql.SqlError);
+  if (err is sql.SqlError) {
+    assert(err.code === "SQLITE_READONLY");
+    assert(err.fatal === false);
+  }
+}
+reader.close();
+
+// A closed connection refuses every door rather than reaching a freed handle.
+try {
+  db.query("select 1", []);
+  assert(false, "a query on a closed connection");
+} catch (err) {
+  assert(err is sql.SqlError);
+  if (err is sql.SqlError) assert(err.code === "SQLITE_MISUSE");
+}
+db.close();
+
+fs.rm(dir, { recursive: true, force: true });
+println("bsqlite ok");
