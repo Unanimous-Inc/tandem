@@ -253,13 +253,13 @@ group_version() {
     stray=0
     while IFS=: read -r at rest; do
         [ -n "$at" ] || continue
-        v=$(printf '%s' "$rest" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
+        v=$(printf '%s' "$rest" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
         [ -n "$v" ] || continue
         [ "$v" = "$actual_version" ] && continue
         stray=$((stray + 1))
         bad "$name: README.md:$at names $v, and VERSION says $actual_version" \
             "README.md:$at ($(sed -n "${at}p" "$readme" | sed 's/^[[:space:]]*//' | cut -c1-72)) -- this tree's version is $actual_version"
-    done < <(grep -nEo '[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$readme")
+    done < <(grep -nEo '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$readme")
     [ "$stray" -eq 0 ] && ok "$name: every version number in README.md is $actual_version"
 
     claimed_commit=$(printf '%s\n' "$status_text" | grep -oE '`[0-9a-f]{7,40}`' | tr -d '`' | head -1)
