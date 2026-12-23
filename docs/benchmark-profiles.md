@@ -14,22 +14,21 @@ not the code. Instructions retired did not move: the median equalled the
 minimum to the digit on every row at two reps and at ten, and that is the only
 metric the table reports.
 
-Four rows (`collection` 200k and 1M, `string-parts`, `map-set`) carry figures
-from the earlier whole-table pass at the same commit because the device dropped
-before the ten-rep pass reached them; those rows' C column was **clang 23**, not
-the box's `cc`, and they are marked `†` for that reason. Read every ratio on a
-row as a ratio against the same C source at `-O2` on the same box.
+Every row was taken with the box's own `cc` (clang 22.1.8) for the C twin; the
+first pass left four rows on a different C compiler and those four were
+re-measured in the same way. Read every ratio on a row as a ratio against the
+same C source at `-O2` on the same box.
 
 ## The table
 
 | row | tandem (M instr) | C -O2 (M instr) | ratio | recoverable (M) |
 |---|---|---|---|---|
-| string-parts † | 44.92 | 3.31 | 13.58x | 41.6 |
+| string-parts | 46.19 | 3.31 | 13.95x | 42.9 |
 | levenshtein-matrix 8x4000 | 27.02 | 5.49 | 4.93x | 21.5 |
 | levenshtein-rows 8x4000 | 16.83 | 5.99 | 2.81x | 10.8 |
-| collection 20k | 7.61 | 2.60 | 2.92x | 5.0 |
-| collection 50k | 18.03 | 6.31 | 2.86x | 11.7 |
-| collection 100k | 35.21 | 12.32 | 2.86x | 22.9 |
+| collection 20k | 7.78 | 2.60 | 2.99x | 5.2 |
+| collection 50k | 18.35 | 6.31 | 2.91x | 12.0 |
+| collection 100k | 35.79 | 12.32 | 2.90x | 23.5 |
 | levenshtein-matrix 32x300 | 14.74 | 5.20 | 2.83x | 9.5 |
 | levenshtein-matrix 128x20 | 11.77 | 5.28 | 2.23x | 6.5 |
 | levenshtein-matrix 512 | 8.89 | 4.27 | 2.08x | 4.6 |
@@ -39,13 +38,15 @@ row as a ratio against the same C source at `-O2` on the same box.
 | levenshtein-matrix 2048 | 118.93 | 63.33 | 1.88x | 55.6 |
 | levenshtein-rows 128x20 | 10.50 | 5.62 | 1.87x | 4.9 |
 | levenshtein-rows 2048 | 116.71 | 67.53 | 1.73x | 49.2 |
-| map-set † | 2096.75 (min 1828) | 1437.86 | 1.46x | 390–660 |
+| collection 200k | 70.91 | 24.57 | 2.89x | 46.3 |
+| collection 1M | 350.63 | 121.40 | 2.89x | 229.2 |
+| map-set | 1976.55 | 1437.86 | 1.38x | 538.7 |
 | nbody 200k | 147.79 | 117.79 | 1.26x | 30.0 |
 | nbody 1M | 735.79 | 588.19 | 1.25x | 147.6 |
 | bintree 14x2 | 20.40 | 26.24 | 0.78x | — |
 | bintree 16x4 | 157.56 | 209.19 | 0.75x | — |
 
-Geomean over the 18 rows taken with the box's own `cc`: **1.965x tandem/C**.
+Geomean over all **22 rows**: **2.195x tandem/C** (every row at the box's own `cc -O2`, ten reps, load 23.8-29.2 printed per row).
 
 ## Where the instructions go, per row
 
