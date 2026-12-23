@@ -206,7 +206,7 @@ static void glyf_emit(GlyfCtx *ctx, int gid, float a, float b, float c, float d,
             for (int k = idx; k <= endpt; k++) {
                 float x, y;
                 glyf_xform(a, b, c, d, dx, dy, xs[k], ys[k], &x, &y);
-                if (flags[k] & 1 || k == first) {
+                if (flags[k] & 1) {
                     seg_push(ctx->out, 1, x, y, 0, 0, 0, 0);
                     px = x;
                     py = y;

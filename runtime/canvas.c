@@ -1267,6 +1267,8 @@ static void text_to_path(Canvas *c, const char *text, float x, float y, float *o
                     cy = d2y;
                     break;
                 }
+                case 4:
+                    break;
                 default: {
                     ux = pen_x + sg->x1 * scale;
                     uy = baseline - sg->y1 * scale;
