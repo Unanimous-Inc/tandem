@@ -1,0 +1,41 @@
+//! exit: 0
+// The limits: a body over the cap is a 413, a head over the cap is a 431 and
+// the connection is closed rather than read past.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => "body:" + String(req.body.length), {
+  port: 0,
+  limits: { body: 64, head: 2048, headers: 4 },
+});
+const port = server.port;
+const running = server.start();
+
+fn statusOf(request: string): number {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, request);
+  let head = "";
+  while (head.indexOf("\r\n\r\n") < 0) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    head += chunk;
+  }
+  net.close(fd);
+  return Number(head.split(" ")[1]);
+}
+
+const big = "y".repeat(200);
+assert(statusOf("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 200\r\n\r\n" + big) === 413);
+
+let many = "GET / HTTP/1.1\r\nHost: x\r\n";
+for (let i = 0; i < 8; i++) many += "X-" + String(i) + ": v\r\n";
+many += "\r\n";
+assert(statusOf(many) === 431);
+
+const wide = "GET /" + "a".repeat(3000) + " HTTP/1.1\r\nHost: x\r\n\r\n";
+assert(statusOf(wide) === 431);
+
+// Under the cap, the body arrives whole.
+const fine = http.post("http://127.0.0.1:" + String(port) + "/", "z".repeat(60));
+assert(fine.status === 200 && fine.body === "body:60");
+
+server.stop();
