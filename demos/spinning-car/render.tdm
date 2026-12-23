@@ -95,20 +95,19 @@ export interface Livery {
 export const LIVERIES: Livery[] = [
   {
     name: "midnight",
-    body: pack(36, 66, 148),
-    bodyDark: pack(18, 26, 58),
-    accent: pack(238, 242, 250),
-    tyre: pack(38, 40, 46),
-    rim: pack(186, 194, 208),
-    halo: pack(58, 62, 74),
-    wing: pack(26, 40, 86),
-    helmet: pack(240, 176, 64),
-    metal: pack(122, 126, 138),
-    light: pack(255, 68, 68),
-    floorTop: pack(30, 40, 74),
-    floorBottom: pack(8, 10, 18),
-    shadow: pack(4, 5, 9)
-  },
+    body: pack(64, 116, 242),
+    bodyDark: pack(28, 40, 92),
+    accent: pack(246, 249, 255),
+    tyre: pack(52, 56, 66),
+    rim: pack(206, 214, 232),
+    halo: pack(84, 92, 112),
+    wing: pack(44, 72, 168),
+    helmet: pack(250, 190, 70),
+    metal: pack(150, 158, 176),
+    light: pack(255, 80, 80),
+    floorTop: pack(14, 20, 40),
+    floorBottom: pack(3, 4, 9),
+    shadow: pack(1, 1, 3) },
   {
     name: "rosso",
     body: pack(196, 40, 34),
@@ -123,8 +122,7 @@ export const LIVERIES: Livery[] = [
     light: pack(255, 96, 60),
     floorTop: pack(74, 30, 30),
     floorBottom: pack(16, 8, 8),
-    shadow: pack(8, 4, 4)
-  },
+    shadow: pack(8, 4, 4) },
   {
     name: "papaya",
     body: pack(238, 118, 30),
@@ -139,8 +137,7 @@ export const LIVERIES: Livery[] = [
     light: pack(255, 74, 74),
     floorTop: pack(60, 44, 30),
     floorBottom: pack(14, 10, 8),
-    shadow: pack(6, 5, 4)
-  }
+    shadow: pack(6, 5, 4) }
 ];
 
 // ---- palettes -------------------------------------------------------------
@@ -148,7 +145,7 @@ export const LIVERIES: Livery[] = [
 // in, the two cells out. The frame loop never does colour arithmetic, which is
 // also why a solid panel costs one escape sequence instead of one per cell.
 
-export const SHADES = 10;
+export const SHADES = 3;
 
 export class Palette {
   private name: string;
@@ -169,7 +166,7 @@ export class Palette {
         const lift = 0.42 + 0.78 * t;
         const hot = t > 0.82 ? (t - 0.82) / 0.18 : 0;
         this.fgLut.push(shade(mix(c, pack(255, 255, 255), hot * 0.45), lift));
-        this.bgLut.push(shade(c, 0.16 + 0.18 * t));
+        this.bgLut.push(shade(c, 0.30 + 0.22 * t));
       }
     }
     this.glyphs.push("·");
@@ -250,9 +247,9 @@ export class Grid<T> {
 // ---- the camera and the light --------------------------------------------
 
 const CAMERA = 6.4;
-const TILT_DEFAULT = 0.62;
-const TILT_MIN = 0.34;
-const TILT_MAX = 0.92;
+const TILT_DEFAULT = 0.52;
+const TILT_MIN = 0.18;
+const TILT_MAX = 0.95;
 // A key light over the left shoulder, a fill from the right, and a rim from
 // behind the camera: enough for a silhouette to read at 60 cells.
 const LX = 0.42;
@@ -300,6 +297,8 @@ export class Renderer {
   private tic: number[] = [];
   private tpart: number[] = [];
   private triCount: number = 0;
+  posArea: number = 0;
+  negArea: number = 0;
   tilt: number = TILT_DEFAULT;
   private scaleX: number = 0;
   private scaleY: number = 0;
@@ -351,6 +350,28 @@ export class Renderer {
     this.tilt = t;
   }
 
+  // The surface class that owns a cell of the last frame, or -1 for the floor.
+  partAt(x: number, y: number): number {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return -1;
+    const id = this.tri.data[y * this.width + x];
+    if (id < 0) return -1;
+    return this.tpart[id];
+  }
+
+  // What the last frame was made of: how many cells each surface class owns.
+  // A case uses it to assert the picture is a car and not a blank frame.
+  survey(): number[] {
+    const out: number[] = [];
+    for (let p = 0; p < PART_COUNT; p++) out.push(0);
+    const tri = this.tri.data;
+    const tpart = this.tpart;
+    for (let i = 0; i < tri.length; i++) {
+      const id = tri[i];
+      if (id >= 0) out[tpart[id]] = out[tpart[id]] + 1;
+    }
+    return out;
+  }
+
   // A new livery rebuilds the lookup tables and the stage, once per press of
   // `c` rather than once per frame.
   setPalette(p: Palette): void {
@@ -365,8 +386,8 @@ export class Renderer {
     const h = Math.max(8, Math.floor(height));
     this.width = w;
     this.height = h;
-    this.scaleX = w * 1.02;
-    this.scaleY = h * 1.42;
+    this.scaleX = w * 0.66;
+    this.scaleY = h * 1.75;
     this.depth = new Grid<number>(w, h, 0);
     this.tri = new Grid<number>(w, h, -1);
     this.cellLum = new Grid<number>(w, h, 0);
@@ -375,14 +396,13 @@ export class Renderer {
     this.paintFloor();
   }
 
-  // The stage: a gradient from the horizon down, a vignette at the sides, a
-  // ring where the turntable ends, and a shadow blended into the floor at three
-  // strengths so the contact shadow can be looked up rather than computed.
+  // The stage: a gradient down the frame, and the shadow blended into it at
+  // three strengths so the contact shadow can be looked up rather than computed.
   private paintFloor(): void {
     const w = this.width;
     const h = this.height;
     const livery = this.palette;
-    const horizon = Math.floor(h * 0.36);
+    const horizon = 0;
     const data = this.floorBg.data;
     for (let y = 0; y < h; y++) {
       // The floor is a plane, so its brightness falls with distance: the row
@@ -391,20 +411,15 @@ export class Renderer {
       if (y > horizon) {
         t = (y - horizon) / (h - horizon);
       }
+      if (t > 1) t = 1;
+      // One colour per row on purpose: a gradient by row is a gradient the
+      // terminal pays for once, while the car above it is what changes, and a
+      // per-cell background would put a colour escape in front of every cell
+      // of every frame.
+      const lift = 0.55 + 0.45 * (1 - t);
+      let c = mix(pack(2, 3, 7), pack(16, 22, 44), (1 - t) * (1 - t) * (1 - t));
+      c = shade(c, lift);
       for (let x = 0; x < w; x++) {
-        const dx = (x - w / 2) / (w / 2);
-        const vignette = 1 - 0.42 * dx * dx;
-        const row = 0.55 + 0.45 * (1 - t);
-        let c = mix(pack(2, 3, 6), pack(26, 34, 62), (1 - t) * (1 - t));
-        c = shade(c, row * vignette);
-        // the turntable ring: a static ellipse the car spins inside
-        const ry = (y - h * 0.66) / (h * 0.30);
-        const e = Math.sqrt(dx * dx * 1.15 + ry * ry);
-        if (e > 0.985 && e < 1.015) {
-          c = mix(c, pack(90, 120, 190), 0.55);
-        } else if (e >= 1.015 && e < 1.05) {
-          c = mix(c, pack(40, 60, 100), 0.3);
-        }
         data[y * w + x] = c;
       }
     }
@@ -532,6 +547,8 @@ export class Renderer {
     const cx = sx[c];
     const cy = sy[c];
     const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (area < 0) this.negArea = this.negArea + 1;
+    else this.posArea = this.posArea + 1;
     // Screen y grows downwards, so an outward-facing panel winds clockwise and
     // its signed area is negative.
     if (area >= -0.000001) {
@@ -676,24 +693,42 @@ export class Renderer {
     const w = this.width;
     const h = this.height;
     const tri = this.tri.data;
+    const depth = this.depth.data;
     const edge = this.edge.data;
-    for (let y = 0; y < h; y++) {
+    const tpart = this.tpart;
+    for (let y = 1; y < h - 1; y++) {
       const base = y * w;
-      for (let x = 0; x < w; x++) {
+      for (let x = 1; x < w - 1; x++) {
         const k = base + x;
         const id = tri[k];
         if (id < 0) {
           continue;
         }
+        // An edge is where the surface *breaks*: a different part, a depth
+        // step, or the floor. Two panels of the same part meet seamlessly
+        // unless one of them is in front of the other, which is what keeps
+        // the frame free of speckle at every quad seam.
+        const part = tpart[id];
+        const d = depth[k];
         let isEdge = false;
-        if (x === 0 || tri[k - 1] !== id) {
+        const l = tri[k - 1];
+        if (l < 0 || d - depth[k - 1] > 0.012) {
           isEdge = true;
-        } else if (x === w - 1 || tri[k + 1] !== id) {
-          isEdge = true;
-        } else if (y === 0 || tri[k - w] !== id) {
-          isEdge = true;
-        } else if (y === h - 1 || tri[k + w] !== id) {
-          isEdge = true;
+        } else {
+          const r = tri[k + 1];
+          if (r < 0 || d - depth[k + 1] > 0.012) {
+            isEdge = true;
+          } else {
+            const u = tri[k - w];
+            if (u < 0 || d - depth[k - w] > 0.012) {
+              isEdge = true;
+            } else {
+              const dn = tri[k + w];
+              if (dn < 0 || d - depth[k + w] > 0.012) {
+                isEdge = true;
+              }
+            }
+          }
         }
         if (isEdge) {
           edge[k] = 1;
@@ -783,7 +818,7 @@ export class Renderer {
         let bg = palette.bg(part, level);
         // Ten colour steps, five glyph steps: the glyph carries the fine
         // difference between two neighbours the palette quantised together.
-        let glevel = Math.floor(l * 5);
+        let glevel = 2 + Math.floor(l * 2.6);
         if (glevel > 4) glevel = 4;
         let glyph = palette.glyph(glevel);
         if (edge[k] !== 0) {

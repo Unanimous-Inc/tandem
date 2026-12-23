@@ -113,13 +113,7 @@ class ScreenSurface implements Surface {
 
 // The same frame the loop draws, through the same diffing writer, with no
 // terminal: what a benchmark report is, and what the case suite hashes.
-fn measure(
-  renderer: Renderer,
-  hud: Hud,
-  cols: number,
-  rows: number,
-  frames: number
-): void {
+fn measure(renderer: Renderer, hud: Hud, cols: number, rows: number, frames: number): void {
   const screen = new Screen(cols, rows, ColorMode.True);
   const surface = new ScreenSurface(screen.buf);
   const ms: number[] = [];
@@ -128,41 +122,35 @@ fn measure(
     const started = nowMs();
     screen.buf.clear();
     renderer.draw(surface, f);
-    const state: HudState = {
-      speed: speedAt(f),
-      gear: gearAt(f),
-      fps: 0,
-      ms: 0,
-      bytes: screen.lastBytes,
-      paused: false
-    };
+    const state: HudState = { speed: speedAt(f), gear: gearAt(f), fps: 0, ms: 0, bytes: screen.lastBytes, paused: false };
     hud.draw(surface, state, cols, rows);
     bytes = bytes + screen.render().length;
     ms.push(nowMs() - started);
   }
+  let sum = 0;
+  let worst = 0;
+  for (const one of ms) {
+    sum = sum + one;
+    if (one > worst) worst = one;
+  }
   ms.sort((a: number, b: number): number => a - b);
   const median = ms[Math.floor(ms.length / 2)];
-  const worst = ms[ms.length - 1];
-  const total = ms[0];
-  for (const one of ms) {
-    // all of them, so the mean is the mean and not the median twice
-    if (one < total) continue;
-  }
-  let sum = 0;
-  for (const one of ms) sum = sum + one;
   const mean = sum / ms.length;
   println(
-    JSON.stringify({
-      demo: "spinning-car",
-      cols: cols,
-      rows: rows,
-      frames: frames,
-      meanMs: mean,
-      medianMs: median,
-      worstMs: worst,
-      fps: 1000 / mean,
-      bytesPerFrame: bytes / frames
-    })
+    JSON.stringify(
+      {
+        demo: "spinning-car",
+        cols: cols,
+        rows: rows,
+        frames: frames,
+        meanMs: mean,
+        medianMs: median,
+        worstMs: worst,
+        fps: 1000 / mean,
+        bytesPerFrame: bytes / frames,
+        lastCells: screen.lastCells,
+        lastBytes: screen.lastBytes }
+    )
   );
 }
 
@@ -210,8 +198,7 @@ class Director {
       fps: this.fps,
       ms: this.ms,
       bytes: bytes,
-      paused: this.paused
-    };
+      paused: this.paused };
     this.hud.draw(surface, state, cols, rows);
     const spent = nowMs() - started;
     // A rolling average, not the last frame: one scheduler hiccup should not
@@ -255,6 +242,21 @@ async fn main() {
 
   const mesh: Mesh = await buildScene(RED_BULL, SPONSORS);
   let palette = new Palette(LIVERIES[0]);
+  if (argv.includes("--dump")) {
+    const dcols = clamp(cols, 20, 400);
+    const drows = clamp(rows, 8, 200);
+    const screen = new Screen(dcols, drows, ColorMode.True);
+    const renderer = new Renderer(mesh, palette, dcols, drows);
+    const hud = new Hud(RED_BULL, palette);
+    const surface = new ScreenSurface(screen.buf);
+    screen.buf.clear();
+    renderer.draw(surface, 0);
+    const state: HudState = { speed: speedAt(0), gear: gearAt(0), fps: 60, ms: 16.7, bytes: 0, paused: false };
+    hud.draw(surface, state, dcols, drows);
+    println(screen.text());
+    println(`points=${mesh.pointCount} quads=${mesh.quadCount}`);
+    return;
+  }
   if (bench) {
     const cols2 = clamp(cols, 20, 400);
     const rows2 = clamp(rows, 8, 200);

@@ -13,20 +13,7 @@ export const TAU = 6.283185307179586;
 
 // Surface classes. `render.tdm` maps each one to a colour, light and dark.
 export enum Part {
-  Floor = 0,
-  Shadow = 1,
-  ShadowMid = 2,
-  ShadowSoft = 3,
-  Body = 4,
-  BodyDark = 5,
-  Accent = 6,
-  Tyre = 7,
-  Rim = 8,
-  Halo = 9,
-  Wing = 10,
-  Helmet = 11,
-  Metal = 12,
-  Light = 13
+  Floor = 0, Shadow = 1, ShadowMid = 2, ShadowSoft = 3, Body = 4, BodyDark = 5, Accent = 6, Tyre = 7, Rim = 8, Halo = 9, Wing = 10, Helmet = 11, Metal = 12, Light = 13
 }
 
 export const PART_COUNT = 14;
@@ -127,10 +114,18 @@ export class Mesh {
   // A quad from four fresh corners, wound counter-clockwise seen from outside:
   // the winding is what tells the renderer which side of a panel faces out.
   face(
-    ax: number, ay: number, az: number,
-    bx: number, by: number, bz: number,
-    cx: number, cy: number, cz: number,
-    dx: number, dy: number, dz: number,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    dx: number,
+    dy: number,
+    dz: number,
     part: Part
   ): void {
     const a = this.point(ax, ay, az);
@@ -143,19 +138,108 @@ export class Mesh {
   // A box whose front and back may differ in width and height. Six panels, each
   // with its own four corners.
   taper(
-    cx: number, cy: number, cz: number,
-    wf: number, wb: number,
-    hf: number, hb: number,
-    len: number, part: Part
+    cx: number,
+    cy: number,
+    cz: number,
+    wf: number,
+    wb: number,
+    hf: number,
+    hb: number,
+    len: number,
+    part: Part
   ): void {
     const zf = cz + len;
     const zb = cz - len;
-    this.face(cx - wf, cy - hf, zf, cx + wf, cy - hf, zf, cx + wf, cy + hf, zf, cx - wf, cy + hf, zf, part);
-    this.face(cx + wb, cy - hb, zb, cx - wb, cy - hb, zb, cx - wb, cy + hb, zb, cx + wb, cy + hb, zb, part);
-    this.face(cx + wf, cy - hf, zf, cx + wb, cy - hb, zb, cx + wb, cy + hb, zb, cx + wf, cy + hf, zf, part);
-    this.face(cx - wb, cy - hb, zb, cx - wf, cy - hf, zf, cx - wf, cy + hf, zf, cx - wb, cy + hb, zb, part);
-    this.face(cx - wf, cy + hf, zf, cx + wf, cy + hf, zf, cx + wb, cy + hb, zb, cx - wb, cy + hb, zb, part);
-    this.face(cx - wb, cy - hb, zb, cx + wb, cy - hb, zb, cx + wf, cy - hf, zf, cx - wf, cy - hf, zf, part);
+    this.face(
+      cx - wf,
+      cy - hf,
+      zf,
+      cx + wf,
+      cy - hf,
+      zf,
+      cx + wf,
+      cy + hf,
+      zf,
+      cx - wf,
+      cy + hf,
+      zf,
+      part
+    );
+    this.face(
+      cx + wb,
+      cy - hb,
+      zb,
+      cx - wb,
+      cy - hb,
+      zb,
+      cx - wb,
+      cy + hb,
+      zb,
+      cx + wb,
+      cy + hb,
+      zb,
+      part
+    );
+    this.face(
+      cx + wf,
+      cy - hf,
+      zf,
+      cx + wb,
+      cy - hb,
+      zb,
+      cx + wb,
+      cy + hb,
+      zb,
+      cx + wf,
+      cy + hf,
+      zf,
+      part
+    );
+    this.face(
+      cx - wb,
+      cy - hb,
+      zb,
+      cx - wf,
+      cy - hf,
+      zf,
+      cx - wf,
+      cy + hf,
+      zf,
+      cx - wb,
+      cy + hb,
+      zb,
+      part
+    );
+    this.face(
+      cx - wf,
+      cy + hf,
+      zf,
+      cx + wf,
+      cy + hf,
+      zf,
+      cx + wb,
+      cy + hb,
+      zb,
+      cx - wb,
+      cy + hb,
+      zb,
+      part
+    );
+    this.face(
+      cx - wb,
+      cy - hb,
+      zb,
+      cx + wb,
+      cy - hb,
+      zb,
+      cx + wf,
+      cy - hf,
+      zf,
+      cx - wf,
+      cy - hf,
+      zf,
+      part
+    );
   }
 
   box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, part: Part): void {
@@ -394,11 +478,7 @@ export class ContactShadow extends SceneObject {
   }
 
   build(mesh: Mesh): void {
-    const radii = [
-      [1.05, 2.55, 4],
-      [1.12, 2.72, 3],
-      [1.20, 2.90, 2]
-    ];
+    const radii = [[1.05, 2.55, 4], [1.12, 2.72, 3], [1.20, 2.90, 2]];
     for (const ring of radii) {
       // An ellipse: a fan of quads, raised a hair each time so the smaller
       // ellipse wins the depth test over the bigger one.
@@ -410,7 +490,13 @@ export class ContactShadow extends SceneObject {
       for (let i = 1; i <= N; i++) {
         const a = (i / N) * TAU;
         const p = mesh.point(ring[0] * Math.cos(a), y, ring[1] * Math.sin(a));
-        mesh.quad(centre, prev, p, centre, ring[2] === 4 ? Part.Shadow : ring[2] === 3 ? Part.ShadowMid : Part.ShadowSoft);
+        mesh.quad(
+          centre,
+          prev,
+          p,
+          centre,
+          ring[2] === 4 ? Part.Shadow : ring[2] === 3 ? Part.ShadowMid : Part.ShadowSoft
+        );
         prev = p;
       }
     }
@@ -466,10 +552,10 @@ export class RaceCar extends SceneObject {
     mesh.box(0.56, 0.34, -0.30, 0.21, 0.16, 0.72, Part.Body);
     mesh.box(-0.56, 0.34, 0.60, 0.16, 0.10, 0.03, Part.BodyDark); // inlets
     mesh.box(0.56, 0.34, 0.60, 0.16, 0.10, 0.03, Part.BodyDark);
-    mesh.box(-0.74, 0.30, 0.80, 0.015, 0.12, 0.30, Part.Wing); // barge boards
-    mesh.box(0.74, 0.30, 0.80, 0.015, 0.12, 0.30, Part.Wing);
+    mesh.box(-0.74, 0.30, 0.80, 0.045, 0.12, 0.30, Part.Wing); // barge boards
+    mesh.box(0.74, 0.30, 0.80, 0.045, 0.12, 0.30, Part.Wing);
     mesh.taper(0, 0.62, -0.95, 0.20, 0.11, 0.26, 0.15, 0.85, Part.Body); // engine cover
-    mesh.box(0, 0.80, -1.30, 0.02, 0.16, 0.55, Part.Accent); // shark fin
+    mesh.box(0, 0.80, -1.30, 0.045, 0.13, 0.55, Part.Accent); // shark fin
     mesh.box(0, 0.82, -0.22, 0.085, 0.055, 0.06, Part.BodyDark); // airbox
     mesh.box(0, 0.62, -1.93, 0.06, 0.06, 0.10, Part.Metal); // exhaust
     mesh.box(0, 0.50, -2.16, 0.035, 0.05, 0.02, Part.Light); // rain light
@@ -478,45 +564,35 @@ export class RaceCar extends SceneObject {
 
   private wings(mesh: Mesh): void {
     // Front wing: mainplane, two flaps, endplates with footplates.
-    mesh.box(0, 0.10, 2.36, 0.92, 0.018, 0.22, Part.Wing);
-    mesh.box(0, 0.17, 2.20, 0.88, 0.014, 0.10, Part.Accent);
-    mesh.box(0, 0.23, 2.08, 0.80, 0.012, 0.07, Part.Accent);
-    mesh.box(-0.94, 0.20, 2.30, 0.016, 0.13, 0.26, Part.Accent);
-    mesh.box(0.94, 0.20, 2.30, 0.016, 0.13, 0.26, Part.Accent);
-    mesh.box(-0.94, 0.06, 2.30, 0.06, 0.012, 0.26, Part.Accent);
-    mesh.box(0.94, 0.06, 2.30, 0.06, 0.012, 0.26, Part.Accent);
+    mesh.box(0, 0.10, 2.36, 0.92, 0.03, 0.22, Part.Wing);
+    mesh.box(0, 0.19, 2.20, 0.88, 0.025, 0.10, Part.Accent);
+    mesh.box(0, 0.26, 2.06, 0.80, 0.022, 0.07, Part.Accent);
+    mesh.box(-0.94, 0.20, 2.30, 0.05, 0.13, 0.26, Part.Accent);
+    mesh.box(0.94, 0.20, 2.30, 0.05, 0.13, 0.26, Part.Accent);
+    mesh.box(-0.94, 0.06, 2.30, 0.06, 0.022, 0.26, Part.Accent);
+    mesh.box(0.94, 0.06, 2.30, 0.06, 0.022, 0.26, Part.Accent);
 
     // Rear wing: two elements, endplates, beam wing, pylons.
-    mesh.box(0, 0.85, -2.28, 0.54, 0.024, 0.15, Part.Wing);
-    mesh.box(0, 0.97, -2.34, 0.50, 0.018, 0.10, Part.Accent);
-    mesh.box(0, 0.78, -2.16, 0.44, 0.012, 0.06, Part.Wing); // beam wing
-    mesh.box(-0.55, 0.66, -2.26, 0.016, 0.30, 0.18, Part.Accent);
-    mesh.box(0.55, 0.66, -2.26, 0.016, 0.30, 0.18, Part.Accent);
+    mesh.box(0, 0.85, -2.28, 0.54, 0.035, 0.15, Part.Wing);
+    mesh.box(0, 0.99, -2.34, 0.50, 0.028, 0.10, Part.Accent);
+    mesh.box(0, 0.78, -2.16, 0.44, 0.022, 0.06, Part.Wing); // beam wing
+    mesh.box(-0.55, 0.66, -2.26, 0.05, 0.30, 0.18, Part.Accent);
+    mesh.box(0.55, 0.66, -2.26, 0.05, 0.30, 0.18, Part.Accent);
     mesh.box(0, 0.52, -2.10, 0.03, 0.22, 0.05, Part.BodyDark); // pylon
 
     // Suspension: wishbones front and rear, with pushrods.
     const arms = [
-      [0.30, 0.46, 0.95, 0.76, 0.42, 0.95, 0.012],
-      [0.30, 0.30, 0.95, 0.76, 0.30, 0.95, 0.012],
-      [0.30, 0.46, 0.95, 0.76, 0.28, 0.86, 0.012],
-      [0.32, 0.40, -1.55, 0.74, 0.40, -1.55, 0.012],
-      [0.32, 0.26, -1.55, 0.74, 0.26, -1.55, 0.012],
-      [0.32, 0.40, -1.55, 0.74, 0.28, -1.45, 0.012]
+      [0.30, 0.46, 0.95, 0.76, 0.42, 0.95, 0.026],
+      [0.30, 0.30, 0.95, 0.76, 0.30, 0.95, 0.026],
+      [0.30, 0.46, 0.95, 0.76, 0.28, 0.86, 0.026],
+      [0.32, 0.40, -1.55, 0.74, 0.40, -1.55, 0.026],
+      [0.32, 0.26, -1.55, 0.74, 0.26, -1.55, 0.026],
+      [0.32, 0.40, -1.55, 0.74, 0.28, -1.45, 0.026]
     ];
     for (const arm of arms) {
-      mesh.beam(
-        vec(arm[0], arm[1], arm[2]),
-        vec(arm[3], arm[4], arm[5]),
-        arm[6],
-        Part.Metal
-      );
+      mesh.beam(vec(arm[0], arm[1], arm[2]), vec(arm[3], arm[4], arm[5]), arm[6], Part.Metal);
       // the mirror image on the other side of the car
-      mesh.beam(
-        vec(-arm[0], arm[1], arm[2]),
-        vec(-arm[3], arm[4], arm[5]),
-        arm[6],
-        Part.Metal
-      );
+      mesh.beam(vec(-arm[0], arm[1], arm[2]), vec(-arm[3], arm[4], arm[5]), arm[6], Part.Metal);
     }
   }
 
@@ -533,9 +609,9 @@ export class RaceCar extends SceneObject {
       const radial = vec(Math.sin(a), Math.cos(a), 0.25 * Math.cos(a));
       radii.push(radial);
     }
-    mesh.tube(hoop, radii, 0.028, Part.Halo);
-    mesh.beam(vec(0, 0.90, 0.44), vec(0, 0.60, 0.72), 0.026, Part.Halo);
-    mesh.beam(vec(0, 0.60, 0.72), vec(0, 0.40, 0.80), 0.022, Part.Halo);
+    mesh.tube(hoop, radii, 0.045, Part.Halo);
+    mesh.beam(vec(0, 0.90, 0.44), vec(0, 0.60, 0.72), 0.04, Part.Halo);
+    mesh.beam(vec(0, 0.60, 0.72), vec(0, 0.40, 0.80), 0.035, Part.Halo);
 
     // The driver: a helmet and its visor, sitting in the cockpit.
     mesh.taper(0, 0.62, 0.14, 0.125, 0.115, 0.115, 0.105, 0.16, Part.Helmet);
