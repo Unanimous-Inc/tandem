@@ -1,0 +1,9 @@
+//! stdout: ^ok$
+// The positive twin of 984: the neighbour asks for the names the module does
+// export, and leaves the one it kept to itself alone.
+import { Id, KIND } from "./lib/kind-names.tdm";
+
+const x: Id = 5;
+println(x + 1);
+println(KIND);
+println("ok");

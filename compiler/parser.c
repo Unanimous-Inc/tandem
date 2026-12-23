@@ -1230,6 +1230,7 @@ static Node *parse_type_alias(Parser *p, bool exported) {
     alias->col = t->col;
     alias->mod = p->mod;
     alias->scope = p->mod->scope;
+    alias->exported = exported;
     parse_generic_params(p, &alias->tparams);
     expect(p, TOK_OP, "=", "'=' in a type alias");
     alias->ann = parse_type(p);

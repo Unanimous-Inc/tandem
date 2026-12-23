@@ -510,6 +510,16 @@ static void declare_module(Resolver *R, Module *m) {
                     add_export(m, iface->name, iface->name, NULL, st->line, st->col);
                 break;
             }
+            case N_TYPE_ALIAS: {
+                // A type alias is erased, so it exports a name for the
+                // checker and nothing for the program: `import { Id }` and
+                // `ns.Id` in an annotation both reach it, and neither reaches
+                // the namespace object as a value.
+                TypeAlias *alias = st->as.typeAlias.alias;
+                if (st->as.typeAlias.exported)
+                    add_export(m, alias->name, alias->name, NULL, st->line, st->col);
+                break;
+            }
             case N_DECL: {
                 Sym *s = sym_add(R, st->as.decl.name,
                                  st->as.decl.isConst ? SYM_CONST : SYM_LET,
@@ -622,6 +632,9 @@ static void collect_ns_exports(Resolver *R, Module *m, ExportEntryVec *out,
         ExportSpec *spec = m->exports.data[i];
         if (spec->wildcard || ns_export_named(out, spec->name)) continue;
         Sym *s = export_sym(R, m, spec->name);
+        // An exported type alias is a name for the checker only; a namespace
+        // object holds values, so the namespace does not carry it.
+        if (s && s->kind == SYM_ALIAS) continue;
         if (s) {
             ExportEntry entry = {spec->name, s};
             vec_push(*out, entry);
@@ -1699,7 +1712,10 @@ static void resolve_all(Resolver *R) {
     prog->root = scope_new(NULL, NULL, SCOPE_GLOBAL);
     declare_builtins(R, prog->root);
     for (int i = 0; i < prog->modules.len; i++) declare_module(R, prog->modules.data[i]);
-    for (int i = 0; i < prog->modules.len; i++) link_module(R, prog->modules.data[i]);
+    // A module's type aliases become names before its exports are resolved:
+    // an exported alias is one of those exports, and `export_sym` looks the
+    // name up in the module's own scope. Nothing is resolved here, so the
+    // order costs no dependency.
     for (int i = 0; i < prog->modules.len; i++) {
         Module *m = prog->modules.data[i];
         R->mod = m;
@@ -1713,6 +1729,7 @@ static void resolve_all(Resolver *R) {
             s->ty = T_unknown;
         }
     }
+    for (int i = 0; i < prog->modules.len; i++) link_module(R, prog->modules.data[i]);
     for (int i = 0; i < prog->modules.len; i++) {
         Module *m = prog->modules.data[i];
         for (int j = 0; j < m->aliases.len; j++) resolve_alias(R, m->aliases.data[j]);
@@ -4753,6 +4770,9 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             }
             if (sym->kind == SYM_INTERFACE)
                 compile_error(e->line, e->col, "Cannot use an interface as a value");
+            if (sym->kind == SYM_ALIAS)
+                compile_error(e->line, e->col,
+                              "Cannot use the type alias '%s' as a value", sym->name);
             if (sym->constValue) return literal_node(A, sym->constValue, e->line, e->col);
             if (sym->kind == SYM_FN && sym->fn) {
                 analyze_fn(A, sym->fn);
