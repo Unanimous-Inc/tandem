@@ -430,17 +430,11 @@ export fn tokenRequest(provider: Provider, form: any): any {
   const headers: any = { "content-type": FORM, accept: provider.tokenAccept };
   const body = new Map<string, string>();
   for (const key of form.keys()) body.set(key, form.get(key) as string);
-  if (provider.tokenAuth === "client_secret_basic") {
-    if (provider.clientSecret.length === 0) {
-      throw fail("missing_client_secret",
-        provider.name + " wants HTTP Basic client authentication and the secret is empty");
-    }
+  if (provider.tokenAuth === "client_secret_basic" && provider.clientSecret.length > 0) {
     headers.authorization = "Basic " + base64.encode(provider.clientId + ":" + provider.clientSecret);
-  } else if (provider.tokenAuth === "client_secret_post") {
-    if (provider.clientSecret.length === 0) {
-      throw fail("missing_client_secret",
-        provider.name + " wants the secret in the body and the secret is empty");
-    }
+  } else if (provider.tokenAuth === "client_secret_post" && provider.clientSecret.length > 0) {
+    // A public client (no secret) authenticates with its id and the PKCE
+    // verifier alone, whatever method the provider names for confidential ones.
     body.set("client_id", provider.clientId);
     body.set("client_secret", provider.clientSecret);
   } else {
