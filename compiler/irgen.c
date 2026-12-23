@@ -3460,11 +3460,13 @@ static Val emit_ffi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args,
         if (i) buf_str(&argv, ", ");
         buf_str(&argv, ffi_arg(g, f, args->data[i], fn->cParams.data[i]));
     }
+    // A call with no arguments carries an empty list, not an unset buffer.
+    const char *argstr = argv.data ? argv.data : "";
 
     char *reg = NULL;
     if (fn->cRet->k == CT_VOID) {
         emit_call_here(f, line, col);
-        emit(f, "call void @%s(%s)", fn->name, argv.data);
+        emit(f, "call void @%s(%s)", fn->name, argstr);
     } else {
         // A lazily loaded symbol is read through a slot the first call fills:
         // a program that never calls it never needs the library, and a missing
@@ -3492,13 +3494,13 @@ static Val emit_ffi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args,
             char *r = tmp(f);
             emit_call_here(f, line, col);
             emit(f, "%s = call %s %s(%s)", r, ffi_llvm_type(fn->cRet->k), callee,
-                 argv.data);
+                 argstr);
             reg = r;
         } else {
             reg = tmp(f);
             emit_call_here(f, line, col);
             emit(f, "%s = call %s @%s(%s)", reg, ffi_llvm_type(fn->cRet->k), fn->name,
-                 argv.data);
+                 argstr);
         }
     }
     free(argv.data);
