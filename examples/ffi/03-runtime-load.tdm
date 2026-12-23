@@ -1,0 +1,18 @@
+// A library bound on first call instead of at link time.
+//
+// `extern load "soname"` resolves the symbol through dlopen when the call is
+// first reached. A machine that never calls it never needs the library, and a
+// missing library is a Tandem error naming it at the call, not an unresolved
+// symbol when the binary was built.
+
+extern load "libz.so.1" fn zlibVersion(): cstring;
+
+let version = "";
+unsafe {
+  version = cstrText(zlibVersion());
+}
+
+// zlib's version string is its version number, so it holds a dot and is short.
+assert(version.length > 0, "zlib answered a version");
+assert(version.indexOf(".") > 0, "the version has a major.minor shape");
+println("libz touched at run time, version " + version);

@@ -4197,6 +4197,21 @@ Value tandem_builtin(int id) {
             code = (void *)tandem_b_println_mem;
             flags = FN_BUILTIN | FN_MEM;
             break;
+        case B_CSTR:
+            code = (void *)tandem_b_cstr;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_CSTR_FREE:
+            code = (void *)tandem_b_cstrfree;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_CSTR_TEXT:
+            code = (void *)tandem_b_cstrtext;
+            min_args = 1;
+            max_args = 1;
+            break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
         case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;
         case B_NUMBER: code = (void *)tandem_b_number; min_args = 1; max_args = 1; break;

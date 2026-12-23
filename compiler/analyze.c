@@ -498,6 +498,25 @@ static void declare_module(Resolver *R, Module *m) {
                 }
                 break;
             }
+            case N_EXTERN_DECL: {
+                FnNode *fn = st->as.externDecl.fn;
+                Sym *s = sym_add(R, fn->name, SYM_FN, NULL, idx, scope, st->line, st->col);
+                s->fn = fn;
+                fn->sym = s;
+                s->isConst = true;
+                // One -l<name> per declared library, in declaration order. "c"
+                // is the C library, which every program is already linked
+                // against, so it needs no flag.
+                if (strcmp(fn->externLib, "c") != 0 && !fn->externLazy) {
+                    bool seen = false;
+                    for (int i = 0; i < R->prog->externLibs.len; i++)
+                        if (strcmp(R->prog->externLibs.data[i], fn->externLib) == 0) seen = true;
+                    if (!seen) vec_push(R->prog->externLibs, fn->externLib);
+                }
+                if (st->as.externDecl.exported)
+                    add_export(m, fn->name, fn->name, NULL, st->line, st->col);
+                break;
+            }
             case N_IFACE_DECL: {
                 IfaceDecl *iface = st->as.ifaceDecl.iface;
                 Sym *s =
@@ -990,6 +1009,13 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             return;
         case N_TYPE_ALIAS:
             return; // resolved with the other aliases, before the statements
+        case N_EXTERN_DECL:
+            // Its signature is written in C types, so there is nothing here to
+            // resolve: the module-level pass registered the name.
+            if (!block_item)
+                compile_error(st->line, st->col,
+                              "Extern declarations must be at the top level of a file");
+            return;
         case N_IFACE_DECL: {
             if (!block_item)
                 compile_error(st->line, st->col,
@@ -1787,6 +1813,12 @@ typedef struct {
     bool hasThrow; // the program can raise: throw/try/await, or a host call
     bool hasDynamicNew; // an object is built through a callee the checker cannot resolve
     NarrowVec narrows; // flow-sensitive refinements of variable types
+    // How many `unsafe { }` blocks enclose the statement being analysed. A call
+    // into C is refused at zero: the boundary is visible in the source.
+    int unsafeDepth;
+    // The name node being analysed as the callee of a call, so the "a C
+    // function is only callable" check can tell a call from a use as a value.
+    Node *externCallee;
 } Analyzer;
 
 static Node *analyze_expr(Analyzer *A, Node *e);
@@ -2160,6 +2192,13 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
         fn->t = fn_type(fn);
         return;
     }
+    // An extern declaration has no body: its C signature is the whole of its
+    // contract, and the call site converts to and from it.
+    if (fn->isExtern) {
+        info->retTy = fn->ret ? ann_to_ty(fn->ret) : T_undefined;
+        fn->t = fn_type(fn);
+        return;
+    }
     // A native method's body is a C function the runtime provides: there is
     // nothing to analyse, and its annotation is the whole of its contract.
     if (fn->owner && fn->owner->isNative) {
@@ -2350,7 +2389,9 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
         }
 
         case N_BLOCK: {
+            if (st->unsafeBlock) A->unsafeDepth++;
             StmtsResult inner = analyze_stmts(A, &st->as.block.items);
+            if (st->unsafeBlock) A->unsafeDepth--;
             st->as.block.items = inner.body;
             return stmt_result(st, inner.completes);
         }
@@ -2373,6 +2414,7 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
         case N_CLASS_DECL:
         case N_IFACE_DECL:
         case N_TYPE_ALIAS:
+        case N_EXTERN_DECL:
             return stmt_result(st, true);
 
         case N_IF: {
@@ -4254,7 +4296,9 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         return e;
     }
 
+    A->externCallee = e->as.call.callee;
     Node *callee = analyze_expr(A, e->as.call.callee);
+    A->externCallee = NULL;
     e->as.call.callee = callee;
 
     if (callee->kind == N_NAME) {
@@ -4278,6 +4322,11 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             return e;
         }
         FnNode *direct_fn = sym->kind == SYM_FN ? sym->fn : sym->constFn;
+        if (direct_fn && direct_fn->isExtern && !A->unsafeDepth)
+            compile_error(e->line, e->col,
+                          "'%s' is a C function: a call into C is only allowed inside "
+                          "an `unsafe { }` block",
+                          sym->name);
         if (direct_fn && !has_spread && !e->as.call.optional && !sym->mutable_) {
             FnNode *fn = direct_fn;
             analyze_fn(A, fn);
@@ -4754,6 +4803,12 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             if (sym->kind == SYM_INTERFACE)
                 compile_error(e->line, e->col, "Cannot use an interface as a value");
             if (sym->constValue) return literal_node(A, sym->constValue, e->line, e->col);
+            if (sym->kind == SYM_FN && sym->fn && sym->fn->isExtern &&
+                A->externCallee != e)
+                compile_error(e->line, e->col,
+                              "'%s' is a C function: it has no Tandem value, so it can "
+                              "only be called, directly, inside an `unsafe { }` block",
+                              sym->name);
             if (sym->kind == SYM_FN && sym->fn) {
                 analyze_fn(A, sym->fn);
                 e->t = fn_type(sym->fn);

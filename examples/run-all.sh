@@ -28,6 +28,14 @@ for file in "$here"/*.tdm; do
     fi
 done
 
+# The FFI proofs each need a C library, so they have their own runner, which
+# skips one whose library is not installed on the machine.
+if [ -x "$here/ffi/run.sh" ]; then
+    if ! "$here/ffi/run.sh"; then
+        status=1
+    fi
+fi
+
 # A package is a directory with a package.tdm in it: `tandem run` resolves the
 # dependencies, then compiles the entry module with them initialised first.
 for dir in "$here"/packages/*/; do

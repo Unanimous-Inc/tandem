@@ -187,6 +187,7 @@ enum {
     T_REGEX = 16,
     T_MAP = 17, // the storage behind a Map or Set instance
     T_PARTIAL = 18, // a function bound to leading arguments: `f.bind(receiver, a)`
+    T_FOREIGN = 19, // a C address: a `cstring` or a `ptr` (runtime/ffi.c)
 };
 
 typedef struct {
@@ -308,6 +309,17 @@ typedef struct {
     Obj h;   // 0
     Value v; // 8
 } Cell;
+
+// A C address in a Tandem value. `owned` says whether `cstr` allocated the
+// bytes, which is the only case `cstrFree` releases: a buffer a library
+// returned belongs to the library.
+typedef struct {
+    Obj h;         // 0
+    char *p;       // 8
+    size_t len;    // 16, the byte count of an owned cstring
+    uint32_t owned; // 24
+    uint32_t pad;  // 28
+} Foreign;
 
 // Closure flags
 #define FN_GEN     1u
@@ -606,6 +618,17 @@ void tandem_gc_collect(void);
 double tandem_gc_live_bytes(void);
 Value tandem_mem_stats(void);
 Value tandem_str_new(const char *data, size_t len);
+
+// ---- the extern surface (runtime/ffi.c) ---------------------------------
+
+Value tandem_ffi_cstring_new(Value s);
+void tandem_ffi_cstring_free(Value c);
+Value tandem_ffi_cstring_text(Value c);
+char *tandem_ffi_cstring_ptr(Value c);
+Value tandem_ffi_cstring_view(void *p);
+Value tandem_ffi_ptr_view(void *p);
+void *tandem_ffi_ptr_value(Value v);
+void tandem_ffi_bind(const char *lib, const char *sym, void **slot, int line, int col);
 // A string block with room for `len` bytes and nothing written yet: the caller
 // fills data[], then sets len, the terminator and STR_ASCII itself.
 Str *tandem_str_alloc(size_t len);
@@ -913,6 +936,13 @@ enum {
     B_DECODEURICOMPONENT,
     B_STRUCTUREDCLONE,
     B_STRINGRAW,
+    // The ids below must match compiler/builtins.h's enum exactly: a builtin's
+    // closure is looked up by this number.
+    B_REGEXP = 26,
+    B_REGEXP_ESCAPE = 27,
+    B_CSTR = 28,
+    B_CSTR_FREE = 29,
+    B_CSTR_TEXT = 30,
 };
 
 // The ids themselves live in one file both sides include.
@@ -1292,6 +1322,12 @@ Value tandem_b_delay(Value self, int argc, Value a0, Value a1, Value a2,
                      Value a3, Value a4, Value a5);
 Value tandem_b_assert(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5);
+Value tandem_b_cstr(Value self, int argc, Value a0, Value a1, Value a2,
+                    Value a3, Value a4, Value a5);
+Value tandem_b_cstrfree(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
+Value tandem_b_cstrtext(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
 Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5);
 Value tandem_b_string(Value self, int argc, Value a0, Value a1, Value a2,

@@ -1,0 +1,5 @@
+// cstr refuses a string holding a NUL byte instead of truncating it at the NUL.
+//! expect: cstr\(\) refuses a string holding a NUL byte
+const s = "a" + String.fromCharCode(0) + "b";
+const c = cstr(s);
+println(cstrText(c));

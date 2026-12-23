@@ -18,6 +18,8 @@
 
 void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
+void build_add_lib(const char *item);
+void build_add_lib_dir(const char *dir);
 int emit_assembly(const char *path, const char *opt, Buf *out);
 int run_source(const char *path, const char *opt, bool keep, bool debug, int prog_argc,
                char **prog_argv);
@@ -50,6 +52,8 @@ static const char *USAGE =
     "  -O0 .. -O3    optimisation level (default: -O3)\n"
     "  -g            include debug info for the runtime in the binary\n"
     "  --keep        keep the generated .ll next to the binary\n"
+    "  --lib <x>     link a library: a bare name is -l<name>, a path is the file\n"
+    "  --lib-path <d> add a library search directory, recorded in the rpath\n"
     "  -h, --help    show this message\n";
 
 static char *strip_extension(const char *file) {
@@ -113,6 +117,19 @@ static int parse_args(int argc, char **argv) {
             opts.debug = true;
         } else if (strcmp(arg, "--keep") == 0) {
             opts.keep = true;
+        } else if (strcmp(arg, "--lib") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tandem: --lib needs a library name or path\n\n%s",
+                        USAGE);
+                return 2;
+            }
+            build_add_lib(argv[++i]);
+        } else if (strcmp(arg, "--lib-path") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tandem: --lib-path needs a directory\n\n%s", USAGE);
+                return 2;
+            }
+            build_add_lib_dir(argv[++i]);
         } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             fputs(USAGE, stdout);
             return 0;

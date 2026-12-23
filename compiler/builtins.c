@@ -156,6 +156,7 @@ static Ty *b_undefined(void) { return T_undefined; }
 static Ty *b_boolean(void) { return T_boolean; }
 static Ty *b_number(void) { return T_number; }
 static Ty *b_string(void) { return T_string; }
+static Ty *b_cstring(void) { return T_cstring; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
 static Ty *b_any(void) { return T_unknown; }
 static Ty *b_object(void) { return T_object; }
@@ -193,6 +194,11 @@ const BuiltinInfo BUILTINS[] = {
     {"RegExp", B_REGEXP, 0, 2, b_object},
     // RegExp.escape: the text a pattern reads as the string it came from.
     {"RegExp.escape", B_REGEXP_ESCAPE, 1, 1, b_string},
+    // `cstr(s)` allocates a NUL-terminated copy the caller owns until
+    // `cstrFree`; `cstrText(c)` copies the bytes back as a Tandem string.
+    {"cstr", B_CSTR, 1, 1, b_cstring},
+    {"cstrFree", B_CSTR_FREE, 1, 1, b_undefined},
+    {"cstrText", B_CSTR_TEXT, 1, 1, b_string},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
     {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},

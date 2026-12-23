@@ -13,7 +13,7 @@ static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
     "stream.c",
-    "guard.c", "unicode.c", "sqlite.c", "tui.c", NULL,
+    "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", NULL,
 };
 // `version.h` is generated from VERSION by the Makefile and carries the version
 // string os.c reports, so it belongs in the content hash: a version bump has to
@@ -544,6 +544,15 @@ static int backend_jobs(void) {
     return (int)n;
 }
 
+// Libraries and search directories named on the command line, before the
+// program is read. `--lib` takes a library name or the path of an archive;
+// `--lib-path` adds a directory and records it in the binary's rpath.
+static StrVec cli_libs;
+static StrVec cli_lib_dirs;
+
+void build_add_lib(const char *item) { vec_push(cli_libs, arena_strdup(item)); }
+void build_add_lib_dir(const char *dir) { vec_push(cli_lib_dirs, arena_strdup(dir)); }
+
 static void write_file(const char *path, const char *data, size_t len) {
     FILE *f = fopen(path, "wb");
     if (!f) fatal_error("cannot write %s: %s", path, strerror(errno));
@@ -646,7 +655,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
 
     if (status == 0) {
         // Room for the driver, the objects, the link flag and the libraries.
-        char *argv[96];
+        char *argv[160];
         int n = 0;
         argv[n++] = (char *)cc_name();
         const char *ld = ld_flag();
@@ -667,6 +676,27 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         argv[n++] = (char *)"-ldl";
 #endif
         if (have_sqlite()) argv[n++] = (char *)"-lsqlite3";
+        // `extern "name"` declarations become -l<name>, one per library, and
+        // every --lib-path a -L plus an rpath entry, so a binary that links
+        // against a library outside the default search path still runs where
+        // it was built instead of depending on LD_LIBRARY_PATH.
+        const Program *prog = analyzed.prog;
+        for (int i = 0; i < cli_lib_dirs.len && n < 144; i++) {
+            argv[n++] = str_fmt("-L%s", cli_lib_dirs.data[i]);
+            argv[n++] = str_fmt("-Wl,-rpath,%s", cli_lib_dirs.data[i]);
+        }
+        for (int i = 0; i < prog->libDirs.len && n < 148; i++) {
+            argv[n++] = str_fmt("-L%s", prog->libDirs.data[i]);
+            argv[n++] = str_fmt("-Wl,-rpath,%s", prog->libDirs.data[i]);
+        }
+        for (int i = 0; i < prog->externLibs.len && n < 152; i++)
+            argv[n++] = str_fmt("-l%s", prog->externLibs.data[i]);
+        // `--lib`: a bare name is -l<name>, a path is the archive or shared
+        // object itself, so a static library is named by its file.
+        for (int i = 0; i < cli_libs.len && n < 157; i++) {
+            const char *item = cli_libs.data[i];
+            argv[n++] = strchr(item, '/') ? (char *)item : str_fmt("-l%s", item);
+        }
         argv[n] = NULL;
         status = run(argv);
     }
