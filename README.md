@@ -1225,26 +1225,26 @@ tui.text(1, 1, "hi", 2);  // a cell grid: fg, bg, "bdiur" attributes
 tui.present();            // writes the cells that changed, returns those bytes
 tui.key();                // {name, ctrl, shift, meta, ...}: "up", "escape", "q"
 base64.encode("foobar");  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
-gzip.compress(text, level?);  // gzip bytes; gzip.decompress reverses it
+gzip.compress(text, 6);        // gzip bytes at level 6; gzip.decompress reverses it
 zlib.deflate(text, 9);         // RFC 1950 bytes; zlib.inflate reverses it
 zlib.deflateRaw(text, 9);      // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
 zlib.deflateSync(text);        // and inflateSync, deflateRawSync, inflateRawSync: same bytes
 zlib.gzipSync(text);      // the same container gzip.compress writes; gunzipSync reverses it
 zlib.crc32(data);         // the standard CRC-32; crc32c is Castagnoli; a second argument carries a running sum
-const t = tar.read(bytes)     // a handle on an archive: ustar, pax or GNU
-tar.count(t)                  // how many entries it holds
-tar.entry(t, 0)               // {name, type, size, mode, mtime, uid, gid, link}
-tar.data(t, 0)                // the entry's bytes; "" for anything but a file
-tar.find(t, "dir/a.txt")      // its index, or -1; a directory answers with or without "/"
-tar.write([{ name: "a.txt", data: "hi" }])  // an archive: pax when a name overflows
-tar.close(t)                  // release the handle
-const z = zip.read(bytes)     // a handle on an archive: stored and deflated members
-zip.count(z)                  // how many entries it holds
-zip.entry(z, 0)               // {name, method, size, packed, crc, dir}
-zip.data(z, 0)                // the member's bytes, inflated and checked
-zip.find(z, "dir/a.txt")      // its index, or -1
-zip.write([{ name: "a.txt", data: "hi" }])  // an archive; deflate unless "store"
-zip.close(z)                  // release the handle
+const t = tar.read(bytes);     // a handle on an archive: ustar, pax or GNU
+tar.count(t);                  // how many entries it holds
+tar.entry(t, 0);               // {name, type, size, mode, mtime, uid, gid, link}
+tar.data(t, 0);                // the entry's bytes; "" for anything but a file
+tar.find(t, "dir/a.txt");      // its index, or -1; a directory answers with or without "/"
+tar.write([{ name: "a.txt", data: "hi" }]);  // an archive: pax when a name overflows
+tar.close(t);                  // release the handle
+const z = zip.read(bytes);     // a handle on an archive: stored and deflated members
+zip.count(z);                  // how many entries it holds
+zip.entry(z, 0);               // {name, method, size, packed, crc, dir}
+zip.data(z, 0);                // the member's bytes, inflated and checked
+zip.find(z, "dir/a.txt");      // its index, or -1
+zip.write([{ name: "a.txt", data: "hi" }]);  // an archive; deflate unless "store"
+zip.close(z);                  // release the handle
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
