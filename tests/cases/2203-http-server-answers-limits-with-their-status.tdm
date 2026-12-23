@@ -5,7 +5,7 @@ import * as web from "../../std/net/http.tdm";
 
 const server = web.create((req) => "body:" + String(req.body.length), {
   port: 0,
-  limits: { body: 64, head: 2048, headers: 4 },
+  limits: { body: 64, head: 2048, headers: 8 },
 });
 const port = server.port;
 const running = server.start();
