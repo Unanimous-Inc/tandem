@@ -1572,6 +1572,230 @@ if wanted case-count-flags; then
     fi
 fi
 
+# ------------------------------------------------------ `tandem update`
+#
+# `update` is the one command that writes over the install it is running from,
+# so the checks are on what it refuses and what it leaves behind: a checksum
+# that does not describe the archive installs nothing, an interrupted swap is
+# repaired by the next run, and a compiler a package manager owns is not touched.
+#
+# The release site is a directory laid out like GitHub's, handed to the command
+# through TANDEM_UPDATE_SITE, so the whole download, hash and swap path runs
+# with no network. What a real release adds on top is the tarball's contents,
+# which these cases make as small as they can be.
+if wanted update; then
+    case "$(uname -s)/$(uname -m)" in
+        Linux/x86_64) release_target=linux-x86_64 ;;
+        Darwin/arm64) release_target=macos-arm64 ;;
+        Darwin/x86_64) release_target=macos-x86_64 ;;
+        *) release_target= ;;
+    esac
+
+    sha_of() {
+        if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$1" | cut -d' ' -f1
+        else
+            shasum -a 256 "$1" | cut -d' ' -f1
+        fi
+    }
+
+    # <site> <version> [tamper]: a release site with one archive, checksums over
+    # the archive, and the version `latest` names.
+    make_site() {
+        site=$1 ver=$2 tamper=${3:-}
+        rm -rf "$site"
+        mkdir -p "$site/releases/download/v$ver"
+        printf '%s\n' "$ver" >"$site/latest"
+        stage="$work/release-$ver"
+        rm -rf "$stage"
+        mkdir -p "$stage/bin" "$stage/runtime"
+        cat >"$stage/bin/tandem" <<SH
+#!/bin/sh
+case "\$1" in
+    version|--version) echo "tandem $ver" ;;
+    *) exit 0 ;;
+esac
+SH
+        chmod 755 "$stage/bin/tandem"
+        printf '// runtime sources for %s\n' "$ver" >"$stage/runtime/version.h"
+        tar -czf "$site/releases/download/v$ver/tandem-$ver-$release_target.tar.gz" \
+            -C "$stage" bin runtime
+        (
+            cd "$site/releases/download/v$ver" || exit 1
+            sha256sum ./*.tar.gz >SHA256SUMS
+        )
+        if [ -n "$tamper" ]; then
+            # What a proxy that swapped the archive produces: a checksum that
+            # describes something else.
+            printf '%064d  tandem-%s-%s.tar.gz\n' 0 "$ver" "$release_target" \
+                >"$site/releases/download/v$ver/SHA256SUMS"
+        fi
+    }
+
+    # <prefix>: an install the way install.sh writes one, using this build as
+    # the installed compiler so the versions it reports are the tree's own.
+    # `installed_runtime` is the runtime's own copy of that version, which a
+    # rollback has to put back unchanged.
+    make_prefix() {
+        p=$1
+        rm -rf "$p"
+        mkdir -p "$p/lib/tandem" "$p/bin"
+        cp "$tandem" "$p/lib/tandem/tandem"
+        cp -R "$root/runtime" "$p/lib/tandem/runtime"
+        installed=$("$p/lib/tandem/tandem" version)
+        installed=${installed#tandem }
+        installed_runtime=$(sha_of "$p/lib/tandem/runtime/core.c")
+    }
+
+    if [ -z "$release_target" ]; then
+        skip_group update "no release is built for $(uname -s) $(uname -m)"
+    else
+        site=$work/site
+        prefix=$work/prefix
+        make_prefix "$prefix"
+        compiler=$prefix/lib/tandem/tandem
+
+        # --check answers "is this install current" with a status a script reads.
+        make_site "$site" "$installed"
+        out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_SITE="file://$site" "$compiler" update --check 2>&1)
+        rc=$?
+        if [ "$rc" = 0 ] && printf '%s' "$out" | grep -q "up to date"; then
+            ok "update (--check on the current release exits 0)"
+        else
+            bad update "--check on the current release exited $rc: $out"
+        fi
+
+        newer=99.0.0
+        make_site "$site" "$newer"
+        out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_SITE="file://$site" "$compiler" update --check 2>&1)
+        rc=$?
+        if [ "$rc" != 1 ]; then
+            bad update "--check with a newer release exited $rc, expected 1: $out"
+        elif ! printf '%s' "$out" | grep -qF "latest        $newer"; then
+            bad update "--check did not name both versions: $out"
+        elif ! printf '%s' "$out" | grep -qF "installed     $installed"; then
+            bad update "--check did not name both versions: $out"
+        else
+            ok "update (--check names both versions and exits 1 when they differ)"
+        fi
+
+        # A site that is not there is an offline box, not a crash and not a hang.
+        out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_SITE="file://$work/no-such-site" "$compiler" update --check 2>&1)
+        rc=$?
+        if [ "$rc" != 2 ]; then
+            bad update "an unreachable site exited $rc, expected 2: $out"
+        elif ! printf '%s' "$out" | grep -q "cannot ask"; then
+            bad update "an unreachable site did not say what it could not ask: $out"
+        elif printf '%s' "$out" | grep -qi 'segmentation\|abort\|panic'; then
+            bad update "an unreachable site crashed: $out"
+        else
+            ok "update (an unreachable site says so, exit 2, no crash)"
+        fi
+
+        # --dry-run writes nothing at all.
+        out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_SITE="file://$site" "$compiler" update --dry-run 2>&1)
+        rc=$?
+        if [ "$rc" != 0 ]; then
+            bad update "--dry-run exited $rc: $out"
+        elif ! printf '%s' "$out" | grep -q "dry run: nothing downloaded"; then
+            bad update "--dry-run did not say it wrote nothing: $out"
+        elif [ -e "$prefix/lib/tandem/tandem.old" ] || [ -e "$prefix/lib/tandem/.update-journal" ]; then
+            bad update "--dry-run left files in the install directory"
+        elif [ "$("$compiler" version)" != "tandem $installed" ]; then
+            bad update "--dry-run changed the installed compiler"
+        else
+            ok "update (--dry-run prints the plan and writes nothing)"
+        fi
+
+        # A checksum that does not describe the archive installs nothing.
+        make_site "$work/site-tampered" 98.0.0 tamper
+        out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_SITE="file://$work/site-tampered" "$compiler" update 2>&1)
+        rc=$?
+        if [ "$rc" = 0 ]; then
+            bad update "a tampered archive was installed (exit 0): $out"
+        elif ! printf '%s' "$out" | grep -q "SHA256SUMS says"; then
+            bad update "a tampered archive was refused without naming the checksum: $out"
+        elif [ "$("$compiler" version)" != "tandem $installed" ]; then
+            bad update "a refused update changed the installed compiler"
+        elif [ -e "$prefix/lib/tandem/tandem.old" ]; then
+            bad update "a refused update left a .old compiler behind"
+        elif printf '%s' "$out" | grep -qi 'segmentation\|abort'; then
+            bad update "a tampered archive crashed the command: $out"
+        else
+            ok "update (a tampered checksum installs nothing and leaves the old compiler)"
+        fi
+
+        # A good release lands, keeps the previous compiler, and answers with the
+        # new version.
+        good=97.0.0
+        make_site "$site" "$good"
+        out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_SITE="file://$site" "$compiler" update 2>&1)
+        rc=$?
+        if [ "$rc" != 0 ]; then
+            bad update "a verified release exited $rc: $out"
+        elif [ "$("$compiler" version 2>&1)" != "tandem $good" ]; then
+            bad update "after the update the compiler answers $("$compiler" version 2>&1), expected tandem $good"
+        elif [ ! -x "$prefix/lib/tandem/tandem.old" ]; then
+            bad update "the previous compiler was not kept at tandem.old"
+        elif [ "$("$prefix/lib/tandem/tandem.old" version 2>&1)" != "tandem $installed" ]; then
+            bad update "tandem.old is $("$prefix/lib/tandem/tandem.old" version 2>&1), expected the previous $installed"
+        else
+            ok "update (a verified release installs and keeps the previous compiler)"
+        fi
+
+        # An update that dies between the two renames is repaired by the next
+        # run, and until then the previous compiler still answers.
+        make_prefix "$prefix"
+        compiler=$prefix/lib/tandem/tandem
+        make_site "$site" 96.0.0
+        out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_FAULT=mid-swap TANDEM_UPDATE_SITE="file://$site" "$compiler" update 2>&1)
+        rc=$?
+        if [ "$rc" != 137 ]; then
+            bad update "the mid-swap fault exited $rc, expected 137: $out"
+        elif [ ! -e "$prefix/lib/tandem/.update-journal" ]; then
+            bad update "an interrupted update left no journal to repair from"
+        elif [ "$("$compiler" version 2>&1)" != "tandem $installed" ]; then
+            bad update "an interrupted update left an unusable compiler: $("$compiler" version 2>&1)"
+        else
+            out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_SITE="file://$site" "$compiler" update --dry-run 2>&1)
+            if ! printf '%s' "$out" | grep -q "repaired an interrupted update"; then
+                bad update "the next run did not repair the interrupted update: $out"
+            elif [ -e "$prefix/lib/tandem/.update-journal" ]; then
+                bad update "the repair left the journal behind"
+            elif [ "$(sha_of "$prefix/lib/tandem/runtime/core.c")" != "$installed_runtime" ]; then
+                bad update "the repair did not put the previous runtime back"
+            elif [ "$("$compiler" version 2>&1)" != "tandem $installed" ]; then
+                bad update "after the repair the compiler answers $("$compiler" version 2>&1)"
+            else
+                ok "update (an update interrupted mid-swap is repaired and the old compiler works)"
+            fi
+        fi
+
+        # A compiler a package manager owns is refused, with the command that
+        # owns it named.
+        out=$(env -u APPIMAGE APPDIR="$prefix" TANDEM_UPDATE_SITE="file://$site" \
+            "$compiler" update 2>&1)
+        rc=$?
+        if [ "$rc" = 0 ]; then
+            bad update "an AppImage install updated itself (exit 0): $out"
+        elif ! printf '%s' "$out" | grep -q "AppImage"; then
+            bad update "the refusal for an AppImage did not name the AppImage: $out"
+        else
+            ok "update (a package-managed install is refused with its own command named)"
+        fi
+
+        # A release name that is not one never reaches a URL.
+        out=$(env -u APPIMAGE -u APPDIR TANDEM_UPDATE_SITE="file://$site" \
+            "$compiler" update --version 'x; rm -rf /' 2>&1)
+        rc=$?
+        if [ "$rc" = 0 ] || ! printf '%s' "$out" | grep -q "is not a release name"; then
+            bad update "an unusable --version was not refused: $out"
+        else
+            ok "update (--version refuses a name that is not a release)"
+        fi
+    fi
+fi
+
 # ------------------------------------------------------- conflict markers
 #
 # A conflict marker that reaches a commit is a night of the crew's time: a
