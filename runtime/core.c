@@ -3092,6 +3092,11 @@ static const MethodName sqlite_methods[] = {
     {"lastInsertRowid", M_SQLITE_LAST_INSERT_ROWID},
     {"changes", M_SQLITE_CHANGES}, {"errmsg", M_SQLITE_ERRMSG},
     {"available", M_SQLITE_AVAILABLE}, {"version", M_SQLITE_VERSION},
+    {"openWith", M_SQLITE_OPEN_WITH}, {"columnBlob", M_SQLITE_COLUMN_BLOB},
+    {"columnCount", M_SQLITE_COLUMN_COUNT}, {"columnName", M_SQLITE_COLUMN_NAME},
+    {"errorCode", M_SQLITE_ERROR_CODE}, {"errorName", M_SQLITE_ERROR_NAME},
+    {"bindCount", M_SQLITE_BIND_COUNT},
+    {"columnDeclType", M_SQLITE_COLUMN_DECLTYPE}, {"reset", M_SQLITE_RESET},
     {NULL, 0},
 };
 

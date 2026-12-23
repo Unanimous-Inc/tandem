@@ -682,6 +682,15 @@ static const MethodInfo SQLITE_METHODS[] = {
     {"errmsg", M_SQLITE_ERRMSG, FAM_HOST, ret_string, false},
     {"available", M_SQLITE_AVAILABLE, FAM_HOST, ret_boolean, false},
     {"version", M_SQLITE_VERSION, FAM_HOST, ret_string, false},
+    {"openWith", M_SQLITE_OPEN_WITH, FAM_HOST, ret_number, false},
+    {"columnBlob", M_SQLITE_COLUMN_BLOB, FAM_HOST, ret_number_array, false},
+    {"columnCount", M_SQLITE_COLUMN_COUNT, FAM_HOST, ret_number, false},
+    {"columnName", M_SQLITE_COLUMN_NAME, FAM_HOST, ret_string, false},
+    {"errorCode", M_SQLITE_ERROR_CODE, FAM_HOST, ret_number, false},
+    {"errorName", M_SQLITE_ERROR_NAME, FAM_HOST, ret_string, false},
+    {"bindCount", M_SQLITE_BIND_COUNT, FAM_HOST, ret_number, false},
+    {"columnDeclType", M_SQLITE_COLUMN_DECLTYPE, FAM_HOST, ret_string, false},
+    {"reset", M_SQLITE_RESET, FAM_HOST, ret_undefined, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

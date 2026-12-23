@@ -734,6 +734,15 @@
     X(M_SQLITE_ERRMSG, 1111) \
     X(M_SQLITE_AVAILABLE, 1112) \
     X(M_SQLITE_VERSION, 1113) \
+    X(M_SQLITE_OPEN_WITH, 1114) \
+    X(M_SQLITE_COLUMN_BLOB, 1115) \
+    X(M_SQLITE_COLUMN_COUNT, 1116) \
+    X(M_SQLITE_COLUMN_NAME, 1117) \
+    X(M_SQLITE_ERROR_CODE, 1118) \
+    X(M_SQLITE_ERROR_NAME, 1119) \
+    X(M_SQLITE_BIND_COUNT, 1120) \
+    X(M_SQLITE_COLUMN_DECLTYPE, 1121) \
+    X(M_SQLITE_RESET, 1122) \
     /* host: tui 1300..1349. The terminal as a grid. Raw mode and the */ \
     /* alternate screen, a cell framebuffer presented as the cells that */ \
     /* changed, and key events parsed out of the input bytes into a named */ \

@@ -1,0 +1,468 @@
+// SQLite, behind the `sql` interface.
+//
+// The engine is tandem's own `sqlite` host module — the system libsqlite3,
+// already bound in `runtime/sqlite.c` — so this driver is the layer that turns
+// handle numbers into the shape `lib/sql/sql.tdm` describes: a connection that
+// prepares statements and runs transactions, a statement that binds a
+// parameter list and streams rows, typed reads over SQLite's five storage
+// classes, and a `SqlError` carrying SQLite's own result code next to its own
+// message.
+//
+// Two things are worth knowing before reading the code:
+//
+//   - **SQLite has no SQLSTATE.** `SqlError.sqlState` is empty here on
+//     purpose: the honest code is `SqlError.code`, which is SQLite's extended
+//     result symbol (`SQLITE_CONSTRAINT_UNIQUE`), and `sqlite.errorCode(db)`
+//     the number behind it (2067). A program that branches on the code gets
+//     the same answer on every platform.
+//   - **A statement is a cursor, not a snapshot.** `step` advances it and the
+//     connection's cache keeps one prepared plan per SQL text, re-bound on
+//     every use, so a loop over a table costs one prepare.
+
+import * as sql from "./sql.tdm";
+
+// A program that talks to one driver should not have to import the core twice
+// to name `SqlError`: the driver re-exports the whole interface, the value
+// type and the error with it.
+export * from "./sql.tdm";
+
+// How to open a database.
+export interface OpenOptions {
+  // Open read-only. A write then fails with `SQLITE_READONLY`, which is what a
+  // reporter or a backup tool wants to hear rather than silently mutating.
+  readOnly?: boolean;
+  // Create the file if it is not there. The default follows `readOnly`: a
+  // read-only open never creates one.
+  create?: boolean;
+  // Statement cache size for `exec`/`query`; `prepare` always answers a fresh
+  // statement. Thirty-two plans is a program's whole query surface in almost
+  // every case.
+  cache?: number;
+}
+
+// The result codes where the connection itself is what is wrong, so a caller
+// should stop rather than retry: the file is not a database, the disk is full,
+// the database is corrupt, the handle was misused. Everything else — a
+// constraint, a missing table — is the statement's problem.
+fn fatal(code: number): boolean {
+  const primary = code & 0xFF;
+  return primary === 10 || primary === 11 || primary === 13 || primary === 14 ||
+         primary === 21 || primary === 26;
+}
+
+// One refusal, in the interface's clothes. `message` is SQLite's own sentence;
+// the code is its extended symbol, unless nothing failed on the database (a
+// closed handle, a wrong-typed read) and the client is what refused.
+fn failure(db: number, err: any, query: string): sql.SqlError {
+  let code: number = 0;
+  let name: string = sql.CLIENT_ERROR;
+  try {
+    code = sqlite.errorCode(db);
+    if (code !== 0) name = sqlite.errorName(db);
+  } catch (inner) {
+    // A handle that is already closed cannot report a code; the message from
+    // the call that failed is still the truth about what happened.
+    code = 0;
+  }
+  const message = err is Error ? err.message : String(err);
+  return new sql.SqlError(message, name, "bsqlite", "", query, fatal(code));
+}
+
+// An error the client side raises: a closed handle, a wrong-typed read, a
+// parameter list of the wrong length, a commit with nothing open. Built by a
+// function rather than at the throw, because a class body resolves a name
+// through another module's namespace differently from a function's body (a
+// compiler defect this lane reported), and one shape keeps the driver readable.
+fn refused(message: string, code: string, query: string = ""): sql.SqlError {
+  return new sql.SqlError(message, code, "bsqlite", "", query);
+}
+
+fn refusedFatal(message: string, code: string): sql.SqlError {
+  return new sql.SqlError(message, code, "bsqlite", "", "", true);
+}
+
+// ---- statements ---------------------------------------------------------
+
+export class BsqliteStatement implements sql.Statement {
+  private db: number;
+  private handle: number;
+  private source: string;
+  private params: sql.SqlValue[] = [];
+  private cols: sql.Column[] = [];
+  private described: boolean = false;
+  private finished: boolean = false;
+  private released: boolean = false;
+
+  constructor(db: number, handle: number, text: string) {
+    this.db = db;
+    this.handle = handle;
+    this.source = text;
+  }
+
+  // The columns, described once. SQLite knows them as soon as the statement is
+  // prepared, so this costs nothing after the first call.
+  columns(): sql.Column[] {
+    if (this.described) return this.cols;
+    let count: number = 0;
+    try {
+      count = sqlite.columnCount(this.handle);
+    } catch (err) {
+      throw failure(this.db, err, this.source);
+    }
+    const out: sql.Column[] = [];
+    for (let i = 0; i < count; i++) {
+      let name: string = "";
+      let type: string = "";
+      try {
+        name = sqlite.columnName(this.handle, i);
+        type = sqlite.columnDeclType(this.handle, i);
+      } catch (err) {
+        throw failure(this.db, err, this.source);
+      }
+      const col: sql.Column = { name: name, type: type };
+      out.push(col);
+    }
+    this.cols = out;
+    this.described = true;
+    return out;
+  }
+
+  // The whole parameter list at once. A count that does not match the
+  // statement's placeholders is refused here rather than at the server, and
+  // each value has already been checked by the core's `bindValue`.
+  bind(values: sql.SqlValue[]): void {
+    this.check();
+    const checked = sql.bindValues(values);
+    let want: number = 0;
+    try {
+      want = sqlite.bindCount(this.handle);
+    } catch (err) {
+      throw failure(this.db, err, this.source);
+    }
+    // SQLite counts a repeated `?5` once and a named `:x` once, so the number
+    // this answers is the number of distinct parameters, not of question
+    // marks: an unnamed list has to match it exactly.
+    if (want !== checked.length) {
+      throw refused("bind: " + this.source.trim() + " wants " + String(want) +
+        " parameter" + (want === 1 ? "" : "s") + ", got " + String(checked.length),
+        "SQLITE_RANGE", this.source);
+    }
+    for (let i = 0; i < checked.length; i++) {
+      try {
+        sqlite.bind(this.handle, i + 1, checked[i]);
+      } catch (err) {
+        throw failure(this.db, err, this.source);
+      }
+    }
+    this.params = checked;
+    this.finished = false;
+  }
+
+  step(): boolean {
+    this.check();
+    let more = false;
+    try {
+      more = sqlite.step(this.handle);
+    } catch (err) {
+      throw failure(this.db, err, this.source);
+    }
+    if (!more) this.finished = true;
+    return more;
+  }
+
+  // Back to the first row with the values already bound. SQLite has a reset of
+  // its own; a statement that was never bound has nothing to reset and answers
+  // without a call.
+  reset(): void {
+    this.check();
+    try {
+      sqlite.reset(this.handle);
+    } catch (err) {
+      throw failure(this.db, err, this.source);
+    }
+    this.finished = false;
+  }
+
+  int(index: number): number {
+    const storage = this.storageOf(index);
+    if (storage !== "integer") throw this.mismatch(index, storage, "an integer");
+    return sqlite.column(this.handle, index) as number;
+  }
+
+  // A widening read: an integer reads as a float, because every integer a
+  // database holds is exactly a float up to 2^53 and a caller asking for a
+  // float has said it knows that.
+  float(index: number): number {
+    const storage = this.storageOf(index);
+    if (storage === "integer" || storage === "float") {
+      return sqlite.column(this.handle, index) as number;
+    }
+    throw this.mismatch(index, storage, "a number");
+  }
+
+  text(index: number): string {
+    const storage = this.storageOf(index);
+    if (storage !== "text") throw this.mismatch(index, storage, "text");
+    return sqlite.column(this.handle, index) as string;
+  }
+
+  blob(index: number): number[] {
+    const storage = this.storageOf(index);
+    if (storage !== "blob") throw this.mismatch(index, storage, "a blob");
+    return sqlite.columnBlob(this.handle, index);
+  }
+
+  isNull(index: number): boolean {
+    return this.storageOf(index) === "null";
+  }
+
+  value(index: number): sql.SqlValue {
+    const storage = this.storageOf(index);
+    if (storage === "null") return null;
+    if (storage === "blob") return sqlite.columnBlob(this.handle, index);
+    return sqlite.column(this.handle, index) as sql.SqlValue;
+  }
+
+  row(): sql.Row {
+    const cols = this.columns();
+    const out: sql.Row = [];
+    for (let i = 0; i < cols.length; i++) out.push(this.value(i));
+    return out;
+  }
+
+  // By column name. A query that names one column twice keeps the last of
+  // them: a record has one key per name, and the position is still there in
+  // `row()` for a caller that needs both.
+  rowObject(): Record<string, sql.SqlValue> {
+    const cols = this.columns();
+    const out: Record<string, sql.SqlValue> = {};
+    for (let i = 0; i < cols.length; i++) out[cols[i].name] = this.value(i);
+    return out;
+  }
+
+  all(maxRows: number): sql.Row[] {
+    this.check();
+    const out: sql.Row[] = [];
+    while (this.step()) {
+      out.push(this.row());
+      if (maxRows > 0 && out.length >= maxRows) break;
+    }
+    return out;
+  }
+
+  each(body: sql.RowFn): void {
+    this.check();
+    while (this.step()) body(this.row());
+  }
+
+  finalize(): void {
+    if (this.released) return;
+    this.released = true;
+    try {
+      sqlite.finalize(this.handle);
+    } catch (err) {
+      throw failure(this.db, err, this.source);
+    }
+  }
+
+  private check(): void {
+    if (this.released) {
+      throw refused("this statement was finalized", "SQLITE_MISUSE", this.source);
+    }
+    // A statement that has stepped to the end is at its end: SQLite resets on
+    // the next bind, and this is the same promise one layer up.
+    if (this.finished && this.params.length === 0) return;
+  }
+
+  private storageOf(index: number): string {
+    this.check();
+    let storage: string = "";
+    try {
+      storage = sqlite.columnType(this.handle, index);
+    } catch (err) {
+      throw failure(this.db, err, this.source);
+    }
+    return storage;
+  }
+
+  private mismatch(index: number, storage: string, wanted: string): sql.SqlError {
+    return readMismatch(this.columns(), index, storage, wanted, this.source);
+  }
+}
+
+// The wrong-kind read names the column, what it holds, and what was asked for,
+// so a caller can fix the call instead of guessing at the row.
+fn readMismatch(cols: sql.Column[], index: number, storage: string, wanted: string,
+                query: string): sql.SqlError {
+  let name = "";
+  for (let i = 0; i < cols.length; i++) {
+    if (i === index) name = cols[i].name;
+  }
+  const label = name === "" ? "column " + String(index) : "column '" + name + "'";
+  return new sql.SqlError(label + " holds " + storage + ", not " + wanted, "SQLITE_MISMATCH",
+                          "bsqlite", "", query);
+}
+
+// ---- connections --------------------------------------------------------
+
+export class BsqliteConnection implements sql.Connection {
+  private db: number;
+  // Built on first use rather than in the constructor, for the same reason the
+  // errors above are built by a function: a constructor's body is the one place
+  // a class cannot name another module's export through its namespace.
+  private plans: any = null;
+  private limit: number = 32;
+  private depth: number = 0;
+  private shut: boolean = false;
+  private source: string = "";
+
+  constructor(path: string, options: OpenOptions = {}) {
+    this.source = path;
+    let handle: number = 0;
+    try {
+      handle = sqlite.openWith(path, {
+        readOnly: options.readOnly === true,
+        create: options.create === undefined ? options.readOnly !== true : options.create,
+      });
+    } catch (err) {
+      // No handle exists yet, so the code comes from the message alone; the
+      // sentence SQLite printed is the one a user needs.
+      const message = err is Error ? err.message : String(err);
+      throw refusedFatal(message, "SQLITE_CANTOPEN");
+    }
+    this.db = handle;
+    this.limit = options.cache === undefined ? 32 : options.cache;
+  }
+
+  // The statement cache, made once. It holds this connection's own `prepare`,
+  // so a statement in it is a plan this connection owns.
+  private cache(): sql.StatementCache {
+    if (this.plans === null) {
+      this.plans = new sql.StatementCache((text: string) => this.prepare(text), this.limit);
+    }
+    return this.plans as sql.StatementCache;
+  }
+
+  driver(): string { return "bsqlite"; }
+
+  // A statement the caller owns: it is not in the cache, and `finalize` closes
+  // it. The cache belongs to `exec` and `query`, whose statements stay prepared
+  // for the next call with the same text.
+  prepare(text: string): sql.Statement {
+    this.refuseWhenClosed(text);
+    let handle: number = 0;
+    try {
+      handle = sqlite.prepare(this.db, text);
+    } catch (err) {
+      throw failure(this.db, err, text);
+    }
+    return new BsqliteStatement(this.db, handle, text);
+  }
+
+  exec(text: string, params: sql.SqlValue[] = []): number {
+    this.refuseWhenClosed(text);
+    if (params.length === 0) {
+      try {
+        sqlite.exec(this.db, text);
+      } catch (err) {
+        throw failure(this.db, err, text);
+      }
+      return sqlite.changes(this.db);
+    }
+    const stmt = this.cache().take(text);
+    stmt.bind(params);
+    while (stmt.step()) {
+      // A statement bound here answers rows; `exec` is for the ones that do not
+      // and this keeps the two paths honest about which is which.
+    }
+    return sqlite.changes(this.db);
+  }
+
+  query(text: string, params: sql.SqlValue[] = []): sql.Row[] {
+    this.refuseWhenClosed(text);
+    const stmt = this.cache().take(text);
+    stmt.bind(params);
+    return stmt.all(0);
+  }
+
+  // Transactions nest on savepoints, which SQLite has and a caller expects
+  // because a repository function called inside another one is the normal
+  // shape of application code.
+  begin(): void {
+    this.refuseWhenClosed("begin");
+    const at = this.depth + 1;
+    this.exec(at === 1 ? "BEGIN" : "SAVEPOINT sp" + String(at), []);
+    this.depth = at;
+  }
+
+  commit(): void {
+    this.refuseWhenClosed("commit");
+    if (this.depth === 0) {
+      throw refused("commit: no transaction is open", "SQLITE_MISUSE");
+    }
+    const at = this.depth;
+    if (at === 1) this.exec("COMMIT", []);
+    else this.exec("RELEASE sp" + String(at), []);
+    this.depth = at - 1;
+  }
+
+  rollback(): void {
+    this.refuseWhenClosed("rollback");
+    if (this.depth === 0) {
+      throw refused("rollback: no transaction is open", "SQLITE_MISUSE");
+    }
+    const at = this.depth;
+    if (at === 1) this.exec("ROLLBACK", []);
+    else {
+      this.exec("ROLLBACK TO sp" + String(at), []);
+      this.exec("RELEASE sp" + String(at), []);
+    }
+    this.depth = at - 1;
+  }
+
+  inTransaction(): boolean { return this.depth > 0; }
+
+  transaction(body: sql.VoidFn): void { sql.runTransaction(this, body); }
+
+  // Every cached statement is closed before the database is: a statement that
+  // outlives its connection is a handle into freed memory.
+  close(): void {
+    if (this.shut) return;
+    if (this.plans !== null) this.cache().clear();
+    try {
+      sqlite.close(this.db);
+    } catch (err) {
+      throw failure(this.db, err, "close");
+    }
+    this.shut = true;
+  }
+
+  isClosed(): boolean { return this.shut; }
+
+  // Diagnostics a caller may want and the interface does not require.
+  changes(): number { return sqlite.changes(this.db); }
+  lastInsertRowid(): number { return sqlite.lastInsertRowid(this.db); }
+  cached(): number { return this.cache().size(); }
+  path(): string { return this.source; }
+
+  private refuseWhenClosed(what: string): void {
+    if (this.shut) {
+      throw refused("the connection to " + this.source + " is closed (" + what + ")",
+                    "SQLITE_MISUSE", what);
+    }
+  }
+}
+
+// ---- the door -----------------------------------------------------------
+
+// `open("app.db")`, or `open(":memory:")` for a private database. The answer is
+// the concrete connection, so a caller keeps the doors the interface does not
+// require (`changes`, `lastInsertRowid`, `cached`) and a function that takes a
+// `sql.Connection` still holds one.
+export fn open(path: string, options: OpenOptions = {}): BsqliteConnection {
+  return new BsqliteConnection(path, options);
+}
+
+// The three answers a caller asks before using a build at all.
+export fn available(): boolean { return sqlite.available(); }
+export fn version(): string { return sqlite.version(); }
