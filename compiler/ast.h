@@ -578,6 +578,7 @@ struct TypeAlias {
     Ty *ty;          // the resolved annotation, without type arguments
     bool resolving;  // guards a recursive alias
     bool resolved;
+    bool exported;   // `export type X = ...`: an importing module may name it
 };
 
 struct IfaceMember {

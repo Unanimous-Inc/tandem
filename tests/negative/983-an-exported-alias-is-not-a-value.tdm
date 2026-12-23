@@ -1,0 +1,10 @@
+//! expect: Cannot use the type alias 'Id' as a value
+//! names: the type alias 'Id'
+//! line: 10
+// A type alias is erased, so there is no value behind the name to reach: an
+// exported alias is a name for an annotation in another module, and asking for
+// it out of the namespace object as a value is refused rather than answered
+// with undefined at the first line that runs.
+import * as kinds from "./lib/kind-names.tdm";
+
+println(kinds.Id);

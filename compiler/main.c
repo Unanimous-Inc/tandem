@@ -9,6 +9,7 @@
 //   tandem lint  <file-or-dir>...    warn about suspicious code
 //   tandem repl                      a line-at-a-time session
 //   tandem pkg   <dir>...            resolve a local package and its order
+//   tandem update                    install a release over this install
 //
 // `run`, `build` and `check` also accept a package directory, and use the
 // entry module of the package.tdm in it.
@@ -28,6 +29,7 @@ int check_source(const char *path);
 int lint_command(int argc, char **argv);
 int repl_command(void);
 int pkg_command(int argc, char **argv);
+int update_command(int argc, char **argv);
 int test_command(int argc, char **argv);
 char *pkg_driver(const char *dir);
 
@@ -46,6 +48,8 @@ static const char *USAGE =
     "  repl     read a line, compile it with the session, print the value\n"
     "  pkg      resolve a local package directory (see `tandem pkg -h`)\n"
     "  test     run the case files (see `tandem test --watch`)\n"
+    "  update   install a release over this install (see `tandem update -h`)\n"
+    "  version  print the version a release is tagged with\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
@@ -160,10 +164,13 @@ int main(int argc, char **argv) {
     // The version a release is tagged with, from `VERSION` through the header
     // the Makefile generates. It is answered before anything else so it needs
     // neither a runtime nor a file.
-    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+    if (argc == 2 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "version") == 0)) {
         printf("tandem %s\n", TANDEM_VERSION);
         return 0;
     }
+    // `update` replaces this binary, so it takes no file and runs before the
+    // single-file parser below.
+    if (argc > 1 && strcmp(argv[1], "update") == 0) return update_command(argc - 2, argv + 2);
     // `fmt` and `lint` take a list of paths rather than one file, so they
     // dispatch before the single-file option parser below.
     if (argc > 1 && strcmp(argv[1], "repl") == 0) {

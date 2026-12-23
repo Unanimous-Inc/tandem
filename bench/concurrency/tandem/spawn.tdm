@@ -1,0 +1,86 @@
+// Spawn and join N tasks that do nothing, tandem side.
+//
+// Two shapes, because tandem has two:
+//
+//   nop    an async call whose body never suspends. The call runs to completion
+//          at the call site and returns a settled promise, so this measures the
+//          object a caller holds, not a scheduler entry. It is the floor.
+//   nap    an async call that suspends once on delay(0) and is resumed by the
+//          event loop. This is the tandem task that is actually queued,
+//          scheduled and resumed, and it is the row to compare with a tokio
+//          task that is spawned and polled.
+//
+//   bin/tandem build bench/concurrency/tandem/spawn.tdm -o /tmp/spawn
+//   /tmp/spawn nop 1000000
+//   /tmp/spawn nap 10000
+//
+// Allocation per task is reported from the runtime's own counters
+// (memory.stats().allocs and .bytes), the same question the tokio side answers
+// with a counting global allocator.
+
+const kind = argv.length > 0 ? argv[0] : "nop";
+const n = argv.length > 1 ? Number(argv[1]) : 10000;
+
+async fn nop(): number {
+  return 1;
+}
+
+async fn nap(): number {
+  await delay(0);
+  return 1;
+}
+
+async fn joinAll(ps): number {
+  const done = await Promise.all(ps);
+  let sum = 0;
+  for (let i = 0; i < done.length; i++) {
+    sum += done[i];
+  }
+  return sum;
+}
+
+const before = memory.stats();
+const t0 = Date.monotonicMs();
+const ps = [];
+if (kind === "nap") {
+  for (let i = 0; i < n; i++) {
+    ps.push(nap());
+  }
+} else {
+  for (let i = 0; i < n; i++) {
+    ps.push(nop());
+  }
+}
+const spawnMs = Date.monotonicMs() - t0;
+const sum = await joinAll(ps);
+const totalMs = Date.monotonicMs() - t0;
+const after = memory.stats();
+
+const tasksPerS = (n * 1000) / totalMs;
+const nsPerTask = (totalMs * 1e6) / n;
+const allocsPerTask = (after.allocs - before.allocs) / n;
+const bytesPerTask = (after.bytes - before.bytes) / n;
+
+println(
+  '{"row":"spawn","impl":"tandem","kind":"' +
+    kind +
+    '","n":' +
+    String(n) +
+    ',"spawn_ms":' +
+    spawnMs.toFixed(3) +
+    ',"total_ms":' +
+    totalMs.toFixed(3) +
+    ',"tasks_per_s":' +
+    tasksPerS.toFixed(0) +
+    ',"ns_per_task":' +
+    nsPerTask.toFixed(1) +
+    ',"allocs_per_task":' +
+    allocsPerTask.toFixed(2) +
+    ',"bytes_per_task":' +
+    bytesPerTask.toFixed(1) +
+    ',"live_after":' +
+    String(memory.stats().live) +
+    ',"check":' +
+    String(sum) +
+    "}"
+);

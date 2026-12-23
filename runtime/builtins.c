@@ -5293,9 +5293,10 @@ static Value log_emit(int level, Value msg, Value fields) {
     return V_UNDEF;
 }
 
-// zlib's level argument: 0 is stored blocks, 9 is the longest search, and 6
-// is zlib's own default. A bad level throws like a bad body does, because
-// gzip.decompress's panic predates catchable errors and these do not repeat it.
+// The level argument every compressor here takes: 0 is stored blocks, 9 is the
+// longest search, and 6 is zlib's own default -- which is also the level whose
+// bytes `gzip.compress` has always written. A bad level throws like a bad body
+// does: both are the caller's input, and both are recoverable.
 static int zlib_level(Value v, const char *name) {
     if (v == V_UNDEF) return 6;
     char buf[160];
@@ -5481,6 +5482,15 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_SQLITE_ERRMSG:
         case M_SQLITE_AVAILABLE:
         case M_SQLITE_VERSION:
+        case M_SQLITE_OPEN_WITH:
+        case M_SQLITE_COLUMN_BLOB:
+        case M_SQLITE_COLUMN_COUNT:
+        case M_SQLITE_COLUMN_NAME:
+        case M_SQLITE_ERROR_CODE:
+        case M_SQLITE_ERROR_NAME:
+        case M_SQLITE_BIND_COUNT:
+        case M_SQLITE_COLUMN_DECLTYPE:
+        case M_SQLITE_RESET:
             return tandem_sqlite_method(id, argc, a0, a1, a2);
         // log
         case M_LOG_DEBUG: return log_emit(LOG_DEBUG, a0, a1);
@@ -6174,9 +6184,12 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_GZIP_COMPRESS:
         case M_ZLIB2_GZIP_SYNC: {
             Str *s = str_arg(a0);
+            int level = zlib_level(a1, id == M_GZIP_COMPRESS ? "gzip.compress" : "zlib.gzipSync");
+            if (tandem_exception_flag) return V_UNDEF;
             unsigned char *out = NULL;
             size_t n = 0;
-            if (!tandem_gzip_deflate((const unsigned char *)s->data, s->len, &out, &n))
+            if (!tandem_gzip_deflate_level((const unsigned char *)s->data, s->len, level, &out,
+                                           &n))
                 tandem_panic("gzip.compress failed", 0, 0);
             Value r = tandem_str_new((const char *)out, n);
             free(out);
@@ -6184,11 +6197,16 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_GZIP_DECOMPRESS:
         case M_ZLIB2_GUNZIP_SYNC: {
+            // A decoder reads bytes it did not write, so a bad stream is a
+            // catchable error rather than a panic that takes the program down.
             Str *s = str_arg(a0);
             unsigned char *out = NULL;
             size_t n = 0;
-            if (!tandem_gzip_inflate((const unsigned char *)s->data, s->len, &out, &n))
-                tandem_panic("Type error: gzip.decompress got invalid gzip input", 0, 0);
+            if (!tandem_gzip_inflate((const unsigned char *)s->data, s->len, &out, &n)) {
+                tandem_throw(tandem_error_new(
+                    "Type error: gzip.decompress got invalid gzip input"));
+                return V_UNDEF;
+            }
             Value r = tandem_str_new((const char *)out, n);
             free(out);
             return r;
@@ -6638,6 +6656,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_os_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_STREAM_MIN && id <= M_STREAM_MAX)
                 return tandem_stream_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_TAR_MIN && id <= M_TAR_MAX)
+                return tandem_tar_method(id, argc, a0, a1, a2);
+            if (id >= M_ZIP_MIN && id <= M_ZIP_MAX)
+                return tandem_zip_method(id, argc, a0, a1, a2);
             if (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX)
                 return tandem_process_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);

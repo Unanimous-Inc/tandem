@@ -588,6 +588,33 @@ static const MethodInfo ZLIB_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// tar: an archive read into entries behind a handle, and written back out.
+// `entry` answers the metadata and `data` the file's bytes, so listing a large
+// archive does not copy every member's contents.
+static const MethodInfo TAR_METHODS[] = {
+    {"read", M_TAR_READ, FAM_HOST, ret_number, false},
+    {"count", M_TAR_COUNT, FAM_HOST, ret_number, false},
+    {"entry", M_TAR_ENTRY, FAM_HOST, ret_object, false},
+    {"data", M_TAR_DATA, FAM_HOST, ret_string, false},
+    {"find", M_TAR_FIND, FAM_HOST, ret_number, false},
+    {"close", M_TAR_CLOSE, FAM_HOST, ret_undefined, false},
+    {"write", M_TAR_WRITE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// zip: an archive read through its central directory, behind a handle, and
+// written back out with stored or deflated members.
+static const MethodInfo ZIP_METHODS[] = {
+    {"read", M_ZIP_READ, FAM_HOST, ret_number, false},
+    {"count", M_ZIP_COUNT, FAM_HOST, ret_number, false},
+    {"entry", M_ZIP_ENTRY, FAM_HOST, ret_object, false},
+    {"data", M_ZIP_DATA, FAM_HOST, ret_string, false},
+    {"find", M_ZIP_FIND, FAM_HOST, ret_number, false},
+    {"close", M_ZIP_CLOSE, FAM_HOST, ret_undefined, false},
+    {"write", M_ZIP_WRITE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -688,6 +715,15 @@ static const MethodInfo SQLITE_METHODS[] = {
     {"errmsg", M_SQLITE_ERRMSG, FAM_HOST, ret_string, false},
     {"available", M_SQLITE_AVAILABLE, FAM_HOST, ret_boolean, false},
     {"version", M_SQLITE_VERSION, FAM_HOST, ret_string, false},
+    {"openWith", M_SQLITE_OPEN_WITH, FAM_HOST, ret_number, false},
+    {"columnBlob", M_SQLITE_COLUMN_BLOB, FAM_HOST, ret_number_array, false},
+    {"columnCount", M_SQLITE_COLUMN_COUNT, FAM_HOST, ret_number, false},
+    {"columnName", M_SQLITE_COLUMN_NAME, FAM_HOST, ret_string, false},
+    {"errorCode", M_SQLITE_ERROR_CODE, FAM_HOST, ret_number, false},
+    {"errorName", M_SQLITE_ERROR_NAME, FAM_HOST, ret_string, false},
+    {"bindCount", M_SQLITE_BIND_COUNT, FAM_HOST, ret_number, false},
+    {"columnDeclType", M_SQLITE_COLUMN_DECLTYPE, FAM_HOST, ret_string, false},
+    {"reset", M_SQLITE_RESET, FAM_HOST, ret_undefined, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -1202,6 +1238,8 @@ static const HostInfo HOSTS[] = {
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
     {"stream", HOST_STREAM, STREAM_METHODS, NULL, false},
     {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
+    {"tar", HOST_TAR, TAR_METHODS, NULL, false},
+    {"zip", HOST_ZIP, ZIP_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1231,6 +1269,8 @@ static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, ZLIB_METHODS, STREAM_METHODS,
+    TAR_METHODS,
+    ZIP_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,

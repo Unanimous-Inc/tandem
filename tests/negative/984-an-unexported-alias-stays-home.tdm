@@ -1,0 +1,10 @@
+//! expect: Module './lib/kind-names.tdm' does not export 'Hidden'
+//! names: does not export 'Hidden'
+//! line: 7
+// A type alias that was not exported stays in its own module. The sentence is
+// the one every missing export already gets, because an alias is a declaration
+// like any other: what a module does not name, a neighbour cannot borrow.
+import { Hidden } from "./lib/kind-names.tdm";
+
+const x: Hidden = "s";
+println(x);

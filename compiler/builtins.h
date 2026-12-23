@@ -95,6 +95,8 @@ enum {
     HOST_ZLIB = 47,
     HOST_STREAM = 48,
     HOST_TUI = 49,
+    HOST_TAR = 50,
+    HOST_ZIP = 51,
 };
 
 // ---- methods -------------------------------------------------------------

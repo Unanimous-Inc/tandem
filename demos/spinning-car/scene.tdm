@@ -1,0 +1,662 @@
+// The model: a low-poly 2026 F1 car, its parts, and where the scene puts them.
+//
+// A `Part` is a surface class rather than a colour, so the geometry wears any
+// livery the palette hands it. Everything is built once, at start-up, into
+// parallel arrays: the frame loop only reads them.
+//
+// The car is one 2026-spec car driven by Max Verstappen: front and rear wing
+// endplates, the halo, barge boards, wheel covers, a full helmet and the
+// suspension arms. It has to read at 60 columns, so no feature is thinner than
+// about two cells and the silhouette carries the shape.
+
+export const TAU = 6.283185307179586;
+
+// Surface classes. `render.tdm` maps each one to a colour, light and dark.
+export enum Part {
+  Floor = 0, Shadow = 1, ShadowMid = 2, ShadowSoft = 3, Body = 4, BodyDark = 5, Accent = 6, Tyre = 7, Rim = 8, Halo = 9, Wing = 10, Helmet = 11, Metal = 12, Light = 13
+}
+
+export const PART_COUNT = 14;
+
+// A union field: a car number is a number, but a sponsor may write it as text.
+export class Team {
+  name: string;
+  car: string;
+  number: string | number;
+
+  constructor(name: string, car: string, number: string | number) {
+    this.name = name;
+    this.car = car;
+    this.number = number;
+  }
+}
+
+export class Vec3 {
+  x: number;
+  y: number;
+  z: number;
+
+  constructor(x: number, y: number, z: number) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+}
+
+export fn vec(x: number, y: number, z: number): Vec3 {
+  return new Vec3(x, y, z);
+}
+
+fn clamp01(v: number): number {
+  if (v < 0) return 0;
+  if (v > 1) return 1;
+  return v;
+}
+
+// ---- the mesh -------------------------------------------------------------
+//
+// Position and topology in parallel arrays, with one normal per vertex. The
+// normals are the area-weighted mean of every face that shares the vertex, so
+// a panel that gives each face its own corners stays flat while a wheel whose
+// tread and sidewall share a ring shades round: smooth where the surface is
+// curved, flat where it is a panel, with no extra flag anywhere.
+
+export class Mesh {
+  px: number[] = [];
+  py: number[] = [];
+  pz: number[] = [];
+  nx: number[] = [];
+  ny: number[] = [];
+  nz: number[] = [];
+  // The wheel a vertex belongs to, or -1: a wheel vertex spins about its axle.
+  wheelOf: number[] = [];
+  qa: number[] = [];
+  qb: number[] = [];
+  qc: number[] = [];
+  qd: number[] = [];
+  qpart: number[] = [];
+  wheelX: number[] = [];
+  wheelY: number[] = [];
+  wheelZ: number[] = [];
+
+  get pointCount(): number {
+    return this.px.length;
+  }
+
+  get quadCount(): number {
+    return this.qa.length;
+  }
+
+  private vertex(x: number, y: number, z: number, wheel: number): number {
+    this.px.push(x);
+    this.py.push(y);
+    this.pz.push(z);
+    this.wheelOf.push(wheel);
+    return this.px.length - 1;
+  }
+
+  point(x: number, y: number, z: number): number {
+    return this.vertex(x, y, z, -1);
+  }
+
+  wpoint(w: number, x: number, y: number, z: number): number {
+    return this.vertex(x, y, z, w);
+  }
+
+  quad(a: number, b: number, c: number, d: number, part: Part): void {
+    this.qa.push(a);
+    this.qb.push(b);
+    this.qc.push(c);
+    this.qd.push(d);
+    this.qpart.push(part);
+  }
+
+  // A quad from four fresh corners, wound counter-clockwise seen from outside:
+  // the winding is what tells the renderer which side of a panel faces out.
+  face(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    cx: number,
+    cy: number,
+    cz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    part: Part
+  ): void {
+    const a = this.point(ax, ay, az);
+    const b = this.point(bx, by, bz);
+    const c = this.point(cx, cy, cz);
+    const d = this.point(dx, dy, dz);
+    this.quad(a, b, c, d, part);
+  }
+
+  // A box whose front and back may differ in width and height. Six panels, each
+  // with its own four corners.
+  taper(
+    cx: number,
+    cy: number,
+    cz: number,
+    wf: number,
+    wb: number,
+    hf: number,
+    hb: number,
+    len: number,
+    part: Part
+  ): void {
+    const zf = cz + len;
+    const zb = cz - len;
+    this.face(
+      cx - wf,
+      cy - hf,
+      zf,
+      cx + wf,
+      cy - hf,
+      zf,
+      cx + wf,
+      cy + hf,
+      zf,
+      cx - wf,
+      cy + hf,
+      zf,
+      part
+    );
+    this.face(
+      cx + wb,
+      cy - hb,
+      zb,
+      cx - wb,
+      cy - hb,
+      zb,
+      cx - wb,
+      cy + hb,
+      zb,
+      cx + wb,
+      cy + hb,
+      zb,
+      part
+    );
+    this.face(
+      cx + wf,
+      cy - hf,
+      zf,
+      cx + wb,
+      cy - hb,
+      zb,
+      cx + wb,
+      cy + hb,
+      zb,
+      cx + wf,
+      cy + hf,
+      zf,
+      part
+    );
+    this.face(
+      cx - wb,
+      cy - hb,
+      zb,
+      cx - wf,
+      cy - hf,
+      zf,
+      cx - wf,
+      cy + hf,
+      zf,
+      cx - wb,
+      cy + hb,
+      zb,
+      part
+    );
+    this.face(
+      cx - wf,
+      cy + hf,
+      zf,
+      cx + wf,
+      cy + hf,
+      zf,
+      cx + wb,
+      cy + hb,
+      zb,
+      cx - wb,
+      cy + hb,
+      zb,
+      part
+    );
+    this.face(
+      cx - wb,
+      cy - hb,
+      zb,
+      cx + wb,
+      cy - hb,
+      zb,
+      cx + wf,
+      cy - hf,
+      zf,
+      cx - wf,
+      cy - hf,
+      zf,
+      part
+    );
+  }
+
+  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, part: Part): void {
+    this.taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
+  }
+
+  // A four-sided bar between two points: suspension arms, pushrods, the halo
+  // pillar and its hoop.
+  beam(a: Vec3, b: Vec3, r: number, part: Part): void {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let dz = b.z - a.z;
+    const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 0.000001) return;
+    dx = dx / len;
+    dy = dy / len;
+    dz = dz / len;
+    // A perpendicular pair: one across, one up, for any direction not vertical.
+    let ux = 0;
+    let uy = 0;
+    let uz = 0;
+    if (Math.abs(dy) < 0.9) {
+      // cross(d, +y), normalised
+      ux = -dz;
+      uy = 0;
+      uz = dx;
+    } else {
+      // cross(d, +x)
+      ux = 0;
+      uy = dz;
+      uz = -dy;
+    }
+    const ul = Math.sqrt(ux * ux + uy * uy + uz * uz);
+    ux = ux / ul;
+    uy = uy / ul;
+    uz = uz / ul;
+    // v = cross(d, u)
+    const vx = dy * uz - dz * uy;
+    const vy = dz * ux - dx * uz;
+    const vz = dx * uy - dy * ux;
+    const a0 = this.point(a.x - ux * r, a.y - uy * r, a.z - uz * r);
+    const a1 = this.point(a.x + ux * r, a.y + uy * r, a.z + uz * r);
+    const a2 = this.point(a.x + vx * r, a.y + vy * r, a.z + vz * r);
+    const a3 = this.point(a.x - vx * r, a.y - vy * r, a.z - vz * r);
+    const b0 = this.point(b.x - ux * r, b.y - uy * r, b.z - uz * r);
+    const b1 = this.point(b.x + ux * r, b.y + uy * r, b.z + uz * r);
+    const b2 = this.point(b.x + vx * r, b.y + vy * r, b.z + vz * r);
+    const b3 = this.point(b.x - vx * r, b.y - vy * r, b.z - vz * r);
+    this.quad(a1, b1, b2, a2, part);
+    this.quad(a2, b2, b3, a3, part);
+    this.quad(a3, b3, b0, a0, part);
+    this.quad(a0, b0, b1, a1, part);
+    this.quad(a0, a1, a2, a3, part);
+    this.quad(b0, b3, b2, b1, part);
+  }
+
+  // A tube along a path of points, each with its own radial direction: the
+  // halo's hoop. Consecutive rings share their vertices, so the shading rolls
+  // round the bar instead of faceting.
+  tube(path: Vec3[], radii: Vec3[], r: number, part: Part): void {
+    const n = path.length;
+    if (n < 2) return;
+    let prev0 = -1;
+    let prev1 = -1;
+    let prev2 = -1;
+    let prev3 = -1;
+    for (let i = 0; i < n; i++) {
+      const p = path[i];
+      const rad = radii[i];
+      // The ring sits in the plane of the radial direction and the path's
+      // forward axis; four corners is plenty for a bar a few cells wide.
+      let fx = 0;
+      let fy = 0;
+      let fz = 1;
+      if (i + 1 < n) {
+        fx = path[i + 1].x - p.x;
+        fy = path[i + 1].y - p.y;
+        fz = path[i + 1].z - p.z;
+      } else {
+        fx = p.x - path[i - 1].x;
+        fy = p.y - path[i - 1].y;
+        fz = p.z - path[i - 1].z;
+      }
+      const fl = Math.sqrt(fx * fx + fy * fy + fz * fz);
+      fx = fx / fl;
+      fy = fy / fl;
+      fz = fz / fl;
+      // the second axis of the ring: forward crossed with the radial direction
+      const sx = fy * rad.z - fz * rad.y;
+      const sy = fz * rad.x - fx * rad.z;
+      const sz = fx * rad.y - fy * rad.x;
+      const c0 = this.point(p.x - rad.x * r - sx * r, p.y - rad.y * r - sy * r, p.z - rad.z * r - sz * r);
+      const c1 = this.point(p.x + rad.x * r - sx * r, p.y + rad.y * r - sy * r, p.z + rad.z * r - sz * r);
+      const c2 = this.point(p.x + rad.x * r + sx * r, p.y + rad.y * r + sy * r, p.z + rad.z * r + sz * r);
+      const c3 = this.point(p.x - rad.x * r + sx * r, p.y - rad.y * r + sy * r, p.z - rad.z * r + sz * r);
+      if (i > 0) {
+        this.quad(prev1, c1, c2, prev2, part);
+        this.quad(prev2, c2, c3, prev3, part);
+        this.quad(prev3, c3, c0, prev0, part);
+        this.quad(prev0, c0, c1, prev1, part);
+      }
+      prev0 = c0;
+      prev1 = c1;
+      prev2 = c2;
+      prev3 = c3;
+    }
+  }
+
+  // A wheel: tread, two sidewalls, a covered outer face with a hub, and an
+  // inner face. The ring vertices are shared, so the tyre shades round.
+  wheel(cx: number, cy: number, cz: number, r: number, halfW: number): void {
+    const w = this.wheelX.length;
+    this.wheelX.push(cx);
+    this.wheelY.push(cy);
+    this.wheelZ.push(cz);
+    const N = 14;
+    const rimR = r * 0.62;
+    const out: number[] = [];
+    const inn: number[] = [];
+    const face: number[] = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * TAU;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      out.push(this.wpoint(w, cx + halfW, cy + r * c, cz + r * s));
+      inn.push(this.wpoint(w, cx - halfW, cy + r * c, cz + r * s));
+      face.push(this.wpoint(w, cx + halfW + 0.006, cy + rimR * c, cz + rimR * s));
+    }
+    const hub = this.wpoint(w, cx + halfW + 0.01, cy, cz);
+    const back = this.wpoint(w, cx - halfW - 0.01, cy, cz);
+    const innerRim: number[] = [];
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * TAU;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      innerRim.push(this.wpoint(w, cx - halfW - 0.006, cy + rimR * c, cz + rimR * s));
+    }
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N;
+      this.quad(out[i], inn[i], inn[j], out[j], Part.Tyre); // tread
+      this.quad(face[i], out[i], out[j], face[j], Part.Tyre); // outer sidewall
+      this.quad(inn[i], innerRim[i], innerRim[j], inn[j], Part.Tyre); // inner sidewall
+      this.quad(hub, face[i], face[j], hub, i % 2 === 0 ? Part.Rim : Part.Metal); // cover
+      this.quad(back, innerRim[j], innerRim[i], back, Part.BodyDark); // inner face
+    }
+  }
+
+  // The area-weighted vertex normals described at the top of the class.
+  finish(): void {
+    const n = this.pointCount;
+    const nx: number[] = [];
+    const ny: number[] = [];
+    const nz: number[] = [];
+    for (let i = 0; i < n; i++) {
+      nx.push(0);
+      ny.push(0);
+      nz.push(0);
+    }
+    for (let q = 0; q < this.quadCount; q++) {
+      const a = this.qa[q];
+      const b = this.qb[q];
+      const d = this.qd[q];
+      const ux = this.px[b] - this.px[a];
+      const uy = this.py[b] - this.py[a];
+      const uz = this.pz[b] - this.pz[a];
+      const vx = this.px[d] - this.px[a];
+      const vy = this.py[d] - this.py[a];
+      const vz = this.pz[d] - this.pz[a];
+      // Not normalised: the cross product's length is twice the area, which is
+      // exactly the weight a face should carry.
+      const fx = uy * vz - uz * vy;
+      const fy = uz * vx - ux * vz;
+      const fz = ux * vy - uy * vx;
+      const corners = [a, b, this.qc[q], d];
+      for (const c of corners) {
+        nx[c] = nx[c] + fx;
+        ny[c] = ny[c] + fy;
+        nz[c] = nz[c] + fz;
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      const len = Math.sqrt(nx[i] * nx[i] + ny[i] * ny[i] + nz[i] * nz[i]);
+      if (len > 0.000000001) {
+        nx[i] = nx[i] / len;
+        ny[i] = ny[i] / len;
+        nz[i] = nz[i] / len;
+      } else {
+        ny[i] = 1;
+      }
+    }
+    this.nx = nx;
+    this.ny = ny;
+    this.nz = nz;
+  }
+
+  // Generator methods: `yield*` delegates to another coroutine.
+  * indices(n: number) {
+    for (let i = 0; i < n; i++) {
+      yield i;
+    }
+  }
+
+  * quads() {
+    yield * this.indices(this.quadCount);
+  }
+
+  validate(): void {
+    for (const q of this.quads()) {
+      const p = this.qpart[q];
+      if (p < 0 || p >= PART_COUNT) {
+        throw `mesh: quad ${q} has invalid part ${p}`;
+      }
+    }
+  }
+}
+
+// ---- the scene ------------------------------------------------------------
+
+export abstract class SceneObject {
+  protected kind: string = "object";
+
+  abstract build(mesh: Mesh): void;
+
+  describe(): string {
+    return this.kind;
+  }
+}
+
+// The contact shadow: three flat ellipses on the floor, innermost darkest. They
+// lie on the plane at slightly different heights so the z-buffer orders them,
+// and they turn with the car because they are part of the same scene.
+export class ContactShadow extends SceneObject {
+  constructor() {
+    super();
+    this.kind = "shadow";
+  }
+
+  build(mesh: Mesh): void {
+    const radii = [[1.05, 2.55, 4], [1.12, 2.72, 3], [1.20, 2.90, 2]];
+    for (const ring of radii) {
+      // An ellipse: a fan of quads, raised a hair each time so the smaller
+      // ellipse wins the depth test over the bigger one.
+      const y = 0.002 + ring[2] * 0.001;
+      const centre = mesh.point(0, y, 0);
+      const N = 20;
+      const first = mesh.point(ring[0], y, 0);
+      let prev = first;
+      for (let i = 1; i <= N; i++) {
+        const a = (i / N) * TAU;
+        const p = mesh.point(ring[0] * Math.cos(a), y, ring[1] * Math.sin(a));
+        mesh.quad(
+          centre,
+          prev,
+          p,
+          centre,
+          ring[2] === 4 ? Part.Shadow : ring[2] === 3 ? Part.ShadowMid : Part.ShadowSoft
+        );
+        prev = p;
+      }
+    }
+  }
+
+  describe(): string {
+    return `shadow`;
+  }
+}
+
+// The car: bodywork, the aerodynamic furniture, the driver and the wheels.
+export class RaceCar extends SceneObject {
+  team: Team;
+  sponsors: string[];
+
+  constructor(team: Team, sponsors: string[]) {
+    super();
+    this.kind = "car";
+    this.team = team;
+    this.sponsors = sponsors;
+  }
+
+  build(mesh: Mesh): void {
+    this.floorAndBody(mesh);
+    this.wings(mesh);
+    this.cockpit(mesh);
+    this.wheels(mesh);
+  }
+
+  describe(): string {
+    return super.describe() + `: ${this.team.car}`;
+  }
+
+  private sponsor(index: number): string {
+    return index < this.sponsors.length ? this.sponsors[index] : "";
+  }
+
+  // z runs from the rear wing (negative) to the nose (positive), y is up, x is
+  // across.
+  private floorAndBody(mesh: Mesh): void {
+    mesh.box(0, 0.055, -0.10, 0.66, 0.022, 1.86, Part.BodyDark); // floor
+    mesh.box(0, 0.12, -1.98, 0.52, 0.07, 0.22, Part.BodyDark); // diffuser
+    mesh.box(0, 0.18, -1.75, 0.30, 0.02, 0.10, Part.Metal); // diffuser strakes
+    mesh.box(0, 0.34, 0.30, 0.21, 0.15, 1.55, Part.Body); // monocoque
+    mesh.taper(0, 0.20, 0.10, 0.30, 0.50, 0.06, 0.10, 1.45, Part.BodyDark); // lower body
+    mesh.taper(0, 0.30, 2.05, 0.07, 0.20, 0.05, 0.12, 0.42, Part.Body); // nose
+    mesh.box(0, 0.27, 2.48, 0.055, 0.03, 0.06, Part.Accent); // nose tip
+    mesh.box(-0.15, 0.36, 1.95, 0.022, 0.022, 0.10, Part.BodyDark); // camera pods
+    mesh.box(0.15, 0.36, 1.95, 0.022, 0.022, 0.10, Part.BodyDark);
+    mesh.box(-0.30, 0.44, 0.95, 0.09, 0.06, 0.12, Part.Metal); // front suspension mounts
+    mesh.box(0.30, 0.44, 0.95, 0.09, 0.06, 0.12, Part.Metal);
+    mesh.box(-0.56, 0.34, -0.30, 0.21, 0.16, 0.72, Part.Body); // sidepods
+    mesh.box(0.56, 0.34, -0.30, 0.21, 0.16, 0.72, Part.Body);
+    mesh.box(-0.56, 0.34, 0.60, 0.16, 0.10, 0.03, Part.BodyDark); // inlets
+    mesh.box(0.56, 0.34, 0.60, 0.16, 0.10, 0.03, Part.BodyDark);
+    mesh.box(-0.74, 0.30, 0.80, 0.045, 0.12, 0.30, Part.Wing); // barge boards
+    mesh.box(0.74, 0.30, 0.80, 0.045, 0.12, 0.30, Part.Wing);
+    mesh.taper(0, 0.62, -0.95, 0.20, 0.11, 0.26, 0.15, 0.85, Part.Body); // engine cover
+    mesh.box(0, 0.80, -1.30, 0.045, 0.13, 0.55, Part.Accent); // shark fin
+    mesh.box(0, 0.82, -0.22, 0.085, 0.055, 0.06, Part.BodyDark); // airbox
+    mesh.box(0, 0.62, -1.93, 0.06, 0.06, 0.10, Part.Metal); // exhaust
+    mesh.box(0, 0.50, -2.16, 0.035, 0.05, 0.02, Part.Light); // rain light
+    mesh.taper(0, 0.42, 0.30, 0.205, 0.44, 0.02, 0.02, 1.45, Part.Accent); // white band
+  }
+
+  private wings(mesh: Mesh): void {
+    // Front wing: mainplane, two flaps, endplates with footplates.
+    mesh.box(0, 0.10, 2.36, 0.92, 0.03, 0.22, Part.Wing);
+    mesh.box(0, 0.19, 2.20, 0.88, 0.025, 0.10, Part.Accent);
+    mesh.box(0, 0.26, 2.06, 0.80, 0.022, 0.07, Part.Accent);
+    mesh.box(-0.94, 0.20, 2.30, 0.05, 0.13, 0.26, Part.Accent);
+    mesh.box(0.94, 0.20, 2.30, 0.05, 0.13, 0.26, Part.Accent);
+    mesh.box(-0.94, 0.06, 2.30, 0.06, 0.022, 0.26, Part.Accent);
+    mesh.box(0.94, 0.06, 2.30, 0.06, 0.022, 0.26, Part.Accent);
+
+    // Rear wing: two elements, endplates, beam wing, pylons.
+    mesh.box(0, 0.85, -2.28, 0.54, 0.035, 0.15, Part.Wing);
+    mesh.box(0, 0.99, -2.34, 0.50, 0.028, 0.10, Part.Accent);
+    mesh.box(0, 0.78, -2.16, 0.44, 0.022, 0.06, Part.Wing); // beam wing
+    mesh.box(-0.55, 0.66, -2.26, 0.05, 0.30, 0.18, Part.Accent);
+    mesh.box(0.55, 0.66, -2.26, 0.05, 0.30, 0.18, Part.Accent);
+    mesh.box(0, 0.52, -2.10, 0.03, 0.22, 0.05, Part.BodyDark); // pylon
+
+    // Suspension: wishbones front and rear, with pushrods.
+    const arms = [
+      [0.30, 0.46, 0.95, 0.76, 0.42, 0.95, 0.026],
+      [0.30, 0.30, 0.95, 0.76, 0.30, 0.95, 0.026],
+      [0.30, 0.46, 0.95, 0.76, 0.28, 0.86, 0.026],
+      [0.32, 0.40, -1.55, 0.74, 0.40, -1.55, 0.026],
+      [0.32, 0.26, -1.55, 0.74, 0.26, -1.55, 0.026],
+      [0.32, 0.40, -1.55, 0.74, 0.28, -1.45, 0.026]
+    ];
+    for (const arm of arms) {
+      mesh.beam(vec(arm[0], arm[1], arm[2]), vec(arm[3], arm[4], arm[5]), arm[6], Part.Metal);
+      // the mirror image on the other side of the car
+      mesh.beam(vec(-arm[0], arm[1], arm[2]), vec(-arm[3], arm[4], arm[5]), arm[6], Part.Metal);
+    }
+  }
+
+  private cockpit(mesh: Mesh): void {
+    // The halo: a hoop over the driver's head and one pillar in front of it.
+    const hoop: Vec3[] = [];
+    const radii: Vec3[] = [];
+    const steps = 9;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const a = (t - 0.5) * Math.PI * 0.92;
+      // across, up and a little forward: an arc that leans over the driver
+      hoop.push(vec(0.34 * Math.sin(a), 0.62 + 0.26 * Math.cos(a), 0.34 + 0.10 * Math.cos(a)));
+      const radial = vec(Math.sin(a), Math.cos(a), 0.25 * Math.cos(a));
+      radii.push(radial);
+    }
+    mesh.tube(hoop, radii, 0.045, Part.Halo);
+    mesh.beam(vec(0, 0.90, 0.44), vec(0, 0.60, 0.72), 0.04, Part.Halo);
+    mesh.beam(vec(0, 0.60, 0.72), vec(0, 0.40, 0.80), 0.035, Part.Halo);
+
+    // The driver: a helmet and its visor, sitting in the cockpit.
+    mesh.taper(0, 0.62, 0.14, 0.125, 0.115, 0.115, 0.105, 0.16, Part.Helmet);
+    mesh.box(0, 0.67, 0.14, 0.10, 0.045, 0.14, Part.Helmet);
+    mesh.box(0, 0.60, 0.31, 0.085, 0.032, 0.012, Part.Wing); // visor
+    mesh.box(0, 0.74, 0.10, 0.028, 0.02, 0.10, Part.Accent); // helmet stripe
+    mesh.box(-0.44, 0.62, 0.30, 0.075, 0.028, 0.035, Part.BodyDark); // mirrors
+    mesh.box(0.44, 0.62, 0.30, 0.075, 0.028, 0.035, Part.BodyDark);
+  }
+
+  private wheels(mesh: Mesh): void {
+    mesh.wheel(-0.78, 0.36, 1.48, 0.34, 0.15);
+    mesh.wheel(0.78, 0.36, 1.48, 0.34, 0.15);
+    mesh.wheel(-0.76, 0.38, -1.55, 0.37, 0.19);
+    mesh.wheel(0.76, 0.38, -1.55, 0.37, 0.19);
+  }
+}
+
+// Build the whole scene. An async generator yields one object at a time so the
+// host can interleave the build with whatever else the loop is doing, and the
+// driver below drains it with `for await`; building a mesh is a step per
+// object, not a pause per object, so this costs two yields in total.
+export async fn* assemble(objects: SceneObject[], mesh: Mesh) {
+  for (const object of objects) {
+    object.build(mesh);
+    yield object.describe();
+    await delay(0);
+  }
+}
+
+export async fn buildScene(team: Team, sponsors: string[]) {
+  const mesh = new Mesh();
+  const objects: SceneObject[] = [new ContactShadow(), new RaceCar(team, sponsors)];
+  const labels: string[] = [];
+  for await (const label of assemble(objects, mesh)) {
+    labels.push(label);
+  }
+  mesh.finish();
+  mesh.validate();
+  return mesh;
+}
+
+export const RED_BULL = new Team("RED BULL", "RB22", 3);
+export const SPONSORS: string[] = ["ORACLE", "FORD", "MOBIL 1", "PIRELLI"];
+
+export fn sceneLabel(objects: number): string {
+  return clamp01(objects) === 0 ? "empty" : "shadow, car: RB22";
+}

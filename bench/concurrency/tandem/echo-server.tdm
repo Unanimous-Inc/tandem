@@ -1,0 +1,32 @@
+// TCP echo server, tandem side.
+//
+//   /tmp/echo-server 15001
+//
+// One accept loop and one coroutine per connection, on the runtime's single
+// event loop -- the shape tokio users write with a spawn per accepted socket.
+// The client is the same Rust load generator for both sides: it writes a
+// payload of S bytes and reads S bytes back, R times, on each connection.
+
+const port = Number(argv[0]);
+const srv = net.listen(port, "127.0.0.1");
+println("listening " + String(port));
+
+async fn handle(conn: number): void {
+  while (true) {
+    const data = net.recv(conn, 65536);
+    if (data.length === 0) {
+      break;
+    }
+    net.send(conn, data);
+  }
+  net.close(conn);
+}
+
+async fn acceptLoop(): void {
+  while (true) {
+    const conn = net.accept(srv);
+    handle(conn);
+  }
+}
+
+acceptLoop();

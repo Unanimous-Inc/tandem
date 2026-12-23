@@ -32,24 +32,28 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 
 ## Install
 
-`install.sh` fetches the release archive for this machine, checks it against the
-release's `SHA256SUMS`, and puts the compiler in `/usr/local` (or `~/.local`
-when that is not writable):
-
-```sh
-curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh
-```
-
-| Machine | Archive in the release |
+| Machine | Install |
 | --- | --- |
-| Linux x86-64 | `tandem-<version>-linux-x86_64.tar.gz` |
-| macOS, Apple silicon | `tandem-<version>-macos-arm64.tar.gz` |
-| macOS, Intel | `tandem-<version>-macos-x86_64.tar.gz` |
+| Linux x86-64 | `curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh \| sh` |
+| macOS, Apple silicon | `brew install unanimous-inc/tandem/tandem` |
+| macOS, Intel | `brew install unanimous-inc/tandem/tandem` |
+
+`install.sh` fetches the release archive for the machine, checks it against the
+release's `SHA256SUMS`, and puts the compiler in `/usr/local` (or `~/.local`
+when that is not writable). The macOS line reads the tap
+[`Unanimous-Inc/homebrew-tandem`](https://github.com/Unanimous-Inc/homebrew-tandem):
+one formula with an arm64 branch and an x86-64 branch, so the same line installs
+the slice that Mac is.
 
 Downloading the tarball by hand is the same install — `install.sh` untars it,
 writes `lib/tandem/tandem` beside `lib/tandem/runtime`, and leaves a launcher in
 `bin/tandem`. `./install.sh --version 4.13.0` pins a release and `--prefix`
 picks the directory; `--dry-run` prints what would happen and writes nothing.
+
+An install from a release updates itself: `tandem update` fetches the latest
+release, checks it against its `SHA256SUMS` and swaps it in, keeping the
+previous compiler at `lib/tandem/tandem.old`; `tandem update --check` reports
+both versions for a script. Homebrew installs update with `brew upgrade tandem`.
 
 ## Requirements
 
@@ -72,7 +76,7 @@ that `https://` and `wss://` load.
 
 ```sh
 make            # builds bin/tandem
-make -j         # the same, with the ten translation units built in parallel
+make -j         # the same, with the eleven translation units built in parallel
 ```
 
 ## Use it
@@ -97,6 +101,7 @@ make test        # the case suite, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
+bin/tandem run demos/ui-window.tdm                # a native window drawn by tandem (needs an X display)
 ```
 
 The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
@@ -196,6 +201,17 @@ artwork — edit `SPONSORS`, `TEAM` and `NUMBER` at the top of the file.
 bin/tandem run demos/spinning-car.tdm
 ```
 
+`demos/ui-window.tdm` opens a native X11 window through `lib/ui` — the
+first-party UI library in [`docs/ui.md`](docs/ui.md): a background, a header
+bar, text in the bundled 8x16 bitmap font, and a box that moves once per frame
+at 60 Hz. It closes on Escape or on the window's close button, space pauses the
+animation, and `--seconds N --animate` or `--seconds N --idle` makes it report
+its own frame pacing before it exits.
+
+```sh
+bin/tandem run demos/ui-window.tdm
+```
+
 ## The language
 
 ### Keywords
@@ -230,6 +246,14 @@ opaque address — and they only meet the rest of the language through the
 conversions in [`docs/ffi.md`](docs/ffi.md). `null` and
 `undefined` are annotations as well as values: a variable annotated with either
 holds that one nullish value. `fn` is any function.
+
+An annotation is enforced. The block below is fenced `tandem-refused`, which
+`make test-docs` compiles and requires to be refused — a `tandem` block must
+compile, and this fence says the opposite on purpose:
+
+```tandem-refused
+let n: number = "twelve";   // Type error: 'n' expects number but got string
+```
 
 ### Values and declarations
 
@@ -1127,6 +1151,7 @@ export const PI: number = 3.14159;
 export fn area(r: number): number { return PI * r * r; }
 export class Vec { x: number = 0; }
 export let made = 0;
+export type Id = number;
 export default fn version(): string { return "1.0"; }
 ```
 
@@ -1159,6 +1184,10 @@ const same = await import(name);                   // specifier from a value
   the promise with `Cannot find module '…'`.
 - A namespace object is created once per module and its exported `let`
   bindings stay live: writing an exported variable updates it.
+- An exported type alias is a name, not a value: `import { Id }` and `geo.Id`
+  both work in an annotation, and asking for it as a value is refused, because
+  a type is erased and there is nothing behind the name to read. It is the one
+  export a namespace object does not carry.
 - `export * from` forwards every named export except `default`; an explicit
   export of the same name wins. `export * as name from` exports one
   namespace object under `name`.
@@ -1176,6 +1205,11 @@ const same = await import(name);                   // specifier from a value
   program that compiles cannot call a name it neither imported nor declared.
 - A module's top-level code may use `await`.
 
+The first-party library that ships in the tree is imported the same way:
+`lib/ui/` is the native window and canvas library
+([`docs/ui.md`](docs/ui.md), demo `demos/ui-window.tdm`), written in tandem and
+talking the X11 wire protocol over the display socket.
+
 ### Built-ins
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
@@ -1184,7 +1218,7 @@ const same = await import(name);                   // specifier from a value
 `parseInt(text, radix?)`, `structuredClone`, `encodeURI`, `encodeURIComponent`, `decodeURI`
 and `decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
-`gzip`, `zlib`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
+`gzip`, `zlib`, `tar`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
 addresses ([`docs/dns.md`](docs/dns.md)), the `env` object and the `argv` array. `process` is the program seen from the inside: its arguments, its
 streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes (the key rule both
@@ -1226,12 +1260,26 @@ tui.text(1, 1, "hi", 2);  // a cell grid: fg, bg, "bdiur" attributes
 tui.present();            // writes the cells that changed, returns those bytes
 tui.key();                // {name, ctrl, shift, meta, ...}: "up", "escape", "q"
 base64.encode("foobar");  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
-gzip.compress(text);      // gzip bytes; gzip.decompress reverses it
+gzip.compress(text, 6);        // gzip bytes at level 6; gzip.decompress reverses it
 zlib.deflate(text, 9);         // RFC 1950 bytes; zlib.inflate reverses it
 zlib.deflateRaw(text, 9);      // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
 zlib.deflateSync(text);        // and inflateSync, deflateRawSync, inflateRawSync: same bytes
 zlib.gzipSync(text);      // the same container gzip.compress writes; gunzipSync reverses it
 zlib.crc32(data);         // the standard CRC-32; crc32c is Castagnoli; a second argument carries a running sum
+const t = tar.read(bytes);     // a handle on an archive: ustar, pax or GNU
+tar.count(t);                  // how many entries it holds
+tar.entry(t, 0);               // {name, type, size, mode, mtime, uid, gid, link}
+tar.data(t, 0);                // the entry's bytes; "" for anything but a file
+tar.find(t, "dir/a.txt");      // its index, or -1; a directory answers with or without "/"
+tar.write([{ name: "a.txt", data: "hi" }]);  // an archive: pax when a name overflows
+tar.close(t);                  // release the handle
+const z = zip.read(bytes);     // a handle on an archive: stored and deflated members
+zip.count(z);                  // how many entries it holds
+zip.entry(z, 0);               // {name, method, size, packed, crc, dir}
+zip.data(z, 0);                // the member's bytes, inflated and checked
+zip.find(z, "dir/a.txt");      // its index, or -1
+zip.write([{ name: "a.txt", data: "hi" }]);  // an archive; deflate unless "store"
+zip.close(z);                  // release the handle
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1255,9 +1303,48 @@ builds on its own as a self-test against the published vectors.
 `zlib.deflate` writes a zlib stream (RFC 1950: two header bytes, DEFLATE, an
 Adler-32 trailer) and `zlib.deflateRaw` writes the DEFLATE stream alone, with
 no header at all; `gzip.compress` keeps writing exactly the gzip bytes it
-always has. `level` is 0 (stored blocks) through 9 (the longest search), and 6
-by default. Both `inflate` forms verify the trailer they have and throw on a
-corrupt or truncated stream rather than handing back a prefix of the plaintext.
+always has at its default level. `level` is 0 (stored blocks) through 9 (the
+longest search), and 6 by default; gzip's header records it as RFC 1952's XFL
+byte, and the header carries no modification time, so the same input always
+gives the same bytes. Both `inflate` forms verify the trailer they have and
+throw on a corrupt or truncated stream rather than handing back a prefix of the
+plaintext.
+
+`gzip.decompress` reads a gzip file, not a gzip member: `cat a.gz b.gz` is one
+valid file whose answer is both plaintexts in order, and every member's CRC and
+length must agree. `gzip -9` files, names in the header (FNAME), extra fields
+(FEXTRA), the header checksum (FHCRC) and FTEXT all decode, and trailing zero
+padding after the last member is accepted the way `gzip -d` accepts it.
+
+#### `tar`
+
+A tar archive is read whole and answered from a handle: `tar.read(bytes)` parses
+every member and `entry`/`data`/`find` address them. All three ways the format
+carries something the 512-byte header cannot hold are read — the ustar prefix
+field, the pax `x` record (`path`, `linkpath`, `size`, `mtime`), and the older
+GNU `L`/`K` records — because real archives use all three and a reader that skips
+one loses the members behind it. Names, link targets, modes, owners, sizes and
+timestamps come back as they were written.
+
+`tar.write(entries)` builds one. An entry is `{name, type?, data?, link?, mode?,
+mtime?, uid?, gid?}` with `type` one of `file` (the default), `dir`, `symlink`,
+`hardlink`, `fifo`, `char` or `block`; a directory's trailing slash is added. A
+name, link target or timestamp the ustar header cannot hold is written into a
+pax record, which is the form GNU tar, bsdtar and every other reader accepts, so
+the archive `tar xf` unpacks is the archive this wrote.
+
+#### `zip`
+
+A zip archive is read through its central directory, which is the file's own
+index: `zip.read(bytes)` answers a handle, and `entry`/`data`/`find` address
+the members it lists. Both methods every tool writes are read — stored (0) and
+deflated (8) — and a member's bytes are checked against the CRC-32 its record
+carries, so a corrupt member throws rather than answering bytes.
+
+`zip.write(entries)` builds one. An entry is `{name, data?, method?, level?,
+mtime?}`, where `method` is `"deflate"` (the default) or `"store"`, and a
+member deflate cannot shrink is stored instead. The deflate stream is the same
+raw RFC 1951 `zlib.deflateRaw` writes.
 
 #### `stream`
 

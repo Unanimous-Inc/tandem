@@ -1,0 +1,27 @@
+# Maintainer: Shahzain Khan <98838596+ArtificialXDev@users.noreply.github.com>
+pkgname=tandem-bin
+pkgver=4.12.1
+pkgrel=1
+pkgdesc='A small TypeScript-flavoured language that compiles to native code'
+arch=('x86_64')
+url='https://github.com/Unanimous-Inc/tandem'
+license=('MIT')
+depends=('clang')
+optdepends=('openssl: https:// and wss:// in the programs you compile')
+provides=('tandem')
+conflicts=('tandem')
+source=("$url/releases/download/v$pkgver/tandem-$pkgver-linux-x86_64.tar.gz")
+sha256sums=('f24966dcd40962912630897e3b9439aac5539bac1ac5d8a6044f36ac4d602e7d')
+
+# The binary and the runtime sources go in /usr/lib/tandem beside each other:
+# the compiler compiles that runtime on first use and looks for it relative to
+# its own binary, so a lone binary in /usr/bin would answer
+# "cannot find the Tandem runtime sources".
+package() {
+  install -d "$pkgdir/usr/lib/tandem/bin"
+  install -m755 "$srcdir/bin/tandem" "$pkgdir/usr/lib/tandem/bin/tandem"
+  cp -R "$srcdir/runtime" "$pkgdir/usr/lib/tandem/runtime"
+  install -d "$pkgdir/usr/bin"
+  ln -s ../lib/tandem/bin/tandem "$pkgdir/usr/bin/tandem"
+  install -Dm644 "$srcdir/hello.tdm" "$pkgdir/usr/share/doc/$pkgname/hello.tdm"
+}
