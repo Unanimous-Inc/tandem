@@ -1508,6 +1508,12 @@ static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope) {
     if (!fn->recvParam && fn->owner && !fn->isStatic && !fn->isFieldInit &&
         !fn->isStaticInit)
         fn->recvParam = take_receiver(&fn->params, fn->owner, NULL);
+    if (fn->isGetter && fn->params.len != 0)
+        compile_error(fn->line, fn->col,
+                      "A getter takes only its receiver, not an argument");
+    if (fn->isSetter && fn->params.len != 1)
+        compile_error(fn->line, fn->col,
+                      "A setter takes its receiver and one value");
     resolve_ann(R, fn->ret, fn_scope);
     resolve_stmts(R, &fn->body->as.block.items, fn_scope, false);
     R->tpStack.len -= fn->tparams.len;
