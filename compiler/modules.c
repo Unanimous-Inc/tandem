@@ -30,11 +30,178 @@ static bool has_extension(const char *path) {
     return strchr(base, '.') != NULL;
 }
 
+// ---- installed packages --------------------------------------------------
+//
+// A *bare* specifier -- no slash and not starting with "." -- names an
+// installed package, not a file: `import { connect } from "redis"`. The package
+// is a directory under the loki prefix, and its entry module is whatever its
+// own `package.tdm` declares with `entry`. Nothing guesses: a package without
+// that key is refused, naming the key, rather than silently taking main.tdm.
+//
+// The prefix is the one loki installs to: $LOKI_PREFIX, else $HOME/.loki. One
+// env var, read here and nowhere else.
+//
+// Every specifier with a slash -- "./x", "../x", "/abs", and even
+// "redis/src/main.tdm" -- stays a path relative to the importing file, as it
+// always was, so code that really means a file keeps working.
+
+static char *loki_prefix(void) {
+    const char *env = getenv("LOKI_PREFIX");
+    if (env && *env) return arena_strdup(env);
+    const char *home = getenv("HOME");
+    if (home && *home) return str_fmt("%s/.loki", home);
+    return arena_strdup(".loki");
+}
+
+// The `entry` value of a package.tdm, or NULL when the file does not set one.
+// A minimal reader: the manifest is data, not a program, and the module loader
+// only needs this one key -- the package manager is free to add others.
+static char *package_entry(const char *manifest_path) {
+    FILE *f = fopen(manifest_path, "rb");
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    long size = ftell(f);
+    if (size < 0 || size > (1 << 20)) {
+        fclose(f);
+        return NULL;
+    }
+    rewind(f);
+    char *text = (char *)arena_alloc((size_t)size + 1);
+    size_t got = fread(text, 1, (size_t)size, f);
+    fclose(f);
+    text[got] = 0;
+    char *out = NULL;
+    char *at = text;
+    while (*at) {
+        char *line = at;
+        char *nl = strchr(at, '\n');
+        if (nl) {
+            *nl = 0;
+            at = nl + 1;
+        } else {
+            at = line + strlen(line);
+        }
+        while (*line == ' ' || *line == '\t' || *line == '\r') line++;
+        if (*line == '#' || *line == 0) continue;
+        if (strncmp(line, "entry", 5) != 0) continue;
+        char *q = line + 5;
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q != '=') continue;
+        q++;
+        while (*q == ' ' || *q == '\t') q++;
+        if (*q != '"') continue;
+        q++;
+        char *end = strchr(q, '"');
+        if (!end) continue;
+        out = arena_strndup(q, (size_t)(end - q));
+        break;
+    }
+    return out;
+}
+
+// Resolve a bare package specifier to its entry module. Returns NULL when the
+// package is not installed and `required` is false (an optional `import("x")`
+// literal is allowed not to exist); otherwise reports why it cannot resolve,
+// naming the specifier, the directories searched and the command that installs
+// it -- or, when the package is there but its manifest is not described, the key
+// that is missing.
+static char *resolve_package(const char *from, const char *spec, int line, int col,
+                             bool required) {
+    // "redis.tdm" and "redis" are the same package.
+    char *name = arena_strdup(spec);
+    size_t n = strlen(name);
+    if (n > 4 && strcmp(name + n - 4, ".tdm") == 0) name[n - 4] = 0;
+
+    char *prefix = loki_prefix();
+    Buf searched;
+    buf_init(&searched);
+    char *found = NULL;
+    char *manifest = NULL;
+
+    // 1. The packages loki installed: <prefix>/lib/<name>/package.tdm.
+    char *installed = str_fmt("%s/lib/%s", prefix, name);
+    buf_printf(&searched, "%s%s", searched.len ? ", " : "", installed);
+    char *cand = str_fmt("%s/package.tdm", installed);
+    if (access(cand, R_OK) == 0) {
+        found = installed;
+        manifest = cand;
+    }
+
+    // 2. A package checked out beside the consumer: from the importing file's
+    // directory upward, vendor/<name>/ then <name>/, so a project with its
+    // packages vendored (or a checkout of one next to the program) resolves
+    // without installing anything.
+    if (!found) {
+        char *dir = from ? arena_strdup(from) : NULL;
+        while (dir && !found) {
+            char *slash = strrchr(dir, '/');
+            if (slash == dir)
+                dir[1] = 0;
+            else if (slash)
+                *slash = 0;
+            else
+                dir = NULL;
+            if (!dir) break;
+            char *vendored = str_fmt("%s/vendor/%s", dir, name);
+            char *vmanifest = str_fmt("%s/package.tdm", vendored);
+            if (access(vmanifest, R_OK) == 0) {
+                found = vendored;
+                manifest = vmanifest;
+                buf_printf(&searched, ", %s", vendored);
+                break;
+            }
+            char *beside = str_fmt("%s/%s", dir, name);
+            char *bmanifest = str_fmt("%s/package.tdm", beside);
+            buf_printf(&searched, ", %s", beside);
+            if (access(bmanifest, R_OK) == 0) {
+                found = beside;
+                manifest = bmanifest;
+                break;
+            }
+        }
+    }
+
+    if (!found) {
+        if (!required) return NULL;
+        compile_error(line, col,
+                      "Package '%s' is not installed; searched %s; run `loki add %s` to "
+                      "install it",
+                      name, searched.data ? searched.data : "(nothing)", name);
+    }
+    char *entry = package_entry(manifest);
+    if (!entry) {
+        if (!required) return NULL;
+        compile_error(line, col,
+                      "Package '%s' does not declare `entry` in %s; add "
+                      "`entry = \"<its entry module>\"` so `import ... from \"%s\"` can "
+                      "resolve",
+                      name, manifest, name);
+    }
+    char *candidate = entry[0] == '/' ? arena_strdup(entry) : str_fmt("%s/%s", found, entry);
+    if (!has_extension(candidate)) candidate = str_fmt("%s.tdm", candidate);
+    char *canon = realpath(candidate, NULL);
+    if (!canon) {
+        if (!required) return NULL;
+        compile_error(line, col,
+                      "Package '%s' declares `entry = \"%s\"` in %s, and %s does not exist",
+                      name, entry, manifest, candidate);
+    }
+    char *out = arena_strdup(canon);
+    free(canon);
+    return out;
+}
+
 // A specifier is resolved against the directory of the importing file. A
 // missing ".tdm" is added. The result is the canonical path, or NULL when
 // `required` is false and the file does not exist.
 static char *resolve_spec(const char *from, const char *spec, int line, int col,
                           bool required) {
+    // A bare name is a package; anything with a slash or a leading dot is a path.
+    if (spec[0] != '.' && spec[0] != '/' && !strchr(spec, '/'))
+        return resolve_package(from, spec, line, col, required);
     char *candidate;
     if (spec[0] == '/') {
         candidate = arena_strdup(spec);

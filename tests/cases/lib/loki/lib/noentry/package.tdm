@@ -1,0 +1,3 @@
+# A package that declares no entry: importing it by name must say so rather
+# than guess a file.
+name = "noentry"

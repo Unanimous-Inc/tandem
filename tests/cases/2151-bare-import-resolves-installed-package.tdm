@@ -1,0 +1,10 @@
+// A bare specifier names an installed package, and resolves to the module that
+// package's own package.tdm declares as its entry -- never to a path the
+// importing file has to know.
+//! env: LOKI_PREFIX=$ROOT/tests/cases/lib/loki
+import { greet, twice } from "greeter";
+import { greet as greet2 } from "greeter.tdm";
+
+assert(greet("world") === "hello world");
+assert(greet2("again") === "hello again");
+assert(twice(21) === 42);
