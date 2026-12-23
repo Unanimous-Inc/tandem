@@ -2393,10 +2393,18 @@ Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv) {
 // since -- a piece that had to be converted, say -- the text moves into a
 // doubled buffer instead.
 static inline char *join_grow(Str **sp, char **buf, size_t *cap, size_t at,
-                              size_t need) {
+                              size_t need, size_t estimate) {
     Str *s = *sp;
     size_t want = at + need;
+    // The pieces already read are the best evidence about the ones that are
+    // left, so the growth aims at the size the current piece would give for the
+    // rest of them: a join of long pieces then reaches its size in one step
+    // instead of copying its way there, and a join of short pieces, whose first
+    // piece is short too, is unaffected. A guess that large is capped, because
+    // one long piece at the front must not ask for the terabyte behind it.
     size_t grown = *cap;
+    size_t guess = at + need + estimate;
+    if (guess > grown && guess <= (size_t)64 << 20) grown = guess;
     while (grown < want) grown *= 2;
     size_t before = (sizeof(Str) + (size_t)*cap + 1 + 7u) & ~(size_t)7u;
     size_t after = (sizeof(Str) + grown + 1 + 7u) & ~(size_t)7u;
@@ -2471,7 +2479,12 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
             for (; i < len; i++) {
                 Str *piece = as_str(arr->data[i]);
                 size_t n = piece->len;
-                if (at + n + 8 > cap) buf = join_grow(&s, &buf, &cap, at, n + 8);
+                // A short piece says nothing about the ones behind it -- a
+                // joint of fields is short and a join of records is not -- so the
+                // estimate is only made once a piece is longer than a word.
+                size_t est = n > 32 ? (size_t)(len - i - 1) * n : 0;
+                if (at + n + 8 > cap)
+                    buf = join_grow(&s, &buf, &cap, at, n + 8, est);
                 if (n <= 8) {
                     uint64_t word;
                     memcpy(&word, piece->data, sizeof word);
@@ -2487,7 +2500,9 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
                 Str *piece = as_str(arr->data[i]);
                 size_t n = piece->len;
                 size_t need = n + sep_len + 8;
-                if (at + need > cap) buf = join_grow(&s, &buf, &cap, at, need);
+                size_t est = n > 32 ? (size_t)(len - i - 1) * (n + sep_len) : 0;
+                if (at + need > cap)
+                    buf = join_grow(&s, &buf, &cap, at, need, est);
                 if (i) {
                     if (sep_len <= 8) {
                         uint64_t word;
@@ -2522,7 +2537,9 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
         }
         size_t n = piece ? piece->len : 0;
         size_t add = n + (i && sep_len ? sep_len : 0);
-        if (at + add + 8 > cap) buf = join_grow(&s, &buf, &cap, at, add + 8);
+        size_t est = n > 32 ? (size_t)(len - i - 1) * add : 0;
+        if (at + add + 8 > cap)
+            buf = join_grow(&s, &buf, &cap, at, add + 8, est);
         if (i && sep_len) {
             if (sep_len <= 8) {
                 uint64_t word;
@@ -2602,7 +2619,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 o->data[i] = v;
             }
             o->len = (uint32_t)len;
-            if (strings) tandem_array_set_all_strings(out, true);
+            tandem_array_set_all_strings(out, strings);
             return out;
         }
         case M_ARR_FILTER: {
@@ -2618,7 +2635,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 if (tandem_truthy(keep)) o->data[kept++] = item;
             }
             o->len = kept;
-            if (strings && kept > 0) tandem_array_set_all_strings(out, true);
+            tandem_array_set_all_strings(out, strings && kept > 0);
             return out;
         }
         case M_ARR_FOREACH: {
@@ -2834,7 +2851,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             bool removed_strings = del > 0 && tandem_array_all_strings(self);
             for (long i = 0; i < del; i++) rm->data[i] = arr->data[start + i];
             rm->len = (uint32_t)del;
-            if (removed_strings) tandem_array_set_all_strings(removed, true);
+            tandem_array_set_all_strings(removed, removed_strings);
 
             // Grow to the final length first, then move slots and write the
             // inserted ones directly: nothing allocates after this point, so a

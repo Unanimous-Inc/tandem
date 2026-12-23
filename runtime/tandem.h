@@ -689,6 +689,8 @@ Value tandem_array_new_numbers(size_t cap);
 void tandem_array_forget_numbers(Value arr);
 void tandem_array_note_write(Value arr, Value v);
 bool tandem_array_all_strings(Value arr);
+void tandem_array_note_loop_strings(Value arr, int strings);
+void tandem_array_forget_strings(Value arr);
 void tandem_array_set_all_strings(Value arr, bool all);
 void tandem_array_reserve(Value arr, size_t want);
 void *tandem_alloc_coro(size_t size);

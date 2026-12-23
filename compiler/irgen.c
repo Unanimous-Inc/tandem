@@ -2288,6 +2288,11 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
         return true;
     }
 
+    // The loop's stores go straight into the payload, so the buffer has to be
+    // told what they are before it starts: every one of them a string, or not.
+    declare(g, "tandem_array_note_loop_strings", "void (i64, i32)");
+    emit(f, "call void @tandem_array_note_loop_strings(i64 %s, i32 %d)",
+         box(f, arr), is_string_expr(arg) ? 1 : 0);
     declare(g, "tandem_array_reserve_loop", "i32 (i64, i64, i64, i32)");
     char *res = tmp(f);
     char *slow = label(f, "resslow");
@@ -3568,6 +3573,14 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             br(f, done);
 
             label_line(f, store);
+            // A value the checker cannot call a string clears the buffer's
+            // all-strings flag, because this store never reaches the helper that
+            // maintains it. A push of a string says nothing: an empty buffer
+            // starts out all strings and stays one.
+            if (!is_string_expr(e->as.call.args.data[0])) {
+                declare(g, "tandem_array_forget_strings", "void (i64)");
+                emit(f, "call void @tandem_array_forget_strings(i64 %s)", recv);
+            }
             char *data = tmp(f);
             emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
             char *slot = tmp(f);

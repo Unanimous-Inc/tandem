@@ -2055,13 +2055,17 @@ static Block *block_before(void *payload) {
 // have no way to know what came before.
 static void array_payload_write(Arr *a, Value v) {
     Block *b = block_before(a->data);
-    if (!is_num(v) && v != V_UNDEF) b->kind = BLOCK_KIND_BYTES;
     if (is_str(v)) {
+        // A string is a pointer, so a buffer the compiler proved numeric is not
+        // one any more. A buffer that is all strings stays all strings, and an
+        // empty one becomes one.
+        if (b->kind == BLOCK_KIND_NUMBERS) b->kind = BLOCK_KIND_BYTES;
         if (a->len == 0 && b->kind == BLOCK_KIND_BYTES)
             b->kind = BLOCK_KIND_STRINGS;
-    } else if (b->kind == BLOCK_KIND_STRINGS) {
-        b->kind = BLOCK_KIND_BYTES;
+        return;
     }
+    if (!is_num(v) && v != V_UNDEF) b->kind = BLOCK_KIND_BYTES;
+    if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
 }
 
 Value tandem_array_new(size_t cap) {
@@ -2073,6 +2077,11 @@ Value tandem_array_new(size_t cap) {
     a->len = 0;
     a->cap = (uint32_t)cap;
     a->data = (Value *)tandem_alloc(cap * sizeof(Value));
+    // An empty buffer holds no value that is not a string, so it starts saying
+    // every element is one -- which is what makes a builder's loop free: a push
+    // of a string has nothing to say, and a push of anything else clears the flag
+    // at the site that knows it is not a string. See BLOCK_KIND_STRINGS.
+    block_before(a->data)->kind = BLOCK_KIND_STRINGS;
     return ptr_value(a);
 }
 
@@ -2098,6 +2107,29 @@ void tandem_array_note_write(Value arr, Value v) {
 // loop. See BLOCK_KIND_STRINGS.
 bool tandem_array_all_strings(Value arr) {
     return block_before(as_arr(arr)->data)->kind == BLOCK_KIND_STRINGS;
+}
+
+// What a reserved-append loop is about to write, said before it starts: 1 when
+// every store in the loop is a string, 0 when any of them is not or when the
+// compiler cannot see. The loop's stores go straight into the payload and never
+// reach array_payload_write, so this is the only thing that tells the buffer
+// what it is about to hold -- tandem_array_reserve_loop presupposes the call.
+//
+// A non-empty buffer keeps what it already says: strings added to a buffer of
+// mixed values cannot make it all strings.
+// A write the compiler knows is not a string. It clears the flag rather than
+// asking again, because the store it is about to make bypasses the helper.
+void tandem_array_forget_strings(Value arr) {
+    tandem_array_set_all_strings(arr, false);
+}
+
+void tandem_array_note_loop_strings(Value arr, int strings) {
+    Arr *a = as_arr(arr);
+    if (!strings) {
+        tandem_array_set_all_strings(arr, false);
+        return;
+    }
+    if (a->len == 0) tandem_array_set_all_strings(arr, true);
 }
 
 void tandem_array_set_all_strings(Value arr, bool all) {
@@ -2194,6 +2226,9 @@ int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
 // Returns 1 when the caller may run its fast loop -- the capacity is there, or
 // there are no iterations at all -- and 0 when the count is too large to be one
 // allocation, in which case the caller runs the loop as written.
+// The reservation for a loop whose stores bypass the write helper: the caller
+// must have said what the loop writes with tandem_array_note_loop_strings, and
+// the only caller is the compiler, which emits both.
 int tandem_array_reserve_loop(Value arr, Value from_v, Value to_v, int inclusive) {
     double from = to_double(from_v), to = to_double(to_v);
     double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
