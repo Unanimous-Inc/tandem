@@ -12,7 +12,7 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "stream.c", "tar.c", "zip.c",
+    "stream.c", "tar.c", "zip.c", "lz4.c",
     "guard.c", "unicode.c", "sqlite.c", "tui.c", NULL,
 };
 // `version.h` is generated from VERSION by the Makefile and carries the version
