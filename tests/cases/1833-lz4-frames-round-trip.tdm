@@ -1,0 +1,52 @@
+// lz4: the frame format around the block format.
+//
+// The two fixtures were written by the `lz4` command: `greedy.lz4` holds a
+// repetitive 840-byte text that compresses to 100 bytes, and `small.lz4` a
+// 13-byte member that is stored raw because a block would be larger. A frame
+// carries a header checksum and a content checksum, so the reader has to parse
+// the header, decode the blocks (compressed or stored), and verify the checksum
+// before answering bytes.
+
+const dir = "tests/cases/lib/lz4/";
+const line = "lz4 fixture: the same line over and over, which LZ4 should make short\n";
+const big = line.repeat(12);
+
+// ---- decoding what the real tool wrote ----
+{
+  const greedy = lz4.decompress(fs.readFileSync(dir + "greedy.lz4"));
+  assert(greedy === big, "the greedy frame decoded differently");
+  assert(greedy.length === 840, "length: " + greedy.length);
+  assert(lz4.decompress(fs.readFileSync(dir + "small.lz4")) === "short member\n", "small differs");
+}
+
+// ---- compressing, and reading our own frame back ----
+{
+  const frame = lz4.compress(big);
+  assert(frame.length < 200, "frame length: " + frame.length);
+  assert(lz4.decompress(frame) === big, "the round trip differs");
+  const empty = lz4.compress("");
+  assert(lz4.decompress(empty) === "", "an empty frame did not come back");
+  const varied = "abcdefghijklmnopqrstuvwxyz0123456789";
+  assert(lz4.decompress(lz4.compress(varied)) === varied, "a short input differs");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  lz4.decompress("not a frame at all, just text");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not an LZ4 frame"), caught);
+
+caught = "";
+try {
+  const frame = lz4.compress(big);
+  // Flip a byte in the body: the content checksum has to catch it.
+  const pos = Math.floor(frame.length / 2);
+  const bad = frame.slice(0, pos) + String.fromCharCode(frame.charCodeAt(pos) ^ 0xFF) + frame.slice(pos + 1);
+  lz4.decompress(bad);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("checksum") || caught.includes("corrupt") || caught.includes("truncated"), caught);

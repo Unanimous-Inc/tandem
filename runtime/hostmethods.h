@@ -504,6 +504,11 @@
     X(M_ZIP_CLOSE, 3065) \
     X(M_ZIP_WRITE, 3066) \
     X(M_ZIP_MAX, 3079) \
+    /* lz4: the frame around the block format, compressed and decompressed. */ \
+    /* 3080-3099 follows zip's range. */ \
+    X(M_LZ4_COMPRESS, 3080) \
+    X(M_LZ4_DECOMPRESS, 3081) \
+    X(M_LZ4_MAX, 3099) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -887,6 +892,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_TAR_MAX 3059
 #define M_ZIP_MIN 3060
 #define M_ZIP_MAX 3079
+#define M_LZ4_MIN 3080
+#define M_LZ4_MAX 3099
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160
