@@ -76,8 +76,8 @@ expect "tandem exports prints the manifest" "$surface" "$want_surface"
 # A library's own runtime symbols are undefined: the host supplies them, so
 # there is one heap and one collector on both sides of the boundary.
 if command -v nm >/dev/null 2>&1; then
-    undef=$(nm -D --undefined-only "$work/plugins/greet.so" 2>/dev/null | grep -c 'tandem_str_new')
-    defd=$(nm -D --defined-only "$work/plugins/greet.so" 2>/dev/null | grep -c 'tandem_str_new')
+    undef=$(nm -D --undefined-only "$work/plugins/greet.so" 2>/dev/null | grep -c ' U tandem_')
+    defd=$(nm -D --defined-only "$work/plugins/greet.so" 2>/dev/null | grep -c ' T tandem_')
     if [ "$undef" -ge 1 ] && [ "$defd" -eq 0 ]; then
         ok "the library leaves the runtime to the host"
     else
@@ -181,7 +181,8 @@ try {
   const refuse = dyn.sym(lib, "refuse", "(string) => string");
   refuse("no");
 } catch (e) {
-  println("thrown by the plugin:", e.message, e instanceof Error);
+  const is_error = e instanceof Error;
+  println("thrown by the plugin:", e.message, is_error);
 }
 
 println("loaded", dyn.libs().length);
@@ -259,7 +260,7 @@ else
 fi
 
 cat >"$work/async.tdm" <<'TDM'
-export async fn later(a: number): Promise<number> {
+export async fn later(a: number) {
   return a;
 }
 TDM

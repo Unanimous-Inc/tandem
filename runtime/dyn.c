@@ -494,8 +494,7 @@ Value tandem_dyn_open(Value spec, int line, int col) {
     lib->handle = handle;
     lib->abi = m.abi;
     register_lib(lib);
-    manifest_free(&m);
-    free(text);
+    manifest_free(&m); // owns `text`, the manifest's own copy
     return ptr_value(lib);
 }
 
