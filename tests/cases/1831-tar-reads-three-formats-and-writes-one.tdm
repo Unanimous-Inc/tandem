@@ -1,0 +1,157 @@
+// tar: ustar, the pax extended header, and the GNU long-name records.
+//
+// The three fixtures were written by GNU tar in its three formats over the same
+// directory: `--format=ustar` splits a long directory name across prefix/name,
+// `--format=posix` writes pax `x` records for the paths and the link targets it
+// cannot hold and `--format=gnu` writes the older `L` and `K` records instead.
+// A reader that knows only the header reads a truncated name in two of the
+// three, and the entries behind a record it cannot parse are lost.
+
+const dir = "tests/cases/lib/tar/";
+const deep = "a-very-long-directory-name-that-keeps-going-and-going-until-the-ustar-name-field-cannot-hold-it-all";
+const longName = "./" + deep + "-target-with-a-name-that-is-also-long-enough-to-need-a-record.txt";
+
+fn entryNamed(t, want) {
+  const at = tar.find(t, want);
+  assert(at >= 0, "no entry named " + want);
+  return tar.entry(t, at);
+}
+
+// ---- pax: the long path, the long link target, and the members behind them ----
+{
+  const t = tar.read(fs.readFileSync(dir + "pax.tar"));
+  assert(tar.count(t) === 10, "pax entries: " + tar.count(t));
+
+  // A path the 100-byte field cannot hold arrives in an `x` record. If the
+  // record were skipped instead of parsed, this entry would be named by the
+  // header's truncated copy and this lookup would fail.
+  const long = entryNamed(t, longName);
+  assert(long.type === "file" && long.size === 29, long.name + " " + long.size);
+  assert(tar.data(t, tar.find(t, longName)) === "target with a very long name\n");
+
+  // The same goes for a link target: it is in a record too.
+  const link = entryNamed(t, "./link-to-deep");
+  assert(link.type === "symlink", link.type);
+  assert(link.link === deep + "/sub/deep.txt", "[" + link.link + "]");
+
+  // The ordinary members are still ordinary.
+  assert(entryNamed(t, "./small.txt").size === 13);
+  assert(tar.data(t, tar.find(t, "./small.txt")) === "short member\n");
+  assert(entryNamed(t, "./big.bin").size === 300);
+  assert(entryNamed(t, "./empty.txt").size === 0);
+  assert(entryNamed(t, "./link-to-small").link === "small.txt");
+
+  // A directory keeps its trailing slash, and `find` answers either spelling.
+  const d = entryNamed(t, "./" + deep + "/");
+  assert(d.type === "dir", d.type);
+  assert(tar.find(t, "./" + deep) === tar.find(t, "./" + deep + "/"));
+  assert(tar.data(t, tar.find(t, "./" + deep)).length === 0);
+
+  // An entry the archive does not hold is -1, not an error.
+  assert(tar.find(t, "./nothing-here") === -1);
+  tar.close(t);
+}
+
+// ---- GNU: `L` and `K` records, the older way to carry the same overrun ----
+{
+  const t = tar.read(fs.readFileSync(dir + "gnu.tar"));
+  assert(tar.count(t) === 10, "gnu entries: " + tar.count(t));
+  const long = entryNamed(t, longName);
+  assert(long.size === 29);
+  const link = entryNamed(t, "./link-to-deep");
+  assert(link.link === deep + "/sub/deep.txt", "[" + link.link + "]");
+  assert(tar.data(t, tar.find(t, "./" + deep + "/sub/deep.txt")) === "the deep member\n");
+  tar.close(t);
+}
+
+// ---- ustar: the prefix field is what makes a long directory name fit ----
+{
+  // GNU tar refused the two names ustar cannot spell and wrote the rest.
+  const t = tar.read(fs.readFileSync(dir + "ustar.tar"));
+  assert(tar.count(t) === 9, "ustar entries: " + tar.count(t));
+  // The directory's own name is 104 characters, so it only fits split at the
+  // slash: 104 in the name field or 104 in the prefix both overflow.
+  const d = entryNamed(t, "./" + deep + "/");
+  assert(d.type === "dir");
+  assert(tar.data(t, tar.find(t, "./" + deep + "/sub/deep.txt")) === "the deep member\n");
+  assert(tar.find(t, longName) === -1); // the one name ustar could not hold
+  tar.close(t);
+}
+
+// ---- writing ----
+//
+// The archive this writer makes has to be one GNU tar reads, so its shape is
+// asserted here and `tar xf` is run over it out of band. Names past 100 bytes go
+// into a pax record, which is the format that keeps working everywhere.
+const entries = [
+  { name: "small.txt", data: "short member\n", mtime: 1700000000 },
+  { name: "empty.txt", data: "" },
+  { name: "dir", type: "dir", mode: 0o755, mtime: 1700000000 },
+  { name: "dir/nested.txt", data: "nested\n", mode: 0o600, mtime: 1700000000 },
+  { name: "link", type: "symlink", link: "small.txt", mtime: 1700000000 },
+  { name: longName.slice(2), data: "target with a very long name\n", mtime: 1700000000 },
+  { name: "deep-link", type: "symlink", link: deep + "/sub/deep.txt" },
+  { name: "./" + deep + "/sub/deep.txt", data: "the deep member\n", mtime: 1700000000 },
+];
+const written = tar.write(entries);
+// Two zero blocks close an archive, so it is a whole number of blocks and ends
+// with one thousand and twenty-four zero bytes.
+assert(written.byteLength() % 512 === 0);
+assert(written.substring(written.length - 1024) === "\x00".repeat(1024));
+
+const back = tar.read(written);
+assert(tar.count(back) === entries.length, "written entries: " + tar.count(back));
+for (let i = 0; i < entries.length; i++) {
+  const want = entries[i];
+  const got = tar.entry(back, i);
+  // A directory's name carries its slash, which is what makes tar create a
+  // directory rather than a file: the writer adds it when the caller did not.
+  const expectName = want.type === "dir" ? want.name + "/" : want.name;
+  assert(got.name === expectName, "[" + got.name + "] != [" + expectName + "]");
+  if (want.type === "dir") assert(got.type === "dir" && got.mode === 0o755, got.mode.toString(8));
+  else if (want.type === "symlink") assert(got.type === "symlink" && got.link === want.link);
+  else {
+    assert(got.type === "file", got.type);
+    assert(tar.data(back, i) === want.data, want.name);
+  }
+}
+// The long path survives a writer and a reader together, not just a reader.
+assert(tar.find(back, longName.slice(2)) >= 0);
+assert(tar.data(back, tar.find(back, longName.slice(2))) === "target with a very long name\n");
+assert(tar.entry(back, 0).mtime === 1700000000);
+tar.close(back);
+
+// A negative timestamp is legal in pax and not in an octal header field, so it
+// is carried in a record and survives.
+const old = tar.write([{ name: "ancient.txt", data: "old\n", mtime: -86400 }]);
+const aged = tar.read(old);
+assert(tar.entry(aged, 0).mtime === -86400, tar.entry(aged, 0).mtime);
+tar.close(aged);
+
+// ---- refusals ----
+let caught = "";
+try {
+  tar.write([{ data: "no name" }]);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("needs a name"), caught);
+
+caught = "";
+try {
+  tar.write([{ name: "x", type: "symlink" }]);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("needs a link target"), caught);
+
+// A closed handle is not a handle.
+const t = tar.read(written);
+tar.close(t);
+caught = "";
+try {
+  tar.count(t);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("no open archive handle"), caught);

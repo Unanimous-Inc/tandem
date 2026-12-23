@@ -86,7 +86,8 @@ typedef uint64_t Value;
     X(HOST_SQLITE, 46) \
     X(HOST_ZLIB, 47) \
     X(HOST_STREAM, 48) \
-    X(HOST_TUI, 49)
+    X(HOST_TUI, 49) \
+    X(HOST_TAR, 50)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -120,6 +121,7 @@ typedef uint64_t Value;
 #define HOST_ZLIB     (TAG_IMM | 47ULL)
 #define HOST_STREAM   (TAG_IMM | 48ULL)
 #define HOST_TUI      (TAG_IMM | 49ULL)
+#define HOST_TAR      (TAG_IMM | 50ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -683,6 +685,9 @@ bool tandem_zlib_inflate(const unsigned char *in, size_t len,
 Value tandem_stream_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                            Value a3, Value a4, Value a5);
 
+// tar: one archive, read or written as a whole, behind a handle (runtime/tar.c).
+Value tandem_tar_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -1001,6 +1006,7 @@ static inline bool method_is_host(int id) {
            (id >= M_FS_JOB_MIN && id <= M_FS_JOB_MAX) ||
            (id >= M_CRYPTO2_MIN && id <= M_CRYPTO2_MAX) ||
            (id >= M_ZLIB2_MIN && id <= M_ZLIB2_MAX) ||
+           (id >= M_TAR_MIN && id <= M_TAR_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
            // The Object statics numbered one by one after the ranges were
