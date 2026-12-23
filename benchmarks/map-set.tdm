@@ -13,7 +13,7 @@
 
 const N = argv.length > 0 ? parseInt(argv[0], 10) : 1000000;
 
-const __t0 = Date.now();
+const __t0 = os.hrtime();
 const m = new Map();
 let s = 12345;
 for (let i = 0; i < N; i++) {
@@ -42,9 +42,10 @@ for (let i = 0; i < N; i++) {
     hits += 1;
   }
 }
-const __ms = Date.now() - __t0;
+const __t1 = os.hrtime();
+const __ms = (__t1[0] - __t0[0]) * 1000 + (__t1[1] - __t0[1]) / 1000000;
 
 println(
   "map-set n=" + N + " size=" + m.size + " set=" + set.size + " found=" + found + " hits=" + hits
 );
-println("elapsed: " + __ms + " ms");
+println("elapsed: " + __ms.toFixed(3) + " ms");
