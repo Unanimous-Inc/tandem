@@ -216,7 +216,7 @@ bin/tandem run demos/ui-window.tdm
 
 ### Keywords
 
-Thirty-two words are reserved. Everything else is a name: the modifiers
+Thirty-one words are reserved. Everything else is a name: the modifiers
 (`abstract`, `interface`, `enum`, `type`, `defer`, `delete`, `mut`, `as`,
 `from`, `default`, `static`, `get`, `set`, `private`, `protected`, `public`,
 `extends`, `implements`) and the operator words (`kind`, `is`) are decided by
@@ -227,7 +227,7 @@ position, so a program may use them as names — see
 async  await    break    case     catch    class    const    continue
 do     else     export   false    finally  fn       for      if
 import in       let      new      null     of       return   super
-switch this     throw    true     try      undefined while   yield
+switch          throw    true     try      undefined while   yield
 ```
 
 ### Primitive types
