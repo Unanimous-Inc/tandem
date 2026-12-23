@@ -2220,10 +2220,6 @@ static Node *parse_primary(Parser *p) {
         p->i++;
         return node(p, N_UNDEF, t);
     }
-    if (at_kw(p, "this")) {
-        p->i++;
-        return node(p, N_THIS, t);
-    }
     if (at_kw(p, "new")) return parse_new(p);
     if (at_kw(p, "import") && is_at(p, 1, TOK_PUNC, "(")) return parse_import_expr(p);
 
