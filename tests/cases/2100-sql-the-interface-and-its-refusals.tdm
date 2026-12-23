@@ -1,0 +1,266 @@
+//! stdout: ^sql core ok$
+// The shape every driver implements, proved without a server: the refusal
+// sentences, the placeholder spellings, the statement cache's reuse and its
+// bound, and a transaction that leaves nothing behind when the body throws.
+//
+// The fake below is the smallest connection a test can hold: one table in an
+// array, prepared statements that remember a position in it. It exists to
+// prove the *core* -- the interfaces as written, the helpers a driver calls --
+// so nothing here says anything about SQLite or PostgreSQL. Those cases start
+// at 2110 with a real engine behind them.
+
+import * as sql from "../../lib/sql/sql.tdm";
+
+// ---- the error ----------------------------------------------------------
+
+const e = new sql.SqlError("no such table: users", "SQLITE_ERROR", "bsqlite", "", "select * from users");
+assert(e is Error);
+assert(e is sql.SqlError);
+assert(e.message === "no such table: users");
+assert(e.code === "SQLITE_ERROR");
+assert(e.driver === "bsqlite");
+assert(e.sqlState === "");
+assert(e.query === "select * from users");
+assert(e.fatal === false);
+assert(String(e) === "SqlError: no such table: users");
+
+const pg = new sql.SqlError("duplicate key value", "23505", "pg", "23505", "insert into t values($1)", true);
+assert(pg.code === "23505");
+assert(pg.sqlState === "23505");
+assert(pg.fatal === true);
+
+// A driver's refusal reaches a caller as a SqlError even through a throw and a
+// catch that only knows about Error.
+fn refuse(): void {
+  throw new sql.SqlError("disk is full", "SQLITE_FULL", "bsqlite");
+}
+try {
+  refuse();
+  assert(false, "unreachable");
+} catch (err) {
+  assert(err is Error);
+  assert(err is sql.SqlError);
+  if (err is sql.SqlError) {
+    assert(err.code === "SQLITE_FULL");
+    assert(err.query === "");
+  }
+}
+
+// ---- binding ------------------------------------------------------------
+
+// The values a database can hold go through unchanged.
+assert(sql.bindValue(41, 1) === 41);
+assert(sql.bindValue(-0.5, 1) === -0.5);
+assert(sql.bindValue("it's a quote", 1) === "it's a quote");
+assert(sql.bindValue(true, 1) === true);
+assert(sql.bindValue(false, 1) === false);
+assert(sql.bindValue(null, 1) === null);
+
+// A blob is its bytes, and they are the same array back.
+const bytes: number[] = [0, 1, 254, 255];
+const kept = sql.bindValue(bytes, 1);
+assert(Array.isArray(kept) && kept.length === 4);
+const wide: number[] = [];
+for (let i = 0; i < 1024 * 1024; i++) wide.push(i % 256);
+const big = sql.bindValue(wide, 1);
+assert(Array.isArray(big) && big.length === 1024 * 1024);
+
+// What a database has no value for is refused, with the position it came
+// from: a value pasted into SQL is what this is here to make impossible.
+fn refusal(value: any, position: number): string {
+  try {
+    sql.bindValue(value, position);
+  } catch (err) {
+    if (err is sql.SqlError) return err.code + " " + err.message;
+    return "not a SqlError";
+  }
+  return "accepted";
+}
+
+assert(refusal({ a: 1 }, 2).startsWith("INVALID_PARAMETER parameter 2 is a object"));
+assert(refusal(() => 1, 1).startsWith("INVALID_PARAMETER parameter 1 is a function"));
+assert(refusal([1, 300], 3).startsWith("INVALID_PARAMETER parameter 3 is not a byte array: item 1 is 300"));
+assert(refusal([1.5], 1).startsWith("INVALID_PARAMETER parameter 1 is not a byte array: item 0 is 1.5"));
+assert(refusal([true], 1) !== "accepted");
+assert(refusal(0 / 0, 4).startsWith("INVALID_PARAMETER parameter 4 is NaN"));
+assert(refusal(1 / 0, 5).startsWith("INVALID_PARAMETER parameter 5 is Infinity"));
+
+// `undefined` is SQL's absent value, and the list form names its positions.
+const list = sql.bindValues([1, undefined as any, "x", [1, 2]]);
+assert(list.length === 4);
+assert(list[1] === null);
+assert(list[2] === "x");
+
+// ---- the SQL text -------------------------------------------------------
+
+assert(sql.placeholders(0) === "");
+assert(sql.placeholders(1) === "?");
+assert(sql.placeholders(3) === "?, ?, ?");
+assert(sql.numberedPlaceholders(1, 3) === "$1, $2, $3");
+assert(sql.numberedPlaceholders(4, 2) === "$4, $5");
+
+// ---- a fake driver, so the core has something to hold -------------------
+
+class FakeStatement implements sql.Statement {
+  rows: sql.Row[] = [];
+  at: number = -1;
+  bound: sql.SqlValue[] = [];
+  released: boolean = false;
+
+  columns(): sql.Column[] { return [{ name: "id", type: "integer" }, { name: "name", type: "text" }]; }
+  bind(values: sql.SqlValue[]): void { this.bound = sql.bindValues(values); }
+  step(): boolean {
+    if (this.at + 1 >= this.rows.length) { this.at = this.rows.length; return false; }
+    this.at += 1;
+    return true;
+  }
+  reset(): void { this.at = -1; }
+  int(index: number): number {
+    const v = this.value(index);
+    if (kind v !== "number") throw new sql.SqlError("column " + String(index) + " is not an integer", "MISMATCH", "fake");
+    return v;
+  }
+  float(index: number): number { return this.int(index); }
+  text(index: number): string {
+    const v = this.value(index);
+    if (kind v !== "string") throw new sql.SqlError("column " + String(index) + " is not text", "MISMATCH", "fake");
+    return v;
+  }
+  blob(index: number): number[] {
+    const v = this.value(index);
+    if (!Array.isArray(v)) throw new sql.SqlError("column " + String(index) + " is not a blob", "MISMATCH", "fake");
+    return v;
+  }
+  isNull(index: number): boolean { return this.value(index) === null; }
+  value(index: number): sql.SqlValue { return this.rows[this.at][index]; }
+  row(): sql.Row { return this.rows[this.at]; }
+  rowObject(): Record<string, sql.SqlValue> {
+    const out: Record<string, sql.SqlValue> = {};
+    const cols = this.columns();
+    for (let i = 0; i < cols.length; i++) out[cols[i].name] = this.value(i);
+    return out;
+  }
+  all(maxRows: number): sql.Row[] {
+    const out: sql.Row[] = [];
+    while (this.step()) {
+      out.push(this.row());
+      if (maxRows > 0 && out.length >= maxRows) break;
+    }
+    return out;
+  }
+  each(body: sql.RowFn): void {
+    while (this.step()) body(this.row());
+  }
+  finalize(): void { this.released = true; }
+}
+
+class FakeConnection implements sql.Connection {
+  log: string[] = [];
+  open: boolean = true;
+  prepared: FakeStatement[] = [];
+  data: sql.Row[] = [[1, "ada"], [2, "grace"]];
+
+  driver(): string { return "fake"; }
+  prepare(text: string): sql.Statement {
+    const stmt = new FakeStatement();
+    if (text.indexOf("select") === 0) stmt.rows = this.data;
+    this.log.push("prepare " + text);
+    this.prepared.push(stmt);
+    return stmt;
+  }
+  exec(text: string, params: sql.SqlValue[] = []): number {
+    this.log.push(params.length === 0 ? "exec " + text : "exec " + text + " with " + String(params.length));
+    return 1;
+  }
+  query(text: string, params?: sql.SqlValue[]): sql.Row[] {
+    const stmt = this.prepare(text);
+    if (params !== undefined) stmt.bind(params);
+    return stmt.all(0);
+  }
+  begin(): void { this.log.push("begin"); }
+  commit(): void { this.log.push("commit"); }
+  rollback(): void { this.log.push("rollback"); }
+  inTransaction(): boolean { return false; }
+  transaction(body: sql.VoidFn): void { sql.runTransaction(this, body); }
+  close(): void {
+    for (let i = 0; i < this.prepared.length; i++) this.prepared[i].finalize();
+    this.open = false;
+  }
+  isClosed(): boolean { return !this.open; }
+}
+
+const conn = new FakeConnection();
+assert(conn.driver() === "fake");
+const rows = conn.query("select * from t where id > ?", [0]);
+assert(rows.length === 2);
+assert(rows[1][1] === "grace");
+assert(conn.log[0] === "prepare select * from t where id > ?");
+
+// ---- the cache ----------------------------------------------------------
+
+// The same text is prepared once and handed back twice.
+const cache = new sql.StatementCache((text: string) => conn.prepare(text), 2);
+const first = cache.take("select 1");
+const again = cache.take("select 1");
+assert(first === again);
+assert(cache.size() === 1);
+assert(cache.prepared() === 1);
+assert(cache.reused() === 1);
+
+// A value bound through a cached statement is not carried into the next use:
+// take answers the same plan, and the driver re-binds it.
+const reuse: any = cache.take("select * from t");
+reuse.bind([7]);
+assert(reuse.bound[0] === 7);
+reuse.bind(["second"]);
+assert(reuse.bound[0] === "second");
+
+// Full: the least recently used is closed and its slot is reused. `select 1`
+// was last touched before the "select * from t" take, so it is the first to go;
+// the next take closes "select * from t", which nothing has touched since.
+const a = cache.take("select a");
+cache.take("select b");
+assert(cache.size() === 2);
+assert((first as any as FakeStatement).released === true);
+assert((reuse as any as FakeStatement).released === true);
+assert((a as any as FakeStatement).released === false);
+
+// ...and the statement that was just taken is the one a fourth shape closes,
+// because the cache is ordered by use and not by insertion.
+cache.take("select c");
+assert(cache.size() === 2);
+assert((a as any as FakeStatement).released === true);
+
+// `clear` closes everything it holds.
+const held = cache.take("select d");
+cache.clear();
+assert(cache.size() === 0);
+assert((held as any as FakeStatement).released === true);
+
+// ---- a transaction ------------------------------------------------------
+
+const log = conn.log.length;
+
+conn.transaction(() => {
+  conn.exec("insert into t values(1)");
+});
+assert(conn.log[log] === "begin");
+assert(conn.log[log + 1] === "exec insert into t values(1)");
+assert(conn.log[log + 2] === "commit");
+
+let after = conn.log.length;
+try {
+  conn.transaction(() => {
+    conn.exec("insert into t values(2)");
+    throw new sql.SqlError("constraint", "SQLITE_CONSTRAINT", "bsqlite");
+  });
+  assert(false, "unreachable");
+} catch (err) {
+  assert(err is sql.SqlError);
+}
+assert(conn.log[after] === "begin");
+assert(conn.log[after + 1] === "exec insert into t values(2)");
+assert(conn.log[after + 2] === "rollback");
+assert(conn.log.length === after + 3);
+
+println("sql core ok");
