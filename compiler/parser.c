@@ -2172,6 +2172,9 @@ static Node *parse_primary(Parser *p) {
         p->i++;
         Node *n = node(p, N_NUM, t);
         n->as.num.value = t->num;
+        n->as.num.frac = memchr(t->text, '.', t->len) != NULL ||
+                         memchr(t->text, 'e', t->len) != NULL ||
+                         memchr(t->text, 'E', t->len) != NULL;
         return n;
     }
     if (t->type == TOK_STR) {

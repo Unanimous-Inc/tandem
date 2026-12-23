@@ -2669,7 +2669,8 @@ static Node *literal_node(Analyzer *A, ConstValue *c, int line, int col) {
         case CV_NUM:
             n->kind = N_NUM;
             n->as.num.value = c->num;
-            n->t = T_f64;
+            n->as.num.frac = c->num != (double)(long long)c->num;
+            n->t = n->as.num.frac ? T_f64 : T_i64;
             break;
         case CV_STR:
             n->kind = N_STR;
@@ -3562,6 +3563,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         if (number_constant(prop, &value)) {
             Node *lit = synth_node(A, N_NUM, e->line, e->col);
             lit->as.num.value = value;
+            lit->as.num.frac = true; // `Number.MAX_VALUE` and kin are doubles
             lit->t = T_f64;
             return lit;
         }
@@ -4724,7 +4726,9 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
 static Node *analyze_expr_inner(Analyzer *A, Node *e) {
     switch (e->kind) {
         case N_NUM:
-            e->t = T_f64;
+            // An integral literal is the default integer width; one written
+            // with a fraction or an exponent is the double.
+            e->t = e->as.num.frac ? T_f64 : T_i64;
             return e;
         case N_STR:
             e->t = T_string;

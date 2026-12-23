@@ -791,6 +791,9 @@ struct Node {
         } deferStmt;
         struct {
             double value;
+            // Written with a `.` or an exponent: the literal is the double's.
+            // An integral literal is the default integer width (`i64`).
+            bool frac;
         } num;
         struct {
             char *value;
