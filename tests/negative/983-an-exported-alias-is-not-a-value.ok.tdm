@@ -1,0 +1,10 @@
+//! stdout: ^ok$
+// The positive twin of 983: the alias is usable where a type is written, and
+// the namespace's values are still values.
+import * as kinds from "./lib/kind-names.tdm";
+
+const n: kinds.Id = 3;
+const h: kinds.Handler = (v: number) => { println(v); };
+h(n);
+println(kinds.KIND);
+println("ok");

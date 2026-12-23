@@ -1122,6 +1122,7 @@ export const PI: number = 3.14159;
 export fn area(r: number): number { return PI * r * r; }
 export class Vec { x: number = 0; }
 export let made = 0;
+export type Id = number;
 export default fn version(): string { return "1.0"; }
 ```
 
@@ -1154,6 +1155,10 @@ const same = await import(name);                   // specifier from a value
   the promise with `Cannot find module '…'`.
 - A namespace object is created once per module and its exported `let`
   bindings stay live: writing an exported variable updates it.
+- An exported type alias is a name, not a value: `import { Id }` and `geo.Id`
+  both work in an annotation, and asking for it as a value is refused, because
+  a type is erased and there is nothing behind the name to read. It is the one
+  export a namespace object does not carry.
 - `export * from` forwards every named export except `default`; an explicit
   export of the same name wins. `export * as name from` exports one
   namespace object under `name`.
