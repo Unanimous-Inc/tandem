@@ -33,6 +33,11 @@ static char g_font_paths[MAX_FONTS][512];
 static Gradient *g_gradients[MAX_CANVASES][8];
 static int g_gradient_count[MAX_CANVASES];
 
+// The runtime spells these two as bare comparisons; the handlers below read
+// better with the names the rest of the tree uses.
+static bool is_undefined(Value v) { return v == V_UNDEF; }
+static bool is_null(Value v) { return v == V_NULL; }
+
 static Value img_fail(const char *op, const char *why) {
     char buf[320];
     snprintf(buf, sizeof buf, "%s: %s", op, why);
@@ -762,7 +767,7 @@ static Value canvas_fonts(void) {
     return arr;
 }
 
-static Value canvas_set_font(Value hv, Value fv, Value sizev) {
+static Value canvas_op_set_font(Value hv, Value fv, Value sizev) {
     Canvas *c = canvas_of(hv, "canvas.setFont", NULL);
     if (!c) return V_UNDEF;
     Font *f = font_of(fv, "canvas.setFont");
@@ -801,7 +806,7 @@ static Value canvas_text_baseline(Value hv, Value namev) {
     return V_UNDEF;
 }
 
-static Value canvas_measure_text(Value hv, Value textv) {
+static Value canvas_op_measure_text(Value hv, Value textv) {
     Canvas *c = canvas_of(hv, "canvas.measureText", NULL);
     if (!c) return V_UNDEF;
     if (!is_str(textv)) return img_type_error("canvas.measureText", "expects a string");
@@ -1102,10 +1107,10 @@ Value tandem_canvas_method(uint32_t id, int argc, Value a0, Value a1, Value a2, 
         case M_CANVAS_LOAD_FONT: return canvas_load_font(a0);
         case M_CANVAS_FONT_INFO: return canvas_font_info(a0);
         case M_CANVAS_FONTS: return canvas_fonts();
-        case M_CANVAS_SET_FONT: return canvas_set_font(a0, a1, a2);
+        case M_CANVAS_SET_FONT: return canvas_op_set_font(a0, a1, a2);
         case M_CANVAS_SET_TEXT_ALIGN: return canvas_text_align(a0, a1);
         case M_CANVAS_SET_TEXT_BASELINE: return canvas_text_baseline(a0, a1);
-        case M_CANVAS_MEASURE_TEXT: return canvas_measure_text(a0, a1);
+        case M_CANVAS_MEASURE_TEXT: return canvas_op_measure_text(a0, a1);
         case M_CANVAS_FILL_TEXT: return canvas_text_draw(a0, a1, a2, a3, false);
         case M_CANVAS_STROKE_TEXT: return canvas_text_draw(a0, a1, a2, a3, true);
         default:
