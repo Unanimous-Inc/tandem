@@ -62,9 +62,9 @@ export interface LayoutStyle {
   borderRight?: f64;
   borderBottom?: f64;
   borderLeft?: f64;
-  gap?: f64;
-  rowGap?: f64;
-  columnGap?: f64;
+  gap?: i64;
+  rowGap?: i64;
+  columnGap?: i64;
   position?: string;
   left?: Dimension;
   top?: Dimension;
@@ -190,13 +190,13 @@ fn wraps(style: LayoutStyle): boolean {
   return style.flexWrap === "wrap" || style.flexWrap === "wrap-reverse";
 }
 
-fn mainGap(style: LayoutStyle): f64 {
+fn mainGap(style: LayoutStyle): i64 {
   if (style.gap !== undefined) return style.gap;
   if (rowDirection(style)) return style.columnGap === undefined ? 0 : style.columnGap;
   return style.rowGap === undefined ? 0 : style.rowGap;
 }
 
-fn crossGap(style: LayoutStyle): f64 {
+fn crossGap(style: LayoutStyle): i64 {
   if (style.gap !== undefined) return style.gap;
   if (rowDirection(style)) return style.rowGap === undefined ? 0 : style.rowGap;
   return style.columnGap === undefined ? 0 : style.columnGap;

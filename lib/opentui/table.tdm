@@ -19,7 +19,7 @@ export class TableRenderable extends ui.Renderable {
   // The selected body row, or -1 when no key has selected one: a table nobody
   // has moved through is a plain grid, so its frame is the same frame as before
   // the keyboard existed.
-  selected: i64 = -1;
+  selected: f64 = -1;
   // The first body row drawn, which is derived from `selected` on every paint
   // and kept between frames so a selection that is already on screen does not
   // scroll it.

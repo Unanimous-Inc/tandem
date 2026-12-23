@@ -9,7 +9,7 @@ import * as ui from "./renderer.tdm";
 
 export class SpinnerRenderable extends ui.Renderable {
   frames: string[] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-  frame: i64 = 0;
+  frame: f64 = 0;
   label: string = "";
   labelFg: i64 = -1;
 

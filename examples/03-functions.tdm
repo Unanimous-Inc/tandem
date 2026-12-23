@@ -66,7 +66,7 @@ const next = makeCounter();
 println("counter:", next(), next(), next());
 
 // A named function expression can call itself
-const factorial = fn self(n: f64): f64 {
+const factorial = fn self(n: f64): i64 {
   return n < 2 ? 1 : n * self(n - 1);
 };
 println("5! =", factorial(5));

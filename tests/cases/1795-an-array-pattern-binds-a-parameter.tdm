@@ -22,8 +22,8 @@ assert(headAndTail([1, 2, 3]) === "1/2", "the rest element did not collect the t
 // missing too -- `const [a, b = 10] = [1]` binds 10 since case 1815. The element
 // is pinned here as well because a default that only covered a missing slot
 // would leave this one unbound.
-const optional: (number | undefined)[] = [1, undefined];
-fn defaulted([a, b = 10]: (number | undefined)[]): f64 {
+const optional: (f64 | undefined)[] = [1, undefined];
+fn defaulted([a, b = 10]: (f64 | undefined)[]): f64 {
   return (a as i64) + (b as i64);
 }
 assert(defaulted(optional) === 11, "a slot default did not cover an undefined element");

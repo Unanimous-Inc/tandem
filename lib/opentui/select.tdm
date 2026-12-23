@@ -7,7 +7,7 @@ import * as ui from "./renderer.tdm";
 
 export class SelectRenderable extends ui.Renderable {
   items: string[] = [];
-  selected: i64 = 0;
+  selected: f64 = 0;
   offset: f64 = 0;
   itemFg: i64 = -1;
   itemBg: i64 = -1;
@@ -34,7 +34,7 @@ export class SelectRenderable extends ui.Renderable {
     };
   }
 
-  setItems(items: string[], selected: i64 = 0): void {
+  setItems(items: string[], selected: f64 = 0): void {
     this.items = items;
     this.selected = selected;
     this.offset = 0;

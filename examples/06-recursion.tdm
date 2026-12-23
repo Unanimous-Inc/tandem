@@ -1,4 +1,4 @@
-fn factorial(n: f64): f64 {
+fn factorial(n: f64): i64 {
   return n < 2 ? 1 : n * factorial(n - 1);
 }
 println("10! =", factorial(10));

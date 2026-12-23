@@ -11,7 +11,7 @@ import * as ui from "./renderer.tdm";
 
 export class TabSelectRenderable extends ui.Renderable {
   tabs: string[] = [];
-  selected: i64 = 0;
+  selected: f64 = 0;
   selectedAttrs: string = "bu";
   onSelect: fn | null = null;
 
@@ -26,7 +26,7 @@ export class TabSelectRenderable extends ui.Renderable {
     };
   }
 
-  setTabs(tabs: string[], selected: i64 = 0): void {
+  setTabs(tabs: string[], selected: f64 = 0): void {
     this.tabs = tabs;
     this.selected = selected;
     this.clampSelected();
