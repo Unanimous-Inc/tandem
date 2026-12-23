@@ -23,6 +23,21 @@ const four: string[] = ["abcd", "efgh", "ij"];
 assert(four.join("") === "abcdefghij");
 assert(four.join() === "abcd,efgh,ij");
 
+// ---- a literal that is not all strings says so, wherever the string is ----
+//
+// A literal's elements are stored straight into the buffer by the build, so the
+// build is the one place that has to say what it wrote. When it did not, the
+// buffer kept saying "every element is a string" and the join read the number
+// in `mixed` below as a string pointer: this file segfaulted on the line after
+// the next one rather than answering. Each order is here because "the first
+// element is a string" is exactly the shape that made the claim true again.
+assert([1, "a"].join("") === "1a");
+assert(["a", 1].join("") === "a1");
+assert([1, "a", 2].join("-") === "1-a-2");
+assert(["a", 1, "b", 2, "c"].join("") === "a1b2c");
+assert([true, false].join("-") === "true-false");
+assert([null, "x"].join("-") === "-x");
+
 // ---- a piece that has to be converted is converted exactly once ----
 const mixed: any[] = ["a", 1, true, "b"];
 assert(mixed.join("") === "a1trueb");
