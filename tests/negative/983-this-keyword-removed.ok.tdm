@@ -1,0 +1,7 @@
+//! stdout: ^3$
+class Point {
+  x: number;
+  constructor(self: Point, x: number) { self.x = x; }
+  get(self: Point): number { return self.x; }
+}
+println(new Point(3).get());
