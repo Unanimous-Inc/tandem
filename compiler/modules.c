@@ -138,14 +138,13 @@ static char *resolve_package(const char *from, const char *spec, int line, int c
         char *dir = from ? arena_strdup(from) : NULL;
         while (dir && !found) {
             char *slash = strrchr(dir, '/');
+            if (!slash) break;            // a bare name in the importer's directory
             if (slash == dir)
-                dir[1] = 0;
-            else if (slash)
-                *slash = 0;
+                dir[1] = 0;               // "/x" -> "/": the root is the last stop
             else
-                dir = NULL;
-            if (!dir) break;
-            char *vendored = str_fmt("%s/vendor/%s", dir, name);
+                *slash = 0;
+            const char *sep = dir[1] == 0 ? "" : "/";
+            char *vendored = str_fmt("%s%svendor/%s", dir, sep, name);
             char *vmanifest = str_fmt("%s/package.tdm", vendored);
             if (access(vmanifest, R_OK) == 0) {
                 found = vendored;
@@ -153,7 +152,7 @@ static char *resolve_package(const char *from, const char *spec, int line, int c
                 buf_printf(&searched, ", %s", vendored);
                 break;
             }
-            char *beside = str_fmt("%s/%s", dir, name);
+            char *beside = str_fmt("%s%s%s", dir, sep, name);
             char *bmanifest = str_fmt("%s/package.tdm", beside);
             buf_printf(&searched, ", %s", beside);
             if (access(bmanifest, R_OK) == 0) {
@@ -161,6 +160,7 @@ static char *resolve_package(const char *from, const char *spec, int line, int c
                 manifest = bmanifest;
                 break;
             }
+            if (dir[1] == 0) break;       // "/" has no parent to walk to
         }
     }
 
