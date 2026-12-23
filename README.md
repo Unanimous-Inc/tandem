@@ -25,6 +25,14 @@ order.add("lamp", 62);
 println(order.count + " items, total " + order.total);   // 2 items, total 92
 ```
 
+## Install
+
+| Platform | Install |
+| --- | --- |
+| Linux | `curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh \| sh` |
+| macOS, Apple silicon | `brew install unanimous-inc/tandem/tandem` |
+| macOS, Intel | `brew install unanimous-inc/tandem/tandem` |
+
 ## Requirements
 
 - A C compiler and `make` to build the compiler (`cc`, `gcc` or `clang`).

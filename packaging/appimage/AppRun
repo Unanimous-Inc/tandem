@@ -1,0 +1,8 @@
+#!/bin/sh
+# AppRun: what an AppImage runs when it is started. The compiler looks for its
+# runtime sources beside itself, and inside an AppImage they are in usr/lib, so
+# TANDEM_RUNTIME names them and the binary stays where an AppImage keeps it.
+HERE="${APPDIR:-$(cd "$(dirname "$0")" && pwd)}"
+TANDEM_RUNTIME="$HERE/usr/lib/tandem/runtime"
+export TANDEM_RUNTIME
+exec "$HERE/usr/bin/tandem" "$@"

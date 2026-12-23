@@ -498,6 +498,18 @@ jobs:
           sha256sum --check --strict SHA256SUMS
           cat SHA256SUMS
 
+      # The README's one-liner is
+      # /releases/latest/download/install.sh, so the installer has to travel with
+      # every release: attaching it to one tag and not the next breaks the line
+      # for the next tag without any commit saying so.
+      - name: The installers travel with the release
+        run: |
+          set -euo pipefail
+          install -m 755 install.sh dist/install.sh
+          install -m 755 packaging/macos/install-macos.command dist/install-macos.command
+          dist/install.sh --help >/dev/null
+          head -1 dist/install-macos.command
+
       - name: Release notes
         run: |
           set -euo pipefail
@@ -547,6 +559,8 @@ jobs:
           gh release create "$TAG" \
             dist/tandem-*.tar.gz \
             dist/SHA256SUMS \
+            dist/install.sh \
+            dist/install-macos.command \
             --verify-tag \
             "${args[@]}" \
             --title "Tandem ${VERSION}" \
