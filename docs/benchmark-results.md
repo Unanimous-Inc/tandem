@@ -137,52 +137,47 @@ the runner fails a row if the three implementations print different results.
 
 ## The table
 
-| workload | size | tandem | C -O2 | Python 3 | tandem/C | tandem/Python | CPU share t/C |
-|---|---|---|---|---|---|---|---|
-| levenshtein-matrix | 8 x4000 | 11.5 ms | 0.724 ms | 107.7 ms | 15.82x ‡ | 0.11x | 0.88/1.00 |
-| levenshtein-matrix | 32 x300 | 7.0 ms | 0.812 ms | 96.5 ms | 8.61x | 0.07x | 1.00/1.00 |
-| levenshtein-matrix | 128 x20 | 21.2 ms | 0.812 ms | 101.2 ms | 26.09x † | 0.21x | 0.30/0.16 |
-| levenshtein-matrix | 512 | 18.9 ms | 3.9 ms | 138.4 ms | 4.84x † | 0.14x | 0.26/0.29 |
-| levenshtein-matrix | 2048 | 153.9 ms | 11.9 ms | 2.12 s | 12.89x ‡ | 0.07x | 0.86/1.00 |
-| levenshtein-rows | 8 x4000 | 4.0 ms | 0.560 ms | 64.8 ms | 7.16x | 0.06x | 1.00/1.00 |
-| levenshtein-rows | 32 x300 | 4.3 ms | 0.691 ms | 92.7 ms | 6.26x | 0.05x | 1.00/1.00 |
-| levenshtein-rows | 128 x20 | 5.7 ms | 0.735 ms | 86.2 ms | 7.70x | 0.07x | 1.00/1.00 |
-| levenshtein-rows | 512 | 5.1 ms | 0.567 ms | 91.7 ms | 9.01x | 0.06x | 1.00/1.00 |
-| levenshtein-rows | 2048 | 98.9 ms | 10.8 ms | 1.91 s | 9.13x | 0.05x | 0.97/0.93 |
-| levenshtein-batch | one run | 9.4 ms | 1.2 ms | 154.2 ms | 7.76x † | 0.06x | 1.00/0.62 |
-| nbody | 200,000 | 39.5 ms | 19.9 ms | 2.38 s | 1.99x | 0.02x | 0.98/1.00 |
-| nbody | 1,000,000 | 289.2 ms | 141.2 ms | 16.20 s | 2.05x | 0.02x | 0.94/0.99 |
-| bintree | depth 14 x2 | 4.0 ms | 5.7 ms | 47.1 ms | 0.70x ‡ | 0.09x | 1.00/0.82 |
-| bintree | depth 16 x4 | 37.5 ms | 41.8 ms | 402.4 ms | 0.90x ‡ | 0.09x | 0.86/0.98 |
-| collection | 20,000 | 0.932 ms | 0.503 ms | 4.1 ms | 1.85x ‡ | 0.23x | 0.83/1.00 |
-| collection | 50,000 | 2.8 ms | 1.3 ms | 11.1 ms | 2.08x ‡ | 0.25x | 0.80/1.00 |
-| collection | 100,000 | 5.3 ms | 2.7 ms | 22.7 ms | 1.94x ‡ | 0.23x | 0.80/1.00 |
-| collection | 200,000 | 11.2 ms | 5.5 ms | 43.1 ms | 2.05x ‡ | 0.26x | 0.85/0.92 |
-| collection | 1,000,000 | 38.2 ms | 17.1 ms | 208.7 ms | 2.23x | 0.18x | 0.97/0.97 |
-| string-parts | one run | 6.4 ms | 0.438 ms | 21.5 ms | 14.63x ‡ | 0.30x | 0.84/1.00 |
-| map-set | one run | 1.12 s | 455.3 ms | 2.60 s | 2.47x | 0.43x | 0.99/0.99 |
+| workload | size | tandem ms | C ms | Python ms | tandem/C | pass at 1.00x |
+|---|---|---:|---:|---:|---:|:--:|
+| levenshtein-matrix | 8x4000 | 4.000 | 0.533 | 60.4 | 7.50x | FAIL |
+| levenshtein-matrix | 32x300 | 2.000 | 0.716 | 63.2 | 2.79x | FAIL |
+| levenshtein-matrix | 128x20 | 2.000 | 0.489 | 57.6 | 4.09x | FAIL |
+| levenshtein-matrix | 512x1 | 1.000 | 0.774 | 61.5 | 1.29x | FAIL |
+| levenshtein-matrix | 2048x1 | 26.000 | 7.809 | 1149.9 | 3.33x | FAIL |
+| levenshtein-rows | 8x4000 | 2.000 | 0.425 | 50.8 | 4.71x | FAIL |
+| levenshtein-rows | 32x300 | 1.000 | 0.441 | 57.7 | 2.27x | FAIL |
+| levenshtein-rows | 128x20 | 2.000 | 0.461 | 57.8 | 4.34x | FAIL |
+| levenshtein-rows | 512x1 | 1.000 | 0.330 | 59.5 | 3.03x | FAIL |
+| levenshtein-rows | 2048x1 | 28.000 | 7.454 | 1430.7 | 3.76x | FAIL |
+| levenshtein-batch | default | 3.000 | 1.115 | 105.5 | 2.69x | FAIL |
+| nbody | 1000000 | 127.000 | 85.582 | 9031.1 | 1.48x | FAIL |
+| nbody | 200000 | 26.000 | 16.874 | 1776.7 | 1.54x | FAIL |
+| bintree | 14x2 | 2.000 | 6.263 | 43.8 | 0.32x | PASS |
+| bintree | 16x4 | 21.000 | 37.317 | 245.6 | 0.56x | PASS |
+| collection | 20000 | 1.000 | 0.355 | 2.6 | 2.82x | FAIL |
+| collection | 50000 | 1.000 | 0.730 | 7.3 | 1.37x | FAIL |
+| collection | 1000000 | 32.000 | 14.393 | 141.3 | 2.22x | FAIL |
+| collection | 100000 | 3.000 | 1.603 | 14.1 | 1.87x | FAIL |
+| collection | 200000 | 6.000 | 4.184 | 28.8 | 1.43x | FAIL |
+| string-parts | default | 1.000 | 0.304 | 17.0 | 3.29x | FAIL |
+| map-set | default | 629.000 | 429.572 | 2532.0 | 1.46x | FAIL |
 
-**Every row in that table is one interleaved run on 16 December**:
-`benchmarks/results/20261216T011950Z.csv`, Tandem at `1385da9`, five repetitions
-of a round in which tandem, C and Python run back to back on the same input,
-load 4.7 to 5.0, package 75 °C, gcc 16.2.1, CPython 3.14.10. The suite interleaves
-because this box cannot be trusted across minutes; the earlier edition of this
-table measured the three languages in blocks and its `bintree` rows are the record
-of what that cost.
+**Wall clock, the pass mark, and the run these came from.** Every row is the median of the
+interleaved rounds of `benchmarks/results/20261223T220816Z.csv`, taken on 23 December at
+`30c7d01` (`bench-suite.sh --reps 3`, C built by `clang-23` with the suite's own flags, CPython 3.14.10), 1-minute load 1.19 at start and 2.45 at end, package 72 to 75 °C. A row is
+**PASS at 1.00x**: Tandem's median time at or under C's. Two of the twenty-two pass —
+`bintree` depth 14 x2 at 0.32x and depth 16 x4 at 0.56x. Tandem's own clock is `Date.now()`,
+so its whole-millisecond quantisation is why the small rows read 1.000 or 2.000 ms; their C
+twins resolve to three decimals. Every instruction count for the same twenty-two rows is in
+the second table below.
 
-**The last column is the share of the wall clock each side held a CPU in the
-round that produced its minimum**, Tandem first, then C. It decides how to read
-the ratio beside it:
-
-- **both sides 0.90 or more** — the ratio is a measurement;
-- **either 0.70 to 0.90** (marked ‡) — approximate, and the direction of the bias
-  is known: the side with the smaller share is the inflated one;
-- **either below 0.70** (marked †) — a direction, not a number. Two rows carry it,
-  and both would otherwise be quoted: `levenshtein-matrix` at 128 x20 reads
-  **26.09x** where the same code reads 8.61x one size down, and at 512 it reads
-  4.84x, purely because neither implementation held half a CPU through its rounds.
-
-Tandem is this tree's compiler; C is `cc -O2` (gcc 16.2.1 here); Python is
+**How to read it.** The suite runs Tandem, C and Python back to back inside one round on the
+same input and repeats the round, and every row in the CSV carries the CPU share each side held
+and the load average before and after: at load under 2.5 and a share of 0.9 or more the ratio is
+a measurement, and rows whose share fell to 0.67 (the `levenshtein-batch` and `levenshtein-matrix
+128x20` pairs) are a direction rather than a number. Rows smaller than about 5 ms are quantised
+by Tandem's millisecond clock and should be read through the instruction table below.
+Tandem is this tree's compiler; C is `clang-23` with the suite's flags; Python is
 CPython 3.14.10, no third-party packages. `x N` after a Levenshtein size is the
 round count: the same pair measured N times so that a short string is still a
 measurable amount of work. All three languages get the same N in a given row.
@@ -191,7 +186,7 @@ measurable amount of work. All three languages get the same N in a given row.
 
 ## The same rows in instructions, at `141aecc`
 
-The wall-clock table above is one machine state on 16 December. This is the same
+The wall-clock table above is one machine state on 23 December at `30c7d01`. This is the same
 twenty-two rows measured with **retired instructions** through `perf_event_open`,
 which do not move with load, at `141aecc`: the instrument that decides, because a
 wall clock on a shared box orders nothing.
