@@ -1226,7 +1226,7 @@ tui.text(1, 1, "hi", 2);  // a cell grid: fg, bg, "bdiur" attributes
 tui.present();            // writes the cells that changed, returns those bytes
 tui.key();                // {name, ctrl, shift, meta, ...}: "up", "escape", "q"
 base64.encode("foobar");  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
-gzip.compress(text, level?);  // gzip bytes; gzip.decompress reverses it
+gzip.compress(text, 9);       // gzip bytes; gzip.decompress reverses it
 zlib.deflate(text, 9);         // RFC 1950 bytes; zlib.inflate reverses it
 zlib.deflateRaw(text, 9);      // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
 zlib.deflateSync(text);        // and inflateSync, deflateRawSync, inflateRawSync: same bytes
