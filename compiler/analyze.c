@@ -19,6 +19,8 @@
 // mutated through `push`, so the compiler never trusts an element's type for
 // unboxing or for skipping a check.
 
+#include <errno.h>
+#include <stdlib.h>
 #include "ast.h"
 #include "builtins.h"
 
@@ -3044,6 +3046,23 @@ static int utf8_cp_count(const char *s, size_t len) {
     return n;
 }
 
+// Whether an integer literal's own text is a value a double holds exactly.
+// The parsed double cannot answer: 9007199254740993 has already rounded to its
+// neighbour by the time it is here, so the digits are what decide.
+static bool int_literal_within_window(Node *v) {
+    const char *s = v->as.num.text ? v->as.num.text : "";
+    char buf[64];
+    size_t j = 0;
+    for (size_t i = 0; s[i] && j + 1 < sizeof buf; i++)
+        if (s[i] != '_') buf[j++] = s[i];
+    buf[j] = 0;
+    errno = 0;
+    char *end = NULL;
+    long long iv = strtoll(buf, &end, 10);
+    if (errno != 0 || !end || *end) return false;
+    return iv >= -9007199254740992LL && iv <= 9007199254740992LL;
+}
+
 // A literal carries its value, so it is checked against the annotation's range
 // rather than against its own type: `let a: u8 = 255` fits and `256` does not.
 // Returns true when the literal was checked here, whether it fitted or was
@@ -3052,8 +3071,15 @@ static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line
                                int col) {
     if (ann->kind != ANN_PRIM) return false;
     Ty *want = ann_to_ty(ann);
-    if (want->k == TY_NUMBER && want->bits > 0) {
-        if (v->kind != N_NUM) return false;
+    if (want->k == TY_NUMBER && v->kind == N_NUM) {
+        // An integer literal widens into an f64 slot when a double holds it
+        // exactly; past 2^53 it is refused, and so is any width it does not fit.
+        if (!v->as.num.frac && !int_literal_within_window(v))
+            compile_error(line, col,
+                          "Type error: the literal %s cannot be held exactly by %s: an "
+                          "integer is exact to 2^53 in this tree",
+                          v->as.num.text ? v->as.num.text : "?", ty_name(want));
+        if (want->bits == 0) return true;
         // A value the representation cannot hold exactly never gets a slot: an
         // integer here is a double, exact to 2^53, so a literal past that would
         // be stored as a neighbour of itself with full confidence. Arithmetic
