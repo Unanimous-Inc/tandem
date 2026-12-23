@@ -310,44 +310,126 @@ static uint32_t le32(const unsigned char *p) {
            ((uint32_t)p[3] << 24);
 }
 
+// A gzip file is a *sequence* of members: `cat a.gz b.gz` is a valid gzip file
+// and `gzip -d` reads it as the concatenation of both. Every member carries its
+// own header, DEFLATE stream and CRC/size trailer, so the decoder reads one,
+// finds where it ended, and starts the next.
+//
+// The header's five optional fields are all read rather than skipped: FEXTRA
+// carries a subfield list whose length is two bytes ahead of it, FNAME and
+// FCOMMENT are NUL-terminated strings that may run to the end of the buffer,
+// and FHCRC is the low sixteen bits of the CRC-32 over every header byte before
+// it. FTEXT -- bit 0, which only ever means "this was probably text" -- used to
+// make this function refuse the whole file; a real one is here in the fixtures
+// because GNU gzip writes it and the old code failed on it.
+//
+// A trailing run of zero bytes is padding some writers leave after the last
+// member, and GNU gzip accepts it. Anything else after the last member is an
+// error: a truncated trailer and a wrong checksum both fail rather than
+// returning a prefix.
+
+#define GZIP_MAX_TOTAL ((size_t)256 << 20)
+
+// Where the header ends and the DEFLATE stream begins, or 0 on a malformed one.
+// The trailer's checksum is verified here too, so a header the encoder and the
+// decoder disagree about is caught before a single byte is trusted.
+static size_t gzip_header_end(const unsigned char *in, size_t len, size_t pos) {
+    if (len - pos < 10) return 0;
+    if (in[pos] != 0x1F || in[pos + 1] != 0x8B || in[pos + 2] != 8) return 0;
+    unsigned flags = in[pos + 3];
+    if (flags & 0xE0u) return 0; // reserved bits: not a header this can read
+    size_t p = pos + 10;
+    if (flags & 4) { // FEXTRA: a two-byte length ahead of the subfields
+        if (p + 2 > len) return 0;
+        size_t extra = (size_t)in[p] | ((size_t)in[p + 1] << 8);
+        p += 2;
+        if (p + extra > len) return 0;
+        p += extra;
+    }
+    if (flags & 8) { // FNAME
+        while (p < len && in[p]) p++;
+        if (p >= len) return 0;
+        p++;
+    }
+    if (flags & 16) { // FCOMMENT
+        while (p < len && in[p]) p++;
+        if (p >= len) return 0;
+        p++;
+    }
+    if (flags & 2) { // FHCRC: CRC-32 of the header so far, low sixteen bits
+        if (p + 2 > len) return 0;
+        uint32_t want = (uint32_t)in[p] | ((uint32_t)in[p + 1] << 8);
+        if ((crc32_of(in + pos, p - pos) & 0xFFFFu) != want) return 0;
+        p += 2;
+    }
+    return p;
+}
+
 bool tandem_gzip_inflate(const unsigned char *in, size_t len, unsigned char **out,
                          size_t *out_len) {
-    if (len < 18 || in[0] != 0x1F || in[1] != 0x8B || in[2] != 8) return false;
-    size_t pos = 10;
-    int flags = in[3];
-    if (flags & 4) { // extra field
-        if (pos + 2 > len) return false;
-        size_t extra = (size_t)in[pos] | ((size_t)in[pos + 1] << 8);
-        pos += 2 + extra;
-    }
-    if (flags & 8) // original name
-        while (pos < len && in[pos]) pos++;
-    if (flags & 8) pos++;
-    if (flags & 16) // comment
-        while (pos < len && in[pos]) pos++;
-    if (flags & 16) pos++;
-    if (flags & 2) pos += 2; // header CRC
-    if (flags & 1 || pos + 8 > len) return false;
+    unsigned char *acc = NULL;
+    size_t acc_len = 0, acc_cap = 0;
+    size_t pos = 0;
+    bool any = false;
 
-    size_t data_end = len - 8;
-    if (pos > data_end) return false;
+    for (;;) {
+        // Trailing zero padding ends the file; a member follows it otherwise.
+        size_t z = pos;
+        while (z < len && in[z] == 0) z++;
+        if (z == len) break;
 
-    Out o = {NULL, 0, 0};
-    Bits b = {in + pos, data_end - pos, 0, 0, 0};
-    bool ok = inflate_raw(&b, &o);
-    if (ok) {
-        uint32_t want_crc = le32(in + data_end);
-        uint32_t want_size = le32(in + data_end + 4);
-        ok = crc32_of(o.data, o.len) == want_crc &&
-             want_size == (uint32_t)(o.len & 0xFFFFFFFFu);
-    }
-    if (!ok) {
+        size_t head = gzip_header_end(in, len, pos);
+        if (!head) goto fail;
+
+        // Each member's DEFLATE stream says where it ends, so the trailer is
+        // read after it rather than assumed at len - 8.
+        Out o = {NULL, 0, 0};
+        Bits b = {in + head, len - head, 0, 0, 0};
+        bool ok = inflate_raw(&b, &o);
+        // Bits reads whole bytes ahead, so the leftover is what sits in those.
+        size_t used = b.pos - (size_t)(b.bitcnt / 8);
+        size_t trailer = head + used;
+        if (!ok || trailer + 8 > len) {
+            free(o.data);
+            goto fail;
+        }
+        uint32_t want_crc = le32(in + trailer);
+        uint32_t want_size = le32(in + trailer + 4);
+        if (crc32_of(o.data, o.len) != want_crc ||
+            want_size != (uint32_t)(o.len & 0xFFFFFFFFu)) {
+            free(o.data);
+            goto fail;
+        }
+        if (acc_len + o.len > GZIP_MAX_TOTAL) {
+            free(o.data);
+            goto fail;
+        }
+        if (acc_len + o.len > acc_cap) {
+            size_t cap = acc_cap ? acc_cap : 4096;
+            while (cap < acc_len + o.len) cap *= 2;
+            unsigned char *grown = (unsigned char *)realloc(acc, cap);
+            if (!grown) {
+                free(o.data);
+                goto fail;
+            }
+            acc = grown;
+            acc_cap = cap;
+        }
+        if (o.len) memcpy(acc + acc_len, o.data, o.len);
+        acc_len += o.len;
         free(o.data);
-        return false;
+        pos = trailer + 8;
+        any = true;
     }
-    *out = o.data;
-    *out_len = o.len;
+
+    if (!any) goto fail; // empty input is not a gzip file
+    *out = acc;
+    *out_len = acc_len;
     return true;
+
+fail:
+    free(acc);
+    return false;
 }
 
 // ---- compression ---------------------------------------------------------
@@ -623,12 +705,19 @@ bool tandem_inflate_raw(const unsigned char *in, size_t len,
 
 // ---- gzip container (RFC 1952) -------------------------------------------
 
-bool tandem_gzip_deflate(const unsigned char *in, size_t len, unsigned char **out,
-                         size_t *out_len) {
+// The header is deterministic: no modification time -- so the same input gives
+// the same bytes on every run, which is what a build or a checksum needs -- and
+// OS 255 for "not written by one of the named systems". XFL records the effort
+// the way RFC 1952 defines it: 2 for maximum compression, 4 for fastest, 0
+// otherwise. Level 6 is XFL 0, so the bytes of a default `gzip.compress` are
+// exactly the ones it wrote before this took a level.
+bool tandem_gzip_deflate_level(const unsigned char *in, size_t len, int level,
+                               unsigned char **out, size_t *out_len) {
+    if (level < 0 || level > 9) return false;
     uint32_t crc = crc32_of(in, len);
     unsigned char *def = NULL;
     size_t def_len = 0;
-    if (!deflate_raw(in, len, DEFLATE_GZIP_LEVEL, &def, &def_len)) return false;
+    if (!deflate_raw(in, len, level, &def, &def_len)) return false;
 
     size_t total = 10 + def_len + 8;
     unsigned char *buf = (unsigned char *)malloc(total);
@@ -641,7 +730,7 @@ bool tandem_gzip_deflate(const unsigned char *in, size_t len, unsigned char **ou
     buf[2] = 8;    // DEFLATE
     buf[3] = 0;    // no extra fields
     put_le32(buf + 4, 0); // no modification time
-    buf[8] = 0;    // no extra flags
+    buf[8] = level >= 9 ? 2 : (level <= 2 ? 4 : 0);
     buf[9] = 255;  // unknown OS
     if (def_len) memcpy(buf + 10, def, def_len);
     put_le32(buf + 10 + def_len, crc);
@@ -650,6 +739,11 @@ bool tandem_gzip_deflate(const unsigned char *in, size_t len, unsigned char **ou
     *out = buf;
     *out_len = total;
     return true;
+}
+
+bool tandem_gzip_deflate(const unsigned char *in, size_t len, unsigned char **out,
+                         size_t *out_len) {
+    return tandem_gzip_deflate_level(in, len, DEFLATE_GZIP_LEVEL, out, out_len);
 }
 
 // ---- zlib container (RFC 1950) -------------------------------------------

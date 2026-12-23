@@ -1,0 +1,95 @@
+// gzip: a file is a sequence of members, the header's optional fields are read,
+// and the encoder takes a level.
+//
+// Every fixture under tests/cases/lib/gzip was written by something other than
+// this runtime -- GNU gzip, or zlib with a hand-built header -- and each one is
+// a shape the old decoder refused or misread: FTEXT set, FEXTRA present, a
+// header CRC, two members back to back, zero padding after the last one. The
+// decoder is the half that has to read the real world's output, so the fixtures
+// matter more than the round trip.
+
+const dir = "tests/cases/lib/gzip/";
+const plain = fs.readFileSync(dir + "plain.txt");
+
+// ---- what other tools write ----
+
+// gzip -9, with the original name in the header (FNAME): GNU gzip puts it there
+// whenever it compresses a file rather than a pipe.
+const nine = fs.readFileSync(dir + "gzip9-with-name.gz");
+assert(nine.charCodeAt(0) === 0x1f && nine.charCodeAt(1) === 0x8b);
+assert((nine.charCodeAt(3) & 8) !== 0, "the fixture should carry FNAME");
+assert(gzip.decompress(nine) === plain);
+
+// FTEXT (bit 0) is "this was probably text". The decoder used to treat the bit
+// as corruption, so a file written with it -- the fixture also carries FEXTRA
+// and FHCRC -- failed outright.
+const flagged = fs.readFileSync(dir + "ftext-fextra-hcrc.gz");
+assert((flagged.charCodeAt(3) & 1) !== 0 && (flagged.charCodeAt(3) & 4) !== 0 &&
+       (flagged.charCodeAt(3) & 2) !== 0, "the fixture should carry FTEXT, FEXTRA and FHCRC");
+assert(gzip.decompress(flagged) === plain);
+
+// `cat a.gz b.gz` is a gzip file with two members. A one-member decoder answers
+// the first and calls the rest corruption.
+const two = fs.readFileSync(dir + "two-members.gz");
+assert(gzip.decompress(two) === "first member\nsecond member\n");
+
+// Zero padding after the last member is what some writers leave behind and what
+// gzip -d accepts.
+assert(gzip.decompress(fs.readFileSync(dir + "trailing-zeros.gz")) === "padded\n");
+
+// ---- a wrong checksum is an error, not a prefix ----
+
+let caught = "";
+try {
+  gzip.decompress(fs.readFileSync(dir + "bad-crc.gz"));
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("got invalid gzip input"), caught);
+
+// A member whose trailer is missing is truncated, and so is a stream cut in half.
+caught = "";
+try {
+  gzip.decompress(nine.substring(0, nine.length - 1));
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("got invalid gzip input"), caught);
+
+// ---- the encoder's level ----
+
+// Every level round-trips, and 0 is stored blocks: bigger than the plaintext.
+for (let level = 0; level <= 9; level++) {
+  const packed = gzip.compress(plain, level);
+  assert(gzip.decompress(packed) === plain, "level " + level);
+}
+assert(gzip.compress(plain, 0).byteLength() > plain.byteLength());
+
+// The header carries the level RFC 1952 spells in XFL: 2 for maximum effort,
+// 4 for fastest, 0 for the rest. Byte 8, after the four-byte magic and CM/FLG
+// and the four-byte mtime.
+assert(gzip.compress(plain, 9).charCodeAt(8) === 2);
+assert(gzip.compress(plain, 1).charCodeAt(8) === 4);
+assert(gzip.compress(plain, 6).charCodeAt(8) === 0);
+
+// No modification time and OS 255, so the same input is the same bytes twice:
+// a build that embeds these bytes can be reproducible.
+assert(gzip.compress(plain, 6) === gzip.compress(plain, 6));
+assert(gzip.compress(plain, 6) === gzip.compress(plain));
+
+// A level outside 0..9 is the caller's mistake and is catchable.
+caught = "";
+try {
+  gzip.compress(plain, 10);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("level must be an integer from 0 to 9"), caught);
+
+// ---- the empty document ----
+
+// An empty input is still a member: a twenty-byte file that decompresses to "".
+const empty = gzip.compress("");
+assert(empty.byteLength() === 20);
+assert(gzip.decompress(empty) === "");
+assert(gzip.decompress(empty + empty) === "");
