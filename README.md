@@ -117,6 +117,8 @@ a row here fails the build.
 | `-O3` | the default |
 | `-g` | the runtime's debug information in the binary, for gdb |
 | `--keep` | leave the generated `.ll` next to the binary |
+| `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
+| `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `-h`, `--help` | this message |
 
 `fmt`, `lint`, `pkg` and `test` have flags of their own: `tandem fmt -h` and so
@@ -218,11 +220,14 @@ An annotation is one of these names, an array or tuple or union of them, the
 name of a class, an interface or an enum, or a `type` alias of any of them:
 
 ```
-any   bool     boolean  fn       null    number   string   undefined
-unknown  void
+any   bool     boolean  cstring  fn       null    number   ptr      string
+undefined  unknown  void
 ```
 
-`bool` is `boolean` under a second spelling, and both are accepted. `null` and
+`bool` is `boolean` under a second spelling, and both are accepted. `cstring`
+and `ptr` are the two types that cross into C — a NUL-terminated buffer and an
+opaque address — and they only meet the rest of the language through the
+conversions in [`docs/ffi.md`](docs/ffi.md). `null` and
 `undefined` are annotations as well as values: a variable annotated with either
 holds that one nullish value. `fn` is any function.
 
