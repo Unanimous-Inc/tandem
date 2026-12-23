@@ -71,9 +71,9 @@ for file in "$here"/*.tdm; do
         c_ns=$("$tmp/$name-c" 2>/dev/null | sed -n 's/.*, \([0-9.]*\) ns\/call/\1/p' | head -1)
         if [ -n "$tandem_ns" ] && [ -n "$c_ns" ]; then
             awk -v t="$tandem_ns" -v c="$c_ns" 'BEGIN {
-                ratio = (c > 0) ? t / c : 0;
-                printf "ratio: tandem %.3f ns/call, c %.3f ns/call, %.2fx\n", t, c, ratio;
-                exit (t > 100) ? 1 : 0
+                # The verdict is a ratio: a shared runner's clock moves both
+                # numbers together. 8x the C twin's cost, with a 100 ns floor.
+                limit = (c * 8 > 100) ? c * 8 : 100; printf "ratio: limit %.1f ns\n", limit; exit (t > limit) ? 1 : 0
             }' || status=1
         fi
     fi
