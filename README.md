@@ -225,6 +225,14 @@ unknown  void
 `undefined` are annotations as well as values: a variable annotated with either
 holds that one nullish value. `fn` is any function.
 
+An annotation is enforced. The block below is fenced `tandem-refused`, which
+`make test-docs` compiles and requires to be refused — a `tandem` block must
+compile, and this fence says the opposite on purpose:
+
+```tandem-refused
+let n: number = "twelve";   // Type error: 'n' expects number but got string
+```
+
 ### Values and declarations
 
 ```tandem
