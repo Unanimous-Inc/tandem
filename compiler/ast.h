@@ -803,6 +803,9 @@ struct Node {
             // Written with a `.` or an exponent: the literal is the double's.
             // An integral literal is the default integer width (`i64`).
             bool frac;
+            // The literal as it was written, so a refusal can print the text
+            // rather than a rounded double.
+            char *text;
         } num;
         struct {
             char *value;

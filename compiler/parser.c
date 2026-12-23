@@ -2175,6 +2175,7 @@ static Node *parse_primary(Parser *p) {
         n->as.num.frac = memchr(t->text, '.', t->len) != NULL ||
                          memchr(t->text, 'e', t->len) != NULL ||
                          memchr(t->text, 'E', t->len) != NULL;
+        n->as.num.text = arena_strndup(t->text, t->len);
         return n;
     }
     if (t->type == TOK_STR) {

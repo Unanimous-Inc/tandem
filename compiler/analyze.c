@@ -3054,10 +3054,21 @@ static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line
     Ty *want = ann_to_ty(ann);
     if (want->k == TY_NUMBER && want->bits > 0) {
         if (v->kind != N_NUM) return false;
-        if (!int_value_fits(v->as.num.value, want->bits, want->signedInt))
+        // A value the representation cannot hold exactly never gets a slot: an
+        // integer here is a double, exact to 2^53, so a literal past that would
+        // be stored as a neighbour of itself with full confidence. Arithmetic
+        // beyond the window is a documented limit; an unrepresentable literal is
+        // a refusal.
+        double d = v->as.num.value;
+        if (d != d || d > 9007199254740992.0 || d < -9007199254740992.0)
+            compile_error(line, col,
+                          "Type error: the literal %s cannot be held exactly by %s: an "
+                          "integer is exact to 2^53 in this tree",
+                          v->as.num.text ? v->as.num.text : "?", ty_name(want));
+        if (!int_value_fits(d, want->bits, want->signedInt))
             compile_error(line, col,
                           "Type error: %s expects %s but the value %g is out of range",
-                          what, ty_name(want), v->as.num.value);
+                          what, ty_name(want), d);
         return true;
     }
     if (want->k == TY_CHAR) {
