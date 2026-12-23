@@ -1239,6 +1239,13 @@ tar.data(t, 0)                // the entry's bytes; "" for anything but a file
 tar.find(t, "dir/a.txt")      // its index, or -1; a directory answers with or without "/"
 tar.write([{ name: "a.txt", data: "hi" }])  // an archive: pax when a name overflows
 tar.close(t)                  // release the handle
+const z = zip.read(bytes)     // a handle on an archive: stored and deflated members
+zip.count(z)                  // how many entries it holds
+zip.entry(z, 0)               // {name, method, size, packed, crc, dir}
+zip.data(z, 0)                // the member's bytes, inflated and checked
+zip.find(z, "dir/a.txt")      // its index, or -1
+zip.write([{ name: "a.txt", data: "hi" }])  // an archive; deflate unless "store"
+zip.close(z)                  // release the handle
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1291,6 +1298,19 @@ mtime?, uid?, gid?}` with `type` one of `file` (the default), `dir`, `symlink`,
 name, link target or timestamp the ustar header cannot hold is written into a
 pax record, which is the form GNU tar, bsdtar and every other reader accepts, so
 the archive `tar xf` unpacks is the archive this wrote.
+
+#### `zip`
+
+A zip archive is read through its central directory, which is the file's own
+index: `zip.read(bytes)` answers a handle, and `entry`/`data`/`find` address
+the members it lists. Both methods every tool writes are read — stored (0) and
+deflated (8) — and a member's bytes are checked against the CRC-32 its record
+carries, so a corrupt member throws rather than answering bytes.
+
+`zip.write(entries)` builds one. An entry is `{name, data?, method?, level?,
+mtime?}`, where `method` is `"deflate"` (the default) or `"store"`, and a
+member deflate cannot shrink is stored instead. The deflate stream is the same
+raw RFC 1951 `zlib.deflateRaw` writes.
 
 #### `stream`
 
