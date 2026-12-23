@@ -149,11 +149,12 @@ assert(
 
 const steps = argv.length > 0 ? parseInt(argv[0], 10) : 2000000;
 
-const __t0 = Date.now();
+const __t0 = os.hrtime();
 for (let i = 0; i < steps; i++) {
   advance(bodies, 0.01);
 }
-const __ms = Date.now() - __t0;
+const __t1 = os.hrtime();
+const __ms = (__t1[0] - __t0[0]) * 1000 + (__t1[1] - __t0[1]) / 1000000;
 
 println("nbody steps=" + steps + " energy1e9=" + Math.round(energy(bodies) * 1000000000));
-println("elapsed: " + __ms + " ms");
+println("elapsed: " + __ms.toFixed(3) + " ms");
