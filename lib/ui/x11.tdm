@@ -1,0 +1,534 @@
+// The X11 client: the protocol itself, over the socket the display names.
+//
+// Nothing here links a C library. A window is a CreateWindow request of
+// twenty-eight bytes plus its value list, a frame is a PutImage of rows, and an
+// event is thirty-two bytes read in order. That is the whole reason this file
+// exists: a UI library in tandem that reaches the display the way a C toolkit
+// does, instead of wrapping one.
+//
+// The connection is opened at /tmp/.X11-unix/X<n>, authorised with the
+// MIT-MAGIC-COOKIE-1 entry from ~/.Xauthority, and every request is written in
+// the order it is built. Replies are read where a request has one; everything
+// else is an event and is handed up to the frame loop.
+
+import { Bytes, u16At, u16BeAt, u32At } from "./bytes.tdm";
+
+// Request opcodes, from the X11 protocol specification.
+const OP_CREATE_WINDOW = 1;
+const OP_DESTROY_WINDOW = 4;
+const OP_MAP_WINDOW = 8;
+const OP_INTERN_ATOM = 16;
+const OP_CHANGE_PROPERTY = 18;
+const OP_CREATE_GC = 55;
+const OP_FREE_GC = 60;
+const OP_POLY_FILL_RECTANGLE = 70;
+const OP_PUT_IMAGE = 72;
+const OP_GET_KEYBOARD_MAPPING = 101;
+
+// Event codes.
+export const EVENT_ERROR = 0;
+export const EVENT_REPLY = 1;
+export const EVENT_KEY_PRESS = 2;
+export const EVENT_KEY_RELEASE = 3;
+export const EVENT_BUTTON_PRESS = 4;
+export const EVENT_BUTTON_RELEASE = 5;
+export const EVENT_MOTION = 6;
+export const EVENT_ENTER = 7;
+export const EVENT_LEAVE = 8;
+export const EVENT_FOCUS_IN = 9;
+export const EVENT_FOCUS_OUT = 10;
+export const EVENT_EXPOSE = 12;
+export const EVENT_DESTROY = 17;
+export const EVENT_MAP = 19;
+export const EVENT_CONFIGURE = 22;
+export const EVENT_PROPERTY = 28;
+export const EVENT_CLIENT_MESSAGE = 33;
+export const EVENT_GENERIC = 35;
+
+// Event masks.
+export const MASK_KEY_PRESS = 0x00000001;
+export const MASK_KEY_RELEASE = 0x00000002;
+export const MASK_BUTTON_PRESS = 0x00000004;
+export const MASK_BUTTON_RELEASE = 0x00000008;
+export const MASK_POINTER_MOTION = 0x00000040;
+export const MASK_EXPOSURE = 0x00008000;
+export const MASK_STRUCTURE = 0x00020000;
+export const MASK_FOCUS = 0x00200000;
+
+// Modifier bits in an event's state field.
+export const STATE_SHIFT = 0x01;
+export const STATE_CONTROL = 0x04;
+export const STATE_MOD1 = 0x08;
+export const STATE_MOD4 = 0x40;
+
+const WINDOW_EVENTS = MASK_KEY_PRESS | MASK_KEY_RELEASE | MASK_BUTTON_PRESS | MASK_BUTTON_RELEASE | MASK_POINTER_MOTION | MASK_EXPOSURE | MASK_STRUCTURE | MASK_FOCUS;
+
+// Predefined atoms that need no InternAtom round trip.
+export const ATOM_WM_NAME = 39;
+export const ATOM_STRING = 31;
+export const ATOM_ATOM = 4;
+
+// One decoded event packet: every shape X11 sends is thirty-two bytes, so one
+// class carries the fields of all of them and the caller reads the ones its
+// event code defines.
+export class WireEvent {
+  code: number = 0;
+  detail: number = 0;
+  window: number = 0;
+  time: number = 0;
+  x: number = 0;
+  y: number = 0;
+  width: number = 0;
+  height: number = 0;
+  state: number = 0;
+  count: number = 0;
+  messageType: number = 0;
+  data0: number = 0;
+  data1: number = 0;
+  eventClass: number = 0;
+}
+
+fn asciiOf(bytes: number[]): string {
+  let out = "";
+  for (const byte of bytes) out = out + String.fromCharCode(byte);
+  return out;
+}
+
+fn envOr(name: string, fallback: string): string {
+  const value = os.getenv(name);
+  return value === undefined ? fallback : value;
+}
+
+class AuthFile {
+  bytes: number[] = [];
+  index: number = 0;
+
+  constructor(path: string) {
+    this.bytes = fs.readFileBytes(path);
+  }
+
+  atEnd(): boolean {
+    return this.index + 2 > this.bytes.length;
+  }
+
+  nextU16(): number {
+    const value = u16BeAt(this.bytes, this.index);
+    this.index += 2;
+    return value;
+  }
+
+  nextField(): number[] {
+    const length = this.nextU16();
+    const field = this.bytes.slice(this.index, this.index + length);
+    this.index += length;
+    return field;
+  }
+}
+
+export class X11 {
+  fd: number = -1;
+  displayNumber: number = 0;
+  screenNumber: number = 0;
+  root: number = 0;
+  rootVisual: number = 0;
+  rootDepth: number = 24;
+  screenWidth: number = 0;
+  screenHeight: number = 0;
+  resourceBase: number = 0;
+  resourceMask: number = 0;
+  minKeycode: number = 8;
+  maxKeycode: number = 255;
+  keysymsPerKeycode: number = 0;
+  keysymBytes: number[] = [];
+  nextResource: number = 1;
+  stash: number[] = [];
+  pending: number[][] = [];
+  atoms: Record<string, number> = {};
+  colourGcs: Record<string, number> = {};
+  deleteWindowAtom: number = 0;
+  wmProtocolsAtom: number = 0;
+  netWmNameAtom: number = 0;
+  utf8StringAtom: number = 0;
+
+  constructor(display: string = "") {
+    const spec = display.length > 0 ? display : envOr("DISPLAY", "");
+    if (spec.length === 0) {
+      throw new Error("ui: DISPLAY is not set, so there is no X server to open a window on");
+    }
+    const colon = spec.indexOf(":");
+    if (colon < 0) throw new Error("ui: DISPLAY is not a display name: " + spec);
+    const host = spec.slice(0, colon);
+    const rest = spec.slice(colon + 1);
+    const dot = rest.indexOf(".");
+    this.displayNumber = Number(dot < 0 ? rest : rest.slice(0, dot));
+    this.screenNumber = dot < 0 ? 0 : Number(rest.slice(dot + 1));
+    if (host.length > 0 && host !== "unix" && host !== "localhost") {
+      throw new Error(
+        "ui: a display on another host needs TCP, which this client does not speak: " + spec
+      );
+    }
+    const path = "/tmp/.X11-unix/X" + String(this.displayNumber);
+    try {
+      this.fd = net.connectUnix(path);
+    } catch (e) {
+      throw new Error("ui: no X server at " + path + "; the display " + spec + " is not reachable");
+    }
+    this.handshake();
+  }
+
+  // ---- the connection -----------------------------------------------------
+
+  findCookie(): number[] | null {
+    const path = envOr("XAUTHORITY", envOr("HOME", "") + "/.Xauthority");
+    let file = new AuthFile("/dev/null");
+    try {
+      file = new AuthFile(path);
+    } catch (e) {
+      return null;
+    }
+    const wanted = String(this.displayNumber);
+    while (!file.atEnd()) {
+      file.nextU16();
+      file.nextField();
+      const number = asciiOf(file.nextField());
+      const name = asciiOf(file.nextField());
+      const data = file.nextField();
+      if (number === wanted && name === "MIT-MAGIC-COOKIE-1") return data;
+    }
+    return null;
+  }
+
+  handshake(): void {
+    const cookie = this.findCookie();
+    const name = "MIT-MAGIC-COOKIE-1";
+    const request = new Bytes();
+    request.u8(108).u8(0).u16(11).u16(0);
+    request.u16(cookie === null ? 0 : name.length);
+    request.u16(cookie === null ? 0 : cookie.length);
+    request.pad(2);
+    if (cookie !== null) {
+      request.ascii(name).align();
+      request.bytes(cookie).align();
+    }
+    net.sendBytes(this.fd, request.data);
+
+    const header = this.take(8);
+    const status = header[0];
+    const reasonLength = header[1];
+    const extraWords = u16At(header, 6);
+    if (status !== 1) {
+      const reason = asciiOf(this.take(reasonLength));
+      net.close(this.fd);
+      throw new Error("ui: the X server refused the connection: " + reason);
+    }
+    const body = this.take(extraWords * 4);
+    this.resourceBase = u32At(body, 4);
+    this.resourceMask = u32At(body, 8);
+    const vendorLength = u16At(body, 16);
+    const formatCount = body[21];
+    this.maxKeycode = body[27];
+    this.minKeycode = body[26];
+
+    let at = 32 + vendorLength + ((4 - (vendorLength % 4)) % 4) + formatCount * 8;
+    this.root = u32At(body, at);
+    this.screenWidth = u16At(body, at + 20);
+    this.screenHeight = u16At(body, at + 22);
+    this.rootVisual = u32At(body, at + 32);
+    this.rootDepth = body[at + 38];
+
+    this.loadKeyboard();
+    this.wmProtocolsAtom = this.internAtom("WM_PROTOCOLS");
+    this.deleteWindowAtom = this.internAtom("WM_DELETE_WINDOW");
+    this.netWmNameAtom = this.internAtom("_NET_WM_NAME");
+    this.utf8StringAtom = this.internAtom("UTF8_STRING");
+  }
+
+  loadKeyboard(): void {
+    const count = this.maxKeycode - this.minKeycode + 1;
+    const request = new Bytes();
+    request.u8(this.minKeycode).u8(count).pad(2);
+    this.sendRequest(OP_GET_KEYBOARD_MAPPING, request);
+    const reply = this.readReply();
+    this.keysymsPerKeycode = reply[1];
+    this.keysymBytes = reply.slice(32);
+  }
+
+  keysym(keycode: number, column: number): number {
+    if (this.keysymsPerKeycode <= 0) return 0;
+    const index = (keycode - this.minKeycode) * this.keysymsPerKeycode + column;
+    if (index < 0) return 0;
+    const offset = index * 4;
+    if (offset + 4 > this.keysymBytes.length) return 0;
+    return u32At(this.keysymBytes, offset);
+  }
+
+  close(): void {
+    if (this.fd < 0) return;
+    net.close(this.fd);
+    this.fd = -1;
+  }
+
+  // ---- reading ------------------------------------------------------------
+
+  fill(count: number): void {
+    while (this.stash.length < count) {
+      const chunk = net.recvBytes(this.fd, 65536);
+      if (chunk.length === 0) {
+        throw new Error("ui: the X server closed the connection");
+      }
+      for (const byte of chunk) this.stash.push(byte);
+    }
+  }
+
+  take(count: number): number[] {
+    this.fill(count);
+    const out = this.stash.slice(0, count);
+    this.stash = this.stash.slice(count);
+    return out;
+  }
+
+  // A reply is read where the request expects one; anything that arrives first
+  // and is not a reply is an event, and it waits in `pending` for the frame
+  // loop so the protocol order is never mistaken for the event order.
+  readReply(): number[] {
+    for (;;) {
+      const header = this.take(32);
+      if ((header[0] & 127) === EVENT_REPLY) {
+        const extra = u16At(header, 4) * 4;
+        const payload = extra > 0 ? this.take(extra) : [];
+        return header.concat(payload);
+      }
+      this.pending.push(header);
+    }
+    return [];
+  }
+
+  pendingEvent(): number[] | null {
+    if (this.pending.length > 0) {
+      const next = this.pending[0];
+      this.pending = this.pending.slice(1);
+      return next;
+    }
+    return null;
+  }
+
+  // Reads one event if the socket already has one; never blocks waiting for
+  // input, because the frame loop owns the waiting.
+  pollEvent(): number[] | null {
+    const waiting = this.pendingEvent();
+    if (waiting !== null) return waiting;
+    if (net.available(this.fd) < 32) return null;
+    return this.take(32);
+  }
+
+  // ---- writing ------------------------------------------------------------
+
+  nextId(): number {
+    const id = this.resourceBase | (this.nextResource << 12);
+    this.nextResource = this.nextResource + 1;
+    if (this.nextResource > 4095) this.nextResource = 1;
+    return id;
+  }
+
+  sendRequest(opcode: number, body: Bytes, dataByte: number = 0): void {
+    const request = new Bytes();
+    request.begin(opcode, dataByte);
+    for (const byte of body.data) request.data.push(byte);
+    net.sendBytes(this.fd, request.finish());
+  }
+
+  internAtom(name: string): number {
+    const known = this.atoms[name];
+    if (known !== undefined) return known;
+    const body = new Bytes();
+    body.u16(name.length).pad(2).ascii(name).align();
+    this.sendRequest(OP_INTERN_ATOM, body);
+    const reply = this.readReply();
+    const atom = u32At(reply, 8);
+    this.atoms[name] = atom;
+    return atom;
+  }
+
+  // ---- windows ------------------------------------------------------------
+
+  createWindow(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    title: string,
+    background: number = 0
+  ): number {
+    const id = this.nextId();
+    const body = new Bytes();
+    body.u32(id).u32(this.root).i16(x).i16(y).u16(width).u16(height);
+    body.u16(0).u16(1).u32(this.rootVisual);
+    body.u32(0x0002 | 0x0800);
+    body.u32(background).u32(WINDOW_EVENTS);
+    this.sendRequest(OP_CREATE_WINDOW, body, this.rootDepth);
+    this.setTitle(id, title);
+    this.setDeleteProtocol(id);
+    this.sendRequest(OP_MAP_WINDOW, new Bytes().u32(id));
+    return id;
+  }
+
+  // A rectangle's colour lives in its graphics context, not in the request, so
+  // a fill needs a context holding that colour. One per colour is created and
+  // kept; a palette is a handful of them, and a fill stays one request.
+  gcForColour(colour: number): number {
+    const key = String(colour);
+    const known = this.colourGcs[key];
+    if (known !== undefined) return known;
+    const id = this.nextId();
+    const body = new Bytes();
+    body.u32(id).u32(this.root).u32(0x0004).u32(colour);
+    this.sendRequest(OP_CREATE_GC, body);
+    this.colourGcs[key] = id;
+    return id;
+  }
+
+  createGc(window: number): number {
+    const id = this.nextId();
+    const body = new Bytes();
+    body.u32(id).u32(window).u32(0);
+    this.sendRequest(OP_CREATE_GC, body);
+    return id;
+  }
+
+  setTitle(window: number, title: string): void {
+    this.changeProperty(window, ATOM_WM_NAME, ATOM_STRING, 8, textBytes(title));
+    this.changeProperty(window, this.netWmNameAtom, this.utf8StringAtom, 8, textBytes(title));
+  }
+
+  setDeleteProtocol(window: number): void {
+    const body = new Bytes();
+    body.u32(window).u32(this.wmProtocolsAtom).u32(ATOM_ATOM);
+    body.u8(32).pad(3).u32(1).u32(this.deleteWindowAtom);
+    this.sendRequest(OP_CHANGE_PROPERTY, body);
+  }
+
+  // A property is replaced whole: mode 0, one format, and the data's length in
+  // the format's units.
+  changeProperty(window: number, property: number, type: number, format: number, data: number[]): void {
+    const body = new Bytes();
+    body.u32(window).u32(property).u32(type);
+    body.u8(format).pad(3);
+    body.u32(format === 32 ? data.length / 4 : data.length);
+    body.bytes(data).align();
+    this.sendRequest(OP_CHANGE_PROPERTY, body);
+  }
+
+  destroyWindow(window: number): void {
+    this.sendRequest(OP_DESTROY_WINDOW, new Bytes().u32(window));
+  }
+
+  // An axis-aligned rectangle filled by the server: sixteen bytes instead of a
+  // frame's worth of pixels.
+  fillRect(window: number, colour: number, x: number, y: number, width: number, height: number): void {
+    const body = new Bytes();
+    body.u32(window).u32(this.gcForColour(colour)).i16(x).i16(y).u16(width).u16(height);
+    this.sendRequest(OP_POLY_FILL_RECTANGLE, body);
+  }
+
+  // One PutImage for a rectangle of rows; a request may not exceed 256 KiB, so
+  // a tall rectangle is sent as several bands.
+  // The pixels of one region, written straight into the request: `pixels` is
+  // the canvas's buffer, `left`/`top` the region's corner in it and `stride`
+  // its row length.
+  putImage(
+    window: number,
+    gc: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    pixels: number[],
+    left: number,
+    top: number,
+    stride: number
+  ): void {
+    let band = Math.floor(65535 / (width + 6));
+    if (band < 1) band = 1;
+    let row = 0;
+    while (row < height) {
+      let count = height - row;
+      if (count > band) count = band;
+      const request = new Bytes();
+      request.begin(OP_PUT_IMAGE, 2);
+      request.u32(window).u32(gc).u16(width).u16(count).i16(x).i16(y + row);
+      request.u8(0).u8(this.rootDepth).pad(2);
+      const data = request.data;
+      for (let line = 0; line < count; line++) {
+        let index = (top + row + line) * stride + left;
+        for (let column = 0; column < width; column++) {
+          const pixel = pixels[index];
+          index = index + 1;
+          data.push(pixel & 255, (pixel >> 8) & 255, (pixel >> 16) & 255, 0);
+        }
+      }
+      net.sendBytes(this.fd, request.finish());
+      row = row + count;
+    }
+  }
+
+  // ---- events -------------------------------------------------------------
+
+  decode(packet: number[]): WireEvent {
+    return decodeEvent(packet);
+  }
+}
+
+// A packet is thirty-two bytes; this reads the fields each event code
+// defines, and nothing else. Pure, so a test can check it without a display.
+export fn decodeEvent(packet: number[]): WireEvent {
+  const event = new WireEvent();
+  event.code = packet[0] & 127;
+  const code = event.code;
+  if (code === EVENT_KEY_PRESS || code === EVENT_KEY_RELEASE) {
+    event.detail = packet[1];
+    event.time = u32At(packet, 4);
+    event.window = u32At(packet, 12);
+    event.x = u16At(packet, 24);
+    event.y = u16At(packet, 26);
+    event.state = u16At(packet, 28);
+  } else if (code === EVENT_BUTTON_PRESS || code === EVENT_BUTTON_RELEASE || code === EVENT_MOTION) {
+    event.detail = packet[1];
+    event.time = u32At(packet, 4);
+    event.window = u32At(packet, 12);
+    event.x = u16At(packet, 24);
+    event.y = u16At(packet, 26);
+    event.state = u16At(packet, 28);
+  } else if (code === EVENT_EXPOSE) {
+    event.window = u32At(packet, 4);
+    event.x = u16At(packet, 8);
+    event.y = u16At(packet, 10);
+    event.width = u16At(packet, 12);
+    event.height = u16At(packet, 14);
+    event.count = u16At(packet, 16);
+  } else if (code === EVENT_CONFIGURE) {
+    event.window = u32At(packet, 8);
+    event.width = u16At(packet, 16);
+    event.height = u16At(packet, 18);
+  } else if (code === EVENT_CLIENT_MESSAGE) {
+    event.window = u32At(packet, 4);
+    event.messageType = u32At(packet, 8);
+    event.data0 = u32At(packet, 12);
+    event.data1 = u32At(packet, 16);
+  } else if (code === EVENT_FOCUS_IN || code === EVENT_FOCUS_OUT) {
+    event.detail = packet[1];
+    event.window = u32At(packet, 4);
+    event.state = packet[8];
+  } else if (code === EVENT_DESTROY) {
+    event.window = u32At(packet, 4);
+  } else if (code === EVENT_ERROR) {
+    event.eventClass = packet[1];
+    event.window = u32At(packet, 4);
+  }
+  return event;
+}
+
+fn textBytes(text: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < text.length; i++) out.push(text.charCodeAt(i) & 255);
+  return out;
+}

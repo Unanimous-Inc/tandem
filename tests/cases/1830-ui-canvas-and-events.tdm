@@ -1,0 +1,150 @@
+// The ui canvas and the X11 event decoder, without a display: what a program
+// draws on its pixel surface and what it reads out of a thirty-two byte packet.
+// The window itself needs an X server, but nothing below this line does.
+
+import { Canvas, Color } from "../../lib/ui/raster.tdm";
+import { decodeEvent, EVENT_CLIENT_MESSAGE, EVENT_EXPOSE, EVENT_KEY_PRESS, EVENT_KEY_RELEASE } from "../../lib/ui/x11.tdm";
+
+const canvas = new Canvas(64, 32);
+assert(canvas.pixels.length === 64 * 32);
+assert(canvas.width === 64 && canvas.height === 32);
+
+// A filled rectangle lands where it was asked for and nowhere else.
+canvas.fillRect(4, 4, 8, 8, 0x112233);
+assert(canvas.pixels[4 * 64 + 4] === 0x112233);
+assert(canvas.pixels[11 * 64 + 11] === 0x112233);
+assert(canvas.pixels[3 * 64 + 4] === 0);
+assert(canvas.pixels[4 * 64 + 12] === 0);
+
+// The outline of a rectangle is its four edges, not its inside.
+const outline = new Canvas(16, 16);
+outline.strokeRect(2, 2, 10, 6, 0xff0000);
+assert(outline.pixels[2 * 16 + 2] === 0xff0000);
+assert(outline.pixels[7 * 16 + 11] === 0xff0000);
+assert(outline.pixels[4 * 16 + 6] === 0);
+
+// Text advances eight pixels a character, and a run of it changes only the
+// rows it is drawn on.
+const glyphs = new Canvas(80, 32);
+const advance = glyphs.text(0, 0, "AB", 0xffffff);
+assert(advance === 16);
+assert(glyphs.textWidth("AB", 2) === 32);
+let lit = 0;
+for (let i = 0; i < 16 * 16; i++) {
+  if (glyphs.pixels[i] !== 0) lit = lit + 1;
+}
+assert(lit > 8);
+for (let y = 16; y < 32; y++) {
+  for (let x = 0; x < 80; x++) assert(glyphs.pixels[y * 80 + x] === 0);
+}
+
+// A glyph is composited over what is underneath instead of replacing it: white
+// text on a mid grey leaves a pixel brighter than the grey and darker than the
+// text's own white.
+const blended = new Canvas(8, 16);
+blended.fillRect(0, 0, 8, 16, 0x808080);
+blended.text(0, 0, "H", 0xffffff);
+let between = false;
+for (let i = 0; i < 8 * 16; i++) {
+  const pixel = blended.pixels[i];
+  assert(pixel >= 0x808080);
+  if (pixel > 0x808080 && pixel < 0xffffff) between = true;
+}
+assert(between);
+
+// The clip limits what is drawn.
+const clipped = new Canvas(16, 16);
+clipped.setClip(0, 0, 4, 4);
+clipped.fillRect(0, 0, 16, 16, 0x00ff00);
+assert(clipped.pixels[0] === 0x00ff00);
+assert(clipped.pixels[5 * 16 + 5] === 0);
+
+// The bytes PutImage carries are blue, green, red, zero: a pixel is 0x00RRGGBB
+// in the display's little-endian order.
+const encoded = new Canvas(2, 1);
+encoded.fillRect(0, 0, 2, 1, 0x112233);
+const bytes = encoded.encode(0, 0, 2, 1);
+assert(bytes.length === 8);
+assert(bytes[0] === 0x33 && bytes[1] === 0x22 && bytes[2] === 0x11 && bytes[3] === 0);
+assert(bytes[4] === 0x33 && bytes[5] === 0x22 && bytes[6] === 0x11 && bytes[7] === 0);
+
+// A colour clamps and reports its own value.
+const colour = Color.rgb(300, -4, 12.6);
+assert(colour.red === 255 && colour.green === 0 && colour.blue === 13);
+assert(colour.value() === 0xff000d);
+assert(Color.hex(0x0a0b0c).mix(Color.rgb(0, 0, 0), 1).value() === 0);
+
+// ---- the event decoder -----------------------------------------------------
+
+fn blank(): number[] {
+  const bytes: number[] = [];
+  for (let i = 0; i < 32; i++) bytes.push(0);
+  return bytes;
+}
+
+fn put16(bytes: number[], at: number, value: number): void {
+  bytes[at] = value & 255;
+  bytes[at + 1] = (value >> 8) & 255;
+}
+
+fn put32(bytes: number[], at: number, value: number): void {
+  bytes[at] = value & 255;
+  bytes[at + 1] = (value >> 8) & 255;
+  bytes[at + 2] = (value >> 16) & 255;
+  bytes[at + 3] = (value >> 24) & 255;
+}
+
+fn keyPacket(code: number, keycode: number, window: number, state: number): number[] {
+  const bytes = blank();
+  bytes[0] = code;
+  bytes[1] = keycode;
+  put32(bytes, 12, window);
+  put16(bytes, 24, 40);
+  put16(bytes, 28, state);
+  return bytes;
+}
+
+const press = decodeEvent(keyPacket(EVENT_KEY_PRESS, 9, 0x02e00003, 0x04));
+assert(press.code === EVENT_KEY_PRESS);
+assert(press.detail === 9);
+assert(press.window === 0x02e00003);
+assert(press.x === 40);
+assert(press.state === 0x04);
+
+const release = decodeEvent(keyPacket(EVENT_KEY_RELEASE, 38, 7, 0));
+assert(release.code === EVENT_KEY_RELEASE && release.detail === 38);
+
+// An expose carries its damaged rectangle and the count of exposes still
+// queued; the one with a count of zero is the one to paint.
+const exposePacket = blank();
+exposePacket[0] = EVENT_EXPOSE;
+put32(exposePacket, 4, 0x00f0000);
+put16(exposePacket, 8, 3);
+put16(exposePacket, 10, 5);
+put16(exposePacket, 12, 21);
+put16(exposePacket, 14, 9);
+put16(exposePacket, 16, 1);
+const expose = decodeEvent(exposePacket);
+assert(expose.code === EVENT_EXPOSE);
+assert(expose.window === 0x00f0000);
+assert(expose.x === 3 && expose.y === 5 && expose.width === 21 && expose.height === 9);
+assert(expose.count === 1);
+
+// A close button arrives as a client message naming WM_DELETE_WINDOW in its
+// first data word.
+const messagePacket = blank();
+messagePacket[0] = EVENT_CLIENT_MESSAGE;
+put32(messagePacket, 4, 0x00e00002);
+put32(messagePacket, 8, 0x45);
+put32(messagePacket, 12, 0x77);
+const message = decodeEvent(messagePacket);
+assert(message.code === EVENT_CLIENT_MESSAGE);
+assert(message.window === 0x00e00002);
+assert(message.messageType === 0x45);
+assert(message.data0 === 0x77);
+
+// The high bit is the server's "sent by another client" mark, not part of the
+// event code.
+const synthetic = keyPacket(EVENT_KEY_PRESS, 9, 1, 0);
+synthetic[0] = EVENT_KEY_PRESS | 0x80;
+assert(decodeEvent(synthetic).code === EVENT_KEY_PRESS);
