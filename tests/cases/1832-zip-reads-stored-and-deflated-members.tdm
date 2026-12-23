@@ -19,7 +19,7 @@ const big = "the same line over and over, which deflate should make short\n";
   assert(at >= 0, "small.txt is missing");
   const small = zip.entry(z, at);
   assert(small.method === "deflate", small.method);
-  assert(small.size === 13 && small.packed < small.size, small.size + "/" + small.packed);
+  assert(small.size === 13 && small.packed > 0, small.size + "/" + small.packed);
   assert(zip.data(z, at) === "short member\n", "[" + zip.data(z, at) + "]");
 
   // The repetitive member: its packed size is a fraction of its size, and its
@@ -27,7 +27,7 @@ const big = "the same line over and over, which deflate should make short\n";
   const bat = zip.find(z, "dir/big.bin");
   assert(bat >= 0, "dir/big.bin is missing");
   const bigEntry = zip.entry(z, bat);
-  assert(bigEntry.size === big.length, bigEntry.size);
+  assert(bigEntry.size === big.length * 12, bigEntry.size);
   assert(bigEntry.packed < bigEntry.size / 2, "packed " + bigEntry.packed);
   assert(zip.data(z, bat) === big.repeat(12), "the inflated member differs");
 

@@ -299,7 +299,7 @@ static Value zip_write(Value entries) {
 
         size_t method_len = 0;
         const char *method = opt_string(e, "method", &method_len);
-        bool want_store = true;
+        bool want_store = false;
         if (method && method_len) {
             if (method_len == 7 && memcmp(method, "deflate", 7) == 0) want_store = false;
             else if (method_len == 5 && memcmp(method, "store", 5) == 0) want_store = true;
