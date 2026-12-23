@@ -16,9 +16,17 @@
 //      handles it with `catch` and a switch on `e.code`.
 //   4. There is no unload. See the note above tandem_dyn_open.
 
+#define _GNU_SOURCE
 #include "tandem.h"
 #include "version.h"
 #include <dlfcn.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
 #ifdef __APPLE__
 #define TDM_LIB_SUFFIX ".dylib"
@@ -40,9 +48,13 @@ static char *fmt_rt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static char *fmt_rt(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    char *out = NULL;
-    if (vasprintf(&out, fmt, ap) < 0) out = NULL;
+    va_list again;
+    va_copy(again, ap);
+    int n = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
+    char *out = n >= 0 ? (char *)malloc((size_t)n + 1) : NULL;
+    if (out) vsnprintf(out, (size_t)n + 1, fmt, again);
+    va_end(again);
     return out;
 }
 
@@ -219,14 +231,6 @@ static void version_mm(const char *v, char *out, size_t cap) {
         out[n++] = *v++;
     }
     out[n] = 0;
-}
-
-static const char *find_export(const DynManifest *m, const char *name) {
-    for (int i = 0; i < m->nentries; i++) {
-        if (m->entries[i].name && strcmp(m->entries[i].name, name) == 0)
-            return m->entries[i].sig ? m->entries[i].sig : "";
-    }
-    return NULL;
 }
 
 // ---- the resolver --------------------------------------------------------
