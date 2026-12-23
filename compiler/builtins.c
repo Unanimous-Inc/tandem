@@ -596,6 +596,19 @@ static const MethodInfo TAR_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// zip: an archive read through its central directory, behind a handle, and
+// written back out with stored or deflated members.
+static const MethodInfo ZIP_METHODS[] = {
+    {"read", M_ZIP_READ, FAM_HOST, ret_number, false},
+    {"count", M_ZIP_COUNT, FAM_HOST, ret_number, false},
+    {"entry", M_ZIP_ENTRY, FAM_HOST, ret_object, false},
+    {"data", M_ZIP_DATA, FAM_HOST, ret_string, false},
+    {"find", M_ZIP_FIND, FAM_HOST, ret_number, false},
+    {"close", M_ZIP_CLOSE, FAM_HOST, ret_undefined, false},
+    {"write", M_ZIP_WRITE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1211,6 +1224,7 @@ static const HostInfo HOSTS[] = {
     {"stream", HOST_STREAM, STREAM_METHODS, NULL, false},
     {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
     {"tar", HOST_TAR, TAR_METHODS, NULL, false},
+    {"zip", HOST_ZIP, ZIP_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1241,6 +1255,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, ZLIB_METHODS, STREAM_METHODS,
     TAR_METHODS,
+    ZIP_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
