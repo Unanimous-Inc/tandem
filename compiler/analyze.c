@@ -3015,10 +3015,68 @@ static bool check_array_literal(Analyzer *A, Node *value, TypeAnn *ann,
     return false;
 }
 
+// Whether a known value fits an integer width: whole and inside the range the
+// type names. The widest widths are checked in the window a double holds
+// exactly, the same limit the run-time check has.
+static bool int_value_fits(double d, int bits, bool is_signed) {
+    double exact = 9007199254740992.0; // 2^53
+    if (d != d || d < -exact || d > exact) return false;
+    if (d != (double)(long long)d) return false;
+    if (is_signed) {
+        if (bits >= 64) return true;
+        double lim = bits == 8 ? 128.0 : bits == 16 ? 32768.0 : 2147483648.0;
+        return d >= -lim && d <= lim - 1;
+    }
+    if (d < 0) return false;
+    if (bits >= 64) return true;
+    double lim = bits == 8 ? 256.0 : bits == 16 ? 65536.0 : 4294967296.0;
+    return d <= lim - 1;
+}
+
+// How many code points a literal holds: a continuation byte starts none, so the
+// count is the bytes that are not one.
+static int utf8_cp_count(const char *s, size_t len) {
+    int n = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c & 0xC0) != 0x80) n++;
+    }
+    return n;
+}
+
+// A literal carries its value, so it is checked against the annotation's range
+// rather than against its own type: `let a: u8 = 255` fits and `256` does not.
+// Returns true when the literal was checked here, whether it fitted or was
+// refused; anything else falls through to the general test.
+static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line,
+                               int col) {
+    if (ann->kind != ANN_PRIM) return false;
+    Ty *want = ann_to_ty(ann);
+    if (want->k == TY_NUMBER && want->bits > 0) {
+        if (v->kind != N_NUM) return false;
+        if (!int_value_fits(v->as.num.value, want->bits, want->signedInt))
+            compile_error(line, col,
+                          "Type error: %s expects %s but the value %g is out of range",
+                          what, ty_name(want), v->as.num.value);
+        return true;
+    }
+    if (want->k == TY_CHAR) {
+        if (v->kind != N_STR) return false;
+        int cps = utf8_cp_count(v->as.str.value, v->as.str.len);
+        if (cps != 1)
+            compile_error(line, col,
+                          "Type error: %s expects char but the text is %d code points",
+                          what, cps);
+        return true;
+    }
+    return false;
+}
+
 static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int line,
                    int col) {
     if (!ann) return value;
     Ty *t = value->t ? value->t : T_unknown;
+    if (check_literal_fits(value, ann, what, line, col)) return value;
     // A literal is checked before the general test, not after it: its own type
     // is the union of its elements, which the tuple rule below reads as an
     // array that might have the right number of them, so `[1, 2, 3]` returns
