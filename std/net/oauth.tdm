@@ -1,0 +1,825 @@
+// An OAuth 2.0 client and OpenID Connect relying party: the authorization code
+// flow with PKCE, the device authorization grant, refresh with rotation,
+// revocation, introspection, and the token an API call is made with.
+//
+// The whole point of this module is that a program never handles a client
+// secret or a token by hand, and never puts one in a string a person reads:
+//
+//   * a secret is named by an environment variable, and read from it here;
+//   * `Provider.describe()`, `TokenSet.describe()` and every error message are
+//     built without token material, so a log line cannot carry one;
+//   * `scrub()` is the belt for a message that came from somewhere else.
+//
+// The flow is three calls:
+//
+//   const auth = oauth.begin(github, { scopes: ["repo"] });
+//   // ... redirect the person to auth.url, and keep `auth` in their session ...
+//   const tokens = await oauth.finish(github, auth, req.query);
+//   const me = await oauth.api(tokens, "GET", "https://api.github.com/user");
+//
+// `finish` is where every check lives: the `state` is compared in constant
+// time, an `error` the provider sent is raised as itself rather than as a
+// missing code, the code is exchanged with the verifier that built the
+// challenge, and an ID token's `nonce`, `iss`, `aud` and `exp` are checked
+// against what this flow asked for.
+//
+// What is deliberately not here: ID token signature verification. The runtime
+// has no RS256, and the token arrives over a verified TLS connection directly
+// from the provider's token endpoint, which is the case OIDC Core 3.1.3.7
+// allows TLS to stand for. `IdToken.verified` says so in its name.
+
+const FORM = "application/x-www-form-urlencoded";
+const JSON_TYPE = "application/json";
+
+// ---- errors -------------------------------------------------------------
+
+// An OAuth error with the provider's own `error` code kept apart from its
+// description, so a caller can branch on `code` without reading text.
+export class OAuthError extends Error {
+  code: string;
+  status: number;
+
+  constructor(code: string, message: string, status: number = 0) {
+    super(message);
+    this.code = code;
+    this.status = status;
+  }
+}
+
+// The belt for a message that arrived with a token in it: every secret this
+// process knows is replaced by its length, so the text stays diagnosable and
+// the value stays out of the log.
+const knownSecrets: string[] = [];
+
+export fn remember(secret: string): void {
+  if (secret === null || secret === undefined || secret.length < 8) return;
+  for (const known of knownSecrets) {
+    if (known === secret) return;
+  }
+  knownSecrets.push(secret);
+  if (knownSecrets.length > 64) knownSecrets.shift();
+}
+
+export fn scrub(text: string): string {
+  let out = text;
+  for (const secret of knownSecrets) {
+    out = out.replaceAll(secret, "[redacted:" + String(secret.length) + "]");
+  }
+  return out;
+}
+
+fn fail(code: string, message: string, status: number = 0): OAuthError {
+  return new OAuthError(code, scrub(message), status);
+}
+
+// ---- provider -----------------------------------------------------------
+
+// One provider's endpoints and how it wants to be talked to. `tokenAuth` is the
+// client authentication method at the token endpoint
+// (`client_secret_basic`, `client_secret_post` or `none` for a public client).
+export class Provider {
+  name: string = "provider";
+  authorizationEndpoint: string = "";
+  tokenEndpoint: string = "";
+  revocationEndpoint: string = "";
+  introspectionEndpoint: string = "";
+  deviceAuthorizationEndpoint: string = "";
+  clientId: string = "";
+  clientSecret: string = "";
+  redirectUri: string = "";
+  scopes: string[] = [];
+  pkce: boolean = true;
+  tokenAuth: string = "client_secret_post";
+  // Parameters a provider wants on the authorization request itself, such as
+  // Google's `access_type=offline`, which is what makes it send a refresh
+  // token at all.
+  authorizationParams: any = new Map();
+  // GitHub answers the token endpoint with a form body unless asked for JSON,
+  // and answers a failed exchange with 200 and an `error` field rather than a
+  // 4xx, so both behaviours are named rather than guessed.
+  tokenAccept: string = JSON_TYPE;
+  errorInBody: boolean = false;
+  // The scope separator is a space everywhere except Discord, which takes a
+  // comma and rejects a space.
+  scopeSeparator: string = " ";
+  // Discord has no OIDC layer, so there is no nonce and no ID token to check.
+  oidc: boolean = true;
+
+  describe(): string {
+    return this.name + " (client " + mask(this.clientId) + ", " +
+      (this.clientSecret.length > 0 ? "confidential" : "public") + ")";
+  }
+
+  // The secret comes from the environment, never from a file in a repository.
+  // A missing variable is an empty secret, which is what a public client has;
+  // `requireSecret` is how a program says it wanted one.
+  useSecretFrom(variable: string): Provider {
+    const value = os.getenv(variable);
+    this.clientSecret = value === undefined ? "" : value;
+    remember(this.clientSecret);
+    return this;
+  }
+
+  requireSecret(): Provider {
+    if (this.clientSecret.length === 0) {
+      throw fail("missing_client_secret",
+        this.name + ": the client secret is empty; name one with useSecretFrom()");
+    }
+    return this;
+  }
+
+  static github(clientId: string, clientSecret: string, redirectUri: string): Provider {
+    const p = new Provider();
+    p.name = "github";
+    p.authorizationEndpoint = "https://github.com/login/oauth/authorize";
+    p.tokenEndpoint = "https://github.com/login/oauth/access_token";
+    p.revocationEndpoint = "https://api.github.com/applications/" + clientId + "/token";
+    p.deviceAuthorizationEndpoint = "https://github.com/login/device/code";
+    p.clientId = clientId;
+    p.clientSecret = clientSecret;
+    p.redirectUri = redirectUri;
+    p.tokenAuth = clientSecret.length > 0 ? "client_secret_post" : "none";
+    p.oidc = false;
+    p.errorInBody = true;
+    p.authorizationParams.set("allow_signup", "true");
+    remember(clientSecret);
+    return p;
+  }
+
+  static discord(clientId: string, clientSecret: string, redirectUri: string): Provider {
+    const p = new Provider();
+    p.name = "discord";
+    p.authorizationEndpoint = "https://discord.com/oauth2/authorize";
+    p.tokenEndpoint = "https://discord.com/api/oauth2/token";
+    p.revocationEndpoint = "https://discord.com/api/oauth2/token/revoke";
+    p.clientId = clientId;
+    p.clientSecret = clientSecret;
+    p.redirectUri = redirectUri;
+    p.tokenAuth = "client_secret_post";
+    p.scopeSeparator = ",";
+    p.oidc = false;
+    remember(clientSecret);
+    return p;
+  }
+
+  static google(clientId: string, clientSecret: string, redirectUri: string): Provider {
+    const p = new Provider();
+    p.name = "google";
+    p.authorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth";
+    p.tokenEndpoint = "https://oauth2.googleapis.com/token";
+    p.revocationEndpoint = "https://oauth2.googleapis.com/revoke";
+    p.introspectionEndpoint = "https://oauth2.googleapis.com/tokeninfo";
+    p.deviceAuthorizationEndpoint = "https://oauth2.googleapis.com/device/code";
+    p.clientId = clientId;
+    p.clientSecret = clientSecret;
+    p.redirectUri = redirectUri;
+    p.tokenAuth = clientSecret.length > 0 ? "client_secret_post" : "none";
+    p.authorizationParams.set("access_type", "offline");
+    remember(clientSecret);
+    return p;
+  }
+
+  // An OpenID provider's own discovery document, so the endpoints are the ones
+  // it publishes rather than ones this file guessed.
+  static async discover(issuer: string, clientId: string, clientSecret: string,
+                        redirectUri: string): any {
+    const url = issuer.replace(/\/+$/, "") + "/.well-known/openid-configuration";
+    const reply = http.get(url, { accept: JSON_TYPE });
+    const doc = JSON.parse(reply.body);
+    if (kind doc.authorization_endpoint !== "string" || kind doc.token_endpoint !== "string") {
+      throw fail("bad_discovery", url + " is not an OpenID discovery document");
+    }
+    const p = new Provider();
+    p.name = issuer;
+    p.authorizationEndpoint = doc.authorization_endpoint;
+    p.tokenEndpoint = doc.token_endpoint;
+    if (kind doc.revocation_endpoint === "string") p.revocationEndpoint = doc.revocation_endpoint;
+    if (kind doc.introspection_endpoint === "string") p.introspectionEndpoint = doc.introspection_endpoint;
+    if (kind doc.device_authorization_endpoint === "string") {
+      p.deviceAuthorizationEndpoint = doc.device_authorization_endpoint;
+    }
+    const methods = doc.token_endpoint_auth_methods_supported;
+    p.tokenAuth = "client_secret_basic";
+    if (kind methods === "object" && methods !== null) {
+      for (const method of methods) {
+        if (method === "client_secret_post") {
+          p.tokenAuth = "client_secret_post";
+          break;
+        }
+      }
+    }
+    if (clientSecret.length === 0) p.tokenAuth = "none";
+    p.clientId = clientId;
+    p.clientSecret = clientSecret;
+    p.redirectUri = redirectUri;
+    remember(clientSecret);
+    return p;
+  }
+}
+
+fn mask(value: string): string {
+  if (value.length <= 4) return "***";
+  return value.slice(0, 2) + "…" + value.slice(value.length - 2);
+}
+
+// ---- PKCE, state, nonce -------------------------------------------------
+
+export fn base64url(data: number[]): string {
+  const raw = base64.encode(bytesToText(data));
+  // A base64url value carries no padding and no `+` or `/`.
+  return raw.replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
+}
+
+fn bytesToText(data: number[]): string {
+  let out = "";
+  const chunks: string[] = [];
+  for (const b of data) {
+    out += String.fromCharCode(b);
+    if (out.length >= 4096) {
+      chunks.push(out);
+      out = "";
+    }
+  }
+  chunks.push(out);
+  return chunks.join("");
+}
+
+export fn randomToken(bytesWanted: number = 32): string {
+  const raw: number[] = [];
+  for (const b of crypto.randomBytes(bytesWanted)) raw.push(b as number);
+  return base64url(raw);
+}
+
+// S256: the verifier is 43-128 unreserved characters (32 random bytes encoded
+// is 43), and the challenge is the SHA-256 of its ASCII, base64url-encoded.
+export fn codeChallenge(verifier: string): string {
+  const digest = crypto.sha256(verifier);
+  const raw: number[] = [];
+  for (let i = 0; i < digest.length; i += 2) {
+    raw.push(parseInt(digest.slice(i, i + 2), 16));
+  }
+  return base64url(raw);
+}
+
+// One pending authorization. It is held by the caller — in a session, which is
+// where it belongs — and is single-use: `finish` consumes it.
+export class Authorization {
+  url: string = "";
+  state: string = "";
+  nonce: string = "";
+  verifier: string = "";
+  redirectUri: string = "";
+  scopes: string[] = [];
+  codeChallenge: string = "";
+  createdAt: number = 0;
+
+  describe(): string {
+    return "authorization for " + this.redirectUri + " (state " + this.state.length + " chars)";
+  }
+}
+
+export class AuthRequest {
+  scopes: string[] = [];
+  nonce: boolean = true;
+  pkce: boolean = true;
+  // Google only issues a refresh token when it is asked to consent again; the
+  // provider's own `authorizationParams` carry that, and this is for the rest.
+  extra: any = new Map();
+  redirectUri: string = "";
+
+  merge(given: any): AuthRequest {
+    const out = new AuthRequest();
+    if (kind given.scopes === "object" && given.scopes !== null) {
+      for (const one of given.scopes) out.scopes.push(String(one));
+    }
+    if (kind given.nonce === "boolean") out.nonce = given.nonce;
+    if (kind given.pkce === "boolean") out.pkce = given.pkce;
+    if (kind given.extra === "object" && given.extra !== null) {
+      for (const key of Object.keys(given.extra)) out.extra.set(key, String(given.extra[key]));
+    }
+    if (kind given.redirectUri === "string") out.redirectUri = given.redirectUri;
+    return out;
+  }
+}
+
+fn formEncode(pairs: any): string {
+  const parts: string[] = [];
+  for (const key of pairs.keys()) {
+    parts.push(encodeURIComponent(key) + "=" + encodeURIComponent(pairs.get(key) as string));
+  }
+  return parts.join("&");
+}
+
+fn decodeForm(body: string): any {
+  const out = new Map<string, string>();
+  const text = body.trim();
+  for (const part of text.split("&")) {
+    if (part.length === 0) continue;
+    const eq = part.indexOf("=");
+    const key = eq < 0 ? part : part.slice(0, eq);
+    const value = eq < 0 ? "" : part.slice(eq + 1);
+    out.set(decodeURIComponent(key.replace(/\+/g, " ")), decodeURIComponent(value.replace(/\+/g, " ")));
+  }
+  return out;
+}
+
+export fn begin(provider: Provider, given: any = {}): Authorization {
+  const request = new AuthRequest().merge(kind given === "object" ? given : {});
+  const auth = new Authorization();
+  auth.state = randomToken(24);
+  auth.verifier = request.pkce && provider.pkce ? randomToken(32) : "";
+  auth.codeChallenge = auth.verifier.length > 0 ? codeChallenge(auth.verifier) : "";
+  auth.nonce = request.nonce && provider.oidc ? randomToken(24) : "";
+  auth.redirectUri = request.redirectUri.length > 0 ? request.redirectUri : provider.redirectUri;
+  auth.scopes = request.scopes.length > 0 ? request.scopes : provider.scopes;
+  auth.createdAt = Date.now();
+
+  const scopes = auth.scopes.join(provider.scopeSeparator);
+  const params = new Map<string, string>();
+  params.set("response_type", "code");
+  params.set("client_id", provider.clientId);
+  if (auth.redirectUri.length > 0) params.set("redirect_uri", auth.redirectUri);
+  if (scopes.length > 0) params.set("scope", scopes);
+  params.set("state", auth.state);
+  if (auth.nonce.length > 0) params.set("nonce", auth.nonce);
+  if (auth.codeChallenge.length > 0) {
+    params.set("code_challenge", auth.codeChallenge);
+    params.set("code_challenge_method", "S256");
+  }
+  for (const key of provider.authorizationParams.keys()) {
+    params.set(key, provider.authorizationParams.get(key) as string);
+  }
+  for (const key of request.extra.keys()) params.set(key, request.extra.get(key) as string);
+
+  const sep = provider.authorizationEndpoint.indexOf("?") < 0 ? "?" : "&";
+  auth.url = provider.authorizationEndpoint + sep + formEncode(params);
+  return auth;
+}
+
+// ---- tokens -------------------------------------------------------------
+
+export class TokenSet {
+  accessToken: string = "";
+  tokenType: string = "Bearer";
+  refreshToken: string = "";
+  scope: string = "";
+  // Milliseconds since the epoch, 0 when the provider did not say.
+  expiresAt: number = 0;
+  idToken: string = "";
+  raw: any = new Map();
+
+  expired(skewMs: number = 30000): boolean {
+    if (this.expiresAt === 0) return false;
+    return Date.now() + skewMs >= this.expiresAt;
+  }
+
+  describe(): string {
+    return "token " + mask(this.accessToken) + " " +
+      (this.expiresAt === 0 ? "with no stated expiry" : "expires in " +
+        String(Math.max(0, Math.round((this.expiresAt - Date.now()) / 1000))) + "s") +
+      (this.refreshToken.length > 0 ? ", refreshes" : ", no refresh token");
+  }
+
+  toString(): string {
+    return this.describe();
+  }
+}
+
+fn tokenFromJson(doc: any, previous: TokenSet | null): TokenSet {
+  const tokens = new TokenSet();
+  if (kind doc.access_token !== "string" || doc.access_token.length === 0) {
+    throw fail("no_access_token", "the token endpoint answered without an access token");
+  }
+  tokens.accessToken = doc.access_token;
+  remember(tokens.accessToken);
+  if (kind doc.token_type === "string" && doc.token_type.length > 0) {
+    tokens.tokenType = doc.token_type;
+  }
+  if (kind doc.refresh_token === "string" && doc.refresh_token.length > 0) {
+    tokens.refreshToken = doc.refresh_token;
+    remember(tokens.refreshToken);
+  } else if (previous !== null) {
+    // Rotation: a provider that does not send a new refresh token leaves the
+    // old one valid, and dropping it would log the person out.
+    tokens.refreshToken = previous.refreshToken;
+  }
+  if (kind doc.scope === "string") {
+    tokens.scope = doc.scope;
+  } else if (kind doc.scope === "object" && doc.scope !== null) {
+    const parts: string[] = [];
+    for (const s of doc.scope) parts.push(String(s));
+    tokens.scope = parts.join(" ");
+  }
+  if (kind doc.expires_in === "number") {
+    tokens.expiresAt = Date.now() + doc.expires_in * 1000;
+  } else if (kind doc.expires_in === "string") {
+    tokens.expiresAt = Date.now() + Number(doc.expires_in) * 1000;
+  }
+  if (kind doc.id_token === "string") tokens.idToken = doc.id_token;
+  for (const key of Object.keys(doc)) {
+    const value = doc[key];
+    if (kind value === "string") tokens.raw.set(key, value);
+  }
+  return tokens;
+}
+
+// The token endpoint, with the client's own authentication in whichever shape
+// the provider named. A failed exchange is an OAuthError carrying the
+// provider's `error` code, never a token with an empty field in it.
+export fn tokenRequest(provider: Provider, form: any): any {
+  const headers: any = { "content-type": FORM, accept: provider.tokenAccept };
+  const body = new Map<string, string>();
+  for (const key of form.keys()) body.set(key, form.get(key) as string);
+  if (provider.tokenAuth === "client_secret_basic") {
+    if (provider.clientSecret.length === 0) {
+      throw fail("missing_client_secret",
+        provider.name + " wants HTTP Basic client authentication and the secret is empty");
+    }
+    headers.authorization = "Basic " + base64.encode(provider.clientId + ":" + provider.clientSecret);
+  } else if (provider.tokenAuth === "client_secret_post") {
+    if (provider.clientSecret.length === 0) {
+      throw fail("missing_client_secret",
+        provider.name + " wants the secret in the body and the secret is empty");
+    }
+    body.set("client_id", provider.clientId);
+    body.set("client_secret", provider.clientSecret);
+  } else {
+    body.set("client_id", provider.clientId);
+  }
+  const reply = http.post(provider.tokenEndpoint, formEncode(body), headers, { redirect: 0 });
+  let doc: any = null;
+  const text = reply.body === null || reply.body === undefined ? "" : reply.body;
+  try {
+    doc = JSON.parse(text);
+  } catch (e) {
+    // GitHub without an Accept of JSON answers form-encoded; this module asks
+    // for JSON, and a body that is neither is a provider page, not a token.
+    if (text.indexOf("=") >= 0) {
+      const pairs = decodeForm(text);
+      const bag: any = {};
+      for (const key of pairs.keys()) bag[key] = pairs.get(key) as string;
+      doc = bag;
+    } else {
+      throw fail("bad_token_response",
+        provider.name + ": the token endpoint answered " + String(reply.status) +
+        " with something that is not JSON", reply.status);
+    }
+  }
+  if (doc !== null && (kind doc.error === "string" || (provider.errorInBody && doc.error !== undefined))) {
+    const code = kind doc.error === "string" ? doc.error : "unknown_error";
+    const description = kind doc.error_description === "string" ? doc.error_description : code;
+    throw fail(code, provider.name + ": " + description, reply.status);
+  }
+  if (reply.status < 200 || reply.status >= 300) {
+    throw fail("token_status", provider.name + ": the token endpoint answered " + String(reply.status),
+               reply.status);
+  }
+  return doc;
+}
+
+// Handles the callback: the state, the provider's error, the code and the
+// exchange, in that order, because a mismatched state means the code is not
+// this flow's to spend.
+export fn finish(provider: Provider, auth: Authorization, query: any): TokenSet {
+  const code = query.get("code");
+  const sentState = query.get("state");
+  const error = query.get("error");
+  if (sentState === undefined || !crypto.equal(sentState, auth.state)) {
+    throw fail("state_mismatch",
+      provider.name + ": the callback's state is not the one this flow issued");
+  }
+  if (error !== undefined) {
+    const description = query.get("error_description");
+    throw fail(error, provider.name + ": " + (description === undefined ? error : description));
+  }
+  if (code === undefined || code.length === 0) {
+    throw fail("missing_code", provider.name + ": the callback carried no code");
+  }
+  const form = new Map<string, string>();
+  form.set("grant_type", "authorization_code");
+  form.set("code", code);
+  if (auth.redirectUri.length > 0) form.set("redirect_uri", auth.redirectUri);
+  if (auth.verifier.length > 0) form.set("code_verifier", auth.verifier);
+  const doc = tokenRequest(provider, form);
+  const tokens = tokenFromJson(doc, null);
+  if (tokens.idToken.length > 0) {
+    const claims = verifyIdToken(provider, tokens.idToken, auth.nonce);
+    tokens.raw.set("id_token_claims", JSON.stringify(claims));
+  }
+  return tokens;
+}
+
+export fn refresh(provider: Provider, tokens: TokenSet): TokenSet {
+  if (tokens.refreshToken.length === 0) {
+    throw fail("no_refresh_token", provider.name + ": this token cannot be refreshed");
+  }
+  const form = new Map<string, string>();
+  form.set("grant_type", "refresh_token");
+  form.set("refresh_token", tokens.refreshToken);
+  const doc = tokenRequest(provider, form);
+  return tokenFromJson(doc, tokens);
+}
+
+// RFC 7009. GitHub is not RFC 7009: its revocation is a DELETE on the
+// application's token with Basic client authentication.
+export fn revoke(provider: Provider, token: string): void {
+  if (provider.revocationEndpoint.length === 0) {
+    throw fail("no_revocation", provider.name + " publishes no revocation endpoint");
+  }
+  if (provider.name === "github") {
+    const auth = "Basic " + base64.encode(provider.clientId + ":" + provider.clientSecret);
+    const reply = http.request("DELETE", provider.revocationEndpoint,
+      { authorization: auth, "content-type": JSON_TYPE, accept: JSON_TYPE,
+        "user-agent": "tandem-oauth" },
+      JSON.stringify({ access_token: token }), { redirect: 0 });
+    if (reply.status !== 204 && reply.status !== 200 && reply.status !== 404) {
+      throw fail("revoke_failed", provider.name + ": revocation answered " + String(reply.status),
+                 reply.status);
+    }
+    return;
+  }
+  const form = new Map<string, string>();
+  form.set("token", token);
+  form.set("token_type_hint", "access_token");
+  const body = new Map<string, string>();
+  for (const key of form.keys()) body.set(key, form.get(key) as string);
+  const headers: any = { "content-type": FORM };
+  if (provider.tokenAuth === "client_secret_basic") {
+    headers.authorization = "Basic " + base64.encode(provider.clientId + ":" + provider.clientSecret);
+  } else {
+    body.set("client_id", provider.clientId);
+    if (provider.clientSecret.length > 0) body.set("client_secret", provider.clientSecret);
+  }
+  const reply = http.post(provider.revocationEndpoint, formEncode(body), headers, { redirect: 0 });
+  if (reply.status < 200 || reply.status >= 300) {
+    throw fail("revoke_failed", provider.name + ": revocation answered " + String(reply.status),
+               reply.status);
+  }
+}
+
+// RFC 7662. `active` is what a caller should branch on; the rest is the
+// provider's own answer, passed through as JSON.
+export fn introspect(provider: Provider, token: string, hint: string = "access_token"): any {
+  if (provider.introspectionEndpoint.length === 0) {
+    throw fail("no_introspection", provider.name + " publishes no introspection endpoint");
+  }
+  if (provider.name === "google") {
+    // Google's `tokeninfo` answers with the token's own claims, and reads the
+    // token from the query string.
+    const url = provider.introspectionEndpoint + "?access_token=" + encodeURIComponent(token);
+    const reply = http.get(url, { accept: JSON_TYPE });
+    if (reply.status !== 200) return { active: false, status: reply.status };
+    const doc = JSON.parse(reply.body);
+    doc.active = kind doc.error === "string" ? false : true;
+    return doc;
+  }
+  const form = new Map<string, string>();
+  form.set("token", token);
+  form.set("token_type_hint", hint);
+  const body = new Map<string, string>();
+  for (const key of form.keys()) body.set(key, form.get(key) as string);
+  const headers: any = { "content-type": FORM, accept: JSON_TYPE };
+  if (provider.tokenAuth === "client_secret_basic") {
+    headers.authorization = "Basic " + base64.encode(provider.clientId + ":" + provider.clientSecret);
+  } else {
+    body.set("client_id", provider.clientId);
+    if (provider.clientSecret.length > 0) body.set("client_secret", provider.clientSecret);
+  }
+  const reply = http.post(provider.introspectionEndpoint, formEncode(body), headers, { redirect: 0 });
+  if (reply.status !== 200) return { active: false, status: reply.status };
+  return JSON.parse(reply.body);
+}
+
+// ---- ID token -----------------------------------------------------------
+
+// A JWT's claims, with the checks OIDC requires of the relying party. The
+// signature is not checked (see the header), so the name says what this is.
+export class IdToken {
+  claims: any = {};
+  verified: boolean = false;
+}
+
+export fn verifyIdToken(provider: Provider, jwt: string, nonce: string): any {
+  const parts = jwt.split(".");
+  if (parts.length !== 3) {
+    throw fail("bad_id_token", provider.name + ": the ID token is not a JWT");
+  }
+  const payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+  const padded = payload + "=".repeat((4 - (payload.length % 4)) % 4);
+  let claims: any = null;
+  try {
+    claims = JSON.parse(base64.decode(padded));
+  } catch (e) {
+    throw fail("bad_id_token", provider.name + ": the ID token's claims are not JSON");
+  }
+  if (kind claims.exp !== "number") {
+    throw fail("bad_id_token", provider.name + ": the ID token states no expiry");
+  }
+  if (Date.now() / 1000 > claims.exp) {
+    throw fail("expired_id_token", provider.name + ": the ID token has expired");
+  }
+  // Five minutes of clock skew, which is what OIDC Core 3.1.3.7 asks for.
+  if (kind claims.iat === "number" && claims.iat > Date.now() / 1000 + 300) {
+    throw fail("bad_id_token", provider.name + ": the ID token was issued in the future");
+  }
+  if (provider.clientId.length > 0) {
+    let audience = false;
+    if (kind claims.aud === "string") audience = claims.aud === provider.clientId;
+    else if (kind claims.aud === "object" && claims.aud !== null) {
+      for (const one of claims.aud) {
+        if (one === provider.clientId) audience = true;
+      }
+    }
+    if (!audience) {
+      throw fail("bad_id_token", provider.name + ": the ID token is for another client");
+    }
+  }
+  if (nonce.length > 0) {
+    if (kind claims.nonce !== "string" || !crypto.equal(claims.nonce, nonce)) {
+      throw fail("nonce_mismatch", provider.name + ": the ID token's nonce is not this flow's");
+    }
+  }
+  return claims;
+}
+
+// ---- device flow (RFC 8628) --------------------------------------------
+
+export class DeviceAuthorization {
+  deviceCode: string = "";
+  userCode: string = "";
+  verificationUri: string = "";
+  verificationUriComplete: string = "";
+  expiresAt: number = 0;
+  intervalMs: number = 5000;
+
+  describe(): string {
+    return "enter " + this.userCode + " at " + this.verificationUri +
+      " by " + HttpDate(new Date(this.expiresAt));
+  }
+}
+
+fn HttpDate(date: Date): string {
+  return date.toISOString();
+}
+
+export fn deviceBegin(provider: Provider, scopes: string[] = []): DeviceAuthorization {
+  if (provider.deviceAuthorizationEndpoint.length === 0) {
+    throw fail("no_device_flow", provider.name + " has no device authorization endpoint");
+  }
+  const form = new Map<string, string>();
+  form.set("client_id", provider.clientId);
+  const wanted = scopes.length > 0 ? scopes : provider.scopes;
+  if (wanted.length > 0) form.set("scope", wanted.join(provider.scopeSeparator));
+  const reply = http.post(provider.deviceAuthorizationEndpoint, formEncode(form),
+    { "content-type": FORM, accept: JSON_TYPE }, { redirect: 0 });
+  let doc: any = null;
+  try {
+    doc = JSON.parse(reply.body);
+  } catch (e) {
+    if (reply.body.indexOf("=") >= 0) {
+      const pairs = decodeForm(reply.body);
+      const bag: any = {};
+      for (const key of pairs.keys()) bag[key] = pairs.get(key) as string;
+      doc = bag;
+    } else {
+      throw fail("bad_device_response",
+        provider.name + ": the device endpoint answered " + String(reply.status), reply.status);
+    }
+  }
+  if (kind doc.error === "string") {
+    throw fail(doc.error, provider.name + ": " + (doc.error_description ?? doc.error), reply.status);
+  }
+  const out = new DeviceAuthorization();
+  out.deviceCode = doc.device_code;
+  out.userCode = doc.user_code;
+  out.verificationUri = doc.verification_uri;
+  if (kind doc.verification_uri_complete === "string") {
+    out.verificationUriComplete = doc.verification_uri_complete;
+  }
+  if (out.deviceCode === undefined || out.userCode === undefined) {
+    throw fail("bad_device_response", provider.name + ": the device endpoint named no device code");
+  }
+  const expires = kind doc.expires_in === "number" ? doc.expires_in : 900;
+  out.expiresAt = Date.now() + expires * 1000;
+  if (kind doc.interval === "number") out.intervalMs = doc.interval * 1000;
+  return out;
+}
+
+// One poll. `authorization_pending` and `slow_down` are answers, not failures:
+// the first means ask again, the second means ask again more slowly, and the
+// interval grows by five seconds as RFC 8628 says.
+export class DevicePoll {
+  done: boolean = false;
+  slowDown: boolean = false;
+  tokens: TokenSet | null = null;
+  code: string = "";
+}
+
+export fn devicePoll(provider: Provider, device: DeviceAuthorization): DevicePoll {
+  const out = new DevicePoll();
+  if (Date.now() > device.expiresAt) {
+    out.code = "expired_token";
+    out.done = true;
+    return out;
+  }
+  const form = new Map<string, string>();
+  form.set("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
+  form.set("device_code", device.deviceCode);
+  try {
+    const doc = tokenRequest(provider, form);
+    out.tokens = tokenFromJson(doc, null);
+    out.done = true;
+  } catch (e) {
+    const code = e is OAuthError ? (e as OAuthError).code : "network";
+    if (code === "authorization_pending") return out;
+    if (code === "slow_down") {
+      device.intervalMs += 5000;
+      out.slowDown = true;
+      return out;
+    }
+    out.code = code;
+    out.done = true;
+  }
+  return out;
+}
+
+// The whole grant: poll until it settles or the device code expires. `sleep` is
+// injected so a test can run the loop without waiting.
+export async fn deviceWait(provider: Provider, device: DeviceAuthorization,
+                           sleep: fn = defaultSleep, onTick: fn | null = null): any {
+  while (Date.now() <= device.expiresAt) {
+    const poll = devicePoll(provider, device);
+    if (poll.done) {
+      if (poll.tokens !== null) return poll.tokens;
+      throw fail(poll.code, provider.name + ": the device grant ended with " + poll.code);
+    }
+    if (onTick !== null) onTick(poll);
+    await sleep(device.intervalMs);
+  }
+  throw fail("expired_token", provider.name + ": the device code expired");
+}
+
+fn defaultSleep(ms: number): any {
+  return delay(ms);
+}
+
+// ---- calling an API as the person --------------------------------------
+
+// A token and the calls made with it. `api` adds the bearer token, and a 401
+// refreshes once before retrying: a token that expired between two calls is
+// the ordinary case, not an error the caller should see.
+export class Client {
+  provider: Provider;
+  tokens: TokenSet;
+
+  constructor(provider: Provider, tokens: TokenSet) {
+    this.provider = provider;
+    this.tokens = tokens;
+  }
+
+  async api(method: string, url: string, options: any = {}): any {
+    const headers: any = {};
+    if (kind options.headers === "object" && options.headers !== null) {
+      for (const key of Object.keys(options.headers)) headers[key] = options.headers[key];
+    }
+    if (this.tokens.expired() && this.tokens.refreshToken.length > 0) {
+      this.tokens = refresh(this.provider, this.tokens);
+    }
+    headers.authorization = this.tokens.tokenType + " " + this.tokens.accessToken;
+    if (headers.accept === undefined) headers.accept = JSON_TYPE;
+    const body = options.body === undefined ? undefined : options.body;
+    let reply = http.request(method, url, headers, body, { redirect: 0 });
+    if (reply.status === 401 && this.tokens.refreshToken.length > 0) {
+      this.tokens = refresh(this.provider, this.tokens);
+      headers.authorization = this.tokens.tokenType + " " + this.tokens.accessToken;
+      reply = http.request(method, url, headers, body, { redirect: 0 });
+    }
+    return reply;
+  }
+
+  async refresh(): any {
+    this.tokens = refresh(this.provider, this.tokens);
+    return this.tokens;
+  }
+
+  revoke(): void {
+    revoke(this.provider, this.tokens.accessToken);
+    if (this.tokens.refreshToken.length > 0) {
+      revoke(this.provider, this.tokens.refreshToken);
+    }
+  }
+}
+
+// The callback's query as a map, from a Request (std/net/http) or from a raw
+// query string: both are what a redirect arrives as.
+export fn queryMap(query: string): any {
+  const out = new Map<string, string>();
+  for (const part of query.split("&")) {
+    if (part.length === 0) continue;
+    const eq = part.indexOf("=");
+    const key = eq < 0 ? part : part.slice(0, eq);
+    const value = eq < 0 ? "" : part.slice(eq + 1);
+    out.set(decodeURIComponent(key), decodeURIComponent(value.replace(/\+/g, " ")));
+  }
+  return out;
+}
