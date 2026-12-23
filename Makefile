@@ -62,6 +62,11 @@ test: bin/tandem
 test-tools: bin/tandem
 	./tests/tooling.sh
 
+# The documents' machine-checkable claims against this compiler: the keyword
+# list, the primitive type names, the flag table, and every Tandem block.
+test-docs: bin/tandem
+	./tests/docs.sh
+
 # Programs the type-checker must refuse, each paired with a twin it must accept.
 test-negative: bin/tandem
 	./tests/negative.sh
@@ -125,4 +130,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
+.PHONY: all test test-tools test-docs test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean

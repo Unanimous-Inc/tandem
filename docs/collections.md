@@ -16,9 +16,9 @@ is the same rule the reference uses -- SameValueZero -- rather than `===`.
 ```tandem
 const m = new Map();
 m.set(0 / 0, "a");
-m.get(0 / 0)   // "a"
+m.get(0 / 0);   // "a"
 m.set(-0, 1);
-m.get(0)       // 1 -- one key, not two
+m.get(0);       // 1 -- one key, not two
 ```
 
 ## Why this note exists
