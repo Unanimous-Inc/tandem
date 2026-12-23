@@ -1,0 +1,62 @@
+// 32 concurrent blocking host calls, tandem side, with a 1 ms ticker running.
+//
+//   /tmp/block 32 /tmp/block-file
+//
+// tandem has no spawn_blocking. The nearest thing it has is the runtime's
+// native worker pool, and the only way a tandem program reaches it is a host
+// call with a promise form: fs.readFileAsync puts each read on the BLOCKING
+// class and parks the calling coroutine. So the row is 32 concurrent file reads
+// of the same file -- the same work the tokio side does with spawn_blocking --
+// and the question is whether the event loop keeps its timers on time while all
+// of them are in flight.
+//
+// The ticker is the measurement: a setInterval at 1 ms whose largest observed
+// gap says how much the loop was starved.
+
+const n = argv.length > 0 ? Number(argv[0]) : 32;
+const path = argv.length > 1 ? argv[1] : "/tmp/block-file";
+
+let ticks = 0;
+let maxGapMs = 0;
+let last = Date.monotonicMs();
+const h = setInterval(() => {
+  const now = Date.monotonicMs();
+  const gap = now - last;
+  last = now;
+  if (gap > maxGapMs) {
+    maxGapMs = gap;
+  }
+  ticks++;
+}, 1);
+
+await delay(20);
+
+const t0 = Date.monotonicMs();
+const ps = [];
+for (let i = 0; i < n; i++) {
+  ps.push(fs.readFileAsync(path));
+}
+const bodies = await Promise.all(ps);
+const wallMs = Date.monotonicMs() - t0;
+clearInterval(h);
+
+let bytes = 0;
+for (let i = 0; i < bodies.length; i++) {
+  bytes += bodies[i].length;
+}
+
+println(
+  '{"row":"block","impl":"tandem","n":' +
+    String(n) +
+    ',"wall_ms":' +
+    wallMs.toFixed(3) +
+    ',"bytes":' +
+    String(bytes) +
+    ',"ticks_during":' +
+    String(ticks) +
+    ',"tick_max_gap_us":' +
+    String(maxGapMs * 1000) +
+    ',"ms_per_call":' +
+    (wallMs / n).toFixed(2) +
+    "}"
+);
