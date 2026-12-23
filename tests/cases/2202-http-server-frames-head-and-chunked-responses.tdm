@@ -1,0 +1,66 @@
+//! exit: 0
+// Response framing: HEAD keeps the length and sends no body, a handler that
+// streams is written chunked, and a 204 has neither a body nor a length.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => {
+  if (req.path === "/stream") {
+    const res = new web.Response(200);
+    res.stream = fn (writer: web.Writer): void {
+      writer.write("one;");
+      writer.write("two;");
+    };
+    return res;
+  }
+  if (req.path === "/nothing") return new web.Response(204);
+  if (req.path === "/body") return new web.Response(200, "abcdef");
+  return new web.Response(404, "no");
+}, { port: 0 });
+const port = server.port;
+const running = server.start();
+
+fn raw(request: string): any {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, request);
+  let all = "";
+  while (true) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    all += chunk;
+  }
+  net.close(fd);
+  const end = all.indexOf("\r\n\r\n");
+  return { status: Number(all.split(" ")[1]), head: all.slice(0, end), body: all.slice(end + 4) };
+}
+
+const head = raw("HEAD /body HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+assert(head.status === 200);
+assert(head.head.indexOf("Content-Length: 6") >= 0);
+assert(head.body.length === 0);
+
+const streamed = raw("GET /stream HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+assert(streamed.status === 200);
+assert(streamed.head.toLowerCase().indexOf("transfer-encoding: chunked") >= 0);
+// 3 bytes, CRLF, 3 bytes, CRLF, then the zero chunk.
+assert(streamed.body === "4\r\none;\r\n4\r\ntwo;\r\n0\r\n\r\n");
+
+const nothing = raw("GET /nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+assert(nothing.status === 204);
+assert(nothing.head.toLowerCase().indexOf("content-length") < 0);
+assert(nothing.body.length === 0);
+
+// A chunked request body is de-chunked before the handler sees it.
+const echo = web.create((req) => "body:" + req.text(), { port: 0 });
+const fd = net.connect("127.0.0.1", echo.port);
+echo.start();
+net.send(fd, "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n");
+let reply = "";
+while (reply.indexOf("body:abcde") < 0) {
+  const chunk = net.recv(fd, 4096);
+  if (chunk.length === 0) break;
+  reply += chunk;
+}
+assert(reply.indexOf("body:abcde") >= 0);
+net.close(fd);
+echo.stop();
+server.stop();

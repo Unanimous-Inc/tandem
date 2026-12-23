@@ -1,0 +1,48 @@
+//! exit: 0
+// The connection loop: HTTP/1.1 keep-alive is the default, so one socket
+// carries a second request, and the second answer arrives on the same socket.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => "hello " + req.queryParam("name"), { port: 0 });
+const port = server.port;
+const running = server.start();
+
+fn readResponse(fd: number): any {
+  let head = "";
+  while (true) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    head += chunk;
+    const end = head.indexOf("\r\n\r\n");
+    if (end >= 0) {
+      const text = head.slice(0, end);
+      const rest = head.slice(end + 4);
+      return { status: Number(text.split(" ")[1]), head: text, body: rest };
+    }
+  }
+  return { status: 0, head: "", body: "" };
+}
+
+const fd = net.connect("127.0.0.1", port);
+net.send(fd, "GET /?name=one HTTP/1.1\r\nHost: x\r\n\r\n");
+const first = readResponse(fd);
+net.send(fd, "GET /?name=two HTTP/1.1\r\nHost: x\r\n\r\n");
+const second = readResponse(fd);
+assert(first.status === 200 && first.body === "hello one");
+assert(second.status === 200 && second.body === "hello two");
+assert(second.head.indexOf("Connection: keep-alive") >= 0);
+net.close(fd);
+
+// Connection: close ends it, and the server is still there for the next one.
+const closed = http.get("http://127.0.0.1:" + String(port) + "/?name=three");
+assert(closed.status === 200 && closed.body === "hello three");
+
+// HTTP/1.0 without keep-alive is answered and closed.
+const old = net.connect("127.0.0.1", port);
+net.send(old, "GET /?name=old HTTP/1.0\r\n\r\n");
+const reply = readResponse(old);
+assert(reply.body === "hello old");
+assert(reply.head.indexOf("Connection: close") >= 0);
+net.close(old);
+
+server.stop();
