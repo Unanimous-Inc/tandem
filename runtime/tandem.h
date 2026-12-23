@@ -641,15 +641,21 @@ int tandem_cp_width(uint32_t cp);
 Value tandem_typeof(Value v);
 Value tandem_array_from_range(Value *argv, int from, int argc);
 
-// gzip / DEFLATE decompression (runtime/gzip.c). The output is malloc'd and
-// belongs to the caller; the gzip trailer's CRC and length are verified.
+// gzip / DEFLATE decompression (runtime/gzip.c). A gzip file may hold several
+// members -- `cat a.gz b.gz` is one file, not a corruption -- and the answer is
+// their concatenation. Every member's CRC and length are verified.
 bool tandem_gzip_inflate(const unsigned char *in, size_t len,
                          unsigned char **out, size_t *out_len);
 
 // gzip / DEFLATE compression (runtime/gzip.c). The output is malloc'd and
 // belongs to the caller; false means the input could not be compressed.
+// `level` is 0 (stored blocks) to 9 (longest hash-chain search); 6 is the
+// default the two-argument form keeps, and it is the level whose bytes this
+// has always written.
 bool tandem_gzip_deflate(const unsigned char *in, size_t len,
                          unsigned char **out, size_t *out_len);
+bool tandem_gzip_deflate_level(const unsigned char *in, size_t len, int level,
+                               unsigned char **out, size_t *out_len);
 
 // Raw DEFLATE (RFC 1951), with no header and no checksum, and the zlib
 // container (RFC 1950) around the same stream. `level` is 0 (stored blocks) to
