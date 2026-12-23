@@ -300,6 +300,55 @@ language that compiles whole programs, the driver generates a module that
 imports each package's entry in resolved order and then the program's own, so
 module initialisers run dependencies-first.
 
+## `tandem update` — put a release in place of this install
+
+An install from a release is the compiler beside the runtime sources it compiles
+on first use (`lib/tandem/tandem` and `lib/tandem/runtime`), with a launcher in
+`bin/tandem`. `tandem update` replaces both with the latest release:
+
+```
+$ tandem update --check
+installed     4.11.0
+latest        4.12.0
+$ tandem update
+downloading https://github.com/Unanimous-Inc/tandem/releases/download/v4.12.0/tandem-4.12.0-linux-x86_64.tar.gz
+verified against SHA256SUMS (9c1e…)
+tandem 4.12.0 installed: /home/me/.local/lib/tandem/tandem
+the previous compiler is at /home/me/.local/lib/tandem/tandem.old
+```
+
+`--check` prints both versions and exits 1 when they differ, 0 when the install
+is current or newer than the latest release, and 2 when the latest release
+cannot be asked for — offline, or a host that does not answer — with one sentence
+saying so and no stack trace. `--version <v>` installs a named release,
+`--dry-run` prints the plan and writes nothing, and `--force` reinstalls a
+version that is already current.
+
+The archive is hashed against the `SHA256SUMS` of that same release before
+anything is written, and a mismatch refuses the update and leaves the installed
+compiler alone:
+
+```
+tandem update: refusing to install tandem-4.12.0-linux-x86_64.tar.gz: it hashes to 41ab… and SHA256SUMS says 9c1e… (nothing was changed)
+```
+
+The swap itself is two renames — runtime sources first, the compiler second — so
+the compiler is never missing from the tree, and the previous binary stays at
+`<binary>.old`. A journal in the install directory means an update interrupted
+between the two renames is repaired by the next `tandem update` rather than left
+as a half-install.
+
+A compiler that a package manager owns is refused, with the command that owns it
+named: `brew upgrade tandem` for Homebrew, `sudo apt install --only-upgrade
+tandem` for a dpkg package, `sudo pacman -Syu tandem` (or `yay -Syu tandem` for
+the AUR package) for pacman, and a note to download the new file for an
+AppImage.
+
+`TANDEM_UPDATE_SITE` points the command at a mirror laid out like GitHub's
+release page (`<site>/releases/download/v<v>/…`, `<site>/releases/latest`); a
+`file://` site is read with no http client at all, which is how the tests run
+the whole download, hash and swap path with no network.
+
 ## `tandem run` — the program's own arguments
 
 `argv` is the arguments the program was called with, so `tandem run` carries

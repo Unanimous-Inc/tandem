@@ -51,6 +51,11 @@ writes `lib/tandem/tandem` beside `lib/tandem/runtime`, and leaves a launcher in
 `bin/tandem`. `./install.sh --version 4.12.1` pins a release and `--prefix`
 picks the directory; `--dry-run` prints what would happen and writes nothing.
 
+An install from a release updates itself: `tandem update` fetches the latest
+release, checks it against its `SHA256SUMS` and swaps it in, keeping the
+previous compiler at `lib/tandem/tandem.old`; `tandem update --check` reports
+both versions for a script. Homebrew installs update with `brew upgrade tandem`.
+
 ## Requirements
 
 - A C compiler and `make` to build the compiler (`cc`, `gcc` or `clang`).
@@ -72,7 +77,7 @@ that `https://` and `wss://` load.
 
 ```sh
 make            # builds bin/tandem
-make -j         # the same, with the ten translation units built in parallel
+make -j         # the same, with the eleven translation units built in parallel
 ```
 
 ## Use it
