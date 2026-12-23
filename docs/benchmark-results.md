@@ -67,8 +67,10 @@ rather than an emitter change.
   block. Both have been priced and declined twice (a map-set arena at -47
   instructions a key, a small-string-in-value at -113.9); the row's remaining gap
   is about 660 instructions a key.
-- **`string-parts` -- 12.94x.** The row pushes 200,000 pieces, joins them, then
-  hashes the result character by character. To reach 1.00x the language would
+- **`string-parts` -- 12.94x in instructions, 3.29x wall.** The row pushes 200,000 pieces,
+  joins them, then hashes the result character by character. Measured against the C twin that has
+  the row's own shape (`string-parts-push.c`, 8.99 ms), Tandem is 0.11x; the 3.29x is
+  against the twin that never builds an array at all. To reach 1.00x the language would
   need a mutable text buffer a program can append into (so a builder allocates
   once, not per piece), and a character read that is a plain bounds-checked load
   -- today a byte index into a string still pays the guard that keeps a code-point
@@ -183,6 +185,17 @@ round count: the same pair measured N times so that a short string is still a
 measurable amount of work. All three languages get the same N in a given row.
 
 `tandem/Python` below 1.0 means Tandem is faster.
+
+**`string-parts` is a ratio against a program, not a shape.** The 3.29x row above is Tandem
+against `benchmarks/string-parts.c`, which never builds an array: one `malloc` of the result
+and a 4-byte `memcpy` per piece. The suite also carries `benchmarks/string-parts-push.c`, the
+same program written the way the Tandem twin is written -- a piece per allocation in a growing
+pointer vector, sized once and copied in at the end -- and in the same run it measured **8.99 ms**
+(`string-parts,default,c-push` in that CSV). Tandem at 1.000 ms is **0.11x** of that C twin: 9x
+faster than the C program with its own shape. Read it as a ceiling rather than a win, because the C
+twin allocates a copy of every piece where Tandem pushes a constant literal. Both numbers are true
+and they are about different programs, which is why the row is on the exceptions list: what the
+3.29x costs is a language whose strings cannot be appended to in place.
 
 ## The same rows in instructions, at `141aecc`
 
