@@ -1,0 +1,51 @@
+//! exit: 0
+// A session cookie is a statement the server signed: the next request loads the
+// same session back, and a changed byte is refused rather than trusted.
+import * as web from "../../std/net/http.tdm";
+import * as session from "../../std/web/session.tdm";
+
+const key = crypto.randomHex(32);
+const store = new session.MemoryStore();
+const sessions = new session.Sessions({ mode: "server", cookie: { secure: false } }, key, store);
+
+const first = new web.Response(200);
+const s1 = session.open(sessions, new web.Request());
+s1.set("user", "42");
+session.commit(sessions, s1, first);
+const header = first.get("set-cookie");
+assert(header !== null);
+assert(header.indexOf("HttpOnly") > 0);
+assert(header.indexOf("SameSite=Lax") > 0);
+assert(header.indexOf("Path=/") > 0);
+
+const pair = header.split(";")[0];
+const req = new web.Request();
+req.headers.set("cookie", pair);
+const s2 = session.open(sessions, req);
+assert(s2.id === s1.id);
+assert(s2.get("user") === "42");
+
+// A changed tag is not this server's statement: a fresh session is issued.
+const tampered = pair.slice(0, pair.length - 3) + "AAA";
+const req2 = new web.Request();
+req2.headers.set("cookie", tampered);
+const s3 = session.open(sessions, req2);
+assert(s3.id !== s1.id);
+assert(s3.get("user") === null);
+assert(sessions.refused >= 1);
+
+// A cookie from another key is refused too.
+const other = new session.Sessions({ mode: "server", cookie: { secure: false } }, crypto.randomHex(32), store);
+const req3 = new web.Request();
+req3.headers.set("cookie", pair);
+const s4 = session.open(other, req3);
+assert(s4.id !== s1.id);
+
+// Destroying the session kills it on the server and expires the cookie.
+const gone = new web.Response(200);
+session.destroy(sessions, s2, gone);
+assert(store.load(s1.id) === null);
+assert(gone.get("set-cookie").indexOf("Max-Age=0") > 0);
+const req4 = new web.Request();
+req4.headers.set("cookie", pair);
+assert(session.open(sessions, req4).id !== s1.id);
