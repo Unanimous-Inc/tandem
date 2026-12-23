@@ -1,4 +1,4 @@
-fn* counter(limit: number) {
+fn* counter(limit: f64) {
     let i = 0;
     while (i < limit) { yield i; i++; }
 }

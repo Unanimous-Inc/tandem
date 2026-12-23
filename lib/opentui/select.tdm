@@ -7,12 +7,12 @@ import * as ui from "./renderer.tdm";
 
 export class SelectRenderable extends ui.Renderable {
   items: string[] = [];
-  selected: number = 0;
-  offset: number = 0;
-  itemFg: number = -1;
-  itemBg: number = -1;
-  selectedFg: number = 0;
-  selectedBg: number = 4;
+  selected: f64 = 0;
+  offset: f64 = 0;
+  itemFg: f64 = -1;
+  itemBg: f64 = -1;
+  selectedFg: f64 = 0;
+  selectedBg: f64 = 4;
   onSelect: fn | null = null;
 
   constructor(options: ui.Options = {}) {
@@ -25,7 +25,7 @@ export class SelectRenderable extends ui.Renderable {
     this.selectedBg = options.selectedBg === undefined ? 4 : options.selectedBg;
     this.clampSelected();
     const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    this.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       let widest = 0;
       for (const item of self.items) {
         if (item.length > widest) widest = item.length;
@@ -34,7 +34,7 @@ export class SelectRenderable extends ui.Renderable {
     };
   }
 
-  setItems(items: string[], selected: number = 0): void {
+  setItems(items: string[], selected: f64 = 0): void {
     this.items = items;
     this.selected = selected;
     this.offset = 0;
@@ -47,7 +47,7 @@ export class SelectRenderable extends ui.Renderable {
   }
 
   // Move the selection by `by` rows and keep it inside the list.
-  move(by: number): void {
+  move(by: f64): void {
     this.selected = this.selected + by;
     this.clampSelected();
   }
@@ -112,7 +112,7 @@ export class SelectRenderable extends ui.Renderable {
 
   // The first item that is on screen: enough rows to hold the selection, never
   // past the end of the list.
-  window(height: number): number {
+  window(height: f64): f64 {
     if (height <= 0) return 0;
     let offset = this.offset;
     if (this.selected - offset > height - 1) offset = this.selected - (height - 1);

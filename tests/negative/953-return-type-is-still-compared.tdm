@@ -6,5 +6,5 @@
 // number-returning function where a string is required would make the rule
 // "anything goes", and the library that needed the void case would lose the
 // check that keeps its own callbacks honest.
-const show: (n: number) => string = (n: number): number => n;
+const show: (n: f64) => string = (n: f64): f64 => n;
 println(show(1));

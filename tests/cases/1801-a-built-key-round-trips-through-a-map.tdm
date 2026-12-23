@@ -8,11 +8,11 @@
 // from scratch, so a key that only matched itself, or that carried a byte of
 // another key, would fail.
 
-const key = (n: number): string => "k" + n;
-const bare = (n: number): string => "" + n;
-const longKey = (n: number): string => "a-long-prefix-" + n;
+const key = (n: f64): string => "k" + n;
+const bare = (n: f64): string => "" + n;
+const longKey = (n: f64): string => "a-long-prefix-" + n;
 
-const m = new Map<string, number>();
+const m = new Map<string, f64>();
 const N = 20000;
 for (let i = 0; i < N; i++) {
   m.set(key(i), i);

@@ -19,7 +19,7 @@ import * as ui from "./renderer.tdm";
 
 // A constructor cannot name an import's member (`ui.createRenderer` there is
 // "undefined variable"), so the one place the screen is built goes through this.
-fn makeScreen(width: number, height: number): ui.Renderer {
+fn makeScreen(width: f64, height: f64): ui.Renderer {
   return ui.createRenderer(width, height);
 }
 
@@ -35,12 +35,12 @@ fn collectStops(node: ui.Renderable, out: ui.Renderable[]): void {
 export class App {
   screen: ui.Renderer;
   stops: ui.Renderable[] = [];
-  focusedIndex: number = -1;
+  focusedIndex: f64 = -1;
   running: boolean = true;
   onKey: fn | null = null;
   onMouse: fn | null = null;
 
-  constructor(width: number, height: number) {
+  constructor(width: f64, height: f64) {
     this.screen = makeScreen(width, height);
   }
 
@@ -78,12 +78,12 @@ export class App {
     if (this.focusedIndex > found.length - 1) this.focusedIndex = found.length - 1;
   }
 
-  focus(index: number): void {
+  focus(index: f64): void {
     this.refresh();
     this.setFocus(index);
   }
 
-  setFocus(index: number): void {
+  setFocus(index: f64): void {
     if (this.stops.length === 0) {
       this.focusedIndex = -1;
       return;
@@ -174,7 +174,7 @@ export class App {
     return this.screen.render();
   }
 
-  resize(width: number, height: number): void {
+  resize(width: f64, height: f64): void {
     this.screen.resize(width, height);
   }
 
@@ -203,6 +203,6 @@ export class App {
   }
 }
 
-export fn createApp(width: number, height: number): App {
+export fn createApp(width: f64, height: f64): App {
   return new App(width, height);
 }

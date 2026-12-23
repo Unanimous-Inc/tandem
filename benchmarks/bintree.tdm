@@ -7,24 +7,24 @@
 // benchmark is for.
 
 class TreeNode {
-  item: number;
+  item: f64;
   left: TreeNode | null;
   right: TreeNode | null;
-  constructor(item: number, left: TreeNode | null, right: TreeNode | null) {
+  constructor(item: f64, left: TreeNode | null, right: TreeNode | null) {
     this.item = item;
     this.left = left;
     this.right = right;
   }
 }
 
-fn bottomUp(depth: number, item: number): TreeNode {
+fn bottomUp(depth: f64, item: f64): TreeNode {
   if (depth === 0) {
     return new TreeNode(item, null, null);
   }
   return new TreeNode(item, bottomUp(depth - 1, 2 * item - 1), bottomUp(depth - 1, 2 * item));
 }
 
-fn check(t: TreeNode | null): number {
+fn check(t: TreeNode | null): f64 {
   if (t === null) {
     return 0;
   }

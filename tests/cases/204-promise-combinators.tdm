@@ -1,11 +1,11 @@
 // Promise.allSettled, Promise.race and Promise.any combine concurrent work.
 
-async fn ok(ms: number, v: string): string {
+async fn ok(ms: f64, v: string): string {
     await delay(ms);
     return v;
 }
 
-async fn bad(ms: number, v: string): string {
+async fn bad(ms: f64, v: string): string {
     await delay(ms);
     throw v;
 }
@@ -65,7 +65,7 @@ assert(earlyOut[0].status === "rejected" && earlyOut[0].reason === "early");
 
 // ---- concurrent REST-style calls ----
 // Each request runs as its own coroutine; the combinators join them.
-async fn getUser(id: number): string {
+async fn getUser(id: f64): string {
     await delay(2);
     if (id === 2) throw "user 2: 404";
     return "user-" + id;

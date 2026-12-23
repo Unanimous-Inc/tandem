@@ -2,8 +2,8 @@
 // A `?.` access is typed `T | undefined`, so its result cannot be bound to a
 // `T` without handling the nullish case first.
 
-class Box { n: number = 3; }
+class Box { n: f64 = 3; }
 
 const box: Box | null = null;
-const n: number = box?.n;
+const n: f64 = box?.n;
 println(String(n));

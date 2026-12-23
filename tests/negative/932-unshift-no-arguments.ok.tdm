@@ -1,4 +1,4 @@
 //! stdout: ^0$
-const a: number[] = [1];
+const a: f64[] = [1];
 a.unshift(0);
 println(a[0]);

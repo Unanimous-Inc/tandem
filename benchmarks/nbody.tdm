@@ -16,14 +16,14 @@ const SOLAR_MASS = 4 * PI * PI;
 const DAYS_PER_YEAR = 365.24;
 
 class Body {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  mass: number;
-  constructor(x: number, y: number, z: number, vx: number, vy: number, vz: number, mass: number) {
+  x: f64;
+  y: f64;
+  z: f64;
+  vx: f64;
+  vy: f64;
+  vz: f64;
+  mass: f64;
+  constructor(x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, mass: f64) {
     this.x = x;
     this.y = y;
     this.z = z;
@@ -97,7 +97,7 @@ fn solarSystem(): Body[] {
   return bodies;
 }
 
-fn advance(bodies: Body[], dt: number): void {
+fn advance(bodies: Body[], dt: f64): void {
   const n = bodies.length;
   for (let i = 0; i < n; i++) {
     const b = bodies[i];
@@ -124,7 +124,7 @@ fn advance(bodies: Body[], dt: number): void {
   }
 }
 
-fn energy(bodies: Body[]): number {
+fn energy(bodies: Body[]): f64 {
   const n = bodies.length;
   let e = 0.0;
   for (let i = 0; i < n; i++) {

@@ -13,7 +13,7 @@
 //
 // Below 2^53 nothing changes: those integers are exact and print as themselves.
 
-const cases: [number, string][] = [
+const cases: [f64, string][] = [
   [12345678901234567890, "12345678901234567000"],
   [-12345678901234567890, "-12345678901234567000"],
   [9007199254740993, "9007199254740992"],

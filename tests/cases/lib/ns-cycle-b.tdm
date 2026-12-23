@@ -1,2 +1,2 @@
 export * as a from "./ns-cycle-a.tdm";
-export const B: number = 2;
+export const B: f64 = 2;

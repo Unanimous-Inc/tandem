@@ -6,12 +6,12 @@
 // refusal from passing by refusing everything.
 
 class Base {
-  upto: number;
-  constructor(n: number) {
+  upto: f64;
+  constructor(n: f64) {
     this.upto = n;
   }
   iterate(): any {
-    const out: number[] = [];
+    const out: f64[] = [];
     for (let i = this.upto; i > 0; i--) out.push(i);
     return out;
   }

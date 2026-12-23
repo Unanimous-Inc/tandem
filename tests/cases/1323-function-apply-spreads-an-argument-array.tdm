@@ -4,7 +4,7 @@
 // As with `.call`, the first argument is the receiver the reference installs,
 // and no body here can read one: there is no `this` outside a method. A method
 // taken as a value keeps the receiver it was taken from.
-const add = (x: number, y: number): number => x + y;
+const add = (x: f64, y: f64): f64 => x + y;
 assert(add.apply(null, [2, 3]) === 5, "apply spreads the array it is given");
 assert(add.apply({ looks: "like a receiver" }, [2, 3]) === 5);
 
@@ -17,7 +17,7 @@ assert(Math.max.apply(null, numbers) === 9, "Math.max through apply");
 
 // No array, or a nullish one, is a call with no arguments rather than a
 // failure: that is the reference's shape for `f.apply(x)` and `f.apply(x, null)`.
-const count = (...xs: number[]): number => xs.length;
+const count = (...xs: f64[]): f64 => xs.length;
 assert(count.apply(null) === 0);
 assert(count.apply(null, null) === 0);
 
@@ -26,8 +26,8 @@ assert(count.apply(null, [1, 2, 3, 4, 5, 6, 7, 8]) === 8);
 
 // A method used as a value keeps its receiver across apply as well.
 class Counter {
-  n: number = 0;
-  bump(): number {
+  n: f64 = 0;
+  bump(): f64 {
     this.n = this.n + 1;
     return this.n;
   }

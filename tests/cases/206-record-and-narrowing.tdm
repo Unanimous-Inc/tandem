@@ -10,22 +10,22 @@ assert(headers.missing === undefined);
 assert(("content-type" in headers) === true);
 assert(("nope" in headers) === false);
 
-const counts: Record<string, number> = { a: 1, b: 2 };
+const counts: Record<string, f64> = { a: 1, b: 2 };
 assert(counts["a"] === 1);
 assert(counts.b === 2);
 counts.c = 3;
 assert(counts.c === 3);
 assert(counts.zzz === undefined);
 
-const byId: Record<number, string> = {};
+const byId: Record<f64, string> = {};
 byId[10] = "ten";
 assert(byId[10] === "ten");
 
-const nested: Record<string, Record<string, number>> = { row: { col: 7 } };
+const nested: Record<string, Record<string, f64>> = { row: { col: 7 } };
 assert(nested["row"]["col"] === 7);
 assert(nested.row.col === 7);
 
-fn total(m: Record<string, number>): number {
+fn total(m: Record<string, f64>): f64 {
   let sum = 0;
   for (const k of ["a", "b"]) { sum += m[k]; }
   return sum;
@@ -34,8 +34,8 @@ assert(total({ a: 2, b: 3 }) === 5);
 
 // ---- narrowing ----
 class Point {
-  x: number = 0;
-  constructor(x: number) { this.x = x; }
+  x: f64 = 0;
+  constructor(x: f64) { this.x = x; }
 }
 
 fn describe(x: unknown): string {
@@ -57,7 +57,7 @@ assert(describe(undefined) === "undefined");
 assert(describe({ a: 1 }) === "object");
 
 // Early returns narrow the rest of the block.
-fn len(x: string | null): number {
+fn len(x: string | null): f64 {
   if (x === null) return 0;
   return x.length;
 }
@@ -65,7 +65,7 @@ assert(len(null) === 0);
 assert(len("abcd") === 4);
 
 // Excluding the other union members leaves one type.
-fn show(x: string | number | null): string {
+fn show(x: string | f64 | null): string {
   if (kind x === "string") return x;
   if (x === null) return "null";
   return x.toFixed(1);
@@ -80,7 +80,7 @@ fn firstChar(x: string | null): string {
 }
 assert(firstChar("abc") === "a");
 
-fn reassign(x: unknown): number {
+fn reassign(x: unknown): f64 {
   if (kind x === "string") {
     x = 5;
     return x + 1;

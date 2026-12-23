@@ -1,17 +1,17 @@
-export const ORIGIN_X: number = 0;
+export const ORIGIN_X: f64 = 0;
 
-export fn double(n: number): number { return n * 2; }
+export fn double(n: f64): f64 { return n * 2; }
 
 export class Vec {
-  x: number = 0;
-  y: number = 0;
-  constructor(x: number, y: number) { this.x = x; this.y = y; }
+  x: f64 = 0;
+  y: f64 = 0;
+  constructor(x: f64, y: f64) { this.x = x; this.y = y; }
   add(o: Vec): Vec { return new Vec(this.x + o.x, this.y + o.y); }
   toString(): string { return "<" + this.x + "," + this.y + ">"; }
 }
 
 export let made = 0;
-export fn make(x: number, y: number): Vec {
+export fn make(x: f64, y: f64): Vec {
   made++;
   return new Vec(x, y);
 }

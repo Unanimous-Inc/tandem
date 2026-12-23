@@ -16,8 +16,8 @@ assert(xs[0] === 1);
 assert(part[0] === 9);
 
 class Box {
-  n: number;
-  constructor(n: number) {
+  n: f64;
+  constructor(n: f64) {
     this.n = n;
   }
 }

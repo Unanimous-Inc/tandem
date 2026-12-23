@@ -8,9 +8,9 @@
 // property that matters: a sort that returns the right values in the wrong
 // order still passes a test that only checks the values are sorted.
 
-class Row { k: number = 0; id: string = ""; }
+class Row { k: f64 = 0; id: string = ""; }
 
-fn row(k: number, id: string): Row {
+fn row(k: f64, id: string): Row {
   const r = new Row();
   r.k = k;
   r.id = id;
@@ -22,26 +22,26 @@ const rows: Row[] = [
   row(2, "a"), row(1, "b"), row(2, "c"), row(1, "d"),
   row(3, "e"), row(1, "f"), row(2, "g"), row(3, "h"),
 ];
-rows.sort((x: Row, y: Row): number => x.k - y.k);
+rows.sort((x: Row, y: Row): f64 => x.k - y.k);
 
 let order = "";
 for (const r of rows) order += r.id;
 assert(order === "bdfacgeh", "sorting by key reversed the ties: " + order);
 
-let keys: number[] = [];
+let keys: f64[] = [];
 for (const r of rows) keys.push(r.k);
-const sorted: number[] = [1, 1, 1, 2, 2, 2, 3, 3];
+const sorted: f64[] = [1, 1, 1, 2, 2, 2, 3, 3];
 for (let i = 0; i < sorted.length; i++) assert(keys[i] === sorted[i], "not sorted by key");
 
 // Already-sorted input keeps its own order, which only a stable sort does.
 const same: Row[] = [row(1, "x"), row(1, "y"), row(1, "z")];
-same.sort((x: Row, y: Row): number => x.k - y.k);
+same.sort((x: Row, y: Row): f64 => x.k - y.k);
 assert(same[0].id === "x" && same[1].id === "y" && same[2].id === "z", "equal keys were reordered");
 
 // A comparator that always ties must leave the array untouched: that is the
 // strongest form of the same property and it fails on any unstable sort.
 const all: Row[] = [row(0, "1"), row(0, "2"), row(0, "3"), row(0, "4"), row(0, "5")];
-all.sort((x: Row, y: Row): number => 0);
+all.sort((x: Row, y: Row): f64 => 0);
 let tied = "";
 for (const r of all) tied += r.id;
 assert(tied === "12345", "a comparator that always ties reordered the array: " + tied);

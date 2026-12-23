@@ -41,17 +41,17 @@ assert(long["k0"].n === 0, "a neighbour of the replaced value was collected");
 // Shape, measured rather than believed: the blocks one three-member object
 // costs, isolated by building ten and then twenty and taking the difference, so
 // whatever the loop's own lowering costs cancels out.
-const b1 = (memory.stats() as any).allocs as number;
+const b1 = (memory.stats() as any).allocs as i64;
 for (let i = 0; i < 10; i++) {
   const o: any = { a: i, b: i + 1, c: i + 2 };
   if (o.c !== i + 2) assert(false, "the object under measurement is wrong");
 }
-const a1 = (memory.stats() as any).allocs as number;
-const b2 = (memory.stats() as any).allocs as number;
+const a1 = (memory.stats() as any).allocs as i64;
+const b2 = (memory.stats() as any).allocs as i64;
 for (let i = 0; i < 20; i++) {
   const o: any = { a: i, b: i + 1, c: i + 2 };
 }
-const a2 = (memory.stats() as any).allocs as number;
+const a2 = (memory.stats() as any).allocs as i64;
 const perObject = ((a2 - b2) - (a1 - b1)) / 10;
 assert(perObject === 4, "a three-member object cost " + perObject + " blocks, not four");
 

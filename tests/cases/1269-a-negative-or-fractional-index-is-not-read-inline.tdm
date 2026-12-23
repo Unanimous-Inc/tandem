@@ -3,14 +3,14 @@
 // character at all. Neither is inside any string, so the guard proves nothing and
 // the comparison goes to the runtime, which answers the reference: a missing
 // character equals only another missing one, and a fraction is missing.
-fn negative(a: string, b: string): number {
+fn negative(a: string, b: string): f64 {
     let hits = 0;
     for (let j = 0; j <= 2; j++) {
         if (a[j - 1] === b[0]) hits++;
     }
     return hits;
 }
-fn fractional(a: string): number {
+fn fractional(a: string): f64 {
     let hits = 0;
     for (let j = 0; j < 3; j++) {
         if (a[j + 0.5] === undefined) hits++;

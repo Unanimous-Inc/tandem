@@ -39,7 +39,7 @@ setTimeout((): void => {
 }, 1);
 
 // ---- and every extra reaches the callback as its own argument, by value ----
-setTimeout((a: number, b: number, c: number, d: number, e: number, f: number): void => {
+setTimeout((a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): void => {
   got.push("sum:" + (a + b + c + d + e + f));
 }, 1, 1, 2, 3, 4, 5, 6);
 

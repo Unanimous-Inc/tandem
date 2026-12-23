@@ -53,7 +53,7 @@ assert(wide === 18, "wide " + String(wide));
 // The same rule with the subscript at the *outer* level, where a bad header has
 // nowhere to hide: a nested loop's own hoist would shadow it, but here the read
 // is the loop's own body.
-fn outer_use(a: string, b: string): number {
+fn outer_use(a: string, b: string): f64 {
   let n = 0;
   for (let r = 0; r < 2; r++) {
     const s = r === 0 ? a : b;

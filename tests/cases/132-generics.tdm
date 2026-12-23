@@ -1,12 +1,12 @@
 //! exit: 0
 // ---- generic functions ---------------------------------------------------
 fn id<T>(x: T): T { return x; }
-const n: number = id(1);
+const n: f64 = id(1);
 const s: string = id("a");
 assert(n === 1 && s === "a");
 
 fn first<T>(xs: T[]): T { return xs[0]; }
-const f: number = first([10, 20, 30]);
+const f: f64 = first([10, 20, 30]);
 assert(f === 10);
 
 // A parameter may appear more than once; the solutions are joined.
@@ -27,8 +27,8 @@ class Box<T> {
   map<U>(f: (v: T) => U): Box<U> { return new Box<U>(f(this.value)); }
 }
 
-const b: Box<number> = new Box<number>(5);
-const got: number = b.get();
+const b: Box<f64> = new Box<f64>(5);
+const got: f64 = b.get();
 assert(got + 1 === 6);
 b.set(9);
 assert(b.get() === 9);
@@ -38,7 +38,7 @@ const inferred = new Box("hi");
 const istr: string = inferred.get();
 assert(istr === "hi");
 
-const mapped: Box<string> = b.map((v: number): string => "n=" + v);
+const mapped: Box<string> = b.map((v: f64): string => "n=" + v);
 assert(mapped.get() === "n=9");
 
 // ---- generic interfaces --------------------------------------------------
@@ -49,12 +49,12 @@ interface Pair<A, B> {
 // A class may implement it (nominal), and an object literal satisfies it
 // structurally.
 class NumStr implements Pair {
-  first: number = 1;
+  first: f64 = 1;
   second: string = "two";
 }
-const p: Pair<number, string> = new NumStr();
+const p: Pair<f64, string> = new NumStr();
 assert(p.first === 1 && p.second === "two");
-const q: Pair<number, string> = { first: 3, second: "four" };
+const q: Pair<f64, string> = { first: 3, second: "four" };
 assert(q.first === 3 && q.second === "four");
 
 // ---- type parameters are erased at run time ------------------------------
@@ -62,7 +62,7 @@ const anything: any = id({ nested: [1, 2] });
 assert(anything.nested[0] === 1);
 
 // ---- explicit type arguments on calls ------------------------------------
-const explicit: number = id<number>(3);
+const explicit: f64 = id<f64>(3);
 assert(explicit === 3);
 
 // ---- generic arrow functions ---------------------------------------------

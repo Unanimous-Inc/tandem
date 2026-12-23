@@ -1,19 +1,19 @@
-fn add(a: number, b: number): number { return a + b; }
+fn add(a: f64, b: f64): f64 { return a + b; }
 assert(add(2, 3) === 5);
 
-const mul = (a: number, b: number): number => a * b;
+const mul = (a: f64, b: f64): f64 => a * b;
 assert(mul(3, 4) === 12);
 
 const square = n => n * n;
 assert(square(5) === 25);
 
-fn withDefault(a: number, b: number = 10): number { return a + b; }
+fn withDefault(a: f64, b: f64 = 10): f64 { return a + b; }
 assert(withDefault(1) === 11 && withDefault(1, 2) === 3);
 
-fn optional(a: number, b?: string): string { return a + (b === undefined ? "-" : b); }
+fn optional(a: f64, b?: string): string { return a + (b === undefined ? "-" : b); }
 assert(optional(1) === "1-" && optional(1, "x") === "1x");
 
-fn rest(...values: number[]): number {
+fn rest(...values: f64[]): f64 {
     let total = 0;
     for (const v of values) { total += v; }
     return total;

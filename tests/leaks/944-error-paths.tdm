@@ -24,16 +24,16 @@ const ITER = 2000 / SCALE;
 const WARM = 200 / SCALE;
 const LIMIT = 32 * 1024;
 
-fn inner(k: number): number {
+fn inner(k: f64): f64 {
   if (k % 2 === 0) throw "boom " + k;
   return k;
 }
 
-fn outer(k: number): number {
+fn outer(k: f64): f64 {
   return inner(k) + inner(k + 1);
 }
 
-fn work(k: number): number {
+fn work(k: f64): f64 {
   try {
     return outer(k);
   } catch (e) {

@@ -3,13 +3,13 @@
 // reads the base slot, derived-class code the derived one, and a dynamic
 // lookup by name finds the most derived.
 class A {
-  x: number = 0;
-  getBaseX(): number { return this.x; }
-  setBaseX(v: number): void { this.x = v; }
+  x: f64 = 0;
+  getBaseX(): f64 { return this.x; }
+  setBaseX(v: f64): void { this.x = v; }
 }
 class B extends A {
-  x: number = 1;
-  getDerivedX(): number { return this.x; }
+  x: f64 = 1;
+  getDerivedX(): f64 { return this.x; }
 }
 
 const b = new B();

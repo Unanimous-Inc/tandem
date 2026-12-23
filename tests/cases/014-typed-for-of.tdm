@@ -2,5 +2,5 @@ const words: string[] = ["ab", "cde"];
 let total = 0;
 for (const w of words) { total += w.length; }
 assert(total === 5);
-for (const n: number of [1, 2]) { total += n; }
+for (const n: f64 of [1, 2]) { total += n; }
 assert(total === 8);

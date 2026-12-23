@@ -9,9 +9,9 @@
 // runtime, and the two answers must agree -- that comparison is what a fold in
 // either direction would break.
 
-const runtimeCount = (s: string): number => s.length;
+const runtimeCount = (s: string): f64 => s.length;
 
-const localAlias = (): number => {
+const localAlias = (): f64 => {
   const local = "héllo, wörld";
   return local.length;
 };

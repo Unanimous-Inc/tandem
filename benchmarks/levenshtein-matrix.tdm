@@ -11,7 +11,7 @@
 const SEED_A = 12345;
 const SEED_B = 777;
 
-fn makeString(n: number, seed: number): string {
+fn makeString(n: f64, seed: f64): string {
   let s = seed;
   let out = "";
   for (let i = 0; i < n; i++) {
@@ -21,12 +21,12 @@ fn makeString(n: number, seed: number): string {
   return out;
 }
 
-fn distance(a: string, b: string): number {
+fn distance(a: string, b: string): f64 {
   const m = a.length;
   const n = b.length;
-  const d: number[][] = [];
+  const d: f64[][] = [];
   for (let i = 0; i <= m; i++) {
-    const row: number[] = [];
+    const row: f64[] = [];
     for (let j = 0; j <= n; j++) {
       row.push(0);
     }
@@ -41,7 +41,7 @@ fn distance(a: string, b: string): number {
   for (let i = 1; i <= m; i++) {
     const prev = d[i - 1];
     const cur = d[i];
-    let best: number;
+    let best: f64;
     for (let j = 1; j <= n; j++) {
       best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
       if (prev[j] + 1 < best) {

@@ -4,19 +4,19 @@ interface Named {
 }
 
 interface Sized {
-  size(): number;
+  size(): f64;
 }
 
 class Person implements Named, Sized {
   name: string;
   constructor(name: string) { this.name = name; }
   greet(): string { return "hi, " + this.name; }
-  size(): number { return this.name.length; }
+  size(): f64 { return this.name.length; }
 }
 
 class Team implements Named {
   name: string = "team";
-  members: number = 0;
+  members: f64 = 0;
   greet(): string { return this.name + " of " + this.members; }
 }
 

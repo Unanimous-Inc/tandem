@@ -12,7 +12,7 @@
 // whatever the printer emits has to parse back to the same double, which is the
 // property that makes a shorter form legitimate rather than merely different.
 
-const values: number[] = [
+const values: f64[] = [
   1e-5,
   1e-6,
   1e-7,
@@ -87,7 +87,7 @@ assert("sub=" + subnormal === "sub=5e-324", "concat runtime subnormal -> sub=" +
 // The property that actually matters: the printed form parses back to the same
 // double, including the shortest subnormal and values on both sides of the
 // exponent switch.
-const roundtrip: number[] = [
+const roundtrip: f64[] = [
   1e-7,
   1e-21,
   1.5e-9,

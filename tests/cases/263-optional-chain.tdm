@@ -7,7 +7,7 @@
 //! stdout: ^undefined undefined undefined undefined 11 none no fn undefined none 11 0$
 
 class Box {
-  n: number = 3;
+  n: f64 = 3;
   get label(): string {
     assert(false, "a getter after a `?.` link was evaluated");
     return "unreachable";
@@ -16,7 +16,7 @@ class Box {
     assert(false, "a getter after a `?.` link was evaluated");
     return this;
   }
-  m(): number { return this.n + 8; }
+  m(): f64 { return this.n + 8; }
 }
 
 const held: Box = new Box();
@@ -24,7 +24,7 @@ const none: Box | null = null;
 const missing: Box | undefined = undefined;
 
 let calls = 0;
-fn index(): number { calls = calls + 1; return 0; }
+fn index(): f64 { calls = calls + 1; return 0; }
 const rows: Box[] | undefined = undefined;
 
 const parts: string[] = [

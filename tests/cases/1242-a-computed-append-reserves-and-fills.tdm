@@ -7,10 +7,10 @@
 // arithmetic of that reservation -- a count off by one, a length that is not
 // advanced, a row that starts non-empty -- so the assertions here are the values
 // and the length, at the boundaries where an off-by-one would show.
-const rows: number[][] = [];
-const n: number = 257;
+const rows: f64[][] = [];
+const n: f64 = 257;
 for (let i = 0; i < 5; i++) {
-  const row: number[] = [];
+  const row: f64[] = [];
   for (let j = 0; j < n; j++) row.push(j * 1.5 + i);
   rows.push(row);
 }
@@ -29,7 +29,7 @@ for (let i = 0; i < rows.length; i++) {
 
 // A row that already holds something must be appended to, not overwritten: the
 // reservation is for the trip count, and the length it starts from is not zero.
-const grow: number[] = [100, 200];
+const grow: f64[] = [100, 200];
 for (let j = 0; j < 4; j++) grow.push(j * j);
 if (grow.length !== 6) bad++;
 if (grow[0] !== 100 || grow[1] !== 200) bad++;
@@ -37,18 +37,18 @@ if (grow[2] !== 0 || grow[3] !== 1 || grow[4] !== 4 || grow[5] !== 9) bad++;
 
 // `<=` with a fractional bound counts the way the loop counts, and a loop that
 // never runs appends nothing.
-const incl: number[] = [];
+const incl: f64[] = [];
 for (let j = 0; j <= 2.5; j++) incl.push(j);
 if (incl.length !== 3) bad++;
 if (incl[0] !== 0 || incl[1] !== 1 || incl[2] !== 2) bad++;
 
-const none: number[] = [];
+const none: f64[] = [];
 for (let j = 0; j < 0; j++) none.push(j);
 if (none.length !== 0) bad++;
 
 // A million appends: one reservation, and no capacity test underneath.
-const many: number[] = [];
-const big: number = 1000000;
+const many: f64[] = [];
+const big: f64 = 1000000;
 for (let j = 0; j < big; j++) many.push(j % 7);
 if (many.length !== big) bad++;
 if (many[0] !== 0 || many[7] !== 0 || many[big - 1] !== (big - 1) % 7) bad++;

@@ -10,7 +10,7 @@ const f = outer();
 assert(f() === 2 && f() === 3);
 
 // Three levels, with a parameter captured on the way.
-fn a(k: number): fn {
+fn a(k: f64): fn {
   return () => {
     let total = k;
     return () => total * 2;
@@ -20,7 +20,7 @@ assert(a(21)()() === 42);
 
 // Module-level variables are shared between functions and closures.
 let counter = 0;
-fn bump(): number { counter++; return counter; }
+fn bump(): f64 { counter++; return counter; }
 const bumpClosure = () => bump();
 assert(bumpClosure() === 1 && bump() === 2 && counter === 2);
 

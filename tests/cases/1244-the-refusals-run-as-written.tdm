@@ -21,29 +21,29 @@
 // is exercised by a test with a heap read in it rather than only by arithmetic
 // on the counter.
 
-const huge_n: number = 16777217;
+const huge_n: f64 = 16777217;
 
-fn bound_of(): number {
+fn bound_of(): f64 {
   return 500;
 }
 
-fn triple(i: number): number {
+fn triple(i: f64): f64 {
   return i * 3;
 }
 
-const huge: number[] = [];
+const huge: f64[] = [];
 for (let i = 0; i < huge_n; i++) huge.push(i);
 assert(huge.length === 16777217, "length " + String(huge.length));
 assert(huge[0] === 0, "first " + String(huge[0]));
 assert(huge[16777216] === 16777216, "last " + String(huge[16777216]));
 
-const called_bound: number[] = [];
+const called_bound: f64[] = [];
 for (let i = 0; i < bound_of(); i++) called_bound.push(i + 1);
 assert(called_bound.length === 500, "bounded " + String(called_bound.length));
 assert(called_bound[0] === 1 && called_bound[499] === 500, "bounded values");
 
-const named: number = 1000;
-const called_value: number[] = [];
+const named: f64 = 1000;
+const called_value: f64[] = [];
 for (let i = 0; i < named; i++) called_value.push(triple(i));
 assert(called_value.length === named, "called length " + String(called_value.length));
 let bad = 0;
@@ -51,8 +51,8 @@ for (let i = 0; i < named; i++) {
   if (called_value[i] !== i * 3) bad++;
 }
 
-const src: number[] = [10, 20, 30, 40];
-const from_heap: number[] = [];
+const src: f64[] = [10, 20, 30, 40];
+const from_heap: f64[] = [];
 for (let i = 0; i < named; i++) from_heap.push(src[i % 4] + i);
 for (let i = 0; i < named; i++) {
   if (from_heap[i] !== src[i % 4] + i) bad++;

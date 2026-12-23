@@ -4,6 +4,6 @@
 
 enum Color { Red, Green }
 
-const n: number = 7;
+const n: f64 = 7;
 const c: Color = n;
 println(String(c));

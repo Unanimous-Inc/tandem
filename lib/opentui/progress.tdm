@@ -8,19 +8,19 @@ import * as flex from "./layout.tdm";
 import * as ui from "./renderer.tdm";
 
 export class ProgressRenderable extends ui.Renderable {
-  value: number = 0;
-  max: number = 100;
-  barFg: number = 2;
-  barBg: number = -1;
-  trackFg: number = 8;
-  trackBg: number = -1;
+  value: f64 = 0;
+  max: f64 = 100;
+  barFg: f64 = 2;
+  barBg: f64 = -1;
+  trackFg: f64 = 8;
+  trackBg: f64 = -1;
   full: string = "█";
   empty: string = "░";
 
   constructor(options: ui.Options = {}) {
     super(options);
     const given = options.value;
-    this.value = kind given === "number" ? given as number : 0;
+    this.value = kind given === "number" ? given as i64 : 0;
     this.max = options.max === undefined ? 100 : options.max;
     this.barFg = options.barFg === undefined ? 2 : options.barFg;
     this.barBg = options.barBg === undefined ? this.bg : options.barBg;
@@ -29,18 +29,18 @@ export class ProgressRenderable extends ui.Renderable {
     this.full = options.full === undefined ? "█" : options.full;
     this.empty = options.empty === undefined ? "░" : options.empty;
     const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    this.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       return { width: 10, height: 1 };
     };
   }
 
-  setValue(value: number): void {
+  setValue(value: f64): void {
     this.value = value;
   }
 
   // The fraction of the bar that is filled, clamped and rounded to cells so the
   // last cell is only filled when the value has reached it.
-  filled(width: number): number {
+  filled(width: f64): f64 {
     if (this.max <= 0) return 0;
     let fraction = this.value / this.max;
     if (fraction < 0) fraction = 0;

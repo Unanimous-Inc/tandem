@@ -3,4 +3,4 @@
 //! line: 6
 // A function that declares a result type and falls off the end: the implicit
 // return of undefined is checked like any other return.
-fn f(): number { let a = 1; }
+fn f(): f64 { let a = 1; }

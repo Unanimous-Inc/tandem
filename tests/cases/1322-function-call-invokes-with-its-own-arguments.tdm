@@ -7,7 +7,7 @@
 // method taken as a value already carries the receiver it was taken from, so
 // `.call` there cannot replace it either -- the same rule the reference has for
 // a bound function.
-const add = (x: number, y: number): number => x + y;
+const add = (x: f64, y: f64): f64 => x + y;
 assert(add.call(null, 2, 3) === 5, "call passes the arguments after the receiver");
 
 // The receiver argument names nothing a body can read: the same function called
@@ -23,7 +23,7 @@ assert(Math.max.call(null, 3, 7, 5) === 7, "Math.max through call");
 
 // More arguments than a direct member call's six slots hold all arrive: `.call`
 // forwards the whole list.
-const sum = (...xs: number[]): number => {
+const sum = (...xs: f64[]): f64 => {
   let total = 0;
   for (const x of xs) total = total + x;
   return total;
@@ -34,8 +34,8 @@ assert(sum.call(null, 1, 2, 3, 4, 5, 6, 7) === 28,
 // A method used as a value keeps the receiver it was taken from, so the
 // receiver argument here is not a second binding.
 class Counter {
-  n: number = 0;
-  bump(): number {
+  n: f64 = 0;
+  bump(): f64 {
     this.n = this.n + 1;
     return this.n;
   }

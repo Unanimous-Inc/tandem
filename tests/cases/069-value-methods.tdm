@@ -26,7 +26,7 @@ assert(true.toString() === "true");
 assert(false.toString() === "false");
 
 // Methods on values whose type is only known at run time.
-let u: number | string = "hi";
+let u: f64 | string = "hi";
 assert(u.toUpperCase() === "HI");
 u = 16;
 assert(u.toString(16) === "10");

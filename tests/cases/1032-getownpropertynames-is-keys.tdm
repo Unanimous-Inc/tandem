@@ -27,8 +27,8 @@ assert(Object.getOwnPropertyNames(written).join(",") === "z,m,a");
 
 // Writing over a field keeps its place rather than moving it to the end.
 class Order {
-  z: number;
-  m: number;
+  z: f64;
+  m: f64;
   constructor() {
     this.z = 1;
     this.m = 2;
@@ -40,8 +40,8 @@ assert(Object.getOwnPropertyNames(order).join(",") === "z,m");
 
 // A class instance answers with its fields in declaration order.
 class Point {
-  y: number;
-  x: number;
+  y: f64;
+  x: f64;
   constructor() {
     this.y = 2;
     this.x = 1;
@@ -53,7 +53,7 @@ assert(Object.getOwnPropertyNames(p).join(",") === Object.keys(p).join(","));
 
 // ---- an array answers its indices, without `length` ----
 // node: Object.getOwnPropertyNames([1, 2]) is ["0", "1", "length"].
-const arr: number[] = [1, 2];
+const arr: f64[] = [1, 2];
 assert(Object.getOwnPropertyNames(arr).join(",") === "0,1");
 assert(Object.getOwnPropertyNames(arr).join(",") === Object.keys(arr).join(","));
 assert(Object.getOwnPropertyNames(arr).length === 2);

@@ -4,15 +4,15 @@
 //! stdout: ^0,1$
 
 class ShardProcess {
-  id: number = 0;
+  id: f64 = 0;
   manager: ShardingManager | null = null;
   toString(): string { return "ShardProcess(" + String(this.id) + ")"; }
 }
 
 class ShardingManager {
   shards: ShardProcess[] = [];
-  get ids(): number[] {
-    return this.shards.map((shard: ShardProcess, index: number) => shard.id);
+  get ids(): f64[] {
+    return this.shards.map((shard: ShardProcess, index: f64) => shard.id);
   }
   toString(): string { return "ShardingManager(" + String(this.shards.length) + " shards)"; }
 }
@@ -28,13 +28,13 @@ manager.shards = [first, second];
 println(manager.ids.join(","));
 
 class Item {
-  id: number = 0;
+  id: f64 = 0;
 }
 
 class Box {
   items: Item[] = [];
-  get ids(): number[] {
-    return this.items.map((item: Item, index: number) => item.id);
+  get ids(): f64[] {
+    return this.items.map((item: Item, index: f64) => item.id);
   }
 }
 

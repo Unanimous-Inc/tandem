@@ -1,4 +1,4 @@
 //! expect: 'balance' is private to class 'Account'
-class Account { private balance: number = 0; }
+class Account { private balance: f64 = 0; }
 const a = new Account();
 a.balance;

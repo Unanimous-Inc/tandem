@@ -1,6 +1,6 @@
 // let and const, with optional type annotations.
 
-let count: number = 0;
+let count: f64 = 0;
 const label: string = "items";
 let untyped = "annotations are optional";
 
@@ -8,12 +8,12 @@ count = count + 1;
 println(count, label, untyped);
 
 // A union accepts any of its members.
-let id: number | string = 7;
+let id: f64 | string = 7;
 id = "seven";
 println("id is now", id);
 
 // Typed arrays check their elements on assignment.
-const scores: number[] = [10, 20, 30];
+const scores: f64[] = [10, 20, 30];
 scores[0] = 15;
 println(scores, "length", scores.length);
 

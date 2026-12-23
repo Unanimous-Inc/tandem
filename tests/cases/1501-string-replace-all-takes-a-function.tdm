@@ -16,8 +16,8 @@ assert("aaaa".replaceAll("a", (m: string) => "b") === "bbbb");
 assert("abc".replaceAll("z", (m: string) => "!") === "abc");
 
 // ---- the arguments are the ones replace passes ----
-assert("a-b-c".replaceAll("-", (m: string, at: number) => "(" + at + ")") === "a(1)b(3)c");
-assert("abc".replaceAll("b", (m: string, at: number, s: string) => s) === "aabcc");
+assert("a-b-c".replaceAll("-", (m: string, at: f64) => "(" + at + ")") === "a(1)b(3)c");
+assert("abc".replaceAll("b", (m: string, at: f64, s: string) => s) === "aabcc");
 
 // ---- the answer is stringified ----
 assert("a1b".replaceAll("1", (m: string) => 7) === "a7b");
@@ -25,7 +25,7 @@ assert("xy".replaceAll("y", (m: string) => "[" + m + "]") === "x[y]");
 
 // ---- an empty search matches at every boundary, including the end ----
 assert("ab".replaceAll("", (m: string) => "-") === "-a-b-");
-assert("ab".replaceAll("", (m: string, at: number) => "" + at) === "0a1b2");
+assert("ab".replaceAll("", (m: string, at: f64) => "" + at) === "0a1b2");
 assert("".replaceAll("", (m: string) => "-") === "-");
 
 // ---- matches do not overlap ----

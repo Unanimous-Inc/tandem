@@ -8,11 +8,11 @@
 // refused at the call site, and the point of the case is the door.
 
 interface By {
-  by: number;
+  by: f64;
 }
 
 class Reader {
-  count(p: By): number {
+  count(p: By): f64 {
     return p.by + 1;
   }
 }

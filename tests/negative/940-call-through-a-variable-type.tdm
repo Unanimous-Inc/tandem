@@ -2,5 +2,5 @@
 //! names: argument 1 of 'g' expects number but got string
 //! line: 6
 // The right number of arguments with the wrong type in it, through a value.
-const g = (a: number) => a;
+const g = (a: f64) => a;
 g("x");

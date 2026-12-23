@@ -13,7 +13,7 @@
 // 2 and 36"`. The sentence after the colon is Tandem's own, which is what the
 // assertions below pin.
 
-const refused = (radix: number): string => {
+const refused = (radix: f64): string => {
   try {
     return (5).toString(radix);
   } catch (e) {

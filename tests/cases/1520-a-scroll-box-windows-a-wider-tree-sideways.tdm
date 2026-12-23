@@ -20,7 +20,7 @@ const ESC = "\x1b";
 
 // Ten columns of text in a four-column box, one row tall, so the box has no
 // vertical scrollbar to overwrite the cells this case is reading.
-fn wide(width: number): ui.TextRenderable {
+fn wide(width: f64): ui.TextRenderable {
   return new ui.TextRenderable({ content: "abcdefghij", wrapMode: "none", width: width, height: 1 });
 }
 

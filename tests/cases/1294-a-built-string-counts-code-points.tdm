@@ -12,8 +12,8 @@
 // is folded at compile time, and a case written that way would pass whatever the
 // runtime did, which is how this case first passed against a deliberate lie.
 
-const text = (prefix: string, n: number): string => prefix + n;
-const numberFirst = (n: number, suffix: string): string => n + suffix;
+const text = (prefix: string, n: f64): string => prefix + n;
+const numberFirst = (n: f64, suffix: string): string => n + suffix;
 
 // ---- a non-ASCII prefix in front of a number ----
 assert(text("é", 12).length === 3); // 4 bytes

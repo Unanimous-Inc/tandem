@@ -5,7 +5,7 @@
 // does this. The argument is passed in ways the compiler cannot fold, because a
 // literal is the case an optimiser is most likely to answer for itself.
 
-fn root_of(x: number): number {
+fn root_of(x: f64): f64 {
   return Math.cbrt(x);
 }
 

@@ -2,7 +2,7 @@
 // An alias is expanded where it is used, so one that names itself never
 // bottoms out. It is rejected when it is declared.
 
-type Loop = Loop | number;
+type Loop = Loop | f64;
 
 const x: Loop = 1;
 println(String(x));

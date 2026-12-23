@@ -1,3 +1,3 @@
 //! stdout: ^5$
-fn apply(cb: (n: number) => number) { return cb(5); }
-println(apply((n: number) => n));
+fn apply(cb: (n: f64) => f64) { return cb(5); }
+println(apply((n: f64) => n));

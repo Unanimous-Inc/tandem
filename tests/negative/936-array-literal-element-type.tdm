@@ -3,5 +3,5 @@
 //! line: 6
 // The literal's own type is the union of its elements, so the annotation
 // could only be checked at run time; every element is in front of us here.
-const a: number[] = [1, "x"];
+const a: f64[] = [1, "x"];
 println(a.length);

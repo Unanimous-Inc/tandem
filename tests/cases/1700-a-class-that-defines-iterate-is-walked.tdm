@@ -8,12 +8,12 @@
 // as everywhere else in this language.
 
 class Countdown {
-  from: number;
-  constructor(n: number) {
+  from: f64;
+  constructor(n: f64) {
     this.from = n;
   }
   iterate(): any {
-    const out: number[] = [];
+    const out: f64[] = [];
     for (let i = this.from; i > 0; i--) out.push(i);
     return out;
   }

@@ -28,8 +28,8 @@ const cst: any = structuredClone(st);
 assert(cst is Set && cst.has("a"), "a cloned Set still answers has");
 
 class Point {
-  a: number = 1;
-  m(): number { return 7; }
+  a: f64 = 1;
+  m(): f64 { return 7; }
 }
 const p: any = new Point();
 const cp: any = structuredClone(p);
@@ -59,7 +59,7 @@ assert(cdeep.list[1] !== deep.list[1], "a nested object is a new object");
 
 let caught = "";
 try {
-  const f: any = (): number => 1;
+  const f: any = (): f64 => 1;
   structuredClone({ f: f });
 } catch (e) {
   caught = (e as any).name + ": " + (e as any).message;

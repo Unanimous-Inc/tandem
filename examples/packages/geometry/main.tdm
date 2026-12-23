@@ -1,7 +1,7 @@
 // A package that uses another one: the entry imports its dependency by path.
 import { inchesToMm, mmToInches, MM_PER_INCH } from "../units/main.tdm";
 
-fn describe(inches: number): string {
+fn describe(inches: f64): string {
   const mm = inchesToMm(inches);
   return String(inches) + " in = " + String(mm) + " mm";
 }

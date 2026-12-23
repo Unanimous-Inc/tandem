@@ -3,6 +3,6 @@
 //! expect: Type error: 'n' expects number but got string
 
 const record = { a: 1 };
-for (const n: number in record) {
+for (const n: f64 in record) {
   println(n + 1);
 }

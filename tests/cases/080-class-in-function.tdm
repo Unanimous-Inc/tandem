@@ -2,12 +2,12 @@
 // Classes declared inside functions: block-scoped, created when the block
 // runs, free to capture the enclosing scope.
 
-fn makeCounter(start: number): any {
+fn makeCounter(start: f64): any {
   class Counter {
-    count: number;
-    constructor(n: number) { this.count = n; }
-    inc(): number { this.count += 1; return this.count; }
-    get value(): number { return this.count; }
+    count: f64;
+    constructor(n: f64) { this.count = n; }
+    inc(): f64 { this.count += 1; return this.count; }
+    get value(): f64 { return this.count; }
   }
   const c = new Counter(start);
   c.inc();
@@ -19,11 +19,11 @@ assert(c.value === 12);
 
 // a nested class method captures a local of the enclosing function
 class Outer {
-  base: number = 100;
+  base: f64 = 100;
   make(): any {
     const self = this;
     class Inner {
-      get(): number { return self.base; }
+      get(): f64 { return self.base; }
     }
     return new Inner();
   }
@@ -43,10 +43,10 @@ fn makeDog(): any {
 assert(makeDog().name() === "dog from animal");
 
 // static members of a nested class
-fn staticTest(): number {
+fn staticTest(): f64 {
   class WithStatic {
-    static total: number = 0;
-    static add(n: number): void { WithStatic.total += n; }
+    static total: f64 = 0;
+    static add(n: f64): void { WithStatic.total += n; }
   }
   WithStatic.add(5);
   WithStatic.add(2);
@@ -55,11 +55,11 @@ fn staticTest(): number {
 assert(staticTest() === 7);
 
 // a class in a loop: each iteration has its own class object
-fn loopClasses(): number {
+fn loopClasses(): f64 {
   let sum = 0;
   for (let i = 0; i < 3; i++) {
     class Per {
-      v: number;
+      v: f64;
       constructor() { this.v = i; }
     }
     sum += new Per().v;

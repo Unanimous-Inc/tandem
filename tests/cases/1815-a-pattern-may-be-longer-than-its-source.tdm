@@ -29,7 +29,7 @@ assert(f === undefined, "a hole and the slot after it are not undefined: " + Str
 const [h, ...t] = [1];
 assert(h === 1 && t.length === 0, "a rest past the end is not empty: " + String(t.length));
 
-const [p = 1, q = 2] = [] as number[];
+const [p = 1, q = 2] = [] as i64[];
 assert(p === 1 && q === 2, "defaults on an empty source did not fire");
 
 const [m = 7] = [undefined] as (number | undefined)[];

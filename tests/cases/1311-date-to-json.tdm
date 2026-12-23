@@ -10,9 +10,9 @@ assert(JSON.stringify([at]) === '["2020-01-02T03:04:05.678Z"]');
 // A class with no toJSON still writes its fields, which is what an instance
 // serialised to before this and what a caller building a body relies on.
 class Point {
-  x: number;
-  y: number;
-  constructor(x: number, y: number) {
+  x: f64;
+  y: f64;
+  constructor(x: f64, y: f64) {
     this.x = x;
     this.y = y;
   }

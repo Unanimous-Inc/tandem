@@ -30,7 +30,7 @@ assert(JSON.stringify(Array.from("héllo")) === "[\"h\",\"é\",\"l\",\"l\",\"o\"
        "[" + JSON.stringify(Array.from("héllo")) + "]");
 assert(Array.from("").length === 0);
 
-fn* count(n: number): number {
+fn* count(n: f64): f64 {
   let i = 1;
   while (i <= n) {
     yield i;
@@ -41,9 +41,9 @@ fn* count(n: number): number {
 
 assert(Array.from(count(3)).join(",") === "1,2,3",
        "[" + Array.from(count(3)).join(",") + "]");
-assert(Array.from(count(3), (v: number, i: number): number => v * 100 + i).join(",") ===
+assert(Array.from(count(3), (v: f64, i: f64): f64 => v * 100 + i).join(",") ===
            "100,201,302",
-       "[" + Array.from(count(3), (v: number, i: number): number => v * 100 + i).join(",") + "]");
+       "[" + Array.from(count(3), (v: f64, i: f64): f64 => v * 100 + i).join(",") + "]");
 assert(Array.from(count(0)).length === 0);
 
 println("Array.from takes a Map, a string and a generator");

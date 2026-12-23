@@ -16,11 +16,11 @@ const ESC = "\x1b";
 
 // "hello world again" in ten cells wraps to `hello` / `world` / `again`, so the
 // rows are the value's 0-4, 6-10 and 12-16 and the wrap points are 6 and 12.
-fn field(value: string, width: number, height: number): ta.TextareaRenderable {
+fn field(value: string, width: f64, height: f64): ta.TextareaRenderable {
   return new ta.TextareaRenderable({ value: value, width: width, height: height });
 }
 
-fn screenWith(box: ta.TextareaRenderable, width: number, height: number): app.App {
+fn screenWith(box: ta.TextareaRenderable, width: f64, height: f64): app.App {
   const screen = new app.App(width, height);
   screen.mount(box);
   screen.stop(box);

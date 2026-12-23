@@ -41,7 +41,7 @@ fn meta(name: string): any {
 // frame is the whole row rather than the cells that moved. Every frame below
 // ends with a reset, because the last run the presenter sends is plain: a frame
 // that ends inside the reversed caret cell is the only one that does not.
-fn walked(value: string, width: number, from: string, direction: string, count: number): string {
+fn walked(value: string, width: f64, from: string, direction: string, count: f64): string {
   const field = new input.InputRenderable({ value: value, width: width, height: 1 });
   field.focused = true;
   if (from === "start") field.handleKey(press("home", ""));
@@ -56,7 +56,7 @@ fn walked(value: string, width: number, from: string, direction: string, count: 
 }
 
 // The same walk, answering the caret index it left the field at.
-fn walkedTo(value: string, from: string, direction: string, count: number): number {
+fn walkedTo(value: string, from: string, direction: string, count: f64): f64 {
   const field = new input.InputRenderable({ value: value, width: 40, height: 1 });
   if (from === "start") field.handleKey(press("home", ""));
   let i = 0;
@@ -300,7 +300,7 @@ fn walkedTo(value: string, from: string, direction: string, count: number): numb
   // From the value's start: `home` in a text area is the start of its line, so
   // the caret is placed here rather than walked.
   forward.cursor = 0;
-  const stops: number[] = [];
+  const stops: f64[] = [];
   let i = 0;
   while (i < 4) {
     forward.handleKey(ctrl("right"));

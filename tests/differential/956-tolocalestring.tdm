@@ -7,5 +7,5 @@ const holes: unknown[] = [1, null, undefined, 4];
 println(holes.toLocaleString(), holes.join(","));
 const nested: unknown[] = [[1, 2], [3]];
 println(nested.toLocaleString());
-const empty: number[] = [];
+const empty: f64[] = [];
 println("[" + empty.toLocaleString() + "]", "abc".toLocaleString(), "".toLocaleString());

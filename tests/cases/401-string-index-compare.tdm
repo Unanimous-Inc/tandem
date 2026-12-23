@@ -74,7 +74,7 @@ assert(wide.indexOf("l") === 2, "indexOf reports a code point index");
 assert(wide.lastIndexOf("l") === 3, "lastIndexOf reports a code point index");
 
 // --- a store into a known array -------------------------------------------
-const xs: number[] = [10, 20, 30];
+const xs: f64[] = [10, 20, 30];
 xs[1] = 21;
 assert(xs[1] === 21 && xs.length === 3, "a store inside the length");
 
@@ -87,7 +87,7 @@ assert(xs[2] === 31 && xs.length === 3, "a store at the last index");
 // general entry point used to sit on every iteration. The array is filled by
 // push and rewritten by index: a write past the end is a range panic, not an
 // extension (case 253).
-const table: number[] = [];
+const table: f64[] = [];
 for (let i = 0; i < 64; i++) { table.push(i * 2); }
 for (let i = 0; i < table.length; i++) { table[i] = table[i] + 1; }
 let total = 0;
@@ -95,9 +95,9 @@ for (let i = 0; i < table.length; i++) { total += table[i]; }
 assert(table.length === 64 && total === 4096, "sixty-four stores, all of them kept");
 
 // A table with rows, the shape the matrix benchmark fills.
-const rows: number[][] = [];
+const rows: f64[][] = [];
 for (let i = 0; i < 8; i++) {
-  const row: number[] = [];
+  const row: f64[] = [];
   for (let j = 0; j < 8; j++) { row.push(0); }
   for (let j = 0; j < 8; j++) { row[j] = i * 8 + j; }
   rows.push(row);

@@ -9,8 +9,8 @@
 // literal `"k" + 10` is folded at compile time and would never reach the runtime
 // path this case is about.
 
-const key = (n: number): string => "k" + n;
-const numberFirst = (n: number): string => n + "k";
+const key = (n: f64): string => "k" + n;
+const numberFirst = (n: f64): string => n + "k";
 
 // ---- integers, text first and number first ----
 assert(key(0) === "k0");

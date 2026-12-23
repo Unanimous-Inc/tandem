@@ -3,22 +3,22 @@
 // scratch array. Both have to see the same values, and a site that changes
 // class has to take a runtime path at least once.
 
-class Zero { f(): number { return 0; } }
-class One { f(a: number): number { return a; } }
-class Two { f(a: number, b: number): number { return a * 10 + b; } }
-class Three { f(a: number, b: number, c: number): number { return a * 100 + b * 10 + c; } }
+class Zero { f(): f64 { return 0; } }
+class One { f(a: f64): f64 { return a; } }
+class Two { f(a: f64, b: f64): f64 { return a * 10 + b; } }
+class Three { f(a: f64, b: f64, c: f64): f64 { return a * 100 + b * 10 + c; } }
 class Four {
-  f(a: number, b: number, c: number, d: number): number {
+  f(a: f64, b: f64, c: f64, d: f64): f64 {
     return a * 1000 + b * 100 + c * 10 + d;
   }
 }
 class Five {
-  f(a: number, b: number, c: number, d: number, e: number): number {
+  f(a: f64, b: f64, c: f64, d: f64, e: f64): f64 {
     return a + b * 2 + c * 3 + d * 4 + e * 5;
   }
 }
 class Six {
-  f(a: number, b: number, c: number, d: number, e: number, g: number): number {
+  f(a: f64, b: f64, c: f64, d: f64, e: f64, g: f64): f64 {
     return a + b + c + d + e + g;
   }
 }

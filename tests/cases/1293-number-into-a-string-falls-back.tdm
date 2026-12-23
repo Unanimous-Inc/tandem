@@ -9,8 +9,8 @@
 // As in case 1292 every expression goes through a parameter, because a literal
 // concatenation is folded at compile time and would test the folder instead.
 
-const key = (n: number): string => "k" + n;
-const numberFirst = (n: number): string => n + "k";
+const key = (n: f64): string => "k" + n;
+const numberFirst = (n: f64): string => n + "k";
 
 // ---- fractional values keep their point, and a negative keeps its sign ----
 assert(key(1.5) === "k1.5");

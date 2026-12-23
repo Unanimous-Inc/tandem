@@ -1,4 +1,4 @@
 //! expect: Type error: return value of 'f' expects number but got string
 //! names: return value of 'f'
 //! line: 4
-fn f(): number { return "x"; }
+fn f(): f64 { return "x"; }

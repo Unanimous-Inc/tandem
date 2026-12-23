@@ -28,7 +28,7 @@ const copied: any[] = [...src.keys()];
 assert(copied.join(",") === "0,1");
 
 // A key is a number, so an empty array has none of them.
-const empty: number[] = [];
+const empty: f64[] = [];
 assert([...empty.keys()].length === 0);
 
 println("keys answers the indices");

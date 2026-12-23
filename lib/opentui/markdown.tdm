@@ -24,7 +24,7 @@ import * as ui from "./renderer.tdm";
 // ("•", "1.", "│ "); `text` is the raw markdown of the block's line.
 export class Block {
   kind: string = "paragraph";
-  level: number = 0;
+  level: f64 = 0;
   marker: string = "";
   text: string = "";
   // The tag on a fence decides which tokens a code block knows, and nothing
@@ -32,7 +32,7 @@ export class Block {
   language: string = "";
 }
 
-fn blockOf(kind: string, level: number, marker: string, text: string): Block {
+fn blockOf(kind: string, level: f64, marker: string, text: string): Block {
   const block = new Block();
   block.kind = kind;
   block.level = level;
@@ -48,7 +48,7 @@ fn codeBlockOf(text: string, language: string): Block {
 }
 
 // Leading spaces, counting a tab as two.
-fn indentOf(line: string): number {
+fn indentOf(line: string): f64 {
   let width = 0;
   for (let i = 0; i < line.length; i++) {
     const ch = line.charAt(i);
@@ -77,7 +77,7 @@ fn trimmed(line: string): string {
 
 // A fence, a heading, a quote, a list marker or a rule, decided without a
 // regular expression so the scanner reads as the grammar it implements.
-fn headingLevel(line: string): number {
+fn headingLevel(line: string): f64 {
   let level = 0;
   while (level < line.length && line.charAt(level) === "#") level++;
   if (level < 1 || level > 6) return 0;
@@ -113,12 +113,12 @@ fn listMarkerOf(line: string): string {
   return rest.slice(0, digits) + ".";
 }
 
-fn listDepthOf(line: string): number {
+fn listDepthOf(line: string): f64 {
   const indent = indentOf(line);
   return Math.floor(indent / 2);
 }
 
-fn quoteDepth(line: string): number {
+fn quoteDepth(line: string): f64 {
   let depth = 0;
   let at = indentOf(line);
   while (at < line.length && line.charAt(at) === ">") {
@@ -242,7 +242,7 @@ fn withAttr(attrs: string, add: string): string {
   return sorted;
 }
 
-fn chunkOf(text: string, fg: number, bg: number, attrs: string): ui.TextChunk {
+fn chunkOf(text: string, fg: f64, bg: f64, attrs: string): ui.TextChunk {
   return new ui.TextChunk(text, fg, bg, attrs);
 }
 
@@ -252,7 +252,7 @@ fn pushRun(out: ui.TextChunk[], run: string, attrs: string): void {
 }
 
 // The inline span between `from` and the next occurrence of `marker`, or -1.
-fn closingAt(text: string, from: number, marker: string): number {
+fn closingAt(text: string, from: f64, marker: string): f64 {
   return text.indexOf(marker, from);
 }
 
@@ -438,11 +438,11 @@ export fn highlightChunks(text: string, language: string, attrs: string): ui.Tex
 // wrapping is per cell, so the two are joined here rather than in a text node.
 class Glyph {
   ch: string;
-  fg: number = -1;
-  bg: number = -1;
+  fg: f64 = -1;
+  bg: f64 = -1;
   attrs: string = "";
 
-  constructor(ch: string, fg: number, bg: number, attrs: string) {
+  constructor(ch: string, fg: f64, bg: f64, attrs: string) {
     this.ch = ch;
     this.fg = fg;
     this.bg = bg;
@@ -460,7 +460,7 @@ fn glyphsOf(chunks: ui.TextChunk[]): Glyph[] {
   return glyphs;
 }
 
-fn spaces(count: number, attrs: string): Glyph[] {
+fn spaces(count: f64, attrs: string): Glyph[] {
   const glyphs: Glyph[] = [];
   for (let i = 0; i < count; i++) glyphs.push(new Glyph(" ", -1, -1, attrs));
   return glyphs;
@@ -469,7 +469,7 @@ fn spaces(count: number, attrs: string): Glyph[] {
 // Greedy word wrapping: a line takes words while they fit, and breaks at the
 // space before the word that does not. A word longer than the line is cut,
 // because there is nothing else to do with it.
-fn wrapGlyphs(glyphs: Glyph[], width: number): Glyph[][] {
+fn wrapGlyphs(glyphs: Glyph[], width: f64): Glyph[][] {
   const lines: Glyph[][] = [];
   const limit = Math.max(1, width);
   let line: Glyph[] = [];
@@ -531,7 +531,7 @@ fn styledOf(glyphs: Glyph[]): ui.StyledText {
   return styled;
 }
 
-fn pushWrapped(out: ui.StyledText[], chunks: ui.TextChunk[], width: number, first: Glyph[], rest: Glyph[]): void {
+fn pushWrapped(out: ui.StyledText[], chunks: ui.TextChunk[], width: f64, first: Glyph[], rest: Glyph[]): void {
   const room = Math.max(1, width - first.length);
   const lines = wrapGlyphs(glyphsOf(chunks), room);
   for (const line of prefixed(lines, first, rest)) out.push(styledOf(line));
@@ -539,7 +539,7 @@ fn pushWrapped(out: ui.StyledText[], chunks: ui.TextChunk[], width: number, firs
 
 // The document as lines of styled text at a width: what `MarkdownRenderable`
 // paints, and what a case can read without a terminal.
-export fn markdownLines(source: string, width: number, highlight: boolean = true): ui.StyledText[] {
+export fn markdownLines(source: string, width: f64, highlight: boolean = true): ui.StyledText[] {
   const out: ui.StyledText[] = [];
   const limit = Math.max(1, width);
   for (const block of parseMarkdown(source)) {
@@ -601,7 +601,7 @@ export fn markdownLines(source: string, width: number, highlight: boolean = true
   return out;
 }
 
-export fn renderMarkdown(source: string, width: number, highlight: boolean = true): string {
+export fn renderMarkdown(source: string, width: f64, highlight: boolean = true): string {
   let out = "";
   for (const line of markdownLines(source, width, highlight)) {
     out += line.plain() + "\n";
@@ -624,7 +624,7 @@ export class MarkdownRenderable extends ui.Renderable {
     this.source = options.content === undefined ? "" : options.content;
     this.highlight = options.highlight === undefined ? true : options.highlight;
     const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    this.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       const lines = markdownLines(self.source, maxWidth, self.highlight);
       let widest = 0;
       for (const line of lines) {

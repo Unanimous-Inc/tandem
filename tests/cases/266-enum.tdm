@@ -7,7 +7,7 @@
 enum Color { Red, Green = 5, Blue }
 
 const c: Color = Color.Blue;
-const n: number = Color.Green; // an enum value is usable as a number
+const n: f64 = Color.Green; // an enum value is usable as a number
 
 let seen = "";
 switch (c) {

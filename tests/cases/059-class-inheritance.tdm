@@ -1,23 +1,23 @@
 class Shape {
   name: string = "shape";
-  area(): number { return 0; }
+  area(): f64 { return 0; }
   describe(): string { return this.name + " with area " + this.area(); }
 }
 
 class Rect extends Shape {
-  w: number;
-  h: number;
-  constructor(w: number, h: number) {
+  w: f64;
+  h: f64;
+  constructor(w: f64, h: f64) {
     super();
     this.name = "rect";
     this.w = w;
     this.h = h;
   }
-  area(): number { return this.w * this.h; }
+  area(): f64 { return this.w * this.h; }
 }
 
 class Square extends Rect {
-  constructor(side: number) { super(side, side); }
+  constructor(side: f64) { super(side, side); }
   describe(): string { return "square: " + super.describe(); }
 }
 
@@ -40,7 +40,7 @@ assert(!(r is Square));
 
 // Base fields come first, so a derived class can add its own.
 class P3 extends Rect {
-  depth: number = 1;
+  depth: f64 = 1;
 }
 const p = new P3(2, 2);
 assert(p.depth === 1 && p.w === 2);

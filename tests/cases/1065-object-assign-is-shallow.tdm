@@ -3,8 +3,8 @@
 // same object afterwards. A deep copy would leave box.n at 1, and a function
 // that answered a new object would leave the target unchanged.
 class Box {
-  n: number;
-  constructor(n: number) {
+  n: f64;
+  constructor(n: f64) {
     this.n = n;
   }
 }

@@ -5,22 +5,22 @@
 // parameters again. The tree is here so those sites are exercised, not just
 // compiled.
 class Box {
-  item: number;
+  item: f64;
   left: Box | null;
   right: Box | null;
-  constructor(item: number, left: Box | null, right: Box | null) {
+  constructor(item: f64, left: Box | null, right: Box | null) {
     this.item = item;
     this.left = left;
     this.right = right;
   }
 }
 
-fn total(b: Box | null): number {
+fn total(b: Box | null): f64 {
   if (b === null) return 0;
   return b.item + total(b.left) + total(b.right);
 }
 
-fn build(depth: number): Box {
+fn build(depth: f64): Box {
   if (depth === 0) return new Box(1, null, null);
   return new Box(1, build(depth - 1), build(depth - 1));
 }

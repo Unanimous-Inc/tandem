@@ -1,7 +1,7 @@
 //! expect: at load \(
 // An assertion inside an async function fails the promise; the trace travels
 // in the rejection message, so an await still reports where it went wrong.
-async fn load(n: number): number {
+async fn load(n: f64): f64 {
   assert(n > 0, "cannot load " + String(n));
   return n;
 }

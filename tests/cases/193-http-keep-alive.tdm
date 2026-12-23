@@ -4,7 +4,7 @@ const srv = net.listen(0);
 const port = net.localPort(srv);
 const base = "http://127.0.0.1:" + port;
 
-fn readHead(fd: number): string {
+fn readHead(fd: f64): string {
   let out = "";
   while (!out.includes("\r\n\r\n")) {
     const chunk = net.recv(fd);

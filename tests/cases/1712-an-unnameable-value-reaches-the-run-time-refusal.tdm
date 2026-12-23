@@ -7,7 +7,7 @@
 // out to be rather than the `any` it was declared as.
 
 class Plain {
-  n: number = 1;
+  n: f64 = 1;
 }
 
 const anything: any = new Plain();

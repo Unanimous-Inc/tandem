@@ -1,5 +1,5 @@
 //! expect: Property 'b' does not exist on interface 'I'
-interface I { a: number; }
-class C implements I { a: number = 1; }
+interface I { a: f64; }
+class C implements I { a: f64 = 1; }
 const i: I = new C();
 i.b;

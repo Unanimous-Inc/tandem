@@ -22,16 +22,16 @@ const WARM = 200 / SCALE;
 const LIMIT = 32 * 1024;
 
 class Box {
-  a: number = 0;
+  a: f64 = 0;
   b: string = "";
   c: boolean = false;
-  d: number[] = [];
+  d: f64[] = [];
   e: any = null;
-  constructor(i: number) { this.a = i; this.b = "b" + i; this.d = [i, i + 1]; }
-  sum(): number { return this.a + this.d.length + this.b.length; }
+  constructor(i: f64) { this.a = i; this.b = "b" + i; this.d = [i, i + 1]; }
+  sum(): f64 { return this.a + this.d.length + this.b.length; }
 }
 
-fn work(i: number): number {
+fn work(i: f64): f64 {
   const x = new Box(i);
   const plain = { p: i, q: "q" + i, r: [i] };
   return x.sum() + plain.p;

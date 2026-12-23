@@ -10,7 +10,7 @@ println(JSON.stringify(Object.getOwnPropertyDescriptor(arr, "length")));
 println(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "1")));
 println(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "length")));
 class Point {
-  x: number = 5;
+  x: f64 = 5;
   constructor() {}
 }
 println(JSON.stringify(Object.getOwnPropertyDescriptor(new Point(), "x")));

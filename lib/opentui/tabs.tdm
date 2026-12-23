@@ -11,7 +11,7 @@ import * as ui from "./renderer.tdm";
 
 export class TabSelectRenderable extends ui.Renderable {
   tabs: string[] = [];
-  selected: number = 0;
+  selected: f64 = 0;
   selectedAttrs: string = "bu";
   onSelect: fn | null = null;
 
@@ -21,12 +21,12 @@ export class TabSelectRenderable extends ui.Renderable {
     this.selected = options.selected === undefined ? 0 : options.selected;
     this.clampSelected();
     const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    this.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       return { width: self.width(), height: 1 };
     };
   }
 
-  setTabs(tabs: string[], selected: number = 0): void {
+  setTabs(tabs: string[], selected: f64 = 0): void {
     this.tabs = tabs;
     this.selected = selected;
     this.clampSelected();
@@ -37,14 +37,14 @@ export class TabSelectRenderable extends ui.Renderable {
     if (this.selected > this.tabs.length - 1) this.selected = Math.max(0, this.tabs.length - 1);
   }
 
-  width(): number {
+  width(): f64 {
     if (this.tabs.length === 0) return 0;
     let total = this.tabs.length - 1;
     for (const tab of this.tabs) total += tab.length + 2;
     return total;
   }
 
-  move(by: number): void {
+  move(by: f64): void {
     this.selected = this.selected + by;
     this.clampSelected();
   }
@@ -78,7 +78,7 @@ export class TabSelectRenderable extends ui.Renderable {
 
   // The tab a column belongs to, or -1 for the rule between two. The strip is
   // painted one label at a time, so the same walk answers the click.
-  tabAt(column: number): number {
+  tabAt(column: f64): f64 {
     let at = 0;
     for (let i = 0; i < this.tabs.length; i++) {
       const width = this.tabs[i].length + 2;

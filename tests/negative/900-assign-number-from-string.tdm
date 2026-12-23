@@ -3,5 +3,5 @@
 //! line: 7
 // Assignment position: the declared type of an existing binding, not its
 // initializer's type, decides what reassignment may store.
-let x: number = 1;
+let x: f64 = 1;
 x = "a";

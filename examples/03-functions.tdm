@@ -1,18 +1,18 @@
 // Named functions
-fn add(a: number, b: number): number {
+fn add(a: f64, b: f64): f64 {
   return a + b;
 }
 println("add(2, 3) =", add(2, 3));
 
 // A single-line function is the same thing on one line
-fn double(n: number): number {
+fn double(n: f64): f64 {
   return n * 2;
 }
 println("double(21) =", double(21));
 
 // Arrow functions: expression body, or a block body
-const mul = (a: number, b: number): number => a * b;
-const describe = (n: number): string => {
+const mul = (a: f64, b: f64): f64 => a * b;
+const describe = (n: f64): string => {
   if (n < 0) {
     return "negative";
   }
@@ -36,7 +36,7 @@ fn tag(label: string, suffix?: string): string {
   return "[" + label + (suffix === undefined ? "" : ":" + suffix) + "]";
 }
 
-fn total(...values: number[]): number {
+fn total(...values: f64[]): f64 {
   let sum = 0;
   for (const v of values) {
     sum += v;
@@ -49,7 +49,7 @@ println(tag("a"), tag("a", "b"));
 println(total(1, 2, 3), total(...[4, 5, 6]));
 
 // Functions are values
-fn apply(f: fn, value: number): number {
+fn apply(f: fn, value: f64): f64 {
   return f(value);
 }
 println("apply(double, 5) =", apply(double, 5));
@@ -66,7 +66,7 @@ const next = makeCounter();
 println("counter:", next(), next(), next());
 
 // A named function expression can call itself
-const factorial = fn self(n: number): number {
+const factorial = fn self(n: f64): f64 {
   return n < 2 ? 1 : n * self(n - 1);
 };
 println("5! =", factorial(5));

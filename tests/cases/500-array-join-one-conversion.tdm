@@ -5,7 +5,7 @@
 
 class Tag {
   label: string;
-  calls: number = 0;
+  calls: f64 = 0;
   constructor(label: string) {
     this.label = label;
   }

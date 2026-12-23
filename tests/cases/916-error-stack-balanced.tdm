@@ -4,7 +4,7 @@
 // anything -- it makes later traces name functions that are no longer on the
 // stack -- so the check is that the trace is unchanged, not that it is absent.
 
-fn boom(n: number): number {
+fn boom(n: f64): f64 {
   if (n === 0) throw new Error("boom");
   return boom(n - 1) + 1;
 }

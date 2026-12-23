@@ -1,4 +1,4 @@
 //! expect: 254-index-negative\.tdm:4:[0-9]+: Range error: array index -1 is out of bounds for an array of length 3
 // A negative index does not count from the end; `at(-1)` is the method for that.
-const xs: number[] = [10, 20, 30];
+const xs: f64[] = [10, 20, 30];
 println(xs[-1]);

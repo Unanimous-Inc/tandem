@@ -15,31 +15,31 @@
 // there instead, so the entry check exists only when some construction went
 // through a callee it could not name; `const K: any = Box` is that callee.
 
-interface By { by: number; }
+interface By { by: f64; }
 
-fn grow(p: By): number {
+fn grow(p: By): f64 {
   return p.by;
 }
 
 class Counter {
-  total: number = 0;
+  total: f64 = 0;
   add(p: By): void {
     this.total = this.total + p.by;
   }
 }
 
 class Stepper {
-  step: (p: By) => number = (p: By): number => p.by;
+  step: (p: By) => f64 = (p: By): f64 => p.by;
 }
 
 class Box {
-  by: number;
+  by: f64;
   constructor(p: By) {
     this.by = p.by;
   }
 }
 
-const arrow = (p: By): number => p.by;
+const arrow = (p: By): f64 => p.by;
 
 assert(grow({ by: 3 }) === 3, "a fn declaration refused the shape");
 const c = new Counter();

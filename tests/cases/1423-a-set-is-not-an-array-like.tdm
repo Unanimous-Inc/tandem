@@ -4,10 +4,10 @@
 // both the parameter and the value. The two answers are different questions and
 // this case keeps them apart.
 interface ArrayLike {
-  length: number;
+  length: f64;
 }
 
-fn countAlike(x: ArrayLike): number {
+fn countAlike(x: ArrayLike): f64 {
   return x.length;
 }
 

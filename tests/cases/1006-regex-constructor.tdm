@@ -54,7 +54,7 @@ assert(String(new RegExp("a+", "g")) === "/a+/g");
 // And every consumer takes one: replace, split, matchAll.
 assert("aXb".replace(new RegExp("x", "i"), "-") === "a-b");
 assert("a1b2".split(new RegExp("\\d")).length === 3);
-const seen: number[] = [];
+const seen: f64[] = [];
 for (const hit of "a1b2".matchAll(new RegExp("\\d", "g"))) seen.push(hit.index);
 assert(seen.length === 2);
 assert(seen[0] === 1);

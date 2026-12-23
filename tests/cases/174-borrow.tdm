@@ -1,5 +1,5 @@
 // `&x` borrows: the callee sees the buffer but ownership stays with x.
-fn inspect(buf: any): number { return memory.read(buf, 0); }
+fn inspect(buf: any): f64 { return memory.read(buf, 0); }
 
 const a = memory.alloc(8);
 memory.write(a, 0, 5);

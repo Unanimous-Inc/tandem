@@ -1,4 +1,4 @@
 //! expect: Property 'y' does not exist on class 'C'
-class C { x: number = 0; }
+class C { x: f64 = 0; }
 const c = new C();
 c.y;

@@ -8,8 +8,8 @@
 // function the binding started with. Each shape below answers a different number
 // so a call that ignored the slot cannot pass by arithmetic accident.
 
-const one = (x: number): number => x + 1;
-const two = (x: number): number => x + 100;
+const one = (x: f64): f64 => x + 1;
+const two = (x: f64): f64 => x + 100;
 
 // ---- two bindings of the same arrow are one closure ----
 const same = one;
@@ -17,7 +17,7 @@ assert(same === one);
 assert(same(1) === 2);
 
 // ---- two arrows with the same body are not ----
-const twin = (x: number): number => x + 1;
+const twin = (x: f64): f64 => x + 1;
 assert(twin !== one);
 assert(twin(1) === 2);
 
@@ -30,7 +30,7 @@ assert(slot === two);
 assert(slot !== one);
 
 // ---- a closure reached through an array or an object field ----
-type NumFn = (x: number) => number;
+type NumFn = (x: f64) => f64;
 const fns: NumFn[] = [one, two];
 assert(fns[0](1) === 2);
 assert(fns[1](1) === 101);
@@ -48,12 +48,12 @@ assert(doubled[0] === 2);
 assert(doubled[2] === 4);
 
 // ---- the slot is read per call, so a rebind is seen by a later call ----
-const pick = (i: number): number => fns[i](1);
+const pick = (i: f64): f64 => fns[i](1);
 assert(pick(0) === 2);
 assert(pick(1) === 101);
 
 let held = one;
-const throughSlot = (): number => held(1);
+const throughSlot = (): f64 => held(1);
 assert(throughSlot() === 2);
 held = two;
 assert(throughSlot() === 101);

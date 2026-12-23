@@ -3,7 +3,7 @@
 // written loop would have panicked on: the bound `n` exceeds the array, so the
 // guard fails, the untested copy is not entered at all, and the checked copy
 // reports the first index past the end with its own line.
-fn total(xs: number[], n: number): number {
+fn total(xs: f64[], n: f64): f64 {
     let sum = 0;
     for (let i = 0; i < n; i++) {
         sum += xs[i];

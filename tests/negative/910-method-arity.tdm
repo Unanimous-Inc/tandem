@@ -1,6 +1,6 @@
 //! expect: 'C\.m' expects at least 1 argument but got 0
 //! names: 'C.m' expects at least 1 argument
 //! line: 6
-class C { m(a: number): number { return a; } }
+class C { m(a: f64): f64 { return a; } }
 const c = new C();
 c.m();

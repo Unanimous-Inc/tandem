@@ -15,8 +15,8 @@ const nullish = { ...undefined, ...null, z: 1 };
 assert(nullish.z === 1);
 
 class Point {
-  x: number = 1;
-  y: number = 2;
+  x: f64 = 1;
+  y: f64 = 2;
 }
 const copied = { ...new Point(), y: 9 };
 assert(copied.x === 1 && copied.y === 9);

@@ -1,7 +1,7 @@
 //! expect: Range error: array index 3 is out of bounds for an array of length 3
 // A run-time check is not an exception, and having a class for exceptions does
 // not change that: an out-of-range index stops the program even inside a try.
-const xs: number[] = [10, 20, 30];
+const xs: f64[] = [10, 20, 30];
 try {
   println(xs[3]);
 } catch (e) {

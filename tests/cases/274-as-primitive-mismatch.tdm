@@ -4,5 +4,5 @@
 // is told so at the assertion.
 
 const s: any = "text";
-const n = s as number;
+const n = s as i64;
 println(String(n));

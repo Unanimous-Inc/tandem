@@ -9,16 +9,16 @@ import * as flex from "./layout.tdm";
 import * as ui from "./renderer.tdm";
 
 export class ScrollBoxRenderable extends ui.Renderable {
-  scrollX: number = 0;
-  scrollY: number = 0;
+  scrollX: f64 = 0;
+  scrollY: f64 = 0;
   scrollbar: boolean = true;
-  scrollbarFg: number = 8;
-  scrollbarBg: number = -1;
+  scrollbarFg: f64 = 8;
+  scrollbarBg: f64 = -1;
   thumb: string = "█";
   track: string = "│";
   // The size of the content, measured after the last layout pass.
-  contentWidth: number = 0;
-  contentHeight: number = 0;
+  contentWidth: f64 = 0;
+  contentHeight: f64 = 0;
 
   constructor(options: ui.Options = {}) {
     super(options);
@@ -34,7 +34,7 @@ export class ScrollBoxRenderable extends ui.Renderable {
 
   // How far the content runs past the window, which is what a scroll is
   // clamped to.
-  bounds(): number[] {
+  bounds(): f64[] {
     let height = 0;
     for (const child of this.children) {
       const bottom = child.layout.y + child.layout.height - this.layout.cy;
@@ -63,12 +63,12 @@ export class ScrollBoxRenderable extends ui.Renderable {
     if (this.scrollX < 0) this.scrollX = 0;
   }
 
-  scrollTo(y: number): void {
+  scrollTo(y: f64): void {
     this.scrollY = y;
     this.clampScroll();
   }
 
-  scrollBy(by: number): void {
+  scrollBy(by: f64): void {
     this.scrollTo(this.scrollY + by);
   }
 
@@ -76,7 +76,7 @@ export class ScrollBoxRenderable extends ui.Renderable {
   // searched with the scroll applied — the same shift `paint` makes, in the
   // other direction. Without it a click on a scrolled list would answer with
   // whichever child happens to sit at those unwindowed coordinates.
-  hitTest(x: number, y: number): ui.Renderable | null {
+  hitTest(x: f64, y: f64): ui.Renderable | null {
     if (!this.visible) return null;
     if (x < this.layout.cx || x >= this.layout.cx + this.layout.cw) return null;
     if (y < this.layout.cy || y >= this.layout.cy + this.layout.ch) return null;

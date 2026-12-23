@@ -3,5 +3,5 @@
 //! line: 7
 // `unshift` has the same contract as `push` at the other end of the array:
 // it inserts what it is given, so a bare call is the same missing argument.
-const a: number[] = [1];
+const a: f64[] = [1];
 a.unshift();

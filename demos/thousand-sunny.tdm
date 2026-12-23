@@ -74,8 +74,8 @@ const SUNNY = new ShipInfo("THOUSAND SUNNY", "STRAW HAT PIRATES", "LUFFY");
 
 interface Paint {
   name: string;
-  light: number;
-  dark: number;
+  light: f64;
+  dark: f64;
 }
 
 const PAINTS: Paint[] = [
@@ -144,10 +144,10 @@ class Palette {
   private darkCells: string[] = [];
 
   constructor(
-    light: number[],
-    dark: number[],
+    light: f64[],
+    dark: f64[],
     ramp: string,
-    ink: (code: number, glyph: string) => string
+    ink: (code: f64, glyph: string) => string
   ) {
     for (let p = 0; p < light.length; p++) {
       for (let s = 0; s < ramp.length; s++) {
@@ -165,8 +165,8 @@ class Palette {
   }
 }
 
-const partLight: number[] = [];
-const partDark: number[] = [];
+const partLight: f64[] = [];
+const partDark: f64[] = [];
 for (let p = 0; p < PAINTS.length; p++) {
   partLight.push(PAINTS[p].light);
   partDark.push(PAINTS[p].dark);
@@ -175,7 +175,7 @@ const palette = new Palette(
   partLight,
   partDark,
   RAMP,
-  (code: number, glyph: string): string => `\e[38;5;${code}m${glyph}`
+  (code: f64, glyph: string): string => `\e[38;5;${code}m${glyph}`
 );
 const cellLight = palette.light;
 const cellDark = palette.dark;
@@ -186,11 +186,11 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 // ---- a generic framebuffer ------------------------------------------------
 
 class Grid<T> {
-  width: number;
-  height: number;
+  width: f64;
+  height: f64;
   data: T[];
 
-  constructor(width: number, height: number, fill: T) {
+  constructor(width: f64, height: f64, fill: T) {
     this.width = width;
     this.height = height;
     this.data = [];
@@ -209,18 +209,18 @@ class Grid<T> {
 // ---- points, decals and motifs --------------------------------------------
 
 class Vec3 {
-  x: number;
-  y: number;
-  z: number;
+  x: f64;
+  y: f64;
+  z: f64;
 
-  constructor(x: number, y: number, z: number) {
+  constructor(x: f64, y: f64, z: f64) {
     this.x = x;
     this.y = y;
     this.z = z;
   }
 }
 
-fn vec(x: number, y: number, z: number): Vec3 {
+fn vec(x: f64, y: f64, z: f64): Vec3 {
   return new Vec3(x, y, z);
 }
 
@@ -229,46 +229,46 @@ interface Decal {
   origin: Vec3;
   u: Vec3;
   v: Vec3;
-  part: number;
+  part: f64;
 }
 
 interface Motif {
   origin: Vec3;
   u: Vec3;
   v: Vec3;
-  radius: number;
-  part: number;
+  radius: f64;
+  part: f64;
 }
 
 // ---- the model ------------------------------------------------------------
 
 class Mesh {
-  px: number[] = [];
-  py: number[] = [];
-  pz: number[] = [];
-  qa: number[] = [];
-  qb: number[] = [];
-  qc: number[] = [];
-  qd: number[] = [];
-  qpart: number[] = [];
+  px: f64[] = [];
+  py: f64[] = [];
+  pz: f64[] = [];
+  qa: f64[] = [];
+  qb: f64[] = [];
+  qc: f64[] = [];
+  qd: f64[] = [];
+  qpart: f64[] = [];
   decals: Decal[] = [];
   motifs: Motif[] = [];
 
-  get pointCount(): number {
+  get pointCount(): f64 {
     return this.px.length;
   }
-  get quadCount(): number {
+  get quadCount(): f64 {
     return this.qa.length;
   }
 
-  point(x: number, y: number, z: number): number {
+  point(x: f64, y: f64, z: f64): f64 {
     this.px.push(x);
     this.py.push(y);
     this.pz.push(z);
     return this.px.length - 1;
   }
 
-  quad(a: number, b: number, c: number, d: number, part: number): void {
+  quad(a: f64, b: f64, c: f64, d: f64, part: f64): void {
     this.qa.push(a);
     this.qb.push(b);
     this.qc.push(c);
@@ -276,7 +276,7 @@ class Mesh {
     this.qpart.push(part);
   }
 
-  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, part: number): void {
+  box(cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, part: f64): void {
     const x0 = cx - hx;
     const x1 = cx + hx;
     const y0 = cy - hy;
@@ -300,9 +300,9 @@ class Mesh {
   }
 
   // A vertical cylinder: masts, posts, the crow's nest.
-  cylinderY(x: number, y0: number, y1: number, z: number, r: number, n: number, part: number): void {
-    const low: number[] = [];
-    const high: number[] = [];
+  cylinderY(x: f64, y0: f64, y1: f64, z: f64, r: f64, n: f64, part: f64): void {
+    const low: f64[] = [];
+    const high: f64[] = [];
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU;
       const dx = Math.cos(a) * r;
@@ -317,9 +317,9 @@ class Mesh {
   }
 
   // A horizontal cylinder along x: cannon barrels.
-  cylinderX(x0: number, x1: number, y: number, z: number, r: number, n: number, part: number): void {
-    const back: number[] = [];
-    const front: number[] = [];
+  cylinderX(x0: f64, x1: f64, y: f64, z: f64, r: f64, n: f64, part: f64): void {
+    const back: f64[] = [];
+    const front: f64[] = [];
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU;
       const dy = Math.cos(a) * r;
@@ -339,9 +339,9 @@ class Mesh {
   }
 
   // A filled disc in the plane spanned by u and v.
-  disc(origin: Vec3, u: Vec3, v: Vec3, r: number, n: number, part: number): void {
+  disc(origin: Vec3, u: Vec3, v: Vec3, r: f64, n: f64, part: f64): void {
     const centre = this.point(origin.x, origin.y, origin.z);
-    const ring: number[] = [];
+    const ring: f64[] = [];
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU;
       ring.push(
@@ -358,9 +358,9 @@ class Mesh {
   }
 
   // An annulus: the wheel rim, the crow's nest ring.
-  ring(origin: Vec3, u: Vec3, v: Vec3, r0: number, r1: number, n: number, part: number): void {
-    const inner: number[] = [];
-    const outer: number[] = [];
+  ring(origin: Vec3, u: Vec3, v: Vec3, r0: f64, r1: f64, n: f64, part: f64): void {
+    const inner: f64[] = [];
+    const outer: f64[] = [];
     for (let i = 0; i < n; i++) {
       const a = (i / n) * TAU;
       const ca = Math.cos(a);
@@ -387,13 +387,13 @@ class Mesh {
   }
 
   // A latitude/longitude sphere: the lion's head, the mikan fruit.
-  sphere(cx: number, cy: number, cz: number, r: number, lat: number, lon: number, part: number): void {
-    const rows: number[][] = [];
+  sphere(cx: f64, cy: f64, cz: f64, r: f64, lat: f64, lon: f64, part: f64): void {
+    const rows: f64[][] = [];
     for (let i = 0; i <= lat; i++) {
       const phi = (i / lat) * PI;
       const y = Math.cos(phi);
       const rr = Math.sin(phi);
-      const row: number[] = [];
+      const row: f64[] = [];
       for (let j = 0; j < lon; j++) {
         const th = (j / lon) * TAU;
         row.push(this.point(cx + Math.cos(th) * rr * r, cy + y * r, cz + Math.sin(th) * rr * r));
@@ -410,20 +410,20 @@ class Mesh {
 
   // A billowing sail: a grid in x/y whose z bulges towards the middle.
   sail(
-    x0: number,
-    x1: number,
-    y0: number,
-    y1: number,
-    z: number,
-    bulge: number,
-    nu: number,
-    nv: number,
-    part: number
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+    z: f64,
+    bulge: f64,
+    nu: f64,
+    nv: f64,
+    part: f64
   ): void {
-    const grid: number[][] = [];
+    const grid: f64[][] = [];
     for (let j = 0; j <= nv; j++) {
       const v = j / nv;
-      const row: number[] = [];
+      const row: f64[] = [];
       for (let i = 0; i <= nu; i++) {
         const u = i / nu;
         const b = bulge * Math.sin(PI * u) * Math.sin(PI * v);
@@ -438,17 +438,17 @@ class Mesh {
     }
   }
 
-  decal(text: string, origin: Vec3, u: Vec3, v: Vec3, part: number): void {
+  decal(text: string, origin: Vec3, u: Vec3, v: Vec3, part: f64): void {
     const d: Decal = { text, origin, u, v, part };
     this.decals.push(d);
   }
 
-  motif(origin: Vec3, u: Vec3, v: Vec3, radius: number, part: number): void {
+  motif(origin: Vec3, u: Vec3, v: Vec3, radius: f64, part: f64): void {
     const m: Motif = { origin, u, v, radius, part };
     this.motifs.push(m);
   }
 
-  * indices(n: number) {
+  * indices(n: f64) {
     for (let i = 0; i < n; i++) {
       yield i;
     }
@@ -513,7 +513,7 @@ class Font {
     "......###......"
   ];
 
-  static glyph(ch: string): number {
+  static glyph(ch: string): f64 {
     let found = -1;
     for (let i = 0; i < Font.chars.length; i++) {
       if (Font.chars[i] === ch) {
@@ -524,7 +524,7 @@ class Font {
     return found;
   }
 
-  static pattern(g: number): string {
+  static pattern(g: f64): string {
     return Font.rows[g];
   }
 }
@@ -547,9 +547,9 @@ abstract class SceneObject {
 // The sea: a round display stand of water, with foam around the hull and a
 // few whitecaps. It is radially symmetric, so the ship can spin above it.
 class Sea extends SceneObject {
-  radius: number;
+  radius: f64;
 
-  constructor(radius: number) {
+  constructor(radius: f64) {
     super();
     this.kind = "sea";
     this.radius = radius;
@@ -558,10 +558,10 @@ class Sea extends SceneObject {
   build(mesh: Mesh): void {
     const rings = 12;
     const segments = 56;
-    const ringIndex: number[][] = [];
+    const ringIndex: f64[][] = [];
     for (let r = 0; r <= rings; r++) {
       const rad = (r / rings) * this.radius;
-      const row: number[] = [];
+      const row: f64[] = [];
       for (let i = 0; i < segments; i++) {
         const a = (i / segments) * TAU;
         row.push(mesh.point(rad * Math.cos(a), WATER_Y, rad * Math.sin(a)));
@@ -612,7 +612,7 @@ class Sea extends SceneObject {
 // The ship herself.
 class ThousandSunny extends SceneObject {
   info: ShipInfo;
-  deckY: number;
+  deckY: f64;
 
   constructor(info: ShipInfo) {
     super();
@@ -635,7 +635,7 @@ class ThousandSunny extends SceneObject {
   }
 
   // Half-beam at t in [0, 1] from stern to bow.
-  private beam(t: number): number {
+  private beam(t: f64): f64 {
     if (t < 0.5) {
       return 1.10 + 0.20 * (t / 0.5);
     }
@@ -648,13 +648,13 @@ class ThousandSunny extends SceneObject {
     const z0 = -2.8;
     const z1 = 3.0;
     const deck = this.deckY;
-    const rings: number[][] = [];
+    const rings: f64[][] = [];
 
     for (let i = 0; i <= stations; i++) {
       const t = i / stations;
       const z = z0 + t * (z1 - z0);
       const w = this.beam(t);
-      const ring: number[] = [];
+      const ring: f64[] = [];
       ring.push(mesh.point(-w, deck, z));
       ring.push(mesh.point(-w * 0.80, -0.18, z));
       ring.push(mesh.point(0, -0.85, z));
@@ -844,31 +844,31 @@ class ThousandSunny extends SceneObject {
 // ---- the renderer ---------------------------------------------------------
 
 interface RenderTarget {
-  plot(x: number, y: number, z: number, part: number, shade: number, bias: number): void;
+  plot(x: f64, y: f64, z: f64, part: f64, shade: f64, bias: f64): void;
 }
 
 class Renderer implements RenderTarget {
   private mesh: Mesh;
-  private depth: Grid<number>;
-  private part: Grid<number>;
-  private shade: Grid<number>;
-  private rx: number[] = [];
-  private ry: number[] = [];
-  private rz: number[] = [];
-  private sx: number[] = [];
-  private sy: number[] = [];
-  private sd: number[] = [];
+  private depth: Grid<f64>;
+  private part: Grid<f64>;
+  private shade: Grid<f64>;
+  private rx: f64[] = [];
+  private ry: f64[] = [];
+  private rz: f64[] = [];
+  private sx: f64[] = [];
+  private sy: f64[] = [];
+  private sd: f64[] = [];
   private line: string[] = [];
-  private ca: number = 0;
-  private sa: number = 0;
-  private ct: number = 0;
-  private st: number = 0;
+  private ca: f64 = 0;
+  private sa: f64 = 0;
+  private ct: f64 = 0;
+  private st: f64 = 0;
 
-  constructor(mesh: Mesh, w: number, h: number) {
+  constructor(mesh: Mesh, w: f64, h: f64) {
     this.mesh = mesh;
-    this.depth = new Grid<number>(w, h, 1000000000);
-    this.part = new Grid<number>(w, h, -1);
-    this.shade = new Grid<number>(w, h, 0);
+    this.depth = new Grid<f64>(w, h, 1000000000);
+    this.part = new Grid<f64>(w, h, -1);
+    this.shade = new Grid<f64>(w, h, 0);
     for (let i = 0; i < mesh.pointCount; i++) {
       this.rx.push(0);
       this.ry.push(0);
@@ -882,7 +882,7 @@ class Renderer implements RenderTarget {
     }
   }
 
-  private transform(angle: number): void {
+  private transform(angle: f64): void {
     const mesh = this.mesh;
     const points = mesh.pointCount;
     const ca = Math.cos(angle);
@@ -908,7 +908,7 @@ class Renderer implements RenderTarget {
     }
   }
 
-  plot(x: number, y: number, z: number, p: number, s: number, bias: number): void {
+  plot(x: f64, y: f64, z: f64, p: f64, s: f64, bias: f64): void {
     const xr = x * this.ca + z * this.sa;
     const zr = z * this.ca - x * this.sa;
     const yr = y * this.ct - zr * this.st;
@@ -931,7 +931,7 @@ class Renderer implements RenderTarget {
     }
   }
 
-  private tri(a: number, b: number, c: number, p: number, lum: number): void {
+  private tri(a: f64, b: f64, c: f64, p: f64, lum: f64): void {
     const ax = this.sx[a];
     const ay = this.sy[a];
     const bx = this.sx[b];
@@ -1058,7 +1058,7 @@ class Renderer implements RenderTarget {
     }
   }
 
-  draw(frame: number): void {
+  draw(frame: f64): void {
     this.depth.clear(1000000000);
     this.part.clear(-1);
     this.shade.clear(0);
@@ -1204,13 +1204,13 @@ class Renderer implements RenderTarget {
 // ---- the HUD --------------------------------------------------------------
 
 interface HudStats {
-  knots: number;
-  cola: number;
+  knots: f64;
+  cola: f64;
   log: string;
   mode: string;
 }
 
-fn joined(...pieces: (string | number)[]): string {
+fn joined(...pieces: (string | f64)[]): string {
   let out = "";
   for (const piece of pieces) {
     out = out + piece;
@@ -1219,15 +1219,15 @@ fn joined(...pieces: (string | number)[]): string {
 }
 
 class Hud {
-  private width: number;
+  private width: f64;
   private info: ShipInfo;
 
-  constructor(width: number, info: ShipInfo) {
+  constructor(width: f64, info: ShipInfo) {
     this.width = width;
     this.info = info;
   }
 
-  private pad(n: number, width: number): string {
+  private pad(n: f64, width: f64): string {
     let s = `${n}`;
     while (s.length < width) {
       s = `0${s}`;
@@ -1235,7 +1235,7 @@ class Hud {
     return s;
   }
 
-  private bar(fill: number, cells: number): string {
+  private bar(fill: f64, cells: f64): string {
     class Bar {
       text: string[] = [];
       add(on: boolean): void {
@@ -1252,7 +1252,7 @@ class Hud {
     return String(out);
   }
 
-  stats(frame: number): HudStats {
+  stats(frame: f64): HudStats {
     const knots = Math.floor(10 + 4 * Math.sin(frame * 0.05) + 2 * Math.sin(frame * 0.17));
     const cola = 7 + Math.floor(5 * Math.sin(frame * 0.03));
     const t = frame * FRAME_MS;
@@ -1262,9 +1262,9 @@ class Hud {
     return { knots, cola, log, mode };
   }
 
-  render(frame: number): string {
+  render(frame: f64): string {
     const s = this.stats(frame);
-    const pieces: (string | number)[] = [
+    const pieces: (string | f64)[] = [
       "  ",
       this.info.name,
       "  [COLA ",
@@ -1283,7 +1283,7 @@ class Hud {
 
 // ---- the director ---------------------------------------------------------
 
-async fn* frames(limit: number) {
+async fn* frames(limit: f64) {
   if (limit <= 0) {
     return;
   }
@@ -1304,7 +1304,7 @@ class Director {
     this.hud = hud;
   }
 
-  async play(limit: number): void {
+  async play(limit: f64): void {
     for await (const frame of frames(limit)) {
       this.renderer.draw(frame);
       print("\e[H");

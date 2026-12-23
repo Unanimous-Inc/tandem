@@ -5,7 +5,7 @@
 // The last group is the point: the name is contextual, so defining it changes
 // nothing about calling it as a method.
 
-fn iterate(n: number): number {
+fn iterate(n: f64): f64 {
   return n * 2;
 }
 assert(iterate(21) === 42);
@@ -14,8 +14,8 @@ const box = { iterate: "kept" };
 assert(box.iterate === "kept");
 
 class Ledger {
-  rows: number = 0;
-  iterate(): number {
+  rows: f64 = 0;
+  iterate(): f64 {
     this.rows = this.rows + 1;
     return this.rows;
   }

@@ -2,7 +2,7 @@
 // A diagnostic names the alias, not what it expands to: the message quotes the
 // word the program wrote.
 
-type Id = string | number;
+type Id = string | f64;
 
 const ok: Id = 7;
 const id: Id = true;

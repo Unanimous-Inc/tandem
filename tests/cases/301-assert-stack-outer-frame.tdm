@@ -1,16 +1,16 @@
 //! expect: at middle \(
 // The second frame out names the function one step further back, so the trace
 // is a path and not just the innermost caller.
-fn inner(n: number): number {
+fn inner(n: f64): f64 {
   assert(n > 0, "n must be positive");
   return n;
 }
 
-fn middle(n: number): number {
+fn middle(n: f64): f64 {
   return inner(n - 2);
 }
 
-fn outer(): number {
+fn outer(): f64 {
   return middle(1);
 }
 

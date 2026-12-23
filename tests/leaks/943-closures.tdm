@@ -20,12 +20,12 @@ const ITER = 2000 / SCALE;
 const WARM = 200 / SCALE;
 const LIMIT = 16 * 1024;
 
-fn make(k: number): fn {
+fn make(k: f64): fn {
   const label = "c" + k;
-  return (): number => k + label.length;
+  return (): f64 => k + label.length;
 }
 
-fn work(k: number): number {
+fn work(k: f64): f64 {
   const f = make(k);
   return f();
 }

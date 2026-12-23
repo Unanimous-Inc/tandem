@@ -9,12 +9,12 @@ import * as ui from "./renderer.tdm";
 
 export class TextareaRenderable extends ui.Renderable {
   value: string = "";
-  cursor: number = 0;
+  cursor: f64 = 0;
   wrapMode: string = "word";
   cursorAttrs: string = "r";
-  textFg: number = -1;
+  textFg: f64 = -1;
   // The first visual line on screen: the window follows the cursor.
-  offset: number = 0;
+  offset: f64 = 0;
 
   constructor(options: ui.Options = {}) {
     super(options);
@@ -24,7 +24,7 @@ export class TextareaRenderable extends ui.Renderable {
     this.textFg = this.fg;
     this.cursor = this.value.length;
     const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    this.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       const height = self.lines(Math.max(1, maxWidth)).length;
       return { width: Math.max(1, self.widest()), height: height };
     };
@@ -34,7 +34,7 @@ export class TextareaRenderable extends ui.Renderable {
     return this.value;
   }
 
-  widest(): number {
+  widest(): f64 {
     let widest = 0;
     let run = 0;
     for (let i = 0; i < this.value.length; i++) {
@@ -57,8 +57,8 @@ export class TextareaRenderable extends ui.Renderable {
   // Visual lines as [start, end] offsets into the value. A newline ends a line
   // and is not drawn; a line wider than the box breaks at the last space that
   // fits, and at the box's edge when there is no space.
-  lines(width: number): number[][] {
-    const out: number[][] = [];
+  lines(width: f64): f64[][] {
+    const out: f64[][] = [];
     const limit = Math.max(1, width);
     let start = 0;
     let at = 0;
@@ -121,7 +121,7 @@ export class TextareaRenderable extends ui.Renderable {
     return true;
   }
 
-  cursorLine(width: number): number {
+  cursorLine(width: f64): f64 {
     const all = this.lines(width);
     for (let i = 0; i < all.length; i++) {
       const span = all[i];
@@ -133,13 +133,13 @@ export class TextareaRenderable extends ui.Renderable {
   // Move the cursor to a line and a column inside it, clamped to the line.
   // The caret's column inside a visual line: the width of everything on that
   // line before it.
-  columnIn(span: number[]): number {
+  columnIn(span: f64[]): f64 {
     return unicode.width(this.value.slice(span[0], this.cursor));
   }
 
   // The index of the cluster boundary at or before `column` in a line, which is
   // how a click in a wide character and a page of the caret arithmetic agree.
-  indexAt(span: number[], column: number): number {
+  indexAt(span: f64[], column: f64): f64 {
     let at = span[0];
     let col = 0;
     let upto = span[0];
@@ -153,7 +153,7 @@ export class TextareaRenderable extends ui.Renderable {
     return at;
   }
 
-  goto(line: number, column: number): void {
+  goto(line: f64, column: f64): void {
     const all = this.lines(this.layout.cw);
     let index = line;
     if (index < 0) index = 0;
@@ -163,7 +163,7 @@ export class TextareaRenderable extends ui.Renderable {
 
   // A page moves the caret by the visual rows the box shows, keeping its
   // column, so a long value is walkable a screen at a time.
-  page(direction: number): void {
+  page(direction: f64): void {
     const width = Math.max(1, this.layout.cw);
     const rows = Math.max(1, this.layout.ch);
     const line = this.cursorLine(width);

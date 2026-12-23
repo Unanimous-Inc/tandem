@@ -69,12 +69,12 @@ const RESET = "\e[0m";
 class Team {
   name: string;
   car: string;
-  number: string | number;
+  number: string | f64;
 
-  constructor(name: string, car: string, number: string | number) {
+  constructor(name: string, car: string, f64: string | f64) {
     this.name = name;
     this.car = car;
-    this.number = number;
+    this.number = f64;
   }
 }
 
@@ -90,8 +90,8 @@ const SPONSORS: string[] = ["ORACLE", "FORD", "MOBIL 1", "ESSO", "PIRELLI"];
 
 interface Paint {
   name: string;
-  light: number;
-  dark: number;
+  light: f64;
+  dark: f64;
 }
 
 const PAINTS: Paint[] = [
@@ -138,10 +138,10 @@ class Palette {
   private darkCells: string[] = [];
 
   constructor(
-    light: number[],
-    dark: number[],
+    light: f64[],
+    dark: f64[],
     ramp: string,
-    ink: (code: number, glyph: string) => string
+    ink: (code: f64, glyph: string) => string
   ) {
     for (let p = 0; p < light.length; p++) {
       for (let s = 0; s < ramp.length; s++) {
@@ -159,8 +159,8 @@ class Palette {
   }
 }
 
-const partLight: number[] = [];
-const partDark: number[] = [];
+const partLight: f64[] = [];
+const partDark: f64[] = [];
 for (let p = 0; p < PAINTS.length; p++) {
   partLight.push(PAINTS[p].light);
   partDark.push(PAINTS[p].dark);
@@ -169,7 +169,7 @@ const palette = new Palette(
   partLight,
   partDark,
   RAMP,
-  (code: number, glyph: string): string => `\e[38;5;${code}m${glyph}`
+  (code: f64, glyph: string): string => `\e[38;5;${code}m${glyph}`
 );
 const cellLight = palette.light;
 const cellDark = palette.dark;
@@ -180,11 +180,11 @@ const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 // ---- a generic framebuffer ------------------------------------------------
 
 class Grid<T> {
-  width: number;
-  height: number;
+  width: f64;
+  height: f64;
   data: T[];
 
-  constructor(width: number, height: number, fill: T) {
+  constructor(width: f64, height: f64, fill: T) {
     this.width = width;
     this.height = height;
     this.data = [];
@@ -203,18 +203,18 @@ class Grid<T> {
 // ---- the model: points and quads in parallel arrays -----------------------
 
 class Vec3 {
-  x: number;
-  y: number;
-  z: number;
+  x: f64;
+  y: f64;
+  z: f64;
 
-  constructor(x: number, y: number, z: number) {
+  constructor(x: f64, y: f64, z: f64) {
     this.x = x;
     this.y = y;
     this.z = z;
   }
 }
 
-fn vec(x: number, y: number, z: number): Vec3 {
+fn vec(x: f64, y: f64, z: f64): Vec3 {
   return new Vec3(x, y, z);
 }
 
@@ -223,41 +223,41 @@ interface Decal {
   origin: Vec3;
   u: Vec3;
   v: Vec3;
-  part: number;
+  part: f64;
 }
 
 interface Motif {
   origin: Vec3;
   u: Vec3;
   v: Vec3;
-  radius: number;
-  part: number;
+  radius: f64;
+  part: f64;
 }
 
 class Mesh {
-  px: number[] = [];
-  py: number[] = [];
-  pz: number[] = [];
-  wheelOf: number[] = [];
-  qa: number[] = [];
-  qb: number[] = [];
-  qc: number[] = [];
-  qd: number[] = [];
-  qpart: number[] = [];
-  wheelX: number[] = [];
-  wheelY: number[] = [];
-  wheelZ: number[] = [];
+  px: f64[] = [];
+  py: f64[] = [];
+  pz: f64[] = [];
+  wheelOf: f64[] = [];
+  qa: f64[] = [];
+  qb: f64[] = [];
+  qc: f64[] = [];
+  qd: f64[] = [];
+  qpart: f64[] = [];
+  wheelX: f64[] = [];
+  wheelY: f64[] = [];
+  wheelZ: f64[] = [];
   decals: Decal[] = [];
   motifs: Motif[] = [];
 
-  get pointCount(): number {
+  get pointCount(): f64 {
     return this.px.length;
   }
-  get quadCount(): number {
+  get quadCount(): f64 {
     return this.qa.length;
   }
 
-  private vertex(x: number, y: number, z: number, wheel: number): number {
+  private vertex(x: f64, y: f64, z: f64, wheel: f64): f64 {
     this.px.push(x);
     this.py.push(y);
     this.pz.push(z);
@@ -265,15 +265,15 @@ class Mesh {
     return this.px.length - 1;
   }
 
-  point(x: number, y: number, z: number): number {
+  point(x: f64, y: f64, z: f64): f64 {
     return this.vertex(x, y, z, -1);
   }
 
-  wpoint(w: number, x: number, y: number, z: number): number {
+  wpoint(w: f64, x: f64, y: f64, z: f64): f64 {
     return this.vertex(x, y, z, w);
   }
 
-  quad(a: number, b: number, c: number, d: number, part: number): void {
+  quad(a: f64, b: f64, c: f64, d: f64, part: f64): void {
     this.qa.push(a);
     this.qb.push(b);
     this.qc.push(c);
@@ -283,15 +283,15 @@ class Mesh {
 
   // A box whose front and back may differ in width and height.
   taper(
-    cx: number,
-    cy: number,
-    cz: number,
-    wf: number,
-    wb: number,
-    hf: number,
-    hb: number,
-    len: number,
-    part: number
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    wf: f64,
+    wb: f64,
+    hf: f64,
+    hb: f64,
+    len: f64,
+    part: f64
   ): void {
     const zf = cz + len;
     const zb = cz - len;
@@ -311,12 +311,12 @@ class Mesh {
     this.quad(b0, b1, f1, f0, part);
   }
 
-  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, part: number): void {
+  box(cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, part: f64): void {
     this.taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
   }
 
   // A wheel: tread, sidewalls, and a spoked rim so the spin is visible.
-  wheel(cx: number, cy: number, cz: number, r: number, halfW: number): void {
+  wheel(cx: f64, cy: f64, cz: f64, r: f64, halfW: f64): void {
     const w = this.wheelX.length;
     this.wheelX.push(cx);
     this.wheelY.push(cy);
@@ -351,18 +351,18 @@ class Mesh {
     }
   }
 
-  decal(text: string, origin: Vec3, u: Vec3, v: Vec3, part: number): void {
+  decal(text: string, origin: Vec3, u: Vec3, v: Vec3, part: f64): void {
     const d: Decal = { text, origin, u, v, part };
     this.decals.push(d);
   }
 
-  motif(origin: Vec3, u: Vec3, v: Vec3, radius: number, part: number): void {
+  motif(origin: Vec3, u: Vec3, v: Vec3, radius: f64, part: f64): void {
     const m: Motif = { origin, u, v, radius, part };
     this.motifs.push(m);
   }
 
   // Generator methods: `yield*` delegates to another coroutine.
-  * indices(n: number) {
+  * indices(n: f64) {
     for (let i = 0; i < n; i++) {
       yield i;
     }
@@ -399,10 +399,10 @@ abstract class SceneObject {
 
 // The turntable: a disc of triangles under the car.
 class Turntable extends SceneObject {
-  radius: number;
-  segments: number;
+  radius: f64;
+  segments: f64;
 
-  constructor(radius: number, segments: number) {
+  constructor(radius: f64, segments: f64) {
     super();
     this.kind = "turntable";
     this.radius = radius;
@@ -411,7 +411,7 @@ class Turntable extends SceneObject {
 
   build(mesh: Mesh): void {
     const centre = mesh.point(0, 0, 0);
-    const ring: number[] = [];
+    const ring: f64[] = [];
     for (let i = 0; i < this.segments; i++) {
       const a = (i / this.segments) * TAU;
       ring.push(mesh.point(this.radius * Math.cos(a), 0, this.radius * Math.sin(a)));
@@ -448,7 +448,7 @@ class RaceCar extends SceneObject {
     return super.describe() + `: ${this.team.car}`;
   }
 
-  private sponsor(index: number): string {
+  private sponsor(index: f64): string {
     return index < this.sponsors.length ? this.sponsors[index] : "";
   }
 
@@ -576,7 +576,7 @@ class Font {
     "......###......"
   ];
 
-  static glyph(ch: string): number {
+  static glyph(ch: string): f64 {
     let found = -1;
     for (let i = 0; i < Font.chars.length; i++) {
       if (Font.chars[i] === ch) {
@@ -587,7 +587,7 @@ class Font {
     return found;
   }
 
-  static pattern(g: number): string {
+  static pattern(g: f64): string {
     return Font.rows[g];
   }
 }
@@ -595,31 +595,31 @@ class Font {
 // ---- the renderer ---------------------------------------------------------
 
 interface RenderTarget {
-  plot(x: number, y: number, z: number, part: number, shade: number, bias: number): void;
+  plot(x: f64, y: f64, z: f64, part: f64, shade: f64, bias: f64): void;
 }
 
 class Renderer implements RenderTarget {
   private mesh: Mesh;
-  private depth: Grid<number>;
-  private part: Grid<number>;
-  private shade: Grid<number>;
-  private rx: number[] = [];
-  private ry: number[] = [];
-  private rz: number[] = [];
-  private sx: number[] = [];
-  private sy: number[] = [];
-  private sd: number[] = [];
+  private depth: Grid<f64>;
+  private part: Grid<f64>;
+  private shade: Grid<f64>;
+  private rx: f64[] = [];
+  private ry: f64[] = [];
+  private rz: f64[] = [];
+  private sx: f64[] = [];
+  private sy: f64[] = [];
+  private sd: f64[] = [];
   private line: string[] = [];
-  private ca: number = 0;
-  private sa: number = 0;
-  private ct: number = 0;
-  private st: number = 0;
+  private ca: f64 = 0;
+  private sa: f64 = 0;
+  private ct: f64 = 0;
+  private st: f64 = 0;
 
-  constructor(mesh: Mesh, w: number, h: number) {
+  constructor(mesh: Mesh, w: f64, h: f64) {
     this.mesh = mesh;
-    this.depth = new Grid<number>(w, h, 1000000000);
-    this.part = new Grid<number>(w, h, -1);
-    this.shade = new Grid<number>(w, h, 0);
+    this.depth = new Grid<f64>(w, h, 1000000000);
+    this.part = new Grid<f64>(w, h, -1);
+    this.shade = new Grid<f64>(w, h, 0);
     for (let i = 0; i < mesh.pointCount; i++) {
       this.rx.push(0);
       this.ry.push(0);
@@ -633,7 +633,7 @@ class Renderer implements RenderTarget {
     }
   }
 
-  private transform(angle: number, spin: number): void {
+  private transform(angle: f64, spin: f64): void {
     const mesh = this.mesh;
     const points = mesh.pointCount;
     const ca = Math.cos(angle);
@@ -668,7 +668,7 @@ class Renderer implements RenderTarget {
     }
   }
 
-  plot(x: number, y: number, z: number, p: number, s: number, bias: number): void {
+  plot(x: f64, y: f64, z: f64, p: f64, s: f64, bias: f64): void {
     const xr = x * this.ca + z * this.sa;
     const zr = z * this.ca - x * this.sa;
     const yr = y * this.ct - zr * this.st;
@@ -692,7 +692,7 @@ class Renderer implements RenderTarget {
   }
 
   // Rasterise one triangle, dithering the brightness per cell.
-  private tri(a: number, b: number, c: number, p: number, lum: number): void {
+  private tri(a: f64, b: f64, c: f64, p: f64, lum: f64): void {
     const ax = this.sx[a];
     const ay = this.sy[a];
     const bx = this.sx[b];
@@ -836,7 +836,7 @@ class Renderer implements RenderTarget {
     }
   }
 
-  draw(frame: number): void {
+  draw(frame: f64): void {
     this.depth.clear(1000000000);
     this.part.clear(-1);
     this.shade.clear(0);
@@ -948,15 +948,15 @@ class Renderer implements RenderTarget {
 // ---- the HUD --------------------------------------------------------------
 
 interface HudStats {
-  speed: number;
-  gear: number;
+  speed: f64;
+  gear: f64;
   lap: string;
   bar: string;
 }
 
 // Concatenate any mix of text and numbers; the first piece is always text,
 // so the running value is a string.
-fn joined(...pieces: (string | number)[]): string {
+fn joined(...pieces: (string | f64)[]): string {
   let out = "";
   for (const piece of pieces) {
     out = out + piece;
@@ -965,15 +965,15 @@ fn joined(...pieces: (string | number)[]): string {
 }
 
 class Hud {
-  private width: number;
+  private width: f64;
   private team: Team;
 
-  constructor(width: number, team: Team) {
+  constructor(width: f64, team: Team) {
     this.width = width;
     this.team = team;
   }
 
-  private pad(n: number, width: number): string {
+  private pad(n: f64, width: f64): string {
     let s = `${n}`;
     while (s.length < width) {
       s = `0${s}`;
@@ -981,7 +981,7 @@ class Hud {
     return s;
   }
 
-  private bar(speed: number): string {
+  private bar(speed: f64): string {
     // A nested class: it exists only while this method runs, captures the
     // method's scope, and turns itself into text through toString.
     class Bar {
@@ -1001,7 +1001,7 @@ class Hud {
     return String(out);
   }
 
-  stats(frame: number): HudStats {
+  stats(frame: f64): HudStats {
     const speed = Math.floor(312 + 46 * Math.sin(frame * 0.13) + 12 * Math.sin(frame * 0.31));
     const gear = speed > 340 ? 8 : speed > 300 ? 7 : 6;
     const t = frame * FRAME_MS;
@@ -1009,9 +1009,9 @@ class Hud {
     return { speed, gear, lap, bar: this.bar(speed) };
   }
 
-  render(frame: number): string {
+  render(frame: f64): string {
     const s = this.stats(frame);
-    const pieces: (string | number)[] = [
+    const pieces: (string | f64)[] = [
       "  MAX VERSTAPPEN  #",
       this.team.number,
       "  ",
@@ -1034,7 +1034,7 @@ class Hud {
 
 // An async generator: it may await and yield in the same body, and
 // `for await` drives it.
-async fn* frames(limit: number) {
+async fn* frames(limit: f64) {
   if (limit <= 0) {
     return;
   }
@@ -1055,7 +1055,7 @@ class Director {
     this.hud = hud;
   }
 
-  async play(limit: number): void {
+  async play(limit: f64): void {
     for await (const frame of frames(limit)) {
       this.renderer.draw(frame);
       print("\e[H");
@@ -1073,19 +1073,19 @@ class Director {
 class ManualCell {
   private buf: any;
 
-  constructor(size: number) {
+  constructor(size: f64) {
     this.buf = memory.alloc(size);
   }
 
-  get size(): number {
+  get size(): f64 {
     return memory.size(this.buf);
   }
 
-  put(offset: number, byte: number): void {
+  put(offset: f64, byte: f64): void {
     memory.write(this.buf, offset, byte);
   }
 
-  get(offset: number): number {
+  get(offset: f64): f64 {
     return memory.read(this.buf, offset);
   }
 

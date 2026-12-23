@@ -4,7 +4,7 @@
 // way the reference infers it; a method takes its method name; a bound function
 // is "bound " followed by the name it was bound from; and an anonymous callback
 // written inline has no name at all.
-const named = (a: number): number => a;
+const named = (a: f64): f64 => a;
 assert(named.name === "named", "the declaration names it: [" + named.name + "]");
 
 // The name belongs to the function, not to the variable that reads it: an alias
@@ -14,7 +14,7 @@ assert(alias.name === "named", "an alias keeps the name: [" + alias.name + "]");
 
 // A method used as a value carries its method name.
 class Counter {
-  bump(by: number): number {
+  bump(by: f64): f64 {
     return by;
   }
 }
@@ -27,7 +27,7 @@ assert(bound.name === "bound named", "a bound function: [" + bound.name + "]");
 
 // An anonymous function written inline has no name, and the reference answers
 // the empty string rather than something made up.
-const inline = [(x: number): number => x * 2][0];
+const inline = [(x: f64): f64 => x * 2][0];
 assert(inline.name === "", "an inline callback: [" + inline.name + "]");
 
 // Name is a string, and reading it does not change what the function does.

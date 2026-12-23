@@ -5,7 +5,7 @@
 // here, for the reason `.call` states -- there is no `this` outside a method. A
 // method taken as a value already carries its receiver, and binding it does not
 // replace that.
-const add = (x: number, y: number): number => x + y;
+const add = (x: f64, y: f64): f64 => x + y;
 
 // One leading argument, filled in at bind time and not at call time.
 const addFive = add.bind(null, 5);
@@ -28,8 +28,8 @@ assert(addFifteen() === 15);
 
 // A method used as a value keeps the receiver it was taken from, across bind.
 class Counter {
-  n: number = 0;
-  bump(): number {
+  n: f64 = 0;
+  bump(): f64 {
     this.n = this.n + 1;
     return this.n;
   }

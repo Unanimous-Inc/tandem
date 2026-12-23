@@ -7,7 +7,7 @@
 // append behind a call that could capture is a use-after-free, so this case is the
 // guard on the whitelist rather than on the optimisation: it costs the same
 // 347,604,802 instructions before and after the change.
-fn capture(t: string): number {
+fn capture(t: string): f64 {
   return t.length;
 }
 

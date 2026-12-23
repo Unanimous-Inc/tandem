@@ -13,11 +13,11 @@
 // number, and a method member is called.
 
 interface By {
-  by: number;
+  by: f64;
 }
 
 class Reader {
-  count(p: By): number {
+  count(p: By): f64 {
     return p.by;
   }
 }

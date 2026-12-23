@@ -1,7 +1,7 @@
 // An async function returns a promise. await waits for a promise to settle
 // before the function carries on.
 
-async fn fetchValue(id: number, ms: number): string {
+async fn fetchValue(id: f64, ms: f64): string {
   await delay(ms);
   return "value-" + id + " (" + ms + "ms)";
 }
@@ -18,7 +18,7 @@ println("parallel:", await Promise.all(pending));
 // The other combinators join concurrent work with different policies:
 // allSettled reports every outcome, race takes the first to settle, any the
 // first success.
-async fn maybe(id: number, ms: number, fail: boolean): string {
+async fn maybe(id: f64, ms: f64, fail: boolean): string {
   await delay(ms);
   if (fail) {
     throw "failed-" + id;
@@ -30,7 +30,7 @@ println("race:", await Promise.race([maybe(3, 10, false), maybe(4, 1, false)]));
 println("any:", await Promise.any([maybe(5, 1, true), maybe(6, 5, false)]));
 
 // Async arrow functions
-const slowDouble = async (n: number): number => {
+const slowDouble = async (n: f64): f64 => {
   await delay(5);
   return n * 2;
 };
@@ -44,7 +44,7 @@ for (const id of [1, 2, 3]) {
 println("in a loop:", labels);
 
 // Async functions compose with promise helpers
-async fn twice(n: number): number {
+async fn twice(n: f64): f64 {
   return await slowDouble(await slowDouble(n));
 }
 println("twice(5) =", await twice(5));

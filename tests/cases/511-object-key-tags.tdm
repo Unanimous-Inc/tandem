@@ -5,7 +5,7 @@
 // when the middle entry is deleted, and keys that share a long prefix staying
 // distinct.
 
-const o: Record<string, number> = {};
+const o: Record<string, f64> = {};
 const n = 200;
 for (let i = 0; i < n; i++) { o["k" + i] = i * 7; }
 
@@ -18,7 +18,7 @@ for (let i = 0; i < n; i++) { sum += o["k" + i]; }
 assert(sum === 139300, "every key reads back its own value, sum is 139300");
 
 // A prefix pair differs only in the last byte, so the words differ too.
-const prefix: Record<string, number> = { "abcdefgh1": 1, "abcdefgh2": 2, "abcdefghijklmnop": 3 };
+const prefix: Record<string, f64> = { "abcdefgh1": 1, "abcdefgh2": 2, "abcdefghijklmnop": 3 };
 assert(prefix["abcdefgh1"] === 1 && prefix["abcdefgh2"] === 2 &&
        prefix["abcdefghijklmnop"] === 3, "keys sharing a prefix stay distinct");
 assert(prefix["abcdefgh3"] === undefined, "a missing prefix key reads undefined");
@@ -28,7 +28,7 @@ o.k5 = 1000;
 assert(o["k5"] === 1000, "a write is visible through the string subscript");
 
 // Deleting shifts the rest without losing their words.
-const d: Record<string, number> = { a: 1, b: 2, c: 3, d: 4 };
+const d: Record<string, f64> = { a: 1, b: 2, c: 3, d: 4 };
 delete d.b;
 assert(d.a === 1 && d.c === 3 && d.d === 4, "entries after a delete keep their values");
 assert(d["b"] === undefined, "the deleted key reads undefined");

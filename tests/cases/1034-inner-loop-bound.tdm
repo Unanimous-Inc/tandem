@@ -6,7 +6,7 @@
 //
 // The numbers are the closed forms, written out as the arithmetic a reader can
 // check by hand rather than as a copy of what the compiler produced.
-const a: number[] = [1, 2, 3, 4, 5];
+const a: f64[] = [1, 2, 3, 4, 5];
 
 // sum over i < j of a[i] * a[j] = ((sum)^2 - sum of squares) / 2
 let tri = 0;
@@ -47,7 +47,7 @@ for (let i = 0; i < a.length; i++) {
 assert(asValue === 20, "10 pairs, and the index difference sums to 20");
 
 // and an empty inner range does nothing rather than reading slot 0
-const one: number[] = [7];
+const one: f64[] = [7];
 let emptyInner = 0;
 for (let i = 0; i < one.length; i++) {
   for (let j = i + 1; j < one.length; j++) emptyInner += one[j];

@@ -40,7 +40,7 @@ assert(xs.join(",") === "3,1,2", "toReversed mutated its receiver");
 
 const wide: any = [10, 9, 1];
 assert(wide.toSorted().join(",") === "1,10,9", "the default sort is not string order");
-assert(xs.toSorted((a: number, b: number): number => b - a).join(",") === "3,2,1",
+assert(xs.toSorted((a: f64, b: f64): f64 => b - a).join(",") === "3,2,1",
   "a comparator did not reach toSorted");
 assert(xs.join(",") === "3,1,2", "toSorted mutated its receiver");
 
