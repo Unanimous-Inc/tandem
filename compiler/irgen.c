@@ -3027,7 +3027,7 @@ static void intern_union_members(AnnTable *t, TypeAnn *ann) {
 
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
     TypeAnn *ann = e->as.check.ann;
-    if (ann->kind == ANN_PRIM && ann->as.prim == PRIM_NUMBER) {
+    if (ann->kind == ANN_PRIM && ann->as.prim == PRIM_F64) {
         char *ok = label(f, "numok");
         char *bad = label(f, "numbad");
         char *hi = tmp(f);
@@ -6684,7 +6684,7 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             Val inner = emit_expr(g, f, e->as.asExpr.expr);
             Ty *want = e->as.asExpr.ann ? ann_to_ty(e->as.asExpr.ann) : T_unknown;
             if (want->k == TY_NUMBER)
-                return (Val){unbox(g, f, inner, T_number, e->line, e->col),
+                return (Val){unbox(g, f, inner, T_f64, e->line, e->col),
                              REP_DOUBLE};
             if (want->k == TY_STRING || want->k == TY_BOOLEAN) {
                 Val out = {box(f, inner), REP_I64};

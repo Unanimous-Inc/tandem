@@ -238,7 +238,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     // UTC set reads `gmtime_r`). The statics are the four entry points that
     // used to hang off the host object, plus the two clocks and the duration
     // formatter that turn a measurement into text.
-    static const NativeFieldSpec DATE_FIELDS[] = {{"time", PRIM_NUMBER}};
+    static const NativeFieldSpec DATE_FIELDS[] = {{"time", PRIM_F64}};
     static const char *const DATE_CTOR[] = {"args"};
     static const char *const PARSE[] = {"text"};
     static const char *const MS[] = {"ms"};
@@ -246,59 +246,59 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     static const char *const UTC[] = {"year", "month", "day", "hour", "minute",
                                       "second", "millisecond"};
     static const NativeMethodSpec DATE_METHODS[] = {
-        {"now", PRIM_NUMBER, true, {NULL, 0, 0, false}},
-        {"parse", PRIM_NUMBER, true, {PARSE, 1, 1, false}},
-        {"UTC", PRIM_NUMBER, true, {UTC, 7, 1, false}},
+        {"now", PRIM_F64, true, {NULL, 0, 0, false}},
+        {"parse", PRIM_F64, true, {PARSE, 1, 1, false}},
+        {"UTC", PRIM_F64, true, {UTC, 7, 1, false}},
         {"toISOString", PRIM_STRING, true, {MS, 1, 0, false}},
         {"iso", PRIM_STRING, true, {MS, 1, 0, false}},
-        {"monotonicMs", PRIM_NUMBER, true, {NULL, 0, 0, false}},
+        {"monotonicMs", PRIM_F64, true, {NULL, 0, 0, false}},
         {"duration", PRIM_STRING, true, {MS, 1, 1, false}},
-        {"since", PRIM_NUMBER, true, {MS, 1, 1, false}},
-        {"getTime", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"valueOf", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getTimezoneOffset", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"since", PRIM_F64, true, {MS, 1, 1, false}},
+        {"getTime", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"valueOf", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getTimezoneOffset", PRIM_F64, false, {NULL, 0, 0, false}},
         // The deprecated pair: `getYear` reads the year as an offset from 1900
         // inside the twentieth century and as the year itself outside it, and
         // `setYear` is its inverse. Kept because reference code calls them.
-        {"getYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getMonth", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getDate", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getDay", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getHours", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getMinutes", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getSeconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getMilliseconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCMonth", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCDate", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCDay", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCHours", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCMinutes", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCSeconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCMilliseconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getYear", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getFullYear", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getMonth", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getDate", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getDay", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getHours", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getMinutes", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getSeconds", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getMilliseconds", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCFullYear", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCMonth", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCDate", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCDay", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCHours", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCMinutes", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCSeconds", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCMilliseconds", PRIM_F64, false, {NULL, 0, 0, false}},
         {"toISOString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toJSON", PRIM_UNKNOWN, false, {NULL, 0, 0, false}},
         {"toUTCString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toGMTString", PRIM_STRING, false, {NULL, 0, 0, false}},
-        {"setTime", PRIM_NUMBER, false, {MS, 1, 1, false}},
+        {"setTime", PRIM_F64, false, {MS, 1, 1, false}},
 
-        {"setMilliseconds", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setUTCSeconds", PRIM_NUMBER, false, {MS, 2, 1, false}},
-        {"setUTCMilliseconds", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setUTCMinutes", PRIM_NUMBER, false, {MS, 3, 1, false}},
-        {"setUTCHours", PRIM_NUMBER, false, {MS, 4, 1, false}},
-        {"setUTCDate", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setUTCMonth", PRIM_NUMBER, false, {MS, 2, 1, false}},
-        {"setUTCFullYear", PRIM_NUMBER, false, {MS, 3, 1, false}},
-        {"setFullYear", PRIM_NUMBER, false, {MS, 3, 1, false}},
-        {"setYear", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setMonth", PRIM_NUMBER, false, {MS, 2, 1, false}},
-        {"setHours", PRIM_NUMBER, false, {MS, 4, 1, false}},
-        {"setSeconds", PRIM_NUMBER, false, {MS, 2, 1, false}},
-        {"setDate", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setMinutes", PRIM_NUMBER, false, {MS, 3, 1, false}},
+        {"setMilliseconds", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setUTCSeconds", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setUTCMilliseconds", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setUTCMinutes", PRIM_F64, false, {MS, 3, 1, false}},
+        {"setUTCHours", PRIM_F64, false, {MS, 4, 1, false}},
+        {"setUTCDate", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setUTCMonth", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setUTCFullYear", PRIM_F64, false, {MS, 3, 1, false}},
+        {"setFullYear", PRIM_F64, false, {MS, 3, 1, false}},
+        {"setYear", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setMonth", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setHours", PRIM_F64, false, {MS, 4, 1, false}},
+        {"setSeconds", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setDate", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setMinutes", PRIM_F64, false, {MS, 3, 1, false}},
         {"toDateString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toTimeString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"format", PRIM_STRING, false, {PATTERN, 1, 1, false}},
@@ -2669,7 +2669,7 @@ static Node *literal_node(Analyzer *A, ConstValue *c, int line, int col) {
         case CV_NUM:
             n->kind = N_NUM;
             n->as.num.value = c->num;
-            n->t = T_number;
+            n->t = T_f64;
             break;
         case CV_STR:
             n->kind = N_STR;
@@ -2947,7 +2947,7 @@ static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
     switch (op) {
         case OP_ADD:
             if (l->k == TY_STRING || r->k == TY_STRING) return T_string;
-            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return T_number;
+            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return T_f64;
             return T_unknown;
         case OP_SUB:
         case OP_MUL:
@@ -2959,7 +2959,7 @@ static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
         case OP_SHL:
         case OP_SHR:
         case OP_USHR:
-            return T_number;
+            return T_f64;
         case OP_IN:
             return T_boolean;
         default:
@@ -3054,7 +3054,7 @@ static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int
 static void check_operands(BinOp op, Node *left, Node *right, int line, int col) {
     Ty *lt = left->t ? left->t : T_unknown;
     Ty *rt = right->t ? right->t : T_unknown;
-    TypeAnn *number_ann = ann_prim(PRIM_NUMBER);
+    TypeAnn *number_ann = ann_prim(PRIM_F64);
     TypeAnn *string_ann = ann_prim(PRIM_STRING);
     if (op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
         op == OP_BAND || op == OP_BOR || op == OP_BXOR || op == OP_SHL ||
@@ -3355,7 +3355,7 @@ static void narrow_name(Analyzer *A, Node *target, Ty *want, bool positive) {
 
 static Ty *typeof_type(const char *name) {
     if (strcmp(name, "string") == 0) return T_string;
-    if (strcmp(name, "number") == 0) return T_number;
+    if (strcmp(name, "number") == 0) return T_f64;
     if (strcmp(name, "boolean") == 0) return T_boolean;
     if (strcmp(name, "undefined") == 0) return T_undefined;
     if (strcmp(name, "object") == 0) return T_object;
@@ -3562,7 +3562,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         if (number_constant(prop, &value)) {
             Node *lit = synth_node(A, N_NUM, e->line, e->col);
             lit->as.num.value = value;
-            lit->t = T_number;
+            lit->t = T_f64;
             return lit;
         }
     }
@@ -3571,7 +3571,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         (ot->k == TY_STRING || ot->k == TY_ARRAY || ot->k == TY_TUPLE)) {
         e->as.member.memberKind = MK_LENGTH;
         e->as.member.lengthOf = ot->k == TY_STRING ? 1 : 2;
-        e->t = T_number;
+        e->t = T_f64;
         return e;
     }
     if (ot->k == TY_ENUM) {
@@ -4724,7 +4724,7 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
 static Node *analyze_expr_inner(Analyzer *A, Node *e) {
     switch (e->kind) {
         case N_NUM:
-            e->t = T_number;
+            e->t = T_f64;
             return e;
         case N_STR:
             e->t = T_string;
@@ -4904,7 +4904,7 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             if (ot->k == TY_ENUM) {
                 Ty *it = index->t ? index->t : T_unknown;
                 // By name reads the number, by number reads the name back.
-                e->t = it->k == TY_STRING ? T_number
+                e->t = it->k == TY_STRING ? T_f64
                       : it->k == TY_NUMBER || it->k == TY_ENUM ? T_string
                                                                : T_unknown;
                 return e;
@@ -4962,13 +4962,13 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             e->as.unary.arg = arg;
             e->t = e->as.unary.op == OP_NOT      ? T_boolean
                    : e->as.unary.op == OP_TYPEOF ? T_string
-                                                 : T_number;
+                                                 : T_f64;
             return e;
         }
 
         case N_POSTFIX:
             e->as.postfix.arg = analyze_expr(A, e->as.postfix.arg);
-            e->t = T_number;
+            e->t = T_f64;
             return e;
 
         case N_BINARY: {

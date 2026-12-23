@@ -9,7 +9,19 @@
 
 static Ty ty_unknown_v = {.k = TY_UNKNOWN};
 static Ty ty_never_v = {.k = TY_NEVER};
-static Ty ty_number_v = {.k = TY_NUMBER};
+// One object per named numeric type. The integer widths differ only in these
+// two fields, so the checker's arithmetic rules read them rather than switching
+// on a kind per width. `bits == 0` is the double.
+static Ty ty_i8_v = {.k = TY_NUMBER, .bits = 8, .signedInt = true};
+static Ty ty_u8_v = {.k = TY_NUMBER, .bits = 8, .signedInt = false};
+static Ty ty_i16_v = {.k = TY_NUMBER, .bits = 16, .signedInt = true};
+static Ty ty_u16_v = {.k = TY_NUMBER, .bits = 16, .signedInt = false};
+static Ty ty_i32_v = {.k = TY_NUMBER, .bits = 32, .signedInt = true};
+static Ty ty_u32_v = {.k = TY_NUMBER, .bits = 32, .signedInt = false};
+static Ty ty_i64_v = {.k = TY_NUMBER, .bits = 64, .signedInt = true};
+static Ty ty_u64_v = {.k = TY_NUMBER, .bits = 64, .signedInt = false};
+static Ty ty_f64_v = {.k = TY_NUMBER, .bits = 0, .signedInt = true};
+static Ty ty_char_v = {.k = TY_CHAR};
 static Ty ty_string_v = {.k = TY_STRING};
 static Ty ty_boolean_v = {.k = TY_BOOLEAN};
 static Ty ty_null_v = {.k = TY_NULL};
@@ -19,7 +31,16 @@ static Ty ty_object_v = {.k = TY_OBJECT};
 
 Ty *T_unknown = &ty_unknown_v;
 Ty *T_never = &ty_never_v;
-Ty *T_number = &ty_number_v;
+Ty *T_i8 = &ty_i8_v;
+Ty *T_u8 = &ty_u8_v;
+Ty *T_i16 = &ty_i16_v;
+Ty *T_u16 = &ty_u16_v;
+Ty *T_i32 = &ty_i32_v;
+Ty *T_u32 = &ty_u32_v;
+Ty *T_i64 = &ty_i64_v;
+Ty *T_u64 = &ty_u64_v;
+Ty *T_f64 = &ty_f64_v;
+Ty *T_char = &ty_char_v;
 Ty *T_string = &ty_string_v;
 Ty *T_boolean = &ty_boolean_v;
 Ty *T_null = &ty_null_v;
@@ -500,6 +521,16 @@ bool ty_is_subtype(Ty *a, Ty *b) {
         return class_implements(a->cls, b->iface);
     // An enum value is a number: it may be used wherever a number is wanted.
     // The reverse is not true, which is what keeps `Color` distinct.
+    // Numeric widening: an integer fits a wider one of the same signedness, a
+    // signed one of the next width, and any integer fits the double. Narrowing
+    // loses values, so the checker makes it a cast rather than an assignment.
+    if (a->k == TY_NUMBER && b->k == TY_NUMBER) {
+        if (a->bits == 0) return b->bits == 0;
+        if (b->bits == 0) return true;
+        if (a->bits >= b->bits) return a->bits == b->bits && a->signedInt == b->signedInt;
+        if (a->signedInt == b->signedInt) return true;
+        return a->bits < b->bits;
+    }
     if (a->k == TY_ENUM && b->k == TY_NUMBER) return true;
     if (a->k == TY_PARAM || b->k == TY_PARAM) return true; // unresolvable, accept
     // A tuple is a fixed-length array: each position must fit the element.
@@ -582,11 +613,22 @@ bool ty_is_subtype(Ty *a, Ty *b) {
     }
 }
 
+// What a numeric type is called: the width and signedness it was declared with,
+// or `f64` for the double.
+static const char *num_type_name(Ty *t) {
+    if (t->bits == 0) return "f64";
+    if (t->bits == 8) return t->signedInt ? "i8" : "u8";
+    if (t->bits == 16) return t->signedInt ? "i16" : "u16";
+    if (t->bits == 32) return t->signedInt ? "i32" : "u32";
+    return t->signedInt ? "i64" : "u64";
+}
+
 const char *ty_name(Ty *t) {
     switch (t->k) {
         case TY_UNKNOWN: return "unknown";
         case TY_NEVER: return "undefined";
-        case TY_NUMBER: return "number";
+        case TY_NUMBER: return num_type_name(t);
+        case TY_CHAR: return "char";
         case TY_STRING: return "string";
         case TY_BOOLEAN: return "boolean";
         case TY_NULL: return "null";
@@ -705,7 +747,16 @@ Ty *ann_to_ty(TypeAnn *ann) {
     switch (ann->kind) {
         case ANN_PRIM:
             switch (ann->as.prim) {
-                case PRIM_NUMBER: return T_number;
+                case PRIM_I8: return T_i8;
+                case PRIM_U8: return T_u8;
+                case PRIM_I16: return T_i16;
+                case PRIM_U16: return T_u16;
+                case PRIM_I32: return T_i32;
+                case PRIM_U32: return T_u32;
+                case PRIM_I64: return T_i64;
+                case PRIM_U64: return T_u64;
+                case PRIM_F64: return T_f64;
+                case PRIM_CHAR: return T_char;
                 case PRIM_STRING: return T_string;
                 case PRIM_BOOLEAN: return T_boolean;
                 case PRIM_VOID:
@@ -774,7 +825,16 @@ Ty *ann_to_ty(TypeAnn *ann) {
 
 static const char *prim_name(PrimName name) {
     switch (name) {
-        case PRIM_NUMBER: return "number";
+        case PRIM_I8: return "i8";
+        case PRIM_U8: return "u8";
+        case PRIM_I16: return "i16";
+        case PRIM_U16: return "u16";
+        case PRIM_I32: return "i32";
+        case PRIM_U32: return "u32";
+        case PRIM_I64: return "i64";
+        case PRIM_U64: return "u64";
+        case PRIM_F64: return "f64";
+        case PRIM_CHAR: return "char";
         case PRIM_STRING: return "string";
         case PRIM_BOOLEAN: return "boolean";
         case PRIM_ANY: return "any";
@@ -863,11 +923,30 @@ bool ann_is_voidish(TypeAnn *ann) {
 
 enum { MATCH_YES, MATCH_NO, MATCH_MAYBE };
 
+// The named type a numeric or char primitive annotation asks for, or NULL when
+// the primitive is not one of those.
+static Ty *prim_numeric_ty(PrimName name) {
+    switch (name) {
+        case PRIM_I8: return T_i8;
+        case PRIM_U8: return T_u8;
+        case PRIM_I16: return T_i16;
+        case PRIM_U16: return T_u16;
+        case PRIM_I32: return T_i32;
+        case PRIM_U32: return T_u32;
+        case PRIM_I64: return T_i64;
+        case PRIM_U64: return T_u64;
+        case PRIM_F64: return T_f64;
+        case PRIM_CHAR: return T_char;
+        default: return NULL;
+    }
+}
+
 static int prim_matches(Ty *ty, PrimName name) {
     if (name == PRIM_ANY || name == PRIM_UNKNOWN) return MATCH_YES;
     // An enum value is a number; the reverse is not true, which is what keeps
     // the enum distinct at the annotation it is checked against.
-    if (ty->k == TY_ENUM && name == PRIM_NUMBER) return MATCH_YES;
+    if (ty->k == TY_ENUM && (name == PRIM_I64 || name == PRIM_F64))
+        return MATCH_MAYBE; // a number of unknown width
     if (ty->k == TY_UNKNOWN || ty->k == TY_PARAM) return MATCH_MAYBE;
     if (ty->k == TY_NEVER) return MATCH_YES;
     if (ty->k == TY_UNION) {
@@ -880,9 +959,10 @@ static int prim_matches(Ty *ty, PrimName name) {
         if (!any_no) return MATCH_MAYBE;
         return all_yes ? MATCH_NO : MATCH_MAYBE;
     }
+    Ty *named = prim_numeric_ty(name);
+    if (named) return ty == named ? MATCH_YES : MATCH_NO;
     TyKind want;
     switch (name) {
-        case PRIM_NUMBER: want = TY_NUMBER; break;
         case PRIM_STRING: want = TY_STRING; break;
         case PRIM_BOOLEAN: want = TY_BOOLEAN; break;
         case PRIM_NULL: want = TY_NULL; break;
@@ -1170,7 +1250,16 @@ void ann_table_init(AnnTable *t) {
 
 static int prim_code(PrimName name) {
     switch (name) {
-        case PRIM_NUMBER: return A_NUMBER;
+        case PRIM_I8: return A_I8;
+        case PRIM_U8: return A_U8;
+        case PRIM_I16: return A_I16;
+        case PRIM_U16: return A_U16;
+        case PRIM_I32: return A_I32;
+        case PRIM_U32: return A_U32;
+        case PRIM_I64: return A_I64;
+        case PRIM_U64: return A_U64;
+        case PRIM_F64: return A_NUMBER;
+        case PRIM_CHAR: return A_CHAR;
         case PRIM_STRING: return A_STRING;
         case PRIM_BOOLEAN: return A_BOOLEAN;
         case PRIM_VOID: return A_VOID;

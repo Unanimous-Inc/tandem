@@ -11,7 +11,7 @@
     }
 
 RET_CONST(ret_string, T_string)
-RET_CONST(ret_number, T_number)
+RET_CONST(ret_number, T_f64)
 RET_CONST(ret_boolean, T_boolean)
 RET_CONST(ret_undefined, T_undefined)
 RET_CONST(ret_unknown, T_unknown)
@@ -20,7 +20,7 @@ static Ty *ret_number_undefined(Ty *self, Ty **args, int nargs) {
     (void)self;
     (void)args;
     (void)nargs;
-    Ty *options[2] = {T_number, T_undefined};
+    Ty *options[2] = {T_f64, T_undefined};
     return ty_union(options, 2);
 }
 static Ty *ret_string_array(Ty *self, Ty **args, int nargs) {
@@ -41,7 +41,7 @@ static Ty *ret_number_array(Ty *self, Ty **args, int nargs) {
     (void)self;
     (void)args;
     (void)nargs;
-    return ty_array(T_number);
+    return ty_array(T_f64);
 }
 
 static Ty *ret_string_or_undefined(Ty *self, Ty **args, int nargs) {
@@ -83,11 +83,11 @@ static Ty *ret_promise_array(Ty *self, Ty **args, int nargs) {
     }
 
 RET_PROMISE(ret_promise_string, T_string)
-RET_PROMISE(ret_promise_number, T_number)
+RET_PROMISE(ret_promise_number, T_f64)
 RET_PROMISE(ret_promise_boolean, T_boolean)
 RET_PROMISE(ret_promise_object, T_object)
 RET_PROMISE(ret_promise_undefined, T_undefined)
-RET_PROMISE(ret_promise_number_array, ty_array(T_number))
+RET_PROMISE(ret_promise_number_array, ty_array(T_f64))
 
 static Ty *elem_of(Ty *self) {
     if (!self) return T_unknown;
@@ -154,7 +154,7 @@ static Ty *ret_from(Ty *self, Ty **args, int nargs) {
 
 static Ty *b_undefined(void) { return T_undefined; }
 static Ty *b_boolean(void) { return T_boolean; }
-static Ty *b_number(void) { return T_number; }
+static Ty *b_number(void) { return T_f64; }
 static Ty *b_string(void) { return T_string; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
 static Ty *b_any(void) { return T_unknown; }
@@ -449,9 +449,9 @@ static const MethodInfo PROMISE_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
-static Ty *prop_number_array(void) { return ty_array(T_number); }
+static Ty *prop_number_array(void) { return ty_array(T_f64); }
 static Ty *prop_string_array(void) { return ty_array(T_string); }
-static Ty *prop_number(void) { return T_number; }
+static Ty *prop_number(void) { return T_f64; }
 static Ty *prop_boolean(void) { return T_boolean; }
 static Ty *prop_string(void) { return T_string; }
 static Ty *prop_object(void) { return T_object; }
