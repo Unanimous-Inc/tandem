@@ -96,6 +96,7 @@ make test        # the case suite, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
+bin/tandem run demos/ui-window.tdm                # a native window drawn by tandem (needs an X display)
 ```
 
 The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
@@ -191,6 +192,17 @@ artwork — edit `SPONSORS`, `TEAM` and `NUMBER` at the top of the file.
 
 ```sh
 bin/tandem run demos/spinning-car.tdm
+```
+
+`demos/ui-window.tdm` opens a native X11 window through `lib/ui` — the
+first-party UI library in [`docs/ui.md`](docs/ui.md): a background, a header
+bar, text in the bundled 8x16 bitmap font, and a box that moves once per frame
+at 60 Hz. It closes on Escape or on the window's close button, space pauses the
+animation, and `--seconds N --animate` or `--seconds N --idle` makes it report
+its own frame pacing before it exits.
+
+```sh
+bin/tandem run demos/ui-window.tdm
 ```
 
 ## The language
@@ -1174,6 +1186,11 @@ const same = await import(name);                   // specifier from a value
   may hold the same private name, and an import never resolves to one, so a
   program that compiles cannot call a name it neither imported nor declared.
 - A module's top-level code may use `await`.
+
+The first-party library that ships in the tree is imported the same way:
+`lib/ui/` is the native window and canvas library
+([`docs/ui.md`](docs/ui.md), demo `demos/ui-window.tdm`), written in tandem and
+talking the X11 wire protocol over the display socket.
 
 ### Built-ins
 
