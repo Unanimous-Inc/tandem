@@ -1226,7 +1226,7 @@ tui.text(1, 1, "hi", 2);  // a cell grid: fg, bg, "bdiur" attributes
 tui.present();            // writes the cells that changed, returns those bytes
 tui.key();                // {name, ctrl, shift, meta, ...}: "up", "escape", "q"
 base64.encode("foobar");  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
-gzip.compress(text);      // gzip bytes; gzip.decompress reverses it
+gzip.compress(text, level?);  // gzip bytes; gzip.decompress reverses it
 zlib.deflate(text, 9);         // RFC 1950 bytes; zlib.inflate reverses it
 zlib.deflateRaw(text, 9);      // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
 zlib.deflateSync(text);        // and inflateSync, deflateRawSync, inflateRawSync: same bytes
@@ -1255,9 +1255,18 @@ builds on its own as a self-test against the published vectors.
 `zlib.deflate` writes a zlib stream (RFC 1950: two header bytes, DEFLATE, an
 Adler-32 trailer) and `zlib.deflateRaw` writes the DEFLATE stream alone, with
 no header at all; `gzip.compress` keeps writing exactly the gzip bytes it
-always has. `level` is 0 (stored blocks) through 9 (the longest search), and 6
-by default. Both `inflate` forms verify the trailer they have and throw on a
-corrupt or truncated stream rather than handing back a prefix of the plaintext.
+always has at its default level. `level` is 0 (stored blocks) through 9 (the
+longest search), and 6 by default; gzip's header records it as RFC 1952's XFL
+byte, and the header carries no modification time, so the same input always
+gives the same bytes. Both `inflate` forms verify the trailer they have and
+throw on a corrupt or truncated stream rather than handing back a prefix of the
+plaintext.
+
+`gzip.decompress` reads a gzip file, not a gzip member: `cat a.gz b.gz` is one
+valid file whose answer is both plaintexts in order, and every member's CRC and
+length must agree. `gzip -9` files, names in the header (FNAME), extra fields
+(FEXTRA), the header checksum (FHCRC) and FTEXT all decode, and trailing zero
+padding after the last member is accepted the way `gzip -d` accepts it.
 
 #### `stream`
 
