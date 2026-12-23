@@ -97,7 +97,9 @@ assert(nonceRefused);
 // Another client's audience is refused.
 let audienceRefused = false;
 try {
-  oauth.verifyIdToken(provider, idToken({ ...good, aud: "someone-else" }), auth.nonce);
+  oauth.verifyIdToken(provider, idToken({
+    iss: "https://provider.example", aud: "someone-else", exp: now + 600, iat: now, nonce: auth.nonce,
+  }), auth.nonce);
 } catch (e) {
   audienceRefused = e is oauth.OAuthError && (e as oauth.OAuthError).code === "bad_id_token";
 }
@@ -106,12 +108,16 @@ assert(audienceRefused);
 // An expired token is refused.
 let expiredRefused = false;
 try {
-  oauth.verifyIdToken(provider, idToken({ ...good, exp: now - 1 }), auth.nonce);
+  oauth.verifyIdToken(provider, idToken({
+    iss: "https://provider.example", aud: "client-abc", exp: now - 1, iat: now, nonce: auth.nonce,
+  }), auth.nonce);
 } catch (e) {
   expiredRefused = e is oauth.OAuthError && (e as oauth.OAuthError).code === "expired_id_token";
 }
 assert(expiredRefused);
 
 // An audience that is a list containing this client is admitted.
-const listed = oauth.verifyIdToken(provider, idToken({ ...good, aud: ["other", "client-abc"] }), auth.nonce);
+const listed = oauth.verifyIdToken(provider, idToken({
+  iss: "https://provider.example", aud: ["other", "client-abc"], exp: now + 600, iat: now, nonce: auth.nonce,
+}), auth.nonce);
 assert(listed.aud.length === 2);
