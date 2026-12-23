@@ -32,19 +32,18 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 
 ## Install
 
-`install.sh` fetches the release archive for this machine, checks it against the
-release's `SHA256SUMS`, and puts the compiler in `/usr/local` (or `~/.local`
-when that is not writable):
-
-```sh
-curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh
-```
-
-| Machine | Archive in the release |
+| Machine | Install |
 | --- | --- |
-| Linux x86-64 | `tandem-<version>-linux-x86_64.tar.gz` |
-| macOS, Apple silicon | `tandem-<version>-macos-arm64.tar.gz` |
-| macOS, Intel | `tandem-<version>-macos-x86_64.tar.gz` |
+| Linux x86-64 | `curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh \| sh` |
+| macOS, Apple silicon | `brew install unanimous-inc/tandem/tandem` |
+| macOS, Intel | `brew install unanimous-inc/tandem/tandem` |
+
+`install.sh` fetches the release archive for the machine, checks it against the
+release's `SHA256SUMS`, and puts the compiler in `/usr/local` (or `~/.local`
+when that is not writable). The macOS line reads the tap
+[`Unanimous-Inc/homebrew-tandem`](https://github.com/Unanimous-Inc/homebrew-tandem):
+one formula with an arm64 branch and an x86-64 branch, so the same line installs
+the slice that Mac is.
 
 Downloading the tarball by hand is the same install — `install.sh` untars it,
 writes `lib/tandem/tandem` beside `lib/tandem/runtime`, and leaves a launcher in
