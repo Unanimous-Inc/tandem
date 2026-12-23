@@ -25,11 +25,11 @@ import * as flex from "./layout.tdm";
 
 export class TextChunk {
   text: string;
-  fg: f64;
-  bg: f64;
+  fg: i64;
+  bg: i64;
   attrs: string;
 
-  constructor(text: string, fg: f64 = -1, bg: f64 = -1, attrs: string = "") {
+  constructor(text: string, fg: i64 = -1, bg: i64 = -1, attrs: string = "") {
     this.text = text;
     this.fg = fg;
     this.bg = bg;
@@ -62,12 +62,12 @@ class TextCell {
   // The columns this cell occupies: 2 for a wide character, 1 for anything else,
   // 0 for a mark or a control character that draws nothing of its own.
   width: f64 = 1;
-  fg: f64 = -1;
-  bg: f64 = -1;
+  fg: i64 = -1;
+  bg: i64 = -1;
   attrs: string = "";
 }
 
-fn cellOf(ch: string, fg: f64, bg: f64, attrs: string): TextCell {
+fn cellOf(ch: string, fg: i64, bg: i64, attrs: string): TextCell {
   const cell = new TextCell();
   cell.ch = ch;
   cell.width = unicode.width(ch);
@@ -299,7 +299,7 @@ export class Canvas {
 
   // One column per cluster, so a run of text is placed by its display width and
   // a wide character covers the column after it rather than being written twice.
-  text(x: f64, y: f64, text: string, fg: f64, bg: f64, attrs: string): void {
+  text(x: f64, y: f64, text: string, fg: i64, bg: i64, attrs: string): void {
     if (y < this.clipY || y >= this.clipY + this.clipH) return;
     let at = x;
     for (const cluster of clustersOf(text)) {
@@ -311,7 +311,7 @@ export class Canvas {
   // One cell. Answers false when the write was refused — outside the clip, a
   // mark that occupies no column, or the second half of a wide character — so a
   // caller can see the refusal instead of reading a frame that quietly moved.
-  put(x: f64, y: f64, ch: string, fg: f64, bg: f64, attrs: string): boolean {
+  put(x: f64, y: f64, ch: string, fg: i64, bg: i64, attrs: string): boolean {
     if (!this.inside(x, y)) return false;
     if (this.isWide(x, y)) return false;
     const width = unicode.width(ch);
@@ -327,7 +327,7 @@ export class Canvas {
     return true;
   }
 
-  fill(x: f64, y: f64, w: f64, h: f64, ch: string, fg: f64, bg: f64, attrs: string): void {
+  fill(x: f64, y: f64, w: f64, h: f64, ch: string, fg: i64, bg: i64, attrs: string): void {
     if (w <= 0 || h <= 0) return;
     const width = unicode.width(ch);
     if (width <= 0) return;
@@ -370,7 +370,7 @@ fn borderGlyphs(style: string): string[] {
 
 // A box edge as one run: the horizontal line, the vertical line, and the
 // corners only where two sides meet.
-fn drawBorder(canvas: Canvas, x: f64, y: f64, w: f64, h: f64, sides: f64[], style: string, fg: f64, bg: f64): void {
+fn drawBorder(canvas: Canvas, x: f64, y: f64, w: f64, h: f64, sides: f64[], style: string, fg: i64, bg: i64): void {
   if (w <= 0 || h <= 0) return;
   const glyphs = borderGlyphs(style);
   const top = sides[0] > 0;
@@ -546,8 +546,8 @@ export class Renderable {
   // The node this one is mounted in: a pointer event bubbles up this chain, and
   // a click focuses the nearest focus stop above the node it landed on.
   parent: Renderable | null = null;
-  fg: f64 = -1;
-  bg: f64 = -1;
+  fg: i64 = -1;
+  bg: i64 = -1;
   visible: boolean = true;
   clipChildren: boolean = false;
   // Focus and keys are the base renderable's, so a ring of stops can hold any
@@ -645,7 +645,7 @@ export class Renderable {
 
 export class BoxRenderable extends Renderable {
   borderStyle: string = "single";
-  borderColor: f64 = -1;
+  borderColor: i64 = -1;
   title: string = "";
   titleAlignment: string = "left";
   bottomTitle: string = "";

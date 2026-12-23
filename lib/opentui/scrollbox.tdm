@@ -12,8 +12,8 @@ export class ScrollBoxRenderable extends ui.Renderable {
   scrollX: f64 = 0;
   scrollY: f64 = 0;
   scrollbar: boolean = true;
-  scrollbarFg: f64 = 8;
-  scrollbarBg: f64 = -1;
+  scrollbarFg: i64 = 8;
+  scrollbarBg: i64 = -1;
   thumb: string = "█";
   track: string = "│";
   // The size of the content, measured after the last layout pass.

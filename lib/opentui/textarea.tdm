@@ -12,7 +12,7 @@ export class TextareaRenderable extends ui.Renderable {
   cursor: f64 = 0;
   wrapMode: string = "word";
   cursorAttrs: string = "r";
-  textFg: f64 = -1;
+  textFg: i64 = -1;
   // The first visual line on screen: the window follows the cursor.
   offset: f64 = 0;
 

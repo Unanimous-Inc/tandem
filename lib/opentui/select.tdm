@@ -7,12 +7,12 @@ import * as ui from "./renderer.tdm";
 
 export class SelectRenderable extends ui.Renderable {
   items: string[] = [];
-  selected: f64 = 0;
+  selected: i64 = 0;
   offset: f64 = 0;
-  itemFg: f64 = -1;
-  itemBg: f64 = -1;
-  selectedFg: f64 = 0;
-  selectedBg: f64 = 4;
+  itemFg: i64 = -1;
+  itemBg: i64 = -1;
+  selectedFg: i64 = 0;
+  selectedBg: i64 = 4;
   onSelect: fn | null = null;
 
   constructor(options: ui.Options = {}) {
@@ -34,7 +34,7 @@ export class SelectRenderable extends ui.Renderable {
     };
   }
 
-  setItems(items: string[], selected: f64 = 0): void {
+  setItems(items: string[], selected: i64 = 0): void {
     this.items = items;
     this.selected = selected;
     this.offset = 0;

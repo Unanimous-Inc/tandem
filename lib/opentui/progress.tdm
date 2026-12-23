@@ -8,12 +8,12 @@ import * as flex from "./layout.tdm";
 import * as ui from "./renderer.tdm";
 
 export class ProgressRenderable extends ui.Renderable {
-  value: f64 = 0;
-  max: f64 = 100;
-  barFg: f64 = 2;
-  barBg: f64 = -1;
-  trackFg: f64 = 8;
-  trackBg: f64 = -1;
+  value: i64 = 0;
+  max: i64 = 100;
+  barFg: i64 = 2;
+  barBg: i64 = -1;
+  trackFg: i64 = 8;
+  trackBg: i64 = -1;
   full: string = "█";
   empty: string = "░";
 
@@ -34,7 +34,7 @@ export class ProgressRenderable extends ui.Renderable {
     };
   }
 
-  setValue(value: f64): void {
+  setValue(value: i64): void {
     this.value = value;
   }
 

@@ -17,8 +17,8 @@ export class InputRenderable extends ui.Renderable {
   value: string = "";
   cursor: f64 = 0;
   placeholder: string = "";
-  textFg: f64 = -1;
-  placeholderFg: f64 = 8;
+  textFg: i64 = -1;
+  placeholderFg: i64 = 8;
   cursorAttrs: string = "r";
   // The first character of the value that is on screen: a value wider than the
   // box scrolls rather than hiding the cursor.

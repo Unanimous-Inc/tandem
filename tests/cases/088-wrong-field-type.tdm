@@ -1,4 +1,4 @@
 //! expect: field 'x' of class 'C' expects number but got string
-class C { x: f64 = 0; }
+class C { x: i64 = 0; }
 const c = new C();
 c.x = "s";

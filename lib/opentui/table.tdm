@@ -11,7 +11,7 @@ import * as ui from "./renderer.tdm";
 export class TableRenderable extends ui.Renderable {
   columns: string[] = [];
   rows: string[][] = [];
-  headerFg: f64 = 15;
+  headerFg: i64 = 15;
   headerAttrs: string = "b";
   rule: string = "─";
   vertical: string = "│";
@@ -19,13 +19,13 @@ export class TableRenderable extends ui.Renderable {
   // The selected body row, or -1 when no key has selected one: a table nobody
   // has moved through is a plain grid, so its frame is the same frame as before
   // the keyboard existed.
-  selected: f64 = -1;
+  selected: i64 = -1;
   // The first body row drawn, which is derived from `selected` on every paint
   // and kept between frames so a selection that is already on screen does not
   // scroll it.
   offset: f64 = 0;
-  selectedFg: f64 = 0;
-  selectedBg: f64 = 4;
+  selectedFg: i64 = 0;
+  selectedBg: i64 = 4;
 
   constructor(options: ui.Options = {}) {
     super(options);
