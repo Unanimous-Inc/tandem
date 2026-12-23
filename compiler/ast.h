@@ -59,6 +59,7 @@ typedef enum {
     TY_UNKNOWN,
     TY_NEVER,
     TY_NUMBER,
+    TY_CHAR,
     TY_STRING,
     TY_BOOLEAN,
     TY_NULL,
@@ -78,6 +79,12 @@ typedef enum {
 
 struct Ty {
     TyKind k;
+    // TY_NUMBER: which numeric type this is. `bits` is 8, 16, 32 or 64 for an
+    // integer width and 0 for the double; `signedInt` says whether an integer
+    // type is signed. TY_CHAR is its own kind and holds no width: a char is one
+    // Unicode scalar, which is not a machine width in any sense.
+    int8_t bits;
+    bool signedInt;
     Ty *elem;                    // array element type, promise value type
     Ty **options;                // union members
     int noptions;
@@ -124,7 +131,10 @@ struct Ty {
 
 extern Ty *T_unknown;
 extern Ty *T_never;
-extern Ty *T_number;
+// The numeric types the language names: `i8`..`u64`, `f64`, and `char`.
+extern Ty *T_i8, *T_u8, *T_i16, *T_u16, *T_i32, *T_u32, *T_i64, *T_u64;
+extern Ty *T_f64;
+extern Ty *T_char;
 extern Ty *T_string;
 extern Ty *T_boolean;
 extern Ty *T_null;
@@ -167,7 +177,19 @@ typedef enum {
 } AnnKind;
 
 typedef enum {
-    PRIM_NUMBER,
+    // The numeric types. The integer widths carry their size and signedness;
+    // `PRIM_F64` is the double, the one numeric type that is not an integer.
+    PRIM_I8,
+    PRIM_U8,
+    PRIM_I16,
+    PRIM_U16,
+    PRIM_I32,
+    PRIM_U32,
+    PRIM_I64,
+    PRIM_U64,
+    PRIM_F64,
+    // One Unicode scalar: a letter, stored whole rather than as a byte.
+    PRIM_CHAR,
     PRIM_STRING,
     PRIM_BOOLEAN,
     PRIM_ANY,
