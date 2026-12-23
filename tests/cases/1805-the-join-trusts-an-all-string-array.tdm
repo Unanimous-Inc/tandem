@@ -1,0 +1,108 @@
+// The join trusts an array that says every element is a string.
+//
+// `Array#join` copies a piece without asking what it is when the array's buffer
+// carries the all-strings flag, which is worth 5 instructions a piece. The flag
+// is only a claim about what has been written so far, so the claim has to be
+// dropped by every path that can write something else -- and the failure mode
+// of a missed path is not a slow join, it is a number read as a string pointer.
+//
+// Every assertion here is on the answer, because the answer is what must not
+// change: an array that stops being all strings takes the general loop and
+// joins exactly as it always did. What this case adds to 1804 is the writing
+// side -- the paths that put a value into an array after it was all strings:
+// a push through an alias the checker cannot see into, a splice that inserts a
+// number, an index assignment, a delete that leaves a hole, a map whose results
+// are numbers, a filter that moves elements rather than making them.
+
+// ---- an all-string array joined as it always was ----
+const names: string[] = ["a", "b"];
+assert(names.join("") === "ab");
+assert(names.join("-") === "a-b");
+
+// ---- a push through an alias: the array is no longer all strings ----
+const alias: any = names;
+assert(alias.push(3) === 3);
+assert(names.join("") === "ab3");
+assert(names.join("-") === "a-b-3");
+assert(alias.join("") === "ab3");
+assert(alias.join(",") === "a,b,3");
+
+// ---- a push of a nullish value, which joins as an empty field ----
+const holes: string[] = ["x"];
+const holesAlias: any = holes;
+holesAlias.push(null);
+assert(holes.join("-") === "x-");
+assert(holes.join("") === "x");
+
+// ---- a splice that inserts a number into an all-string array ----
+const spliced: string[] = ["a", "c"];
+const splicedAlias: any = spliced;
+splicedAlias.splice(1, 0, 7);
+assert(spliced.join("") === "a7c");
+assert(spliced.join("|") === "a|7|c");
+
+// ---- an assignment by index ----
+const assigned: string[] = ["a", "b", "c"];
+const assignedAlias: any = assigned;
+assignedAlias[1] = 0.5;
+assert(assigned.join("") === "a0.5c");
+assert(assigned.join("-") === "a-0.5-c");
+
+// ---- a delete, which leaves a hole that joins as an empty field ----
+const deleted: string[] = ["a", "b", "c"];
+const deletedAlias: any = deleted;
+delete deletedAlias[1];
+assert(deleted.join("") === "ac");
+assert(deleted.join("-") === "a--c");
+
+// ---- a map that returns numbers ----
+const words: string[] = ["a", "bb", "ccc"];
+assert(words.join("-") === "a-bb-ccc");
+const lengths = words.map((w: string) => w.length);
+assert(lengths.join("") === "123");
+assert(lengths.join("-") === "1-2-3");
+
+// ---- a map that returns strings makes an all-string result ----
+const repeated = words.map((w: string) => w + w);
+assert(repeated.join("") === "aabbbbcccccc");
+assert(repeated.join("+") === "aa+bbbb+cccccc");
+
+// ---- a filter moves elements, so its result is as mixed as its input ----
+const kept = words.filter((w: string) => w.length > 1);
+assert(kept.join("") === "bbccc");
+assert(kept.join("-") === "bb-ccc");
+// The callback is typed `string` and a filter over a dirtied array would hand it
+// a number, which is a different test than this one, so the mixed case is
+// asserted through the join alone.
+const dirtyNames: string[] = ["a", "b"];
+const dirtyAlias: any = dirtyNames;
+dirtyAlias.push(3);
+assert(dirtyNames.join("") === "ab3");
+assert(dirtyNames.join("|") === "a|b|3");
+assert(dirtyNames.join() === "a,b,3");
+
+// ---- an array built by push is joined in order, past the first capacity ----
+const built: string[] = [];
+for (let i = 0; i < 20000; i++) {
+  built.push("ab");
+}
+const builtJoin = built.join("");
+assert(builtJoin.length === 40000);
+assert(builtJoin.substring(0, 4) === "abab");
+assert(builtJoin.substring(39996) === "abab");
+assert(built.join("").length === 40000);
+
+// ---- and the same array after one number is pushed is still right ----
+const builtAlias: any = built;
+builtAlias.push(1);
+const dirtyJoin = built.join("");
+assert(dirtyJoin.length === 40001);
+assert(dirtyJoin.substring(40000) === "1");
+assert(dirtyJoin.substring(0, 4) === "abab");
+
+// ---- an empty array, all strings by definition, joins to nothing ----
+const empty: string[] = [];
+assert(empty.join("") === "");
+assert(empty.join("--") === "");
+empty.push("solo");
+assert(empty.join("--") === "solo");

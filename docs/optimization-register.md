@@ -284,6 +284,42 @@ first appears in; the release note follows the tag.
   because the DP cell is `prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1)` and the
   statement loses its span only when both are proved. `map-set 2048` and
   `string-parts 200000` are unchanged. Case 1266.
+- **An array carries its element kind, and the join trusts it** — after 4.12.0.
+  The join's remaining cost was not in its loop but in the fact that the loop had
+  to ask each element what it was, and the answer is a property of the array:
+  a buffer is all strings while every value ever written into it was one.
+  `BLOCK_KIND_STRINGS` sits beside the all-numbers flag in the block header, so it
+  costs no allocation and no field; `array_payload_write` keeps it on every path
+  that stores a caller's `Value`, the emitter's inlined push clears it with a
+  `tandem_array_forget_strings` at the site that knows the value is not a string,
+  and a reserved-append loop says what it is about to write before it writes it.
+  The join then has a typed loop that copies a piece without a tag test.
+  **Measured** against main at `2da7432` (archlinux, clang 22, `-O2` both sides,
+  three reps interleaved, load 6.03): a null-separator join of 200,000 pieces
+  10,466,179 -> 7,742,472 (**-26.02%**), the same with a comma separator
+  15,065,678 -> 9,579,292 (**-36.42%**), a join of 2,000 x 400-byte pieces
+  1,185,664 -> 1,175,360 (-0.87%), and `string-parts 200000` 47,671,267 ->
+  44,947,417 (**-5.71%**, 7.58x -> 7.14x of the C twin), with a push of 200,000
+  strings unchanged (+0.03%).
+  **The flag lied about one shape, and it was a wrong answer, not a slow join.**
+  An array literal's elements are stored straight into the payload by
+  `emit_array`, so the build of the literal is the only thing that can say what it
+  wrote — and it said nothing, leaving `["a", 1, true, "b"]` claiming every
+  element is a string. The typed loop then read the number as a string pointer and
+  the program segfaulted. Found by a checked build, not by reading: with
+  `TANDEM_CHECK_STRINGS=1` in the environment every write path and the join
+  itself recount the payload and abort naming the site, and the first trip named
+  `join` with `element 1 of 4`, which is what pointed at a write path that never
+  reached a helper at all. The literal build now calls
+  `tandem_array_forget_strings` unless every element is a string it can prove;
+  case 1804 carries six literal orders and segfaults without that call (exit 139)
+  and passes with it. **The growth estimate was quadratic** in the same unit: the
+  one-pass join sized its buffer to exactly what the piece in front of it needed,
+  so the next piece grew again, and a 200,000-piece join stopped finishing
+  altogether. The estimate is back and aimed at the pieces still to come
+  (`at / i * (len - i)`), capped, and always at least doubling, so it reaches the
+  final size in one step without a join of long pieces asking for the terabyte
+  behind it. Cases 1804 and 1805.
 
 ## Measured and not shipped
 
