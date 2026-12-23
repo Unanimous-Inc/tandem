@@ -1,0 +1,302 @@
+// One interface, several drivers.
+//
+// A program that talks to SQLite today and PostgreSQL tomorrow should not
+// learn two shapes. This module is the shape: a connection, a prepared
+// statement, values bound by position, typed reads of the current row, a
+// transaction that commits or rolls back, and errors that carry the server's
+// own code next to the server's own words. The drivers -- `bsqlite`, `pg`,
+// and whatever is written next -- implement it, and nothing else in a program
+// has to know which one it holds.
+//
+// Three rules the interface exists to make impossible to break:
+//
+//   - **A value is bound, never pasted.** Parameters are an array, one entry
+//     per placeholder, and `bindValue` refuses anything that is not a scalar or
+//     an array of bytes. There is no door here that takes a string of SQL with
+//     values already inside it, so a quote in a value is a byte in a value.
+//   - **Rows stream.** `step` advances one row and `all`/`each` are built on
+//     it, so a result set larger than memory is a loop, not an allocation.
+//   - **A refusal carries its code.** A `SqlError` holds the driver's own code
+//     (`SQLITE_CONSTRAINT_UNIQUE`, `23505`), the SQLSTATE when the server has
+//     one, the driver's name, and the statement that was refused.
+
+// A value SQL can hold. A blob is its bytes, one number each from 0 to 255 --
+// the shape `net.recvBytes` already answers -- so a values array is plain data
+// with nothing to decode.
+export type SqlValue = number | string | boolean | null | number[];
+
+// One row, in column order.
+export type Row = SqlValue[];
+
+// The shapes a driver needs to name in a signature. A parameter or a member
+// of a function type has to be spelled through an alias in this language, so
+// these are the aliases: one row at a time, and a body that answers nothing.
+export type RowFn = (row: Row) => void;
+export type VoidFn = () => void;
+export type PrepareFn = (sql: string) => Statement;
+
+// The code a driver raises when it has no server-side code of its own to pass
+// on: a socket that went away, a value that cannot be bound.
+export const CLIENT_ERROR = "CLIENT_ERROR";
+
+// `undefined` is `null` at the database's door: an absent parameter is SQL's
+// absent value, not a third kind of nothing.
+export class SqlError extends Error {
+  code: string;
+  sqlState: string;
+  driver: string;
+  query: string;
+  fatal: boolean;
+  constructor(message: string, code: string, driver: string, sqlState: string = "",
+              query: string = "", fatal: boolean = false) {
+    super(message);
+    this.code = code;
+    this.driver = driver;
+    this.sqlState = sqlState;
+    this.query = query;
+    this.fatal = fatal;
+  }
+}
+
+// A column as the driver described it: the name the server printed, and the
+// type name the driver answers. The type is the driver's own spelling
+// (`integer` for SQLite's storage class, `int8` for a PostgreSQL oid) and is
+// for reading, not for deciding: the value itself is typed at the read.
+export interface Column {
+  name: string;
+  type: string;
+}
+
+// One prepared statement. It is a cursor over one result set at a time.
+export interface Statement {
+  // The columns this statement answers, once the driver knows them. A
+  // statement that writes answers none.
+  columns(): Column[];
+
+  // Bind one value per placeholder, in order. The array is the whole set:
+  // a driver refuses a count that does not match, so a missing or an extra
+  // parameter is a mistake at the call, not a NULL at the server.
+  bind(values: SqlValue[]): void;
+
+  // Advance to the next row; false once there are none left. Every read below
+  // describes the row `step` last moved to.
+  step(): boolean;
+
+  // Put the cursor back at the start so the statement runs again with new
+  // bindings. A driver without an explicit reset still resets on the next
+  // bind; this is for a caller that wants the same values and only needs the
+  // rows again.
+  reset(): void;
+
+  // Typed reads. Each checks the column's kind and refuses a read of the
+  // wrong one instead of converting it, so `text` on an integer is a
+  // mistake with a name rather than a surprise string. `null` reads through
+  // `isNull` and answers null from `value`.
+  int(index: number): number;
+  float(index: number): number;
+  text(index: number): string;
+  blob(index: number): number[];
+  isNull(index: number): boolean;
+  value(index: number): SqlValue;
+
+  // The current row, by position and by column name.
+  row(): Row;
+  rowObject(): Record<string, SqlValue>;
+
+  // Every remaining row. `maxRows` bounds it: 0 means all of them, and a
+  // positive count stops after that many. A driver's cost for a large result
+  // is the caller's choice between this and `step`.
+  all(maxRows: number): Row[];
+
+  // The streaming form: every remaining row, one at a time, with the
+  // statement left at its end.
+  each(body: RowFn): void;
+
+  // Release the statement. A statement is also released when its connection
+  // closes.
+  finalize(): void;
+}
+
+// One connection.
+export interface Connection {
+  // The driver's own name, so a program can say what it is talking to.
+  driver(): string;
+
+  prepare(sql: string): Statement;
+
+  // Run a statement that answers no rows worth reading -- DDL, or a write --
+  // and answer the rows it touched.
+  exec(sql: string, params: SqlValue[]): number;
+
+  // Run a statement and answer every row. Built on prepare/bind/step, so it
+  // is a convenience over the same path rather than a second one.
+  query(sql: string, params: SqlValue[]): Row[];
+
+  begin(): void;
+  commit(): void;
+  rollback(): void;
+  inTransaction(): boolean;
+
+  // `begin`, then `fn`, then `commit`; or `rollback` and the error re-raised.
+  // Nothing `fn` wrote survives a throw.
+  transaction(body: VoidFn): void;
+
+  close(): void;
+  isClosed(): boolean;
+}
+
+// `transaction` as a free function, for a driver that would rather delegate
+// than repeat it.
+export fn runTransaction(conn: Connection, body: VoidFn): void {
+  conn.begin();
+  try {
+    body();
+  } catch (err) {
+    conn.rollback();
+    throw err;
+  }
+  conn.commit();
+}
+
+// ---- binding -------------------------------------------------------------
+
+// A value on its way to a placeholder, checked. `undefined` becomes null, a
+// blob's bytes are checked to be whole bytes, and anything else -- an object,
+// an array that is not bytes, a function -- is refused with its position in
+// the list. This is the one place a parameter list is validated, so every
+// driver refuses the same things with the same sentence.
+export fn bindValue(value: SqlValue, position: number): SqlValue {
+  if (value === null) return null;
+  const what = kind value;
+  if (what === "number") {
+    if (!Number.isFinite(value)) {
+      throw new SqlError("parameter " + String(position) + " is " + String(value) +
+        ": a database has no value for it", "INVALID_PARAMETER", "sql");
+    }
+    return value;
+  }
+  if (what === "string" || what === "boolean") return value;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const byte = value[i];
+      if (kind byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255) {
+        throw new SqlError("parameter " + String(position) + " is not a byte array: item " +
+          String(i) + " is " + String(byte), "INVALID_PARAMETER", "sql");
+      }
+    }
+    return value;
+  }
+  throw new SqlError("parameter " + String(position) + " is a " + what +
+    ": bind a number, string, boolean, null or a byte array", "INVALID_PARAMETER", "sql");
+}
+
+// The whole list, so a driver validates once at `bind` and not per value.
+export fn bindValues(values: SqlValue[]): SqlValue[] {
+  const out: SqlValue[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    out.push(bindValue(v === undefined ? null : v, i + 1));
+  }
+  return out;
+}
+
+// ---- the SQL text -------------------------------------------------------
+
+// `count` placeholders in the `?` spelling SQLite uses, as one comma list.
+export fn placeholders(count: number): string {
+  let out = "";
+  for (let i = 0; i < count; i++) {
+    if (i > 0) out += ", ";
+    out += "?";
+  }
+  return out;
+}
+
+// `count` placeholders in the `$n` spelling PostgreSQL uses, numbered from
+// `first`.
+export fn numberedPlaceholders(first: number, count: number): string {
+  let out = "";
+  for (let i = 0; i < count; i++) {
+    if (i > 0) out += ", ";
+    out += "$" + String(first + i);
+  }
+  return out;
+}
+
+// ---- statement caching --------------------------------------------------
+
+// Prepared statements, kept by their text.
+//
+// Preparing is the expensive half of a query: SQLite parses and plans, and a
+// PostgreSQL server does the same behind a Parse message. A program that runs
+// one statement in a loop should therefore prepare once, and a program that
+// runs many shapes should not keep every one of them for ever. This holds the
+// most recently used `limit` of them and closes the least recently used when
+// it is full, so the cache is bounded by construction.
+//
+// The values are re-bound on every take: a cached statement is a plan, not a
+// row, so two callers can never see each other's parameters.
+export class StatementCache {
+  private items = new Map();
+  private order: string[] = [];
+  private limit: number;
+  private prepareFn: PrepareFn;
+  private hits: number = 0;
+  private misses: number = 0;
+
+  constructor(prepare: PrepareFn, limit: number = 32) {
+    this.prepareFn = prepare;
+    this.limit = limit < 1 ? 1 : limit;
+  }
+
+  // The statement for this text, prepared if it is not already here.
+  take(sql: string): Statement {
+    const hit: any = this.items.get(sql);
+    if (hit !== undefined) {
+      this.hits += 1;
+      this.touch(sql);
+      return hit as Statement;
+    }
+    this.misses += 1;
+    const stmt = this.prepareFn(sql);
+    this.items.set(sql, stmt);
+    this.order.push(sql);
+    while (this.order.length > this.limit) {
+      const oldest = this.order.shift();
+      if (oldest === undefined) break;
+      const victim: any = this.items.get(oldest);
+      this.items.delete(oldest);
+      if (victim !== undefined) (victim as Statement).finalize();
+    }
+    return stmt;
+  }
+
+  // Forget one statement, or all of them. A connection being closed clears
+  // the cache before it closes: a statement outliving its connection is a
+  // handle to freed memory in every driver worth using.
+  drop(sql: string): void {
+    const stmt: any = this.items.get(sql);
+    if (stmt === undefined) return;
+    this.items.delete(sql);
+    this.order = this.order.filter((k: string) => k !== sql);
+    (stmt as Statement).finalize();
+  }
+
+  clear(): void {
+    for (let i = 0; i < this.order.length; i++) {
+      const stmt: any = this.items.get(this.order[i]);
+      if (stmt !== undefined) (stmt as Statement).finalize();
+    }
+    this.items.clear();
+    this.order = [];
+  }
+
+  size(): number { return this.order.length; }
+  prepared(): number { return this.misses; }
+  reused(): number { return this.hits; }
+
+  private touch(sql: string): void {
+    this.order = this.order.filter((k: string) => k !== sql);
+    this.order.push(sql);
+  }
+}
