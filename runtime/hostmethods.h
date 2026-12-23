@@ -482,6 +482,16 @@
     X(M_TAR_CLOSE, 3045) \
     X(M_TAR_WRITE, 3046) \
     X(M_TAR_MAX, 3059) \
+    /* zip: the central directory is the index, and a member is stored or */ \
+    /* deflated. 3060-3079 is the range after tar's. */ \
+    X(M_ZIP_READ, 3060) \
+    X(M_ZIP_COUNT, 3061) \
+    X(M_ZIP_ENTRY, 3062) \
+    X(M_ZIP_DATA, 3063) \
+    X(M_ZIP_FIND, 3064) \
+    X(M_ZIP_CLOSE, 3065) \
+    X(M_ZIP_WRITE, 3066) \
+    X(M_ZIP_MAX, 3079) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -845,6 +855,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_GZIP_MAX 519
 #define M_TAR_MIN 3040
 #define M_TAR_MAX 3059
+#define M_ZIP_MIN 3060
+#define M_ZIP_MAX 3079
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

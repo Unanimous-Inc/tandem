@@ -1,0 +1,109 @@
+// zip: the central directory is the index, and a member is stored or deflated.
+//
+// The two fixtures were written by Python's zipfile over the same three
+// members, once with ZIP_DEFLATED and once with ZIP_STORED: a directory, a
+// short text member, and a repetitive text member that deflate makes a quarter
+// of its size. The reader has to find every member through the directory, pick
+// the method from the record, and inflate the deflated members back to the
+// bytes their CRC-32 was taken over.
+
+const dir = "tests/cases/lib/zip/";
+const big = "the same line over and over, which deflate should make short\n";
+
+// ---- the deflated archive ----
+{
+  const z = zip.read(fs.readFileSync(dir + "deflate.zip"));
+  assert(zip.count(z) === 3, "entries: " + zip.count(z));
+
+  const at = zip.find(z, "small.txt");
+  assert(at >= 0, "small.txt is missing");
+  const small = zip.entry(z, at);
+  assert(small.method === "deflate", small.method);
+  assert(small.size === 13 && small.packed < small.size, small.size + "/" + small.packed);
+  assert(zip.data(z, at) === "short member\n", "[" + zip.data(z, at) + "]");
+
+  // The repetitive member: its packed size is a fraction of its size, and its
+  // bytes come back whole, which only an inflate can do.
+  const bat = zip.find(z, "dir/big.bin");
+  assert(bat >= 0, "dir/big.bin is missing");
+  const bigEntry = zip.entry(z, bat);
+  assert(bigEntry.size === big.length, bigEntry.size);
+  assert(bigEntry.packed < bigEntry.size / 2, "packed " + bigEntry.packed);
+  assert(zip.data(z, bat) === big.repeat(12), "the inflated member differs");
+
+  // A directory entry is named by its trailing slash and carries no bytes.
+  const dat = zip.find(z, "dir/");
+  assert(dat >= 0, "dir/ is missing");
+  assert(zip.entry(z, dat).dir === true, "dir/ is not a directory");
+  assert(zip.data(z, dat) === "", "a directory has data");
+
+  assert(zip.find(z, "nope.txt") === -1, "a missing name was found");
+  zip.close(z);
+}
+
+// ---- the stored archive ----
+{
+  const z = zip.read(fs.readFileSync(dir + "stored.zip"));
+  assert(zip.count(z) === 3, "entries: " + zip.count(z));
+  const at = zip.find(z, "dir/big.bin");
+  const e = zip.entry(z, at);
+  assert(e.method === "store", e.method);
+  assert(e.packed === e.size, e.packed + " vs " + e.size);
+  assert(zip.data(z, at) === big.repeat(12), "the stored member differs");
+  zip.close(z);
+}
+
+// ---- write, then read back: stored and deflated in one archive ----
+{
+  const wrote = zip.write([
+    { name: "one.txt", data: "first member\n" },
+    { name: "two.txt", data: big.repeat(12) },
+    { name: "keep.bin", data: "kept as it is\n", method: "store" },
+  ]);
+  const z = zip.read(wrote);
+  assert(zip.count(z) === 3, "round trip entries: " + zip.count(z));
+  assert(zip.data(z, zip.find(z, "one.txt")) === "first member\n", "one.txt differs");
+  const two = zip.find(z, "two.txt");
+  assert(zip.entry(z, two).method === "deflate", "two.txt was not deflated");
+  assert(zip.entry(z, two).packed < zip.entry(z, two).size, "two.txt did not shrink");
+  assert(zip.data(z, two) === big.repeat(12), "two.txt differs");
+  const keep = zip.find(z, "keep.bin");
+  assert(zip.entry(z, keep).method === "store", "keep.bin was not stored");
+  assert(zip.data(z, keep) === "kept as it is\n", "keep.bin differs");
+  zip.close(z);
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  zip.read("this is not a zip archive at all");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("could not be read"), caught);
+
+caught = "";
+try {
+  zip.write([{ data: "no name" }]);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("needs a name"), caught);
+
+caught = "";
+try {
+  zip.write([{ name: "x", data: "y", method: "lzma" }]);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not a compression method"), caught);
+
+const z = zip.read(fs.readFileSync(dir + "stored.zip"));
+zip.close(z);
+caught = "";
+try {
+  zip.count(z);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not an open archive"), caught);
