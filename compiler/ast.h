@@ -447,6 +447,7 @@ struct FnNode {
     bool isSetter;
     bool isFieldInit;
     bool isStaticInit;
+    bool isSynthetic; // a constructor the compiler wrote, not one the author did
     bool overridden; // a subclass declares a member with the same name
     // The parameter that names the receiver, when the first parameter's type is
     // the class that declares this member. The body reaches its state through

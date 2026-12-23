@@ -1407,6 +1407,7 @@ static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
         // gets one that forwards every argument to its parent.
         FnNode *ctor = member_fn(R, cls, "constructor", false, true, false, false,
                                  cls->line, cls->col);
+        ctor->isSynthetic = true;
         if (cls->parentName) {
             Param *param = (Param *)arena_alloc(sizeof(Param));
             memset(param, 0, sizeof *param);
@@ -1726,7 +1727,7 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             if (R->stmtIdx != 0)
                 compile_error(e->line, e->col,
                               "'super(...)' must be the first statement of a constructor");
-            if (!fn->recvParam)
+            if (!fn->recvParam && !fn->isSynthetic)
                 compile_error(e->line, e->col,
                               "'super(...)' needs a named receiver: declare '%s' as the "
                               "first parameter of the constructor",

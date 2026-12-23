@@ -27,9 +27,9 @@ assert(count.apply(null, [1, 2, 3, 4, 5, 6, 7, 8]) === 8);
 // A method used as a value keeps its receiver across apply as well.
 class Counter {
   n: number = 0;
-  bump(): number {
-    this.n = this.n + 1;
-    return this.n;
+  bump(self: Counter): number {
+    self.n = self.n + 1;
+    return self.n;
   }
 }
 const counter = new Counter();

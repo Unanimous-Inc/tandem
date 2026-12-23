@@ -2,14 +2,14 @@ class Point {
   x: number = 0;
   y: number = 0;
 
-  constructor(x: number, y: number) {
-    this.x = x;
-    this.y = y;
+  constructor(self: Point, x: number, y: number) {
+    self.x = x;
+    self.y = y;
   }
 
-  length(): number { return Math.sqrt(this.x * this.x + this.y * this.y); }
-  scaled(k: number): Point { return new Point(this.x * k, this.y * k); }
-  toString(): string { return "(" + this.x + ", " + this.y + ")"; }
+  length(self: Point): number { return Math.sqrt(self.x * self.x + self.y * self.y); }
+  scaled(self: Point, k: number): Point { return new Point(self.x * k, self.y * k); }
+  toString(self: Point): string { return "(" + self.x + ", " + self.y + ")"; }
 }
 
 const p = new Point(3, 4);
@@ -22,11 +22,14 @@ assert(JSON.stringify(p) === "{\"x\":3,\"y\":4}");
 assert(kind p === "object");
 
 // Fields are initialised in declaration order, before the constructor body.
+// An initialiser cannot name the instance (the receiver is a parameter of a
+// method, and a field initialiser has none), so a field computed from another
+// one is set in the constructor.
 class Defaults {
   a: number = 1;
-  b: number = this.a + 1;
+  b: number = 0;
   c: string;
-  constructor() { this.c = "c" + this.b; }
+  constructor(self: Defaults) { self.b = self.a + 1; self.c = "c" + self.b; }
 }
 const d = new Defaults();
 assert(d.a === 1 && d.b === 2 && d.c === "c2");

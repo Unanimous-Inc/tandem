@@ -1,7 +1,7 @@
 // A method parameter with a default: the parameter's entry check splits the
 // entry block, so the default-value PHI must name the split block.
 class T {
-  m(a: string, b: string | null = null): string {
+  m(self: T, a: string, b: string | null = null): string {
     if (b === null) { return a; }
     return b;
   }

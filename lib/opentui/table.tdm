@@ -27,37 +27,37 @@ export class TableRenderable extends ui.Renderable {
   selectedFg: number = 0;
   selectedBg: number = 4;
 
-  constructor(options: ui.Options = {}) {
+  constructor(self: TableRenderable, options: ui.Options = {}) {
     super(options);
-    this.columns = options.columns === undefined ? [] : options.columns;
-    this.rows = options.rows === undefined ? [] : options.rows;
-    this.headerFg = options.headerFg === undefined ? 15 : options.headerFg;
-    this.selected = options.selected === undefined ? -1 : options.selected;
-    this.selectedFg = options.selectedFg === undefined ? 0 : options.selectedFg;
-    this.selectedBg = options.selectedBg === undefined ? 4 : options.selectedBg;
-    const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    self.columns = options.columns === undefined ? [] : options.columns;
+    self.rows = options.rows === undefined ? [] : options.rows;
+    self.headerFg = options.headerFg === undefined ? 15 : options.headerFg;
+    self.selected = options.selected === undefined ? -1 : options.selected;
+    self.selectedFg = options.selectedFg === undefined ? 0 : options.selectedFg;
+    self.selectedBg = options.selectedBg === undefined ? 4 : options.selectedBg;
+    const self = self;
+    self.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
       return { width: self.width(), height: self.height() };
     };
   }
 
-  setData(columns: string[], rows: string[][]): void {
-    this.columns = columns;
-    this.rows = rows;
+  setData(self: TableRenderable, columns: string[], rows: string[][]): void {
+    self.columns = columns;
+    self.rows = rows;
   }
 
-  columnCount(): number {
-    let count = this.columns.length;
-    for (const row of this.rows) {
+  columnCount(self: TableRenderable): number {
+    let count = self.columns.length;
+    for (const row of self.rows) {
       if (row.length > count) count = row.length;
     }
     return count;
   }
 
-  columnWidth(index: number): number {
+  columnWidth(self: TableRenderable, index: number): number {
     let widest = 0;
-    if (index < this.columns.length && this.columns[index].length > widest) widest = this.columns[index].length;
-    for (const row of this.rows) {
+    if (index < self.columns.length && self.columns[index].length > widest) widest = self.columns[index].length;
+    for (const row of self.rows) {
       if (index < row.length && row[index].length > widest) widest = row[index].length;
     }
     return widest;
@@ -65,42 +65,42 @@ export class TableRenderable extends ui.Renderable {
 
   // Every row is padded to the same number of cells: cells are one space wider
   // than the column either side, and the rules are one cell each.
-  width(): number {
-    const count = this.columnCount();
+  width(self: TableRenderable): number {
+    const count = self.columnCount();
     if (count === 0) return 0;
     let total = count - 1;
-    for (let i = 0; i < count; i++) total += this.columnWidth(i) + 2;
+    for (let i = 0; i < count; i++) total += self.columnWidth(i) + 2;
     return total;
   }
 
-  height(): number {
-    if (this.rows.length === 0) return 0;
-    return this.rows.length + 2;
+  height(self: TableRenderable): number {
+    if (self.rows.length === 0) return 0;
+    return self.rows.length + 2;
   }
 
-  clampSelected(): void {
-    if (this.selected < -1) this.selected = -1;
-    if (this.selected > this.rows.length - 1) this.selected = this.rows.length - 1;
+  clampSelected(self: TableRenderable): void {
+    if (self.selected < -1) self.selected = -1;
+    if (self.selected > self.rows.length - 1) self.selected = self.rows.length - 1;
   }
 
   // Move the selection by `by` body rows. The first move in a table nobody has
   // selected lands on the near end — the top going down, the bottom going up —
   // rather than one row in from a row that was never there.
-  move(by: number): void {
-    if (this.rows.length === 0) {
-      this.selected = -1;
+  move(self: TableRenderable, by: number): void {
+    if (self.rows.length === 0) {
+      self.selected = -1;
       return;
     }
-    if (this.selected < 0) this.selected = by > 0 ? 0 : this.rows.length - 1;
-    else this.selected = this.selected + by;
-    this.clampSelected();
+    if (self.selected < 0) self.selected = by > 0 ? 0 : self.rows.length - 1;
+    else self.selected = self.selected + by;
+    self.clampSelected();
   }
 
   // The rows the layout leaves for the body, which is what a page is: the
   // header and the rule each take one row.
-  bodyHeight(): number {
-    let rows = this.layout.ch;
-    if (this.columns.length > 0) rows -= 1;
+  bodyHeight(self: TableRenderable): number {
+    let rows = self.layout.ch;
+    if (self.columns.length > 0) rows -= 1;
     rows -= 1;
     return rows < 0 ? 0 : rows;
   }
@@ -108,12 +108,12 @@ export class TableRenderable extends ui.Renderable {
   // The first body row that is on screen: enough rows to hold the selection,
   // never past the end of the table, and unchanged while the selection is
   // already visible.
-  window(height: number): number {
+  window(self: TableRenderable, height: number): number {
     if (height <= 0) return 0;
-    let offset = this.offset;
-    if (this.selected - offset > height - 1) offset = this.selected - (height - 1);
-    if (this.selected >= 0 && offset > this.selected) offset = this.selected;
-    const most = Math.max(0, this.rows.length - height);
+    let offset = self.offset;
+    if (self.selected - offset > height - 1) offset = self.selected - (height - 1);
+    if (self.selected >= 0 && offset > self.selected) offset = self.selected;
+    const most = Math.max(0, self.rows.length - height);
     if (offset > most) offset = most;
     if (offset < 0) offset = 0;
     return offset;
@@ -121,94 +121,94 @@ export class TableRenderable extends ui.Renderable {
 
   // The keys a table owns. A page is the rows the layout left visible, and a
   // row key moves one; anything else is not the table's and travels outward.
-  handleKey(key: any): boolean {
+  handleKey(self: TableRenderable, key: any): boolean {
     const name = key.name;
     if (name === "down" || name === "j") {
-      this.move(1);
+      self.move(1);
       return true;
     }
     if (name === "up" || name === "k") {
-      this.move(-1);
+      self.move(-1);
       return true;
     }
     if (name === "home") {
-      this.selected = this.rows.length === 0 ? -1 : 0;
+      self.selected = self.rows.length === 0 ? -1 : 0;
       return true;
     }
     if (name === "end") {
-      this.selected = this.rows.length === 0 ? -1 : this.rows.length - 1;
+      self.selected = self.rows.length === 0 ? -1 : self.rows.length - 1;
       return true;
     }
     if (name === "pagedown") {
-      this.move(Math.max(1, this.bodyHeight()));
+      self.move(Math.max(1, self.bodyHeight()));
       return true;
     }
     if (name === "pageup") {
-      this.move(-Math.max(1, this.bodyHeight()));
+      self.move(-Math.max(1, self.bodyHeight()));
       return true;
     }
     return false;
   }
 
-  cell(text: string, width: number): string {
+  cell(self: TableRenderable, text: string, width: number): string {
     let out = " " + text;
     while (out.length < width + 1) out += " ";
     return out + " ";
   }
 
-  line(row: string[], fg: number, attrs: string): string {
-    const count = this.columnCount();
+  line(self: TableRenderable, row: string[], fg: number, attrs: string): string {
+    const count = self.columnCount();
     let out = "";
     for (let i = 0; i < count; i++) {
       const text = i < row.length ? row[i] : "";
-      out += this.cell(text, this.columnWidth(i));
-      if (i < count - 1) out += this.vertical;
+      out += self.cell(text, self.columnWidth(i));
+      if (i < count - 1) out += self.vertical;
     }
     return out;
   }
 
-  ruleLine(): string {
-    const count = this.columnCount();
+  ruleLine(self: TableRenderable): string {
+    const count = self.columnCount();
     let out = "";
     for (let i = 0; i < count; i++) {
-      out += this.rule.repeat(this.columnWidth(i) + 2);
-      if (i < count - 1) out += this.crossing;
+      out += self.rule.repeat(self.columnWidth(i) + 2);
+      if (i < count - 1) out += self.crossing;
     }
     return out;
   }
 
-  paint(canvas: ui.Canvas): void {
-    if (!this.visible) return;
-    const x = this.layout.cx;
-    const y = this.layout.cy;
-    const width = this.layout.cw;
-    const height = this.layout.ch;
+  paint(self: TableRenderable, canvas: ui.Canvas): void {
+    if (!self.visible) return;
+    const x = self.layout.cx;
+    const y = self.layout.cy;
+    const width = self.layout.cw;
+    const height = self.layout.ch;
     if (width <= 0 || height <= 0) return;
     let row = 0;
-    if (this.columns.length > 0) {
-      canvas.text(x, y, this.line(this.columns, this.headerFg, this.headerAttrs).slice(0, width), this.headerFg, this.bg, this.headerAttrs);
+    if (self.columns.length > 0) {
+      canvas.text(x, y, self.line(self.columns, self.headerFg, self.headerAttrs).slice(0, width), self.headerFg, self.bg, self.headerAttrs);
       row = 1;
     }
     if (row < height) {
-      canvas.text(x, y + row, this.ruleLine().slice(0, width), this.fg, this.bg, "d");
+      canvas.text(x, y + row, self.ruleLine().slice(0, width), self.fg, self.bg, "d");
       row++;
     }
-    this.clampSelected();
-    const offset = this.window(height - row);
-    this.offset = offset;
-    for (let i = offset; i < this.rows.length && row < height; i++) {
-      const text = this.line(this.rows[i], this.fg, "").slice(0, width);
-      if (i === this.selected) {
+    self.clampSelected();
+    const offset = self.window(height - row);
+    self.offset = offset;
+    for (let i = offset; i < self.rows.length && row < height; i++) {
+      const text = self.line(self.rows[i], self.fg, "").slice(0, width);
+      if (i === self.selected) {
         // A focused table fills the selected row; an unfocused one underlines
         // it, which is the same two states the list uses.
-        if (this.focused) {
-          canvas.fill(x, y + row, width, 1, " ", this.selectedFg, this.selectedBg, "");
-          canvas.text(x, y + row, text, this.selectedFg, this.selectedBg, "");
+        if (self.focused) {
+          canvas.fill(x, y + row, width, 1, " ", self.selectedFg, self.selectedBg, "");
+          canvas.text(x, y + row, text, self.selectedFg, self.selectedBg, "");
         } else {
-          canvas.text(x, y + row, text, this.fg, this.bg, "u");
+          canvas.text(x, y + row, text, self.fg, self.bg, "u");
         }
       } else {
-        canvas.text(x, y + row, text, this.fg, this.bg, "");
+        canvas.text(x, y + row, text, self.fg, self.bg, "");
       }
       row++;
     }

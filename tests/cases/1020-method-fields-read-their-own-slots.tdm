@@ -11,7 +11,7 @@
 // early. label and tag read the same field, so a fix that only reorders one
 // of them cannot pass this.
 class Early {
-  call(target: Target): string {
+  call(self: Early, target: Target): string {
     return target.label();
   }
 }
@@ -19,15 +19,15 @@ class Early {
 class Target {
   first: any;
   id: string;
-  constructor(first: any, id: string) {
-    this.first = first;
-    this.id = id;
+  constructor(self: Target, first: any, id: string) {
+    self.first = first;
+    self.id = id;
   }
-  label(): string {
-    return "label(" + this.id + ")";
+  label(self: Target): string {
+    return "label(" + self.id + ")";
   }
-  tag(): string {
-    return "tag(" + this.id + ")";
+  tag(self: Target): string {
+    return "tag(" + self.id + ")";
   }
 }
 

@@ -71,10 +71,10 @@ class Team {
   car: string;
   number: string | number;
 
-  constructor(name: string, car: string, number: string | number) {
-    this.name = name;
-    this.car = car;
-    this.number = number;
+  constructor(self: Team, name: string, car: string, number: string | number) {
+    self.name = name;
+    self.car = car;
+    self.number = number;
   }
 }
 
@@ -137,7 +137,7 @@ class Palette {
   private lightCells: string[] = [];
   private darkCells: string[] = [];
 
-  constructor(
+  constructor(self: Palette, 
     light: number[],
     dark: number[],
     ramp: string,
@@ -145,17 +145,17 @@ class Palette {
   ) {
     for (let p = 0; p < light.length; p++) {
       for (let s = 0; s < ramp.length; s++) {
-        this.lightCells.push(ink(light[p], ramp[s]));
-        this.darkCells.push(ink(dark[p], ramp[s]));
+        self.lightCells.push(ink(light[p], ramp[s]));
+        self.darkCells.push(ink(dark[p], ramp[s]));
       }
     }
   }
 
-  get light(): string[] {
-    return this.lightCells;
+  get light(self: Palette): string[] {
+    return self.lightCells;
   }
-  get dark(): string[] {
-    return this.darkCells;
+  get dark(self: Palette): string[] {
+    return self.darkCells;
   }
 }
 
@@ -184,18 +184,18 @@ class Grid<T> {
   height: number;
   data: T[];
 
-  constructor(width: number, height: number, fill: T) {
-    this.width = width;
-    this.height = height;
-    this.data = [];
+  constructor(self: Grid<T>, width: number, height: number, fill: T) {
+    self.width = width;
+    self.height = height;
+    self.data = [];
     for (let i = 0; i < width * height; i++) {
-      this.data.push(fill);
+      self.data.push(fill);
     }
   }
 
-  clear(fill: T): void {
-    for (let i = 0; i < this.data.length; i++) {
-      this.data[i] = fill;
+  clear(self: Grid<T>, fill: T): void {
+    for (let i = 0; i < self.data.length; i++) {
+      self.data[i] = fill;
     }
   }
 }
@@ -207,10 +207,10 @@ class Vec3 {
   y: number;
   z: number;
 
-  constructor(x: number, y: number, z: number) {
-    this.x = x;
-    this.y = y;
-    this.z = z;
+  constructor(self: Vec3, x: number, y: number, z: number) {
+    self.x = x;
+    self.y = y;
+    self.z = z;
   }
 }
 
@@ -250,39 +250,39 @@ class Mesh {
   decals: Decal[] = [];
   motifs: Motif[] = [];
 
-  get pointCount(): number {
-    return this.px.length;
+  get pointCount(self: Mesh): number {
+    return self.px.length;
   }
-  get quadCount(): number {
-    return this.qa.length;
-  }
-
-  private vertex(x: number, y: number, z: number, wheel: number): number {
-    this.px.push(x);
-    this.py.push(y);
-    this.pz.push(z);
-    this.wheelOf.push(wheel);
-    return this.px.length - 1;
+  get quadCount(self: Mesh): number {
+    return self.qa.length;
   }
 
-  point(x: number, y: number, z: number): number {
-    return this.vertex(x, y, z, -1);
+  private vertex(self: Mesh, x: number, y: number, z: number, wheel: number): number {
+    self.px.push(x);
+    self.py.push(y);
+    self.pz.push(z);
+    self.wheelOf.push(wheel);
+    return self.px.length - 1;
   }
 
-  wpoint(w: number, x: number, y: number, z: number): number {
-    return this.vertex(x, y, z, w);
+  point(self: Mesh, x: number, y: number, z: number): number {
+    return self.vertex(x, y, z, -1);
   }
 
-  quad(a: number, b: number, c: number, d: number, part: number): void {
-    this.qa.push(a);
-    this.qb.push(b);
-    this.qc.push(c);
-    this.qd.push(d);
-    this.qpart.push(part);
+  wpoint(self: Mesh, w: number, x: number, y: number, z: number): number {
+    return self.vertex(x, y, z, w);
+  }
+
+  quad(self: Mesh, a: number, b: number, c: number, d: number, part: number): void {
+    self.qa.push(a);
+    self.qb.push(b);
+    self.qc.push(c);
+    self.qd.push(d);
+    self.qpart.push(part);
   }
 
   // A box whose front and back may differ in width and height.
-  taper(
+  taper(self: Mesh, 
     cx: number,
     cy: number,
     cz: number,
@@ -295,36 +295,36 @@ class Mesh {
   ): void {
     const zf = cz + len;
     const zb = cz - len;
-    const f0 = this.point(cx - wf, cy - hf, zf);
-    const f1 = this.point(cx + wf, cy - hf, zf);
-    const f2 = this.point(cx + wf, cy + hf, zf);
-    const f3 = this.point(cx - wf, cy + hf, zf);
-    const b0 = this.point(cx - wb, cy - hb, zb);
-    const b1 = this.point(cx + wb, cy - hb, zb);
-    const b2 = this.point(cx + wb, cy + hb, zb);
-    const b3 = this.point(cx - wb, cy + hb, zb);
-    this.quad(f0, f1, f2, f3, part);
-    this.quad(b1, b0, b3, b2, part);
-    this.quad(f1, b1, b2, f2, part);
-    this.quad(b0, f0, f3, b3, part);
-    this.quad(f3, f2, b2, b3, part);
-    this.quad(b0, b1, f1, f0, part);
+    const f0 = self.point(cx - wf, cy - hf, zf);
+    const f1 = self.point(cx + wf, cy - hf, zf);
+    const f2 = self.point(cx + wf, cy + hf, zf);
+    const f3 = self.point(cx - wf, cy + hf, zf);
+    const b0 = self.point(cx - wb, cy - hb, zb);
+    const b1 = self.point(cx + wb, cy - hb, zb);
+    const b2 = self.point(cx + wb, cy + hb, zb);
+    const b3 = self.point(cx - wb, cy + hb, zb);
+    self.quad(f0, f1, f2, f3, part);
+    self.quad(b1, b0, b3, b2, part);
+    self.quad(f1, b1, b2, f2, part);
+    self.quad(b0, f0, f3, b3, part);
+    self.quad(f3, f2, b2, b3, part);
+    self.quad(b0, b1, f1, f0, part);
   }
 
-  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, part: number): void {
-    this.taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
+  box(self: Mesh, cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, part: number): void {
+    self.taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
   }
 
   // A wheel: tread, sidewalls, and a spoked rim so the spin is visible.
-  wheel(cx: number, cy: number, cz: number, r: number, halfW: number): void {
-    const w = this.wheelX.length;
-    this.wheelX.push(cx);
-    this.wheelY.push(cy);
-    this.wheelZ.push(cz);
+  wheel(self: Mesh, cx: number, cy: number, cz: number, r: number, halfW: number): void {
+    const w = self.wheelX.length;
+    self.wheelX.push(cx);
+    self.wheelY.push(cy);
+    self.wheelZ.push(cz);
     const N = 12;
     const RIM_R = r * 0.62;
-    const centre = this.wpoint(w, cx + halfW, cy, cz);
-    const hub = this.wpoint(w, cx - halfW, cy, cz);
+    const centre = self.wpoint(w, cx + halfW, cy, cz);
+    const hub = self.wpoint(w, cx - halfW, cy, cz);
     for (let i = 0; i < N; i++) {
       const a0 = (i / N) * TAU;
       const a1 = ((i + 1) / N) * TAU;
@@ -333,48 +333,48 @@ class Mesh {
       const c1 = Math.cos(a1);
       const s1 = Math.sin(a1);
 
-      const o0 = this.wpoint(w, cx - halfW, cy + r * c0, cz + r * s0);
-      const o1 = this.wpoint(w, cx + halfW, cy + r * c0, cz + r * s0);
-      const o2 = this.wpoint(w, cx + halfW, cy + r * c1, cz + r * s1);
-      const o3 = this.wpoint(w, cx - halfW, cy + r * c1, cz + r * s1);
-      this.quad(o0, o1, o2, o3, TYRE); // tread
+      const o0 = self.wpoint(w, cx - halfW, cy + r * c0, cz + r * s0);
+      const o1 = self.wpoint(w, cx + halfW, cy + r * c0, cz + r * s0);
+      const o2 = self.wpoint(w, cx + halfW, cy + r * c1, cz + r * s1);
+      const o3 = self.wpoint(w, cx - halfW, cy + r * c1, cz + r * s1);
+      self.quad(o0, o1, o2, o3, TYRE); // tread
 
-      const i0 = this.wpoint(w, cx + halfW, cy + RIM_R * c0, cz + RIM_R * s0);
-      const i1 = this.wpoint(w, cx + halfW, cy + RIM_R * c1, cz + RIM_R * s1);
-      this.quad(i0, o1, o2, i1, TYRE); // outer sidewall
-      this.quad(centre, i0, i1, centre, i % 2 === 0 ? RIM : RIM2); // rim spoke
+      const i0 = self.wpoint(w, cx + halfW, cy + RIM_R * c0, cz + RIM_R * s0);
+      const i1 = self.wpoint(w, cx + halfW, cy + RIM_R * c1, cz + RIM_R * s1);
+      self.quad(i0, o1, o2, i1, TYRE); // outer sidewall
+      self.quad(centre, i0, i1, centre, i % 2 === 0 ? RIM : RIM2); // rim spoke
 
-      const j0 = this.wpoint(w, cx - halfW, cy + RIM_R * c0, cz + RIM_R * s0);
-      const j1 = this.wpoint(w, cx - halfW, cy + RIM_R * c1, cz + RIM_R * s1);
-      this.quad(j0, o0, o3, j1, TYRE); // inner sidewall
-      this.quad(hub, j0, j1, hub, DARK); // inner face
+      const j0 = self.wpoint(w, cx - halfW, cy + RIM_R * c0, cz + RIM_R * s0);
+      const j1 = self.wpoint(w, cx - halfW, cy + RIM_R * c1, cz + RIM_R * s1);
+      self.quad(j0, o0, o3, j1, TYRE); // inner sidewall
+      self.quad(hub, j0, j1, hub, DARK); // inner face
     }
   }
 
-  decal(text: string, origin: Vec3, u: Vec3, v: Vec3, part: number): void {
+  decal(self: Mesh, text: string, origin: Vec3, u: Vec3, v: Vec3, part: number): void {
     const d: Decal = { text, origin, u, v, part };
-    this.decals.push(d);
+    self.decals.push(d);
   }
 
-  motif(origin: Vec3, u: Vec3, v: Vec3, radius: number, part: number): void {
+  motif(self: Mesh, origin: Vec3, u: Vec3, v: Vec3, radius: number, part: number): void {
     const m: Motif = { origin, u, v, radius, part };
-    this.motifs.push(m);
+    self.motifs.push(m);
   }
 
   // Generator methods: `yield*` delegates to another coroutine.
-  * indices(n: number) {
+  * indices(self: Mesh, n: number) {
     for (let i = 0; i < n; i++) {
       yield i;
     }
   }
 
-  * quads() {
-    yield * this.indices(this.quadCount);
+  * quads(self: Mesh) {
+    yield * self.indices(self.quadCount);
   }
 
-  validate(): void {
-    for (const q of this.quads()) {
-      const p = this.qpart[q];
+  validate(self: Mesh): void {
+    for (const q of self.quads()) {
+      const p = self.qpart[q];
       if (p < 0 || p >= PARTS) {
         throw `mesh: quad ${q} has invalid part ${p}`;
       }
@@ -390,10 +390,10 @@ const DISC_N = 44;
 abstract class SceneObject {
   protected kind: string = "object";
 
-  abstract build(mesh: Mesh): void;
+  abstract build(self: SceneObject, mesh: Mesh): void;
 
-  describe(): string {
-    return this.kind;
+  describe(self: SceneObject): string {
+    return self.kind;
   }
 }
 
@@ -402,27 +402,27 @@ class Turntable extends SceneObject {
   radius: number;
   segments: number;
 
-  constructor(radius: number, segments: number) {
+  constructor(self: Turntable, radius: number, segments: number) {
     super();
-    this.kind = "turntable";
-    this.radius = radius;
-    this.segments = segments;
+    self.kind = "turntable";
+    self.radius = radius;
+    self.segments = segments;
   }
 
-  build(mesh: Mesh): void {
+  build(self: Turntable, mesh: Mesh): void {
     const centre = mesh.point(0, 0, 0);
     const ring: number[] = [];
-    for (let i = 0; i < this.segments; i++) {
-      const a = (i / this.segments) * TAU;
-      ring.push(mesh.point(this.radius * Math.cos(a), 0, this.radius * Math.sin(a)));
+    for (let i = 0; i < self.segments; i++) {
+      const a = (i / self.segments) * TAU;
+      ring.push(mesh.point(self.radius * Math.cos(a), 0, self.radius * Math.sin(a)));
     }
-    for (let i = 0; i < this.segments; i++) {
-      const j = (i + 1) % this.segments;
+    for (let i = 0; i < self.segments; i++) {
+      const j = (i + 1) % self.segments;
       mesh.quad(centre, ring[i], ring[j], centre, GROUND);
     }
   }
 
-  describe(): string {
+  describe(self: Turntable): string {
     return super.describe() + ` r=${this.radius}`;
   }
 }
@@ -432,28 +432,28 @@ class RaceCar extends SceneObject {
   team: Team;
   sponsors: string[];
 
-  constructor(team: Team, sponsors: string[]) {
+  constructor(self: RaceCar, team: Team, sponsors: string[]) {
     super();
-    this.kind = "car";
-    this.team = team;
-    this.sponsors = sponsors;
+    self.kind = "car";
+    self.team = team;
+    self.sponsors = sponsors;
   }
 
-  build(mesh: Mesh): void {
-    this.bodywork(mesh);
-    this.livery(mesh);
+  build(self: RaceCar, mesh: Mesh): void {
+    self.bodywork(mesh);
+    self.livery(mesh);
   }
 
-  describe(): string {
+  describe(self: RaceCar): string {
     return super.describe() + `: ${this.team.car}`;
   }
 
-  private sponsor(index: number): string {
-    return index < this.sponsors.length ? this.sponsors[index] : "";
+  private sponsor(self: RaceCar, index: number): string {
+    return index < self.sponsors.length ? self.sponsors[index] : "";
   }
 
   // z runs from the rear wing to the nose, y is up, x is across.
-  private bodywork(mesh: Mesh): void {
+  private bodywork(self: RaceCar, mesh: Mesh): void {
     mesh.box(0, 0.045, -0.15, 0.78, 0.02, 1.95, DARK); // floor
     mesh.box(-0.78, 0.10, 0.20, 0.015, 0.06, 1.20, DARK); // floor fences
     mesh.box(0.78, 0.10, 0.20, 0.015, 0.06, 1.20, DARK);
@@ -500,7 +500,7 @@ class RaceCar extends SceneObject {
     mesh.wheel(0.74, 0.36, -1.60, 0.36, 0.19);
   }
 
-  private livery(mesh: Mesh): void {
+  private livery(self: RaceCar, mesh: Mesh): void {
     mesh.taper(0, 0.30, 0.15, 0.207, 0.447, 0.018, 0.018, 1.75, ACCENT); // white band
     mesh.taper(0, 0.60, -0.95, 0.207, 0.107, 0.018, 0.018, 0.75, ACCENT); // cover band
 
@@ -512,7 +512,7 @@ class RaceCar extends SceneObject {
 
     // race number on the nose
     mesh.decal(
-      String(this.team.number),
+      String(self.team.number),
       vec(-1.5 * U, 0.288, 1.95),
       vec(U, 0, 0),
       vec(0, -0.012, V),
@@ -522,12 +522,12 @@ class RaceCar extends SceneObject {
     // Wordmarks on the turntable. The bodywork panels are only a few rows tall
     // at terminal resolution, so the readable logos go on the floor around the
     // car; each one reads from the side it sits on.
-    mesh.decal(this.team.name, vec(-16 * U, 0.004, 2.9), vec(U, 0, 0), vec(0, 0, V), WHITE);
-    mesh.decal(this.sponsor(0), vec(12 * U, 0.004, -2.9), vec(-U, 0, 0), vec(0, 0, -V), WHITE);
-    mesh.decal(this.sponsor(1), vec(-2.9, 0.004, -8 * U), vec(0, 0, U), vec(-V, 0, 0), WHITE);
-    mesh.decal(this.sponsor(2), vec(2.9, 0.004, 14 * U), vec(0, 0, -U), vec(V, 0, 0), WHITE);
-    mesh.decal(this.sponsor(3), vec(-18 * U, 0.004, 1.7), vec(U, 0, 0), vec(0, 0, V), WHITE);
-    mesh.decal(this.sponsor(4), vec(2.9, 0.004, -1.7), vec(-U, 0, 0), vec(0, 0, -V), WHITE);
+    mesh.decal(self.team.name, vec(-16 * U, 0.004, 2.9), vec(U, 0, 0), vec(0, 0, V), WHITE);
+    mesh.decal(self.sponsor(0), vec(12 * U, 0.004, -2.9), vec(-U, 0, 0), vec(0, 0, -V), WHITE);
+    mesh.decal(self.sponsor(1), vec(-2.9, 0.004, -8 * U), vec(0, 0, U), vec(-V, 0, 0), WHITE);
+    mesh.decal(self.sponsor(2), vec(2.9, 0.004, 14 * U), vec(0, 0, -U), vec(V, 0, 0), WHITE);
+    mesh.decal(self.sponsor(3), vec(-18 * U, 0.004, 1.7), vec(U, 0, 0), vec(0, 0, V), WHITE);
+    mesh.decal(self.sponsor(4), vec(2.9, 0.004, -1.7), vec(-U, 0, 0), vec(0, 0, -V), WHITE);
   }
 }
 
@@ -615,26 +615,26 @@ class Renderer implements RenderTarget {
   private ct: number = 0;
   private st: number = 0;
 
-  constructor(mesh: Mesh, w: number, h: number) {
-    this.mesh = mesh;
-    this.depth = new Grid<number>(w, h, 1000000000);
-    this.part = new Grid<number>(w, h, -1);
-    this.shade = new Grid<number>(w, h, 0);
+  constructor(self: Renderer, mesh: Mesh, w: number, h: number) {
+    self.mesh = mesh;
+    self.depth = new Grid<number>(w, h, 1000000000);
+    self.part = new Grid<number>(w, h, -1);
+    self.shade = new Grid<number>(w, h, 0);
     for (let i = 0; i < mesh.pointCount; i++) {
-      this.rx.push(0);
-      this.ry.push(0);
-      this.rz.push(0);
-      this.sx.push(0);
-      this.sy.push(0);
-      this.sd.push(0);
+      self.rx.push(0);
+      self.ry.push(0);
+      self.rz.push(0);
+      self.sx.push(0);
+      self.sy.push(0);
+      self.sd.push(0);
     }
     for (let x = 0; x < w; x++) {
-      this.line.push(" ");
+      self.line.push(" ");
     }
   }
 
-  private transform(angle: number, spin: number): void {
-    const mesh = this.mesh;
+  private transform(self: Renderer, angle: number, spin: number): void {
+    const mesh = self.mesh;
     const points = mesh.pointCount;
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
@@ -659,20 +659,20 @@ class Renderer implements RenderTarget {
       const zz = y * st + zr * ct;
       const dist = CAMERA - zz;
       const w2 = 1 / dist;
-      this.rx[i] = xr;
-      this.ry[i] = yr;
-      this.rz[i] = zz;
-      this.sx[i] = W / 2 + xr * w2 * SCALE_X;
-      this.sy[i] = H / 2 - yr * w2 * SCALE_Y + 1;
-      this.sd[i] = dist;
+      self.rx[i] = xr;
+      self.ry[i] = yr;
+      self.rz[i] = zz;
+      self.sx[i] = W / 2 + xr * w2 * SCALE_X;
+      self.sy[i] = H / 2 - yr * w2 * SCALE_Y + 1;
+      self.sd[i] = dist;
     }
   }
 
-  plot(x: number, y: number, z: number, p: number, s: number, bias: number): void {
-    const xr = x * this.ca + z * this.sa;
-    const zr = z * this.ca - x * this.sa;
-    const yr = y * this.ct - zr * this.st;
-    const zz = y * this.st + zr * this.ct;
+  plot(self: Renderer, x: number, y: number, z: number, p: number, s: number, bias: number): void {
+    const xr = x * self.ca + z * self.sa;
+    const zr = z * self.ca - x * self.sa;
+    const yr = y * self.ct - zr * self.st;
+    const zz = y * self.st + zr * self.ct;
     const dist = CAMERA - zz - bias;
     const w = 1 / dist;
     const ix = Math.floor(W / 2 + xr * w * SCALE_X);
@@ -681,9 +681,9 @@ class Renderer implements RenderTarget {
       return;
     }
     const k = iy * W + ix;
-    const depth = this.depth.data;
-    const part = this.part.data;
-    const shade = this.shade.data;
+    const depth = self.depth.data;
+    const part = self.part.data;
+    const shade = self.shade.data;
     if (dist < depth[k]) {
       depth[k] = dist;
       part[k] = p;
@@ -692,13 +692,13 @@ class Renderer implements RenderTarget {
   }
 
   // Rasterise one triangle, dithering the brightness per cell.
-  private tri(a: number, b: number, c: number, p: number, lum: number): void {
-    const ax = this.sx[a];
-    const ay = this.sy[a];
-    const bx = this.sx[b];
-    const by = this.sy[b];
-    const cx = this.sx[c];
-    const cy = this.sy[c];
+  private tri(self: Renderer, a: number, b: number, c: number, p: number, lum: number): void {
+    const ax = self.sx[a];
+    const ay = self.sy[a];
+    const bx = self.sx[b];
+    const by = self.sy[b];
+    const cx = self.sx[c];
+    const cy = self.sy[c];
 
     let minX = Math.floor(Math.min(ax, Math.min(bx, cx)));
     let maxX = Math.floor(Math.max(ax, Math.max(bx, cx)));
@@ -725,10 +725,10 @@ class Renderer implements RenderTarget {
     // the turntable stays flat; only the car is dithered
     const dither = p === GROUND || p === SHADOW || p === GRID ? 0 : 0.85;
 
-    const depth = this.depth.data;
-    const part = this.part.data;
-    const shade = this.shade.data;
-    const sd = this.sd;
+    const depth = self.depth.data;
+    const part = self.part.data;
+    const shade = self.shade.data;
+    const sd = self.sd;
 
     for (let iy = minY; iy <= maxY; iy++) {
       const py = iy + 0.5;
@@ -763,8 +763,8 @@ class Renderer implements RenderTarget {
   }
 
   // Paint the wordmarks and motifs onto the bodywork.
-  private drawDecals(): void {
-    for (const d of this.mesh.decals) {
+  private drawDecals(self: Renderer): void {
+    for (const d of self.mesh.decals) {
       let col = 0;
       for (let c = 0; c < d.text.length; c++) {
         const g = Font.glyph(d.text[c]);
@@ -777,7 +777,7 @@ class Renderer implements RenderTarget {
               }
               const fu = col + k + 0.5;
               const fv = r + 0.5;
-              this.plot(
+              self.plot(
                 d.origin.x + d.u.x * fu + d.v.x * fv,
                 d.origin.y + d.u.y * fu + d.v.y * fv,
                 d.origin.z + d.u.z * fu + d.v.z * fv,
@@ -792,13 +792,13 @@ class Renderer implements RenderTarget {
       }
     }
 
-    for (const m of this.mesh.motifs) {
+    for (const m of self.mesh.motifs) {
       for (let a = -m.radius; a <= m.radius; a += 0.02) {
         for (let b = -m.radius; b <= m.radius; b += 0.02) {
           if (a * a + b * b > m.radius * m.radius) {
             continue;
           }
-          this.plot(
+          self.plot(
             m.origin.x + m.u.x * a + m.v.x * b,
             m.origin.y + m.u.y * a + m.v.y * b,
             m.origin.z + m.u.z * a + m.v.z * b,
@@ -812,52 +812,52 @@ class Renderer implements RenderTarget {
   }
 
   // The car's shadow on the turntable.
-  private drawShadow(): void {
+  private drawShadow(self: Renderer): void {
     for (let x = -1.25; x <= 1.25; x += 0.05) {
       for (let z = -2.85; z <= 2.85; z += 0.05) {
         if ((x * x) / 1.5625 + (z * z) / 8.1225 > 1) {
           continue;
         }
-        this.plot(x, 0.001, z, SHADOW, 1, 0.02);
+        self.plot(x, 0.001, z, SHADOW, 1, 0.02);
       }
     }
   }
 
   // Grid lines on the turntable.
-  private drawGrid(): void {
+  private drawGrid(self: Renderer): void {
     for (let g = -4; g <= 4; g++) {
       for (let t = -DISC_R; t <= DISC_R; t += 0.04) {
         if (g * g + t * t > DISC_R * DISC_R) {
           continue;
         }
-        this.plot(g, 0.002, t, GRID, 2, 0.03);
-        this.plot(t, 0.002, g, GRID, 2, 0.03);
+        self.plot(g, 0.002, t, GRID, 2, 0.03);
+        self.plot(t, 0.002, g, GRID, 2, 0.03);
       }
     }
   }
 
-  draw(frame: number): void {
-    this.depth.clear(1000000000);
-    this.part.clear(-1);
-    this.shade.clear(0);
+  draw(self: Renderer, frame: number): void {
+    self.depth.clear(1000000000);
+    self.part.clear(-1);
+    self.shade.clear(0);
 
     const angle = START_ANGLE + frame * SPIN;
-    this.transform(angle, frame * WHEEL_SPIN);
-    this.ca = Math.cos(angle);
-    this.sa = Math.sin(angle);
-    this.ct = Math.cos(TILT);
-    this.st = Math.sin(TILT);
+    self.transform(angle, frame * WHEEL_SPIN);
+    self.ca = Math.cos(angle);
+    self.sa = Math.sin(angle);
+    self.ct = Math.cos(TILT);
+    self.st = Math.sin(TILT);
 
-    const qa = this.mesh.qa;
-    const qb = this.mesh.qb;
-    const qc = this.mesh.qc;
-    const qd = this.mesh.qd;
-    const qpart = this.mesh.qpart;
-    const rx = this.rx;
-    const ry = this.ry;
-    const rz = this.rz;
+    const qa = self.mesh.qa;
+    const qb = self.mesh.qb;
+    const qc = self.mesh.qc;
+    const qd = self.mesh.qd;
+    const qpart = self.mesh.qpart;
+    const rx = self.rx;
+    const ry = self.ry;
+    const rz = self.rz;
 
-    for (const q of this.mesh.quads()) {
+    for (const q of self.mesh.quads()) {
       const a = qa[q];
       const b = qb[q];
       const c = qc[q];
@@ -901,22 +901,22 @@ class Renderer implements RenderTarget {
         lum = 1;
       }
 
-      this.tri(a, b, c, p, lum);
-      this.tri(a, c, d, p, lum);
+      self.tri(a, b, c, p, lum);
+      self.tri(a, c, d, p, lum);
     }
 
-    this.drawDecals();
-    this.drawShadow();
-    this.drawGrid();
+    self.drawDecals();
+    self.drawShadow();
+    self.drawGrid();
   }
 
-  present(): void {
-    const line = this.line;
-    const depth = this.depth.data;
-    const part = this.part.data;
-    const shade = this.shade.data;
-    const pw = this.part.width;
-    const ph = this.part.height;
+  present(self: Renderer): void {
+    const line = self.line;
+    const depth = self.depth.data;
+    const part = self.part.data;
+    const shade = self.shade.data;
+    const pw = self.part.width;
+    const ph = self.part.height;
     for (let y = 0; y < ph; y++) {
       for (let x = 0; x < pw; x++) {
         const k = y * pw + x;
@@ -968,12 +968,12 @@ class Hud {
   private width: number;
   private team: Team;
 
-  constructor(width: number, team: Team) {
-    this.width = width;
-    this.team = team;
+  constructor(self: Hud, width: number, team: Team) {
+    self.width = width;
+    self.team = team;
   }
 
-  private pad(n: number, width: number): string {
+  private pad(self: Hud, n: number, width: number): string {
     let s = `${n}`;
     while (s.length < width) {
       s = `0${s}`;
@@ -981,16 +981,16 @@ class Hud {
     return s;
   }
 
-  private bar(speed: number): string {
+  private bar(self: Hud, speed: number): string {
     // A nested class: it exists only while this method runs, captures the
     // method's scope, and turns itself into text through toString.
     class Bar {
       cells: string[] = [];
-      add(filled: boolean): void {
-        this.cells.push(filled ? "#" : "-");
+      add(self: Bar, filled: boolean): void {
+        self.cells.push(filled ? "#" : "-");
       }
-      toString(): string {
-        return this.cells.join("");
+      toString(self: Bar): string {
+        return self.cells.join("");
       }
     }
     const out = new Bar();
@@ -1001,21 +1001,21 @@ class Hud {
     return String(out);
   }
 
-  stats(frame: number): HudStats {
+  stats(self: Hud, frame: number): HudStats {
     const speed = Math.floor(312 + 46 * Math.sin(frame * 0.13) + 12 * Math.sin(frame * 0.31));
     const gear = speed > 340 ? 8 : speed > 300 ? 7 : 6;
     const t = frame * FRAME_MS;
     const lap = `${Math.floor(t / 60000)}:${this.pad(Math.floor((t % 60000) / 1000), 2)}.${this.pad(t % 1000, 3)}`;
-    return { speed, gear, lap, bar: this.bar(speed) };
+    return { speed, gear, lap, bar: self.bar(speed) };
   }
 
-  render(frame: number): string {
-    const s = this.stats(frame);
+  render(self: Hud, frame: number): string {
+    const s = self.stats(frame);
     const pieces: (string | number)[] = [
       "  MAX VERSTAPPEN  #",
-      this.team.number,
+      self.team.number,
       "  ",
-      this.team.car,
+      self.team.car,
       "  2026   [",
       s.bar,
       "] ",
@@ -1026,7 +1026,7 @@ class Hud {
       s.lap
     ];
     const text = joined(...pieces);
-    return text.length > this.width ? text.slice(0, this.width) : text;
+    return text.length > self.width ? text.slice(0, self.width) : text;
   }
 }
 
@@ -1050,17 +1050,17 @@ class Director {
   private renderer: Renderer;
   private hud: Hud;
 
-  constructor(renderer: Renderer, hud: Hud) {
-    this.renderer = renderer;
-    this.hud = hud;
+  constructor(self: Director, renderer: Renderer, hud: Hud) {
+    self.renderer = renderer;
+    self.hud = hud;
   }
 
-  async play(limit: number): void {
+  async play(self: Director, limit: number): void {
     for await (const frame of frames(limit)) {
-      this.renderer.draw(frame);
+      self.renderer.draw(frame);
       print("\e[H");
-      println(this.hud.render(frame) + RESET);
-      this.renderer.present();
+      println(self.hud.render(frame) + RESET);
+      self.renderer.present();
     }
   }
 }
@@ -1073,24 +1073,24 @@ class Director {
 class ManualCell {
   private buf: any;
 
-  constructor(size: number) {
-    this.buf = memory.alloc(size);
+  constructor(self: ManualCell, size: number) {
+    self.buf = memory.alloc(size);
   }
 
-  get size(): number {
-    return memory.size(this.buf);
+  get size(self: ManualCell): number {
+    return memory.size(self.buf);
   }
 
-  put(offset: number, byte: number): void {
-    memory.write(this.buf, offset, byte);
+  put(self: ManualCell, offset: number, byte: number): void {
+    memory.write(self.buf, offset, byte);
   }
 
-  get(offset: number): number {
-    return memory.read(this.buf, offset);
+  get(self: ManualCell, offset: number): number {
+    return memory.read(self.buf, offset);
   }
 
-  release(): void {
-    memory.free(this.buf);
+  release(self: ManualCell): void {
+    memory.free(self.buf);
   }
 }
 

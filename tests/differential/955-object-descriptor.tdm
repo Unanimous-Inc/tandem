@@ -11,7 +11,7 @@ println(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "1")));
 println(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "length")));
 class Point {
   x: number = 5;
-  constructor() {}
+  constructor(self: Point) {}
 }
 println(JSON.stringify(Object.getOwnPropertyDescriptor(new Point(), "x")));
 println(JSON.stringify(Object.keys(Object.getOwnPropertyDescriptor({ k: "v" }, "k"))));

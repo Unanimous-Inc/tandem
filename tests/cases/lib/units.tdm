@@ -5,11 +5,11 @@ export interface Named { name: string; }
 export class Unit implements Named {
   name: string;
   factor: number;
-  constructor(name: string, factor: number) {
-    this.name = name;
-    this.factor = factor;
+  constructor(self: Unit, name: string, factor: number) {
+    self.name = name;
+    self.factor = factor;
   }
-  convert(v: Vec): Vec { return new Vec(v.x * this.factor, v.y * this.factor); }
+  convert(self: Unit, v: Vec): Vec { return new Vec(v.x * self.factor, v.y * self.factor); }
 }
 
 export { Vec };

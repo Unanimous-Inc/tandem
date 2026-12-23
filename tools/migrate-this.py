@@ -318,6 +318,15 @@ def unique_alias(toks, body):
     return alias
 
 
+def innermost_class(classes, idx):
+    best = None
+    for c in classes:
+        if c.body_open < idx < c.body_close:
+            if best is None or c.body_open > best.body_open:
+                best = c
+    return best
+
+
 def migrate_file(path, dry=False):
     src = open(path, encoding="utf-8").read()
     toks = tokenize(src)
@@ -328,19 +337,23 @@ def migrate_file(path, dry=False):
     covered = set()
     for cls in classes:
         for m in find_members(toks, match, cls):
+            ins = self_param(cls)
+            if m["p_close"] > m["p_open"] + 1:
+                ins += ", "
             if m["b_open"] is None:
                 if not m["static"]:
-                    edits.append((toks[m["p_open"]][3], toks[m["p_open"]][3], self_param(cls)))
+                    edits.append((toks[m["p_open"]][3], toks[m["p_open"]][3], ins))
                     stats["receivers"] += 1
                 continue
             body = (m["b_open"], m["b_close"])
             body_this = [i for i in range(body[0] + 1, body[1])
-                         if toks[i][0] == "id" and toks[i][1] == "this"]
+                         if toks[i][0] == "id" and toks[i][1] == "this"
+                         and innermost_class(classes, i) is cls]
             nested = nested_fn_ranges(toks, match, body[0], body[1])
             nested_this = [i for i in body_this if in_ranges(i, nested)]
             direct_this = [i for i in body_this if i not in nested_this]
             if not m["static"]:
-                edits.append((toks[m["p_open"]][3], toks[m["p_open"]][3], self_param(cls)))
+                edits.append((toks[m["p_open"]][3], toks[m["p_open"]][3], ins))
                 stats["receivers"] += 1
             if m["static"]:
                 for i in body_this:
@@ -360,18 +373,18 @@ def migrate_file(path, dry=False):
                         stats["this"] += 1
                         covered.add(i)
                     pos = toks[body[0]][3]
-                    nl = src.find("\n", toks[body[0]][2])
-                    indent = " "
-                    if 0 <= nl < toks[body[1]][2]:
-                        k = nl + 1
-                        while k < len(src) and src[k] in " \t":
-                            k += 1
-                        indent = src[nl + 1:k]
+                    hpos = toks[m["p_open"]][2]
+                    line_start = src.rfind("\n", 0, hpos) + 1
+                    k = line_start
+                    while k < len(src) and src[k] in " \t":
+                        k += 1
+                    indent = src[line_start:k] + "  "
                     edits.append((pos, pos, "\n" + indent + "const %s: %s = self;" % (alias, class_type(cls))))
                     stats["aliases"] += 1
     unplaced = [(src.count("\n", 0, toks[i][2]) + 1, toks[i][1])
                 for i, t in enumerate(toks)
-                if t[0] == "id" and t[1] == "this" and i not in covered]
+                if t[0] == "id" and t[1] == "this" and i not in covered
+                and innermost_class(classes, i) is not None]
     if not edits:
         return stats, unplaced
     edits.sort(key=lambda e: (e[0], e[1]), reverse=True)

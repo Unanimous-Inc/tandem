@@ -1,4 +1,4 @@
 //! expect: does not implement abstract method 'm' from 'A'
-abstract class A { abstract m(): number; }
+abstract class A { abstract m(self: A): number; }
 class B extends A { }
 new B();

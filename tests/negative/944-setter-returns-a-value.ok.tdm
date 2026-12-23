@@ -1,5 +1,5 @@
 //! stdout: ^4$
-class C { n = 0; set x(v: number) { this.n = v; } }
+class C { n = 0; set x(self: C, v: number) { self.n = v; } }
 const c = new C();
 c.x = 4;
 println(c.n);

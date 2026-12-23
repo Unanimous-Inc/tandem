@@ -6,20 +6,20 @@
 class Link {
   next: Link | null;
   label: string;
-  constructor(next: Link | null, label: string) {
-    this.next = next;
-    this.label = label;
+  constructor(self: Link, next: Link | null, label: string) {
+    self.next = next;
+    self.label = label;
   }
 }
 
 class Tail extends Link {
-  constructor(next: Link | null) {
+  constructor(self: Tail, next: Link | null) {
     super(next, "tail");
   }
 }
 
 class Head extends Link {
-  constructor(next: Link | null) {
+  constructor(self: Head, next: Link | null) {
     super(next, "head");
   }
 }

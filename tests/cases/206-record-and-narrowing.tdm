@@ -35,7 +35,7 @@ assert(total({ a: 2, b: 3 }) === 5);
 // ---- narrowing ----
 class Point {
   x: number = 0;
-  constructor(x: number) { this.x = x; }
+  constructor(self: Point, x: number) { self.x = x; }
 }
 
 fn describe(x: unknown): string {

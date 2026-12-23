@@ -14,9 +14,9 @@ class Entries {
 
 class Ledger {
   entries: Entries = new Entries();
-  total(): number {
+  total(self: Ledger): number {
     let sum = 0;
-    for (const v of this.entries) sum += v;
+    for (const v of self.entries) sum += v;
     return sum;
   }
 }

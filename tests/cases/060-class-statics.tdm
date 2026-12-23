@@ -3,9 +3,9 @@ class Counter {
   static label: string = "counter";
   id: number;
 
-  constructor() {
+  constructor(self: Counter) {
     Counter.count++;
-    this.id = Counter.count;
+    self.id = Counter.count;
   }
 
   static make(n: number): Counter[] {
@@ -39,6 +39,6 @@ assert(Sub.label === "sub" && Counter.label === "counter");
 // `this` in a static method is the class.
 class WithThis {
   static v: number = 1;
-  static bump(): number { this.v++; return this.v; }
+  static bump(): number { WithThis.v++; return WithThis.v; }
 }
 assert(WithThis.bump() === 2 && WithThis.v === 2);

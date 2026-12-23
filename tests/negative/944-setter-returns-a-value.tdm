@@ -2,5 +2,5 @@
 //! names: return value of setter 'x' is discarded
 //! line: 5
 // A setter has no result at all, so its return value has nowhere to go.
-class C { n = 0; set x(v: number) { return v; } }
+class C { n = 0; set x(self: C, v: number) { return v; } }
 println("ok");

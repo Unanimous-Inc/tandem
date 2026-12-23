@@ -107,51 +107,51 @@ class FakeStatement implements sql.Statement {
   bound: sql.SqlValue[] = [];
   released: boolean = false;
 
-  columns(): sql.Column[] { return [{ name: "id", type: "integer" }, { name: "name", type: "text" }]; }
-  bind(values: sql.SqlValue[]): void { this.bound = sql.bindValues(values); }
-  step(): boolean {
-    if (this.at + 1 >= this.rows.length) { this.at = this.rows.length; return false; }
-    this.at += 1;
+  columns(self: FakeStatement): sql.Column[] { return [{ name: "id", type: "integer" }, { name: "name", type: "text" }]; }
+  bind(self: FakeStatement, values: sql.SqlValue[]): void { self.bound = sql.bindValues(values); }
+  step(self: FakeStatement): boolean {
+    if (self.at + 1 >= self.rows.length) { self.at = self.rows.length; return false; }
+    self.at += 1;
     return true;
   }
-  reset(): void { this.at = -1; }
-  int(index: number): number {
-    const v = this.value(index);
+  reset(self: FakeStatement): void { self.at = -1; }
+  int(self: FakeStatement, index: number): number {
+    const v = self.value(index);
     if (kind v !== "number") throw new sql.SqlError("column " + String(index) + " is not an integer", "MISMATCH", "fake");
     return v;
   }
-  float(index: number): number { return this.int(index); }
-  text(index: number): string {
-    const v = this.value(index);
+  float(self: FakeStatement, index: number): number { return self.int(index); }
+  text(self: FakeStatement, index: number): string {
+    const v = self.value(index);
     if (kind v !== "string") throw new sql.SqlError("column " + String(index) + " is not text", "MISMATCH", "fake");
     return v;
   }
-  blob(index: number): number[] {
-    const v = this.value(index);
+  blob(self: FakeStatement, index: number): number[] {
+    const v = self.value(index);
     if (!Array.isArray(v)) throw new sql.SqlError("column " + String(index) + " is not a blob", "MISMATCH", "fake");
     return v;
   }
-  isNull(index: number): boolean { return this.value(index) === null; }
-  value(index: number): sql.SqlValue { return this.rows[this.at][index]; }
-  row(): sql.Row { return this.rows[this.at]; }
-  rowObject(): Record<string, sql.SqlValue> {
+  isNull(self: FakeStatement, index: number): boolean { return self.value(index) === null; }
+  value(self: FakeStatement, index: number): sql.SqlValue { return self.rows[self.at][index]; }
+  row(self: FakeStatement): sql.Row { return self.rows[self.at]; }
+  rowObject(self: FakeStatement): Record<string, sql.SqlValue> {
     const out: Record<string, sql.SqlValue> = {};
-    const cols = this.columns();
-    for (let i = 0; i < cols.length; i++) out[cols[i].name] = this.value(i);
+    const cols = self.columns();
+    for (let i = 0; i < cols.length; i++) out[cols[i].name] = self.value(i);
     return out;
   }
-  all(maxRows: number): sql.Row[] {
+  all(self: FakeStatement, maxRows: number): sql.Row[] {
     const out: sql.Row[] = [];
-    while (this.step()) {
-      out.push(this.row());
+    while (self.step()) {
+      out.push(self.row());
       if (maxRows > 0 && out.length >= maxRows) break;
     }
     return out;
   }
-  each(body: sql.RowFn): void {
-    while (this.step()) body(this.row());
+  each(self: FakeStatement, body: sql.RowFn): void {
+    while (self.step()) body(self.row());
   }
-  finalize(): void { this.released = true; }
+  finalize(self: FakeStatement): void { self.released = true; }
 }
 
 class FakeConnection implements sql.Connection {
@@ -160,33 +160,33 @@ class FakeConnection implements sql.Connection {
   prepared: FakeStatement[] = [];
   data: sql.Row[] = [[1, "ada"], [2, "grace"]];
 
-  driver(): string { return "fake"; }
-  prepare(text: string): sql.Statement {
+  driver(self: FakeConnection): string { return "fake"; }
+  prepare(self: FakeConnection, text: string): sql.Statement {
     const stmt = new FakeStatement();
-    if (text.indexOf("select") === 0) stmt.rows = this.data;
-    this.log.push("prepare " + text);
-    this.prepared.push(stmt);
+    if (text.indexOf("select") === 0) stmt.rows = self.data;
+    self.log.push("prepare " + text);
+    self.prepared.push(stmt);
     return stmt;
   }
-  exec(text: string, params: sql.SqlValue[] = []): number {
-    this.log.push(params.length === 0 ? "exec " + text : "exec " + text + " with " + String(params.length));
+  exec(self: FakeConnection, text: string, params: sql.SqlValue[] = []): number {
+    self.log.push(params.length === 0 ? "exec " + text : "exec " + text + " with " + String(params.length));
     return 1;
   }
-  query(text: string, params?: sql.SqlValue[]): sql.Row[] {
-    const stmt = this.prepare(text);
+  query(self: FakeConnection, text: string, params?: sql.SqlValue[]): sql.Row[] {
+    const stmt = self.prepare(text);
     if (params !== undefined) stmt.bind(params);
     return stmt.all(0);
   }
-  begin(): void { this.log.push("begin"); }
-  commit(): void { this.log.push("commit"); }
-  rollback(): void { this.log.push("rollback"); }
-  inTransaction(): boolean { return false; }
-  transaction(body: sql.VoidFn): void { sql.runTransaction(this, body); }
-  close(): void {
-    for (let i = 0; i < this.prepared.length; i++) this.prepared[i].finalize();
-    this.open = false;
+  begin(self: FakeConnection): void { self.log.push("begin"); }
+  commit(self: FakeConnection): void { self.log.push("commit"); }
+  rollback(self: FakeConnection): void { self.log.push("rollback"); }
+  inTransaction(self: FakeConnection): boolean { return false; }
+  transaction(self: FakeConnection, body: sql.VoidFn): void { sql.runTransaction(self, body); }
+  close(self: FakeConnection): void {
+    for (let i = 0; i < self.prepared.length; i++) self.prepared[i].finalize();
+    self.open = false;
   }
-  isClosed(): boolean { return !this.open; }
+  isClosed(self: FakeConnection): boolean { return !self.open; }
 }
 
 const conn = new FakeConnection();

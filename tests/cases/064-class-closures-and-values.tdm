@@ -1,7 +1,9 @@
 class Counter {
   n: number = 0;
-  bump(): fn { return () => { this.n++; return this.n; }; }
-  adder(k: number): fn { return (x: number) => x + this.n + k; }
+  bump(self: Counter): fn {
+    const recv: Counter = self; return () => { recv.n++; return recv.n; }; }
+  adder(self: Counter, k: number): fn {
+    const recv: Counter = self; return (x: number) => x + recv.n + k; }
 }
 
 const c = new Counter();
@@ -13,9 +15,9 @@ assert(add(1) === 13);
 // Method values keep their receiver.
 class Math2 {
   factor: number = 3;
-  scale(n: number): number { return n * this.factor; }
-  async slow(n: number): number { await delay(1); return this.scale(n); }
-  *count(to: number) { for (let i = 0; i < to; i++) yield i * this.factor; }
+  scale(self: Math2, n: number): number { return n * self.factor; }
+  async slow(self: Math2, n: number): number { await delay(1); return self.scale(n); }
+  *count(self: Math2, to: number) { for (let i = 0; i < to; i++) yield i * self.factor; }
 }
 const m = new Math2();
 const f = m.scale;
@@ -33,7 +35,7 @@ assert(dyn.scale(2) === 10);
 
 // A method with more than six parameters uses the argv convention.
 class Many {
-  sum(a: number, b: number, c: number, d: number, e: number, f: number, g: number): number {
+  sum(self: Many, a: number, b: number, c: number, d: number, e: number, f: number, g: number): number {
     return a + b + c + d + e + f + g;
   }
 }
