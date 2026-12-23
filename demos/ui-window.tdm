@@ -1,0 +1,231 @@
+// A native window, drawn by tandem.
+//
+//   bin/tandem run demos/ui-window.tdm
+//
+// It opens an X11 window through lib/ui, paints the background and text, moves
+// a box once per frame, and closes on Escape or on the window's close button.
+// The flags below are for measuring pace rather than for using the window:
+//
+//   bin/tandem run demos/ui-window.tdm --seconds 5 --animate
+//   bin/tandem run demos/ui-window.tdm --seconds 5 --idle
+//
+// `--animate` runs the frame callback and counts the frames that reach the
+// display; `--idle` draws once and then waits, so the count it reports is what
+// an idle window costs.
+//
+// The static half of the window is painted once, by onPaint; the frame
+// callback repaints only the strip the box moves through. That is the point of
+// the split: a frame costs what changed.
+
+import { App, Canvas, Color, FrameEvent, KeyEvent, PointerEvent } from "../lib/ui/ui.tdm";
+
+class Options {
+  seconds: number = 0;
+  animate: boolean = true;
+}
+
+class Stats {
+  painted: number = 0;
+  windowFrames: number = 0;
+  rate: number = 0;
+  sampledAt: number = 0;
+  started: number = 0;
+
+  constructor() {
+    this.started = Date.now();
+    this.sampledAt = this.started;
+  }
+
+  count(): void {
+    this.painted = this.painted + 1;
+    this.windowFrames = this.windowFrames + 1;
+  }
+
+  // Frames painted per second over the time since the last sample.
+  sample(): number {
+    const now = Date.now();
+    const elapsed = now - this.sampledAt;
+    if (elapsed <= 0) return this.rate;
+    this.rate = (this.windowFrames * 1000) / elapsed;
+    this.sampledAt = now;
+    this.windowFrames = 0;
+    return this.rate;
+  }
+
+  seconds(): number {
+    return (Date.now() - this.started) / 1000;
+  }
+}
+
+fn parseOptions(args: string[]): Options {
+  const options = new Options();
+  let i = 1;
+  while (i < args.length) {
+    const arg = args[i];
+    if (arg === "--idle") options.animate = false;
+    if (arg === "--animate") options.animate = true;
+    if (arg === "--seconds") {
+      options.seconds = Number(args[i + 1]);
+      i = i + 1;
+    }
+    i = i + 1;
+  }
+  return options;
+}
+
+fn displayName(): string {
+  const display = os.getenv("DISPLAY");
+  return display === undefined ? "the default display" : display;
+}
+
+const options = parseOptions(process.argv);
+const stats = new Stats();
+const app = new App();
+const theme = app.theme;
+const window = app.window("Tandem ui", 720, 460, theme.background.value());
+
+let animating = options.animate;
+let position = 24;
+let direction = 1;
+let lastKey = "nothing yet";
+let clicks = 0;
+let shownKey = "";
+let shownCounter = "";
+
+fn boxFloor(): number {
+  return window.height() - 96;
+}
+
+fn drawCounter(canvas: Canvas, text: string): void {
+  canvas.fillRect(canvas.width - 132, 58, 108, 24, theme.surface.value());
+  canvas.text(canvas.width - 24 - canvas.textWidth(text), 62, text, theme.accent.value());
+}
+
+fn drawBox(canvas: Canvas): void {
+  const floor = boxFloor();
+  canvas.fillRect(position, floor - 76, 72, 72, theme.accent.value());
+  canvas.fillRect(position + 12, floor - 64, 48, 48, theme.surface.value());
+}
+
+fn drawBand(canvas: Canvas): void {
+  const floor = boxFloor();
+  canvas.fillRect(24, floor - 78, canvas.width - 48, 76, theme.background.value());
+}
+
+window.onPaint(
+  (canvas: Canvas): void => {
+    stats.count();
+    canvas.clear(theme.background.value());
+
+    canvas.fillRect(0, 0, canvas.width, 52, theme.surface.value());
+    canvas.fillRect(0, 52, canvas.width, 1, theme.border.value());
+
+    canvas.text(24, 14, "Tandem ui", theme.text.value(), 2);
+    canvas.text(24, 62, "one X11 window, drawn by tandem over a socket", theme.muted.value());
+    canvas.text(
+      24,
+      86,
+      "no GTK, no Qt, no SDL, no Skia: the requests are built in tandem",
+      theme.muted.value()
+    );
+
+    const floor = boxFloor();
+    canvas.fillRect(24, floor, canvas.width - 48, 1, theme.border.value());
+    canvas.fillRect(24, floor + 1, canvas.width - 48, 1, theme.border.value());
+
+    drawBox(canvas);
+
+    shownKey = "key: " + lastKey;
+    canvas.text(24, floor + 14, shownKey, theme.text.value());
+    canvas.text(24, floor + 38, "clicks: " + String(clicks), theme.muted.value());
+    canvas.text(
+      24,
+      floor + 62,
+      "escape or the close button leaves; space pauses",
+      theme.muted.value()
+    );
+
+    shownCounter = String(Math.round(stats.rate)) + " fps";
+    drawCounter(canvas, shownCounter);
+  }
+);
+
+window.onFrame(
+  (event: FrameEvent): void => {
+    if (!animating) return;
+    stats.count();
+    const canvas = window.canvas;
+    drawBand(canvas);
+    position = position + direction * 4;
+    const limit = window.width() - 24 - 72;
+    if (position > limit) {
+      position = limit;
+      direction = -1;
+    }
+    if (position < 24) {
+      position = 24;
+      direction = 1;
+    }
+    drawBox(canvas);
+    const counter = String(Math.round(stats.rate)) + " fps";
+    if (counter !== shownCounter) {
+      shownCounter = counter;
+      drawCounter(canvas, counter);
+    }
+    const key = "key: " + lastKey;
+    if (key !== shownKey) {
+      shownKey = key;
+      canvas.fillRect(24, boxFloor() + 14, 320, 18, theme.background.value());
+      canvas.text(24, boxFloor() + 14, shownKey, theme.text.value());
+    }
+  }
+);
+
+window.onKey(
+  (event: KeyEvent): boolean => {
+    lastKey = event.key;
+    if (event.text.length > 0) lastKey = lastKey + " (" + event.text + ")";
+    if (event.key === "Space") {
+      animating = !animating;
+      window.requestFrame();
+    }
+    return true;
+  }
+);
+
+window.onPointer(
+  (event: PointerEvent): void => {
+    if (event.kind === "down") {
+      clicks = clicks + 1;
+      window.requestFrame();
+    }
+  }
+);
+
+window.onResize(
+  (): void => {
+    window.requestFrame();
+  }
+);
+
+fn report(): void {
+  const rate = stats.sample();
+  const elapsed = stats.seconds();
+  println(
+    "paced: " + String(Math.round(rate)) + " frames/s (" + (animating ? "animating" : "idle") + "), " + String(stats.painted) + " frames so far"
+  );
+  if (options.seconds > 0 && elapsed >= options.seconds) {
+    const average = stats.painted / elapsed;
+    println(
+      "result: " + String(stats.painted) + " frames in " + String(Math.round(elapsed * 10) / 10) + " s = " + String(Math.round(average * 10) / 10) + " frames/s (" + (animating ? "animating" : "idle") + ")"
+    );
+    app.quit();
+    return;
+  }
+  app.after(1000, report);
+}
+
+println("ui: 720x460 on " + displayName() + ", " + (animating ? "animating" : "idle"));
+app.after(1000, report);
+await app.run();
+println("ui: closed");
