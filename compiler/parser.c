@@ -964,17 +964,15 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
             p->i++;
             continue;
         }
-        // `get name()` is a getter and `set name(v)` a setter; `get(k)` and
-        // `set(k)` are ordinary methods with that name.
+        // `get name(...)` is a getter and `set name(...)` a setter; `get(k)`
+        // and `set(k)` are ordinary methods with that name. An accessor's
+        // parameter list is an ordinary one: a receiver first, then for a
+        // setter the value.
         if (kind == 0 && !is_gen && (at_name(p, "get") || at_name(p, "set")) &&
             cur(p, 1)->type == TOK_NAME && is_at(p, 2, TOK_PUNC, "(")) {
-            bool is_get = at_name(p, "get");
-            bool no_params = is_at(p, 3, TOK_PUNC, ")");
-            if (is_get == no_params) {
-                kind = is_get ? 1 : 2;
-                p->i++;
-                continue;
-            }
+            kind = at_name(p, "get") ? 1 : 2;
+            p->i++;
+            continue;
         }
         break;
     }
@@ -997,36 +995,16 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
         fn->isGetter = kind == 1;
         fn->isSetter = kind == 2;
         fn->access = access;
-        if (kind == 1 || kind == 2) {
-            // Accessors take no arguments (a setter takes exactly one).
-            expect(p, TOK_PUNC, "(", "'('");
-            if (kind == 2) {
-                const Token *pt = cur(p, 0);
-                Param *param = (Param *)arena_alloc(sizeof(Param));
-                memset(param, 0, sizeof *param);
-                param->name =
-                    arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
-                if (at_punc(p, ":")) {
-                    p->i++;
-                    param->ann = parse_type(p);
-                }
-                param->line = pt->line;
-                param->col = pt->col;
-                vec_push(fn->params, param);
+        expect(p, TOK_PUNC, "(", "'('");
+        while (!at_punc(p, ")")) {
+            parse_param(p, fn, &pending);
+            if (at_punc(p, ",")) {
+                p->i++;
+                continue;
             }
-            expect(p, TOK_PUNC, ")", "')'");
-        } else {
-            expect(p, TOK_PUNC, "(", "'('");
-            while (!at_punc(p, ")")) {
-                parse_param(p, fn, &pending);
-                if (at_punc(p, ",")) {
-                    p->i++;
-                    continue;
-                }
-                break;
-            }
-            expect(p, TOK_PUNC, ")", "')'");
+            break;
         }
+        expect(p, TOK_PUNC, ")", "')'");
         if (at_punc(p, ":")) {
             p->i++;
             fn->ret = parse_type(p);
