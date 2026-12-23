@@ -232,6 +232,8 @@ try {
 reader.close();
 
 // A closed connection refuses every door rather than reaching a freed handle.
+db.close();
+assert(db.isClosed());
 try {
   db.query("select 1", []);
   assert(false, "a query on a closed connection");
