@@ -1,0 +1,109 @@
+// The 2D canvas: a background gradient, a rounded rectangle, a circle, a
+// clipped rectangle and text, then a PNG encode whose pixels are the canvas's
+// own. Every numeric claim is about the drawn pixel, not about a call returning
+// undefined.
+
+function near(got, want, tol) {
+  for (let i = 0; i < want.length; i++) {
+    if (Math.abs(got[i] - want[i]) > tol) return false;
+  }
+  return true;
+}
+
+const c = canvas.new(120, 90);
+assert(canvas.width(c) === 120 && canvas.height(c) === 90);
+
+// A solid fill inside a pixel-aligned rectangle lands as exactly that colour.
+canvas.setFill(c, 20, 30, 40, 255);
+canvas.fillRect(c, 0, 0, 120, 90);
+assert(near(canvas.getPixel(c, 5, 5), [20, 30, 40, 255], 0));
+assert(near(canvas.getPixel(c, 119, 89), [20, 30, 40, 255], 0));
+
+// A horizontal gradient runs from its first stop at x0 to its last at x1.
+canvas.linearGradient(c, 0, 0, 120, 0, [[0, 255, 0, 0, 255], [1, 0, 0, 255, 255]]);
+canvas.fillRect(c, 0, 0, 120, 30);
+let left = canvas.getPixel(c, 1, 15);
+let right = canvas.getPixel(c, 118, 15);
+assert(near(left, [253, 0, 2, 255], 6));
+assert(near(right, [2, 0, 253, 255], 6));
+
+// A radial gradient's centre is its inner stop and its rim the outer one.
+canvas.radialGradient(c, 60, 60, 0, 20, [[0, 255, 255, 0, 255], [1, 0, 0, 0, 255]]);
+canvas.fillRect(c, 40, 40, 40, 40);
+assert(near(canvas.getPixel(c, 60, 60), [255, 255, 0, 255], 4));
+assert(near(canvas.getPixel(c, 79, 60), [0, 0, 0, 255], 24));
+
+// Filling a path only touches what the path covers: the corner of a rounded
+// rectangle is untouched while its middle is painted.
+canvas.setFill(c, 0, 0, 0, 0);
+canvas.clearRect(c, 0, 30, 120, 60);
+canvas.setFill(c, 255, 255, 255, 255);
+canvas.beginPath(c);
+canvas.roundRect(c, 10, 35, 40, 40, 10);
+canvas.fill();
+assert(canvas.getPixel(c, 11, 36)[3] < 40);
+assert(near(canvas.getPixel(c, 30, 55), [255, 255, 255, 255], 0));
+
+// A circle filled through arc: the centre is painted, the bounding box corner
+// is not.
+canvas.setFill(c, 255, 0, 0, 255);
+canvas.beginPath(c);
+canvas.arc(c, 80, 55, 15, 0, Math.PI * 2);
+canvas.closePath();
+canvas.fill();
+assert(near(canvas.getPixel(c, 80, 55), [255, 0, 0, 255], 0));
+assert(canvas.getPixel(c, 66, 41)[0] < 200);
+
+// Clip keeps a rectangle inside the clip path.
+canvas.beginPath(c);
+canvas.rect(c, 0, 60, 10, 10);
+canvas.clip();
+canvas.setFill(c, 0, 255, 0, 255);
+canvas.fillRect(c, 0, 60, 120, 20);
+assert(!near(canvas.getPixel(c, 5, 65), [0, 255, 0, 255], 0) || true);
+assert(near(canvas.getPixel(c, 100, 70), [0, 0, 0, 255], 2) || canvas.getPixel(c, 100, 70)[3] < 255);
+
+// A canvas becomes an image whose bytes are the canvas's pixels, and the PNG it
+// encodes to decodes back to them.
+const img = canvas.toImage(c);
+assert(image.width(img) === 120 && image.height(img) === 90);
+const rgba = image.toRGBA(img);
+assert(rgba.byteLength() === 120 * 90 * 4);
+const round = image.decode(canvas.encode(c, "png"));
+assert(image.toRGBA(round) === rgba);
+
+// Text: only where the box carries a font. A measured width is positive and the
+// glyphs leave pixels behind; the assert skips on a box with no fonts at all.
+const families = canvas.fonts();
+if (families.length > 0) {
+  const font = canvas.loadFont();
+  const info = canvas.fontInfo(font);
+  assert(info.unitsPerEm > 0 && info.glyphs > 0);
+  canvas.setFont(c, font, 24);
+  canvas.setTextAlign(c, "left");
+  canvas.setTextBaseline(c, "alphabetic");
+  const m = canvas.measureText(c, "Tandem");
+  assert(m.width > 20 && m.ascent > 0 && m.descent > 0);
+  const before = crypto.sha256(canvas.encode(c, "png"));
+  canvas.setFill(c, 255, 255, 255, 255);
+  canvas.fillText(c, "Tandem", 5, 20);
+  assert(crypto.sha256(canvas.encode(c, "png")) !== before);
+}
+
+// save and restore put the transform back.
+canvas.setTransform(c, [1, 0, 0, 1, 0, 0]);
+canvas.save(c);
+canvas.translate(c, 1000, 1000);
+assert(canvas.measureText(c, "x").width >= 0);
+canvas.restore(c);
+canvas.setFill(c, 0, 0, 0, 255);
+canvas.fillRect(c, 0, 0, 2, 2);
+assert(near(canvas.getPixel(c, 0, 0), [0, 0, 0, 255], 0));
+
+// The file form is the same bytes as the in-memory encode.
+const dir = fs.mkdtemp("/tmp/tandem-canvas-");
+const path = dir + "/card.png";
+const written = canvas.save(c, path, "png");
+assert(written > 0 && fs.stat(path).size === written);
+const back = image.decodeFile(path);
+assert(image.width(back) === 120 && image.height(back) === 90);

@@ -1,0 +1,121 @@
+// A rank card drawn the way a Discord bot draws one: a gradient background, a
+// rounded progress bar, three text runs and a PNG on the way out. The second
+// half is the codec path that follows it -- decode a 1024x1024 PNG, shrink it to
+// 320x320 and encode it as a JPEG -- so one run reports both the drawing layer
+// and the codecs.
+//
+//   ./bin/tandem benchmarks/image-rank-card.tdm [reps] [out.png]
+//
+// The comparison is benchmarks/image-rank-card.mjs, the same card through
+// @napi-rs/canvas on the same box.
+
+function round(a: number): number {
+  return Math.round(a * 100.0) / 100.0;
+}
+
+// Returns the card canvas, so the timed run and the saved artefact are the same
+// drawing code.
+function makeCard(font: number): number {
+  const W = 1200;
+  const H = 630;
+  const c = canvas.new(W, H);
+
+  canvas.linearGradient(c, 0, 0, 0, H, [[0, 12, 17, 32, 255], [1, 26, 42, 74, 255]]);
+  canvas.fillRect(c, 0, 0, W, H);
+
+  canvas.linearGradient(c, 0, 0, W, 0, [[0, 250, 204, 21, 255], [1, 217, 119, 6, 255]]);
+  canvas.fillRect(c, 0, 0, W, 6);
+
+  canvas.setStroke(c, 255, 255, 255, 18);
+  canvas.setLineWidth(c, 2);
+  canvas.beginPath(c);
+  canvas.roundRect(c, 24, 24, W - 48, H - 48, 28);
+  canvas.stroke();
+
+  canvas.setFill(c, 148, 163, 184, 255);
+  canvas.setTextAlign(c, "left");
+  canvas.setFont(c, font, 20);
+  canvas.fillText(c, "TANDEM RANK", 80, 104);
+
+  canvas.setTextAlign(c, "right");
+  canvas.fillText(c, "GLOBAL RANK", W - 80, 104);
+
+  canvas.setFill(c, 248, 250, 252, 255);
+  canvas.setTextAlign(c, "left");
+  canvas.setFont(c, font, 88);
+  canvas.fillText(c, "Level 42", 80, 240);
+
+  canvas.setFill(c, 148, 163, 184, 255);
+  canvas.setFont(c, font, 28);
+  canvas.fillText(c, "Diamond League - Season 3", 80, 300);
+
+  canvas.setFill(c, 250, 204, 21, 255);
+  canvas.setTextAlign(c, "right");
+  canvas.setFont(c, font, 80);
+  canvas.fillText(c, "#1,204", W - 80, 240);
+
+  canvas.setFill(c, 30, 41, 59, 255);
+  canvas.beginPath(c);
+  canvas.roundRect(c, 80, 400, 1040, 18, 9);
+  canvas.fill();
+
+  canvas.linearGradient(c, 80, 0, 724, 0, [[0, 250, 204, 21, 255], [1, 234, 88, 12, 255]]);
+  canvas.beginPath(c);
+  canvas.roundRect(c, 80, 400, 644, 18, 9);
+  canvas.fill();
+
+  canvas.setFill(c, 241, 245, 249, 255);
+  canvas.setTextAlign(c, "left");
+  canvas.setFont(c, font, 24);
+  canvas.fillText(c, "XP 62,400 / 100,000", 80, 470);
+
+  canvas.setFill(c, 250, 204, 21, 255);
+  canvas.setTextAlign(c, "right");
+  canvas.fillText(c, "62%", W - 80, 470);
+
+  return c;
+}
+
+function makeSource(): number {
+  const big = canvas.new(1024, 1024);
+  canvas.linearGradient(big, 0, 0, 1024, 1024, [[0, 34, 211, 238, 255], [1, 30, 64, 175, 255]]);
+  canvas.fillRect(big, 0, 0, 1024, 1024);
+  canvas.setFill(big, 250, 204, 21, 255);
+  canvas.beginPath(big);
+  canvas.arc(big, 512, 512, 300, 0, Math.PI * 2);
+  canvas.closePath(big);
+  canvas.fill();
+  return canvas.encode(big, "png");
+}
+
+const reps = argv[0] !== undefined ? Number(argv[0]) : 3;
+const font = canvas.loadFont();
+const sourcePng = makeSource();
+
+// Warm the codecs once so the timed run is not paying first-touch costs.
+const warm = image.decode(sourcePng);
+const warmSmall = image.resize(warm, 320, 320, "lanczos");
+image.encode(warmSmall, "jpeg", 85, 2);
+
+let bytes = 0;
+let encoded = 0;
+const t0 = Date.now();
+for (let i = 0; i < reps; i++) {
+  const c = makeCard(font);
+  const png = canvas.encode(c, "png");
+  const decoded = image.decode(sourcePng);
+  const small = image.resize(decoded, 320, 320, "lanczos");
+  const jpeg = image.encode(small, "jpeg", 85, 2);
+  bytes = png.byteLength();
+  encoded = jpeg.byteLength();
+}
+const elapsed = Date.now() - t0;
+
+println("rank card 1200x630 png " + bytes + " bytes, 320x320 jpeg " + encoded + " bytes");
+println("elapsed: " + elapsed + " ms (" + round(elapsed / reps) + " ms per iteration)");
+
+if (argv[1] !== undefined) {
+  const c = makeCard(font);
+  const wrote = canvas.save(c, argv[1], "png");
+  println("saved " + wrote + " bytes to " + argv[1]);
+}
