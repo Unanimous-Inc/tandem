@@ -344,7 +344,7 @@ static void declare_builtins(Resolver *R, Scope *root) {
     }
     static const char *const HOST_NAMES[] = {"Math", "JSON", "Promise",
                                              "terminal", "base64", "gzip",
-                                             "zlib", "stream", "crypto",
+                                             "zlib", "stream", "tar", "crypto",
                                              "memory", "log", "unicode", "sqlite", "tui",
                                              "net", "http", "ws", "h2", "fs",
                                              "os", "path", "url", "process", "dns",

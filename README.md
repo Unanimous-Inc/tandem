@@ -1183,7 +1183,7 @@ const same = await import(name);                   // specifier from a value
 `parseInt(text, radix?)`, `structuredClone`, `encodeURI`, `encodeURIComponent`, `decodeURI`
 and `decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
-`gzip`, `zlib`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
+`gzip`, `zlib`, `tar`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
 addresses ([`docs/dns.md`](docs/dns.md)), the `env` object and the `argv` array. `process` is the program seen from the inside: its arguments, its
 streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes (the key rule both
@@ -1231,6 +1231,13 @@ zlib.deflateRaw(text, 9);      // RFC 1951 bytes, no header; zlib.inflateRaw rev
 zlib.deflateSync(text);        // and inflateSync, deflateRawSync, inflateRawSync: same bytes
 zlib.gzipSync(text);      // the same container gzip.compress writes; gunzipSync reverses it
 zlib.crc32(data);         // the standard CRC-32; crc32c is Castagnoli; a second argument carries a running sum
+const t = tar.read(bytes)     // a handle on an archive: ustar, pax or GNU
+tar.count(t)                  // how many entries it holds
+tar.entry(t, 0)               // {name, type, size, mode, mtime, uid, gid, link}
+tar.data(t, 0)                // the entry's bytes; "" for anything but a file
+tar.find(t, "dir/a.txt")      // its index, or -1; a directory answers with or without "/"
+tar.write([{ name: "a.txt", data: "hi" }])  // an archive: pax when a name overflows
+tar.close(t)                  // release the handle
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1266,6 +1273,23 @@ valid file whose answer is both plaintexts in order, and every member's CRC and
 length must agree. `gzip -9` files, names in the header (FNAME), extra fields
 (FEXTRA), the header checksum (FHCRC) and FTEXT all decode, and trailing zero
 padding after the last member is accepted the way `gzip -d` accepts it.
+
+#### `tar`
+
+A tar archive is read whole and answered from a handle: `tar.read(bytes)` parses
+every member and `entry`/`data`/`find` address them. All three ways the format
+carries something the 512-byte header cannot hold are read — the ustar prefix
+field, the pax `x` record (`path`, `linkpath`, `size`, `mtime`), and the older
+GNU `L`/`K` records — because real archives use all three and a reader that skips
+one loses the members behind it. Names, link targets, modes, owners, sizes and
+timestamps come back as they were written.
+
+`tar.write(entries)` builds one. An entry is `{name, type?, data?, link?, mode?,
+mtime?, uid?, gid?}` with `type` one of `file` (the default), `dir`, `symlink`,
+`hardlink`, `fifo`, `char` or `block`; a directory's trailing slash is added. A
+name, link target or timestamp the ustar header cannot hold is written into a
+pax record, which is the form GNU tar, bsdtar and every other reader accepts, so
+the archive `tar xf` unpacks is the archive this wrote.
 
 #### `stream`
 
