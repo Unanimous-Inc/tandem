@@ -6,7 +6,7 @@ IR, which `clang -O3` turns into an executable, and the runtime — values,
 strings, arrays, closures, classes, coroutines, promises and the event loop —
 is linked into every program.
 
-**Docs status:** documents Tandem 4.12.1, checked against the compiler built at
+**Docs status:** documents Tandem 4.13.0, checked against the compiler built at
 `40ac774`. `make test-docs` settles the keyword list, the primitive type names,
 the flag table and every Tandem block in this file against the compiler in the
 tree, and fails naming the file, the line and what the compiler answers.
@@ -48,7 +48,7 @@ curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/inst
 
 Downloading the tarball by hand is the same install — `install.sh` untars it,
 writes `lib/tandem/tandem` beside `lib/tandem/runtime`, and leaves a launcher in
-`bin/tandem`. `./install.sh --version 4.12.1` pins a release and `--prefix`
+`bin/tandem`. `./install.sh --version 4.13.0` pins a release and `--prefix`
 picks the directory; `--dry-run` prints what would happen and writes nothing.
 
 ## Requirements
