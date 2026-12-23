@@ -582,6 +582,20 @@ static const MethodInfo ZLIB_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// tar: an archive read into entries behind a handle, and written back out.
+// `entry` answers the metadata and `data` the file's bytes, so listing a large
+// archive does not copy every member's contents.
+static const MethodInfo TAR_METHODS[] = {
+    {"read", M_TAR_READ, FAM_HOST, ret_number, false},
+    {"count", M_TAR_COUNT, FAM_HOST, ret_number, false},
+    {"entry", M_TAR_ENTRY, FAM_HOST, ret_object, false},
+    {"data", M_TAR_DATA, FAM_HOST, ret_string, false},
+    {"find", M_TAR_FIND, FAM_HOST, ret_number, false},
+    {"close", M_TAR_CLOSE, FAM_HOST, ret_undefined, false},
+    {"write", M_TAR_WRITE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1196,6 +1210,7 @@ static const HostInfo HOSTS[] = {
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
     {"stream", HOST_STREAM, STREAM_METHODS, NULL, false},
     {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
+    {"tar", HOST_TAR, TAR_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1225,6 +1240,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, ZLIB_METHODS, STREAM_METHODS,
+    TAR_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
