@@ -269,7 +269,7 @@ export class Assets {
       return res;
     }
 
-    const range = parseRange(req, encoding.length);
+    const range = parseRange(req, encoding.length, etag);
     if (range === null) {
       // A Range header that names something this file does not have.
       res.status = 416;
@@ -293,8 +293,13 @@ export class Assets {
     const start = range.start;
     const count = range.end - range.start + 1;
     // The body goes out in windows rather than into one string: a 200 MB video
-    // is not a value this process holds.
+    // is not a value this process holds. A gzip made on the fly is the one
+    // body that has no file behind it, so its bytes are written directly.
     res.stream = fn (writer: http.Writer): void {
+      if (encoding.memory.length > 0) {
+        writer.sendText(encoding.memory);
+        return;
+      }
       const fd = fs.open(source, "r");
       try {
         let at = start;
@@ -415,7 +420,7 @@ export class Range {
 // A single byte range, or the whole file. Multi-range is answered with the
 // whole file: a multipart/byteranges body that gets one boundary wrong is worse
 // than a 200, and every browser that sends one accepts the whole file.
-export fn parseRange(req: http.Request, size: number): Range | null {
+export fn parseRange(req: http.Request, size: number, etag: string = ""): Range | null {
   const out = new Range();
   out.start = 0;
   out.end = size - 1;
@@ -423,9 +428,9 @@ export fn parseRange(req: http.Request, size: number): Range | null {
   if (header === null || size === 0) return out;
   const ifRange = req.header("if-range");
   if (ifRange !== null) {
-    const etag = req.header("etag");
-    // A Range is only honoured for the representation the client already has.
-    if (etag !== null && ifRange !== etag) return out;
+    // A Range is only honoured for the representation the client already has:
+    // the tag it names must be this file's tag, not some tag sent in the request.
+    if (etag.length > 0 && ifRange !== etag) return out;
   }
   const text = header.trim();
   if (!text.startsWith("bytes=")) return out;
