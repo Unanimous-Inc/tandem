@@ -50,7 +50,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
-tandem=$root/bin/tandem
+tandem=${TANDEM:-$root/bin/tandem}
 readme=$root/README.md
 
 if [ ! -x "$tandem" ]; then
@@ -246,6 +246,22 @@ group_version() {
         ok "$name: the status line names Tandem $actual_version"
     fi
 
+    # The status line is where the version is stated; the install example is
+    # where it was also written down, and a guard that reads only one of them
+    # admits the other. `127.0.0.1` is not a version, so a number followed by a
+    # dot is not counted.
+    stray=0
+    while IFS=: read -r at rest; do
+        [ -n "$at" ] || continue
+        v=$(printf '%s' "$rest" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
+        [ -n "$v" ] || continue
+        [ "$v" = "$actual_version" ] && continue
+        stray=$((stray + 1))
+        bad "$name: README.md:$at names $v, and VERSION says $actual_version" \
+            "README.md:$at ($(sed -n "${at}p" "$readme" | sed 's/^[[:space:]]*//' | cut -c1-72)) -- this tree's version is $actual_version"
+    done < <(grep -nEo '[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$readme")
+    [ "$stray" -eq 0 ] && ok "$name: every version number in README.md is $actual_version"
+
     claimed_commit=$(printf '%s\n' "$status_text" | grep -oE '`[0-9a-f]{7,40}`' | tr -d '`' | head -1)
     if [ -z "$claimed_commit" ]; then
         bad "$name: the status line names no commit" \
@@ -268,21 +284,6 @@ group_version() {
     fi
     ok "$name: checked at $claimed_commit, which this branch contains"
 
-    # The status line is where the version is stated; the install example is
-    # where it was also written down, and a guard that reads only one of them
-    # admits the other. `127.0.0.1` is not a version, so a number followed by a
-    # dot is not counted.
-    stray=0
-    while IFS=: read -r at rest; do
-        [ -n "$at" ] || continue
-        v=$(printf '%s' "$rest" | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+')
-        [ -n "$v" ] || continue
-        [ "$v" = "$actual_version" ] && continue
-        stray=$((stray + 1))
-        bad "$name: README.md:$at names $v, and VERSION says $actual_version" \
-            "README.md:$at ($(sed -n "${at}p" "$readme" | sed 's/^[[:space:]]*//' | cut -c1-72)) -- this tree's version is $actual_version"
-    done < <(grep -nEo '[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$readme")
-    [ "$stray" -eq 0 ] && ok "$name: every version number in README.md is $actual_version"
 }
 
 # compare <group> <kind> <what> <documented-file> <documented-lines> <truth-file>
