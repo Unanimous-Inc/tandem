@@ -316,8 +316,16 @@ async fn main() {
 
   app.onFrame = (a: App): void => {
     director.paint(surface, a.cols, a.rows, a.stats().lastBytes);
-    a.requestFrame();
   };
+
+  // The loop clears its dirty flag after a frame, so an animation asks for the
+  // next one on a timer rather than from inside the frame it is drawing.
+  app.setInterval(
+    (): void => {
+      app.requestFrame();
+    },
+    16
+  );
 
   app.run();
   println(`tandem F1: ${director.frame} frames, ${director.ms.toFixed(1)}ms each`);
