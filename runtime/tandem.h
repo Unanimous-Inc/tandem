@@ -89,7 +89,8 @@ typedef uint64_t Value;
     X(HOST_TUI, 49) \
     X(HOST_TAR, 50) \
     X(HOST_ZIP, 51) \
-    X(HOST_LZ4, 52)
+    X(HOST_LZ4, 52) \
+    X(HOST_SNAPPY, 53)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -126,6 +127,7 @@ typedef uint64_t Value;
 #define HOST_TAR      (TAG_IMM | 50ULL)
 #define HOST_ZIP      (TAG_IMM | 51ULL)
 #define HOST_LZ4      (TAG_IMM | 52ULL)
+#define HOST_SNAPPY   (TAG_IMM | 53ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -699,6 +701,10 @@ Value tandem_zip_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 // lz4: the frame format around the block format (runtime/lz4.c).
 Value tandem_lz4_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
+// snappy: the raw block format libsnappy's C API reads and writes
+// (runtime/snappy.c).
+Value tandem_snappy_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -1020,6 +1026,7 @@ static inline bool method_is_host(int id) {
            (id >= M_TAR_MIN && id <= M_TAR_MAX) ||
            (id >= M_ZIP_MIN && id <= M_ZIP_MAX) ||
            (id >= M_LZ4_MIN && id <= M_LZ4_MAX) ||
+           (id >= M_SNAPPY_MIN && id <= M_SNAPPY_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
            // The Object statics numbered one by one after the ranges were
