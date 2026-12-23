@@ -333,7 +333,6 @@ typedef enum {
     SYM_INTERFACE,
     SYM_MODULE,
     SYM_ALIAS, // a `type` declaration: a compile-time name, no run-time value
-    SYM_THIS, // the receiver of a class member function, when a closure captures it
 } SymKind;
 
 struct Sym {
@@ -430,6 +429,10 @@ struct Param {
     int line;
     int col;
     Sym *sym;
+    // The first parameter of a class member (or an interface method) whose type
+    // is the declaring class: it names the receiver. It is not an argument: the
+    // instance arrives as the call's receiver, and no call site passes it.
+    bool isReceiver;
 };
 
 static inline const char *param_label(const Param *p) {
@@ -494,7 +497,10 @@ struct FnNode {
     bool isFieldInit;
     bool isStaticInit;
     bool overridden; // a subclass declares a member with the same name
-    Sym *thisSym;   // set when a nested closure captures `this`
+    // The parameter that names the receiver, when the first parameter's type is
+    // the class that declares this member. The body reaches its state through
+    // that name; there is no keyword for it.
+    Param *recvParam;
     Access access;  // member visibility, for class members
 };
 
@@ -586,6 +592,7 @@ struct IfaceMember {
     bool isMethod;
     bool optional;
     ParamVec params;
+    Param *recvParam; // the receiver parameter, when the first one names the interface
     TypeAnn *ret; // method return type
     TypeAnn *ann; // property type
     int line;
@@ -963,7 +970,6 @@ struct Node {
         } newExpr;
         struct {
             ClassDecl *cls;
-            Sym *sym; // the captured `this` cell, for closures inside methods
             bool isStatic;
             bool isSuper;
         } thisExpr;
