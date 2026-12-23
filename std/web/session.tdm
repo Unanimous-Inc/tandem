@@ -195,11 +195,11 @@ export class FileStore implements Store {
   }
 
   load(id: string): Session | null {
-    const path = this.pathFor(id);
-    if (!fs.exists(path)) return null;
+    const file = this.pathFor(id);
+    if (!fs.exists(file)) return null;
     let doc: any = null;
     try {
-      doc = JSON.parse(fs.readFile(path));
+      doc = JSON.parse(fs.readFile(file));
     } catch (e) {
       // A file that is not a session is a file this store did not write.
       return null;
@@ -208,16 +208,16 @@ export class FileStore implements Store {
   }
 
   save(session: Session): void {
-    const path = this.pathFor(session.id);
-    const temp = path + "." + randomId(6) + ".tmp";
+    const file = this.pathFor(session.id);
+    const temp = file + "." + randomId(6) + ".tmp";
     fs.writeFile(temp, JSON.stringify(toDoc(session)));
-    fs.rename(temp, path);
+    fs.rename(temp, file);
   }
 
   destroy(id: string): void {
-    const path = this.pathFor(id);
+    const file = this.pathFor(id);
     try {
-      fs.unlink(path);
+      fs.unlink(file);
     } catch (e) {
       // Destroying a session that is already gone is not a failure.
     }
@@ -227,17 +227,17 @@ export class FileStore implements Store {
     let removed = 0;
     for (const entry of fs.readdir(this.dir)) {
       if (!entry.endsWith(".json")) continue;
-      const path = path.join(this.dir, entry);
+      const file = path.join(this.dir, entry);
       let doc: any = null;
       try {
-        doc = JSON.parse(fs.readFile(path));
+        doc = JSON.parse(fs.readFile(file));
       } catch (e) {
         continue;
       }
       if (kind doc.idleExpiresAt === "number" &&
           (doc.idleExpiresAt <= now || doc.absoluteExpiresAt <= now)) {
         try {
-          fs.unlink(path);
+          fs.unlink(file);
           removed++;
         } catch (e) {
           // Raced with another reaper: the outcome is the same.
@@ -555,9 +555,9 @@ export fn open(sessions: Sessions, req: http.Request): Session {
     } else if (config.mode === "cookie") {
       const loaded = sessionFromCookie(parts[0]);
       if (loaded !== null) {
-        loaded.lastSeenAt = now;
-        loaded.idleExpiresAt = now + config.idleMs;
         if (isAlive(loaded, now)) {
+          loaded.lastSeenAt = now;
+          loaded.idleExpiresAt = now + config.idleMs;
           loaded.csrfToken = parts.length > 1 && parts[1].length > 0 ? parts[1] : newCsrf();
           return loaded;
         }
