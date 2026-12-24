@@ -21,9 +21,9 @@ assert(c.value === 12);
 class Outer {
   base: number = 100;
   make(self: Outer): any {
-    const recv = self;
+    const outer = self;
     class Inner {
-      get(recv: Inner): number { return recv.base; }
+      get(self: Inner): number { return outer.base; }
     }
     return new Inner();
   }
