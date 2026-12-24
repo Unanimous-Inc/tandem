@@ -706,6 +706,8 @@ static bool is_string_index(Node *e);
 static bool index_is_whole(FnEmitter *f, Node *e);
 static char *index_i64(FnEmitter *f, Val v);
 static bool range_fits(long long lo, long long hi);
+static bool expr_int_range(Node *n, long long *lo, long long *hi);
+static void mark_int_loop(Node *loop);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
 static char *emit_cond(IRGen *g, FnEmitter *f, Node *e);
@@ -1281,22 +1283,6 @@ static char *untag_int(FnEmitter *f, const char *word) {
     return out;
 }
 
-static char *tag_int(FnEmitter *f, const char *i) {
-    char *masked = tmp(f);
-    emit(f, "%s = and i64 %s, %s", masked, i, u64s(MASK48));
-    char *out = tmp(f);
-    emit(f, "%s = or i64 %s, %s", out, masked, u64s(TAG_INT));
-    return out;
-}
-
-static char *fits_payload(FnEmitter *f, const char *i) {
-    char *biased = tmp(f);
-    emit(f, "%s = add i64 %s, %s", biased, i, u64s((uint64_t)(-(int64_t)INT_PAYLOAD_MIN)));
-    char *out = tmp(f);
-    emit(f, "%s = icmp ule i64 %s, %s", out, biased, u64s((uint64_t)((1ULL << 48) - 1)));
-    return out;
-}
-
 // A double entering a Value word is canonicalised: one quiet NaN pattern for
 // every NaN, clear of the tag space.
 static char *double_to_num(FnEmitter *f, const char *d) {
@@ -1859,12 +1845,213 @@ static void emit_stmts_range(IRGen *g, FnEmitter *f, NodeVec *body, int start) {
     }
 }
 
+static void mark_int_decl(Node *st) {
+    if (!st || st->kind != N_DECL) return;
+    Sym *sym = st->as.decl.sym;
+    if (!sym || sym->mutable_ || sym->captured || sym->needsGlobal) return;
+    if (!sym->ty || sym->ty->k != TY_NUMBER || !st->as.decl.init) return;
+    long long lo, hi;
+    if (!expr_int_range(st->as.decl.init, &lo, &hi)) return;
+    sym->knownInt = true;
+    sym->intLo = lo;
+    sym->intHi = hi;
+}
+
+// A local accumulator a counted loop adds to: `let total = 0;` and
+// `total += i` where `i` is the loop's own integer counter. The closed form
+// bounds every intermediate value, so the slot can be a plain i64 for the
+// whole loop with no check and the add needs no conversion to double.
+static bool writes_sym(Node *n, Sym *sym, Node *allowed, bool inside_loop,
+                       Node *loop) {
+    if (!n) return false;
+    if (n == allowed) return false;
+    switch (n->kind) {
+        case N_ASSIGN: {
+            Node *t = n->as.assign.target;
+            if (t && t->kind == N_NAME && t->as.name.sym == sym) return true;
+            return writes_sym(t, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.assign.value, sym, allowed, inside_loop, loop);
+        }
+        case N_POSTFIX:
+        case N_UNARY: {
+            Node *arg = n->kind == N_POSTFIX ? n->as.postfix.arg : n->as.unary.arg;
+            if (arg && arg->kind == N_NAME && arg->as.name.sym == sym) {
+                if (n->kind == N_POSTFIX || n->as.unary.op == OP_INC ||
+                    n->as.unary.op == OP_DEC)
+                    return true;
+            }
+            return writes_sym(arg, sym, allowed, inside_loop, loop);
+        }
+        case N_BLOCK:
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                if (writes_sym(n->as.block.items.data[i], sym, allowed,
+                               inside_loop, loop))
+                    return true;
+            return false;
+        case N_EXPR_STMT:
+            return writes_sym(n->as.exprStmt.expr, sym, allowed, inside_loop, loop);
+        case N_DECL:
+            return writes_sym(n->as.decl.init, sym, allowed, inside_loop, loop);
+        case N_IF:
+            return writes_sym(n->as.ifs.cond, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.ifs.then, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.ifs.els, sym, allowed, inside_loop, loop);
+        case N_WHILE:
+            return writes_sym(n->as.whileLoop.cond, sym, allowed, inside_loop,
+                              loop) ||
+                   writes_sym(n->as.whileLoop.body, sym, allowed, inside_loop,
+                              loop);
+        case N_DO_WHILE:
+            return writes_sym(n->as.doWhile.body, sym, allowed, inside_loop,
+                              loop) ||
+                   writes_sym(n->as.doWhile.cond, sym, allowed, inside_loop,
+                              loop);
+        case N_FOR:
+            if (n == loop) return false;
+            return writes_sym(n->as.forLoop.init, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.forLoop.cond, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.forLoop.update, sym, allowed, inside_loop,
+                              loop) ||
+                   writes_sym(n->as.forLoop.body, sym, allowed, inside_loop, loop);
+        case N_FOR_OF:
+            return writes_sym(n->as.forOf.iter, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.forOf.body, sym, allowed, inside_loop, loop);
+        case N_SWITCH:
+            if (writes_sym(n->as.switchStmt.disc, sym, allowed, inside_loop, loop))
+                return true;
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                if (writes_sym(clause->as.caseClause.test, sym, allowed,
+                               inside_loop, loop))
+                    return true;
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    if (writes_sym(clause->as.caseClause.body.data[k], sym,
+                                   allowed, inside_loop, loop))
+                        return true;
+            }
+            return false;
+        case N_RETURN: return writes_sym(n->as.ret.arg, sym, allowed, inside_loop, loop);
+        case N_THROW: return writes_sym(n->as.throwStmt.arg, sym, allowed, inside_loop, loop);
+        case N_TRY:
+            return writes_sym(n->as.tryStmt.body, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.tryStmt.handler, sym, allowed, inside_loop,
+                              loop) ||
+                   writes_sym(n->as.tryStmt.finalizer, sym, allowed, inside_loop,
+                              loop);
+        case N_BINARY:
+            return writes_sym(n->as.binary.left, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.binary.right, sym, allowed, inside_loop, loop);
+        case N_LOGICAL:
+            return writes_sym(n->as.logical.left, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.logical.right, sym, allowed, inside_loop, loop);
+        case N_TERNARY:
+            return writes_sym(n->as.ternary.cond, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.ternary.then, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.ternary.els, sym, allowed, inside_loop, loop);
+        case N_MEMBER: return writes_sym(n->as.member.object, sym, allowed, inside_loop, loop);
+        case N_INDEX:
+            return writes_sym(n->as.index.object, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.index.index, sym, allowed, inside_loop, loop);
+        case N_SPREAD: return writes_sym(n->as.spread.arg, sym, allowed, inside_loop, loop);
+        case N_BORROW: return writes_sym(n->as.borrow.expr, sym, allowed, inside_loop, loop);
+        case N_CALL:
+            if (writes_sym(n->as.call.callee, sym, allowed, inside_loop, loop))
+                return true;
+            for (int i = 0; i < n->as.call.args.len; i++)
+                if (writes_sym(n->as.call.args.data[i], sym, allowed
+                                   ? allowed : NULL,
+                               inside_loop, loop))
+                    return true;
+            return false;
+        case N_NEW:
+            for (int i = 0; i < n->as.newExpr.args.len; i++)
+                if (writes_sym(n->as.newExpr.args.data[i], sym, allowed,
+                               inside_loop, loop))
+                    return true;
+            return false;
+        case N_AWAIT: return writes_sym(n->as.awaitExpr.arg, sym, allowed, inside_loop, loop);
+        case N_YIELD: return writes_sym(n->as.yieldExpr.arg, sym, allowed, inside_loop, loop);
+        default: return false;
+    }
+}
+
+static void mark_int_loop_acc(NodeVec *body, Node *loop) {
+    if (!loop || loop->kind != N_FOR) return;
+    Node *init = loop->as.forLoop.init;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
+    Sym *loop_sym = init->as.decl.sym;
+    if (!loop_sym->knownInt) return;
+    Node *lbody = loop->as.forLoop.body;
+    if (!lbody) return;
+    NodeVec *items = lbody->kind == N_BLOCK ? &lbody->as.block.items : NULL;
+    if (!items || items->len != 1) return;
+    Node *st = items->data[0];
+    if (st->kind != N_EXPR_STMT || !st->as.exprStmt.expr) return;
+    Node *as = st->as.exprStmt.expr;
+    if (as->kind != N_ASSIGN) return;
+    Node *target = as->as.assign.target;
+    Node *value = as->as.assign.value;
+    if (!target || target->kind != N_NAME || !target->as.name.sym) return;
+    Sym *acc = target->as.name.sym;
+    if (!acc->mutable_ || acc->captured || acc->needsGlobal || acc->knownInt) return;
+    if (!acc->ty || acc->ty->k != TY_NUMBER) return;
+    if (!value || value->kind != N_BINARY) return;
+    BinOp op = value->as.binary.op;
+    if (op != OP_ADD && op != OP_SUB) return;
+    Node *left = value->as.binary.left, *right = value->as.binary.right;
+    if (!left || left->kind != N_NAME || left->as.name.sym != acc) return;
+    long long elo, ehi;
+    if (!expr_int_range(right, &elo, &ehi)) return;
+    // The accumulator must be declared in this same block, with an integer
+    // initial value, and nothing else in the block may write it.
+    Node *decl = NULL;
+    for (int i = 0; i < body->len; i++) {
+        Node *b = body->data[i];
+        if (b == loop) break;
+        if (b->kind == N_DECL && b->as.decl.sym == acc) decl = b;
+    }
+    if (!decl || !decl->as.decl.init) return;
+    long long ilo, ihi;
+    if (!expr_int_range(decl->as.decl.init, &ilo, &ihi)) return;
+    for (int i = 0; i < body->len; i++) {
+        Node *b = body->data[i];
+        if (b == loop) continue;
+        if (writes_sym(b, acc, NULL, false, loop)) return;
+    }
+    if (writes_sym(lbody, acc, as, true, loop)) return;
+    long long n = loop_sym->intHi - loop_sym->intLo;
+    if (n < 0) return;
+    __int128 l = ilo, h = ihi;
+    if (op == OP_ADD) {
+        l += (__int128)n * (elo < 0 ? elo : 0);
+        h += (__int128)n * (ehi > 0 ? ehi : 0);
+    } else {
+        l += (__int128)n * (ehi > 0 ? -ehi : 0);
+        h += (__int128)n * (elo < 0 ? -elo : 0);
+    }
+    if (l < (__int128)INT_PAYLOAD_MIN || h > (__int128)INT_PAYLOAD_MAX) return;
+    acc->knownInt = true;
+    acc->intLo = (long long)l;
+    acc->intHi = (long long)h;
+}
+
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body) {
     // Storage for declarations, then hoisted closures and classes, then the
     // statements.
     for (int i = 0; i < body->len; i++) {
         Node *st = body->data[i];
-        if (st->kind == N_DECL && st->as.decl.sym) declare_storage(g, f, st->as.decl.sym);
+        if (st->kind == N_DECL && st->as.decl.sym) mark_int_decl(st);
+        if (st->kind == N_FOR) {
+            mark_int_loop(st);
+            mark_int_loop_acc(body, st);
+        }
+    }
+    for (int i = 0; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind == N_DECL && st->as.decl.sym) {
+            declare_storage(g, f, st->as.decl.sym);
+        }
         if (st->kind == N_FN_DECL && st->as.fnDecl.fn->sym)
             declare_storage(g, f, st->as.fnDecl.fn->sym);
         if (st->kind == N_CLASS_DECL && st->as.classDecl.cls->sym)
@@ -2504,9 +2691,7 @@ static bool expr_int_range(Node *n, long long *lo, long long *hi) {
         return true;
     }
     if (n->kind == N_MEMBER && n->as.member.memberKind == MK_LENGTH &&
-        n->as.member.object && n->as.member.object->t &&
-        (n->as.member.object->t->k == TY_STRING ||
-         n->as.member.object->t->k == TY_ARRAY)) {
+        (n->as.member.lengthOf == 1 || n->as.member.lengthOf == 2)) {
         *lo = 0;
         *hi = 4294967295LL;
         return true;
@@ -2598,6 +2783,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             return;
         case N_DECL: {
             Sym *sym = st->as.decl.sym;
+            mark_int_decl(st);
             declare_storage(g, f, sym);
             if (st->as.decl.init) {
                 Ty *hintBefore = f->arrayHint;
@@ -3966,7 +4152,10 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
     // to be a number before it is read as one.
     char *idx = av.reg;
     char *numeric = NULL;
-    if (av.rep != REP_DOUBLE) {
+    if (av.rep == REP_INT) {
+        idx = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", idx, av.reg);
+    } else if (av.rep != REP_DOUBLE) {
         char *a_hi = tmp(f);
         emit(f, "%s = lshr i64 %s, 48", a_hi, argbox);
         char *biased = tmp(f);
@@ -4018,7 +4207,7 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
     // An index the emitter already holds as a double needs no number test: it
     // is a number by construction, so the same arm serves it with the range
     // tests alone.
-    bool idx_is_number = numeric != NULL || av.rep == REP_DOUBLE;
+    bool idx_is_number = numeric != NULL || av.rep == REP_DOUBLE || av.rep == REP_INT;
     char *widerecv = label(f, "ccawide");
     char *widedo = NULL;
     char *outwide = NULL;
@@ -6615,11 +6804,17 @@ static char *emit_mod(IRGen *g, FnEmitter *f, char *a, char *b, char **def_label
 // workload this is meant to be fast at, is a load and an integer compare with
 // no call at all. A call in the loop body also stops the optimiser hoisting the
 // array headers, which is what keeps this out of C's league otherwise.
-static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b,
-                              char *bi, Sym *sym_a, Sym *sym_b, Node *node_a,
+static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, Val aiv, char *b,
+                              Val biv, Sym *sym_a, Sym *sym_b, Node *node_a,
                               Node *node_b, Node *obj_a, Node *obj_b) {
     char *sa = as_ptr(f, a);
     char *sb = as_ptr(f, b);
+    bool a_int = aiv.rep == REP_INT;
+    bool b_int = biv.rep == REP_INT;
+    char *ai = a_int ? NULL : unbox(g, f, aiv, T_number, node_a ? node_a->line : 0,
+                                    node_a ? node_a->col : 0);
+    char *bi = b_int ? NULL : unbox(g, f, biv, T_number, node_b ? node_b->line : 0,
+                                    node_b ? node_b->col : 0);
     // The code point index has to be an integer inside the string, and both
     // strings have to be known ASCII: then the code-point index is the byte
     // offset. Anything else takes the runtime call.
@@ -6639,11 +6834,14 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     char *idx[2];
     char *str[2];
     char *len_d[2];
+    char *len_i[2];
     char *data[2];
     char *ascii[2];
     Sym *syms[2];
     idx[0] = ai;
     idx[1] = bi;
+    len_i[0] = NULL;
+    len_i[1] = NULL;
     str[0] = sa;
     str[1] = sb;
     syms[0] = sym_a;
@@ -6659,10 +6857,13 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         if (hoisted) {
             str[k] = f->strheads[at].ptr;
             len_d[k] = f->strheads[at].len_d;
+            len_i[k] = tmp(f);
+            emit(f, "%s = zext i32 %s to i64", len_i[k], f->strheads[at].len);
             data[k] = f->strheads[at].data;
             ascii[k] = f->strheads[at].ascii;
         } else if (str_lit_lookup(f, objs[k], &len_d[k], &data[k], &ascii[k],
                                   &known_len[k])) {
+            if (known_len[k] >= 0) len_i[k] = u64s((uint64_t)known_len[k]);
             // A literal's header, loaded once in the preheader: a literal cannot
             // be rebound, so there is nothing to prove and nothing to guard.
         } else {
@@ -6671,6 +6872,8 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
                  OFF_STR_LEN);
             char *len = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+            len_i[k] = tmp(f);
+            emit(f, "%s = zext i32 %s to i64", len_i[k], len);
             len_d[k] = tmp(f);
             emit(f, "%s = uitofp i32 %s to double", len_d[k], len);
             char *cap_slot = tmp(f);
@@ -6696,11 +6899,22 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
             ok[nok++] = ascii[k];
             continue;
         }
+        bool k_int = k == 0 ? a_int : b_int;
         char *non_negative = tmp(f);
-        emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k], double_lit(0));
-        char *bound = known_len[k] >= 0 ? double_lit((double)known_len[k]) : len_d[k];
         char *below = tmp(f);
-        emit(f, "%s = fcmp olt double %s, %s", below, idx[k], bound);
+        if (k_int) {
+            char *word = k == 0 ? aiv.reg : biv.reg;
+            emit(f, "%s = icmp sge i64 %s, 0", non_negative, word);
+            char *bound_i = known_len[k] >= 0 ? u64s((uint64_t)known_len[k])
+                                              : len_i[k];
+            emit(f, "%s = icmp slt i64 %s, %s", below, word, bound_i);
+        } else {
+            emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k],
+                 double_lit(0));
+            char *bound =
+                known_len[k] >= 0 ? double_lit((double)known_len[k]) : len_d[k];
+            emit(f, "%s = fcmp olt double %s, %s", below, idx[k], bound);
+        }
         in_domain = tmp(f);
         emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
         char *ok1 = tmp(f);
@@ -6725,12 +6939,18 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         // answer. A subscript the loop proved whole needs no test at all -- an
         // edit distance reads its own counter with an offset -- so the row does
         // not pay for this.
-        bool need_a = !index_is_whole(f, node_a);
-        bool need_b = !index_is_whole(f, node_b);
-        char *ia = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", ia, ai);
-        char *ib = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", ib, bi);
+        bool need_a = !a_int && !index_is_whole(f, node_a);
+        bool need_b = !b_int && !index_is_whole(f, node_b);
+        char *ia = aiv.reg;
+        if (!a_int) {
+            ia = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", ia, ai);
+        }
+        char *ib = biv.reg;
+        if (!b_int) {
+            ib = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", ib, bi);
+        }
         char *pa = tmp(f);
         emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
         char *pb = tmp(f);
@@ -6777,10 +6997,20 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     br(f, done);
 
     label_line(f, slow);
+    char *ad = ai;
+    char *bd = bi;
+    if (a_int) {
+        ad = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", ad, aiv.reg);
+    }
+    if (b_int) {
+        bd = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", bd, biv.reg);
+    }
     declare(g, "tandem_str_char_eq", "i1 (i64, double, i64, double)");
     char *eqslow = tmp(f);
     emit(f, "%s = call i1 @tandem_str_char_eq(i64 %s, double %s, i64 %s, double %s)",
-         eqslow, a, ai, b, bi);
+         eqslow, a, ad, b, bd);
     br(f, done);
 
     label_line(f, done);
@@ -6860,11 +7090,9 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     if ((op == OP_EQ || op == OP_SEQ || op == OP_NE || op == OP_SNE) &&
         is_string_index(left) && is_string_index(right)) {
         char *a = box(f, emit_expr(g, f, left->as.index.object));
-        char *ai = unbox(g, f, emit_expr(g, f, left->as.index.index),
-                         left->as.index.index->t, left->line, left->col);
+        Val ai = emit_expr(g, f, left->as.index.index);
         char *b = box(f, emit_expr(g, f, right->as.index.object));
-        char *bi = unbox(g, f, emit_expr(g, f, right->as.index.index),
-                         right->as.index.index->t, right->line, right->col);
+        Val bi = emit_expr(g, f, right->as.index.index);
         Sym *la = left->as.index.object->kind == N_NAME
                       ? left->as.index.object->as.name.sym
                       : NULL;
