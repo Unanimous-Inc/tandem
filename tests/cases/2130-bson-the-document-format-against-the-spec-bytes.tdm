@@ -1,0 +1,270 @@
+//! timeout: 120
+//! stdout: ^bson ok$
+// BSON against the bytes the format defines. The two examples from the BSON
+// specification must encode to the exact bytes it prints, a whole document of
+// every type must match the bytes the reference implementation (pymongo) emits
+// for the same values byte for byte, decoding those bytes must give the values
+// back with their types, an int64 past 2^53 must keep all eight bytes, and a
+// malformed document must be refused with BsonError instead of guessed at.
+
+import * as bson from "../../lib/mongo/bson.tdm";
+
+fn hexOf(b: number[]): string {
+  const digits = "0123456789abcdef";
+  let out = "";
+  for (let i = 0; i < b.length; i++) {
+    out += digits[Math.floor(b[i] / 16) % 16];
+    out += digits[b[i] % 16];
+  }
+  return out;
+}
+
+fn bytesOfHex(hex: string): number[] {
+  const digits = "0123456789abcdef";
+  const out: number[] = [];
+  for (let i = 0; i < hex.length; i += 2) {
+    out.push(digits.indexOf(hex[i]) * 16 + digits.indexOf(hex[i + 1]));
+  }
+  return out;
+}
+
+fn sameBytes(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+// ---- the specification's own examples ------------------------------------
+
+const hello: any = { hello: "world" };
+assert(hexOf(bson.encode(hello)) === "160000000268656c6c6f0006000000776f726c640000");
+const bsonSpec: any = { BSON: ["awesome", 5.05, 1986] };
+assert(hexOf(bson.encode(bsonSpec)) ===
+  "310000000442534f4e002600000002300008000000617765736f6d6500013100" +
+  "3333333333331440103200c20700000000");
+const empty: any = {};
+assert(hexOf(bson.encode(empty)) === "0500000000");
+
+// ---- individual types against the reference implementation ---------------
+
+assert(hexOf(bson.encode({ v: 0.0 })) === "0c0000001076000000000000");
+const negZero: any = { v: -0.0 };
+assert(hexOf(bson.encode(negZero)) === "10000000017600000000000000008000");
+const tiny: any = { v: 5e-324 };
+assert(hexOf(bson.encode(tiny)) === "10000000017600010000000000000000");
+const huge: any = { v: 1e308 };
+assert(hexOf(bson.encode(huge)) === "10000000017600a0c8eb85f3cce17f00");
+const ints: any = { a: 0, b: -1, c: 2147483647, d: -2147483648 };
+assert(hexOf(bson.encode(ints)) ===
+  "2100000010610000000000106200ffffffff106300ffffff7f1064000000008000");
+const ts: any = { v: new bson.Timestamp(7, 1700000000) };
+assert(hexOf(bson.encode(ts)) === "100000001176000700000000f1536500");
+const decRaw: number[] = [15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 62, 48];
+const dec: any = { v: new bson.Decimal128(decRaw) };
+assert(hexOf(bson.encode(dec)) === "180000001376000f000000000000000000000000003e3000");
+const re: any = { v: new bson.Regex("^a.*z$", "im") };
+assert(hexOf(bson.encode(re)) === "120000000b76005e612e2a7a2400696d0000");
+const code: any = { v: new bson.Code("function () {}") };
+assert(hexOf(bson.encode(code)) === "1b0000000d76000f00000066756e6374696f6e202829207b7d0000");
+const scoped: any = { v: new bson.Code("function () { return x; }", { x: 1 }) };
+assert(hexOf(bson.encode(scoped)) ===
+  "360000000f76002e0000001a00000066756e6374696f6e202829207b2072657475726e20783b207d00" +
+  "0c000000107800010000000000");
+const when: any = { v: new bson.DateTime(1577934245006) };
+assert(hexOf(bson.encode(when)) === "100000000976008ecc35646f01000000");
+const bin: any = { v: new bson.Binary([0, 1, 254, 255]) };
+assert(hexOf(bson.encode(bin)) === "1100000005760004000000000001feff00");
+const bin4: any = { v: new bson.Binary([9, 8], 4) };
+assert(hexOf(bson.encode(bin4)) === "0f0000000576000200000004090800");
+const oid: any = { v: new bson.ObjectId("507f1f77bcf86cd799439011") };
+assert(hexOf(bson.encode(oid)) === "14000000077600507f1f77bcf86cd79943901100");
+const minmax: any = { a: new bson.MinKey(), b: new bson.MaxKey() };
+assert(hexOf(bson.encode(minmax)) === "0b000000ff61007f620000");
+
+// ---- an int64 past 2^53 keeps all eight bytes ----------------------------
+
+const bigRef = "10000000127600000000000000001000";   // 2^60
+const minRef = "10000000127600000000000000008000";   // -(2^63)
+const maxRef = "10000000127600ffffffffffffff7f00";   // 2^63 - 1
+const bigLong = new bson.Long(268435456, 0);
+assert(hexOf(bson.encode({ v: bigLong })) === bigRef);
+assert(hexOf(bson.encode({ v: -9007199254740992 })) === "10000000127600000000000000e0ff00");
+const decodedBig: any = bson.decode(bson.encode({ v: bigLong }));
+assert(decodedBig["v"] is bson.Long);
+if (decodedBig["v"] is bson.Long) {
+  const lg = decodedBig["v"] as bson.Long;
+  assert(lg.hi === 268435456 && lg.lo === 0);
+  assert(lg.toNumber() === 1152921504606847000);
+  assert(hexOf(bson.encode({ v: lg })) === bigRef);
+}
+// The two int64 extremes decode to Long and re-encode to the same bytes.
+for (let i = 0; i < 2; i++) {
+  const ref = i === 0 ? minRef : maxRef;
+  const doc = bson.decode(bytesOfHex(ref));
+  assert(doc["v"] is bson.Long);
+  assert(hexOf(bson.encode({ v: doc["v"] })) === ref);
+}
+
+// ---- the whole document, byte for byte against pymongo -------------------
+
+const fullRef =
+  "7a010000016400000000000000f83f016e656700000000000000d0bf01736d616c6c000100000000000000" +
+  "0162696700039300aa4bdd3d7e016e616e00000000000000f87f01696e6600000000000000f07f016e69" +
+  "6e6600000000000000f0ff10693332002a000000106933326e6567000000008012693634000000008000" +
+  "000000126936346e656700ffffff7fffffffff0273000b00000068c3a96c6c6f20e298830002656d7074" +
+  "7900010000000008740001086600000a6e0004617272001a000000103000010000000231000400000074" +
+  "776f000a32000003737562000e000000026b0002000000760000076f696400507f1f77bcf86cd799439011" +
+  "0562696e0004000000000001feff0562696e3400020000000409080964617465008ecc35646f0100000b" +
+  "7265005e612e2a7a2400696d00117473000700000000f1536513646563000f0000000000000000000000" +
+  "00003e300d636f6465000f00000066756e6374696f6e202829207b7d00ff6d696e007f6d61780000";
+
+const full: any = {
+  "d": 1.5,
+  "neg": -0.25,
+  "small": 5e-324,
+  "big": 1.25e300,
+  "nan": 0 / 0,
+  "inf": 1 / 0,
+  "ninf": -1 / 0,
+  "i32": 42,
+  "i32neg": -2147483648,
+  "i64": 2147483648,
+  "i64neg": -2147483649,
+  "s": "héllo ☃",
+  "empty": "",
+  "t": true,
+  "f": false,
+  "n": null,
+  "arr": [1, "two", null],
+  "sub": { "k": "v" },
+  "oid": new bson.ObjectId("507f1f77bcf86cd799439011"),
+  "bin": new bson.Binary([0, 1, 254, 255]),
+  "bin4": new bson.Binary([9, 8], 4),
+  "date": new bson.DateTime(1577934245006),
+  "re": new bson.Regex("^a.*z$", "im"),
+  "ts": new bson.Timestamp(7, 1700000000),
+  "dec": new bson.Decimal128(decRaw),
+  "code": new bson.Code("function () {}"),
+  "min": new bson.MinKey(),
+  "max": new bson.MaxKey(),
+};
+
+const encoded = bson.encode(full);
+assert(hexOf(encoded) === fullRef);
+
+const back = bson.decode(encoded);
+assert(back["d"] === 1.5);
+assert(back["neg"] === -0.25);
+assert(back["small"] === 5e-324);
+assert(back["big"] === 1.25e300);
+assert(Number.isNaN(back["nan"]));
+assert(back["inf"] === 1 / 0);
+assert(back["ninf"] === -1 / 0);
+assert(back["i32"] === 42);
+assert(back["i32neg"] === -2147483648);
+assert(back["i64"] === 2147483648);
+assert(back["i64neg"] === -2147483649);
+assert(back["s"] === "héllo ☃");
+assert(back["empty"] === "");
+assert(back["t"] === true);
+assert(back["f"] === false);
+assert(back["n"] === null);
+const arr: any[] = back["arr"];
+assert(arr.length === 3 && arr[0] === 1 && arr[1] === "two" && arr[2] === null);
+assert(back["sub"]["k"] === "v");
+assert(back["oid"] is bson.ObjectId);
+if (back["oid"] is bson.ObjectId) {
+  const id = back["oid"] as bson.ObjectId;
+  assert(id.hex() === "507f1f77bcf86cd799439011");
+  assert(String(id) === "507f1f77bcf86cd799439011");
+}
+assert(back["bin"] is bson.Binary);
+if (back["bin"] is bson.Binary) {
+  const b = back["bin"] as bson.Binary;
+  assert(b.subtype === 0 && sameBytes(b.bytes, [0, 1, 254, 255]));
+}
+assert(back["bin4"] is bson.Binary);
+if (back["bin4"] is bson.Binary) {
+  const b = back["bin4"] as bson.Binary;
+  assert(b.subtype === 4 && sameBytes(b.bytes, [9, 8]));
+}
+assert(back["date"] is bson.DateTime);
+if (back["date"] is bson.DateTime) {
+  assert((back["date"] as bson.DateTime).millis === 1577934245006);
+}
+assert(back["re"] is bson.Regex);
+if (back["re"] is bson.Regex) {
+  const r = back["re"] as bson.Regex;
+  assert(r.pattern === "^a.*z$" && r.options === "im");
+}
+assert(back["ts"] is bson.Timestamp);
+if (back["ts"] is bson.Timestamp) {
+  const t = back["ts"] as bson.Timestamp;
+  assert(t.increment === 7 && t.time === 1700000000);
+}
+assert(back["dec"] is bson.Decimal128);
+if (back["dec"] is bson.Decimal128) {
+  assert(sameBytes((back["dec"] as bson.Decimal128).bytes, decRaw));
+}
+assert(back["code"] is bson.Code);
+if (back["code"] is bson.Code) {
+  const c = back["code"] as bson.Code;
+  assert(c.code === "function () {}" && c.scope === null);
+}
+assert(back["min"] is bson.MinKey);
+assert(back["max"] is bson.MaxKey);
+assert(hexOf(bson.encode(back)) === fullRef);
+
+// The code with scope round-trips with its document attached.
+const scopedBack: any = bson.decode(bson.encode(scoped));
+assert(scopedBack["v"] is bson.Code);
+if (scopedBack["v"] is bson.Code) {
+  const c = scopedBack["v"] as bson.Code;
+  assert(c.code === "function () { return x; }");
+  assert(c.scope["x"] === 1);
+}
+
+// ---- decodeFrom in the middle of a wire buffer ---------------------------
+
+const padded: number[] = [170, 187];
+for (let i = 0; i < encoded.length; i++) padded.push(encoded[i]);
+const from = bson.decodeFrom(padded, 2);
+assert(from.next === 2 + encoded.length);
+assert(from.doc["s"] === "héllo ☃");
+
+// ---- malformed documents are refused -------------------------------------
+
+fn refuses(bytes: number[]): string {
+  try {
+    bson.decode(bytes);
+  } catch (err) {
+    if (err is bson.BsonError) return "bson " + err.code;
+    return "other";
+  }
+  return "accepted";
+}
+
+assert(refuses([5, 0, 0]) === "bson BSON_ERROR");
+assert(refuses([10, 0, 0, 0, 0]) === "bson BSON_ERROR");
+assert(refuses([5, 0, 0, 0, 1]) === "bson BSON_ERROR");
+assert(refuses([8, 0, 0, 0, 66, 97, 0, 0]) === "bson BSON_ERROR");
+assert(refuses([16, 0, 0, 0, 2, 97, 0, 3, 0, 0, 0, 98, 99, 100, 0]) === "bson BSON_ERROR");
+assert(refuses([5, 0, 0, 0, 0, 0]) === "bson BSON_ERROR");
+assert(refuses([4, 0, 0, 0]) === "bson BSON_ERROR");
+
+try {
+  bson.encode({ oid: new bson.ObjectId("zzzzzzzzzzzzzzzzzzzzzzzz") });
+  assert(false, "bad ObjectId accepted");
+} catch (err) {
+  assert(err is bson.BsonError);
+}
+try {
+  new bson.Decimal128([1, 2, 3]);
+  assert(false, "short Decimal128 accepted");
+} catch (err) {
+  assert(err is bson.BsonError);
+}
+
+println("bson ok");

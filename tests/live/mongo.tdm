@@ -1,0 +1,179 @@
+// MongoDB over OP_MSG against a real mongod. Driven by tests/live/mongo.sh,
+// which starts mongo:7 on the host network and runs this program.
+//
+// The claims proved here are wire-level: the handshake, insert/find/update/
+// delete, a cursor spanning more than one getMore batch, an aggregation
+// pipeline, the server's own refusal codes, BSON marker types surviving a
+// server round trip, and a closed connection refusing every later call.
+
+import * as mongo from "../../lib/mongo/mongo.tdm";
+import * as bson from "../../lib/mongo/bson.tdm";
+
+fn envOr(name: string, fallback: string): string {
+  const v = process.env[name];
+  return v === undefined ? fallback : String(v);
+}
+
+const host = envOr("MONGO_HOST", "127.0.0.1");
+const port = Number(envOr("MONGO_PORT", "47017"));
+const database = envOr("MONGO_DB", "tdm_live");
+
+const c = mongo.connect({ host: host, port: port, database: database, timeout: 30000 });
+assert(c.driver() === "mongo");
+assert(c.databaseName() === database);
+assert(c.ping() === true);
+const info = c.serverInfo();
+assert(info["version"] !== undefined);
+assert(c.hello()["isWritablePrimary"] === true);
+
+// ---- insert, count, read back --------------------------------------------
+
+c.deleteMany("tdm_users", {});
+const many: mongo.InsertResult = c.insertMany("tdm_users", [
+  { _id: 1, name: "Ada", team: "a", age: 36 },
+  { _id: 2, name: "Bob", team: "b", age: 25 },
+  { _id: 3, name: "Carol", team: "a", age: 41 },
+]);
+assert(many.insertedCount === 3);
+assert(c.count("tdm_users") === 3);
+assert(c.count("tdm_users", { team: "a" }) === 2);
+
+const bob = c.findOne("tdm_users", { _id: 2 });
+assert(bob !== null && bob["name"] === "Bob");
+assert(c.findOne("tdm_users", { _id: 999 }) === null);
+
+const sorted = c.find("tdm_users", {}, { sort: { "age": -1 }, projection: { "name": 1 }, limit: 2 }).toArray();
+assert(sorted.length === 2);
+assert(sorted[0]["name"] === "Carol");
+assert(sorted[0]["age"] === undefined);
+assert(c.find("tdm_users", {}, { sort: { _id: 1 }, skip: 1 }).toArray()[0]["name"] === "Bob");
+
+// ---- getMore: a cursor over many small batches ---------------------------
+
+c.deleteMany("tdm_many", {});
+const bulk: any[] = [];
+for (let i = 0; i < 25; i++) bulk.push({ _id: i, n: i });
+assert(c.insertMany("tdm_many", bulk).insertedCount === 25);
+const stream = c.find("tdm_many", {}, { sort: { _id: 1 }, batchSize: 4 });
+let seen = 0;
+let sum = 0;
+for (;;) {
+  const d = stream.next();
+  if (d === null) break;
+  seen += 1;
+  sum += d["n"];
+}
+assert(seen === 25);
+assert(sum === 300);
+assert(stream.id() === 0 || stream.id() is bson.Long);
+
+// Closing a cursor before its end sends killCursors and answers no error.
+const early = c.find("tdm_many", {}, { batchSize: 2 });
+assert(early.next() !== null);
+early.close();
+assert(early.next() === null);
+
+// ---- update, replace, upsert, delete -------------------------------------
+
+const u1 = c.updateOne("tdm_users", { _id: 2 }, { "$set": { "age": 26 } });
+assert(u1.matchedCount === 1 && u1.modifiedCount === 1);
+assert(c.findOne("tdm_users", { _id: 2 })["age"] === 26);
+const u2 = c.updateMany("tdm_users", { team: "a" }, { "$inc": { "age": 1 } });
+assert(u2.matchedCount === 2 && u2.modifiedCount === 2);
+assert(c.findOne("tdm_users", { _id: 1 })["age"] === 37);
+const r1 = c.replaceOne("tdm_users", { _id: 3 }, { _id: 3, name: "Caroline", team: "a", age: 42 });
+assert(r1.matchedCount === 1 && r1.modifiedCount === 1);
+assert(c.findOne("tdm_users", { _id: 3 })["name"] === "Caroline");
+const up = c.updateOne("tdm_users", { _id: 9 }, { "$set": { "name": "Zed" } }, true);
+assert(up.upsertedId !== null);
+assert(c.findOne("tdm_users", { _id: 9 })["name"] === "Zed");
+const d1 = c.deleteOne("tdm_users", { _id: 9 });
+assert(d1.deletedCount === 1);
+const d2 = c.deleteMany("tdm_users", { team: "b" });
+assert(d2.deletedCount === 1);
+assert(c.count("tdm_users") === 2);
+
+// ---- aggregation ----------------------------------------------------------
+
+const agg = c.aggregate("tdm_users", [
+  { "$group": { "_id": "$team", "n": { "$sum": 1 }, "total": { "$sum": "$age" } } },
+  { "$sort": { "_id": 1 } },
+]).toArray();
+assert(agg.length === 1);
+assert(agg[0]["_id"] === "a" && agg[0]["n"] === 2 && agg[0]["total"] === 79);
+
+// ---- the server's own refusal codes --------------------------------------
+
+try {
+  c.insertOne("tdm_users", { _id: 1, name: "duplicate" });
+  assert(false, "a duplicate key was accepted");
+} catch (err) {
+  assert(err is mongo.MongoError);
+  if (err is mongo.MongoError) {
+    const e = err as mongo.MongoError;
+    assert(e.code === "11000");
+    assert(e.fatal === false);
+    assert(e.message.startsWith("E11000"));
+  }
+}
+try {
+  c.command(database, { noSuchCommandAtAll: 1 });
+  assert(false, "an unknown command was accepted");
+} catch (err) {
+  assert(err is mongo.MongoError);
+  if (err is mongo.MongoError) {
+    const e = err as mongo.MongoError;
+    assert(e.code === "59");
+    assert(e.codeName === "CommandNotFound");
+  }
+}
+
+// ---- BSON marker types survive a server round trip -----------------------
+
+c.deleteMany("tdm_rich", {});
+const oid = new bson.ObjectId("507f1f77bcf86cd799439011");
+const decRaw: number[] = [15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 62, 48];
+const id = c.insertOne("tdm_rich", {
+  "_id": oid,
+  "when": new bson.DateTime(1577934245006),
+  "bin": new bson.Binary([0, 1, 254, 255], 4),
+  "dec": new bson.Decimal128(decRaw),
+  "i64": 2147483648,
+  "d": 5e-324,
+  "arr": [1, "two", null],
+  "sub": { "k": "v" },
+});
+assert(id is bson.ObjectId);
+const rich = c.findOne("tdm_rich", { _id: oid });
+assert(rich !== null);
+assert(rich["when"] is bson.DateTime);
+if (rich["when"] is bson.DateTime) {
+  assert((rich["when"] as bson.DateTime).millis === 1577934245006);
+}
+assert(rich["bin"] is bson.Binary);
+if (rich["bin"] is bson.Binary) {
+  const b = rich["bin"] as bson.Binary;
+  assert(b.subtype === 4 && b.bytes.length === 4 && b.bytes[2] === 254);
+}
+assert(rich["dec"] is bson.Decimal128);
+assert(rich["i64"] === 2147483648);
+assert(rich["d"] === 5e-324);
+assert(rich["arr"].length === 3 && rich["arr"][1] === "two");
+assert(rich["sub"]["k"] === "v");
+
+// ---- a closed connection refuses every later call -------------------------
+
+c.close();
+assert(c.isClosed() === true);
+try {
+  c.ping();
+  assert(false, "a closed connection answered");
+} catch (err) {
+  assert(err is mongo.MongoError);
+  if (err is mongo.MongoError) {
+    const e = err as mongo.MongoError;
+    assert(e.code === "CLOSED" && e.fatal === true);
+  }
+}
+
+println("mongo live ok");

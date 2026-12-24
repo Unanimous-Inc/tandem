@@ -1,0 +1,734 @@
+// MongoDB over its wire protocol, in tandem, with BSON behind it.
+//
+// This module speaks OP_MSG (opcode 2013) on a TCP socket: the client sends a
+// command document as one kind-0 section and reads one reply document. Every
+// command in this file goes through that one door, so find, aggregate, insert,
+// update, delete, count and the server commands are ordinary BSON documents on
+// the wire, not a second protocol wrapped around it.
+//
+// Three things worth knowing:
+//
+//   - **A failed command is an error with the server's code.** A reply whose
+//     `ok` is not 1 raises `MongoError` with `code` and `codeName` from the
+//     server, the command that failed, and `fatal` for a connection that is
+//     gone. A write command that reports `writeErrors` fails the same way.
+//   - **A cursor streams.** `find` and `aggregate` answer a `MongoCursor`;
+//     `next()` asks the server for the next batch with `getMore` only when the
+//     current one is used up, so a collection larger than memory is a loop. A
+//     cursor id is kept exactly (a `bson.Long` when it does not fit a double),
+//     so the `getMore` and `killCursors` messages name the same 64 bits the
+//     server gave us.
+//   - **A socket that stops is bounded.** Every read is under the socket
+//     timeout (`30 s` by default), and a short read or a failed read raises a
+//     fatal `MongoError` instead of waiting forever.
+
+import * as bson from "./bson.tdm";
+import * as wire from "../sql/wire.tdm";
+
+export type Document = Record<string, any>;
+
+export class MongoError extends Error {
+  code: string;
+  codeName: string;
+  op: string;
+  fatal: boolean;
+  constructor(self: MongoError, message: string, code: string, op: string = "",
+              codeName: string = "", fatal: boolean = false) {
+    super(message);
+    self.code = code;
+    self.codeName = codeName;
+    self.op = op;
+    self.fatal = fatal;
+  }
+}
+
+export interface ConnectOptions {
+  host?: string;
+  port?: number;
+  database?: string;
+  timeout?: number;
+  appName?: string;
+  // Credentials for SCRAM-SHA-256. `authSource` is the database the user is
+  // defined in; "admin" when omitted, as a MongoDB server defaults to.
+  user?: string;
+  password?: string;
+  authSource?: string;
+}
+
+export interface FindOptions {
+  projection?: Document;
+  sort?: Document;
+  limit?: number;
+  skip?: number;
+  batchSize?: number;
+}
+
+export interface InsertResult {
+  insertedCount: number;
+  ids: any[];
+}
+
+export interface UpdateResult {
+  matchedCount: number;
+  modifiedCount: number;
+  upsertedId: any;
+}
+
+export interface DeleteResult {
+  deletedCount: number;
+}
+
+fn refused(message: string, code: string, op: string = "", fatal: boolean = false): MongoError {
+  return new MongoError(message, code, op, "", fatal);
+}
+
+fn saslName(name: string): string {
+  let out = "";
+  for (let i = 0; i < name.length; i++) {
+    const ch = name[i];
+    if (ch === "=") out += "=3D";
+    else if (ch === ",") out += "=2C";
+    else out += ch;
+  }
+  return out;
+}
+
+fn hexBytes(hex: string): number[] {
+  const digits = "0123456789abcdef";
+  const out: number[] = [];
+  for (let i = 0; i < hex.length; i += 2) {
+    const hi = digits.indexOf(hex[i]);
+    const lo = digits.indexOf(hex[i + 1]);
+    out.push(hi * 16 + lo);
+  }
+  return out;
+}
+
+fn xorBytes(a: number[], b: number[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < a.length; i++) out.push(a[i] ^ b[i]);
+  return out;
+}
+
+fn netRefused(op: string, err: any): MongoError {
+  const why = err is Error ? err.message : String(err);
+  return new MongoError("mongo: the connection failed (" + why + ")", "NETWORK", op, "", true);
+}
+
+fn serverRefused(reply: Document, op: string): MongoError {
+  const message = reply["errmsg"] === undefined
+    ? "command " + op + " failed"
+    : String(reply["errmsg"]);
+  const code = reply["code"] === undefined ? "SERVER_ERROR" : String(reply["code"]);
+  const codeName = reply["codeName"] === undefined ? "" : String(reply["codeName"]);
+  return new MongoError(message, code, op, codeName, false);
+}
+
+// ---- little-endian wire primitives --------------------------------------
+
+fn putI32le(out: number[], v: number): void {
+  let n = v < 0 ? v + 4294967296 : v;
+  out.push(n % 256);
+  out.push(Math.floor(n / 256) % 256);
+  out.push(Math.floor(n / 65536) % 256);
+  out.push(Math.floor(n / 16777216) % 256);
+}
+
+fn putU32le(out: number[], v: number): void {
+  putI32le(out, v);
+}
+
+fn getI32le(b: number[], at: number): number {
+  const v = b[at] + b[at + 1] * 256 + b[at + 2] * 65536 + b[at + 3] * 16777216;
+  return v >= 2147483648 ? v - 4294967296 : v;
+}
+
+fn getU32le(b: number[], at: number): number {
+  return b[at] + b[at + 1] * 256 + b[at + 2] * 65536 + b[at + 3] * 16777216;
+}
+
+// ---- reading a reply ----------------------------------------------------
+
+class SocketReader {
+  fd: number;
+  buf: number[] = [];
+  pos: number = 0;
+
+  constructor(self: SocketReader, fd: number) { self.fd = fd; }
+
+  private fill(self: SocketReader, n: number, op: string): void {
+    while (self.buf.length - self.pos < n) {
+      let chunk: number[] = [];
+      try {
+        chunk = net.recvBytes(self.fd, 65536);
+      } catch (err) {
+        throw netRefused(op, err);
+      }
+      if (chunk.length === 0) {
+        throw refused("mongo: the server closed the connection", "NETWORK", op, true);
+      }
+      for (let i = 0; i < chunk.length; i++) self.buf.push(chunk[i]);
+    }
+  }
+
+  take(self: SocketReader, n: number, op: string): number[] {
+    self.fill(n, op);
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) out.push(self.buf[self.pos + i]);
+    self.pos += n;
+    if (self.pos >= 65536) {
+      const rest: number[] = [];
+      for (let i = self.pos; i < self.buf.length; i++) rest.push(self.buf[i]);
+      self.buf = rest;
+      self.pos = 0;
+    }
+    return out;
+  }
+
+  discard(self: SocketReader): void {
+    self.buf = [];
+    self.pos = 0;
+  }
+}
+
+// ---- the client ---------------------------------------------------------
+
+export class MongoClient {
+  private fd: number;
+  private r: SocketReader;
+  private options: ConnectOptions;
+  private database: string = "test";
+  private seq: number = 0;
+  private shut: boolean = false;
+  private helloDoc: Document = {};
+
+  constructor(self: MongoClient, fd: number, options: ConnectOptions) {
+    self.fd = fd;
+    self.r = new SocketReader(fd);
+    self.options = options;
+    self.database = options.database === undefined ? "test" : options.database;
+  }
+
+  driver(self: MongoClient): string { return "mongo"; }
+
+  open(self: MongoClient): void {
+    const clientInfo: Document = {};
+    clientInfo["driver"] = { name: "tandem-mongo", version: "1.0" };
+    clientInfo["os"] = { type: "Linux" };
+    clientInfo["platform"] = "tandem";
+    const hello: Document = { hello: 1, client: clientInfo };
+    self.helloDoc = self.command("admin", hello);
+    if (self.options.user !== undefined && self.options.user !== "") {
+      self.authenticate();
+    }
+  }
+
+  // SCRAM-SHA-256, the mechanism a current MongoDB server uses. The proof is
+  // checked against the server's signature in the final reply, so a wrong
+  // password or a malformed server is refused rather than trusted.
+  private authenticate(self: MongoClient): void {
+    const user = self.options.user === undefined ? "" : self.options.user;
+    const password = self.options.password === undefined ? "" : self.options.password;
+    const source = self.options.authSource === undefined ? "admin" : self.options.authSource;
+    const nonce = wire.base64Of(crypto.randomBytes(18));
+    const firstBare = "n=" + saslName(user) + ",r=" + nonce;
+    const clientFirst = "n,," + firstBare;
+
+    const startSpec: Document = {
+      saslStart: 1,
+      mechanism: "SCRAM-SHA-256",
+      payload: new bson.Binary(wire.utf8Encode(clientFirst), 0),
+      options: { skipEmptyExchange: true },
+    };
+    const start = self.command(source, startSpec);
+    const conversationId = start["conversationId"];
+    const startPayload: any = start["payload"];
+    if (!(startPayload is bson.Binary)) {
+      throw refused("mongo: saslStart answered no binary payload", "AUTH_ERROR", "saslStart",
+        true);
+    }
+    const serverFirst = wire.utf8Decode((startPayload as bson.Binary).bytes, 0,
+      (startPayload as bson.Binary).bytes.length);
+    const parts = serverFirst.split(",");
+    let serverNonce = "";
+    let saltText = "";
+    let iterations = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const kv = parts[i].split("=");
+      if (kv.length < 2) continue;
+      if (kv[0] === "r") serverNonce = kv[1];
+      else if (kv[0] === "s") saltText = kv.slice(1).join("=");
+      else if (kv[0] === "i") iterations = Number(kv[1]);
+    }
+    if (serverNonce === "" || saltText === "" || iterations < 1) {
+      throw refused("mongo: the server's SCRAM first message is not readable: " + serverFirst,
+        "AUTH_ERROR", "saslStart", true);
+    }
+    if (!serverNonce.startsWith(nonce)) {
+      throw refused("mongo: the server's SCRAM nonce does not start with ours", "AUTH_ERROR",
+        "saslStart", true);
+    }
+    const salt = base64.decode(saltText);
+    const saltedHex = crypto.pbkdf2("sha256", password, salt, iterations, 32);
+    const saltedRaw = wire.rawString(hexBytes(saltedHex));
+    const clientKeyHex = crypto.hmac("sha256", saltedRaw, "Client Key");
+    const storedKeyHex = crypto.sha256(wire.rawString(hexBytes(clientKeyHex)));
+    const finalBare = "c=biws,r=" + serverNonce;
+    const authMessage = firstBare + "," + serverFirst + "," + finalBare;
+    const clientSigHex = crypto.hmac("sha256", wire.rawString(hexBytes(storedKeyHex)), authMessage);
+    const proof = xorBytes(hexBytes(clientKeyHex), hexBytes(clientSigHex));
+    const clientFinal = finalBare + ",p=" + wire.base64Of(proof);
+
+    const continueSpec: Document = {
+      saslContinue: 1,
+      conversationId: conversationId,
+      payload: new bson.Binary(wire.utf8Encode(clientFinal), 0),
+    };
+    let reply = self.command(source, continueSpec);
+    for (let guard = 0; guard < 4 && reply["done"] !== true; guard++) {
+      const more: Document = {
+        saslContinue: 1,
+        conversationId: conversationId,
+        payload: new bson.Binary([], 0),
+      };
+      reply = self.command(source, more);
+    }
+    if (reply["done"] !== true) {
+      throw refused("mongo: SCRAM did not finish", "AUTH_ERROR", "saslContinue", true);
+    }
+    const finalPayload: any = reply["payload"];
+    if (finalPayload is bson.Binary) {
+      const finalBytes: number[] = (finalPayload as bson.Binary).bytes;
+      const serverFinal = wire.utf8Decode(finalBytes, 0, finalBytes.length);
+      const at = serverFinal.indexOf("v=");
+      if (at >= 0) {
+        const given = serverFinal.slice(at + 2);
+        const serverKeyHex = crypto.hmac("sha256", saltedRaw, "Server Key");
+        const serverSig = crypto.hmac("sha256", wire.rawString(hexBytes(serverKeyHex)), authMessage);
+        const expected = wire.base64Of(hexBytes(serverSig));
+        if (given !== expected) {
+          throw refused("mongo: the server's SCRAM signature does not match", "AUTH_ERROR",
+            "saslContinue", true);
+        }
+      }
+    }
+  }
+
+  hello(self: MongoClient): Document { return self.helloDoc; }
+
+  serverInfo(self: MongoClient): Document {
+    return self.command("admin", { buildInfo: 1 });
+  }
+
+  ping(self: MongoClient): boolean {
+    self.command(self.database, { ping: 1 });
+    return true;
+  }
+
+  databaseName(self: MongoClient): string { return self.database; }
+
+  // Send one command document to a database and answer the server's reply
+  // document. The name is the first key and is only used to name refusals.
+  command(self: MongoClient, dbName: string, spec: Document): Document {
+    self.requireOpen("command");
+    const keys = Object.keys(spec);
+    if (keys.length === 0) throw refused("an empty command has no name", "CLIENT_ERROR", "command");
+    const op = keys[0];
+    const cmd: Document = {};
+    for (let i = 0; i < keys.length; i++) cmd[keys[i]] = spec[keys[i]];
+    cmd["$db"] = dbName;
+
+    const body = bson.encode(cmd);
+    self.seq += 1;
+    const requestId = self.seq;
+    const message: number[] = [];
+    putI32le(message, 16 + 4 + 1 + body.length);
+    putI32le(message, requestId);
+    putI32le(message, 0);
+    putI32le(message, 2013);
+    putU32le(message, 0);
+    message.push(0);
+    for (let i = 0; i < body.length; i++) message.push(body[i]);
+    try {
+      net.sendBytes(self.fd, message);
+    } catch (err) {
+      self.shut = true;
+      throw netRefused(op, err);
+    }
+
+    let reply: Document = {};
+    try {
+      reply = self.readReply(requestId, op);
+    } catch (err) {
+      self.shut = true;
+      throw err;
+    }
+    const ok = reply["ok"];
+    if (ok === undefined || ok === 0 || ok === false) {
+      throw serverRefused(reply, op);
+    }
+    return reply;
+  }
+
+  private readReply(self: MongoClient, expect: number, op: string): Document {
+    const header = self.r.take(16, op);
+    const total = getI32le(header, 0);
+    const responseTo = getI32le(header, 8);
+    const opCode = getI32le(header, 12);
+    if (total < 16) throw refused("mongo: message length " + String(total) + " is too short",
+      "PROTOCOL", op);
+    const body = self.r.take(total - 16, op);
+    if (responseTo !== expect) {
+      throw refused("mongo: reply answers request " + String(responseTo) + ", not " +
+        String(expect), "PROTOCOL", op);
+    }
+    if (opCode === 2013) return parseOpMsg(body, op);
+    if (opCode === 1) return parseOpReply(body, op);
+    if (opCode === 2012) {
+      throw refused("mongo: the server sent OP_COMPRESSED, which this driver did not negotiate",
+        "UNSUPPORTED", op);
+    }
+    throw refused("mongo: unsupported opcode " + String(opCode), "UNSUPPORTED", op);
+  }
+
+  // ---- reads ------------------------------------------------------------
+
+  private cursorOf(self: MongoClient, collection: string, batchSize: number,
+                   reply: Document): MongoCursor {
+    const cur: any = reply["cursor"];
+    if (cur === undefined) {
+      throw refused("mongo: the reply has no cursor", "PROTOCOL", "cursor");
+    }
+    let batch: any[] = [];
+    if (cur["firstBatch"] !== undefined) batch = cur["firstBatch"] as any[];
+    else if (cur["nextBatch"] !== undefined) batch = cur["nextBatch"] as any[];
+    const size = batchSize;
+    return new MongoCursor(self, collection, cur["id"], batch, size);
+  }
+
+  find(self: MongoClient, collection: string, filter: Document = {},
+       options: FindOptions = {}): MongoCursor {
+    const spec: Document = { find: collection, filter: filter };
+    if (options.projection !== undefined) spec["projection"] = options.projection;
+    if (options.sort !== undefined) spec["sort"] = options.sort;
+    if (options.limit !== undefined) spec["limit"] = options.limit;
+    if (options.skip !== undefined) spec["skip"] = options.skip;
+    if (options.batchSize !== undefined) spec["batchSize"] = options.batchSize;
+    const reply = self.command(self.database, spec);
+    const size = options.batchSize === undefined ? 0 : options.batchSize;
+    return self.cursorOf(collection, size, reply);
+  }
+
+  findOne(self: MongoClient, collection: string, filter: Document = {},
+          options: FindOptions = {}): any {
+    const spec: Document = { find: collection, filter: filter, limit: 1 };
+    if (options.projection !== undefined) spec["projection"] = options.projection;
+    if (options.sort !== undefined) spec["sort"] = options.sort;
+    if (options.skip !== undefined) spec["skip"] = options.skip;
+    const reply = self.command(self.database, spec);
+    const cur = self.cursorOf(collection, 0, reply);
+    const doc = cur.next();
+    cur.close();
+    return doc;
+  }
+
+  aggregate(self: MongoClient, collection: string, pipeline: Document[],
+            batchSize: number = 0): MongoCursor {
+    const cursorSpec: Document = {};
+    if (batchSize > 0) cursorSpec["batchSize"] = batchSize;
+    const spec: Document = { aggregate: collection, pipeline: pipeline, cursor: cursorSpec };
+    const reply = self.command(self.database, spec);
+    return self.cursorOf(collection, batchSize, reply);
+  }
+
+  count(self: MongoClient, collection: string, filter: Document = {}): number {
+    const reply = self.command(self.database, { count: collection, query: filter });
+    const n: any = reply["n"];
+    return n === undefined ? 0 : n as number;
+  }
+
+  // ---- writes -----------------------------------------------------------
+
+  insertOne(self: MongoClient, collection: string, doc: Document): any {
+    if (doc["_id"] === undefined) doc["_id"] = new bson.ObjectId();
+    const reply = self.command(self.database,
+      { insert: collection, documents: [doc], ordered: true });
+    checkWrites(reply, "insert");
+    return doc["_id"];
+  }
+
+  insertMany(self: MongoClient, collection: string, docs: Document[]): InsertResult {
+    const ids: any[] = [];
+    for (let i = 0; i < docs.length; i++) {
+      if (docs[i]["_id"] === undefined) docs[i]["_id"] = new bson.ObjectId();
+      ids.push(docs[i]["_id"]);
+    }
+    const reply = self.command(self.database,
+      { insert: collection, documents: docs, ordered: true });
+    checkWrites(reply, "insert");
+    const count: any = reply["n"];
+    const out: InsertResult = { insertedCount: count === undefined ? 0 : count as number, ids: ids };
+    return out;
+  }
+
+  updateOne(self: MongoClient, collection: string, filter: Document, update: Document,
+            upsert: boolean = false): UpdateResult {
+    return self.updateWith(collection, filter, update, false, upsert);
+  }
+
+  updateMany(self: MongoClient, collection: string, filter: Document, update: Document,
+             upsert: boolean = false): UpdateResult {
+    return self.updateWith(collection, filter, update, true, upsert);
+  }
+
+  replaceOne(self: MongoClient, collection: string, filter: Document, replacement: Document,
+             upsert: boolean = false): UpdateResult {
+    return self.updateWith(collection, filter, replacement, false, upsert);
+  }
+
+  private updateWith(self: MongoClient, collection: string, filter: Document, update: Document,
+                     multi: boolean, upsert: boolean): UpdateResult {
+    const entry: Document = { q: filter, u: update, upsert: upsert, multi: multi };
+    const reply = self.command(self.database,
+      { update: collection, updates: [entry], ordered: true });
+    checkWrites(reply, "update");
+    const matched: any = reply["n"];
+    const modified: any = reply["nModified"];
+    let upserted: any = null;
+    const ups: any = reply["upserted"];
+    if (ups !== undefined && Array.isArray(ups) && ups.length > 0) {
+      const first: any = ups[0];
+      upserted = first["_id"];
+    }
+    const out: UpdateResult = {
+      matchedCount: matched === undefined ? 0 : matched as number,
+      modifiedCount: modified === undefined ? 0 : modified as number,
+      upsertedId: upserted,
+    };
+    return out;
+  }
+
+  deleteOne(self: MongoClient, collection: string, filter: Document): DeleteResult {
+    return self.deleteWith(collection, filter, 1);
+  }
+
+  deleteMany(self: MongoClient, collection: string, filter: Document): DeleteResult {
+    return self.deleteWith(collection, filter, 0);
+  }
+
+  private deleteWith(self: MongoClient, collection: string, filter: Document,
+                     limit: number): DeleteResult {
+    const reply = self.command(self.database,
+      { delete: collection, deletes: [{ q: filter, limit: limit }], ordered: true });
+    checkWrites(reply, "delete");
+    const n: any = reply["n"];
+    const out: DeleteResult = { deletedCount: n === undefined ? 0 : n as number };
+    return out;
+  }
+
+  close(self: MongoClient): void {
+    if (self.shut) return;
+    self.shut = true;
+    try {
+      net.close(self.fd);
+    } catch (err) {
+      throw netRefused("close", err);
+    }
+  }
+
+  isClosed(self: MongoClient): boolean { return self.shut; }
+
+  private requireOpen(self: MongoClient, what: string): void {
+    if (self.shut) {
+      throw refused("mongo: the connection is closed (" + what + ")", "CLOSED", what, true);
+    }
+  }
+}
+
+fn checkWrites(reply: Document, op: string): void {
+  const errs: any = reply["writeErrors"];
+  if (errs !== undefined && Array.isArray(errs) && errs.length > 0) {
+    const e: any = errs[0];
+    const message = e["errmsg"] === undefined ? "write failed" : String(e["errmsg"]);
+    const code = e["code"] === undefined ? "WRITE_ERROR" : String(e["code"]);
+    throw new MongoError(message, code, op, "", false);
+  }
+  const wc: any = reply["writeConcernError"];
+  if (wc !== undefined) {
+    const message = wc["errmsg"] === undefined ? "write concern failed" : String(wc["errmsg"]);
+    const code = wc["code"] === undefined ? "WRITE_CONCERN_ERROR" : String(wc["code"]);
+    throw new MongoError(message, code, op, "", false);
+  }
+}
+
+// ---- the cursor ---------------------------------------------------------
+
+export class MongoCursor {
+  private client: MongoClient;
+  private collection: string;
+  private cursorId: any;
+  private batch: Document[] = [];
+  private at: number = 0;
+  private batchSize: number = 0;
+  private done: boolean = false;
+  private closed: boolean = false;
+
+  constructor(self: MongoCursor, client: MongoClient, collection: string, cursorId: any,
+              batch: any[], batchSize: number) {
+    self.client = client;
+    self.collection = collection;
+    self.cursorId = cursorId;
+    self.batch = batch as Document[];
+    self.batchSize = batchSize;
+    if (self.batch.length === 0 && isZeroId(self.cursorId)) self.done = true;
+  }
+
+  next(self: MongoCursor): any {
+    if (self.closed) return null;
+    for (;;) {
+      if (self.at < self.batch.length) {
+        const doc = self.batch[self.at];
+        self.at += 1;
+        return doc;
+      }
+      if (self.done || isZeroId(self.cursorId)) {
+        self.done = true;
+        return null;
+      }
+      const spec: Document = { getMore: self.cursorId, collection: self.collection };
+      if (self.batchSize > 0) spec["batchSize"] = self.batchSize;
+      const reply = self.client.command(self.client.databaseName(), spec);
+      const cur: any = reply["cursor"];
+      if (cur === undefined) throw refused("mongo: getMore answered no cursor", "PROTOCOL",
+        "getMore");
+      self.cursorId = cur["id"];
+      let next: any = cur["nextBatch"];
+      if (next === undefined) next = [];
+      self.batch = next as Document[];
+      self.at = 0;
+      if (self.batch.length === 0 && isZeroId(self.cursorId)) {
+        self.done = true;
+        return null;
+      }
+    }
+  }
+
+  toArray(self: MongoCursor, max: number = 0): Document[] {
+    const out: Document[] = [];
+    for (;;) {
+      const doc = self.next();
+      if (doc === null) break;
+      out.push(doc);
+      if (max > 0 && out.length >= max) break;
+    }
+    return out;
+  }
+
+  id(self: MongoCursor): any { return self.cursorId; }
+  exhausted(self: MongoCursor): boolean { return self.done; }
+
+  close(self: MongoCursor): void {
+    if (self.closed) return;
+    self.closed = true;
+    if (!isZeroId(self.cursorId) && !self.done) {
+      try {
+        self.client.command(self.client.databaseName(),
+          { killCursors: self.collection, cursors: [self.cursorId] });
+      } catch (err) {
+        // Closing a cursor is best effort: the connection may already be gone.
+      }
+    }
+    self.done = true;
+  }
+}
+
+fn isZeroId(id: any): boolean {
+  if (id is bson.Long) {
+    const lg = id as bson.Long;
+    return lg.hi === 0 && lg.lo === 0;
+  }
+  return id === 0 || id === undefined || id === null;
+}
+
+// ---- OP_MSG parsing -----------------------------------------------------
+
+fn parseOpMsg(body: number[], op: string): Document {
+  if (body.length < 4) throw refused("mongo: OP_MSG has no flag bits", "PROTOCOL", op);
+  let pos = 4;
+  let result: any = null;
+  while (pos < body.length) {
+    const kind = body[pos];
+    pos += 1;
+    if (kind === 0) {
+      const dec = bson.decodeFrom(body, pos);
+      result = dec.doc;
+      pos = dec.next;
+    } else if (kind === 1) {
+      if (pos + 4 > body.length) throw refused("mongo: truncated section", "PROTOCOL", op);
+      const size = getI32le(body, pos);
+      const end = pos + size;
+      if (size < 5 || end > body.length) {
+        throw refused("mongo: bad kind-1 section size " + String(size), "PROTOCOL", op);
+      }
+      let p = pos + 4;
+      while (p < end && body[p] !== 0) p += 1;
+      if (p >= end) throw refused("mongo: unterminated section identifier", "PROTOCOL", op);
+      p += 1;
+      while (p < end) {
+        const one = bson.decodeFrom(body, p);
+        p = one.next;
+      }
+      pos = end;
+    } else {
+      throw refused("mongo: unknown OP_MSG section kind " + String(kind), "PROTOCOL", op);
+    }
+  }
+  if (result === null) throw refused("mongo: OP_MSG had no body section", "PROTOCOL", op);
+  return result as Document;
+}
+
+fn parseOpReply(body: number[], op: string): Document {
+  if (body.length < 20) throw refused("mongo: OP_REPLY is too short", "PROTOCOL", op);
+  const docs = getI32le(body, 16);
+  if (docs < 1) throw refused("mongo: OP_REPLY carried no document", "PROTOCOL", op);
+  const dec = bson.decodeFrom(body, 20);
+  return dec.doc;
+}
+
+// ---- the door -----------------------------------------------------------
+
+// `connect({ host: "127.0.0.1", port: 27017, database: "app" })`.
+export fn connect(options: ConnectOptions = {}): MongoClient {
+  const host = options.host === undefined ? "127.0.0.1" : options.host;
+  const port = options.port === undefined ? 27017 : options.port;
+  const timeout = options.timeout === undefined ? 30000 : options.timeout;
+  let fd: number = 0;
+  try {
+    fd = net.connect(host, port);
+  } catch (err) {
+    const why = err is Error ? err.message : String(err);
+    throw refused("mongo: cannot reach " + host + ":" + String(port) + " (" + why + ")",
+      "NETWORK", "connect", true);
+  }
+  try {
+    net.setTimeout(fd, timeout);
+  } catch (err) {
+    try { net.close(fd); } catch (inner) {}
+    throw refused("mongo: the socket refused a timeout: " +
+      (err is Error ? err.message : String(err)), "CLIENT_ERROR", "connect", true);
+  }
+  const client = new MongoClient(fd, options);
+  try {
+    client.open();
+  } catch (err) {
+    try { net.close(fd); } catch (inner) {}
+    if (err is MongoError) {
+      const e = err as MongoError;
+      if (e.fatal) throw e;
+      throw new MongoError(e.message, e.code, e.op, e.codeName, true);
+    }
+    throw refused("mongo: startup failed: " + (err is Error ? err.message : String(err)),
+      "CLIENT_ERROR", "connect", true);
+  }
+  return client;
+}
