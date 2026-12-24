@@ -200,8 +200,20 @@ static char *resolve_package(const char *from, const char *spec, int line, int c
 static char *resolve_spec(const char *from, const char *spec, int line, int col,
                           bool required) {
     // A bare name is a package; anything with a slash or a leading dot is a path.
-    if (spec[0] != '.' && spec[0] != '/' && !strchr(spec, '/'))
-        return resolve_package(from, spec, line, col, required);
+    // Two bare names are paths anyway: the file a program is started from
+    // (`tandem check ok.tdm`), which has no importer, and a `.tdm` that is
+    // really there beside the importer -- a file that exists is not a package.
+    if (spec[0] != '.' && spec[0] != '/' && !strchr(spec, '/')) {
+        size_t n = strlen(spec);
+        bool named_file = from && n > 4 && strcmp(spec + n - 4, ".tdm") == 0;
+        if (from && named_file) {
+            const char *slash = strrchr(from, '/');
+            char *beside = slash ? str_fmt("%.*s/%s", (int)(slash - from), from, spec)
+                                 : arena_strdup(spec);
+            named_file = access(beside, R_OK) == 0;
+        }
+        if (from && !named_file) return resolve_package(from, spec, line, col, required);
+    }
     char *candidate;
     if (spec[0] == '/') {
         candidate = arena_strdup(spec);
