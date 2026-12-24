@@ -90,17 +90,14 @@ The IR is the same program, the backend and the flags are unchanged, and the
 shim is not part of the tree.
 
 
-Measured on `beasted`, an x86-64 Linux machine with **two physical cores and four
-threads** (Intel Core i7-7600U, a 15 W mobile part) and 15 GiB of RAM, running
-**gcc 16.2.1, clang 23.1.7, LLD 23.1.7 and CPython 3.14.10**, with
-`scaling_governor=powersave`, `intel_pstate/no_turbo=0` and a package
-temperature of 74 to 78 °C through these runs. The first version of this table
-(14 December) was taken with Tandem at `a736270`; every row re-measured since
-carries its date and was taken with Tandem at `ba7bc81`. The suite runs under
-`flock /tmp/capy-heavy.lock` so no other compile starts during it; the load
-average beside each measurement was 2.4 to 4.0 for the December rows, 10.8 to
-12.7 for the Levenshtein re-run, 7.3 to 8.1 for the capability re-run and 2.5 to
-3.6 for the rows repaired on the night of 16 December.
+Measured on `archlinux`, an x86-64 Linux machine with **two physical cores and four
+threads** (Intel Core i5-3320M) and 11 GiB of RAM, running **clang 23.1.7 and
+CPython 3.14.10**, with `scaling_governor=schedutil`, `intel_pstate/no_turbo=0`
+and a package temperature of 58 to 64 °C through this pass. The first version of
+this table (14 December) was taken on `beasted` with Tandem at `a736270`; the
+table above was re-measured on 24 December at `ba3337b`. The suite runs under
+`flock /tmp/capy-heavy.lock` so no other compile starts during it; the 1-minute
+load average was 2.27 to 3.88 through this pass.
 
 **These numbers were measured while other work was running on the same two
 cores, and that is why the suite interleaves.** A block-measured benchmark on
@@ -141,65 +138,64 @@ the runner fails a row if the three implementations print different results.
 
 | workload | size | tandem ms | C ms | Python ms | tandem/C | pass at 1.00x |
 |---|---|---:|---:|---:|---:|:--:|
-| levenshtein-matrix | 8x4000 | 4.000 | 0.533 | 60.4 | 7.50x | FAIL |
-| levenshtein-matrix | 32x300 | 2.000 | 0.716 | 63.2 | 2.79x | FAIL |
-| levenshtein-matrix | 128x20 | 2.000 | 0.489 | 57.6 | 4.09x | FAIL |
-| levenshtein-matrix | 512x1 | 1.000 | 0.774 | 61.5 | 1.29x | FAIL |
-| levenshtein-matrix | 2048x1 | 26.000 | 7.809 | 1149.9 | 3.33x | FAIL |
-| levenshtein-rows | 8x4000 | 2.000 | 0.425 | 50.8 | 4.71x | FAIL |
-| levenshtein-rows | 32x300 | 1.000 | 0.441 | 57.7 | 2.27x | FAIL |
-| levenshtein-rows | 128x20 | 2.000 | 0.461 | 57.8 | 4.34x | FAIL |
-| levenshtein-rows | 512x1 | 1.000 | 0.330 | 59.5 | 3.03x | FAIL |
-| levenshtein-rows | 2048x1 | 28.000 | 7.454 | 1430.7 | 3.76x | FAIL |
-| levenshtein-batch | default | 3.000 | 1.115 | 105.5 | 2.69x | FAIL |
-| nbody | 1000000 | 127.000 | 85.582 | 9031.1 | 1.48x | FAIL |
-| nbody | 200000 | 26.000 | 16.874 | 1776.7 | 1.54x | FAIL |
-| bintree | 14x2 | 2.000 | 6.263 | 43.8 | 0.32x | PASS |
-| bintree | 16x4 | 21.000 | 37.317 | 245.6 | 0.56x | PASS |
-| collection | 20000 | 1.000 | 0.355 | 2.6 | 2.82x | FAIL |
-| collection | 50000 | 1.000 | 0.730 | 7.3 | 1.37x | FAIL |
-| collection | 1000000 | 32.000 | 14.393 | 141.3 | 2.22x | FAIL |
-| collection | 100000 | 3.000 | 1.603 | 14.1 | 1.87x | FAIL |
-| collection | 200000 | 6.000 | 4.184 | 28.8 | 1.43x | FAIL |
-| string-parts | default | 1.000 | 0.304 | 17.0 | 3.29x | FAIL |
-| map-set | default | 629.000 | 429.572 | 2532.0 | 1.46x | FAIL |
+| levenshtein-matrix | 8x4000 | 4.164 | 0.563 | 67.7 | 7.40x | FAIL |
+| levenshtein-matrix | 32x300 | 2.848 | 0.629 | 72.4 | 4.53x | FAIL |
+| levenshtein-matrix | 128x20 | 2.743 | 0.621 | 64.6 | 4.42x | FAIL |
+| levenshtein-matrix | 512x1 | 1.806 | 1.276 | 73.6 | 1.42x | FAIL |
+| levenshtein-matrix | 2048x1 | 34.148 | 10.686 | 1773.1 | 3.20x | FAIL |
+| levenshtein-rows | 8x4000 | 2.308 | 0.584 | 57.8 | 3.95x | FAIL |
+| levenshtein-rows | 32x300 | 1.606 | 0.607 | 67.1 | 2.65x | FAIL |
+| levenshtein-rows | 128x20 | 2.003 | 0.599 | 63.4 | 3.34x | FAIL |
+| levenshtein-rows | 512x1 | 1.767 | 0.496 | 68.9 | 3.56x | FAIL |
+| levenshtein-rows | 2048x1 | 25.070 | 7.763 | 1490.8 | 3.23x | FAIL |
+| levenshtein-batch | default | 2.422 | 0.969 | 99.7 | 2.50x | FAIL |
+| nbody | 1000000 | 173.571 | 108.225 | 12721.2 | 1.60x | FAIL |
+| nbody | 200000 | 30.492 | 21.658 | 2338.8 | 1.41x | FAIL |
+| bintree | 14x2 | 2.821 | 4.470 | 30.5 | 0.63x | PASS |
+| bintree | 16x4 | 26.977 | 39.043 | 243.0 | 0.69x | PASS |
+| collection | 20000 | 0.574 | 0.350 | 2.7 | 1.64x | FAIL |
+| collection | 50000 | 1.502 | 0.933 | 6.8 | 1.61x | FAIL |
+| collection | 1000000 | 26.185 | 18.005 | 157.3 | 1.45x | FAIL |
+| collection | 100000 | 2.463 | 1.729 | 13.7 | 1.42x | FAIL |
+| collection | 200000 | 5.029 | 3.500 | 27.6 | 1.44x | FAIL |
+| string-parts | default | 1.266 | 0.319 | 19.2 | 3.97x | FAIL |
+| map-set | default | 833.459 | 500.739 | 3210.8 | 1.66x | FAIL |
 
 **Wall clock, the pass mark, and the run these came from.** Every row is the median of the
-interleaved rounds of `benchmarks/results/20261223T220816Z.csv`, taken on 23 December at
-`30c7d01` (`bench-suite.sh --reps 3`, C built by `clang-23` with the suite's own flags, CPython 3.14.10), 1-minute load 1.19 at start and 2.45 at end, package 72 to 75 °C. A row is
+interleaved rounds of `benchmarks/results/20261224T123712Z.csv`, taken on 24 December at
+`ba3337b` (`bench-suite.sh --reps 3`, C built by `clang-23` with the suite's own flags, CPython 3.14.10), 1-minute load 2.27 to 3.88 through the pass, package 58 to 64 °C. A row is
 **PASS at 1.00x**: Tandem's median time at or under C's. Two of the twenty-two pass —
-`bintree` depth 14 x2 at 0.32x and depth 16 x4 at 0.56x. Tandem's own clock is `Date.now()`,
-so its whole-millisecond quantisation is why the small rows read 1.000 or 2.000 ms; their C
-twins resolve to three decimals. Every instruction count for the same twenty-two rows is in
-the second table below.
+`bintree` depth 14 x2 at 0.63x and depth 16 x4 at 0.69x. Tandem's own clock is the nanosecond
+monotonic one (`os.hrtime`, case 2160), so every row resolves to microseconds and the small
+rows read like 0.574 ms instead of rounding to 1.000. Every instruction count for the same
+twenty-two rows is in the second table below.
 
 **How to read it.** The suite runs Tandem, C and Python back to back inside one round on the
 same input and repeats the round, and every row in the CSV carries the CPU share each side held
 and the load average before and after: at load under 2.5 and a share of 0.9 or more the ratio is
-a measurement, and rows whose share fell to 0.67 (the `levenshtein-batch` and `levenshtein-matrix
-128x20` pairs) are a direction rather than a number. Rows smaller than about 5 ms are quantised
-by Tandem's millisecond clock and should be read through the instruction table below.
-Tandem is this tree's compiler; C is `clang-23` with the suite's flags; Python is
+a measurement. In this pass the C side of `levenshtein-rows` 512x1 read a share of 0.67 and the
+Tandem sides of `levenshtein-batch` and `bintree` 14x2 read 0.83: those four are a direction
+rather than a number. Tandem is this tree's compiler; C is `clang-23` with the suite's flags; Python is
 CPython 3.14.10, no third-party packages. `x N` after a Levenshtein size is the
 round count: the same pair measured N times so that a short string is still a
 measurable amount of work. All three languages get the same N in a given row.
 
 `tandem/Python` below 1.0 means Tandem is faster.
 
-**`string-parts` is a ratio against a program, not a shape.** The 3.29x row above is Tandem
+**`string-parts` is a ratio against a program, not a shape.** The 3.97x row above is Tandem
 against `benchmarks/string-parts.c`, which never builds an array: one `malloc` of the result
 and a 4-byte `memcpy` per piece. The suite also carries `benchmarks/string-parts-push.c`, the
 same program written the way the Tandem twin is written -- a piece per allocation in a growing
-pointer vector, sized once and copied in at the end -- and in the same run it measured **8.99 ms**
-(`string-parts,default,c-push` in that CSV). Tandem at 1.000 ms is **0.11x** of that C twin: 9x
+pointer vector, sized once and copied in at the end -- and in the same run it measured **9.980 ms**
+(`string-parts,default,c-push` in that CSV). Tandem at 1.266 ms is **0.13x** of that C twin: 8x
 faster than the C program with its own shape. Read it as a ceiling rather than a win, because the C
 twin allocates a copy of every piece where Tandem pushes a constant literal. Both numbers are true
 and they are about different programs, which is why the row is on the exceptions list: what the
-3.29x costs is a language whose strings cannot be appended to in place.
+3.97x costs is a language whose strings cannot be appended to in place.
 
 ## The same rows in instructions, at `141aecc`
 
-The wall-clock table above is one machine state on 23 December at `30c7d01`. This is the same
+The wall-clock table above is one machine state on 24 December at `ba3337b`. This is the same
 twenty-two rows measured with **retired instructions** through `perf_event_open`,
 which do not move with load, at `141aecc`: the instrument that decides, because a
 wall clock on a shared box orders nothing.
