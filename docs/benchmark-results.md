@@ -1,94 +1,83 @@
 # Benchmark results: Tandem against C and Python
 
-## The twenty-two rows against 1.00x, at `2e3fa5b` (v4.13.0)
+## The twenty-two rows against 1.00x, at `69f8ba3` (25 December 2026, main after #625)
 
-**2 of 22 rows pass: `bintree` at depth 14 x2 (0.70x) and depth 16 x4 (0.67x).
-The other 20 are above 1.00x** -- the closest is `nbody` at 1.39x and the worst is
-`string-parts` at 12.94x. No row sits within noise of 1.00x: every one is either
-under 0.70x or over 1.39x.
+**3 of 22 rows are at or under 1.00x: `bintree` at depth 14 x2 (0.887x), `bintree`
+at depth 16 x4 (0.859x), and `levenshtein-rows` 2048 (0.998x). The other 19 are
+above 1.00x**, from `levenshtein-matrix` 2048 at 1.08x up to `string-parts` at
+13.36x. Geomean tandem/C over the twenty-two rows is 1.674x.
 
-One pass, one session: both sides built here, Tandem from this tree and the C twin
-from `benchmarks/<row>.c`, every row measured as three interleaved reps of Tandem
-then C back to back, one process at a time. Instructions retired through
-`perf_event_open` (`icount`), which do not move with load; the load average was
-**25.4 to 31.9** through the pass and is recorded per rep in
-`~/.capy/work/rp/rows.tsv`. Machine: `archlinux`, x86-64, Intel Core i5-3320M, 4
-threads, 11 GiB. Compiler: **clang 22.1.8** (`-O2` both sides; the C twin links
-with `-lm -lsqlite3` as the build needs). Tandem's own build in this pass went
-through the same clang after the box's LLVM tools had to be reconciled -- see the
-note under the table.
+One fresh pass, timed on 25 December 2026 (22:12-22:19Z, 24 December UTC): both
+sides built here at **`69f8ba3946792fdfc3b62b05fb870c541210bad1cf1c1e6497c8f8c44734b7eb`**,
+Tandem from this tree and the C twin from `benchmarks/<row>.c`, every row measured
+as three interleaved reps of Tandem then C back to back, one process at a time.
+Instructions retired through `perf_event_open` (`icount`), which do not move with
+load; the 1-minute load average was **2.47 to 2.67** through the pass and is
+recorded beside every arm in `~/.capy/work/rp-main/rows.tsv`. Machine: `beasted`,
+x86-64, Intel Core i7-7600U, 2 cores / 4 threads, 15 GiB. Compiler: **clang
+23.1.7**: Tandem's emitted program was built by this tree's compiler at its default
+`-O3` with the runtime at `-O2` (`TANDEM_CC=/usr/bin/clang-23`), and the C twin
+was built by `clang-23 -O2` and linked with `-lm`. Both sides' result lines agreed
+on every row. All three reps agreed to within 0.04% on the Tandem side and 0.09% on
+the C side for every row.
 
 | workload | size | tandem | C -O2 | tandem/C | at 1.00x |
 |---|---|---|---|---|---|
-| levenshtein-matrix | 8 x4000 | 26.2M | 5.2M | 5.07x | fail |
-| levenshtein-matrix | 32 x300 | 13.9M | 5.0M | 2.77x | fail |
-| levenshtein-matrix | 128 x20 | 10.8M | 5.1M | 2.11x | fail |
-| levenshtein-matrix | 512 | 8.3M | 4.1M | 2.02x | fail |
-| levenshtein-matrix | 2048 | 109.5M | 63.2M | 1.73x | fail |
-| levenshtein-rows | 8 x4000 | 16.5M | 5.8M | 2.84x | fail |
-| levenshtein-rows | 32 x300 | 10.5M | 5.3M | 1.99x | fail |
-| levenshtein-rows | 128 x20 | 9.6M | 5.4M | 1.77x | fail |
-| levenshtein-rows | 512 | 7.9M | 4.4M | 1.80x | fail |
-| levenshtein-rows | 2048 | 105.1M | 67.3M | 1.56x | fail |
-| levenshtein-batch | one run | 16.3M | 8.7M | 1.86x | fail |
-| nbody | 200000 | 129.9M | 93.1M | 1.39x | fail |
-| nbody | 1000000 | 645.9M | 465.1M | 1.39x | fail |
-| bintree | 14 x2 | 18.5M | 26.6M | 0.70x | pass |
-| bintree | 16 x4 | 142.2M | 212.8M | 0.67x | pass |
-| collection | 20000 | 7.6M | 2.5M | 2.99x | fail |
-| collection | 50000 | 17.8M | 6.2M | 2.86x | fail |
-| collection | 100000 | 34.6M | 12.2M | 2.84x | fail |
-| collection | 200000 | 68.6M | 24.3M | 2.82x | fail |
-| collection | 1000000 | 338.6M | 120.5M | 2.81x | fail |
-| string-parts | one run | 41.5M | 3.2M | 12.94x | fail |
-| map-set | one run | 2.10B | 1.44B | 1.46x | fail |
+| levenshtein-matrix | 8 x4000 | 23.0M | 5.5M | 4.21x | fail |
+| levenshtein-matrix | 32 x300 | 10.7M | 5.2M | 2.05x | fail |
+| levenshtein-matrix | 128 x20 | 7.6M | 5.3M | 1.44x | fail |
+| levenshtein-matrix | 512 | 5.8M | 4.3M | 1.34x | fail |
+| levenshtein-matrix | 2048 | 68.6M | 63.3M | 1.08x | fail |
+| levenshtein-rows | 8 x4000 | 12.9M | 5.9M | 2.16x | fail |
+| levenshtein-rows | 32 x300 | 7.4M | 5.5M | 1.34x | fail |
+| levenshtein-rows | 128 x20 | 6.6M | 5.6M | 1.17x | fail |
+| levenshtein-rows | 512 | 5.5M | 4.6M | 1.21x | fail |
+| levenshtein-rows | 2048 | 67.4M | 67.5M | 0.998x | pass |
+| levenshtein-batch | one run | 11.7M | 8.8M | 1.33x | fail |
+| nbody | 200000 | 147.7M | 117.8M | 1.25x | fail |
+| nbody | 1000000 | 734.9M | 588.2M | 1.25x | fail |
+| bintree | 14 x2 | 21.7M | 24.5M | 0.887x | pass |
+| bintree | 16 x4 | 167.1M | 194.6M | 0.859x | pass |
+| collection | 20000 | 5.7M | 2.6M | 2.23x | fail |
+| collection | 50000 | 13.0M | 6.2M | 2.10x | fail |
+| collection | 100000 | 25.0M | 12.1M | 2.07x | fail |
+| collection | 200000 | 49.2M | 24.1M | 2.04x | fail |
+| collection | 1000000 | 241.7M | 119.1M | 2.03x | fail |
+| string-parts | one run | 44.3M | 3.3M | 13.36x | fail |
+| map-set | one run | 1.84B | 1.40B | 1.31x | fail |
 
 Tandem's numbers here are retired instructions for the whole process, so the C
-column is the baseline that matters: **it is clang 22 -O2**, not the gcc of the
-older tables, and that is why a row can read differently here without the program
-changing. `string-parts` is the clearest case: the same 200,000-piece builder is
-41.5M instructions against 3.2M for the C twin, 12.94x, where the `27cbd4c` pass
-measured 50.9M against 6.3M for `cc -O2` and called it 8.10x.
+column is the baseline that matters: **it is clang 23 -O2**, not the gcc of the
+older tables. The two `nbody` rows are main as it stands at `69f8ba3` (#624 is
+still in flight); the `string-parts` row is the array-of-strings program main
+carries at this commit (#627 changes the benchmark program to the builder shape).
 
-Two rows carry a spread worth naming. `map-set` read 2.10B on six of eight Tandem
-reps and 1.81B on two, so its ratio is 1.46x or 1.26x and it fails either way; the
-C side agreed to 0.001%. Every other row's three reps agreed to within 0.02% on
-both sides.
+### The 19 rows still over 1.00x
+
+`levenshtein-matrix` 8 x4000 (4.21x), 32 x300 (2.05x), 128 x20 (1.44x), 512
+(1.34x), 2048 (1.08x); `levenshtein-rows` 8 x4000 (2.16x), 32 x300 (1.34x), 128
+x20 (1.17x), 512 (1.21x); `levenshtein-batch` (1.33x); `nbody` 200000 (1.25x) and
+1000000 (1.25x); `collection` 20000 (2.23x), 50000 (2.10x), 100000 (2.07x), 200000
+(2.04x), 1000000 (2.03x); `string-parts` (13.36x); `map-set` (1.31x).
 
 ### The two rows that may be excepted
 
 Only these two are put forward as exceptions, and each names a language change
 rather than an emitter change.
 
-- **`map-set` -- 1.46x.** The row builds a million map keys as `"k" + n` and looks
-  each one up. To reach 1.00x the language would have to stop materializing a
-  fresh string per key: a map keyed by a composite (text, number) value, or a
-  string type whose short values live inside the value slot instead of a heap
-  block. Both have been priced and declined twice (a map-set arena at -47
-  instructions a key, a small-string-in-value at -113.9); the row's remaining gap
-  is about 660 instructions a key.
-- **`string-parts` -- 12.94x in instructions, 3.29x wall.** The row pushes 200,000 pieces,
-  joins them, then hashes the result character by character. Measured against the C twin that has
-  the row's own shape (`string-parts-push.c`, 8.99 ms), Tandem is 0.11x; the 3.29x is
-  against the twin that never builds an array at all. To reach 1.00x the language would
-  need a mutable text buffer a program can append into (so a builder allocates
-  once, not per piece), and a character read that is a plain bounds-checked load
-  -- today a byte index into a string still pays the guard that keeps a code-point
-  index honest, which is 24 instructions a character on its own. Neither is an
+- **`map-set` -- 1.31x (1.84B against C's 1.40B).** The row builds a million map
+  keys as `"k" + n` and looks each one up. To reach 1.00x the language would have
+  to stop materializing a fresh string per key: a map keyed by a composite (text,
+  number) value, or a string type whose short values live inside the value slot
+  instead of a heap block. Both have been priced and declined twice (a map-set
+  arena at -47 instructions a key, a small-string-in-value at -113.9).
+- **`string-parts` -- 13.36x in instructions (44.3M against C's 3.3M).** The row
+  pushes 200,000 pieces, joins them, then hashes the result character by
+  character. To reach 1.00x the language would need a mutable text buffer a
+  program can append into (so a builder allocates once, not per piece), and a
+  character read that is a plain bounds-checked load -- today a byte index into a
+  string still pays the guard that keeps a code-point index honest. Neither is an
   emitter change: both are what a `string` is.
-
-### A note on the build
-
-This box's LLVM tools disagreed with each other after a system upgrade:
-`/usr/bin/llvm-link` is 23.1.7 and the only clang is zig's 22.1.8, which cannot
-read the bitcode `llvm-link` writes (`error: Invalid record`) for any program.
-`~/.capy/work/rp/tools/compat` is a two-file shim that has `llvm-link` emit text
-IR instead and normalizes the four syntax differences the newer writer
-introduces (multi-line `module asm`, `f0x...` float literals, `inf`/`nan` spelled
-as literals, and the `target_mem` memory attribute); clang then reads that text.
-The IR is the same program, the backend and the flags are unchanged, and the
-shim is not part of the tree.
-
 
 Measured on `archlinux`, an x86-64 Linux machine with **two physical cores and four
 threads** (Intel Core i5-3320M) and 11 GiB of RAM, running **clang 23.1.7 and

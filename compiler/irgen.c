@@ -19,6 +19,8 @@
 #include "../runtime/layout.h"
 
 #define MASK48 0x0000FFFFFFFFFFFFULL
+// Field slots named to the optimiser as non-overlapping (see MK_FIELD).
+#define TBAA_FIELDS 256
 #define TAG_IMM 0x7FF9000000000000ULL
 #define TAG_PTR 0x7FFA000000000000ULL
 #define TAG_INT 0x7FFB000000000000ULL
@@ -190,6 +192,7 @@ typedef struct {
         Sym *sym;
         long off;
         bool shaped;
+        bool invariant;
     } strsubs[8];
     int nstrsubs;
     // The string subscripts this loop's guard proved in range, so the fast copy
@@ -197,6 +200,26 @@ typedef struct {
     // with the guard, so the slow copy keeps every check.
     Node *strunchecked[4];
     int nstrunchecked;
+    // Strings this loop's guard has proved ASCII, so the fast copy reads bytes
+    // directly. Popped with the guard, so the slow copy keeps the flag test.
+    Sym *strascii[4];
+    int nstrascii;
+    // String bytes this loop's guard proved readable and that do not change
+    // across the loop, loaded once in the fast copy's entry and reused by every
+    // comparison in the body.
+    struct {
+        Node *index;
+        char *byte;
+    } strbytes[4];
+    int nstrbytes;
+    // Subscripts the guard has proved in range and whole, whose byte the fast
+    // copy loads when it begins. Consumed by the caller right after the guard.
+    struct {
+        Node *index;
+        char *data;
+        char *idx_double;
+    } pendbytes[4];
+    int npendbytes;
     // Arrays whose every subscript this loop proved in range outside the body,
     // so the body reads them unchecked. See loop_guard.
     Sym *unchecked[4];
@@ -215,6 +238,18 @@ typedef struct {
         long lo;
     } wholes[8];
     int nwholes;
+    // A whole loop counter's integer mirror, stepped with the double counter
+    // and used for every array subscript built from it. Two conversions per
+    // cell and the double offset arithmetic disappear; the double remains the
+    // language's value and the loop's own condition still tests it.
+    struct {
+        Sym *sym;
+        char *slot;
+        long step;
+        int used;
+    } shadows[8];
+    int nshadows;
+    int shadowCount;
     // The array a counted loop's preheader reserved room for: every `push` into
     // it in the body stores straight past the capacity test. See try_push_loop.
     Sym *reserved_sym;
@@ -703,10 +738,16 @@ static bool str_head_lookup(FnEmitter *f, Sym *sym, int *at);
 static bool array_unchecked(FnEmitter *f, Sym *sym);
 static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags);
 static void whole_var_push(FnEmitter *f, Node *loop);
+static void shadow_var_push(IRGen *g, FnEmitter *f, Node *loop);
+static bool shadow_index(FnEmitter *f, Node *e, char **out);
+static void shadow_step(IRGen *g, FnEmitter *f, Sym *sym);
 static bool index_offset(Node *index, Sym *var, long *off);
-static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from);
+static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
+                        int strsubs_from);
 static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym, char *exit);
 static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st);
+static bool str_lit_lookup(FnEmitter *f, Node *lit, char **len_d, char **data,
+                           char **ascii, long *known);
 static bool is_string_index(Node *e);
 static bool index_is_whole(FnEmitter *f, Node *e);
 static char *index_i64(FnEmitter *f, Val v);
@@ -2909,22 +2950,48 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             int strsubs_before = f->nstrsubs;
             int strlits_before = f->nstrlits;
             int strunchecked_before = f->nstrunchecked;
+            int strascii_before = f->nstrascii;
+            int strbytes_before = f->nstrbytes;
+            int pendbytes_before = f->npendbytes;
+            int shadows_before = f->nshadows;
             hoist_string_headers(g, f, st);
             whole_var_push(f, st);
+            shadow_var_push(g, f, st);
             // One test of the whole loop's range in place of one per element,
             // with the untested body behind it and the original body on the
             // other branch. See loop_guard.
-            char *guard = f->versionDepth ? NULL : loop_guard(g, f, st, headers_before);
+            char *guard = f->versionDepth ? NULL
+                                      : loop_guard(g, f, st, headers_before,
+                                                    strsubs_before);
             char *fast = guard ? label(f, "forfast") : NULL;
             char *slow = guard ? label(f, "forslow") : NULL;
             if (guard) cond_br(f, guard, fast, slow);
             if (guard) {
                 label_line(f, fast);
                 f->versionDepth++;
+                for (int i = pendbytes_before; i < f->npendbytes; i++) {
+                    char *ii = tmp(f);
+                    emit(f, "%s = fptosi double %s to i64", ii,
+                         f->pendbytes[i].idx_double);
+                    char *pa = tmp(f);
+                    emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa,
+                         f->pendbytes[i].data, ii);
+                    char *b = tmp(f);
+                    emit(f, "%s = load i8, ptr %s, align 1", b, pa);
+                    if (f->nstrbytes <
+                        (int)(sizeof f->strbytes / sizeof f->strbytes[0])) {
+                        f->strbytes[f->nstrbytes].index = f->pendbytes[i].index;
+                        f->strbytes[f->nstrbytes].byte = b;
+                        f->nstrbytes++;
+                    }
+                }
             }
+            f->npendbytes = pendbytes_before;
             emit_for_body(g, f, st, loop_sym, exit);
             f->nunchecked = unchecked_before;
             f->nstrunchecked = strunchecked_before;
+            f->nstrascii = strascii_before;
+            f->nstrbytes = strbytes_before;
             if (guard) {
                 f->versionDepth--;
                 label_line(f, slow);
@@ -2936,6 +3003,8 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             f->nstrheads = strheads_before;
             f->nstrsubs = strsubs_before;
             f->nstrlits = strlits_before;
+            f->nshadows = shadows_before;
+            f->npendbytes = pendbytes_before;
             return;
         }
         case N_FOR_OF:
@@ -3446,6 +3515,7 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
         new_cell(g, f, loop_sym, current);
     }
     if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
+    if (loop_sym) shadow_step(g, f, loop_sym);
     f->nstrlens = strlens_before;
     br(f, cond);
 }
@@ -5274,6 +5344,70 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
             collect_str_subscripts(n->as.ternary.then, sc);
             collect_str_subscripts(n->as.ternary.els, sc);
             return;
+        case N_LOGICAL:
+            collect_str_subscripts(n->as.logical.left, sc);
+            collect_str_subscripts(n->as.logical.right, sc);
+            return;
+        case N_WHILE:
+            collect_str_subscripts(n->as.whileLoop.cond, sc);
+            collect_str_subscripts(n->as.whileLoop.body, sc);
+            return;
+        case N_DO_WHILE:
+            collect_str_subscripts(n->as.doWhile.body, sc);
+            collect_str_subscripts(n->as.doWhile.cond, sc);
+            return;
+        case N_FOR:
+            collect_str_subscripts(n->as.forLoop.init, sc);
+            collect_str_subscripts(n->as.forLoop.cond, sc);
+            collect_str_subscripts(n->as.forLoop.update, sc);
+            collect_str_subscripts(n->as.forLoop.body, sc);
+            return;
+        case N_FOR_OF:
+            collect_str_subscripts(n->as.forOf.iter, sc);
+            collect_str_subscripts(n->as.forOf.body, sc);
+            return;
+        case N_SWITCH:
+            collect_str_subscripts(n->as.switchStmt.disc, sc);
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                collect_str_subscripts(clause->as.caseClause.test, sc);
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    collect_str_subscripts(clause->as.caseClause.body.data[k], sc);
+            }
+            return;
+        case N_RETURN:
+            collect_str_subscripts(n->as.ret.arg, sc);
+            return;
+        case N_THROW:
+            collect_str_subscripts(n->as.throwStmt.arg, sc);
+            return;
+        case N_TRY:
+            collect_str_subscripts(n->as.tryStmt.body, sc);
+            collect_str_subscripts(n->as.tryStmt.handler, sc);
+            collect_str_subscripts(n->as.tryStmt.finalizer, sc);
+            return;
+        case N_LABEL:
+            collect_str_subscripts(n->as.label.stmt, sc);
+            return;
+        case N_DEFER:
+            collect_str_subscripts(n->as.deferStmt.body, sc);
+            return;
+        case N_BOOL:
+        case N_NULL:
+        case N_UNDEF:
+        case N_BREAK:
+        case N_CONTINUE:
+            return;
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                collect_str_subscripts(n->as.block.items.data[i], sc);
+            return;
+        case N_AS:
+            collect_str_subscripts(n->as.asExpr.expr, sc);
+            return;
+        case N_CHECK:
+            collect_str_subscripts(n->as.check.expr, sc);
+            return;
         default:
             sc->ok = false;
             return;
@@ -5286,6 +5420,31 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
 // meaning the same string is a rebinding, which `scan_fact` answers for the
 // body, the update and the condition alike, or a declaration inside the body,
 // which the scan above refuses because the symbol does not exist yet here.
+// Whether a string subscript does not depend on the loop counter at all: its
+// index is a name or that name plus a literal, the name is not written by the
+// loop, and the value is stable across the loop. Such an index can be tested
+// once in the loop's guard instead of on every iteration.
+static bool index_loop_invariant(FnEmitter *f, Node *idx, Sym *counter,
+                                 Node *body, Node *update) {
+    if (!idx) return false;
+    Sym *sym = NULL;
+    if (idx->kind == N_NAME) {
+        sym = idx->as.name.sym;
+    } else if (idx->kind == N_BINARY &&
+               (idx->as.binary.op == OP_ADD || idx->as.binary.op == OP_SUB) &&
+               idx->as.binary.left && idx->as.binary.left->kind == N_NAME &&
+               idx->as.binary.right && idx->as.binary.right->kind == N_NUM) {
+        sym = idx->as.binary.left->as.name.sym;
+    }
+    if (!sym || sym == counter) return false;
+    if (sym->captured || sym->needsGlobal) return false;
+    unsigned flags = 0;
+    scan_fact(body, sym, NULL, &flags);
+    if (update) scan_fact(update, sym, NULL, &flags);
+    if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return false;
+    return true;
+}
+
 static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
     // A closure in the body is what the scan cannot see through, so that is what
     // is refused -- not module scope. A loop at the top of a file is emitted into
@@ -5315,6 +5474,8 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
         if (sym->needsGlobal && !(sym->isConst && !sym->mutable_)) continue;
         if (sym->captured) continue;
         if (strs_has(sc.declared, sc.ndeclared, sym)) continue;
+        int already = -1;
+        if (str_head_lookup(f, sym, &already)) continue;
         if (f->nstrheads == (int)(sizeof f->strheads / sizeof f->strheads[0])) return;
         unsigned flags = 0;
         scan_fact(body, sym, NULL, &flags);
@@ -5371,10 +5532,17 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
         f->strsubs[slot].off = 0;
         f->strsubs[slot].shaped = index_offset_from(sc.idxs[i], counter,
                                                     &f->strsubs[slot].off);
+        f->strsubs[slot].invariant =
+            !f->strsubs[slot].shaped &&
+            index_loop_invariant(f, sc.idxs[i], counter, body,
+                                 st->as.forLoop.update);
     }
     // A literal cannot be rebound and its bytes are the program's, so its header
     // needs no proof at all -- only somewhere to live that the loop cannot see.
     for (int i = 0; i < sc.nlits; i++) {
+        char *have_len = NULL, *have_data = NULL, *have_ascii = NULL;
+        if (str_lit_lookup(f, sc.lits[i], &have_len, &have_data, &have_ascii, NULL))
+            continue;
         if (f->nstrlits == (int)(sizeof f->strlits / sizeof f->strlits[0])) return;
         int slot = f->nstrlits++;
         f->strlits[slot].lit = sc.lits[i];
@@ -5566,6 +5734,168 @@ static void whole_var_push(FnEmitter *f, Node *loop) {
     f->nwholes++;
 }
 
+// How many subscripts in a body read `sym + offset`. The integer mirror costs
+// an increment of its own, so it is only worth making for a loop that converts
+// the counter in several places; a body that reads one array once was already
+// paying one conversion.
+static int count_whole_subscripts(Node *n, Sym *sym) {
+    if (!n) return 0;
+    int count = 0;
+    switch (n->kind) {
+        case N_INDEX: {
+            long off = 0;
+            if (n->as.index.index && index_offset(n->as.index.index, sym, &off))
+                count++;
+            count += count_whole_subscripts(n->as.index.object, sym);
+            count += count_whole_subscripts(n->as.index.index, sym);
+            return count;
+        }
+        case N_BINARY:
+            return count_whole_subscripts(n->as.binary.left, sym) +
+                   count_whole_subscripts(n->as.binary.right, sym);
+        case N_LOGICAL:
+            return count_whole_subscripts(n->as.logical.left, sym) +
+                   count_whole_subscripts(n->as.logical.right, sym);
+        case N_UNARY:
+            return count_whole_subscripts(n->as.unary.arg, sym);
+        case N_POSTFIX:
+            return count_whole_subscripts(n->as.postfix.arg, sym);
+        case N_TERNARY:
+            return count_whole_subscripts(n->as.ternary.cond, sym) +
+                   count_whole_subscripts(n->as.ternary.then, sym) +
+                   count_whole_subscripts(n->as.ternary.els, sym);
+        case N_ASSIGN:
+            return count_whole_subscripts(n->as.assign.target, sym) +
+                   count_whole_subscripts(n->as.assign.value, sym);
+        case N_CALL: {
+            count = count_whole_subscripts(n->as.call.callee, sym);
+            for (int i = 0; i < n->as.call.args.len; i++)
+                count += count_whole_subscripts(n->as.call.args.data[i], sym);
+            return count;
+        }
+        case N_MEMBER:
+            return count_whole_subscripts(n->as.member.object, sym);
+        case N_DECL:
+            return count_whole_subscripts(n->as.decl.init, sym);
+        case N_EXPR_STMT:
+            return count_whole_subscripts(n->as.exprStmt.expr, sym);
+        case N_RETURN:
+            return count_whole_subscripts(n->as.ret.arg, sym);
+        case N_BLOCK:
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                count += count_whole_subscripts(n->as.block.items.data[i], sym);
+            return count;
+        case N_IF:
+            return count_whole_subscripts(n->as.ifs.cond, sym) +
+                   count_whole_subscripts(n->as.ifs.then, sym) +
+                   count_whole_subscripts(n->as.ifs.els, sym);
+        default:
+            return 0;
+    }
+}
+
+// Create the integer mirror for a whole counter when the loop steps it by a
+// whole literal, and emit its initial store in the loop's preheader.
+static void shadow_var_push(IRGen *g, FnEmitter *f, Node *loop) {
+    if (f->nshadows == (int)(sizeof f->shadows / sizeof f->shadows[0])) return;
+    Node *init = loop->as.forLoop.init;
+    Node *update = loop->as.forLoop.update;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
+    Sym *sym = init->as.decl.sym;
+    if (sym->captured || sym->needsGlobal) return;
+    Node *start = init->as.decl.init;
+    if (!start) return;
+    bool whole_start = start->kind == N_NUM
+                           ? start->as.num.value ==
+                                 (double)(long long)start->as.num.value
+                           : index_is_whole(f, start);
+    if (!whole_start) return;
+    long step = 0;
+    if (update && update->kind == N_POSTFIX && update->as.postfix.op == OP_INC &&
+        update->as.postfix.arg && update->as.postfix.arg->kind == N_NAME &&
+        update->as.postfix.arg->as.name.sym == sym) {
+        step = 1;
+    } else if (update && update->kind == N_POSTFIX &&
+               update->as.postfix.op == OP_DEC &&
+               update->as.postfix.arg && update->as.postfix.arg->kind == N_NAME &&
+               update->as.postfix.arg->as.name.sym == sym) {
+        step = -1;
+    } else if (update && update->kind == N_UNARY &&
+               (update->as.unary.op == OP_INC || update->as.unary.op == OP_DEC) &&
+               update->as.unary.arg && update->as.unary.arg->kind == N_NAME &&
+               update->as.unary.arg->as.name.sym == sym) {
+        step = update->as.unary.op == OP_INC ? 1 : -1;
+    } else {
+        return;
+    }
+    unsigned flags = 0;
+    scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
+    if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return;
+    if (count_whole_subscripts(loop->as.forLoop.body, sym) < 2) return;
+    char *slot = alloca_(f, "i64", str_fmt("is%d", f->shadowCount++));
+    if (start->kind == N_NUM) {
+        emit(f, "store i64 %lld, ptr %s, align 8", (long long)start->as.num.value,
+             slot);
+    } else {
+        Val sv = emit_expr(g, f, start);
+        char *sd = unbox(g, f, sv, start->t, start->line, start->col);
+        char *si = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", si, sd);
+        emit(f, "store i64 %s, ptr %s, align 8", si, slot);
+    }
+    f->shadows[f->nshadows].sym = sym;
+    f->shadows[f->nshadows].slot = slot;
+    f->shadows[f->nshadows].step = step;
+    f->shadows[f->nshadows].used = 0;
+    f->nshadows++;
+}
+
+static bool shadow_index(FnEmitter *f, Node *e, char **out) {
+    if (!e) return false;
+    Node *base = e;
+    long off = 0;
+    if (e->kind == N_BINARY &&
+        (e->as.binary.op == OP_ADD || e->as.binary.op == OP_SUB) &&
+        e->as.binary.left && e->as.binary.right &&
+        e->as.binary.right->kind == N_NUM) {
+        double v = e->as.binary.right->as.num.value;
+        if (v != (double)(long)v) return false;
+        base = e->as.binary.left;
+        off = e->as.binary.op == OP_SUB ? -(long)v : (long)v;
+    }
+    if (!base || base->kind != N_NAME || !base->as.name.sym) return false;
+    Sym *sym = base->as.name.sym;
+    for (int i = f->nshadows - 1; i >= 0; i--) {
+        if (f->shadows[i].sym != sym) continue;
+        f->shadows[i].used = 1;
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->shadows[i].slot);
+        if (off) {
+            char *w = tmp(f);
+            emit(f, "%s = add i64 %s, %ld", w, v, off);
+            v = w;
+        }
+        *out = v;
+        return true;
+    }
+    return false;
+}
+
+static void shadow_step(IRGen *g, FnEmitter *f, Sym *sym) {
+    (void)g;
+    for (int i = f->nshadows - 1; i >= 0; i--) {
+        if (f->shadows[i].sym != sym) continue;
+        if (!f->shadows[i].used) return;
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->shadows[i].slot);
+        char *w = tmp(f);
+        emit(f, "%s = add i64 %s, %ld", w, v, f->shadows[i].step);
+        emit(f, "store i64 %s, ptr %s, align 8", w, f->shadows[i].slot);
+        return;
+    }
+}
+
 
 // Whether a statement contains a loop of its own. A guard on the outer loop of
 // a nest is refused for that reason: the inner loop is the one whose body runs
@@ -5624,7 +5954,8 @@ static bool body_has_loop(Node *n) {
 // The slow copy is what makes this safe -- an array that turns out to be
 // shorter runs the original code and panics on the same element, at the same
 // line, as it always did.
-static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
+static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
+                        int strsubs_from) {
     Node *cond = st->as.forLoop.cond;
     Node *init = st->as.forLoop.init;
     if (!cond || cond->kind != N_BINARY || !init || init->kind != N_DECL ||
@@ -5661,6 +5992,8 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
         eligible++;
         hits += f->headers[i].hits;
     }
+    for (int i = strsubs_from; i < f->nstrsubs; i++)
+        if (f->strsubs[i].shaped || f->strsubs[i].invariant) eligible++;
     if (!eligible || hits < 4) return NULL;
 
     Val lv = emit_expr(g, f, limit);
@@ -5698,7 +6031,7 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
     // inside it, and the fast copy then reads the byte without testing a domain
     // that cannot fail. The slow copy keeps every test -- `strunchecked` is
     // popped before it is emitted.
-    for (int i = 0; i < f->nstrsubs; i++) {
+    for (int i = strsubs_from; i < f->nstrsubs; i++) {
         if (!f->strsubs[i].shaped) continue;
         if (lo + f->strsubs[i].off < 0) continue;
         int at = -1;
@@ -5722,6 +6055,63 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
             (int)(sizeof f->strunchecked / sizeof f->strunchecked[0]))
             f->strunchecked[f->nstrunchecked++] = f->strsubs[i].index;
     }
+    // A string subscript that does not depend on the loop counter at all
+    // (`a[i - 1]` inside a j-loop) has one domain for the whole loop, and it
+    // can be tested where the loop's guard is emitted. Its index is emitted
+    // once here; the fast copy then reads the byte with no test at all.
+    for (int i = strsubs_from; i < f->nstrsubs; i++) {
+        if (!f->strsubs[i].invariant) continue;
+        int at = -1;
+        if (!str_head_lookup(f, f->strsubs[i].sym, &at)) continue;
+        Val iv = emit_expr(g, f, f->strsubs[i].index);
+        char *idx = unbox(g, f, iv, f->strsubs[i].index->t,
+                          f->strsubs[i].index->line, f->strsubs[i].index->col);
+        char *non_negative = tmp(f);
+        emit(f, "%s = fcmp oge double %s, %s", non_negative, idx, double_lit(0));
+        char *below = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", below, idx,
+             f->strheads[at].len_d);
+        char *ok = tmp(f);
+        emit(f, "%s = and i1 %s, %s", ok, non_negative, below);
+        if (!acc) {
+            acc = ok;
+        } else {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, acc, ok);
+            acc = both;
+        }
+        if (f->nstrunchecked <
+            (int)(sizeof f->strunchecked / sizeof f->strunchecked[0]))
+            f->strunchecked[f->nstrunchecked++] = f->strsubs[i].index;
+        if (index_is_whole(f, f->strsubs[i].index) &&
+            f->npendbytes < (int)(sizeof f->pendbytes / sizeof f->pendbytes[0])) {
+            int k = f->npendbytes++;
+            f->pendbytes[k].index = f->strsubs[i].index;
+            f->pendbytes[k].data = f->strheads[at].data;
+            f->pendbytes[k].idx_double = idx;
+        }
+    }
+    // A string's ASCII flag is as fixed as its length. Prove it here, for every
+    // string this loop subscripts, so the fast copy reads bytes without asking
+    // each iteration; a non-ASCII string takes the slow copy with its tests.
+    for (int i = strsubs_from; i < f->nstrsubs; i++) {
+        int at = -1;
+        if (!str_head_lookup(f, f->strsubs[i].sym, &at)) continue;
+        int seen = 0;
+        for (int k = 0; k < f->nstrascii; k++)
+            if (f->strascii[k] == f->strsubs[i].sym) seen = 1;
+        if (seen) continue;
+        char *ok = f->strheads[at].ascii;
+        if (!acc) {
+            acc = ok;
+        } else {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, acc, ok);
+            acc = both;
+        }
+        if (f->nstrascii < (int)(sizeof f->strascii / sizeof f->strascii[0]))
+            f->strascii[f->nstrascii++] = f->strsubs[i].sym;
+    }
     return acc;
 }
 
@@ -5729,6 +6119,13 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
 static bool str_index_unchecked(FnEmitter *f, Node *index) {
     for (int i = f->nstrunchecked - 1; i >= 0; i--)
         if (f->strunchecked[i] == index) return true;
+    return false;
+}
+
+// Whether this loop's guard already proved this string's ASCII flag.
+static bool str_ascii_proven(FnEmitter *f, Sym *sym) {
+    for (int i = f->nstrascii - 1; i >= 0; i--)
+        if (f->strascii[i] == sym) return true;
     return false;
 }
 
@@ -6291,8 +6688,11 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
             data = tmp(f);
             emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
         }
-        Val index_val = emit_expr(g, f, e->as.index.index);
-        char *i = index_i64(f, index_val);
+        char *i = NULL;
+        if (!shadow_index(f, e->as.index.index, &i)) {
+            Val index_val = emit_expr(g, f, e->as.index.index);
+            i = index_i64(f, index_val);
+        }
         char *slot = tmp(f);
         emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
         char *value = tmp(f);
@@ -6332,6 +6732,7 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
         char *whole = label(f, "inbounds");
         cond_br(f, in_domain, whole, outside);
         label_line(f, whole);
+
         br(f, inside);
         label_line(f, outside);
         index = tmp(f);
@@ -6390,7 +6791,10 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, target, &len, &len_d, &data);
     if (index_is_guarded(f, target)) {
-        char *ii = index_i64(f, index_val);
+        char *ii = NULL;
+        if (!shadow_index(f, target->as.index.index, &ii)) {
+            ii = index_i64(f, index_val);
+        }
         if (!hoisted) {
             char *ds = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", ds, arr, OFF_ARR_DATA);
@@ -6606,7 +7010,12 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr,
                  OFF_INST_FIELDS + 8 * e->as.member.fieldIndex);
             char *v = tmp(f);
-            emit(f, "%s = load i64, ptr %s, align 8", v, slot);
+            // A field's slot index is its offset, so two different field
+            // indices never share bytes in one instance. Saying that to the
+            // optimiser lets it keep the fields in registers and pack the
+            // independent x/y ones into SSE pairs: measured at -56M on nbody.
+            emit(f, "%s = load i64, ptr %s, align 8, !tbaa !%d", v, slot,
+                 1000 + 2 * (e->as.member.fieldIndex % TBAA_FIELDS));
             Val out = {v, REP_I64};
             return out;
         }
@@ -6707,7 +7116,8 @@ static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line
             char *slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr,
                  OFF_INST_FIELDS + 8 * target->as.member.fieldIndex);
-            emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+            emit(f, "store i64 %s, ptr %s, align 8, !tbaa !%d", box(f, value), slot,
+                 1000 + 2 * (target->as.member.fieldIndex % TBAA_FIELDS));
             return;
         }
         case MK_STATIC_FIELD: {
@@ -6935,6 +7345,18 @@ static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {    Val left = emit_ex
 }
 
 static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
+    if (e->t && e->t->k == TY_NUMBER && e->as.ternary.then &&
+        e->as.ternary.els && e->as.ternary.then->kind == N_NUM &&
+        e->as.ternary.els->kind == N_NUM) {
+        Val cv = emit_expr(g, f, e->as.ternary.cond);
+        char *cnd = to_cond(g, f, e->as.ternary.cond, cv);
+        char *out = tmp(f);
+        emit(f, "%s = select i1 %s, double %s, double %s", out, cnd,
+             double_lit(e->as.ternary.then->as.num.value),
+             double_lit(e->as.ternary.els->as.num.value));
+        Val v = {out, REP_DOUBLE};
+        return v;
+    }
     char *cond = emit_cond(g, f, e->as.ternary.cond);
     char *then = label(f, "ternthen");
     char *els = label(f, "ternelse");
@@ -7060,6 +7482,13 @@ static char *emit_mod(IRGen *g, FnEmitter *f, char *a, char *b, char **def_label
 // workload this is meant to be fast at, is a load and an integer compare with
 // no call at all. A call in the loop body also stops the optimiser hoisting the
 // array headers, which is what keeps this out of C's league otherwise.
+static char *strbyte_lookup(FnEmitter *f, Node *index) {
+    if (!index) return NULL;
+    for (int i = f->nstrbytes - 1; i >= 0; i--)
+        if (f->strbytes[i].index == index) return f->strbytes[i].byte;
+    return NULL;
+}
+
 static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, Val aiv, char *b,
                               Val biv, Sym *sym_a, Sym *sym_b, Node *node_a,
                               Node *node_b, Node *obj_a, Node *obj_b) {
@@ -7151,8 +7580,9 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, Val aiv, char *b,
         // guard's proof is popped, so it always tests.
         char *in_domain = NULL;
         Node *idxn = k == 0 ? node_a : node_b;
+        bool ascii_proven = syms[k] && str_ascii_proven(f, syms[k]);
         if (idxn && str_index_unchecked(f, idxn)) {
-            ok[nok++] = ascii[k];
+            if (!ascii_proven) ok[nok++] = ascii[k];
             continue;
         }
         bool k_int = k == 0 ? a_int : b_int;
@@ -7177,12 +7607,25 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, Val aiv, char *b,
         }
         in_domain = tmp(f);
         emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
-        char *ok1 = tmp(f);
-        emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii[k]);
-        ok[nok++] = ok1;
+        if (ascii_proven) {
+            ok[nok++] = in_domain;
+        } else {
+            char *ok1 = tmp(f);
+            emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii[k]);
+            ok[nok++] = ok1;
+        }
     }
-    char *guard = tmp(f);
-    emit(f, "%s = and i1 %s, %s", guard, ok[0], ok[1]);
+    char *guard;
+    if (nok == 0) {
+        guard = arena_strdup("true");
+    } else {
+        guard = ok[0];
+        for (int i = 1; i < nok; i++) {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, guard, ok[i]);
+            guard = both;
+        }
+    }
 
     char *fast = label(f, "chareqascii");
     char *slow = label(f, "chareqcall");
@@ -7201,24 +7644,30 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, Val aiv, char *b,
         // not pay for this.
         bool need_a = !a_int && !index_is_whole(f, node_a);
         bool need_b = !b_int && !index_is_whole(f, node_b);
-        char *ia = aiv.reg;
-        if (!a_int) {
+        char *ia = a_int ? aiv.reg : NULL;
+        if (!a_int && !shadow_index(f, node_a, &ia)) {
             ia = tmp(f);
             emit(f, "%s = fptosi double %s to i64", ia, ai);
         }
-        char *ib = biv.reg;
-        if (!b_int) {
+        char *ib = b_int ? biv.reg : NULL;
+        if (!b_int && !shadow_index(f, node_b, &ib)) {
             ib = tmp(f);
             emit(f, "%s = fptosi double %s to i64", ib, bi);
         }
-        char *pa = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
-        char *pb = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, data[1], ib);
-        char *ca = tmp(f);
-        emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
-        char *cb = tmp(f);
-        emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
+        char *ca = strbyte_lookup(f, node_a);
+        if (!ca) {
+            char *pa = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
+            ca = tmp(f);
+            emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
+        }
+        char *cb = strbyte_lookup(f, node_b);
+        if (!cb) {
+            char *pb = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, data[1], ib);
+            cb = tmp(f);
+            emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
+        }
         char *bytes = tmp(f);
         emit(f, "%s = icmp eq i8 %s, %s", bytes, ca, cb);
         char *whole[2] = {NULL, NULL};
@@ -8714,7 +9163,20 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         // The export wrappers are the surface a loader calls, so they are the
         // one thing a shared build leaves visible.
         const char *vis = strncmp(f->name, "tdm_export_", 11) == 0 ? "" : visibility(g);
+        // A leaf user function is the one case where the inliner's size
+        // heuristic costs a call boundary, which is also a shadow frame on
+        // every call. Nothing in it can recurse (it names no @t_fn_), so
+        // forcing the inline is safe; a body past the cap is left alone so
+        // code size stays bounded.
         bool ai = f->fn->info && f->fn->info->alwaysInline;
+        if (!ai && strcmp(f->name, "tandem_entry") != 0 &&
+            strncmp(f->name, "tdm_export_", 11) != 0 && f->lines.data &&
+            !strstr(f->lines.data, "@t_fn_")) {
+            int nl = 0;
+            for (const char *q = f->lines.data; *q; q++)
+                if (*q == '\n') nl++;
+            if (nl <= 800) ai = true;
+        }
         if (ai) any_alwaysinline = true;
         buf_printf(out, "define %si64 @%s(%s)%s {\n", vis, f->name,
                    signature(f->fn), ai ? " #0" : "");
@@ -8725,6 +9187,14 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         buf_str(out, "}\n\n");
     }
     if (any_alwaysinline) buf_str(out, "attributes #0 = { alwaysinline }\n\n");
+    for (int k = 0; k < TBAA_FIELDS; k++) {
+        buf_printf(out, "!%d = !{!\"tandem_field_%d\", !%d, i64 0}\n",
+                   1000 + 2 * k, k, 1001 + 2 * k);
+        buf_printf(out, "!%d = !{!\"tandem_field_type\", !2000, i64 0}\n",
+                   1001 + 2 * k);
+    }
+    buf_printf(out, "!2000 = !{!\"omnipotent char\", !2001, i64 0}\n");
+    buf_printf(out, "!2001 = !{!\"Simple C/C++ TBAA\"}\n");
     if (g->shared && partition == 0) emit_shared_surface(g, out);
 }
 
