@@ -340,8 +340,24 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         "Date", "tandem_Date_class", DATE_FIELDS, 1, {DATE_CTOR, 1, 0, true},
         DATE_METHODS, (int)(sizeof DATE_METHODS / sizeof DATE_METHODS[0])};
 
+    // Builder: the growable text buffer (runtime/builder.c). append takes a
+    // string and returns the receiver; take hands the backing string over and
+    // resets; toString leaves the builder usable; len counts code points.
+    static const char *const BLD_PART[] = {"part"};
+    static const NativeMethodSpec BUILDER_METHODS[] = {
+        {"append", PRIM_UNKNOWN, false, {BLD_PART, 1, 1, false}},
+        {"clear", PRIM_VOID, false, {NULL, 0, 0, false}},
+        {"len", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
+        {"take", PRIM_STRING, false, {NULL, 0, 0, false}},
+    };
+    static const NativeClassSpec BUILDER = {
+        "Builder", "tandem_Builder_class", NULL, 0, {NULL, 0, 0, false},
+        BUILDER_METHODS, (int)(sizeof BUILDER_METHODS / sizeof BUILDER_METHODS[0])};
+
     ClassDecl *error = declare_native_class(R, root, &ERROR);
     declare_native_class(R, root, &DATE);
+    declare_native_class(R, root, &BUILDER);
 
     // The seven classes a program catches by name are subclasses of Error, so
     // `instanceof` walks to it and every field and method is the error's own.

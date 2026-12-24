@@ -220,6 +220,7 @@ enum {
     T_PARTIAL = 18, // a function bound to leading arguments: `f.bind(receiver, a)`
     T_FOREIGN = 19, // a C address: a `cstring` or a `ptr` (runtime/ffi.c)
     T_LIB = 20, // a dynamically loaded library: `dyn.open`'s handle
+    T_BUILDER = 21, // the storage behind a Builder instance (runtime/builder.c)
 };
 
 typedef struct {
@@ -1248,7 +1249,19 @@ void tandem_errors_init(void);
 // constructor that takes no argument, milliseconds, an ISO string or calendar
 // components, and the getters. Built at start-up with the host objects.
 extern Value tandem_Date_class;
+extern Value tandem_Builder_class;
 void tandem_date_init(void);
+void tandem_builder_init(void);
+Value tandem_builder_new(void);
+void tandem_builder_append_value(Value bv, Value piece);
+void tandem_builder_append_cp(Value bv, uint32_t cp);
+void tandem_builder_clear(Value bv);
+double tandem_builder_len(Value bv);
+Value tandem_builder_to_string(Value bv);
+Value tandem_builder_take(Value bv);
+size_t tandem_builder_lit_begin(Value bv, Value from_v, Value to_v, int inclusive, int lit_bytes, int ascii);
+size_t tandem_builder_lit_cursor(Value bv);
+void tandem_builder_lit_end(Value bv, size_t total, int ascii);
 bool tandem_is_error(Value v);
 Value tandem_error_new(const char *message);
 Value tandem_error_to_string(Value v);

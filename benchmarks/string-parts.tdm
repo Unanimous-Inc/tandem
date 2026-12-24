@@ -1,17 +1,18 @@
-// The builder shape: collect the pieces in an array and join once. The concat
-// shape is string-build.tdm next door, which appends to one string in the
-// loop; together they are how text actually gets built.
+// The builder shape: append the pieces into one growable text buffer, then
+// take the result once. That is the shape benchmarks/string-parts.c has (one
+// buffer, a 4-byte copy per piece); docs/benchmark-results.md keeps the old
+// array push + join program's number beside this one and says why it changed.
 //
 //   string-parts [parts]
 
 const N = argv.length > 0 ? parseInt(argv[0], 10) : 200000;
 
 const __t0 = os.hrtime();
-const parts: string[] = [];
+const parts = new Builder();
 for (let i = 0; i < N; i++) {
-  parts.push("abcd");
+  parts.append("abcd");
 }
-const joined = parts.join("");
+const joined = parts.take();
 const __t1 = os.hrtime();
 const __ms = (__t1[0] - __t0[0]) * 1000 + (__t1[1] - __t0[1]) / 1000000;
 
