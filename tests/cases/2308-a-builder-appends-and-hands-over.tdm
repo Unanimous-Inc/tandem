@@ -1,0 +1,90 @@
+//! stdout: ^builder ok$
+//
+// Builder is the growable text buffer (runtime/builder.c): the text lives
+// inline in a 32-byte first block and moves into a doubling Str block when it
+// outgrows it. The cases pin the boundaries the implementation is most likely
+// to get wrong: the inline/doubling growth edges, the ASCII flag folded per
+// append (a non-ASCII piece must clear it and stay cleared), a string from
+// toString() surviving the next append and a string from take() doing the
+// same, toString being non-destructive, take resetting, clear keeping the
+// builder usable, and the code-point count of len().
+let bad = 0;
+
+// Small text stays inline, then crosses into the buffer.
+const b = new Builder();
+if (b.len() !== 0) bad++;
+b.append("ab");
+b.append("cd");
+if (b.len() !== 4) bad++;
+if (b.toString() !== "abcd") bad++;
+if (b.toString() !== "abcd") bad++; // non-destructive
+b.append("ef");
+if (b.toString() !== "abcdef") bad++;
+if (b.len() !== 6) bad++;
+
+// Growth across the inline edge and the doubling edge.
+const g = new Builder();
+let expect = "";
+for (let i = 0; i < 300; i++) {
+  g.append("x");
+  expect += "x";
+  if (g.len() !== i + 1) bad++;
+}
+if (g.toString() !== expect) bad++;
+if (g.take() !== expect) bad++;
+if (g.len() !== 0) bad++;
+if (g.take() !== "") bad++;
+
+// A string from toString() outlives the next append; the builder is usable.
+const s = new Builder();
+s.append("hello");
+const held = s.toString();
+s.append(" world");
+if (held !== "hello") bad++;
+if (s.toString() !== "hello world") bad++;
+
+// take() hands over and resets.
+const t = new Builder();
+t.append("one");
+t.append("two");
+const taken = t.take();
+t.append("three");
+if (taken !== "onetwo") bad++;
+if (t.toString() !== "three") bad++;
+
+// A non-ASCII piece clears the ASCII flag and keeps the code-point count.
+const u = new Builder();
+u.append("a");
+u.append("é"); // 2 bytes, 1 code point
+u.append("z");
+if (u.len() !== 3) bad++;
+const us = u.toString();
+if (us.length !== 3) bad++;
+if (us.charCodeAt(1) !== 233) bad++;
+if (us.charCodeAt(2) !== 122) bad++;
+if (us !== "aéz") bad++;
+
+// clear() empties and keeps the builder usable.
+u.clear();
+if (u.len() !== 0) bad++;
+if (u.toString() !== "") bad++;
+u.append("ok");
+if (u.toString() !== "ok") bad++;
+
+// append("") changes nothing; the empty builder answers "".
+const e = new Builder();
+e.append("");
+if (e.len() !== 0) bad++;
+if (e.take() !== "") bad++;
+
+// The counted literal loop and the call path agree.
+const N = 20000;
+const big = new Builder();
+for (let i = 0; i < N; i++) big.append("abcd");
+const bs = big.take();
+if (bs.length !== N * 4) bad++;
+if (bs.charCodeAt(N * 4 - 1) !== 100) bad++;
+if (big.len() !== 0) bad++;
+
+assert(bad === 0, String(bad) + " wrong");
+println("builder ok");

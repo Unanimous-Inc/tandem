@@ -4618,6 +4618,7 @@ void tandem_init(void) {
     tandem_maps_init();
     tandem_errors_init();
     tandem_date_init();
+    tandem_builder_init();
     // Roots the collector cannot discover from the stack: cached Values in
     // static state. Generated module globals register themselves.
     tandem_gc_add_root_range(char_cache, 128);
@@ -4637,6 +4638,7 @@ void tandem_init(void) {
     tandem_gc_add_root(&tandem_URIError_class);
     tandem_gc_add_root(&tandem_AggregateError_class);
     tandem_gc_add_root(&tandem_Date_class);
+    tandem_gc_add_root(&tandem_Builder_class);
 }
 
 // ---- exceptions ----------------------------------------------------------

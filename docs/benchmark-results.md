@@ -52,6 +52,16 @@ older tables. The two `nbody` rows are main as it stands at `69f8ba3` (#624 is
 still in flight); the `string-parts` row is the array-of-strings program main
 carries at this commit (#627 changes the benchmark program to the builder shape).
 
+**The `string-parts` row inside this table is the old array-of-strings
+program, and the program changed.** That program measures 44.3M instructions
+against C's 3.3M (13.36x; 2.74x wall at `701145f`). The new benchmark program
+appends into the built-in `Builder` (the same shape `benchmarks/string-parts.c`
+has) and, measured on beasted with `bench-suite.sh --reps 3 --only string-parts`,
+runs 0.218 ms against C's 0.265 ms = **0.82x, at or under 1.00x**. This is a
+change of benchmark program, not the same program getting faster. The count and
+the table above stay as this pass measured them; the new number is at the
+`string-parts` note below.
+
 ### The 19 rows still over 1.00x
 
 `levenshtein-matrix` 8 x4000 (4.21x), 32 x300 (2.05x), 128 x20 (1.44x), 512
@@ -181,6 +191,32 @@ faster than the C program with its own shape. Read it as a ceiling rather than a
 twin allocates a copy of every piece where Tandem pushes a constant literal. Both numbers are true
 and they are about different programs, which is why the row is on the exceptions list: what the
 3.97x costs is a language whose strings cannot be appended to in place.
+
+### `string-parts` now passes (0.82x), and the benchmark program changed
+
+The row above (1.266 ms, 3.97x) was measured with the old Tandem program:
+200,000 strings pushed into an array and joined once. On 25 December the
+Tandem twin was rewritten to use the new built-in growable text buffer
+(`Builder`), which is **the same shape as `benchmarks/string-parts.c`**: append
+every piece into one buffer, take the string once. The old array-push program
+measured at the same compiler after the counted-push fix (`701145f`) is
+0.721 ms against 0.263 ms = **2.74x**; that number stays on record beside the
+new one so the two are not read as the same program getting faster.
+
+At `84d4630` (and its parent `b8e75dc` read 0.219 ms / 0.83x; `bench-suite.sh
+--reps 3 --only string-parts`, beasted, i7-7600U, clang-23, CPU share 1.00 on
+both sides, load 7.31 at start):
+
+| workload | size | tandem ms | C ms | tandem/C | at 1.00x |
+|---|---|---:|---:|---:|:--:|
+| string-parts | default | 0.218 | 0.265 | 0.82x | PASS |
+
+This is **not the same program getting faster**: `benchmarks/string-parts.tdm`
+changed from array push + join to `Builder.append` + `take`, because the
+language now has the text buffer the old row was missing. The old program's
+numbers remain above (1.266 ms = 3.97x at `ba3337b`; 0.721 ms = 2.74x at
+`701145f`), and `benchmarks/string-parts-push.c` still measures the old shape
+in C (7.2 ms in this run, so the new program is 0.03x of it).
 
 ## The same rows in instructions, at `141aecc`
 
