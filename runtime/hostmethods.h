@@ -547,6 +547,11 @@
     /* and arrays. 3240-3259 follows msgpack's range. */ \
     X(M_YAML_PARSE, 3240) \
     X(M_YAML_MAX, 3259) \
+    /* proto: the protocol buffers wire format, driven by a schema object. */ \
+    /* 3260-3279 follows yaml's range. */ \
+    X(M_PROTO_ENCODE, 3260) \
+    X(M_PROTO_DECODE, 3261) \
+    X(M_PROTO_MAX, 3279) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -948,6 +953,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_MSGPACK_MAX 3239
 #define M_YAML_MIN 3240
 #define M_YAML_MAX 3259
+#define M_PROTO_MIN 3260
+#define M_PROTO_MAX 3279
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160
