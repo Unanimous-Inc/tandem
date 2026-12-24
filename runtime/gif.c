@@ -151,7 +151,10 @@ static bool gif_lzw_decode(GB *b, unsigned char *out, size_t npix, int min_code_
             free(stream);
             return false;
         }
-        if (kwkwk) stack[sp++] = stack[sp - 1];
+        if (kwkwk) {
+            unsigned char last = stack[sp - 1];
+            stack[sp++] = last;
+        }
         while (sp > 0 && written < npix) out[written++] = stack[--sp];
 
         if (next < GIF_MAX_CODES) {

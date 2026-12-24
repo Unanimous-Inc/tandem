@@ -438,24 +438,24 @@
     X(M_ZLIB2_CRC32C, 2027) \
     X(M_ZLIB2_MAX, 2027) \
     /* host: image codecs and canvas, ids 1300..1379 */ \
-    X(M_IMAGE_DECODE, 1300) \
-    X(M_IMAGE_DECODE_FILE, 1301) \
-    X(M_IMAGE_FORMAT, 1302) \
-    X(M_IMAGE_INFO, 1303) \
-    X(M_IMAGE_SIZE, 1304) \
-    X(M_IMAGE_WIDTH, 1305) \
-    X(M_IMAGE_HEIGHT, 1306) \
-    X(M_IMAGE_CREATE, 1307) \
-    X(M_IMAGE_FROM_RGBA, 1308) \
-    X(M_IMAGE_TO_RGBA, 1309) \
-    X(M_IMAGE_GET_PIXEL, 1310) \
-    X(M_IMAGE_SET_PIXEL, 1311) \
-    X(M_IMAGE_FILL, 1312) \
-    X(M_IMAGE_RESIZE, 1313) \
-    X(M_IMAGE_CROP, 1314) \
-    X(M_IMAGE_ENCODE, 1315) \
-    X(M_IMAGE_SAVE, 1316) \
-    X(M_IMAGE_MAX, 1319) \
+    X(M_IMAGE_DECODE, 1380) \
+    X(M_IMAGE_DECODE_FILE, 1381) \
+    X(M_IMAGE_FORMAT, 1382) \
+    X(M_IMAGE_INFO, 1383) \
+    X(M_IMAGE_SIZE, 1384) \
+    X(M_IMAGE_WIDTH, 1385) \
+    X(M_IMAGE_HEIGHT, 1386) \
+    X(M_IMAGE_CREATE, 1387) \
+    X(M_IMAGE_FROM_RGBA, 1388) \
+    X(M_IMAGE_TO_RGBA, 1389) \
+    X(M_IMAGE_GET_PIXEL, 1390) \
+    X(M_IMAGE_SET_PIXEL, 1391) \
+    X(M_IMAGE_FILL, 1392) \
+    X(M_IMAGE_RESIZE, 1393) \
+    X(M_IMAGE_CROP, 1394) \
+    X(M_IMAGE_ENCODE, 1395) \
+    X(M_IMAGE_SAVE, 1396) \
+    X(M_IMAGE_MAX, 1399) \
     X(M_CANVAS_NEW, 1320) \
     X(M_CANVAS_WIDTH, 1321) \
     X(M_CANVAS_HEIGHT, 1322) \
@@ -1034,8 +1034,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160
 #define M_STREAM_MAX 1179
-#define M_IMAGE_MIN 1300
-#define M_IMAGE_MAX 1319
+#define M_IMAGE_MIN 1380
+#define M_IMAGE_MAX 1399
 #define M_CANVAS_MIN 1320
 #define M_CANVAS_MAX 1379
 #define M_PROCESS_MIN 1000
@@ -1063,6 +1063,10 @@ _Static_assert(M_NUM_MIN == M_NUM_TOFIXED && M_NUM_MAX == M_NUM_TOEXPONENTIAL, "
 _Static_assert(M_BOOL_MIN == M_BOOL_TOSTRING && M_BOOL_MAX == M_BOOL_TOSTRING, "m_bool must stay 76..76");
 _Static_assert(M_HOST2_MIN == M_BASE64_ENCODE && M_HOST2_MAX == M_CRYPTO_EQUAL, "m_host2 must stay 77..94");
 _Static_assert(M_TUI_MIN == M_TUI_START && M_TUI_MAX == M_TUI_RESTORE, "m_tui must stay 1300..1313");
+// m_image and m_canvas sit past m_tui and in front of the 2000 block: the two
+// ranges may not overlap m_tui, which owns 1300..1313.
+_Static_assert(M_IMAGE_MIN == M_IMAGE_DECODE && M_IMAGE_MAX == 1399, "m_image must stay 1380..1399");
+_Static_assert(M_CANVAS_MIN == M_CANVAS_NEW && M_CANVAS_MAX == 1379, "m_canvas must stay 1320..1379");
 _Static_assert(M_STR2_MIN == M_STR_BYTELENGTH && M_STR2_MAX == M_STR_GRAPHEMES, "m_str2 must stay 95..98");
 _Static_assert(M_HOST3_MIN == M_MEM_ALLOC && M_HOST3_MAX == M_MEM_LIVE, "m_host3 must stay 99..107");
 // m_net runs 108..131 with the top of the range reserved for more ids.
