@@ -1,0 +1,486 @@
+// A key-value store in one append-only file, behind the `kv` interface.
+//
+// Every `put` appends a record and every `remove` appends a tombstone; the
+// whole file is replayed on open, so a process that exits without closing its
+// store still leaves its writes behind. Each record carries a length and a
+// CRC32, and recovery stops at the first record that does not check out: a
+// torn tail left by a crash is cut back to the last whole record and the store
+// keeps working, instead of refusing to open or serving a half-written value.
+//
+// Three things worth knowing before reading the code:
+//
+//   - **The file is the source of truth.** Values are kept in a map while the
+//     store is open so a read never has to scan the log, and copied on the way
+//     in and out so a caller cannot mutate what the store holds.
+//   - **Durability is a promise the caller asks for.** Without `durable` a
+//     write is in the operating system's hands as soon as `write` returns;
+//     `sync()` (or `durable: true`) is what makes it survive a power loss.
+//   - **Compaction rewrites the log.** A long-lived store with overwrites and
+//     deletes would otherwise keep every dead record forever; `compact()`
+//     writes the live entries to a temporary file, syncs it, and renames it
+//     over the log in one step.
+
+import * as kv from "./kv.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+// A program importing the driver gets the interface's names too, so it does
+// not have to import both modules to name `KvError`.
+export * from "./kv.tdm";
+
+export interface OpenOptions {
+  // Sync every record before `put`/`remove` returns. False by default, which
+  // leaves the write in the kernel's cache until `sync()` or `close()`.
+  durable?: boolean;
+  // Rewrite the log once it grows past this many bytes. 0 turns automatic
+  // compaction off. One mebibyte by default.
+  compactEvery?: number;
+}
+
+export class FileStore implements kv.Store {
+  private filePath: string;
+  private fd: number = -1;
+  private data: any = new Map();
+  private shut: boolean = false;
+  private durable: boolean = false;
+  private compactEvery: number = 1048576;
+  private logBytes: number = 0;
+  private cutTail: number = 0;
+  private compactionCount: number = 0;
+
+  constructor(self: FileStore, path: string, options: OpenOptions = {}) {
+    self.filePath = path;
+    self.durable = options.durable === true;
+    self.compactEvery = options.compactEvery === undefined ? 1048576 : options.compactEvery;
+
+    let had = false;
+    let existing: number[] = [];
+    try {
+      had = fs.exists(path);
+      if (had) existing = fs.readFileBytes(path);
+    } catch (err) {
+      throw openRefused(path, err);
+    }
+
+    const magic = MAGIC_BYTES;
+    if (!had || existing.length === 0) {
+      self.fd = openFd(path);
+      try {
+        fs.write(self.fd, magic);
+        if (self.durable) fs.fsync(self.fd);
+      } catch (err) {
+        throw ioRefused("write the header", "", err);
+      }
+      self.logBytes = magic.length;
+      return;
+    }
+
+    if (existing.length < magic.length || !sameBytes(existing, magic)) {
+      throw corruptRefused(path, "the file is not a kv store (bad header)");
+    }
+
+    // Replay every whole record. The first bad one ends the replay: what came
+    // after it cannot be trusted to be a record at all.
+    let pos = magic.length;
+    let good = pos;
+    while (pos + 8 <= existing.length) {
+      const len = getU32(existing, pos);
+      const want = getU32(existing, pos + 4);
+      const start = pos + 8;
+      if (len > existing.length - start) break;
+      if (crc32(existing, start, start + len) !== want) break;
+      if (!self.applyRecord(existing, start, start + len)) break;
+      pos = start + len;
+      good = pos;
+    }
+    self.logBytes = good;
+    self.cutTail = existing.length - good;
+    self.fd = openFd(path);
+    if (self.cutTail > 0) {
+      try {
+        fs.ftruncate(self.fd, good);
+      } catch (err) {
+        throw ioRefused("recover the torn tail", "", err);
+      }
+    }
+  }
+
+  driver(self: FileStore): string { return "file"; }
+
+  get(self: FileStore, key: string): kv.KvValue {
+    self.refuseClosed("get");
+    kv.checkKey(key, "file", "get");
+    const v: any = self.data.get(key);
+    if (v === undefined) return null;
+    return kv.copyValue(v as kv.KvValue);
+  }
+
+  has(self: FileStore, key: string): boolean {
+    self.refuseClosed("has");
+    kv.checkKey(key, "file", "has");
+    return self.data.has(key);
+  }
+
+  put(self: FileStore, key: string, value: kv.KvValue): void {
+    self.refuseClosed("put");
+    kv.checkKey(key, "file");
+    const checked = kv.checkValue(value, key, "file");
+    const held = kv.copyValue(checked);
+    self.append(OP_PUT, key, held);
+    self.data.set(key, held);
+    self.maybeCompact();
+  }
+
+  remove(self: FileStore, key: string): boolean {
+    self.refuseClosed("remove");
+    kv.checkKey(key, "file", "remove");
+    if (!self.data.has(key)) return false;
+    self.append(OP_REMOVE, key, null);
+    self.data.delete(key);
+    self.maybeCompact();
+    return true;
+  }
+
+  keys(self: FileStore, prefix: string, limit: number): string[] {
+    self.refuseClosed("keys");
+    const all = self.sortedKeys(prefix);
+    if (limit > 0 && all.length > limit) return all.slice(0, limit);
+    return all;
+  }
+
+  entries(self: FileStore, prefix: string, limit: number): kv.Entry[] {
+    self.refuseClosed("entries");
+    const keys = self.sortedKeys(prefix);
+    const out: kv.Entry[] = [];
+    for (let i = 0; i < keys.length; i++) {
+      if (limit > 0 && i >= limit) break;
+      const v: any = self.data.get(keys[i]);
+      const entry: kv.Entry = { key: keys[i], value: kv.copyValue(v as kv.KvValue) };
+      out.push(entry);
+    }
+    return out;
+  }
+
+  scan(self: FileStore, prefix: string, body: kv.EntryFn): void {
+    self.refuseClosed("scan");
+    const keys = self.sortedKeys(prefix);
+    for (let i = 0; i < keys.length; i++) {
+      const v: any = self.data.get(keys[i]);
+      const entry: kv.Entry = { key: keys[i], value: kv.copyValue(v as kv.KvValue) };
+      body(entry);
+    }
+  }
+
+  count(self: FileStore, prefix: string): number {
+    self.refuseClosed("count");
+    let n = 0;
+    for (const key of self.data.keys()) {
+      if (kv.hasPrefix(key as string, prefix)) n += 1;
+    }
+    return n;
+  }
+
+  clear(self: FileStore): void {
+    self.refuseClosed("clear");
+    try {
+      fs.ftruncate(self.fd, 0);
+      fs.write(self.fd, MAGIC_BYTES);
+      if (self.durable) fs.fsync(self.fd);
+    } catch (err) {
+      throw ioRefused("clear the store", "", err);
+    }
+    self.data = new Map();
+    self.logBytes = MAGIC_BYTES.length;
+  }
+
+  sync(self: FileStore): void {
+    self.refuseClosed("sync");
+    try {
+      fs.fsync(self.fd);
+    } catch (err) {
+      throw ioRefused("sync the store", "", err);
+    }
+  }
+
+  close(self: FileStore): void {
+    if (self.shut) return;
+    try {
+      fs.fsync(self.fd);
+      fs.close(self.fd);
+    } catch (err) {
+      throw ioRefused("close the store", "", err);
+    }
+    self.shut = true;
+  }
+
+  isClosed(self: FileStore): boolean { return self.shut; }
+
+  // ---- doors the interface does not require ------------------------------
+
+  // The file this store is backed by.
+  path(self: FileStore): string { return self.filePath; }
+
+  // Bytes cut from a torn tail when the store was opened. Zero on a clean log.
+  recovered(self: FileStore): number { return self.cutTail; }
+
+  // Compactions this store has performed, automatic or explicit.
+  compactions(self: FileStore): number { return self.compactionCount; }
+
+  // Rewrite the file with only the live entries. A caller that deleted most
+  // of a large store can ask for the space back now.
+  compact(self: FileStore): void {
+    self.refuseClosed("compact");
+    const out: number[] = [];
+    pushAll(out, MAGIC_BYTES);
+    const keys = self.sortedKeys("");
+    for (let i = 0; i < keys.length; i++) {
+      const v: any = self.data.get(keys[i]);
+      pushAll(out, recordOf(OP_PUT, keys[i], v as kv.KvValue));
+    }
+    const temp = self.filePath + ".compact.tmp";
+    try {
+      fs.writeFile(temp, out);
+      const check = fs.open(temp, "r+");
+      fs.fsync(check);
+      fs.close(check);
+      fs.close(self.fd);
+      fs.rename(temp, self.filePath);
+      self.fd = fs.open(self.filePath, "a+");
+    } catch (err) {
+      throw ioRefused("compact the store", "", err);
+    }
+    self.logBytes = out.length;
+    self.compactionCount += 1;
+  }
+
+  // ---- internals ---------------------------------------------------------
+
+  private append(self: FileStore, op: number, key: string, value: kv.KvValue): void {
+    const rec = recordOf(op, key, value);
+    try {
+      const wrote = fs.write(self.fd, rec);
+      if (wrote !== rec.length) {
+        throw new Error("short write: " + String(wrote) + " of " + String(rec.length) +
+                        " bytes");
+      }
+      if (self.durable) fs.fsync(self.fd);
+    } catch (err) {
+      throw ioRefused("append a record", key, err);
+    }
+    self.logBytes += rec.length;
+  }
+
+  private maybeCompact(self: FileStore): void {
+    if (self.compactEvery > 0 && self.logBytes >= self.compactEvery) {
+      self.compact();
+    }
+  }
+
+  private sortedKeys(self: FileStore, prefix: string): string[] {
+    const out: string[] = [];
+    for (const key of self.data.keys()) {
+      if (kv.hasPrefix(key as string, prefix)) out.push(key as string);
+    }
+    out.sort();
+    return out;
+  }
+
+  private applyRecord(self: FileStore, b: number[], from: number, to: number): boolean {
+    if (to - from < 5) return false;
+    const op = b[from];
+    const klen = getU32(b, from + 1);
+    const keyStart = from + 5;
+    if (klen > to - keyStart) return false;
+    let key = "";
+    try {
+      key = bytes.text(b, keyStart, keyStart + klen);
+    } catch (err) {
+      return false;
+    }
+    if (key === "") return false;
+    if (op === OP_REMOVE) {
+      if (keyStart + klen !== to) return false;
+      self.data.delete(key);
+      return true;
+    }
+    if (op !== OP_PUT) return false;
+    const valueStart = keyStart + klen;
+    if (valueStart >= to) return false;
+    const tag = b[valueStart];
+    const value = decodeValue(tag, b, valueStart + 1, to);
+    if (value === undefined) return false;
+    self.data.set(key, value);
+    return true;
+  }
+
+  private refuseClosed(self: FileStore, what: string): void {
+    if (self.shut) {
+      throw new kv.KvError("the store at " + self.filePath + " is closed (" + what + ")",
+        "KV_CLOSED", "file", what);
+    }
+  }
+}
+
+// ---- the file format ----------------------------------------------------
+
+const MAGIC = "TDMKV1\n";
+const MAGIC_BYTES: number[] = bytes.fromText(MAGIC);
+const OP_PUT = 1;
+const OP_REMOVE = 2;
+const TAG_NULL = 0;
+const TAG_FALSE = 1;
+const TAG_TRUE = 2;
+const TAG_NUMBER = 3;
+const TAG_STRING = 4;
+const TAG_BYTES = 5;
+
+// A value's bytes: one tag, then the payload that tag implies. Numbers are
+// written in their shortest round-tripping decimal form, which is exact for
+// every finite double; strings and keys are UTF-8; bytes are themselves.
+fn valueBytes(value: kv.KvValue): number[] {
+  if (value === null) return [TAG_NULL];
+  const what = kind value;
+  if (what === "boolean") return [value === true ? TAG_TRUE : TAG_FALSE];
+  if (what === "number") {
+    let text = String(value);
+    if (value === 0 && 1 / value < 0) text = "-0";
+    const out: number[] = [TAG_NUMBER];
+    pushAll(out, bytes.fromText(text));
+    return out;
+  }
+  if (what === "string") {
+    const out: number[] = [TAG_STRING];
+    pushAll(out, bytes.fromText(value as string));
+    return out;
+  }
+  const out: number[] = [TAG_BYTES];
+  const arr = value as number[];
+  for (let i = 0; i < arr.length; i++) out.push(arr[i]);
+  return out;
+}
+
+// Undefined means "not a value this store wrote": the caller refuses the
+// record rather than inventing a value for a corrupt payload.
+fn decodeValue(tag: number, b: number[], from: number, to: number): kv.KvValue {
+  if (tag === TAG_NULL) return to === from ? null : undefined as any;
+  if (tag === TAG_FALSE) return to === from ? false : undefined as any;
+  if (tag === TAG_TRUE) return to === from ? true : undefined as any;
+  if (tag === TAG_NUMBER) {
+    try {
+      return Number(bytes.text(b, from, to));
+    } catch (err) {
+      return undefined as any;
+    }
+  }
+  if (tag === TAG_STRING) {
+    try {
+      return bytes.text(b, from, to);
+    } catch (err) {
+      return undefined as any;
+    }
+  }
+  if (tag === TAG_BYTES) {
+    const out: number[] = [];
+    for (let i = from; i < to; i++) out.push(b[i]);
+    return out;
+  }
+  return undefined as any;
+}
+
+// One framed record: payload length, CRC32 of the payload, then the payload
+// itself (op byte, key length, key bytes, value bytes for a put).
+fn recordOf(op: number, key: string, value: kv.KvValue): number[] {
+  const payload: number[] = [];
+  payload.push(op);
+  const kb = bytes.fromText(key);
+  putU32(payload, kb.length);
+  pushAll(payload, kb);
+  if (op === OP_PUT) pushAll(payload, valueBytes(value));
+  const out: number[] = [];
+  putU32(out, payload.length);
+  putU32(out, crc32(payload, 0, payload.length));
+  pushAll(out, payload);
+  return out;
+}
+
+fn putU32(out: number[], v: number): void {
+  const n = v < 0 ? v + 4294967296 : v;
+  out.push(Math.floor(n / 16777216) % 256);
+  out.push(Math.floor(n / 65536) % 256);
+  out.push(Math.floor(n / 256) % 256);
+  out.push(n % 256);
+}
+
+fn getU32(b: number[], at: number): number {
+  return b[at] * 16777216 + b[at + 1] * 65536 + b[at + 2] * 256 + b[at + 3];
+}
+
+fn pushAll(out: number[], more: number[]): void {
+  for (let i = 0; i < more.length; i++) out.push(more[i]);
+}
+
+fn sameBytes(a: number[], b: number[]): boolean {
+  if (a.length < b.length) return false;
+  for (let i = 0; i < b.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+// The usual reflected CRC-32 (polynomial 0xEDB88320), computed a bit at a
+// time: a store's records are small and a table would be 256 constants of
+// no interest to the reader. The check value "123456789" answers 0xCBF43926.
+fn crc32(b: number[], from: number, to: number): number {
+  let crc = 4294967295;
+  for (let i = from; i < to; i++) {
+    crc = (crc ^ b[i]) >>> 0;
+    for (let k = 0; k < 8; k++) {
+      if ((crc & 1) === 1) crc = ((crc >>> 1) ^ 3988292384) >>> 0;
+      else crc = crc >>> 1;
+    }
+  }
+  return (crc ^ 4294967295) >>> 0;
+}
+
+// ---- refusals -----------------------------------------------------------
+
+fn ioRefused(what: string, key: string, err: any): kv.KvError {
+  const why = err is Error ? err.message : String(err);
+  return new kv.KvError("kv file: cannot " + what + ": " + why, "KV_IO_ERROR", "file",
+    "io", key, true);
+}
+
+fn openRefused(path: string, err: any): kv.KvError {
+  const why = err is Error ? err.message : String(err);
+  return new kv.KvError("kv file: cannot read " + path + ": " + why, "KV_IO_ERROR", "file",
+    "open", "", true);
+}
+
+fn corruptRefused(path: string, why: string): kv.KvError {
+  return new kv.KvError("kv file: " + path + ": " + why, "KV_CORRUPT", "file", "open", "",
+    true);
+}
+
+fn openFd(path: string): number {
+  try {
+    return fs.open(path, "a+");
+  } catch (err) {
+    throw ioRefused("open " + path, "", err);
+  }
+}
+
+// A store over the file at `path`. The file is created when it does not
+// exist; an existing log is replayed before the first read.
+export fn open(path: string, options: OpenOptions = {}): FileStore {
+  return new FileStore(path, options);
+}
+
+// The same function under the name a kit of stores usually spells it.
+export fn openStore(path: string, options: OpenOptions = {}): FileStore {
+  return new FileStore(path, options);
+}
+
+// The CRC this file uses, so a test can pin the check value without
+// duplicating the loop.
+export fn crc32Of(b: number[]): number {
+  return crc32(b, 0, b.length);
+}

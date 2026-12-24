@@ -1,0 +1,235 @@
+//! timeout: 120
+//! stdout: ^kv ok$
+// The key-value interface and its file driver, against real files: every value
+// kind round-trips byte for byte, a missing key is distinguishable from a
+// stored null, values are copied both ways, the refusals carry their codes,
+// the log survives a reopen, compaction shrinks it, and a torn tail is cut
+// back to the last whole record instead of losing the store.
+//
+// Nothing here is mocked: every write below goes to a real file under /tmp.
+
+import * as kv from "../../lib/kv/kv.tdm";
+import * as store from "../../lib/kv/file.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+fn sameBytes(a: kv.KvValue, b: kv.KvValue): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b)) return false;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+// The CRC the file format uses, pinned to the standard check value.
+assert(store.crc32Of(bytes.fromText("123456789")) === 3421780262);
+
+const dir = fs.mkdtemp("/tmp/tdmkv-");
+const path = dir + "/data.kv";
+const db = store.open(path);
+
+assert(db.driver() === "file");
+assert(db.isClosed() === false);
+assert(db.path() === path);
+assert(db.count("") === 0);
+
+// ---- every value comes back as itself ------------------------------------
+
+db.put("s", "hello");
+db.put("empty", "");
+db.put("unicode", "héllo ☃ 😀");
+db.put("num", 1.5);
+db.put("int", -42);
+db.put("big", 1.25e300);
+db.put("tiny", 5e-324);
+db.put("yes", true);
+db.put("no", false);
+db.put("nothing", null);
+db.put("bytes", [0, 1, 254, 255]);
+db.put("emptyBytes", []);
+db.put("a\nb\u0000c", "a key with a newline and a NUL");
+
+assert(db.get("s") === "hello");
+assert(db.get("empty") === "");
+assert(db.get("unicode") === "héllo ☃ 😀");
+assert(db.get("num") === 1.5);
+assert(db.get("int") === -42);
+assert(db.get("big") === 1.25e300);
+assert(db.get("tiny") === 5e-324);
+assert(db.get("yes") === true);
+assert(db.get("no") === false);
+assert(db.get("nothing") === null);
+assert(db.has("nothing") === true);
+assert(sameBytes(db.get("bytes"), [0, 1, 254, 255]));
+assert(sameBytes(db.get("emptyBytes"), []));
+assert(db.get("a\nb\u0000c") === "a key with a newline and a NUL");
+
+// A missing key is distinct from a stored null, and the untyped get folds both
+// to null while `has` is the door that tells them apart.
+assert(db.get("missing") === null);
+assert(db.has("missing") === false);
+assert(db.count("") === 13);
+
+// A value is copied in, and copied out: the caller cannot write through the
+// array it handed over or the one it gets back.
+const sent = [1, 2, 3];
+db.put("copy", sent);
+sent[0] = 99;
+assert(sameBytes(db.get("copy"), [1, 2, 3]));
+const got = db.get("copy");
+if (Array.isArray(got)) got.push(4);
+assert(sameBytes(db.get("copy"), [1, 2, 3]));
+const listed = db.entries("copy", 0);
+const listedValue = listed[0].value;
+if (Array.isArray(listedValue)) listedValue[0] = 77;
+assert(sameBytes(db.get("copy"), [1, 2, 3]));
+
+// ---- refusals -------------------------------------------------------------
+
+try {
+  db.put("", "x");
+  assert(false, "empty key accepted");
+} catch (err) {
+  assert(err is kv.KvError);
+  if (err is kv.KvError) {
+    assert(err.code === "INVALID_KEY");
+    assert(err.driver === "file");
+    assert(err.op === "put");
+  }
+}
+
+fn putCode(value: any): string {
+  try {
+    db.put("k", value);
+  } catch (err) {
+    if (err is kv.KvError) return err.code + " " + err.op + " " + err.key;
+    return "not a KvError";
+  }
+  return "accepted";
+}
+
+assert(putCode(1 / 0) === "INVALID_VALUE put k");
+assert(putCode(0 / 0) === "INVALID_VALUE put k");
+assert(putCode([1, 2, 256]) === "INVALID_VALUE put k");
+assert(putCode([1.5]) === "INVALID_VALUE put k");
+
+try {
+  kv.checkKey("");
+  assert(false, "empty key accepted by checkKey");
+} catch (err) {
+  assert(err is kv.KvError);
+  if (err is kv.KvError) assert(err.message === "a key cannot be empty");
+}
+
+// ---- ordering, prefixes and the streaming door ----------------------------
+
+db.put("user:1", "Ada");
+db.put("user:2", "Bob");
+db.put("user:10", "Carol");
+db.put("us:1", "not a user");
+
+assert(db.keys("user:", 0).join(",") === "user:1,user:10,user:2");
+assert(db.keys("user:", 2).join(",") === "user:1,user:10");
+assert(db.keys("user:", 1).join(",") === "user:1");
+assert(db.count("user:") === 3);
+assert(db.count("") === 18);
+
+const es = db.entries("user:", 2);
+assert(es.length === 2);
+assert(es[0].key === "user:1" && es[0].value === "Ada");
+assert(es[1].key === "user:10" && es[1].value === "Carol");
+
+const seen: string[] = [];
+db.scan("user:", (e: kv.Entry) => {
+  seen.push(e.key + "=" + String(e.value));
+});
+assert(seen.join(";") === "user:1=Ada;user:10=Carol;user:2=Bob");
+
+// Removing a missing key is false, not an error; removing a present one is
+// true once and false the second time.
+assert(db.remove("us:1") === true);
+assert(db.remove("us:1") === false);
+assert(db.has("us:1") === false);
+
+// ---- durability across a close and reopen --------------------------------
+
+db.sync();
+db.close();
+assert(db.isClosed() === true);
+try {
+  db.get("s");
+  assert(false, "closed store answered a read");
+} catch (err) {
+  assert(err is kv.KvError);
+  if (err is kv.KvError) {
+    assert(err.code === "KV_CLOSED");
+    assert(err.op === "get");
+  }
+}
+db.close();
+
+const again = store.open(path);
+assert(again.get("s") === "hello");
+assert(again.get("num") === 1.5);
+assert(again.get("tiny") === 5e-324);
+assert(again.get("nothing") === null && again.has("nothing"));
+assert(again.get("a\nb\u0000c") === "a key with a newline and a NUL");
+assert(sameBytes(again.get("bytes"), [0, 1, 254, 255]));
+assert(again.has("us:1") === false);
+
+// ---- compaction shrinks the log and keeps every live entry ----------------
+
+for (let i = 0; i < 60; i++) again.put("bulk:" + String(i), i);
+for (let i = 0; i < 59; i++) again.remove("bulk:" + String(i));
+const before = fs.stat(path).size;
+again.compact();
+const after = fs.stat(path).size;
+assert(after < before);
+assert(again.compactions() === 1);
+assert(again.get("bulk:59") === 59);
+assert(again.has("bulk:0") === false);
+assert(again.get("user:2") === "Bob");
+again.close();
+
+// ---- a torn tail costs the torn record, not the store ---------------------
+
+const whole = fs.stat(path).size;
+fs.appendFile(path, [0, 0, 0, 40, 1, 2, 3, 4]);
+const torn = store.open(path);
+assert(torn.recovered() === 8);
+assert(torn.get("user:2") === "Bob");
+assert(torn.get("bulk:59") === 59);
+torn.put("after-torn", "survived");
+torn.close();
+assert(fs.stat(path).size < whole + 8 + 100);
+
+const back = store.open(path);
+assert(back.recovered() === 0);
+assert(back.get("after-torn") === "survived");
+assert(back.get("user:2") === "Bob");
+
+// ---- clear ---------------------------------------------------------------
+
+back.clear();
+assert(back.count("") === 0);
+assert(back.keys("", 0).length === 0);
+assert(back.has("after-torn") === false);
+back.put("only", "one");
+back.close();
+
+const last = store.open(path);
+assert(last.count("") === 1);
+assert(last.get("only") === "one");
+last.put("second", 2);
+last.close();
+
+// A store opened with durable writes still reads back and exposes the doors
+// the interface does not require.
+const durable = store.open(path, { durable: true });
+assert(durable.get("only") === "one");
+assert(durable.get("second") === 2);
+assert(durable.recovered() === 0);
+durable.close();
+
+fs.rm(dir, { recursive: true, force: true });
+println("kv ok");
