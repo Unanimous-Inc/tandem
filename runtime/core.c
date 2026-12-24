@@ -3155,6 +3155,48 @@ static const MethodName stream_methods[] = {
     {"flush", M_STREAM_FLUSH}, {"close", M_STREAM_CLOSE}, {NULL, 0},
 };
 
+static const MethodName image_methods[] = {
+    {"decode", M_IMAGE_DECODE}, {"decodeFile", M_IMAGE_DECODE_FILE},
+    {"format", M_IMAGE_FORMAT}, {"info", M_IMAGE_INFO}, {"size", M_IMAGE_SIZE},
+    {"width", M_IMAGE_WIDTH}, {"height", M_IMAGE_HEIGHT}, {"create", M_IMAGE_CREATE},
+    {"fromRGBA", M_IMAGE_FROM_RGBA}, {"toRGBA", M_IMAGE_TO_RGBA},
+    {"getPixel", M_IMAGE_GET_PIXEL}, {"setPixel", M_IMAGE_SET_PIXEL},
+    {"fill", M_IMAGE_FILL}, {"resize", M_IMAGE_RESIZE}, {"crop", M_IMAGE_CROP},
+    {"encode", M_IMAGE_ENCODE}, {"save", M_IMAGE_SAVE},
+    {NULL, 0},
+};
+
+static const MethodName canvas_methods[] = {
+    {"new", M_CANVAS_NEW}, {"width", M_CANVAS_WIDTH}, {"height", M_CANVAS_HEIGHT},
+    {"toImage", M_CANVAS_TO_IMAGE}, {"encode", M_CANVAS_ENCODE},
+    {"getPixel", M_CANVAS_GET_PIXEL}, {"setPixel", M_CANVAS_SET_PIXEL},
+    {"save", M_CANVAS_SAVE}, {"restore", M_CANVAS_RESTORE},
+    {"translate", M_CANVAS_TRANSLATE}, {"scale", M_CANVAS_SCALE},
+    {"rotate", M_CANVAS_ROTATE}, {"transform", M_CANVAS_TRANSFORM},
+    {"setTransform", M_CANVAS_SET_TRANSFORM}, {"setFill", M_CANVAS_SET_FILL},
+    {"setStroke", M_CANVAS_SET_STROKE}, {"linearGradient", M_CANVAS_LINEAR_GRADIENT},
+    {"radialGradient", M_CANVAS_RADIAL_GRADIENT},
+    {"setLineWidth", M_CANVAS_SET_LINE_WIDTH},
+    {"setLineJoin", M_CANVAS_SET_LINE_JOIN}, {"setLineCap", M_CANVAS_SET_LINE_CAP},
+    {"setMiterLimit", M_CANVAS_SET_MITER_LIMIT},
+    {"setGlobalAlpha", M_CANVAS_SET_GLOBAL_ALPHA},
+    {"beginPath", M_CANVAS_BEGIN_PATH}, {"moveTo", M_CANVAS_MOVE_TO},
+    {"lineTo", M_CANVAS_LINE_TO}, {"quadTo", M_CANVAS_QUAD_TO},
+    {"cubicTo", M_CANVAS_CUBIC_TO}, {"arc", M_CANVAS_ARC},
+    {"ellipse", M_CANVAS_ELLIPSE}, {"closePath", M_CANVAS_CLOSE_PATH},
+    {"rect", M_CANVAS_RECT}, {"roundRect", M_CANVAS_ROUND_RECT},
+    {"fill", M_CANVAS_FILL}, {"stroke", M_CANVAS_STROKE}, {"clip", M_CANVAS_CLIP},
+    {"fillRect", M_CANVAS_FILL_RECT}, {"strokeRect", M_CANVAS_STROKE_RECT},
+    {"clearRect", M_CANVAS_CLEAR_RECT}, {"drawImage", M_CANVAS_DRAW_IMAGE},
+    {"loadFont", M_CANVAS_LOAD_FONT}, {"fontInfo", M_CANVAS_FONT_INFO},
+    {"fonts", M_CANVAS_FONTS}, {"setFont", M_CANVAS_SET_FONT},
+    {"setTextAlign", M_CANVAS_SET_TEXT_ALIGN},
+    {"setTextBaseline", M_CANVAS_SET_TEXT_BASELINE},
+    {"measureText", M_CANVAS_MEASURE_TEXT}, {"fillText", M_CANVAS_FILL_TEXT},
+    {"strokeText", M_CANVAS_STROKE_TEXT},
+    {NULL, 0},
+};
+
 static const MethodName zlib_methods[] = {
     {"deflate", M_ZLIB_DEFLATE}, {"inflate", M_ZLIB_INFLATE},
     {"deflateRaw", M_ZLIB_DEFLATE_RAW}, {"inflateRaw", M_ZLIB_INFLATE_RAW},
@@ -3526,6 +3568,8 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_GZIP) return lookup(gzip_methods, name);
     if (recv == HOST_STREAM) return lookup(stream_methods, name);
+    if (recv == HOST_IMAGE) return lookup(image_methods, name);
+    if (recv == HOST_CANVAS) return lookup(canvas_methods, name);
     if (recv == HOST_ZLIB) return lookup(zlib_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
     if (recv == HOST_LOG) return lookup(log_methods, name);

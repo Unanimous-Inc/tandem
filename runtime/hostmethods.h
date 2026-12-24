@@ -437,6 +437,75 @@
     X(M_ZLIB2_CRC32, 2026) \
     X(M_ZLIB2_CRC32C, 2027) \
     X(M_ZLIB2_MAX, 2027) \
+    /* host: image codecs and canvas, ids 1300..1379 */ \
+    X(M_IMAGE_DECODE, 1380) \
+    X(M_IMAGE_DECODE_FILE, 1381) \
+    X(M_IMAGE_FORMAT, 1382) \
+    X(M_IMAGE_INFO, 1383) \
+    X(M_IMAGE_SIZE, 1384) \
+    X(M_IMAGE_WIDTH, 1385) \
+    X(M_IMAGE_HEIGHT, 1386) \
+    X(M_IMAGE_CREATE, 1387) \
+    X(M_IMAGE_FROM_RGBA, 1388) \
+    X(M_IMAGE_TO_RGBA, 1389) \
+    X(M_IMAGE_GET_PIXEL, 1390) \
+    X(M_IMAGE_SET_PIXEL, 1391) \
+    X(M_IMAGE_FILL, 1392) \
+    X(M_IMAGE_RESIZE, 1393) \
+    X(M_IMAGE_CROP, 1394) \
+    X(M_IMAGE_ENCODE, 1395) \
+    X(M_IMAGE_SAVE, 1396) \
+    X(M_IMAGE_MAX, 1399) \
+    X(M_CANVAS_NEW, 1320) \
+    X(M_CANVAS_WIDTH, 1321) \
+    X(M_CANVAS_HEIGHT, 1322) \
+    X(M_CANVAS_TO_IMAGE, 1323) \
+    X(M_CANVAS_ENCODE, 1324) \
+    X(M_CANVAS_GET_PIXEL, 1325) \
+    X(M_CANVAS_SET_PIXEL, 1326) \
+    X(M_CANVAS_SAVE, 1327) \
+    X(M_CANVAS_RESTORE, 1328) \
+    X(M_CANVAS_TRANSLATE, 1329) \
+    X(M_CANVAS_SCALE, 1330) \
+    X(M_CANVAS_ROTATE, 1331) \
+    X(M_CANVAS_TRANSFORM, 1332) \
+    X(M_CANVAS_SET_TRANSFORM, 1333) \
+    X(M_CANVAS_SET_FILL, 1334) \
+    X(M_CANVAS_SET_STROKE, 1335) \
+    X(M_CANVAS_LINEAR_GRADIENT, 1336) \
+    X(M_CANVAS_RADIAL_GRADIENT, 1337) \
+    X(M_CANVAS_SET_LINE_WIDTH, 1338) \
+    X(M_CANVAS_SET_LINE_JOIN, 1339) \
+    X(M_CANVAS_SET_LINE_CAP, 1340) \
+    X(M_CANVAS_SET_MITER_LIMIT, 1341) \
+    X(M_CANVAS_SET_GLOBAL_ALPHA, 1342) \
+    X(M_CANVAS_BEGIN_PATH, 1343) \
+    X(M_CANVAS_MOVE_TO, 1344) \
+    X(M_CANVAS_LINE_TO, 1345) \
+    X(M_CANVAS_QUAD_TO, 1346) \
+    X(M_CANVAS_CUBIC_TO, 1347) \
+    X(M_CANVAS_ARC, 1348) \
+    X(M_CANVAS_ELLIPSE, 1349) \
+    X(M_CANVAS_CLOSE_PATH, 1350) \
+    X(M_CANVAS_RECT, 1351) \
+    X(M_CANVAS_ROUND_RECT, 1352) \
+    X(M_CANVAS_FILL, 1353) \
+    X(M_CANVAS_STROKE, 1354) \
+    X(M_CANVAS_CLIP, 1355) \
+    X(M_CANVAS_FILL_RECT, 1356) \
+    X(M_CANVAS_STROKE_RECT, 1357) \
+    X(M_CANVAS_CLEAR_RECT, 1358) \
+    X(M_CANVAS_DRAW_IMAGE, 1359) \
+    X(M_CANVAS_LOAD_FONT, 1360) \
+    X(M_CANVAS_FONT_INFO, 1361) \
+    X(M_CANVAS_FONTS, 1362) \
+    X(M_CANVAS_SET_FONT, 1363) \
+    X(M_CANVAS_SET_TEXT_ALIGN, 1364) \
+    X(M_CANVAS_SET_TEXT_BASELINE, 1365) \
+    X(M_CANVAS_MEASURE_TEXT, 1366) \
+    X(M_CANVAS_FILL_TEXT, 1367) \
+    X(M_CANVAS_STROKE_TEXT, 1368) \
+    X(M_CANVAS_MAX, 1379) \
     /* host: fs temp 2030..2031 (the reference's anonymous-file pair, which */ \
     /* answers a path and a descriptor together). */ \
     X(M_FS_TEMP_MIN, 2030) \
@@ -965,6 +1034,10 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160
 #define M_STREAM_MAX 1179
+#define M_IMAGE_MIN 1380
+#define M_IMAGE_MAX 1399
+#define M_CANVAS_MIN 1320
+#define M_CANVAS_MAX 1379
 #define M_PROCESS_MIN 1000
 #define M_PROCESS_MAX 1029
 #define M_DNS_MIN 1030
@@ -990,6 +1063,10 @@ _Static_assert(M_NUM_MIN == M_NUM_TOFIXED && M_NUM_MAX == M_NUM_TOEXPONENTIAL, "
 _Static_assert(M_BOOL_MIN == M_BOOL_TOSTRING && M_BOOL_MAX == M_BOOL_TOSTRING, "m_bool must stay 76..76");
 _Static_assert(M_HOST2_MIN == M_BASE64_ENCODE && M_HOST2_MAX == M_CRYPTO_EQUAL, "m_host2 must stay 77..94");
 _Static_assert(M_TUI_MIN == M_TUI_START && M_TUI_MAX == M_TUI_RESTORE, "m_tui must stay 1300..1313");
+// m_image and m_canvas sit past m_tui and in front of the 2000 block: the two
+// ranges may not overlap m_tui, which owns 1300..1313.
+_Static_assert(M_IMAGE_MIN == M_IMAGE_DECODE && M_IMAGE_MAX == 1399, "m_image must stay 1380..1399");
+_Static_assert(M_CANVAS_MIN == M_CANVAS_NEW && M_CANVAS_MAX == 1379, "m_canvas must stay 1320..1379");
 _Static_assert(M_STR2_MIN == M_STR_BYTELENGTH && M_STR2_MAX == M_STR_GRAPHEMES, "m_str2 must stay 95..98");
 _Static_assert(M_HOST3_MIN == M_MEM_ALLOC && M_HOST3_MAX == M_MEM_LIVE, "m_host3 must stay 99..107");
 // m_net runs 108..131 with the top of the range reserved for more ids.
