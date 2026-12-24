@@ -6,6 +6,7 @@ are slower or noisier.
 
 | suite | runner | what it proves |
 | --- | --- | --- |
+| 2311-2311 | `tests/cases`, a counted loop whose body pushes into more than one array: every receiver is reserved once and the fast arm stores without a capacity test, including an existing buffer, `<=`, a fractional bound, no iterations, three receivers, the same receiver twice and the all-strings join (claimed for case 2311, case 2311 used) |
 | cases | `tests/run.sh` | programs do what they say |
 | tooling | `tests/tooling.sh` | `tandem fmt`, `lint`, `check`, `repl`, `pkg` |
 | guard | `tests/guard-tests.sh` | the stack-overflow guard's C paths |

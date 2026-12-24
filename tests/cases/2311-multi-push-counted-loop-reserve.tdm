@@ -1,0 +1,111 @@
+// A counted loop whose body pushes into more than one array: every receiver is
+// reserved before the loop and the fast arm stores into all of them without a
+// capacity test. The values, lengths and joins must match the push loop it
+// replaces, including an existing buffer, `<=`, fractional bounds, no
+// iterations, three receivers, and the same array pushed twice per iteration.
+
+fn twoFresh(n: number): number {
+  let a: number[] = [];
+  let b: number[] = [];
+  for (let i = 0; i < n; i++) {
+    a.push(i);
+    b.push(i * 2);
+  }
+  let last = 0;
+  if (n > 0) {
+    last = a[n - 1] + b[n - 1];
+  }
+  return a.length + b.length * 100 + last;
+}
+
+assert(twoFresh(4) === 4 + 400 + 3 + 6, "two fresh numeric arrays fill together");
+assert(twoFresh(0) === 0, "no iterations leaves both arrays empty");
+
+fn inclusiveExisting(a: number[], b: number[], n: number): number {
+  for (let i = 0; i <= n; i++) {
+    a.push(i);
+    b.push(-i);
+  }
+  return a.length + b.length;
+}
+
+const baseA: number[] = [9];
+const baseB: number[] = [8, 7];
+assert(inclusiveExisting(baseA, baseB, 3) === 11, "an existing buffer keeps its length");
+assert(baseA.join(",") === "9,0,1,2,3", "the first receiver has its old and new values");
+assert(baseB.join(",") === "8,7,0,-1,-2,-3", "the second receiver has its old and new values");
+
+fn fractionalBound(): string {
+  const a: number[] = [];
+  const b: string[] = [];
+  for (let i = 0; i <= 2.5; i++) {
+    a.push(i);
+    b.push(i === 2 ? "end" : "mid");
+  }
+  return a.join(",") + "|" + b.join(",");
+}
+
+assert(fractionalBound() === "0,1,2|mid,mid,end", "a fractional inclusive bound stops at two");
+
+fn threeReceivers(n: number): number {
+  const a: number[] = [];
+  const b: number[] = [];
+  const c: number[] = [];
+  for (let i = 0; i < n; i++) {
+    a.push(i + 1);
+    b.push(i - 1);
+    c.push(i * i);
+  }
+  return a[3] * 100 + b[3] * 10 + c[3];
+}
+
+assert(threeReceivers(6) === 4 * 100 + 2 * 10 + 9, "three receivers are all reserved");
+
+fn sameArrayTwice(n: number): string {
+  const xs: number[] = [];
+  for (let i = 0; i < n; i++) {
+    xs.push(i);
+    xs.push(i + 10);
+  }
+  return xs.join(",");
+}
+
+assert(sameArrayTwice(3) === "0,10,1,11,2,12", "the same receiver twice keeps both pushes");
+
+fn stringsJoin(tag: string): string {
+  const a: string[] = [];
+  const b: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    a.push(tag + i);
+    b.push("x");
+  }
+  return a.join(",") + "|" + b.join("");
+}
+
+assert(stringsJoin("k") === "k0,k1,k2|xxx", "string receivers keep the all-strings join");
+
+fn computedFromArray(xs: number[]): number {
+  const out: number[] = [];
+  const lens: number[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    out.push(xs[i] * 3);
+    lens.push(xs.length);
+  }
+  return out.reduce((s, v) => s + v, 0) + lens[0];
+}
+
+assert(computedFromArray([1, 2, 3]) === 21, "computed values are reserved and stored in order");
+
+fn negativeNoRun(): number {
+  const a: number[] = [];
+  const b: number[] = [];
+  for (let i = 0; i <= -1; i++) {
+    a.push(i);
+    b.push(i);
+  }
+  return a.length + b.length;
+}
+
+assert(negativeNoRun() === 0, "a bound below the start runs no iterations");
+
+println("ok");
