@@ -572,7 +572,6 @@ static Value canvas_encode_fn(Value hv, Value fmtv, Value qualityv) {
     Image *im = canvas_to_image(c);
     if (!im) return img_fail("canvas.encode", "out of memory");
     Value h = new_image_handle(im);
-    if (!is_str(h)) return h;
     return image_encode(h, fmtv, qualityv, V_UNDEF, V_UNDEF);
 }
 
