@@ -209,7 +209,8 @@ jobs:
   differential:
     name: differential
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 15, because a congested runner cancelled this job at 10m03s in December 2026.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache compiler objects
