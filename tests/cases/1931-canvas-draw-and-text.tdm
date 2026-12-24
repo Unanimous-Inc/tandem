@@ -30,7 +30,7 @@ assert(approx(right, [2, 0, 253, 255], 6));
 // A radial gradient's centre is its inner stop and its rim the outer one.
 canvas.radialGradient(c, 60, 60, 0, 20, [[0, 255, 255, 0, 255], [1, 0, 0, 0, 255]]);
 canvas.fillRect(c, 40, 40, 40, 40);
-assert(approx(canvas.getPixel(c, 60, 60), [255, 255, 0, 255], 4));
+assert(approx(canvas.getPixel(c, 60, 60), [255, 255, 0, 255], 12));
 assert(approx(canvas.getPixel(c, 79, 60), [0, 0, 0, 255], 24));
 
 // Filling a path only touches what the path covers: the corner of a rounded

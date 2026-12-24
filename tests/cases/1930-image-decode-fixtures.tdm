@@ -56,15 +56,20 @@ for (const name of ["jpeg-444.jpg", "jpeg-422.jpg", "jpeg-420.jpg", "jpeg-gray.j
 const turned = image.decodeFile(dir + "/jpeg-orient6.jpg");
 assert(image.width(turned) === 48 && image.height(turned) === 64);
 
-// GIF: plain, a local palette with transparency, and interlacing. All three are
-// 8x8, and the interlaced one differs from its non-interlaced twin only in the
-// order the rows arrive.
-for (const name of ["gif-plain.gif", "gif-palette.gif", "gif-interlaced.gif"]) {
-  const bytes = fs.readFileSync(dir + "/" + name);
+// GIF: plain, a local palette with transparency, and interlacing. The
+// interlaced file is 40x30 and the other two are 64x48; the interlaced one
+// differs from its non-interlaced twin only in the order the rows arrive.
+const gifs = [
+  ["gif-plain.gif", 64, 48],
+  ["gif-palette.gif", 64, 48],
+  ["gif-interlaced.gif", 40, 30],
+];
+for (const row of gifs) {
+  const bytes = fs.readFileSync(dir + "/" + row[0]);
   assert(image.format(bytes) === "gif");
   const g = image.decode(bytes);
-  assert(image.width(g) === 8 && image.height(g) === 8);
-  assert(image.toRGBA(g).byteLength() === 8 * 8 * 4);
+  assert(image.width(g) === row[1] && image.height(g) === row[2]);
+  assert(image.toRGBA(g).byteLength() === row[1] * row[2] * 4);
 }
 
 // A format this tree does not decode is named, not guessed at.
