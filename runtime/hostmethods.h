@@ -524,6 +524,11 @@
     X(M_XZ_COMPRESS, 3140) \
     X(M_XZ_DECOMPRESS, 3141) \
     X(M_XZ_MAX, 3159) \
+    /* csv: records of fields, read into rows and written back out. */ \
+    /* 3160-3179 follows xz's range. */ \
+    X(M_CSV_PARSE, 3160) \
+    X(M_CSV_STRINGIFY, 3161) \
+    X(M_CSV_MAX, 3179) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -915,6 +920,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_ZSTD_MAX 3139
 #define M_XZ_MIN 3140
 #define M_XZ_MAX 3159
+#define M_CSV_MIN 3160
+#define M_CSV_MAX 3179
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

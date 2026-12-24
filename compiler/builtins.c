@@ -643,6 +643,13 @@ static const MethodInfo XZ_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// csv: records of fields, read into rows and written back out.
+static const MethodInfo CSV_METHODS[] = {
+    {"parse", M_CSV_PARSE, FAM_HOST, ret_unknown, false},
+    {"stringify", M_CSV_STRINGIFY, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1284,6 +1291,7 @@ static const HostInfo HOSTS[] = {
     {"snappy", HOST_SNAPPY, SNAPPY_METHODS, NULL, false},
     {"zstd", HOST_ZSTD, ZSTD_METHODS, NULL, false},
     {"xz", HOST_XZ, XZ_METHODS, NULL, false},
+    {"csv", HOST_CSV, CSV_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1320,6 +1328,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     SNAPPY_METHODS,
     ZSTD_METHODS,
     XZ_METHODS,
+    CSV_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,

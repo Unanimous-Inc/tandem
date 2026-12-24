@@ -1294,6 +1294,8 @@ lz4.compress(text);            // an LZ4 frame; lz4.decompress reverses it
 snappy.compress(text);         // a snappy block; snappy.decompress reverses it
 zstd.compress(text, 6);        // a zstd frame at level 6; zstd.decompress reverses it
 xz.compress(text, 6);          // an .xz stream at level 6; xz.decompress reverses it
+csv.parse(text, true);         // records as arrays, or objects keyed by the first row
+csv.stringify(rows, true);     // text; objects write their keys as the header row
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1395,6 +1397,16 @@ liblzma: the .xz stream `xz -d` reads and the `xz` command writes. `level` is
 until the stream decoder reports the footer, so a stream of any size decodes.
 The build links liblzma when the machine has it, with the same stub when it
 does not.
+
+#### `csv`
+
+`csv.parse(text, header?)` reads RFC 4180: records separated by a newline
+(CRLF or LF), fields by commas, a quoted field may hold a comma, a newline and
+a doubled quote, and a trailing newline is not a record. With `header` true
+(or an array of names) each record is an object keyed by the first record.
+`csv.stringify(rows, header?)` writes arrays of fields, or objects (whose keys
+make the header row unless the second argument is false), quoting only the
+fields that need it.
 
 #### `stream`
 
