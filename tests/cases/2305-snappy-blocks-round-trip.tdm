@@ -1,0 +1,40 @@
+// snappy: the raw block format.
+//
+// The fixture was written by libsnappy through its C API: a 912-byte
+// repetitive text that compresses to 115 bytes. The block starts with the
+// uncompressed length as a varint, then literals and copies, so a reader that
+// misreads any tag reaches the wrong length or the wrong offset and the text
+// does not match.
+
+const dir = "tests/cases/lib/snappy/";
+const line = "snappy fixture: the same line over and over, which snappy should make short\n";
+const big = line.repeat(12);
+
+// ---- decoding what libsnappy wrote ----
+{
+  const got = snappy.decompress(fs.readFileSync(dir + "greedy.snappy"));
+  assert(got === big, "the libsnappy block decoded differently");
+  assert(got.length === 912, "length: " + got.length);
+}
+
+// ---- compressing, and reading our own block back ----
+{
+  const blk = snappy.compress(big);
+  assert(blk.length < 200, "block length: " + blk.length);
+  assert(snappy.decompress(blk) === big, "the round trip differs");
+  assert(snappy.decompress(snappy.compress("")) === "", "an empty block did not come back");
+  const short = "abcdefghijklmnopqrstuvwxyz";
+  assert(snappy.decompress(snappy.compress(short)) === short, "a short literal differs");
+  // A run long enough to need the extended literal length.
+  const longRun = "x".repeat(5000);
+  assert(snappy.decompress(snappy.compress(longRun)) === longRun, "a long run differs");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  snappy.decompress("garbage that is not a block");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("malformed") || caught.includes("varint"), caught);

@@ -622,6 +622,13 @@ static const MethodInfo LZ4_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// snappy: the raw block format.
+static const MethodInfo SNAPPY_METHODS[] = {
+    {"compress", M_SNAPPY_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_SNAPPY_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1260,6 +1267,7 @@ static const HostInfo HOSTS[] = {
     {"tar", HOST_TAR, TAR_METHODS, NULL, false},
     {"zip", HOST_ZIP, ZIP_METHODS, NULL, false},
     {"lz4", HOST_LZ4, LZ4_METHODS, NULL, false},
+    {"snappy", HOST_SNAPPY, SNAPPY_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1293,6 +1301,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     TAR_METHODS,
     ZIP_METHODS,
     LZ4_METHODS,
+    SNAPPY_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,
