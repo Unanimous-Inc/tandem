@@ -1,0 +1,45 @@
+//! env: TANDEM_GC_STRESS=65536
+//! stdout: ^append slack ok$
+//
+// A string grown in place must never write past its block. The append copy
+// moved eight bytes at a time once the piece was eight bytes or shorter, and
+// trusted the block's rounded payload to have eight bytes of padding after the
+// buffer. A capacity whose block ends fewer than eight bytes past `cap` broke
+// that trust: the store ran into the next block's header, changed its `size`,
+// and the collector could then free a live object -- on CI this was an
+// intermittent SIGSEGV in an unrelated case. The collector is run here at a
+// small threshold so the corrupt header is visited while the program is
+// checking the objects it wrote next to the strings.
+//
+// The piece is read from an array so the compiler cannot take the inline
+// literal path: this is the runtime's tandem_str_append, the one that chose
+// between an eight-byte store and an exact copy.
+class Cell {
+  a: number[];
+  s: string;
+  constructor(i: number) {
+    this.a = [i, i + 1, i + 2];
+    this.s = "v" + i;
+  }
+}
+
+let s = "";
+const pieces = ["a", "bb", "ccc", "dddd", "eeeee", "ffffff"];
+const cells: Cell[] = [];
+for (let i = 0; i < 2000; i++) {
+  s = s + pieces[i % 6];
+  const c = new Cell(i);
+  cells.push(c);
+  if (i % 7 === 0) {
+    assert(c.a.length === 3, `cell a len ${i}`);
+    assert(c.a[2] === i + 2, `cell a val ${i}`);
+  }
+}
+
+memory.collect();
+for (let i = 0; i < cells.length; i++) {
+  assert(cells[i].a.length === 3, `len ${i}`);
+  assert(cells[i].a[2] === i + 2, `val ${i}`);
+}
+
+println("append slack ok");
