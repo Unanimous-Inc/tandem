@@ -1,0 +1,90 @@
+//! exit: 0
+// Refresh rotates the refresh token and keeps the new one; a provider that
+// sends no new refresh token leaves the old one in place; revocation ends the
+// token's power and introspection says so.
+import * as web from "../../std/net/http.tdm";
+import * as oauth from "../../std/net/oauth.tdm";
+
+const state: any = { access: "at-1", refresh: "rt-1", valid: true, rotates: true };
+
+const server = web.create((req) => {
+  if (req.path === "/token") {
+    const form = req.form();
+    if (form.get("grant_type") === "refresh_token") {
+      if (form.get("refresh_token") !== state.refresh) {
+        return web.Response.json({ error: "invalid_grant" }, 400);
+      }
+      state.access = "at-" + crypto.randomHex(4);
+      if (state.rotates) state.refresh = "rt-" + crypto.randomHex(4);
+      return web.Response.json({
+        access_token: state.access, refresh_token: state.rotates ? state.refresh : undefined,
+        token_type: "Bearer", expires_in: 60,
+      });
+    }
+    return web.Response.json({ error: "unsupported_grant_type" }, 400);
+  }
+  if (req.path === "/revoke") {
+    state.valid = false;
+    return web.Response.status(200, "");
+  }
+  if (req.path === "/introspect") {
+    return web.Response.json({ active: state.valid });
+  }
+  if (req.path === "/user") {
+    if (!state.valid || req.header("authorization") !== "Bearer " + state.access) {
+      return web.Response.json({ message: "no" }, 401);
+    }
+    return web.Response.json({ login: "octo" });
+  }
+  return web.Response.status(404, "no");
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const provider = new oauth.Provider();
+provider.name = "test";
+provider.tokenEndpoint = base + "/token";
+provider.revocationEndpoint = base + "/revoke";
+provider.introspectionEndpoint = base + "/introspect";
+provider.clientId = "client-abc";
+provider.clientSecret = "secret";
+provider.redirectUri = base + "/callback";
+
+const first = new oauth.TokenSet();
+first.accessToken = "at-1";
+first.refreshToken = "rt-1";
+first.expiresAt = Date.now() - 1000;
+
+// The client refreshes an expired token before calling; the API then answers.
+const client = new oauth.Client(provider, first);
+const me = await client.api("GET", base + "/user");
+assert(me.status === 200);
+assert(client.tokens.refreshToken !== "rt-1");
+assert(client.tokens.accessToken !== "at-1");
+assert(oauth.introspect(provider, client.tokens.accessToken).active === true);
+
+// A provider that does not rotate leaves the old refresh token valid, and it
+// is kept rather than dropped.
+state.rotates = false;
+const kept = oauth.refresh(provider, client.tokens);
+assert(kept.refreshToken === client.tokens.refreshToken);
+assert(kept.accessToken !== client.tokens.accessToken);
+
+// Revocation ends access.
+oauth.revoke(provider, kept.accessToken);
+const dead = await client.api("GET", base + "/user");
+assert(dead.status === 401);
+assert(oauth.introspect(provider, kept.accessToken).active === false);
+
+// Refreshing without a refresh token is refused before a request is made.
+let noRefresh = false;
+try {
+  const stripped = new oauth.TokenSet();
+  stripped.accessToken = "at-x";
+  oauth.refresh(provider, stripped);
+} catch (e) {
+  noRefresh = e is oauth.OAuthError && (e as oauth.OAuthError).code === "no_refresh_token";
+}
+assert(noRefresh);
+
+server.stop();
