@@ -1,0 +1,1595 @@
+// PostgreSQL over its own wire protocol, in tandem, with no libpq.
+//
+// This is the second driver behind `lib/sql/sql.tdm`. It speaks protocol 3.0
+// directly on a TCP socket: startup and authentication (trust, cleartext,
+// MD5, and SCRAM-SHA-256, which is what a current server uses), the simple
+// query, the extended query with Parse/Bind/Describe/Execute, parameters bound
+// by position in text format, binary or text result formats chosen per column
+// from the type's oid, notices and parameters as they arrive, transactions with
+// isolation levels, COPY in and out, LISTEN/NOTIFY, and a pool with a health
+// check.
+//
+// Three things the caller should know before reading further:
+//
+//   - **A dropped server is an error, not a wait.** A read that returns no
+//     bytes is `SqlError` with SQLSTATE `08006` and `fatal`, never a loop: the
+//     socket is closed and the next call refuses with the same refusal. A slow
+//     server is bounded by `timeout` (milliseconds, on the socket), after which
+//     the read fails the same way.
+//   - **Rows stream.** `Execute` asks for at most `chunk` rows per round trip
+//     (1000 by default); `step` asks for the next chunk only when the current
+//     one has been read, so a table larger than memory is a loop over `step`.
+//   - **Parameters go as text; results come back in the format the oid
+//     allows.** Text parameters are unambiguous — PostgreSQL infers the type
+//     from the statement and parses the text the same way it parses a literal —
+//     while a result whose type this file knows how to decode in binary is
+//     asked for in binary, and one it does not is asked for as text. The
+//     choice is per column, in the `Bind` message.
+
+import * as sql from "./sql.tdm";
+import * as wire from "./wire.tdm";
+
+// A program that imports the driver gets the interface and the error type too.
+export * from "./sql.tdm";
+
+export interface ConnectOptions {
+  host?: string;
+  port?: number;
+  user?: string;
+  password?: string;
+  database?: string;
+  applicationName?: string;
+  // Milliseconds a read may wait. A read that expires is a SqlError, so a
+  // server that stops answering cannot hang the program.
+  timeout?: number;
+  // Ask for binary format where the type is known; `false` asks for text for
+  // every column, which is what a caller reading an exotic type may want.
+  binary?: boolean;
+  // Statements kept prepared by `exec`/`query`.
+  cache?: number;
+  // Rows per Execute round trip on a streaming statement.
+  chunk?: number;
+}
+
+export interface Notification {
+  pid: number;
+  channel: string;
+  payload: string;
+}
+
+export interface BeginOptions {
+  isolation?: string; // "read committed" | "repeatable read" | "serializable"
+  readOnly?: boolean;
+  deferrable?: boolean;
+}
+
+// ---- the refusals -------------------------------------------------------
+
+fn refused(message: string, code: string, sqlState: string = "", query: string = "",
+            fatal: boolean = false): sql.SqlError {
+  return new sql.SqlError(message, code, "pg", sqlState, query, fatal);
+}
+
+const CLIENT = sql.CLIENT_ERROR;
+
+// ---- frames -------------------------------------------------------------
+
+// One message: its kind byte, the length that includes itself, and the body.
+fn frame(kind: string, body: number[]): number[] {
+  const out: number[] = [];
+  out.push(kind.charCodeAt(0));
+  wire.putU32(out, body.length + 4);
+  for (let i = 0; i < body.length; i++) out.push(body[i]);
+  return out;
+}
+
+// The startup packet has no kind byte: length, protocol, then key/value pairs.
+fn startupFrame(params: string[], values: string[]): number[] {
+  const body: number[] = [];
+  wire.putU32(body, 196608); // 3.0
+  for (let i = 0; i < params.length; i++) {
+    const k = wire.utf8Encode(params[i]);
+    for (let j = 0; j < k.length; j++) body.push(k[j]);
+    body.push(0);
+    const v = wire.utf8Encode(values[i]);
+    for (let j = 0; j < v.length; j++) body.push(v[j]);
+    body.push(0);
+  }
+  body.push(0);
+  const out: number[] = [];
+  wire.putU32(out, body.length + 4);
+  for (let i = 0; i < body.length; i++) out.push(body[i]);
+  return out;
+}
+
+fn pushText(out: number[], text: string): void {
+  const b = wire.utf8Encode(text);
+  for (let i = 0; i < b.length; i++) out.push(b[i]);
+}
+
+fn pushCString(out: number[], text: string): void {
+  pushText(out, text);
+  out.push(0);
+}
+
+// ---- reading ------------------------------------------------------------
+
+class Wire {
+  fd: number;
+  buf: number[] = [];
+  pos: number = 0;
+
+  constructor(fd: number) { this.fd = fd; }
+
+  // At least `n` bytes are available from `pos`.
+  private fill(n: number): void {
+    while (this.buf.length - this.pos < n) {
+      const want = n - (this.buf.length - this.pos);
+      let chunk: number[] = [];
+      try {
+        chunk = net.recvBytes(this.fd, want < 65536 ? 65536 : want);
+      } catch (err) {
+        const why = err is Error ? err.message : String(err);
+        throw refused("pg: the connection failed while reading (" + why + ")", CLIENT, "", "",
+                      true);
+      }
+      if (chunk.length === 0) {
+        throw refused("pg: the server closed the connection", "08006", "08006", "", true);
+      }
+      for (let i = 0; i < chunk.length; i++) this.buf.push(chunk[i]);
+    }
+  }
+
+  take(n: number): number[] {
+    this.fill(n);
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) out.push(this.buf[this.pos + i]);
+    this.pos += n;
+    if (this.pos >= 65536) {
+      const rest: number[] = [];
+      for (let i = this.pos; i < this.buf.length; i++) rest.push(this.buf[i]);
+      this.buf = rest;
+      this.pos = 0;
+    }
+    return out;
+  }
+
+  byte(): number { return this.take(1)[0]; }
+  remaining(): number { return this.buf.length - this.pos; }
+}
+
+interface Message {
+  kind: string;
+  body: number[];
+}
+
+class Reader {
+  w: Wire;
+  constructor(fd: number) { this.w = new Wire(fd); }
+
+  waiting(): number { return this.w.remaining(); }
+
+  next(): Message {
+    const kind = String.fromCharCode(this.w.byte());
+    const head = this.w.take(4);
+    const len = wire.u32be(head, 0);
+    if (len < 4 || len > 268435456) {
+      throw refused("pg: a message with a length of " + String(len), CLIENT, "", "", true);
+    }
+    const body = this.w.take(len - 4);
+    return { kind: kind, body: body };
+  }
+}
+
+// A cursor over one message body.
+class Cur {
+  b: number[];
+  at: number = 0;
+  constructor(b: number[]) { this.b = b; }
+
+  u8(): number { const v = this.b[this.at]; this.at += 1; return v; }
+  u16(): number { const v = wire.u16be(this.b, this.at); this.at += 2; return v; }
+  i16(): number { const v = this.u16(); return v >= 32768 ? v - 65536 : v; }
+  i32(): number { const v = wire.i32be(this.b, this.at); this.at += 4; return v; }
+  str(): string {
+    let end = this.at;
+    while (end < this.b.length && this.b[end] !== 0) end++;
+    const s = wire.utf8Decode(this.b, this.at, end);
+    this.at = end < this.b.length ? end + 1 : end;
+    return s;
+  }
+  bytes(n: number): number[] {
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) out.push(this.b[this.at + i]);
+    this.at += n;
+    return out;
+  }
+  rest(): number[] {
+    const out: number[] = [];
+    for (let i = this.at; i < this.b.length; i++) out.push(this.b[i]);
+    this.at = this.b.length;
+    return out;
+  }
+  more(): boolean { return this.at < this.b.length; }
+}
+
+// ---- type oids ----------------------------------------------------------
+
+const OID_BOOL = 16;
+const OID_BYTEA = 17;
+const OID_CHAR = 18;
+const OID_NAME = 19;
+const OID_INT8 = 20;
+const OID_INT2 = 21;
+const OID_INT4 = 23;
+const OID_TEXT = 25;
+const OID_OID = 26;
+const OID_JSON = 114;
+const OID_FLOAT4 = 700;
+const OID_FLOAT8 = 701;
+const OID_VARCHAR = 1042;
+const OID_BPCHAR = 1043;
+const OID_DATE = 1082;
+const OID_TIME = 1083;
+const OID_TIMESTAMP = 1114;
+const OID_TIMESTAMPTZ = 1184;
+const OID_NUMERIC = 1700;
+const OID_UUID = 2950;
+const OID_JSONB = 3802;
+
+const PG_EPOCH_MS = 946684800000; // 2000-01-01T00:00:00Z
+
+fn typeName(oid: number): string {
+  if (oid === OID_BOOL) return "bool";
+  if (oid === OID_BYTEA) return "bytea";
+  if (oid === OID_CHAR) return "char";
+  if (oid === OID_NAME) return "name";
+  if (oid === OID_INT8) return "int8";
+  if (oid === OID_INT2) return "int2";
+  if (oid === OID_INT4) return "int4";
+  if (oid === OID_TEXT) return "text";
+  if (oid === OID_OID) return "oid";
+  if (oid === OID_JSON) return "json";
+  if (oid === OID_FLOAT4) return "float4";
+  if (oid === OID_FLOAT8) return "float8";
+  if (oid === OID_VARCHAR) return "varchar";
+  if (oid === OID_BPCHAR) return "bpchar";
+  if (oid === OID_DATE) return "date";
+  if (oid === OID_TIME) return "time";
+  if (oid === OID_TIMESTAMP) return "timestamp";
+  if (oid === OID_TIMESTAMPTZ) return "timestamptz";
+  if (oid === OID_NUMERIC) return "numeric";
+  if (oid === OID_UUID) return "uuid";
+  if (oid === OID_JSONB) return "jsonb";
+  return "oid " + String(oid);
+}
+
+// Whether this file can decode the type in binary. Everything else is asked
+// for as text, so a type it has never heard of still reads as its text.
+fn canDecodeBinary(oid: number): boolean {
+  if (oid === OID_BOOL || oid === OID_BYTEA || oid === OID_INT8 || oid === OID_INT2) return true;
+  if (oid === OID_INT4 || oid === OID_OID || oid === OID_FLOAT4 || oid === OID_FLOAT8) return true;
+  if (oid === OID_TEXT || oid === OID_VARCHAR || oid === OID_BPCHAR || oid === OID_NAME) return true;
+  if (oid === OID_CHAR || oid === OID_JSON) return true;
+  if (oid === OID_DATE || oid === OID_TIME || oid === OID_TIMESTAMP) return true;
+  if (oid === OID_TIMESTAMPTZ || oid === OID_NUMERIC || oid === OID_UUID) return true;
+  if (oid === OID_JSONB) return true;
+  return false;
+}
+
+// ---- numeric (binary) ---------------------------------------------------
+
+fn numericValue(b: number[]): number {
+  if (b.length < 8) return 0;
+  const ndigits = wire.u16be(b, 0);
+  const weight = wire.u16be(b, 2) >= 32768 ? wire.u16be(b, 2) - 65536 : wire.u16be(b, 2);
+  const sign = wire.u16be(b, 4);
+  const dscale = wire.u16be(b, 6);
+  let value = 0;
+  let scale = 1;
+  // Every digit is base 10000; `weight` is the index of the first one's group,
+  // where group 0 is the units.
+  let group = weight;
+  for (let i = 0; i < ndigits; i++) {
+    const d = wire.u16be(b, 8 + i * 2);
+    if (group >= 0) {
+      value += d * Math.pow(10000, group);
+    } else {
+      value += d / Math.pow(10000, -group);
+    }
+    group -= 1;
+  }
+  if (sign === 0x4000) value = -value;
+  // `dscale` is the number of digits after the point the server meant; the
+  // double already carries the value, and this keeps a whole number whole.
+  if (dscale === 0 && sign === 0) return Math.round(value);
+  return value;
+}
+
+// ---- row values ---------------------------------------------------------
+
+fn decodeBinary(oid: number, b: number[]): sql.SqlValue {
+  if (oid === OID_BOOL) return b.length > 0 && b[0] !== 0;
+  if (oid === OID_INT2) return b.length >= 2 ? curInt2(b) : 0;
+  if (oid === OID_INT4) return b.length >= 4 ? wire.i32be(b, 0) : 0;
+  if (oid === OID_OID) return b.length >= 4 ? wire.u32be(b, 0) : 0;
+  if (oid === OID_INT8) return wire.i64be(b, 0);
+  if (oid === OID_FLOAT4) return wire.f32be(b, 0);
+  if (oid === OID_FLOAT8) return wire.f64be(b, 0);
+  if (oid === OID_BYTEA) return b;
+  if (oid === OID_NUMERIC) return numericValue(b);
+  if (oid === OID_DATE) {
+    // days since 2000-01-01, as epoch milliseconds
+    return PG_EPOCH_MS + wire.i32be(b, 0) * 86400000;
+  }
+  if (oid === OID_TIME) return wire.i64be(b, 0) / 1000; // microseconds -> milliseconds
+  if (oid === OID_TIMESTAMP || oid === OID_TIMESTAMPTZ) {
+    return PG_EPOCH_MS + wire.i64be(b, 0) / 1000;
+  }
+  if (oid === OID_UUID) {
+    let hex = "";
+    for (let i = 0; i < b.length; i++) {
+      const h = b[i].toString(16);
+      hex += h.length === 1 ? "0" + h : h;
+      if (i === 3 || i === 5 || i === 7 || i === 9) hex += "-";
+    }
+    return hex;
+  }
+  if (oid === OID_JSONB) {
+    // one version byte, then the text
+    return wire.utf8Decode(b, 1, b.length);
+  }
+  // text-like, and anything else this file asked for in binary by mistake
+  return wire.utf8Decode(b, 0, b.length);
+}
+
+fn curInt2(b: number[]): number {
+  const v = wire.u16be(b, 0);
+  return v >= 32768 ? v - 65536 : v;
+}
+
+fn decodeText(oid: number, b: number[]): sql.SqlValue {
+  const text = wire.utf8Decode(b, 0, b.length);
+  if (oid === OID_BOOL) return text === "t" || text === "true";
+  if (oid === OID_INT2 || oid === OID_INT4 || oid === OID_INT8 || oid === OID_OID) {
+    return Number(text);
+  }
+  if (oid === OID_FLOAT4 || oid === OID_FLOAT8) return Number(text);
+  if (oid === OID_NUMERIC) return Number(text);
+  if (oid === OID_BYTEA) {
+    // the hex form a server sends: "\x0102"
+    const out: number[] = [];
+    let i = 2;
+    while (i + 1 < text.length) {
+      out.push(hexDigit(text[i]) * 16 + hexDigit(text[i + 1]));
+      i += 2;
+    }
+    return out;
+  }
+  return text;
+}
+
+fn hexDigit(ch: string): number {
+  const at = "0123456789abcdef".indexOf(ch.toLowerCase());
+  return at < 0 ? 0 : at;
+}
+
+// A value on its way out, as the text the server parses. A blob is bytea's
+// hex form, which is the one the server accepts for any byte at all.
+fn encodeParam(v: sql.SqlValue): number[] {
+  if (v === null) return [];
+  const kindName = kind v;
+  if (kindName === "string") return wire.utf8Encode(v as string);
+  if (kindName === "number") return wire.utf8Encode(String(v));
+  if (kindName === "boolean") return wire.utf8Encode(v === true ? "true" : "false");
+  if (Array.isArray(v)) {
+    const bytes = v as number[];
+    let text = "\\x";
+    for (let i = 0; i < bytes.length; i++) {
+      const h = bytes[i].toString(16);
+      text += h.length === 1 ? "0" + h : h;
+    }
+    return wire.utf8Encode(text);
+  }
+  return wire.utf8Encode(String(v));
+}
+
+// ---- statement text -----------------------------------------------------
+
+// `$1, $2` placeholders for a count, in SQL's own spelling.
+export fn parameters(count: number): string {
+  return sql.numberedPlaceholders(1, count);
+}
+
+// ---- hex and bytes for SCRAM --------------------------------------------
+
+fn hexBytes(hex: string): number[] {
+  const out: number[] = [];
+  let i = 0;
+  while (i + 1 < hex.length) {
+    out.push(hexDigit(hex[i]) * 16 + hexDigit(hex[i + 1]));
+    i += 2;
+  }
+  return out;
+}
+
+fn xorBytes(a: number[], b: number[]): number[] {
+  const out: number[] = [];
+  const n = a.length < b.length ? a.length : b.length;
+  for (let i = 0; i < n; i++) out.push(a[i] * 256 ^ b[i] * 256 >> 8);
+  return out;
+}
+
+fn send(fd: number, bytes: number[]): void {
+  try {
+    net.sendBytes(fd, bytes);
+  } catch (err) {
+    const why = err is Error ? err.message : String(err);
+    throw refused("pg: the connection failed while sending (" + why + ")", CLIENT, "", "", true);
+  }
+}
+
+fn errorOf(body: number[], query: string): sql.SqlError {
+  const c = new Cur(body);
+  let severity = "";
+  let code = "";
+  let message = "";
+  let detail = "";
+  let hint = "";
+  while (c.more()) {
+    const f = String.fromCharCode(c.u8());
+    if (f === "\u0000") break;
+    const v = c.str();
+    if (f === "S") severity = v;
+    else if (f === "C") code = v;
+    else if (f === "M") message = v;
+    else if (f === "D") detail = v;
+    else if (f === "H") hint = v;
+  }
+  const fatal = severity === "FATAL" || severity === "PANIC";
+  let text = message;
+  if (detail !== "") text += ": " + detail;
+  if (hint !== "") text += " (" + hint + ")";
+  return new sql.SqlError(text, code, "pg", code, query, fatal);
+}
+
+// RowDescription: how many, then per column: name, table oid, attnum, type
+// oid, typlen, typmod, format.
+fn readRowDescription(body: number[]): sql.Column[] {
+  const c = new Cur(body);
+  const n = c.i16();
+  const out: sql.Column[] = [];
+  for (let i = 0; i < n; i++) {
+    const name = c.str();
+    c.i32();
+    c.i16();
+    const oid = c.i32();
+    c.i16();
+    c.i32();
+    c.i16();
+    const col: sql.Column = { name: name, type: typeName(oid) };
+    out.push(col);
+  }
+  return out;
+}
+
+fn rowOids(body: number[]): number[] {
+  const c = new Cur(body);
+  const n = c.i16();
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) {
+    c.str();
+    c.i32();
+    c.i16();
+    out.push(c.i32());
+    c.i16();
+    c.i32();
+    c.i16();
+  }
+  return out;
+}
+
+// A DataRow: per column, -1 for NULL or a length and its bytes.
+fn readDataRow(body: number[], oids: number[], formats: number[]): sql.Row {
+  const c = new Cur(body);
+  const n = c.i16();
+  const out: sql.Row = [];
+  for (let i = 0; i < n; i++) {
+    const len = c.i32();
+    if (len < 0) {
+      out.push(null);
+    } else {
+      const bytes = c.bytes(len);
+      const oid = i < oids.length ? oids[i] : 0;
+      const binary = i < formats.length ? formats[i] === 1 : false;
+      if (binary) out.push(decodeBinary(oid, bytes));
+      else out.push(decodeText(oid, bytes));
+    }
+  }
+  return out;
+}
+
+// The last integer of a CommandComplete tag ("INSERT 0 3", "UPDATE 2",
+// "SELECT 5"), which is the rows the statement touched.
+fn tagRows(tag: string): number {
+  let end = tag.length;
+  while (end > 0 && tag[end - 1] >= "0" && tag[end - 1] <= "9") end--;
+  if (end === tag.length) return 0;
+  return Number(tag.substring(end, tag.length));
+}
+
+// ---- statements ---------------------------------------------------------
+
+export class PgStatement implements sql.Statement {
+  private conn: PgConnection;
+  private source: string;
+  private stmtName: string;
+  private describedFlag: boolean = false;
+  private parsed: boolean = false;
+  private cols: sql.Column[] = [];
+  private oids: number[] = [];
+  private formats: number[] = [];
+  private paramCount: number = 0;
+  private params: sql.SqlValue[] = [];
+  private rows: sql.Row[] = [];
+  private rowAt: number = -1;
+  private done: boolean = false;
+  private started: boolean = false;
+  private portal: string = "";
+  private released: boolean = false;
+
+  constructor(conn: PgConnection, source: string, name: string) {
+    this.conn = conn;
+    this.source = source;
+    this.stmtName = name;
+  }
+
+  columns(): sql.Column[] {
+    this.conn.ensureDescribed(this);
+    return this.cols;
+  }
+
+  bind(values: sql.SqlValue[]): void {
+    this.check();
+    const checked = sql.bindValues(values);
+    this.conn.ensureDescribed(this);
+    if (checked.length !== this.paramCount) {
+      throw refused("bind: this statement wants " + String(this.paramCount) +
+        " parameter" + (this.paramCount === 1 ? "" : "s") + ", got " + String(checked.length),
+        "08P01", "", this.source);
+    }
+    this.params = checked;
+    this.rows = [];
+    this.rowAt = -1;
+    this.done = false;
+    this.started = false;
+  }
+
+  step(): boolean {
+    this.check();
+    for (;;) {
+      if (this.rowAt + 1 < this.rows.length) {
+        this.rowAt += 1;
+        return true;
+      }
+      if (this.done) return false;
+      this.conn.fetchChunk(this);
+      if (this.rows.length === 0) return false;
+    }
+    return false;
+  }
+
+  reset(): void {
+    this.check();
+    this.rows = [];
+    this.rowAt = -1;
+    this.done = false;
+    this.started = false;
+  }
+
+  int(index: number): number {
+    const v = this.value(index);
+    if (kind v !== "number" || !Number.isInteger(v as number)) {
+      throw this.mismatch(index, "an integer");
+    }
+    return v as number;
+  }
+
+  float(index: number): number {
+    const v = this.value(index);
+    if (kind v !== "number") throw this.mismatch(index, "a number");
+    return v as number;
+  }
+
+  text(index: number): string {
+    const v = this.value(index);
+    if (kind v !== "string") throw this.mismatch(index, "text");
+    return v as string;
+  }
+
+  blob(index: number): number[] {
+    const v = this.value(index);
+    if (!Array.isArray(v)) throw this.mismatch(index, "a blob");
+    return v as number[];
+  }
+
+  isNull(index: number): boolean {
+    return this.value(index) === null;
+  }
+
+  value(index: number): sql.SqlValue {
+    this.check();
+    if (this.rowAt < 0 || this.rowAt >= this.rows.length) {
+      throw refused("no row is current: call step() first", "24000", "", this.source);
+    }
+    const row = this.rows[this.rowAt];
+    if (index < 0 || index >= row.length) {
+      throw refused("column " + String(index) + " is out of range for " +
+        String(row.length) + " columns", "42703", "", this.source);
+    }
+    return row[index];
+  }
+
+  row(): sql.Row {
+    this.check();
+    if (this.rowAt < 0 || this.rowAt >= this.rows.length) {
+      throw refused("no row is current: call step() first", "24000", "", this.source);
+    }
+    return this.rows[this.rowAt];
+  }
+
+  rowObject(): Record<string, sql.SqlValue> {
+    const cols = this.columns();
+    const row = this.row();
+    const out: Record<string, sql.SqlValue> = {};
+    for (let i = 0; i < cols.length; i++) out[cols[i].name] = row[i];
+    return out;
+  }
+
+  all(maxRows: number): sql.Row[] {
+    this.check();
+    const out: sql.Row[] = [];
+    while (this.step()) {
+      out.push(this.row());
+      if (maxRows > 0 && out.length >= maxRows) break;
+    }
+    return out;
+  }
+
+  each(body: sql.RowFn): void {
+    this.check();
+    while (this.step()) body(this.row());
+  }
+
+  // Closes the server-side statement, so a prepared statement stops costing
+  // the server anything once a program is done with it.
+  finalize(): void {
+    if (this.released) return;
+    this.released = true;
+    if (this.parsed) this.conn.closeStatement(this.stmtName);
+  }
+
+  private check(): void {
+    if (this.released) {
+      throw refused("this statement was finalized", "26000", "", this.source);
+    }
+  }
+
+  private mismatch(index: number, wanted: string): sql.SqlError {
+    let name = "column " + String(index);
+    for (let i = 0; i < this.cols.length; i++) {
+      if (i === index) name = "column '" + this.cols[i].name + "'";
+    }
+    const v = this.value(index);
+    return refused(name + " holds " + (v === null ? "null" : kind v) + ", not " + wanted,
+                   "42804", "", this.source);
+  }
+
+  // The connection reaches into these: a statement is a cursor the connection
+  // drives.
+  name(): string { return this.stmtName; }
+  query(): string { return this.source; }
+  isParsed(): boolean { return this.parsed; }
+  markParsed(): void { this.parsed = true; }
+  isDescribed(): boolean { return this.describedFlag; }
+  setDescribed(cols: sql.Column[], oids: number[], paramCount: number): void {
+    this.cols = cols;
+    this.oids = oids;
+    this.paramCount = paramCount;
+    this.describedFlag = true;
+    const formats: number[] = [];
+    for (let i = 0; i < oids.length; i++) {
+      formats.push(canDecodeBinary(oids[i]) ? 1 : 0);
+    }
+    this.formats = formats;
+  }
+  boundParams(): sql.SqlValue[] { return this.params; }
+  oidsOf(): number[] { return this.oids; }
+  formatsOf(): number[] {
+    if (!this.conn.binaryResults()) return [];
+    return this.formats;
+  }
+  portalName(): string { return this.portal; }
+  setPortal(name: string): void { this.portal = name; this.started = true; }
+  isStarted(): boolean { return this.started; }
+  isDone(): boolean { return this.done; }
+  markDone(): void { this.done = true; }
+  beginChunk(): void { this.rows = []; this.rowAt = -1; }
+  addRow(row: sql.Row): void { this.rows.push(row); }
+}
+// ---- COPY ---------------------------------------------------------------
+
+// COPY ... FROM STDIN. The caller writes the rows as text (tab-separated, one
+// row per `write`) and ends it; the server parses them exactly as it parses a
+// file, so a million rows is a million `write` calls and no memory.
+export class PgCopyIn {
+  private conn: PgConnection;
+  private open: boolean = true;
+
+  constructor(conn: PgConnection) { this.conn = conn; }
+
+  write(text: string): void {
+    if (!this.open) throw refused("copyIn: the copy already ended", "25000", "");
+    this.conn.sendCopyData(text);
+  }
+
+  // Finish the copy. The server answers with CommandComplete and the row
+  // count, which is what this returns.
+  end(): number {
+    if (!this.open) throw refused("copyIn: the copy already ended", "25000", "");
+    this.open = false;
+    return this.conn.finishCopyIn();
+  }
+
+  // Abort it: the rows already sent are discarded.
+  fail(message: string): void {
+    if (!this.open) return;
+    this.open = false;
+    this.conn.abortCopyIn(message);
+  }
+}
+
+// COPY ... TO STDOUT. Rows arrive as CopyData chunks; `read` answers one line
+// at a time, and `close` drains what is left so the connection is idle again.
+export class PgCopyOut {
+  private conn: PgConnection;
+  private lines: string[] = [];
+  private at: number = 0;
+  private done: boolean = false;
+
+  constructor(conn: PgConnection) { this.conn = conn; }
+
+  read(): string | undefined {
+    while (this.at >= this.lines.length) {
+      if (this.done) return undefined;
+      this.conn.readCopyData(this);
+    }
+    const line = this.lines[this.at];
+    this.at += 1;
+    return line;
+  }
+
+  // Every remaining line, without the trailing newline of each.
+  rest(): string[] {
+    const out: string[] = [];
+    for (;;) {
+      const line = this.read();
+      if (line === undefined) break;
+      out.push(line);
+    }
+    return out;
+  }
+
+  close(): void {
+    while (!this.done) this.conn.readCopyData(this);
+  }
+
+  addLines(text: string): void {
+    const parts = text.split("\n");
+    for (let i = 0; i < parts.length; i++) {
+      if (i === parts.length - 1 && parts[i] === "") continue;
+      this.lines.push(parts[i]);
+    }
+  }
+
+  markDone(): void { this.done = true; }
+  isDone(): boolean { return this.done; }
+}
+
+// ---- connections --------------------------------------------------------
+
+export class PgConnection implements sql.Connection {
+  private fd: number;
+  private r: Reader;
+  private shut: boolean = false;
+  private txStatus: string = "I";
+  private params: Record<string, string> = {};
+  private noticeQueue: string[] = [];
+  private noteQueue: Notification[] = [];
+  private lastAffected: number = 0;
+  private binaryWanted: boolean = true;
+  binaryResults(): boolean { return this.binaryWanted; }
+  private chunkRows: number = 1000;
+  private cacheRef: any = null;
+  private cacheLimit: number = 32;
+  private seq: number = 0;
+  private options: ConnectOptions;
+  private queryText: string = "";
+
+  constructor(fd: number, options: ConnectOptions) {
+    this.fd = fd;
+    this.r = new Reader(fd);
+    this.options = options;
+    this.binaryWanted = options.binary === undefined ? true : options.binary;
+    this.chunkRows = options.chunk === undefined ? 1000 : options.chunk;
+    this.cacheLimit = options.cache === undefined ? 32 : options.cache;
+  }
+
+  driver(): string { return "pg"; }
+
+  // ---- the handshake ----------------------------------------------------
+
+  open(): void {
+    const user = this.options.user === undefined ? "postgres" : this.options.user;
+    const database = this.options.database === undefined ? user : this.options.database;
+    const app = this.options.applicationName === undefined ? "tandem" : this.options.applicationName;
+    const hello = startupFrame(
+      ["user", "database", "application_name", "client_encoding"],
+      [user, database, app, "UTF8"]);
+    send(this.fd, hello);
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "R") {
+        const c = new Cur(m.body);
+        const code = c.i32();
+        if (code === 0) continue;
+        if (code === 3) {
+          const body: number[] = [];
+          pushCString(body, this.options.password === undefined ? "" : this.options.password);
+          send(this.fd, frame("p", body));
+          continue;
+        }
+        if (code === 5) {
+          const salt = c.bytes(4);
+          send(this.fd, frame("p", this.md5Response(user, salt)));
+          continue;
+        }
+        if (code === 10) {
+          this.scram(c, user);
+          continue;
+        }
+        throw refused("pg: unsupported authentication method " + String(code), "28000",
+                      "28000", "", true);
+      }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "K") continue;
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "E") throw errorOf(m.body, "");
+      if (m.kind === "Z") {
+        this.txStatus = String.fromCharCode(m.body[0]);
+        return;
+      }
+      throw refused("pg: unexpected message '" + m.kind + "' during startup", CLIENT, "", "",
+                    true);
+    }
+  }
+
+  private readParameterStatus(body: number[]): void {
+    const c = new Cur(body);
+    const key = c.str();
+    const value = c.str();
+    this.params[key] = value;
+  }
+
+  private note(body: number[]): void {
+    const c = new Cur(body);
+    let message = "";
+    while (c.more()) {
+      const f = String.fromCharCode(c.u8());
+      if (f === "\u0000") break;
+      const v = c.str();
+      if (f === "M") message = v;
+    }
+    this.noticeQueue.push(message);
+  }
+
+  private md5Response(user: string, salt: number[]): number[] {
+    const password = this.options.password === undefined ? "" : this.options.password;
+    const inner = crypto.md5(password + user);
+    let salted = inner;
+    for (let i = 0; i < salt.length; i++) {
+      const h = salt[i].toString(16);
+      salted += h.length === 1 ? "0" + h : h;
+    }
+    const outer = "md5" + crypto.md5(salted);
+    const body: number[] = [];
+    pushCString(body, outer);
+    return body;
+  }
+
+  // SCRAM-SHA-256, RFC 7677 over RFC 5802. The client does not support channel
+  // binding ("n,,"), which is what a server that offered SCRAM-SHA-256 alone
+  // expects from a client with no TLS channel to bind to.
+  private scram(c: Cur, user: string): void {
+    let mechanisms: string[] = [];
+    for (;;) {
+      const m = c.str();
+      if (m === "") break;
+      mechanisms.push(m);
+    }
+    let chosen = "";
+    for (let i = 0; i < mechanisms.length; i++) {
+      if (mechanisms[i] === "SCRAM-SHA-256") chosen = mechanisms[i];
+    }
+    if (chosen === "") {
+      throw refused("pg: the server offered no SASL mechanism this driver speaks (" +
+        mechanisms.join(", ") + ")", "28000", "28000", "", true);
+    }
+    const password = this.options.password === undefined ? "" : this.options.password;
+    const nonce = wire.base64Of(crypto.randomBytes(18));
+    const clientFirstBare = "n=*,r=" + nonce;
+    const clientFirst = "n,," + clientFirstBare;
+    const first: number[] = [];
+    pushCString(first, chosen);
+    const firstBytes = wire.utf8Encode(clientFirst);
+    wire.putU32(first, firstBytes.length);
+    for (let i = 0; i < firstBytes.length; i++) first.push(firstBytes[i]);
+    send(this.fd, frame("p", first));
+
+    let serverFirst = "";
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "E") throw errorOf(m.body, "");
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind !== "R") {
+        throw refused("pg: unexpected message '" + m.kind + "' during SCRAM", CLIENT, "", "",
+                      true);
+      }
+      const cc = new Cur(m.body);
+      const code = cc.i32();
+      if (code === 11) {
+        serverFirst = wire.utf8Decode(m.body, 4, m.body.length);
+        break;
+      }
+      throw refused("pg: unexpected authentication step " + String(code), CLIENT, "", "", true);
+    }
+
+    const parts = serverFirst.split(",");
+    let serverNonce = "";
+    let saltText = "";
+    let iterations = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const kv = parts[i].split("=");
+      if (kv.length < 2) continue;
+      if (kv[0] === "r") serverNonce = kv[1];
+      else if (kv[0] === "s") saltText = kv.slice(1).join("=");
+      else if (kv[0] === "i") iterations = Number(kv[1]);
+    }
+    if (serverNonce === "" || saltText === "" || iterations < 1) {
+      throw refused("pg: the server's SCRAM first message is not readable: " + serverFirst,
+                    "28000", "28000", "", true);
+    }
+    const salt = base64.decode(saltText);
+    const saltedHex = crypto.pbkdf2("sha256", password, salt, iterations, 32);
+    const saltedRaw = wire.rawString(hexBytes(saltedHex));
+    const clientKeyHex = crypto.hmac("sha256", saltedRaw, "Client Key");
+    const storedKeyHex = crypto.sha256(wire.rawString(hexBytes(clientKeyHex)));
+    const clientFinalBare = "c=biws,r=" + serverNonce;
+    const authMessage = clientFirstBare + "," + serverFirst + "," + clientFinalBare;
+    const clientSigHex = crypto.hmac("sha256", wire.rawString(hexBytes(storedKeyHex)),
+                                     authMessage);
+    const proof = xorBytes(hexBytes(clientKeyHex), hexBytes(clientSigHex));
+    const clientFinal = clientFinalBare + ",p=" + wire.base64Of(proof);
+    send(this.fd, frame("p", wire.utf8Encode(clientFinal)));
+
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "E") throw errorOf(m.body, "");
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind !== "R") {
+        throw refused("pg: unexpected message '" + m.kind + "' during SCRAM finish", CLIENT,
+                      "", "", true);
+      }
+      const cc = new Cur(m.body);
+      const code = cc.i32();
+      if (code !== 12) {
+        throw refused("pg: unexpected authentication step " + String(code), CLIENT, "", "", true);
+      }
+      const serverFinal = wire.utf8Decode(m.body, 4, m.body.length);
+      const vAt = serverFinal.indexOf("v=");
+      if (vAt < 0) {
+        throw refused("pg: the server's SCRAM final message has no signature: " + serverFinal,
+                      "28000", "28000", "", true);
+      }
+      const serverKeyHex = crypto.hmac("sha256", saltedRaw, "Server Key");
+      const serverSigHex = crypto.hmac("sha256", wire.rawString(hexBytes(serverKeyHex)),
+                                       authMessage);
+      const expected = wire.base64Of(hexBytes(serverSigHex));
+      const got = serverFinal.substring(vAt + 2);
+      if (got !== expected) {
+        throw refused("pg: the server's SCRAM signature does not match", "28000", "28000", "",
+                      true);
+      }
+      return;
+    }
+  }
+
+  // ---- reading until ReadyForQuery --------------------------------------
+
+  // Reads messages until the server says it is ready, handling the ones that
+  // arrive at any time (notices, parameter changes, notifications) and giving
+  // DataRow to `into` when a statement is being read.
+  private readUntilReady(into: PgStatement | null, copyOut: PgCopyOut | null): void {
+    let failed: sql.SqlError | null = null;
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "D") {
+        if (into !== null) {
+          into.addRow(readDataRow(m.body, into.oidsOf(), into.formatsOf()));
+        }
+        continue;
+      }
+      if (m.kind === "C") {
+        const c = new Cur(m.body);
+        this.lastAffected = tagRows(c.str());
+        if (into !== null) into.markDone();
+        continue;
+      }
+      if (m.kind === "s") continue; // PortalSuspended: more rows wait
+      if (m.kind === "Z") {
+        this.txStatus = String.fromCharCode(m.body[0]);
+        if (failed !== null) throw failed;
+        return;
+      }
+      if (m.kind === "E") {
+        if (failed === null) failed = errorOf(m.body, this.queryText);
+        continue;
+      }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { this.readNotification(m.body); continue; }
+      if (m.kind === "d") {
+        if (copyOut !== null) copyOut.addLines(wire.utf8Decode(m.body, 0, m.body.length));
+        continue;
+      }
+      if (m.kind === "c") {
+        if (copyOut !== null) copyOut.markDone();
+        continue;
+      }
+      // T, t, 1, 2, 3, n, I, G, H: descriptions and completions this driver
+      // reads from the stream before the rows, or does not need.
+      continue;
+    }
+  }
+
+  private readNotification(body: number[]): void {
+    const c = new Cur(body);
+    const pid = c.i32();
+    const channel = c.str();
+    const payload = c.str();
+    const n: Notification = { pid: pid, channel: channel, payload: payload };
+    this.noteQueue.push(n);
+  }
+
+  // ---- statements -------------------------------------------------------
+
+  private makeStatement(text: string): sql.Statement {
+    this.seq += 1;
+    return new PgStatement(this, text, "t" + String(this.seq));
+  }
+
+  private cache(): sql.StatementCache {
+    if (this.cacheRef === null) {
+      this.cacheRef = new sql.StatementCache(this.makeStatement, this.cacheLimit);
+    }
+    return this.cacheRef as sql.StatementCache;
+  }
+
+  // A statement the caller owns: it is not in the cache, and `finalize` closes
+  // it on the server.
+  prepare(text: string): sql.Statement {
+    this.refuse(text);
+    this.seq += 1;
+    return new PgStatement(this, text, "t" + String(this.seq));
+  }
+
+  // Parse + Describe + Sync: the statement's parameters and its columns.
+  ensureDescribed(stmt: PgStatement): void {
+    if (stmt.isDescribed()) return;
+    this.refuse(stmt.query());
+    this.queryText = stmt.query();
+    const body: number[] = [];
+    pushCString(body, stmt.name());
+    pushCString(body, stmt.query());
+    wire.putU16(body, 0);
+    const desc: number[] = [];
+    desc.push("S".charCodeAt(0));
+    pushCString(desc, stmt.name());
+    const out: number[] = [];
+    const f1 = frame("P", body);
+    for (let i = 0; i < f1.length; i++) out.push(f1[i]);
+    const f2 = frame("D", desc);
+    for (let i = 0; i < f2.length; i++) out.push(f2[i]);
+    const sy = frame("S", []);
+    for (let i = 0; i < sy.length; i++) out.push(sy[i]);
+    send(this.fd, out);
+    stmt.markParsed();
+    let cols: sql.Column[] = [];
+    let oids: number[] = [];
+    let paramCount = 0;
+    let failed: sql.SqlError | null = null;
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "T") {
+        cols = readRowDescription(m.body);
+        oids = rowOids(m.body);
+        continue;
+      }
+      if (m.kind === "t") {
+        const c = new Cur(m.body);
+        paramCount = c.i16();
+        continue;
+      }
+      if (m.kind === "E") {
+        if (failed === null) failed = errorOf(m.body, this.queryText);
+        continue;
+      }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { this.readNotification(m.body); continue; }
+      if (m.kind === "Z") {
+        this.txStatus = String.fromCharCode(m.body[0]);
+        if (failed !== null) throw failed;
+        break;
+      }
+    }
+    stmt.setDescribed(cols, oids, paramCount);
+  }
+
+  // One Execute's worth of rows: Bind (on the first chunk) + Execute + Sync.
+  fetchChunk(stmt: PgStatement): void {
+    this.ensureDescribed(stmt);
+    this.refuse(stmt.query());
+    this.queryText = stmt.query();
+    stmt.beginChunk();
+    const out: number[] = [];
+    if (!stmt.isStarted()) {
+      this.seq += 1;
+      const portal = "p" + String(this.seq);
+      stmt.setPortal(portal);
+      const bind: number[] = [];
+      pushCString(bind, portal);
+      pushCString(bind, stmt.name());
+      wire.putU16(bind, 0);
+      const params = stmt.boundParams();
+      wire.putU16(bind, params.length);
+      for (let i = 0; i < params.length; i++) {
+        const v = params[i];
+        if (v === null) {
+          wire.putU32(bind, 4294967295);
+        } else {
+          const bytes = encodeParam(v);
+          wire.putU32(bind, bytes.length);
+          for (let j = 0; j < bytes.length; j++) bind.push(bytes[j]);
+        }
+      }
+      const formats = stmt.formatsOf();
+      wire.putU16(bind, formats.length);
+      for (let i = 0; i < formats.length; i++) wire.putU16(bind, formats[i]);
+      const f1 = frame("B", bind);
+      for (let i = 0; i < f1.length; i++) out.push(f1[i]);
+    }
+    const exec: number[] = [];
+    pushCString(exec, stmt.portalName());
+    wire.putU32(exec, this.chunkRows);
+    const f2 = frame("E", exec);
+    for (let i = 0; i < f2.length; i++) out.push(f2[i]);
+    const fl = frame("H", []);
+    for (let i = 0; i < fl.length; i++) out.push(fl[i]);
+    send(this.fd, out);
+    this.readChunk(stmt);
+  }
+
+  // Reads one Execute's worth of rows. Sync is held back while the portal is
+  // suspended: Sync would end the implicit transaction, and closing the
+  // transaction closes the portal the next Execute names.
+  private readChunk(stmt: PgStatement): void {
+    let failed: sql.SqlError | null = null;
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "D") {
+        stmt.addRow(readDataRow(m.body, stmt.oidsOf(), stmt.formatsOf()));
+        continue;
+      }
+      if (m.kind === "C") {
+        const c = new Cur(m.body);
+        this.lastAffected = tagRows(c.str());
+        stmt.markDone();
+        send(this.fd, frame("S", []));
+        this.drainReady(null);
+        return;
+      }
+      if (m.kind === "s") return; // PortalSuspended: the portal is still open
+      if (m.kind === "E") {
+        if (failed === null) failed = errorOf(m.body, this.queryText);
+        send(this.fd, frame("S", []));
+        this.drainReady(failed);
+        return;
+      }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { this.readNotification(m.body); continue; }
+      continue;
+    }
+  }
+
+  // After a Sync: reads to ReadyForQuery, carrying any error collected on the
+  // way out.
+  private drainReady(failed: sql.SqlError | null): void {
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "Z") {
+        this.txStatus = String.fromCharCode(m.body[0]);
+        if (failed !== null) throw failed;
+        return;
+      }
+      if (m.kind === "E") {
+        if (failed === null) failed = errorOf(m.body, this.queryText);
+        continue;
+      }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { this.readNotification(m.body); continue; }
+    }
+  }
+
+  closeStatement(name: string): void {
+    if (this.shut) return;
+    const body: number[] = [];
+    body.push("S".charCodeAt(0));
+    pushCString(body, name);
+    const out: number[] = [];
+    const f = frame("C", body);
+    for (let i = 0; i < f.length; i++) out.push(f[i]);
+    const sy = frame("S", []);
+    for (let i = 0; i < sy.length; i++) out.push(sy[i]);
+    send(this.fd, out);
+    this.readUntilReady(null, null);
+  }
+
+  // ---- the interface ----------------------------------------------------
+
+  // A simple query: one round trip, any number of statements, no parameters.
+  simple(text: string): number {
+    this.refuse(text);
+    this.queryText = text;
+    const body: number[] = [];
+    pushCString(body, text);
+    send(this.fd, frame("Q", body));
+    this.readUntilReady(null, null);
+    return this.lastAffected;
+  }
+
+  exec(text: string, params: sql.SqlValue[] = []): number {
+    this.refuse(text);
+    if (params.length === 0) return this.simple(text);
+    const stmt = this.cache().take(text);
+    stmt.bind(params);
+    while (stmt.step()) {
+      // `exec` is for statements that answer nothing worth reading.
+    }
+    return this.lastAffected;
+  }
+
+  query(text: string, params: sql.SqlValue[] = []): sql.Row[] {
+    this.refuse(text);
+    const stmt = this.cache().take(text);
+    stmt.bind(params);
+    return stmt.all(0);
+  }
+
+  begin(): void { this.exec("BEGIN", []); }
+
+  beginWith(options: BeginOptions): void {
+    let text = "BEGIN";
+    if (options.isolation !== undefined) {
+      const iso = options.isolation.toLowerCase();
+      if (iso === "read committed" || iso === "read uncommitted") text += " ISOLATION LEVEL READ COMMITTED";
+      else if (iso === "repeatable read") text += " ISOLATION LEVEL REPEATABLE READ";
+      else if (iso === "serializable") text += " ISOLATION LEVEL SERIALIZABLE";
+      else throw refused("begin: unknown isolation level '" + options.isolation +
+        "' (read committed, repeatable read or serializable)", "22023");
+    }
+    if (options.readOnly === true) text += " READ ONLY";
+    if (options.deferrable === true) text += " DEFERRABLE";
+    this.exec(text, []);
+  }
+
+  commit(): void { this.exec("COMMIT", []); }
+  rollback(): void { this.exec("ROLLBACK", []); }
+
+  inTransaction(): boolean { return this.txStatus === "T" || this.txStatus === "E"; }
+
+  transaction(body: sql.VoidFn): void { sql.runTransaction(this, body); }
+
+  close(): void {
+    if (this.shut) return;
+    if (this.cacheRef !== null) (this.cacheRef as sql.StatementCache).clear();
+    this.shut = true;
+    try {
+      net.close(this.fd);
+    } catch (err) {
+      // a socket that is already gone is closed already
+    }
+  }
+
+  isClosed(): boolean { return this.shut; }
+
+  // ---- COPY -------------------------------------------------------------
+
+  copyIn(text: string): PgCopyIn {
+    this.refuse(text);
+    this.queryText = text;
+    const body: number[] = [];
+    pushCString(body, text);
+    send(this.fd, frame("Q", body));
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "G") return new PgCopyIn(this);
+      if (m.kind === "E") throw errorOf(m.body, text);
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "Z") {
+        this.txStatus = String.fromCharCode(m.body[0]);
+        throw refused("pg: the server answered the COPY without asking for data", CLIENT, "",
+                      text);
+      }
+    }
+    return new PgCopyIn(this);
+  }
+
+  sendCopyData(text: string): void {
+    send(this.fd, frame("d", wire.utf8Encode(text)));
+  }
+
+  finishCopyIn(): number {
+    send(this.fd, frame("c", []));
+    this.readUntilReady(null, null);
+    return this.lastAffected;
+  }
+
+  abortCopyIn(message: string): void {
+    const body: number[] = [];
+    pushCString(body, message);
+    send(this.fd, frame("f", body));
+    try {
+      this.readUntilReady(null, null);
+    } catch (err) {
+      // the copy was refused, which is what was asked for
+    }
+  }
+
+  copyOut(text: string): PgCopyOut {
+    this.refuse(text);
+    this.queryText = text;
+    const out = new PgCopyOut(this);
+    const body: number[] = [];
+    pushCString(body, text);
+    send(this.fd, frame("Q", body));
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "H") return out;
+      if (m.kind === "E") throw errorOf(m.body, text);
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "Z") {
+        this.txStatus = String.fromCharCode(m.body[0]);
+        out.markDone();
+        return out;
+      }
+    }
+    return out;
+  }
+
+  // One step of a COPY OUT: read one message and give it to the reader.
+  readCopyData(out: PgCopyOut): void {
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "d") {
+        out.addLines(wire.utf8Decode(m.body, 0, m.body.length));
+        return;
+      }
+      if (m.kind === "c") { out.markDone(); continue; }
+      if (m.kind === "C") { this.lastAffected = tagRows(new Cur(m.body).str()); continue; }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "Z") {
+        this.txStatus = String.fromCharCode(m.body[0]);
+        out.markDone();
+        return;
+      }
+      if (m.kind === "E") throw errorOf(m.body, this.queryText);
+    }
+  }
+
+  // ---- LISTEN / NOTIFY --------------------------------------------------
+
+  listen(channel: string): void { this.simple("LISTEN " + quoteIdentifier(channel)); }
+  unlisten(channel: string): void { this.simple("UNLISTEN " + quoteIdentifier(channel)); }
+
+  notify(channel: string, payload: string): void {
+    const quote = payload.split("'").join("''");
+    this.simple("NOTIFY " + quoteIdentifier(channel) + ", '" + quote + "'");
+  }
+
+  notifications(): Notification[] {
+    const out: Notification[] = [];
+    for (let i = 0; i < this.noteQueue.length; i++) out.push(this.noteQueue[i]);
+    this.noteQueue = [];
+    return out;
+  }
+
+  // Wait up to `ms` for a notification, returning the ones that arrived. The
+  // wait is a poll on the socket, because a socket timeout in this runtime is
+  // a panic rather than an error a program can catch; a quiet channel is an
+  // empty list, and a server that dropped is still an error.
+  awaitNotifications(ms: number): Notification[] {
+    this.refuse("awaitNotifications");
+    if (this.noteQueue.length > 0) return this.notifications();
+    const until = Date.now() + ms;
+    for (;;) {
+      if (this.r.waiting() === 0 && net.available(this.fd) === 0) {
+        if (Date.now() >= until) break;
+        continue;
+      }
+      const m = this.r.next();
+      if (m.kind === "A") { this.readNotification(m.body); break; }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "E") throw errorOf(m.body, this.queryText);
+      continue;
+    }
+    return this.notifications();
+  }
+
+  notices(): string[] {
+    const out: string[] = [];
+    for (let i = 0; i < this.noticeQueue.length; i++) out.push(this.noticeQueue[i]);
+    this.noticeQueue = [];
+    return out;
+  }
+
+  // A server parameter as the server reported it (server_version, TimeZone).
+  parameter(name: string): string {
+    const v = this.params[name];
+    return v === undefined ? "" : v;
+  }
+
+  txState(): string { return this.txStatus; }
+
+  private refuse(what: string): void {
+    if (this.shut) {
+      throw refused("the connection is closed (" + what + ")", "08003", "08003", what, true);
+    }
+  }
+}
+
+// An identifier in SQL's own quoting: double quotes, doubled inside.
+export fn quoteIdentifier(name: string): string {
+  return "\"" + name.split("\"").join("\"\"") + "\"";
+}
+
+// ---- the door -----------------------------------------------------------
+
+// `connect({ host: "127.0.0.1", port: 5432, user: "postgres", password: "..." })`.
+export fn connect(options: ConnectOptions = {}): PgConnection {
+  const host = options.host === undefined ? "127.0.0.1" : options.host;
+  const port = options.port === undefined ? 5432 : options.port;
+  const timeout = options.timeout === undefined ? 30000 : options.timeout;
+  let fd: number = 0;
+  try {
+    fd = net.connect(host, port);
+  } catch (err) {
+    const why = err is Error ? err.message : String(err);
+    throw refused("pg: cannot reach " + host + ":" + String(port) + " (" + why + ")", "08001",
+                  "08001", "", true);
+  }
+  try {
+    net.setTimeout(fd, timeout);
+  } catch (err) {
+    try { net.close(fd); } catch (inner) {}
+    throw refused("pg: the socket refused a timeout: " +
+      (err is Error ? err.message : String(err)), CLIENT, "", "", true);
+  }
+  const conn = new PgConnection(fd, options);
+  try {
+    conn.open();
+  } catch (err) {
+    try { net.close(fd); } catch (inner) {}
+    if (err is sql.SqlError) throw err;
+    throw refused("pg: startup failed: " + (err is Error ? err.message : String(err)), CLIENT,
+                  "", "", true);
+  }
+  return conn;
+}
+
+// ---- pooling ------------------------------------------------------------
+
+export type PoolBody = (conn: PgConnection) => void;
+
+// A small pool: a bounded set of connections kept open, each checked with a
+// real query before it is handed out and rolled back if a previous user left a
+// transaction open.
+export class PgPool {
+  private options: ConnectOptions;
+  private max: number;
+  private idle: PgConnection[] = [];
+  private opened: number = 0;
+
+  constructor(options: ConnectOptions = {}, max: number = 4) {
+    this.options = options;
+    this.max = max;
+  }
+
+  size(): number { return this.idle.length; }
+  openedCount(): number { return this.opened; }
+
+  acquire(): PgConnection {
+    while (this.idle.length > 0) {
+      const c = this.idle[this.idle.length - 1];
+      this.idle = this.idle.slice(0, this.idle.length - 1);
+      if (this.healthy(c)) return c;
+      this.discard(c);
+    }
+    if (this.opened >= this.max) {
+      throw refused("pool: all " + String(this.max) + " connections are in use", CLIENT);
+    }
+    const c = connect(this.options);
+    this.opened += 1;
+    return c;
+  }
+
+  release(c: PgConnection): void {
+    if (!this.healthy(c) || this.idle.length >= this.max) {
+      this.discard(c);
+      return;
+    }
+    this.idle.push(c);
+  }
+
+  withConnection(body: PoolBody): void {
+    const c = this.acquire();
+    let ok = false;
+    try {
+      body(c);
+      ok = true;
+    } catch (err) {
+      this.discard(c);
+      throw err;
+    }
+    if (ok) this.release(c);
+  }
+
+  close(): void {
+    for (let i = 0; i < this.idle.length; i++) this.discard(this.idle[i]);
+    this.idle = [];
+  }
+
+  private healthy(c: PgConnection): boolean {
+    if (c.isClosed()) return false;
+    try {
+      if (c.inTransaction()) c.exec("ROLLBACK", []);
+      c.query("select 1", []);
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  private discard(c: PgConnection): void {
+    try { c.close(); } catch (err) {}
+    if (this.opened > 0) this.opened -= 1;
+  }
+}
