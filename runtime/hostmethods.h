@@ -519,6 +519,11 @@
     X(M_ZSTD_COMPRESS, 3120) \
     X(M_ZSTD_DECOMPRESS, 3121) \
     X(M_ZSTD_MAX, 3139) \
+    /* xz: the system liblzma's .xz stream, compressed and decoded. */ \
+    /* 3140-3159 follows zstd's range. */ \
+    X(M_XZ_COMPRESS, 3140) \
+    X(M_XZ_DECOMPRESS, 3141) \
+    X(M_XZ_MAX, 3159) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -908,6 +913,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_SNAPPY_MAX 3119
 #define M_ZSTD_MIN 3120
 #define M_ZSTD_MAX 3139
+#define M_XZ_MIN 3140
+#define M_XZ_MAX 3159
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

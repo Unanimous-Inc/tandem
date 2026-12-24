@@ -1293,6 +1293,7 @@ zip.close(z);                  // release the handle
 lz4.compress(text);            // an LZ4 frame; lz4.decompress reverses it
 snappy.compress(text);         // a snappy block; snappy.decompress reverses it
 zstd.compress(text, 6);        // a zstd frame at level 6; zstd.decompress reverses it
+xz.compress(text, 6);          // an .xz stream at level 6; xz.decompress reverses it
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1385,6 +1386,15 @@ fast levels, are accepted down to -131072). A frame that states its content
 size is decoded into one allocation; one that does not is decoded by streaming.
 The build links libzstd when the machine has it, and without it the calls
 throw at the call instead of failing to link.
+
+#### `xz`
+
+`xz.compress(text, level?)` and `xz.decompress(bytes)` are the system
+liblzma: the .xz stream `xz -d` reads and the `xz` command writes. `level` is
+0 to 9, 6 by default, and the check is CRC64. Reading grows the output buffer
+until the stream decoder reports the footer, so a stream of any size decodes.
+The build links liblzma when the machine has it, with the same stub when it
+does not.
 
 #### `stream`
 

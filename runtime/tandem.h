@@ -93,6 +93,7 @@ typedef uint64_t Value;
     X(HOST_LZ4, 53) \
     X(HOST_SNAPPY, 54) \
     X(HOST_ZSTD, 55) \
+    X(HOST_XZ, 56) \
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -132,6 +133,7 @@ typedef uint64_t Value;
 #define HOST_LZ4  (TAG_IMM | 53ULL)
 #define HOST_SNAPPY   (TAG_IMM | 54ULL)
 #define HOST_ZSTD   (TAG_IMM | 55ULL)
+#define HOST_XZ   (TAG_IMM | 56ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -766,6 +768,9 @@ Value tandem_snappy_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 // zstd: the system libzstd's frame format (runtime/zstd.c).
 Value tandem_zstd_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
+// xz: the system liblzma's .xz stream (runtime/xz.c).
+Value tandem_xz_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -1096,6 +1101,7 @@ static inline bool method_is_host(int id) {
            (id >= M_LZ4_MIN && id <= M_LZ4_MAX) ||
            (id >= M_SNAPPY_MIN && id <= M_SNAPPY_MAX) ||
            (id >= M_ZSTD_MIN && id <= M_ZSTD_MAX) ||
+           (id >= M_XZ_MIN && id <= M_XZ_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
            // The Object statics numbered one by one after the ranges were

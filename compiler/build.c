@@ -12,7 +12,7 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c",
+    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c",
     "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", NULL,
 };
 // One slot per runtime file: the source list, object paths, IR paths, and
@@ -319,6 +319,30 @@ static bool have_zstd(void) {
     return cached == 1;
 }
 
+static bool have_lzma(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached == 1;
+    cached = 0;
+    char *root = cache_root();
+    mkdir_p(root);
+    char *src = str_fmt("%s/lzma-probe-%d.c", root, (int)getpid());
+    char *bin = str_fmt("%s/lzma-probe-%d", root, (int)getpid());
+    static const char probe[] =
+        "#include <lzma.h>\n"
+        "int main(void) { return lzma_version_number() > 0 ? 0 : 1; }\n";
+    FILE *f = fopen(src, "wb");
+    if (f) {
+        fwrite(probe, 1, sizeof probe - 1, f);
+        fclose(f);
+        char *argv[] = {(char *)cc_name(), src, (char *)"-llzma", (char *)"-o",
+                        bin, NULL};
+        if (run_quiet(argv) == 0) cached = 1;
+        unlink(src);
+        unlink(bin);
+    }
+    return cached == 1;
+}
+
 // Compile the runtime once per source hash; returns the object paths joined
 // by spaces, ready to be spliced into a clang command line.
 //
@@ -393,6 +417,7 @@ static char *runtime_objects(bool debug) {
         argv[n++] = (char *)"-pthread";
         if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
         if (!have_zstd()) argv[n++] = (char *)"-DTANDEM_NO_ZSTD";
+        if (!have_lzma()) argv[n++] = (char *)"-DTANDEM_NO_LZMA";
         argv[n++] = (char *)"-I";
         argv[n++] = (char *)dir;
         argv[n++] = src;
@@ -473,6 +498,7 @@ static const char *runtime_ir(bool debug) {
         argv[n++] = (char *)"-fno-strict-aliasing";
         if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
         if (!have_zstd()) argv[n++] = (char *)"-DTANDEM_NO_ZSTD";
+        if (!have_lzma()) argv[n++] = (char *)"-DTANDEM_NO_LZMA";
         argv[n++] = (char *)"-pthread";
         argv[n++] = (char *)"-I";
         argv[n++] = (char *)dir;
@@ -789,6 +815,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
             argv[n++] = strchr(item, '/') ? (char *)item : str_fmt("-l%s", item);
         }
         if (have_zstd()) argv[n++] = (char *)"-lzstd";
+        if (have_lzma()) argv[n++] = (char *)"-llzma";
         argv[n] = NULL;
         status = run(argv);
     }
