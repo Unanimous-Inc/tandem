@@ -1,0 +1,159 @@
+// One key-value interface, several drivers.
+//
+// A key-value store is smaller than SQL and easier to get wrong in the same
+// three ways: a value that did not come back the way it went in, a missing key
+// that answered the same thing as a stored null, and a write that was never
+// durable when the caller asked for it. This module is the shape a program
+// talks to a key-value store through. The drivers -- `file` for the log-backed
+// store in `lib/kv/file.tdm`, and whatever is written next -- implement it, and
+// nothing else in a program has to know which one it holds.
+//
+// Three rules the interface exists to make impossible to break:
+//
+//   - **A value comes back as itself.** Keys and values are plain data: a
+//     string is text, a number is a number, a boolean stays boolean, a byte
+//     array is its bytes and a stored null is null. There is no stringification
+//     anywhere on the path, and a caller cannot mutate the store through a
+//     value it was handed: `get` answers a copy.
+//   - **A missing key is not a stored null.** `get` answers null for both; `has`
+//     is the door that tells them apart, and `getOr` gives a caller a default
+//     without a second lookup.
+//   - **A refusal carries its code.** A `KvError` holds the driver's own code,
+//     the operation that failed, the key it was about and whether the store
+//     itself is what is wrong.
+
+// A value a store can hold. A byte array is one number per byte, 0 to 255 --
+// the shape `net.recvBytes` and `fs.readFileBytes` already answer.
+export type KvValue = number | string | boolean | null | number[];
+
+// One key and its value, as `entries` and `scan` hand them back.
+export interface Entry {
+  key: string;
+  value: KvValue;
+}
+
+// The function `scan` calls once per entry. A parameter has to be spelled with
+// a name, so the shape has an alias.
+export type EntryFn = (entry: Entry) => void;
+
+// The code a driver uses when no server-side code of its own applies: a bad
+// key, a value the store cannot hold, a handle that was already closed.
+export const CLIENT_ERROR = "CLIENT_ERROR";
+
+export class KvError extends Error {
+  code: string;
+  driver: string;
+  op: string;
+  key: string;
+  fatal: boolean;
+  constructor(self: KvError, message: string, code: string, driver: string,
+              op: string = "", key: string = "", fatal: boolean = false) {
+    super(message);
+    self.code = code;
+    self.driver = driver;
+    self.op = op;
+    self.key = key;
+    self.fatal = fatal;
+  }
+}
+
+// One key-value store. A store holds one namespace: keys are strings, values
+// are `KvValue`, and nothing about the medium (memory, an append-only file, a
+// remote server) shows through.
+export interface Store {
+  // The driver's own name, so a program can say what it is talking to.
+  driver(): string;
+
+  // The value under `key`, or null when there is no entry. A stored null also
+  // answers null; `has` is the door that tells the two apart.
+  get(key: string): KvValue;
+
+  // Whether an entry exists under `key`, including one whose value is null.
+  has(key: string): boolean;
+
+  // Store `value` under `key`, replacing any previous value. The value is
+  // copied: a byte array the caller keeps mutating is not the store's.
+  put(key: string, value: KvValue): void;
+
+  // Remove the entry. True when there was one to remove, false when there was
+  // none -- removing a missing key is not an error.
+  remove(key: string): boolean;
+
+  // The keys that start with `prefix`, sorted, at most `limit` of them. A
+  // limit of 0 or less means all of them; an empty prefix means every key.
+  keys(prefix: string, limit: number): string[];
+
+  // The same selection with the values attached, in key order.
+  entries(prefix: string, limit: number): Entry[];
+
+  // Every entry under `prefix`, one at a time, in key order. The body gets a
+  // copy, so mutating it cannot change the store.
+  scan(prefix: string, body: EntryFn): void;
+
+  // How many keys start with `prefix`; pass "" for the whole store.
+  count(prefix: string): number;
+
+  // Remove every entry.
+  clear(): void;
+
+  // Force what has been written to durable storage. A store that is already
+  // durable for every write may do nothing.
+  sync(): void;
+
+  close(): void;
+  isClosed(): boolean;
+}
+
+// A key is a non-empty string. An empty key is refused rather than allowed to
+// collide with the "no prefix" spelling of `keys` and `count`.
+export fn checkKey(key: string, driver: string = "kv", op: string = "put"): void {
+  if (key === "") {
+    throw new KvError("a key cannot be empty", "INVALID_KEY", driver, op, key);
+  }
+}
+
+// A value on its way into the store, checked. `undefined` is refused on
+// purpose: a store that folds it to null cannot tell a caller's typo from a
+// stored null. Numbers must be finite (JSON and binary formats have no NaN),
+// and a byte array must be whole bytes.
+export fn checkValue(value: KvValue, key: string, driver: string = "kv"): KvValue {
+  if (value === null) return null;
+  const what = kind value;
+  if (what === "number") {
+    if (!Number.isFinite(value)) {
+      throw new KvError("value for key '" + key + "' is " + String(value) +
+        ": a key-value store has no value for it", "INVALID_VALUE", driver, "put", key);
+    }
+    return value;
+  }
+  if (what === "string" || what === "boolean") return value;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const byte = value[i];
+      if (kind byte !== "number" || !Number.isInteger(byte) || byte < 0 || byte > 255) {
+        throw new KvError("value for key '" + key + "' is not a byte array: item " +
+          String(i) + " is " + String(byte), "INVALID_VALUE", driver, "put", key);
+      }
+    }
+    return value;
+  }
+  throw new KvError("value for key '" + key + "' is a " + what +
+    ": store a number, string, boolean, null or a byte array",
+    "INVALID_VALUE", driver, "put", key);
+}
+
+// A copy a caller may hold without being able to write through it.
+export fn copyValue(value: KvValue): KvValue {
+  if (Array.isArray(value)) {
+    const out: number[] = [];
+    for (let i = 0; i < value.length; i++) out.push(value[i]);
+    return out;
+  }
+  return value;
+}
+
+// Whether `key` starts with `prefix`. The empty prefix matches everything.
+export fn hasPrefix(key: string, prefix: string): boolean {
+  if (prefix === "") return true;
+  return key.slice(0, prefix.length) === prefix;
+}
