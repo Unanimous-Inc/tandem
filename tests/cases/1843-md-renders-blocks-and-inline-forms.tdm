@@ -1,0 +1,36 @@
+// md: the block and inline forms a README uses, rendered to HTML.
+//
+// The fixture holds a heading, a paragraph of the inline forms, a bullet list,
+// a fenced code block holding a `<`, a block quote, a rule, and a line whose
+// `<`, `&` and `"` have to arrive escaped.
+
+const html = md.toHtml(fs.readFileSync("tests/cases/lib/md/sample.md"));
+
+assert(html.includes("<h1>Title</h1>"), "heading: " + html);
+assert(html.includes("<strong>bold</strong>"), "strong: " + html);
+assert(html.includes("<em>em</em>"), "em: " + html);
+assert(html.includes("<code>code</code>"), "code span: " + html);
+assert(html.includes('<a href="https://example.com/a?b=1">link</a>'), "link: " + html);
+assert(html.includes("<ul>\n<li>one</li>\n<li>two</li>\n</ul>"), "list: " + html);
+assert(html.includes("<pre><code>const x = 1 &lt; 2;\n</code></pre>"), "code block: " + html);
+assert(html.includes("<blockquote><p>quoted line</p></blockquote>"), "quote: " + html);
+assert(html.includes("<hr>"), "rule: " + html);
+assert(html.includes("Text with &lt;script&gt; &amp; &quot;quotes&quot; stays text."), "escaping: " + html);
+assert(!html.includes("<script>"), "a script tag was not escaped");
+
+// A smaller document: headings at two levels, a backslash escape, and a
+// paragraph that wraps over two lines joined with a space.
+{
+  const h = md.toHtml("## Sub\n\nline one\nline two with \\*not em\\*\n");
+  assert(h.includes("<h2>Sub</h2>"), h);
+  assert(h.includes("<p>line one line two with *not em*</p>"), h);
+}
+
+// A refused argument.
+let caught = "";
+try {
+  md.toHtml(42);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("md.toHtml expects a string"), caught);

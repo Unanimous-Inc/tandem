@@ -552,6 +552,10 @@
     X(M_PROTO_ENCODE, 3260) \
     X(M_PROTO_DECODE, 3261) \
     X(M_PROTO_MAX, 3279) \
+    /* md: the block and inline forms a README uses, rendered to HTML. */ \
+    /* 3280-3299 follows proto's range. */ \
+    X(M_MD_TOHTML, 3280) \
+    X(M_MD_MAX, 3299) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -955,6 +959,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_YAML_MAX 3259
 #define M_PROTO_MIN 3260
 #define M_PROTO_MAX 3279
+#define M_MD_MIN 3280
+#define M_MD_MAX 3299
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160
