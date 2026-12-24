@@ -209,6 +209,10 @@ typedef struct {
     // The array a counted loop's preheader reserved room for: every `push` into
     // it in the body stores straight past the capacity test. See try_push_loop.
     Sym *reserved_sym;
+    // The reserved loop's body is one push of a value already in hand: it
+    // cannot call or panic, so its span store and its pending-exception test
+    // are dead weight on every iteration.
+    bool quiet_body;
 } FnEmitter;
 
 typedef struct {
@@ -2205,6 +2209,8 @@ static bool append_value_ok(Node *n) {
         case N_NAME:
         case N_MEMBER:
             return no_side_effects(n);
+        case N_STR:
+            return true;
         case N_BINARY:
             return append_value_ok(n->as.binary.left) &&
                    append_value_ok(n->as.binary.right);
@@ -2310,9 +2316,16 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
 
     label_line(f, fast);
     f->reserved_sym = recv->as.name.sym;
+    // A pushed literal or a name already holds its value: nothing in this
+    // loop can call, so nothing can raise the exception flag or read the
+    // span. The store and the test are dropped on the fast arm only.
+    bool quiet_before = f->quiet_body;
+    f->quiet_body = quiet_before || arg->kind == N_STR || arg->kind == N_NUM ||
+                    arg->kind == N_NAME;
     char *exit_fast = label(f, "forexit");
     emit_for_body(g, f, st, sym, exit_fast);
     label_line(f, exit_fast);
+    f->quiet_body = quiet_before;
     f->reserved_sym = reserved_before;
     br(f, done);
 
@@ -3006,7 +3019,8 @@ static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
     // it. So: anything that starts panicking *without* a call and without an
     // explicit span has to widen `expr_cannot_panic` back, or it will report
     // the previous statement's line.
-    if (!f->terminated && !stmt_cannot_panic(st)) emit_here(f, st->line, st->col);
+    if (!f->terminated && !f->quiet_body && !stmt_cannot_panic(st))
+        emit_here(f, st->line, st->col);
     emit_stmt_inner(g, f, st);
     DEPTH_LEAVE();
 }
@@ -7255,7 +7269,7 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         }
         case N_CALL: {
             Val v = emit_call(g, f, e);
-            emit_exception_check(g, f);
+            if (!f->quiet_body) emit_exception_check(g, f);
             return v;
         }
         case N_MEMBER:
