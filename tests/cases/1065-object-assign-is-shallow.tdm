@@ -4,8 +4,8 @@
 // that answered a new object would leave the target unchanged.
 class Box {
   n: number;
-  constructor(n: number) {
-    this.n = n;
+  constructor(self: Box, n: number) {
+    self.n = n;
   }
 }
 

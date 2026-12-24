@@ -39,10 +39,10 @@ export class OAuthError extends Error {
   code: string;
   status: number;
 
-  constructor(code: string, message: string, status: number = 0) {
+  constructor(self: OAuthError, code: string, message: string, status: number = 0) {
     super(message);
-    this.code = code;
-    this.status = status;
+    self.code = code;
+    self.status = status;
   }
 }
 
@@ -105,27 +105,27 @@ export class Provider {
   // Discord has no OIDC layer, so there is no nonce and no ID token to check.
   oidc: boolean = true;
 
-  describe(): string {
-    return this.name + " (client " + mask(this.clientId) + ", " +
-      (this.clientSecret.length > 0 ? "confidential" : "public") + ")";
+  describe(self: Provider): string {
+    return self.name + " (client " + mask(self.clientId) + ", " +
+      (self.clientSecret.length > 0 ? "confidential" : "public") + ")";
   }
 
   // The secret comes from the environment, never from a file in a repository.
   // A missing variable is an empty secret, which is what a public client has;
   // `requireSecret` is how a program says it wanted one.
-  useSecretFrom(variable: string): Provider {
+  useSecretFrom(self: Provider, variable: string): Provider {
     const value = os.getenv(variable);
-    this.clientSecret = value === undefined ? "" : value;
-    remember(this.clientSecret);
-    return this;
+    self.clientSecret = value === undefined ? "" : value;
+    remember(self.clientSecret);
+    return self;
   }
 
-  requireSecret(): Provider {
-    if (this.clientSecret.length === 0) {
+  requireSecret(self: Provider): Provider {
+    if (self.clientSecret.length === 0) {
       throw fail("missing_client_secret",
-        this.name + ": the client secret is empty; name one with useSecretFrom()");
+        self.name + ": the client secret is empty; name one with useSecretFrom()");
     }
-    return this;
+    return self;
   }
 
   static github(clientId: string, clientSecret: string, redirectUri: string): Provider {
@@ -273,8 +273,8 @@ export class Authorization {
   codeChallenge: string = "";
   createdAt: number = 0;
 
-  describe(): string {
-    return "authorization for " + this.redirectUri + " (state " + this.state.length + " chars)";
+  describe(self: Authorization): string {
+    return "authorization for " + self.redirectUri + " (state " + self.state.length + " chars)";
   }
 }
 
@@ -287,7 +287,7 @@ export class AuthRequest {
   extra: any = new Map();
   redirectUri: string = "";
 
-  merge(given: any): AuthRequest {
+  merge(self: AuthRequest, given: any): AuthRequest {
     const out = new AuthRequest();
     if (kind given.scopes === "object" && given.scopes !== null) {
       for (const one of given.scopes) out.scopes.push(String(one));
@@ -368,20 +368,20 @@ export class TokenSet {
   idToken: string = "";
   raw: any = new Map();
 
-  expired(skewMs: number = 30000): boolean {
-    if (this.expiresAt === 0) return false;
-    return Date.now() + skewMs >= this.expiresAt;
+  expired(self: TokenSet, skewMs: number = 30000): boolean {
+    if (self.expiresAt === 0) return false;
+    return Date.now() + skewMs >= self.expiresAt;
   }
 
-  describe(): string {
-    return "token " + mask(this.accessToken) + " " +
-      (this.expiresAt === 0 ? "with no stated expiry" : "expires in " +
-        String(Math.max(0, Math.round((this.expiresAt - Date.now()) / 1000))) + "s") +
-      (this.refreshToken.length > 0 ? ", refreshes" : ", no refresh token");
+  describe(self: TokenSet): string {
+    return "token " + mask(self.accessToken) + " " +
+      (self.expiresAt === 0 ? "with no stated expiry" : "expires in " +
+        String(Math.max(0, Math.round((self.expiresAt - Date.now()) / 1000))) + "s") +
+      (self.refreshToken.length > 0 ? ", refreshes" : ", no refresh token");
   }
 
-  toString(): string {
-    return this.describe();
+  toString(self: TokenSet): string {
+    return self.describe();
   }
 }
 
@@ -646,9 +646,9 @@ export class DeviceAuthorization {
   expiresAt: number = 0;
   intervalMs: number = 5000;
 
-  describe(): string {
-    return "enter " + this.userCode + " at " + this.verificationUri +
-      " by " + HttpDate(new Date(this.expiresAt));
+  describe(self: DeviceAuthorization): string {
+    return "enter " + self.userCode + " at " + self.verificationUri +
+      " by " + HttpDate(new Date(self.expiresAt));
   }
 }
 
@@ -766,40 +766,40 @@ export class Client {
   provider: Provider;
   tokens: TokenSet;
 
-  constructor(provider: Provider, tokens: TokenSet) {
-    this.provider = provider;
-    this.tokens = tokens;
+  constructor(self: Client, provider: Provider, tokens: TokenSet) {
+    self.provider = provider;
+    self.tokens = tokens;
   }
 
-  async api(method: string, url: string, options: any = {}): any {
+  async api(self: Client, method: string, url: string, options: any = {}): any {
     const headers: any = {};
     if (kind options.headers === "object" && options.headers !== null) {
       for (const key of Object.keys(options.headers)) headers[key] = options.headers[key];
     }
-    if (this.tokens.expired() && this.tokens.refreshToken.length > 0) {
-      this.tokens = refresh(this.provider, this.tokens);
+    if (self.tokens.expired() && self.tokens.refreshToken.length > 0) {
+      self.tokens = refresh(self.provider, self.tokens);
     }
-    headers.authorization = this.tokens.tokenType + " " + this.tokens.accessToken;
+    headers.authorization = self.tokens.tokenType + " " + self.tokens.accessToken;
     if (headers.accept === undefined) headers.accept = JSON_TYPE;
     const body = options.body === undefined ? undefined : options.body;
     let reply = http.request(method, url, headers, body, { redirect: 0 });
-    if (reply.status === 401 && this.tokens.refreshToken.length > 0) {
-      this.tokens = refresh(this.provider, this.tokens);
-      headers.authorization = this.tokens.tokenType + " " + this.tokens.accessToken;
+    if (reply.status === 401 && self.tokens.refreshToken.length > 0) {
+      self.tokens = refresh(self.provider, self.tokens);
+      headers.authorization = self.tokens.tokenType + " " + self.tokens.accessToken;
       reply = http.request(method, url, headers, body, { redirect: 0 });
     }
     return reply;
   }
 
-  async refresh(): any {
-    this.tokens = refresh(this.provider, this.tokens);
-    return this.tokens;
+  async refresh(self: Client): any {
+    self.tokens = refresh(self.provider, self.tokens);
+    return self.tokens;
   }
 
-  revoke(): void {
-    revoke(this.provider, this.tokens.accessToken);
-    if (this.tokens.refreshToken.length > 0) {
-      revoke(this.provider, this.tokens.refreshToken);
+  revoke(self: Client): void {
+    revoke(self.provider, self.tokens.accessToken);
+    if (self.tokens.refreshToken.length > 0) {
+      revoke(self.provider, self.tokens.refreshToken);
     }
   }
 }

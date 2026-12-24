@@ -23,14 +23,23 @@ class Body {
   vy: number;
   vz: number;
   mass: number;
-  constructor(x: number, y: number, z: number, vx: number, vy: number, vz: number, mass: number) {
-    this.x = x;
-    this.y = y;
-    this.z = z;
-    this.vx = vx;
-    this.vy = vy;
-    this.vz = vz;
-    this.mass = mass;
+  constructor(
+    self: Body,
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    mass: number
+  ) {
+    self.x = x;
+    self.y = y;
+    self.z = z;
+    self.vx = vx;
+    self.vy = vy;
+    self.vz = vz;
+    self.mass = mass;
   }
 }
 

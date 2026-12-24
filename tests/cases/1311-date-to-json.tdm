@@ -12,9 +12,9 @@ assert(JSON.stringify([at]) === '["2020-01-02T03:04:05.678Z"]');
 class Point {
   x: number;
   y: number;
-  constructor(x: number, y: number) {
-    this.x = x;
-    this.y = y;
+  constructor(self: Point, x: number, y: number) {
+    self.x = x;
+    self.y = y;
   }
 }
 assert(JSON.stringify(new Point(1, 2)) === '{"x":1,"y":2}');

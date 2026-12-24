@@ -1,4 +1,4 @@
 //! expect: Cannot read property 'x': it only has a setter
-class C { set x(v: number) { } }
+class C { set x(self: C, v: number) { } }
 const c = new C();
 c.x;

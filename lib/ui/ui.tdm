@@ -97,74 +97,74 @@ export class Window {
   startedAt: number = 0;
   requested: boolean = false;
 
-  constructor(app: App, title: string, width: number, height: number) {
-    this.app = app;
-    this.title = title;
-    this.canvas = new Canvas(width, height);
+  constructor(self: Window, app: App, title: string, width: number, height: number) {
+    self.app = app;
+    self.title = title;
+    self.canvas = new Canvas(width, height);
   }
 
   // Called whenever the window needs pixels: an expose, a resize, or a
   // requestFrame from anything else.
-  onPaint(handler: (canvas: Canvas) => void): Window {
-    this.paintHandler = handler;
-    return this;
+  onPaint(self: Window, handler: (canvas: Canvas) => void): Window {
+    self.paintHandler = handler;
+    return self;
   }
 
-  onKey(handler: (event: KeyEvent) => boolean): Window {
-    this.keyHandler = handler;
-    return this;
+  onKey(self: Window, handler: (event: KeyEvent) => boolean): Window {
+    self.keyHandler = handler;
+    return self;
   }
 
-  onPointer(handler: (event: PointerEvent) => void): Window {
-    this.pointerHandler = handler;
-    return this;
+  onPointer(self: Window, handler: (event: PointerEvent) => void): Window {
+    self.pointerHandler = handler;
+    return self;
   }
 
-  onResize(handler: (event: ResizeEvent) => void): Window {
-    this.resizeHandler = handler;
-    return this;
+  onResize(self: Window, handler: (event: ResizeEvent) => void): Window {
+    self.resizeHandler = handler;
+    return self;
   }
 
-  onClose(handler: () => void): Window {
-    this.closeHandler = handler;
-    return this;
+  onClose(self: Window, handler: () => void): Window {
+    self.closeHandler = handler;
+    return self;
   }
 
   // A frame callback asks for continuous frames. It runs once per frame
   // budget and draws only what changed, while onPaint draws the whole window
   // when the display has lost it (an expose, a resize, or requestFrame). Both
   // draw through the same canvas, so a program may paint everything in either.
-  onFrame(handler: (event: FrameEvent) => void): Window {
-    this.frameHandler = handler;
-    this.startedAt = Date.now();
-    return this;
+  onFrame(self: Window, handler: (event: FrameEvent) => void): Window {
+    self.frameHandler = handler;
+    self.startedAt = Date.now();
+    return self;
   }
 
-  width(): number {
-    return this.canvas.width;
+  width(self: Window): number {
+    return self.canvas.width;
   }
 
-  height(): number {
-    return this.canvas.height;
+  height(self: Window): number {
+    return self.canvas.height;
   }
 
   // Repaints once at the next frame without asking for a continuous stream.
-  requestFrame(): void {
-    this.requested = true;
-    this.app.wake();
+  requestFrame(self: Window): void {
+    self.requested = true;
+    self.app.wake();
   }
 
-  setTitle(title: string): void {
-    this.title = title;
-    this.app.x11.setTitle(this.id, title);
+  setTitle(self: Window, title: string): void {
+    self.title = title;
+    self.app.x11.setTitle(self.id, title);
   }
 
-  paint(): void {
-    this.requested = false;
-    this.frames = this.frames + 1;
-    if (this.paintHandler === null) return;
-    this.paintHandler(this.canvas);
-    this.canvas.present();
+  paint(self: Window): void {
+    self.requested = false;
+    self.frames = self.frames + 1;
+    if (self.paintHandler === null) return;
+    self.paintHandler(self.canvas);
+    self.canvas.present();
   }
 }
 
@@ -176,35 +176,35 @@ export class App {
   woken: boolean = false;
   frameHolder: Window | null = null;
 
-  constructor(display: string = "") {
-    this.x11 = new X11(display);
-    this.theme = new Theme();
+  constructor(self: App, display: string = "") {
+    self.x11 = new X11(display);
+    self.theme = new Theme();
   }
 
   // Opens a window on the display and paints it black until the first paint
   // handler runs.
-  window(title: string, width: number, height: number, background: number = 0): Window {
-    const window = new Window(this, title, width, height);
-    window.id = this.x11.createWindow(64, 64, width, height, title, background);
-    window.gc = this.x11.createGc(window.id);
-    window.canvas.attach(this.x11, window.id, window.gc);
-    this.windows.push(window);
+  window(self: App, title: string, width: number, height: number, background: number = 0): Window {
+    const window = new Window(self, title, width, height);
+    window.id = self.x11.createWindow(64, 64, width, height, title, background);
+    window.gc = self.x11.createGc(window.id);
+    window.canvas.attach(self.x11, window.id, window.gc);
+    self.windows.push(window);
     return window;
   }
 
-  wake(): void {
-    this.woken = true;
+  wake(self: App): void {
+    self.woken = true;
   }
 
-  quit(): void {
-    this.running = false;
-    this.woken = true;
+  quit(self: App): void {
+    self.running = false;
+    self.woken = true;
   }
 
   // A one-shot timer on the application's own clock. The callback runs on the
   // loop's thread, so it may draw.
-  after(milliseconds: number, callback: () => void): number {
-    const app = this;
+  after(self: App, milliseconds: number, callback: () => void): number {
+    const app = self;
     return setTimeout(
       (): void => {
         callback();
@@ -214,25 +214,25 @@ export class App {
     );
   }
 
-  cancel(timer: number): void {
+  cancel(self: App, timer: number): void {
     clearTimeout(timer);
   }
 
-  async run(): void {
-    this.running = true;
-    for (const window of this.windows) window.paint();
+  async run(self: App): void {
+    self.running = true;
+    for (const window of self.windows) window.paint();
     let nextFrame = Date.now();
     let previous = Date.now();
-    while (this.running) {
-      this.drain();
-      if (!this.running) break;
+    while (self.running) {
+      self.drain();
+      if (!self.running) break;
       const now = Date.now();
       let animating = false;
-      for (const window of this.windows) {
+      for (const window of self.windows) {
         if (window.frameHandler !== null) animating = true;
       }
       if (animating && now >= nextFrame) {
-        for (const window of this.windows) {
+        for (const window of self.windows) {
           if (window.frameHandler === null) continue;
           const event = new FrameEvent();
           event.time = now;
@@ -244,42 +244,42 @@ export class App {
         previous = now;
         nextFrame = now + FRAME_MS;
       }
-      for (const window of this.windows) {
+      for (const window of self.windows) {
         if (window.requested) window.paint();
       }
-      if (!this.running) break;
+      if (!self.running) break;
       if (animating) {
         const wait = nextFrame - Date.now();
         await delay(wait > 0 ? wait : 1);
       } else {
-        await this.idle();
+        await self.idle();
       }
     }
-    this.shutdown();
+    self.shutdown();
   }
 
-  async idle(): void {
+  async idle(self: App): void {
     const until = Date.now() + IDLE_POLL_MS;
-    while (!this.woken && net.available(this.x11.fd) === 0 && Date.now() < until) {
+    while (!self.woken && net.available(self.x11.fd) === 0 && Date.now() < until) {
       await delay(1);
     }
-    this.woken = false;
+    self.woken = false;
   }
 
   // Reads every packet the socket already holds and dispatches it. One event
   // at a time, in the order the server sent them.
-  drain(): void {
-    if (this.x11.fd < 0) return;
+  drain(self: App): void {
+    if (self.x11.fd < 0) return;
     for (;;) {
-      const packet = this.x11.pollEvent();
+      const packet = self.x11.pollEvent();
       if (packet === null) return;
-      this.dispatch(this.x11.decode(packet));
-      if (!this.running) return;
+      self.dispatch(self.x11.decode(packet));
+      if (!self.running) return;
     }
   }
 
-  dispatch(event: WireEvent): void {
-    const window = this.find(event.window);
+  dispatch(self: App, event: WireEvent): void {
+    const window = self.find(event.window);
     if (window === null) return;
     if (event.code === EVENT_EXPOSE) {
       if (event.count > 0) return;
@@ -293,44 +293,44 @@ export class App {
       if (window.resizeHandler !== null) window.resizeHandler(resized);
       window.paint();
     } else if (event.code === EVENT_KEY_PRESS || event.code === EVENT_KEY_RELEASE) {
-      const key = this.keyEvent(event);
+      const key = self.keyEvent(event);
       if (event.code === EVENT_KEY_RELEASE) return;
       let handled = false;
       if (window.keyHandler !== null) handled = window.keyHandler(key) === true;
-      if (!handled && key.key === "Escape") this.quit();
+      if (!handled && key.key === "Escape") self.quit();
     } else if (event.code === EVENT_BUTTON_PRESS || event.code === EVENT_BUTTON_RELEASE || event.code === EVENT_MOTION) {
       if (window.pointerHandler === null) return;
-      window.pointerHandler(this.pointerEvent(event));
+      window.pointerHandler(self.pointerEvent(event));
     } else if (event.code === EVENT_CLIENT_MESSAGE) {
-      if (event.data0 === this.x11.deleteWindowAtom) this.closeWindow(window);
+      if (event.data0 === self.x11.deleteWindowAtom) self.closeWindow(window);
     } else if (event.code === EVENT_DESTROY) {
       window.closed = true;
     }
   }
 
-  find(id: number): Window | null {
-    for (const window of this.windows) {
+  find(self: App, id: number): Window | null {
+    for (const window of self.windows) {
       if (window.id === id) return window;
     }
     return null;
   }
 
-  closeWindow(window: Window): void {
+  closeWindow(self: App, window: Window): void {
     window.closed = true;
     if (window.closeHandler !== null) window.closeHandler();
-    this.x11.destroyWindow(window.id);
+    self.x11.destroyWindow(window.id);
     const kept: Window[] = [];
-    for (const other of this.windows) {
+    for (const other of self.windows) {
       if (other !== window) kept.push(other);
     }
-    this.windows = kept;
-    if (this.windows.length === 0) this.quit();
+    self.windows = kept;
+    if (self.windows.length === 0) self.quit();
   }
 
-  keyEvent(event: WireEvent): KeyEvent {
+  keyEvent(self: App, event: WireEvent): KeyEvent {
     const key = new KeyEvent();
     const shift = (event.state & STATE_SHIFT) !== 0;
-    const keysym = this.x11.keysym(event.detail, shift ? 1 : 0);
+    const keysym = self.x11.keysym(event.detail, shift ? 1 : 0);
     key.key = keyName(keysym);
     key.text = keyText(keysym);
     key.shift = shift;
@@ -340,7 +340,7 @@ export class App {
     return key;
   }
 
-  pointerEvent(event: WireEvent): PointerEvent {
+  pointerEvent(self: App, event: WireEvent): PointerEvent {
     const pointer = new PointerEvent();
     pointer.x = event.x;
     pointer.y = event.y;
@@ -365,10 +365,10 @@ export class App {
     return pointer;
   }
 
-  shutdown(): void {
-    for (const window of this.windows) this.x11.destroyWindow(window.id);
-    this.windows = [];
-    this.x11.close();
+  shutdown(self: App): void {
+    for (const window of self.windows) self.x11.destroyWindow(window.id);
+    self.windows = [];
+    self.x11.close();
 
   }
 }

@@ -112,11 +112,11 @@ assert(empty.b === undefined);
 
 // ---- private async methods ----
 class Async {
-  private async value(): number {
+  private async value(self: Async): number {
     return await Promise.resolve(42);
   }
-  async run(): number {
-    return await this.value();
+  async run(self: Async): number {
+    return await self.value();
   }
 }
 assert((await new Async().run()) === 42);

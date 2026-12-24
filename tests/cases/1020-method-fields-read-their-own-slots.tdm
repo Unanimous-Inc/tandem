@@ -1,8 +1,8 @@
 //! stdout: ^method-fields-read-their-own-slots ok$
-// A method body reads `this.<field>` at that field's index in its class's
+// A method body reads `self.<field>` at that field's index in its class's
 // layout, and those indices are assigned when the class is analyzed. A method
 // resolved from a class the analyzer reaches first was compiled before the
-// assignment, so every field it read resolved to index 0 and `this.id` answered
+// assignment, so every field it read resolved to index 0 and `self.id` answered
 // whatever the first field held -- in the methods reached early and not in their
 // siblings, which is what made it look like a wrong receiver.
 //
@@ -11,7 +11,7 @@
 // early. label and tag read the same field, so a fix that only reorders one
 // of them cannot pass this.
 class Early {
-  call(target: Target): string {
+  call(self: Early, target: Target): string {
     return target.label();
   }
 }
@@ -19,15 +19,15 @@ class Early {
 class Target {
   first: any;
   id: string;
-  constructor(first: any, id: string) {
-    this.first = first;
-    this.id = id;
+  constructor(self: Target, first: any, id: string) {
+    self.first = first;
+    self.id = id;
   }
-  label(): string {
-    return "label(" + this.id + ")";
+  label(self: Target): string {
+    return "label(" + self.id + ")";
   }
-  tag(): string {
-    return "tag(" + this.id + ")";
+  tag(self: Target): string {
+    return "tag(" + self.id + ")";
   }
 }
 

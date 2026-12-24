@@ -37,9 +37,9 @@ assert(arr.propertyIsEnumerable("length") === false);
 class Counter {
   total: number = 0;
   label: string = "n";
-  bump(): number {
-    this.total = this.total + 1;
-    return this.total;
+  bump(self: Counter): number {
+    self.total = self.total + 1;
+    return self.total;
   }
 }
 

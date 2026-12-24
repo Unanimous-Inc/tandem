@@ -5,9 +5,9 @@
 fn makeCounter(start: number): any {
   class Counter {
     count: number;
-    constructor(n: number) { this.count = n; }
-    inc(): number { this.count += 1; return this.count; }
-    get value(): number { return this.count; }
+    constructor(self: Counter, n: number) { self.count = n; }
+    inc(self: Counter): number { self.count += 1; return self.count; }
+    get value(self: Counter): number { return self.count; }
   }
   const c = new Counter(start);
   c.inc();
@@ -20,10 +20,10 @@ assert(c.value === 12);
 // a nested class method captures a local of the enclosing function
 class Outer {
   base: number = 100;
-  make(): any {
-    const self = this;
+  make(self: Outer): any {
+    const recv = self;
     class Inner {
-      get(): number { return self.base; }
+      get(recv: Inner): number { return recv.base; }
     }
     return new Inner();
   }
@@ -32,11 +32,11 @@ assert(new Outer().make().get() === 100);
 
 // inheritance from a class declared outside
 class Animal {
-  name(): string { return "animal"; }
+  name(recv: Animal): string { return "animal"; }
 }
 fn makeDog(): any {
   class Dog extends Animal {
-    name(): string { return "dog from " + super.name(); }
+    name(recv: Dog): string { return "dog from " + super.name(); }
   }
   return new Dog();
 }
@@ -60,7 +60,7 @@ fn loopClasses(): number {
   for (let i = 0; i < 3; i++) {
     class Per {
       v: number;
-      constructor() { this.v = i; }
+      constructor(recv: Per) { recv.v = i; }
     }
     sum += new Per().v;
   }

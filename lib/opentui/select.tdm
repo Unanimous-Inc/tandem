@@ -15,73 +15,73 @@ export class SelectRenderable extends ui.Renderable {
   selectedBg: number = 4;
   onSelect: fn | null = null;
 
-  constructor(options: ui.Options = {}) {
+  constructor(self: SelectRenderable, options: ui.Options = {}) {
     super(options);
-    this.items = options.items === undefined ? [] : options.items;
-    this.selected = options.selected === undefined ? 0 : options.selected;
-    this.itemFg = this.fg;
-    this.itemBg = this.bg;
-    this.selectedFg = options.selectedFg === undefined ? 0 : options.selectedFg;
-    this.selectedBg = options.selectedBg === undefined ? 4 : options.selectedBg;
-    this.clampSelected();
-    const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    self.items = options.items === undefined ? [] : options.items;
+    self.selected = options.selected === undefined ? 0 : options.selected;
+    self.itemFg = self.fg;
+    self.itemBg = self.bg;
+    self.selectedFg = options.selectedFg === undefined ? 0 : options.selectedFg;
+    self.selectedBg = options.selectedBg === undefined ? 4 : options.selectedBg;
+    self.clampSelected();
+    const recv = self;
+    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
       let widest = 0;
-      for (const item of self.items) {
+      for (const item of recv.items) {
         if (item.length > widest) widest = item.length;
       }
-      return { width: widest, height: self.items.length };
+      return { width: widest, height: recv.items.length };
     };
   }
 
-  setItems(items: string[], selected: number = 0): void {
-    this.items = items;
-    this.selected = selected;
-    this.offset = 0;
-    this.clampSelected();
+  setItems(self: SelectRenderable, items: string[], selected: number = 0): void {
+    self.items = items;
+    self.selected = selected;
+    self.offset = 0;
+    self.clampSelected();
   }
 
-  clampSelected(): void {
-    if (this.selected < 0) this.selected = 0;
-    if (this.selected > this.items.length - 1) this.selected = Math.max(0, this.items.length - 1);
+  clampSelected(self: SelectRenderable): void {
+    if (self.selected < 0) self.selected = 0;
+    if (self.selected > self.items.length - 1) self.selected = Math.max(0, self.items.length - 1);
   }
 
   // Move the selection by `by` rows and keep it inside the list.
-  move(by: number): void {
-    this.selected = this.selected + by;
-    this.clampSelected();
+  move(self: SelectRenderable, by: number): void {
+    self.selected = self.selected + by;
+    self.clampSelected();
   }
 
-  handleKey(key: any): boolean {
+  handleKey(self: SelectRenderable, key: any): boolean {
     const name = key.name;
     if (name === "down" || name === "j") {
-      this.move(1);
+      self.move(1);
       return true;
     }
     if (name === "up" || name === "k") {
-      this.move(-1);
+      self.move(-1);
       return true;
     }
     if (name === "home") {
-      this.selected = 0;
+      self.selected = 0;
       return true;
     }
     if (name === "end") {
-      this.selected = this.items.length - 1;
-      this.clampSelected();
+      self.selected = self.items.length - 1;
+      self.clampSelected();
       return true;
     }
     if (name === "pagedown") {
-      this.move(Math.max(1, this.layout.ch - 1));
+      self.move(Math.max(1, self.layout.ch - 1));
       return true;
     }
     if (name === "pageup") {
-      this.move(-Math.max(1, this.layout.ch - 1));
+      self.move(-Math.max(1, self.layout.ch - 1));
       return true;
     }
     if (name === "return") {
-      const onSelect = this.onSelect;
-      if (onSelect !== null) onSelect(this.selected, this.items[this.selected]);
+      const onSelect = self.onSelect;
+      if (onSelect !== null) onSelect(self.selected, self.items[self.selected]);
       return true;
     }
     return false;
@@ -89,67 +89,67 @@ export class SelectRenderable extends ui.Renderable {
 
   // A click selects the row under the pointer, and the wheel moves the
   // selection by one: the list is the same list the keys move.
-  handleMouse(event: any): boolean {
+  handleMouse(self: SelectRenderable, event: any): boolean {
     if (event.pressed !== true) return false;
     if (event.button === 64) {
-      this.move(-1);
+      self.move(-1);
       return true;
     }
     if (event.button === 65) {
-      this.move(1);
+      self.move(1);
       return true;
     }
     if (event.button !== 0) return false;
     // A report's cell is counted from 1 and a row from 0.
-    const row = event.y - 1 - this.layout.cy + this.window(this.layout.ch);
-    if (row < 0 || row > this.items.length - 1) return false;
-    this.selected = row;
-    this.clampSelected();
-    const onSelect = this.onSelect;
-    if (onSelect !== null) onSelect(this.selected, this.items[this.selected]);
+    const row = event.y - 1 - self.layout.cy + self.window(self.layout.ch);
+    if (row < 0 || row > self.items.length - 1) return false;
+    self.selected = row;
+    self.clampSelected();
+    const onSelect = self.onSelect;
+    if (onSelect !== null) onSelect(self.selected, self.items[self.selected]);
     return true;
   }
 
   // The first item that is on screen: enough rows to hold the selection, never
   // past the end of the list.
-  window(height: number): number {
+  window(self: SelectRenderable, height: number): number {
     if (height <= 0) return 0;
-    let offset = this.offset;
-    if (this.selected - offset > height - 1) offset = this.selected - (height - 1);
-    if (offset > this.selected) offset = this.selected;
-    const most = Math.max(0, this.items.length - height);
+    let offset = self.offset;
+    if (self.selected - offset > height - 1) offset = self.selected - (height - 1);
+    if (offset > self.selected) offset = self.selected;
+    const most = Math.max(0, self.items.length - height);
     if (offset > most) offset = most;
     if (offset < 0) offset = 0;
     return offset;
   }
 
-  paint(canvas: ui.Canvas): void {
-    if (!this.visible) return;
-    const x = this.layout.cx;
-    const y = this.layout.cy;
-    const width = this.layout.cw;
-    const height = this.layout.ch;
-    if (this.bg >= 0) {
-      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+  paint(self: SelectRenderable, canvas: ui.Canvas): void {
+    if (!self.visible) return;
+    const x = self.layout.cx;
+    const y = self.layout.cy;
+    const width = self.layout.cw;
+    const height = self.layout.ch;
+    if (self.bg >= 0) {
+      canvas.fill(self.layout.x, self.layout.y, self.layout.width, self.layout.height, " ", self.fg, self.bg, "");
     }
-    const offset = this.window(height);
-    this.offset = offset;
-    const rows = Math.max(0, Math.min(height, this.items.length - offset));
+    const offset = self.window(height);
+    self.offset = offset;
+    const rows = Math.max(0, Math.min(height, self.items.length - offset));
     for (let i = 0; i < rows; i++) {
       const index = offset + i;
-      const item = this.items[index];
+      const item = self.items[index];
       const row = y + i;
-      if (index === this.selected) {
-        if (this.focused) {
-          canvas.fill(x, row, width, 1, " ", this.selectedFg, this.selectedBg, "");
-          canvas.text(x, row, item.slice(0, width), this.selectedFg, this.selectedBg, "");
+      if (index === self.selected) {
+        if (self.focused) {
+          canvas.fill(x, row, width, 1, " ", self.selectedFg, self.selectedBg, "");
+          canvas.text(x, row, item.slice(0, width), self.selectedFg, self.selectedBg, "");
         } else {
-          canvas.text(x, row, item.slice(0, width), this.itemFg, this.itemBg, "u");
+          canvas.text(x, row, item.slice(0, width), self.itemFg, self.itemBg, "u");
         }
       } else {
-        canvas.text(x, row, item.slice(0, width), this.itemFg, this.itemBg, "");
+        canvas.text(x, row, item.slice(0, width), self.itemFg, self.itemBg, "");
       }
     }
-    this.paintChildren(canvas);
+    self.paintChildren(canvas);
   }
 }

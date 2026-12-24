@@ -29,7 +29,7 @@ assert(cst is Set && cst.has("a"), "a cloned Set still answers has");
 
 class Point {
   a: number = 1;
-  m(): number { return 7; }
+  m(self: Point): number { return 7; }
 }
 const p: any = new Point();
 const cp: any = structuredClone(p);

@@ -114,8 +114,8 @@ export class SafePath {
   segments: string[] = [];
   trailingSlash: boolean = false;
 
-  get relative(): string {
-    return this.segments.join("/");
+  get relative(self: SafePath): string {
+    return self.segments.join("/");
   }
 }
 
@@ -156,7 +156,7 @@ export class Options {
 
   // A class is a contract the checker wants an instance of, so a caller's
   // object literal is read field by field here rather than asserted.
-  merge(given: any): Options {
+  merge(self: Options, given: any): Options {
     const out = new Options();
     out.root = kind given.root === "string" ? given.root as string : out.root;
     out.index = kind given.index === "string" ? given.index as string : out.index;
@@ -182,28 +182,28 @@ export class Assets {
   options: Options;
   root: string;
 
-  constructor(options: any = {}) {
-    this.options = new Options().merge(options);
-    this.root = fs.realpath(this.options.root);
+  constructor(self: Assets, options: any = {}) {
+    self.options = new Options().merge(options);
+    self.root = fs.realpath(self.options.root);
   }
 
   // The handler. A GET or HEAD for a path under the root; anything else is the
   // caller's business, which is what makes this usable behind a router.
-  async handle(req: http.Request): any {
-    return this.answer(req);
+  async handle(self: Assets, req: http.Request): any {
+    return self.answer(req);
   }
 
-  async answer(req: http.Request): any {
+  async answer(self: Assets, req: http.Request): any {
     if (req.method !== "GET" && req.method !== "HEAD") {
       return new http.Response(405).set("allow", "GET, HEAD");
     }
     const safe = safePath(req.path);
-    let filePath = path.join(this.root, safe.relative);
+    let filePath = path.join(self.root, safe.relative);
     let stats: any = null;
     try {
       stats = fs.stat(filePath);
     } catch (e) {
-      return this.miss(req, safe);
+      return self.miss(req, safe);
     }
     if (stats.isDirectory) {
       // A directory without its trailing slash is a relative-link trap:
@@ -213,38 +213,38 @@ export class Assets {
         const target = req.path + "/" + (req.query.length > 0 ? "?" + req.query : "");
         return http.Response.redirect(target, 301);
       }
-      if (this.options.index.length === 0) return new http.Response(403, "no index");
-      filePath = path.join(filePath, this.options.index);
+      if (self.options.index.length === 0) return new http.Response(403, "no index");
+      filePath = path.join(filePath, self.options.index);
       try {
         stats = fs.stat(filePath);
       } catch (e) {
-        return this.miss(req, safe);
+        return self.miss(req, safe);
       }
-      if (stats.isDirectory) return this.miss(req, safe);
+      if (stats.isDirectory) return self.miss(req, safe);
     }
-    if (!stats.isFile) return this.miss(req, safe);
+    if (!stats.isFile) return self.miss(req, safe);
     let real = "";
     try {
       real = fs.realpath(filePath);
     } catch (e) {
-      return this.miss(req, safe);
+      return self.miss(req, safe);
     }
-    if (!within(this.root, real)) {
+    if (!within(self.root, real)) {
       // A symlink that resolves outside the root is not a file this server has,
       // whatever the request said.
       return new http.Response(403, "forbidden");
     }
-    return this.sendFile(req, filePath, real, stats);
+    return self.sendFile(req, filePath, real, stats);
   }
 
-  private miss(req: http.Request, safe: SafePath): http.Response {
-    const res = new http.Response(404, this.options.notFound);
+  private miss(self: Assets, req: http.Request, safe: SafePath): http.Response {
+    const res = new http.Response(404, self.options.notFound);
     res.set("content-type", "text/plain; charset=utf-8");
     res.set("cache-control", "no-cache");
     return res;
   }
 
-  private sendFile(req: http.Request, filePath: string, real: string, stats: any): any {
+  private sendFile(self: Assets, req: http.Request, filePath: string, real: string, stats: any): any {
     const name = filePath.slice(filePath.lastIndexOf("/") + 1);
     const type = contentTypeFor(filePath);
     const immutable = isImmutableName(name);
@@ -255,21 +255,21 @@ export class Assets {
     res.set("etag", etag);
     res.set("last-modified", lastModified.toUTCString());
     res.set("cache-control", immutable
-      ? "public, max-age=" + String(this.options.immutableMaxAge) + ", immutable"
-      : "public, max-age=" + String(this.options.maxAge));
+      ? "public, max-age=" + String(self.options.immutableMaxAge) + ", immutable"
+      : "public, max-age=" + String(self.options.maxAge));
     res.set("accept-ranges", "bytes");
     res.set("x-content-type-options", "nosniff");
 
     // Negotiation happens before the conditional checks, because a 304 has to
     // describe the same representation the 200 would have carried: a client
     // that cached the gzip must not be told the identity encoding is current.
-    const encoding = this.negotiate(req, real, type, stats.size);
+    const encoding = self.negotiate(req, real, type, stats.size);
     if (encoding.encoding.length > 0) {
       res.set("content-encoding", encoding.encoding);
       res.set("vary", "accept-encoding");
     }
 
-    if (this.notModified(req, etag, stats.mtimeMs)) {
+    if (self.notModified(req, etag, stats.mtimeMs)) {
       res.status = 304;
       res.remove("content-type");
       return res;
@@ -329,13 +329,13 @@ export class Assets {
   // Which representation to send, and the file that holds it. A precompressed
   // sibling wins when it exists and the client accepts it; otherwise gzip is
   // made on the fly for text that is big enough to gain from it.
-  private negotiate(req: http.Request, filePath: string, type: string, size: number): Encoding {
+  private negotiate(self: Assets, req: http.Request, filePath: string, type: string, size: number): Encoding {
     const out = new Encoding();
     out.path = filePath;
     out.length = size;
     out.encoding = "";
     const accept = (req.header("accept-encoding") ?? "").toLowerCase();
-    if (this.options.precompressed) {
+    if (self.options.precompressed) {
       // Brotli first when the client takes it: nothing here can make one, so a
       // file beside the original is the only way it is ever served.
       if (acceptAllows(accept, "br") && fs.exists(filePath + ".br")) {
@@ -351,7 +351,7 @@ export class Assets {
         return out;
       }
     }
-    if (acceptAllows(accept, "gzip") && isCompressible(type) && size >= this.options.gzipMinBytes) {
+    if (acceptAllows(accept, "gzip") && isCompressible(type) && size >= self.options.gzipMinBytes) {
       const text = fs.readFile(filePath);
       const packed = gzip.compress(text);
       if (packed.byteLength() < size) {
@@ -366,7 +366,7 @@ export class Assets {
     return out;
   }
 
-  private notModified(req: http.Request, etag: string, mtimeMs: number): boolean {
+  private notModified(self: Assets, req: http.Request, etag: string, mtimeMs: number): boolean {
     const ifNoneMatch = req.header("if-none-match");
     if (ifNoneMatch !== null) {
       for (const raw of ifNoneMatch.split(",")) {
@@ -573,7 +573,7 @@ export class UploadOptions {
   // other, and so a stored name says nothing about the uploader.
   nameBytes: number = 16;
 
-  merge(given: any): UploadOptions {
+  merge(self: UploadOptions, given: any): UploadOptions {
     const out = new UploadOptions();
     out.dir = kind given.dir === "string" ? given.dir as string : out.dir;
     if (kind given.maxBytes === "number") out.maxBytes = given.maxBytes;
@@ -586,28 +586,28 @@ export class Uploads {
   options: UploadOptions;
   dir: string;
 
-  constructor(options: any = {}) {
-    this.options = new UploadOptions().merge(options);
-    fs.mkdir(this.options.dir, { recursive: true });
-    this.dir = fs.realpath(this.options.dir);
+  constructor(self: Uploads, options: any = {}) {
+    self.options = new UploadOptions().merge(options);
+    fs.mkdir(self.options.dir, { recursive: true });
+    self.dir = fs.realpath(self.options.dir);
   }
 
   // Stores the request's body and answers what was stored. The type comes from
   // the bytes; the `content-type` the client sent is read for nothing.
-  put(req: http.Request): any {
+  put(self: Uploads, req: http.Request): any {
     const declared = req.header("content-type");
     if (declared !== null && declared.toLowerCase().startsWith("multipart/")) {
       throw new http.HttpError(415, "multipart bodies are not accepted; send the raw file");
     }
-    if (req.body.length > this.options.maxBytes) {
-      throw new http.HttpError(413, "the upload is larger than " + String(this.options.maxBytes) + " bytes");
+    if (req.body.length > self.options.maxBytes) {
+      throw new http.HttpError(413, "the upload is larger than " + String(self.options.maxBytes) + " bytes");
     }
     const kind = sniff(req.body);
     if (kind.type.length === 0) {
       throw new http.HttpError(415, "the upload is not a format this server stores");
     }
-    const name = randomName(this.options.nameBytes) + "." + kind.extension;
-    const target = path.join(this.dir, name);
+    const name = randomName(self.options.nameBytes) + "." + kind.extension;
+    const target = path.join(self.dir, name);
     // A temporary name and a rename, so a reader never sees half an upload.
     const temp = target + ".part";
     fs.writeFile(temp, req.body, 0o644);
@@ -617,11 +617,11 @@ export class Uploads {
 
   // The response that serves a stored file back: attachment disposition, no
   // sniffing, and a type from its own extension.
-  serve(name: string): any {
+  serve(self: Uploads, name: string): any {
     const safe = safePath("/" + name);
     if (safe.segments.length !== 1) throw new http.HttpError(400, "bad stored name");
-    const target = path.join(this.dir, safe.relative);
-    if (!within(this.dir, target) || !fs.exists(target)) {
+    const target = path.join(self.dir, safe.relative);
+    if (!within(self.dir, target) || !fs.exists(target)) {
       return new http.Response(404, "not found");
     }
     const stats = fs.stat(target);

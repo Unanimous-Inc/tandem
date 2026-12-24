@@ -1,6 +1,6 @@
 //! expect: Property 'nope' does not exist on class 'C'
 //! names: 'nope' does not exist on class 'C'
 //! line: 6
-class C { m(): number { return 1; } }
+class C { m(self: C): number { return 1; } }
 const c = new C();
 c.nope();

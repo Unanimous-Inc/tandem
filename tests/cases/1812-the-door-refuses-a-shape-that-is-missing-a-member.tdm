@@ -17,7 +17,7 @@ interface By {
 }
 
 class Reader {
-  count(p: By): number {
+  count(self: Reader, p: By): number {
     return p.by;
   }
 }

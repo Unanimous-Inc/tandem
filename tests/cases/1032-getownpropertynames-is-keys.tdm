@@ -29,9 +29,9 @@ assert(Object.getOwnPropertyNames(written).join(",") === "z,m,a");
 class Order {
   z: number;
   m: number;
-  constructor() {
-    this.z = 1;
-    this.m = 2;
+  constructor(self: Order) {
+    self.z = 1;
+    self.m = 2;
   }
 }
 const order = new Order();
@@ -42,9 +42,9 @@ assert(Object.getOwnPropertyNames(order).join(",") === "z,m");
 class Point {
   y: number;
   x: number;
-  constructor() {
-    this.y = 2;
-    this.x = 1;
+  constructor(self: Point) {
+    self.y = 2;
+    self.x = 1;
   }
 }
 const p = new Point();

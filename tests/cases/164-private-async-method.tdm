@@ -1,21 +1,21 @@
 // `private` is a contextual modifier and may be followed by `async` or `*`.
 class Counter {
-  private async next(n: number): number {
+  private async next(self: Counter, n: number): number {
     await delay(1);
     return n + 1;
   }
-  async run(): number {
-    return await this.next(41);
+  async run(self: Counter): number {
+    return await self.next(41);
   }
   private static async label(): string { return "ok"; }
   static async callLabel(): string { return await Counter.label(); }
-  private *values() {
+  private *values(self: Counter) {
     yield 1;
     yield 2;
   }
-  collect(): number[] {
+  collect(self: Counter): number[] {
     const out: number[] = [];
-    for (const v of this.values()) { out.push(v); }
+    for (const v of self.values()) { out.push(v); }
     return out;
   }
 }

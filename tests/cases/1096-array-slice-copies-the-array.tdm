@@ -17,8 +17,8 @@ assert(part[0] === 9);
 
 class Box {
   n: number;
-  constructor(n: number) {
-    this.n = n;
+  constructor(self: Box, n: number) {
+    self.n = n;
   }
 }
 const box = new Box(1);

@@ -17,32 +17,32 @@ export class ProgressRenderable extends ui.Renderable {
   full: string = "█";
   empty: string = "░";
 
-  constructor(options: ui.Options = {}) {
+  constructor(self: ProgressRenderable, options: ui.Options = {}) {
     super(options);
     const given = options.value;
-    this.value = kind given === "number" ? given as number : 0;
-    this.max = options.max === undefined ? 100 : options.max;
-    this.barFg = options.barFg === undefined ? 2 : options.barFg;
-    this.barBg = options.barBg === undefined ? this.bg : options.barBg;
-    this.trackFg = options.trackFg === undefined ? 8 : options.trackFg;
-    this.trackBg = options.trackBg === undefined ? this.bg : options.trackBg;
-    this.full = options.full === undefined ? "█" : options.full;
-    this.empty = options.empty === undefined ? "░" : options.empty;
-    const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    self.value = kind given === "number" ? given as number : 0;
+    self.max = options.max === undefined ? 100 : options.max;
+    self.barFg = options.barFg === undefined ? 2 : options.barFg;
+    self.barBg = options.barBg === undefined ? self.bg : options.barBg;
+    self.trackFg = options.trackFg === undefined ? 8 : options.trackFg;
+    self.trackBg = options.trackBg === undefined ? self.bg : options.trackBg;
+    self.full = options.full === undefined ? "█" : options.full;
+    self.empty = options.empty === undefined ? "░" : options.empty;
+    const recv = self;
+    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
       return { width: 10, height: 1 };
     };
   }
 
-  setValue(value: number): void {
-    this.value = value;
+  setValue(self: ProgressRenderable, value: number): void {
+    self.value = value;
   }
 
   // The fraction of the bar that is filled, clamped and rounded to cells so the
   // last cell is only filled when the value has reached it.
-  filled(width: number): number {
-    if (this.max <= 0) return 0;
-    let fraction = this.value / this.max;
+  filled(self: ProgressRenderable, width: number): number {
+    if (self.max <= 0) return 0;
+    let fraction = self.value / self.max;
     if (fraction < 0) fraction = 0;
     if (fraction > 1) fraction = 1;
     const cells = Math.round(fraction * width);
@@ -51,14 +51,14 @@ export class ProgressRenderable extends ui.Renderable {
     return cells;
   }
 
-  paint(canvas: ui.Canvas): void {
-    if (!this.visible) return;
-    const x = this.layout.cx;
-    const y = this.layout.cy;
-    const width = this.layout.cw;
+  paint(self: ProgressRenderable, canvas: ui.Canvas): void {
+    if (!self.visible) return;
+    const x = self.layout.cx;
+    const y = self.layout.cy;
+    const width = self.layout.cw;
     if (width <= 0) return;
-    const done = this.filled(width);
-    if (done > 0) canvas.text(x, y, this.full.repeat(done), this.barFg, this.barBg, "");
-    if (done < width) canvas.text(x + done, y, this.empty.repeat(width - done), this.trackFg, this.trackBg, "");
+    const done = self.filled(width);
+    if (done > 0) canvas.text(x, y, self.full.repeat(done), self.barFg, self.barBg, "");
+    if (done < width) canvas.text(x + done, y, self.empty.repeat(width - done), self.trackFg, self.trackBg, "");
   }
 }

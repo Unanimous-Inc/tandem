@@ -41,7 +41,7 @@ assert(add.bind(null, 1, 2, 3).length === 0, "and never below zero");
 // A method used as a value reports its own declared parameters, not the
 // receiver it carries.
 class Adder {
-  plus(a: number, b: number): number {
+  plus(self: Adder, a: number, b: number): number {
     return a + b;
   }
 }

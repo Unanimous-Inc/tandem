@@ -3,18 +3,18 @@
 // check_call_args when ctorFn->info was still NULL).
 class C {
   value: number = 7;
-  make(): C {
+  make(self: C): C {
     return new C();
   }
 }
 
 class G<T> {
   item: T;
-  constructor(item: T) {
-    this.item = item;
+  constructor(self: G<T>, item: T) {
+    self.item = item;
   }
-  clone(): G<T> {
-    return new G<T>(this.item);
+  clone(self: G<T>): G<T> {
+    return new G<T>(self.item);
   }
 }
 
@@ -23,15 +23,15 @@ fn indirect(): C {
 }
 
 class D {
-  viaFunction(): C {
+  viaFunction(self: D): C {
     return indirect();
   }
 }
 
 class SelfCtor {
   n: number;
-  constructor() {
-    this.n = 1;
+  constructor(self: SelfCtor) {
+    self.n = 1;
     new SelfCtor(); // never called, but must analyze
   }
 }

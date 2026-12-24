@@ -47,14 +47,14 @@ export class SqlError extends Error {
   driver: string;
   query: string;
   fatal: boolean;
-  constructor(message: string, code: string, driver: string, sqlState: string = "",
+  constructor(self: SqlError, message: string, code: string, driver: string, sqlState: string = "",
               query: string = "", fatal: boolean = false) {
     super(message);
-    this.code = code;
-    this.driver = driver;
-    this.sqlState = sqlState;
-    this.query = query;
-    this.fatal = fatal;
+    self.code = code;
+    self.driver = driver;
+    self.sqlState = sqlState;
+    self.query = query;
+    self.fatal = fatal;
   }
 }
 
@@ -244,28 +244,28 @@ export class StatementCache {
   private hits: number = 0;
   private misses: number = 0;
 
-  constructor(prepare: PrepareFn, limit: number = 32) {
-    this.prepareFn = prepare;
-    this.limit = limit < 1 ? 1 : limit;
+  constructor(self: StatementCache, prepare: PrepareFn, limit: number = 32) {
+    self.prepareFn = prepare;
+    self.limit = limit < 1 ? 1 : limit;
   }
 
   // The statement for this text, prepared if it is not already here.
-  take(sql: string): Statement {
-    const hit: any = this.items.get(sql);
+  take(self: StatementCache, sql: string): Statement {
+    const hit: any = self.items.get(sql);
     if (hit !== undefined) {
-      this.hits += 1;
-      this.touch(sql);
+      self.hits += 1;
+      self.touch(sql);
       return hit as Statement;
     }
-    this.misses += 1;
-    const stmt = this.prepareFn(sql);
-    this.items.set(sql, stmt);
-    this.order.push(sql);
-    while (this.order.length > this.limit) {
-      const oldest = this.order.shift();
+    self.misses += 1;
+    const stmt = self.prepareFn(sql);
+    self.items.set(sql, stmt);
+    self.order.push(sql);
+    while (self.order.length > self.limit) {
+      const oldest = self.order.shift();
       if (oldest === undefined) break;
-      const victim: any = this.items.get(oldest);
-      this.items.delete(oldest);
+      const victim: any = self.items.get(oldest);
+      self.items.delete(oldest);
       if (victim !== undefined) (victim as Statement).finalize();
     }
     return stmt;
@@ -274,29 +274,29 @@ export class StatementCache {
   // Forget one statement, or all of them. A connection being closed clears
   // the cache before it closes: a statement outliving its connection is a
   // handle to freed memory in every driver worth using.
-  drop(sql: string): void {
-    const stmt: any = this.items.get(sql);
+  drop(self: StatementCache, sql: string): void {
+    const stmt: any = self.items.get(sql);
     if (stmt === undefined) return;
-    this.items.delete(sql);
-    this.order = this.order.filter((k: string) => k !== sql);
+    self.items.delete(sql);
+    self.order = self.order.filter((k: string) => k !== sql);
     (stmt as Statement).finalize();
   }
 
-  clear(): void {
-    for (let i = 0; i < this.order.length; i++) {
-      const stmt: any = this.items.get(this.order[i]);
+  clear(self: StatementCache): void {
+    for (let i = 0; i < self.order.length; i++) {
+      const stmt: any = self.items.get(self.order[i]);
       if (stmt !== undefined) (stmt as Statement).finalize();
     }
-    this.items.clear();
-    this.order = [];
+    self.items.clear();
+    self.order = [];
   }
 
-  size(): number { return this.order.length; }
-  prepared(): number { return this.misses; }
-  reused(): number { return this.hits; }
+  size(self: StatementCache): number { return self.order.length; }
+  prepared(self: StatementCache): number { return self.misses; }
+  reused(self: StatementCache): number { return self.hits; }
 
-  private touch(sql: string): void {
-    this.order = this.order.filter((k: string) => k !== sql);
-    this.order.push(sql);
+  private touch(self: StatementCache, sql: string): void {
+    self.order = self.order.filter((k: string) => k !== sql);
+    self.order.push(sql);
   }
 }

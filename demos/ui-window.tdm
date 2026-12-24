@@ -31,29 +31,29 @@ class Stats {
   sampledAt: number = 0;
   started: number = 0;
 
-  constructor() {
-    this.started = Date.now();
-    this.sampledAt = this.started;
+  constructor(self: Stats) {
+    self.started = Date.now();
+    self.sampledAt = self.started;
   }
 
-  count(): void {
-    this.painted = this.painted + 1;
-    this.windowFrames = this.windowFrames + 1;
+  count(self: Stats): void {
+    self.painted = self.painted + 1;
+    self.windowFrames = self.windowFrames + 1;
   }
 
   // Frames painted per second over the time since the last sample.
-  sample(): number {
+  sample(self: Stats): number {
     const now = Date.now();
-    const elapsed = now - this.sampledAt;
-    if (elapsed <= 0) return this.rate;
-    this.rate = (this.windowFrames * 1000) / elapsed;
-    this.sampledAt = now;
-    this.windowFrames = 0;
-    return this.rate;
+    const elapsed = now - self.sampledAt;
+    if (elapsed <= 0) return self.rate;
+    self.rate = (self.windowFrames * 1000) / elapsed;
+    self.sampledAt = now;
+    self.windowFrames = 0;
+    return self.rate;
   }
 
-  seconds(): number {
-    return (Date.now() - this.started) / 1000;
+  seconds(self: Stats): number {
+    return (Date.now() - self.started) / 1000;
   }
 }
 

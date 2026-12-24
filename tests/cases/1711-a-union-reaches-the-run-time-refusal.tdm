@@ -11,12 +11,12 @@
 
 class Countdown {
   from: number;
-  constructor(n: number) {
-    this.from = n;
+  constructor(self: Countdown, n: number) {
+    self.from = n;
   }
-  iterate(): any {
+  iterate(self: Countdown): any {
     const out: number[] = [];
-    for (let i = this.from; i > 0; i--) out.push(i);
+    for (let i = self.from; i > 0; i--) out.push(i);
     return out;
   }
 }

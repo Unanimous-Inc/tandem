@@ -50,12 +50,12 @@ export class CookieOptions {
   // Seconds, or -1 for a session cookie that ends with the browser.
   maxAge: number = -1;
 
-  describe(): string {
-    return "path=" + this.path + ", secure=" + String(this.secure) +
-      ", httpOnly=" + String(this.httpOnly) + ", sameSite=" + this.sameSite;
+  describe(self: CookieOptions): string {
+    return "path=" + self.path + ", secure=" + String(self.secure) +
+      ", httpOnly=" + String(self.httpOnly) + ", sameSite=" + self.sameSite;
   }
 
-  merge(given: any): CookieOptions {
+  merge(self: CookieOptions, given: any): CookieOptions {
     const out = new CookieOptions();
     out.path = kind given.path === "string" ? given.path as string : out.path;
     out.domain = kind given.domain === "string" ? given.domain as string : out.domain;
@@ -93,44 +93,44 @@ export class Session {
   needsRotation: boolean = false;
   dirty: boolean = false;
 
-  get(name: string): string | null {
-    const value = this.data.get(name);
+  get(self: Session, name: string): string | null {
+    const value = self.data.get(name);
     return value === undefined ? null : value;
   }
 
-  has(name: string): boolean {
-    return this.data.has(name);
+  has(self: Session, name: string): boolean {
+    return self.data.has(name);
   }
 
-  set(name: string, value: string): Session {
-    this.data.set(name, value);
-    this.dirty = true;
-    return this;
+  set(self: Session, name: string, value: string): Session {
+    self.data.set(name, value);
+    self.dirty = true;
+    return self;
   }
 
-  unset(name: string): Session {
-    this.data.delete(name);
-    this.dirty = true;
-    return this;
+  unset(self: Session, name: string): Session {
+    self.data.delete(name);
+    self.dirty = true;
+    return self;
   }
 
-  json(name: string): any {
-    const raw = this.get(name);
+  json(self: Session, name: string): any {
+    const raw = self.get(name);
     if (raw === null) return null;
     return JSON.parse(raw);
   }
 
-  setJson(name: string, value: any): Session {
-    return this.set(name, JSON.stringify(value));
+  setJson(self: Session, name: string, value: any): Session {
+    return self.set(name, JSON.stringify(value));
   }
 
-  describe(): string {
-    return "session " + (this.id.length > 8 ? this.id.slice(0, 4) + "…" : "") +
-      " (" + String(this.data.size) + " fields)";
+  describe(self: Session): string {
+    return "session " + (self.id.length > 8 ? self.id.slice(0, 4) + "…" : "") +
+      " (" + String(self.data.size) + " fields)";
   }
 
-  toString(): string {
-    return this.describe();
+  toString(self: Session): string {
+    return self.describe();
   }
 }
 
@@ -147,33 +147,33 @@ export interface Store {
 export class MemoryStore implements Store {
   records: any = new Map();
 
-  load(id: string): Session | null {
-    const got = this.records.get(id);
+  load(self: MemoryStore, id: string): Session | null {
+    const got = self.records.get(id);
     return got === undefined ? null : got;
   }
 
-  save(session: Session): void {
-    this.records.set(session.id, session);
+  save(self: MemoryStore, session: Session): void {
+    self.records.set(session.id, session);
   }
 
-  destroy(id: string): void {
-    this.records.delete(id);
+  destroy(self: MemoryStore, id: string): void {
+    self.records.delete(id);
   }
 
-  reap(now: number): number {
+  reap(self: MemoryStore, now: number): number {
     let removed = 0;
-    for (const id of this.records.keys()) {
-      const record = this.records.get(id) as Session;
+    for (const id of self.records.keys()) {
+      const record = self.records.get(id) as Session;
       if (record.idleExpiresAt <= now || record.absoluteExpiresAt <= now) {
-        this.records.delete(id);
+        self.records.delete(id);
         removed++;
       }
     }
     return removed;
   }
 
-  describe(): string {
-    return "memory store (" + String(this.records.size) + " sessions)";
+  describe(self: MemoryStore): string {
+    return "memory store (" + String(self.records.size) + " sessions)";
   }
 }
 
@@ -182,20 +182,20 @@ export class MemoryStore implements Store {
 export class FileStore implements Store {
   dir: string;
 
-  constructor(dir: string) {
-    this.dir = dir;
+  constructor(self: FileStore, dir: string) {
+    self.dir = dir;
     fs.mkdir(dir, { recursive: true });
   }
 
-  private pathFor(id: string): string {
+  private pathFor(self: FileStore, id: string): string {
     // The id is base64url, so it is already a safe file name; refusing
     // anything else keeps a store from being walked out of its directory.
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("session: bad id in store");
-    return path.join(this.dir, id + ".json");
+    return path.join(self.dir, id + ".json");
   }
 
-  load(id: string): Session | null {
-    const file = this.pathFor(id);
+  load(self: FileStore, id: string): Session | null {
+    const file = self.pathFor(id);
     if (!fs.exists(file)) return null;
     let doc: any = null;
     try {
@@ -207,15 +207,15 @@ export class FileStore implements Store {
     return fromDoc(doc);
   }
 
-  save(session: Session): void {
-    const file = this.pathFor(session.id);
+  save(self: FileStore, session: Session): void {
+    const file = self.pathFor(session.id);
     const temp = file + "." + randomId(6) + ".tmp";
     fs.writeFile(temp, JSON.stringify(toDoc(session)));
     fs.rename(temp, file);
   }
 
-  destroy(id: string): void {
-    const file = this.pathFor(id);
+  destroy(self: FileStore, id: string): void {
+    const file = self.pathFor(id);
     try {
       fs.unlink(file);
     } catch (e) {
@@ -223,11 +223,11 @@ export class FileStore implements Store {
     }
   }
 
-  reap(now: number): number {
+  reap(self: FileStore, now: number): number {
     let removed = 0;
-    for (const entry of fs.readdir(this.dir)) {
+    for (const entry of fs.readdir(self.dir)) {
       if (!entry.endsWith(".json")) continue;
-      const file = path.join(this.dir, entry);
+      const file = path.join(self.dir, entry);
       let doc: any = null;
       try {
         doc = JSON.parse(fs.readFile(file));
@@ -247,8 +247,8 @@ export class FileStore implements Store {
     return removed;
   }
 
-  describe(): string {
-    return "file store at " + this.dir;
+  describe(self: FileStore): string {
+    return "file store at " + self.dir;
   }
 }
 
@@ -258,32 +258,32 @@ export class SqliteStore implements Store {
   db: number;
   statements: any = new Map();
 
-  constructor(path: string) {
-    this.db = sqlite.open(path);
-    sqlite.exec(this.db,
+  constructor(self: SqliteStore, path: string) {
+    self.db = sqlite.open(path);
+    sqlite.exec(self.db,
       "create table if not exists sessions (" +
       "id text primary key, data text not null, created_at integer not null, " +
       "last_seen_at integer not null, idle_expires_at integer not null, " +
       "absolute_expires_at integer not null, csrf text not null)");
   }
 
-  private statement(sql: string): number {
-    const got = this.statements.get(sql);
+  private statement(self: SqliteStore, sql: string): number {
+    const got = self.statements.get(sql);
     if (got !== undefined) return got;
-    const stmt = sqlite.prepare(this.db, sql);
-    this.statements.set(sql, stmt);
+    const stmt = sqlite.prepare(self.db, sql);
+    self.statements.set(sql, stmt);
     return stmt;
   }
 
-  load(id: string): Session | null {
-    const stmt = this.statement(
+  load(self: SqliteStore, id: string): Session | null {
+    const stmt = self.statement(
       "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
       "from sessions where id = ?1");
     sqlite.bind(stmt, 1, id);
     const got = sqlite.step(stmt);
     if (!got) {
       sqlite.finalize(stmt);
-      this.statements.delete(
+      self.statements.delete(
         "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
         "from sessions where id = ?1");
       return null;
@@ -299,16 +299,16 @@ export class SqliteStore implements Store {
     session.absoluteExpiresAt = sqlite.column(stmt, 5);
     session.csrfToken = sqlite.column(stmt, 6);
     sqlite.finalize(stmt);
-    this.statements.delete(
+    self.statements.delete(
       "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
       "from sessions where id = ?1");
     return session;
   }
 
-  save(session: Session): void {
+  save(self: SqliteStore, session: Session): void {
     const bag: any = {};
     for (const key of session.data.keys()) bag[key] = session.data.get(key) as string;
-    const stmt = this.statement(
+    const stmt = self.statement(
       "insert into sessions (id, data, created_at, last_seen_at, idle_expires_at, " +
       "absolute_expires_at, csrf) values (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
       "on conflict(id) do update set data = ?2, last_seen_at = ?4, " +
@@ -322,34 +322,34 @@ export class SqliteStore implements Store {
     sqlite.bind(stmt, 7, session.csrfToken);
     sqlite.step(stmt);
     sqlite.finalize(stmt);
-    this.statements.delete(
+    self.statements.delete(
       "insert into sessions (id, data, created_at, last_seen_at, idle_expires_at, " +
       "absolute_expires_at, csrf) values (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
       "on conflict(id) do update set data = ?2, last_seen_at = ?4, " +
       "idle_expires_at = ?5, absolute_expires_at = ?6, csrf = ?7");
   }
 
-  destroy(id: string): void {
-    const stmt = this.statement("delete from sessions where id = ?1");
+  destroy(self: SqliteStore, id: string): void {
+    const stmt = self.statement("delete from sessions where id = ?1");
     sqlite.bind(stmt, 1, id);
     sqlite.step(stmt);
     sqlite.finalize(stmt);
-    this.statements.delete("delete from sessions where id = ?1");
+    self.statements.delete("delete from sessions where id = ?1");
   }
 
-  reap(now: number): number {
-    const stmt = this.statement(
+  reap(self: SqliteStore, now: number): number {
+    const stmt = self.statement(
       "delete from sessions where idle_expires_at <= ?1 or absolute_expires_at <= ?1");
     sqlite.bind(stmt, 1, now);
     sqlite.step(stmt);
-    const removed = sqlite.changes(this.db);
+    const removed = sqlite.changes(self.db);
     sqlite.finalize(stmt);
-    this.statements.delete(
+    self.statements.delete(
       "delete from sessions where idle_expires_at <= ?1 or absolute_expires_at <= ?1");
     return removed;
   }
 
-  describe(): string {
+  describe(self: SqliteStore): string {
     return "sqlite store";
   }
 }
@@ -396,7 +396,7 @@ export class Config {
   csrfHeader: string = "x-csrf-token";
   cookie: CookieOptions = new CookieOptions();
 
-  merge(given: any): Config {
+  merge(self: Config, given: any): Config {
     const out = new Config();
     out.name = kind given.name === "string" ? given.name as string : out.name;
     out.mode = kind given.mode === "string" ? given.mode as string : out.mode;
@@ -453,12 +453,12 @@ export class Sessions {
   refused: number = 0;
   created: number = 0;
 
-  constructor(config: any, key: string, store: Store | null = null) {
+  constructor(self: Sessions, config: any, key: string, store: Store | null = null) {
     const merged = new Config().merge(kind config === "object" ? config : {});
-    this.config = merged;
+    self.config = merged;
     const config2 = merged;
-    this.key = key;
-    this.store = store;
+    self.key = key;
+    self.store = store;
     if (config2.mode === "server" && store === null) {
       throw new Error("session: server mode needs a store");
     }

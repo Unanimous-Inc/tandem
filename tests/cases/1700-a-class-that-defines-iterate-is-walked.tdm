@@ -9,12 +9,12 @@
 
 class Countdown {
   from: number;
-  constructor(n: number) {
-    this.from = n;
+  constructor(self: Countdown, n: number) {
+    self.from = n;
   }
-  iterate(): any {
+  iterate(self: Countdown): any {
     const out: number[] = [];
-    for (let i = this.from; i > 0; i--) out.push(i);
+    for (let i = self.from; i > 0; i--) out.push(i);
     return out;
   }
 }
@@ -33,7 +33,7 @@ assert(copied.join(",") === "2,1");
 
 // ---- an iterator the class answers is the caller's to step ----
 class Pair {
-  iterate(): any {
+  iterate(self: Pair): any {
     return [7, 8].values();
   }
 }

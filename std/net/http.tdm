@@ -60,9 +60,9 @@ export class Field {
   name: string;
   value: string;
 
-  constructor(name: string, value: string) {
-    this.name = name;
-    this.value = value;
+  constructor(self: Field, name: string, value: string) {
+    self.name = name;
+    self.value = value;
   }
 }
 
@@ -114,19 +114,19 @@ export class Request {
   // The number of bytes the client claimed, before the body was read.
   declaredLength: number = -1;
 
-  header(name: string): string | null {
-    const got = this.headers.get(name.toLowerCase());
+  header(self: Request, name: string): string | null {
+    const got = self.headers.get(name.toLowerCase());
     return got === undefined ? null : got;
   }
 
-  has(name: string): boolean {
-    return this.headers.has(name.toLowerCase());
+  has(self: Request, name: string): boolean {
+    return self.headers.has(name.toLowerCase());
   }
 
   // A cookie value, already percent-decoded once. `null` when the cookie is
   // absent, so an empty value and no value are different answers.
-  cookie(name: string): string | null {
-    const raw = this.header("cookie");
+  cookie(self: Request, name: string): string | null {
+    const raw = self.header("cookie");
     if (raw === null) return null;
     for (const part of raw.split(";")) {
       const pair = part.trim();
@@ -143,19 +143,19 @@ export class Request {
     return null;
   }
 
-  text(): string {
-    return bytes.text(this.body);
+  text(self: Request): string {
+    return bytes.text(self.body);
   }
 
   // A form body as a map. `+` is a space here and nowhere else: in a path and
   // in a query string a `+` is a `+`.
-  form(): any {
+  form(self: Request): any {
     const out = new Map<string, string>();
-    const type = this.header("content-type");
+    const type = self.header("content-type");
     if (type !== null && type.toLowerCase().indexOf("application/x-www-form-urlencoded") < 0) {
       return out;
     }
-    const text = this.text();
+    const text = self.text();
     for (const part of text.split("&")) {
       if (part.length === 0) continue;
       const eq = part.indexOf("=");
@@ -166,12 +166,12 @@ export class Request {
     return out;
   }
 
-  json(): any {
-    return JSON.parse(this.text());
+  json(self: Request): any {
+    return JSON.parse(self.text());
   }
 
-  queryParam(name: string): string | null {
-    for (const part of this.query.split("&")) {
+  queryParam(self: Request, name: string): string | null {
+    for (const part of self.query.split("&")) {
       if (part.length === 0) continue;
       const eq = part.indexOf("=");
       const key = eq < 0 ? part : part.slice(0, eq);
@@ -207,9 +207,9 @@ export class Response {
   stream: fn | null = null;
   declaredLength: number = -1;
 
-  constructor(status: number = 200, body: string = "") {
-    this.status = status;
-    if (body.length > 0) this.send(body);
+  constructor(self: Response, status: number = 200, body: string = "") {
+    self.status = status;
+    if (body.length > 0) self.send(body);
   }
 
   static text(text: string, status: number = 200): Response {
@@ -239,57 +239,57 @@ export class Response {
     return new Response(status, text);
   }
 
-  set(name: string, value: string): Response {
+  set(self: Response, name: string, value: string): Response {
     const lower = name.toLowerCase();
-    for (const field of this.fields) {
+    for (const field of self.fields) {
       if (field.name === lower) {
         field.value = value;
-        return this;
+        return self;
       }
     }
-    this.fields.push(new Field(lower, value));
-    return this;
+    self.fields.push(new Field(lower, value));
+    return self;
   }
 
-  append(name: string, value: string): Response {
-    this.fields.push(new Field(name.toLowerCase(), value));
-    return this;
+  append(self: Response, name: string, value: string): Response {
+    self.fields.push(new Field(name.toLowerCase(), value));
+    return self;
   }
 
-  get(name: string): string | null {
+  get(self: Response, name: string): string | null {
     const lower = name.toLowerCase();
-    for (const field of this.fields) {
+    for (const field of self.fields) {
       if (field.name === lower) return field.value;
     }
     return null;
   }
 
-  remove(name: string): Response {
+  remove(self: Response, name: string): Response {
     const lower = name.toLowerCase();
     const kept: Field[] = [];
-    for (const field of this.fields) {
+    for (const field of self.fields) {
       if (field.name !== lower) kept.push(field);
     }
-    this.fields = kept;
-    return this;
+    self.fields = kept;
+    return self;
   }
 
-  send(text: string): Response {
-    this.body = bytes.fromText(text);
-    if (this.get("content-type") === null) {
-      this.set("content-type", "text/plain; charset=utf-8");
+  send(self: Response, text: string): Response {
+    self.body = bytes.fromText(text);
+    if (self.get("content-type") === null) {
+      self.set("content-type", "text/plain; charset=utf-8");
     }
-    return this;
+    return self;
   }
 
-  sendBytes(data: number[]): Response {
-    this.body = data;
-    return this;
+  sendBytes(self: Response, data: number[]): Response {
+    self.body = data;
+    return self;
   }
 
-  streamWith(producer: fn): Response {
-    this.stream = producer;
-    return this;
+  streamWith(self: Response, producer: fn): Response {
+    self.stream = producer;
+    return self;
   }
 }
 
@@ -305,38 +305,38 @@ class Reader {
   eof: boolean = false;
   scanned: number = 0;
 
-  constructor(fd: number) {
-    this.fd = fd;
+  constructor(self: Reader, fd: number) {
+    self.fd = fd;
   }
 
-  fill(): boolean {
-    if (this.eof) return false;
-    const chunk = net.recvBytes(this.fd, 16384);
+  fill(self: Reader): boolean {
+    if (self.eof) return false;
+    const chunk = net.recvBytes(self.fd, 16384);
     if (chunk.length === 0) {
-      this.eof = true;
+      self.eof = true;
       return false;
     }
-    for (const b of chunk) this.buf.push(b);
+    for (const b of chunk) self.buf.push(b);
     return true;
   }
 
   // The bytes before `marker`, consuming the marker too. `null` at end of
   // stream before the marker arrived. Answers `[head, ok]` where ok is false
   // when the limit was passed.
-  until(marker: number[], limit: number): number[] | null {
+  until(self: Reader, marker: number[], limit: number): number[] | null {
     for (;;) {
-      const at = bytes.indexOf(this.buf, marker, this.scanned > marker.length ? this.scanned - marker.length : 0);
+      const at = bytes.indexOf(self.buf, marker, self.scanned > marker.length ? self.scanned - marker.length : 0);
       if (at >= 0) {
-        const head = bytes.sliceOf(this.buf, 0, at);
-        this.buf = bytes.sliceOf(this.buf, at + marker.length);
-        this.scanned = 0;
+        const head = bytes.sliceOf(self.buf, 0, at);
+        self.buf = bytes.sliceOf(self.buf, at + marker.length);
+        self.scanned = 0;
         return head;
       }
-      if (this.buf.length > limit) {
+      if (self.buf.length > limit) {
         throw new HttpError(431, "request head is larger than " + String(limit) + " bytes");
       }
-      this.scanned = this.buf.length;
-      if (!this.fill()) {
+      self.scanned = self.buf.length;
+      if (!self.fill()) {
         return null;
       }
     }
@@ -344,27 +344,27 @@ class Reader {
   }
 
   // Exactly n bytes, or as many as arrived before the stream ended.
-  exactly(n: number): number[] {
-    while (this.buf.length < n) {
-      if (!this.fill()) break;
+  exactly(self: Reader, n: number): number[] {
+    while (self.buf.length < n) {
+      if (!self.fill()) break;
     }
-    const want = n < this.buf.length ? n : this.buf.length;
-    const out = bytes.sliceOf(this.buf, 0, want);
-    this.buf = bytes.sliceOf(this.buf, want);
+    const want = n < self.buf.length ? n : self.buf.length;
+    const out = bytes.sliceOf(self.buf, 0, want);
+    self.buf = bytes.sliceOf(self.buf, want);
     return out;
   }
 
-  get empty(): boolean {
-    return this.buf.length === 0;
+  get empty(self: Reader): boolean {
+    return self.buf.length === 0;
   }
 }
 
 export class HttpError extends Error {
   status: number;
 
-  constructor(status: number, message: string) {
+  constructor(self: HttpError, status: number, message: string) {
     super(message);
-    this.status = status;
+    self.status = status;
   }
 }
 
@@ -374,16 +374,16 @@ class Head {
   version: string = "";
   fields: Field[] = [];
 
-  first(name: string): string | null {
-    for (const field of this.fields) {
+  first(self: Head, name: string): string | null {
+    for (const field of self.fields) {
       if (field.name === name) return field.value;
     }
     return null;
   }
 
-  all(name: string): string[] {
+  all(self: Head, name: string): string[] {
     const out: string[] = [];
-    for (const field of this.fields) {
+    for (const field of self.fields) {
       if (field.name === name) out.push(field.value);
     }
     return out;
@@ -553,49 +553,49 @@ export class Writer {
   ended: boolean = false;
   failures: number = 0;
 
-  constructor(fd: number, chunked: boolean) {
-    this.fd = fd;
-    this.chunked = chunked;
+  constructor(self: Writer, fd: number, chunked: boolean) {
+    self.fd = fd;
+    self.chunked = chunked;
   }
 
-  send(data: number[]): void {
-    if (this.ended) throw new Error("http: write after the response ended");
-    if (!this.chunked) {
-      if (data.length > 0) net.sendBytes(this.fd, data);
+  send(self: Writer, data: number[]): void {
+    if (self.ended) throw new Error("http: write after the response ended");
+    if (!self.chunked) {
+      if (data.length > 0) net.sendBytes(self.fd, data);
       return;
     }
     if (data.length === 0) return;
     const head = data.length.toString(16) + "\r\n";
-    net.send(this.fd, head);
-    net.sendBytes(this.fd, data);
-    net.send(this.fd, "\r\n");
+    net.send(self.fd, head);
+    net.sendBytes(self.fd, data);
+    net.send(self.fd, "\r\n");
   }
 
-  write(text: string): void {
-    this.send(bytes.fromText(text));
+  write(self: Writer, text: string): void {
+    self.send(bytes.fromText(text));
   }
 
   // Bytes that already came out of `fs.read`: the runtime hands them back as a
   // string whose bytes are the file's own, and `net.send` writes exactly those.
   // Nothing in between may slice or normalise it, which is why this door takes
   // the string rather than a re-encoded copy.
-  sendText(data: string): void {
-    if (this.ended) throw new Error("http: write after the response ended");
+  sendText(self: Writer, data: string): void {
+    if (self.ended) throw new Error("http: write after the response ended");
     const length = data.byteLength();
-    if (!this.chunked) {
-      if (length > 0) net.send(this.fd, data);
+    if (!self.chunked) {
+      if (length > 0) net.send(self.fd, data);
       return;
     }
     if (length === 0) return;
-    net.send(this.fd, length.toString(16) + "\r\n");
-    net.send(this.fd, data);
-    net.send(this.fd, "\r\n");
+    net.send(self.fd, length.toString(16) + "\r\n");
+    net.send(self.fd, data);
+    net.send(self.fd, "\r\n");
   }
 
-  end(): void {
-    if (this.ended) return;
-    this.ended = true;
-    if (this.chunked) net.send(this.fd, "0\r\n\r\n");
+  end(self: Writer): void {
+    if (self.ended) return;
+    self.ended = true;
+    if (self.chunked) net.send(self.fd, "0\r\n\r\n");
   }
 }
 
@@ -714,86 +714,86 @@ export class Server {
   // task removes itself when it ends.
   tasks: any = new Map();
 
-  constructor(handler: fn, limits: Limits, host: string, port: number) {
-    this.handler = handler;
-    this.limits = limits;
-    this.host = host;
-    this.port = port;
-    this.listenFd = http.listen(port, host);
-    this.port = net.localPort(this.listenFd);
+  constructor(self: Server, handler: fn, limits: Limits, host: string, port: number) {
+    self.handler = handler;
+    self.limits = limits;
+    self.host = host;
+    self.port = port;
+    self.listenFd = http.listen(port, host);
+    self.port = net.localPort(self.listenFd);
   }
 
   // The accept loop. It runs until `stop()`; each connection is a task, so a
   // slow client holds a coroutine and nothing else.
-  async start(): any {
-    while (this.running) {
+  async start(self: Server): any {
+    while (self.running) {
       let fd = -1;
       try {
-        fd = net.accept(this.listenFd);
+        fd = net.accept(self.listenFd);
       } catch (e) {
         break;
       }
-      if (!this.running) {
+      if (!self.running) {
         net.close(fd);
         break;
       }
-      if (this.live >= this.limits.connections) {
+      if (self.live >= self.limits.connections) {
         // Over the cap the answer is a 503 and a closed socket: accepting a
         // connection we cannot serve is worse than refusing it.
-        this.refuse(fd);
+        self.refuse(fd);
         continue;
       }
-      this.live++;
-      this.tasks.set(fd, this.handle(fd));
+      self.live++;
+      self.tasks.set(fd, self.handle(fd));
     }
-    net.close(this.listenFd);
-    return this.port;
+    net.close(self.listenFd);
+    return self.port;
   }
 
-  private refuse(fd: number): void {
+  private refuse(self: Server, fd: number): void {
     const text = "service unavailable: too many connections\r\n";
     net.send(fd, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " +
              String(text.length) + "\r\nConnection: close\r\n\r\n" + text);
     net.close(fd);
   }
 
-  private async handle(fd: number): any {
+  private async handle(self: Server, fd: number): any {
     const reader = new Reader(fd);
     let count = 0;
     try {
-      while (this.running && count < this.limits.requestsPerConnection) {
-        const raw = reader.until(bytes.CRLFCRLF, this.limits.head);
+      while (self.running && count < self.limits.requestsPerConnection) {
+        const raw = reader.until(bytes.CRLFCRLF, self.limits.head);
         if (raw === null) break;
         if (raw.length === 0) {
           // A bare CRLF before the request line is tolerated once by the
           // grammar; a stream of them is a client sending nothing.
           count++;
-          if (count > this.limits.requestsPerConnection) break;
+          if (count > self.limits.requestsPerConnection) break;
           continue;
         }
-        const req = this.read(fd, reader, raw);
+        const req = self.read(fd, reader, raw);
         if (req === null) break;
-        const answer = await Promise.resolve(this.handler(req));
+        const answer = await Promise.resolve(self.handler(req));
         const res = toResponse(answer);
-        this.served++;
-        const keep = await Promise.resolve(writeResponse(fd, req, res, this.limits));
+        self.served++;
+        const keep = await Promise.resolve(writeResponse(fd, req, res, self.limits));
         if (!keep) break;
         count++;
       }
     } catch (e) {
-      this.failed++;
+      self.failed++;
       const status = e is HttpError ? (e as HttpError).status : 500;
       const message = e is HttpError ? (e as HttpError).message : String(e);
-      this.report(fd, status, message);
+      self.report(fd, status, message);
     }
-    this.tasks.delete(fd);
+    self.tasks.delete(fd);
     net.close(fd);
-    this.live--;
-    return this.served;
+    self.live--;
+    return self.served;
   }
 
-  private read(fd: number, reader: Reader, raw: number[]): Request | null {
-    const head = parseHead(raw, this.limits);
+  private read(self: Server, fd: number, reader: Reader, raw: number[]): Request | null {
+    const head = parseHead(raw, self.limits);
     const frame = framing(head);
     const req = new Request();
     req.method = head.method;
@@ -834,11 +834,11 @@ export class Server {
     if (expect.indexOf("100-continue") >= 0 && (frame.chunked || frame.length > 0)) {
       net.send(fd, "HTTP/1.1 100 Continue\r\n\r\n");
     }
-    req.body = readBody(reader, frame, this.limits);
+    req.body = readBody(reader, frame, self.limits);
     return req;
   }
 
-  private report(fd: number, status: number, message: string): void {
+  private report(self: Server, fd: number, status: number, message: string): void {
     let text = message;
     if (text.length > 512) text = text.slice(0, 512);
     const body = bytes.fromText(text + "\n");
@@ -854,11 +854,11 @@ export class Server {
   // wake it is to connect to it: the loop wakes, sees the flag, closes both
   // sockets and returns. Closing the listener from here would leave the parked
   // accept reading a dead descriptor, which the runtime treats as a panic.
-  stop(): void {
-    if (!this.running) return;
-    this.running = false;
+  stop(self: Server): void {
+    if (!self.running) return;
+    self.running = false;
     try {
-      const wake = net.connect(this.host, this.port);
+      const wake = net.connect(self.host, self.port);
       net.close(wake);
     } catch (e) {
       // A listener already gone needs no waking.
