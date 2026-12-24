@@ -1,0 +1,77 @@
+// Every PNG shape a decoder can be handed, decoded to the pixels the fixture
+// generator hashed: colour types 0, 2, 3, 4 and 6, bit depths 1 to 16, tRNS in
+// all three forms, the five filter types, and Adam7 interlacing.
+//! env: ASSETS=$ROOT/tests/assets/image
+
+const dir = os.getenv("ASSETS");
+
+// name, sha256 of the RGBA the fixture decodes to
+const png = [
+  ["rgba8-filtercycle.png", "cb92efd580d4ce434bee3a770b09dd5ef8f871f188d099b248456b699acae3ae"],
+  ["rgba8-interlaced.png", "cb92efd580d4ce434bee3a770b09dd5ef8f871f188d099b248456b699acae3ae"],
+  ["rgb8.png", "88867d68eef9b0a04f931a4d499a9555c44b59e73ea8421cb976f18f99e6349c"],
+  ["grey1.png", "4bc0ad53d07fd450d944ece90ba80362439c3d7626d470217dfca337bb408f0e"],
+  ["grey2.png", "624da6e6da754806fe84ba9cc2b55c9c34feb58c2869d8d865ad4e2563cece20"],
+  ["grey4.png", "51934fc45009aebaa8ccf77a3d8d83a2a32080e7ed37e1223c9d4a9eaca9e119"],
+  ["grey16.png", "a6d297fe7c8dd87c311c4c8e9e7f961b26dd74a706fe37ab30f811818fe13c82"],
+  ["grey-alpha8.png", "588cba9fa62d7a196ece87aa13a96bdb78e21bf15c367e1cf33c545a328090eb"],
+  ["grey-alpha16.png", "b7c33ffb66513b5f7be60dca5f6783ac7c1a9c8f6b6a3e3451cf7ac3b57f1308"],
+  ["rgba16.png", "f65c7cea7edd71ac9466c1ad1089bf4dcbccfdb3b3af32fe2f4bbb942f41b662"],
+  ["rgb16.png", "3852f19cfa6feb0a0e482e5958c85d03ebbe4be2be3253ff84b9044d11f4ee75"],
+  ["palette4.png", "a955800cdfa65b4fec682d3c8e80d0d32201965742f16f3fe727b45b8eb57b7b"],
+  ["palette4-trns.png", "393bf9a2f1eb1c98fdf23399daf6ec2f56f3d302ae83745c107810d2695944f7"],
+  ["palette1.png", "978c5cbbec4eff71a7897a94fddafb3cfb8f46f20e8440b9ab08910a97830350"],
+  ["palette2.png", "624da6e6da754806fe84ba9cc2b55c9c34feb58c2869d8d865ad4e2563cece20"],
+  ["grey8-trns.png", "b3e379750ef4331b6b16f7cfa98735b1485e5e117de8d4ebcc8184230f6438d6"],
+  ["rgb8-trns.png", "c2d4ede7054d264fd955e3860faca3acf22518fa76422ecb7ff413870eb4268c"],
+];
+
+for (const row of png) {
+  const bytes = fs.readFileSync(dir + "/" + row[0]);
+  assert(image.format(bytes) === "png");
+  const info = image.info(bytes);
+  assert(info.format === "png");
+  const img = image.decode(bytes);
+  assert(image.width(img) === info.width && image.height(img) === info.height);
+  assert(image.size(img)[0] === info.width && image.size(img)[1] === info.height);
+
+  const rgba = image.toRGBA(img);
+  assert(rgba.byteLength() === info.width * info.height * 4);
+  assert(crypto.sha256(rgba) === row[1]);
+}
+
+// decodeFile is decode over a path, and an encoder's output decodes back to the
+// same pixels: the round trip is lossless for PNG.
+const src = image.decodeFile(dir + "/rgba8-filtercycle.png");
+const again = image.decode(image.encode(src, "png"));
+assert(image.toRGBA(again) === image.toRGBA(src));
+
+// JPEG: the five shapes (444, 422, 420, grey, progressive) all decode, and the
+// coded orientation rotates the frame rather than the tags.
+assert(image.format(fs.readFileSync(dir + "/jpeg-444.jpg")) === "jpeg");
+for (const name of ["jpeg-444.jpg", "jpeg-422.jpg", "jpeg-420.jpg", "jpeg-gray.jpg", "jpeg-progressive.jpg"]) {
+  const j = image.decodeFile(dir + "/" + name);
+  assert(image.width(j) > 0 && image.height(j) > 0);
+}
+const turned = image.decodeFile(dir + "/jpeg-orient6.jpg");
+assert(image.width(turned) === 48 && image.height(turned) === 64);
+
+// GIF: plain, a local palette with transparency, and interlacing. The
+// interlaced file is 40x30 and the other two are 64x48; the interlaced one
+// differs from its non-interlaced twin only in the order the rows arrive.
+const gifs = [
+  ["gif-plain.gif", 64, 48],
+  ["gif-palette.gif", 64, 48],
+  ["gif-interlaced.gif", 40, 30],
+];
+for (const row of gifs) {
+  const bytes = fs.readFileSync(dir + "/" + row[0]);
+  assert(image.format(bytes) === "gif");
+  const g = image.decode(bytes);
+  assert(image.width(g) === row[1] && image.height(g) === row[2]);
+  assert(image.toRGBA(g).byteLength() === row[1] * row[2] * 4);
+}
+
+// A format this tree does not decode is named, not guessed at.
+assert(image.format("RIFF\x00\x00\x00\x00WEBP") === "webp");
+assert(image.format("not an image") === "unknown");

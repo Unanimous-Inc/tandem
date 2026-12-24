@@ -101,6 +101,8 @@ typedef uint64_t Value;
     X(HOST_YAML, 61) \
     X(HOST_PROTO, 62) \
     X(HOST_MD, 63) \
+    X(HOST_IMAGE, 64) \
+    X(HOST_CANVAS, 65)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -148,7 +150,8 @@ typedef uint64_t Value;
 #define HOST_YAML   (TAG_IMM | 61ULL)
 #define HOST_PROTO   (TAG_IMM | 62ULL)
 #define HOST_MD   (TAG_IMM | 63ULL)
-
+#define HOST_IMAGE   (TAG_IMM | 64ULL)
+#define HOST_CANVAS  (TAG_IMM | 65ULL)
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
 #define TANDEM_HOST_TAG_ASSERT(name, num) \
@@ -809,6 +812,12 @@ Value tandem_proto_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 // md: Markdown rendered to HTML (runtime/md.c).
 Value tandem_md_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
+// image and canvas: codecs, resampling and the 2D drawing layer
+// (runtime/image.c). Both take opaque handles, the same shape as stream's.
+Value tandem_image_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                          Value a3, Value a4, Value a5);
+Value tandem_canvas_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                           Value a3, Value a4, Value a5);
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -1124,6 +1133,8 @@ static inline bool method_is_host(int id) {
            (id >= M_GZIP_MIN && id <= M_GZIP_MAX) ||
            (id >= M_ZLIB_MIN && id <= M_ZLIB_MAX) ||
            (id >= M_STREAM_MIN && id <= M_STREAM_MAX) ||
+           (id >= M_IMAGE_MIN && id <= M_IMAGE_MAX) ||
+           (id >= M_CANVAS_MIN && id <= M_CANVAS_MAX) ||
 
            (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
            (id >= M_DNS_MIN && id <= M_DNS_MAX) ||

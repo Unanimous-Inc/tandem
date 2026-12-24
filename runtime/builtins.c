@@ -6694,6 +6694,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_md_method(id, argc, a0, a1, a2);
             if (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX)
                 return tandem_process_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_IMAGE_MIN && id <= M_IMAGE_MAX)
+                return tandem_image_method(id, argc, a0, a1, a2, a3, a4, a5);
+            if (id >= M_CANVAS_MIN && id <= M_CANVAS_MAX)
+                return tandem_canvas_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);
             return V_UNDEF;
     }

@@ -1,0 +1,6 @@
+// An encoder asked for a format it does not write refuses in a sentence that
+// lists the three it does.
+//! expect: the format is one of png, jpeg or gif
+
+const c = image.create(4, 4);
+image.encode(c, "webp");
