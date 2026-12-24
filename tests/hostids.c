@@ -125,6 +125,8 @@ static int in_family_range(int id) {
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OS_MIN && id <= M_OS_MAX) ||
            (id >= M_STREAM_MIN && id <= M_STREAM_MAX) ||
+           (id >= M_IMAGE_MIN && id <= M_IMAGE_MAX) ||
+           (id >= M_CANVAS_MIN && id <= M_CANVAS_MAX) ||
            (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
            (id >= M_DNS_MIN && id <= M_DNS_MAX) ||
            (id >= M_TAR_MIN && id <= M_TAR_MAX) ||

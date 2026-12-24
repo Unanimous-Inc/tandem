@@ -211,6 +211,10 @@ typedef struct {
     // The array a counted loop's preheader reserved room for: every `push` into
     // it in the body stores straight past the capacity test. See try_push_loop.
     Sym *reserved_sym;
+    // The reserved loop's body is one push of a value already in hand: it
+    // cannot call or panic, so its span store and its pending-exception test
+    // are dead weight on every iteration.
+    bool quiet_body;
 } FnEmitter;
 
 typedef struct {
@@ -681,6 +685,7 @@ static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
 static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop);
 static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var);
 static void hoist_string_lengths(IRGen *g, FnEmitter *f, Node *loop);
+static bool str_head_lookup(FnEmitter *f, Sym *sym, int *at);
 static bool array_unchecked(FnEmitter *f, Sym *sym);
 static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags);
 static void whole_var_push(FnEmitter *f, Node *loop);
@@ -2206,6 +2211,8 @@ static bool append_value_ok(Node *n) {
         case N_NAME:
         case N_MEMBER:
             return no_side_effects(n);
+        case N_STR:
+            return true;
         case N_BINARY:
             return append_value_ok(n->as.binary.left) &&
                    append_value_ok(n->as.binary.right);
@@ -2311,9 +2318,16 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
 
     label_line(f, fast);
     f->reserved_sym = recv->as.name.sym;
+    // A pushed literal or a name already holds its value: nothing in this
+    // loop can call, so nothing can raise the exception flag or read the
+    // span. The store and the test are dropped on the fast arm only.
+    bool quiet_before = f->quiet_body;
+    f->quiet_body = quiet_before || arg->kind == N_STR || arg->kind == N_NUM ||
+                    arg->kind == N_NAME;
     char *exit_fast = label(f, "forexit");
     emit_for_body(g, f, st, sym, exit_fast);
     label_line(f, exit_fast);
+    f->quiet_body = quiet_before;
     f->reserved_sym = reserved_before;
     br(f, done);
 
@@ -3007,7 +3021,8 @@ static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
     // it. So: anything that starts panicking *without* a call and without an
     // explicit span has to widen `expr_cannot_panic` back, or it will report
     // the previous statement's line.
-    if (!f->terminated && !stmt_cannot_panic(st)) emit_here(f, st->line, st->col);
+    if (!f->terminated && !f->quiet_body && !stmt_cannot_panic(st))
+        emit_here(f, st->line, st->col);
     emit_stmt_inner(g, f, st);
     DEPTH_LEAVE();
 }
@@ -3293,6 +3308,87 @@ static char *emit_call_values(IRGen *g, FnEmitter *f, FnNode *fn, const char *se
     return v;
 }
 
+// The truthiness test a filter's arrow result is judged by, emitted inline so
+// a loop over a million elements does not call into the runtime per element.
+// The rules are the runtime's: a number is true when non-zero and not NaN, an
+// immediate when it is true or a host tag, a string when non-empty, and any
+// other object is true.
+static char *emit_truthy_value(IRGen *g, FnEmitter *f, char *v) {
+    char *num = label(f, "trnum");
+    char *imm = label(f, "trimm");
+    char *ptr = label(f, "trptr");
+    char *str = label(f, "trstr");
+    char *ptrtrue = label(f, "trptrtrue");
+    char *done = label(f, "trdone");
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, v);
+    char *isimm = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isimm, hi, u64s(0x7FF9ULL));
+    char *checkptr = label(f, "trcheckptr");
+    cond_br(f, isimm, imm, checkptr);
+
+    label_line(f, checkptr);
+    char *isptr = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isptr, hi, u64s(0x7FFAULL));
+    cond_br(f, isptr, ptr, num);
+
+    label_line(f, num);
+    char *d = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", d, v);
+    char *nz = tmp(f);
+    emit(f, "%s = fcmp une double %s, %s", nz, d, double_lit(0.0));
+    char *ord = tmp(f);
+    emit(f, "%s = fcmp ord double %s, %s", ord, d, d);
+    char *tn = tmp(f);
+    emit(f, "%s = and i1 %s, %s", tn, nz, ord);
+    char *num_block = f->current;
+    br(f, done);
+
+    label_line(f, imm);
+    char *code = tmp(f);
+    emit(f, "%s = and i64 %s, %s", code, v, u64s(MASK48));
+    char *c1 = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, 1", c1, code);
+    char *c16 = tmp(f);
+    emit(f, "%s = icmp uge i64 %s, 16", c16, code);
+    char *ti = tmp(f);
+    emit(f, "%s = or i1 %s, %s", ti, c1, c16);
+    char *imm_block = f->current;
+    br(f, done);
+
+    label_line(f, ptr);
+    char *pp = tmp(f);
+    emit(f, "%s = and i64 %s, %s", pp, v, u64s(MASK48));
+    char *objp = tmp(f);
+    emit(f, "%s = inttoptr i64 %s to ptr", objp, pp);
+    char *tag = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", tag, objp);
+    char *isstr = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, 1", isstr, tag);
+    char *strlabel = str;
+    cond_br(f, isstr, strlabel, ptrtrue);
+
+    label_line(f, ptrtrue);
+    char *pb = f->current;
+    br(f, done);
+
+    label_line(f, str);
+    char *lenslot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", lenslot, objp, OFF_STR_LEN);
+    char *slen = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", slen, lenslot);
+    char *ts = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", ts, slen);
+    char *str_block = f->current;
+    br(f, done);
+
+    label_line(f, done);
+    char *phi = tmp(f);
+    emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ], [ true, %%%s ], [ %s, %%%s ]",
+         phi, tn, num_block, ti, imm_block, pb, ts, str_block);
+    return phi;
+}
+
 // `xs.map(x => ...)`: the arrow is written at the call site, captures nothing
 // and takes the element alone, so the loop `M_ARR_MAP` runs in the runtime is
 // emitted here and each element goes straight into the function the arrow
@@ -3313,6 +3409,7 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
         cb->info->emitted = true;
         emit_function(g, cb, str_fmt("t_fn_%d", cb->info->id));
     }
+    cb->info->alwaysInline = true;
     char *arr = as_ptr(f, recv);
     char *len_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
@@ -3379,6 +3476,11 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     char *oslot = tmp(f);
     emit(f, "%s = getelementptr i64, ptr %s, i64 %s", oslot, odata, i);
     emit(f, "store i64 %s, ptr %s, align 8", v, oslot);
+    char *flaglbl = label(f, "maparrowflag");
+    char *skipflag = label(f, "maparrowskip");
+    cond_br(f, strings0, flaglbl, skipflag);
+
+    label_line(f, flaglbl);
     char *shift = tmp(f);
     emit(f, "%s = lshr i64 %s, 48", shift, v);
     char *isstr = tmp(f);
@@ -3394,6 +3496,9 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     char *fnew64 = tmp(f);
     emit(f, "%s = zext i1 %s to i64", fnew64, fnew);
     emit(f, "store i64 %s, ptr %s, align 8", fnew64, fslot);
+    br(f, skipflag);
+
+    label_line(f, skipflag);
     char *inext = tmp(f);
     emit(f, "%s = add i64 %s, 1", inext, i);
     emit(f, "store i64 %s, ptr %s, align 8", inext, islot);
@@ -3409,6 +3514,117 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     emit(f, "%s = icmp ne i64 %s, 0", ffinb, ffin);
     emit_call_here(f, e->line, e->col);
     emit(f, "call void @tandem_array_set_all_strings(i64 %s, i1 %s)", out, ffinb);
+    Val result = {out, REP_I64};
+    return result;
+}
+
+// `xs.filter(x => ...)`: the same call-site arrow arm as map, emitted so the
+// element goes straight into the function the arrow compiles to instead of
+// through a closure value and the method switch on every element. A filter
+// moves the receiver's elements rather than producing new ones, so the result
+// is all strings exactly when the receiver was and at least one element was
+// kept -- the rule `M_ARR_FILTER` states.
+static Val emit_array_filter_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
+                                   FnNode *cb) {
+    if (!cb->info->emitted) {
+        cb->info->emitted = true;
+        emit_function(g, cb, str_fmt("t_fn_%d", cb->info->id));
+    }
+    cb->info->alwaysInline = true;
+    char *arr = as_ptr(f, recv);
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+    char *data_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+
+    declare(g, "tandem_array_new", "i64 (i64)");
+    char *len64 = tmp(f);
+    emit(f, "%s = zext i32 %s to i64", len64, len);
+    char *out = tmp(f);
+    emit(f, "%s = call i64 @tandem_array_new(i64 %s)", out, len64);
+    char *o = as_ptr(f, out);
+    char *odata_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", odata_slot, o, OFF_ARR_DATA);
+    char *odata = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", odata, odata_slot);
+    declare(g, "tandem_array_all_strings", "i1 (i64)");
+    char *src_all = tmp(f);
+    emit(f, "%s = call i1 @tandem_array_all_strings(i64 %s)", src_all, recv);
+    char *nonempty = tmp(f);
+    emit(f, "%s = icmp sgt i32 %s, 0", nonempty, len);
+    char *strings0 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", strings0, src_all, nonempty);
+
+    char *slots = scratch(f, 2);
+    char *islot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 0", islot, slots);
+    emit(f, "store i64 0, ptr %s, align 8", islot);
+    char *kslot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 1", kslot, slots);
+    emit(f, "store i64 0, ptr %s, align 8", kslot);
+
+    char *pre = label(f, "filtarrow");
+    char *body = label(f, "filtarrowbody");
+    char *keep = label(f, "filtarrowkeep");
+    char *next = label(f, "filtarrownext");
+    char *done = label(f, "filtarrowdone");
+    emit_call_here(f, e->line, e->col);
+    br(f, pre);
+
+    label_line(f, pre);
+    char *i = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", i, islot);
+    char *more = tmp(f);
+    emit(f, "%s = icmp slt i64 %s, %s", more, i, len64);
+    cond_br(f, more, body, done);
+
+    label_line(f, body);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+    char *item = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+    char *argvals[1] = {item};
+    char *v = emit_call_values(g, f, cb, u64s(V_UNDEF), argvals, 1, false);
+    emit_exception_check(g, f);
+    char *tr = emit_truthy_value(g, f, v);
+    cond_br(f, tr, keep, next);
+
+    label_line(f, keep);
+    char *k = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", k, kslot);
+    char *oslot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", oslot, odata, k);
+    emit(f, "store i64 %s, ptr %s, align 8", item, oslot);
+    char *knext = tmp(f);
+    emit(f, "%s = add i64 %s, 1", knext, k);
+    emit(f, "store i64 %s, ptr %s, align 8", knext, kslot);
+    br(f, next);
+
+    label_line(f, next);
+    char *inext = tmp(f);
+    emit(f, "%s = add i64 %s, 1", inext, i);
+    emit(f, "store i64 %s, ptr %s, align 8", inext, islot);
+    br(f, pre);
+
+    label_line(f, done);
+    char *kfin = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", kfin, kslot);
+    char *kfin32 = tmp(f);
+    emit(f, "%s = trunc i64 %s to i32", kfin32, kfin);
+    char *olen_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", olen_slot, o, OFF_ARR_LEN);
+    emit(f, "store i32 %s, ptr %s, align 4", kfin32, olen_slot);
+    char *kept = tmp(f);
+    emit(f, "%s = icmp sgt i64 %s, 0", kept, kfin);
+    char *ffin = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ffin, strings0, kept);
+    declare(g, "tandem_array_set_all_strings", "void (i64, i1)");
+    emit_call_here(f, e->line, e->col);
+    emit(f, "call void @tandem_array_set_all_strings(i64 %s, i1 %s)", out, ffin);
     Val result = {out, REP_I64};
     return result;
 }
@@ -3671,37 +3887,53 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
     char *slow = label(f, "ccacall");
     char *done = label(f, "ccadone");
 
-    char *hi = tmp(f);
-    emit(f, "%s = lshr i64 %s, 48", hi, recv);
-    char *isptr = tmp(f);
-    emit(f, "%s = icmp eq i64 %s, %llu", isptr, hi, kPtrTag);
-    char *tagged = label(f, "ccatag");
-    cond_br(f, isptr, tagged, slow);
+    Node *recv_node = e->as.call.callee->kind == N_MEMBER
+                          ? e->as.call.callee->as.member.object
+                          : NULL;
+    Sym *recv_sym = recv_node && recv_node->kind == N_NAME
+                        ? recv_node->as.name.sym
+                        : NULL;
+    int hat = -1;
+    bool hoisted = recv_sym && recv_node->t && recv_node->t->k == TY_STRING &&
+                   str_head_lookup(f, recv_sym, &hat);
+    char *p, *isascii, *len_d;
+    if (hoisted) {
+        p = f->strheads[hat].ptr;
+        isascii = f->strheads[hat].ascii;
+        len_d = f->strheads[hat].len_d;
+    } else {
+        char *hi = tmp(f);
+        emit(f, "%s = lshr i64 %s, 48", hi, recv);
+        char *isptr = tmp(f);
+        emit(f, "%s = icmp eq i64 %s, %llu", isptr, hi, kPtrTag);
+        char *tagged = label(f, "ccatag");
+        cond_br(f, isptr, tagged, slow);
 
-    label_line(f, tagged);
-    char *p = as_ptr(f, recv);
-    char *tag = tmp(f);
-    emit(f, "%s = load i32, ptr %s, align 4", tag, p);
-    char *isstr = tmp(f);
-    emit(f, "%s = icmp eq i32 %s, %d", isstr, tag, kStrTag);
-    char *str = label(f, "ccastr");
-    cond_br(f, isstr, str, slow);
+        label_line(f, tagged);
+        p = as_ptr(f, recv);
+        char *tag = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", tag, p);
+        char *isstr = tmp(f);
+        emit(f, "%s = icmp eq i32 %s, %d", isstr, tag, kStrTag);
+        char *str = label(f, "ccastr");
+        cond_br(f, isstr, str, slow);
 
-    label_line(f, str);
-    char *cap_slot = tmp(f);
-    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, p, OFF_STR_CAP);
-    char *cap = tmp(f);
-    emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
-    char *ascii_bits = tmp(f);
-    emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
-    char *isascii = tmp(f);
-    emit(f, "%s = icmp ne i32 %s, 0", isascii, ascii_bits);
-    char *len_slot = tmp(f);
-    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, p, OFF_STR_LEN);
-    char *len = tmp(f);
-    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-    char *len_d = tmp(f);
-    emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        label_line(f, str);
+        char *cap_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, p, OFF_STR_CAP);
+        char *cap = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
+        char *ascii_bits = tmp(f);
+        emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
+        isascii = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", isascii, ascii_bits);
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, p, OFF_STR_LEN);
+        char *len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+    }
 
     // The index doubles as the guard's subject, so a boxed one has to be proved
     // to be a number before it is read as one.
@@ -3854,6 +4086,16 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             if (!cb->isAsync && !cb->isGenerator && cb->captures.len == 0 &&
                 cb->info && !cb->info->isMem && cb->params.len <= 1)
                 return emit_array_map_arrow(g, f, e, recv, cb);
+        }
+
+        // `xs.filter(x => ...)` with a call-site arrow: see emit_array_filter_arrow.
+        if (family == FAM_ARR && !has_spread && args->len == 1 &&
+            e->as.call.methodId == 29 /* M_ARR_FILTER */ &&
+            args->data[0]->kind == N_FN && args->data[0]->as.fnExpr.fn) {
+            FnNode *cb = args->data[0]->as.fnExpr.fn;
+            if (!cb->isAsync && !cb->isGenerator && cb->captures.len == 0 &&
+                cb->info && !cb->info->isMem && cb->params.len <= 1)
+                return emit_array_filter_arrow(g, f, e, recv, cb);
         }
 
         // `Math.sqrt(n)` on a number the checker has already proved is a
@@ -4539,6 +4781,20 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
             collect_str_subscripts(n->as.member.object, sc);
             return;
         case N_CALL:
+            if (n->as.call.methodId == 11 /* M_STR_CHARCODE */ &&
+                n->as.call.callee && n->as.call.callee->kind == N_MEMBER) {
+                Node *obj = n->as.call.callee->as.member.object;
+                if (obj && obj->kind == N_NAME && obj->as.name.sym) {
+                    Sym *sym = obj->as.name.sym;
+                    if (!strs_has(sc->subs, sc->nsubs, sym)) {
+                        if (sc->nsubs == (int)(sizeof sc->subs / sizeof sc->subs[0])) {
+                            sc->ok = false;
+                            return;
+                        }
+                        sc->subs[sc->nsubs++] = sym;
+                    }
+                }
+            }
             collect_str_subscripts(n->as.call.callee, sc);
             for (int i = 0; i < n->as.call.args.len; i++)
                 collect_str_subscripts(n->as.call.args.data[i], sc);
@@ -7021,7 +7277,7 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         }
         case N_CALL: {
             Val v = emit_call(g, f, e);
-            emit_exception_check(g, f);
+            if (!f->quiet_body) emit_exception_check(g, f);
             return v;
         }
         case N_MEMBER:
@@ -7878,6 +8134,7 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         buf_printf(out, "  ret i64 %s\n}\n\n", u64s(V_UNDEF));
     }
 
+    bool any_alwaysinline = false;
     for (int i = 0; i < g->nfns; i++) {
         if (assign[i] != partition) continue;
         FnEmitter *f = g->fns[i];
@@ -7889,22 +8146,25 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         // every call. Nothing in it can recurse (it names no @t_fn_), so
         // forcing the inline is safe; a body past the cap is left alone so
         // code size stays bounded.
-        const char *inl = "";
-        if (strcmp(f->name, "tandem_entry") != 0 &&
+        bool ai = f->fn->info && f->fn->info->alwaysInline;
+        if (!ai && strcmp(f->name, "tandem_entry") != 0 &&
             strncmp(f->name, "tdm_export_", 11) != 0 && f->lines.data &&
             !strstr(f->lines.data, "@t_fn_")) {
             int nl = 0;
             for (const char *q = f->lines.data; *q; q++)
                 if (*q == '\n') nl++;
-            if (nl <= 800) inl = " alwaysinline";
+            if (nl <= 800) ai = true;
         }
-        buf_printf(out, "define %si64 @%s(%s)%s {\n", vis, f->name, signature(f->fn), inl);
+        if (ai) any_alwaysinline = true;
+        buf_printf(out, "define %si64 @%s(%s)%s {\n", vis, f->name,
+                   signature(f->fn), ai ? " #0" : "");
         buf_str(out, "entry:\n");
         buf_add(out, f->allocas.data ? f->allocas.data : "", f->allocas.len);
         buf_add(out, f->lines.data ? f->lines.data : "", f->lines.len);
         if (!f->terminated) buf_printf(out, "  ret i64 %s\n", u64s(V_UNDEF));
         buf_str(out, "}\n\n");
     }
+    if (any_alwaysinline) buf_str(out, "attributes #0 = { alwaysinline }\n\n");
     for (int k = 0; k < TBAA_FIELDS; k++) {
         buf_printf(out, "!%d = !{!\"tandem_field_%d\", !%d, i64 0}\n",
                    1000 + 2 * k, k, 1001 + 2 * k);
