@@ -1297,6 +1297,7 @@ xz.compress(text, 6);          // an .xz stream at level 6; xz.decompress revers
 csv.parse(text, true);         // records as arrays, or objects keyed by the first row
 csv.stringify(rows, true);     // text; objects write their keys as the header row
 toml.parse(text);              // tables, arrays and scalars into objects
+cbor.encode(value);           // one CBOR item; cbor.decode(bytes) reverses it
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1416,6 +1417,15 @@ a program already walks: `[table]` headers, nested headers, `[[array of
 tables]]`, dotted keys, inline tables, arrays, basic and literal strings,
 integers, floats and booleans. A date or time is returned as the text it was
 written with, because there is no date value to hand back.
+
+#### `cbor`
+
+`cbor.encode(value)` writes the value model as one CBOR item (RFC 8949): a
+whole number in range is an integer, any other number a float64, strings are
+text strings, arrays are major 4 and objects are major 5 with text keys.
+`cbor.decode(bytes)` reads integers, both string kinds, maps, arrays, the
+simple values and half, single and double floats, and refuses a truncated item
+or trailing bytes.
 
 #### `stream`
 

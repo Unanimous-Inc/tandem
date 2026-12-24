@@ -1,0 +1,77 @@
+// cbor: the value model written as one binary item (RFC 8949).
+//
+// The fixture is the illustrative example from RFC 8949: a map of two entries,
+// "a" to 1 and "b" to the array [2, 3]. Its bytes are fixed by the standard,
+// so encoding the same value has to produce exactly those bytes back.
+
+const rfc = fs.readFileSync("tests/cases/lib/cbor/rfc-example.cbor");
+
+// ---- decoding the standard's own bytes ----
+{
+  const v = cbor.decode(rfc);
+  assert(v.a === 1, "a: " + v.a);
+  assert(v.b.length === 2 && v.b[0] === 2 && v.b[1] === 3, "b differs");
+}
+
+// ---- encoding the same value gives the same bytes ----
+{
+  const again = cbor.encode({ a: 1, b: [2, 3] });
+  assert(again === rfc, "the encoding differs from the RFC's bytes");
+}
+
+// ---- the scalars, each with the head the standard fixes ----
+{
+  const hex = (v) => {
+    const b = cbor.encode(v);
+    let s = "";
+    for (let i = 0; i < b.length; i++) {
+      const h = b.charCodeAt(i).toString(16);
+      s += h.length === 1 ? "0" + h : h;
+    }
+    return s;
+  };
+  assert(hex(true) === "f5", "true: " + hex(true));
+  assert(hex(false) === "f4", "false: " + hex(false));
+  assert(hex(null) === "f6", "null: " + hex(null));
+  assert(hex(0) === "00", "0: " + hex(0));
+  assert(hex(23) === "17", "23: " + hex(23));
+  assert(hex(24) === "1818", "24: " + hex(24));
+  assert(hex(1000) === "1903e8", "1000: " + hex(1000));
+  assert(hex(-1) === "20", "-1: " + hex(-1));
+  assert(hex(-1000) === "3903e7", "-1000: " + hex(-1000));
+  assert(hex(1.5) === "fb3ff8000000000000", "1.5: " + hex(1.5));
+  assert(hex("hello") === "6568656c6c6f", "hello: " + hex("hello"));
+  assert(hex("") === "60", "empty string: " + hex(""));
+}
+
+// ---- round trips ----
+{
+  const doc = {
+    name: "tandem",
+    counts: [1, 2.5, -3],
+    flags: { on: true, off: false, none: null },
+    text: "a line\nwith a break",
+  };
+  const back = cbor.decode(cbor.encode(doc));
+  assert(back.name === "tandem", back.name);
+  assert(back.counts[1] === 2.5 && back.counts[2] === -3, "counts differ");
+  assert(back.flags.on === true && back.flags.off === false && back.flags.none === null, "flags differ");
+  assert(back.text === "a line\nwith a break", "text differs");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  cbor.decode("");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("cbor.decode"), caught);
+
+caught = "";
+try {
+  cbor.decode(rfc + "x");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("trailing bytes"), caught);

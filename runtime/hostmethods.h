@@ -533,6 +533,11 @@
     /* the objects a program already walks. 3180-3199 follows csv's range. */ \
     X(M_TOML_PARSE, 3180) \
     X(M_TOML_MAX, 3199) \
+    /* cbor: the value model written as one binary item (RFC 8949). */ \
+    /* 3200-3219 follows toml's range. */ \
+    X(M_CBOR_ENCODE, 3200) \
+    X(M_CBOR_DECODE, 3201) \
+    X(M_CBOR_MAX, 3219) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -928,6 +933,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_CSV_MAX 3179
 #define M_TOML_MIN 3180
 #define M_TOML_MAX 3199
+#define M_CBOR_MIN 3200
+#define M_CBOR_MAX 3219
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160
