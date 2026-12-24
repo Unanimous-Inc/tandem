@@ -1,0 +1,21 @@
+# a config for the parser
+name: tandem
+version: 4
+enabled: true
+empty: null
+tags:
+  - runtime
+  - formats
+owner:
+  name: 'Ada "countess" Lovelace'
+  email: ada@example.com
+ports: [8000, 8001]
+limits: {cpu: 1.5, mem: 512}
+notes: |
+  line one
+  line two
+servers:
+  - host: alpha
+    port: 1
+  - host: beta
+    port: 2

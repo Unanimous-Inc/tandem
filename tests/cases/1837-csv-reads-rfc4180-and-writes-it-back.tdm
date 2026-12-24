@@ -1,0 +1,49 @@
+// csv: records of fields, read from the RFC 4180 shape and written back out.
+//
+// The fixture was written by Python's csv.writer: a quoted field holding a
+// comma and doubled quotes, and a quoted field holding a newline. A reader
+// that split on commas or on newlines would break both records.
+
+const dir = "tests/cases/lib/csv/";
+
+// ---- arrays of fields ----
+{
+  const rows = csv.parse(fs.readFileSync(dir + "people.csv"));
+  assert(rows.length === 4, "records: " + rows.length);
+  assert(rows[0][0] === "name" && rows[0][2] === "n", "header differs");
+  assert(rows[1][1] === "plain", rows[1][1]);
+  assert(rows[2][1] === 'says "hi", then leaves', "[" + rows[2][1] + "]");
+  assert(rows[3][1] === "two\nlines", "[" + rows[3][1] + "]");
+}
+
+// ---- objects, keyed by the first record ----
+{
+  const people = csv.parse(fs.readFileSync(dir + "people.csv"), true);
+  assert(people.length === 3, "records: " + people.length);
+  assert(people[0].name === "Ada" && people[0].n === "1", "first row differs");
+  assert(people[1].note === 'says "hi", then leaves', "[" + people[1].note + "]");
+  assert(people[2].note === "two\nlines", "[" + people[2].note + "]");
+}
+
+// ---- writing, then reading back ----
+{
+  const text = csv.stringify([["a", "b"], ["x,y", 'q"z'], ["line\nbreak", ""]]);
+  const back = csv.parse(text);
+  assert(back.length === 3, "round trip records: " + back.length);
+  assert(back[1][0] === "x,y", "[" + back[1][0] + "]");
+  assert(back[1][1] === 'q"z', "[" + back[1][1] + "]");
+  assert(back[2][0] === "line\nbreak", "[" + back[2][0] + "]");
+
+  const objs = csv.stringify([{ id: "1", name: "a" }, { id: "2", name: "b" }]);
+  const parsed = csv.parse(objs, true);
+  assert(parsed.length === 2 && parsed[1].name === "b", "object round trip differs");
+  assert(objs.indexOf("id,name\n") === 0, objs);
+}
+
+// ---- a trailing newline is not a record ----
+{
+  const one = csv.parse("a,b\nc,d\n");
+  assert(one.length === 2, "records: " + one.length);
+  const none = csv.parse("");
+  assert(none.length === 0, "an empty file has records: " + none.length);
+}

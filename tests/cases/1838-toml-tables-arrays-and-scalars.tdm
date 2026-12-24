@@ -1,0 +1,42 @@
+// toml: tables, dotted keys, arrays, inline tables and the four scalars.
+//
+// The fixture parses in Python's tomllib; it holds a literal string with
+// quotes inside, a nested array, an inline table, a table inside a table, a
+// date kept as text, and an array of tables.
+
+const doc = toml.parse(fs.readFileSync("tests/cases/lib/toml/sample.toml"));
+
+assert(doc.title === "TOML example", doc.title);
+assert(doc.version === 1, "version: " + doc.version);
+assert(doc.ratio === 0.25, "ratio: " + doc.ratio);
+assert(doc.enabled === true, "enabled: " + doc.enabled);
+assert(doc.when === "1979-05-27T07:32:00Z", "when: " + doc.when);
+assert(doc.tags.length === 3 && doc.tags[1] === "b", "tags differ");
+
+assert(doc.owner.name === 'Tom "Preston"', doc.owner.name);
+
+assert(doc.database.ports[0] === 8000 && doc.database.ports[1] === 8001, "ports differ");
+assert(doc.database.nested[1][0] === 3.14, "nested: " + doc.database.nested[1][0]);
+assert(doc.database.temp.cpu === 79.5 && doc.database.temp.case === 72.0, "inline table differs");
+
+assert(doc.servers.alpha.ip === "10.0.0.1", doc.servers.alpha.ip);
+
+assert(doc.products.length === 2, "products: " + doc.products.length);
+assert(doc.products[0].name === "Hammer" && doc.products[0].sku === 738594937, "first product differs");
+assert(doc.products[1].name === "Nail" && doc.products[1].sku === 284758393, "second product differs");
+
+// A dotted key and an empty array.
+{
+  const d = toml.parse("a.b = 1\nc = []\n");
+  assert(d.a.b === 1, "dotted key differs");
+  assert(d.c.length === 0, "an empty array has entries: " + d.c.length);
+}
+
+// A malformed document is refused with the reason.
+let caught = "";
+try {
+  toml.parse("key = \n");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.indexOf("toml:") >= 0, caught);

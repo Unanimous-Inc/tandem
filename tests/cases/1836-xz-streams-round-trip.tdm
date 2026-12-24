@@ -1,0 +1,45 @@
+// xz: the system liblzma's .xz stream through two calls.
+//
+// The fixture was written by the `xz` command: an 816-byte repetitive text
+// that compresses to 144 bytes. A .xz stream carries its own check (CRC64
+// here), so a reader that took the bytes on trust would still have to reach
+// the footer to know the stream ended.
+
+const dir = "tests/cases/lib/xz/";
+const line = "xz fixture: the same line over and over, which xz should make short\n";
+const big = line.repeat(12);
+
+// ---- decoding what the real tool wrote ----
+{
+  const got = xz.decompress(fs.readFileSync(dir + "greedy.xz"));
+  assert(got === big, "the xz stream decoded differently");
+  assert(got.length === 816, "length: " + got.length);
+}
+
+// ---- compressing, and reading our own stream back ----
+{
+  const stream = xz.compress(big);
+  assert(stream.length < 400, "stream length: " + stream.length);
+  assert(xz.decompress(stream) === big, "the round trip differs");
+  assert(xz.decompress(xz.compress("")) === "", "an empty stream did not come back");
+  const short = "a short member\n";
+  assert(xz.decompress(xz.compress(short, 0)) === short, "level 0 differs");
+  assert(xz.decompress(xz.compress(short, 9)) === short, "level 9 differs");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  xz.decompress("not an xz stream");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("xz.decompress"), caught);
+
+caught = "";
+try {
+  xz.compress("x", 42);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("level is 0 to 9"), caught);

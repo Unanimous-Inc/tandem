@@ -519,6 +519,34 @@
     X(M_ZSTD_COMPRESS, 3120) \
     X(M_ZSTD_DECOMPRESS, 3121) \
     X(M_ZSTD_MAX, 3139) \
+    /* xz: the system liblzma's .xz stream, compressed and decoded. */ \
+    /* 3140-3159 follows zstd's range. */ \
+    X(M_XZ_COMPRESS, 3140) \
+    X(M_XZ_DECOMPRESS, 3141) \
+    X(M_XZ_MAX, 3159) \
+    /* csv: records of fields, read into rows and written back out. */ \
+    /* 3160-3179 follows xz's range. */ \
+    X(M_CSV_PARSE, 3160) \
+    X(M_CSV_STRINGIFY, 3161) \
+    X(M_CSV_MAX, 3179) \
+    /* toml: tables, dotted keys, arrays and the four scalars, read into */ \
+    /* the objects a program already walks. 3180-3199 follows csv's range. */ \
+    X(M_TOML_PARSE, 3180) \
+    X(M_TOML_MAX, 3199) \
+    /* cbor: the value model written as one binary item (RFC 8949). */ \
+    /* 3200-3219 follows toml's range. */ \
+    X(M_CBOR_ENCODE, 3200) \
+    X(M_CBOR_DECODE, 3201) \
+    X(M_CBOR_MAX, 3219) \
+    /* msgpack: the value model written in the wire's type-byte form. */ \
+    /* 3220-3239 follows cbor's range. */ \
+    X(M_MSGPACK_ENCODE, 3220) \
+    X(M_MSGPACK_DECODE, 3221) \
+    X(M_MSGPACK_MAX, 3239) \
+    /* yaml: the block subset documents are written in, read into objects */ \
+    /* and arrays. 3240-3259 follows msgpack's range. */ \
+    X(M_YAML_PARSE, 3240) \
+    X(M_YAML_MAX, 3259) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -908,6 +936,18 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_SNAPPY_MAX 3119
 #define M_ZSTD_MIN 3120
 #define M_ZSTD_MAX 3139
+#define M_XZ_MIN 3140
+#define M_XZ_MAX 3159
+#define M_CSV_MIN 3160
+#define M_CSV_MAX 3179
+#define M_TOML_MIN 3180
+#define M_TOML_MAX 3199
+#define M_CBOR_MIN 3200
+#define M_CBOR_MAX 3219
+#define M_MSGPACK_MIN 3220
+#define M_MSGPACK_MAX 3239
+#define M_YAML_MIN 3240
+#define M_YAML_MAX 3259
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

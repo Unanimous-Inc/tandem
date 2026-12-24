@@ -101,6 +101,12 @@ enum {
     HOST_LZ4 = 53,
     HOST_SNAPPY = 54,
     HOST_ZSTD = 55,
+    HOST_XZ = 56,
+    HOST_CSV = 57,
+    HOST_TOML = 58,
+    HOST_CBOR = 59,
+    HOST_MSGPACK = 60,
+    HOST_YAML = 61,
 };
 
 // ---- methods -------------------------------------------------------------

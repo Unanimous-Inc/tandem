@@ -636,6 +636,46 @@ static const MethodInfo ZSTD_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// xz: the system liblzma's .xz stream.
+static const MethodInfo XZ_METHODS[] = {
+    {"compress", M_XZ_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_XZ_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// csv: records of fields, read into rows and written back out.
+static const MethodInfo CSV_METHODS[] = {
+    {"parse", M_CSV_PARSE, FAM_HOST, ret_unknown, false},
+    {"stringify", M_CSV_STRINGIFY, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// toml: a document read into the objects a program already walks.
+static const MethodInfo TOML_METHODS[] = {
+    {"parse", M_TOML_PARSE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// cbor: the value model written as one binary item.
+static const MethodInfo CBOR_METHODS[] = {
+    {"encode", M_CBOR_ENCODE, FAM_HOST, ret_string, false},
+    {"decode", M_CBOR_DECODE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// msgpack: the value model written in the wire's type-byte form.
+static const MethodInfo MSGPACK_METHODS[] = {
+    {"encode", M_MSGPACK_ENCODE, FAM_HOST, ret_string, false},
+    {"decode", M_MSGPACK_DECODE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// yaml: the block subset documents are written in.
+static const MethodInfo YAML_METHODS[] = {
+    {"parse", M_YAML_PARSE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1276,6 +1316,12 @@ static const HostInfo HOSTS[] = {
     {"lz4", HOST_LZ4, LZ4_METHODS, NULL, false},
     {"snappy", HOST_SNAPPY, SNAPPY_METHODS, NULL, false},
     {"zstd", HOST_ZSTD, ZSTD_METHODS, NULL, false},
+    {"xz", HOST_XZ, XZ_METHODS, NULL, false},
+    {"csv", HOST_CSV, CSV_METHODS, NULL, false},
+    {"toml", HOST_TOML, TOML_METHODS, NULL, false},
+    {"cbor", HOST_CBOR, CBOR_METHODS, NULL, false},
+    {"msgpack", HOST_MSGPACK, MSGPACK_METHODS, NULL, false},
+    {"yaml", HOST_YAML, YAML_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1311,6 +1357,12 @@ static const MethodInfo *const ALL_TABLES[] = {
     LZ4_METHODS,
     SNAPPY_METHODS,
     ZSTD_METHODS,
+    XZ_METHODS,
+    CSV_METHODS,
+    TOML_METHODS,
+    CBOR_METHODS,
+    MSGPACK_METHODS,
+    YAML_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,

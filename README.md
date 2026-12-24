@@ -1293,6 +1293,13 @@ zip.close(z);                  // release the handle
 lz4.compress(text);            // an LZ4 frame; lz4.decompress reverses it
 snappy.compress(text);         // a snappy block; snappy.decompress reverses it
 zstd.compress(text, 6);        // a zstd frame at level 6; zstd.decompress reverses it
+xz.compress(text, 6);          // an .xz stream at level 6; xz.decompress reverses it
+csv.parse(text, true);         // records as arrays, or objects keyed by the first row
+csv.stringify(rows, true);     // text; objects write their keys as the header row
+toml.parse(text);              // tables, arrays and scalars into objects
+cbor.encode(value);           // one CBOR item; cbor.decode(bytes) reverses it
+msgpack.encode(value);        // one MessagePack item; msgpack.decode reverses it
+yaml.parse(text);              // block mappings, sequences and scalars into objects
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1385,6 +1392,60 @@ fast levels, are accepted down to -131072). A frame that states its content
 size is decoded into one allocation; one that does not is decoded by streaming.
 The build links libzstd when the machine has it, and without it the calls
 throw at the call instead of failing to link.
+
+#### `xz`
+
+`xz.compress(text, level?)` and `xz.decompress(bytes)` are the system
+liblzma: the .xz stream `xz -d` reads and the `xz` command writes. `level` is
+0 to 9, 6 by default, and the check is CRC64. Reading grows the output buffer
+until the stream decoder reports the footer, so a stream of any size decodes.
+The build links liblzma when the machine has it, with the same stub when it
+does not.
+
+#### `csv`
+
+`csv.parse(text, header?)` reads RFC 4180: records separated by a newline
+(CRLF or LF), fields by commas, a quoted field may hold a comma, a newline and
+a doubled quote, and a trailing newline is not a record. With `header` true
+(or an array of names) each record is an object keyed by the first record.
+`csv.stringify(rows, header?)` writes arrays of fields, or objects (whose keys
+make the header row unless the second argument is false), quoting only the
+fields that need it.
+
+#### `toml`
+
+`toml.parse(text)` reads a TOML document into the objects, arrays and scalars
+a program already walks: `[table]` headers, nested headers, `[[array of
+tables]]`, dotted keys, inline tables, arrays, basic and literal strings,
+integers, floats and booleans. A date or time is returned as the text it was
+written with, because there is no date value to hand back.
+
+#### `cbor`
+
+`cbor.encode(value)` writes the value model as one CBOR item (RFC 8949): a
+whole number in range is an integer, any other number a float64, strings are
+text strings, arrays are major 4 and objects are major 5 with text keys.
+`cbor.decode(bytes)` reads integers, both string kinds, maps, arrays, the
+simple values and half, single and double floats, and refuses a truncated item
+or trailing bytes.
+
+#### `msgpack`
+
+`msgpack.encode(value)` writes the value model in MessagePack: the smallest
+integer form that holds a whole number, a float64 for the rest, strings as
+str, arrays and objects as array and map. `msgpack.decode(bytes)` reads every
+form the format defines for those kinds and refuses a truncated item or
+trailing bytes.
+
+#### `yaml`
+
+`yaml.parse(text)` reads the block subset a configuration file uses: `key:
+value` mappings nested by indentation, `- ` sequences (of scalars, of inline
+`key: value` mappings, or of nested blocks), plain, single-quoted and
+double-quoted scalars, `|` and `>` block scalars, the one-line `[...]` and
+`{...}` forms, and the plain words null, true and false and numbers. A date is
+returned as text. Tabs in indentation, anchors and aliases are refused with a
+line number rather than guessed at.
 
 #### `stream`
 
