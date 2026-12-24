@@ -1,6 +1,6 @@
 # Maintainer: Shahzain Khan <98838596+ArtificialXDev@users.noreply.github.com>
 pkgname=tandem-bin
-pkgver=4.12.1
+pkgver=4.13.0
 pkgrel=1
 pkgdesc='A small TypeScript-flavoured language that compiles to native code'
 arch=('x86_64')
@@ -11,7 +11,7 @@ optdepends=('openssl: https:// and wss:// in the programs you compile')
 provides=('tandem')
 conflicts=('tandem')
 source=("$url/releases/download/v$pkgver/tandem-$pkgver-linux-x86_64.tar.gz")
-sha256sums=('f24966dcd40962912630897e3b9439aac5539bac1ac5d8a6044f36ac4d602e7d')
+sha256sums=('a4e7bb4e8bf786d9e9ea2e4ee3d8393164d535814c616f926947664c27891b8e')
 
 # The binary and the runtime sources go in /usr/lib/tandem beside each other:
 # the compiler compiles that runtime on first use and looks for it relative to
