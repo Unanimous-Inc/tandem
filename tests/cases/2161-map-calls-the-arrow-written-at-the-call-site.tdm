@@ -11,8 +11,8 @@
 const xs = [1, 2, 3, 4, 5];
 
 // ---- the specialised shape ----
-println("DEBUG map2=" + xs.map(x => x * 2).join(",") + " len=" + xs.map(x => x * 2).length);
-assert(xs.map(x => x * 2).join(",") === "2,4,6,10");
+const m2 = xs.map(x => x * 2);
+assert(m2.join(",") === "2,4,6,10", "map gave [" + m2.join(",") + "] len " + m2.length);
 assert(xs.map(x => x + 1).join(",") === "2,3,4,5,6");
 assert(xs.map(x => x % 2 === 0).join(",") === "false,true,false,true,false");
 
