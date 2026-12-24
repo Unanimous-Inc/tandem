@@ -1,0 +1,42 @@
+//! timeout: 120
+//! stdout: ^pg typecheck ok$
+// Importing the PostgreSQL driver from the case suite keeps the compiler
+// honest about it: the driver is not exercised by any other case (its live
+// test needs Docker), so a receiver-form or type regression in pg.tdm would
+// otherwise reach main with every check green. The pure door it exports is
+// asserted here too.
+
+import * as pg from "../../lib/sql/pg.tdm";
+import * as sql from "../../lib/sql/sql.tdm";
+
+// quoteIdentifier is a pure function, no socket involved.
+assert(pg.quoteIdentifier("users") === "\"users\"");
+assert(pg.quoteIdentifier("select") === "\"select\"");
+assert(pg.quoteIdentifier("a\"b") === "\"a\"\"b\"");
+
+// The exported option types and the pool's value constructor are reachable
+// without a server.
+const options: pg.ConnectOptions = {
+  host: "127.0.0.1",
+  port: 1,
+  user: "tandem",
+  database: "tandem",
+  timeout: 50,
+  binary: false,
+  cache: 4,
+  chunk: 10,
+};
+assert(options.port === 1);
+const begin: pg.BeginOptions = { isolation: "serializable", readOnly: true };
+assert(begin.readOnly === true);
+
+const pool = new pg.PgPool(options, 2);
+assert(pool.size() === 0);
+assert(pool.openedCount() === 0);
+
+// A refusal the driver builds itself is an sql.SqlError with the driver name.
+const e = new sql.SqlError("closed", sql.CLIENT_ERROR, "pg", "", "", true);
+assert(e is pg.SqlError);
+assert(e.driver === "pg" && e.fatal === true);
+
+println("pg typecheck ok");
