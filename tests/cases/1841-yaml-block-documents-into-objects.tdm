@@ -1,0 +1,57 @@
+// yaml: the block subset documents are written in, read into objects and arrays.
+//
+// The fixture holds the shapes a configuration file uses: plain, quoted and
+// null scalars, a block sequence, a nested mapping, a flow sequence and mapping
+// on one line, a block scalar, and a sequence of mappings.
+
+const doc = yaml.parse(fs.readFileSync("tests/cases/lib/yaml/sample.yaml"));
+
+assert(doc.name === "tandem", doc.name);
+assert(doc.version === 4, "version: " + doc.version);
+assert(doc.enabled === true, "enabled: " + doc.enabled);
+assert(doc.empty === null, "empty: " + doc.empty);
+
+assert(doc.tags.length === 2 && doc.tags[0] === "runtime" && doc.tags[1] === "formats", "tags differ");
+assert(doc.owner.name === 'Ada "countess" Lovelace', doc.owner.name);
+assert(doc.owner.email === "ada@example.com", doc.owner.email);
+assert(doc.ports.length === 2 && doc.ports[1] === 8001, "ports differ");
+assert(doc.limits.cpu === 1.5 && doc.limits.mem === 512, "limits differ");
+assert(doc.notes === "line one\nline two", "[" + doc.notes + "]");
+
+assert(doc.servers.length === 2, "servers: " + doc.servers.length);
+assert(doc.servers[0].host === "alpha" && doc.servers[0].port === 1, "first server differs");
+assert(doc.servers[1].host === "beta" && doc.servers[1].port === 2, "second server differs");
+
+// A folded block scalar joins its lines with spaces.
+{
+  const d = yaml.parse("text: >\n  one\n  two\n");
+  assert(d.text === "one two", "[" + d.text + "]");
+}
+
+// A sequence of scalars at the top level.
+{
+  const d = yaml.parse("- a\n- b\n");
+  assert(d.length === 2 && d[1] === "b", "top-level sequence differs");
+}
+
+// A document with only comments is null.
+{
+  assert(yaml.parse("# nothing here\n") === null, "a comment-only file is not null");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  yaml.parse("key: value\nno colon here\n");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("expected a key and a colon"), caught);
+
+caught = "";
+try {
+  yaml.parse("a: &anchor 1\n");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not supported"), caught);

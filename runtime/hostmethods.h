@@ -543,6 +543,10 @@
     X(M_MSGPACK_ENCODE, 3220) \
     X(M_MSGPACK_DECODE, 3221) \
     X(M_MSGPACK_MAX, 3239) \
+    /* yaml: the block subset documents are written in, read into objects */ \
+    /* and arrays. 3240-3259 follows msgpack's range. */ \
+    X(M_YAML_PARSE, 3240) \
+    X(M_YAML_MAX, 3259) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -942,6 +946,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_CBOR_MAX 3219
 #define M_MSGPACK_MIN 3220
 #define M_MSGPACK_MAX 3239
+#define M_YAML_MIN 3240
+#define M_YAML_MAX 3259
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

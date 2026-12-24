@@ -1299,6 +1299,7 @@ csv.stringify(rows, true);     // text; objects write their keys as the header r
 toml.parse(text);              // tables, arrays and scalars into objects
 cbor.encode(value);           // one CBOR item; cbor.decode(bytes) reverses it
 msgpack.encode(value);        // one MessagePack item; msgpack.decode reverses it
+yaml.parse(text);              // block mappings, sequences and scalars into objects
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1435,6 +1436,16 @@ integer form that holds a whole number, a float64 for the rest, strings as
 str, arrays and objects as array and map. `msgpack.decode(bytes)` reads every
 form the format defines for those kinds and refuses a truncated item or
 trailing bytes.
+
+#### `yaml`
+
+`yaml.parse(text)` reads the block subset a configuration file uses: `key:
+value` mappings nested by indentation, `- ` sequences (of scalars, of inline
+`key: value` mappings, or of nested blocks), plain, single-quoted and
+double-quoted scalars, `|` and `>` block scalars, the one-line `[...]` and
+`{...}` forms, and the plain words null, true and false and numbers. A date is
+returned as text. Tabs in indentation, anchors and aliases are refused with a
+line number rather than guessed at.
 
 #### `stream`
 

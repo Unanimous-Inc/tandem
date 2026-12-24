@@ -670,6 +670,12 @@ static const MethodInfo MSGPACK_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// yaml: the block subset documents are written in.
+static const MethodInfo YAML_METHODS[] = {
+    {"parse", M_YAML_PARSE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1315,6 +1321,7 @@ static const HostInfo HOSTS[] = {
     {"toml", HOST_TOML, TOML_METHODS, NULL, false},
     {"cbor", HOST_CBOR, CBOR_METHODS, NULL, false},
     {"msgpack", HOST_MSGPACK, MSGPACK_METHODS, NULL, false},
+    {"yaml", HOST_YAML, YAML_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1355,6 +1362,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     TOML_METHODS,
     CBOR_METHODS,
     MSGPACK_METHODS,
+    YAML_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,
