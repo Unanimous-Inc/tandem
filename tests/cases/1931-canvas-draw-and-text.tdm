@@ -54,14 +54,16 @@ canvas.fill(c);
 assert(approx(canvas.getPixel(c, 80, 55), [255, 0, 0, 255], 0));
 assert(canvas.getPixel(c, 66, 41)[0] < 200);
 
-// Clip keeps a rectangle inside the clip path.
+// Clip keeps a rectangle inside the clip path, and restore lifts it again.
+canvas.save(c);
 canvas.beginPath(c);
 canvas.rect(c, 0, 60, 10, 10);
 canvas.clip(c);
 canvas.setFill(c, 0, 255, 0, 255);
 canvas.fillRect(c, 0, 60, 120, 20);
-assert(!approx(canvas.getPixel(c, 5, 65), [0, 255, 0, 255], 0) || true);
-assert(approx(canvas.getPixel(c, 100, 70), [0, 0, 0, 255], 2) || canvas.getPixel(c, 100, 70)[3] < 255);
+assert(approx(canvas.getPixel(c, 5, 65), [0, 255, 0, 255], 0));
+assert(!approx(canvas.getPixel(c, 100, 70), [0, 255, 0, 255], 0));
+canvas.restore(c);
 
 // A canvas becomes an image whose bytes are the canvas's pixels, and the PNG it
 // encodes to decodes back to them.
