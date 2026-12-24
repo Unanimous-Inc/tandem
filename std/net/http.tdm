@@ -201,8 +201,11 @@ export class Response {
   fields: Field[] = [];
   body: number[] = [];
   // A handler that streams sets this and the server writes chunked; the writer
-  // it hands over is the only way to add bytes afterwards.
+  // it hands over is the only way to add bytes afterwards. When the length is
+  // known before the first byte, `declaredLength` frames it instead: a 206 has
+  // to carry the same `Content-Length` as the bytes it names.
   stream: fn | null = null;
+  declaredLength: number = -1;
 
   constructor(status: number = 200, body: string = "") {
     this.status = status;
@@ -640,6 +643,7 @@ export async fn writeResponse(fd: number, req: Request, res: Response, limits: L
   const headOnly = req.method === "HEAD";
   const bodyless = res.status === 204 || res.status === 304 || (res.status >= 100 && res.status < 200);
   const streaming = res.stream !== null && !headOnly && !bodyless;
+  const sized = res.declaredLength >= 0;
 
   // Framing is the server's, never the handler's: a handler that sets its own
   // Content-Length can only disagree with the bytes it sent.
@@ -653,17 +657,17 @@ export async fn writeResponse(fd: number, req: Request, res: Response, limits: L
     keep = (req.header("connection") ?? "").toLowerCase().indexOf("keep-alive") >= 0;
   }
 
-  const out = new Writer(fd, streaming);
+  const out = new Writer(fd, streaming && !sized);
   let head = "HTTP/1.1 " + String(res.status) + " " + statusText(res.status) + "\r\n";
   if (res.get("date") === null) head += "Date: " + dateHeader() + "\r\n";
   if (res.get("server") === null) head += "Server: tandem\r\n";
   for (const field of res.fields) {
     head += capitalise(field.name) + ": " + field.value + "\r\n";
   }
-  if (streaming) {
+  if (streaming && !sized) {
     head += "Transfer-Encoding: chunked\r\n";
   } else if (!bodyless) {
-    head += "Content-Length: " + String(res.body.length) + "\r\n";
+    head += "Content-Length: " + String(sized ? res.declaredLength : res.body.length) + "\r\n";
   }
   head += keep ? "Connection: keep-alive\r\n" : "Connection: close\r\n";
   head += "\r\n";
