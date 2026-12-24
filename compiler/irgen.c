@@ -21,13 +21,18 @@
 #define MASK48 0x0000FFFFFFFFFFFFULL
 #define TAG_IMM 0x7FF9000000000000ULL
 #define TAG_PTR 0x7FFA000000000000ULL
+#define TAG_INT 0x7FFB000000000000ULL
+#define CANON_NAN 0x7FF8000000000000ULL
+#define INT_PAYLOAD_MIN (-((int64_t)1 << 47))
+#define INT_PAYLOAD_MAX (((int64_t)1 << 47) - 1)
 
-// Add this to a value's top 16 bits (v >> 48) and compare unsigned against 1:
-// the result is 0 for TAG_IMM, 1 for TAG_PTR and larger for anything else, so
-// `ugt 1` is exactly "this is a number". The bias is the negation of the
-// *shifted-down* tag, because what is being added to is the 16-bit field, not
-// the whole word.
+// Add this to a value's top 16 bits (v >> 48) and compare unsigned against 2:
+// the result is 0 for TAG_IMM, 1 for TAG_PTR, 2 for TAG_INT and larger for
+// anything else, so `ugt 2` is exactly "this is a double". The bias is the
+// negation of the *shifted-down* tag, because what is being added to is the
+// 16-bit field, not the whole word.
 #define TAG_BIAS (0 - (TAG_IMM >> 48))
+#define TAG_INT_BIAS (0 - (TAG_INT >> 48))
 
 #define V_FALSE (TAG_IMM | 0ULL)
 #define V_TRUE (TAG_IMM | 1ULL)
@@ -49,11 +54,14 @@
 #define OFF_FN_FLAGS 12
 #define OFF_FN_CODE 16
 
-enum { REP_I64, REP_DOUBLE };
+enum { REP_I64, REP_DOUBLE, REP_INT };
 
 typedef struct {
     char *reg;
     int rep;
+    // For REP_INT: the proved inclusive range of the (untagged) integer.
+    long long lo, hi;
+    bool range;
 } Val;
 
 enum { ST_ALLOCA, ST_CELL, ST_GLOBAL };
@@ -140,6 +148,7 @@ typedef struct {
     struct {
         Sym *sym;
         char *len_d;
+        char *len_num;
     } strlens[4];
     int nstrlens;
     // A string the loop subscripts and cannot change: its untagged pointer, its
@@ -675,6 +684,13 @@ static Val emit_builtin_call(IRGen *g, FnEmitter *f, Node *e, int builtinId,
 static void emit_chain_check(FnEmitter *f, const char *boxed);
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
+enum {
+    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
+    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
+    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
+};
+
+
 // Defined with the index analysis below; the loop emitter needs it.
 static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop);
 static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var);
@@ -688,6 +704,8 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym, char 
 static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st);
 static bool is_string_index(Node *e);
 static bool index_is_whole(FnEmitter *f, Node *e);
+static char *index_i64(FnEmitter *f, Val v);
+static bool range_fits(long long lo, long long hi);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
 static char *emit_cond(IRGen *g, FnEmitter *f, Node *e);
@@ -727,9 +745,16 @@ static void declare_storage(IRGen *g, FnEmitter *f, Sym *sym) {
         st->ty = REP_I64;
     } else {
         st->kind = ST_ALLOCA;
-        st->ty = sym->ty && sym->ty->k == TY_NUMBER ? REP_DOUBLE : REP_I64;
-        st->ptr = alloca_(f, st->ty == REP_DOUBLE ? "double" : "i64",
-                          str_fmt("v%d", sym->id));
+        if (sym->knownInt) {
+            st->ty = REP_INT;
+            st->ptr = alloca_(f, "i64", str_fmt("v%d", sym->id));
+        } else if (sym->ty && sym->ty->k == TY_NUMBER) {
+            st->ty = REP_DOUBLE;
+            st->ptr = alloca_(f, "double", str_fmt("v%d", sym->id));
+        } else {
+            st->ty = REP_I64;
+            st->ptr = alloca_(f, "i64", str_fmt("v%d", sym->id));
+        }
     }
     imap_put(&f->storages, sym->id, st);
 }
@@ -1131,10 +1156,19 @@ static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
     }
     if (st->kind == ST_ALLOCA) {
         char *v = tmp(f);
-        emit(f, "%s = load %s, ptr %s, align 8", v,
-             st->ty == REP_DOUBLE ? "double" : "i64", st->ptr);
+        if (st->ty == REP_INT) {
+            emit(f, "%s = load i64, ptr %s, align 8", v, st->ptr);
+            Val out = {v, REP_INT, sym->intLo, sym->intHi, true};
+            return out;
+        }
+        if (st->ty == REP_DOUBLE) {
+            emit(f, "%s = load double, ptr %s, align 8", v, st->ptr);
+            Val out = {v, REP_DOUBLE};
+            return out;
+        }
+        emit(f, "%s = load i64, ptr %s, align 8", v, st->ptr);
         if (sym->strAppend && may_capture) freeze_owned_string(f, v);
-        Val out = {v, st->ty};
+        Val out = {v, REP_I64};
         return out;
     }
     char *cp = cell_ptr(f, st);
@@ -1190,10 +1224,23 @@ static void store_sym(IRGen *g, FnEmitter *f, Sym *sym, Val value, int line, int
         st = (Storage *)imap_get(&f->storages, sym->id);
     }
     if (st->kind == ST_ALLOCA) {
-        char *v = st->ty == REP_DOUBLE ? unbox(g, f, value, sym->ty, line, col)
-                                       : box(f, value);
-        emit(f, "store %s %s, ptr %s, align 8",
-             st->ty == REP_DOUBLE ? "double" : "i64", v, st->ptr);
+        if (st->ty == REP_INT) {
+            char *i = value.reg;
+            if (value.rep != REP_INT) {
+                char *d = unbox(g, f, value, sym->ty, line, col);
+                i = tmp(f);
+                emit(f, "%s = fptosi double %s to i64", i, d);
+            }
+            emit(f, "store i64 %s, ptr %s, align 8", i, st->ptr);
+            return;
+        }
+        if (st->ty == REP_DOUBLE) {
+            char *v = unbox(g, f, value, sym->ty, line, col);
+            emit(f, "store double %s, ptr %s, align 8", v, st->ptr);
+            return;
+        }
+        char *v = box(f, value);
+        emit(f, "store i64 %s, ptr %s, align 8", v, st->ptr);
         return;
     }
     char *cp = cell_ptr(f, st);
@@ -1214,8 +1261,94 @@ static void new_cell(IRGen *g, FnEmitter *f, Sym *sym, Val value) {
 
 // ---- boxing --------------------------------------------------------------
 
+// A tagged number word is either a small integer (TAG_INT, 48-bit two's
+// complement payload) or the raw IEEE bits of a double. These helpers are the
+// compiler's readers: every conversion between a Value word and a machine
+// double or integer test lives here.
+static char *is_int_word(FnEmitter *f, const char *word) {
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, word);
+    char *out = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %llu", out, hi, (unsigned long long)(TAG_INT >> 48));
+    return out;
+}
+
+static char *untag_int(FnEmitter *f, const char *word) {
+    char *sh = tmp(f);
+    emit(f, "%s = shl i64 %s, 16", sh, word);
+    char *out = tmp(f);
+    emit(f, "%s = ashr i64 %s, 16", out, sh);
+    return out;
+}
+
+static char *tag_int(FnEmitter *f, const char *i) {
+    char *masked = tmp(f);
+    emit(f, "%s = and i64 %s, %s", masked, i, u64s(MASK48));
+    char *out = tmp(f);
+    emit(f, "%s = or i64 %s, %s", out, masked, u64s(TAG_INT));
+    return out;
+}
+
+static char *fits_payload(FnEmitter *f, const char *i) {
+    char *biased = tmp(f);
+    emit(f, "%s = add i64 %s, %s", biased, i, u64s((uint64_t)(-(int64_t)INT_PAYLOAD_MIN)));
+    char *out = tmp(f);
+    emit(f, "%s = icmp ule i64 %s, %s", out, biased, u64s((uint64_t)((1ULL << 48) - 1)));
+    return out;
+}
+
+// A double entering a Value word is canonicalised: one quiet NaN pattern for
+// every NaN, clear of the tag space.
+static char *double_to_num(FnEmitter *f, const char *d) {
+    char *bits = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", bits, d);
+    char *isnan = tmp(f);
+    emit(f, "%s = fcmp uno double %s, %s", isnan, d, d);
+    char *out = tmp(f);
+    emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, isnan, u64s(CANON_NAN), bits);
+    return out;
+}
+
+// A boxed number word read as a double. The double arm is the common one and
+// is a bitcast; only a tagged int pays the extraction.
+static char *word_to_double(FnEmitter *f, const char *word) {
+    char *isint = is_int_word(f, word);
+    char *intblk = label(f, "w2dint");
+    char *dblblk = label(f, "w2ddbl");
+    char *join = label(f, "w2djoin");
+    cond_br(f, isint, intblk, dblblk);
+    label_line(f, intblk);
+    char *ival = untag_int(f, word);
+    char *di = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", di, ival);
+    br(f, join);
+    label_line(f, dblblk);
+    char *dd = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", dd, word);
+    br(f, join);
+    label_line(f, join);
+    char *out = tmp(f);
+    emit(f, "%s = phi double [ %s, %%%s ], [ %s, %%%s ]", out, di, intblk, dd,
+         dblblk);
+    return out;
+}
+
 static char *box(FnEmitter *f, Val v) {
     if (v.rep == REP_I64) return v.reg;
+    if (v.rep == REP_INT) {
+        // A compiled number crossing into a Value keeps the double form: the
+        // static language has one number type, and a number-typed slot is read
+        // as a raw double with no tag test. Tagged ints are the runtime's
+        // dynamic representation and are handled by word_to_double.
+        char *d = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", d, v.reg);
+        char *out = tmp(f);
+        emit(f, "%s = bitcast double %s to i64", out, d);
+        return out;
+    }
+    // A double in a number-typed slot is raw IEEE bits. NaN from hardware
+    // arithmetic is canonicalised at the boundaries that construct values
+    // (runtime from_double, literal emission, division);
     char *out = tmp(f);
     emit(f, "%s = bitcast double %s to i64", out, v.reg);
     return out;
@@ -1223,8 +1356,18 @@ static char *box(FnEmitter *f, Val v) {
 
 static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
     if (v.rep == REP_DOUBLE) return v.reg;
+    if (v.rep == REP_INT) {
+        char *out = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", out, v.reg);
+        return out;
+    }
     bool trusted = ty && ty->k == TY_NUMBER;
     char *boxed = v.reg;
+    if (trusted) {
+        char *out = tmp(f);
+        emit(f, "%s = bitcast i64 %s to double", out, boxed);
+        return out;
+    }
     if (!trusted) {
         char *bad = label(f, "notnum");
         char *ok = label(f, "isnum");
@@ -1244,9 +1387,7 @@ static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
         unreachable_(f);
         label_line(f, ok);
     }
-    char *out = tmp(f);
-    emit(f, "%s = bitcast i64 %s to double", out, boxed);
-    return out;
+    return word_to_double(f, boxed);
 }
 
 // ---- functions -----------------------------------------------------------
@@ -2328,6 +2469,125 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     return true;
 }
 
+static bool const_int_value(Node *n, long long *out) {
+    if (!n) return false;
+    if (n->kind == N_NUM) {
+        double d = n->as.num.value;
+        bool negzero = (d == 0.0 && (1.0 / d) < 0.0);
+        if (d == floor(d) && !negzero && d >= (double)INT_PAYLOAD_MIN &&
+            d <= (double)INT_PAYLOAD_MAX) {
+            *out = (long long)d;
+            return true;
+        }
+    }
+    if (n->kind == N_UNARY && n->as.unary.op == OP_NEG) {
+        long long v;
+        if (const_int_value(n->as.unary.arg, &v) &&
+            v != (long long)INT_PAYLOAD_MIN) {
+            *out = -v;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool expr_int_range(Node *n, long long *lo, long long *hi) {
+    if (!n) return false;
+    long long v;
+    if (const_int_value(n, &v)) {
+        *lo = *hi = v;
+        return true;
+    }
+    if (n->kind == N_NAME && n->as.name.sym && n->as.name.sym->knownInt) {
+        *lo = n->as.name.sym->intLo;
+        *hi = n->as.name.sym->intHi;
+        return true;
+    }
+    if (n->kind == N_MEMBER && n->as.member.memberKind == MK_LENGTH &&
+        n->as.member.object && n->as.member.object->t &&
+        (n->as.member.object->t->k == TY_STRING ||
+         n->as.member.object->t->k == TY_ARRAY)) {
+        *lo = 0;
+        *hi = 4294967295LL;
+        return true;
+    }
+    if (n->kind == N_BINARY) {
+        long long alo, ahi, blo, bhi;
+        if (!expr_int_range(n->as.binary.left, &alo, &ahi) ||
+            !expr_int_range(n->as.binary.right, &blo, &bhi))
+            return false;
+        BinOp op = n->as.binary.op;
+        __int128 l, h;
+        if (op == OP_ADD) {
+            l = (__int128)alo + blo;
+            h = (__int128)ahi + bhi;
+        } else if (op == OP_SUB) {
+            l = (__int128)alo - bhi;
+            h = (__int128)ahi - blo;
+        } else if (op == OP_MUL) {
+            __int128 p[4] = {(__int128)alo * blo, (__int128)alo * bhi,
+                             (__int128)ahi * blo, (__int128)ahi * bhi};
+            l = h = p[0];
+            for (int i = 1; i < 4; i++) {
+                if (p[i] < l) l = p[i];
+                if (p[i] > h) h = p[i];
+            }
+        } else {
+            return false;
+        }
+        if (l < (__int128)INT_PAYLOAD_MIN || h > (__int128)INT_PAYLOAD_MAX)
+            return false;
+        *lo = (long long)l;
+        *hi = (long long)h;
+        return true;
+    }
+    return false;
+}
+
+// A counted loop whose counter starts at an integer literal in the payload and
+// is only stepped upward has a proved integer range: its slot can hold the
+// untagged i64, and the condition, step and subscripts need no conversion or
+// tag test. Anything the proof cannot see keeps the generic double path.
+static void mark_int_loop(Node *loop) {
+    if (!loop || loop->kind != N_FOR) return;
+    Node *init = loop->as.forLoop.init;
+    Node *cond = loop->as.forLoop.cond;
+    Node *update = loop->as.forLoop.update;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
+    Sym *sym = init->as.decl.sym;
+    if (sym->captured || sym->needsGlobal) return;
+    if (!sym->ty || sym->ty->k != TY_NUMBER) return;
+    long long start;
+    if (!const_int_value(init->as.decl.init, &start)) return;
+    if (!cond || cond->kind != N_BINARY) return;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LT && op != OP_LE) return;
+    Node *left = cond->as.binary.left;
+    Node *right = cond->as.binary.right;
+    if (!left || left->kind != N_NAME || left->as.name.sym != sym) return;
+    long long blo, bhi;
+    if (!expr_int_range(right, &blo, &bhi)) return;
+    if (!update) return;
+    bool inc = false;
+    if (update->kind == N_POSTFIX) {
+        Node *arg = update->as.postfix.arg;
+        if (arg && arg->kind == N_NAME && arg->as.name.sym == sym &&
+            update->as.postfix.op == OP_INC)
+            inc = true;
+    }
+    if (!inc) return;
+    unsigned flags = 0;
+    scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
+    if (flags & FACT_BAD_VAR) return;
+    long long hi = bhi + (op == OP_LE ? 1 : 0);
+    if (hi < start) hi = start;
+    if (start < (long long)INT_PAYLOAD_MIN || hi > (long long)INT_PAYLOAD_MAX)
+        return;
+    sym->knownInt = true;
+    sym->intLo = start;
+    sym->intHi = hi;
+}
+
 static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
     if (f->terminated) return;
     switch (st->kind) {
@@ -2430,6 +2690,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                 Node *init = st->as.forLoop.init;
                 if (init->kind == N_DECL && init->as.decl.sym) {
                     loop_sym = init->as.decl.sym;
+                    mark_int_loop(st);
                     declare_storage(g, f, loop_sym);
                 }
                 emit_stmt(g, f, init);
@@ -3713,8 +3974,7 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
         char *isnum = tmp(f);
         emit(f, "%s = icmp ugt i64 %s, 1", isnum, biased);
         numeric = isnum;
-        idx = tmp(f);
-        emit(f, "%s = bitcast i64 %s to double", idx, argbox);
+        idx = word_to_double(f, argbox);
     }
     // ToIntegerOrInfinity truncates toward zero, so the whole domain this path
     // may take is `-1 < i < len`: below zero truncates out of range, at or above
@@ -3910,9 +4170,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
                 char *len1 = tmp(f);
                 emit(f, "%s = add i32 %s, 1", len1, len);
                 emit(f, "store i32 %s, ptr %s, align 4", len1, len_slot);
-                char *asdouble = tmp(f);
-                emit(f, "%s = uitofp i32 %s to double", asdouble, len1);
-                Val out = {asdouble, REP_DOUBLE};
+                char *zi = tmp(f);
+                emit(f, "%s = zext i32 %s to i64", zi, len1);
+                Val out = {zi, REP_INT, 0, 4294967295LL, true};
                 return out;
             }
             char *cap_slot = tmp(f);
@@ -3955,9 +4215,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             label_line(f, done);
             char *result = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", result, len_slot);
-            char *asdouble = tmp(f);
-            emit(f, "%s = uitofp i32 %s to double", asdouble, result);
-            Val out = {asdouble, REP_DOUBLE};
+            char *zi = tmp(f);
+            emit(f, "%s = zext i32 %s to i64", zi, result);
+            Val out = {zi, REP_INT, 0, 4294967295LL, true};
             return out;
         }
 
@@ -4109,12 +4369,6 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 // the array (which can grow its length), any call that is not a known-pure
 // Math function, and any `new`, `await` or `yield` refuses the fact and leaves
 // the ordinary checked path in place. A refusal costs nothing but the check.
-
-enum {
-    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
-    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
-    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
-};
 
 // ---- a loop's array headers ----------------------------------------------
 //
@@ -4418,6 +4672,9 @@ static void hoist_string_lengths(IRGen *g, FnEmitter *f, Node *loop) {
     int at = f->nstrlens++;
     f->strlens[at].sym = str;
     f->strlens[at].len_d = len_d;
+    char *len_i = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", len_i, len_d);
+    f->strlens[at].len_num = len_i;
 }
 
 // The header a loop hoisted for this string, or NULL.
@@ -5579,8 +5836,6 @@ static bool index_is_proven(FnEmitter *f, Node *e) {
 
 static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *arr = as_ptr(f, boxed);
-    // An enclosing loop already proved this index inside the array, so the
-    // header's length is not needed and neither test is emitted.
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, e, &len, &len_d, &data);
     if (index_is_proven(f, e) || index_is_guarded(f, e)) {
@@ -5592,9 +5847,7 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
             emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
         }
         Val index_val = emit_expr(g, f, e->as.index.index);
-        char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
-        char *i = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", i, index);
+        char *i = index_i64(f, index_val);
         char *slot = tmp(f);
         emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
         char *value = tmp(f);
@@ -5616,40 +5869,61 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     }
 
     Val index_val = emit_expr(g, f, e->as.index.index);
-    char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
-    // The domain test is on the doubles: `0 <= index < length` needs no integer
-    // conversion and is false for NaN and infinity. Only a value that passes it
-    // is converted, because fptosi of a double outside the integer range is
-    // poison; the second test rejects fractional indices, which would
-    // otherwise read a neighbouring slot.
-    char *non_negative = tmp(f);
-    emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
-    char *below = tmp(f);
-    emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
-    char *in_domain = tmp(f);
-    emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
-    char *i = tmp(f);
-    char *as_double = tmp(f);
-    char *exact = tmp(f);
-
-    char *whole = label(f, "inbounds");
     char *inside = label(f, "inboundsload");
     char *outside = label(f, "outofbounds");
     char *cont = label(f, "inboundscont");
-    if (index_is_whole(f, e->as.index.index)) {
-        // A whole index is exact, so the conversion cannot round and there is
-        // nothing for the second test to catch.
+    char *i = NULL;
+    char *index = NULL;
+    if (index_val.rep == REP_INT) {
+        i = index_val.reg;
+        char *non_negative = tmp(f);
+        emit(f, "%s = icmp sge i64 %s, 0", non_negative, i);
+        char *len64 = tmp(f);
+        emit(f, "%s = zext i32 %s to i64", len64, len);
+        char *below = tmp(f);
+        emit(f, "%s = icmp slt i64 %s, %s", below, i, len64);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        char *whole = label(f, "inbounds");
         cond_br(f, in_domain, whole, outside);
         label_line(f, whole);
-        emit(f, "%s = fptosi double %s to i64", i, index);
         br(f, inside);
+        label_line(f, outside);
+        index = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", index, i);
+        declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
+        emit(f,
+             "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
+             index, len_d, e->line, e->col);
+        emit(f, "unreachable");
     } else {
+        index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
+        char *non_negative = tmp(f);
+        emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
+        char *below = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        char *whole = label(f, "inbounds");
+        i = tmp(f);
         cond_br(f, in_domain, whole, outside);
         label_line(f, whole);
         emit(f, "%s = fptosi double %s to i64", i, index);
-        emit(f, "%s = sitofp i64 %s to double", as_double, i);
-        emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
-        cond_br(f, exact, inside, outside);
+        if (index_is_whole(f, e->as.index.index)) {
+            br(f, inside);
+        } else {
+            char *as_double = tmp(f);
+            emit(f, "%s = sitofp i64 %s to double", as_double, i);
+            char *ex = tmp(f);
+            emit(f, "%s = fcmp oeq double %s, %s", ex, index, as_double);
+            cond_br(f, ex, inside, outside);
+        }
+        label_line(f, outside);
+        declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
+        emit(f,
+             "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
+             index, len_d, e->line, e->col);
+        emit(f, "unreachable");
     }
     label_line(f, inside);
     char *slot = tmp(f);
@@ -5657,15 +5931,6 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *value = tmp(f);
     emit(f, "%s = load i64, ptr %s, align 8", value, slot);
     br(f, cont);
-    // An index outside 0..length-1 is a range panic at this expression, so the
-    // out-of-range edge never yields a value: no `undefined` can reach a slot
-    // the checker calls `number`. A destructuring slot is not this read -- it
-    // steps the pattern's iterator, which answers undefined instead.
-    label_line(f, outside);
-    declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
-    emit(f, "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
-         index, len_d, e->line, e->col);
-    emit(f, "unreachable");
     label_line(f, cont);
     char *phi = tmp(f);
     emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, inside);
@@ -5673,31 +5938,14 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     return out;
 }
 
-// `a[i] = v` where `a` is a known array: the same domain guard the read uses,
-// with the general entry point kept as the slow path for a negative index, a
-// fractional index, an index past the end (which panics, as #39 made it) or a
-// receiver whose static type lies. A store used to go through the general
-// index-assign entry point on every iteration, which is the other half of a
-// table-filling loop's cost.
-//
-// The domain test runs on the doubles and the conversion comes after it. That
-// order is not a detail: fptosi of a double outside the integer range is poison,
-// so an edit that converts first turns `a[1e300] = v` into a latent wrong-memory
-// write instead of a range panic. `0 <= index < length` needs no conversion, is
-// false for NaN and infinity, and only a value that passed it is converted.
 static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *boxed,
                              Val index_val, Val value, Ty *idx_ty, int line,
                              int col) {
-    char *index = unbox(g, f, index_val, idx_ty, line, col);
-
     char *arr = as_ptr(f, boxed);
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, target, &len, &len_d, &data);
     if (index_is_guarded(f, target)) {
-        Val index_val_ = index_val;
-        char *ix = unbox(g, f, index_val_, idx_ty, line, col);
-        char *ii = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", ii, ix);
+        char *ii = index_i64(f, index_val);
         if (!hoisted) {
             char *ds = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", ds, arr, OFF_ARR_DATA);
@@ -5717,32 +5965,44 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
         len_d = tmp(f);
         emit(f, "%s = uitofp i32 %s to double", len_d, len);
     }
-    char *non_negative = tmp(f);
-    emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
-    char *below = tmp(f);
-    emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
-    char *in_domain = tmp(f);
-    emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
-
-    char *whole = label(f, "storewhole");
     char *inside = label(f, "storeinbounds");
     char *slow = label(f, "storeslow");
     char *done = label(f, "storedone");
-    cond_br(f, in_domain, whole, slow);
-
-    label_line(f, whole);
-    char *i = tmp(f);
-    emit(f, "%s = fptosi double %s to i64", i, index);
-    if (index_is_whole(f, target->as.index.index)) {
-        br(f, inside);
+    char *i = NULL;
+    if (index_val.rep == REP_INT) {
+        i = index_val.reg;
+        char *non_negative = tmp(f);
+        emit(f, "%s = icmp sge i64 %s, 0", non_negative, i);
+        char *len64 = tmp(f);
+        emit(f, "%s = zext i32 %s to i64", len64, len);
+        char *below = tmp(f);
+        emit(f, "%s = icmp slt i64 %s, %s", below, i, len64);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        cond_br(f, in_domain, inside, slow);
     } else {
-        char *as_double = tmp(f);
-        emit(f, "%s = sitofp i64 %s to double", as_double, i);
-        char *exact = tmp(f);
-        emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
-        cond_br(f, exact, inside, slow);
+        char *index = unbox(g, f, index_val, idx_ty, line, col);
+        char *non_negative = tmp(f);
+        emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
+        char *below = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        char *whole = label(f, "storewhole");
+        cond_br(f, in_domain, whole, slow);
+        label_line(f, whole);
+        i = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", i, index);
+        if (index_is_whole(f, target->as.index.index)) {
+            br(f, inside);
+        } else {
+            char *as_double = tmp(f);
+            emit(f, "%s = sitofp i64 %s to double", as_double, i);
+            char *ex = tmp(f);
+            emit(f, "%s = fcmp oeq double %s, %s", ex, index, as_double);
+            cond_br(f, ex, inside, slow);
+        }
     }
-
     label_line(f, inside);
     if (!hoisted) {
         char *data_slot = tmp(f);
@@ -5845,8 +6105,8 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
         e->as.member.object && e->as.member.object->kind == N_STR) {
         const char *lit = e->as.member.object->as.str.value;
         size_t n = e->as.member.object->as.str.len;
-        double cps = (double)str_const_cp_len(lit, n);
-        Val v = {double_lit(cps), REP_DOUBLE};
+        long long cps = (long long)str_const_cp_len(lit, n);
+        Val v = {u64s((uint64_t)cps), REP_INT, cps, cps, true};
         return v;
     }
     bool borrowed_len = e->as.member.memberKind == MK_LENGTH &&
@@ -5866,7 +6126,7 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
                 Sym *hoisted = e->as.member.object->as.name.sym;
                 for (int i = f->nstrlens - 1; i >= 0; i--) {
                     if (f->strlens[i].sym != hoisted) continue;
-                    Val v = {f->strlens[i].len_d, REP_DOUBLE};
+                    Val v = {f->strlens[i].len_num, REP_INT, 0, 4294967295LL, true};
                     return v;
                 }
             }
@@ -5878,7 +6138,9 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
                 char *out = tmp(f);
                 emit(f, "%s = call double @tandem_str_cp_length_at(i64 %s, i32 %d, i32 %d)",
                      out, obj, e->line, e->col);
-                Val v = {out, REP_DOUBLE};
+                char *out_i = tmp(f);
+                emit(f, "%s = fptosi double %s to i64", out_i, out);
+                Val v = {out_i, REP_INT, 0, 4294967295LL, true};
                 return v;
             }
             char *ptr = tmp(f);
@@ -5888,8 +6150,8 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
             char *len = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", len, slot);
             char *out = tmp(f);
-            emit(f, "%s = uitofp i32 %s to double", out, len);
-            Val v = {out, REP_DOUBLE};
+            emit(f, "%s = zext i32 %s to i64", out, len);
+            Val v = {out, REP_INT, 0, 4294967295LL, true};
             return v;
         }
         case MK_FIELD: {
@@ -6086,6 +6348,13 @@ static Val emit_unary(IRGen *g, FnEmitter *f, Node *e) {
         return v;
     }
     Val arg = emit_expr(g, f, e->as.unary.arg);
+    if (arg.rep == REP_INT && arg.range &&
+        range_fits(-arg.hi, -arg.lo) && !(arg.lo <= 0 && arg.hi >= 0)) {
+        char *out = tmp(f);
+        emit(f, "%s = sub i64 0, %s", out, arg.reg);
+        Val v = {out, REP_INT, -arg.hi, -arg.lo, true};
+        return v;
+    }
     char *d = unbox(g, f, arg, e->as.unary.arg->t, e->line, e->col);
     char *out = tmp(f);
     emit(f, "%s = fneg double %s", out, d);
@@ -6096,6 +6365,19 @@ static Val emit_unary(IRGen *g, FnEmitter *f, Node *e) {
 static Val emit_update(IRGen *g, FnEmitter *f, Node *target, UnOp op, bool postfix,
                        int line, int col) {
     Val current = emit_expr(g, f, target);
+    if (current.rep == REP_INT && target->kind == N_NAME &&
+        target->as.name.sym && target->as.name.sym->knownInt) {
+        char *next = tmp(f);
+        emit(f, "%s = %s i64 %s, 1", next, op == OP_INC ? "add" : "sub",
+             current.reg);
+        long long lo = current.lo, hi = current.hi;
+        if (op == OP_INC) hi += 1;
+        else lo -= 1;
+        Val next_val = {next, REP_INT, lo, hi, true};
+        emit_store(g, f, target, next_val, line, col);
+        Val out = postfix ? current : next_val;
+        return out;
+    }
     char *d = unbox(g, f, current, target->t, line, col);
     char *next = tmp(f);
     emit(f, "%s = %s double %s, %s", next, op == OP_INC ? "fadd" : "fsub", d,
@@ -6507,6 +6789,69 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     return eq;
 }
 
+// A range that stays inside the 48-bit payload can be computed as an integer:
+// the exact integer result and the double result are the same value.
+static bool range_fits(long long lo, long long hi) {
+    return lo >= (long long)INT_PAYLOAD_MIN && hi <= (long long)INT_PAYLOAD_MAX;
+}
+
+static bool int_binop_range(BinOp op, Val a, Val b, long long *lo,
+                            long long *hi) {
+    if (!a.range || !b.range) return false;
+    __int128 l, h;
+    if (op == OP_ADD) {
+        l = (__int128)a.lo + b.lo;
+        h = (__int128)a.hi + b.hi;
+    } else if (op == OP_SUB) {
+        l = (__int128)a.lo - b.hi;
+        h = (__int128)a.hi - b.lo;
+    } else if (op == OP_MUL) {
+        __int128 p[4] = {( __int128)a.lo * b.lo, (__int128)a.lo * b.hi,
+                         (__int128)a.hi * b.lo, (__int128)a.hi * b.hi};
+        l = h = p[0];
+        for (int i = 1; i < 4; i++) {
+            if (p[i] < l) l = p[i];
+            if (p[i] > h) h = p[i];
+        }
+    } else {
+        return false;
+    }
+    if (l < (__int128)INT_PAYLOAD_MIN || h > (__int128)INT_PAYLOAD_MAX)
+        return false;
+    *lo = (long long)l;
+    *hi = (long long)h;
+    return true;
+}
+
+// The index of an array subscript as an i64. A statically int index needs no
+// conversion at all; a double is truncated after its domain check.
+static char *index_i64(FnEmitter *f, Val v) {
+    if (v.rep == REP_INT) return v.reg;
+    if (v.rep == REP_DOUBLE) {
+        char *i = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", i, v.reg);
+        return i;
+    }
+    char *isint = is_int_word(f, v.reg);
+    char *intblk = label(f, "idxint");
+    char *dblblk = label(f, "idxdbl");
+    char *join = label(f, "idxjoin");
+    cond_br(f, isint, intblk, dblblk);
+    label_line(f, intblk);
+    char *ii = untag_int(f, v.reg);
+    br(f, join);
+    label_line(f, dblblk);
+    char *d = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", d, v.reg);
+    char *di = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", di, d);
+    br(f, join);
+    label_line(f, join);
+    char *out = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", out, ii, intblk, di, dblblk);
+    return out;
+}
+
 static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right,
                        int line, int col) {
     // `a[i] === b[j]` on strings compares two code points. Emitting that
@@ -6574,10 +6919,15 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         bool strict = op == OP_SEQ || op == OP_SNE;
         char *eq;
         if (lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
-            char *a = unbox(g, f, lv, lt, line, col);
-            char *b = unbox(g, f, rv, rt, line, col);
-            eq = tmp(f);
-            emit(f, "%s = fcmp oeq double %s, %s", eq, a, b);
+            if (lv.rep == REP_INT && rv.rep == REP_INT) {
+                eq = tmp(f);
+                emit(f, "%s = icmp eq i64 %s, %s", eq, lv.reg, rv.reg);
+            } else {
+                char *a = unbox(g, f, lv, lt, line, col);
+                char *b = unbox(g, f, rv, rt, line, col);
+                eq = tmp(f);
+                emit(f, "%s = fcmp oeq double %s, %s", eq, a, b);
+            }
         } else if (lt->k == TY_STRING && rt->k == TY_STRING) {
             declare(g, "tandem_str_eq", "i1 (i64, i64)");
             eq = tmp(f);
@@ -6608,29 +6958,48 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     bool comparison = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE;
 
     if ((arithmetic || comparison) && lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
-        char *a = unbox(g, f, lv, lt, line, col);
-        char *b = unbox(g, f, rv, rt, line, col);
         if (arithmetic) {
+            if (op != OP_DIV && op != OP_MOD && lv.rep == REP_INT &&
+                rv.rep == REP_INT) {
+                long long lo, hi;
+                if (int_binop_range(op, lv, rv, &lo, &hi)) {
+                    char *out = tmp(f);
+                    const char *inst = op == OP_ADD ? "add" : op == OP_SUB ? "sub" : "mul";
+                    emit(f, "%s = %s i64 %s, %s", out, inst, lv.reg, rv.reg);
+                    Val v = {out, REP_INT, lo, hi, true};
+                    return v;
+                }
+            }
+            char *a = unbox(g, f, lv, lt, line, col);
+            char *b = unbox(g, f, rv, rt, line, col);
             if (op == OP_MOD) {
                 char *out = emit_mod(g, f, a, b, NULL);
                 Val v = {out, REP_DOUBLE};
                 return v;
             }
-            char *out = tmp(f);
             const char *inst = op == OP_ADD   ? "fadd"
                                : op == OP_SUB ? "fsub"
                                : op == OP_MUL ? "fmul"
                                               : "fdiv";
+            char *out = tmp(f);
             emit(f, "%s = %s double %s, %s", out, inst, a, b);
             Val v = {out, REP_DOUBLE};
             return v;
         }
-        char *out = tmp(f);
-        const char *pred = op == OP_LT   ? "olt"
-                           : op == OP_GT ? "ogt"
-                           : op == OP_LE ? "ole"
-                                         : "oge";
-        emit(f, "%s = fcmp %s double %s, %s", out, pred, a, b);
+        char *out;
+        if (lv.rep == REP_INT && rv.rep == REP_INT) {
+            const char *pred = op == OP_LT ? "slt" : op == OP_GT ? "sgt"
+                               : op == OP_LE ? "sle" : "sge";
+            out = tmp(f);
+            emit(f, "%s = icmp %s i64 %s, %s", out, pred, lv.reg, rv.reg);
+        } else {
+            char *a = unbox(g, f, lv, lt, line, col);
+            char *b = unbox(g, f, rv, rt, line, col);
+            const char *pred = op == OP_LT ? "olt" : op == OP_GT ? "ogt"
+                               : op == OP_LE ? "ole" : "oge";
+            out = tmp(f);
+            emit(f, "%s = fcmp %s double %s, %s", out, pred, a, b);
+        }
         char *boxed = tmp(f);
         emit(f, "%s = select i1 %s, i64 %s, i64 %s", boxed, out, u64s(V_TRUE),
              u64s(V_FALSE));
@@ -6697,67 +7066,33 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     char *b_num = is_number(f, b);
     char *both = tmp(f);
     emit(f, "%s = and i1 %s, %s", both, a_num, b_num);
-    if (arithmetic && op == OP_MOD) {
-        // The remainder needs its own blocks: the fast path branches inside,
-        // so it cannot be folded into the shared fast/slow pair.
-        char *mfast = label(f, "modfast");
-        char *mslow = label(f, "modslow");
-        char *mend = label(f, "modend");
-        cond_br(f, both, mfast, mslow);
-
-        label_line(f, mfast);
-        char *ad = tmp(f);
-        emit(f, "%s = bitcast i64 %s to double", ad, a);
-        char *bd = tmp(f);
-        emit(f, "%s = bitcast i64 %s to double", bd, b);
-        char *def_label = NULL;
-        char *vfast = emit_mod(g, f, ad, bd, &def_label);
-        char *fast_boxed = tmp(f);
-        emit(f, "%s = bitcast double %s to i64", fast_boxed, vfast);
-        br(f, mend);
-
-        // Not a number, or not whole numbers: the runtime handles both.
-        label_line(f, mslow);
-        char *slow_boxed = tmp(f);
-        emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, i32 %d)", slow_boxed, slow,
-             a, b, line, col);
-        br(f, mend);
-
-        label_line(f, mend);
-        char *phi = tmp(f);
-        emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, fast_boxed, def_label,
-             slow_boxed, mslow);
-        Val v = {phi, REP_I64};
-        return v;
-    }
     cond_br(f, both, fast, slow_label);
 
     label_line(f, fast);
-    char *ad = tmp(f);
-    emit(f, "%s = bitcast i64 %s to double", ad, a);
-    char *bd = tmp(f);
-    emit(f, "%s = bitcast i64 %s to double", bd, b);
     char *fast_boxed;
+    char *ad = word_to_double(f, a);
+    char *bd = word_to_double(f, b);
     if (arithmetic) {
-        const char *inst = op == OP_ADD   ? "fadd"
-                           : op == OP_SUB ? "fsub"
-                           : op == OP_MUL ? "fmul"
-                                          : "fdiv";
-        char *out = tmp(f);
-        emit(f, "%s = %s double %s, %s", out, inst, ad, bd);
-        fast_boxed = tmp(f);
-        emit(f, "%s = bitcast double %s to i64", fast_boxed, out);
+        if (op == OP_MOD) {
+            char *dm = emit_mod(g, f, ad, bd, NULL);
+            fast_boxed = double_to_num(f, dm);
+        } else {
+            const char *inst = op == OP_ADD ? "fadd" : op == OP_SUB ? "fsub"
+                               : op == OP_MUL ? "fmul" : "fdiv";
+            char *out = tmp(f);
+            emit(f, "%s = %s double %s, %s", out, inst, ad, bd);
+            fast_boxed = double_to_num(f, out);
+        }
     } else {
-        const char *pred = op == OP_LT   ? "olt"
-                           : op == OP_GT ? "ogt"
-                           : op == OP_LE ? "ole"
-                                         : "oge";
+        const char *pred = op == OP_LT ? "olt" : op == OP_GT ? "ogt"
+                           : op == OP_LE ? "ole" : "oge";
         char *cmp = tmp(f);
         emit(f, "%s = fcmp %s double %s, %s", cmp, pred, ad, bd);
         fast_boxed = tmp(f);
         emit(f, "%s = select i1 %s, i64 %s, i64 %s", fast_boxed, cmp, u64s(V_TRUE),
              u64s(V_FALSE));
     }
+    char *fast_end = f->current;
     br(f, end);
 
     label_line(f, slow_label);
@@ -6768,8 +7103,8 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
 
     label_line(f, end);
     char *phi = tmp(f);
-    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, fast_boxed, fast, slow_val,
-         slow_label);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, fast_boxed, fast_end,
+         slow_val, slow_label);
     Val v = {phi, REP_I64};
     return v;
 }
@@ -6785,6 +7120,11 @@ static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v) {
             return out;
         }
         case TY_NUMBER: {
+            if (v.rep == REP_INT) {
+                char *out = tmp(f);
+                emit(f, "%s = icmp ne i64 %s, 0", out, v.reg);
+                return out;
+            }
             char *d = unbox(g, f, v, t, e->line, e->col);
             char *out = tmp(f);
             emit(f, "%s = fcmp une double %s, %s", out, d, double_lit(0));
@@ -6863,7 +7203,15 @@ static char *emit_cond(IRGen *g, FnEmitter *f, Node *e) {
 static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
     switch (e->kind) {
         case N_NUM: {
-            Val v = {double_lit(e->as.num.value), REP_DOUBLE};
+            double d = e->as.num.value;
+            bool negzero = (d == 0.0 && (1.0 / d) < 0.0);
+            if (d == floor(d) && !negzero && d >= (double)INT_PAYLOAD_MIN &&
+                d <= (double)INT_PAYLOAD_MAX) {
+                long long iv = (long long)d;
+                Val v = {u64s((uint64_t)iv), REP_INT, iv, iv, true};
+                return v;
+            }
+            Val v = {double_lit(d), REP_DOUBLE};
             return v;
         }
         case N_STR: {
@@ -7059,9 +7407,10 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         case N_AS: {
             Val inner = emit_expr(g, f, e->as.asExpr.expr);
             Ty *want = e->as.asExpr.ann ? ann_to_ty(e->as.asExpr.ann) : T_unknown;
-            if (want->k == TY_NUMBER)
-                return (Val){unbox(g, f, inner, T_number, e->line, e->col),
-                             REP_DOUBLE};
+            if (want->k == TY_NUMBER) {
+                if (inner.rep == REP_INT || inner.rep == REP_DOUBLE) return inner;
+                return (Val){box(f, inner), REP_I64};
+            }
             if (want->k == TY_STRING || want->k == TY_BOOLEAN) {
                 Val out = {box(f, inner), REP_I64};
                 return out;
