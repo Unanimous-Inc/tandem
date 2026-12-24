@@ -7163,6 +7163,10 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, Val aiv, char *b,
             emit(f, "%s = icmp sge i64 %s, 0", non_negative, word);
             char *bound_i = known_len[k] >= 0 ? u64s((uint64_t)known_len[k])
                                               : len_i[k];
+            if (!bound_i) {
+                bound_i = tmp(f);
+                emit(f, "%s = fptosi double %s to i64", bound_i, len_d[k]);
+            }
             emit(f, "%s = icmp slt i64 %s, %s", below, word, bound_i);
         } else {
             emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k],
