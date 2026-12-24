@@ -17,9 +17,9 @@
 class Cell {
   a: number[];
   s: string;
-  constructor(i: number) {
-    this.a = [i, i + 1, i + 2];
-    this.s = "v" + i;
+  constructor(self: Cell, i: number) {
+    self.a = [i, i + 1, i + 2];
+    self.s = "v" + i;
   }
 }
 
