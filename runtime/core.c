@@ -958,12 +958,17 @@ Value tandem_str_append(Value *slot, Value add) {
 
     if ((x->cap & STR_OWNED) && need <= STR_CAP(x->cap)) {
         char *dst = x->data + xlen;
-        if (ylen <= 8) {
+        // The eight-byte store is only allowed to run past the text it copied
+        // into the block's own padding. A capacity whose rounded block leaves
+        // fewer than eight bytes after `cap` would spill into the next block's
+        // header and corrupt its size, so fall back to an exact copy there.
+        size_t avail = ((Block *)x - 1)->size - sizeof(Str);
+        if (ylen <= 8 && xlen + 8 <= avail) {
             uint64_t word;
             memcpy(&word, ydata, 8);
             memcpy(dst, &word, 8);
         } else {
-            memcpy(dst, ydata, ylen);
+            tandem_copy_short(dst, ydata, ylen);
         }
         x->len = (uint32_t)need;
         x->data[need] = 0;
