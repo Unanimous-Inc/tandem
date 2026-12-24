@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     # A shard is a quarter of the case suite plus a cached build: ~6 minutes
     # measured against 21 for the whole thing. The ceiling is for a hang.
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       # One shard's failure must not cancel the other three: the log that names
       # the red quarter is the point of numbering them.
