@@ -14,7 +14,7 @@ static const char *const RUNTIME_SOURCES[] = {
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
     "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c",
     "image.c", "png.c", "jpeg.c", "gif.c", "resize.c", "canvas.c", "font.c",
-    "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", NULL,
+    "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", "builder.c", NULL,
 };
 // One slot per runtime file: the source list, object paths, IR paths, and
 // the linker argv built from them all live in arrays of this length.
