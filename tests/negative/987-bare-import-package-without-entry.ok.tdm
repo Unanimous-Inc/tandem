@@ -1,0 +1,4 @@
+// The twin: a package that does declare its entry resolves.
+import { greet } from "../cases/lib/loki/lib/greeter/src/api.tdm";
+
+assert(greet("ok") === "hello ok");

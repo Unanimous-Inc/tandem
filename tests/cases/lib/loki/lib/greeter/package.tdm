@@ -1,0 +1,5 @@
+# An installed package: its entry is declared here, not guessed from a file
+# name, and its links to other packages live in deps.
+name  = "greeter"
+entry = "src/api.tdm"
+deps  = []

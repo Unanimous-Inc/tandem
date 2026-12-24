@@ -1,0 +1,7 @@
+// The twin: the same shape against a package that is installed. The fixture
+// tree is the copy in tests/cases/lib/loki; the case runs with LOKI_PREFIX
+// pointing at it, and this twin points at the same entry by path so it passes
+// wherever it runs.
+import { greet } from "../cases/lib/loki/lib/greeter/src/api.tdm";
+
+assert(greet("ok") === "hello ok");

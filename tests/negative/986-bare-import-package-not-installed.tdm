@@ -1,0 +1,4 @@
+//! expect: Package 'definitely-not-installed' is not installed; searched .*definitely-not-installed.*; run `loki add definitely-not-installed` to install it
+//! names: loki add definitely-not-installed
+//! line: 4
+import { x } from "definitely-not-installed";

@@ -1,0 +1,8 @@
+// The entry module of the installed `greeter` package.
+export fn greet(name: string): string {
+  return "hello " + name;
+}
+
+export fn twice(n: number): number {
+  return n * 2;
+}

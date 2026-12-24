@@ -49,6 +49,10 @@ run_case() {
     expect=$(sed -n 's|^//! expect: ||p' "$file" | head -n 1)
     names=$(sed -n 's|^//! names: ||p' "$file" | head -n 1)
     line=$(sed -n 's|^//! line: ||p' "$file" | head -n 1)
+    # Extra environment for the compile, as tests/run.sh takes it: the module
+    # loader reads LOKI_PREFIX while it compiles, not while the program runs.
+    NEG_ENVS=$(sed -n 's|^//! env: ||p' "$file" | head -n 1)
+    NEG_ENVS=${NEG_ENVS//\$ROOT/$root}
     status=ok
     detail=""
 
@@ -59,7 +63,7 @@ run_case() {
         return
     fi
 
-    if "$tandem" build "$file" -o "$work/prog" -O1 >"$work/build.out" 2>"$work/build.err"; then
+    if env $NEG_ENVS "$tandem" build "$file" -o "$work/prog" -O1 >"$work/build.out" 2>"$work/build.err"; then
         built=1
     else
         built=0
