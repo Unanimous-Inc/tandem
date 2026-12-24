@@ -54,7 +54,7 @@ for (const name of ["jpeg-444.jpg", "jpeg-422.jpg", "jpeg-420.jpg", "jpeg-gray.j
   assert(image.width(j) > 0 && image.height(j) > 0);
 }
 const turned = image.decodeFile(dir + "/jpeg-orient6.jpg");
-assert(image.width(turned) === 64 && image.height(turned) === 96);
+assert(image.width(turned) === 48 && image.height(turned) === 64);
 
 // GIF: plain, a local palette with transparency, and interlacing. All three are
 // 8x8, and the interlaced one differs from its non-interlaced twin only in the

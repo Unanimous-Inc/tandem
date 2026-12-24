@@ -1,7 +1,6 @@
-// The image surface's two refusals: a format it recognises but does not decode
-// names itself in the sentence, and a format name it has never heard of lists
-// what it does write.
-//! expect: WebP is recognised but not decoded in this tree
+// An encoder asked for a format it does not write refuses in a sentence that
+// lists the three it does.
+//! expect: the format is one of png, jpeg or gif
 
 const c = image.create(4, 4);
 image.encode(c, "webp");

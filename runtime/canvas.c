@@ -381,10 +381,14 @@ static void add_span(float *cov, int w, int h, int row, float xa, float xb, floa
                      int row_min, int row_max, int col_min, int col_max) {
     if (row < row_min || row > row_max) return;
     if (xa < (float)col_min) xa = (float)col_min;
-    if (xb > (float)col_max - 1) xb = (float)col_max - 1;
+    if (xb > (float)col_max) xb = (float)col_max;
     if (xb <= xa) return;
     int i0 = (int)floorf(xa);
     int i1 = (int)floorf(xb);
+    // The span runs to the right edge of the last column it covers, so a span
+    // that ends exactly on col_max paints that column rather than dropping it.
+    if (i1 > col_max - 1) i1 = col_max - 1;
+    if (i0 > col_max - 1) return;
     float *out = cov + (size_t)row * (size_t)w;
     if (i0 == i1) {
         out[i0] += (xb - xa) * weight;
