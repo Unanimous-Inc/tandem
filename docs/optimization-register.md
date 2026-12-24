@@ -64,6 +64,31 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **The Levenshtein cell stops paying a guard test and two conversions per
+  character** — after 4.13.0. The emitted cell reads `a[i - 1] === b[j - 1]`.
+  The loop guard that proved array subscripts never saw either string, because
+  the scan that collects them stopped at a nested loop; it now walks into them.
+  The outer index (`a[i - 1]`) does not depend on the inner counter, so it is
+  tested once when the inner loop starts and its byte is loaded there; the
+  inner index (`b[j - 1]`) is proved by the inner loop's range, and both ASCII
+  flags are proved with it. The cell therefore pays one compare and one byte
+  load, not a domain test and an ASCII-flag test on every character. A whole
+  loop counter used in at least two array subscripts also carries an i64 mirror,
+  stepped with the double counter, so subscripts use it and both `fptosi`
+  conversions per cell disappear. **Measured** at `80bc3e8` on beasted
+  (clang 23.1.7, both sides `-O2`, three interleaved reps, load 1.31-1.37):
+  `levenshtein-matrix 2048` 118,027,000 -> 68,614,000 (**-41.9%**, 1.86x ->
+  1.08x C), `levenshtein-rows 2048` 116,870,000 -> 67,475,000 (**-42.3%**,
+  1.73x -> 1.00x C), `levenshtein-batch` 18,130,000 -> 11,892,000
+  (**-34.4%**, 2.05x -> 1.34x C); the smaller Levenshtein sizes move -13% to
+  -37% in instructions. Controls are unchanged (`nbody` 147.72M -> 147.72M;
+  `string-parts`, `bintree`, `collection`, `map-set` within 0.05%). Case 2310
+  pins non-ASCII code-point comparison, unequal lengths, a fractional counter
+  and a counter the body assigns. The remaining cell cost is the double
+  induction counter itself: the loop adds and compares a double beside the
+  integer mirror where C increments one int. An integer loop counter is a
+  language-representation decision and is proposed separately.
+
 Changes that landed with a number behind them, so the register says what each one
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
