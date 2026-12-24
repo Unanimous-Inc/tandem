@@ -182,6 +182,31 @@ twin allocates a copy of every piece where Tandem pushes a constant literal. Bot
 and they are about different programs, which is why the row is on the exceptions list: what the
 3.97x costs is a language whose strings cannot be appended to in place.
 
+### `string-parts` now passes (0.83x), and the benchmark program changed
+
+The row above (1.266 ms, 3.97x) was measured with the old Tandem program:
+200,000 strings pushed into an array and joined once. On 25 December the
+Tandem twin was rewritten to use the new built-in growable text buffer
+(`Builder`), which is **the same shape as `benchmarks/string-parts.c`**: append
+every piece into one buffer, take the string once. The old array-push program
+measured at the same compiler after the counted-push fix (`701145f`) is
+0.721 ms against 0.263 ms = **2.74x**; that number stays on record beside the
+new one so the two are not read as the same program getting faster.
+
+At `b8e75dc` (`bench-suite.sh --reps 3 --only string-parts`, beasted,
+i7-7600U, clang-23, CPU share 1.00 on both sides, load 2.33 at start):
+
+| workload | size | tandem ms | C ms | tandem/C | at 1.00x |
+|---|---|---:|---:|---:|:--:|
+| string-parts | default | 0.219 | 0.265 | 0.83x | PASS |
+
+This is **not the same program getting faster**: `benchmarks/string-parts.tdm`
+changed from array push + join to `Builder.append` + `take`, because the
+language now has the text buffer the old row was missing. The old program's
+numbers remain above (1.266 ms = 3.97x at `ba3337b`; 0.721 ms = 2.74x at
+`701145f`), and `benchmarks/string-parts-push.c` still measures the old shape
+in C (7.2 ms in this run, so the new program is 0.03x of it).
+
 ## The same rows in instructions, at `141aecc`
 
 The wall-clock table above is one machine state on 24 December at `ba3337b`. This is the same

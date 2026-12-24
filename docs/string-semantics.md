@@ -98,3 +98,32 @@ Do A now (small, safe, removes the most common quadratic: `length` in a loop).
 Measure indexing hot spots before B or C; B is a semantic break that needs a
 deliberate decision, and C only if a profile shows repeated indexing of long
 strings. Defaults stay code-point based.
+
+
+## Builder: the growable text buffer
+
+`Builder` is a built-in class (runtime/builder.c) for building text from many
+pieces without an array in between. A `Builder` has an inline 32-byte first
+block; when the text outgrows it, the bytes move to a normal string block whose
+capacity doubles (64, 128, ...), so appends are amortised constant and a
+counted loop of literal appends reserves once and writes at a cursor.
+
+| method | what it does |
+|---|---|
+| `append(part: string): Builder` | appends the text; returns the builder (`append(char)` joins the method table when the `char` type lands) |
+| `clear(): void` | empties the text; keeps the buffer for reuse unless it was handed out |
+| `len(): number` | the code-point count, the same number `toString().length` answers |
+| `toString(): string` | the text, with the builder left usable; the first call hands the backing string out without a copy and the next append copies it, so a held string never changes |
+| `take(): string` | the text, handed over without a copy when it is in the backing block, and the builder reset to empty |
+
+```tandem
+const parts = new Builder();
+for (let i = 0; i < 3; i++) parts.append("abcd");
+const joined = parts.take();   // "abcdabcdabcd", length 12
+parts.len();                   // 0
+```
+
+The buffer's flags are kept per append: an ASCII piece never sets `STR_ASCII`
+back on a non-ASCII buffer, and the code-point count is folded alongside it, so
+`length` and `charCodeAt` on the result are right without a scan. The ASCII rule
+is the same one `string` uses; see the top of this note.

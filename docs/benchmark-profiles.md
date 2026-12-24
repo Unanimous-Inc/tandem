@@ -86,7 +86,11 @@ the untimed generator).
   is already taken; the cost is the boxed ABI of the callbacks and the
   per-element string.
 - **string-parts.** The join rebuilds the result; a string representation that
-  does not rebuild on join is the only route to parity here.
+  does not rebuild on join is the only route to parity here. That route is now
+  `Builder` (runtime/builder.c): the row's Tandem twin appends into one buffer
+  and takes it, the shape `benchmarks/string-parts.c` has, and measures 0.83x
+  (0.219 ms against 0.265 ms) at `b8e75dc` — the old array-push program's 2.74x
+  at `701145f` is kept beside it in `docs/benchmark-results.md`.
 - **map-set.** GC (21%), the hash table's put/find (28%), and key text
   building, whose digit writer already went from 447.6 to 337.3 instructions
   per key.
