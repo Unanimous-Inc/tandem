@@ -4,6 +4,18 @@
 #ifndef TANDEM_HOSTMETHODS_H
 #define TANDEM_HOSTMETHODS_H
 
+// The dynamic-library contract, in the one header both halves read.
+//
+// A `tandem build --shared` library carries one NUL-terminated text block,
+// exported as `tdm_manifest`, that a loader reads out of the *file* before it
+// runs a line of the library's code: the magic line below, the ABI number, the
+// runtime version the library was built against, and one line per export with
+// its signature. `TDM_DYN_ABI` is bumped whenever the calling convention or the
+// manifest's meaning changes, and a library whose number differs is refused --
+// which is the difference between a typed error and a crash.
+#define TDM_DYN_MAGIC "TDMDBI1"
+#define TDM_DYN_ABI 1
+
 // One list, expanded three ways: into the enum below, into the name-to-id table
 // tests/hostids.c walks, and into the per-family assertions at the foot of this
 // file. Every name carries its value explicitly, so a number reused by two
@@ -784,7 +796,16 @@
     X(M_TUI_FEED, 1310) \
     X(M_TUI_KEY, 1311) \
     X(M_TUI_MOUSE, 1312) \
-    X(M_TUI_RESTORE, 1313)
+    X(M_TUI_RESTORE, 1313) \
+    /* host: dyn 2200..2219. Loading a compiled Tandem library at run time: */ \
+    /* open a library by path or by name, take a callable for one exported */ \
+    /* symbol after checking its signature, and list what is loaded. The */ \
+    /* surface is a real shared object, so this is the only place a running */ \
+    /* program can gain code it did not link. */ \
+    X(M_DYN_OPEN, 2200) \
+    X(M_DYN_SYM, 2201) \
+    X(M_DYN_VALUE, 2202) \
+    X(M_DYN_LIBS, 2203)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -880,6 +901,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_UNICODE_MAX 1099
 #define M_SQLITE_MIN 1100
 #define M_SQLITE_MAX 1149
+#define M_DYN_MIN M_DYN_OPEN
+#define M_DYN_MAX M_DYN_LIBS
 
 // Each family bound names the id that sits on it, so a family that grows past
 // its range fails here rather than in routing, where the failure looks like a
@@ -936,6 +959,8 @@ _Static_assert(M_DNS_MIN == M_DNS_LOOKUP, "m_dns must start at 1030");
 _Static_assert(M_LOG_MIN == M_LOG_DEBUG, "m_log must start at 1040");
 _Static_assert(M_UNICODE_MIN == M_UNICODE_NORMALIZE, "m_unicode must start at 1080");
 _Static_assert(M_SQLITE_MIN == M_SQLITE_OPEN, "m_sqlite must start at 1100");
+_Static_assert(M_DYN_MIN == M_DYN_OPEN && M_DYN_MAX == M_DYN_LIBS,
+               "m_dyn must stay 2200..2203");
 _Static_assert(M_CRYPTO2_MIN == M_CRYPTO2_RANDOM_UUID && M_CRYPTO2_MAX == M_CRYPTO2_SET_FIPS,
                "m_crypto2 must stay 2010..2016");
 _Static_assert(M_ZLIB2_MIN == M_ZLIB2_DEFLATE_SYNC && M_ZLIB2_MAX == M_ZLIB2_CRC32C,

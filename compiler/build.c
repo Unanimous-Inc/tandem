@@ -12,7 +12,7 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "stream.c", "tar.c", "zip.c",
+    "stream.c", "tar.c", "zip.c", "dyn.c",
     "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", NULL,
 };
 // `version.h` is generated from VERSION by the Makefile and carries the version
@@ -563,6 +563,62 @@ static void write_file(const char *path, const char *data, size_t len) {
     fclose(f);
 }
 
+// Build `path` into the shared object `out_path`: the entry module's exports
+// with a manifest, and the runtime left to the host that loads it. Returns the
+// clang status.
+int build_library(const char *path, const char *out_path, const char *opt, bool keep) {
+    build_set_level(opt);
+    Program prog;
+    memset(&prog, 0, sizeof prog);
+    g_err_file = path;
+    Module *main_module = module_load(&prog, path, NULL, 0, 0);
+    prog.mainModule = main_module;
+    if (g_parse_errors > 0) exit(1);
+    Analyzed analyzed;
+    memset(&analyzed, 0, sizeof analyzed);
+    analyze(&prog, &analyzed);
+
+    DynSurface *surface = dyn_surface(&analyzed);
+    Buf ir;
+    buf_init(&ir);
+    generate_library_ir(&analyzed, surface, &ir);
+    char *ir_path = str_fmt("%s.ll", out_path);
+    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    free(ir.data);
+
+    char *argv[24];
+    int n = 0;
+    argv[n++] = (char *)cc_name();
+    argv[n++] = (char *)opt;
+    // Position independent, because this object is mapped into another
+    // program's address space rather than started.
+    argv[n++] = (char *)"-fPIC";
+    argv[n++] = (char *)"-shared";
+    argv[n++] = (char *)ir_path;
+    argv[n++] = (char *)"-o";
+    argv[n++] = (char *)out_path;
+#ifdef __APPLE__
+    // The runtime's symbols are not in this image and are expected to come from
+    // the host at load time.
+    argv[n++] = (char *)"-undefined";
+    argv[n++] = (char *)"dynamic_lookup";
+#else
+    // The loader never unloads a library whose code may still be reachable
+    // through a callback or a returned closure; nodelete makes that decision
+    // hold even if something else calls dlclose on the handle.
+    argv[n++] = (char *)"-Wl,-z,nodelete";
+#endif
+    argv[n++] = (char *)"-pthread";
+    argv[n++] = (char *)"-lm";
+#ifndef __APPLE__
+    argv[n++] = (char *)"-ldl";
+#endif
+    argv[n] = NULL;
+    int status = run(argv);
+    if (!keep) unlink(ir_path);
+    return status;
+}
+
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     build_set_level(opt);
@@ -674,6 +730,11 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         argv[n++] = (char *)"-lm";
 #ifndef __APPLE__
         argv[n++] = (char *)"-ldl";
+        // A dynamically loaded library takes its allocator, its collector and
+        // every runtime call from the program that loaded it (see
+        // docs/dynamic-libraries.md), so the program has to export them. On
+        // Darwin an executable's symbols are visible to a plugin by default.
+        argv[n++] = (char *)"-Wl,--export-dynamic";
 #endif
         if (have_sqlite()) argv[n++] = (char *)"-lsqlite3";
         // `extern "name"` declarations become -l<name>, one per library, and

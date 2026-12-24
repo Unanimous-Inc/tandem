@@ -758,6 +758,18 @@ static const MethodInfo PATH_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// The namespace a running program loads compiled libraries through. `open`
+// answers a handle; `sym` and `value` answer a callable or a constant after the
+// signature in the library's manifest has been checked against the one the
+// caller states; `libs` answers what is loaded. See docs/dynamic-libraries.md.
+static const MethodInfo DYN_METHODS[] = {
+    {"open", M_DYN_OPEN, FAM_HOST, ret_object, false},
+    {"sym", M_DYN_SYM, FAM_HOST, ret_object, false},
+    {"value", M_DYN_VALUE, FAM_HOST, ret_object, false},
+    {"libs", M_DYN_LIBS, FAM_HOST, ret_object, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo MEMORY_METHODS[] = {
     {"alloc", M_MEM_ALLOC, FAM_HOST, ret_object, false},
     {"free", M_MEM_FREE, FAM_HOST, ret_undefined, false},
@@ -1251,6 +1263,7 @@ static const HostInfo HOSTS[] = {
     {"h2", HOST_H2, H2_METHODS, NULL, false},
     {"fs", HOST_FS, FS_METHODS, FS_PROPS, false},
     {"path", HOST_PATH, PATH_METHODS, NULL, false},
+    {"dyn", HOST_DYN, DYN_METHODS, NULL, false},
     {"url", HOST_URL, URL_METHODS, NULL, false},
     {"os", HOST_OS, OS_METHODS, OS_PROPS, false},
     {"process", HOST_PROCESS, PROCESS_METHODS, PROCESS_PROPS, false},
@@ -1273,7 +1286,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     ZIP_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
-    URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
+    URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,
     STDERR_METHODS, DNS_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS,
     ENV_METHODS, UNICODE_METHODS, SQLITE_METHODS, NULL,
 };

@@ -124,6 +124,7 @@ a row here fails the build.
 | `--keep` | leave the generated `.ll` next to the binary |
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
+| `--shared` | `build` writes a loadable library instead of an executable; see [docs/dynamic-libraries.md](docs/dynamic-libraries.md) |
 | `-h`, `--help` | this message |
 
 `fmt`, `lint`, `pkg` and `test` have flags of their own: `tandem fmt -h` and so

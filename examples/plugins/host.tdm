@@ -1,0 +1,62 @@
+// A program that gains two features at run time, from two libraries it was
+// not linked against and does not name at compile time.
+//
+//   ./examples/plugins/run.sh
+//
+// `greet` is loaded by path; `mathx` by name, out of the loki layout the
+// resolver knows (vendor/mathx/lib/mathx.so). The third thing this program
+// does is refuse a library that lies about the runtime it was built against:
+// its manifest says another version, so the load fails as a DynError with code
+// EVERSION and the program carries on.
+
+// ---- a plugin by path ----
+const greet_lib = dyn.open("plugins/greet.so");
+println("loaded", greet_lib.name, "abi", greet_lib.abi);
+const greet = dyn.sym(greet_lib, "greet", "(string) => string");
+println(greet("world"));
+println(greet("again"));
+
+// A constant, checked against the type the program expects it to have.
+const limit = dyn.value(greet_lib, "LIMIT", "number");
+println("limit", limit);
+
+// ---- a plugin by name, from the vendor tree ----
+const mathx = dyn.open("mathx");
+println("loaded", mathx.name);
+const add = dyn.sym(mathx, "add", "(number, number) => number");
+println("add", add(2, 40));
+
+// An array goes in and a new one comes back: the library allocates from the
+// same heap this program collects.
+const scale = dyn.sym(mathx, "scale", "(number[], number) => number[]");
+const scaled = scale([1, 2, 3], 2);
+println("scaled", scaled);
+const describe = dyn.sym(mathx, "describe", "(number[]) => Record<string, number>");
+const stats = describe(scaled);
+println("stats", stats.count, stats.total, stats.mean);
+
+// A closure crosses into the library and is called there.
+let seen: number[] = [];
+const each = dyn.sym(mathx, "each", "(number[], (value: number) => void) => number");
+const count = each(
+  scaled,
+  (v: number) => {
+    seen.push(v + 1);
+  }
+);
+println("each", count, seen);
+
+// ---- a library that lies about its runtime ----
+try {
+  dyn.open("plugins/liar.so");
+  println("BUG: the liar loaded");
+} catch (e) {
+  println("refused:", e.code);
+}
+
+// ---- and one that is not there at all ----
+try {
+  dyn.open("plugins/nothing-here.so");
+} catch (e) {
+  println("missing:", e.code);
+}

@@ -1,0 +1,39 @@
+// The second plugin. It is built into the loki layout a program finds by name
+// -- `vendor/mathx/lib/mathx.so`, beside the package's `package.tdm` -- so the
+// host loads it with `dyn.open("mathx")` and no path at all.
+//
+// It also shows what crosses: an array of numbers goes in and a new array comes
+// back, because both sides allocate from the one heap the host carries. The
+// array the library returns is an ordinary Tandem array: the host's collector
+// finds it, keeps it and frees it like one it made itself.
+
+export fn add(a: number, b: number): number {
+  return a + b;
+}
+
+export fn scale(values: number[], factor: number): number[] {
+  const out: number[] = [];
+  for (const v of values) out.push(v * factor);
+  return out;
+}
+
+// An object literal crosses too: it is a heap map, and the host reads it with
+// the same member access it uses on its own objects.
+export fn describe(values: number[]): Record<string, number> {
+  let total = 0;
+  for (const v of values) total = total + v;
+  const count = values.length;
+  return { count: count, total: total, mean: count > 0 ? total / count : 0 };
+}
+
+// A function crosses in the other direction: the host hands this one a
+// callback and it calls back into the host's code, which is safe for the same
+// reason the values are -- it is one process.
+export fn each(values: number[], visit: (value: number) => void): number {
+  let seen = 0;
+  for (const v of values) {
+    visit(v);
+    seen = seen + 1;
+  }
+  return seen;
+}

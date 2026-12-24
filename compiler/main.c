@@ -2,6 +2,8 @@
 //
 //   tandem run   <file.tdm>          compile and run
 //   tandem build <file.tdm> -o out   compile to a native binary
+//   tandem build --shared a.tdm -o libfoo.so
+//                                    compile to a loadable library
 //   tandem ir    <file.tdm>          print the LLVM IR
 //   tandem asm   <file.tdm>          print the generated assembly
 //   tandem fmt   <file-or-dir>...    rewrite sources into the canonical layout
@@ -21,6 +23,7 @@ void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 void build_add_lib(const char *item);
 void build_add_lib_dir(const char *dir);
+int build_library(const char *path, const char *out_path, const char *opt, bool keep);
 int emit_assembly(const char *path, const char *opt, Buf *out);
 int run_source(const char *path, const char *opt, bool keep, bool debug, int prog_argc,
                char **prog_argv);
@@ -40,6 +43,10 @@ static const char *USAGE =
     "  run      compile to a native binary and run it, passing any arguments\n"
     "           after the file to the program (`tandem run app.tdm -- a b`)\n"
     "  build    compile to a native binary\n"
+    "           --shared writes a loadable library instead: its exports, a\n"
+    "           manifest, and the runtime left to the host that loads it\n"
+    "  exports  print the surface a compiled library offers (`tandem exports\n"
+    "           libfoo.so`), read from the file without loading it\n"
     "  ir       print the LLVM IR\n"
     "  asm      print the assembly clang would produce\n"
     "  fmt      rewrite sources into the canonical layout (see `tandem fmt -h`)\n"
@@ -55,6 +62,7 @@ static const char *USAGE =
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
     "  -O0 .. -O3    optimisation level (default: -O3)\n"
     "  -g            include debug info for the runtime in the binary\n"
+    "  --shared      (build) write a shared object instead of an executable\n"
     "  --keep        keep the generated .ll next to the binary\n"
     "  --lib <x>     link a library: a bare name is -l<name>, a path is the file\n"
     "  --lib-path <d> add a library search directory, recorded in the rpath\n"
@@ -71,6 +79,7 @@ static char *strip_extension(const char *file) {
 // Kept at file scope: the error handler unwinds with longjmp, which may
 // clobber automatic variables.
 static struct {
+    bool shared;
     const char *command;
     const char *file;
     const char *out;
@@ -80,7 +89,7 @@ static struct {
     // The program's own arguments, after the file (or after `--`), for `run`.
     char **prog_argv;
     int prog_argc;
-} opts = {NULL, NULL, NULL, "-O3", false, false, NULL, 0};
+} opts = {false, NULL, NULL, NULL, "-O3", false, false, NULL, 0};
 
 // Returns an exit status, or -1 to continue.
 static int parse_args(int argc, char **argv) {
@@ -119,6 +128,8 @@ static int parse_args(int argc, char **argv) {
             opts.opt = arg;
         } else if (strcmp(arg, "-g") == 0) {
             opts.debug = true;
+        } else if (strcmp(arg, "--shared") == 0) {
+            opts.shared = true;
         } else if (strcmp(arg, "--keep") == 0) {
             opts.keep = true;
         } else if (strcmp(arg, "--lib") == 0) {
@@ -189,6 +200,14 @@ int main(int argc, char **argv) {
         return status;
     }
     if (argc > 1 && strcmp(argv[1], "pkg") == 0) return pkg_command(argc - 2, argv + 2);
+    // `exports` reads one file and runs nothing, so it needs no error frame.
+    if (argc > 1 && strcmp(argv[1], "exports") == 0) {
+        if (argc != 3) {
+            fprintf(stderr, "usage: tandem exports <library>\n");
+            return 2;
+        }
+        return exports_command(argv[2]);
+    }
     if (argc > 1 && strcmp(argv[1], "lint") == 0) {
         ErrFrame top;
         if (ERR_TRY(top)) {
@@ -235,6 +254,11 @@ int main(int argc, char **argv) {
     const char *opt = opts.opt;
     bool keep = opts.keep;
     bool debug = opts.debug;
+    bool keep_shared = opts.shared;
+    if (keep_shared && strcmp(command, "run") == 0) {
+        fprintf(stderr, "tandem: --shared is a build option; `run` compiles an executable\n");
+        return 2;
+    }
 
     ErrFrame top;
     if (ERR_TRY(top)) {
@@ -259,7 +283,9 @@ int main(int argc, char **argv) {
         if (status != 0) fprintf(stderr, "tandem: llc failed\n");
     } else if (strcmp(command, "build") == 0) {
         char *target = out ? arena_strdup(out) : strip_extension(file);
-        status = build(file, target, opt, keep, debug);
+        if (keep_shared && !out) target = str_fmt("%s.so", target);
+        status = keep_shared ? build_library(file, target, opt, keep)
+                             : build(file, target, opt, keep, debug);
         if (status != 0) fprintf(stderr, "tandem: clang failed\n");
     } else if (strcmp(command, "run") == 0) {
         status = run_source(file, opt, keep, debug, opts.prog_argc, opts.prog_argv);
