@@ -27,8 +27,8 @@ class Box {
   c: boolean = false;
   d: number[] = [];
   e: any = null;
-  constructor(i: number) { this.a = i; this.b = "b" + i; this.d = [i, i + 1]; }
-  sum(): number { return this.a + this.d.length + this.b.length; }
+  constructor(self: Box, i: number) { self.a = i; self.b = "b" + i; self.d = [i, i + 1]; }
+  sum(self: Box): number { return self.a + self.d.length + self.b.length; }
 }
 
 fn work(i: number): number {

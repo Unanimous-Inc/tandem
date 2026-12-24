@@ -4,25 +4,25 @@
 
 class Animal {
   name: string = "animal";
-  constructor(name: string) { this.name = name; }
-  speak(): string { return "..."; }
-  describe(): string { return this.name + " says " + this.speak(); }
+  constructor(self: Animal, name: string) { self.name = name; }
+  speak(self: Animal): string { return "..."; }
+  describe(self: Animal): string { return self.name + " says " + self.speak(); }
 }
 
 class Dog extends Animal {
-  constructor() { super("dog"); }
-  speak(): string { return "woof"; }
+  constructor(self: Dog) { super("dog"); }
+  speak(self: Dog): string { return "woof"; }
 }
 
 class Cat extends Animal {
-  constructor() { super("cat"); }
-  speak(): string { return "meow"; }
+  constructor(self: Cat) { super("cat"); }
+  speak(self: Cat): string { return "meow"; }
 }
 
 class Bird extends Animal {
-  constructor() { super("bird"); }
-  speak(): string { return "tweet"; }
-  describe(): string { return "a " + this.name + ": " + this.speak(); }
+  constructor(self: Bird) { super("bird"); }
+  speak(self: Bird): string { return "tweet"; }
+  describe(self: Bird): string { return "a " + self.name + ": " + self.speak(); }
 }
 
 // One call site, three classes, alternating: every call must take the

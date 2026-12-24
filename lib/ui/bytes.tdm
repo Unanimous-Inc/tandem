@@ -11,64 +11,64 @@ export class Bytes {
   // Starts a request in place: the opcode, the request's own data byte and a
   // length to be filled in by finish(). Building it here rather than copying a
   // payload into a header is what keeps a frame's pixels to one pass.
-  begin(opcode: number, dataByte: number = 0): Bytes {
-    this.data.push(opcode, dataByte, 0, 0);
-    return this;
+  begin(self: Bytes, opcode: number, dataByte: number = 0): Bytes {
+    self.data.push(opcode, dataByte, 0, 0);
+    return self;
   }
 
-  finish(): number[] {
-    const words = this.data.length / 4;
-    this.data[2] = words & 255;
-    this.data[3] = (words >> 8) & 255;
-    return this.data;
+  finish(self: Bytes): number[] {
+    const words = self.data.length / 4;
+    self.data[2] = words & 255;
+    self.data[3] = (words >> 8) & 255;
+    return self.data;
   }
 
-  u8(value: number): Bytes {
-    this.data.push(value & 255);
-    return this;
+  u8(self: Bytes, value: number): Bytes {
+    self.data.push(value & 255);
+    return self;
   }
 
-  u16(value: number): Bytes {
+  u16(self: Bytes, value: number): Bytes {
     const n = value & 65535;
-    this.data.push(n & 255, (n >> 8) & 255);
-    return this;
+    self.data.push(n & 255, (n >> 8) & 255);
+    return self;
   }
 
-  i16(value: number): Bytes {
-    return this.u16(value < 0 ? value + 65536 : value);
+  i16(self: Bytes, value: number): Bytes {
+    return self.u16(value < 0 ? value + 65536 : value);
   }
 
-  u32(value: number): Bytes {
-    this.data.push(value & 255, (value >> 8) & 255, (value >> 16) & 255, (value >> 24) & 255);
-    return this;
+  u32(self: Bytes, value: number): Bytes {
+    self.data.push(value & 255, (value >> 8) & 255, (value >> 16) & 255, (value >> 24) & 255);
+    return self;
   }
 
-  bytes(values: number[]): Bytes {
-    for (const value of values) this.data.push(value & 255);
-    return this;
+  bytes(self: Bytes, values: number[]): Bytes {
+    for (const value of values) self.data.push(value & 255);
+    return self;
   }
 
-  ascii(text: string): Bytes {
-    for (let i = 0; i < text.length; i++) this.data.push(text.charCodeAt(i) & 255);
-    return this;
+  ascii(self: Bytes, text: string): Bytes {
+    for (let i = 0; i < text.length; i++) self.data.push(text.charCodeAt(i) & 255);
+    return self;
   }
 
-  pad(count: number): Bytes {
-    for (let i = 0; i < count; i++) this.data.push(0);
-    return this;
+  pad(self: Bytes, count: number): Bytes {
+    for (let i = 0; i < count; i++) self.data.push(0);
+    return self;
   }
 
   // Pads to the next four-byte boundary the way every X11 string field is.
-  align(): Bytes {
-    return this.pad(this.padding());
+  align(self: Bytes): Bytes {
+    return self.pad(self.padding());
   }
 
-  padding(): number {
-    return (4 - (this.data.length % 4)) % 4;
+  padding(self: Bytes): number {
+    return (4 - (self.data.length % 4)) % 4;
   }
 
-  length(): number {
-    return this.data.length;
+  length(self: Bytes): number {
+    return self.data.length;
   }
 }
 

@@ -15,62 +15,62 @@ export class TabSelectRenderable extends ui.Renderable {
   selectedAttrs: string = "bu";
   onSelect: fn | null = null;
 
-  constructor(options: ui.Options = {}) {
+  constructor(self: TabSelectRenderable, options: ui.Options = {}) {
     super(options);
-    this.tabs = options.tabs === undefined ? [] : options.tabs;
-    this.selected = options.selected === undefined ? 0 : options.selected;
-    this.clampSelected();
-    const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
-      return { width: self.width(), height: 1 };
+    self.tabs = options.tabs === undefined ? [] : options.tabs;
+    self.selected = options.selected === undefined ? 0 : options.selected;
+    self.clampSelected();
+    const recv = self;
+    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      return { width: recv.width(), height: 1 };
     };
   }
 
-  setTabs(tabs: string[], selected: number = 0): void {
-    this.tabs = tabs;
-    this.selected = selected;
-    this.clampSelected();
+  setTabs(self: TabSelectRenderable, tabs: string[], selected: number = 0): void {
+    self.tabs = tabs;
+    self.selected = selected;
+    self.clampSelected();
   }
 
-  clampSelected(): void {
-    if (this.selected < 0) this.selected = 0;
-    if (this.selected > this.tabs.length - 1) this.selected = Math.max(0, this.tabs.length - 1);
+  clampSelected(self: TabSelectRenderable): void {
+    if (self.selected < 0) self.selected = 0;
+    if (self.selected > self.tabs.length - 1) self.selected = Math.max(0, self.tabs.length - 1);
   }
 
-  width(): number {
-    if (this.tabs.length === 0) return 0;
-    let total = this.tabs.length - 1;
-    for (const tab of this.tabs) total += tab.length + 2;
+  width(self: TabSelectRenderable): number {
+    if (self.tabs.length === 0) return 0;
+    let total = self.tabs.length - 1;
+    for (const tab of self.tabs) total += tab.length + 2;
     return total;
   }
 
-  move(by: number): void {
-    this.selected = this.selected + by;
-    this.clampSelected();
+  move(self: TabSelectRenderable, by: number): void {
+    self.selected = self.selected + by;
+    self.clampSelected();
   }
 
-  handleKey(key: any): boolean {
+  handleKey(self: TabSelectRenderable, key: any): boolean {
     const name = key.name;
     if (name === "right" || name === "l") {
-      this.move(1);
+      self.move(1);
       return true;
     }
     if (name === "left" || name === "h") {
-      this.move(-1);
+      self.move(-1);
       return true;
     }
     if (name === "home") {
-      this.selected = 0;
+      self.selected = 0;
       return true;
     }
     if (name === "end") {
-      this.selected = this.tabs.length - 1;
-      this.clampSelected();
+      self.selected = self.tabs.length - 1;
+      self.clampSelected();
       return true;
     }
     if (name === "return") {
-      const onSelect = this.onSelect;
-      if (onSelect !== null) onSelect(this.selected, this.tabs[this.selected]);
+      const onSelect = self.onSelect;
+      if (onSelect !== null) onSelect(self.selected, self.tabs[self.selected]);
       return true;
     }
     return false;
@@ -78,13 +78,13 @@ export class TabSelectRenderable extends ui.Renderable {
 
   // The tab a column belongs to, or -1 for the rule between two. The strip is
   // painted one label at a time, so the same walk answers the click.
-  tabAt(column: number): number {
+  tabAt(self: TabSelectRenderable, column: number): number {
     let at = 0;
-    for (let i = 0; i < this.tabs.length; i++) {
-      const width = this.tabs[i].length + 2;
+    for (let i = 0; i < self.tabs.length; i++) {
+      const width = self.tabs[i].length + 2;
       if (column >= at && column < at + width) return i;
       at += width;
-      if (i < this.tabs.length - 1) {
+      if (i < self.tabs.length - 1) {
         if (column === at) return -1;
         at += 1;
       }
@@ -92,33 +92,33 @@ export class TabSelectRenderable extends ui.Renderable {
     return -1;
   }
 
-  handleMouse(event: any): boolean {
+  handleMouse(self: TabSelectRenderable, event: any): boolean {
     if (event.pressed !== true || event.button !== 0) return false;
     // A report's cell is counted from 1 and a column from 0.
-    const index = this.tabAt(event.x - 1 - this.layout.cx);
+    const index = self.tabAt(event.x - 1 - self.layout.cx);
     if (index < 0) return false;
-    this.selected = index;
-    const onSelect = this.onSelect;
-    if (onSelect !== null) onSelect(index, this.tabs[index]);
+    self.selected = index;
+    const onSelect = self.onSelect;
+    if (onSelect !== null) onSelect(index, self.tabs[index]);
     return true;
   }
 
-  paint(canvas: ui.Canvas): void {
-    if (!this.visible) return;
-    const x = this.layout.cx;
-    const y = this.layout.cy;
-    const width = this.layout.cw;
+  paint(self: TabSelectRenderable, canvas: ui.Canvas): void {
+    if (!self.visible) return;
+    const x = self.layout.cx;
+    const y = self.layout.cy;
+    const width = self.layout.cw;
     let at = 0;
-    for (let i = 0; i < this.tabs.length; i++) {
-      const label = " " + this.tabs[i] + " ";
-      if (i === this.selected) {
-        canvas.text(x + at, y, label.slice(0, Math.max(0, width - at)), this.fg, this.bg, this.selectedAttrs);
+    for (let i = 0; i < self.tabs.length; i++) {
+      const label = " " + self.tabs[i] + " ";
+      if (i === self.selected) {
+        canvas.text(x + at, y, label.slice(0, Math.max(0, width - at)), self.fg, self.bg, self.selectedAttrs);
       } else {
-        canvas.text(x + at, y, label.slice(0, Math.max(0, width - at)), this.fg, this.bg, "");
+        canvas.text(x + at, y, label.slice(0, Math.max(0, width - at)), self.fg, self.bg, "");
       }
       at += label.length;
-      if (i < this.tabs.length - 1) {
-        canvas.text(x + at, y, "│", this.fg, this.bg, "d");
+      if (i < self.tabs.length - 1) {
+        canvas.text(x + at, y, "│", self.fg, self.bg, "d");
         at += 1;
       }
     }

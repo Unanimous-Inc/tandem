@@ -10,10 +10,10 @@ class TreeNode {
   item: number;
   left: TreeNode | null;
   right: TreeNode | null;
-  constructor(item: number, left: TreeNode | null, right: TreeNode | null) {
-    this.item = item;
-    this.left = left;
-    this.right = right;
+  constructor(self: TreeNode, item: number, left: TreeNode | null, right: TreeNode | null) {
+    self.item = item;
+    self.left = left;
+    self.right = right;
   }
 }
 

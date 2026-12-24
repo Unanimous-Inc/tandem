@@ -89,8 +89,20 @@ static Sym *sym_new(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
     return s;
 }
 
+// `this` was a keyword and is not one now: a class member names its receiver
+// as its first parameter and writes that name. A program that still writes
+// `this` is refused once, at the keyword, with what to write instead.
+static void reject_this(const char *name, int line, int col) {
+    if (strcmp(name, "this") != 0) return;
+    compile_error(line, col,
+                  "'this' is not a keyword in tandem: a class member names its "
+                  "receiver as its first parameter, 'fn area(self: Shape)', and the "
+                  "body writes 'self'");
+}
+
 static Sym *sym_add(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
                     int declIdx, Scope *scope, int line, int col) {
+    reject_this(name, line, col);
     if (scope_lookup_local(scope, name))
         compile_error(line, col, "'%s' is already declared in this scope", name);
     Sym *s = sym_new(R, name, kind, ann, declIdx, scope);
@@ -98,6 +110,26 @@ static Sym *sym_add(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
     strmap_put(&scope->index, name, scope->syms.len);
     vec_push(scope->syms, binding);
     return s;
+}
+
+// The receiver of a member body: its first parameter, when that parameter's
+// type is the class (or interface) that declares the member. The instance
+// arrives as the call's receiver, so the parameter names it without being an
+// argument, and it leaves the parameter list the call sites are checked
+// against.
+static Param *take_receiver(ParamVec *params, ClassDecl *cls, IfaceDecl *iface) {
+    if (!params->len || !params->data[0]->ann) return NULL;
+    Ty *t = ann_to_ty(params->data[0]->ann);
+    if (cls) {
+        if (t->k != TY_CLASS || t->cls != cls) return NULL;
+    } else if (t->k != TY_INTERFACE || t->iface != iface) {
+        return NULL;
+    }
+    Param *p = params->data[0];
+    p->isReceiver = true;
+    for (int i = 1; i < params->len; i++) params->data[i - 1] = params->data[i];
+    params->len--;
+    return p;
 }
 
 static FnNode *member_fn(Resolver *R, ClassDecl *cls, const char *name, bool is_static,
@@ -761,8 +793,18 @@ static void mark_overrides(Resolver *R) {
                 for (int y = 0; y < d->methods.len; y++) {
                     FnNode *derived = d->methods.data[y];
                     if (derived->isStatic || derived->isCtor) continue;
-                    if (strcmp(base->name, derived->name) == 0)
+                    if (strcmp(base->name, derived->name) == 0) {
+                        // A call through the base type hands over the instance;
+                        // an override that names no receiver would run without
+                        // one, so the pair has to agree.
+                        if ((base->recvParam != NULL) != (derived->recvParam != NULL))
+                            compile_error(derived->line, derived->col,
+                                          "method '%s.%s' must declare its receiver as '%s' to override '%s.%s'",
+                                          d->name, derived->name,
+                                          str_fmt("self: %s", d->name), c->name,
+                                          base->name);
                         base->overridden = true;
+                    }
                 }
             }
             for (int x = 0; x < c->fields.len; x++) {
@@ -1040,6 +1082,8 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
                 IfaceMember *member = iface->members.data[i];
                 for (int j = 0; j < member->params.len; j++)
                     resolve_ann(R, member->params.data[j]->ann, scope);
+                if (member->isMethod)
+                    member->recvParam = take_receiver(&member->params, NULL, iface);
                 resolve_ann(R, member->ret, scope);
                 resolve_ann(R, member->ann, scope);
             }
@@ -1389,6 +1433,7 @@ static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
         // gets one that forwards every argument to its parent.
         FnNode *ctor = member_fn(R, cls, "constructor", false, true, false, false,
                                  cls->line, cls->col);
+        ctor->isSynthetic = true;
         if (cls->parentName) {
             Param *param = (Param *)arena_alloc(sizeof(Param));
             memset(param, 0, sizeof *param);
@@ -1422,6 +1467,7 @@ static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
         if (fn->isAbstract) {
             for (int j = 0; j < fn->params.len; j++)
                 resolve_ann(R, fn->params.data[j]->ann, scope);
+            if (!fn->isStatic) fn->recvParam = take_receiver(&fn->params, cls, NULL);
             resolve_ann(R, fn->ret, scope);
             continue;
         }
@@ -1443,6 +1489,15 @@ static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope) {
         self->fn = fn;
         fn->sym = self;
     }
+    if (fn->recvParam) {
+        // The receiver is resolved again with the body when the same member is
+        // reached twice (the constructor is both the class's own and one of its
+        // methods), and it left the parameter list the first time.
+        Param *rp = fn->recvParam;
+        rp->sym = sym_add(R, rp->name, SYM_PARAM, rp->ann, -1, fn_scope, rp->line,
+                          rp->col);
+        if (rp->ann) rp->sym->ty = ann_to_ty(rp->ann);
+    }
     for (int i = 0; i < fn->params.len; i++) {
         Param *p = fn->params.data[i];
         p->sym = sym_add(R, p->name, SYM_PARAM, p->ann, -1, fn_scope, p->line, p->col);
@@ -1451,6 +1506,15 @@ static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope) {
         if (p->ann) p->sym->ty = ann_to_ty(p->ann);
         if (p->def) resolve_expr(R, p->def, fn_scope, false);
     }
+    if (!fn->recvParam && fn->owner && !fn->isStatic && !fn->isFieldInit &&
+        !fn->isStaticInit)
+        fn->recvParam = take_receiver(&fn->params, fn->owner, NULL);
+    if (fn->isGetter && fn->params.len != 0)
+        compile_error(fn->line, fn->col,
+                      "A getter takes only its receiver, not an argument");
+    if (fn->isSetter && fn->params.len != 1)
+        compile_error(fn->line, fn->col,
+                      "A setter takes its receiver and one value");
     resolve_ann(R, fn->ret, fn_scope);
     resolve_stmts(R, &fn->body->as.block.items, fn_scope, false);
     R->tpStack.len -= fn->tparams.len;
@@ -1470,6 +1534,7 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
         case N_REGEX:
             return;
         case N_NAME: {
+            reject_this(e->as.name.value, e->line, e->col);
             Sym *sym = scope_lookup(scope, e->as.name.value);
             if (!sym) {
                 // The reference's two numeric globals, which this language had
@@ -1495,6 +1560,17 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
                 sym->kind != SYM_INTERFACE && sym->kind != SYM_MODULE)
                 compile_error(e->line, e->col, "Cannot access '%s' before its declaration",
                               e->as.name.value);
+            // The receiver is a parameter of the member body and nothing more:
+            // a nested function reaches it only by taking it as a parameter of
+            // its own.
+            FnNode *cur = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
+            FnNode *holder = sym->scope ? sym->scope->fn : NULL;
+            if (sym->kind == SYM_PARAM && holder && holder != cur && holder->recvParam &&
+                holder->recvParam->name && strcmp(holder->recvParam->name, sym->name) == 0)
+                compile_error(e->line, e->col,
+                              "the receiver '%s' is not visible inside a nested function: "
+                              "pass it as a parameter",
+                              sym->name);
             e->as.name.sym = sym;
             resolve_name_ref(R, sym, scope, is_callee);
             return;
@@ -1641,42 +1717,29 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             return;
         }
         case N_THIS: {
-            if (R->cls) {
-                FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
-                if (e->as.thisExpr.isSuper) {
-                    if (!R->cls->parent)
-                        compile_error(e->line, e->col,
-                                      "'super' is only allowed in a class that extends another");
-                    e->as.thisExpr.cls = R->cls->parent;
-                } else {
-                    e->as.thisExpr.cls = R->cls;
-                }
-                e->as.thisExpr.isStatic = fn ? fn->isStatic : false;
-                return;
-            }
-            // A closure inside a method keeps the method's `this`.
-            FnNode *member = NULL;
-            for (int i = R->fnStack.len - 1; i >= 0; i--) {
-                if (R->fnStack.data[i]->owner) {
-                    member = R->fnStack.data[i];
-                    break;
-                }
-            }
-            if (!member || e->as.thisExpr.isSuper)
+            // The parser builds one only for `super.x`, which reaches the
+            // instance this body runs on. The analyzer builds the other kind
+            // itself, as the target of a field initialiser, and that is the one
+            // place the instance is still unnamed.
+            if (!R->cls)
                 compile_error(e->line, e->col,
-                              e->as.thisExpr.isSuper
-                                  ? "'super' is only allowed inside a method"
-                                  : "'this' is only allowed inside a class");
-            if (!member->thisSym) {
-                Sym *sym = sym_new(R, "this", SYM_THIS, NULL, -1, member->body->mod->scope);
-                sym->isConst = true;
-                sym->ty = member->isStatic ? T_object : ty_class(member->owner);
-                member->thisSym = sym;
+                              "'super' is only allowed inside a method");
+            FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
+            if (e->as.thisExpr.isSuper) {
+                if (!R->cls->parent)
+                    compile_error(e->line, e->col,
+                                  "'super' is only allowed in a class that extends another");
+                if (fn && !fn->isFieldInit && !fn->isStaticInit && !fn->recvParam)
+                    compile_error(e->line, e->col,
+                                  "'super' needs a named receiver: declare '%s' as the "
+                                  "first parameter of '%s'",
+                                  str_fmt("self: %s", R->cls->name),
+                                  fn->name ? fn->name : "this method");
+                e->as.thisExpr.cls = R->cls->parent;
+            } else {
+                e->as.thisExpr.cls = R->cls;
             }
-            e->as.thisExpr.cls = member->owner;
-            e->as.thisExpr.isStatic = member->isStatic;
-            e->as.thisExpr.sym = member->thisSym;
-            capture_chain(R, member->thisSym, member);
+            e->as.thisExpr.isStatic = fn ? fn->isStatic : false;
             return;
         }
         case N_SUPER_CALL: {
@@ -1690,6 +1753,11 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             if (R->stmtIdx != 0)
                 compile_error(e->line, e->col,
                               "'super(...)' must be the first statement of a constructor");
+            if (!fn->recvParam && !fn->isSynthetic)
+                compile_error(e->line, e->col,
+                              "'super(...)' needs a named receiver: declare '%s' as the "
+                              "first parameter of the constructor",
+                              str_fmt("self: %s", R->cls->name));
             e->as.superCall.cls = R->cls;
             for (int i = 0; i < e->as.superCall.args.len; i++)
                 resolve_expr(R, e->as.superCall.args.data[i], scope, false);
@@ -2038,6 +2106,11 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst
                               "Class '%s' does not implement method '%s' of interface '%s'",
                               c->name, want->name, iface->name);
             FnNode *fn = m.fn;
+            if (want->recvParam && !fn->recvParam)
+                compile_error(c->line, c->col,
+                              "Method '%s' of class '%s' must declare its receiver as '%s' to implement interface '%s'",
+                              want->name, c->name, str_fmt("self: %s", c->name),
+                              iface->name);
             if (fn->params.len != want->params.len)
                 compile_error(c->line, c->col,
                               "Method '%s' of class '%s' takes %d argument%s but interface '%s' expects %d",
@@ -4276,6 +4349,17 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         }
         if (mk == MK_METHOD || mk == MK_STATIC_METHOD || mk == MK_ABSTRACT) {
             FnNode *fn = callee->as.member.fn;
+            // An instance call hands the method its receiver. A member whose
+            // first parameter is not the declaring class binds nothing there,
+            // so there is no instance for the call to be about: refuse it
+            // rather than run a body that cannot reach the object it was
+            // called on. Native members take their receiver in C.
+            if (mk != MK_STATIC_METHOD && fn->owner && !fn->owner->isNative &&
+                !fn->recvParam)
+                compile_error(e->line, e->col,
+                              "'%s.%s' binds no receiver: declare its first parameter as '%s'",
+                              fn->owner->name, fn->name,
+                              str_fmt("self: %s", fn->owner->name));
             analyze_fn(A, fn);
             normalize_named_args(A, args, &fn->params, fn_label(fn), e->line, e->col);
             check_call_args(A, fn, args, has_spread, e->line, e->col, NULL);
@@ -5796,7 +5880,7 @@ void analyze(Program *prog, Analyzed *out) {
             Sym *s = R.syms.data[i];
             if (s->ann || s->kind == SYM_FN || s->kind == SYM_BUILTIN ||
                 s->kind == SYM_HOST || s->kind == SYM_CLASS ||
-                s->kind == SYM_INTERFACE || s->kind == SYM_MODULE || s->kind == SYM_THIS)
+                s->kind == SYM_INTERFACE || s->kind == SYM_MODULE)
                 continue;
             Ty *next = s->writes.len ? ty_union(s->writes.data, s->writes.len) : T_unknown;
             if (!ty_same(next, s->ty)) {
@@ -5822,7 +5906,7 @@ void analyze(Program *prog, Analyzed *out) {
                 if (s->kind == SYM_FN || s->kind == SYM_BUILTIN ||
                     s->kind == SYM_HOST || s->kind == SYM_PARAM ||
                     s->kind == SYM_CLASS || s->kind == SYM_INTERFACE ||
-                    s->kind == SYM_MODULE || s->kind == SYM_THIS)
+                    s->kind == SYM_MODULE)
                     continue;
                 if (!ty_same(s->seedTy, s->ty)) {
                     s->ty = s->seedTy;

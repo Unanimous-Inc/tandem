@@ -3,13 +3,13 @@ const __t0 = Date.now();
 class Particle {
   x: number;
   y: number;
-  constructor(x: number, y: number) {
-    this.x = x;
-    this.y = y;
+  constructor(self: Particle, x: number, y: number) {
+    self.x = x;
+    self.y = y;
   }
-  step(): void {
-    this.x += this.y;
-    this.y *= 0.99;
+  step(self: Particle): void {
+    self.x += self.y;
+    self.y *= 0.99;
   }
 }
 

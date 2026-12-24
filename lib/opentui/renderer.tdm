@@ -29,11 +29,11 @@ export class TextChunk {
   bg: number;
   attrs: string;
 
-  constructor(text: string, fg: number = -1, bg: number = -1, attrs: string = "") {
-    this.text = text;
-    this.fg = fg;
-    this.bg = bg;
-    this.attrs = attrs;
+  constructor(self: TextChunk, text: string, fg: number = -1, bg: number = -1, attrs: string = "") {
+    self.text = text;
+    self.fg = fg;
+    self.bg = bg;
+    self.attrs = attrs;
   }
 }
 
@@ -41,18 +41,18 @@ export class TextChunk {
 export class StyledText {
   chunks: TextChunk[] = [];
 
-  constructor(...chunks: TextChunk[]) {
-    for (const chunk of chunks) this.chunks.push(chunk);
+  constructor(self: StyledText, ...chunks: TextChunk[]) {
+    for (const chunk of chunks) self.chunks.push(chunk);
   }
 
-  add(chunk: TextChunk): StyledText {
-    this.chunks.push(chunk);
-    return this;
+  add(self: StyledText, chunk: TextChunk): StyledText {
+    self.chunks.push(chunk);
+    return self;
   }
 
-  plain(): string {
+  plain(self: StyledText): string {
     let out = "";
-    for (const chunk of this.chunks) out += chunk.text;
+    for (const chunk of self.chunks) out += chunk.text;
     return out;
   }
 }
@@ -262,48 +262,48 @@ export class Canvas {
   // second character there would move the rest of the row one column right.
   wides: number[][] = [];
 
-  constructor(width: number, height: number) {
-    this.clipW = width;
-    this.clipH = height;
-    this.width = width;
-    this.height = height;
+  constructor(self: Canvas, width: number, height: number) {
+    self.clipW = width;
+    self.clipH = height;
+    self.width = width;
+    self.height = height;
   }
 
-  save(): void {
-    this.saved.push([this.clipX, this.clipY, this.clipW, this.clipH]);
+  save(self: Canvas): void {
+    self.saved.push([self.clipX, self.clipY, self.clipW, self.clipH]);
   }
 
-  restore(): void {
-    const frame = this.saved.pop();
+  restore(self: Canvas): void {
+    const frame = self.saved.pop();
     if (frame === undefined) return;
-    this.clipX = frame[0];
-    this.clipY = frame[1];
-    this.clipW = frame[2];
-    this.clipH = frame[3];
+    self.clipX = frame[0];
+    self.clipY = frame[1];
+    self.clipW = frame[2];
+    self.clipH = frame[3];
   }
 
-  clip(x: number, y: number, w: number, h: number): void {
-    const left = Math.max(this.clipX, x);
-    const top = Math.max(this.clipY, y);
-    const right = Math.min(this.clipX + this.clipW, x + w);
-    const bottom = Math.min(this.clipY + this.clipH, y + h);
-    this.clipX = left;
-    this.clipY = top;
-    this.clipW = Math.max(0, right - left);
-    this.clipH = Math.max(0, bottom - top);
+  clip(self: Canvas, x: number, y: number, w: number, h: number): void {
+    const left = Math.max(self.clipX, x);
+    const top = Math.max(self.clipY, y);
+    const right = Math.min(self.clipX + self.clipW, x + w);
+    const bottom = Math.min(self.clipY + self.clipH, y + h);
+    self.clipX = left;
+    self.clipY = top;
+    self.clipW = Math.max(0, right - left);
+    self.clipH = Math.max(0, bottom - top);
   }
 
-  inside(x: number, y: number): boolean {
-    return x >= this.clipX && y >= this.clipY && x < this.clipX + this.clipW && y < this.clipY + this.clipH;
+  inside(self: Canvas, x: number, y: number): boolean {
+    return x >= self.clipX && y >= self.clipY && x < self.clipX + self.clipW && y < self.clipY + self.clipH;
   }
 
   // One column per cluster, so a run of text is placed by its display width and
   // a wide character covers the column after it rather than being written twice.
-  text(x: number, y: number, text: string, fg: number, bg: number, attrs: string): void {
-    if (y < this.clipY || y >= this.clipY + this.clipH) return;
+  text(self: Canvas, x: number, y: number, text: string, fg: number, bg: number, attrs: string): void {
+    if (y < self.clipY || y >= self.clipY + self.clipH) return;
     let at = x;
     for (const cluster of clustersOf(text)) {
-      this.put(at, y, cluster, fg, bg, attrs);
+      self.put(at, y, cluster, fg, bg, attrs);
       at += unicode.width(cluster);
     }
   }
@@ -311,49 +311,49 @@ export class Canvas {
   // One cell. Answers false when the write was refused — outside the clip, a
   // mark that occupies no column, or the second half of a wide character — so a
   // caller can see the refusal instead of reading a frame that quietly moved.
-  put(x: number, y: number, ch: string, fg: number, bg: number, attrs: string): boolean {
-    if (!this.inside(x, y)) return false;
-    if (this.isWide(x, y)) return false;
+  put(self: Canvas, x: number, y: number, ch: string, fg: number, bg: number, attrs: string): boolean {
+    if (!self.inside(x, y)) return false;
+    if (self.isWide(x, y)) return false;
     const width = unicode.width(ch);
     if (width <= 0) return false;
     // A wide character that cannot be drawn whole is not drawn at all: half a
     // glyph is worse than a missing one, because the reader's column arithmetic
     // is wrong from there to the end of the line. The cell stays blank.
-    if (width > 1 && x + width > this.clipX + this.clipW) return false;
+    if (width > 1 && x + width > self.clipX + self.clipW) return false;
     tui.text(x, y, ch, fg, bg, attrs);
-    this.unmark(x, y);
-    this.unmark(x + 1, y);
-    if (width > 1) this.mark(x + 1, y);
+    self.unmark(x, y);
+    self.unmark(x + 1, y);
+    if (width > 1) self.mark(x + 1, y);
     return true;
   }
 
-  fill(x: number, y: number, w: number, h: number, ch: string, fg: number, bg: number, attrs: string): void {
+  fill(self: Canvas, x: number, y: number, w: number, h: number, ch: string, fg: number, bg: number, attrs: string): void {
     if (w <= 0 || h <= 0) return;
     const width = unicode.width(ch);
     if (width <= 0) return;
     for (let j = 0; j < h; j++) {
-      for (let i = 0; i < w; i += width) this.put(x + i, y + j, ch, fg, bg, attrs);
+      for (let i = 0; i < w; i += width) self.put(x + i, y + j, ch, fg, bg, attrs);
     }
   }
 
-  isWide(x: number, y: number): boolean {
-    if (y < 0 || y >= this.wides.length) return false;
-    const row = this.wides[y];
+  isWide(self: Canvas, x: number, y: number): boolean {
+    if (y < 0 || y >= self.wides.length) return false;
+    const row = self.wides[y];
     for (let i = 0; i < row.length; i++) {
       if (row[i] === x) return true;
     }
     return false;
   }
 
-  mark(x: number, y: number): void {
-    if (y < 0 || y >= this.height || x < 0 || x >= this.width) return;
-    while (this.wides.length <= y) this.wides.push([]);
-    this.wides[y].push(x);
+  mark(self: Canvas, x: number, y: number): void {
+    if (y < 0 || y >= self.height || x < 0 || x >= self.width) return;
+    while (self.wides.length <= y) self.wides.push([]);
+    self.wides[y].push(x);
   }
 
-  unmark(x: number, y: number): void {
-    if (y < 0 || y >= this.wides.length) return;
-    const row = this.wides[y];
+  unmark(self: Canvas, x: number, y: number): void {
+    if (y < 0 || y >= self.wides.length) return;
+    const row = self.wides[y];
     for (let i = row.length - 1; i >= 0; i--) {
       if (row[i] === x) row.splice(i, 1);
     }
@@ -555,28 +555,28 @@ export class Renderable {
   focusable: boolean = false;
   focused: boolean = false;
 
-  constructor(options: Options = {}) {
-    this.fg = options.fg === undefined ? -1 : options.fg;
-    this.bg = options.bg === undefined ? -1 : options.bg;
-    this.visible = options.visible === undefined ? true : options.visible;
-    this.clipChildren = options.overflow === "hidden";
-    this.focusable = options.focusable === undefined ? false : options.focusable;
-    this.layout = layoutNodeFor(layoutStyleOf(options));
+  constructor(self: Renderable, options: Options = {}) {
+    self.fg = options.fg === undefined ? -1 : options.fg;
+    self.bg = options.bg === undefined ? -1 : options.bg;
+    self.visible = options.visible === undefined ? true : options.visible;
+    self.clipChildren = options.overflow === "hidden";
+    self.focusable = options.focusable === undefined ? false : options.focusable;
+    self.layout = layoutNodeFor(layoutStyleOf(options));
   }
 
-  add(...children: Renderable[]): void {
+  add(self: Renderable, ...children: Renderable[]): void {
     for (const child of children) {
-      this.children.push(child);
-      child.parent = this;
-      this.layout.add(child.layout);
+      self.children.push(child);
+      child.parent = self;
+      self.layout.add(child.layout);
     }
   }
 
-  remove(child: Renderable): void {
-    this.layout.remove(child.layout);
-    for (let i = 0; i < this.children.length; i++) {
-      if (this.children[i] === child) {
-        this.children.splice(i, 1);
+  remove(self: Renderable, child: Renderable): void {
+    self.layout.remove(child.layout);
+    for (let i = 0; i < self.children.length; i++) {
+      if (self.children[i] === child) {
+        self.children.splice(i, 1);
         child.parent = null;
         return;
       }
@@ -585,13 +585,13 @@ export class Renderable {
 
   // A node that takes no keys answers false, which is what lets a key travel
   // from the focused node outward until something uses it.
-  handleKey(key: any): boolean {
+  handleKey(self: Renderable, key: any): boolean {
     return false;
   }
 
   // The same for the pointer: a widget that has nothing to say about a click
   // answers false and the event keeps travelling outward.
-  handleMouse(event: any): boolean {
+  handleMouse(self: Renderable, event: any): boolean {
     return false;
   }
 
@@ -599,25 +599,25 @@ export class Renderable {
   // Children are searched last-first because a later sibling is painted over an
   // earlier one, and a box that clips its children owns nothing outside its
   // content box, so a row scrolled out of a viewport belongs to the viewport.
-  hitTest(x: number, y: number): Renderable | null {
-    if (!this.visible) return null;
-    if (x < this.layout.x || x >= this.layout.x + this.layout.width) return null;
-    if (y < this.layout.y || y >= this.layout.y + this.layout.height) return null;
-    if (this.clipChildren) {
-      if (x < this.layout.cx || x >= this.layout.cx + this.layout.cw) return null;
-      if (y < this.layout.cy || y >= this.layout.cy + this.layout.ch) return null;
+  hitTest(self: Renderable, x: number, y: number): Renderable | null {
+    if (!self.visible) return null;
+    if (x < self.layout.x || x >= self.layout.x + self.layout.width) return null;
+    if (y < self.layout.y || y >= self.layout.y + self.layout.height) return null;
+    if (self.clipChildren) {
+      if (x < self.layout.cx || x >= self.layout.cx + self.layout.cw) return null;
+      if (y < self.layout.cy || y >= self.layout.cy + self.layout.ch) return null;
     }
-    for (let i = this.children.length - 1; i >= 0; i--) {
-      const hit = this.children[i].hitTest(x, y);
+    for (let i = self.children.length - 1; i >= 0; i--) {
+      const hit = self.children[i].hitTest(x, y);
       if (hit !== null) return hit;
     }
-    return this;
+    return self;
   }
 
   // Offer an event to this node and then to everything it is mounted in, which
   // is how a click on a label inside a card reaches the card.
-  dispatchMouse(event: any): boolean {
-    let node: Renderable | null = this;
+  dispatchMouse(self: Renderable, event: any): boolean {
+    let node: Renderable | null = self;
     while (node !== null) {
       if (node.handleMouse(event)) return true;
       node = node.parent;
@@ -625,21 +625,21 @@ export class Renderable {
     return false;
   }
 
-  paint(canvas: Canvas): void {
-    if (!this.visible) return;
-    if (this.clipChildren) {
+  paint(self: Renderable, canvas: Canvas): void {
+    if (!self.visible) return;
+    if (self.clipChildren) {
       canvas.save();
-      canvas.clip(this.layout.cx, this.layout.cy, this.layout.cw, this.layout.ch);
+      canvas.clip(self.layout.cx, self.layout.cy, self.layout.cw, self.layout.ch);
     }
-    if (this.bg >= 0) {
-      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+    if (self.bg >= 0) {
+      canvas.fill(self.layout.x, self.layout.y, self.layout.width, self.layout.height, " ", self.fg, self.bg, "");
     }
-    this.paintChildren(canvas);
-    if (this.clipChildren) canvas.restore();
+    self.paintChildren(canvas);
+    if (self.clipChildren) canvas.restore();
   }
 
-  paintChildren(canvas: Canvas): void {
-    for (const child of this.children) child.paint(canvas);
+  paintChildren(self: Renderable, canvas: Canvas): void {
+    for (const child of self.children) child.paint(canvas);
   }
 }
 
@@ -650,47 +650,47 @@ export class BoxRenderable extends Renderable {
   titleAlignment: string = "left";
   bottomTitle: string = "";
 
-  constructor(options: Options = {}) {
+  constructor(self: BoxRenderable, options: Options = {}) {
     super(options);
-    this.borderStyle = options.borderStyle === undefined ? "single" : options.borderStyle;
-    this.borderColor = options.borderColor === undefined ? this.fg : options.borderColor;
-    this.title = options.title === undefined ? "" : options.title;
-    this.titleAlignment = options.titleAlignment === undefined ? "left" : options.titleAlignment;
-    this.bottomTitle = options.bottomTitle === undefined ? "" : options.bottomTitle;
+    self.borderStyle = options.borderStyle === undefined ? "single" : options.borderStyle;
+    self.borderColor = options.borderColor === undefined ? self.fg : options.borderColor;
+    self.title = options.title === undefined ? "" : options.title;
+    self.titleAlignment = options.titleAlignment === undefined ? "left" : options.titleAlignment;
+    self.bottomTitle = options.bottomTitle === undefined ? "" : options.bottomTitle;
   }
 
-  paint(canvas: Canvas): void {
-    if (!this.visible) return;
-    const x = this.layout.x;
-    const y = this.layout.y;
-    const w = this.layout.width;
-    const h = this.layout.height;
-    if (this.bg >= 0) canvas.fill(x, y, w, h, " ", this.fg, this.bg, "");
-    drawBorder(canvas, x, y, w, h, flex.borderOf(this.layout), this.borderStyle, this.borderColor, this.bg);
-    if (this.title.length > 0) this.paintTitle(canvas, x, y, w, this.title);
-    if (this.bottomTitle.length > 0) this.paintTitle(canvas, x, y + h - 1, w, this.bottomTitle);
-    if (this.clipChildren) {
+  paint(self: BoxRenderable, canvas: Canvas): void {
+    if (!self.visible) return;
+    const x = self.layout.x;
+    const y = self.layout.y;
+    const w = self.layout.width;
+    const h = self.layout.height;
+    if (self.bg >= 0) canvas.fill(x, y, w, h, " ", self.fg, self.bg, "");
+    drawBorder(canvas, x, y, w, h, flex.borderOf(self.layout), self.borderStyle, self.borderColor, self.bg);
+    if (self.title.length > 0) self.paintTitle(canvas, x, y, w, self.title);
+    if (self.bottomTitle.length > 0) self.paintTitle(canvas, x, y + h - 1, w, self.bottomTitle);
+    if (self.clipChildren) {
       canvas.save();
-      canvas.clip(this.layout.cx, this.layout.cy, this.layout.cw, this.layout.ch);
+      canvas.clip(self.layout.cx, self.layout.cy, self.layout.cw, self.layout.ch);
     }
-    this.paintChildren(canvas);
-    if (this.clipChildren) canvas.restore();
+    self.paintChildren(canvas);
+    if (self.clipChildren) canvas.restore();
   }
 
   // A title sits in the top (or bottom) border line, one cell in from the
   // corner, with a blank cell either side of the words.
-  paintTitle(canvas: Canvas, x: number, y: number, w: number, title: string): void {
+  paintTitle(self: BoxRenderable, canvas: Canvas, x: number, y: number, w: number, title: string): void {
     const label = " " + title + " ";
     let at = x + 1;
-    if (this.titleAlignment === "center") at = x + Math.floor((w - label.length) / 2);
-    else if (this.titleAlignment === "right") at = x + w - label.length - 1;
+    if (self.titleAlignment === "center") at = x + Math.floor((w - label.length) / 2);
+    else if (self.titleAlignment === "right") at = x + w - label.length - 1;
     if (at < x + 1) at = x + 1;
     if (at + label.length > x + w - 1) {
       const room = Math.max(0, x + w - 1 - at);
-      canvas.text(at, y, label.slice(0, room), this.fg, this.bg, "");
+      canvas.text(at, y, label.slice(0, room), self.fg, self.bg, "");
       return;
     }
-    canvas.text(at, y, label, this.fg, this.bg, "");
+    canvas.text(at, y, label, self.fg, self.bg, "");
   }
 }
 
@@ -700,57 +700,57 @@ export class TextRenderable extends Renderable {
   align: string = "left";
   attrs: string = "";
 
-  constructor(options: Options = {}) {
+  constructor(self: TextRenderable, options: Options = {}) {
     super(options);
-    this.wrapMode = options.wrapMode === undefined ? "word" : options.wrapMode;
-    this.align = options.align === undefined ? "left" : options.align;
-    this.attrs = options.attributes === undefined ? "" : options.attributes;
-    this.setContent(options.content, options.styled);
-    const self = this;
-    this.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
-      return measureText(self.chunks, self.wrapMode, maxWidth);
+    self.wrapMode = options.wrapMode === undefined ? "word" : options.wrapMode;
+    self.align = options.align === undefined ? "left" : options.align;
+    self.attrs = options.attributes === undefined ? "" : options.attributes;
+    self.setContent(options.content, options.styled);
+    const recv = self;
+    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+      return measureText(recv.chunks, recv.wrapMode, maxWidth);
     };
   }
 
-  setContent(content: string | undefined, styled: StyledText | undefined): void {
-    this.chunks = [];
+  setContent(self: TextRenderable, content: string | undefined, styled: StyledText | undefined): void {
+    self.chunks = [];
     if (styled !== undefined) {
-      for (const chunk of styled.chunks) this.chunks.push(chunk);
+      for (const chunk of styled.chunks) self.chunks.push(chunk);
       return;
     }
-    if (content !== undefined) this.chunks.push(new TextChunk(content, this.fg, this.bg, this.attrs));
+    if (content !== undefined) self.chunks.push(new TextChunk(content, self.fg, self.bg, self.attrs));
   }
 
-  setStyled(styled: StyledText): void {
-    this.setContent(undefined, styled);
+  setStyled(self: TextRenderable, styled: StyledText): void {
+    self.setContent(undefined, styled);
   }
 
-  setText(text: string): void {
-    this.chunks = [];
-    this.chunks.push(new TextChunk(text, this.fg, this.bg, this.attrs));
+  setText(self: TextRenderable, text: string): void {
+    self.chunks = [];
+    self.chunks.push(new TextChunk(text, self.fg, self.bg, self.attrs));
   }
 
-  plain(): string {
+  plain(self: TextRenderable): string {
     let out = "";
-    for (const chunk of this.chunks) out += chunk.text;
+    for (const chunk of self.chunks) out += chunk.text;
     return out;
   }
 
-  paint(canvas: Canvas): void {
-    if (!this.visible) return;
-    if (this.bg >= 0) {
-      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+  paint(self: TextRenderable, canvas: Canvas): void {
+    if (!self.visible) return;
+    if (self.bg >= 0) {
+      canvas.fill(self.layout.x, self.layout.y, self.layout.width, self.layout.height, " ", self.fg, self.bg, "");
     }
-    const lines = wrapCells(cellsOf(this.chunks), this.layout.cw, this.wrapMode);
-    const rows = Math.min(lines.length, this.layout.ch);
+    const lines = wrapCells(cellsOf(self.chunks), self.layout.cw, self.wrapMode);
+    const rows = Math.min(lines.length, self.layout.ch);
     for (let i = 0; i < rows; i++) {
       const line = lines[i];
-      let x = this.layout.cx;
-      if (this.align === "center") x += Math.floor((this.layout.cw - line.length) / 2);
-      else if (this.align === "right") x += this.layout.cw - line.length;
-      paintCells(canvas, x, this.layout.cy + i, line);
+      let x = self.layout.cx;
+      if (self.align === "center") x += Math.floor((self.layout.cw - line.length) / 2);
+      else if (self.align === "right") x += self.layout.cw - line.length;
+      paintCells(canvas, x, self.layout.cy + i, line);
     }
-    this.paintChildren(canvas);
+    self.paintChildren(canvas);
   }
 }
 
@@ -778,28 +778,28 @@ export class Renderer {
   root: Renderable;
   canvas: Canvas;
 
-  constructor(width: number, height: number, root: Renderable = rootRenderable()) {
-    this.width = width;
-    this.height = height;
-    this.root = root;
-    this.canvas = new Canvas(width, height);
+  constructor(self: Renderer, width: number, height: number, root: Renderable = rootRenderable()) {
+    self.width = width;
+    self.height = height;
+    self.root = root;
+    self.canvas = new Canvas(width, height);
     tui.resize(width, height);
   }
 
-  resize(width: number, height: number): void {
-    this.width = width;
-    this.height = height;
-    this.canvas = new Canvas(width, height);
+  resize(self: Renderer, width: number, height: number): void {
+    self.width = width;
+    self.height = height;
+    self.canvas = new Canvas(width, height);
     tui.resize(width, height);
   }
 
   // Lay the tree out, paint it, and present: the bytes that reached the
   // terminal, which is "" when the frame did not change.
-  render(): string {
-    flex.layout(this.root.layout, this.width, this.height);
+  render(self: Renderer): string {
+    flex.layout(self.root.layout, self.width, self.height);
     tui.clear();
-    this.canvas = new Canvas(this.width, this.height);
-    this.root.paint(this.canvas);
+    self.canvas = new Canvas(self.width, self.height);
+    self.root.paint(self.canvas);
     return tui.present();
   }
 }

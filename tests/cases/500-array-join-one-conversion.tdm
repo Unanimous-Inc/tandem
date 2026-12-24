@@ -6,12 +6,12 @@
 class Tag {
   label: string;
   calls: number = 0;
-  constructor(label: string) {
-    this.label = label;
+  constructor(self: Tag, label: string) {
+    self.label = label;
   }
-  toString(): string {
-    this.calls += 1;
-    return this.label;
+  toString(self: Tag): string {
+    self.calls += 1;
+    return self.label;
   }
 }
 

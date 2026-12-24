@@ -17,9 +17,9 @@ println("fn-in-array=" + JSON.stringify([1, fnv, undefined, 4]));
 class Box {
   x: any;
   y: any;
-  constructor(x: any, y: any) {
-    this.x = x;
-    this.y = y;
+  constructor(self: Box, x: any, y: any) {
+    self.x = x;
+    self.y = y;
   }
 }
 println("instance=" + JSON.stringify(new Box(1, undefined)));

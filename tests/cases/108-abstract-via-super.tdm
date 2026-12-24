@@ -1,4 +1,4 @@
 //! expect: Cannot call abstract method 'm' of class 'A' through super
-abstract class A { abstract m(): number; }
-class B extends A { m(): number { return super.m(); } }
+abstract class A { abstract m(self: A): number; }
+class B extends A { m(self: B): number { return super.m(); } }
 new B();

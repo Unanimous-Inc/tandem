@@ -1473,18 +1473,13 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
 
     bind_params(g, f, fn);
 
-    if (fn->thisSym) {
-        // A closure inside this member function captures `this`.
-        char *holder = alloca_(f, "i64", "cellthis");
-        declare(g, "tandem_cell_new", "i64 (i64)");
-        char *cell = tmp(f);
-        emit(f, "%s = call i64 @tandem_cell_new(i64 %%self)", cell);
-        emit(f, "store i64 %s, ptr %s, align 8", cell, holder);
-        Storage *st = (Storage *)arena_alloc(sizeof(Storage));
-        st->kind = ST_CELL;
-        st->ptr = holder;
-        st->ty = REP_I64;
-        imap_put(&f->storages, fn->thisSym->id, st);
+    if (fn->recvParam) {
+        // The instance the call handed over, under the name the first
+        // parameter gave it.
+        Param *p = fn->recvParam;
+        declare_storage(g, f, p->sym);
+        Val self = {arena_strdup("%self"), REP_I64};
+        store_sym(g, f, p->sym, self, p->line, p->col);
     }
 
     // A named function expression can call itself through its own name.
@@ -7064,7 +7059,6 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             // Compile-time only: the value is passed as-is.
             return emit_expr(g, f, e->as.borrow.expr);
         case N_THIS: {
-            if (e->as.thisExpr.sym) return read_sym(g, f, e->as.thisExpr.sym);
             Val out = {arena_strdup("%self"), REP_I64};
             return out;
         }

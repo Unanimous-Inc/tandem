@@ -24,10 +24,10 @@ export class Team {
   car: string;
   number: string | number;
 
-  constructor(name: string, car: string, number: string | number) {
-    this.name = name;
-    this.car = car;
-    this.number = number;
+  constructor(self: Team, name: string, car: string, number: string | number) {
+    self.name = name;
+    self.car = car;
+    self.number = number;
   }
 }
 
@@ -36,10 +36,10 @@ export class Vec3 {
   y: number;
   z: number;
 
-  constructor(x: number, y: number, z: number) {
-    this.x = x;
-    this.y = y;
-    this.z = z;
+  constructor(self: Vec3, x: number, y: number, z: number) {
+    self.x = x;
+    self.y = y;
+    self.z = z;
   }
 }
 
@@ -79,41 +79,42 @@ export class Mesh {
   wheelY: number[] = [];
   wheelZ: number[] = [];
 
-  get pointCount(): number {
-    return this.px.length;
+  get pointCount(self: Mesh): number {
+    return self.px.length;
   }
 
-  get quadCount(): number {
-    return this.qa.length;
+  get quadCount(self: Mesh): number {
+    return self.qa.length;
   }
 
-  private vertex(x: number, y: number, z: number, wheel: number): number {
-    this.px.push(x);
-    this.py.push(y);
-    this.pz.push(z);
-    this.wheelOf.push(wheel);
-    return this.px.length - 1;
+  private vertex(self: Mesh, x: number, y: number, z: number, wheel: number): number {
+    self.px.push(x);
+    self.py.push(y);
+    self.pz.push(z);
+    self.wheelOf.push(wheel);
+    return self.px.length - 1;
   }
 
-  point(x: number, y: number, z: number): number {
-    return this.vertex(x, y, z, -1);
+  point(self: Mesh, x: number, y: number, z: number): number {
+    return self.vertex(x, y, z, -1);
   }
 
-  wpoint(w: number, x: number, y: number, z: number): number {
-    return this.vertex(x, y, z, w);
+  wpoint(self: Mesh, w: number, x: number, y: number, z: number): number {
+    return self.vertex(x, y, z, w);
   }
 
-  quad(a: number, b: number, c: number, d: number, part: Part): void {
-    this.qa.push(a);
-    this.qb.push(b);
-    this.qc.push(c);
-    this.qd.push(d);
-    this.qpart.push(part);
+  quad(self: Mesh, a: number, b: number, c: number, d: number, part: Part): void {
+    self.qa.push(a);
+    self.qb.push(b);
+    self.qc.push(c);
+    self.qd.push(d);
+    self.qpart.push(part);
   }
 
   // A quad from four fresh corners, wound counter-clockwise seen from outside:
   // the winding is what tells the renderer which side of a panel faces out.
   face(
+    self: Mesh,
     ax: number,
     ay: number,
     az: number,
@@ -128,16 +129,17 @@ export class Mesh {
     dz: number,
     part: Part
   ): void {
-    const a = this.point(ax, ay, az);
-    const b = this.point(bx, by, bz);
-    const c = this.point(cx, cy, cz);
-    const d = this.point(dx, dy, dz);
-    this.quad(a, b, c, d, part);
+    const a = self.point(ax, ay, az);
+    const b = self.point(bx, by, bz);
+    const c = self.point(cx, cy, cz);
+    const d = self.point(dx, dy, dz);
+    self.quad(a, b, c, d, part);
   }
 
   // A box whose front and back may differ in width and height. Six panels, each
   // with its own four corners.
   taper(
+    self: Mesh,
     cx: number,
     cy: number,
     cz: number,
@@ -150,7 +152,7 @@ export class Mesh {
   ): void {
     const zf = cz + len;
     const zb = cz - len;
-    this.face(
+    self.face(
       cx - wf,
       cy - hf,
       zf,
@@ -165,7 +167,7 @@ export class Mesh {
       zf,
       part
     );
-    this.face(
+    self.face(
       cx + wb,
       cy - hb,
       zb,
@@ -180,7 +182,7 @@ export class Mesh {
       zb,
       part
     );
-    this.face(
+    self.face(
       cx + wf,
       cy - hf,
       zf,
@@ -195,7 +197,7 @@ export class Mesh {
       zf,
       part
     );
-    this.face(
+    self.face(
       cx - wb,
       cy - hb,
       zb,
@@ -210,7 +212,7 @@ export class Mesh {
       zb,
       part
     );
-    this.face(
+    self.face(
       cx - wf,
       cy + hf,
       zf,
@@ -225,7 +227,7 @@ export class Mesh {
       zb,
       part
     );
-    this.face(
+    self.face(
       cx - wb,
       cy - hb,
       zb,
@@ -242,13 +244,22 @@ export class Mesh {
     );
   }
 
-  box(cx: number, cy: number, cz: number, hx: number, hy: number, hz: number, part: Part): void {
-    this.taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
+  box(
+    self: Mesh,
+    cx: number,
+    cy: number,
+    cz: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    part: Part
+  ): void {
+    self.taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
   }
 
   // A four-sided bar between two points: suspension arms, pushrods, the halo
   // pillar and its hoop.
-  beam(a: Vec3, b: Vec3, r: number, part: Part): void {
+  beam(self: Mesh, a: Vec3, b: Vec3, r: number, part: Part): void {
     let dx = b.x - a.x;
     let dy = b.y - a.y;
     let dz = b.z - a.z;
@@ -280,26 +291,26 @@ export class Mesh {
     const vx = dy * uz - dz * uy;
     const vy = dz * ux - dx * uz;
     const vz = dx * uy - dy * ux;
-    const a0 = this.point(a.x - ux * r, a.y - uy * r, a.z - uz * r);
-    const a1 = this.point(a.x + ux * r, a.y + uy * r, a.z + uz * r);
-    const a2 = this.point(a.x + vx * r, a.y + vy * r, a.z + vz * r);
-    const a3 = this.point(a.x - vx * r, a.y - vy * r, a.z - vz * r);
-    const b0 = this.point(b.x - ux * r, b.y - uy * r, b.z - uz * r);
-    const b1 = this.point(b.x + ux * r, b.y + uy * r, b.z + uz * r);
-    const b2 = this.point(b.x + vx * r, b.y + vy * r, b.z + vz * r);
-    const b3 = this.point(b.x - vx * r, b.y - vy * r, b.z - vz * r);
-    this.quad(a1, b1, b2, a2, part);
-    this.quad(a2, b2, b3, a3, part);
-    this.quad(a3, b3, b0, a0, part);
-    this.quad(a0, b0, b1, a1, part);
-    this.quad(a0, a1, a2, a3, part);
-    this.quad(b0, b3, b2, b1, part);
+    const a0 = self.point(a.x - ux * r, a.y - uy * r, a.z - uz * r);
+    const a1 = self.point(a.x + ux * r, a.y + uy * r, a.z + uz * r);
+    const a2 = self.point(a.x + vx * r, a.y + vy * r, a.z + vz * r);
+    const a3 = self.point(a.x - vx * r, a.y - vy * r, a.z - vz * r);
+    const b0 = self.point(b.x - ux * r, b.y - uy * r, b.z - uz * r);
+    const b1 = self.point(b.x + ux * r, b.y + uy * r, b.z + uz * r);
+    const b2 = self.point(b.x + vx * r, b.y + vy * r, b.z + vz * r);
+    const b3 = self.point(b.x - vx * r, b.y - vy * r, b.z - vz * r);
+    self.quad(a1, b1, b2, a2, part);
+    self.quad(a2, b2, b3, a3, part);
+    self.quad(a3, b3, b0, a0, part);
+    self.quad(a0, b0, b1, a1, part);
+    self.quad(a0, a1, a2, a3, part);
+    self.quad(b0, b3, b2, b1, part);
   }
 
   // A tube along a path of points, each with its own radial direction: the
   // halo's hoop. Consecutive rings share their vertices, so the shading rolls
   // round the bar instead of faceting.
-  tube(path: Vec3[], radii: Vec3[], r: number, part: Part): void {
+  tube(self: Mesh, path: Vec3[], radii: Vec3[], r: number, part: Part): void {
     const n = path.length;
     if (n < 2) return;
     let prev0 = -1;
@@ -331,15 +342,15 @@ export class Mesh {
       const sx = fy * rad.z - fz * rad.y;
       const sy = fz * rad.x - fx * rad.z;
       const sz = fx * rad.y - fy * rad.x;
-      const c0 = this.point(p.x - rad.x * r - sx * r, p.y - rad.y * r - sy * r, p.z - rad.z * r - sz * r);
-      const c1 = this.point(p.x + rad.x * r - sx * r, p.y + rad.y * r - sy * r, p.z + rad.z * r - sz * r);
-      const c2 = this.point(p.x + rad.x * r + sx * r, p.y + rad.y * r + sy * r, p.z + rad.z * r + sz * r);
-      const c3 = this.point(p.x - rad.x * r + sx * r, p.y - rad.y * r + sy * r, p.z - rad.z * r + sz * r);
+      const c0 = self.point(p.x - rad.x * r - sx * r, p.y - rad.y * r - sy * r, p.z - rad.z * r - sz * r);
+      const c1 = self.point(p.x + rad.x * r - sx * r, p.y + rad.y * r - sy * r, p.z + rad.z * r - sz * r);
+      const c2 = self.point(p.x + rad.x * r + sx * r, p.y + rad.y * r + sy * r, p.z + rad.z * r + sz * r);
+      const c3 = self.point(p.x - rad.x * r + sx * r, p.y - rad.y * r + sy * r, p.z - rad.z * r + sz * r);
       if (i > 0) {
-        this.quad(prev1, c1, c2, prev2, part);
-        this.quad(prev2, c2, c3, prev3, part);
-        this.quad(prev3, c3, c0, prev0, part);
-        this.quad(prev0, c0, c1, prev1, part);
+        self.quad(prev1, c1, c2, prev2, part);
+        self.quad(prev2, c2, c3, prev3, part);
+        self.quad(prev3, c3, c0, prev0, part);
+        self.quad(prev0, c0, c1, prev1, part);
       }
       prev0 = c0;
       prev1 = c1;
@@ -350,11 +361,11 @@ export class Mesh {
 
   // A wheel: tread, two sidewalls, a covered outer face with a hub, and an
   // inner face. The ring vertices are shared, so the tyre shades round.
-  wheel(cx: number, cy: number, cz: number, r: number, halfW: number): void {
-    const w = this.wheelX.length;
-    this.wheelX.push(cx);
-    this.wheelY.push(cy);
-    this.wheelZ.push(cz);
+  wheel(self: Mesh, cx: number, cy: number, cz: number, r: number, halfW: number): void {
+    const w = self.wheelX.length;
+    self.wheelX.push(cx);
+    self.wheelY.push(cy);
+    self.wheelZ.push(cz);
     const N = 14;
     const rimR = r * 0.62;
     const out: number[] = [];
@@ -364,32 +375,32 @@ export class Mesh {
       const a = (i / N) * TAU;
       const c = Math.cos(a);
       const s = Math.sin(a);
-      out.push(this.wpoint(w, cx + halfW, cy + r * c, cz + r * s));
-      inn.push(this.wpoint(w, cx - halfW, cy + r * c, cz + r * s));
-      face.push(this.wpoint(w, cx + halfW + 0.006, cy + rimR * c, cz + rimR * s));
+      out.push(self.wpoint(w, cx + halfW, cy + r * c, cz + r * s));
+      inn.push(self.wpoint(w, cx - halfW, cy + r * c, cz + r * s));
+      face.push(self.wpoint(w, cx + halfW + 0.006, cy + rimR * c, cz + rimR * s));
     }
-    const hub = this.wpoint(w, cx + halfW + 0.01, cy, cz);
-    const back = this.wpoint(w, cx - halfW - 0.01, cy, cz);
+    const hub = self.wpoint(w, cx + halfW + 0.01, cy, cz);
+    const back = self.wpoint(w, cx - halfW - 0.01, cy, cz);
     const innerRim: number[] = [];
     for (let i = 0; i < N; i++) {
       const a = (i / N) * TAU;
       const c = Math.cos(a);
       const s = Math.sin(a);
-      innerRim.push(this.wpoint(w, cx - halfW - 0.006, cy + rimR * c, cz + rimR * s));
+      innerRim.push(self.wpoint(w, cx - halfW - 0.006, cy + rimR * c, cz + rimR * s));
     }
     for (let i = 0; i < N; i++) {
       const j = (i + 1) % N;
-      this.quad(out[i], inn[i], inn[j], out[j], Part.Tyre); // tread
-      this.quad(face[i], out[i], out[j], face[j], Part.Tyre); // outer sidewall
-      this.quad(inn[i], innerRim[i], innerRim[j], inn[j], Part.Tyre); // inner sidewall
-      this.quad(hub, face[i], face[j], hub, i % 2 === 0 ? Part.Rim : Part.Metal); // cover
-      this.quad(back, innerRim[j], innerRim[i], back, Part.BodyDark); // inner face
+      self.quad(out[i], inn[i], inn[j], out[j], Part.Tyre); // tread
+      self.quad(face[i], out[i], out[j], face[j], Part.Tyre); // outer sidewall
+      self.quad(inn[i], innerRim[i], innerRim[j], inn[j], Part.Tyre); // inner sidewall
+      self.quad(hub, face[i], face[j], hub, i % 2 === 0 ? Part.Rim : Part.Metal); // cover
+      self.quad(back, innerRim[j], innerRim[i], back, Part.BodyDark); // inner face
     }
   }
 
   // The area-weighted vertex normals described at the top of the class.
-  finish(): void {
-    const n = this.pointCount;
+  finish(self: Mesh): void {
+    const n = self.pointCount;
     const nx: number[] = [];
     const ny: number[] = [];
     const nz: number[] = [];
@@ -398,22 +409,22 @@ export class Mesh {
       ny.push(0);
       nz.push(0);
     }
-    for (let q = 0; q < this.quadCount; q++) {
-      const a = this.qa[q];
-      const b = this.qb[q];
-      const d = this.qd[q];
-      const ux = this.px[b] - this.px[a];
-      const uy = this.py[b] - this.py[a];
-      const uz = this.pz[b] - this.pz[a];
-      const vx = this.px[d] - this.px[a];
-      const vy = this.py[d] - this.py[a];
-      const vz = this.pz[d] - this.pz[a];
+    for (let q = 0; q < self.quadCount; q++) {
+      const a = self.qa[q];
+      const b = self.qb[q];
+      const d = self.qd[q];
+      const ux = self.px[b] - self.px[a];
+      const uy = self.py[b] - self.py[a];
+      const uz = self.pz[b] - self.pz[a];
+      const vx = self.px[d] - self.px[a];
+      const vy = self.py[d] - self.py[a];
+      const vz = self.pz[d] - self.pz[a];
       // Not normalised: the cross product's length is twice the area, which is
       // exactly the weight a face should carry.
       const fx = uy * vz - uz * vy;
       const fy = uz * vx - ux * vz;
       const fz = ux * vy - uy * vx;
-      const corners = [a, b, this.qc[q], d];
+      const corners = [a, b, self.qc[q], d];
       for (const c of corners) {
         nx[c] = nx[c] + fx;
         ny[c] = ny[c] + fy;
@@ -430,25 +441,25 @@ export class Mesh {
         ny[i] = 1;
       }
     }
-    this.nx = nx;
-    this.ny = ny;
-    this.nz = nz;
+    self.nx = nx;
+    self.ny = ny;
+    self.nz = nz;
   }
 
   // Generator methods: `yield*` delegates to another coroutine.
-  * indices(n: number) {
+  * indices(self: Mesh, n: number) {
     for (let i = 0; i < n; i++) {
       yield i;
     }
   }
 
-  * quads() {
-    yield * this.indices(this.quadCount);
+  * quads(self: Mesh) {
+    yield * self.indices(self.quadCount);
   }
 
-  validate(): void {
-    for (const q of this.quads()) {
-      const p = this.qpart[q];
+  validate(self: Mesh): void {
+    for (const q of self.quads()) {
+      const p = self.qpart[q];
       if (p < 0 || p >= PART_COUNT) {
         throw `mesh: quad ${q} has invalid part ${p}`;
       }
@@ -461,10 +472,10 @@ export class Mesh {
 export abstract class SceneObject {
   protected kind: string = "object";
 
-  abstract build(mesh: Mesh): void;
+  abstract build(self: SceneObject, mesh: Mesh): void;
 
-  describe(): string {
-    return this.kind;
+  describe(self: SceneObject): string {
+    return self.kind;
   }
 }
 
@@ -472,12 +483,12 @@ export abstract class SceneObject {
 // lie on the plane at slightly different heights so the z-buffer orders them,
 // and they turn with the car because they are part of the same scene.
 export class ContactShadow extends SceneObject {
-  constructor() {
+  constructor(self: ContactShadow) {
     super();
-    this.kind = "shadow";
+    self.kind = "shadow";
   }
 
-  build(mesh: Mesh): void {
+  build(self: ContactShadow, mesh: Mesh): void {
     const radii = [[1.05, 2.55, 4], [1.12, 2.72, 3], [1.20, 2.90, 2]];
     for (const ring of radii) {
       // An ellipse: a fan of quads, raised a hair each time so the smaller
@@ -502,7 +513,7 @@ export class ContactShadow extends SceneObject {
     }
   }
 
-  describe(): string {
+  describe(self: ContactShadow): string {
     return `shadow`;
   }
 }
@@ -512,31 +523,31 @@ export class RaceCar extends SceneObject {
   team: Team;
   sponsors: string[];
 
-  constructor(team: Team, sponsors: string[]) {
+  constructor(self: RaceCar, team: Team, sponsors: string[]) {
     super();
-    this.kind = "car";
-    this.team = team;
-    this.sponsors = sponsors;
+    self.kind = "car";
+    self.team = team;
+    self.sponsors = sponsors;
   }
 
-  build(mesh: Mesh): void {
-    this.floorAndBody(mesh);
-    this.wings(mesh);
-    this.cockpit(mesh);
-    this.wheels(mesh);
+  build(self: RaceCar, mesh: Mesh): void {
+    self.floorAndBody(mesh);
+    self.wings(mesh);
+    self.cockpit(mesh);
+    self.wheels(mesh);
   }
 
-  describe(): string {
-    return super.describe() + `: ${this.team.car}`;
+  describe(self: RaceCar): string {
+    return super.describe() + `: ${self.team.car}`;
   }
 
-  private sponsor(index: number): string {
-    return index < this.sponsors.length ? this.sponsors[index] : "";
+  private sponsor(self: RaceCar, index: number): string {
+    return index < self.sponsors.length ? self.sponsors[index] : "";
   }
 
   // z runs from the rear wing (negative) to the nose (positive), y is up, x is
   // across.
-  private floorAndBody(mesh: Mesh): void {
+  private floorAndBody(self: RaceCar, mesh: Mesh): void {
     mesh.box(0, 0.055, -0.10, 0.66, 0.022, 1.86, Part.BodyDark); // floor
     mesh.box(0, 0.12, -1.98, 0.52, 0.07, 0.22, Part.BodyDark); // diffuser
     mesh.box(0, 0.18, -1.75, 0.30, 0.02, 0.10, Part.Metal); // diffuser strakes
@@ -562,7 +573,7 @@ export class RaceCar extends SceneObject {
     mesh.taper(0, 0.42, 0.30, 0.205, 0.44, 0.02, 0.02, 1.45, Part.Accent); // white band
   }
 
-  private wings(mesh: Mesh): void {
+  private wings(self: RaceCar, mesh: Mesh): void {
     // Front wing: mainplane, two flaps, endplates with footplates.
     mesh.box(0, 0.10, 2.36, 0.92, 0.03, 0.22, Part.Wing);
     mesh.box(0, 0.19, 2.20, 0.88, 0.025, 0.10, Part.Accent);
@@ -596,7 +607,7 @@ export class RaceCar extends SceneObject {
     }
   }
 
-  private cockpit(mesh: Mesh): void {
+  private cockpit(self: RaceCar, mesh: Mesh): void {
     // The halo: a hoop over the driver's head and one pillar in front of it.
     const hoop: Vec3[] = [];
     const radii: Vec3[] = [];
@@ -622,7 +633,7 @@ export class RaceCar extends SceneObject {
     mesh.box(0.44, 0.62, 0.30, 0.075, 0.028, 0.035, Part.BodyDark);
   }
 
-  private wheels(mesh: Mesh): void {
+  private wheels(self: RaceCar, mesh: Mesh): void {
     mesh.wheel(-0.78, 0.36, 1.48, 0.34, 0.15);
     mesh.wheel(0.78, 0.36, 1.48, 0.34, 0.15);
     mesh.wheel(-0.76, 0.38, -1.55, 0.37, 0.19);

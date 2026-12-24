@@ -23,8 +23,8 @@ fn grow(p: By): number {
 
 class Counter {
   total: number = 0;
-  add(p: By): void {
-    this.total = this.total + p.by;
+  add(self: Counter, p: By): void {
+    self.total = self.total + p.by;
   }
 }
 
@@ -34,8 +34,8 @@ class Stepper {
 
 class Box {
   by: number;
-  constructor(p: By) {
-    this.by = p.by;
+  constructor(self: Box, p: By) {
+    self.by = p.by;
   }
 }
 

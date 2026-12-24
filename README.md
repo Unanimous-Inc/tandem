@@ -16,12 +16,12 @@ class Order {
   items: string[] = [];
   total: number = 0;
 
-  add(name: string, price: number): void {
-    this.items.push(name);
-    this.total += price;
+  add(self: Order, name: string, price: number): void {
+    self.items.push(name);
+    self.total += price;
   }
 
-  get count(): number { return this.items.length; }
+  get count(self: Order): number { return self.items.length; }
 }
 
 const order = new Order();
@@ -216,7 +216,7 @@ bin/tandem run demos/ui-window.tdm
 
 ### Keywords
 
-Thirty-two words are reserved. Everything else is a name: the modifiers
+Thirty-one words are reserved. Everything else is a name: the modifiers
 (`abstract`, `interface`, `enum`, `type`, `defer`, `delete`, `mut`, `as`,
 `from`, `default`, `static`, `get`, `set`, `private`, `protected`, `public`,
 `extends`, `implements`) and the operator words (`kind`, `is`) are decided by
@@ -227,7 +227,7 @@ position, so a program may use them as names — see
 async  await    break    case     catch    class    const    continue
 do     else     export   false    finally  fn       for      if
 import in       let      new      null     of       return   super
-switch this     throw    true     try      undefined while   yield
+switch          throw    true     try      undefined while   yield
 ```
 
 ### Primitive types
@@ -354,7 +354,7 @@ println(String(box.is) + "/" + String(kind box === "object"));  // "true/true"
 The parser decides by what follows the word. `kind` is the operator only when
 the next token can only be its operand — a literal, a name, a keyword that
 cannot end a value (`new`, `fn`, `async`, `true`, `false`, `null`,
-`undefined`, `this`, `super`, `await`, `yield`, `class`, `import`), or `{`.
+`undefined`, `super`, `await`, `yield`, `class`, `import`), or `{`.
 A `(`, a `[` or any operator after it is the program's own name: `kind(x)` is a
 call, `kind[0]` an index, `kind - 1` a subtraction. `is` is the operator
 wherever a binary operator can sit, between two operands, and a name everywhere
@@ -481,8 +481,8 @@ Something is walkable when it is an array, a string, a coroutine, a `Map`, a
 ```tandem
 class Countdown {
   from: number;
-  constructor(n: number) { this.from = n; }
-  iterate(): any { return [this.from, this.from - 1]; }
+  constructor(self: Countdown, n: number) { self.from = n; }
+  iterate(self: Countdown): any { return [self.from, self.from - 1]; }
 }
 
 const countdown = new Countdown(2);
@@ -543,7 +543,7 @@ with three fields, and it can be subclassed like any other class:
 ```tandem
 class NotFound extends Error {
   path: string;
-  constructor(path: string) { super("no such file: " + path); this.path = path; }
+  constructor(self: NotFound, path: string) { super("no such file: " + path); self.path = path; }
 }
 
 const e = new Error("disk full");
@@ -704,13 +704,13 @@ interface Sized { area(): number; }   // the Interfaces section below
 
 abstract class Shape {
   name: string = "shape";
-  constructor(name: string) { this.name = name; }
+  constructor(self: Shape, name: string) { self.name = name; }
 
-  abstract area(): number;                        // no body
-  describe(): string { return this.name + ": " + this.area(); }
+  abstract area(self: Shape): number;             // no body
+  describe(self: Shape): string { return self.name + ": " + self.area(); }
 
-  get label(): string { return "[" + this.name + "]"; }   // getter
-  set label(v: string) { this.name = v; }                 // setter
+  get label(self: Shape): string { return "[" + self.name + "]"; }  // getter
+  set label(self: Shape, v: string) { self.name = v; }              // setter
 
   static count: number = 0;                       // static field
   static make(): Shape { return new Rect(1, 1); }  // static method
@@ -719,13 +719,13 @@ abstract class Shape {
 class Rect extends Shape implements Sized {
   w: number;
   h: number;
-  constructor(w: number, h: number) {
+  constructor(self: Rect, w: number, h: number) {
     super("rect");          // must be the first statement
-    this.w = w;
-    this.h = h;
+    self.w = w;
+    self.h = h;
   }
-  area(): number { return this.w * this.h; }
-  describe(): string { return super.describe() + "!"; }
+  area(self: Rect): number { return self.w * self.h; }
+  describe(self: Rect): string { return super.describe() + "!"; }
 }
 
 const r = new Rect(2, 3);
@@ -759,7 +759,16 @@ r is Shape;         // true
 - `String(instance)` calls a user-defined `toString()` when there is one, and
   `JSON.stringify` writes the fields as an object.
 - Methods may be `async`, generators (`*name()`), or take a method as a value
-  (`const f = r.area;`), and closures inside methods keep `this`.
+  (`const f = r.area;`).
+- A method's receiver is an **ordinary first parameter whose type is the
+  declaring class**, written like any other parameter. The instance arrives as
+  the call's receiver — `shape.area()` binds `shape` to that parameter — so a
+  call site passes only the arguments after it, and the body reaches fields and
+  other members through the name the author gave it, `self` here by
+  convention. There is no keyword for the receiver. A member whose first
+  parameter is not the declaring class binds no instance, and calling it on one
+  is a compile error; a nested function inside a method does not see the
+  receiver unless it takes it as a parameter of its own.
 
 ### Interfaces
 
@@ -806,9 +815,9 @@ fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
 
 class Box<T> {
   value: T;
-  constructor(v: T) { this.value = v; }
-  get(): T { return this.value; }
-  map<U>(f: (v: T) => U): Box<U> { return new Box<U>(f(this.value)); }
+  constructor(self: Box<T>, v: T) { self.value = v; }
+  get(self: Box<T>): T { return self.value; }
+  map<U>(self: Box<T>, f: (v: T) => U): Box<U> { return new Box<U>(f(self.value)); }
 }
 
 interface Pair<A, B> { first: A; second: B; }

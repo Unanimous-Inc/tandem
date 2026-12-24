@@ -105,7 +105,7 @@ static bool ends_operand(const Token *t) {
     case TOK_PUNC:
         return t->text[0] == ')' || t->text[0] == ']' || t->text[0] == '}';
     case TOK_KW: {
-        static const char *const set[] = {"this", "super", "true", "false", "null",
+        static const char *const set[] = {"super", "true", "false", "null",
                                           "undefined", NULL};
         return kw_in(t, set);
     }

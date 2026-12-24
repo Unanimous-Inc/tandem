@@ -6,172 +6,172 @@
 class Base {
   id: number = 0;
   tag: string = "base";
-  constructor(id: number) { this.id = id; }
-  value(): number { return this.id; }
-  describe(): string { return this.tag + ":" + this.value(); }
-  get label(): string { return "<" + this.tag + ">"; }
+  constructor(self: Base, id: number) { self.id = id; }
+  value(self: Base): number { return self.id; }
+  describe(self: Base): string { return self.tag + ":" + self.value(); }
+  get label(self: Base): string { return "<" + self.tag + ">"; }
   static made: number = 0;
   static bump(): number { Base.made = Base.made + 1; return Base.made; }
 }
 class K0 extends Base {
-  constructor() { super(0); this.tag = "k0"; }
-  value(): number { return this.id * 2; }
+  constructor(self: K0) { super(0); self.tag = "k0"; }
+  value(self: K0): number { return self.id * 2; }
 }
 class K1 extends Base {
-  constructor() { super(1); this.tag = "k1"; }
-  value(): number { return this.id * 3; }
+  constructor(self: K1) { super(1); self.tag = "k1"; }
+  value(self: K1): number { return self.id * 3; }
 }
 class K2 extends Base {
-  constructor() { super(2); this.tag = "k2"; }
-  value(): number { return this.id * 4; }
+  constructor(self: K2) { super(2); self.tag = "k2"; }
+  value(self: K2): number { return self.id * 4; }
 }
 class K3 extends Base {
-  constructor() { super(3); this.tag = "k3"; }
-  value(): number { return this.id * 5; }
+  constructor(self: K3) { super(3); self.tag = "k3"; }
+  value(self: K3): number { return self.id * 5; }
 }
 class K4 extends Base {
-  constructor() { super(4); this.tag = "k4"; }
-  value(): number { return this.id * 6; }
+  constructor(self: K4) { super(4); self.tag = "k4"; }
+  value(self: K4): number { return self.id * 6; }
 }
 class K5 extends Base {
-  constructor() { super(5); this.tag = "k5"; }
-  value(): number { return this.id * 7; }
+  constructor(self: K5) { super(5); self.tag = "k5"; }
+  value(self: K5): number { return self.id * 7; }
 }
 class K6 extends Base {
-  constructor() { super(6); this.tag = "k6"; }
-  value(): number { return this.id * 8; }
+  constructor(self: K6) { super(6); self.tag = "k6"; }
+  value(self: K6): number { return self.id * 8; }
 }
 class K7 extends Base {
-  constructor() { super(7); this.tag = "k7"; }
-  value(): number { return this.id * 9; }
+  constructor(self: K7) { super(7); self.tag = "k7"; }
+  value(self: K7): number { return self.id * 9; }
 }
 class K8 extends Base {
-  constructor() { super(8); this.tag = "k8"; }
-  value(): number { return this.id * 10; }
+  constructor(self: K8) { super(8); self.tag = "k8"; }
+  value(self: K8): number { return self.id * 10; }
 }
 class K9 extends Base {
-  constructor() { super(9); this.tag = "k9"; }
-  value(): number { return this.id * 11; }
+  constructor(self: K9) { super(9); self.tag = "k9"; }
+  value(self: K9): number { return self.id * 11; }
 }
 class K10 extends Base {
-  constructor() { super(10); this.tag = "k10"; }
-  value(): number { return this.id * 12; }
+  constructor(self: K10) { super(10); self.tag = "k10"; }
+  value(self: K10): number { return self.id * 12; }
 }
 class K11 extends Base {
-  constructor() { super(11); this.tag = "k11"; }
-  value(): number { return this.id * 13; }
+  constructor(self: K11) { super(11); self.tag = "k11"; }
+  value(self: K11): number { return self.id * 13; }
 }
 class K12 extends Base {
-  constructor() { super(12); this.tag = "k12"; }
-  value(): number { return this.id * 14; }
+  constructor(self: K12) { super(12); self.tag = "k12"; }
+  value(self: K12): number { return self.id * 14; }
 }
 class K13 extends Base {
-  constructor() { super(13); this.tag = "k13"; }
-  value(): number { return this.id * 15; }
+  constructor(self: K13) { super(13); self.tag = "k13"; }
+  value(self: K13): number { return self.id * 15; }
 }
 class K14 extends Base {
-  constructor() { super(14); this.tag = "k14"; }
-  value(): number { return this.id * 16; }
+  constructor(self: K14) { super(14); self.tag = "k14"; }
+  value(self: K14): number { return self.id * 16; }
 }
 class K15 extends Base {
-  constructor() { super(15); this.tag = "k15"; }
-  value(): number { return this.id * 17; }
+  constructor(self: K15) { super(15); self.tag = "k15"; }
+  value(self: K15): number { return self.id * 17; }
 }
 class K16 extends Base {
-  constructor() { super(16); this.tag = "k16"; }
-  value(): number { return this.id * 18; }
+  constructor(self: K16) { super(16); self.tag = "k16"; }
+  value(self: K16): number { return self.id * 18; }
 }
 class K17 extends Base {
-  constructor() { super(17); this.tag = "k17"; }
-  value(): number { return this.id * 19; }
+  constructor(self: K17) { super(17); self.tag = "k17"; }
+  value(self: K17): number { return self.id * 19; }
 }
 class K18 extends Base {
-  constructor() { super(18); this.tag = "k18"; }
-  value(): number { return this.id * 20; }
+  constructor(self: K18) { super(18); self.tag = "k18"; }
+  value(self: K18): number { return self.id * 20; }
 }
 class K19 extends Base {
-  constructor() { super(19); this.tag = "k19"; }
-  value(): number { return this.id * 21; }
+  constructor(self: K19) { super(19); self.tag = "k19"; }
+  value(self: K19): number { return self.id * 21; }
 }
 class K20 extends Base {
-  constructor() { super(20); this.tag = "k20"; }
-  value(): number { return this.id * 22; }
+  constructor(self: K20) { super(20); self.tag = "k20"; }
+  value(self: K20): number { return self.id * 22; }
 }
 class K21 extends Base {
-  constructor() { super(21); this.tag = "k21"; }
-  value(): number { return this.id * 23; }
+  constructor(self: K21) { super(21); self.tag = "k21"; }
+  value(self: K21): number { return self.id * 23; }
 }
 class K22 extends Base {
-  constructor() { super(22); this.tag = "k22"; }
-  value(): number { return this.id * 24; }
+  constructor(self: K22) { super(22); self.tag = "k22"; }
+  value(self: K22): number { return self.id * 24; }
 }
 class K23 extends Base {
-  constructor() { super(23); this.tag = "k23"; }
-  value(): number { return this.id * 25; }
+  constructor(self: K23) { super(23); self.tag = "k23"; }
+  value(self: K23): number { return self.id * 25; }
 }
 class K24 extends Base {
-  constructor() { super(24); this.tag = "k24"; }
-  value(): number { return this.id * 26; }
+  constructor(self: K24) { super(24); self.tag = "k24"; }
+  value(self: K24): number { return self.id * 26; }
 }
 class K25 extends Base {
-  constructor() { super(25); this.tag = "k25"; }
-  value(): number { return this.id * 27; }
+  constructor(self: K25) { super(25); self.tag = "k25"; }
+  value(self: K25): number { return self.id * 27; }
 }
 class K26 extends Base {
-  constructor() { super(26); this.tag = "k26"; }
-  value(): number { return this.id * 28; }
+  constructor(self: K26) { super(26); self.tag = "k26"; }
+  value(self: K26): number { return self.id * 28; }
 }
 class K27 extends Base {
-  constructor() { super(27); this.tag = "k27"; }
-  value(): number { return this.id * 29; }
+  constructor(self: K27) { super(27); self.tag = "k27"; }
+  value(self: K27): number { return self.id * 29; }
 }
 class K28 extends Base {
-  constructor() { super(28); this.tag = "k28"; }
-  value(): number { return this.id * 30; }
+  constructor(self: K28) { super(28); self.tag = "k28"; }
+  value(self: K28): number { return self.id * 30; }
 }
 class K29 extends Base {
-  constructor() { super(29); this.tag = "k29"; }
-  value(): number { return this.id * 31; }
+  constructor(self: K29) { super(29); self.tag = "k29"; }
+  value(self: K29): number { return self.id * 31; }
 }
 class K30 extends Base {
-  constructor() { super(30); this.tag = "k30"; }
-  value(): number { return this.id * 32; }
+  constructor(self: K30) { super(30); self.tag = "k30"; }
+  value(self: K30): number { return self.id * 32; }
 }
 class K31 extends Base {
-  constructor() { super(31); this.tag = "k31"; }
-  value(): number { return this.id * 33; }
+  constructor(self: K31) { super(31); self.tag = "k31"; }
+  value(self: K31): number { return self.id * 33; }
 }
 class K32 extends Base {
-  constructor() { super(32); this.tag = "k32"; }
-  value(): number { return this.id * 34; }
+  constructor(self: K32) { super(32); self.tag = "k32"; }
+  value(self: K32): number { return self.id * 34; }
 }
 class K33 extends Base {
-  constructor() { super(33); this.tag = "k33"; }
-  value(): number { return this.id * 35; }
+  constructor(self: K33) { super(33); self.tag = "k33"; }
+  value(self: K33): number { return self.id * 35; }
 }
 class K34 extends Base {
-  constructor() { super(34); this.tag = "k34"; }
-  value(): number { return this.id * 36; }
+  constructor(self: K34) { super(34); self.tag = "k34"; }
+  value(self: K34): number { return self.id * 36; }
 }
 class K35 extends Base {
-  constructor() { super(35); this.tag = "k35"; }
-  value(): number { return this.id * 37; }
+  constructor(self: K35) { super(35); self.tag = "k35"; }
+  value(self: K35): number { return self.id * 37; }
 }
 class K36 extends Base {
-  constructor() { super(36); this.tag = "k36"; }
-  value(): number { return this.id * 38; }
+  constructor(self: K36) { super(36); self.tag = "k36"; }
+  value(self: K36): number { return self.id * 38; }
 }
 class K37 extends Base {
-  constructor() { super(37); this.tag = "k37"; }
-  value(): number { return this.id * 39; }
+  constructor(self: K37) { super(37); self.tag = "k37"; }
+  value(self: K37): number { return self.id * 39; }
 }
 class K38 extends Base {
-  constructor() { super(38); this.tag = "k38"; }
-  value(): number { return this.id * 40; }
+  constructor(self: K38) { super(38); self.tag = "k38"; }
+  value(self: K38): number { return self.id * 40; }
 }
 class K39 extends Base {
-  constructor() { super(39); this.tag = "k39"; }
-  value(): number { return this.id * 41; }
+  constructor(self: K39) { super(39); self.tag = "k39"; }
+  value(self: K39): number { return self.id * 41; }
 }
 fn f0(n: number): number {
   if (n <= 0) { return 0; }

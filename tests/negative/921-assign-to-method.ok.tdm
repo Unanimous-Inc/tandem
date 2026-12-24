@@ -1,4 +1,4 @@
 //! stdout: ^1$
-class C { m(): number { return 1; } }
+class C { m(self: C): number { return 1; } }
 const c = new C();
 println(c.m());

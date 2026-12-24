@@ -42,24 +42,24 @@ fn clamp<T extends number>(value: T, lo: T, hi: T): T {
 class ManualCell {
   private buf: any;
 
-  constructor(size: number) {
-    this.buf = memory.alloc(size);
+  constructor(self: ManualCell, size: number) {
+    self.buf = memory.alloc(size);
   }
 
-  get size(): number {
-    return memory.size(this.buf);
+  get size(self: ManualCell): number {
+    return memory.size(self.buf);
   }
 
-  put(offset: number, byte: number): void {
-    memory.write(this.buf, offset, byte);
+  put(self: ManualCell, offset: number, byte: number): void {
+    memory.write(self.buf, offset, byte);
   }
 
-  get(offset: number): number {
-    return memory.read(this.buf, offset);
+  get(self: ManualCell, offset: number): number {
+    return memory.read(self.buf, offset);
   }
 
-  release(): void {
-    memory.free(this.buf);
+  release(self: ManualCell): void {
+    memory.free(self.buf);
   }
 }
 
@@ -100,12 +100,12 @@ fn preflight(): void {
 class ScreenSurface implements Surface {
   private buf: Buffer;
 
-  constructor(buf: Buffer) {
-    this.buf = buf;
+  constructor(self: ScreenSurface, buf: Buffer) {
+    self.buf = buf;
   }
 
-  put(x: number, y: number, glyph: string, fg: number, bg: number): void {
-    this.buf.put(x, y, glyph, fg, bg);
+  put(self: ScreenSurface, x: number, y: number, glyph: string, fg: number, bg: number): void {
+    self.buf.put(x, y, glyph, fg, bg);
   }
 }
 
@@ -181,47 +181,47 @@ class Director {
   ms: number = 0;
   fps: number = 60;
 
-  constructor(renderer: Renderer, hud: Hud, palette: Palette) {
-    this.renderer = renderer;
-    this.hud = hud;
-    this.palette = palette;
+  constructor(self: Director, renderer: Renderer, hud: Hud, palette: Palette) {
+    self.renderer = renderer;
+    self.hud = hud;
+    self.palette = palette;
   }
 
   // One frame, with its own clock: the number in the corner is measured here
   // rather than guessed from the frame budget.
-  paint(surface: Surface, cols: number, rows: number, bytes: number): void {
+  paint(self: Director, surface: Surface, cols: number, rows: number, bytes: number): void {
     const started = nowMs();
-    this.renderer.draw(surface, this.frame);
+    self.renderer.draw(surface, self.frame);
     const state: HudState = {
-      speed: speedAt(this.frame),
-      gear: gearAt(this.frame),
-      fps: this.fps,
-      ms: this.ms,
+      speed: speedAt(self.frame),
+      gear: gearAt(self.frame),
+      fps: self.fps,
+      ms: self.ms,
       bytes: bytes,
-      paused: this.paused };
-    this.hud.draw(surface, state, cols, rows);
+      paused: self.paused };
+    self.hud.draw(surface, state, cols, rows);
     const spent = nowMs() - started;
     // A rolling average, not the last frame: one scheduler hiccup should not
     // convince anyone the renderer got slower.
-    this.ms = this.ms === 0 ? spent : this.ms * 0.85 + spent * 0.15;
-    this.fps = this.ms > 0 ? 1000 / this.ms : 60;
-    if (!this.paused) {
-      this.frame++;
+    self.ms = self.ms === 0 ? spent : self.ms * 0.85 + spent * 0.15;
+    self.fps = self.ms > 0 ? 1000 / self.ms : 60;
+    if (!self.paused) {
+      self.frame++;
     }
   }
 
-  cyclePalette(): void {
+  cyclePalette(self: Director): void {
     let next = 0;
     for (let i = 0; i < LIVERIES.length; i++) {
-      if (LIVERIES[i].name === this.palette.label) {
+      if (LIVERIES[i].name === self.palette.label) {
         next = (i + 1) % LIVERIES.length;
       }
     }
     const livery: Livery = LIVERIES[next];
     const palette = new Palette(livery);
-    this.palette = palette;
-    this.renderer.setPalette(palette);
-    this.hud.setPalette(palette);
+    self.palette = palette;
+    self.renderer.setPalette(palette);
+    self.hud.setPalette(palette);
   }
 }
 

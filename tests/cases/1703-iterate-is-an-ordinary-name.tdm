@@ -15,9 +15,9 @@ assert(box.iterate === "kept");
 
 class Ledger {
   rows: number = 0;
-  iterate(): number {
-    this.rows = this.rows + 1;
-    return this.rows;
+  iterate(self: Ledger): number {
+    self.rows = self.rows + 1;
+    return self.rows;
   }
 }
 

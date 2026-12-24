@@ -4,7 +4,7 @@
 // silently zero iterations.
 
 class Wrong {
-  iterate(): any {
+  iterate(self: Wrong): any {
     return 5;
   }
 }

@@ -7,12 +7,12 @@
 
 class Base {
   upto: number;
-  constructor(n: number) {
-    this.upto = n;
+  constructor(self: Base, n: number) {
+    self.upto = n;
   }
-  iterate(): any {
+  iterate(self: Base): any {
     const out: number[] = [];
-    for (let i = this.upto; i > 0; i--) out.push(i);
+    for (let i = self.upto; i > 0; i--) out.push(i);
     return out;
   }
 }

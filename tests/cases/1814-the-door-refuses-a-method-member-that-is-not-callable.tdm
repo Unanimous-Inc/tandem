@@ -13,7 +13,7 @@ interface HasRun {
 }
 
 class Reader {
-  go(p: HasRun): string {
+  go(self: Reader, p: HasRun): string {
     return p.run();
   }
 }

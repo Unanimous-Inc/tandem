@@ -21,10 +21,10 @@ assert(biggest(3, 7) === 7);
 // ---- generic classes -----------------------------------------------------
 class Box<T> {
   value: T;
-  constructor(v: T) { this.value = v; }
-  get(): T { return this.value; }
-  set(v: T): void { this.value = v; }
-  map<U>(f: (v: T) => U): Box<U> { return new Box<U>(f(this.value)); }
+  constructor(self: Box<T>, v: T) { self.value = v; }
+  get(self: Box<T>): T { return self.value; }
+  set(self: Box<T>, v: T): void { self.value = v; }
+  map<U>(self: Box<T>, f: (v: T) => U): Box<U> { return new Box<U>(f(self.value)); }
 }
 
 const b: Box<number> = new Box<number>(5);

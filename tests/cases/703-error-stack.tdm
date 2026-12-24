@@ -14,7 +14,7 @@ assert(String(e.stack) === stack);
 // Where it is made, not where the class body happens to be: the line of the
 // `new`, even when a constructor chain is in between.
 class ConfigError extends Error {
-  constructor(detail: string) {
+  constructor(self: ConfigError, detail: string) {
     super("bad config: " + detail);
   }
 }

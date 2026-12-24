@@ -3,9 +3,9 @@
 // `is Error` holds, and the name defaults to the subclass's own name.
 class NotFound extends Error {
   path: string;
-  constructor(path: string) {
+  constructor(self: NotFound, path: string) {
     super("no such file: " + path);
-    this.path = path;
+    self.path = path;
   }
 }
 

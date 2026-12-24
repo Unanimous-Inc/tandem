@@ -22,30 +22,30 @@ class Canvas implements Surface {
   fgs: number[] = [];
   bgs: number[] = [];
 
-  constructor(cols: number, rows: number) {
-    this.cols = cols;
-    this.rows = rows;
+  constructor(self: Canvas, cols: number, rows: number) {
+    self.cols = cols;
+    self.rows = rows;
     for (let i = 0; i < cols * rows; i++) {
-      this.glyphs.push(" ");
-      this.fgs.push(-1);
-      this.bgs.push(-1);
+      self.glyphs.push(" ");
+      self.fgs.push(-1);
+      self.bgs.push(-1);
     }
   }
 
-  put(x: number, y: number, glyph: string, fg: number, bg: number): void {
-    if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return;
-    const i = y * this.cols + x;
-    this.glyphs[i] = glyph;
-    this.fgs[i] = fg;
-    this.bgs[i] = bg;
+  put(self: Canvas, x: number, y: number, glyph: string, fg: number, bg: number): void {
+    if (x < 0 || y < 0 || x >= self.cols || y >= self.rows) return;
+    const i = y * self.cols + x;
+    self.glyphs[i] = glyph;
+    self.fgs[i] = fg;
+    self.bgs[i] = bg;
   }
 
-  text(): string {
+  text(self: Canvas): string {
     let out = "";
-    for (let y = 0; y < this.rows; y++) {
+    for (let y = 0; y < self.rows; y++) {
       let line = "";
-      for (let x = 0; x < this.cols; x++) {
-        line = line + this.glyphs[y * this.cols + x];
+      for (let x = 0; x < self.cols; x++) {
+        line = line + self.glyphs[y * self.cols + x];
       }
       out = out + line + "\n";
     }
@@ -56,22 +56,22 @@ class Canvas implements Surface {
   // and not only the glyphs. Hashed a row at a time and folded, so no string
   // here is longer than one row: the single-string signature this replaces
   // reached ~270 KB at 180x60, and this case died with SIGSEGV on CI's runner.
-  digest(): string {
+  digest(self: Canvas): string {
     let acc = "";
-    for (let y = 0; y < this.rows; y++) {
+    for (let y = 0; y < self.rows; y++) {
       let row = "";
-      for (let x = 0; x < this.cols; x++) {
-        const i = y * this.cols + x;
-        row = row + this.glyphs[i] + `${this.fgs[i]}:${this.bgs[i]};`;
+      for (let x = 0; x < self.cols; x++) {
+        const i = y * self.cols + x;
+        row = row + self.glyphs[i] + `${self.fgs[i]}:${self.bgs[i]};`;
       }
       acc = acc + crypto.sha256(row) + ":";
     }
     return crypto.sha256(acc);
   }
 
-  distinctForegrounds(): number {
+  distinctForegrounds(self: Canvas): number {
     const seen: number[] = [];
-    for (const c of this.fgs) {
+    for (const c of self.fgs) {
       let known = false;
       for (const s of seen) {
         if (s === c) {
@@ -84,9 +84,9 @@ class Canvas implements Surface {
     return seen.length;
   }
 
-  litCells(): number {
+  litCells(self: Canvas): number {
     let n = 0;
-    for (const g of this.glyphs) {
+    for (const g of self.glyphs) {
       if (g !== " ") n++;
     }
     return n;
