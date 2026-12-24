@@ -39,11 +39,13 @@ docker run -d --name "$name" \
     -p "$port:5432" postgres:16 >/dev/null
 
 echo "pg live: waiting for $name on 127.0.0.1:$port"
+# TCP, not the socket: during initdb the entrypoint starts a temporary server
+# on the socket alone, and pg_isready answers it before the real one is up.
 for _ in $(seq 1 60); do
-    if docker exec "$name" pg_isready -U tandem -d tandem >/dev/null 2>&1; then break; fi
+    if docker exec "$name" pg_isready -h 127.0.0.1 -p 5432 -U tandem -d tandem >/dev/null 2>&1; then break; fi
     sleep 1
 done
-if ! docker exec "$name" pg_isready -U tandem -d tandem >/dev/null 2>&1; then
+if ! docker exec "$name" pg_isready -h 127.0.0.1 -p 5432 -U tandem -d tandem >/dev/null 2>&1; then
     echo "pg live: the server never came up" >&2
     docker logs "$name" >&2 || true
     exit 1

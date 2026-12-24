@@ -155,6 +155,7 @@ class Wire {
   }
 
   byte(): number { return this.take(1)[0]; }
+  remaining(): number { return this.buf.length - this.pos; }
 }
 
 interface Message {
@@ -165,6 +166,8 @@ interface Message {
 class Reader {
   w: Wire;
   constructor(fd: number) { this.w = new Wire(fd); }
+
+  waiting(): number { return this.w.remaining(); }
 
   next(): Message {
     const kind = String.fromCharCode(this.w.byte());
@@ -702,7 +705,10 @@ export class PgStatement implements sql.Statement {
   }
   boundParams(): sql.SqlValue[] { return this.params; }
   oidsOf(): number[] { return this.oids; }
-  formatsOf(): number[] { return this.formats; }
+  formatsOf(): number[] {
+    if (!this.conn.binaryResults()) return [];
+    return this.formats;
+  }
   portalName(): string { return this.portal; }
   setPortal(name: string): void { this.portal = name; this.started = true; }
   isStarted(): boolean { return this.started; }
@@ -802,6 +808,7 @@ export class PgConnection implements sql.Connection {
   private noteQueue: Notification[] = [];
   private lastAffected: number = 0;
   private binaryWanted: boolean = true;
+  binaryResults(): boolean { return this.binaryWanted; }
   private chunkRows: number = 1000;
   private cacheRef: any = null;
   private cacheLimit: number = 32;
@@ -1169,12 +1176,8 @@ export class PgConnection implements sql.Connection {
         }
       }
       const formats = stmt.formatsOf();
-      if (this.binaryWanted && formats.length > 0) {
-        wire.putU16(bind, formats.length);
-        for (let i = 0; i < formats.length; i++) wire.putU16(bind, formats[i]);
-      } else {
-        wire.putU16(bind, 0);
-      }
+      wire.putU16(bind, formats.length);
+      for (let i = 0; i < formats.length; i++) wire.putU16(bind, formats[i]);
       const f1 = frame("B", bind);
       for (let i = 0; i < f1.length; i++) out.push(f1[i]);
     }
@@ -1183,10 +1186,63 @@ export class PgConnection implements sql.Connection {
     wire.putU32(exec, this.chunkRows);
     const f2 = frame("E", exec);
     for (let i = 0; i < f2.length; i++) out.push(f2[i]);
-    const sy = frame("S", []);
-    for (let i = 0; i < sy.length; i++) out.push(sy[i]);
+    const fl = frame("H", []);
+    for (let i = 0; i < fl.length; i++) out.push(fl[i]);
     send(this.fd, out);
-    this.readUntilReady(stmt, null);
+    this.readChunk(stmt);
+  }
+
+  // Reads one Execute's worth of rows. Sync is held back while the portal is
+  // suspended: Sync would end the implicit transaction, and closing the
+  // transaction closes the portal the next Execute names.
+  private readChunk(stmt: PgStatement): void {
+    let failed: sql.SqlError | null = null;
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "D") {
+        stmt.addRow(readDataRow(m.body, stmt.oidsOf(), stmt.formatsOf()));
+        continue;
+      }
+      if (m.kind === "C") {
+        const c = new Cur(m.body);
+        this.lastAffected = tagRows(c.str());
+        stmt.markDone();
+        send(this.fd, frame("S", []));
+        this.drainReady(null);
+        return;
+      }
+      if (m.kind === "s") return; // PortalSuspended: the portal is still open
+      if (m.kind === "E") {
+        if (failed === null) failed = errorOf(m.body, this.queryText);
+        send(this.fd, frame("S", []));
+        this.drainReady(failed);
+        return;
+      }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { this.readNotification(m.body); continue; }
+      continue;
+    }
+  }
+
+  // After a Sync: reads to ReadyForQuery, carrying any error collected on the
+  // way out.
+  private drainReady(failed: sql.SqlError | null): void {
+    for (;;) {
+      const m = this.r.next();
+      if (m.kind === "Z") {
+        this.txStatus = String.fromCharCode(m.body[0]);
+        if (failed !== null) throw failed;
+        return;
+      }
+      if (m.kind === "E") {
+        if (failed === null) failed = errorOf(m.body, this.queryText);
+        continue;
+      }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { this.readNotification(m.body); continue; }
+    }
   }
 
   closeStatement(name: string): void {
@@ -1376,35 +1432,24 @@ export class PgConnection implements sql.Connection {
   }
 
   // Wait up to `ms` for a notification, returning the ones that arrived. The
-  // socket's timeout bounds the wait, so a quiet channel is an empty list
-  // rather than a hang; a server that dropped is still an error.
+  // wait is a poll on the socket, because a socket timeout in this runtime is
+  // a panic rather than an error a program can catch; a quiet channel is an
+  // empty list, and a server that dropped is still an error.
   awaitNotifications(ms: number): Notification[] {
     this.refuse("awaitNotifications");
     if (this.noteQueue.length > 0) return this.notifications();
-    const before = this.options.timeout === undefined ? 30000 : this.options.timeout;
-    try {
-      net.setTimeout(this.fd, ms);
-    } catch (err) {
-      throw refused("awaitNotifications: " + (err is Error ? err.message : String(err)),
-                    CLIENT, "", "", true);
-    }
-    try {
-      const m = this.r.next();
-      if (m.kind === "A") this.readNotification(m.body);
-      else if (m.kind === "N") this.note(m.body);
-      else if (m.kind === "S") this.readParameterStatus(m.body);
-      else if (m.kind === "E") throw errorOf(m.body, this.queryText);
-    } catch (err) {
-      if (err is sql.SqlError) {
-        const e = err as sql.SqlError;
-        if (e.fatal) throw e;
+    const until = Date.now() + ms;
+    for (;;) {
+      if (this.r.waiting() === 0 && net.available(this.fd) === 0) {
+        if (Date.now() >= until) break;
+        continue;
       }
-      // a timeout is the wait ending, not a failure
-    }
-    try {
-      net.setTimeout(this.fd, before);
-    } catch (err) {
-      // the socket may be gone; the next call will say so
+      const m = this.r.next();
+      if (m.kind === "A") { this.readNotification(m.body); break; }
+      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "E") throw errorOf(m.body, this.queryText);
+      continue;
     }
     return this.notifications();
   }
