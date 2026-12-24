@@ -107,6 +107,7 @@ enum {
     HOST_CBOR = 59,
     HOST_MSGPACK = 60,
     HOST_YAML = 61,
+    HOST_PROTO = 62,
 };
 
 // ---- methods -------------------------------------------------------------
