@@ -13,6 +13,7 @@
 // Str header (not its data) is what keeps the text alive while the builder is.
 
 #include "tandem.h"
+#include <math.h>
 
 #define BUILD_INLINE 32u
 #define BUILD_INLINE_MAX (BUILD_INLINE - 1u) // the NUL takes the last byte
@@ -31,6 +32,12 @@ typedef struct Builder {
 Value tandem_Builder_class = 0;
 
 static inline Builder *as_builder(Value v) { return (Builder *)to_ptr(v); }
+
+// The emitted counted-append path passes the Builder instance; the methods
+// unwrap the instance themselves.
+static inline Builder *inst_builder(Value inst) {
+    return as_builder(as_inst(inst)->fields[0]);
+}
 
 static size_t b_len(Builder *b) { return b->buf ? b->buf->len : b->len; }
 static uint32_t b_cplen(Builder *b) { return b->buf ? b->buf->cplen : b->cplen; }
@@ -261,36 +268,44 @@ Value tandem_builder_take(Value bv) {
 // ---- counted literal appends -----------------------------------------------
 //
 // The emitter reserves room for a whole counted loop of `b.append("lit")`
-// before it starts, gets the write cursor, stores the literal bytes itself and
-// ends the run. No allocation and no exception can happen between begin and
+// before it starts, asks for the write cursor, stores the literal bytes
+// itself and ends the run. Nothing allocates or can raise between begin and
 // end, so the raw cursor stays inside the reserved block.
-size_t tandem_builder_begin_lit(Value bv, double count, double lit_bytes,
-                                int ascii) {
-    Builder *b = as_builder(bv);
-    if (!(count > 0) || count > 16777216.0 || !(lit_bytes >= 0)) return 0;
+size_t tandem_builder_lit_begin(Value bv, Value from_v, Value to_v,
+                                int inclusive, int lit_bytes, int ascii) {
+    Builder *b = inst_builder(bv);
+    double from = to_double(from_v), to = to_double(to_v);
+    double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
+    if (!(count > 0)) return 0;
+    if (count > 16777216.0 || lit_bytes < 0) return 0;
     size_t total = (size_t)count * (size_t)lit_bytes;
     size_t len = b_len(b);
     size_t need = len + total;
-    if (need < len) return 0; // overflow
-    if (!b->buf || need > b_cap(b)) builder_grow(b, need > BUILD_INLINE_MAX ? need : BUILD_INLINE + 1);
-    if (b->buf && b->shared) builder_grow(b, need > b_len(b) ? need : b_len(b) + 1);
+    if (need < len) return 0;
+    // The loop writes through a raw cursor into the backing Str, so the
+    // builder has to be backed by one: an inline-only builder is grown even
+    // for a tiny run.
+    size_t want = need > BUILD_INLINE_MAX ? need : (size_t)BUILD_INLINE + 1;
+    if (!b->buf || b->shared || need > b_cap(b)) builder_grow(b, want);
     if (!b->buf || need > b_cap(b)) return 0;
-    if (ascii) {
-        // ASCII bytes add one code point each; a non-ASCII builder stays so.
-    } else {
+    if (!ascii) {
         b_set_ascii(b, false);
         b_set_cplen(b, STR_CPLEN_UNKNOWN);
     }
-    return len;
+    return total;
 }
 
-void tandem_builder_end_lit(Value bv, double total, int ascii) {
-    Builder *b = as_builder(bv);
-    size_t add = (size_t)total;
-    size_t len = b_len(b) + add;
+size_t tandem_builder_lit_cursor(Value bv) {
+    Builder *b = inst_builder(bv);
+    return (size_t)(uintptr_t)(b_data(b) + b_len(b));
+}
+
+void tandem_builder_lit_end(Value bv, size_t total, int ascii) {
+    Builder *b = inst_builder(bv);
+    size_t len = b_len(b) + total;
     if (ascii) {
         uint32_t cp = b_cplen(b);
-        if (cp != STR_CPLEN_UNKNOWN) b_set_cplen(b, cp + (uint32_t)add);
+        if (cp != STR_CPLEN_UNKNOWN) b_set_cplen(b, cp + (uint32_t)total);
     }
     b_set_len(b, (uint32_t)len);
     b_data(b)[len] = 0;

@@ -248,6 +248,12 @@ typedef struct {
     // cannot call or panic, so its span store and its pending-exception test
     // are dead weight on every iteration.
     bool quiet_body;
+    // The builder a counted append loop reserved text for: each iteration
+    // stores its literal at the cursor and advances it (see try_builder_loop).
+    Sym *builder_sym;
+    char *builder_slot;
+    int builder_lit_len;
+    uint64_t builder_lit_bits;
 } FnEmitter;
 
 typedef struct {
@@ -2383,6 +2389,120 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     return true;
 }
 
+
+// A counted loop whose body is one `b.append("literal")` on a Builder: the
+// room for every iteration is reserved before the loop (tandem_builder_lit_begin),
+// and each iteration stores the literal's bytes at the cursor and advances it.
+// The body cannot call or panic, so its span store and exception test are
+// dropped like the reserved push loop's. Anything else -- a non-literal
+// argument, a literal wider than a machine word, a non-ASCII literal, a
+// receiver that is not a plain name -- takes the ordinary call.
+static bool try_builder_loop(IRGen *g, FnEmitter *f, Node *st) {
+    Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
+    Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;
+    if (!init || !cond || !upd || !body) return false;
+    if (init->kind != N_DECL || !init->as.decl.sym || !init->as.decl.init)
+        return false;
+    if (init->as.decl.init->kind != N_NUM) return false;
+    Sym *sym = init->as.decl.sym;
+    if (sym->captured) return false;
+    if (cond->kind != N_BINARY) return false;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LT && op != OP_LE) return false;
+    if (!is_loop_var_name(cond->as.binary.left, sym)) return false;
+    if (!no_side_effects(cond->as.binary.right)) return false;
+    if (upd->kind != N_POSTFIX || upd->as.postfix.op != OP_INC) return false;
+    if (!is_loop_var_name(upd->as.postfix.arg, sym)) return false;
+    Node *only = body;
+    if (only->kind == N_BLOCK) {
+        if (only->as.block.items.len != 1) return false;
+        only = only->as.block.items.data[0];
+    }
+    if (only->kind != N_EXPR_STMT) return false;
+    Node *call = only->as.exprStmt.expr;
+    if (!call || call->kind != N_CALL || call->as.call.optional) return false;
+    if (call->as.call.methodId != 0) return false;
+    Node *callee = call->as.call.callee;
+    if (!callee || callee->kind != N_MEMBER || !callee->as.member.prop) return false;
+    if (strcmp(callee->as.member.prop, "append") != 0) return false;
+    if (call->as.call.args.len != 1) return false;
+    Node *recv = callee->as.member.object;
+    if (!recv || recv->kind != N_NAME || !recv->as.name.sym) return false;
+    if (!recv->t || recv->t->k != TY_CLASS || !recv->t->cls ||
+        !recv->t->cls->isNative || strcmp(recv->t->cls->name, "Builder") != 0)
+        return false;
+    Node *arg = call->as.call.args.data[0];
+    if (!arg || arg->kind != N_STR || !arg->as.str.value) return false;
+    size_t k = arg->as.str.len;
+    if (k != 1 && k != 2 && k != 4 && k != 8) return false;
+    int ascii = 1;
+    uint64_t bits = 0;
+    for (size_t j = 0; j < k; j++) {
+        unsigned char ch = (unsigned char)arg->as.str.value[j];
+        if (ch >= 0x80) ascii = 0;
+        bits |= (uint64_t)ch << (8 * j);
+    }
+
+    declare_storage(g, f, sym);
+    Val from = emit_expr(g, f, init->as.decl.init);
+    emit_stmt(g, f, init);
+    Val bval = emit_expr(g, f, recv);
+    Val bound = emit_expr(g, f, cond->as.binary.right);
+    int inclusive = op == OP_LE ? 1 : 0;
+    declare(g, "tandem_builder_lit_begin",
+            "i64 (i64, i64, i64, i32, i32, i32)");
+    char *res = tmp(f);
+    emit(f,
+         "%s = call i64 @tandem_builder_lit_begin(i64 %s, i64 %s, i64 %s, "
+         "i32 %d, i32 %d, i32 %d)",
+         res, box(f, bval), box(f, from), box(f, bound), inclusive, (int)k,
+         ascii);
+    char *fell = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, 0", fell, res);
+    char *slow = label(f, "bbldslow");
+    char *fast = label(f, "bbldfast");
+    char *done = label(f, "bblddone");
+    cond_br(f, fell, slow, fast);
+
+    label_line(f, fast);
+    declare(g, "tandem_builder_lit_cursor", "i64 (i64)");
+    char *cur = tmp(f);
+    emit(f, "%s = call i64 @tandem_builder_lit_cursor(i64 %s)", cur,
+         box(f, bval));
+    char *slot = alloca_(f, "i64", str_fmt("bldcur%d", f->scratchCount++));
+    emit(f, "store i64 %s, ptr %s, align 8", cur, slot);
+    Sym *bsym_before = f->builder_sym;
+    char *slot_before = f->builder_slot;
+    int blen_before = f->builder_lit_len;
+    uint64_t bbits_before = f->builder_lit_bits;
+    bool quiet_before = f->quiet_body;
+    f->builder_sym = recv->as.name.sym;
+    f->builder_slot = slot;
+    f->builder_lit_len = (int)k;
+    f->builder_lit_bits = bits;
+    f->quiet_body = true;
+    char *exit_fast = label(f, "forexit");
+    emit_for_body(g, f, st, sym, exit_fast);
+    label_line(f, exit_fast);
+    f->builder_sym = bsym_before;
+    f->builder_slot = slot_before;
+    f->builder_lit_len = blen_before;
+    f->builder_lit_bits = bbits_before;
+    f->quiet_body = quiet_before;
+    declare(g, "tandem_builder_lit_end", "void (i64, i64, i32)");
+    emit(f, "call void @tandem_builder_lit_end(i64 %s, i64 %s, i32 %d)",
+         box(f, bval), res, ascii);
+    br(f, done);
+
+    label_line(f, slow);
+    char *exit_slow = label(f, "forexit");
+    emit_for_body(g, f, st, sym, exit_slow);
+    label_line(f, exit_slow);
+    br(f, done);
+    label_line(f, done);
+    return true;
+}
+
 static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
     if (f->terminated) return;
     switch (st->kind) {
@@ -2479,6 +2599,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
         }
         case N_FOR: {
             if (try_push_loop(g, f, st)) return;
+            if (try_builder_loop(g, f, st)) return;
             char *exit = label(f, "forexit");
             Sym *loop_sym = NULL;
             if (st->as.forLoop.init) {
@@ -4130,6 +4251,37 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
 
 static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     NodeVec *args = &e->as.call.args;
+    // The body of a reserved builder loop: the literal's bytes go straight at
+    // the cursor and the cursor advances. See try_builder_loop.
+    if (f->builder_slot && e->as.call.callee &&
+        e->as.call.callee->kind == N_MEMBER && e->as.call.callee->as.member.prop &&
+        strcmp(e->as.call.callee->as.member.prop, "append") == 0 &&
+        e->as.call.callee->as.member.object &&
+        e->as.call.callee->as.member.object->kind == N_NAME &&
+        e->as.call.callee->as.member.object->as.name.sym == f->builder_sym) {
+        char *cur = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", cur, f->builder_slot);
+        char *dst = tmp(f);
+        emit(f, "%s = inttoptr i64 %s to ptr", dst, cur);
+        int n = f->builder_lit_len;
+        if (n == 1)
+            emit(f, "store i8 %d, ptr %s, align 1",
+                 (int)(f->builder_lit_bits & 0xffu), dst);
+        else if (n == 2)
+            emit(f, "store i16 %d, ptr %s, align 1",
+                 (int)(f->builder_lit_bits & 0xffffu), dst);
+        else if (n == 4)
+            emit(f, "store i32 %u, ptr %s, align 1",
+                 (unsigned)(f->builder_lit_bits & 0xffffffffu), dst);
+        else
+            emit(f, "store i64 %llu, ptr %s, align 1",
+                 (unsigned long long)f->builder_lit_bits, dst);
+        char *next = tmp(f);
+        emit(f, "%s = add i64 %s, %d", next, cur, n);
+        emit(f, "store i64 %s, ptr %s, align 8", next, f->builder_slot);
+        Val out = {u64s(V_UNDEF), REP_I64};
+        return out;
+    }
     bool has_spread = false;
     for (int i = 0; i < args->len; i++) {
         if (args->data[i]->kind == N_SPREAD) has_spread = true;
