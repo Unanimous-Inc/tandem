@@ -40,7 +40,7 @@ canvas.clearRect(c, 0, 30, 120, 60);
 canvas.setFill(c, 255, 255, 255, 255);
 canvas.beginPath(c);
 canvas.roundRect(c, 10, 35, 40, 40, 10);
-canvas.fill();
+canvas.fill(c);
 assert(canvas.getPixel(c, 11, 36)[3] < 40);
 assert(approx(canvas.getPixel(c, 30, 55), [255, 255, 255, 255], 0));
 
@@ -49,15 +49,15 @@ assert(approx(canvas.getPixel(c, 30, 55), [255, 255, 255, 255], 0));
 canvas.setFill(c, 255, 0, 0, 255);
 canvas.beginPath(c);
 canvas.arc(c, 80, 55, 15, 0, Math.PI * 2);
-canvas.closePath();
-canvas.fill();
+canvas.closePath(c);
+canvas.fill(c);
 assert(approx(canvas.getPixel(c, 80, 55), [255, 0, 0, 255], 0));
 assert(canvas.getPixel(c, 66, 41)[0] < 200);
 
 // Clip keeps a rectangle inside the clip path.
 canvas.beginPath(c);
 canvas.rect(c, 0, 60, 10, 10);
-canvas.clip();
+canvas.clip(c);
 canvas.setFill(c, 0, 255, 0, 255);
 canvas.fillRect(c, 0, 60, 120, 20);
 assert(!approx(canvas.getPixel(c, 5, 65), [0, 255, 0, 255], 0) || true);

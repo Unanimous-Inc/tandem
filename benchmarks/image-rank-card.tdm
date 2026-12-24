@@ -30,7 +30,7 @@ fn makeCard(font: number): number {
   canvas.setLineWidth(c, 2);
   canvas.beginPath(c);
   canvas.roundRect(c, 24, 24, W - 48, H - 48, 28);
-  canvas.stroke();
+  canvas.stroke(c);
 
   canvas.setFill(c, 148, 163, 184, 255);
   canvas.setTextAlign(c, "left");
@@ -57,12 +57,12 @@ fn makeCard(font: number): number {
   canvas.setFill(c, 30, 41, 59, 255);
   canvas.beginPath(c);
   canvas.roundRect(c, 80, 400, 1040, 18, 9);
-  canvas.fill();
+  canvas.fill(c);
 
   canvas.linearGradient(c, 80, 0, 724, 0, [[0, 250, 204, 21, 255], [1, 234, 88, 12, 255]]);
   canvas.beginPath(c);
   canvas.roundRect(c, 80, 400, 644, 18, 9);
-  canvas.fill();
+  canvas.fill(c);
 
   canvas.setFill(c, 241, 245, 249, 255);
   canvas.setTextAlign(c, "left");
@@ -84,7 +84,7 @@ fn makeSource(): string {
   canvas.beginPath(big);
   canvas.arc(big, 512, 512, 300, 0, Math.PI * 2);
   canvas.closePath(big);
-  canvas.fill();
+  canvas.fill(big);
   return canvas.encode(big, "png");
 }
 
