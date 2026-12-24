@@ -1,0 +1,52 @@
+//! exit: 0
+// A static file carries a strong ETag from its size and mtime; If-None-Match
+// with that tag is a 304 with no body, and a tag that does not match is a 200.
+import * as web from "../../std/net/http.tdm";
+import * as assets from "../../std/web/assets.tdm";
+
+const root = "/tmp/tandem-case-2230";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+fs.writeFile(root + "/style.css", "body { color: red; }");
+
+const statics = new assets.Assets({ root: root });
+const server = web.create((req) => statics.handle(req), { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const first = http.get(base + "/style.css");
+assert(first.status === 200);
+assert(first.headers["content-type"] === "text/css; charset=utf-8");
+assert(first.body === "body { color: red; }");
+const etag = first.headers["etag"];
+assert(etag !== undefined && etag.length > 2);
+assert(etag.startsWith("\"") && etag.endsWith("\""));
+
+const cached = http.get(base + "/style.css", { "if-none-match": etag });
+assert(cached.status === 304);
+assert(cached.body === "" || cached.body === undefined);
+assert(cached.headers["etag"] === etag);
+
+const stale = http.get(base + "/style.css", { "if-none-match": "\"not-the-tag\"" });
+assert(stale.status === 200);
+assert(stale.body === "body { color: red; }");
+
+// The wildcard matches any representation.
+const wild = http.get(base + "/style.css", { "if-none-match": "*" });
+assert(wild.status === 304);
+
+// A changed file is a changed tag.
+await delay(5);
+fs.writeFile(root + "/style.css", "body { color: blue; }");
+const changed = http.get(base + "/style.css", { "if-none-match": etag });
+assert(changed.status === 200);
+assert(changed.headers["etag"] !== etag);
+
+// If-Modified-Since alone is honoured when there is no tag.
+const future = http.get(base + "/style.css", { "if-modified-since": "Thu, 01 Jan 2099 00:00:00 GMT" });
+assert(future.status === 304);
+
+// A missing file is a 404.
+assert(http.get(base + "/nope.css").status === 404);
+
+server.stop();

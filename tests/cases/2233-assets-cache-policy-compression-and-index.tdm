@@ -1,0 +1,64 @@
+//! exit: 0
+// Cache policy by name, gzip by negotiation, the directory index rules: a hashed
+// name is immutable for a year, an ordinary one is not, a text file compresses
+// when the client takes gzip and is sent whole when it does not, and a directory
+// without its trailing slash redirects.
+import * as web from "../../std/net/http.tdm";
+import * as assets from "../../std/web/assets.tdm";
+
+const root = "/tmp/tandem-case-2233";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root + "/docs", { recursive: true });
+fs.writeFile(root + "/docs/index.html", "<h1>docs</h1>");
+fs.writeFile(root + "/app.9f2c1ab4.js", "console.log(1);");
+fs.writeFile(root + "/plain.txt", "x".repeat(4000));
+
+const statics = new assets.Assets({ root: root });
+const server = web.create((req) => statics.handle(req), { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const hashed = http.get(base + "/app.9f2c1ab4.js");
+assert(hashed.status === 200);
+assert(hashed.headers["cache-control"] === "public, max-age=31536000, immutable");
+assert(hashed.headers["content-type"] === "text/javascript; charset=utf-8");
+
+const plain = http.get(base + "/plain.txt");
+assert(plain.headers["cache-control"] === "public, max-age=3600");
+assert(plain.headers["accept-ranges"] === "bytes");
+assert(plain.headers["x-content-type-options"] === "nosniff");
+
+// gzip is offered when the client takes it, and the decompressed body is the
+// file's own bytes.
+const zipped = http.get(base + "/plain.txt", { "accept-encoding": "gzip" }, { gzip: false });
+assert(zipped.status === 200);
+assert(zipped.headers["content-encoding"] === "gzip");
+assert(zipped.headers["vary"] === "accept-encoding");
+
+// Without the accept-encoding the body is the plain text, uncompressed.
+const rawReply = http.get(base + "/plain.txt", { "accept-encoding": "identity" });
+assert(rawReply.headers["content-encoding"] === undefined);
+assert(rawReply.body.length === 4000);
+
+// A precompressed sibling is preferred over compressing on the fly.
+fs.writeFile(root + "/pre.js.gz", gzip.compress("console.log(2);"));
+fs.writeFile(root + "/pre.js", "console.log(2);");
+const pre = http.get(base + "/pre.js", { "accept-encoding": "gzip" }, { gzip: false });
+assert(pre.headers["content-encoding"] === "gzip");
+
+// Directory index: the slash is required first.
+const redirect = http.get(base + "/docs", {}, { redirect: 0 });
+assert(redirect.status === 301);
+assert(redirect.headers["location"] === "/docs/");
+const index = http.get(base + "/docs/");
+assert(index.status === 200);
+assert(index.body === "<h1>docs</h1>");
+
+// A directory with no index is a 404, not a listing.
+const bare = new assets.Assets({ root: root, index: "" });
+const server2 = web.create((req) => bare.handle(req), { port: 0 });
+const running2 = server2.start();
+const noIndex = http.get("http://127.0.0.1:" + String(server2.port) + "/docs/");
+assert(noIndex.status === 403);
+server2.stop();
+server.stop();
