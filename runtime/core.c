@@ -2162,7 +2162,9 @@ bool tandem_array_all_strings(Value arr) {
 // A write the compiler knows is not a string. It clears the flag rather than
 // asking again, because the store it is about to make bypasses the helper.
 void tandem_array_forget_strings(Value arr) {
-    tandem_array_set_all_strings(arr, false);
+    Block *b = block_before(as_arr(arr)->data);
+    if (b->kind != BLOCK_KIND_STRINGS) return;
+    b->kind = BLOCK_KIND_BYTES;
     array_check_strings(as_arr(arr), "forget-strings");
 }
 

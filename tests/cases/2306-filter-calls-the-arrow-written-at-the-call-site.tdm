@@ -1,0 +1,48 @@
+// `xs.filter(x => ...)` where the arrow is written at the call site.
+//
+// The loop `M_ARR_FILTER` runs in the runtime calls its callback through the
+// boxed closure ABI once per element. An arrow written at the call site that
+// captures nothing and takes the element alone is emitted as a loop here and
+// each element goes straight into the function the arrow compiles to. Every
+// shape that is not specialised keeps the boxed path and answers as before.
+
+const xs = [1, 2, 3, 4, 5];
+
+// ---- the specialised shape ----
+const evens = xs.filter(x => x % 2 === 0);
+assert(evens.join(",") === "2,4", "filter gave [" + evens.join(",") + "]");
+assert(xs.filter(x => x > 10).length === 0);
+assert(xs.filter(x => true).join(",") === "1,2,3,4,5");
+
+// ---- the result is all strings only when the receiver was ----
+const words = ["a", "", "bc", "d"];
+assert(words.filter(w => w.length > 0).join("-") === "a-bc-d");
+assert(words.filter(w => w.length > 1).join(",") === "bc");
+const none: string[] = [];
+assert(none.filter(w => w.length > 0).length === 0);
+
+// ---- a callback that captures keeps the boxed path ----
+const min = 3;
+assert(xs.filter(x => x > min).join(",") === "4,5");
+
+// ---- a callback held in a variable keeps the boxed path ----
+const odd = (x: number) => x % 2 === 1;
+assert(xs.filter(odd).join(",") === "1,3,5");
+
+// ---- a callback that reads the index keeps the boxed path ----
+assert(xs.filter((x, i) => i % 2 === 0).join(",") === "1,3,5");
+
+// ---- a filter whose callback throws still propagates ----
+let threw = false;
+try {
+  xs.filter(x => {
+    if (x === 3) throw new Error("at three");
+    return true;
+  });
+} catch (e) {
+  threw = true;
+}
+assert(threw);
+
+// ---- the receiver is untouched ----
+assert(xs.join(",") === "1,2,3,4,5");
