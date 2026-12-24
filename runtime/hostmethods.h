@@ -797,15 +797,15 @@
     X(M_TUI_KEY, 1311) \
     X(M_TUI_MOUSE, 1312) \
     X(M_TUI_RESTORE, 1313) \
-    /* host: dyn 2100..2119. Loading a compiled Tandem library at run time: */ \
+    /* host: dyn 2200..2219. Loading a compiled Tandem library at run time: */ \
     /* open a library by path or by name, take a callable for one exported */ \
     /* symbol after checking its signature, and list what is loaded. The */ \
     /* surface is a real shared object, so this is the only place a running */ \
     /* program can gain code it did not link. */ \
-    X(M_DYN_OPEN, 2100) \
-    X(M_DYN_SYM, 2101) \
-    X(M_DYN_VALUE, 2102) \
-    X(M_DYN_LIBS, 2103)
+    X(M_DYN_OPEN, 2200) \
+    X(M_DYN_SYM, 2201) \
+    X(M_DYN_VALUE, 2202) \
+    X(M_DYN_LIBS, 2203)
 
 #define TANDEM_HOST_ID_DECL(name, id) name = id,
 enum {
@@ -960,7 +960,7 @@ _Static_assert(M_LOG_MIN == M_LOG_DEBUG, "m_log must start at 1040");
 _Static_assert(M_UNICODE_MIN == M_UNICODE_NORMALIZE, "m_unicode must start at 1080");
 _Static_assert(M_SQLITE_MIN == M_SQLITE_OPEN, "m_sqlite must start at 1100");
 _Static_assert(M_DYN_MIN == M_DYN_OPEN && M_DYN_MAX == M_DYN_LIBS,
-               "m_dyn must stay 2100..2103");
+               "m_dyn must stay 2200..2203");
 _Static_assert(M_CRYPTO2_MIN == M_CRYPTO2_RANDOM_UUID && M_CRYPTO2_MAX == M_CRYPTO2_SET_FIPS,
                "m_crypto2 must stay 2010..2016");
 _Static_assert(M_ZLIB2_MIN == M_ZLIB2_DEFLATE_SYNC && M_ZLIB2_MAX == M_ZLIB2_CRC32C,

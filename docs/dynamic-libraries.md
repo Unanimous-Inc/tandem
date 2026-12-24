@@ -65,9 +65,11 @@ re-exported namespace cannot be exported — export the functions themselves.
 
 `dyn.sym(lib, name, expected)` checks the signature the library declares
 against the one the caller states, character for character apart from
-whitespace, and answers `ESIG` naming both when they differ. The text is the
-same text the compiler prints in the manifest, so a signature can be copied out
-of `tandem exports` and an annotation written in source is spelled the same way.
+whitespace and the names a caller gives its parameters, and answers `ESIG`
+naming both when they differ: `(number) => void` and `(value: number) => void`
+are one signature, a record type's keys are not. The text is the same text the
+compiler prints in the manifest, so a signature can be copied out of
+`tandem exports` and an annotation written in source is spelled the same way.
 
 The expected signature is optional — `dyn.sym(lib, name)` takes whatever the
 library declares — but a program that states it is a program that will not call

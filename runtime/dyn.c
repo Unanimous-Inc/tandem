@@ -19,6 +19,7 @@
 #define _GNU_SOURCE
 #include "tandem.h"
 #include "version.h"
+#include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
@@ -39,9 +40,10 @@
 #define DYN_MANIFEST_MAX (256 * 1024)
 
 // The ABI's calling convention: every exported symbol is a function of this
-// shape. `argv` always has six slots, padded with undefined, so a wrapper can
-// load all six without knowing the arity.
-typedef Value (*TdmExport)(Value self, int argc, Value *argv);
+// shape. The six argument slots are always passed, padded with undefined, so a
+// wrapper can read all six without knowing the arity.
+typedef Value (*TdmExport)(Value self, int argc, Value a0, Value a1, Value a2, Value a3,
+                           Value a4, Value a5);
 typedef Value (*TdmLoad)(Value self, int argc, Value *argv);
 
 static char *fmt_rt(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -204,18 +206,67 @@ static bool manifest_parse(char *text, DynManifest *m) {
     return m->nentries >= 0 && m->name && m->abi > 0 && m->runtime;
 }
 
-// A signature compared the way a reader would read it: whitespace is not part
-// of the meaning of "(number, string) => boolean", and a caller that writes
-// "(number,string)=>boolean" means the same thing.
-static bool sig_equal(const char *a, const char *b) {
-    for (;;) {
-        while (*a == ' ' || *a == '\t') a++;
-        while (*b == ' ' || *b == '\t') b++;
-        if (*a != *b) return false;
-        if (!*a) return true;
-        a++;
-        b++;
+// A signature without the names a caller gave its parameters, and without the
+// spaces that carry no meaning: "(value: number) => void" and
+// "(number) => void" are one type. A record type's keys are part of the type
+// and stay, which is why only a parameter list -- the inside of a `(` that has
+// not been closed yet -- loses a leading `name:`.
+static char *sig_normalize(const char *s) {
+    size_t n = strlen(s);
+    char *out = (char *)malloc(n + 1);
+    if (!out) return NULL;
+    size_t k = 0;
+    char nest[32];
+    int depth = 0;
+    bool expect_name = false;
+    for (size_t i = 0; i < n;) {
+        char c = s[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            i++;
+            continue;
+        }
+        if (expect_name && depth > 0 && nest[depth - 1] == '(' &&
+            (isalpha((unsigned char)c) || c == '_')) {
+            size_t j = i;
+            while (j < n && (isalnum((unsigned char)s[j]) || s[j] == '_')) j++;
+            size_t after = j;
+            while (after < n && (s[after] == ' ' || s[after] == '\t')) after++;
+            if (after < n && s[after] == ':') {
+                // A parameter's name: dropped, and what follows is its type.
+                i = after + 1;
+                expect_name = false;
+                continue;
+            }
+        }
+        out[k++] = c;
+        i++;
+        if (c == '(' || c == '{' || c == '[' || c == '<') {
+            if (depth < (int)sizeof nest) nest[depth++] = c;
+            expect_name = c == '(';
+        } else if (c == ')' || c == '}' || c == ']' || c == '>') {
+            if (depth > 0) depth--;
+            expect_name = false;
+        } else if (c == ',' && depth > 0) {
+            expect_name = nest[depth - 1] == '(';
+        } else {
+            expect_name = false;
+        }
     }
+    out[k] = 0;
+    return out;
+}
+
+// A signature compared the way a reader would read it: whitespace is not part
+// of the meaning of "(number, string) => boolean", a caller that writes
+// "(number,string)=>boolean" means the same thing, and the names a caller gives
+// its parameters are its own business.
+static bool sig_equal(const char *a, const char *b) {
+    char *na = sig_normalize(a);
+    char *nb = sig_normalize(b);
+    bool same = na && nb && strcmp(na, nb) == 0;
+    free(na);
+    free(nb);
+    return same;
 }
 
 // Major.minor of a version string, for the compatibility rule: a library built
@@ -373,6 +424,7 @@ static Value dyn_trampoline(Value self, int argc, Value *argv) {
     if (!f) {
         tandem_dyn_error("EARITY", "DynError: a library callable was invoked without its own "
                                    "function value (call it as a plain function)");
+        return V_UNDEF;
     }
     TdmExport target = (TdmExport)(uintptr_t)to_double(f->cells[0]);
     int min = (int)to_double(f->cells[2]);
@@ -383,13 +435,15 @@ static Value dyn_trampoline(Value self, int argc, Value *argv) {
         snprintf(msg, sizeof msg, "DynError: %s takes %d argument%s, called with %d",
                  named ? named->data : "an export", min, max == 1 ? "" : "s", argc);
         tandem_dyn_error("EARITY", msg);
+        return V_UNDEF;
     }
     // The wrapper loads six slots unconditionally, so every call passes six:
     // the arguments, then undefined. That keeps one calling convention for
     // every arity instead of a dispatch on the number of arguments.
     Value slots[6] = {V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF};
     for (int i = 0; i < argc && i < 6; i++) slots[i] = argv[i];
-    return target(V_UNDEF, argc, slots);
+    return target(V_UNDEF, argc, slots[0], slots[1], slots[2], slots[3], slots[4],
+                  slots[5]);
 }
 
 // ---- the surface ---------------------------------------------------------
@@ -412,12 +466,14 @@ Value tandem_dyn_open(Value spec, int line, int col) {
                  "DynError: no library named '%s' was found (searched: %s)", wanted,
                  searched[0] ? searched : "(nothing)");
         tandem_dyn_error("ENOPATH", msg);
+        return V_UNDEF;
     }
     if (!file_exists(path)) {
         char msg[1400];
         snprintf(msg, sizeof msg, "DynError: cannot read library '%s': %s", path,
                  strerror(errno));
         tandem_dyn_error("ENOPATH", msg);
+        return V_UNDEF;
     }
     char *text = tandem_dyn_manifest_in_file(path);
     if (!text) {
@@ -426,6 +482,7 @@ Value tandem_dyn_open(Value spec, int line, int col) {
                  "DynError: '%s' is not a Tandem library: it carries no %s manifest",
                  path, TDM_DYN_MAGIC);
         tandem_dyn_error("ENOMANIFEST", msg);
+        return V_UNDEF;
     }
     DynManifest m;
     if (!manifest_parse(text, &m)) {
@@ -434,6 +491,7 @@ Value tandem_dyn_open(Value spec, int line, int col) {
         snprintf(msg, sizeof msg, "DynError: '%s' carries a manifest this loader cannot read",
                  path);
         tandem_dyn_error("ENOMANIFEST", msg);
+        return V_UNDEF;
     }
     if (m.abi != TDM_DYN_ABI) {
         char msg[1400];
@@ -441,6 +499,7 @@ Value tandem_dyn_open(Value spec, int line, int col) {
                  "DynError: '%s' was built for dynamic ABI %d; this program loads ABI %d",
                  path, m.abi, TDM_DYN_ABI);
         tandem_dyn_error("EABI", msg);
+        return V_UNDEF;
     }
     char theirs[64], ours[64];
     version_mm(m.runtime, theirs, sizeof theirs);
@@ -452,6 +511,7 @@ Value tandem_dyn_open(Value spec, int line, int col) {
                  "dynamic libraries are refused across a runtime generation",
                  path, m.runtime, TANDEM_VERSION);
         tandem_dyn_error("EVERSION", msg);
+        return V_UNDEF;
     }
     // Checked, and only now the library's own code can run. RTLD_LOCAL keeps
     // two plugins with the same internal symbol names from seeing each other.
@@ -462,6 +522,7 @@ Value tandem_dyn_open(Value spec, int line, int col) {
         snprintf(msg, sizeof msg, "DynError: cannot load '%s': %s", path, why ? why : "dlopen failed");
         manifest_free(&m);
         tandem_dyn_error("ENOLOAD", msg);
+        return V_UNDEF;
     }
     TdmLoad load = (TdmLoad)dlsym(handle, "tdm_lib_load");
     if (!load) {
@@ -472,9 +533,16 @@ Value tandem_dyn_open(Value spec, int line, int col) {
                  "built by `tandem build --shared`", path);
         manifest_free(&m);
         tandem_dyn_error("ENOLOAD", msg);
+        return V_UNDEF;
     }
     Value nothing[6] = {V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF};
     load(V_UNDEF, 0, nothing);
+    // A library whose top-level code threw leaves the exception pending: this
+    // call is over, and the program's own frame decides what to do with it.
+    if (tandem_exception_flag) {
+        manifest_free(&m);
+        return V_UNDEF;
+    }
 
     Value exports = tandem_array_new((size_t)(m.nentries > 0 ? m.nentries : 1));
     for (int i = 0; i < m.nentries; i++) {
@@ -528,6 +596,7 @@ Value tandem_dyn_sym(Value libv, Value namev, Value expect, int line, int col) {
         snprintf(msg, sizeof msg, "DynError: '%s' does not export '%s'", as_str(lib->name)->data,
                  name);
         tandem_dyn_error("ENOSYM", msg);
+        return V_UNDEF;
     }
     const char *sig = export_sig(lib->exports, at);
     if (expect != V_UNDEF && expect != V_NULL) {
@@ -539,6 +608,7 @@ Value tandem_dyn_sym(Value libv, Value namev, Value expect, int line, int col) {
                      "DynError: '%s' exports '%s' as %s, and this program expects %s",
                      as_str(lib->name)->data, name, sig, want);
             tandem_dyn_error("ESIG", msg);
+            return V_UNDEF;
         }
     }
     char *symbol = fmt_rt("tdm_export_%s", name);
@@ -550,6 +620,7 @@ Value tandem_dyn_sym(Value libv, Value namev, Value expect, int line, int col) {
                  "DynError: '%s' lists '%s' in its surface but carries no code for it",
                  as_str(lib->name)->data, name);
         tandem_dyn_error("ENOLOAD", msg);
+        return V_UNDEF;
     }
     // The arity a signature states is what the callable enforces: count the
     // commas at the top level of the parameter list.

@@ -7269,21 +7269,25 @@ static void emit_ns_function(IRGen *g, Module *m) {
 // One wrapper per export, under the stable name the loader looks up. The body
 // is the call the library would make itself: same argument slots, same boxed
 // convention, so a wrapper adds one call and changes no answer. `self` is the
-// caller's (the loader passes undefined): an exported function is a
-// declaration, and a declaration's body never reads its own receiver.
+// caller's (the loader passes undefined) and ignored: an exported function
+// reads its module's variables through its own closure, so the wrapper builds
+// that closure here rather than trusting a receiver that came across the
+// boundary.
 static void emit_export_wrapper(IRGen *g, DynExport *e) {
     FnNode *target = dyn_export_fn(e);
-    if (!target) return;
-    if (!target->info->emitted) {
-        target->info->emitted = true;
-        emit_function(g, target, str_fmt("t_fn_%d", target->info->id));
+    if (dyn_export_is_fn(e)) {
+        if (!target) return;
+        if (!target->info->emitted) {
+            target->info->emitted = true;
+            emit_function(g, target, str_fmt("t_fn_%d", target->info->id));
+        }
     }
     FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
     memset(fn, 0, sizeof *fn);
     fn->name = str_fmt("tdm_export_%s", dyn_export_name(e));
-    fn->line = target->line;
-    fn->col = target->col;
-    fn->mod = target->mod;
+    fn->line = target ? target->line : 0;
+    fn->col = target ? target->col : 0;
+    fn->mod = target ? target->mod : NULL;
     FnInfo *info = (FnInfo *)arena_alloc(sizeof(FnInfo));
     memset(info, 0, sizeof *info);
     info->retTy = T_unknown;
@@ -7304,12 +7308,14 @@ static void emit_export_wrapper(IRGen *g, DynExport *e) {
     g->fns[g->nfns++] = f;
 
     // A constant's wrapper ignores its arguments and answers the value the
-    // library's module slot holds; a function's forwards all six.
+    // library's module slot holds; a function's forwards all six, behind a
+    // closure built over the library's own module cell.
     if (dyn_export_is_fn(e)) {
+        Val self = make_closure(g, f, target);
         char *r = tmp(f);
-        emit(f, "%s = call i64 @t_fn_%d(i64 %%self, i32 %%argc, i64 %%a0, i64 %%a1, "
+        emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 %%argc, i64 %%a0, i64 %%a1, "
                 "i64 %%a2, i64 %%a3, i64 %%a4, i64 %%a5)",
-             r, target->info->id);
+             r, target->info->id, self.reg);
         ret(f, r);
     } else {
         declare_storage(g, f, dyn_export_sym(e));
@@ -7643,6 +7649,21 @@ static void build_module(IRGen *g, Analyzed *a) {
 // references would bind to the first one's storage.
 static const char *visibility(IRGen *g) { return g->shared ? "hidden " : ""; }
 
+// The state a process has one of: which statement is in flight, whether an
+// exception is pending, and the shadow stack's head. A program defines them; a
+// library declares them, so its `throw` is the host's exception and a host's
+// `catch` sees it.
+static bool shared_state_global(const char *name) {
+    static const char *const names[] = {
+        "@tandem_exception_flag", "@tandem_exception_value", "@tandem_here_line",
+        "@tandem_here_col", "@tandem_here_file", "@tandem_frame_top",
+        "@tandem_exc_line", "@tandem_exc_col", "@tandem_exc_file", NULL,
+    };
+    for (int i = 0; names[i]; i++)
+        if (strcmp(name, names[i]) == 0) return true;
+    return false;
+}
+
 // Writes one partition of the module: partition 0 defines every global and the
 // others declare them, and each partition defines only its own functions.
 //
@@ -7668,7 +7689,12 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
 
     for (int i = 0; i < g->ngdefs; i++) {
         GlobalDef *d = &g->gdefs[i];
-        if (strncmp(d->linkage, "external", 8) == 0) {
+        if (g->shared && shared_state_global(d->name)) {
+            // A library declares the host's state rather than defining its own:
+            // the exception in flight, the statement being run and the shadow
+            // stack are one thing across the boundary, not one per module.
+            buf_printf(out, "%s = external global %s\n", d->name, d->type);
+        } else if (strncmp(d->linkage, "external", 8) == 0) {
             // Defined by the runtime: every partition just declares it.
             buf_printf(out, "%s = %s %s\n", d->name, d->linkage, d->type);
         } else if (partition == 0) {
@@ -7723,7 +7749,10 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
     for (int i = 0; i < g->nfns; i++) {
         if (assign[i] != partition) continue;
         FnEmitter *f = g->fns[i];
-        buf_printf(out, "define %si64 @%s(%s) {\n", visibility(g), f->name, signature(f->fn));
+        // The export wrappers are the surface a loader calls, so they are the
+        // one thing a shared build leaves visible.
+        const char *vis = strncmp(f->name, "tdm_export_", 11) == 0 ? "" : visibility(g);
+        buf_printf(out, "define %si64 @%s(%s) {\n", vis, f->name, signature(f->fn));
         buf_str(out, "entry:\n");
         buf_add(out, f->allocas.data ? f->allocas.data : "", f->allocas.len);
         buf_add(out, f->lines.data ? f->lines.data : "", f->lines.len);

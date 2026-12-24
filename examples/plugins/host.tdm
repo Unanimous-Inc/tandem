@@ -38,7 +38,12 @@ println("stats", stats.count, stats.total, stats.mean);
 // A closure crosses into the library and is called there.
 let seen: number[] = [];
 const each = dyn.sym(mathx, "each", "(number[], (value: number) => void) => number");
-const count = each(scaled, (v: number) => { seen.push(v + 1); });
+const count = each(
+  scaled,
+  (v: number) => {
+    seen.push(v + 1);
+  }
+);
 println("each", count, seen);
 
 // ---- a library that lies about its runtime ----

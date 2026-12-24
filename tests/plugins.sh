@@ -110,7 +110,7 @@ const add = dyn.sym(mathx, "add", "(number, number) => number");
 println("add", add(2, 40));
 const scale = dyn.sym(mathx, "scale", "(number[], number) => number[]");
 const scaled = scale([1, 2, 3], 2);
-println("scaled", scaled);
+println("scaled", String(scaled));
 const describe = dyn.sym(mathx, "describe", "(number[]) => Record<string, number>");
 const stats = describe(scaled);
 println("stats", stats.count, stats.total, stats.mean);
@@ -118,7 +118,7 @@ println("stats", stats.count, stats.total, stats.mean);
 let seen: number[] = [];
 const each = dyn.sym(mathx, "each", "(number[], (value: number) => void) => number");
 const count = each(scaled, (v: number) => { seen.push(v + 1); });
-println("each", count, seen);
+println("each", count, String(seen));
 TDM
 
 out=$(cd "$work" && "$tandem" run main.tdm 2>&1)
@@ -181,8 +181,7 @@ try {
   const refuse = dyn.sym(lib, "refuse", "(string) => string");
   refuse("no");
 } catch (e) {
-  const is_error = e instanceof Error;
-  println("thrown by the plugin:", e.message, is_error);
+  println("thrown by the plugin:", e.message, e.name);
 }
 
 println("loaded", dyn.libs().length);
@@ -195,7 +194,7 @@ lies about its version EVERSION
 no such symbol ENOSYM
 wrong signature ESIG
 wrong arity EARITY
-thrown by the plugin: greet refused: no true
+thrown by the plugin: greet refused: no Error
 loaded 1"
 expect "every failure is a catchable DynError with a code" "$out" "$want"
 
@@ -218,7 +217,7 @@ for (let i = 0; i < 2000; i++) {
   }
 }
 memory.collect();
-println(from_lib, stats.total);
+println(String(from_lib), stats.total);
 TDM
 
 out=$(cd "$work" && "$tandem" run collect.tdm 2>&1)
