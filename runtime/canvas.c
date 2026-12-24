@@ -635,17 +635,21 @@ void canvas_clip(Canvas *c) {
     CState *s = cur(c);
     EdgeList el = {NULL, 0, 0};
     edges_for_path(&el, &c->path);
-    if (!s->clip) s->clip = (unsigned char *)xmalloc((size_t)c->w * (size_t)c->h);
+    // With no clip in force the path is the clip; with one already in force the
+    // path narrows it. save() gives the child its own buffer, so the parent's
+    // clip is untouched whichever branch runs.
+    bool had_clip = s->clip != NULL;
+    if (!had_clip) s->clip = (unsigned char *)xmalloc((size_t)c->w * (size_t)c->h);
     if (!s->clip) {
         free(el.edges);
         return;
     }
     if (el.n == 0) {
         memset(s->clip, 0, (size_t)c->w * (size_t)c->h);
+        free(el.edges);
         return;
     }
-    if (c->nstates == 1) memset(s->clip, 0, (size_t)c->w * (size_t)c->h);
-    else {
+    if (had_clip) {
         // Intersecting with the existing clip: rasterise into the scratch mask
         // and multiply.
         for (int i = 0; i < c->w * c->h; i++) c->cov[i] = 0;
