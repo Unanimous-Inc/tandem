@@ -52,6 +52,16 @@ older tables. The two `nbody` rows are main as it stands at `69f8ba3` (#624 is
 still in flight); the `string-parts` row is the array-of-strings program main
 carries at this commit (#627 changes the benchmark program to the builder shape).
 
+**The `string-parts` row inside this table is the old array-of-strings
+program, and the program changed.** That program measures 44.3M instructions
+against C's 3.3M (13.36x; 2.74x wall at `701145f`). The new benchmark program
+appends into the built-in `Builder` (the same shape `benchmarks/string-parts.c`
+has) and, measured on beasted with `bench-suite.sh --reps 3 --only string-parts`,
+runs 0.218 ms against C's 0.265 ms = **0.82x, at or under 1.00x**. This is a
+change of benchmark program, not the same program getting faster. The count and
+the table above stay as this pass measured them; the new number is at the
+`string-parts` note below.
+
 ### The 19 rows still over 1.00x
 
 `levenshtein-matrix` 8 x4000 (4.21x), 32 x300 (2.05x), 128 x20 (1.44x), 512
