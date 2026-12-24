@@ -29,7 +29,8 @@ jobs:
     name: cases (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     # A shard is a quarter of the case suite plus a cached build: ~6 minutes
-    # measured against 21 for the whole thing. The ceiling is for a hang.
+    # measured against 21 for the whole thing. The ceiling is for a hang, and a
+    # slow runner reached 15m17s on a quarter in December 2026, so it is 20.
     timeout-minutes: 20
     strategy:
       # One shard's failure must not cancel the other three: the log that names
@@ -208,7 +209,8 @@ jobs:
   differential:
     name: differential
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 15, because a congested runner cancelled this job at 10m03s in December 2026.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache compiler objects
