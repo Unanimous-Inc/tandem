@@ -363,6 +363,22 @@ rediscover them.
   or a union trick with no room for the payload. Its entire worth on this row is
   0.16x for a re-derivation of the value representation.
 
+  **The inline string, re-priced against the key lengths map-set actually has**
+  (24 December 2026). The keys are `"k" + (s % 1000003)`: over the benchmark's
+  own LCG, 90.0% of the million keys are seven bytes and 10.0% are six or shorter
+  (13 of two, 87 of three, 843 of four, 9,021 of five, 89,990 of six, 900,042 of
+  seven). A `Value` is a tagged 64-bit word for which the tag is the top sixteen
+  bits, so the payload is 48 bits: six bytes with no room left for a length, or
+  five bytes beside a length in the tag. Six tags are free there -- `0x7FF8` and
+  `0x7FFB` to `0x7FFF`, beside `0x7FF9` for immediates and `0x7FFA` for pointers
+  -- so the length can be the tag and the payload can hold six bytes. That
+  inlines at most 10% of map-set's keys, so the ceiling is not -113.9 a key but
+  about -11, while every reader -- the compiler's own header loads in
+  `compiler/irgen.c` and the runtime's `tandem_str_*` entries -- takes a tag test
+  on every access to the 90% that stay heap strings. Stopped before a line was
+  written: to reach -113.9 a key the value has to be sixteen bytes, and that is a
+  re-derivation of the value representation, not a small-string change.
+
   **Nothing**, and this is the third answer rather than a shrug: a Tandem string
   is a value, every concatenation produces a new one, and the Map retains the key
   it is given. C's `snprintf` into a reused stack buffer is a lifetime its
