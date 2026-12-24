@@ -671,6 +671,7 @@ void tandem_gc_add_root(void *slot);
 void tandem_gc_add_root_range(void *base, size_t words);
 void tandem_gc_add_root_fn(void (*fn)(void));
 void tandem_gc_mark(Value v);
+void tandem_gc_block_is_atom(void *payload);
 void tandem_gc_start(void *stack_top);
 void tandem_gc_clear_caches(void);
 void tandem_gc_collect(void);

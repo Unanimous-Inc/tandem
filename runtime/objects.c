@@ -1105,6 +1105,7 @@ static void tmap_index_reserve(TMap *m, uint32_t want) {
     while ((uint64_t)want * 3 > (uint64_t)cap * 2) cap *= 2;
     if (cap == m->slot_cap) return;
     m->slots = (TMapSlot *)tandem_alloc(sizeof(TMapSlot) * cap);
+    tandem_gc_block_is_atom(m->slots);
     memset(m->slots, 0xff, sizeof(TMapSlot) * cap);
     m->slot_cap = cap;
     tmap_index_refill(m);
