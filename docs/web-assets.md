@@ -19,7 +19,7 @@ server.start();
 
 | decision | how |
 | --- | --- |
-| which file | the path is percent-decoded once, refused on `..`, a backslash or a NUL, joined under the root, and the file's canonical path is checked against the root again — so a symlink that points outside is refused too (403) |
+| which file | the path is percent-decoded once, refused on `..` or a backslash (403) and on a NUL (400), joined under the root, and the file's canonical path is checked against the root again — so a symlink that points outside is refused too (403) |
 | directory | without its trailing slash a 301 to the slash; with it, `index.html` or whatever `index` names; no index is a 404, and `index: ""` refuses directories (403) rather than listing them |
 | type | the extension, from a table of the types a page is made of; anything else is `application/octet-stream` |
 | changed? | a strong `ETag` of size and mtime; `If-None-Match` (and `*`) answers 304 with no body; `If-Modified-Since` when there is no tag |

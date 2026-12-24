@@ -127,7 +127,7 @@ export fn safePath(requestPath: string): SafePath {
     throw new http.HttpError(400, "the request path is not valid percent-encoding");
   }
   if (decoded.indexOf("\u0000") >= 0) throw new http.HttpError(400, "the request path carries a NUL");
-  if (decoded.indexOf("\\") >= 0) throw new http.HttpError(400, "the request path carries a backslash");
+  if (decoded.indexOf("\\") >= 0) throw new http.HttpError(403, "the request path carries a backslash");
   const out = new SafePath();
   if (!decoded.startsWith("/")) throw new http.HttpError(400, "the request path is not absolute");
   out.trailingSlash = decoded.length > 1 && decoded.endsWith("/");
@@ -284,14 +284,14 @@ export class Assets {
       res.set("content-range", "bytes " + String(range.start) + "-" +
               String(range.end) + "/" + String(encoding.length));
     }
-    res.set("content-length", String(range.end - range.start + 1));
+    const start = range.start;
+    const count = range.end - range.start + 1;
+    res.declaredLength = count;
 
     if (req.method === "HEAD") {
       return res;
     }
     const source = encoding.path;
-    const start = range.start;
-    const count = range.end - range.start + 1;
     // The body goes out in windows rather than into one string: a 200 MB video
     // is not a value this process holds. A gzip made on the fly is the one
     // body that has no file behind it, so its bytes are written directly.

@@ -54,8 +54,10 @@ assert(refused([], "image/png"));
 
 // Over the cap is a 413.
 let tooBig = false;
+const over: number[] = [];
+for (let i = 0; i < 2000; i++) over.push(0x89);
 try {
-  store(null, new Array(2000).fill(0x89), "image/png");
+  store(null, over, "image/png");
 } catch (e) {
   tooBig = e is web.HttpError && (e as web.HttpError).status === 413;
 }
