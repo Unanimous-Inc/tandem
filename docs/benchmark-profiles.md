@@ -75,7 +75,11 @@ the untimed generator).
   Closing it needs value-range facts that carry `j >= 1`, `j <= n`,
   `n = b.length` and `prev.length = n + 1` into the subscript — the loop
   versioning analysis recorded in `docs/optimization-register.md`, not a new
-  pass.
+  pass. The guard now also proves the invariant outer string subscript and
+  both ASCII flags, and a whole counter carries an integer mirror for its
+  subscripts (see the register's shipped entry at `80bc3e8`): `levenshtein-rows
+  2048` reads 67.48M against the C twin's 67.53M. What remains is the double
+  induction counter itself.
 - **collection (flat 2.86x at every size).** Three callbacks per element
   through `tandem_arr_method`, each a boxed `i64 f(i64, i32, i64...)` call,
   plus `String(x)` allocating a `Str` per element. The fast `call3` direct arm
