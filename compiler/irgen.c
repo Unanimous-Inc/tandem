@@ -3290,6 +3290,126 @@ static char *emit_call_values(IRGen *g, FnEmitter *f, FnNode *fn, const char *se
     return v;
 }
 
+// `xs.map(x => ...)`: the arrow is written at the call site, captures nothing
+// and takes the element alone, so the loop `M_ARR_MAP` runs in the runtime is
+// emitted here and each element goes straight into the function the arrow
+// compiles to, instead of through a closure value and the method switch on
+// every element. Everything else -- a callback held in a variable, a closure
+// that captures, a non-function, a callback that reads the index -- keeps the
+// arm below, because `call3` is what carries a captured environment and what
+// raises the type error for a value that cannot be called.
+//
+// The all-strings flag the join reads is maintained the way `M_ARR_MAP`
+// maintains it: the result says every element is a string only when the
+// receiver did and every element produced one.
+static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
+                                FnNode *cb) {
+    // The arrow is called by name here and no closure value is built for it,
+    // so the body is queued for emission the way make_closure queues it.
+    if (!cb->info->emitted) {
+        cb->info->emitted = true;
+        emit_function(g, cb, str_fmt("t_fn_%d", cb->info->id));
+    }
+    char *arr = as_ptr(f, recv);
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+    char *data_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+
+    declare(g, "tandem_array_new", "i64 (i64)");
+    declare(g, "tandem_array_all_strings", "i1 (i64)");
+    declare(g, "tandem_array_set_all_strings", "void (i64, i1)");
+    char *len64 = tmp(f);
+    emit(f, "%s = zext i32 %s to i64", len64, len);
+    char *out = tmp(f);
+    emit(f, "%s = call i64 @tandem_array_new(i64 %s)", out, len64);
+    char *o = as_ptr(f, out);
+    char *odata_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", odata_slot, o, OFF_ARR_DATA);
+    char *odata = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", odata, odata_slot);
+
+    char *src_all = tmp(f);
+    emit(f, "%s = call i1 @tandem_array_all_strings(i64 %s)", src_all, recv);
+    char *nonempty = tmp(f);
+    emit(f, "%s = icmp sgt i32 %s, 0", nonempty, len);
+    char *strings0 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", strings0, src_all, nonempty);
+
+    // The counter and the flag live in the frame: a loop with a phi for each
+    // would need both incoming labels named, and neither is known here.
+    char *slots = scratch(f, 2);
+    char *islot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 0", islot, slots);
+    emit(f, "store i64 0, ptr %s, align 8", islot);
+    char *fslot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 1", fslot, slots);
+    char *f0 = tmp(f);
+    emit(f, "%s = zext i1 %s to i64", f0, strings0);
+    emit(f, "store i64 %s, ptr %s, align 8", f0, fslot);
+
+    char *pre = label(f, "maparrow");
+    char *body = label(f, "maparrowbody");
+    char *done = label(f, "maparrowdone");
+    emit_call_here(f, e->line, e->col);
+    br(f, pre);
+
+    label_line(f, pre);
+    char *i = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", i, islot);
+    char *more = tmp(f);
+    emit(f, "%s = icmp slt i64 %s, %s", more, i, len64);
+    cond_br(f, more, body, done);
+
+    label_line(f, body);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+    char *item = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+    char *argvals[1] = {item};
+    char *v = emit_call_values(g, f, cb, u64s(V_UNDEF), argvals, 1, false);
+    emit_exception_check(g, f);
+    char *oslot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", oslot, odata, i);
+    emit(f, "store i64 %s, ptr %s, align 8", v, oslot);
+    char *shift = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", shift, v);
+    char *isstr = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isstr, shift, u64s(0x7FFAULL));
+    char *fold = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", fold, fslot);
+    char *fare = tmp(f);
+    emit(f, "%s = and i64 %s, 1", fare, fold);
+    char *fok = tmp(f);
+    emit(f, "%s = icmp ne i64 %s, 0", fok, fare);
+    char *fnew = tmp(f);
+    emit(f, "%s = and i1 %s, %s", fnew, fok, isstr);
+    char *fnew64 = tmp(f);
+    emit(f, "%s = zext i1 %s to i64", fnew64, fnew);
+    emit(f, "store i64 %s, ptr %s, align 8", fnew64, fslot);
+    char *inext = tmp(f);
+    emit(f, "%s = add i64 %s, 1", inext, i);
+    emit(f, "store i64 %s, ptr %s, align 8", inext, islot);
+    br(f, pre);
+
+    label_line(f, done);
+    char *olen_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", olen_slot, o, OFF_ARR_LEN);
+    emit(f, "store i32 %s, ptr %s, align 4", len, olen_slot);
+    char *ffin = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", ffin, fslot);
+    char *ffinb = tmp(f);
+    emit(f, "%s = icmp ne i64 %s, 0", ffinb, ffin);
+    emit_call_here(f, e->line, e->col);
+    emit(f, "call void @tandem_array_set_all_strings(i64 %s, i1 %s)", out, ffinb);
+    Val result = {out, REP_I64};
+    return result;
+}
+
 static char *emit_direct_call(IRGen *g, FnEmitter *f, FnNode *fn, const char *self,
                               NodeVec *args, bool method_self) {
     if (fn->info->isMem) {
@@ -3506,6 +3626,17 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             emit_chain_check(f, recv);
         const MethodInfo *info = method_by_id(e->as.call.methodId);
         MethodFamily family = info ? info->family : FAM_HOST;
+
+        // `xs.map(x => ...)` with the arrow written at the call site and
+        // capturing nothing: see emit_array_map_arrow.
+        if (family == FAM_ARR && !has_spread && args->len == 1 &&
+            e->as.call.methodId == 28 /* M_ARR_MAP */ &&
+            args->data[0]->kind == N_FN && args->data[0]->as.fnExpr.fn) {
+            FnNode *cb = args->data[0]->as.fnExpr.fn;
+            if (!cb->isAsync && !cb->isGenerator && cb->captures.len == 0 &&
+                cb->info && !cb->info->isMem && cb->params.len <= 1)
+                return emit_array_map_arrow(g, f, e, recv, cb);
+        }
 
         // `Math.sqrt(n)` on a number the checker has already proved is a
         // number: the intrinsic, not a call into the runtime. The call costs
