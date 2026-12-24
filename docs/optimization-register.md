@@ -428,16 +428,19 @@ rediscover them.
   digits, while the runtime already has `tandem_str_from_double`, written for
   exactly this case, whose integrality test is a cast and a compare.
 
-  **Prototype measured, not shipped:** an integral fast path (`(int64_t)d`
-  compared back, digits written straight into the destination after the prefix,
-  one allocation and one pass) took the same loop from 561.39M to **464.31M**, a
-  **97-instruction saving per key (-21% of the build)**, with identical output at
-  N=1000 and N=200000. Two caveats before it could ship: the prototype set
-  `STR_ASCII` unconditionally where the production path decides it from the
-  prefix, and it must fall back to `format_double_len` for a fractional, NaN,
-  infinite or 2^53-and-above value. On the row, 97 a key over two million keys is
-  194M of 2,318.8M, which would take `map-set` from 1.67x to about **1.53x** --
-  and no further, because C still does not allocate a key at all.
+  **Shipped** (`runtime/core.c`, `concat_text_number`): the integral fast path
+  with both conditions the prototype lacked. The result's flags go through
+  `concat_text_number_flags`, so `STR_ASCII` is decided from the text half as the
+  slow path decides it, and only an integer below 2^53 takes the fast arm: a
+  fractional value, NaN, an infinity and 2^53 or above fall through to
+  `format_double_len`. Re-measured at main `07ce2ec` on the million-key row with
+  `icount`, three interleaved reps against a build with that one branch disabled,
+  load 4.68 to 4.70 beside each rep: 2,156,666,838 -> 1,998,093,325 instructions,
+  **-158.6M, -7.35%** (79 instructions a key over the two million keys the row
+  builds). Against the C twin's 1,426,559,612 the row reads **1.51x -> 1.40x**.
+  Case 2162 holds the four fall-throughs, the ASCII flag on a non-ASCII text half
+  and a map round-trip. What is left on the row is allocation and collection (121
+  plus 37 a key), and a key that is not built at all is the language's answer.
 - **A power-of-two modulo as a mask** (December 2026). `x % 2^k` where `x` is
   proven integral and non-negative is `and x, 2^k - 1`, and the division it
   replaces is the most expensive single operation in the `string-parts` hash loop.

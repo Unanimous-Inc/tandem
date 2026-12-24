@@ -1,0 +1,61 @@
+// The integral fast path in `concat_text_number`, and the four values that must
+// fall through it to the general formatter.
+//
+// A string and a number is how a key is built: `"k" + n` writes the digits
+// straight behind the text half when the number is an integer below 2^53. The
+// fast path decides the result's ASCII flag from the text half the way
+// production does, and everything else -- a fractional value, NaN, an infinity
+// and 2^53 and above -- goes to `format_double_len`.
+
+// ---- the fast path: a whole number below 2^53 ----
+assert("k" + 42 === "k42", "k + 42 gave " + ("k" + 42));
+assert("k" + -42 === "k-42", "k + -42 gave " + ("k" + -42));
+assert(42 + "k" === "42k", "42 + k gave " + (42 + "k"));
+assert("k" + 0 === "k0", "k + 0 gave " + ("k" + 0));
+assert("" + 7 === "7", "empty text half gave " + ("" + 7));
+assert("k" + 1000000 === "k1000000");
+
+// ---- a fractional value falls through ----
+assert("k" + 1.5 === "k1.5", "k + 1.5 gave " + ("k" + 1.5));
+assert(1.5 + "k" === "1.5k", "1.5 + k gave " + (1.5 + "k"));
+assert("k" + -0.25 === "k-0.25");
+assert("k" + 0.0000001 === "k1e-7", "k + 1e-7 gave " + ("k" + 0.0000001));
+
+// ---- NaN falls through ----
+assert("k" + NaN === "kNaN", "k + NaN gave " + ("k" + NaN));
+assert(NaN + "k" === "NaNk");
+
+// ---- an infinity falls through ----
+assert("k" + Infinity === "kInfinity", "k + Infinity gave " + ("k" + Infinity));
+assert("k" + -Infinity === "k-Infinity", "k + -Infinity gave " + ("k" + -Infinity));
+assert(Infinity + "k" === "Infinityk");
+
+// ---- 2^53 and above falls through to the same formatter String uses ----
+assert("k" + 9007199254740992 === "k9007199254740992", "2^53 gave " + ("k" + 9007199254740992));
+assert("k" + 9007199254740993 === "k9007199254740992", "2^53 + 1 gave " + ("k" + 9007199254740993));
+let big = 9007199254740992;
+big = big * 2 + 4;
+assert("k" + big === "k" + String(big), "2^54 + 4 gave " + ("k" + big));
+let two54 = 9007199254740992;
+two54 = two54 + 1;
+assert("k" + two54 === "k" + String(two54), "2^53 + 1 computed gave " + ("k" + two54));
+let negative = -9007199254740994;
+assert("k" + negative === "k" + String(negative));
+
+// ---- the ASCII flag comes from the text half, as production decides it ----
+const ascii = "k" + 5;
+assert(ascii.length === 2 && ascii.charCodeAt(1) === 53, "ascii key read back as " + ascii);
+const nonAscii = "é" + 5;
+assert(nonAscii.length === 2, "non-ascii key length " + nonAscii.length);
+assert(nonAscii.charCodeAt(0) === 233, "non-ascii key first code point " + nonAscii.charCodeAt(0));
+assert(nonAscii.charCodeAt(1) === 53);
+assert(nonAscii === "é5");
+
+// ---- a key built the fast way still round-trips through a Map ----
+const m = new Map();
+for (let i = 0; i < 1000; i++) m.set("k" + i, i);
+assert(m.size === 1000);
+assert(m.get("k999") === 999);
+assert(m.get("k1000") === undefined);
+
+println("ok");
