@@ -1741,9 +1741,27 @@ removed.
 
 Tandem is a personal project, published as it is. It comes with no warranty and
 no commitment to fix bugs, review pull requests or publish releases on any
-schedule, and it has no roadmap. Forks are welcome and are expected to stand on
-their own. This paragraph is a statement of intent, not part of the licence
-terms.
+schedule. Forks are welcome and are expected to stand on their own. This
+paragraph is a statement of intent, not part of the licence terms.
+
+## Roadmap
+
+The work planned for 2027 is below. Dates are targets, not commitments, and
+each milestone names the measure that says it landed. The performance measures
+are the 22 rows in [docs/benchmark-results.md](docs/benchmark-results.md),
+compared with `clang -O2` C at 1.00x.
+
+| Milestone | Target date | Work and measure |
+| --- | --- | --- |
+| M0 — Baseline and gates | 31 January 2027 | A fuzz corpus for the front end and binary readers, and a benchmark gate in CI that fails on a regression. Landed when CI fails on an injected regression. |
+| M1 — Numeric calling convention | 28 February 2027 | Specialised numeric entry points beside the boxed calling convention when every parameter and the return are statically `number`. Measure: `nbody` (1.39x) and a call-heavy probe, no row regressing. |
+| M2 — Unboxed locals and elements | 31 March 2027 | An unboxed `number[]` layout, unboxing for captured numeric locals and module-level numeric cells, and callback specialisation in the array builtins. Measure: `collection` (2.86x) to 1.50x or under. |
+| M3 — Strings | 31 May 2027 | A growable text buffer and a byte-index read path that does not pay the code-point guard. Measure: `string-parts` (12.94x) to 2.00x or under. |
+| M4 — Aggregate layout | 30 June 2027 | Escape analysis and unboxed layout for classes whose fields are all numbers. Measure: `nbody` (1.39x) to 1.10x or under; `map-set` re-priced. |
+| M5 — Collector stack maps | 31 August 2027 | Opt-in precise stack maps beside the conservative scan, stress-tested with `TANDEM_GC_STRESS=1`. Measure: live bytes and pause time; no row regressing. |
+| M6 — Release hardening | 30 September 2027 | Reproducible-release check, signed releases, and macOS release checks on a Mac the project can run. Landed when checksums verify on all three platforms. |
+| M7 — Specification | 30 November 2027 | A language specification, a grown conformance corpus, and a draft compatibility contract. Landed when the specification and the tree agree. |
+| M8 — Project shape | 31 December 2027 | Contributing guide, code of conduct, security policy, a package format with one worked external package, and two or more external contributors. |
 
 ## Licence
 

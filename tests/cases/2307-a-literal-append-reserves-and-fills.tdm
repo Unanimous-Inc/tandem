@@ -1,0 +1,41 @@
+//! stdout: ^literal appends ok$
+//
+// `for (let i = 0; i < n; i++) parts.push("abcd")` holds a literal in hand,
+// so the counted loop reserves the room once and each iteration is a store:
+// the value is not computed, nothing can call, and the span store and the
+// pending-exception test are dropped on that arm. The assertions pin the
+// values, the length, the all-strings join and the loop shapes that go with
+// it: an existing buffer, `<=`, a fractional bound and no iterations at all.
+const parts: string[] = [];
+const n: number = 257;
+for (let i = 0; i < n; i++) parts.push("abcd");
+let bad = 0;
+if (parts.length !== n) bad++;
+if (parts[0] !== "abcd" || parts[n - 1] !== "abcd") bad++;
+if (parts.join("").length !== n * 4) bad++;
+if (parts.join("").charCodeAt(n * 4 - 1) !== 100) bad++;
+
+const grow: string[] = ["x"];
+for (let i = 0; i < 3; i++) grow.push("yz");
+if (grow.length !== 4) bad++;
+if (grow.join("|") !== "x|yz|yz|yz") bad++;
+
+const incl: string[] = [];
+for (let i = 0; i <= 2.5; i++) incl.push("k");
+if (incl.length !== 3) bad++;
+if (incl.join("") !== "kkk") bad++;
+
+const none: string[] = [];
+for (let i = 0; i < 0; i++) none.push("k");
+if (none.length !== 0) bad++;
+if (none.join("") !== "") bad++;
+
+const wide: string[] = [];
+const big: number = 100000;
+for (let i = 0; i < big; i++) wide.push("abcde");
+if (wide.length !== big) bad++;
+if (wide[big - 1] !== "abcde") bad++;
+if (wide.join("").length !== big * 5) bad++;
+
+assert(bad === 0, String(bad) + " wrong");
+println("literal appends ok");

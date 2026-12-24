@@ -75,6 +75,14 @@ typedef struct Block {
 // that is `BLOCK_KIND_STRINGS` at the moment of the read is trusted, and every
 // element of it was written through `array_payload_write`.
 #define BLOCK_KIND_STRINGS 3
+// A payload the collector does not scan because it holds no pointer: a string's
+// header and bytes, and a Map's index slots. Every live key in a million-entry
+// Map is a string block of its own, and walking the words of those blocks was
+// most of what a collection cost on the map-set row; the index slots hold two
+// 32-bit fields and nothing else. A block is named this only where the payload
+// is known pointer-free for its whole life, and marking still marks the block
+// itself -- it is the walk of the words that is skipped.
+#define BLOCK_KIND_ATOM 4
 
 typedef struct FreeBlock {
     struct FreeBlock *next;
@@ -325,6 +333,14 @@ static void mark_word(uintptr_t w) {
     if (p != w && p - arena_low < arena_span) mark_raw(p);
 }
 
+// Names a block whose payload holds no pointer, so the mark walk skips its
+// words. The marking still marks the block; only the walk of its payload is
+// what is saved, so a block named here may be a string or a table of numbers,
+// and nothing else.
+void tandem_gc_block_is_atom(void *payload) {
+    ((Block *)payload - 1)->kind = BLOCK_KIND_ATOM;
+}
+
 void tandem_gc_mark(Value v) {
     if (is_ptr(v)) mark_raw((uintptr_t)to_ptr(v));
 }
@@ -353,7 +369,7 @@ static void drain_marks(void) {
         }
         // A payload of numbers holds no pointer, so there is nothing here to
         // mark and the walk of it is the whole cost.
-        if (b->kind == BLOCK_KIND_NUMBERS) continue;
+        if (b->kind == BLOCK_KIND_NUMBERS || b->kind == BLOCK_KIND_ATOM) continue;
         // Every word is offered, and `mark_word` resolves it only when it lands
         // inside the arena span, where `block_of` can name the block that holds
         // it. That resolution assumes the address is a block's start: an
@@ -834,6 +850,7 @@ static Str *str_alloc(size_t len, size_t cap) {
     size_t size = sizeof(Str) + cap + 1;
     size = (size + 7u) & ~(size_t)7u;
     Str *s = (Str *)tandem_alloc(size);
+    tandem_gc_block_is_atom(s);
     s->h.tag = T_STR;
     s->h.size = (uint32_t)size;
     s->len = (uint32_t)len;
@@ -2162,7 +2179,9 @@ bool tandem_array_all_strings(Value arr) {
 // A write the compiler knows is not a string. It clears the flag rather than
 // asking again, because the store it is about to make bypasses the helper.
 void tandem_array_forget_strings(Value arr) {
-    tandem_array_set_all_strings(arr, false);
+    Block *b = block_before(as_arr(arr)->data);
+    if (b->kind != BLOCK_KIND_STRINGS) return;
+    b->kind = BLOCK_KIND_BYTES;
     array_check_strings(as_arr(arr), "forget-strings");
 }
 

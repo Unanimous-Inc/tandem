@@ -460,6 +460,7 @@ typedef struct {
     bool arityCheck;
     bool hasReturn;
     bool emitted; // set by the code generator once the function has been emitted
+    bool alwaysInline; // a call-site arrow the emitter inlined into its loop
     int analyzedPass; // the analysis round this body was last analysed in, -1 if none
     ParamVec entryChecks;
 } FnInfo;
