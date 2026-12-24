@@ -1291,6 +1291,8 @@ zip.find(z, "dir/a.txt");      // its index, or -1
 zip.write([{ name: "a.txt", data: "hi" }]);  // an archive; deflate unless "store"
 zip.close(z);                  // release the handle
 lz4.compress(text);            // an LZ4 frame; lz4.decompress reverses it
+snappy.compress(text);         // a snappy block; snappy.decompress reverses it
+zstd.compress(text, 6);        // a zstd frame at level 6; zstd.decompress reverses it
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1365,6 +1367,24 @@ it would not shrink it, and the frame's content checksum. `lz4.decompress`
 reads a frame back and verifies both checksums, so a corrupted frame throws
 rather than answering the wrong bytes. Frames written by the `lz4` command are
 read, and the `lz4 -d` command reads the frames this writes.
+
+#### `snappy`
+
+`snappy.compress` writes the raw snappy block format: the uncompressed length
+as a varint, then literals and copies tagged as the format says. There is no
+framing or checksum in this format, so the two methods are the whole surface.
+A block written here is one libsnappy's `snappy_uncompress` reads, and the
+blocks libsnappy writes are read here.
+
+#### `zstd`
+
+`zstd.compress(text, level?)` and `zstd.decompress(bytes)` are the system
+libzstd: the frame format `zstd -d` reads and the command writes. `level` is
+3 by default and may be 1 to 22 (0 and negatives, which zstd reads as its own
+fast levels, are accepted down to -131072). A frame that states its content
+size is decoded into one allocation; one that does not is decoded by streaming.
+The build links libzstd when the machine has it, and without it the calls
+throw at the call instead of failing to link.
 
 #### `stream`
 

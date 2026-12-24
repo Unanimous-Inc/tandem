@@ -509,6 +509,16 @@
     X(M_LZ4_COMPRESS, 3080) \
     X(M_LZ4_DECOMPRESS, 3081) \
     X(M_LZ4_MAX, 3099) \
+    /* snappy: the block format, one varint length then tagged elements. */ \
+    /* 3100-3119 follows lz4's range. */ \
+    X(M_SNAPPY_COMPRESS, 3100) \
+    X(M_SNAPPY_DECOMPRESS, 3101) \
+    X(M_SNAPPY_MAX, 3119) \
+    /* zstd: the system libzstd's frame format, compressed and decoded. */ \
+    /* 3120-3139 follows snappy's range. */ \
+    X(M_ZSTD_COMPRESS, 3120) \
+    X(M_ZSTD_DECOMPRESS, 3121) \
+    X(M_ZSTD_MAX, 3139) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -894,6 +904,10 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_ZIP_MAX 3079
 #define M_LZ4_MIN 3080
 #define M_LZ4_MAX 3099
+#define M_SNAPPY_MIN 3100
+#define M_SNAPPY_MAX 3119
+#define M_ZSTD_MIN 3120
+#define M_ZSTD_MAX 3139
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

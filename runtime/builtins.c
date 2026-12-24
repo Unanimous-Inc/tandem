@@ -6672,6 +6672,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_zip_method(id, argc, a0, a1, a2);
             if (id >= M_LZ4_MIN && id <= M_LZ4_MAX)
                 return tandem_lz4_method(id, argc, a0, a1, a2);
+            if (id >= M_SNAPPY_MIN && id <= M_SNAPPY_MAX)
+                return tandem_snappy_method(id, argc, a0, a1, a2);
+            if (id >= M_ZSTD_MIN && id <= M_ZSTD_MAX)
+                return tandem_zstd_method(id, argc, a0, a1, a2);
             if (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX)
                 return tandem_process_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);
