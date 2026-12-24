@@ -615,6 +615,13 @@ static const MethodInfo ZIP_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// lz4: the frame format around the block format.
+static const MethodInfo LZ4_METHODS[] = {
+    {"compress", M_LZ4_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_LZ4_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1252,6 +1259,7 @@ static const HostInfo HOSTS[] = {
     {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
     {"tar", HOST_TAR, TAR_METHODS, NULL, false},
     {"zip", HOST_ZIP, ZIP_METHODS, NULL, false},
+    {"lz4", HOST_LZ4, LZ4_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1284,6 +1292,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, ZLIB_METHODS, STREAM_METHODS,
     TAR_METHODS,
     ZIP_METHODS,
+    LZ4_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,
