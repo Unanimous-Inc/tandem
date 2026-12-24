@@ -1,0 +1,38 @@
+// A number turned into text is the same string whether the compiler folded it
+// or the runtime printed it.
+//
+// The folder's fast path used "%.0f" up to 1e21, so an integral literal at 2^53
+// and above printed the double's exact binary digits -- `"k" + 12345678901234567890`
+// was `k12345678901234567168` -- while the runtime's `format_double_len` printed
+// the shortest text that reads back as the same double, `...67000`. The folder
+// now stops its exact path at 2^53, where the runtime's stops.
+
+// each left side is a literal the compiler folds; each right side is the
+// runtime's own conversion of the same number
+assert("" + 12345678901234567890 === String(12345678901234567890), "1.2e19 gave " + ("" + 12345678901234567890));
+assert("" + 9007199254740992 === String(9007199254740992));
+assert("" + 9007199254740993 === String(9007199254740993));
+assert("" + 100000000000000000000 === String(100000000000000000000));
+assert("" + 1e21 === String(1e21));
+assert("" + -12345678901234567890 === String(-12345678901234567890));
+assert("" + 1234567890123456789 === String(1234567890123456789));
+assert("" + 1.5 === String(1.5));
+assert("" + 0 === String(0));
+assert("" + 1000000 === String(1000000));
+assert("k" + 12345678901234567890 === "k" + String(12345678901234567890));
+assert(12345678901234567890 + "k" === String(12345678901234567890) + "k");
+
+// the digits the issue named, written out so a change of formatter has to see them
+assert("k" + 12345678901234567890 === "k12345678901234567000", "k + 1.2e19 gave " + ("k" + 12345678901234567890));
+assert("" + 12345678901234567890 === "12345678901234567000");
+assert("" + 9007199254740993 === "9007199254740992");
+assert("" + 1e21 === "1e+21");
+assert("" + 1.5 === "1.5");
+
+// a literal and the same number computed at run time print the same
+let big = 12345678901234567890;
+assert(("" + big) === ("" + 12345678901234567890));
+big = big + 0;
+assert(("" + big) === ("" + 12345678901234567890));
+
+println("ok");

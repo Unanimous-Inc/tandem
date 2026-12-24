@@ -90,7 +90,13 @@ void tandem_format_number(double d, char *buf, size_t cap) {
         snprintf(buf, cap, "-Infinity");
         return;
     }
-    if (d == floor(d) && fabs(d) < 1e21) {
+    // Below 2^53 the double is an exact integer and "%.0f" prints the digits
+    // the runtime's own small-integer path prints. At 2^53 and above the double
+    // is not exact, and "%.0f" prints its binary value where the reference -- and
+    // `format_double_len` in the runtime -- print the shortest text that reads
+    // back as the same double: 12345678901234567890 came out ...168 here and
+    // ...000 in a printed value, so the fast path stops where the runtime's does.
+    if (d == floor(d) && fabs(d) < 9007199254740992.0) {
         snprintf(buf, cap, "%.0f", d);
         return;
     }
