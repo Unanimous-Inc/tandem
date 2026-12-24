@@ -97,6 +97,7 @@ typedef uint64_t Value;
     X(HOST_CSV, 57) \
     X(HOST_TOML, 58) \
     X(HOST_CBOR, 59) \
+    X(HOST_MSGPACK, 60) \
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -140,6 +141,7 @@ typedef uint64_t Value;
 #define HOST_CSV   (TAG_IMM | 57ULL)
 #define HOST_TOML   (TAG_IMM | 58ULL)
 #define HOST_CBOR   (TAG_IMM | 59ULL)
+#define HOST_MSGPACK   (TAG_IMM | 60ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -786,6 +788,10 @@ Value tandem_toml_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 // cbor: the value model written as one binary item (runtime/cbor.c).
 Value tandem_cbor_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
+// msgpack: the value model written in the wire's type-byte form
+// (runtime/msgpack.c).
+Value tandem_msgpack_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -1120,6 +1126,7 @@ static inline bool method_is_host(int id) {
            (id >= M_CSV_MIN && id <= M_CSV_MAX) ||
            (id >= M_TOML_MIN && id <= M_TOML_MAX) ||
            (id >= M_CBOR_MIN && id <= M_CBOR_MAX) ||
+           (id >= M_MSGPACK_MIN && id <= M_MSGPACK_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
            // The Object statics numbered one by one after the ranges were

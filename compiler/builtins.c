@@ -663,6 +663,13 @@ static const MethodInfo CBOR_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// msgpack: the value model written in the wire's type-byte form.
+static const MethodInfo MSGPACK_METHODS[] = {
+    {"encode", M_MSGPACK_ENCODE, FAM_HOST, ret_string, false},
+    {"decode", M_MSGPACK_DECODE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1307,6 +1314,7 @@ static const HostInfo HOSTS[] = {
     {"csv", HOST_CSV, CSV_METHODS, NULL, false},
     {"toml", HOST_TOML, TOML_METHODS, NULL, false},
     {"cbor", HOST_CBOR, CBOR_METHODS, NULL, false},
+    {"msgpack", HOST_MSGPACK, MSGPACK_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1346,6 +1354,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     CSV_METHODS,
     TOML_METHODS,
     CBOR_METHODS,
+    MSGPACK_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,

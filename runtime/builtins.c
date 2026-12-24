@@ -6684,6 +6684,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_toml_method(id, argc, a0, a1, a2);
             if (id >= M_CBOR_MIN && id <= M_CBOR_MAX)
                 return tandem_cbor_method(id, argc, a0, a1, a2);
+            if (id >= M_MSGPACK_MIN && id <= M_MSGPACK_MAX)
+                return tandem_msgpack_method(id, argc, a0, a1, a2);
             if (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX)
                 return tandem_process_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);

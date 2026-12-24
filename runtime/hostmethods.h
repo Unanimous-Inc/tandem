@@ -538,6 +538,11 @@
     X(M_CBOR_ENCODE, 3200) \
     X(M_CBOR_DECODE, 3201) \
     X(M_CBOR_MAX, 3219) \
+    /* msgpack: the value model written in the wire's type-byte form. */ \
+    /* 3220-3239 follows cbor's range. */ \
+    X(M_MSGPACK_ENCODE, 3220) \
+    X(M_MSGPACK_DECODE, 3221) \
+    X(M_MSGPACK_MAX, 3239) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -935,6 +940,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_TOML_MAX 3199
 #define M_CBOR_MIN 3200
 #define M_CBOR_MAX 3219
+#define M_MSGPACK_MIN 3220
+#define M_MSGPACK_MAX 3239
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

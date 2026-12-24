@@ -135,7 +135,8 @@ static int in_family_range(int id) {
            (id >= M_XZ_MIN && id <= M_XZ_MAX) ||
            (id >= M_CSV_MIN && id <= M_CSV_MAX) ||
            (id >= M_TOML_MIN && id <= M_TOML_MAX) ||
-           (id >= M_CBOR_MIN && id <= M_CBOR_MAX);
+           (id >= M_CBOR_MIN && id <= M_CBOR_MAX) ||
+           (id >= M_MSGPACK_MIN && id <= M_MSGPACK_MAX);
 }
 
 static char *slurp(const char *path) {
@@ -157,7 +158,7 @@ static char *slurp(const char *path) {
 // that owns it, and only an id that nothing names and nothing routes is a bug.
 static const char *const RUNTIME_SOURCES[] = {
     "builtins.c", "fs.c", "os.c", "net.c", "dns.c", "http.c", "ws.c", "h2.c",
-    "stream.c", "process.c", "sqlite.c", "unicode.c", "zlib.c", "tar.c", "zip.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "csv.c", "toml.c", "cbor.c", "core.c",
+    "stream.c", "process.c", "sqlite.c", "unicode.c", "zlib.c", "tar.c", "zip.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "core.c",
     "objects.c", "regex.c", "coro.c", "log.c", NULL,
 };
 

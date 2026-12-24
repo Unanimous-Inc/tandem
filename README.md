@@ -1298,6 +1298,7 @@ csv.parse(text, true);         // records as arrays, or objects keyed by the fir
 csv.stringify(rows, true);     // text; objects write their keys as the header row
 toml.parse(text);              // tables, arrays and scalars into objects
 cbor.encode(value);           // one CBOR item; cbor.decode(bytes) reverses it
+msgpack.encode(value);        // one MessagePack item; msgpack.decode reverses it
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1426,6 +1427,14 @@ text strings, arrays are major 4 and objects are major 5 with text keys.
 `cbor.decode(bytes)` reads integers, both string kinds, maps, arrays, the
 simple values and half, single and double floats, and refuses a truncated item
 or trailing bytes.
+
+#### `msgpack`
+
+`msgpack.encode(value)` writes the value model in MessagePack: the smallest
+integer form that holds a whole number, a float64 for the rest, strings as
+str, arrays and objects as array and map. `msgpack.decode(bytes)` reads every
+form the format defines for those kinds and refuses a truncated item or
+trailing bytes.
 
 #### `stream`
 
