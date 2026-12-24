@@ -119,15 +119,15 @@ class Wire {
   buf: number[] = [];
   pos: number = 0;
 
-  constructor(fd: number) { this.fd = fd; }
+  constructor(self: Wire, fd: number) { self.fd = fd; }
 
   // At least `n` bytes are available from `pos`.
-  private fill(n: number): void {
-    while (this.buf.length - this.pos < n) {
-      const want = n - (this.buf.length - this.pos);
+  private fill(self: Wire, n: number): void {
+    while (self.buf.length - self.pos < n) {
+      const want = n - (self.buf.length - self.pos);
       let chunk: number[] = [];
       try {
-        chunk = net.recvBytes(this.fd, want < 65536 ? 65536 : want);
+        chunk = net.recvBytes(self.fd, want < 65536 ? 65536 : want);
       } catch (err) {
         const why = err is Error ? err.message : String(err);
         throw refused("pg: the connection failed while reading (" + why + ")", CLIENT, "", "",
@@ -136,26 +136,26 @@ class Wire {
       if (chunk.length === 0) {
         throw refused("pg: the server closed the connection", "08006", "08006", "", true);
       }
-      for (let i = 0; i < chunk.length; i++) this.buf.push(chunk[i]);
+      for (let i = 0; i < chunk.length; i++) self.buf.push(chunk[i]);
     }
   }
 
-  take(n: number): number[] {
-    this.fill(n);
+  take(self: Wire, n: number): number[] {
+    self.fill(n);
     const out: number[] = [];
-    for (let i = 0; i < n; i++) out.push(this.buf[this.pos + i]);
-    this.pos += n;
-    if (this.pos >= 65536) {
+    for (let i = 0; i < n; i++) out.push(self.buf[self.pos + i]);
+    self.pos += n;
+    if (self.pos >= 65536) {
       const rest: number[] = [];
-      for (let i = this.pos; i < this.buf.length; i++) rest.push(this.buf[i]);
-      this.buf = rest;
-      this.pos = 0;
+      for (let i = self.pos; i < self.buf.length; i++) rest.push(self.buf[i]);
+      self.buf = rest;
+      self.pos = 0;
     }
     return out;
   }
 
-  byte(): number { return this.take(1)[0]; }
-  remaining(): number { return this.buf.length - this.pos; }
+  byte(self: Wire): number { return self.take(1)[0]; }
+  remaining(self: Wire): number { return self.buf.length - self.pos; }
 }
 
 interface Message {
@@ -165,18 +165,18 @@ interface Message {
 
 class Reader {
   w: Wire;
-  constructor(fd: number) { this.w = new Wire(fd); }
+  constructor(self: Reader, fd: number) { self.w = new Wire(fd); }
 
-  waiting(): number { return this.w.remaining(); }
+  waiting(self: Reader): number { return self.w.remaining(); }
 
-  next(): Message {
-    const kind = String.fromCharCode(this.w.byte());
-    const head = this.w.take(4);
+  next(self: Reader): Message {
+    const kind = String.fromCharCode(self.w.byte());
+    const head = self.w.take(4);
     const len = wire.u32be(head, 0);
     if (len < 4 || len > 268435456) {
       throw refused("pg: a message with a length of " + String(len), CLIENT, "", "", true);
     }
-    const body = this.w.take(len - 4);
+    const body = self.w.take(len - 4);
     return { kind: kind, body: body };
   }
 }
@@ -185,32 +185,32 @@ class Reader {
 class Cur {
   b: number[];
   at: number = 0;
-  constructor(b: number[]) { this.b = b; }
+  constructor(self: Cur, b: number[]) { self.b = b; }
 
-  u8(): number { const v = this.b[this.at]; this.at += 1; return v; }
-  u16(): number { const v = wire.u16be(this.b, this.at); this.at += 2; return v; }
-  i16(): number { const v = this.u16(); return v >= 32768 ? v - 65536 : v; }
-  i32(): number { const v = wire.i32be(this.b, this.at); this.at += 4; return v; }
-  str(): string {
-    let end = this.at;
-    while (end < this.b.length && this.b[end] !== 0) end++;
-    const s = wire.utf8Decode(this.b, this.at, end);
-    this.at = end < this.b.length ? end + 1 : end;
+  u8(self: Cur): number { const v = self.b[self.at]; self.at += 1; return v; }
+  u16(self: Cur): number { const v = wire.u16be(self.b, self.at); self.at += 2; return v; }
+  i16(self: Cur): number { const v = self.u16(); return v >= 32768 ? v - 65536 : v; }
+  i32(self: Cur): number { const v = wire.i32be(self.b, self.at); self.at += 4; return v; }
+  str(self: Cur): string {
+    let end = self.at;
+    while (end < self.b.length && self.b[end] !== 0) end++;
+    const s = wire.utf8Decode(self.b, self.at, end);
+    self.at = end < self.b.length ? end + 1 : end;
     return s;
   }
-  bytes(n: number): number[] {
+  bytes(self: Cur, n: number): number[] {
     const out: number[] = [];
-    for (let i = 0; i < n; i++) out.push(this.b[this.at + i]);
-    this.at += n;
+    for (let i = 0; i < n; i++) out.push(self.b[self.at + i]);
+    self.at += n;
     return out;
   }
-  rest(): number[] {
+  rest(self: Cur): number[] {
     const out: number[] = [];
-    for (let i = this.at; i < this.b.length; i++) out.push(this.b[i]);
-    this.at = this.b.length;
+    for (let i = self.at; i < self.b.length; i++) out.push(self.b[i]);
+    self.at = self.b.length;
     return out;
   }
-  more(): boolean { return this.at < this.b.length; }
+  more(self: Cur): boolean { return self.at < self.b.length; }
 }
 
 // ---- type oids ----------------------------------------------------------
@@ -538,184 +538,184 @@ export class PgStatement implements sql.Statement {
   private portal: string = "";
   private released: boolean = false;
 
-  constructor(conn: PgConnection, source: string, name: string) {
-    this.conn = conn;
-    this.source = source;
-    this.stmtName = name;
+  constructor(self: PgStatement, conn: PgConnection, source: string, name: string) {
+    self.conn = conn;
+    self.source = source;
+    self.stmtName = name;
   }
 
-  columns(): sql.Column[] {
-    this.conn.ensureDescribed(this);
-    return this.cols;
+  columns(self: PgStatement): sql.Column[] {
+    self.conn.ensureDescribed(self);
+    return self.cols;
   }
 
-  bind(values: sql.SqlValue[]): void {
-    this.check();
+  bind(self: PgStatement, values: sql.SqlValue[]): void {
+    self.check();
     const checked = sql.bindValues(values);
-    this.conn.ensureDescribed(this);
-    if (checked.length !== this.paramCount) {
-      throw refused("bind: this statement wants " + String(this.paramCount) +
-        " parameter" + (this.paramCount === 1 ? "" : "s") + ", got " + String(checked.length),
-        "08P01", "", this.source);
+    self.conn.ensureDescribed(self);
+    if (checked.length !== self.paramCount) {
+      throw refused("bind: this statement wants " + String(self.paramCount) +
+        " parameter" + (self.paramCount === 1 ? "" : "s") + ", got " + String(checked.length),
+        "08P01", "", self.source);
     }
-    this.params = checked;
-    this.rows = [];
-    this.rowAt = -1;
-    this.done = false;
-    this.started = false;
+    self.params = checked;
+    self.rows = [];
+    self.rowAt = -1;
+    self.done = false;
+    self.started = false;
   }
 
-  step(): boolean {
-    this.check();
+  step(self: PgStatement): boolean {
+    self.check();
     for (;;) {
-      if (this.rowAt + 1 < this.rows.length) {
-        this.rowAt += 1;
+      if (self.rowAt + 1 < self.rows.length) {
+        self.rowAt += 1;
         return true;
       }
-      if (this.done) return false;
-      this.conn.fetchChunk(this);
-      if (this.rows.length === 0) return false;
+      if (self.done) return false;
+      self.conn.fetchChunk(self);
+      if (self.rows.length === 0) return false;
     }
     return false;
   }
 
-  reset(): void {
-    this.check();
-    this.rows = [];
-    this.rowAt = -1;
-    this.done = false;
-    this.started = false;
+  reset(self: PgStatement): void {
+    self.check();
+    self.rows = [];
+    self.rowAt = -1;
+    self.done = false;
+    self.started = false;
   }
 
-  int(index: number): number {
-    const v = this.value(index);
+  int(self: PgStatement, index: number): number {
+    const v = self.value(index);
     if (kind v !== "number" || !Number.isInteger(v as number)) {
-      throw this.mismatch(index, "an integer");
+      throw self.mismatch(index, "an integer");
     }
     return v as number;
   }
 
-  float(index: number): number {
-    const v = this.value(index);
-    if (kind v !== "number") throw this.mismatch(index, "a number");
+  float(self: PgStatement, index: number): number {
+    const v = self.value(index);
+    if (kind v !== "number") throw self.mismatch(index, "a number");
     return v as number;
   }
 
-  text(index: number): string {
-    const v = this.value(index);
-    if (kind v !== "string") throw this.mismatch(index, "text");
+  text(self: PgStatement, index: number): string {
+    const v = self.value(index);
+    if (kind v !== "string") throw self.mismatch(index, "text");
     return v as string;
   }
 
-  blob(index: number): number[] {
-    const v = this.value(index);
-    if (!Array.isArray(v)) throw this.mismatch(index, "a blob");
+  blob(self: PgStatement, index: number): number[] {
+    const v = self.value(index);
+    if (!Array.isArray(v)) throw self.mismatch(index, "a blob");
     return v as number[];
   }
 
-  isNull(index: number): boolean {
-    return this.value(index) === null;
+  isNull(self: PgStatement, index: number): boolean {
+    return self.value(index) === null;
   }
 
-  value(index: number): sql.SqlValue {
-    this.check();
-    if (this.rowAt < 0 || this.rowAt >= this.rows.length) {
-      throw refused("no row is current: call step() first", "24000", "", this.source);
+  value(self: PgStatement, index: number): sql.SqlValue {
+    self.check();
+    if (self.rowAt < 0 || self.rowAt >= self.rows.length) {
+      throw refused("no row is current: call step() first", "24000", "", self.source);
     }
-    const row = this.rows[this.rowAt];
+    const row = self.rows[self.rowAt];
     if (index < 0 || index >= row.length) {
       throw refused("column " + String(index) + " is out of range for " +
-        String(row.length) + " columns", "42703", "", this.source);
+        String(row.length) + " columns", "42703", "", self.source);
     }
     return row[index];
   }
 
-  row(): sql.Row {
-    this.check();
-    if (this.rowAt < 0 || this.rowAt >= this.rows.length) {
-      throw refused("no row is current: call step() first", "24000", "", this.source);
+  row(self: PgStatement): sql.Row {
+    self.check();
+    if (self.rowAt < 0 || self.rowAt >= self.rows.length) {
+      throw refused("no row is current: call step() first", "24000", "", self.source);
     }
-    return this.rows[this.rowAt];
+    return self.rows[self.rowAt];
   }
 
-  rowObject(): Record<string, sql.SqlValue> {
-    const cols = this.columns();
-    const row = this.row();
+  rowObject(self: PgStatement): Record<string, sql.SqlValue> {
+    const cols = self.columns();
+    const row = self.row();
     const out: Record<string, sql.SqlValue> = {};
     for (let i = 0; i < cols.length; i++) out[cols[i].name] = row[i];
     return out;
   }
 
-  all(maxRows: number): sql.Row[] {
-    this.check();
+  all(self: PgStatement, maxRows: number): sql.Row[] {
+    self.check();
     const out: sql.Row[] = [];
-    while (this.step()) {
-      out.push(this.row());
+    while (self.step()) {
+      out.push(self.row());
       if (maxRows > 0 && out.length >= maxRows) break;
     }
     return out;
   }
 
-  each(body: sql.RowFn): void {
-    this.check();
-    while (this.step()) body(this.row());
+  each(self: PgStatement, body: sql.RowFn): void {
+    self.check();
+    while (self.step()) body(self.row());
   }
 
   // Closes the server-side statement, so a prepared statement stops costing
   // the server anything once a program is done with it.
-  finalize(): void {
-    if (this.released) return;
-    this.released = true;
-    if (this.parsed) this.conn.closeStatement(this.stmtName);
+  finalize(self: PgStatement): void {
+    if (self.released) return;
+    self.released = true;
+    if (self.parsed) self.conn.closeStatement(self.stmtName);
   }
 
-  private check(): void {
-    if (this.released) {
-      throw refused("this statement was finalized", "26000", "", this.source);
+  private check(self: PgStatement): void {
+    if (self.released) {
+      throw refused("this statement was finalized", "26000", "", self.source);
     }
   }
 
-  private mismatch(index: number, wanted: string): sql.SqlError {
+  private mismatch(self: PgStatement, index: number, wanted: string): sql.SqlError {
     let name = "column " + String(index);
-    for (let i = 0; i < this.cols.length; i++) {
-      if (i === index) name = "column '" + this.cols[i].name + "'";
+    for (let i = 0; i < self.cols.length; i++) {
+      if (i === index) name = "column '" + self.cols[i].name + "'";
     }
-    const v = this.value(index);
+    const v = self.value(index);
     return refused(name + " holds " + (v === null ? "null" : kind v) + ", not " + wanted,
-                   "42804", "", this.source);
+                   "42804", "", self.source);
   }
 
   // The connection reaches into these: a statement is a cursor the connection
   // drives.
-  name(): string { return this.stmtName; }
-  query(): string { return this.source; }
-  isParsed(): boolean { return this.parsed; }
-  markParsed(): void { this.parsed = true; }
-  isDescribed(): boolean { return this.describedFlag; }
-  setDescribed(cols: sql.Column[], oids: number[], paramCount: number): void {
-    this.cols = cols;
-    this.oids = oids;
-    this.paramCount = paramCount;
-    this.describedFlag = true;
+  name(self: PgStatement): string { return self.stmtName; }
+  query(self: PgStatement): string { return self.source; }
+  isParsed(self: PgStatement): boolean { return self.parsed; }
+  markParsed(self: PgStatement): void { self.parsed = true; }
+  isDescribed(self: PgStatement): boolean { return self.describedFlag; }
+  setDescribed(self: PgStatement, cols: sql.Column[], oids: number[], paramCount: number): void {
+    self.cols = cols;
+    self.oids = oids;
+    self.paramCount = paramCount;
+    self.describedFlag = true;
     const formats: number[] = [];
     for (let i = 0; i < oids.length; i++) {
       formats.push(canDecodeBinary(oids[i]) ? 1 : 0);
     }
-    this.formats = formats;
+    self.formats = formats;
   }
-  boundParams(): sql.SqlValue[] { return this.params; }
-  oidsOf(): number[] { return this.oids; }
-  formatsOf(): number[] {
-    if (!this.conn.binaryResults()) return [];
-    return this.formats;
+  boundParams(self: PgStatement): sql.SqlValue[] { return self.params; }
+  oidsOf(self: PgStatement): number[] { return self.oids; }
+  formatsOf(self: PgStatement): number[] {
+    if (!self.conn.binaryResults()) return [];
+    return self.formats;
   }
-  portalName(): string { return this.portal; }
-  setPortal(name: string): void { this.portal = name; this.started = true; }
-  isStarted(): boolean { return this.started; }
-  isDone(): boolean { return this.done; }
-  markDone(): void { this.done = true; }
-  beginChunk(): void { this.rows = []; this.rowAt = -1; }
-  addRow(row: sql.Row): void { this.rows.push(row); }
+  portalName(self: PgStatement): string { return self.portal; }
+  setPortal(self: PgStatement, name: string): void { self.portal = name; self.started = true; }
+  isStarted(self: PgStatement): boolean { return self.started; }
+  isDone(self: PgStatement): boolean { return self.done; }
+  markDone(self: PgStatement): void { self.done = true; }
+  beginChunk(self: PgStatement): void { self.rows = []; self.rowAt = -1; }
+  addRow(self: PgStatement, row: sql.Row): void { self.rows.push(row); }
 }
 // ---- COPY ---------------------------------------------------------------
 
@@ -726,26 +726,26 @@ export class PgCopyIn {
   private conn: PgConnection;
   private open: boolean = true;
 
-  constructor(conn: PgConnection) { this.conn = conn; }
+  constructor(self: PgCopyIn, conn: PgConnection) { self.conn = conn; }
 
-  write(text: string): void {
-    if (!this.open) throw refused("copyIn: the copy already ended", "25000", "");
-    this.conn.sendCopyData(text);
+  write(self: PgCopyIn, text: string): void {
+    if (!self.open) throw refused("copyIn: the copy already ended", "25000", "");
+    self.conn.sendCopyData(text);
   }
 
   // Finish the copy. The server answers with CommandComplete and the row
   // count, which is what this returns.
-  end(): number {
-    if (!this.open) throw refused("copyIn: the copy already ended", "25000", "");
-    this.open = false;
-    return this.conn.finishCopyIn();
+  end(self: PgCopyIn): number {
+    if (!self.open) throw refused("copyIn: the copy already ended", "25000", "");
+    self.open = false;
+    return self.conn.finishCopyIn();
   }
 
   // Abort it: the rows already sent are discarded.
-  fail(message: string): void {
-    if (!this.open) return;
-    this.open = false;
-    this.conn.abortCopyIn(message);
+  fail(self: PgCopyIn, message: string): void {
+    if (!self.open) return;
+    self.open = false;
+    self.conn.abortCopyIn(message);
   }
 }
 
@@ -757,43 +757,43 @@ export class PgCopyOut {
   private at: number = 0;
   private done: boolean = false;
 
-  constructor(conn: PgConnection) { this.conn = conn; }
+  constructor(self: PgCopyOut, conn: PgConnection) { self.conn = conn; }
 
-  read(): string | undefined {
-    while (this.at >= this.lines.length) {
-      if (this.done) return undefined;
-      this.conn.readCopyData(this);
+  read(self: PgCopyOut): string | undefined {
+    while (self.at >= self.lines.length) {
+      if (self.done) return undefined;
+      self.conn.readCopyData(self);
     }
-    const line = this.lines[this.at];
-    this.at += 1;
+    const line = self.lines[self.at];
+    self.at += 1;
     return line;
   }
 
   // Every remaining line, without the trailing newline of each.
-  rest(): string[] {
+  rest(self: PgCopyOut): string[] {
     const out: string[] = [];
     for (;;) {
-      const line = this.read();
+      const line = self.read();
       if (line === undefined) break;
       out.push(line);
     }
     return out;
   }
 
-  close(): void {
-    while (!this.done) this.conn.readCopyData(this);
+  close(self: PgCopyOut): void {
+    while (!self.done) self.conn.readCopyData(self);
   }
 
-  addLines(text: string): void {
+  addLines(self: PgCopyOut, text: string): void {
     const parts = text.split("\n");
     for (let i = 0; i < parts.length; i++) {
       if (i === parts.length - 1 && parts[i] === "") continue;
-      this.lines.push(parts[i]);
+      self.lines.push(parts[i]);
     }
   }
 
-  markDone(): void { this.done = true; }
-  isDone(): boolean { return this.done; }
+  markDone(self: PgCopyOut): void { self.done = true; }
+  isDone(self: PgCopyOut): boolean { return self.done; }
 }
 
 // ---- connections --------------------------------------------------------
@@ -808,7 +808,7 @@ export class PgConnection implements sql.Connection {
   private noteQueue: Notification[] = [];
   private lastAffected: number = 0;
   private binaryWanted: boolean = true;
-  binaryResults(): boolean { return this.binaryWanted; }
+  binaryResults(self: PgConnection): boolean { return self.binaryWanted; }
   private chunkRows: number = 1000;
   private cacheRef: any = null;
   private cacheLimit: number = 32;
@@ -816,57 +816,57 @@ export class PgConnection implements sql.Connection {
   private options: ConnectOptions;
   private queryText: string = "";
 
-  constructor(fd: number, options: ConnectOptions) {
-    this.fd = fd;
-    this.r = new Reader(fd);
-    this.options = options;
-    this.binaryWanted = options.binary === undefined ? true : options.binary;
-    this.chunkRows = options.chunk === undefined ? 1000 : options.chunk;
-    this.cacheLimit = options.cache === undefined ? 32 : options.cache;
+  constructor(self: PgConnection, fd: number, options: ConnectOptions) {
+    self.fd = fd;
+    self.r = new Reader(fd);
+    self.options = options;
+    self.binaryWanted = options.binary === undefined ? true : options.binary;
+    self.chunkRows = options.chunk === undefined ? 1000 : options.chunk;
+    self.cacheLimit = options.cache === undefined ? 32 : options.cache;
   }
 
-  driver(): string { return "pg"; }
+  driver(self: PgConnection): string { return "pg"; }
 
   // ---- the handshake ----------------------------------------------------
 
-  open(): void {
-    const user = this.options.user === undefined ? "postgres" : this.options.user;
-    const database = this.options.database === undefined ? user : this.options.database;
-    const app = this.options.applicationName === undefined ? "tandem" : this.options.applicationName;
+  open(self: PgConnection): void {
+    const user = self.options.user === undefined ? "postgres" : self.options.user;
+    const database = self.options.database === undefined ? user : self.options.database;
+    const app = self.options.applicationName === undefined ? "tandem" : self.options.applicationName;
     const hello = startupFrame(
       ["user", "database", "application_name", "client_encoding"],
       [user, database, app, "UTF8"]);
-    send(this.fd, hello);
+    send(self.fd, hello);
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "R") {
         const c = new Cur(m.body);
         const code = c.i32();
         if (code === 0) continue;
         if (code === 3) {
           const body: number[] = [];
-          pushCString(body, this.options.password === undefined ? "" : this.options.password);
-          send(this.fd, frame("p", body));
+          pushCString(body, self.options.password === undefined ? "" : self.options.password);
+          send(self.fd, frame("p", body));
           continue;
         }
         if (code === 5) {
           const salt = c.bytes(4);
-          send(this.fd, frame("p", this.md5Response(user, salt)));
+          send(self.fd, frame("p", self.md5Response(user, salt)));
           continue;
         }
         if (code === 10) {
-          this.scram(c, user);
+          self.scram(c, user);
           continue;
         }
         throw refused("pg: unsupported authentication method " + String(code), "28000",
                       "28000", "", true);
       }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
       if (m.kind === "K") continue;
-      if (m.kind === "N") { this.note(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
       if (m.kind === "E") throw errorOf(m.body, "");
       if (m.kind === "Z") {
-        this.txStatus = String.fromCharCode(m.body[0]);
+        self.txStatus = String.fromCharCode(m.body[0]);
         return;
       }
       throw refused("pg: unexpected message '" + m.kind + "' during startup", CLIENT, "", "",
@@ -874,14 +874,14 @@ export class PgConnection implements sql.Connection {
     }
   }
 
-  private readParameterStatus(body: number[]): void {
+  private readParameterStatus(self: PgConnection, body: number[]): void {
     const c = new Cur(body);
     const key = c.str();
     const value = c.str();
-    this.params[key] = value;
+    self.params[key] = value;
   }
 
-  private note(body: number[]): void {
+  private note(self: PgConnection, body: number[]): void {
     const c = new Cur(body);
     let message = "";
     while (c.more()) {
@@ -890,11 +890,11 @@ export class PgConnection implements sql.Connection {
       const v = c.str();
       if (f === "M") message = v;
     }
-    this.noticeQueue.push(message);
+    self.noticeQueue.push(message);
   }
 
-  private md5Response(user: string, salt: number[]): number[] {
-    const password = this.options.password === undefined ? "" : this.options.password;
+  private md5Response(self: PgConnection, user: string, salt: number[]): number[] {
+    const password = self.options.password === undefined ? "" : self.options.password;
     const inner = crypto.md5(password + user);
     let salted = inner;
     for (let i = 0; i < salt.length; i++) {
@@ -910,7 +910,7 @@ export class PgConnection implements sql.Connection {
   // SCRAM-SHA-256, RFC 7677 over RFC 5802. The client does not support channel
   // binding ("n,,"), which is what a server that offered SCRAM-SHA-256 alone
   // expects from a client with no TLS channel to bind to.
-  private scram(c: Cur, user: string): void {
+  private scram(self: PgConnection, c: Cur, user: string): void {
     let mechanisms: string[] = [];
     for (;;) {
       const m = c.str();
@@ -925,7 +925,7 @@ export class PgConnection implements sql.Connection {
       throw refused("pg: the server offered no SASL mechanism this driver speaks (" +
         mechanisms.join(", ") + ")", "28000", "28000", "", true);
     }
-    const password = this.options.password === undefined ? "" : this.options.password;
+    const password = self.options.password === undefined ? "" : self.options.password;
     const nonce = wire.base64Of(crypto.randomBytes(18));
     const clientFirstBare = "n=*,r=" + nonce;
     const clientFirst = "n,," + clientFirstBare;
@@ -934,14 +934,14 @@ export class PgConnection implements sql.Connection {
     const firstBytes = wire.utf8Encode(clientFirst);
     wire.putU32(first, firstBytes.length);
     for (let i = 0; i < firstBytes.length; i++) first.push(firstBytes[i]);
-    send(this.fd, frame("p", first));
+    send(self.fd, frame("p", first));
 
     let serverFirst = "";
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "E") throw errorOf(m.body, "");
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
       if (m.kind !== "R") {
         throw refused("pg: unexpected message '" + m.kind + "' during SCRAM", CLIENT, "", "",
                       true);
@@ -981,13 +981,13 @@ export class PgConnection implements sql.Connection {
                                      authMessage);
     const proof = xorBytes(hexBytes(clientKeyHex), hexBytes(clientSigHex));
     const clientFinal = clientFinalBare + ",p=" + wire.base64Of(proof);
-    send(this.fd, frame("p", wire.utf8Encode(clientFinal)));
+    send(self.fd, frame("p", wire.utf8Encode(clientFinal)));
 
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "E") throw errorOf(m.body, "");
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
       if (m.kind !== "R") {
         throw refused("pg: unexpected message '" + m.kind + "' during SCRAM finish", CLIENT,
                       "", "", true);
@@ -1021,10 +1021,10 @@ export class PgConnection implements sql.Connection {
   // Reads messages until the server says it is ready, handling the ones that
   // arrive at any time (notices, parameter changes, notifications) and giving
   // DataRow to `into` when a statement is being read.
-  private readUntilReady(into: PgStatement | null, copyOut: PgCopyOut | null): void {
+  private readUntilReady(self: PgConnection, into: PgStatement | null, copyOut: PgCopyOut | null): void {
     let failed: sql.SqlError | null = null;
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "D") {
         if (into !== null) {
           into.addRow(readDataRow(m.body, into.oidsOf(), into.formatsOf()));
@@ -1033,23 +1033,23 @@ export class PgConnection implements sql.Connection {
       }
       if (m.kind === "C") {
         const c = new Cur(m.body);
-        this.lastAffected = tagRows(c.str());
+        self.lastAffected = tagRows(c.str());
         if (into !== null) into.markDone();
         continue;
       }
       if (m.kind === "s") continue; // PortalSuspended: more rows wait
       if (m.kind === "Z") {
-        this.txStatus = String.fromCharCode(m.body[0]);
+        self.txStatus = String.fromCharCode(m.body[0]);
         if (failed !== null) throw failed;
         return;
       }
       if (m.kind === "E") {
-        if (failed === null) failed = errorOf(m.body, this.queryText);
+        if (failed === null) failed = errorOf(m.body, self.queryText);
         continue;
       }
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
-      if (m.kind === "A") { this.readNotification(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { self.readNotification(m.body); continue; }
       if (m.kind === "d") {
         if (copyOut !== null) copyOut.addLines(wire.utf8Decode(m.body, 0, m.body.length));
         continue;
@@ -1064,42 +1064,42 @@ export class PgConnection implements sql.Connection {
     }
   }
 
-  private readNotification(body: number[]): void {
+  private readNotification(self: PgConnection, body: number[]): void {
     const c = new Cur(body);
     const pid = c.i32();
     const channel = c.str();
     const payload = c.str();
     const n: Notification = { pid: pid, channel: channel, payload: payload };
-    this.noteQueue.push(n);
+    self.noteQueue.push(n);
   }
 
   // ---- statements -------------------------------------------------------
 
-  private makeStatement(text: string): sql.Statement {
-    this.seq += 1;
-    return new PgStatement(this, text, "t" + String(this.seq));
+  private makeStatement(self: PgConnection, text: string): sql.Statement {
+    self.seq += 1;
+    return new PgStatement(self, text, "t" + String(self.seq));
   }
 
-  private cache(): sql.StatementCache {
-    if (this.cacheRef === null) {
-      this.cacheRef = new sql.StatementCache(this.makeStatement, this.cacheLimit);
+  private cache(self: PgConnection): sql.StatementCache {
+    if (self.cacheRef === null) {
+      self.cacheRef = new sql.StatementCache(self.makeStatement, self.cacheLimit);
     }
-    return this.cacheRef as sql.StatementCache;
+    return self.cacheRef as sql.StatementCache;
   }
 
   // A statement the caller owns: it is not in the cache, and `finalize` closes
   // it on the server.
-  prepare(text: string): sql.Statement {
-    this.refuse(text);
-    this.seq += 1;
-    return new PgStatement(this, text, "t" + String(this.seq));
+  prepare(self: PgConnection, text: string): sql.Statement {
+    self.refuse(text);
+    self.seq += 1;
+    return new PgStatement(self, text, "t" + String(self.seq));
   }
 
   // Parse + Describe + Sync: the statement's parameters and its columns.
-  ensureDescribed(stmt: PgStatement): void {
+  ensureDescribed(self: PgConnection, stmt: PgStatement): void {
     if (stmt.isDescribed()) return;
-    this.refuse(stmt.query());
-    this.queryText = stmt.query();
+    self.refuse(stmt.query());
+    self.queryText = stmt.query();
     const body: number[] = [];
     pushCString(body, stmt.name());
     pushCString(body, stmt.query());
@@ -1114,14 +1114,14 @@ export class PgConnection implements sql.Connection {
     for (let i = 0; i < f2.length; i++) out.push(f2[i]);
     const sy = frame("S", []);
     for (let i = 0; i < sy.length; i++) out.push(sy[i]);
-    send(this.fd, out);
+    send(self.fd, out);
     stmt.markParsed();
     let cols: sql.Column[] = [];
     let oids: number[] = [];
     let paramCount = 0;
     let failed: sql.SqlError | null = null;
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "T") {
         cols = readRowDescription(m.body);
         oids = rowOids(m.body);
@@ -1133,14 +1133,14 @@ export class PgConnection implements sql.Connection {
         continue;
       }
       if (m.kind === "E") {
-        if (failed === null) failed = errorOf(m.body, this.queryText);
+        if (failed === null) failed = errorOf(m.body, self.queryText);
         continue;
       }
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
-      if (m.kind === "A") { this.readNotification(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { self.readNotification(m.body); continue; }
       if (m.kind === "Z") {
-        this.txStatus = String.fromCharCode(m.body[0]);
+        self.txStatus = String.fromCharCode(m.body[0]);
         if (failed !== null) throw failed;
         break;
       }
@@ -1149,15 +1149,15 @@ export class PgConnection implements sql.Connection {
   }
 
   // One Execute's worth of rows: Bind (on the first chunk) + Execute + Sync.
-  fetchChunk(stmt: PgStatement): void {
-    this.ensureDescribed(stmt);
-    this.refuse(stmt.query());
-    this.queryText = stmt.query();
+  fetchChunk(self: PgConnection, stmt: PgStatement): void {
+    self.ensureDescribed(stmt);
+    self.refuse(stmt.query());
+    self.queryText = stmt.query();
     stmt.beginChunk();
     const out: number[] = [];
     if (!stmt.isStarted()) {
-      this.seq += 1;
-      const portal = "p" + String(this.seq);
+      self.seq += 1;
+      const portal = "p" + String(self.seq);
       stmt.setPortal(portal);
       const bind: number[] = [];
       pushCString(bind, portal);
@@ -1183,70 +1183,70 @@ export class PgConnection implements sql.Connection {
     }
     const exec: number[] = [];
     pushCString(exec, stmt.portalName());
-    wire.putU32(exec, this.chunkRows);
+    wire.putU32(exec, self.chunkRows);
     const f2 = frame("E", exec);
     for (let i = 0; i < f2.length; i++) out.push(f2[i]);
     const fl = frame("H", []);
     for (let i = 0; i < fl.length; i++) out.push(fl[i]);
-    send(this.fd, out);
-    this.readChunk(stmt);
+    send(self.fd, out);
+    self.readChunk(stmt);
   }
 
   // Reads one Execute's worth of rows. Sync is held back while the portal is
   // suspended: Sync would end the implicit transaction, and closing the
   // transaction closes the portal the next Execute names.
-  private readChunk(stmt: PgStatement): void {
+  private readChunk(self: PgConnection, stmt: PgStatement): void {
     let failed: sql.SqlError | null = null;
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "D") {
         stmt.addRow(readDataRow(m.body, stmt.oidsOf(), stmt.formatsOf()));
         continue;
       }
       if (m.kind === "C") {
         const c = new Cur(m.body);
-        this.lastAffected = tagRows(c.str());
+        self.lastAffected = tagRows(c.str());
         stmt.markDone();
-        send(this.fd, frame("S", []));
-        this.drainReady(null);
+        send(self.fd, frame("S", []));
+        self.drainReady(null);
         return;
       }
       if (m.kind === "s") return; // PortalSuspended: the portal is still open
       if (m.kind === "E") {
-        if (failed === null) failed = errorOf(m.body, this.queryText);
-        send(this.fd, frame("S", []));
-        this.drainReady(failed);
+        if (failed === null) failed = errorOf(m.body, self.queryText);
+        send(self.fd, frame("S", []));
+        self.drainReady(failed);
         return;
       }
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
-      if (m.kind === "A") { this.readNotification(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { self.readNotification(m.body); continue; }
       continue;
     }
   }
 
   // After a Sync: reads to ReadyForQuery, carrying any error collected on the
   // way out.
-  private drainReady(failed: sql.SqlError | null): void {
+  private drainReady(self: PgConnection, failed: sql.SqlError | null): void {
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "Z") {
-        this.txStatus = String.fromCharCode(m.body[0]);
+        self.txStatus = String.fromCharCode(m.body[0]);
         if (failed !== null) throw failed;
         return;
       }
       if (m.kind === "E") {
-        if (failed === null) failed = errorOf(m.body, this.queryText);
+        if (failed === null) failed = errorOf(m.body, self.queryText);
         continue;
       }
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
-      if (m.kind === "A") { this.readNotification(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
+      if (m.kind === "A") { self.readNotification(m.body); continue; }
     }
   }
 
-  closeStatement(name: string): void {
-    if (this.shut) return;
+  closeStatement(self: PgConnection, name: string): void {
+    if (self.shut) return;
     const body: number[] = [];
     body.push("S".charCodeAt(0));
     pushCString(body, name);
@@ -1255,44 +1255,44 @@ export class PgConnection implements sql.Connection {
     for (let i = 0; i < f.length; i++) out.push(f[i]);
     const sy = frame("S", []);
     for (let i = 0; i < sy.length; i++) out.push(sy[i]);
-    send(this.fd, out);
-    this.readUntilReady(null, null);
+    send(self.fd, out);
+    self.readUntilReady(null, null);
   }
 
   // ---- the interface ----------------------------------------------------
 
   // A simple query: one round trip, any number of statements, no parameters.
-  simple(text: string): number {
-    this.refuse(text);
-    this.queryText = text;
+  simple(self: PgConnection, text: string): number {
+    self.refuse(text);
+    self.queryText = text;
     const body: number[] = [];
     pushCString(body, text);
-    send(this.fd, frame("Q", body));
-    this.readUntilReady(null, null);
-    return this.lastAffected;
+    send(self.fd, frame("Q", body));
+    self.readUntilReady(null, null);
+    return self.lastAffected;
   }
 
-  exec(text: string, params: sql.SqlValue[] = []): number {
-    this.refuse(text);
-    if (params.length === 0) return this.simple(text);
-    const stmt = this.cache().take(text);
+  exec(self: PgConnection, text: string, params: sql.SqlValue[] = []): number {
+    self.refuse(text);
+    if (params.length === 0) return self.simple(text);
+    const stmt = self.cache().take(text);
     stmt.bind(params);
     while (stmt.step()) {
       // `exec` is for statements that answer nothing worth reading.
     }
-    return this.lastAffected;
+    return self.lastAffected;
   }
 
-  query(text: string, params: sql.SqlValue[] = []): sql.Row[] {
-    this.refuse(text);
-    const stmt = this.cache().take(text);
+  query(self: PgConnection, text: string, params: sql.SqlValue[] = []): sql.Row[] {
+    self.refuse(text);
+    const stmt = self.cache().take(text);
     stmt.bind(params);
     return stmt.all(0);
   }
 
-  begin(): void { this.exec("BEGIN", []); }
+  begin(self: PgConnection): void { self.exec("BEGIN", []); }
 
-  beginWith(options: BeginOptions): void {
+  beginWith(self: PgConnection, options: BeginOptions): void {
     let text = "BEGIN";
     if (options.isolation !== undefined) {
       const iso = options.isolation.toLowerCase();
@@ -1304,88 +1304,88 @@ export class PgConnection implements sql.Connection {
     }
     if (options.readOnly === true) text += " READ ONLY";
     if (options.deferrable === true) text += " DEFERRABLE";
-    this.exec(text, []);
+    self.exec(text, []);
   }
 
-  commit(): void { this.exec("COMMIT", []); }
-  rollback(): void { this.exec("ROLLBACK", []); }
+  commit(self: PgConnection): void { self.exec("COMMIT", []); }
+  rollback(self: PgConnection): void { self.exec("ROLLBACK", []); }
 
-  inTransaction(): boolean { return this.txStatus === "T" || this.txStatus === "E"; }
+  inTransaction(self: PgConnection): boolean { return self.txStatus === "T" || self.txStatus === "E"; }
 
-  transaction(body: sql.VoidFn): void { sql.runTransaction(this, body); }
+  transaction(self: PgConnection, body: sql.VoidFn): void { sql.runTransaction(self, body); }
 
-  close(): void {
-    if (this.shut) return;
-    if (this.cacheRef !== null) (this.cacheRef as sql.StatementCache).clear();
-    this.shut = true;
+  close(self: PgConnection): void {
+    if (self.shut) return;
+    if (self.cacheRef !== null) (self.cacheRef as sql.StatementCache).clear();
+    self.shut = true;
     try {
-      net.close(this.fd);
+      net.close(self.fd);
     } catch (err) {
       // a socket that is already gone is closed already
     }
   }
 
-  isClosed(): boolean { return this.shut; }
+  isClosed(self: PgConnection): boolean { return self.shut; }
 
   // ---- COPY -------------------------------------------------------------
 
-  copyIn(text: string): PgCopyIn {
-    this.refuse(text);
-    this.queryText = text;
+  copyIn(self: PgConnection, text: string): PgCopyIn {
+    self.refuse(text);
+    self.queryText = text;
     const body: number[] = [];
     pushCString(body, text);
-    send(this.fd, frame("Q", body));
+    send(self.fd, frame("Q", body));
     for (;;) {
-      const m = this.r.next();
-      if (m.kind === "G") return new PgCopyIn(this);
+      const m = self.r.next();
+      if (m.kind === "G") return new PgCopyIn(self);
       if (m.kind === "E") throw errorOf(m.body, text);
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
       if (m.kind === "Z") {
-        this.txStatus = String.fromCharCode(m.body[0]);
+        self.txStatus = String.fromCharCode(m.body[0]);
         throw refused("pg: the server answered the COPY without asking for data", CLIENT, "",
                       text);
       }
     }
-    return new PgCopyIn(this);
+    return new PgCopyIn(self);
   }
 
-  sendCopyData(text: string): void {
-    send(this.fd, frame("d", wire.utf8Encode(text)));
+  sendCopyData(self: PgConnection, text: string): void {
+    send(self.fd, frame("d", wire.utf8Encode(text)));
   }
 
-  finishCopyIn(): number {
-    send(this.fd, frame("c", []));
-    this.readUntilReady(null, null);
-    return this.lastAffected;
+  finishCopyIn(self: PgConnection): number {
+    send(self.fd, frame("c", []));
+    self.readUntilReady(null, null);
+    return self.lastAffected;
   }
 
-  abortCopyIn(message: string): void {
+  abortCopyIn(self: PgConnection, message: string): void {
     const body: number[] = [];
     pushCString(body, message);
-    send(this.fd, frame("f", body));
+    send(self.fd, frame("f", body));
     try {
-      this.readUntilReady(null, null);
+      self.readUntilReady(null, null);
     } catch (err) {
       // the copy was refused, which is what was asked for
     }
   }
 
-  copyOut(text: string): PgCopyOut {
-    this.refuse(text);
-    this.queryText = text;
-    const out = new PgCopyOut(this);
+  copyOut(self: PgConnection, text: string): PgCopyOut {
+    self.refuse(text);
+    self.queryText = text;
+    const out = new PgCopyOut(self);
     const body: number[] = [];
     pushCString(body, text);
-    send(this.fd, frame("Q", body));
+    send(self.fd, frame("Q", body));
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "H") return out;
       if (m.kind === "E") throw errorOf(m.body, text);
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
       if (m.kind === "Z") {
-        this.txStatus = String.fromCharCode(m.body[0]);
+        self.txStatus = String.fromCharCode(m.body[0]);
         out.markDone();
         return out;
       }
@@ -1394,40 +1394,40 @@ export class PgConnection implements sql.Connection {
   }
 
   // One step of a COPY OUT: read one message and give it to the reader.
-  readCopyData(out: PgCopyOut): void {
+  readCopyData(self: PgConnection, out: PgCopyOut): void {
     for (;;) {
-      const m = this.r.next();
+      const m = self.r.next();
       if (m.kind === "d") {
         out.addLines(wire.utf8Decode(m.body, 0, m.body.length));
         return;
       }
       if (m.kind === "c") { out.markDone(); continue; }
-      if (m.kind === "C") { this.lastAffected = tagRows(new Cur(m.body).str()); continue; }
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
+      if (m.kind === "C") { self.lastAffected = tagRows(new Cur(m.body).str()); continue; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
       if (m.kind === "Z") {
-        this.txStatus = String.fromCharCode(m.body[0]);
+        self.txStatus = String.fromCharCode(m.body[0]);
         out.markDone();
         return;
       }
-      if (m.kind === "E") throw errorOf(m.body, this.queryText);
+      if (m.kind === "E") throw errorOf(m.body, self.queryText);
     }
   }
 
   // ---- LISTEN / NOTIFY --------------------------------------------------
 
-  listen(channel: string): void { this.simple("LISTEN " + quoteIdentifier(channel)); }
-  unlisten(channel: string): void { this.simple("UNLISTEN " + quoteIdentifier(channel)); }
+  listen(self: PgConnection, channel: string): void { self.simple("LISTEN " + quoteIdentifier(channel)); }
+  unlisten(self: PgConnection, channel: string): void { self.simple("UNLISTEN " + quoteIdentifier(channel)); }
 
-  notify(channel: string, payload: string): void {
+  notify(self: PgConnection, channel: string, payload: string): void {
     const quote = payload.split("'").join("''");
-    this.simple("NOTIFY " + quoteIdentifier(channel) + ", '" + quote + "'");
+    self.simple("NOTIFY " + quoteIdentifier(channel) + ", '" + quote + "'");
   }
 
-  notifications(): Notification[] {
+  notifications(self: PgConnection): Notification[] {
     const out: Notification[] = [];
-    for (let i = 0; i < this.noteQueue.length; i++) out.push(this.noteQueue[i]);
-    this.noteQueue = [];
+    for (let i = 0; i < self.noteQueue.length; i++) out.push(self.noteQueue[i]);
+    self.noteQueue = [];
     return out;
   }
 
@@ -1435,42 +1435,42 @@ export class PgConnection implements sql.Connection {
   // wait is a poll on the socket, because a socket timeout in this runtime is
   // a panic rather than an error a program can catch; a quiet channel is an
   // empty list, and a server that dropped is still an error.
-  awaitNotifications(ms: number): Notification[] {
-    this.refuse("awaitNotifications");
-    if (this.noteQueue.length > 0) return this.notifications();
+  awaitNotifications(self: PgConnection, ms: number): Notification[] {
+    self.refuse("awaitNotifications");
+    if (self.noteQueue.length > 0) return self.notifications();
     const until = Date.now() + ms;
     for (;;) {
-      if (this.r.waiting() === 0 && net.available(this.fd) === 0) {
+      if (self.r.waiting() === 0 && net.available(self.fd) === 0) {
         if (Date.now() >= until) break;
         continue;
       }
-      const m = this.r.next();
-      if (m.kind === "A") { this.readNotification(m.body); break; }
-      if (m.kind === "N") { this.note(m.body); continue; }
-      if (m.kind === "S") { this.readParameterStatus(m.body); continue; }
-      if (m.kind === "E") throw errorOf(m.body, this.queryText);
+      const m = self.r.next();
+      if (m.kind === "A") { self.readNotification(m.body); break; }
+      if (m.kind === "N") { self.note(m.body); continue; }
+      if (m.kind === "S") { self.readParameterStatus(m.body); continue; }
+      if (m.kind === "E") throw errorOf(m.body, self.queryText);
       continue;
     }
-    return this.notifications();
+    return self.notifications();
   }
 
-  notices(): string[] {
+  notices(self: PgConnection): string[] {
     const out: string[] = [];
-    for (let i = 0; i < this.noticeQueue.length; i++) out.push(this.noticeQueue[i]);
-    this.noticeQueue = [];
+    for (let i = 0; i < self.noticeQueue.length; i++) out.push(self.noticeQueue[i]);
+    self.noticeQueue = [];
     return out;
   }
 
   // A server parameter as the server reported it (server_version, TimeZone).
-  parameter(name: string): string {
-    const v = this.params[name];
+  parameter(self: PgConnection, name: string): string {
+    const v = self.params[name];
     return v === undefined ? "" : v;
   }
 
-  txState(): string { return this.txStatus; }
+  txState(self: PgConnection): string { return self.txStatus; }
 
-  private refuse(what: string): void {
-    if (this.shut) {
+  private refuse(self: PgConnection, what: string): void {
+    if (self.shut) {
       throw refused("the connection is closed (" + what + ")", "08003", "08003", what, true);
     }
   }
@@ -1528,56 +1528,56 @@ export class PgPool {
   private idle: PgConnection[] = [];
   private opened: number = 0;
 
-  constructor(options: ConnectOptions = {}, max: number = 4) {
-    this.options = options;
-    this.max = max;
+  constructor(self: PgPool, options: ConnectOptions = {}, max: number = 4) {
+    self.options = options;
+    self.max = max;
   }
 
-  size(): number { return this.idle.length; }
-  openedCount(): number { return this.opened; }
+  size(self: PgPool): number { return self.idle.length; }
+  openedCount(self: PgPool): number { return self.opened; }
 
-  acquire(): PgConnection {
-    while (this.idle.length > 0) {
-      const c = this.idle[this.idle.length - 1];
-      this.idle = this.idle.slice(0, this.idle.length - 1);
-      if (this.healthy(c)) return c;
-      this.discard(c);
+  acquire(self: PgPool): PgConnection {
+    while (self.idle.length > 0) {
+      const c = self.idle[self.idle.length - 1];
+      self.idle = self.idle.slice(0, self.idle.length - 1);
+      if (self.healthy(c)) return c;
+      self.discard(c);
     }
-    if (this.opened >= this.max) {
-      throw refused("pool: all " + String(this.max) + " connections are in use", CLIENT);
+    if (self.opened >= self.max) {
+      throw refused("pool: all " + String(self.max) + " connections are in use", CLIENT);
     }
-    const c = connect(this.options);
-    this.opened += 1;
+    const c = connect(self.options);
+    self.opened += 1;
     return c;
   }
 
-  release(c: PgConnection): void {
-    if (!this.healthy(c) || this.idle.length >= this.max) {
-      this.discard(c);
+  release(self: PgPool, c: PgConnection): void {
+    if (!self.healthy(c) || self.idle.length >= self.max) {
+      self.discard(c);
       return;
     }
-    this.idle.push(c);
+    self.idle.push(c);
   }
 
-  withConnection(body: PoolBody): void {
-    const c = this.acquire();
+  withConnection(self: PgPool, body: PoolBody): void {
+    const c = self.acquire();
     let ok = false;
     try {
       body(c);
       ok = true;
     } catch (err) {
-      this.discard(c);
+      self.discard(c);
       throw err;
     }
-    if (ok) this.release(c);
+    if (ok) self.release(c);
   }
 
-  close(): void {
-    for (let i = 0; i < this.idle.length; i++) this.discard(this.idle[i]);
-    this.idle = [];
+  close(self: PgPool): void {
+    for (let i = 0; i < self.idle.length; i++) self.discard(self.idle[i]);
+    self.idle = [];
   }
 
-  private healthy(c: PgConnection): boolean {
+  private healthy(self: PgPool, c: PgConnection): boolean {
     if (c.isClosed()) return false;
     try {
       if (c.inTransaction()) c.exec("ROLLBACK", []);
@@ -1588,8 +1588,8 @@ export class PgPool {
     }
   }
 
-  private discard(c: PgConnection): void {
+  private discard(self: PgPool, c: PgConnection): void {
     try { c.close(); } catch (err) {}
-    if (this.opened > 0) this.opened -= 1;
+    if (self.opened > 0) self.opened -= 1;
   }
 }
