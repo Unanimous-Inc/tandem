@@ -15,6 +15,10 @@ static const char *const RUNTIME_SOURCES[] = {
     "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c",
     "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", NULL,
 };
+// One slot per runtime file: the source list, object paths, IR paths, and
+// the linker argv built from them all live in arrays of this length.
+#define RUNTIME_MAX_FILES 96
+
 // `version.h` is generated from VERSION by the Makefile and carries the version
 // string os.c reports, so it belongs in the content hash: a version bump has to
 // recompile the runtime rather than reuse objects that answer the old one.
@@ -322,7 +326,7 @@ static char *runtime_objects(bool debug) {
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
-    const char *files[32];
+    const char *files[RUNTIME_MAX_FILES];
     int nfiles = 0;
     for (int i = 0; RUNTIME_SOURCES[i]; i++) files[nfiles++] = RUNTIME_SOURCES[i];
     for (int i = 0; RUNTIME_HEADERS[i]; i++) files[nfiles++] = RUNTIME_HEADERS[i];
@@ -396,7 +400,7 @@ static const char *runtime_ir(bool debug) {
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
-    const char *files[32];
+    const char *files[RUNTIME_MAX_FILES];
     int nfiles = 0;
     for (int i = 0; RUNTIME_SOURCES[i]; i++) files[nfiles++] = RUNTIME_SOURCES[i];
     for (int i = 0; RUNTIME_HEADERS[i]; i++) files[nfiles++] = RUNTIME_HEADERS[i];
@@ -643,15 +647,15 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     if (parts < 1) parts = 1;
 
     char *objects = arena_strdup(runtime_objects(debug));
-    char *objs[32];
-    split_paths(objects, objs, 31);
+    char *objs[RUNTIME_MAX_FILES];
+    split_paths(objects, objs, RUNTIME_MAX_FILES - 1);
 
     // The runtime's IR is linked into the program as one module when the
     // linker can do it, so clang inlines the runtime's hot paths into the
     // user's code. The runtime objects are then not needed.
     const char *rt_ir = runtime_ir(debug);
-    char *irs_path[32];
-    split_paths(arena_strdup(rt_ir ? rt_ir : ""), irs_path, 31);
+    char *irs_path[RUNTIME_MAX_FILES];
+    split_paths(arena_strdup(rt_ir ? rt_ir : ""), irs_path, RUNTIME_MAX_FILES - 1);
 
     // One object per partition, compiled concurrently.
     char **obj_paths = (char **)calloc((size_t)parts, sizeof(char *));
@@ -669,7 +673,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         const char *linker = linker_name();
         if (linker) {
             char *merged = str_fmt("%s.merged.bc", out_path);
-            char *argv[32];
+            char *argv[RUNTIME_MAX_FILES + 8];
             int n = 0;
             argv[n++] = (char *)linker;
             argv[n++] = ir_paths[0];
