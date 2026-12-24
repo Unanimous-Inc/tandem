@@ -9,6 +9,7 @@
 //   tandem lint  <file-or-dir>...    warn about suspicious code
 //   tandem repl                      a line-at-a-time session
 //   tandem pkg   <dir>...            resolve a local package and its order
+//   tandem update                    install a release over this install
 //
 // `run`, `build` and `check` also accept a package directory, and use the
 // entry module of the package.tdm in it.
@@ -18,6 +19,8 @@
 
 void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
+void build_add_lib(const char *item);
+void build_add_lib_dir(const char *dir);
 int emit_assembly(const char *path, const char *opt, Buf *out);
 int run_source(const char *path, const char *opt, bool keep, bool debug, int prog_argc,
                char **prog_argv);
@@ -26,6 +29,7 @@ int check_source(const char *path);
 int lint_command(int argc, char **argv);
 int repl_command(void);
 int pkg_command(int argc, char **argv);
+int update_command(int argc, char **argv);
 int test_command(int argc, char **argv);
 char *pkg_driver(const char *dir);
 
@@ -44,12 +48,16 @@ static const char *USAGE =
     "  repl     read a line, compile it with the session, print the value\n"
     "  pkg      resolve a local package directory (see `tandem pkg -h`)\n"
     "  test     run the case files (see `tandem test --watch`)\n"
+    "  update   install a release over this install (see `tandem update -h`)\n"
+    "  version  print the version a release is tagged with\n"
     "\n"
     "Options\n"
     "  -o <path>     output path for build (default: the input name without .tdm)\n"
     "  -O0 .. -O3    optimisation level (default: -O3)\n"
     "  -g            include debug info for the runtime in the binary\n"
     "  --keep        keep the generated .ll next to the binary\n"
+    "  --lib <x>     link a library: a bare name is -l<name>, a path is the file\n"
+    "  --lib-path <d> add a library search directory, recorded in the rpath\n"
     "  -h, --help    show this message\n";
 
 static char *strip_extension(const char *file) {
@@ -113,6 +121,19 @@ static int parse_args(int argc, char **argv) {
             opts.debug = true;
         } else if (strcmp(arg, "--keep") == 0) {
             opts.keep = true;
+        } else if (strcmp(arg, "--lib") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tandem: --lib needs a library name or path\n\n%s",
+                        USAGE);
+                return 2;
+            }
+            build_add_lib(argv[++i]);
+        } else if (strcmp(arg, "--lib-path") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tandem: --lib-path needs a directory\n\n%s", USAGE);
+                return 2;
+            }
+            build_add_lib_dir(argv[++i]);
         } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             fputs(USAGE, stdout);
             return 0;
@@ -143,10 +164,13 @@ int main(int argc, char **argv) {
     // The version a release is tagged with, from `VERSION` through the header
     // the Makefile generates. It is answered before anything else so it needs
     // neither a runtime nor a file.
-    if (argc == 2 && strcmp(argv[1], "--version") == 0) {
+    if (argc == 2 && (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "version") == 0)) {
         printf("tandem %s\n", TANDEM_VERSION);
         return 0;
     }
+    // `update` replaces this binary, so it takes no file and runs before the
+    // single-file parser below.
+    if (argc > 1 && strcmp(argv[1], "update") == 0) return update_command(argc - 2, argv + 2);
     // `fmt` and `lint` take a list of paths rather than one file, so they
     // dispatch before the single-file option parser below.
     if (argc > 1 && strcmp(argv[1], "repl") == 0) {

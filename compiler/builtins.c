@@ -156,6 +156,7 @@ static Ty *b_undefined(void) { return T_undefined; }
 static Ty *b_boolean(void) { return T_boolean; }
 static Ty *b_number(void) { return T_number; }
 static Ty *b_string(void) { return T_string; }
+static Ty *b_cstring(void) { return T_cstring; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
 static Ty *b_any(void) { return T_unknown; }
 static Ty *b_object(void) { return T_object; }
@@ -193,6 +194,11 @@ const BuiltinInfo BUILTINS[] = {
     {"RegExp", B_REGEXP, 0, 2, b_object},
     // RegExp.escape: the text a pattern reads as the string it came from.
     {"RegExp.escape", B_REGEXP_ESCAPE, 1, 1, b_string},
+    // `cstr(s)` allocates a NUL-terminated copy the caller owns until
+    // `cstrFree`; `cstrText(c)` copies the bytes back as a Tandem string.
+    {"cstr", B_CSTR, 1, 1, b_cstring},
+    {"cstrFree", B_CSTR_FREE, 1, 1, b_undefined},
+    {"cstrText", B_CSTR_TEXT, 1, 1, b_string},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
     {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},
@@ -579,6 +585,33 @@ static const MethodInfo ZLIB_METHODS[] = {
     {"gunzipSync", M_ZLIB2_GUNZIP_SYNC, FAM_HOST, ret_string, false},
     {"crc32", M_ZLIB2_CRC32, FAM_HOST, ret_number, false},
     {"crc32c", M_ZLIB2_CRC32C, FAM_HOST, ret_number, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// tar: an archive read into entries behind a handle, and written back out.
+// `entry` answers the metadata and `data` the file's bytes, so listing a large
+// archive does not copy every member's contents.
+static const MethodInfo TAR_METHODS[] = {
+    {"read", M_TAR_READ, FAM_HOST, ret_number, false},
+    {"count", M_TAR_COUNT, FAM_HOST, ret_number, false},
+    {"entry", M_TAR_ENTRY, FAM_HOST, ret_object, false},
+    {"data", M_TAR_DATA, FAM_HOST, ret_string, false},
+    {"find", M_TAR_FIND, FAM_HOST, ret_number, false},
+    {"close", M_TAR_CLOSE, FAM_HOST, ret_undefined, false},
+    {"write", M_TAR_WRITE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// zip: an archive read through its central directory, behind a handle, and
+// written back out with stored or deflated members.
+static const MethodInfo ZIP_METHODS[] = {
+    {"read", M_ZIP_READ, FAM_HOST, ret_number, false},
+    {"count", M_ZIP_COUNT, FAM_HOST, ret_number, false},
+    {"entry", M_ZIP_ENTRY, FAM_HOST, ret_object, false},
+    {"data", M_ZIP_DATA, FAM_HOST, ret_string, false},
+    {"find", M_ZIP_FIND, FAM_HOST, ret_number, false},
+    {"close", M_ZIP_CLOSE, FAM_HOST, ret_undefined, false},
+    {"write", M_ZIP_WRITE, FAM_HOST, ret_string, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -1205,6 +1238,8 @@ static const HostInfo HOSTS[] = {
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
     {"stream", HOST_STREAM, STREAM_METHODS, NULL, false},
     {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
+    {"tar", HOST_TAR, TAR_METHODS, NULL, false},
+    {"zip", HOST_ZIP, ZIP_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1234,6 +1269,8 @@ static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, ZLIB_METHODS, STREAM_METHODS,
+    TAR_METHODS,
+    ZIP_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,

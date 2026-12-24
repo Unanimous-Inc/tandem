@@ -1,0 +1,44 @@
+//! exit: 0
+// Session fixation: an id that existed before the person proved who they are
+// is not the id they keep. Rotating gives a new id, keeps the data, and
+// destroys the old record.
+import * as web from "../../std/net/http.tdm";
+import * as session from "../../std/web/session.tdm";
+
+const key = crypto.randomHex(32);
+const store = new session.MemoryStore();
+const sessions = new session.Sessions({ mode: "server", cookie: { secure: false } }, key, store);
+
+const res = new web.Response(200);
+const before = session.open(sessions, new web.Request());
+before.set("next", "/dashboard");
+session.commit(sessions, before, res);
+const oldId = before.id;
+
+// The person logs in: data set, then rotate.
+before.set("user", "shahzain");
+session.rotate(sessions, before);
+assert(before.id !== oldId);
+assert(before.id.length >= 43);
+assert(before.get("user") === "shahzain");
+assert(before.get("next") === "/dashboard");
+assert(store.load(oldId) === null);
+
+// The old id cannot be loaded any more even if its cookie is replayed.
+const res2 = new web.Response(200);
+session.commit(sessions, before, res2);
+const replay = new web.Request();
+replay.headers.set("cookie", res.get("set-cookie").split(";")[0]);
+const stuck = session.open(sessions, replay);
+assert(stuck.id !== oldId && stuck.get("user") === null);
+
+// Two rotations never repeat an id.
+const a = before.id;
+session.rotate(sessions, before);
+session.rotate(sessions, before);
+assert(before.id !== a && before.id !== oldId);
+
+// The CSRF token survives a rotation, so a form already on screen still works.
+const token = session.csrfToken(before);
+session.rotate(sessions, before);
+assert(session.verifyCsrf(before, token));

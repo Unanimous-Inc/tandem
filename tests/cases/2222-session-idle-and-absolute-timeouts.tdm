@@ -1,0 +1,52 @@
+//! exit: 0
+// Both clocks: an idle session dies when it has not been used for its idle
+// window, and a session that is used constantly still dies at its absolute end.
+import * as web from "../../std/net/http.tdm";
+import * as session from "../../std/web/session.tdm";
+
+const key = crypto.randomHex(32);
+const short = new session.Sessions({ mode: "server", idleMs: 30, cookie: { secure: false } },
+                                   key, new session.MemoryStore());
+
+const res = new web.Response(200);
+const s1 = session.open(short, new web.Request());
+s1.set("x", "1");
+session.commit(short, s1, res);
+const cookie = res.get("set-cookie").split(";")[0];
+
+// Inside the window it is the same session.
+await delay(5);
+const req = new web.Request();
+req.headers.set("cookie", cookie);
+const s2 = session.open(short, req);
+assert(s2.id === s1.id);
+assert(s2.get("x") === "1");
+
+// Past the window it is gone, and the old record is destroyed.
+await delay(60);
+const req2 = new web.Request();
+req2.headers.set("cookie", cookie);
+const s3 = session.open(short, req2);
+assert(s3.id !== s1.id);
+assert(s3.get("x") === null);
+assert(short.refused >= 1);
+
+// The absolute clock ends a session that never goes idle.
+const absolute = new session.Sessions({
+  mode: "server", idleMs: 100000, absoluteMs: 40, cookie: { secure: false },
+}, key, new session.MemoryStore());
+const res2 = new web.Response(200);
+const a1 = session.open(absolute, new web.Request());
+a1.set("x", "1");
+session.commit(absolute, a1, res2);
+const cookie2 = res2.get("set-cookie").split(";")[0];
+await delay(10);
+const keptReq = new web.Request();
+keptReq.headers.set("cookie", cookie2);
+assert(session.open(absolute, keptReq).id === a1.id);
+await delay(50);
+const lateReq = new web.Request();
+lateReq.headers.set("cookie", cookie2);
+const late = session.open(absolute, lateReq);
+assert(late.id !== a1.id);
+assert(late.get("x") === null);

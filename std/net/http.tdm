@@ -1,0 +1,893 @@
+// An HTTP/1.1 server: a listening socket, one task per connection, a request
+// parsed under stated limits, and a response written back with keep-alive,
+// chunked framing and HEAD handled honestly.
+//
+// The runtime's `http.listen` / `http.serveOnce` answer one request per
+// connection and always say `Connection: close`, which is all a test harness
+// needs and not enough for a page: a browser opens one connection and asks for
+// the document, the stylesheet, the script and every image on it. So this is a
+// real connection loop over the same sockets: a request comes in, the handler
+// answers, the connection stays open for the next one, and it closes on the
+// client's word, on a framing error, or when it has been idle for the runtime's
+// socket timeout.
+//
+// Every limit is a number in `Limits`, checked before a byte is trusted:
+//
+//   * request line 8 KiB, head 32 KiB, 100 header fields, body 1 MiB;
+//   * a body with both `Content-Length` and `Transfer-Encoding` is refused
+//     (that is the request-smuggling shape, not a request);
+//   * two different `Content-Length` values are refused, `Transfer-Encoding`
+//     other than `chunked` is refused, obs-fold continuation lines are refused;
+//   * the method and header names must be tokens, the version must be 1.0 or
+//     1.1, and HTTP/1.1 must carry `Host`.
+//
+// Concurrency is the language's: each connection is an async function, so the
+// event loop interleaves them while their sockets wait. There is no thread per
+// connection and nothing blocks the loop except synchronous file I/O, which is
+// why the asset module uses the async reads. The handler may return a promise;
+// the connection waits for it without holding the loop.
+//
+// A handler is `(req: Request) => Response`, and it may answer a string (200
+// text), an object in the shape `http.serveOnce` already uses
+// (`{status, headers, body}`), or nothing (204). That shape is deliberate: a
+// framework built on this can move between the two servers without rewriting
+// its handlers.
+
+import * as bytes from "./bytes.tdm";
+
+const MAX_METHOD = 16;
+const MAX_TARGET = 8192;
+const MAX_LINE = 8192;
+const MAX_STATUS_TEXT = 64;
+
+// ---- limits -------------------------------------------------------------
+
+export class Limits {
+  requestLine: number = 8192;
+  head: number = 32768;
+  headers: number = 100;
+  body: number = 1024 * 1024;
+  requestsPerConnection: number = 100;
+  connections: number = 256;
+  uploadChunk: number = 65536;
+}
+
+// ---- header fields ------------------------------------------------------
+
+// A response's headers are a list, not a map: `Set-Cookie` may appear twice in
+// one response and both are meant, and a map would keep the last.
+export class Field {
+  name: string;
+  value: string;
+
+  constructor(name: string, value: string) {
+    this.name = name;
+    this.value = value;
+  }
+}
+
+const TOKEN_EXTRA = "!#$%&'*+-.^_`|~";
+
+export fn isTokenChar(c: number): boolean {
+  if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) {
+    return true;
+  }
+  return TOKEN_EXTRA.includes(String.fromCharCode(c));
+}
+
+export fn isValidHeaderName(name: string): boolean {
+  if (name.length === 0) return false;
+  for (const ch of name) {
+    const c = ch.codePointAt(0);
+    if (c > 0x7e || !isTokenChar(c)) return false;
+  }
+  return true;
+}
+
+// A field value may not carry a control character other than HTAB: CR or LF
+// inside a value is a header-splitting attempt whether it was meant as one.
+export fn isValidHeaderValue(value: string): boolean {
+  for (const ch of value) {
+    const c = ch.codePointAt(0);
+    if (c === 0x0d || c === 0x0a || c === 0x00) return false;
+    if (c < 0x20 && c !== 0x09) return false;
+    if (c === 0x7f) return false;
+  }
+  return true;
+}
+
+// ---- request ------------------------------------------------------------
+
+export class Request {
+  method: string = "";
+  target: string = "";
+  path: string = "";
+  query: string = "";
+  version: string = "";
+  // Field names are lowercased, and a repeated field is joined: `, ` for every
+  // field except `cookie`, which is `; ` so that a second Cookie line keeps
+  // reading as cookies rather than as one malformed value.
+  headers: any = new Map();
+  body: number[] = [];
+  peer: string = "";
+  keepAlive: boolean = true;
+  // The number of bytes the client claimed, before the body was read.
+  declaredLength: number = -1;
+
+  header(name: string): string | null {
+    const got = this.headers.get(name.toLowerCase());
+    return got === undefined ? null : got;
+  }
+
+  has(name: string): boolean {
+    return this.headers.has(name.toLowerCase());
+  }
+
+  // A cookie value, already percent-decoded once. `null` when the cookie is
+  // absent, so an empty value and no value are different answers.
+  cookie(name: string): string | null {
+    const raw = this.header("cookie");
+    if (raw === null) return null;
+    for (const part of raw.split(";")) {
+      const pair = part.trim();
+      const eq = pair.indexOf("=");
+      if (eq <= 0) continue;
+      if (pair.slice(0, eq).trim() === name) {
+        let value = pair.slice(eq + 1).trim();
+        if (value.length >= 2 && value[0] === '"' && value[value.length - 1] === '"') {
+          value = value.slice(1, value.length - 1);
+        }
+        return value;
+      }
+    }
+    return null;
+  }
+
+  text(): string {
+    return bytes.text(this.body);
+  }
+
+  // A form body as a map. `+` is a space here and nowhere else: in a path and
+  // in a query string a `+` is a `+`.
+  form(): any {
+    const out = new Map<string, string>();
+    const type = this.header("content-type");
+    if (type !== null && type.toLowerCase().indexOf("application/x-www-form-urlencoded") < 0) {
+      return out;
+    }
+    const text = this.text();
+    for (const part of text.split("&")) {
+      if (part.length === 0) continue;
+      const eq = part.indexOf("=");
+      const key = eq < 0 ? part : part.slice(0, eq);
+      const value = eq < 0 ? "" : part.slice(eq + 1);
+      out.set(urlDecodeComponent(key.replace(/\+/g, " ")), urlDecodeComponent(value.replace(/\+/g, " ")));
+    }
+    return out;
+  }
+
+  json(): any {
+    return JSON.parse(this.text());
+  }
+
+  queryParam(name: string): string | null {
+    for (const part of this.query.split("&")) {
+      if (part.length === 0) continue;
+      const eq = part.indexOf("=");
+      const key = eq < 0 ? part : part.slice(0, eq);
+      if (urlDecodeComponent(key.replace(/\+/g, " ")) === name) {
+        const value = eq < 0 ? "" : part.slice(eq + 1);
+        return urlDecodeComponent(value.replace(/\+/g, " "));
+      }
+    }
+    return null;
+  }
+}
+
+export fn urlDecodeComponent(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch (e) {
+    return s;
+  }
+}
+
+// ---- response -----------------------------------------------------------
+
+// What a handler answers. `send` replaces the body and sets its type; `set`
+// replaces a field and `append` adds a second one of the same name.
+export class Response {
+  status: number = 200;
+  fields: Field[] = [];
+  body: number[] = [];
+  // A handler that streams sets this and the server writes chunked; the writer
+  // it hands over is the only way to add bytes afterwards. When the length is
+  // known before the first byte, `declaredLength` frames it instead: a 206 has
+  // to carry the same `Content-Length` as the bytes it names.
+  stream: fn | null = null;
+  declaredLength: number = -1;
+
+  constructor(status: number = 200, body: string = "") {
+    this.status = status;
+    if (body.length > 0) this.send(body);
+  }
+
+  static text(text: string, status: number = 200): Response {
+    return new Response(status, text);
+  }
+
+  static html(markup: string, status: number = 200): Response {
+    return new Response(status, markup).set("content-type", "text/html; charset=utf-8");
+  }
+
+  static json(value: any, status: number = 200): Response {
+    return new Response(status, JSON.stringify(value))
+      .set("content-type", "application/json; charset=utf-8");
+  }
+
+  static bytes(data: number[], type: string, status: number = 200): Response {
+    const res = new Response(status);
+    res.body = data;
+    return res.set("content-type", type);
+  }
+
+  static redirect(location: string, status: number = 302): Response {
+    return new Response(status).set("location", location);
+  }
+
+  static status(status: number, text: string = ""): Response {
+    return new Response(status, text);
+  }
+
+  set(name: string, value: string): Response {
+    const lower = name.toLowerCase();
+    for (const field of this.fields) {
+      if (field.name === lower) {
+        field.value = value;
+        return this;
+      }
+    }
+    this.fields.push(new Field(lower, value));
+    return this;
+  }
+
+  append(name: string, value: string): Response {
+    this.fields.push(new Field(name.toLowerCase(), value));
+    return this;
+  }
+
+  get(name: string): string | null {
+    const lower = name.toLowerCase();
+    for (const field of this.fields) {
+      if (field.name === lower) return field.value;
+    }
+    return null;
+  }
+
+  remove(name: string): Response {
+    const lower = name.toLowerCase();
+    const kept: Field[] = [];
+    for (const field of this.fields) {
+      if (field.name !== lower) kept.push(field);
+    }
+    this.fields = kept;
+    return this;
+  }
+
+  send(text: string): Response {
+    this.body = bytes.fromText(text);
+    if (this.get("content-type") === null) {
+      this.set("content-type", "text/plain; charset=utf-8");
+    }
+    return this;
+  }
+
+  sendBytes(data: number[]): Response {
+    this.body = data;
+    return this;
+  }
+
+  streamWith(producer: fn): Response {
+    this.stream = producer;
+    return this;
+  }
+}
+
+// ---- reading a connection ----------------------------------------------
+
+// The connection's buffer. Bytes, never a string: see bytes.tdm. Reads are
+// `net.recvBytes`, which answers what has arrived, so a request split across
+// packets is assembled here and a request that never completes ends the
+// connection rather than growing without bound.
+class Reader {
+  fd: number;
+  buf: number[] = [];
+  eof: boolean = false;
+  scanned: number = 0;
+
+  constructor(fd: number) {
+    this.fd = fd;
+  }
+
+  fill(): boolean {
+    if (this.eof) return false;
+    const chunk = net.recvBytes(this.fd, 16384);
+    if (chunk.length === 0) {
+      this.eof = true;
+      return false;
+    }
+    for (const b of chunk) this.buf.push(b);
+    return true;
+  }
+
+  // The bytes before `marker`, consuming the marker too. `null` at end of
+  // stream before the marker arrived. Answers `[head, ok]` where ok is false
+  // when the limit was passed.
+  until(marker: number[], limit: number): number[] | null {
+    for (;;) {
+      const at = bytes.indexOf(this.buf, marker, this.scanned > marker.length ? this.scanned - marker.length : 0);
+      if (at >= 0) {
+        const head = bytes.sliceOf(this.buf, 0, at);
+        this.buf = bytes.sliceOf(this.buf, at + marker.length);
+        this.scanned = 0;
+        return head;
+      }
+      if (this.buf.length > limit) {
+        throw new HttpError(431, "request head is larger than " + String(limit) + " bytes");
+      }
+      this.scanned = this.buf.length;
+      if (!this.fill()) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  // Exactly n bytes, or as many as arrived before the stream ended.
+  exactly(n: number): number[] {
+    while (this.buf.length < n) {
+      if (!this.fill()) break;
+    }
+    const want = n < this.buf.length ? n : this.buf.length;
+    const out = bytes.sliceOf(this.buf, 0, want);
+    this.buf = bytes.sliceOf(this.buf, want);
+    return out;
+  }
+
+  get empty(): boolean {
+    return this.buf.length === 0;
+  }
+}
+
+export class HttpError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+class Head {
+  method: string = "";
+  target: string = "";
+  version: string = "";
+  fields: Field[] = [];
+
+  first(name: string): string | null {
+    for (const field of this.fields) {
+      if (field.name === name) return field.value;
+    }
+    return null;
+  }
+
+  all(name: string): string[] {
+    const out: string[] = [];
+    for (const field of this.fields) {
+      if (field.name === name) out.push(field.value);
+    }
+    return out;
+  }
+}
+
+// The request line and the fields, with every refusal named. Anything this
+// throws is answered with its status and the connection closed: a request that
+// could not be parsed is not a request whose body can be trusted, and reading
+// on is how a smuggled second request gets through.
+export fn parseHead(raw: number[], limits: Limits): Head {
+  if (raw.length > limits.head) {
+    throw new HttpError(431, "request head is larger than " + String(limits.head) + " bytes");
+  }
+  if (!bytes.isAscii(raw)) {
+    throw new HttpError(400, "request head is not ASCII");
+  }
+  const text = bytes.asciiText(raw);
+  const lines = text.split("\r\n");
+  if (lines.length === 0 || lines[0].length === 0) throw new HttpError(400, "empty request line");
+  if (lines[0].length > limits.requestLine) throw new HttpError(414, "request line is too long");
+
+  const head = new Head();
+  const first = lines[0];
+  const sp1 = first.indexOf(" ");
+  const sp2 = sp1 < 0 ? -1 : first.indexOf(" ", sp1 + 1);
+  if (sp1 <= 0 || sp2 < 0) throw new HttpError(400, "malformed request line");
+  if (first.indexOf(" ", sp2 + 1) >= 0) throw new HttpError(400, "malformed request line");
+  head.method = first.slice(0, sp1);
+  head.target = first.slice(sp1 + 1, sp2);
+  head.version = first.slice(sp2 + 1);
+
+  if (head.method.length > MAX_METHOD) throw new HttpError(400, "method is too long");
+  for (const ch of head.method) {
+    const c = ch.codePointAt(0);
+    if (!isTokenChar(c)) throw new HttpError(400, "method is not a token");
+  }
+  if (head.target.length === 0 || head.target.length > MAX_TARGET) {
+    throw new HttpError(414, "request target is empty or too long");
+  }
+  if (head.version !== "HTTP/1.1" && head.version !== "HTTP/1.0") {
+    throw new HttpError(505, "only HTTP/1.1 and HTTP/1.0 are served");
+  }
+
+  let count = 0;
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length === 0) continue;
+    if (line[0] === " " || line[0] === "\t") {
+      throw new HttpError(400, "obs-fold continuation lines are refused");
+    }
+    const colon = line.indexOf(":");
+    if (colon <= 0) throw new HttpError(400, "malformed header field");
+    const name = line.slice(0, colon);
+    if (!isValidHeaderName(name)) throw new HttpError(400, "invalid header name");
+    let value = line.slice(colon + 1);
+    while (value.length > 0 && (value[0] === " " || value[0] === "\t")) value = value.slice(1);
+    while (value.length > 0 && (value[value.length - 1] === " " || value[value.length - 1] === "\t")) {
+      value = value.slice(0, value.length - 1);
+    }
+    if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid header value");
+    count++;
+    if (count > limits.headers) throw new HttpError(431, "too many header fields");
+    head.fields.push(new Field(name.toLowerCase(), value));
+  }
+  return head;
+}
+
+// How the body is framed, decided before a byte of it is read. `length` is -1
+// for chunked and 0 for none.
+export class Framing {
+  chunked: boolean = false;
+  length: number = 0;
+}
+
+export fn framing(head: Head): Framing {
+  const out = new Framing();
+  const codings = head.all("transfer-encoding");
+  const lengths = head.all("content-length");
+  if (codings.length > 0) {
+    // RFC 9112 6.3: Transfer-Encoding wins, and a Content-Length beside it is
+    // either a mistake or an attempt. Neither is answered.
+    if (lengths.length > 0) {
+      throw new HttpError(400, "both Transfer-Encoding and Content-Length are present");
+    }
+    const joined = codings.join(",").toLowerCase();
+    const parts: string[] = [];
+    for (const part of joined.split(",")) {
+      const p = part.trim();
+      if (p.length > 0) parts.push(p);
+    }
+    if (parts.length !== 1 || parts[0] !== "chunked") {
+      throw new HttpError(501, "only chunked transfer coding is supported");
+    }
+    out.chunked = true;
+    return out;
+  }
+  if (lengths.length === 0) return out;
+  let seen = -1;
+  for (const raw of lengths) {
+    for (const part of raw.split(",")) {
+      const text = part.trim();
+      if (!/^[0-9]+$/.test(text)) throw new HttpError(400, "invalid Content-Length");
+      const value = parseInt(text, 10);
+      if (seen >= 0 && value !== seen) throw new HttpError(400, "conflicting Content-Length values");
+      seen = value;
+    }
+  }
+  out.length = seen < 0 ? 0 : seen;
+  return out;
+}
+
+export fn readBody(reader: Reader, frame: Framing, limits: Limits): number[] {
+  if (frame.chunked) return readChunked(reader, limits);
+  if (frame.length === 0) return [];
+  if (frame.length > limits.body) {
+    throw new HttpError(413, "request body is larger than " + String(limits.body) + " bytes");
+  }
+  const body = reader.exactly(frame.length);
+  if (body.length !== frame.length) throw new HttpError(400, "truncated request body");
+  return body;
+}
+
+// Chunked, RFC 9112 7.1: a hex size line, the data, CRLF, until a zero chunk,
+// then trailer fields up to an empty line. The size line may carry chunk
+// extensions after `;`; they are ignored, as the grammar allows.
+fn readChunked(reader: Reader, limits: Limits): number[] {
+  const out: number[] = [];
+  for (;;) {
+    const line = reader.until(bytes.CRLF, MAX_LINE);
+    if (line === null) throw new HttpError(400, "chunked body ended mid-size");
+    let text = bytes.asciiText(line);
+    const semi = text.indexOf(";");
+    if (semi >= 0) text = text.slice(0, semi);
+    text = text.trim();
+    if (text.length === 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+      throw new HttpError(400, "invalid chunk size");
+    }
+    const size = parseInt(text, 16);
+    if (size === 0) {
+      for (;;) {
+        const trailer = reader.until(bytes.CRLF, MAX_LINE);
+        if (trailer === null) throw new HttpError(400, "chunked body ended mid-trailer");
+        if (trailer.length === 0) break;
+      }
+      return out;
+    }
+    if (out.length + size > limits.body) {
+      throw new HttpError(413, "request body is larger than " + String(limits.body) + " bytes");
+    }
+    const data = reader.exactly(size);
+    if (data.length !== size) throw new HttpError(400, "truncated chunked body");
+    for (const b of data) out.push(b);
+    const tail = reader.exactly(2);
+    if (tail.length !== 2 || tail[0] !== bytes.CR || tail[1] !== bytes.LF) {
+      throw new HttpError(400, "chunk is not followed by CRLF");
+    }
+  }
+  return out;
+}
+
+// ---- writing a connection ----------------------------------------------
+
+export class Writer {
+  fd: number;
+  chunked: boolean;
+  ended: boolean = false;
+  failures: number = 0;
+
+  constructor(fd: number, chunked: boolean) {
+    this.fd = fd;
+    this.chunked = chunked;
+  }
+
+  send(data: number[]): void {
+    if (this.ended) throw new Error("http: write after the response ended");
+    if (!this.chunked) {
+      if (data.length > 0) net.sendBytes(this.fd, data);
+      return;
+    }
+    if (data.length === 0) return;
+    const head = data.length.toString(16) + "\r\n";
+    net.send(this.fd, head);
+    net.sendBytes(this.fd, data);
+    net.send(this.fd, "\r\n");
+  }
+
+  write(text: string): void {
+    this.send(bytes.fromText(text));
+  }
+
+  // Bytes that already came out of `fs.read`: the runtime hands them back as a
+  // string whose bytes are the file's own, and `net.send` writes exactly those.
+  // Nothing in between may slice or normalise it, which is why this door takes
+  // the string rather than a re-encoded copy.
+  sendText(data: string): void {
+    if (this.ended) throw new Error("http: write after the response ended");
+    const length = data.byteLength();
+    if (!this.chunked) {
+      if (length > 0) net.send(this.fd, data);
+      return;
+    }
+    if (length === 0) return;
+    net.send(this.fd, length.toString(16) + "\r\n");
+    net.send(this.fd, data);
+    net.send(this.fd, "\r\n");
+  }
+
+  end(): void {
+    if (this.ended) return;
+    this.ended = true;
+    if (this.chunked) net.send(this.fd, "0\r\n\r\n");
+  }
+}
+
+export fn statusText(status: number): string {
+  const text = http.statusText(status);
+  if (text === null || text === undefined) return "Unknown";
+  return text;
+}
+
+export fn dateHeader(): string {
+  return http.dateHeader();
+}
+
+// Normalises what a handler answered into a Response. A promise is awaited by
+// the caller; everything else is decided here.
+export fn toResponse(answer: any): Response {
+  if (answer === null || answer === undefined) return new Response(204);
+  if (answer is Response) return answer as Response;
+  if (kind answer === "string") return new Response(200, answer as string);
+  if (kind answer === "object") {
+    const bag: any = answer;
+    const status: number = kind bag.status === "number" ? bag.status as number : 200;
+    const res = new Response(status);
+    if (kind bag.body === "string") {
+      res.send(bag.body as string);
+    } else if (kind bag.body === "object" && bag.body !== null) {
+      res.sendBytes(bag.body as number[]);
+    }
+    if (kind bag.headers === "object" && bag.headers !== null) {
+      const headers: any = bag.headers;
+      for (const key of Object.keys(headers)) {
+        const value = headers[key];
+        if (kind value === "string") res.append(key, value as string);
+      }
+    }
+    return res;
+  }
+  throw new Error("http: a handler answered " + String(kind answer) + ", not a response");
+}
+
+// Writes one response and answers whether the connection stays open. A
+// streaming handler's producer is awaited before the last chunk, so no byte of
+// a response can arrive after its terminator.
+export async fn writeResponse(fd: number, req: Request, res: Response, limits: Limits): any {
+  const headOnly = req.method === "HEAD";
+  const bodyless = res.status === 204 || res.status === 304 || (res.status >= 100 && res.status < 200);
+  const streaming = res.stream !== null && !headOnly && !bodyless;
+  const sized = res.declaredLength >= 0;
+
+  // Framing is the server's, never the handler's: a handler that sets its own
+  // Content-Length can only disagree with the bytes it sent.
+  res.remove("content-length");
+  res.remove("transfer-encoding");
+  res.remove("connection");
+
+  let keep = req.keepAlive;
+  if (keep && !req.version.startsWith("HTTP/1.1")) {
+    // HTTP/1.0 keeps a connection only when it asked to.
+    keep = (req.header("connection") ?? "").toLowerCase().indexOf("keep-alive") >= 0;
+  }
+
+  const out = new Writer(fd, streaming && !sized);
+  let head = "HTTP/1.1 " + String(res.status) + " " + statusText(res.status) + "\r\n";
+  if (res.get("date") === null) head += "Date: " + dateHeader() + "\r\n";
+  if (res.get("server") === null) head += "Server: tandem\r\n";
+  for (const field of res.fields) {
+    head += capitalise(field.name) + ": " + field.value + "\r\n";
+  }
+  if (streaming && !sized) {
+    head += "Transfer-Encoding: chunked\r\n";
+  } else if (!bodyless) {
+    head += "Content-Length: " + String(sized ? res.declaredLength : res.body.length) + "\r\n";
+  }
+  head += keep ? "Connection: keep-alive\r\n" : "Connection: close\r\n";
+  head += "\r\n";
+  net.send(fd, head);
+
+  if (!bodyless && !headOnly) {
+    if (streaming) {
+      const producer = res.stream as fn;
+      await Promise.resolve(producer(out));
+      out.end();
+    } else {
+      out.send(res.body);
+    }
+  } else if (streaming) {
+    out.end();
+  }
+  return keep;
+}
+
+fn capitalise(name: string): string {
+  let out = "";
+  let upper = true;
+  for (const ch of name) {
+    out += upper ? ch.toUpperCase() : ch;
+    upper = ch === "-";
+  }
+  return out;
+}
+
+// ---- the server ---------------------------------------------------------
+
+export class Server {
+  listenFd: number;
+  port: number;
+  host: string;
+  handler: fn;
+  limits: Limits;
+  running: boolean = true;
+  live: number = 0;
+  served: number = 0;
+  failed: number = 0;
+  // The connection tasks in flight, keyed by descriptor: the loop keeps a
+  // reference to each so the promise is not collected mid-connection, and the
+  // task removes itself when it ends.
+  tasks: any = new Map();
+
+  constructor(handler: fn, limits: Limits, host: string, port: number) {
+    this.handler = handler;
+    this.limits = limits;
+    this.host = host;
+    this.port = port;
+    this.listenFd = http.listen(port, host);
+    this.port = net.localPort(this.listenFd);
+  }
+
+  // The accept loop. It runs until `stop()`; each connection is a task, so a
+  // slow client holds a coroutine and nothing else.
+  async start(): any {
+    while (this.running) {
+      let fd = -1;
+      try {
+        fd = net.accept(this.listenFd);
+      } catch (e) {
+        break;
+      }
+      if (!this.running) {
+        net.close(fd);
+        break;
+      }
+      if (this.live >= this.limits.connections) {
+        // Over the cap the answer is a 503 and a closed socket: accepting a
+        // connection we cannot serve is worse than refusing it.
+        this.refuse(fd);
+        continue;
+      }
+      this.live++;
+      this.tasks.set(fd, this.handle(fd));
+    }
+    net.close(this.listenFd);
+    return this.port;
+  }
+
+  private refuse(fd: number): void {
+    const text = "service unavailable: too many connections\r\n";
+    net.send(fd, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " +
+             String(text.length) + "\r\nConnection: close\r\n\r\n" + text);
+    net.close(fd);
+  }
+
+  private async handle(fd: number): any {
+    const reader = new Reader(fd);
+    let count = 0;
+    try {
+      while (this.running && count < this.limits.requestsPerConnection) {
+        const raw = reader.until(bytes.CRLFCRLF, this.limits.head);
+        if (raw === null) break;
+        if (raw.length === 0) {
+          // A bare CRLF before the request line is tolerated once by the
+          // grammar; a stream of them is a client sending nothing.
+          count++;
+          if (count > this.limits.requestsPerConnection) break;
+          continue;
+        }
+        const req = this.read(fd, reader, raw);
+        if (req === null) break;
+        const answer = await Promise.resolve(this.handler(req));
+        const res = toResponse(answer);
+        this.served++;
+        const keep = await Promise.resolve(writeResponse(fd, req, res, this.limits));
+        if (!keep) break;
+        count++;
+      }
+    } catch (e) {
+      this.failed++;
+      const status = e is HttpError ? (e as HttpError).status : 500;
+      const message = e is HttpError ? (e as HttpError).message : String(e);
+      this.report(fd, status, message);
+    }
+    this.tasks.delete(fd);
+    net.close(fd);
+    this.live--;
+    return this.served;
+  }
+
+  private read(fd: number, reader: Reader, raw: number[]): Request | null {
+    const head = parseHead(raw, this.limits);
+    const frame = framing(head);
+    const req = new Request();
+    req.method = head.method;
+    req.version = head.version;
+    req.target = head.target;
+    const q = head.target.indexOf("?");
+    req.path = q < 0 ? head.target : head.target.slice(0, q);
+    req.query = q < 0 ? "" : head.target.slice(q + 1);
+    // An absolute-form target (`GET http://host/path`) is legal from a proxy;
+    // its origin is the one the Host field names anyway, so the path is what
+    // the router wants.
+    if (req.path.startsWith("http://") || req.path.startsWith("https://")) {
+      const slash = req.path.indexOf("/", req.path.indexOf("://") + 3);
+      req.path = slash < 0 ? "/" : req.path.slice(slash);
+    }
+    req.declaredLength = frame.chunked ? -1 : frame.length;
+    for (const field of head.fields) {
+      const existing = req.headers.get(field.name);
+      if (existing === undefined) {
+        req.headers.set(field.name, field.value);
+      } else {
+        req.headers.set(field.name, existing + (field.name === "cookie" ? "; " : ", ") + field.value);
+      }
+    }
+    if (head.version === "HTTP/1.1" && !req.headers.has("host")) {
+      throw new HttpError(400, "HTTP/1.1 requires Host");
+    }
+    const connection = (req.header("connection") ?? "").toLowerCase();
+    req.keepAlive = connection.indexOf("close") < 0;
+    if (connection.indexOf("keep-alive") >= 0) req.keepAlive = true;
+    try {
+      const peer: any = net.peerAddress(fd);
+      req.peer = peer.host + ":" + String(peer.port);
+    } catch (e) {
+      req.peer = "";
+    }
+    const expect = (req.header("expect") ?? "").toLowerCase();
+    if (expect.indexOf("100-continue") >= 0 && (frame.chunked || frame.length > 0)) {
+      net.send(fd, "HTTP/1.1 100 Continue\r\n\r\n");
+    }
+    req.body = readBody(reader, frame, this.limits);
+    return req;
+  }
+
+  private report(fd: number, status: number, message: string): void {
+    let text = message;
+    if (text.length > 512) text = text.slice(0, 512);
+    const body = bytes.fromText(text + "\n");
+    const head = "HTTP/1.1 " + String(status) + " " + statusText(status) + "\r\n" +
+      "Content-Type: text/plain; charset=utf-8\r\n" +
+      "Content-Length: " + String(body.length) + "\r\n" +
+      "Connection: close\r\n\r\n";
+    net.send(fd, head);
+    net.sendBytes(fd, body);
+  }
+
+  // Stop accepting. The accept call is parked on the listener, so the way to
+  // wake it is to connect to it: the loop wakes, sees the flag, closes both
+  // sockets and returns. Closing the listener from here would leave the parked
+  // accept reading a dead descriptor, which the runtime treats as a panic.
+  stop(): void {
+    if (!this.running) return;
+    this.running = false;
+    try {
+      const wake = net.connect(this.host, this.port);
+      net.close(wake);
+    } catch (e) {
+      // A listener already gone needs no waking.
+    }
+  }
+}
+
+export fn create(handler: fn, options: any = {}): Server {
+  const limits = new Limits();
+  if (kind options.limits === "object" && options.limits !== null) {
+    const given: any = options.limits;
+    if (kind given.requestLine === "number") limits.requestLine = given.requestLine;
+    if (kind given.head === "number") limits.head = given.head;
+    if (kind given.headers === "number") limits.headers = given.headers;
+    if (kind given.body === "number") limits.body = given.body;
+    if (kind given.requestsPerConnection === "number") {
+      limits.requestsPerConnection = given.requestsPerConnection;
+    }
+    if (kind given.connections === "number") limits.connections = given.connections;
+    if (kind given.uploadChunk === "number") limits.uploadChunk = given.uploadChunk;
+  }
+  const host: string = kind options.host === "string" ? options.host as string : "127.0.0.1";
+  const port: number = kind options.port === "number" ? options.port as number : 0;
+  return new Server(handler, limits, host, port);
+}
+
+// Listen and start serving in one call. The promise settles when the server
+// stops; a caller that wants to keep going drops it.
+export fn serve(handler: fn, options: any = {}): any {
+  const server = create(handler, options);
+  return { server: server, running: server.start() };
+}

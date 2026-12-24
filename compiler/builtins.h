@@ -36,6 +36,12 @@ enum {
     B_STRINGRAW,
     B_REGEXP,
     B_REGEXP_ESCAPE,
+    // The C string conversions. They are the explicit crossing points between
+    // a Tandem string and a NUL-terminated buffer, and nothing else in the
+    // language converts between the two.
+    B_CSTR,
+    B_CSTR_FREE,
+    B_CSTR_TEXT,
 };
 
 typedef struct {
@@ -89,6 +95,8 @@ enum {
     HOST_ZLIB = 47,
     HOST_STREAM = 48,
     HOST_TUI = 49,
+    HOST_TAR = 50,
+    HOST_ZIP = 51,
 };
 
 // ---- methods -------------------------------------------------------------

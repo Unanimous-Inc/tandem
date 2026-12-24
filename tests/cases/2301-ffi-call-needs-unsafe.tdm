@@ -1,0 +1,8 @@
+// A C function cannot be called from ordinary safe code: the marker is the
+// whole point of the boundary.
+//! expect: 'strlen' is a C function: a call into C is only allowed inside an `unsafe \{ \}` block
+extern "c" fn strlen(s: cstring): u64;
+
+const s = cstr("hello");
+const n = strlen(s);
+println(n);

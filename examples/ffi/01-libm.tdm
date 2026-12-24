@@ -1,0 +1,47 @@
+// Calling libm: scalars in, scalars out, and the string conversions.
+//
+// Every C function is declared with `extern "<lib>"`, its signature written in
+// C types, and every call sits inside an `unsafe { }` block.
+
+extern "m" fn cos(x: f64): f64;
+extern "m" fn pow(x: f64, y: f64): f64;
+extern "m" fn log(x: f64): f64;
+extern "c" fn strlen(s: cstring): u64;
+extern "c" fn toupper(c: i32): i32;
+
+let c = 0.0;
+let p = 0.0;
+let l = 0.0;
+let len = 0;
+let up = 0;
+let name = "";
+
+unsafe {
+  c = cos(0.0);
+  p = pow(2.0, 10.0);
+  l = log(1.0);
+
+  // The string conversions are explicit: cstr allocates, cstrText copies back,
+  // cstrFree releases what cstr allocated.
+  const s = cstr("libm");
+  len = strlen(s);
+  cstrFree(s);
+  name = cstrText(cstr("through cstr/cstrText"));
+  up = toupper(97);
+}
+
+// cos(0) is 1, 2^10 is 1024, ln(1) is 0.
+assert(c === 1, "cos(0) == 1");
+assert(p === 1024, "2^10 == 1024");
+assert(l === 0, "ln(1) == 0");
+assert(len === 4, "strlen(\"libm\") == 4");
+assert(up === 65, "toupper('a') == 'A'");
+assert(name === "through cstr/cstrText", "the bytes came back");
+
+// The same value the interpreter's own Math gives, to the bit.
+assert(c === Math.cos(0.0), "cos(0) matches Math.cos(0)");
+assert(p === Math.pow(2, 10), "pow matches Math.pow");
+
+println("libm: cos(0)=" + c + " pow(2,10)=" + p + " log(1)=" + l);
+println("libc: strlen(\"libm\")=" + len + " toupper(97)=" + up);
+println("cstring round trip: " + name);

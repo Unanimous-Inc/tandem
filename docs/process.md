@@ -145,7 +145,8 @@ Blocks until that child exits, draining both streams (from wherever a `poll`
 left off), and returns:
 
 ```tandem
-{ code: number | null, signal: string | null, stdout: string, stderr: string }
+const r = process.wait(pid);
+// r is { code: number | null, signal: string | null, stdout: string, stderr: string }
 ```
 
 `code` is the exit status, or `null` when a signal ended the child, in which

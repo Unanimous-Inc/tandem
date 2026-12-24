@@ -65,6 +65,16 @@ typedef struct Block {
 // flag lives on the data block, which is the block the marker walks, and it is
 // cleared by every write that can put something else there.
 #define BLOCK_KIND_NUMBERS 2
+// A Value buffer whose every element written so far is a string. It says
+// nothing the collector needs -- such a payload is scanned like any other --
+// but a join can read it once and copy without asking each element what it is,
+// which is worth 5 instructions a piece. The flag lives on the data block for
+// the same reason NUMBERS does: it is written by the allocator's own paths and
+// cleared by every write that could put something else there, so a path that
+// forgets to maintain it makes an array slow rather than wrong. Only a buffer
+// that is `BLOCK_KIND_STRINGS` at the moment of the read is trusted, and every
+// element of it was written through `array_payload_write`.
+#define BLOCK_KIND_STRINGS 3
 
 typedef struct FreeBlock {
     struct FreeBlock *next;
@@ -2036,8 +2046,26 @@ static Block *block_before(void *payload) {
 // A write that can put a pointer into an array's payload. Called by every write
 // path that stores a caller's Value; V_UNDEF and numbers are safe, because
 // neither can be a pointer.
+//
+// The same call keeps BLOCK_KIND_STRINGS, which is the only fact here that is
+// read back: the buffer is all strings while every value written into it has
+// been one. An empty buffer becomes one on its first string (`a->len` is still
+// the count of elements written, because this runs before the store and before
+// the length moves), and any other value clears it for good -- the later writes
+// have no way to know what came before.
 static void array_payload_write(Arr *a, Value v) {
-    if (!is_num(v) && v != V_UNDEF) block_before(a->data)->kind = BLOCK_KIND_BYTES;
+    Block *b = block_before(a->data);
+    if (is_str(v)) {
+        // A string is a pointer, so a buffer the compiler proved numeric is not
+        // one any more. A buffer that is all strings stays all strings, and an
+        // empty one becomes one.
+        if (b->kind == BLOCK_KIND_NUMBERS) b->kind = BLOCK_KIND_BYTES;
+        if (a->len == 0 && b->kind == BLOCK_KIND_BYTES)
+            b->kind = BLOCK_KIND_STRINGS;
+        return;
+    }
+    if (!is_num(v) && v != V_UNDEF) b->kind = BLOCK_KIND_BYTES;
+    if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
 }
 
 Value tandem_array_new(size_t cap) {
@@ -2049,6 +2077,11 @@ Value tandem_array_new(size_t cap) {
     a->len = 0;
     a->cap = (uint32_t)cap;
     a->data = (Value *)tandem_alloc(cap * sizeof(Value));
+    // An empty buffer holds no value that is not a string, so it starts saying
+    // every element is one -- which is what makes a builder's loop free: a push
+    // of a string has nothing to say, and a push of anything else clears the flag
+    // at the site that knows it is not a string. See BLOCK_KIND_STRINGS.
+    block_before(a->data)->kind = BLOCK_KIND_STRINGS;
     return ptr_value(a);
 }
 
@@ -2065,6 +2098,86 @@ Value tandem_array_new_numbers(size_t cap) {
 // flagged as numbers, and the value may be anything.
 void tandem_array_note_write(Value arr, Value v) {
     array_payload_write(as_arr(arr), v);
+}
+
+// A checked build for the all-strings flag. With TANDEM_CHECK_STRINGS=1 in the
+// environment, every path that can leave the flag true recounts the payload and
+// aborts at the first element that is not a string, naming the site. A false
+// flag is always safe and is never checked: it costs a join the fast loop.
+//
+// The recount is only for finding the write that lies -- it makes every push and
+// every set walk its own elements -- so it is off unless asked for.
+static int check_strings_mode = -1;
+
+static bool check_strings_on(void) {
+    if (check_strings_mode < 0) {
+        const char *e = getenv("TANDEM_CHECK_STRINGS");
+        check_strings_mode = (e && *e && *e != '0') ? 1 : 0;
+    }
+    return check_strings_mode == 1;
+}
+
+static void array_check_strings(Arr *a, const char *site) {
+    if (check_strings_mode == 0) return;
+    if (!check_strings_on()) return;
+    if (block_before(a->data)->kind != BLOCK_KIND_STRINGS) return;
+    for (uint32_t i = 0; i < a->len; i++) {
+        if (!is_str(a->data[i])) {
+            fprintf(stderr,
+                    "Tandem: all-strings flag is stale after %s: element %u of "
+                    "%u is not a string\n", site, i, a->len);
+            abort();
+        }
+    }
+}
+
+// Whether every element written into an array so far is a string, and the way
+// a path that writes elements without going through the write helpers says so.
+// True is a promise about every element already in the array and every one the
+// caller is about to write; false is always safe and costs a join the general
+// loop. See BLOCK_KIND_STRINGS.
+bool tandem_array_all_strings(Value arr) {
+    array_check_strings(as_arr(arr), "join");
+    // Trusted as of the literal fix in irgen: an array literal's elements are
+    // stored straight into the payload, so the build of the literal is the one
+    // place that had to say what it wrote, and now does. TANDEM_CHECK_STRINGS=1
+    // recounts the payload at every write and at this read; a stale true is a
+    // wrong answer, not a slow join, so it is checked rather than assumed.
+    return block_before(as_arr(arr)->data)->kind == BLOCK_KIND_STRINGS;
+}
+
+// What a reserved-append loop is about to write, said before it starts: 1 when
+// every store in the loop is a string, 0 when any of them is not or when the
+// compiler cannot see. The loop's stores go straight into the payload and never
+// reach array_payload_write, so this is the only thing that tells the buffer
+// what it is about to hold -- tandem_array_reserve_loop presupposes the call.
+//
+// A non-empty buffer keeps what it already says: strings added to a buffer of
+// mixed values cannot make it all strings.
+// A write the compiler knows is not a string. It clears the flag rather than
+// asking again, because the store it is about to make bypasses the helper.
+void tandem_array_forget_strings(Value arr) {
+    tandem_array_set_all_strings(arr, false);
+    array_check_strings(as_arr(arr), "forget-strings");
+}
+
+void tandem_array_note_loop_strings(Value arr, int strings) {
+    Arr *a = as_arr(arr);
+    array_check_strings(a, "loop-note");
+    if (!strings) {
+        tandem_array_set_all_strings(arr, false);
+        return;
+    }
+    if (a->len == 0) tandem_array_set_all_strings(arr, true);
+}
+
+void tandem_array_set_all_strings(Value arr, bool all) {
+    Block *b = block_before(as_arr(arr)->data);
+    if (all) {
+        b->kind = BLOCK_KIND_STRINGS;
+    } else if (b->kind == BLOCK_KIND_STRINGS) {
+        b->kind = BLOCK_KIND_BYTES;
+    }
 }
 
 // A write the compiler could not prove is a number -- through a variable whose
@@ -2109,6 +2222,7 @@ void tandem_array_push(Value arr, Value v) {
     array_reserve(a, (size_t)a->len + 1);
     array_payload_write(a, v);
     a->data[a->len++] = v;
+    array_check_strings(a, "push");
 }
 
 // `for (let i = from; i < to; i++) arr.push(v)` -- a body that does nothing but
@@ -2132,13 +2246,16 @@ int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
     size_t start = a->len;
     array_reserve(a, start + n);
     if (v == 0) {
-        // +0.0 is an all-zero word, so a row of zeroes is a memset.
+        // +0.0 is an all-zero word, so a row of zeroes is a memset -- which no
+        // write helper sees, so an array that was all strings stops saying so.
+        tandem_array_set_all_strings(arr, false);
         memset(a->data + start, 0, n * sizeof(Value));
     } else {
         array_payload_write(a, v);
         for (size_t i = 0; i < n; i++) a->data[start + i] = v;
     }
     a->len = (uint32_t)(start + n);
+    array_check_strings(a, "fill");
     return 1;
 }
 
@@ -2150,6 +2267,9 @@ int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
 // Returns 1 when the caller may run its fast loop -- the capacity is there, or
 // there are no iterations at all -- and 0 when the count is too large to be one
 // allocation, in which case the caller runs the loop as written.
+// The reservation for a loop whose stores bypass the write helper: the caller
+// must have said what the loop writes with tandem_array_note_loop_strings, and
+// the only caller is the compiler, which emits both.
 int tandem_array_reserve_loop(Value arr, Value from_v, Value to_v, int inclusive) {
     double from = to_double(from_v), to = to_double(to_v);
     double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
@@ -2196,10 +2316,14 @@ void tandem_array_set(Value arr, double index, Value v) {
     if (index < 0) return;
     size_t i = (size_t)index;
     array_reserve(a, i + 1);
+    // The holes below `i` are undefined rather than strings, and no write helper
+    // sees them, so an array that was all strings says it no longer is.
+    if (i > a->len) tandem_array_set_all_strings(arr, false);
     for (size_t k = a->len; k < i; k++) a->data[k] = V_UNDEF;
     array_payload_write(a, v);
     a->data[i] = v;
     if (i >= a->len) a->len = (uint32_t)(i + 1);
+    array_check_strings(a, "set");
 }
 
 // ---- errors -------------------------------------------------------------
@@ -2833,7 +2957,12 @@ Value tandem_delete_index(Value obj, Value index, int line, int col) {
     if (is_arr(obj) && is_num(index)) {
         Arr *a = as_arr(obj);
         double d = to_double(index);
-        if (d >= 0 && d < (double)a->len) a->data[(size_t)d] = V_UNDEF;
+        if (d >= 0 && d < (double)a->len) {
+            // A hole is not a string, so the buffer stops being one.
+            if (block_before(a->data)->kind == BLOCK_KIND_STRINGS)
+                block_before(a->data)->kind = BLOCK_KIND_BYTES;
+            a->data[(size_t)d] = V_UNDEF;
+        }
         return V_TRUE;
     }
     tandem_panic_value("Type error: cannot delete an index of ", obj, "", line, col);
@@ -4073,6 +4202,21 @@ Value tandem_builtin(int id) {
             code = (void *)tandem_b_println_mem;
             flags = FN_BUILTIN | FN_MEM;
             break;
+        case B_CSTR:
+            code = (void *)tandem_b_cstr;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_CSTR_FREE:
+            code = (void *)tandem_b_cstrfree;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_CSTR_TEXT:
+            code = (void *)tandem_b_cstrtext;
+            min_args = 1;
+            max_args = 1;
+            break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
         case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;
         case B_NUMBER: code = (void *)tandem_b_number; min_args = 1; max_args = 1; break;
@@ -4290,6 +4434,9 @@ Value tandem_array_from_range(Value *argv, int from, int argc) {
     if (n < 0) n = 0;
     Value arr = tandem_array_new((size_t)n + 1);
     Arr *a = as_arr(arr);
+    // Written straight into the buffer, so the all-strings flag is not
+    // maintained here and the buffer says it does not know.
+    if (n > 0) block_before(a->data)->kind = BLOCK_KIND_BYTES;
     for (int i = 0; i < n; i++) a->data[a->len++] = argv[from + i];
     return arr;
 }

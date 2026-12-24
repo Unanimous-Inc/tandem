@@ -640,7 +640,8 @@ static Val emit_builtin_call(IRGen *g, FnEmitter *f, Node *e, int builtinId,
                                         "encodeuri", "encodeuricomponent",
                                         "decodeuri", "decodeuricomponent",
                                         "structuredclone", "stringraw", "regexp",
-                                        "regexpescape"};
+                                        "regexpescape", "cstr", "cstrfree",
+                                        "cstrtext"};
     // Indexed by builtin id, so a new id in compiler/builtins.h needs its
     // name here or the call names a symbol that does not exist.
     const char *fn_name = str_fmt("tandem_b_%s", NAMES[builtinId - 1]);
@@ -2288,6 +2289,11 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
         return true;
     }
 
+    // The loop's stores go straight into the payload, so the buffer has to be
+    // told what they are before it starts: every one of them a string, or not.
+    declare(g, "tandem_array_note_loop_strings", "void (i64, i32)");
+    emit(f, "call void @tandem_array_note_loop_strings(i64 %s, i32 %d)",
+         box(f, arr), is_string_expr(arg) ? 1 : 0);
     declare(g, "tandem_array_reserve_loop", "i32 (i64, i64, i64, i32)");
     char *res = tmp(f);
     char *slow = label(f, "resslow");
@@ -3148,6 +3154,19 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     char *len_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, obj, OFF_ARR_LEN);
     emit(f, "store i32 %d, ptr %s, align 4", elements->len, len_slot);
+    // These stores go straight into the payload, so nothing else tells the
+    // buffer what it holds: tandem_array_new starts it saying every element is
+    // a string, and only these elements can make that false. A literal whose
+    // elements are all strings leaves the flag alone; one with anything else
+    // forgets it, which is what `["a", 1, true, "b"]` was missing when the join
+    // read element 1 as a string.
+    bool all_strings = true;
+    for (int i = 0; i < elements->len; i++)
+        if (!is_string_expr(elements->data[i])) all_strings = false;
+    if (!numbers && !all_strings) {
+        declare(g, "tandem_array_forget_strings", "void (i64)");
+        emit(f, "call void @tandem_array_forget_strings(i64 %s)", arr);
+    }
     Val out = {arr, REP_I64};
     return out;
 }
@@ -3270,6 +3289,222 @@ static char *emit_call_values(IRGen *g, FnEmitter *f, FnNode *fn, const char *se
     }
     free(joined.data);
     return v;
+}
+
+// ---- the extern surface --------------------------------------------------
+//
+// A call into C is emitted as a real C ABI call: the arguments are converted
+// from Tandem values into the machine types the declaration names, and the
+// result is converted back. Nothing here is boxed on the C side, so a call in
+// a loop costs its conversions and the call itself, nothing else.
+
+static const char *ffi_llvm_type(CTypeKind k) {
+    switch (k) {
+        case CT_VOID: return "void";
+        case CT_BOOL:
+        case CT_I8:
+        case CT_U8: return "i8";
+        case CT_I16:
+        case CT_U16: return "i16";
+        case CT_I32:
+        case CT_U32: return "i32";
+        case CT_I64:
+        case CT_U64: return "i64";
+        case CT_F32: return "float";
+        case CT_F64: return "double";
+        case CT_CSTRING:
+        case CT_PTR: return "ptr";
+    }
+    return "void";
+}
+
+static bool ffi_is_signed_int(CTypeKind k) {
+    return k == CT_I8 || k == CT_I16 || k == CT_I32 || k == CT_I64;
+}
+
+// One argument, converted to the machine value its parameter type names, as
+// the "<type> <reg>" text a call instruction takes.
+static char *ffi_arg(IRGen *g, FnEmitter *f, Node *arg, CType *ct) {
+    Val v = emit_expr(g, f, arg);
+    switch (ct->k) {
+        case CT_BOOL: {
+            char *c = to_cond(g, f, arg, v);
+            char *r = tmp(f);
+            emit(f, "%s = zext i1 %s to i8", r, c);
+            return str_fmt("i8 %s", r);
+        }
+        case CT_CSTRING: {
+            declare(g, "tandem_ffi_cstring_ptr", "ptr (i64)");
+            char *r = tmp(f);
+            emit(f, "%s = call ptr @tandem_ffi_cstring_ptr(i64 %s)", r, box(f, v));
+            return str_fmt("ptr %s", r);
+        }
+        case CT_PTR: {
+            declare(g, "tandem_ffi_ptr_value", "ptr (i64)");
+            char *r = tmp(f);
+            emit(f, "%s = call ptr @tandem_ffi_ptr_value(i64 %s)", r, box(f, v));
+            return str_fmt("ptr %s", r);
+        }
+        case CT_F64: {
+            char *d = unbox(g, f, v, T_number, arg->line, arg->col);
+            return str_fmt("double %s", d);
+        }
+        case CT_F32: {
+            char *d = unbox(g, f, v, T_number, arg->line, arg->col);
+            char *r = tmp(f);
+            emit(f, "%s = fptrunc double %s to float", r, d);
+            return str_fmt("float %s", r);
+        }
+        case CT_VOID:
+            break;
+        default: {
+            // A Tandem number is a double, and a C integer of a narrower width
+            // is where that shows: the conversion is one instruction, and it
+            // saturates, so a value the type cannot hold clamps instead of
+            // being undefined behaviour at the boundary.
+            char *d = unbox(g, f, v, T_number, arg->line, arg->col);
+            const char *ty = ffi_llvm_type(ct->k);
+            char *r = tmp(f);
+            char *name = str_fmt("llvm.%s.sat.%s.f64",
+                                 ffi_is_signed_int(ct->k) ? "fptosi" : "fptoui", ty);
+            declare(g, name, str_fmt("%s (double)", ty));
+            emit(f, "%s = call %s @%s(double %s)", r, ty, name, d);
+            return str_fmt("%s %s", ty, r);
+        }
+    }
+    return arena_strdup("i8 0");
+}
+
+// The machine result converted back into a Tandem value.
+static Val ffi_result(IRGen *g, FnEmitter *f, CType *ct, const char *reg) {
+    Val out;
+    switch (ct->k) {
+        case CT_VOID:
+            out.reg = u64s(V_UNDEF);
+            out.rep = REP_I64;
+            return out;
+        case CT_BOOL: {
+            char *b = tmp(f);
+            emit(f, "%s = icmp ne i8 %s, 0", b, reg);
+            char *sel = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 %s", sel, b, u64s(V_TRUE),
+                 u64s(V_FALSE));
+            out.reg = sel;
+            out.rep = REP_I64;
+            return out;
+        }
+        case CT_CSTRING: {
+            declare(g, "tandem_ffi_cstring_view", "i64 (ptr)");
+            char *r = tmp(f);
+            emit(f, "%s = call i64 @tandem_ffi_cstring_view(ptr %s)", r, reg);
+            out.reg = r;
+            out.rep = REP_I64;
+            return out;
+        }
+        case CT_PTR: {
+            declare(g, "tandem_ffi_ptr_view", "i64 (ptr)");
+            char *r = tmp(f);
+            emit(f, "%s = call i64 @tandem_ffi_ptr_view(ptr %s)", r, reg);
+            out.reg = r;
+            out.rep = REP_I64;
+            return out;
+        }
+        case CT_F64:
+            out.reg = (char *)reg;
+            out.rep = REP_DOUBLE;
+            return out;
+        case CT_F32: {
+            char *r = tmp(f);
+            emit(f, "%s = fpext float %s to double", r, reg);
+            out.reg = r;
+            out.rep = REP_DOUBLE;
+            return out;
+        }
+        default: {
+            char *r = tmp(f);
+            emit(f, "%s = %s %s %s to double", r,
+                 ffi_is_signed_int(ct->k) ? "sitofp" : "uitofp", ffi_llvm_type(ct->k),
+                 reg);
+            out.reg = r;
+            out.rep = REP_DOUBLE;
+            return out;
+        }
+    }
+}
+
+// Defines a module-level global once, however many call sites need it.
+static void add_global_once(IRGen *g, const char *name, const char *type,
+                            const char *linkage, const char *body) {
+    for (int i = 0; i < g->ngdefs; i++)
+        if (strcmp(g->gdefs[i].name, name) == 0) return;
+    add_global(g, name, type, linkage, body);
+}
+
+static Val emit_ffi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args,
+                         int line, int col) {
+    Buf sig;
+    buf_init(&sig);
+    buf_str(&sig, ffi_llvm_type(fn->cRet->k));
+    buf_str(&sig, " (");
+    for (int i = 0; i < fn->cParams.len; i++) {
+        if (i) buf_str(&sig, ", ");
+        buf_str(&sig, ffi_llvm_type(fn->cParams.data[i]->k));
+    }
+    buf_char(&sig, ')');
+    declare(g, fn->name, sig.data);
+    free(sig.data);
+
+    Buf argv;
+    buf_init(&argv);
+    for (int i = 0; i < args->len; i++) {
+        if (i) buf_str(&argv, ", ");
+        buf_str(&argv, ffi_arg(g, f, args->data[i], fn->cParams.data[i]));
+    }
+    // A call with no arguments carries an empty list, not an unset buffer.
+    const char *argstr = argv.data ? argv.data : "";
+
+    char *reg = NULL;
+    if (fn->cRet->k == CT_VOID) {
+        emit_call_here(f, line, col);
+        emit(f, "call void @%s(%s)", fn->name, argstr);
+    } else {
+        // A lazily loaded symbol is read through a slot the first call fills:
+        // a program that never calls it never needs the library, and a missing
+        // one is named rather than an unresolved symbol at link time.
+        char *callee = str_fmt("@%s", fn->name);
+        if (fn->externLazy) {
+            char *slot = str_fmt("@ffi_fn_%s", fn->name);
+            add_global_once(g, slot, "ptr", "global", "null");
+            char *first = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", first, slot);
+            char *missing = tmp(f);
+            emit(f, "%s = icmp eq ptr %s, null", missing, first);
+            char *bindl = label(f, "ffibind");
+            char *calll = label(f, "fficall");
+            cond_br(f, missing, bindl, calll);
+            label_line(f, bindl);
+            declare(g, "tandem_ffi_bind", "void (ptr, ptr, ptr, i32, i32)");
+            emit_call_here(f, line, col);
+            emit(f, "call void @tandem_ffi_bind(ptr @%s, ptr @%s, ptr %s, i32 %d, i32 %d)",
+                 msg_const(g, fn->externLib), msg_const(g, fn->name), slot, line, col);
+            br(f, calll);
+            label_line(f, calll);
+            callee = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", callee, slot);
+            char *r = tmp(f);
+            emit_call_here(f, line, col);
+            emit(f, "%s = call %s %s(%s)", r, ffi_llvm_type(fn->cRet->k), callee,
+                 argstr);
+            reg = r;
+        } else {
+            reg = tmp(f);
+            emit_call_here(f, line, col);
+            emit(f, "%s = call %s @%s(%s)", reg, ffi_llvm_type(fn->cRet->k), fn->name,
+                 argstr);
+        }
+    }
+    free(argv.data);
+    return ffi_result(g, f, fn->cRet, reg);
 }
 
 static char *emit_direct_call(IRGen *g, FnEmitter *f, FnNode *fn, const char *self,
@@ -3568,6 +3803,14 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             br(f, done);
 
             label_line(f, store);
+            // A value the checker cannot call a string clears the buffer's
+            // all-strings flag, because this store never reaches the helper that
+            // maintains it. A push of a string says nothing: an empty buffer
+            // starts out all strings and stays one.
+            if (!is_string_expr(e->as.call.args.data[0])) {
+                declare(g, "tandem_array_forget_strings", "void (i64)");
+                emit(f, "call void @tandem_array_forget_strings(i64 %s)", recv);
+            }
             char *data = tmp(f);
             emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
             char *slot = tmp(f);
@@ -3636,6 +3879,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 
     if (e->as.call.builtinId && !has_spread && args->len <= 6)
         return emit_builtin_call(g, f, e, e->as.call.builtinId, args);
+
+    if (e->as.call.target && e->as.call.target->isExtern && !has_spread)
+        return emit_ffi_call(g, f, e->as.call.target, args, e->line, e->col);
 
     bool virtual_call = false;
     if (e->as.call.target && e->as.call.methodSelf &&

@@ -1,0 +1,171 @@
+// The spinning-car demo, hashed: a change in the picture is a change here.
+//
+// The demo's renderer is a module with no terminal in it — `Surface` is one
+// `put` per cell — so this case draws the same frames the terminal gets into a
+// plain grid, with no pty, and pins their SHA-256. The hashes are golden: any
+// change to a colour, a glyph, the camera or the mesh moves them, and that is
+// the point. Updating them is a deliberate act in the same commit as the
+// rendering change, and the assertions beside them say what the picture is, so
+// a hash updated to a blank frame still fails.
+//
+// What is pinned: three frames of the car at 80x24 — the size the demo has to
+// stay readable at — and one at 180x60, because a bigger terminal draws more of
+// the same car and must not lose it.
+
+import { RED_BULL, SPONSORS, buildScene } from "../../demos/spinning-car/scene.tdm";
+import { LIVERIES, Palette, Renderer, Surface } from "../../demos/spinning-car/render.tdm";
+
+class Canvas implements Surface {
+  cols: number;
+  rows: number;
+  glyphs: string[] = [];
+  fgs: number[] = [];
+  bgs: number[] = [];
+
+  constructor(cols: number, rows: number) {
+    this.cols = cols;
+    this.rows = rows;
+    for (let i = 0; i < cols * rows; i++) {
+      this.glyphs.push(" ");
+      this.fgs.push(-1);
+      this.bgs.push(-1);
+    }
+  }
+
+  put(x: number, y: number, glyph: string, fg: number, bg: number): void {
+    if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return;
+    const i = y * this.cols + x;
+    this.glyphs[i] = glyph;
+    this.fgs[i] = fg;
+    this.bgs[i] = bg;
+  }
+
+  text(): string {
+    let out = "";
+    for (let y = 0; y < this.rows; y++) {
+      let line = "";
+      for (let x = 0; x < this.cols; x++) {
+        line = line + this.glyphs[y * this.cols + x];
+      }
+      out = out + line + "\n";
+    }
+    return out;
+  }
+
+  // The frame's digest: every cell with its colours, so the palette is covered
+  // and not only the glyphs. Hashed a row at a time and folded, so no string
+  // here is longer than one row: the single-string signature this replaces
+  // reached ~270 KB at 180x60, and this case died with SIGSEGV on CI's runner.
+  digest(): string {
+    let acc = "";
+    for (let y = 0; y < this.rows; y++) {
+      let row = "";
+      for (let x = 0; x < this.cols; x++) {
+        const i = y * this.cols + x;
+        row = row + this.glyphs[i] + `${this.fgs[i]}:${this.bgs[i]};`;
+      }
+      acc = acc + crypto.sha256(row) + ":";
+    }
+    return crypto.sha256(acc);
+  }
+
+  distinctForegrounds(): number {
+    const seen: number[] = [];
+    for (const c of this.fgs) {
+      let known = false;
+      for (const s of seen) {
+        if (s === c) {
+          known = true;
+          break;
+        }
+      }
+      if (!known) seen.push(c);
+    }
+    return seen.length;
+  }
+
+  litCells(): number {
+    let n = 0;
+    for (const g of this.glyphs) {
+      if (g !== " ") n++;
+    }
+    return n;
+  }
+}
+
+const mesh = await buildScene(RED_BULL, SPONSORS);
+const palette = new Palette(LIVERIES[0]);
+
+// ---- 80x24: the size the demo has to be readable at ------------------------
+const small = new Renderer(mesh, palette, 80, 24);
+const canvas = new Canvas(80, 24);
+const digests: string[] = [];
+for (let frame = 0; frame < 3; frame++) {
+  small.draw(canvas, frame);
+  digests.push(canvas.digest());
+}
+
+// The picture is a car, not a blank frame: it covers cells, it is shaded over
+// many tones, and it has a silhouette against the floor.
+const cells = small.survey();
+let carCells = 0;
+for (let p = 4; p < cells.length; p++) carCells = carCells + cells[p];
+assert(
+  carCells > 120 && carCells < 900,
+  `the car covers a sensible number of cells, got ${carCells}`
+);
+assert(
+  canvas.distinctForegrounds() > 24,
+  `the frame is shaded, got ${canvas.distinctForegrounds()} fg colours`
+);
+assert(canvas.litCells() > 120, `the frame is not blank, got ${canvas.litCells()} lit cells`);
+assert(cells[0] === 0, "the floor is the background, not a surface part");
+
+// It spins: consecutive frames are different pictures, and each is stable.
+assert(digests[0] !== digests[1], "frame 1 differs from frame 0");
+assert(digests[1] !== digests[2], "frame 2 differs from frame 1");
+assert(digests[0].length === 64, "sha256 is 64 hex characters");
+
+// The golden digests. Move these only with a rendering change, in its commit.
+assert(
+  digests[0] === "e87b44d367484ed8e790f20745ad16916e68d953787c8b00dc3902460af11cdf",
+  `frame 0 digest is pinned, got ${digests[0]}`
+);
+assert(
+  digests[1] === "71455eccbede73df21d95e156ffd3a004c5ab994c5665c4445d422bf10c6390f",
+  `frame 1 digest is pinned, got ${digests[1]}`
+);
+assert(
+  digests[2] === "352624b4363a4b4661ff78b8930bd0c8f82952a6d45fa31c0b200af31c5d9fef",
+  `frame 2 digest is pinned, got ${digests[2]}`
+);
+
+// Two liveries are two pictures: the palette reaches the cells, and the mesh
+// underneath does not move.
+const other = new Renderer(mesh, new Palette(LIVERIES[1]), 80, 24);
+const canvas2 = new Canvas(80, 24);
+other.draw(canvas2, 0);
+const canvas1 = new Canvas(80, 24);
+small.draw(canvas1, 0);
+assert(canvas2.digest() !== canvas1.digest(), "a second livery draws a different frame");
+assert(canvas2.text() === canvas1.text(), "the same mesh gives the same glyphs under any livery");
+
+// ---- 180x60: a bigger terminal draws more of the same car -----------------
+const big = new Renderer(mesh, palette, 180, 60);
+const bigCanvas = new Canvas(180, 60);
+big.draw(bigCanvas, 0);
+const bigCells = big.survey();
+let bigCar = 0;
+for (let p = 4; p < bigCells.length; p++) bigCar = bigCar + bigCells[p];
+assert(bigCar > carCells, `a bigger frame covers more of the car, ${bigCar} against ${carCells}`);
+assert(
+  bigCanvas.digest() === "ee087b4275c60319cc53fad4fe4c65c79fa2dc901710d0fe32625fda4a8560ac",
+  `the 180x60 frame is pinned, got ${bigCanvas.digest()}`
+);
+
+// ---- the same frame twice is the same frame --------------------------------
+const repeat = new Canvas(80, 24);
+small.draw(repeat, 0);
+assert(repeat.digest() === digests[0], "a frame is a pure function of the frame number");
+
+println("2150-spinning-car-frames ok");

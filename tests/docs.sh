@@ -1,0 +1,488 @@
+#!/usr/bin/env bash
+# Documentation facts: the claims in a document that a compiler can settle,
+# compared with the compiler that is in this tree.
+#
+#   ./tests/docs.sh              every group
+#   ./tests/docs.sh types        only the groups whose name contains "types";
+#                                a name that matches no group is an error
+#
+# Groups:
+#   version   the "Docs status" line names the version in VERSION, the commit
+#             it was checked at is one this tree's history contains, and every
+#             three-part version number in README.md is that same version --
+#             docs/*.md are not scanned, because they quote old versions by
+#             design (docs/versioning.md, docs/benchmark-results.md)
+#   keywords  the keyword list in README.md is exactly the compiler's, both
+#             directions
+#   types     the primitive type names in README.md are exactly the names the
+#             checker accepts as an annotation, both directions
+#   flags     the flags README.md documents are exactly the flags `tandem
+#             --help` prints, both directions
+#   blocks    every ```tandem block in README.md and docs/*.md either compiles,
+#             or fails only with `Undefined variable` (a fragment whose names
+#             come from the prose around it), and every ```tandem-refused block
+#             is refused
+#
+# A ```tandem-refused fence is how a document shows what the compiler refuses:
+# a language reference that can only show what compiles cannot explain a type
+# system at all. It is not a looser `tandem` block -- it asserts the opposite
+# thing, and a block marked refused that the compiler accepts fails here with
+# the sentence the reader would otherwise have been told wrong: that the doc
+# claims a refusal the compiler does not perform. `tandem` fences are unchanged.
+#
+# The expected set is never a list in this file. The candidate pool is every
+# quoted lowercase word in `compiler/*.c` and `compiler/*.h` -- a keyword and a
+# type name both have to be a string the compiler compares against -- and each
+# candidate's truth is read from the binary by compiling a two-line probe:
+#
+#   const <word> = 1; let t: <word> = 0;
+#
+# refused with `Expected a variable name` means <word> is a keyword; refused
+# with `Unknown type` means it is not a type; no diagnostic at all means it is
+# a primitive type the checker accepts. A word the pool misses and the
+# documents name is still caught, because the documents' own entries are probed
+# too. That is the whole point: the failure message names the file, the line and
+# what the compiler actually answers, so a repair is a one-line edit rather than
+# an investigation.
+#
+# Set DOCS_QUIET=1 to print only the failures and the tally.
+
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+tandem=${TANDEM:-$root/bin/tandem}
+readme=$root/README.md
+
+if [ ! -x "$tandem" ]; then
+    echo "tests/docs.sh: build the compiler first (make)" >&2
+    exit 2
+fi
+
+work=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$work"' EXIT
+
+pass=0
+fail=0
+skip=0
+
+ok() {
+    pass=$((pass + 1))
+    [ -n "${DOCS_QUIET:-}" ] || printf 'ok    %s\n' "$1"
+}
+
+bad() {
+    fail=$((fail + 1))
+    printf 'FAIL  %s\n        %s\n' "$1" "$2"
+}
+
+skip_group() {
+    skip=$((skip + 1))
+    printf 'skip  %s (%s)\n' "$1" "$2"
+}
+
+filter=${1:-}
+
+wanted() {
+    case "$1" in
+        *"$filter"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+known_groups="version keywords types flags blocks"
+
+if [ -n "$filter" ]; then
+    matched=0
+    for g in $known_groups; do
+        wanted "$g" && matched=1
+    done
+    if [ "$matched" -eq 0 ]; then
+        printf 'tests/docs.sh: no check group matches "%s"\n' "$filter" >&2
+        printf 'groups: %s\n' "$known_groups" >&2
+        exit 2
+    fi
+fi
+
+# ---- reading the document -------------------------------------------------
+
+# The first fenced block after an exact heading line, and the line the block
+# starts on. Prints "<line>\t<text>" per line so the caller can name a line.
+fenced_after() {
+    awk -v h="$2" '
+        $0 == h { found = 1; next }
+        found && /^```/ {
+            if (inb) { exit }
+            inb = 1; next
+        }
+        found && inb { printf "%d\t%s\n", NR, $0 }
+    ' "$1"
+}
+
+# The first table after an exact heading line: "<line>\t<first cell>".
+table_after() {
+    awk -v h="$2" -F'|' '
+        $0 == h { found = 1; next }
+        found && /^\|/ {
+            seen = 1
+            cell = $2
+            gsub(/^[ \t]+|[ \t]+$/, "", cell)
+            if (cell == "" || cell ~ /^[-: ]+$/ || cell == "Flag") next
+            printf "%d\t%s\n", NR, cell
+            next
+        }
+        found && seen { exit }
+    ' "$1"
+}
+
+# ---- asking the compiler --------------------------------------------------
+
+# probe <keyword|type> <word> -> yes | no
+# Two questions, two programs, because they are independent facts: `null` is a
+# keyword *and* an annotation, and one program per word cannot answer both --
+# the keyword is refused before the annotation is ever looked at.
+#
+#   keyword  `const <word> = 1;` is refused where it binds the name
+#   type     `let t: <word> = undefined;` is not refused with `Unknown type`
+#            (a type the value does not fit is still a type: the diagnostic is
+#            the annotation doing its job, and it is not this question)
+probe() {
+    case $1 in
+        keyword)
+            printf 'const %s = 1;\n' "$2" > "$work/probe-kw.tdm"
+            out=$("$tandem" check "$work/probe-kw.tdm" 2>&1)
+            case "$out" in
+                *"Expected a variable name"*) printf 'yes\n' ;;
+                *) printf 'no\n' ;;
+            esac
+            ;;
+        type)
+            printf 'let t: %s = undefined;\n' "$2" > "$work/probe-ty.tdm"
+            out=$("$tandem" check "$work/probe-ty.tdm" 2>&1)
+            case "$out" in
+                *"Unknown type"* | *"Expected a type"*) printf 'no\n' ;;
+                *) printf 'yes\n' ;;
+            esac
+            ;;
+    esac
+}
+
+# what the compiler actually answers for a word, in one sentence a reader can
+# act on
+truth_sentence() {
+    case $1 in
+        keyword)
+            printf 'const %s = 1;\n' "$2" > "$work/probe-kw.tdm"
+            out=$("$tandem" check "$work/probe-kw.tdm" 2>&1)
+            if [ -z "$out" ]; then
+                printf '%s compiles, so it is a name' "\`const $2 = 1;\`"
+            else
+                printf '%s is refused: %s' "\`const $2 = 1;\`" "$(printf '%s\n' "$out" | head -1 | sed "s#$work/probe-kw.tdm:##")"
+            fi
+            ;;
+        type)
+            printf 'let t: %s = undefined;\n' "$2" > "$work/probe-ty.tdm"
+            out=$("$tandem" check "$work/probe-ty.tdm" 2>&1)
+            if [ -z "$out" ]; then
+                printf '%s is accepted' "\`let t: $2 = undefined;\`"
+            else
+                printf '%s is refused: %s' "\`let t: $2 = undefined;\`" "$(printf '%s\n' "$out" | head -1 | sed "s#$work/probe-ty.tdm:##")"
+            fi
+            ;;
+    esac
+}
+
+# Every quoted lowercase word in the compiler, which is where a keyword and a
+# type name both have to appear. Sorted so a run is reproducible.
+pool_file() {
+    if [ ! -s "$work/pool.txt" ]; then
+        grep -ohE '"[a-z][a-z0-9]{0,11}"' "$root"/compiler/*.c "$root"/compiler/*.h 2>/dev/null |
+            tr -d '"' | grep -vxE 'i[0-9]+|u[0-9]+' | sort -u > "$work/pool.txt"
+    fi
+    printf '%s\n' "$work/pool.txt"
+}
+
+# truth <keyword|type> -> the sorted set the binary answers, one per line
+truth_set() {
+    want=$1
+    out=$work/truth-$want.txt
+    if [ ! -s "$out" ]; then
+        : > "$out"
+        cat "$(pool_file)" >> "$out"
+        [ -s "$work/doc-$want.txt" ] && cat "$work/doc-$want.txt" >> "$out"
+        sort -u "$out" -o "$out"
+        while IFS= read -r w; do
+            [ -n "$w" ] || continue
+            [ "$(probe "$want" "$w")" = yes ] || continue
+            printf '%s\n' "$w"
+        done < "$out" | sort -u > "$out.new"
+        mv "$out.new" "$out"
+    fi
+    printf '%s\n' "$out"
+}
+
+# ---- the groups -----------------------------------------------------------
+
+group_version() {
+    name=version
+    if ! wanted "$name"; then return; fi
+
+    line=$(grep -n '^\*\*Docs status:\*\*' "$readme" | head -1 | cut -d: -f1)
+    if [ -z "$line" ]; then
+        bad "$name: no Docs status line" \
+            "README.md has no line starting \`**Docs status:**\`; a document with no stated version cannot be wrong on the record"
+        return
+    fi
+
+    status_text=$(sed -n "${line},$((line + 4))p" "$readme" | tr '\n' ' ')
+    claimed_version=$(printf '%s\n' "$status_text" | sed -n 's/.*documents Tandem \([0-9][0-9.]*\).*/\1/p')
+    actual_version=$(tr -d '[:space:]' < "$root/VERSION")
+    if [ -z "$claimed_version" ]; then
+        bad "$name: the status line names no version" \
+            "README.md:$line does not read like \`**Docs status:** documents Tandem <version>, checked against <commit>\`"
+    elif [ "$claimed_version" != "$actual_version" ]; then
+        bad "$name: the status line names a version the tree is not" \
+            "README.md:$line says Tandem $claimed_version; VERSION says $actual_version"
+    else
+        ok "$name: the status line names Tandem $actual_version"
+    fi
+
+    # The status line is where the version is stated; the install example is
+    # where it was also written down, and a guard that reads only one of them
+    # admits the other. `127.0.0.1` is not a version, so a number followed by a
+    # dot is not counted.
+    stray=0
+    while IFS=: read -r at rest; do
+        [ -n "$at" ] || continue
+        v=$(printf '%s' "$rest" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+        [ -n "$v" ] || continue
+        [ "$v" = "$actual_version" ] && continue
+        stray=$((stray + 1))
+        bad "$name: README.md:$at names $v, and VERSION says $actual_version" \
+            "README.md:$at ($(sed -n "${at}p" "$readme" | sed 's/^[[:space:]]*//' | cut -c1-72)) -- this tree's version is $actual_version"
+    done < <(grep -nEo '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$readme")
+    [ "$stray" -eq 0 ] && ok "$name: every version number in README.md is $actual_version"
+
+    claimed_commit=$(printf '%s\n' "$status_text" | grep -oE '`[0-9a-f]{7,40}`' | tr -d '`' | head -1)
+    if [ -z "$claimed_commit" ]; then
+        bad "$name: the status line names no commit" \
+            "README.md:$line has no commit hash, so no reader can say which tree was checked"
+        return
+    fi
+    if [ "$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)" -le 1 ]; then
+        skip_group "$name: the checked commit" "shallow clone: history does not reach $claimed_commit"
+        return
+    fi
+    if ! git -C "$root" cat-file -e "$claimed_commit^{commit}" 2>/dev/null; then
+        bad "$name: the status line names a commit this tree does not hold" \
+            "README.md:$line says $claimed_commit, and \`git cat-file -e\` cannot find it"
+        return
+    fi
+    if ! git -C "$root" merge-base --is-ancestor "$claimed_commit" HEAD 2>/dev/null; then
+        bad "$name: the status line names a commit that is not in this branch" \
+            "README.md:$line says $claimed_commit, which is not an ancestor of HEAD"
+        return
+    fi
+    ok "$name: checked at $claimed_commit, which this branch contains"
+
+}
+
+# compare <group> <kind> <what> <documented-file> <documented-lines> <truth-file>
+compare() {
+    group=$1; want_kind=$2; what=$3; docfile=$4; doclines=$5; truth=$6
+
+    cut -f2 "$doclines" | tr -s ' \t' '\n' | grep -v '^$' | tr -d '`,;' | sort -u > "$work/doc-set.txt"
+    listed=$(wc -l < "$work/doc-set.txt")
+    if [ "$listed" -eq 0 ]; then
+        bad "$group: no $what in the document" \
+            "$docfile names no $what in the block this check reads"
+        return
+    fi
+
+    missing=$(comm -23 "$truth" "$work/doc-set.txt")
+    if [ -n "$missing" ]; then
+        for w in $missing; do
+            bad "$group: \`$w\` is a $what the compiler has and the document omits" \
+                "$docfile does not list \`$w\`; the compiler answers for it: $(truth_sentence "$want_kind" "$w")"
+        done
+    fi
+
+    while IFS= read -r w; do
+        [ -n "$w" ] || continue
+        grep -qxF "$w" "$truth" && continue
+        at=$(awk -F'\t' -v w="$w" 'index($2, w) { print $1; exit }' "$doclines")
+        bad "$group: \`$w\` is listed as a $what and the compiler does not have it" \
+            "$docfile:${at:-?} names \`$w\`; the compiler answers: $(truth_sentence "$want_kind" "$w")"
+    done < "$work/doc-set.txt"
+
+    ok_count=$(comm -12 "$truth" "$work/doc-set.txt" | wc -l)
+    ok "$group: $ok_count $what shared with the document, $(wc -l < "$truth") in the compiler"
+}
+
+prepare_doc_set() {
+    kind=$1; heading=$2
+    fenced_after "$readme" "$heading" > "$work/doc-$kind-lines.txt"
+    cut -f2 "$work/doc-$kind-lines.txt" | tr -s ' \t' '\n' | grep -v '^$' | tr -d '`,;' |
+        sort -u > "$work/doc-$kind.txt"
+}
+
+group_keywords() {
+    name=keywords
+    if ! wanted "$name"; then return; fi
+    prepare_doc_set keyword "### Keywords"
+    if [ ! -s "$work/doc-keyword-lines.txt" ]; then
+        bad "$name: no keyword list" "README.md has no fenced block after the exact line \`### Keywords\`"
+        return
+    fi
+    truth=$(truth_set keyword)
+    compare "$name" keyword keyword "$readme" "$work/doc-keyword-lines.txt" "$truth"
+}
+
+group_types() {
+    name=types
+    if ! wanted "$name"; then return; fi
+    prepare_doc_set type "### Primitive types"
+    if [ ! -s "$work/doc-type-lines.txt" ]; then
+        bad "$name: no type list" "README.md has no fenced block after the exact line \`### Primitive types\`"
+        return
+    fi
+    truth=$(truth_set type)
+    compare "$name" type "type name" "$readme" "$work/doc-type-lines.txt" "$truth"
+}
+
+group_flags() {
+    name=flags
+    if ! wanted "$name"; then return; fi
+    table_after "$readme" "### Flags" > "$work/doc-flags.txt"
+    if [ ! -s "$work/doc-flags.txt" ]; then
+        bad "$name: no flag table" "README.md has no table after the exact line \`### Flags\`"
+        return
+    fi
+    cut -f2 "$work/doc-flags.txt" | tr -d '`' |
+        grep -oE -- '-{1,2}[A-Za-z][A-Za-z0-9-]*' | sort -u > "$work/doc-flags-set.txt"
+
+    "$tandem" --help > "$work/help.txt" 2>&1
+    awk '/^Options$/ { f = 1; next } /^$/ { f = 0 } f' "$work/help.txt" |
+        grep -E '^ +-' > "$work/help-options.txt"
+    if [ ! -s "$work/help-options.txt" ]; then
+        bad "$name: \`tandem --help\` printed no options section" \
+            "the help text has no line \`Options\` followed by flags, which this check needs to read"
+        return
+    fi
+    : > "$work/help-flags-set.txt"
+    while IFS= read -r l; do
+        # `-O0 .. -O3` is four flags written once; expand the range so the
+        # document may name any of them.
+        if printf '%s\n' "$l" | grep -q '\.\.'; then
+            lo=$(printf '%s\n' "$l" | grep -oE '\-O[0-9]' | head -1)
+            hi=$(printf '%s\n' "$l" | grep -oE '\-O[0-9]' | tail -1)
+            n=${lo#-O}; top=${hi#-O}
+            while [ "$n" -le "$top" ]; do printf '%s\n' "-O$n" >> "$work/help-flags-set.txt"; n=$((n + 1)); done
+            continue
+        fi
+        # A flag sits at the start of the line; `-h, --help` is two of them. The
+        # description after them is not read, because it can hold a flag-shaped
+        # word ("default: -O3") that is not this line's flag.
+        printf '%s\n' "$l" | awk '{
+            n = 0
+            for (i = 1; i <= NF; i++) {
+                t = $i
+                gsub(/,/, "", t)
+                if (t ~ /^-{1,2}[A-Za-z][A-Za-z0-9-]*$/) { print t; n++ } else if (n > 0) { exit }
+            }
+        }' >> "$work/help-flags-set.txt"
+    done < "$work/help-options.txt"
+    sort -u "$work/help-flags-set.txt" -o "$work/help-flags-set.txt"
+
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        at=$(grep -n -F -- "\`$f" "$readme" | head -1 | cut -d: -f1)
+        if grep -qxF -- "$f" "$work/help-flags-set.txt"; then
+            ok "flags: $f is in --help and in README.md:$at"
+        else
+            bad "flags: \`$f\` is documented and \`tandem --help\` does not print it" \
+                "README.md:$at names $f; the help text lists: $(tr '\n' ' ' < "$work/help-flags-set.txt")"
+        fi
+    done < "$work/doc-flags-set.txt"
+
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        grep -qxF -- "$f" "$work/doc-flags-set.txt" && continue
+        bad "flags: \`$f\` is printed by \`tandem --help\` and README.md does not document it" \
+            "the help text lists $f; add it to the table under \`### Flags\` in README.md"
+    done < "$work/help-flags-set.txt"
+}
+
+# ---- the documents' own blocks -------------------------------------------
+
+# Every ```tandem fence in a file: "<file>\t<first line>\t<block number>".
+blocks_in() {
+    awk -v f="$1" '
+        /^```tandem-refused/ { inb = 1; kind = "refused"; start = NR + 1; n++; next }
+        /^```tandem/ { inb = 1; kind = "compile"; start = NR + 1; n++; next }
+        inb && /^```[ \t]*$/ { inb = 0; printf "%s\t%d\t%d\t%s\n", f, start, n, kind; next }
+    ' "$1"
+}
+
+group_blocks() {
+    name=blocks
+    if ! wanted "$name"; then return; fi
+
+    files=$(printf '%s\n' "$readme"; ls "$root"/docs/*.md 2>/dev/null)
+    total=0; compiled=0; fragments=0; schematic=0; refused=0
+    for f in $files; do
+        [ -f "$f" ] || continue
+        rel=${f#"$root"/}
+        while IFS=$'\t' read -r file start n kind; do
+            [ -n "$file" ] || continue
+            total=$((total + 1))
+            awk -v s="$start" 'NR >= s { if (/^```/) exit; print }' "$file" > "$work/block.tdm"
+            out=$("$tandem" check "$work/block.tdm" 2>&1)
+            if [ "$kind" = refused ]; then
+                if [ -n "$out" ]; then
+                    refused=$((refused + 1))
+                else
+                    bad "$name: $rel:$start is marked refused and compiles" \
+                        "$rel:$start carries a \`\`\`tandem-refused fence, and \`tandem check\` accepted it with no diagnostic -- the document claims a refusal the compiler does not perform"
+                fi
+                continue
+            fi
+            if [ -z "$out" ]; then
+                compiled=$((compiled + 1))
+                continue
+            fi
+            # Two shapes of block cannot be a whole program by nature: a
+            # fragment whose names the prose supplies, and a block that imports
+            # a file the reader is expected to have. Both are counted, and
+            # neither excuses any other diagnostic.
+            other=$(printf '%s\n' "$out" | grep -v 'Undefined variable' || true)
+            if [ -z "$other" ]; then
+                fragments=$((fragments + 1))
+                continue
+            fi
+            other=$(printf '%s\n' "$other" | grep -v 'Cannot find module' || true)
+            if [ -z "$other" ]; then
+                schematic=$((schematic + 1))
+                continue
+            fi
+            first=$(printf '%s\n' "$other" | head -1 | sed "s#$work/block.tdm#$rel:$start#")
+            label="$rel:$start (tandem block $n)"
+            if printf '%s\n' "$other" | grep -qE "Undefined variable '(this|super)'"; then
+                bad "$name: $label uses a name this compiler does not have" \
+                    "$first -- \`this\` is not a keyword in this tree's compiler, so a method reaches its receiver some other way; see \`### Primitive types\` and the class examples in README.md"
+            else
+                bad "$name: $label does not compile" "$first"
+            fi
+        done <<EOF
+$(blocks_in "$f")
+EOF
+    done
+
+    ok "$name: $total blocks in the documents -- $compiled whole programs compile, $fragments fragments fail only on names the prose supplies, $schematic import a module the reader supplies, $refused are refused as shown"
+}
+
+for g in $known_groups; do
+    "group_$g"
+done
+
+printf '\n%d ok, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
+[ "$fail" -eq 0 ]

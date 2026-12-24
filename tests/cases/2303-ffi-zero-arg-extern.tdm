@@ -1,0 +1,12 @@
+// A C function that takes no arguments: the call carries an empty argument
+// list, in the linked form here and in the dlopen-bound form in
+// examples/ffi/03-runtime-load.tdm.
+//! stdout: ^pid positive: true$
+extern "c" fn getpid(): i32;
+
+let pid = 0;
+unsafe {
+  pid = getpid();
+}
+
+println("pid positive: " + (pid > 0));

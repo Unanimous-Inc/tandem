@@ -1,0 +1,56 @@
+// HTTP/1.1 keep-alive hello server, tandem side, on raw sockets.
+//
+//   /tmp/http-server 15002 1024
+//
+// Hand-written over net.* rather than http.serve, so both sides do identical
+// work: read bytes until the blank line that ends the request headers, write
+// one fixed response with Content-Length, keep the connection open, repeat. The
+// body is built once at start-up and allocated into the response once.
+//
+// The tandem runtime also has http.serve(fd, handler), which parses requests
+// and owns the response shape; it is not used here because the tokio side of
+// this row is a hand-written loop, and comparing a parsed request to a hand
+// written one would be two different jobs.
+
+const port = Number(argv[0]);
+const bodySize = argv.length > 1 ? Number(argv[1]) : 1024;
+
+let body = "";
+while (body.length < bodySize) {
+  body = body + "a";
+}
+const resp =
+  "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " +
+  String(bodySize) +
+  "\r\n\r\n" +
+  body;
+
+const srv = net.listen(port, "127.0.0.1");
+println("listening " + String(port));
+
+async fn handle(conn: number): void {
+  let carry = "";
+  while (true) {
+    const data = net.recv(conn, 65536);
+    if (data.length === 0) {
+      break;
+    }
+    carry = carry + data;
+    let end = carry.indexOf("\r\n\r\n");
+    while (end >= 0) {
+      carry = carry.substring(end + 4);
+      net.send(conn, resp);
+      end = carry.indexOf("\r\n\r\n");
+    }
+  }
+  net.close(conn);
+}
+
+async fn acceptLoop(): void {
+  while (true) {
+    const conn = net.accept(srv);
+    handle(conn);
+  }
+}
+
+acceptLoop();

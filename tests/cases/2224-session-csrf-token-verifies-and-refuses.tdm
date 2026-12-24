@@ -1,0 +1,52 @@
+//! exit: 0
+// A CSRF token is random per session, comes from the header or the form field,
+// and a request without it (or with another session's) is a 403.
+import * as web from "../../std/net/http.tdm";
+import * as session from "../../std/web/session.tdm";
+
+const key = crypto.randomHex(32);
+const sessions = new session.Sessions({ mode: "server", cookie: { secure: false } },
+                                     key, new session.MemoryStore());
+const s = session.open(sessions, new web.Request());
+const token = session.csrfToken(s);
+assert(token.length >= 43);
+
+// The header form.
+const headerReq = new web.Request();
+headerReq.headers.set("x-csrf-token", token);
+session.requireCsrf(sessions, s, headerReq);
+
+// The form field form, url-encoded.
+const formReq = new web.Request();
+formReq.method = "POST";
+formReq.headers.set("content-type", "application/x-www-form-urlencoded");
+formReq.body = bytesOf("_csrf=" + encodeURIComponent(token) + "&name=x");
+session.requireCsrf(sessions, s, formReq);
+
+// Absent, wrong and another session's are each refused with 403.
+fn refused(req: web.Request): boolean {
+  try {
+    session.requireCsrf(sessions, s, req);
+  } catch (e) {
+    return e is web.HttpError && (e as web.HttpError).status === 403;
+  }
+  return false;
+}
+assert(refused(new web.Request()));
+const wrong = new web.Request();
+wrong.headers.set("x-csrf-token", token + "x");
+assert(refused(wrong));
+const other = session.open(sessions, new web.Request());
+const stolen = new web.Request();
+stolen.headers.set("x-csrf-token", session.csrfToken(other));
+assert(refused(stolen));
+
+// Two sessions never share a token, and the token is not guessable from the id.
+assert(session.csrfToken(other) !== token);
+assert(token.indexOf(s.id) < 0);
+
+fn bytesOf(text: string): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < text.length; i++) out.push(text.charCodeAt(i));
+  return out;
+}

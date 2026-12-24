@@ -1,0 +1,87 @@
+//! exit: 0
+// The authorization code flow with PKCE (S256), against a provider that
+// checks the verifier it was given, then the token used to call an API as the
+// person who approved it.
+import * as web from "../../std/net/http.tdm";
+import * as oauth from "../../std/net/oauth.tdm";
+
+const codes: any = {};
+const issued: any = { access: "", valid: false };
+
+const handler = (req) => {
+  if (req.path === "/authorize") {
+    const code = "code-" + String(Object.keys(codes).length + 1);
+    codes[code] = req.queryParam("code_challenge");
+    return web.Response.redirect("/callback?code=" + code + "&state=" + req.queryParam("state"), 302);
+  }
+  if (req.path === "/token") {
+    const form = req.form();
+    const entry = codes[form.get("code")];
+    if (entry === undefined) return web.Response.json({ error: "invalid_grant" }, 400);
+    const verifier = form.get("code_verifier");
+    if (verifier === undefined || oauth.codeChallenge(verifier) !== entry) {
+      return web.Response.json({ error: "invalid_grant", error_description: "pkce" }, 400);
+    }
+    issued.access = "at-" + crypto.randomHex(4);
+    issued.valid = true;
+    return web.Response.json({
+      access_token: issued.access, refresh_token: "rt-" + crypto.randomHex(4),
+      token_type: "Bearer", expires_in: 3600, scope: "read",
+    });
+  }
+  if (req.path === "/user") {
+    if (req.header("authorization") !== "Bearer " + issued.access) {
+      return web.Response.json({ message: "Bad credentials" }, 401);
+    }
+    return web.Response.json({ login: "octo" });
+  }
+  return web.Response.status(404, "no");
+};
+
+const server = web.create(handler, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const provider = new oauth.Provider();
+provider.name = "test";
+provider.authorizationEndpoint = base + "/authorize";
+provider.tokenEndpoint = base + "/token";
+provider.clientId = "client-abc";
+provider.clientSecret = "a-secret-value";
+provider.redirectUri = base + "/callback";
+
+const auth = oauth.begin(provider, { scopes: ["read"] });
+assert(auth.url.indexOf("code_challenge_method=S256") > 0);
+assert(auth.url.indexOf("response_type=code") > 0);
+assert(auth.state.length >= 32);
+assert(auth.verifier.length >= 43);
+// The challenge is the S256 of the verifier, not the verifier itself.
+assert(auth.url.indexOf("code_challenge=" + oauth.codeChallenge(auth.verifier)) > 0);
+assert(auth.url.indexOf(auth.verifier) < 0);
+
+const approved = http.get(auth.url, {}, { redirect: 0 });
+const location = approved.headers["location"];
+const query = location.slice(location.indexOf("?") + 1);
+const tokens = oauth.finish(provider, auth, oauth.queryMap(query));
+assert(tokens.accessToken.startsWith("at-"));
+assert(tokens.expiresAt > Date.now());
+
+const client = new oauth.Client(provider, tokens);
+const me = await client.api("GET", base + "/user");
+assert(me.status === 200);
+assert(JSON.parse(me.body).login === "octo");
+
+// The same code replayed with a different verifier is refused by the provider.
+const auth2 = oauth.begin(provider, { scopes: ["read"] });
+const second = http.get(auth2.url, {}, { redirect: 0 });
+const q2 = second.headers["location"];
+auth2.verifier = oauth.randomToken(32);
+let refused = false;
+try {
+  oauth.finish(provider, auth2, oauth.queryMap(q2.slice(q2.indexOf("?") + 1)));
+} catch (e) {
+  refused = e is oauth.OAuthError && (e as oauth.OAuthError).code === "invalid_grant";
+}
+assert(refused);
+
+server.stop();

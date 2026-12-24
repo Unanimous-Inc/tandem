@@ -6,6 +6,11 @@ IR, which `clang -O3` turns into an executable, and the runtime — values,
 strings, arrays, closures, classes, coroutines, promises and the event loop —
 is linked into every program.
 
+**Docs status:** documents Tandem 4.13.0, checked against the compiler built at
+`40ac774`. `make test-docs` settles the keyword list, the primitive type names,
+the flag table and every Tandem block in this file against the compiler in the
+tree, and fails naming the file, the line and what the compiler answers.
+
 ```tandem
 class Order {
   items: string[] = [];
@@ -24,6 +29,31 @@ order.add("book", 30);
 order.add("lamp", 62);
 println(order.count + " items, total " + order.total);   // 2 items, total 92
 ```
+
+## Install
+
+| Machine | Install |
+| --- | --- |
+| Linux x86-64 | `curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh \| sh` |
+| macOS, Apple silicon | `brew install unanimous-inc/tandem/tandem` |
+| macOS, Intel | `brew install unanimous-inc/tandem/tandem` |
+
+`install.sh` fetches the release archive for the machine, checks it against the
+release's `SHA256SUMS`, and puts the compiler in `/usr/local` (or `~/.local`
+when that is not writable). The macOS line reads the tap
+[`Unanimous-Inc/homebrew-tandem`](https://github.com/Unanimous-Inc/homebrew-tandem):
+one formula with an arm64 branch and an x86-64 branch, so the same line installs
+the slice that Mac is.
+
+Downloading the tarball by hand is the same install — `install.sh` untars it,
+writes `lib/tandem/tandem` beside `lib/tandem/runtime`, and leaves a launcher in
+`bin/tandem`. `./install.sh --version 4.13.0` pins a release and `--prefix`
+picks the directory; `--dry-run` prints what would happen and writes nothing.
+
+An install from a release updates itself: `tandem update` fetches the latest
+release, checks it against its `SHA256SUMS` and swaps it in, keeping the
+previous compiler at `lib/tandem/tandem.old`; `tandem update --check` reports
+both versions for a script. Homebrew installs update with `brew upgrade tandem`.
 
 ## Requirements
 
@@ -46,7 +76,7 @@ that `https://` and `wss://` load.
 
 ```sh
 make            # builds bin/tandem
-make -j         # the same, with the ten translation units built in parallel
+make -j         # the same, with the eleven translation units built in parallel
 ```
 
 ## Use it
@@ -71,20 +101,40 @@ make test        # the case suite, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
+bin/tandem run demos/ui-window.tdm                # a native window drawn by tandem (needs an X display)
 ```
 
 The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
 described in [`docs/tooling.md`](docs/tooling.md).
+
+### Flags
+
+`tandem --help` is the list; this table is the same list with what each one
+does. `tests/docs.sh` compares the two, so a flag added to the compiler without
+a row here fails the build.
+
+| Flag | Does |
+| --- | --- |
+| `-o <path>` | output path for `build` (default: the input name without `.tdm`) |
+| `-O0` | no optimisation |
+| `-O1` | the cheap passes |
+| `-O2` | the standard set |
+| `-O3` | the default |
+| `-g` | the runtime's debug information in the binary, for gdb |
+| `--keep` | leave the generated `.ll` next to the binary |
+| `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
+| `--lib-path <d>` | add a library search directory, recorded in the rpath |
+| `-h`, `--help` | this message |
+
+`fmt`, `lint`, `pkg` and `test` have flags of their own: `tandem fmt -h` and so
+on print them.
 
 The suite is one `.tdm` program per case, several hundred of them. Nothing stores
 the total: `./tests/tooling.sh --case-count` prints it from the tree, and
 `--check-case-count` holds the documents to the floor they claim; see
 [tests/README.md](tests/README.md).
 
-`-O0` … `-O3` selects the optimisation level (default `-O3`); `--keep` leaves
-the generated `.ll` next to the binary. `-g` puts the runtime's debug
-information in the binary so gdb can show its C source (see Debugging below);
-the runtime is compiled once and
+The runtime is compiled once and
 cached under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`) by a hash of its
 sources. `TANDEM_CC` names the compiler used for generated code,
 `TANDEM_RUNTIME` the directory holding the runtime sources if they are not
@@ -151,7 +201,59 @@ artwork — edit `SPONSORS`, `TEAM` and `NUMBER` at the top of the file.
 bin/tandem run demos/spinning-car.tdm
 ```
 
+`demos/ui-window.tdm` opens a native X11 window through `lib/ui` — the
+first-party UI library in [`docs/ui.md`](docs/ui.md): a background, a header
+bar, text in the bundled 8x16 bitmap font, and a box that moves once per frame
+at 60 Hz. It closes on Escape or on the window's close button, space pauses the
+animation, and `--seconds N --animate` or `--seconds N --idle` makes it report
+its own frame pacing before it exits.
+
+```sh
+bin/tandem run demos/ui-window.tdm
+```
+
 ## The language
+
+### Keywords
+
+Thirty-two words are reserved. Everything else is a name: the modifiers
+(`abstract`, `interface`, `enum`, `type`, `defer`, `delete`, `mut`, `as`,
+`from`, `default`, `static`, `get`, `set`, `private`, `protected`, `public`,
+`extends`, `implements`) and the operator words (`kind`, `is`) are decided by
+position, so a program may use them as names — see
+[Operator words](#operator-words) for the rule.
+
+```
+async  await    break    case     catch    class    const    continue
+do     else     export   false    finally  fn       for      if
+import in       let      new      null     of       return   super
+switch this     throw    true     try      undefined while   yield
+```
+
+### Primitive types
+
+An annotation is one of these names, an array or tuple or union of them, the
+name of a class, an interface or an enum, or a `type` alias of any of them:
+
+```
+any   bool     boolean  cstring  fn       null    number   ptr      string
+undefined  unknown  void
+```
+
+`bool` is `boolean` under a second spelling, and both are accepted. `cstring`
+and `ptr` are the two types that cross into C — a NUL-terminated buffer and an
+opaque address — and they only meet the rest of the language through the
+conversions in [`docs/ffi.md`](docs/ffi.md). `null` and
+`undefined` are annotations as well as values: a variable annotated with either
+holds that one nullish value. `fn` is any function.
+
+An annotation is enforced. The block below is fenced `tandem-refused`, which
+`make test-docs` compiles and requires to be refused — a `tandem` block must
+compile, and this fence says the opposite on purpose:
+
+```tandem-refused
+let n: number = "twelve";   // Type error: 'n' expects number but got string
+```
 
 ### Values and declarations
 
@@ -309,14 +411,23 @@ const describe = (n: number): string => {             // arrow, block body
 };
 const square = n => n * n;                            // one parameter, no parens
 
-fn greet(name: string, greeting: string = "Hello"): string { … }  // default
-fn tag(label: string, suffix?: string): string { … }              // optional
-fn total(...values: number[]): number { … }                       // rest
+fn greet(name: string, greeting: string = "Hello"): string {   // default
+  return greeting + ", " + name;
+}
+fn tag(label: string, suffix?: string): string {                // optional
+  return suffix === undefined ? label : label + suffix;
+}
+fn total(...values: number[]): number {                        // rest
+  let sum = 0;
+  for (const v of values) { sum += v; }
+  return sum;
+}
 total(...[1, 2, 3]);                                              // spread
 greet(greeting: "Hi", name: "Ada");                               // named arguments
 
-fn dist({ x, y }: Point): number { … }             // a parameter can destructure
-fn head([first, ...rest]: number[]): number { … }  // an array pattern
+class Point { x: number = 0; y: number = 0; }
+fn dist({ x, y }: Point): number { return Math.abs(x) + Math.abs(y); }
+fn head([first, ...rest]: number[]): number { return first; }
 rows.map(({ id }) => id);                          // and so can a callback
 ```
 
@@ -341,26 +452,26 @@ to bind, so a default is the spelling for that).
 ### Control flow
 
 ```tandem
-if (x > 0) { … } else if (x < 0) { … } else { … }
-const sign = x > 0 ? "pos" : "neg";
+if (x > 0) { sign = "pos"; } else if (x < 0) { sign = "neg"; } else { sign = "zero"; }
+const sign2 = x > 0 ? "pos" : "neg";
 
-while (cond) { … }
-do { … } while (cond);
-for (let i = 0; i < 10; i++) { … }
-for (const item of items) { … }      // anything walkable, see below
-for (const key in object) { … }      // own keys; on an instance, fields too (inherited)
+while (cond) { cond = more(); }
+do { println("once"); } while (false);
+for (let i = 0; i < 10; i++) { println(i); }
+for (const item of items) { println(item); }   // anything walkable, see below
+for (const key in object) { println(key); }    // own keys; on an instance, fields too
 switch (n) {                        // no implicit fallthrough rules: cases
-  case 0: …; break;                 // fall into the next one until `break`
+  case 0: println("none"); break;   // fall into the next one until `break`
   case 1:
-  case 2: …; break;
-  default: …;
+  case 2: println("one or two"); break;
+  default: println("many");
 }
-break; continue;
 outer: for (const row of grid) {     // a loop may be labelled
   for (const cell of row) { if (cell < 0) break outer; }
 }
 ```
 
+`break` and `continue` leave or resume the innermost loop or `switch`.
 `break label` and `continue label` name the loop they leave or resume; a label
 that names no enclosing loop is a parse error.
 
@@ -537,9 +648,9 @@ const c = counter(3);
 c.next();            // { value: 0, done: false }
 c.send("anything");  // resumes; the value becomes the result of `yield`
 c.done;              // false until it returns
-for (const v of counter(3)) { … }   // drives it to completion
+for (const v of counter(3)) { println(v); }   // drives it to completion
 [...counter(3)];                    // collects the values
-yield* other();                     // delegates to another coroutine or array
+fn* twice(): any { yield* counter(2); }  // delegates to another coroutine
 ```
 
 ### Async
@@ -589,6 +700,8 @@ for await (const v of ticker(3)) { println(v); }
 ### Classes
 
 ```tandem
+interface Sized { area(): number; }   // the Interfaces section below
+
 abstract class Shape {
   name: string = "shape";
   constructor(name: string) { this.name = name; }
@@ -600,7 +713,7 @@ abstract class Shape {
   set label(v: string) { this.name = v; }                 // setter
 
   static count: number = 0;                       // static field
-  static of(name: string): Shape { … }            // static method
+  static make(): Shape { return new Rect(1, 1); }  // static method
 }
 
 class Rect extends Shape implements Sized {
@@ -657,7 +770,10 @@ interface Sized {
   label?: string;   // optional: an implementing class may omit it
 }
 
-class Team implements Sized { … }
+class Team implements Sized {
+  name: string = "team";
+  size(): number { return 1; }
+}
 
 const s: Sized = new Team();   // any class that implements it
 s.size();
@@ -1033,7 +1149,7 @@ and imports name what they want:
 // lib/geometry.tdm
 export const PI: number = 3.14159;
 export fn area(r: number): number { return PI * r * r; }
-export class Vec { … }
+export class Vec { x: number = 0; }
 export let made = 0;
 export type Id = number;
 export default fn version(): string { return "1.0"; }
@@ -1044,14 +1160,14 @@ export default fn version(): string { return "1.0"; }
 import version from "./lib/geometry.tdm";          // default export
 import { area, Vec } from "./lib/geometry.tdm";    // named exports
 import { area as circleArea } from "./lib/geometry.tdm";
-import * as geo from "./lib/geometry.tdm";         // namespace: geo.area(…)
+import * as geo from "./lib/geometry.tdm";         // namespace: geo.area(1)
 import "./lib/geometry.tdm";                       // run it for its effects
 
 export { Vec };                                    // re-export an import
 export { area } from "./lib/geometry.tdm";         // re-export from elsewhere
 export * from "./lib/geometry.tdm";                // re-export every name
 export * as geo from "./lib/geometry.tdm";         // re-export as a namespace
-export default class App { … }
+export default class App { name: string = "app"; }
 ```
 
 ```tandem
@@ -1089,6 +1205,11 @@ const same = await import(name);                   // specifier from a value
   program that compiles cannot call a name it neither imported nor declared.
 - A module's top-level code may use `await`.
 
+The first-party library that ships in the tree is imported the same way:
+`lib/ui/` is the native window and canvas library
+([`docs/ui.md`](docs/ui.md), demo `demos/ui-window.tdm`), written in tandem and
+talking the X11 wire protocol over the display socket.
+
 ### Built-ins
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
@@ -1097,68 +1218,82 @@ const same = await import(name);                   // specifier from a value
 `parseInt(text, radix?)`, `structuredClone`, `encodeURI`, `encodeURIComponent`, `decodeURI`
 and `decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
-`gzip`, `zlib`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
+`gzip`, `zlib`, `tar`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
 addresses ([`docs/dns.md`](docs/dns.md)), the `env` object and the `argv` array. `process` is the program seen from the inside: its arguments, its
 streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes (the key rule both
 collections share is in [`docs/collections.md`](docs/collections.md)).
 
 ```tandem
-Object.keys({ b: 2, a: 1 })   // ["b", "a"]; also values, entries, hasOwn,
+Object.keys({ b: 2, a: 1 });   // ["b", "a"]; also values, entries, hasOwn,
                               // assign, fromEntries, is, getOwnPropertyNames
-Object.getOwnPropertyDescriptor({ a: 1 }, "a")  // {value, writable,
+Object.getOwnPropertyDescriptor({ a: 1 }, "a");  // {value, writable,
                               // enumerable, configurable}; undefined for a key
                               // it does not own, and the plural form
                               // getOwnPropertyDescriptors answers them all
-Object.isFrozen(o)            // false, and isSealed(o) is false too: nothing
-Object.isExtensible(o)        // here can freeze or seal an object. true: nothing
+Object.isFrozen(o);            // false, and isSealed(o) is false too: nothing
+Object.isExtensible(o);        // here can freeze or seal an object. true: nothing
                               // prevents adding a field either. The three are
                               // constants -- see docs/reference-divergences.md
-url.pathToFileURL("/tmp/a b") // {href: "file:///tmp/a%20b", ...}: a path as a
-url.fileURLToPath("file:///tmp/a%20b")  // file URL and back, "/tmp/a b"; the
+url.pathToFileURL("/tmp/a b"); // {href: "file:///tmp/a%20b", ...}: a path as a
+url.fileURLToPath("file:///tmp/a%20b");  // file URL and back, "/tmp/a b"; the
                               // answer is url.parse's object, not a URL class
-Array.isArray([1])            // true; Array.from copies an array, walks a
+Array.isArray([1]);            // true; Array.from copies an array, walks a
                              // string, Set, Map or generator, or reads
                              // {length, ...}; Array.fromAsync is the promise
                              // form of the same walk
-parseInt("42px")              // 42; stops at the first non-digit, NaN if none
-encodeURIComponent("👍 &")    // "%F0%9F%91%8D%20%26"; also encodeURI,
+parseInt("42px");              // 42; stops at the first non-digit, NaN if none
+encodeURIComponent("👍 &");    // "%F0%9F%91%8D%20%26"; also encodeURI,
                              // decodeURI and decodeURIComponent, which throw
                              // URIError on malformed input
-Math.PI                       // also Math.E, Math.LN2, Math.SQRT2
-log.setLevel("debug")         // also setFormat(fn), setOutput(fn); level is a name
-unicode.normalize(text, "NFC")   // also equalFold(a, b): a case-insensitive compare
-env.get("HOME")               // also env.HOME, env.has(name), env.all()
-argv                          // command-line arguments after the program name
+Math.PI;                       // also Math.E, Math.LN2, Math.SQRT2
+log.setLevel("debug");         // also setFormat(fn), setOutput(fn); level is a name
+unicode.normalize(text, "NFC");   // also equalFold(a, b): a case-insensitive compare
+env.get("HOME");               // also env.HOME, env.has(name), env.all()
+argv;                          // command-line arguments after the program name
 const m = new Map();          // get, set, has, delete, clear, keys, values,
 m.set("k", 1);                // entries, forEach, size; any value can be a key
 const s = new Set([1, 2, 2]);  // add, has, delete, clear, values, forEach, size
-terminal.size            // [columns, rows]; also .columns, .rows, .isTTY
-tui.start()              // raw mode and the alternate screen; false without a tty
-tui.text(1, 1, "hi", 2)  // a cell grid: fg, bg, "bdiur" attributes
-tui.present()            // writes the cells that changed, returns those bytes
-tui.key()                // {name, ctrl, shift, meta, ...}: "up", "escape", "q"
-base64.encode("foobar")  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
-gzip.compress(text)      // gzip bytes; gzip.decompress reverses it
-zlib.deflate(text, level?)    // RFC 1950 bytes; zlib.inflate reverses it
-zlib.deflateRaw(text, level?)  // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
-zlib.deflateSync / inflateSync / deflateRawSync / inflateRawSync  // the reference's names, same bytes
-zlib.gzipSync(text)      // the same container gzip.compress writes; gunzipSync reverses it
-zlib.crc32(data, value?) // the standard CRC-32; crc32c is Castagnoli; `value` carries a running sum
-crypto.sha256("abc")     // hex digest; also md5, sha1, sha512, hash(algo, data)
-crypto.hmac("sha256", key, data)                   // hex
-crypto.pbkdf2("sha256", password, salt, iterations, keyLength)   // hex
-crypto.randomBytes(16)   // number[]; also randomHex(n), randomInt(min, max), uuid()
-crypto.aesEncrypt(key, iv, plaintext, aad?)        // base64 of ciphertext + tag
-crypto.aesDecrypt(key, iv, data, aad?)             // plaintext; fails if tampered
-crypto.equal(a, b)      // constant-time comparison
-crypto.pbkdf2Sync(password, salt, iterations, keyLength, digest)  // hex, digest last
-crypto.hkdfSync(digest, ikm, salt, info, keyLength)               // hex (RFC 5869)
-crypto.timingSafeEqual(a, b)  // `equal` under the reference's name; refuses lengths that differ
-crypto.randomUUID()      // v4 UUID; `uuid()` is the same bytes
-crypto.getHashes()       // the digest names the calls above take
-crypto.getFips()         // 0: this build has no validated module
-crypto.setFips(on)       // records the request; the crypto does not change
+terminal.size;            // [columns, rows]; also .columns, .rows, .isTTY
+tui.start();              // raw mode and the alternate screen; false without a tty
+tui.text(1, 1, "hi", 2);  // a cell grid: fg, bg, "bdiur" attributes
+tui.present();            // writes the cells that changed, returns those bytes
+tui.key();                // {name, ctrl, shift, meta, ...}: "up", "escape", "q"
+base64.encode("foobar");  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
+gzip.compress(text, 6);        // gzip bytes at level 6; gzip.decompress reverses it
+zlib.deflate(text, 9);         // RFC 1950 bytes; zlib.inflate reverses it
+zlib.deflateRaw(text, 9);      // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
+zlib.deflateSync(text);        // and inflateSync, deflateRawSync, inflateRawSync: same bytes
+zlib.gzipSync(text);      // the same container gzip.compress writes; gunzipSync reverses it
+zlib.crc32(data);         // the standard CRC-32; crc32c is Castagnoli; a second argument carries a running sum
+const t = tar.read(bytes);     // a handle on an archive: ustar, pax or GNU
+tar.count(t);                  // how many entries it holds
+tar.entry(t, 0);               // {name, type, size, mode, mtime, uid, gid, link}
+tar.data(t, 0);                // the entry's bytes; "" for anything but a file
+tar.find(t, "dir/a.txt");      // its index, or -1; a directory answers with or without "/"
+tar.write([{ name: "a.txt", data: "hi" }]);  // an archive: pax when a name overflows
+tar.close(t);                  // release the handle
+const z = zip.read(bytes);     // a handle on an archive: stored and deflated members
+zip.count(z);                  // how many entries it holds
+zip.entry(z, 0);               // {name, method, size, packed, crc, dir}
+zip.data(z, 0);                // the member's bytes, inflated and checked
+zip.find(z, "dir/a.txt");      // its index, or -1
+zip.write([{ name: "a.txt", data: "hi" }]);  // an archive; deflate unless "store"
+zip.close(z);                  // release the handle
+crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
+crypto.hmac("sha256", key, data);                   // hex
+crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
+crypto.randomBytes(16);   // number[]; also randomHex(n), randomInt(min, max), uuid()
+crypto.aesEncrypt(key, iv, plaintext);              // base64 of ciphertext + tag; a fourth argument is the AAD
+crypto.aesDecrypt(key, iv, data);                    // plaintext; fails if tampered
+crypto.equal(a, b);      // constant-time comparison
+crypto.pbkdf2Sync(password, salt, iterations, keyLength, digest);  // hex, digest last
+crypto.hkdfSync(digest, ikm, salt, info, keyLength);               // hex (RFC 5869)
+crypto.timingSafeEqual(a, b);  // `equal` under the reference's name; refuses lengths that differ
+crypto.randomUUID();      // v4 UUID; `uuid()` is the same bytes
+crypto.getHashes();       // the digest names the calls above take
+crypto.getFips();         // 0: this build has no validated module
+crypto.setFips(on);       // records the request; the crypto does not change
 ```
 
 The hashes, HMAC, PBKDF2 and AES-256-GCM are implemented in the runtime
@@ -1168,9 +1303,48 @@ builds on its own as a self-test against the published vectors.
 `zlib.deflate` writes a zlib stream (RFC 1950: two header bytes, DEFLATE, an
 Adler-32 trailer) and `zlib.deflateRaw` writes the DEFLATE stream alone, with
 no header at all; `gzip.compress` keeps writing exactly the gzip bytes it
-always has. `level` is 0 (stored blocks) through 9 (the longest search), and 6
-by default. Both `inflate` forms verify the trailer they have and throw on a
-corrupt or truncated stream rather than handing back a prefix of the plaintext.
+always has at its default level. `level` is 0 (stored blocks) through 9 (the
+longest search), and 6 by default; gzip's header records it as RFC 1952's XFL
+byte, and the header carries no modification time, so the same input always
+gives the same bytes. Both `inflate` forms verify the trailer they have and
+throw on a corrupt or truncated stream rather than handing back a prefix of the
+plaintext.
+
+`gzip.decompress` reads a gzip file, not a gzip member: `cat a.gz b.gz` is one
+valid file whose answer is both plaintexts in order, and every member's CRC and
+length must agree. `gzip -9` files, names in the header (FNAME), extra fields
+(FEXTRA), the header checksum (FHCRC) and FTEXT all decode, and trailing zero
+padding after the last member is accepted the way `gzip -d` accepts it.
+
+#### `tar`
+
+A tar archive is read whole and answered from a handle: `tar.read(bytes)` parses
+every member and `entry`/`data`/`find` address them. All three ways the format
+carries something the 512-byte header cannot hold are read — the ustar prefix
+field, the pax `x` record (`path`, `linkpath`, `size`, `mtime`), and the older
+GNU `L`/`K` records — because real archives use all three and a reader that skips
+one loses the members behind it. Names, link targets, modes, owners, sizes and
+timestamps come back as they were written.
+
+`tar.write(entries)` builds one. An entry is `{name, type?, data?, link?, mode?,
+mtime?, uid?, gid?}` with `type` one of `file` (the default), `dir`, `symlink`,
+`hardlink`, `fifo`, `char` or `block`; a directory's trailing slash is added. A
+name, link target or timestamp the ustar header cannot hold is written into a
+pax record, which is the form GNU tar, bsdtar and every other reader accepts, so
+the archive `tar xf` unpacks is the archive this wrote.
+
+#### `zip`
+
+A zip archive is read through its central directory, which is the file's own
+index: `zip.read(bytes)` answers a handle, and `entry`/`data`/`find` address
+the members it lists. Both methods every tool writes are read — stored (0) and
+deflated (8) — and a member's bytes are checked against the CRC-32 its record
+carries, so a corrupt member throws rather than answering bytes.
+
+`zip.write(entries)` builds one. An entry is `{name, data?, method?, level?,
+mtime?}`, where `method` is `"deflate"` (the default) or `"store"`, and a
+member deflate cannot shrink is stored instead. The deflate stream is the same
+raw RFC 1951 `zlib.deflateRaw` writes.
 
 #### `stream`
 

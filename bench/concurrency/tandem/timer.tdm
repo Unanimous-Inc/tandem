@@ -1,0 +1,66 @@
+// N concurrent 1-second sleeps, tandem side: how late does each one wake?
+//
+//   /tmp/timer 10000 1000
+//
+// Each coroutine records its own lateness against the deadline it was given
+// (Date.monotonicMs() is a float, so sub-millisecond lateness is visible), and
+// the process reports median, p99 and max over all N. Nothing else runs in the
+// process: no ticker, no printing inside the window, so the number is what one
+// thread with one timer heap costs when N timers come due together.
+
+const n = argv.length > 0 ? Number(argv[0]) : 10000;
+const target = argv.length > 1 ? Number(argv[1]) : 1000;
+
+const late = [];
+async fn sleeper(i: number, deadline: number): void {
+  await delay(deadline - Date.monotonicMs());
+  late[i] = Date.monotonicMs() - deadline;
+}
+
+const t0 = Date.monotonicMs();
+const ps = [];
+for (let i = 0; i < n; i++) {
+  late.push(0);
+  ps.push(sleeper(i, t0 + target));
+}
+const registeredMs = Date.monotonicMs() - t0;
+await Promise.all(ps);
+const wallMs = Date.monotonicMs() - t0;
+
+const sorted = late.toSorted((a, b) => a - b);
+let median = 0;
+if (n % 2 === 1) {
+  median = sorted[(n - 1) / 2];
+} else {
+  median = (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+}
+const p99 = sorted[Math.round((n - 1) * 0.99)];
+const p999 = sorted[Math.round((n - 1) * 0.999)];
+const max = sorted[n - 1];
+let total = 0;
+for (let i = 0; i < n; i++) {
+  total += late[i];
+}
+const mean = total / n;
+
+println(
+  '{"row":"timer","impl":"tandem","n":' +
+    String(n) +
+    ',"sleep_ms":' +
+    String(target) +
+    ',"registered_ms":' +
+    registeredMs.toFixed(3) +
+    ',"wall_ms":' +
+    wallMs.toFixed(3) +
+    ',"late_median_us":' +
+    (median * 1000).toFixed(1) +
+    ',"late_p99_us":' +
+    (p99 * 1000).toFixed(1) +
+    ',"late_p999_us":' +
+    (p999 * 1000).toFixed(1) +
+    ',"late_max_us":' +
+    (max * 1000).toFixed(1) +
+    ',"late_mean_us":' +
+    (mean * 1000).toFixed(1) +
+    "}"
+);

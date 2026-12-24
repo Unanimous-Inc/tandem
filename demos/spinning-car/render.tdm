@@ -1,0 +1,947 @@
+// The renderer: geometry into a cell grid, cheaply enough to run at 60fps.
+//
+// Every buffer is allocated once, in the constructor or on resize, and the
+// frame loop allocates nothing: it clears with a fill, transforms vertices,
+// culls backfaces, rasterises each quad as two spans, then resolves silhouette
+// edges at 2x2 and composes cells. Shading is smooth: the mesh carries a
+// normal per vertex and the light is solved there, interpolated along the span.
+//
+// Nothing here knows what a terminal is. The output is a `Surface` — one cell
+// at a time — which bell's `Buffer` satisfies in `main.tdm` and a test supplies
+// as a plain grid, so the frames can be hashed in CI without a tty.
+//
+// The colour value is bell's own encoding: 0x02000000 plus the three bytes, the
+// value its `sgr` decodes for a true-colour terminal and degrades for a smaller
+// one. `main.tdm` asserts the two encoders agree at start-up.
+
+import { Mesh, Part, PART_COUNT, Team, Vec3 } from "./scene.tdm";
+
+export const RGB_TAG = 33554432;
+
+export fn pack(r: number, g: number, b: number): number {
+  let ri = Math.floor(r);
+  let gi = Math.floor(g);
+  let bi = Math.floor(b);
+  if (ri < 0) ri = 0;
+  if (ri > 255) ri = 255;
+  if (gi < 0) gi = 0;
+  if (gi > 255) gi = 255;
+  if (bi < 0) bi = 0;
+  if (bi > 255) bi = 255;
+  return RGB_TAG + ri * 65536 + gi * 256 + bi;
+}
+
+fn redOf(c: number): number {
+  return Math.floor((c - RGB_TAG) / 65536) % 256;
+}
+
+fn greenOf(c: number): number {
+  return Math.floor((c - RGB_TAG) / 256) % 256;
+}
+
+fn blueOf(c: number): number {
+  return (c - RGB_TAG) % 256;
+}
+
+// A colour scaled towards black (`k` below one) or towards white (above one).
+fn shade(c: number, k: number): number {
+  const r = redOf(c);
+  const g = greenOf(c);
+  const b = blueOf(c);
+  if (k <= 1) {
+    return pack(r * k, g * k, b * k);
+  }
+  const t = k - 1;
+  return pack(r + (255 - r) * t, g + (255 - g) * t, b + (255 - b) * t);
+}
+
+fn mix(a: number, b: number, t: number): number {
+  const r = redOf(a) + (redOf(b) - redOf(a)) * t;
+  const g = greenOf(a) + (greenOf(b) - greenOf(a)) * t;
+  const bl = blueOf(a) + (blueOf(b) - blueOf(a)) * t;
+  return pack(r, g, bl);
+}
+
+// ---- the surface ----------------------------------------------------------
+
+// The cell writer the frame goes into. `put` writes one cell: a single-width
+// glyph and its two colours, with none of the width or clipping work a general
+// `set` has to do, because a renderer already knows its cell is one column.
+export interface Surface {
+  put(x: number, y: number, glyph: string, fg: number, bg: number): void;
+}
+
+// ---- liveries -------------------------------------------------------------
+// A livery is data: an object literal that satisfies this interface, so the
+// same geometry can wear any of them and `c` cycles through the list.
+
+export interface Livery {
+  name: string;
+  body: number;
+  bodyDark: number;
+  accent: number;
+  tyre: number;
+  rim: number;
+  halo: number;
+  wing: number;
+  helmet: number;
+  metal: number;
+  light: number;
+  floorTop: number;
+  floorBottom: number;
+  shadow: number;
+}
+
+export const LIVERIES: Livery[] = [
+  {
+    name: "midnight",
+    body: pack(64, 116, 242),
+    bodyDark: pack(28, 40, 92),
+    accent: pack(246, 249, 255),
+    tyre: pack(52, 56, 66),
+    rim: pack(206, 214, 232),
+    halo: pack(84, 92, 112),
+    wing: pack(44, 72, 168),
+    helmet: pack(250, 190, 70),
+    metal: pack(150, 158, 176),
+    light: pack(255, 80, 80),
+    floorTop: pack(14, 20, 40),
+    floorBottom: pack(3, 4, 9),
+    shadow: pack(1, 1, 3) },
+  {
+    name: "rosso",
+    body: pack(196, 40, 34),
+    bodyDark: pack(58, 12, 12),
+    accent: pack(246, 246, 242),
+    tyre: pack(36, 36, 40),
+    rim: pack(206, 198, 132),
+    halo: pack(52, 50, 52),
+    wing: pack(112, 18, 16),
+    helmet: pack(240, 236, 228),
+    metal: pack(126, 120, 112),
+    light: pack(255, 96, 60),
+    floorTop: pack(74, 30, 30),
+    floorBottom: pack(16, 8, 8),
+    shadow: pack(8, 4, 4) },
+  {
+    name: "papaya",
+    body: pack(238, 118, 30),
+    bodyDark: pack(52, 30, 18),
+    accent: pack(58, 158, 226),
+    tyre: pack(34, 34, 36),
+    rim: pack(198, 204, 214),
+    halo: pack(44, 44, 48),
+    wing: pack(150, 70, 18),
+    helmet: pack(250, 250, 248),
+    metal: pack(128, 126, 122),
+    light: pack(255, 74, 74),
+    floorTop: pack(60, 44, 30),
+    floorBottom: pack(14, 10, 8),
+    shadow: pack(6, 5, 4) }
+];
+
+// ---- palettes -------------------------------------------------------------
+// A livery becomes a lookup table once, at start-up: a part and a shade level
+// in, the two cells out. The frame loop never does colour arithmetic, which is
+// also why a solid panel costs one escape sequence instead of one per cell.
+
+export const SHADES = 3;
+
+export class Palette {
+  private name: string;
+  private fgLut: number[] = [];
+  private bgLut: number[] = [];
+  private glyphs: string[] = [];
+  shadowOf: number;
+
+  constructor(livery: Livery) {
+    this.name = livery.name;
+    this.shadowOf = livery.shadow;
+    const base = this.partColours(livery);
+    for (let p = 0; p < PART_COUNT; p++) {
+      const c = base[p];
+      for (let s = 0; s < SHADES; s++) {
+        const t = s / (SHADES - 1);
+        // The glyph carries the fine steps; the colour carries ten broad ones.
+        const lift = 0.42 + 0.78 * t;
+        const hot = t > 0.82 ? (t - 0.82) / 0.18 : 0;
+        this.fgLut.push(shade(mix(c, pack(255, 255, 255), hot * 0.45), lift));
+        this.bgLut.push(shade(c, 0.30 + 0.22 * t));
+      }
+    }
+    this.glyphs.push("·");
+    this.glyphs.push("░");
+    this.glyphs.push("▒");
+    this.glyphs.push("▓");
+    this.glyphs.push("█");
+  }
+
+  get label(): string {
+    return this.name;
+  }
+
+  // The colour of one surface class, which is what a legend or a test wants.
+  colourOf(part: Part): number {
+    return this.fgLut[part * SHADES + (SHADES - 1)];
+  }
+
+  fg(part: number, level: number): number {
+    return this.fgLut[part * SHADES + level];
+  }
+
+  bg(part: number, level: number): number {
+    return this.bgLut[part * SHADES + level];
+  }
+
+  glyph(level: number): string {
+    return this.glyphs[level];
+  }
+
+  private partColours(livery: Livery): number[] {
+    const out: number[] = [];
+    for (let p = 0; p < PART_COUNT; p++) {
+      out.push(livery.floorBottom);
+    }
+    out[Part.Floor] = livery.floorBottom;
+    out[Part.Shadow] = livery.shadow;
+    out[Part.ShadowMid] = livery.shadow;
+    out[Part.ShadowSoft] = livery.shadow;
+    out[Part.Body] = livery.body;
+    out[Part.BodyDark] = livery.bodyDark;
+    out[Part.Accent] = livery.accent;
+    out[Part.Tyre] = livery.tyre;
+    out[Part.Rim] = livery.rim;
+    out[Part.Halo] = livery.halo;
+    out[Part.Wing] = livery.wing;
+    out[Part.Helmet] = livery.helmet;
+    out[Part.Metal] = livery.metal;
+    out[Part.Light] = livery.light;
+    return out;
+  }
+}
+
+// ---- the generic framebuffer ---------------------------------------------
+
+export class Grid<T> {
+  width: number;
+  height: number;
+  data: T[];
+
+  constructor(width: number, height: number, fill: T) {
+    this.width = width;
+    this.height = height;
+    this.data = [];
+    for (let i = 0; i < width * height; i++) {
+      this.data.push(fill);
+    }
+  }
+
+  fillWith(fill: T): void {
+    const data = this.data;
+    for (let i = 0; i < data.length; i++) {
+      data[i] = fill;
+    }
+  }
+}
+
+// ---- the camera and the light --------------------------------------------
+
+const CAMERA = 6.4;
+const TILT_DEFAULT = 0.52;
+const TILT_MIN = 0.18;
+const TILT_MAX = 0.95;
+// A key light over the left shoulder, a fill from the right, and a rim from
+// behind the camera: enough for a silhouette to read at 60 cells.
+const LX = 0.42;
+const LY = 0.74;
+const LZ = 0.52;
+const HX = 0.36;
+const HY = 0.62;
+const HZ = 0.70;
+const AMBIENT = 0.17;
+const DIFFUSE = 0.62;
+const SPECULAR = 0.34;
+const RIM = 0.30;
+
+// ---- the renderer ---------------------------------------------------------
+
+export class Renderer {
+  mesh: Mesh;
+  width: number = 0;
+  height: number = 0;
+  palette: Palette;
+  // per-vertex frame state
+  private sx: number[] = [];
+  private sy: number[] = [];
+  private invd: number[] = [];
+  private lum: number[] = [];
+  // per-cell state
+  private depth: Grid<number>;
+  private tri: Grid<number>;
+  private cellLum: Grid<number>;
+  private edge: Grid<number>;
+  private floorBg: Grid<number>;
+  private shadowBg: number[][];
+  // triangle records, one per rasterised triangle, preallocated to the mesh
+  private tax: number[] = [];
+  private tay: number[] = [];
+  private tbx: number[] = [];
+  private tby: number[] = [];
+  private tcx: number[] = [];
+  private tcy: number[] = [];
+  private tla: number[] = [];
+  private tlb: number[] = [];
+  private tlc: number[] = [];
+  private tia: number[] = [];
+  private tib: number[] = [];
+  private tic: number[] = [];
+  private tpart: number[] = [];
+  private triCount: number = 0;
+  posArea: number = 0;
+  negArea: number = 0;
+  tilt: number = TILT_DEFAULT;
+  private scaleX: number = 0;
+  private scaleY: number = 0;
+  private cull: number = 0;
+  private rasterised: number = 0;
+
+  constructor(mesh: Mesh, palette: Palette, width: number, height: number) {
+    this.mesh = mesh;
+    this.palette = palette;
+    this.depth = new Grid<number>(0, 0, 0);
+    this.tri = new Grid<number>(0, 0, -1);
+    this.cellLum = new Grid<number>(0, 0, 0);
+    this.edge = new Grid<number>(0, 0, 0);
+    this.floorBg = new Grid<number>(0, 0, 0);
+    this.shadowBg = [[], [], []];
+    for (let i = 0; i < mesh.pointCount; i++) {
+      this.sx.push(0);
+      this.sy.push(0);
+      this.invd.push(0);
+      this.lum.push(0);
+    }
+    const slots = mesh.quadCount * 2;
+    for (let i = 0; i < slots; i++) {
+      this.tax.push(0);
+      this.tay.push(0);
+      this.tbx.push(0);
+      this.tby.push(0);
+      this.tcx.push(0);
+      this.tcy.push(0);
+      this.tla.push(0);
+      this.tlb.push(0);
+      this.tlc.push(0);
+      this.tia.push(0);
+      this.tib.push(0);
+      this.tic.push(0);
+      this.tpart.push(0);
+    }
+    this.resize(width, height);
+  }
+
+  get triangles(): number {
+    return this.rasterised;
+  }
+
+  // The camera's angle above the floor, which the arrow keys move.
+  setTilt(t: number): void {
+    if (t < TILT_MIN) t = TILT_MIN;
+    if (t > TILT_MAX) t = TILT_MAX;
+    this.tilt = t;
+  }
+
+  // The surface class that owns a cell of the last frame, or -1 for the floor.
+  partAt(x: number, y: number): number {
+    if (x < 0 || y < 0 || x >= this.width || y >= this.height) return -1;
+    const id = this.tri.data[y * this.width + x];
+    if (id < 0) return -1;
+    return this.tpart[id];
+  }
+
+  // What the last frame was made of: how many cells each surface class owns.
+  // A case uses it to assert the picture is a car and not a blank frame.
+  survey(): number[] {
+    const out: number[] = [];
+    for (let p = 0; p < PART_COUNT; p++) out.push(0);
+    const tri = this.tri.data;
+    const tpart = this.tpart;
+    for (let i = 0; i < tri.length; i++) {
+      const id = tri[i];
+      if (id >= 0) out[tpart[id]] = out[tpart[id]] + 1;
+    }
+    return out;
+  }
+
+  // A new livery rebuilds the lookup tables and the stage, once per press of
+  // `c` rather than once per frame.
+  setPalette(p: Palette): void {
+    this.palette = p;
+    this.paintFloor();
+  }
+
+  // Every buffer is rebuilt here and only here, so a resize is the one place a
+  // frame is allowed to allocate.
+  resize(width: number, height: number): void {
+    const w = Math.max(20, Math.floor(width));
+    const h = Math.max(8, Math.floor(height));
+    this.width = w;
+    this.height = h;
+    this.scaleX = w * 0.66;
+    this.scaleY = h * 1.75;
+    this.depth = new Grid<number>(w, h, 0);
+    this.tri = new Grid<number>(w, h, -1);
+    this.cellLum = new Grid<number>(w, h, 0);
+    this.edge = new Grid<number>(w, h, 0);
+    this.floorBg = new Grid<number>(w, h, 0);
+    this.paintFloor();
+  }
+
+  // The stage: a gradient down the frame, and the shadow blended into it at
+  // three strengths so the contact shadow can be looked up rather than computed.
+  private paintFloor(): void {
+    const w = this.width;
+    const h = this.height;
+    const livery = this.palette;
+    const horizon = 0;
+    const data = this.floorBg.data;
+    for (let y = 0; y < h; y++) {
+      // The floor is a plane, so its brightness falls with distance: the row
+      // above the horizon is the far edge.
+      let t = 0;
+      if (y > horizon) {
+        t = (y - horizon) / (h - horizon);
+      }
+      if (t > 1) t = 1;
+      // One colour per row on purpose: a gradient by row is a gradient the
+      // terminal pays for once, while the car above it is what changes, and a
+      // per-cell background would put a colour escape in front of every cell
+      // of every frame.
+      const lift = 0.55 + 0.45 * (1 - t);
+      let c = mix(pack(2, 3, 7), pack(16, 22, 44), (1 - t) * (1 - t) * (1 - t));
+      c = shade(c, lift);
+      for (let x = 0; x < w; x++) {
+        data[y * w + x] = c;
+      }
+    }
+    // The shadow's three strengths, blended per cell from the cell it covers.
+    for (let s = 0; s < 3; s++) {
+      const strength = [0.62, 0.40, 0.18][s];
+      const row: number[] = [];
+      for (let i = 0; i < w * h; i++) {
+        row.push(mix(data[i], livery.shadowOf, strength));
+      }
+      this.shadowBg[s] = row;
+    }
+  }
+
+  // One frame. `angle` is turntable radians, `spin` the wheel angle.
+  draw(surface: Surface, frame: number): void {
+    const angle = 0.6 + frame * 0.055;
+    this.depth.fillWith(0);
+    this.tri.fillWith(-1);
+    this.edge.fillWith(0);
+    this.triCount = 0;
+    this.rasterised = 0;
+    this.transform(angle, frame * 0.42);
+    this.raster();
+    this.resolveEdges();
+    this.compose(surface);
+  }
+
+  private transform(angle: number, spin: number): void {
+    const mesh = this.mesh;
+    const n = mesh.pointCount;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    const tilt = this.tilt;
+    const ct = Math.cos(tilt);
+    const st = Math.sin(tilt);
+    const cs = Math.cos(spin);
+    const sn = Math.sin(spin);
+    const halfW = this.width / 2;
+    const halfH = this.height / 2;
+    const sx = this.sx;
+    const sy = this.sy;
+    const invd = this.invd;
+    const lum = this.lum;
+    for (let i = 0; i < n; i++) {
+      const x = mesh.px[i];
+      let y = mesh.py[i];
+      let z = mesh.pz[i];
+      let nx = mesh.nx[i];
+      let ny = mesh.ny[i];
+      let nz = mesh.nz[i];
+      const w = mesh.wheelOf[i];
+      if (w >= 0) {
+        const wy = mesh.wheelY[w];
+        const wz = mesh.wheelZ[w];
+        const dy = y - wy;
+        const dz = z - wz;
+        y = wy + dy * cs - dz * sn;
+        z = wz + dy * sn + dz * cs;
+        const mdy = ny;
+        const mdz = nz;
+        ny = mdy * cs - mdz * sn;
+        nz = mdy * sn + mdz * cs;
+      }
+      const xr = x * ca + z * sa;
+      const zr = z * ca - x * sa;
+      const yr = y * ct - zr * st;
+      const zz = y * st + zr * ct;
+      const nxr = nx * ca + nz * sa;
+      const nzr = nz * ca - nx * sa;
+      const nyr = ny * ct - nzr * st;
+      const nzz = ny * st + nzr * ct;
+      const dist = CAMERA - zz;
+      const inv = 1 / dist;
+      sx[i] = halfW + xr * inv * this.scaleX;
+      sy[i] = halfH - yr * inv * this.scaleY;
+      invd[i] = inv;
+      // Light and shadow at the vertex, interpolated across the span: that is
+      // what makes a curved panel shade instead of faceting.
+      const ndl = nxr * LX + nyr * LY + nzz * LZ;
+      const diff = ndl > 0 ? ndl : 0;
+      let spec = nxr * HX + nyr * HY + nzz * HZ;
+      if (spec < 0) {
+        spec = 0;
+      }
+      // spec^16 by repeated squaring: no pow() in the hot loop
+      const s2 = spec * spec;
+      const s4 = s2 * s2;
+      const s8 = s4 * s4;
+      const s16 = s8 * s8;
+      let rim = 1 - (nzz > 0 ? nzz : -nzz);
+      rim = rim * rim;
+      lum[i] = AMBIENT + DIFFUSE * diff + SPECULAR * s16 + RIM * rim;
+    }
+  }
+
+  // Every quad as two triangles. A triangle whose projected winding is the
+  // wrong way round is a backface and never reaches the span loop.
+  private raster(): void {
+    const mesh = this.mesh;
+    const qa = mesh.qa;
+    const qb = mesh.qb;
+    const qc = mesh.qc;
+    const qd = mesh.qd;
+    const qparts = mesh.qpart;
+    const count = mesh.quadCount;
+    for (let q = 0; q < count; q++) {
+      const part = qparts[q];
+      const a = qa[q];
+      const b = qb[q];
+      const c = qc[q];
+      const d = qd[q];
+      this.triangle(a, b, c, part);
+      this.triangle(a, c, d, part);
+    }
+  }
+
+  private triangle(a: number, b: number, c: number, part: number): void {
+    const sx = this.sx;
+    const sy = this.sy;
+    const ax = sx[a];
+    const ay = sy[a];
+    const bx = sx[b];
+    const by = sy[b];
+    const cx = sx[c];
+    const cy = sy[c];
+    const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (area < 0) this.negArea = this.negArea + 1;
+    else this.posArea = this.posArea + 1;
+    // Screen y grows downwards, so an outward-facing panel winds clockwise and
+    // its signed area is negative.
+    if (area >= -0.000001) {
+      return;
+    }
+    const minY = Math.min(ay, Math.min(by, cy));
+    const maxY = Math.max(ay, Math.max(by, cy));
+    if (maxY < 0 || minY > this.height) {
+      return;
+    }
+    const id = this.triCount;
+    this.triCount = id + 1;
+    this.rasterised = this.rasterised + 1;
+    this.tax[id] = ax;
+    this.tay[id] = ay;
+    this.tbx[id] = bx;
+    this.tby[id] = by;
+    this.tcx[id] = cx;
+    this.tcy[id] = cy;
+    this.tla[id] = this.lum[a];
+    this.tlb[id] = this.lum[b];
+    this.tlc[id] = this.lum[c];
+    this.tia[id] = this.invd[a];
+    this.tib[id] = this.invd[b];
+    this.tic[id] = this.invd[c];
+    this.tpart[id] = part;
+
+    const ia = this.invd[a];
+    const ib = this.invd[b];
+    const ic = this.invd[c];
+    const la = this.lum[a];
+    const lb = this.lum[b];
+    const lc = this.lum[c];
+    const inv = 1 / area;
+
+    let y0 = Math.floor(minY + 0.5);
+    let y1 = Math.ceil(maxY - 0.5);
+    if (y0 < 0) y0 = 0;
+    if (y1 > this.height - 1) y1 = this.height - 1;
+    const depth = this.depth.data;
+    const tri = this.tri.data;
+    const lum = this.cellLum.data;
+    const width = this.width;
+
+    for (let y = y0; y <= y1; y++) {
+      const yc = y + 0.5;
+      // Where this scanline crosses each edge, and the depth and light there.
+      let leftX = 1e30;
+      let rightX = -1e30;
+      let leftD = 0;
+      let rightD = 0;
+      let leftL = 0;
+      let rightL = 0;
+      if ((ay <= yc && by > yc) || (by <= yc && ay > yc)) {
+        const t = (yc - ay) / (by - ay);
+        const xe = ax + (bx - ax) * t;
+        const de = ia + (ib - ia) * t;
+        const le = la + (lb - la) * t;
+        if (xe < leftX) {
+          leftX = xe;
+          leftD = de;
+          leftL = le;
+        }
+        if (xe > rightX) {
+          rightX = xe;
+          rightD = de;
+          rightL = le;
+        }
+      }
+      if ((by <= yc && cy > yc) || (cy <= yc && by > yc)) {
+        const t = (yc - by) / (cy - by);
+        const xe = bx + (cx - bx) * t;
+        const de = ib + (ic - ib) * t;
+        const le = lb + (lc - lb) * t;
+        if (xe < leftX) {
+          leftX = xe;
+          leftD = de;
+          leftL = le;
+        }
+        if (xe > rightX) {
+          rightX = xe;
+          rightD = de;
+          rightL = le;
+        }
+      }
+      if ((cy <= yc && ay > yc) || (ay <= yc && cy > yc)) {
+        const t = (yc - cy) / (ay - cy);
+        const xe = cx + (ax - cx) * t;
+        const de = ic + (ia - ic) * t;
+        const le = lc + (la - lc) * t;
+        if (xe < leftX) {
+          leftX = xe;
+          leftD = de;
+          leftL = le;
+        }
+        if (xe > rightX) {
+          rightX = xe;
+          rightD = de;
+          rightL = le;
+        }
+      }
+      let x0 = Math.ceil(leftX - 0.5);
+      let x1 = Math.floor(rightX - 0.5);
+      if (x0 < 0) x0 = 0;
+      if (x1 > width - 1) x1 = width - 1;
+      if (x1 < x0) {
+        continue;
+      }
+      const span = rightX - leftX;
+      // A span narrower than a pixel still writes its middle pixel, at the
+      // left crossing's own depth: that is what keeps a thin wing from
+      // disappearing between two columns.
+      let stepD = 0;
+      let stepL = 0;
+      let d = leftD;
+      let l = leftL;
+      if (span > 0.000001) {
+        stepD = ((rightD - leftD) / span);
+        stepL = ((rightL - leftL) / span);
+        d = leftD + (x0 + 0.5 - leftX) * stepD;
+        l = leftL + (x0 + 0.5 - leftX) * stepL;
+      }
+      const base = y * width;
+      for (let x = x0; x <= x1; x++) {
+        const k = base + x;
+        if (d > depth[k]) {
+          depth[k] = d;
+          tri[k] = id;
+          lum[k] = l;
+        }
+        d = d + stepD;
+        l = l + stepL;
+      }
+    }
+    this.cull = inv;
+  }
+
+  // Silhouettes, and only silhouettes: a cell next to a different surface (or
+  // next to the floor) is resolved at 2x2 sub-samples, and every other cell in
+  // the frame pays nothing.
+  private resolveEdges(): void {
+    const w = this.width;
+    const h = this.height;
+    const tri = this.tri.data;
+    const depth = this.depth.data;
+    const edge = this.edge.data;
+    const tpart = this.tpart;
+    for (let y = 1; y < h - 1; y++) {
+      const base = y * w;
+      for (let x = 1; x < w - 1; x++) {
+        const k = base + x;
+        const id = tri[k];
+        if (id < 0) {
+          continue;
+        }
+        // An edge is where the surface *breaks*: a different part, a depth
+        // step, or the floor. Two panels of the same part meet seamlessly
+        // unless one of them is in front of the other, which is what keeps
+        // the frame free of speckle at every quad seam.
+        const part = tpart[id];
+        const d = depth[k];
+        let isEdge = false;
+        const l = tri[k - 1];
+        if (l < 0 || d - depth[k - 1] > 0.012) {
+          isEdge = true;
+        } else {
+          const r = tri[k + 1];
+          if (r < 0 || d - depth[k + 1] > 0.012) {
+            isEdge = true;
+          } else {
+            const u = tri[k - w];
+            if (u < 0 || d - depth[k - w] > 0.012) {
+              isEdge = true;
+            } else {
+              const dn = tri[k + w];
+              if (dn < 0 || d - depth[k + w] > 0.012) {
+                isEdge = true;
+              }
+            }
+          }
+        }
+        if (isEdge) {
+          edge[k] = 1;
+        }
+      }
+    }
+  }
+
+  // How much of one cell a triangle covers, at 2x2. `candidate` is the triangle
+  // whose cell the sub-sample falls in, so at most four tests per edge cell.
+  private coverage(x: number, y: number): number {
+    const w = this.width;
+    const h = this.height;
+    const tri = this.tri.data;
+    let covered = 0;
+    for (let sy2 = 0; sy2 < 2; sy2++) {
+      for (let sx2 = 0; sx2 < 2; sx2++) {
+        const px = x + 0.25 + sx2 * 0.5;
+        const py = y + 0.25 + sy2 * 0.5;
+        let cx = Math.floor(px);
+        let cy = Math.floor(py);
+        if (cx < 0) cx = 0;
+        if (cx > w - 1) cx = w - 1;
+        if (cy < 0) cy = 0;
+        if (cy > h - 1) cy = h - 1;
+        const id = tri[cy * w + cx];
+        if (id < 0) {
+          continue;
+        }
+        if (this.inside(id, px, py)) {
+          covered++;
+        }
+      }
+    }
+    return covered;
+  }
+
+  private inside(id: number, px: number, py: number): boolean {
+    const ax = this.tax[id];
+    const ay = this.tay[id];
+    const bx = this.tbx[id];
+    const by = this.tby[id];
+    const cx = this.tcx[id];
+    const cy = this.tcy[id];
+    const area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const inv = 1 / area;
+    const w0 = ((bx - px) * (cy - py) - (by - py) * (cx - px)) * inv;
+    const w1 = ((cx - px) * (ay - py) - (cy - py) * (ax - px)) * inv;
+    const w2 = 1 - w0 - w1;
+    return w0 >= -0.02 && w1 >= -0.02 && w2 >= -0.02;
+  }
+
+  private compose(surface: Surface): void {
+    const w = this.width;
+    const h = this.height;
+    const tri = this.tri.data;
+    const lum = this.cellLum.data;
+    const edge = this.edge.data;
+    const floor = this.floorBg.data;
+    const palette = this.palette;
+    const tpart = this.tpart;
+    const shadow = this.shadowBg;
+    const last = SHADES - 1;
+    for (let y = 0; y < h; y++) {
+      const base = y * w;
+      for (let x = 0; x < w; x++) {
+        const k = base + x;
+        const id = tri[k];
+        if (id < 0) {
+          const bg = floor[k];
+          surface.put(x, y, " ", bg, bg);
+          continue;
+        }
+        const part = tpart[id];
+        if (part <= Part.ShadowSoft) {
+          // A shadow is a floor darker than the floor, not a surface: no glyph,
+          // and the strength is what the ellipse said it was.
+          const bg = shadow[part - Part.Shadow][k];
+          surface.put(x, y, " ", bg, bg);
+          continue;
+        }
+        let l = lum[k];
+        if (l < 0) l = 0;
+        let level = Math.floor(l * SHADES);
+        if (level > last) level = last;
+        let fg = palette.fg(part, level);
+        let bg = palette.bg(part, level);
+        // Ten colour steps, five glyph steps: the glyph carries the fine
+        // difference between two neighbours the palette quantised together.
+        let glevel = 2 + Math.floor(l * 2.6);
+        if (glevel > 4) glevel = 4;
+        let glyph = palette.glyph(glevel);
+        if (edge[k] !== 0) {
+          const c = this.coverage(x, y);
+          if (c > 3) {
+            surface.put(x, y, glyph, fg, bg);
+            continue;
+          }
+          if (c < 1) {
+            const f = floor[k];
+            surface.put(x, y, " ", f, f);
+            continue;
+          }
+          // A partial cell: the glyph is how much of it the surface covers,
+          // and the background is the floor it is standing on.
+          if (c === 1) {
+            glyph = "░";
+          } else if (c === 2) {
+            glyph = "▒";
+          } else {
+            glyph = "▓";
+          }
+          surface.put(x, y, glyph, fg, floor[k]);
+          continue;
+        }
+        surface.put(x, y, glyph, fg, bg);
+      }
+    }
+  }
+}
+
+// ---- the HUD --------------------------------------------------------------
+
+// Concatenate any mix of text and numbers; the first piece is always text, so
+// the running value is a string.
+export fn joined(...pieces: (string | number)[]): string {
+  let out = "";
+  for (const piece of pieces) {
+    out = out + piece;
+  }
+  return out;
+}
+
+export interface HudState {
+  speed: number;
+  gear: number;
+  fps: number;
+  ms: number;
+  bytes: number;
+  paused: boolean;
+}
+
+export class Hud {
+  private team: Team;
+  private palette: Palette;
+
+  constructor(team: Team, palette: Palette) {
+    this.team = team;
+    this.palette = palette;
+  }
+
+  setPalette(palette: Palette): void {
+    this.palette = palette;
+  }
+
+  private pad(n: number, width: number): string {
+    let s = `${Math.floor(n)}`;
+    while (s.length < width) {
+      s = `0${s}`;
+    }
+    return s;
+  }
+
+  private bar(speed: number): string {
+    // A nested class: it exists only while this method runs, captures the
+    // method's scope, and turns itself into text through toString.
+    class Bar {
+      cells: string[] = [];
+      add(filled: boolean): void {
+        this.cells.push(filled ? "▮" : "▯");
+      }
+      toString(): string {
+        return this.cells.join("");
+      }
+    }
+    const out = new Bar();
+    const filled = Math.floor((speed - 250) / 8);
+    for (let i = 0; i < 14; i++) {
+      out.add(i < filled);
+    }
+    return String(out);
+  }
+
+  private text(surface: Surface, x: number, y: number, text: string, fg: number, bg: number): void {
+    for (let i = 0; i < text.length; i++) {
+      surface.put(x + i, y, text[i], fg, bg);
+    }
+  }
+
+  draw(surface: Surface, state: HudState, width: number, height: number): void {
+    const team = this.team;
+    // The HUD sits on its own dark band so the car never collides with it.
+    for (let x = 0; x < width; x++) {
+      surface.put(x, 0, " ", 200, 0);
+      surface.put(x, height - 1, " ", 200, 0);
+    }
+    const accent = this.palette.colourOf(Part.Accent);
+    const body = this.palette.colourOf(Part.Body);
+    const dim = pack(112, 122, 142);
+    this.text(surface, 1, 0, `${team.car}  ${team.name}  #${team.number}`, accent, 0);
+    // The right-hand end of the top band names the palette and the spin.
+    const right = `· ${this.palette.label}`;
+    this.text(surface, width - right.length - 1, 0, right, dim, 0);
+    if (state.paused) {
+      this.text(surface, width / 2 - 3, 0, "PAUSED", body, 0);
+    }
+
+    const speed = joined(`  ${state.speed} km/h  G${state.gear}  `);
+    this.text(surface, 1, height - 1, speed, accent, 0);
+    this.text(surface, speed.length + 1, height - 1, this.bar(state.speed), body, 0);
+    // The frame time, in the corner, because a claim about speed belongs on the
+    // screen that makes it.
+    const corner = `${this.pad(state.ms, 2)}.${this.pad((state.ms % 1) * 10, 1)}ms  ${this.pad(state.fps, 2)}fps  ${state.bytes}B`;
+    this.text(surface, width - corner.length - 1, height - 1, corner, dim, 0);
+  }
+}

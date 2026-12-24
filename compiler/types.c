@@ -16,6 +16,8 @@ static Ty ty_null_v = {.k = TY_NULL};
 static Ty ty_undefined_v = {.k = TY_UNDEFINED};
 static Ty ty_coroutine_v = {.k = TY_COROUTINE};
 static Ty ty_object_v = {.k = TY_OBJECT};
+static Ty ty_cstring_v = {.k = TY_CSTRING};
+static Ty ty_ptr_v = {.k = TY_PTR};
 
 Ty *T_unknown = &ty_unknown_v;
 Ty *T_never = &ty_never_v;
@@ -26,6 +28,8 @@ Ty *T_null = &ty_null_v;
 Ty *T_undefined = &ty_undefined_v;
 Ty *T_coroutine = &ty_coroutine_v;
 Ty *T_object = &ty_object_v;
+Ty *T_cstring = &ty_cstring_v;
+Ty *T_ptr = &ty_ptr_v;
 
 void types_init(void) {}
 
@@ -608,6 +612,8 @@ const char *ty_name(Ty *t) {
         case TY_ENUM: return t->en->name;
         case TY_FN: return "function";
         case TY_COROUTINE: return "coroutine";
+        case TY_CSTRING: return "cstring";
+        case TY_PTR: return "ptr";
         case TY_PROMISE: return "promise";
         case TY_OBJECT: {
             if (t->nobj == 0 && !t->index) return "object";
@@ -711,6 +717,8 @@ Ty *ann_to_ty(TypeAnn *ann) {
                 case PRIM_VOID:
                 case PRIM_UNDEFINED: return T_undefined;
                 case PRIM_NULL: return T_null;
+                case PRIM_CSTRING: return T_cstring;
+                case PRIM_PTR: return T_ptr;
                 default: return T_unknown;
             }
         case ANN_ENUM:
@@ -782,6 +790,8 @@ static const char *prim_name(PrimName name) {
         case PRIM_NULL: return "null";
         case PRIM_UNDEFINED: return "undefined";
         case PRIM_UNKNOWN: return "unknown";
+        case PRIM_CSTRING: return "cstring";
+        case PRIM_PTR: return "ptr";
     }
     return "unknown";
 }
@@ -888,6 +898,8 @@ static int prim_matches(Ty *ty, PrimName name) {
         case PRIM_NULL: want = TY_NULL; break;
         case PRIM_VOID:
         case PRIM_UNDEFINED: want = TY_UNDEFINED; break;
+        case PRIM_CSTRING: want = TY_CSTRING; break;
+        case PRIM_PTR: want = TY_PTR; break;
         default: return MATCH_YES;
     }
     return ty->k == want ? MATCH_YES : MATCH_NO;
@@ -1270,4 +1282,36 @@ int ann_table_intern(AnnTable *t, TypeAnn *ann) {
     vec_push(t->nodes, node);
     strmap_put(&t->index, key, at);
     return at;
+}
+
+// ---- C types -------------------------------------------------------------
+
+const char *ctype_name(CType *t) {
+    switch (t->k) {
+        case CT_VOID: return "void";
+        case CT_BOOL: return "bool";
+        case CT_I8: return "i8";
+        case CT_U8: return "u8";
+        case CT_I16: return "i16";
+        case CT_U16: return "u16";
+        case CT_I32: return "i32";
+        case CT_U32: return "u32";
+        case CT_I64: return "i64";
+        case CT_U64: return "u64";
+        case CT_F32: return "f32";
+        case CT_F64: return "f64";
+        case CT_CSTRING: return "cstring";
+        case CT_PTR: return "ptr";
+    }
+    return "void";
+}
+
+Ty *ctype_tandem_ty(CType *t) {
+    switch (t->k) {
+        case CT_VOID: return T_undefined;
+        case CT_BOOL: return T_boolean;
+        case CT_CSTRING: return T_cstring;
+        case CT_PTR: return T_ptr;
+        default: return T_number;
+    }
 }

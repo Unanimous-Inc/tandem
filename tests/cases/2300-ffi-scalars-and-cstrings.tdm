@@ -1,0 +1,25 @@
+// Calling libm and libc through extern declarations: scalars both ways and the
+// C string conversions on their own lines.
+//! stdout: ^cos=1 pow=1024 len=5 up=65 text=hello$
+extern "m" fn cos(x: f64): f64;
+extern "m" fn pow(x: f64, y: f64): f64;
+extern "c" fn strlen(s: cstring): u64;
+extern "c" fn toupper(c: i32): i32;
+
+let c = 0.0;
+let p = 0.0;
+let len = 0;
+let up = 0;
+let text = "";
+
+unsafe {
+  c = cos(0.0);
+  p = pow(2.0, 10.0);
+  const s = cstr("hello");
+  len = strlen(s);
+  cstrFree(s);
+  up = toupper(97);
+  text = cstrText(cstr("hello"));
+}
+
+println("cos=" + c + " pow=" + p + " len=" + len + " up=" + up + " text=" + text);

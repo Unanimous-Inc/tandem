@@ -1,0 +1,33 @@
+// The cost of registering and cancelling a timer, tandem side.
+//
+//   /tmp/timer-cost 200000
+//
+// setTimeout hands back a handle, clearTimeout takes it out of the heap again,
+// so the loop measures exactly the pair a timeout costs when it is set and then
+// abandoned. The timers are an hour out so none of them can come due inside the
+// loop, and nothing is awaited between them.
+
+const n = argv.length > 0 ? Number(argv[0]) : 200000;
+
+fn noop(): void {
+  return;
+}
+
+const t0 = Date.monotonicMs();
+for (let i = 0; i < n; i++) {
+  const h = setTimeout(noop, 3600000);
+  clearTimeout(h);
+}
+const ms = Date.monotonicMs() - t0;
+
+println(
+  '{"row":"timer-cost","impl":"tandem","n":' +
+    String(n) +
+    ',"ms":' +
+    ms.toFixed(3) +
+    ',"ns_per_register_cancel":' +
+    ((ms * 1e6) / n).toFixed(1) +
+    ',"per_s":' +
+    ((n * 1000) / ms).toFixed(0) +
+    "}"
+);

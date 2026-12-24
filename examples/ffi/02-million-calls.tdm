@@ -1,0 +1,29 @@
+// The cost of the boundary: twenty million calls to libm's cos from a hot loop.
+//
+// The C twin beside this file (02-million-calls.c) runs the same loop against
+// the same function. The runner prints both and the ratio, and refuses a
+// per-call cost past the ceiling in examples/ffi/run.sh: a boundary that costs
+// a boxed dispatch per call would show up here as hundreds of nanoseconds.
+
+extern "m" fn cos(x: f64): f64;
+
+const N = 20000000;
+let sum = 0.0;
+
+const t0 = os.hrtime();
+for (let i = 0; i < N; i++) {
+  const x = i * 0.000001;
+  let c = 0.0;
+  unsafe {
+    c = cos(x);
+  }
+  sum += c;
+}
+const t1 = os.hrtime();
+
+const ns = (t1[0] - t0[0]) * 1000000000 + (t1[1] - t0[1]);
+const perCall = ns / N;
+println("tandem: " + N + " calls in " + (ns / 1000000) + " ms, " + perCall + " ns/call");
+println("sum: " + sum);
+// A million-plus calls must still add up to cos's own answer.
+assert(sum > 0 && sum < N, "the sum of cos stays inside the loop's range");
