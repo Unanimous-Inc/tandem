@@ -223,12 +223,18 @@ export class Assets {
       if (stats.isDirectory) return this.miss(req, safe);
     }
     if (!stats.isFile) return this.miss(req, safe);
-    if (!within(this.root, filePath)) {
+    let real = "";
+    try {
+      real = fs.realpath(filePath);
+    } catch (e) {
+      return this.miss(req, safe);
+    }
+    if (!within(this.root, real)) {
       // A symlink that resolves outside the root is not a file this server has,
       // whatever the request said.
       return new http.Response(403, "forbidden");
     }
-    return this.sendFile(req, filePath, stats);
+    return this.sendFile(req, filePath, real, stats);
   }
 
   private miss(req: http.Request, safe: SafePath): http.Response {
@@ -238,7 +244,7 @@ export class Assets {
     return res;
   }
 
-  private sendFile(req: http.Request, filePath: string, stats: any): any {
+  private sendFile(req: http.Request, filePath: string, real: string, stats: any): any {
     const name = filePath.slice(filePath.lastIndexOf("/") + 1);
     const type = contentTypeFor(filePath);
     const immutable = isImmutableName(name);
@@ -257,7 +263,7 @@ export class Assets {
     // Negotiation happens before the conditional checks, because a 304 has to
     // describe the same representation the 200 would have carried: a client
     // that cached the gzip must not be told the identity encoding is current.
-    const encoding = this.negotiate(req, filePath, type, stats.size);
+    const encoding = this.negotiate(req, real, type, stats.size);
     if (encoding.encoding.length > 0) {
       res.set("content-encoding", encoding.encoding);
       res.set("vary", "accept-encoding");
