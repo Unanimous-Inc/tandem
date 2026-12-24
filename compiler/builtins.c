@@ -683,6 +683,12 @@ static const MethodInfo PROTO_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// md: Markdown rendered to HTML.
+static const MethodInfo MD_METHODS[] = {
+    {"toHtml", M_MD_TOHTML, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1330,6 +1336,7 @@ static const HostInfo HOSTS[] = {
     {"msgpack", HOST_MSGPACK, MSGPACK_METHODS, NULL, false},
     {"yaml", HOST_YAML, YAML_METHODS, NULL, false},
     {"proto", HOST_PROTO, PROTO_METHODS, NULL, false},
+    {"md", HOST_MD, MD_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1372,6 +1379,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     MSGPACK_METHODS,
     YAML_METHODS,
     PROTO_METHODS,
+    MD_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,

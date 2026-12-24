@@ -1301,6 +1301,7 @@ cbor.encode(value);           // one CBOR item; cbor.decode(bytes) reverses it
 msgpack.encode(value);        // one MessagePack item; msgpack.decode reverses it
 yaml.parse(text);              // block mappings, sequences and scalars into objects
 proto.encode(value, schema);   // protocol buffers bytes; proto.decode reverses it
+md.toHtml(text);              // Markdown rendered to HTML
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1457,6 +1458,14 @@ field names in field order: a type string (`int32`, `int64`, `uint32`,
 repeatable, and a nested object is a nested message. A field the value does
 not carry is not written; a field number the schema does not name is skipped
 on reading.
+
+#### `md`
+
+`md.toHtml(text)` renders Markdown to HTML: ATX headings, fenced code blocks
+(``` or ~~~), bullet lists, block quotes, horizontal rules and paragraphs,
+with `**strong**`, `*em*`, code spans and `[text](url)` inline. Everything
+that is not markup is escaped, so `<`, `&` and `"` in the text arrive as the
+text they are.
 
 #### `stream`
 

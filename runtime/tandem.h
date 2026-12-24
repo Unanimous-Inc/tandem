@@ -100,6 +100,7 @@ typedef uint64_t Value;
     X(HOST_MSGPACK, 60) \
     X(HOST_YAML, 61) \
     X(HOST_PROTO, 62) \
+    X(HOST_MD, 63) \
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -146,6 +147,7 @@ typedef uint64_t Value;
 #define HOST_MSGPACK   (TAG_IMM | 60ULL)
 #define HOST_YAML   (TAG_IMM | 61ULL)
 #define HOST_PROTO   (TAG_IMM | 62ULL)
+#define HOST_MD   (TAG_IMM | 63ULL)
 
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
@@ -803,6 +805,9 @@ Value tandem_yaml_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 // (runtime/proto.c).
 Value tandem_proto_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
+// md: Markdown rendered to HTML (runtime/md.c).
+Value tandem_md_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -1140,6 +1145,7 @@ static inline bool method_is_host(int id) {
            (id >= M_MSGPACK_MIN && id <= M_MSGPACK_MAX) ||
            (id >= M_YAML_MIN && id <= M_YAML_MAX) ||
            (id >= M_PROTO_MIN && id <= M_PROTO_MAX) ||
+           (id >= M_MD_MIN && id <= M_MD_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
            // The Object statics numbered one by one after the ranges were
