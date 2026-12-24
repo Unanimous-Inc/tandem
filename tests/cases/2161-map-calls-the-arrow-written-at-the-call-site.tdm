@@ -41,15 +41,10 @@ assert(xs.map(double).join(",") === "2,4,6,8,10");
 // ---- a callback that reads the index keeps the boxed path ----
 assert(xs.map((x, i) => x + i).join(",") === "1,3,5,7,9");
 
-// ---- a callback that is not a function is refused the way it always was ----
-let refused = false;
-try {
-  const bad: any = xs;
-  bad.map(7);
-} catch (e) {
-  refused = true;
-}
-assert(refused);
+// A callback that is not a function is refused the way it always was -- that
+// path never reaches the specialised loop, because the argument is not a
+// function node -- and the refusal is a panic rather than a value, so it lives
+// in its own case (027-calling-a-non-function) with the `expect` header.
 
 // ---- a map whose callback throws still propagates ----
 let threw = false;
