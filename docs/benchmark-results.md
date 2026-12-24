@@ -182,7 +182,7 @@ twin allocates a copy of every piece where Tandem pushes a constant literal. Bot
 and they are about different programs, which is why the row is on the exceptions list: what the
 3.97x costs is a language whose strings cannot be appended to in place.
 
-### `string-parts` now passes (0.83x), and the benchmark program changed
+### `string-parts` now passes (0.82x), and the benchmark program changed
 
 The row above (1.266 ms, 3.97x) was measured with the old Tandem program:
 200,000 strings pushed into an array and joined once. On 25 December the
@@ -193,12 +193,13 @@ measured at the same compiler after the counted-push fix (`701145f`) is
 0.721 ms against 0.263 ms = **2.74x**; that number stays on record beside the
 new one so the two are not read as the same program getting faster.
 
-At `b8e75dc` (`bench-suite.sh --reps 3 --only string-parts`, beasted,
-i7-7600U, clang-23, CPU share 1.00 on both sides, load 2.33 at start):
+At `84d4630` (and its parent `b8e75dc` read 0.219 ms / 0.83x; `bench-suite.sh
+--reps 3 --only string-parts`, beasted, i7-7600U, clang-23, CPU share 1.00 on
+both sides, load 7.31 at start):
 
 | workload | size | tandem ms | C ms | tandem/C | at 1.00x |
 |---|---|---:|---:|---:|:--:|
-| string-parts | default | 0.219 | 0.265 | 0.83x | PASS |
+| string-parts | default | 0.218 | 0.265 | 0.82x | PASS |
 
 This is **not the same program getting faster**: `benchmarks/string-parts.tdm`
 changed from array push + join to `Builder.append` + `take`, because the
