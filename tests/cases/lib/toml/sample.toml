@@ -1,0 +1,26 @@
+# A sample document.
+title = "TOML example"
+version = 1
+ratio = 0.25
+enabled = true
+when = 1979-05-27T07:32:00Z
+tags = ["a", "b", "c"]
+
+[owner]
+name = 'Tom "Preston"'
+
+[database]
+ports = [ 8000, 8001 ]
+nested = [ ["delta", "phi"], [3.14] ]
+temp = { cpu = 79.5, case = 72.0 }
+
+[servers.alpha]
+ip = "10.0.0.1"
+
+[[products]]
+name = "Hammer"
+sku = 738594937
+
+[[products]]
+name = "Nail"
+sku = 284758393

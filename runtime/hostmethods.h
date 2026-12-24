@@ -529,6 +529,10 @@
     X(M_CSV_PARSE, 3160) \
     X(M_CSV_STRINGIFY, 3161) \
     X(M_CSV_MAX, 3179) \
+    /* toml: tables, dotted keys, arrays and the four scalars, read into */ \
+    /* the objects a program already walks. 3180-3199 follows csv's range. */ \
+    X(M_TOML_PARSE, 3180) \
+    X(M_TOML_MAX, 3199) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -922,6 +926,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_XZ_MAX 3159
 #define M_CSV_MIN 3160
 #define M_CSV_MAX 3179
+#define M_TOML_MIN 3180
+#define M_TOML_MAX 3199
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

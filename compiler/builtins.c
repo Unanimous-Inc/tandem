@@ -650,6 +650,12 @@ static const MethodInfo CSV_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// toml: a document read into the objects a program already walks.
+static const MethodInfo TOML_METHODS[] = {
+    {"parse", M_TOML_PARSE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1292,6 +1298,7 @@ static const HostInfo HOSTS[] = {
     {"zstd", HOST_ZSTD, ZSTD_METHODS, NULL, false},
     {"xz", HOST_XZ, XZ_METHODS, NULL, false},
     {"csv", HOST_CSV, CSV_METHODS, NULL, false},
+    {"toml", HOST_TOML, TOML_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1329,6 +1336,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     ZSTD_METHODS,
     XZ_METHODS,
     CSV_METHODS,
+    TOML_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,
