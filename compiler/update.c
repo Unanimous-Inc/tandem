@@ -200,9 +200,11 @@ static char *self_path(const char *argv0) {
 // ---- running a child process ---------------------------------------------
 
 // Runs argv to completion with stdout sent to `out` (NULL means inherit) and
-// stderr left alone. Returns the child's exit status, or -1 when it could not be
-// started.
-static int run(char *const argv[], const char *out) {
+// stderr left alone, unless `quiet` asks for it to be dropped: the package
+// manager probes are questions, and `pacman -Qo` answering "no package owns
+// this" on stderr is not something a person updating tandem should have to read.
+// Returns the child's exit status, or -1 when it could not be started.
+static int run_full(char *const argv[], const char *out, bool quiet) {
     int saved = -1;
     if (out) {
         saved = open(out, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -218,6 +220,13 @@ static int run(char *const argv[], const char *out) {
             if (dup2(saved, STDOUT_FILENO) < 0) _exit(127);
             close(saved);
         }
+        if (quiet) {
+            int dn = open("/dev/null", O_WRONLY);
+            if (dn >= 0) {
+                dup2(dn, STDERR_FILENO);
+                close(dn);
+            }
+        }
         execvp(argv[0], argv);
         _exit(127);
     }
@@ -229,6 +238,10 @@ static int run(char *const argv[], const char *out) {
     if (WIFEXITED(status)) return WEXITSTATUS(status);
     return -1;
 }
+
+static int run(char *const argv[], const char *out) { return run_full(argv, out, false); }
+
+static int run_quiet(char *const argv[], const char *out) { return run_full(argv, out, true); }
 
 static bool have_on_path(const char *name) {
     const char *path = getenv("PATH");
@@ -274,23 +287,30 @@ static bool fetch_file(const char *url, const char *dest) {
 }
 
 // Downloads a URL to a file. curl first, wget second, both with a socket timeout
-// so a dead link fails instead of hanging an update forever.
-static bool fetch_to(const char *url, const char *dest) {
+// so a dead link fails instead of hanging an update forever; `max_time` is the
+// whole transfer's budget, a short one for the API and the checksums and a long
+// one for the archive.
+static bool fetch_to_timeout(const char *url, const char *dest, int max_time) {
     if (starts_with(url, "file://")) return fetch_file(url, dest);
     if (have_on_path("curl")) {
         char *argv[] = {"curl",          "-fsSL",   "--connect-timeout", "15",
-                        "--max-time",    "600",     "--retry",           "2",
+                        "--max-time",    str_fmt("%d", max_time), "--retry", "2",
                         "--retry-delay", "1",       "-H",
                         "User-Agent: tandem-update", "-o", (char *)dest,
                         (char *)url,     NULL};
         return run(argv, NULL) == 0;
     }
     if (have_on_path("wget")) {
-        char *argv[] = {"wget", "-q", "--tries=2", "--timeout=30", "-O", (char *)dest,
-                        (char *)url, NULL};
+        char *timeout = str_fmt("--timeout=%d", max_time);
+        char *argv[] = {"wget", "-q", "--tries=2", timeout, "-O", (char *)dest, (char *)url,
+                        NULL};
         return run(argv, NULL) == 0;
     }
     fail("this needs curl or wget to download a release, and neither is on PATH");
+}
+
+static bool fetch_to(const char *url, const char *dest) {
+    return fetch_to_timeout(url, dest, 600);
 }
 
 // The body of a small URL: the releases API answers JSON, a mirror answers a
@@ -301,7 +321,9 @@ static char *fetch_text(const char *url) {
     if (fd < 0) return NULL;
     close(fd);
     char *body = NULL;
-    if (fetch_to(url, tmpl)) body = read_file(tmpl);
+    // The API and a mirror's `latest` line answer in a moment or not at all; a
+    // short budget is what keeps an offline box from sitting on a socket.
+    if (fetch_to_timeout(url, tmpl, 30)) body = read_file(tmpl);
     unlink(tmpl);
     return body;
 }
@@ -601,7 +623,7 @@ static const char *managed_by(const char *self) {
         int fd = mkstemp(tmpl);
         if (fd >= 0) {
             close(fd);
-            if (run(argv, tmpl) == 0) {
+            if (run_quiet(argv, tmpl) == 0) {
                 char *out = read_file(tmpl);
                 unlink(tmpl);
                 if (out && strstr(out, "is owned by")) {
@@ -612,7 +634,7 @@ static const char *managed_by(const char *self) {
                         bool aur = false;
                         if (ffd >= 0) {
                             close(ffd);
-                            aur = run(foreign, ftmpl) == 0;
+                            aur = run_quiet(foreign, ftmpl) == 0;
                             unlink(ftmpl);
                         }
                         if (aur)

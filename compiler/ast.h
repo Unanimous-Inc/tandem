@@ -74,6 +74,11 @@ typedef enum {
     TY_INTERFACE,
     TY_ENUM,
     TY_PARAM,
+    // A null-terminated byte buffer an FFI call reads or writes, and an opaque
+    // machine pointer. Both are their own kind so a string cannot be passed
+    // where a `cstring` is expected without saying so.
+    TY_CSTRING,
+    TY_PTR,
 } TyKind;
 
 struct Ty {
@@ -131,6 +136,8 @@ extern Ty *T_null;
 extern Ty *T_undefined;
 extern Ty *T_coroutine;
 extern Ty *T_object;
+extern Ty *T_cstring;
+extern Ty *T_ptr;
 
 void types_init(void);
 Ty *ty_array(Ty *elem);
@@ -154,6 +161,33 @@ bool ty_is_subtype(Ty *a, Ty *b);
 void ty_unify(Ty *want, Ty *have, TypeParamVec *tps, Ty **solved);
 const char *ty_name(Ty *t);
 
+// ---- C types (the extern surface) ---------------------------------------
+//
+// The type a C function's parameter or return has, as written in an `extern`
+// declaration. Separate from TypeAnn because it is not a Tandem type: it
+// describes a machine representation, and the mapper turns it into the Tandem
+// value a call site has.
+typedef enum {
+    CT_VOID,
+    CT_BOOL, // C `_Bool`: one byte, 0 or 1
+    CT_I8, CT_U8, CT_I16, CT_U16, CT_I32, CT_U32, CT_I64, CT_U64,
+    CT_F32,
+    CT_F64,
+    CT_CSTRING, // char *
+    CT_PTR,     // void *: an address with no type
+} CTypeKind;
+
+typedef struct {
+    CTypeKind k;
+} CType;
+
+VEC_DECL(CTypeVec, CType *);
+
+// The C name of a type, for diagnostics and the IR.
+const char *ctype_name(CType *t);
+// The Tandem static type a call site sees for a value of this C type.
+Ty *ctype_tandem_ty(CType *t);
+
 // ---- type annotations ----------------------------------------------------
 
 typedef enum {
@@ -175,6 +209,8 @@ typedef enum {
     PRIM_NULL,
     PRIM_UNDEFINED,
     PRIM_UNKNOWN,
+    PRIM_CSTRING,
+    PRIM_PTR,
 } PrimName;
 
 struct TypeAnn {
@@ -266,6 +302,8 @@ enum {
     A_CLASS = 11,
     A_INTERFACE = 12,
     A_OBJECT = 13,
+    A_CSTRING = 14,
+    A_PTR = 15,
 };
 
 // ---- constants -----------------------------------------------------------
@@ -435,6 +473,17 @@ struct FnNode {
     Sym *boundSym;   // the symbol a function expression is bound to, when assigned once
     Ty *t;
     Module *mod;
+    // `extern "lib" fn name(...): T;`: a C function this program calls. It has
+    // no body, its parameters carry C types in `cParams`, and a call to it is
+    // emitted as a C ABI call. `externLib` is the name the linker is given as
+    // `-l<name>`; "c" means the C library and needs no flag.
+    bool isExtern;
+    // `extern load "..."`: the symbol is bound on its first call through
+    // dlopen rather than at link time.
+    bool externLazy;
+    char *externLib;
+    CType *cRet;
+    CTypeVec cParams;
     // class members
     ClassDecl *owner;
     bool isStatic;
@@ -566,6 +615,7 @@ typedef enum {
     N_CLASS_DECL,
     N_IFACE_DECL,
     N_TYPE_ALIAS,
+    N_EXTERN_DECL,
     N_IF,
     N_WHILE,
     N_DO_WHILE,
@@ -676,6 +726,9 @@ struct Node {
     int col;
     Ty *t;
     Module *mod;
+    // `unsafe { ... }`: a block whose calls into C are allowed. Everything
+    // outside one is ordinary Tandem code, which cannot reach the boundary.
+    bool unsafeBlock;
     union {
         struct {
             NodeVec items;
@@ -711,6 +764,10 @@ struct Node {
             TypeAlias *alias;
             bool exported;
         } typeAlias;
+        struct {
+            FnNode *fn;
+            bool exported;
+        } externDecl;
         struct {
             Node *cond;
             Node *then;
@@ -1024,6 +1081,10 @@ struct Program {
     ClassVec classes; // every class declaration, nested ones included
     int nextClassId;
     int nextIfaceId;
+    // The `extern "lib"` names this program declares, deduplicated: the linker
+    // gets one -l<name> each, and `-L` for every directory on `libDirs`.
+    StrVec externLibs;
+    StrVec libDirs;
 };
 
 const char *module_basename(const Module *m);

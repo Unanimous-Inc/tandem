@@ -1,0 +1,64 @@
+//! exit: 0
+// The device grant (RFC 8628): a code to show the person, polling that is
+// answered `authorization_pending` until they approve, and a slow_down that
+// widens the interval by five seconds.
+import * as web from "../../std/net/http.tdm";
+import * as oauth from "../../std/net/oauth.tdm";
+
+let approved = false;
+let polls = 0;
+let slowed = false;
+
+const server = web.create((req) => {
+  if (req.path === "/device") {
+    return web.Response.json({
+      device_code: "dc-1", user_code: "ABCD-1234", verification_uri: "https://example.test/device",
+      expires_in: 30, interval: 1,
+    });
+  }
+  if (req.path === "/token") {
+    const form = req.form();
+    if (form.get("grant_type") !== "urn:ietf:params:oauth:grant-type:device_code") {
+      return web.Response.json({ error: "unsupported_grant_type" }, 400);
+    }
+    polls++;
+    if (polls === 2 && !slowed) {
+      slowed = true;
+      return web.Response.json({ error: "slow_down" }, 400);
+    }
+    if (!approved) return web.Response.json({ error: "authorization_pending" }, 400);
+    return web.Response.json({
+      access_token: "at-device", refresh_token: "rt-device", token_type: "Bearer", expires_in: 600,
+    });
+  }
+  return web.Response.status(404, "no");
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const provider = new oauth.Provider();
+provider.name = "test";
+provider.deviceAuthorizationEndpoint = base + "/device";
+provider.tokenEndpoint = base + "/token";
+provider.clientId = "client-abc";
+
+const device = oauth.deviceBegin(provider, ["read"]);
+assert(device.userCode === "ABCD-1234");
+assert(device.deviceCode === "dc-1");
+assert(device.verificationUri === "https://example.test/device");
+assert(device.intervalMs === 1000);
+
+const waits: number[] = [];
+const tokens = await oauth.deviceWait(provider, device, (ms) => {
+  waits.push(ms);
+  if (waits.length >= 3) approved = true;
+  return Promise.resolve(undefined);
+}, (poll) => {
+  assert(poll.done === false);
+});
+assert(tokens.accessToken === "at-device");
+assert(waits.length === 3);
+// The third wait is the widened one: 1s, 1s, 6s.
+assert(waits[2] === device.intervalMs);
+
+server.stop();

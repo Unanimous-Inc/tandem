@@ -1,0 +1,45 @@
+//! exit: 0
+// The framing refusals: a body described twice, a transfer coding this server
+// does not speak, an obs-fold continuation, a bad token, a missing Host and a
+// version it cannot answer are each refused with the status RFC 9112 names.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => "ok", { port: 0 });
+const port = server.port;
+const running = server.start();
+
+fn statusOf(request: string): number {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, request);
+  let head = "";
+  while (head.indexOf("\r\n\r\n") < 0) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    head += chunk;
+  }
+  net.close(fd);
+  return Number(head.split(" ")[1]);
+}
+
+// Content-Length and Transfer-Encoding together: the smuggling shape.
+assert(statusOf("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") === 400);
+// Two different Content-Length values.
+assert(statusOf("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabcd") === 400);
+// A coding that is not chunked.
+assert(statusOf("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n") === 501);
+// obs-fold continuation.
+assert(statusOf("GET / HTTP/1.1\r\nHost: x\r\nX-A: one\r\n two\r\n\r\n") === 400);
+// A header name that is not a token.
+assert(statusOf("GET / HTTP/1.1\r\nHost: x\r\nBad Name: one\r\n\r\n") === 400);
+// HTTP/1.1 without Host.
+assert(statusOf("GET / HTTP/1.1\r\n\r\n") === 400);
+// A version this server does not speak.
+assert(statusOf("GET / HTTP/2.0\r\nHost: x\r\n\r\n") === 505);
+// A chunk size that is not hex.
+assert(statusOf("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n") === 400);
+
+// And a sound request through the same server is still answered.
+const ok = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(ok.status === 200 && ok.body === "ok");
+
+server.stop();

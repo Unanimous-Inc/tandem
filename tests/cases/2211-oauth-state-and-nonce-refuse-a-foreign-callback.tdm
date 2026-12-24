@@ -1,0 +1,123 @@
+//! exit: 0
+// The callback checks: a state that is not this flow's is refused before the
+// code is spent, and an ID token whose nonce is not this flow's is refused
+// before its claims are believed.
+import * as oauth from "../../std/net/oauth.tdm";
+
+const provider = new oauth.Provider();
+provider.name = "test";
+provider.authorizationEndpoint = "https://provider.example/authorize";
+provider.tokenEndpoint = "https://provider.example/token";
+provider.clientId = "client-abc";
+provider.redirectUri = "https://app.example/callback";
+
+const auth = oauth.begin(provider, { scopes: ["openid"] });
+assert(auth.nonce.length >= 32);
+
+let stateRefused = false;
+try {
+  oauth.finish(provider, auth, oauth.queryMap("code=abc&state=someone-elses-state"));
+} catch (e) {
+  stateRefused = e is oauth.OAuthError && (e as oauth.OAuthError).code === "state_mismatch";
+}
+assert(stateRefused);
+
+// The state check comes first: an error the provider sent with the wrong state
+// is a state mismatch, not the provider's error.
+let errorRefused = false;
+try {
+  oauth.finish(provider, auth, oauth.queryMap("error=access_denied&state=wrong"));
+} catch (e) {
+  errorRefused = e is oauth.OAuthError && (e as oauth.OAuthError).code === "state_mismatch";
+}
+assert(errorRefused);
+
+// With the right state, the provider's refusal is raised as itself.
+let denied = false;
+try {
+  oauth.finish(provider, auth, oauth.queryMap("error=access_denied&state=" + auth.state));
+} catch (e) {
+  denied = e is oauth.OAuthError && (e as oauth.OAuthError).code === "access_denied";
+}
+assert(denied);
+
+// A callback carrying neither code nor error is refused.
+let missing = false;
+try {
+  oauth.finish(provider, auth, oauth.queryMap("state=" + auth.state));
+} catch (e) {
+  missing = e is oauth.OAuthError && (e as oauth.OAuthError).code === "missing_code";
+}
+assert(missing);
+
+// ---- the ID token's claims
+fn b64(value: string): string {
+  return oauth.base64url(bytesOfLocal(value));
+}
+
+fn bytesOfLocal(text: string): number[] {
+  const out: number[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const cp = text.codePointAt(i);
+    i += cp > 0xffff ? 2 : 1;
+    if (cp < 0x80) out.push(cp);
+    else if (cp < 0x800) {
+      out.push(0xc0 | (cp >> 6));
+      out.push(0x80 | (cp & 0x3f));
+    } else {
+      out.push(0xe0 | (cp >> 12));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    }
+  }
+  return out;
+}
+
+fn idToken(claims: any): string {
+  return b64("{\"alg\":\"RS256\"}") + "." + b64(JSON.stringify(claims)) + ".sig";
+}
+
+const now = Math.floor(Date.now() / 1000);
+const good = {
+  iss: "https://provider.example", aud: "client-abc", exp: now + 600, iat: now, nonce: auth.nonce,
+};
+const claims = oauth.verifyIdToken(provider, idToken(good), auth.nonce);
+assert(claims.sub === undefined && claims.aud === "client-abc");
+
+// The wrong nonce is refused.
+let nonceRefused = false;
+try {
+  oauth.verifyIdToken(provider, idToken(good), "not-this-flows-nonce");
+} catch (e) {
+  nonceRefused = e is oauth.OAuthError && (e as oauth.OAuthError).code === "nonce_mismatch";
+}
+assert(nonceRefused);
+
+// Another client's audience is refused.
+let audienceRefused = false;
+try {
+  oauth.verifyIdToken(provider, idToken({
+    iss: "https://provider.example", aud: "someone-else", exp: now + 600, iat: now, nonce: auth.nonce,
+  }), auth.nonce);
+} catch (e) {
+  audienceRefused = e is oauth.OAuthError && (e as oauth.OAuthError).code === "bad_id_token";
+}
+assert(audienceRefused);
+
+// An expired token is refused.
+let expiredRefused = false;
+try {
+  oauth.verifyIdToken(provider, idToken({
+    iss: "https://provider.example", aud: "client-abc", exp: now - 1, iat: now, nonce: auth.nonce,
+  }), auth.nonce);
+} catch (e) {
+  expiredRefused = e is oauth.OAuthError && (e as oauth.OAuthError).code === "expired_id_token";
+}
+assert(expiredRefused);
+
+// An audience that is a list containing this client is admitted.
+const listed = oauth.verifyIdToken(provider, idToken({
+  iss: "https://provider.example", aud: ["other", "client-abc"], exp: now + 600, iat: now, nonce: auth.nonce,
+}), auth.nonce);
+assert(listed.aud.length === 2);

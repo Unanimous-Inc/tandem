@@ -1,0 +1,59 @@
+//! exit: 0
+// Range requests: a single byte range is a 206 with a Content-Range, a suffix
+// range is the last N bytes, a start past the end is a 416 naming the size, and
+// a multi-range request gets the whole file rather than a broken multipart body.
+import * as web from "../../std/net/http.tdm";
+import * as assets from "../../std/web/assets.tdm";
+
+const root = "/tmp/tandem-case-2231";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+fs.writeFile(root + "/data.txt", "abcdefghijklmnopqrstuvwxyz");
+
+const statics = new assets.Assets({ root: root });
+const server = web.create((req) => statics.handle(req), { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const whole = http.get(base + "/data.txt");
+assert(whole.status === 200);
+assert(whole.body === "abcdefghijklmnopqrstuvwxyz");
+
+const part = http.get(base + "/data.txt", { range: "bytes=2-5" });
+assert(part.status === 206);
+assert(part.body === "cdef");
+assert(part.headers["content-range"] === "bytes 2-5/26");
+assert(part.headers["content-length"] === "4");
+
+// An open end runs to the last byte.
+const tail = http.get(base + "/data.txt", { range: "bytes=22-" });
+assert(tail.status === 206);
+assert(tail.body === "wxyz");
+assert(tail.headers["content-range"] === "bytes 22-25/26");
+
+// A suffix range is the last N bytes.
+const suffix = http.get(base + "/data.txt", { range: "bytes=-4" });
+assert(suffix.status === 206);
+assert(suffix.body === "wxyz");
+
+// An end past the file is clamped, not refused.
+const clamped = http.get(base + "/data.txt", { range: "bytes=24-999" });
+assert(clamped.status === 206);
+assert(clamped.body === "yz");
+assert(clamped.headers["content-range"] === "bytes 24-25/26");
+
+// A start past the end is a 416 that names the whole size.
+const outside = http.get(base + "/data.txt", { range: "bytes=100-" });
+assert(outside.status === 416);
+assert(outside.headers["content-range"] === "bytes */26");
+
+// Multi-range: the whole file, not a partly-right multipart body.
+const multi = http.get(base + "/data.txt", { range: "bytes=0-1,4-5" });
+assert(multi.status === 200);
+assert(multi.body === "abcdefghijklmnopqrstuvwxyz");
+
+// A Range on a file with an If-Range tag that does not match is the whole file.
+const ifRange = http.get(base + "/data.txt", { range: "bytes=0-3", "if-range": "\"other\"" });
+assert(ifRange.status === 200);
+
+server.stop();

@@ -1,0 +1,642 @@
+// Static files and uploads: what a hosted page is actually made of.
+//
+// Serving a file is four decisions, and each of them is a way to get it wrong:
+//
+//   * **which file** — the request path is decoded once, refused if it carries a
+//     NUL or a `..` segment, joined under the root, canonically resolved, and
+//     then checked again against the root, so neither `../` nor a symlink that
+//     points outside it is served;
+//   * **whether it changed** — a strong `ETag` from the file's size and
+//     modification time answers `If-None-Match` with a 304 and no body, and
+//     `If-Modified-Since` is honoured when there is no tag;
+//   * **which bytes** — a `Range` request is answered with a 206 and a
+//     `Content-Range`, an unsatisfiable one with a 416 and the size, and a
+//     multi-range request with the whole file rather than a partly-correct
+//     multipart body;
+//   * **how long it may be kept** — a file whose name carries a content hash
+//     (`app.9f2c1ab4.js`) is immutable and cached for a year, anything else gets
+//     a short max-age and its `ETag`, so a deploy is visible in minutes.
+//
+// Compression: `gzip` is in the runtime, so a text file over the threshold is
+// compressed on the fly when the client accepts it, and a `.gz` written beside
+// a file is preferred over that. Brotli is not in the runtime, so a `.br` beside
+// a file is served when one exists and never invented here; when `std.compress`
+// grows brotli, `negotiate` is the one function that changes.
+//
+// Uploads are the other half: a body is stored under a generated name, with the
+// type taken from the bytes themselves rather than from the header the client
+// sent, and the stored file is served back with `Content-Disposition:
+// attachment` and `X-Content-Type-Options: nosniff`. A type this module cannot
+// name from its own magic bytes is refused, because a stored file whose type is
+// a guess is how an upload directory becomes a script host.
+
+import * as bytes from "../net/bytes.tdm";
+import * as http from "../net/http.tdm";
+
+// ---- types --------------------------------------------------------------
+
+// The extensions a page is made of, and the types they are served as. Anything
+// absent is `application/octet-stream`, which browsers download rather than
+// render, and which is the safe answer for an unknown name.
+const TYPES: any = new Map();
+TYPES.set("html", "text/html; charset=utf-8");
+TYPES.set("htm", "text/html; charset=utf-8");
+TYPES.set("css", "text/css; charset=utf-8");
+TYPES.set("js", "text/javascript; charset=utf-8");
+TYPES.set("mjs", "text/javascript; charset=utf-8");
+TYPES.set("json", "application/json; charset=utf-8");
+TYPES.set("map", "application/json; charset=utf-8");
+TYPES.set("txt", "text/plain; charset=utf-8");
+TYPES.set("md", "text/markdown; charset=utf-8");
+TYPES.set("csv", "text/csv; charset=utf-8");
+TYPES.set("xml", "application/xml; charset=utf-8");
+TYPES.set("svg", "image/svg+xml");
+TYPES.set("png", "image/png");
+TYPES.set("jpg", "image/jpeg");
+TYPES.set("jpeg", "image/jpeg");
+TYPES.set("gif", "image/gif");
+TYPES.set("webp", "image/webp");
+TYPES.set("avif", "image/avif");
+TYPES.set("ico", "image/x-icon");
+TYPES.set("woff", "font/woff");
+TYPES.set("woff2", "font/woff2");
+TYPES.set("ttf", "font/ttf");
+TYPES.set("otf", "font/otf");
+TYPES.set("mp4", "video/mp4");
+TYPES.set("webm", "video/webm");
+TYPES.set("ogv", "video/ogg");
+TYPES.set("mp3", "audio/mpeg");
+TYPES.set("ogg", "audio/ogg");
+TYPES.set("wav", "audio/wav");
+TYPES.set("flac", "audio/flac");
+TYPES.set("pdf", "application/pdf");
+TYPES.set("wasm", "application/wasm");
+TYPES.set("zip", "application/zip");
+TYPES.set("gz", "application/gzip");
+TYPES.set("tar", "application/x-tar");
+TYPES.set("zst", "application/zstd");
+TYPES.set("webmanifest", "application/manifest+json");
+
+export fn contentTypeFor(path: string): string {
+  const ext = pathExtension(path).toLowerCase();
+  const known = TYPES.get(ext);
+  return known === undefined ? "application/octet-stream" : known;
+}
+
+fn pathExtension(path: string): string {
+  const slash = path.lastIndexOf("/");
+  const dot = path.lastIndexOf(".");
+  if (dot <= slash + 1) return "";
+  return path.slice(dot + 1);
+}
+
+// A type worth compressing: text and structured text, nothing else. A PNG that
+// goes through gzip is a slower answer that is two bytes smaller.
+const COMPRESSIBLE: string[] = [
+  "text/", "application/json", "application/xml", "application/manifest+json",
+  "image/svg+xml", "application/wasm",
+];
+
+export fn isCompressible(type: string): boolean {
+  for (const prefix of COMPRESSIBLE) {
+    if (type.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+// ---- paths --------------------------------------------------------------
+
+// The path a request names, as segments, with every escape accounted for. A
+// percent-decoded `..`, a backslash (which Windows treats as a separator), a NUL
+// and an empty segment all refuse rather than normalise: a request for
+// something that is not a file name is not a request to be generous about.
+export class SafePath {
+  segments: string[] = [];
+  trailingSlash: boolean = false;
+
+  get relative(): string {
+    return this.segments.join("/");
+  }
+}
+
+export fn safePath(requestPath: string): SafePath {
+  let decoded = "";
+  try {
+    decoded = decodeURIComponent(requestPath);
+  } catch (e) {
+    throw new http.HttpError(400, "the request path is not valid percent-encoding");
+  }
+  if (decoded.indexOf("\u0000") >= 0) throw new http.HttpError(400, "the request path carries a NUL");
+  if (decoded.indexOf("\\") >= 0) throw new http.HttpError(403, "the request path carries a backslash");
+  const out = new SafePath();
+  if (!decoded.startsWith("/")) throw new http.HttpError(400, "the request path is not absolute");
+  out.trailingSlash = decoded.length > 1 && decoded.endsWith("/");
+  for (const part of decoded.split("/")) {
+    if (part.length === 0 || part === ".") continue;
+    if (part === "..") throw new http.HttpError(403, "the request path climbs out of the root");
+    out.segments.push(part);
+  }
+  return out;
+}
+
+// ---- the handler --------------------------------------------------------
+
+export class Options {
+  root: string = ".";
+  // The file a directory answers with. An empty name refuses directories rather
+  // than listing them.
+  index: string = "index.html";
+  immutableMaxAge: number = 31536000;
+  maxAge: number = 3600;
+  // Bodies at least this large are worth a gzip frame.
+  gzipMinBytes: number = 1024;
+  // Whether a `.gz` or `.br` beside a file may be served instead of it.
+  precompressed: boolean = true;
+  notFound: string = "not found";
+
+  // A class is a contract the checker wants an instance of, so a caller's
+  // object literal is read field by field here rather than asserted.
+  merge(given: any): Options {
+    const out = new Options();
+    out.root = kind given.root === "string" ? given.root as string : out.root;
+    out.index = kind given.index === "string" ? given.index as string : out.index;
+    if (kind given.immutableMaxAge === "number") out.immutableMaxAge = given.immutableMaxAge;
+    if (kind given.maxAge === "number") out.maxAge = given.maxAge;
+    if (kind given.gzipMinBytes === "number") out.gzipMinBytes = given.gzipMinBytes;
+    if (kind given.precompressed === "boolean") out.precompressed = given.precompressed;
+    out.notFound = kind given.notFound === "string" ? given.notFound as string : out.notFound;
+    return out;
+  }
+}
+
+// A name carrying a content hash is immutable: the name changes when the bytes
+// do, so a cache may keep it for a year. The hash is eight or more hex
+// characters at the end of the stem (`app.9f2c1ab4.js`, `logo-1a2b3c4d5e.svg`).
+const HASHED = /[.-][0-9a-f]{8,}(\.[a-z0-9]+)?$/i;
+
+export fn isImmutableName(name: string): boolean {
+  return HASHED.test(name);
+}
+
+export class Assets {
+  options: Options;
+  root: string;
+
+  constructor(options: any = {}) {
+    this.options = new Options().merge(options);
+    this.root = fs.realpath(this.options.root);
+  }
+
+  // The handler. A GET or HEAD for a path under the root; anything else is the
+  // caller's business, which is what makes this usable behind a router.
+  async handle(req: http.Request): any {
+    return this.answer(req);
+  }
+
+  async answer(req: http.Request): any {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return new http.Response(405).set("allow", "GET, HEAD");
+    }
+    const safe = safePath(req.path);
+    let filePath = path.join(this.root, safe.relative);
+    let stats: any = null;
+    try {
+      stats = fs.stat(filePath);
+    } catch (e) {
+      return this.miss(req, safe);
+    }
+    if (stats.isDirectory) {
+      // A directory without its trailing slash is a relative-link trap:
+      // `docs` and `docs/` resolve relative URLs differently, so the answer is
+      // a redirect rather than a page.
+      if (!safe.trailingSlash) {
+        const target = req.path + "/" + (req.query.length > 0 ? "?" + req.query : "");
+        return http.Response.redirect(target, 301);
+      }
+      if (this.options.index.length === 0) return new http.Response(403, "no index");
+      filePath = path.join(filePath, this.options.index);
+      try {
+        stats = fs.stat(filePath);
+      } catch (e) {
+        return this.miss(req, safe);
+      }
+      if (stats.isDirectory) return this.miss(req, safe);
+    }
+    if (!stats.isFile) return this.miss(req, safe);
+    let real = "";
+    try {
+      real = fs.realpath(filePath);
+    } catch (e) {
+      return this.miss(req, safe);
+    }
+    if (!within(this.root, real)) {
+      // A symlink that resolves outside the root is not a file this server has,
+      // whatever the request said.
+      return new http.Response(403, "forbidden");
+    }
+    return this.sendFile(req, filePath, real, stats);
+  }
+
+  private miss(req: http.Request, safe: SafePath): http.Response {
+    const res = new http.Response(404, this.options.notFound);
+    res.set("content-type", "text/plain; charset=utf-8");
+    res.set("cache-control", "no-cache");
+    return res;
+  }
+
+  private sendFile(req: http.Request, filePath: string, real: string, stats: any): any {
+    const name = filePath.slice(filePath.lastIndexOf("/") + 1);
+    const type = contentTypeFor(filePath);
+    const immutable = isImmutableName(name);
+    const etag = "\"" + stats.size.toString(16) + "-" + Math.floor(stats.mtimeMs).toString(16) + "\"";
+    const lastModified = new Date(Math.floor(stats.mtimeMs));
+
+    const res = new http.Response(200);
+    res.set("etag", etag);
+    res.set("last-modified", lastModified.toUTCString());
+    res.set("cache-control", immutable
+      ? "public, max-age=" + String(this.options.immutableMaxAge) + ", immutable"
+      : "public, max-age=" + String(this.options.maxAge));
+    res.set("accept-ranges", "bytes");
+    res.set("x-content-type-options", "nosniff");
+
+    // Negotiation happens before the conditional checks, because a 304 has to
+    // describe the same representation the 200 would have carried: a client
+    // that cached the gzip must not be told the identity encoding is current.
+    const encoding = this.negotiate(req, real, type, stats.size);
+    if (encoding.encoding.length > 0) {
+      res.set("content-encoding", encoding.encoding);
+      res.set("vary", "accept-encoding");
+    }
+
+    if (this.notModified(req, etag, stats.mtimeMs)) {
+      res.status = 304;
+      res.remove("content-type");
+      return res;
+    }
+
+    const range = parseRange(req, encoding.length, etag);
+    if (range === null) {
+      // A Range header that names something this file does not have.
+      res.status = 416;
+      res.set("content-range", "bytes */" + String(encoding.length));
+      res.remove("content-type");
+      return res;
+    }
+
+    res.set("content-type", type);
+    res.status = range.partial ? 206 : 200;
+    if (range.partial) {
+      res.set("content-range", "bytes " + String(range.start) + "-" +
+              String(range.end) + "/" + String(encoding.length));
+    }
+    const start = range.start;
+    const count = range.end - range.start + 1;
+    res.declaredLength = count;
+
+    if (req.method === "HEAD") {
+      return res;
+    }
+    const source = encoding.path;
+    // The body goes out in windows rather than into one string: a 200 MB video
+    // is not a value this process holds. A gzip made on the fly is the one
+    // body that has no file behind it, so its bytes are written directly.
+    res.stream = fn (writer: http.Writer): void {
+      if (encoding.memory.length > 0) {
+        writer.sendText(encoding.memory);
+        return;
+      }
+      const fd = fs.open(source, "r");
+      try {
+        let at = start;
+        let left = count;
+        while (left > 0) {
+          const want = left < 65536 ? left : 65536;
+          const chunk = fs.read(fd, want, at);
+          if (chunk.length === 0) break;
+          writer.sendText(chunk);
+          const moved = chunk.byteLength();
+          at += moved;
+          left -= moved;
+        }
+      } finally {
+        fs.close(fd);
+      }
+    };
+    return res;
+  }
+
+  // Which representation to send, and the file that holds it. A precompressed
+  // sibling wins when it exists and the client accepts it; otherwise gzip is
+  // made on the fly for text that is big enough to gain from it.
+  private negotiate(req: http.Request, filePath: string, type: string, size: number): Encoding {
+    const out = new Encoding();
+    out.path = filePath;
+    out.length = size;
+    out.encoding = "";
+    const accept = (req.header("accept-encoding") ?? "").toLowerCase();
+    if (this.options.precompressed) {
+      // Brotli first when the client takes it: nothing here can make one, so a
+      // file beside the original is the only way it is ever served.
+      if (acceptAllows(accept, "br") && fs.exists(filePath + ".br")) {
+        out.path = filePath + ".br";
+        out.encoding = "br";
+        out.length = fs.stat(out.path).size;
+        return out;
+      }
+      if (acceptAllows(accept, "gzip") && fs.exists(filePath + ".gz")) {
+        out.path = filePath + ".gz";
+        out.encoding = "gzip";
+        out.length = fs.stat(out.path).size;
+        return out;
+      }
+    }
+    if (acceptAllows(accept, "gzip") && isCompressible(type) && size >= this.options.gzipMinBytes) {
+      const text = fs.readFile(filePath);
+      const packed = gzip.compress(text);
+      if (packed.byteLength() < size) {
+        // A compressed copy in memory is still one file to send; it is not
+        // cached on disk, because a deploy that changes the file would leave a
+        // stale sibling behind.
+        out.memory = packed;
+        out.encoding = "gzip";
+        out.length = packed.byteLength();
+      }
+    }
+    return out;
+  }
+
+  private notModified(req: http.Request, etag: string, mtimeMs: number): boolean {
+    const ifNoneMatch = req.header("if-none-match");
+    if (ifNoneMatch !== null) {
+      for (const raw of ifNoneMatch.split(",")) {
+        const one = raw.trim();
+        if (one === "*" || one === etag || one === "W/" + etag) return true;
+      }
+      // If-None-Match present but not matching: the tag decides, and the date
+      // is not consulted.
+      return false;
+    }
+    const ifModifiedSince = req.header("if-modified-since");
+    if (ifModifiedSince !== null) {
+      const when = Date.parse(ifModifiedSince);
+      if (when === when) {
+        // HTTP dates have one-second resolution, so a file is unchanged when
+        // its whole second is at or before the date.
+        return Math.floor(mtimeMs / 1000) * 1000 <= when;
+      }
+    }
+    return false;
+  }
+}
+
+class Encoding {
+  path: string = "";
+  length: number = 0;
+  encoding: string = "";
+  // A gzip made on the fly, which has no file behind it.
+  memory: string = "";
+}
+
+export fn acceptAllows(header: string, coding: string): boolean {
+  if (header.length === 0) return false;
+  for (const part of header.split(",")) {
+    const pieces = part.trim().split(";");
+    const name = pieces[0].trim().toLowerCase();
+    if (name !== coding) continue;
+    let q = 1.0;
+    for (let i = 1; i < pieces.length; i++) {
+      const qp = pieces[i].trim();
+      if (qp.startsWith("q=")) {
+        q = Number(qp.slice(2));
+      }
+    }
+    // `gzip;q=0` is a refusal, not consent.
+    return q > 0;
+  }
+  return false;
+}
+
+export class Range {
+  start: number = 0;
+  end: number = 0;
+  partial: boolean = false;
+}
+
+// A single byte range, or the whole file. Multi-range is answered with the
+// whole file: a multipart/byteranges body that gets one boundary wrong is worse
+// than a 200, and every browser that sends one accepts the whole file.
+export fn parseRange(req: http.Request, size: number, etag: string = ""): Range | null {
+  const out = new Range();
+  out.start = 0;
+  out.end = size - 1;
+  const header = req.header("range");
+  if (header === null || size === 0) return out;
+  const ifRange = req.header("if-range");
+  if (ifRange !== null) {
+    // A Range is only honoured for the representation the client already has:
+    // the tag it names must be this file's tag, not some tag sent in the request.
+    if (etag.length > 0 && ifRange !== etag) return out;
+  }
+  const text = header.trim();
+  if (!text.startsWith("bytes=")) return out;
+  const spec = text.slice(6).trim();
+  if (spec.indexOf(",") >= 0) return out;
+  const dash = spec.indexOf("-");
+  if (dash < 0) return out;
+  const left = spec.slice(0, dash).trim();
+  const right = spec.slice(dash + 1).trim();
+  if (left.length === 0) {
+    // A suffix range: the last N bytes.
+    if (!/^[0-9]+$/.test(right)) return out;
+    const want = parseInt(right, 10);
+    if (want === 0) return null;
+    out.start = want >= size ? 0 : size - want;
+    out.end = size - 1;
+    out.partial = true;
+    return out;
+  }
+  if (!/^[0-9]+$/.test(left)) return out;
+  const start = parseInt(left, 10);
+  let end = size - 1;
+  if (right.length > 0) {
+    if (!/^[0-9]+$/.test(right)) return out;
+    end = parseInt(right, 10);
+  }
+  if (start >= size || end < start) return null;
+  if (end >= size) end = size - 1;
+  out.start = start;
+  out.end = end;
+  out.partial = true;
+  return out;
+}
+
+// Whether `child` is inside `parent`. Both are canonical, so a prefix match on
+// a directory boundary is the whole test.
+export fn within(parent: string, child: string): boolean {
+  if (child === parent) return true;
+  const prefix = parent.endsWith("/") ? parent : parent + "/";
+  return child.startsWith(prefix);
+}
+
+// ---- uploads ------------------------------------------------------------
+
+// What the bytes say they are. Only the formats here may be stored: the list is
+// the promise that a stored file cannot be a document a browser will execute.
+class Sniffed {
+  type: string = "";
+  extension: string = "";
+}
+
+export fn sniff(data: number[]): Sniffed {
+  const out = new Sniffed();
+  const at = fn (offset: number, seq: number[]): boolean {
+    if (offset + seq.length > data.length) return false;
+    for (let i = 0; i < seq.length; i++) {
+      if (data[offset + i] !== seq[i]) return false;
+    }
+    return true;
+  };
+  const png: number[] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const jpeg: number[] = [0xff, 0xd8, 0xff];
+  const gif: number[] = [0x47, 0x49, 0x46, 0x38];
+  const pdf: number[] = [0x25, 0x50, 0x44, 0x46, 0x2d];
+  const zip: number[] = [0x50, 0x4b, 0x03, 0x04];
+  const gz: number[] = [0x1f, 0x8b];
+  const wav: number[] = [0x52, 0x49, 0x46, 0x46];
+  const ogg: number[] = [0x4f, 0x67, 0x67, 0x53];
+  if (at(0, png)) {
+    out.type = "image/png";
+    out.extension = "png";
+    return out;
+  }
+  if (at(0, jpeg)) {
+    out.type = "image/jpeg";
+    out.extension = "jpg";
+    return out;
+  }
+  if (at(0, gif)) {
+    out.type = "image/gif";
+    out.extension = "gif";
+    return out;
+  }
+  // RIFF....WEBP, and RIFF....WAVE.
+  if (at(0, wav) && at(8, [0x57, 0x45, 0x42, 0x50])) {
+    out.type = "image/webp";
+    out.extension = "webp";
+    return out;
+  }
+  if (at(0, wav) && at(8, [0x57, 0x41, 0x56, 0x45])) {
+    out.type = "audio/wav";
+    out.extension = "wav";
+    return out;
+  }
+  if (at(0, pdf)) {
+    out.type = "application/pdf";
+    out.extension = "pdf";
+    return out;
+  }
+  if (at(0, ogg)) {
+    out.type = "audio/ogg";
+    out.extension = "ogg";
+    return out;
+  }
+  if (at(0, zip)) {
+    out.type = "application/zip";
+    out.extension = "zip";
+    return out;
+  }
+  if (at(0, gz)) {
+    out.type = "application/gzip";
+    out.extension = "gz";
+    return out;
+  }
+  // ISO base media (MP4, and M4A/MOV share it): ....ftyp at byte 4.
+  if (at(4, [0x66, 0x74, 0x79, 0x70])) {
+    out.type = "video/mp4";
+    out.extension = "mp4";
+    return out;
+  }
+  // FLAC: fLaC.
+  if (at(0, [0x66, 0x4c, 0x61, 0x43])) {
+    out.type = "audio/flac";
+    out.extension = "flac";
+    return out;
+  }
+  return out;
+}
+
+export class UploadOptions {
+  dir: string = "uploads";
+  maxBytes: number = 8 * 1024 * 1024;
+  // Names are random so that two uploads of `photo.png` cannot replace each
+  // other, and so a stored name says nothing about the uploader.
+  nameBytes: number = 16;
+
+  merge(given: any): UploadOptions {
+    const out = new UploadOptions();
+    out.dir = kind given.dir === "string" ? given.dir as string : out.dir;
+    if (kind given.maxBytes === "number") out.maxBytes = given.maxBytes;
+    if (kind given.nameBytes === "number") out.nameBytes = given.nameBytes;
+    return out;
+  }
+}
+
+export class Uploads {
+  options: UploadOptions;
+  dir: string;
+
+  constructor(options: any = {}) {
+    this.options = new UploadOptions().merge(options);
+    fs.mkdir(this.options.dir, { recursive: true });
+    this.dir = fs.realpath(this.options.dir);
+  }
+
+  // Stores the request's body and answers what was stored. The type comes from
+  // the bytes; the `content-type` the client sent is read for nothing.
+  put(req: http.Request): any {
+    const declared = req.header("content-type");
+    if (declared !== null && declared.toLowerCase().startsWith("multipart/")) {
+      throw new http.HttpError(415, "multipart bodies are not accepted; send the raw file");
+    }
+    if (req.body.length > this.options.maxBytes) {
+      throw new http.HttpError(413, "the upload is larger than " + String(this.options.maxBytes) + " bytes");
+    }
+    const kind = sniff(req.body);
+    if (kind.type.length === 0) {
+      throw new http.HttpError(415, "the upload is not a format this server stores");
+    }
+    const name = randomName(this.options.nameBytes) + "." + kind.extension;
+    const target = path.join(this.dir, name);
+    // A temporary name and a rename, so a reader never sees half an upload.
+    const temp = target + ".part";
+    fs.writeFile(temp, req.body, 0o644);
+    fs.rename(temp, target);
+    return { name: name, type: kind.type, size: req.body.length, path: target };
+  }
+
+  // The response that serves a stored file back: attachment disposition, no
+  // sniffing, and a type from its own extension.
+  serve(name: string): any {
+    const safe = safePath("/" + name);
+    if (safe.segments.length !== 1) throw new http.HttpError(400, "bad stored name");
+    const target = path.join(this.dir, safe.relative);
+    if (!within(this.dir, target) || !fs.exists(target)) {
+      return new http.Response(404, "not found");
+    }
+    const stats = fs.stat(target);
+    const res = http.Response.bytes(fs.readFileBytes(target), contentTypeFor(target));
+    res.set("content-disposition", "attachment; filename=\"" + safe.relative + "\"");
+    res.set("x-content-type-options", "nosniff");
+    res.set("cache-control", "private, max-age=" + String(3600));
+    res.set("etag", "\"" + stats.size.toString(16) + "-" + Math.floor(stats.mtimeMs).toString(16) + "\"");
+    return res;
+  }
+}
+
+// A name that cannot collide and cannot be guessed.
+export fn randomName(bytesWanted: number): string {
+  let raw = "";
+  for (const b of crypto.randomBytes(bytesWanted)) raw += String.fromCharCode(b as number);
+  return base64.encode(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
+}

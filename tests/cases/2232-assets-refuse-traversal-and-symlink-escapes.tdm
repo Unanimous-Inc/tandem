@@ -1,0 +1,51 @@
+//! exit: 0
+// Path traversal: `..` in any encoding, a backslash and a NUL are refused, and
+// a symlink inside the root that points outside it is refused rather than
+// followed — the canonical path is checked, not the request's spelling.
+import * as web from "../../std/net/http.tdm";
+import * as assets from "../../std/web/assets.tdm";
+
+const root = "/tmp/tandem-case-2232/site";
+fs.rm("/tmp/tandem-case-2232", { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+fs.writeFile(root + "/index.html", "home");
+fs.writeFile("/tmp/tandem-case-2232/secret.txt", "SECRET");
+fs.symlink("/tmp/tandem-case-2232/secret.txt", root + "/escape.txt");
+
+const statics = new assets.Assets({ root: root });
+const server = web.create((req) => statics.handle(req), { port: 0 });
+const port = server.port;
+const running = server.start();
+
+fn statusOf(path: string): number {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, "GET " + path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+  let head = "";
+  while (head.indexOf("\r\n\r\n") < 0) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    head += chunk;
+  }
+  net.close(fd);
+  return Number(head.split(" ")[1]);
+}
+
+// A plain `..` is refused with 403 (the runtime's client would normalise it
+// away, which is why these go over a raw socket).
+assert(statusOf("/../secret.txt") === 403);
+assert(statusOf("/sub/../../secret.txt") === 403);
+// Percent-encoded forms decode to the same thing and are refused the same way.
+assert(statusOf("/%2e%2e/secret.txt") === 403);
+assert(statusOf("/%2e%2e%2fsecret.txt") === 403);
+// A backslash is a separator on some systems; it is refused here.
+assert(statusOf("/..%5csecret.txt") === 403);
+// A NUL is not a file name.
+assert(statusOf("/index.html%00.txt") === 400);
+// A symlink that leaves the root is not a file this server has.
+assert(statusOf("/escape.txt") === 403);
+// A file that only exists because the root is wrong is simply absent.
+assert(statusOf("/secret.txt") === 404);
+// And the site itself is served.
+assert(statusOf("/index.html") === 200);
+
+server.stop();
