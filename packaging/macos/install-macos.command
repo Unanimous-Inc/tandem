@@ -1,10 +1,12 @@
 #!/bin/sh
-# Double-click installer for Tandem on macOS.
+# Double-click wrapper for Tandem's install.sh on macOS.
 #
-# Finder runs a .command file in Terminal. This fetches the release's install.sh
-# and runs it: that script reads uname, picks the archive for this Mac, checks it
-# against the release's SHA256SUMS, refuses a mismatch, installs the compiler and
-# its runtime sources, and prints the version it installed.
+# Finder runs a .command file in Terminal. This holds the window open; the
+# install itself is install.sh and nothing else. It downloads the release's own
+# install.sh -- the same script the repository carries and the site serves at
+# /install.sh -- and runs it: uname picks this Mac's archive, SHA256SUMS is
+# checked and a mismatch refused, the compiler and its runtime sources land
+# beside each other, and the version installed is printed.
 #
 # Gatekeeper has not seen this file before, so the first open is right-click ->
 # Open -> Open. After that a double-click works.
@@ -31,16 +33,10 @@ status=$?
 say ""
 if [ "$status" -ne 0 ]; then
     say "the installer stopped with exit $status; nothing was installed by it"
-elif command -v tandem >/dev/null 2>&1; then
-    say "done: $(tandem --version)"
-    say "try: tandem run hello.tdm"
-elif [ -x "$HOME/.local/bin/tandem" ]; then
-    say "done: $("$HOME/.local/bin/tandem" --version)"
-    say "$HOME/.local/bin is not on your PATH; add this to ~/.zshrc:"
+fi
+if [ "$status" -eq 0 ] && ! command -v tandem >/dev/null 2>&1 && [ -x "$HOME/.local/bin/tandem" ]; then
+    say "add ~/.local/bin to your PATH to run 'tandem':"
     say "  export PATH=\"\$HOME/.local/bin:\$PATH\""
-    say "then open a new Terminal and run: tandem --version"
-else
-    say "done: $(/usr/local/bin/tandem --version)"
 fi
 printf 'Press return to close this window. '
 read -r _ || true

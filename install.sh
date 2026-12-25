@@ -1,10 +1,16 @@
 #!/bin/sh
-# Install Tandem from a GitHub release.
+# Install Tandem from a GitHub release. One script for every machine a release
+# carries: Linux x86-64, macOS Apple silicon and macOS Intel.
 #
-#   curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh
+#   curl -fsSL https://tandem.artificialx.dev/install.sh | sh
 #   ./install.sh --version 4.12.0     # a release other than the latest
 #   ./install.sh --prefix "$HOME/opt" # somewhere other than /usr/local or ~/.local
 #   ./install.sh --dry-run            # say what would happen, write nothing
+#
+# This file is the one installer: the site's /install.sh serves these same bytes,
+# every GitHub release attaches this same file, and install-macos.command (the
+# double-click wrapper for a Mac) downloads and runs it without any install
+# logic of its own.
 #
 # The archive is checked against the release's own SHA256SUMS and refused when
 # the hash does not match, so a proxy that hands back a different file does not
@@ -45,8 +51,9 @@ Options
   --dry-run       print the version, the archive and the destination, write nothing
   -h, --help      show this message
 
-Supported: Linux x86-64, macOS on Apple silicon and macOS on Intel. There is no
-build for anything else, and this script says so rather than guessing.
+Supported: Linux x86-64, macOS on Apple silicon and macOS on Intel. This one
+script reads uname and picks the archive for the machine; there is no build for
+anything else, and it says so rather than guessing.
 
 Running Tandem needs `clang` and its LLVM: the compiler emits LLVM IR and clang
 turns it into a binary. `tandem --version` works without them.
