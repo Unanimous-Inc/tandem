@@ -2753,12 +2753,14 @@ double tandem_to_number(Value v, const char *what, int line, int col) {
     }
 
 Value tandem_add(Value a, Value b, int line, int col) {
-    if (is_int(a) && is_int(b)) {
-        int64_t x = to_int(a), y = to_int(b), r;
-        if (!__builtin_add_overflow(x, y, &r) && int_fits(r)) return from_int(r);
-        return from_double((double)x + (double)y);
+    if (is_num(a) && is_num(b)) {
+        if (is_int(a) && is_int(b)) {
+            int64_t x = to_int(a), y = to_int(b), r;
+            if (!__builtin_add_overflow(x, y, &r) && int_fits(r)) return from_int(r);
+            return from_double((double)x + (double)y);
+        }
+        return from_double(to_double(a) + to_double(b));
     }
-    if (is_num(a) && is_num(b)) return from_double(to_double(a) + to_double(b));
     if (is_str(a) || is_str(b)) return tandem_str_concat(a, b);
     NEED_NUM("+", a, b)
     return from_double(to_double(a) + to_double(b));
