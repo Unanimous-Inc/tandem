@@ -24,7 +24,7 @@ assert(o.propertyIsEnumerable("a") === true);
 assert(o.propertyIsEnumerable("c") === false);
 
 // ---- an array's indices are own and `length` is not enumerable ----
-const arr: number[] = [7, 8];
+const arr: f64[] = [7, 8];
 assert(arr.hasOwnProperty(0) === true);
 assert(arr.hasOwnProperty(1) === true);
 assert(arr.hasOwnProperty(2) === false);
@@ -35,9 +35,9 @@ assert(arr.propertyIsEnumerable("length") === false);
 
 // ---- an instance's fields are own, its methods are not ----
 class Counter {
-  total: number = 0;
+  total: f64 = 0;
   label: string = "n";
-  bump(self: Counter): number {
+  bump(self: Counter): f64 {
     self.total = self.total + 1;
     return self.total;
   }

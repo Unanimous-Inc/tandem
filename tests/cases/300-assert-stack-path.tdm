@@ -2,16 +2,16 @@
 // A failed assertion reports the functions that were in flight, innermost
 // first: each line is the call site written by its caller, so the path can be
 // followed back to the statement that started it.
-fn inner(n: number): number {
+fn inner(n: f64): f64 {
   assert(n > 0, "n must be positive");
   return n;
 }
 
-fn middle(n: number): number {
+fn middle(n: f64): f64 {
   return inner(n - 2);
 }
 
-fn outer(): number {
+fn outer(): f64 {
   return middle(1);
 }
 

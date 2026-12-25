@@ -4,9 +4,9 @@
 // line before it. This is the invariant behind skipping the span stores on
 // statements that cannot call -- an observation of the span happens at a call.
 class Box {
-  n: number = 2;
-  get twice(self: Box): number {
-    const xs: number[] = [1];
+  n: f64 = 2;
+  get twice(self: Box): f64 {
+    const xs: f64[] = [1];
     return xs[self.n];
   }
 }

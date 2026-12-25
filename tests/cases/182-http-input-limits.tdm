@@ -9,7 +9,7 @@ async fn serve(): void {
 }
 const task = serve();
 
-fn readAll(fd: number): string {
+fn readAll(fd: f64): string {
   let out = "";
   let chunk = net.recv(fd);
   while (chunk !== "") {

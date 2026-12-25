@@ -25,11 +25,11 @@ import * as flex from "./layout.tdm";
 
 export class TextChunk {
   text: string;
-  fg: number;
-  bg: number;
+  fg: f64;
+  bg: f64;
   attrs: string;
 
-  constructor(self: TextChunk, text: string, fg: number = -1, bg: number = -1, attrs: string = "") {
+  constructor(self: TextChunk, text: string, fg: f64 = -1, bg: f64 = -1, attrs: string = "") {
     self.text = text;
     self.fg = fg;
     self.bg = bg;
@@ -61,13 +61,13 @@ class TextCell {
   ch: string = " ";
   // The columns this cell occupies: 2 for a wide character, 1 for anything else,
   // 0 for a mark or a control character that draws nothing of its own.
-  width: number = 1;
-  fg: number = -1;
-  bg: number = -1;
+  width: f64 = 1;
+  fg: f64 = -1;
+  bg: f64 = -1;
   attrs: string = "";
 }
 
-fn cellOf(ch: string, fg: number, bg: number, attrs: string): TextCell {
+fn cellOf(ch: string, fg: f64, bg: f64, attrs: string): TextCell {
   const cell = new TextCell();
   cell.ch = ch;
   cell.width = unicode.width(ch);
@@ -117,8 +117,8 @@ fn isWordCluster(cluster: string): boolean {
 
 // The first index of every cluster and one past the last, so a caret can be
 // answered as a cluster boundary rather than a code point count.
-fn clusterBounds(text: string): number[][] {
-  const bounds: number[][] = [];
+fn clusterBounds(text: string): f64[][] {
+  const bounds: f64[][] = [];
   let upto = 0;
   for (const cluster of clustersOf(text)) {
     bounds.push([upto, upto + cluster.length]);
@@ -131,7 +131,7 @@ fn clusterBounds(text: string): number[][] {
 // of the caret, then over the word they were in front of, answering where that
 // word starts. At the start of the value there is nowhere to go and the answer
 // is where the caret already is.
-export fn wordBefore(text: string, index: number): number {
+export fn wordBefore(text: string, index: f64): f64 {
   if (index <= 0) return 0;
   const bounds = clusterBounds(text);
   let at = -1;
@@ -147,7 +147,7 @@ export fn wordBefore(text: string, index: number): number {
 // The index one word to the right: past the separators after the caret, then
 // past the word beyond them, answering one past its last character. At the end
 // of the value the caret stays where it is.
-export fn wordAfter(text: string, index: number): number {
+export fn wordAfter(text: string, index: f64): f64 {
   if (index >= text.length) return text.length;
   const bounds = clusterBounds(text);
   let at = -1;
@@ -176,7 +176,7 @@ fn cellsOf(chunks: TextChunk[]): TextCell[] {
 
 // How many columns a run of cells covers, which is not its length: one wide
 // character is one cell and two columns.
-fn cellsWidth(cells: TextCell[]): number {
+fn cellsWidth(cells: TextCell[]): f64 {
   let total = 0;
   for (const cell of cells) total += cell.width;
   return total;
@@ -190,7 +190,7 @@ fn cellsWidth(cells: TextCell[]): number {
 // that is exactly as wide as the box has not overflowed, and breaking it on the
 // next cell's arrival would push the last whole word that fitted onto the next
 // line.
-fn wrapCells(cells: TextCell[], width: number, mode: string): TextCell[][] {
+fn wrapCells(cells: TextCell[], width: f64, mode: string): TextCell[][] {
   const lines: TextCell[][] = [];
   let line: TextCell[] = [];
   const limit = Math.max(1, width);
@@ -233,7 +233,7 @@ fn wrapCells(cells: TextCell[], width: number, mode: string): TextCell[][] {
   return lines;
 }
 
-fn measureText(chunks: TextChunk[], wrapMode: string, maxWidth: number): flex.Size {
+fn measureText(chunks: TextChunk[], wrapMode: string, maxWidth: f64): flex.Size {
   const lines = wrapCells(cellsOf(chunks), maxWidth, wrapMode);
   let widest = 0;
   for (const line of lines) {
@@ -250,19 +250,19 @@ fn measureText(chunks: TextChunk[], wrapMode: string, maxWidth: number): flex.Si
 // a node that hides its overflow cannot paint outside it. Writes go into the
 // runtime's framebuffer; nothing reaches the terminal until `present()`.
 export class Canvas {
-  clipX: number = 0;
-  clipY: number = 0;
-  clipW: number = 0;
-  clipH: number = 0;
-  width: number = 0;
-  height: number = 0;
-  saved: number[][] = [];
+  clipX: f64 = 0;
+  clipY: f64 = 0;
+  clipW: f64 = 0;
+  clipH: f64 = 0;
+  width: f64 = 0;
+  height: f64 = 0;
+  saved: f64[][] = [];
   // The columns that are the second half of a wide character, one list per row.
   // A write aimed at one is refused: the glyph's first column draws both, and a
   // second character there would move the rest of the row one column right.
-  wides: number[][] = [];
+  wides: f64[][] = [];
 
-  constructor(self: Canvas, width: number, height: number) {
+  constructor(self: Canvas, width: f64, height: f64) {
     self.clipW = width;
     self.clipH = height;
     self.width = width;
@@ -282,7 +282,7 @@ export class Canvas {
     self.clipH = frame[3];
   }
 
-  clip(self: Canvas, x: number, y: number, w: number, h: number): void {
+  clip(self: Canvas, x: f64, y: f64, w: f64, h: f64): void {
     const left = Math.max(self.clipX, x);
     const top = Math.max(self.clipY, y);
     const right = Math.min(self.clipX + self.clipW, x + w);
@@ -293,13 +293,13 @@ export class Canvas {
     self.clipH = Math.max(0, bottom - top);
   }
 
-  inside(self: Canvas, x: number, y: number): boolean {
+  inside(self: Canvas, x: f64, y: f64): boolean {
     return x >= self.clipX && y >= self.clipY && x < self.clipX + self.clipW && y < self.clipY + self.clipH;
   }
 
   // One column per cluster, so a run of text is placed by its display width and
   // a wide character covers the column after it rather than being written twice.
-  text(self: Canvas, x: number, y: number, text: string, fg: number, bg: number, attrs: string): void {
+  text(self: Canvas, x: f64, y: f64, text: string, fg: f64, bg: f64, attrs: string): void {
     if (y < self.clipY || y >= self.clipY + self.clipH) return;
     let at = x;
     for (const cluster of clustersOf(text)) {
@@ -311,7 +311,7 @@ export class Canvas {
   // One cell. Answers false when the write was refused — outside the clip, a
   // mark that occupies no column, or the second half of a wide character — so a
   // caller can see the refusal instead of reading a frame that quietly moved.
-  put(self: Canvas, x: number, y: number, ch: string, fg: number, bg: number, attrs: string): boolean {
+  put(self: Canvas, x: f64, y: f64, ch: string, fg: f64, bg: f64, attrs: string): boolean {
     if (!self.inside(x, y)) return false;
     if (self.isWide(x, y)) return false;
     const width = unicode.width(ch);
@@ -327,7 +327,7 @@ export class Canvas {
     return true;
   }
 
-  fill(self: Canvas, x: number, y: number, w: number, h: number, ch: string, fg: number, bg: number, attrs: string): void {
+  fill(self: Canvas, x: f64, y: f64, w: f64, h: f64, ch: string, fg: f64, bg: f64, attrs: string): void {
     if (w <= 0 || h <= 0) return;
     const width = unicode.width(ch);
     if (width <= 0) return;
@@ -336,7 +336,7 @@ export class Canvas {
     }
   }
 
-  isWide(self: Canvas, x: number, y: number): boolean {
+  isWide(self: Canvas, x: f64, y: f64): boolean {
     if (y < 0 || y >= self.wides.length) return false;
     const row = self.wides[y];
     for (let i = 0; i < row.length; i++) {
@@ -345,13 +345,13 @@ export class Canvas {
     return false;
   }
 
-  mark(self: Canvas, x: number, y: number): void {
+  mark(self: Canvas, x: f64, y: f64): void {
     if (y < 0 || y >= self.height || x < 0 || x >= self.width) return;
     while (self.wides.length <= y) self.wides.push([]);
     self.wides[y].push(x);
   }
 
-  unmark(self: Canvas, x: number, y: number): void {
+  unmark(self: Canvas, x: f64, y: f64): void {
     if (y < 0 || y >= self.wides.length) return;
     const row = self.wides[y];
     for (let i = row.length - 1; i >= 0; i--) {
@@ -370,7 +370,7 @@ fn borderGlyphs(style: string): string[] {
 
 // A box edge as one run: the horizontal line, the vertical line, and the
 // corners only where two sides meet.
-fn drawBorder(canvas: Canvas, x: number, y: number, w: number, h: number, sides: number[], style: string, fg: number, bg: number): void {
+fn drawBorder(canvas: Canvas, x: f64, y: f64, w: f64, h: f64, sides: f64[], style: string, fg: f64, bg: f64): void {
   if (w <= 0 || h <= 0) return;
   const glyphs = borderGlyphs(style);
   const top = sides[0] > 0;
@@ -394,18 +394,18 @@ fn drawBorder(canvas: Canvas, x: number, y: number, w: number, h: number, sides:
 // One options object for the whole tree, the way OpenTUI takes one: the flex
 // properties go to the layout node, the rest to the renderable.
 export interface Options {
-  fg?: number;
-  bg?: number;
+  fg?: f64;
+  bg?: f64;
   attributes?: string;
   visible?: boolean;
   overflow?: string;
-  border?: number;
-  borderTop?: number;
-  borderRight?: number;
-  borderBottom?: number;
-  borderLeft?: number;
+  border?: f64;
+  borderTop?: f64;
+  borderRight?: f64;
+  borderBottom?: f64;
+  borderLeft?: f64;
   borderStyle?: string;
-  borderColor?: number;
+  borderColor?: f64;
   title?: string;
   titleAlignment?: string;
   bottomTitle?: string;
@@ -419,32 +419,32 @@ export interface Options {
   // layout's.
   // An input's value is text and a progress bar's is a number: one name, the
   // widget resolves it.
-  value?: string | number;
+  value?: string | f64;
   placeholder?: string;
-  placeholderFg?: number;
+  placeholderFg?: f64;
   items?: string[];
-  selected?: number;
-  selectedFg?: number;
-  selectedBg?: number;
+  selected?: f64;
+  selectedFg?: f64;
+  selectedBg?: f64;
   scrollbar?: boolean;
-  scrollbarFg?: number;
-  scrollbarBg?: number;
-  max?: number;
-  barFg?: number;
-  barBg?: number;
-  trackFg?: number;
-  trackBg?: number;
+  scrollbarFg?: f64;
+  scrollbarBg?: f64;
+  max?: f64;
+  barFg?: f64;
+  barBg?: f64;
+  trackFg?: f64;
+  trackBg?: f64;
   full?: string;
   empty?: string;
   frames?: string[];
-  frame?: number;
+  frame?: f64;
   label?: string;
-  labelFg?: number;
+  labelFg?: f64;
   // A markdown document draws its code fences with token attributes unless it
   // is told not to; the flag changes no cell, only the SGR over it.
   highlight?: boolean;
   columns?: string[];
-  headerFg?: number;
+  headerFg?: f64;
   headerAttrs?: string;
   rows?: string[][];
   tabs?: string[];
@@ -453,34 +453,34 @@ export interface Options {
   justifyContent?: string;
   alignItems?: string;
   alignSelf?: string;
-  flexGrow?: number;
-  flexShrink?: number;
-  flexBasis?: number | string;
+  flexGrow?: f64;
+  flexShrink?: f64;
+  flexBasis?: f64 | string;
   unboundWidth?: boolean;
-  width?: number | string;
-  height?: number | string;
-  minWidth?: number | string;
-  maxWidth?: number | string;
-  minHeight?: number | string;
-  maxHeight?: number | string;
-  padding?: number;
-  paddingTop?: number;
-  paddingRight?: number;
-  paddingBottom?: number;
-  paddingLeft?: number;
-  margin?: number;
-  marginTop?: number;
-  marginRight?: number;
-  marginBottom?: number;
-  marginLeft?: number;
-  gap?: number;
-  rowGap?: number;
-  columnGap?: number;
+  width?: f64 | string;
+  height?: f64 | string;
+  minWidth?: f64 | string;
+  maxWidth?: f64 | string;
+  minHeight?: f64 | string;
+  maxHeight?: f64 | string;
+  padding?: f64;
+  paddingTop?: f64;
+  paddingRight?: f64;
+  paddingBottom?: f64;
+  paddingLeft?: f64;
+  margin?: f64;
+  marginTop?: f64;
+  marginRight?: f64;
+  marginBottom?: f64;
+  marginLeft?: f64;
+  gap?: f64;
+  rowGap?: f64;
+  columnGap?: f64;
   position?: string;
-  left?: number | string;
-  top?: number | string;
-  right?: number | string;
-  bottom?: number | string;
+  left?: f64 | string;
+  top?: f64 | string;
+  right?: f64 | string;
+  bottom?: f64 | string;
   display?: string;
 }
 
@@ -546,8 +546,8 @@ export class Renderable {
   // The node this one is mounted in: a pointer event bubbles up this chain, and
   // a click focuses the nearest focus stop above the node it landed on.
   parent: Renderable | null = null;
-  fg: number = -1;
-  bg: number = -1;
+  fg: f64 = -1;
+  bg: f64 = -1;
   visible: boolean = true;
   clipChildren: boolean = false;
   // Focus and keys are the base renderable's, so a ring of stops can hold any
@@ -599,7 +599,7 @@ export class Renderable {
   // Children are searched last-first because a later sibling is painted over an
   // earlier one, and a box that clips its children owns nothing outside its
   // content box, so a row scrolled out of a viewport belongs to the viewport.
-  hitTest(self: Renderable, x: number, y: number): Renderable | null {
+  hitTest(self: Renderable, x: f64, y: f64): Renderable | null {
     if (!self.visible) return null;
     if (x < self.layout.x || x >= self.layout.x + self.layout.width) return null;
     if (y < self.layout.y || y >= self.layout.y + self.layout.height) return null;
@@ -645,7 +645,7 @@ export class Renderable {
 
 export class BoxRenderable extends Renderable {
   borderStyle: string = "single";
-  borderColor: number = -1;
+  borderColor: f64 = -1;
   title: string = "";
   titleAlignment: string = "left";
   bottomTitle: string = "";
@@ -679,7 +679,7 @@ export class BoxRenderable extends Renderable {
 
   // A title sits in the top (or bottom) border line, one cell in from the
   // corner, with a blank cell either side of the words.
-  paintTitle(self: BoxRenderable, canvas: Canvas, x: number, y: number, w: number, title: string): void {
+  paintTitle(self: BoxRenderable, canvas: Canvas, x: f64, y: f64, w: f64, title: string): void {
     const label = " " + title + " ";
     let at = x + 1;
     if (self.titleAlignment === "center") at = x + Math.floor((w - label.length) / 2);
@@ -707,7 +707,7 @@ export class TextRenderable extends Renderable {
     self.attrs = options.attributes === undefined ? "" : options.attributes;
     self.setContent(options.content, options.styled);
     const recv = self;
-    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       return measureText(recv.chunks, recv.wrapMode, maxWidth);
     };
   }
@@ -755,7 +755,7 @@ export class TextRenderable extends Renderable {
 }
 
 // One text call per run of cells that share a style, not one per cell.
-fn paintCells(canvas: Canvas, x: number, y: number, cells: TextCell[]): void {
+fn paintCells(canvas: Canvas, x: f64, y: f64, cells: TextCell[]): void {
   let i = 0;
   while (i < cells.length) {
     const first = cells[i];
@@ -773,12 +773,12 @@ fn paintCells(canvas: Canvas, x: number, y: number, cells: TextCell[]): void {
 // ---- the screen ----
 
 export class Renderer {
-  width: number = 80;
-  height: number = 24;
+  width: f64 = 80;
+  height: f64 = 24;
   root: Renderable;
   canvas: Canvas;
 
-  constructor(self: Renderer, width: number, height: number, root: Renderable = rootRenderable()) {
+  constructor(self: Renderer, width: f64, height: f64, root: Renderable = rootRenderable()) {
     self.width = width;
     self.height = height;
     self.root = root;
@@ -786,7 +786,7 @@ export class Renderer {
     tui.resize(width, height);
   }
 
-  resize(self: Renderer, width: number, height: number): void {
+  resize(self: Renderer, width: f64, height: f64): void {
     self.width = width;
     self.height = height;
     self.canvas = new Canvas(width, height);
@@ -808,6 +808,6 @@ fn rootRenderable(): Renderable {
   return new Renderable({ flexDirection: "column" });
 }
 
-export fn createRenderer(width: number, height: number, root: Renderable = rootRenderable()): Renderer {
+export fn createRenderer(width: f64, height: f64, root: Renderable = rootRenderable()): Renderer {
   return new Renderer(width, height, root);
 }

@@ -7,19 +7,19 @@
 // array the library returns is an ordinary Tandem array: the host's collector
 // finds it, keeps it and frees it like one it made itself.
 
-export fn add(a: number, b: number): number {
+export fn add(a: f64, b: f64): f64 {
   return a + b;
 }
 
-export fn scale(values: number[], factor: number): number[] {
-  const out: number[] = [];
+export fn scale(values: f64[], factor: f64): f64[] {
+  const out: f64[] = [];
   for (const v of values) out.push(v * factor);
   return out;
 }
 
 // An object literal crosses too: it is a heap map, and the host reads it with
 // the same member access it uses on its own objects.
-export fn describe(values: number[]): Record<string, number> {
+export fn describe(values: f64[]): Record<string, f64> {
   let total = 0;
   for (const v of values) total = total + v;
   const count = values.length;
@@ -29,7 +29,7 @@ export fn describe(values: number[]): Record<string, number> {
 // A function crosses in the other direction: the host hands this one a
 // callback and it calls back into the host's code, which is safe for the same
 // reason the values are -- it is one process.
-export fn each(values: number[], visit: (value: number) => void): number {
+export fn each(values: f64[], visit: (value: f64) => void): f64 {
   let seen = 0;
   for (const v of values) {
     visit(v);

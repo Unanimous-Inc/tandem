@@ -13,7 +13,7 @@ assert(before.bytes > 0, "and counted the bytes");
 assert(before.bytes >= before.live, "everything ever allocated is at least what is live");
 
 // Allocating grows both counts.
-const xs: number[] = [];
+const xs: f64[] = [];
 for (let i = 0; i < 20000; i++) { xs.push(i * 2); }
 const after = memory.stats();
 assert(after.allocs > before.allocs, "20,000 pushes allocated");

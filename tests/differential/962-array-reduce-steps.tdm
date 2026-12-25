@@ -4,7 +4,7 @@
 // decides the order the fold sees.
 println("sum=" + [1, 2, 3, 4].reduce((a, b) => a + b));
 println("init=" + [1, 2, 3].reduce((a, b) => a + b, 10));
-const none: number[] = [];
+const none: f64[] = [];
 println("empty-init=" + none.reduce((a, b) => a + b, 7));
 println("single=" + [5].reduce((a, b) => a + b));
 println("acc-type=" + [1, 2, 3].reduce((a, v) => a + String(v), ""));

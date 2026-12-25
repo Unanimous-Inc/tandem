@@ -1,16 +1,16 @@
-async fn work(ms: number, label: string): string {
+async fn work(ms: f64, label: string): string {
     await delay(ms);
     return label + ":" + ms;
 }
 assert(await work(1, "a") === "a:1");
 
-const tick = async (ms: number) => { await delay(ms); return "arrow"; };
+const tick = async (ms: f64) => { await delay(ms); return "arrow"; };
 assert(await tick(1) === "arrow");
 
 const both = await Promise.all([work(1, "x"), work(1, "y")]);
 assert(both.join(",") === "x:1,y:1");
 
-async fn chain(): number {
+async fn chain(): f64 {
     let total = 0;
     for (const n of [1, 2, 3]) { total += await work(n, "n").then(s => s.length); }
     return total;

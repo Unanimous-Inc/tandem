@@ -1,2 +1,2 @@
 //! expect: 'f' expects at most 1 argument but got 2
-fn f(a: number) { return a; } f(1, 2);
+fn f(a: f64) { return a; } f(1, 2);

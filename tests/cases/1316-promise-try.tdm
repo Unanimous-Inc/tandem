@@ -2,11 +2,11 @@
 // it is a rejection rather than an exception escaping the call, so a caller that
 // mixes a synchronous function into a promise chain does not need a try around
 // the call itself.
-const ok = await Promise.try((): number => 7);
+const ok = await Promise.try((): f64 => 7);
 assert(ok === 7, "resolved: " + String(ok));
 
 // Extra arguments are passed through, in order.
-const sum = await Promise.try((a: number, b: number): number => a + b, 2, 3);
+const sum = await Promise.try((a: f64, b: f64): f64 => a + b, 2, 3);
 assert(sum === 5, "arguments: " + String(sum));
 
 // A synchronous throw rejects, and the thrown value is the rejection reason:
@@ -14,7 +14,7 @@ assert(sum === 5, "arguments: " + String(sum));
 // escapes instead.
 let caught: any = "nothing";
 try {
-  await Promise.try((): number => {
+  await Promise.try((): f64 => {
     throw "boom";
   });
 } catch (e) {

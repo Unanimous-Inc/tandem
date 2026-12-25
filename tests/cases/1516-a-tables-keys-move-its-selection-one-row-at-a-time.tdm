@@ -16,7 +16,7 @@ const ESC = "\x1b";
 
 // Six body rows in a four-row box: the header and the rule leave two rows for
 // the body, so the window can only ever hold a pair of rows and a page is two.
-fn grid(height: number = 4): table.TableRenderable {
+fn grid(height: f64 = 4): table.TableRenderable {
   return new table.TableRenderable({
     columns: ["n"],
     rows: [["a"], ["b"], ["c"], ["d"], ["e"], ["f"]],

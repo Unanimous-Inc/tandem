@@ -16,13 +16,13 @@ import { RED_BULL, SPONSORS, buildScene } from "../../demos/spinning-car/scene.t
 import { LIVERIES, Palette, Renderer, Surface } from "../../demos/spinning-car/render.tdm";
 
 class Canvas implements Surface {
-  cols: number;
-  rows: number;
+  cols: f64;
+  rows: f64;
   glyphs: string[] = [];
-  fgs: number[] = [];
-  bgs: number[] = [];
+  fgs: f64[] = [];
+  bgs: f64[] = [];
 
-  constructor(self: Canvas, cols: number, rows: number) {
+  constructor(self: Canvas, cols: f64, rows: f64) {
     self.cols = cols;
     self.rows = rows;
     for (let i = 0; i < cols * rows; i++) {
@@ -32,7 +32,7 @@ class Canvas implements Surface {
     }
   }
 
-  put(self: Canvas, x: number, y: number, glyph: string, fg: number, bg: number): void {
+  put(self: Canvas, x: f64, y: f64, glyph: string, fg: f64, bg: f64): void {
     if (x < 0 || y < 0 || x >= self.cols || y >= self.rows) return;
     const i = y * self.cols + x;
     self.glyphs[i] = glyph;
@@ -69,8 +69,8 @@ class Canvas implements Surface {
     return crypto.sha256(acc);
   }
 
-  distinctForegrounds(self: Canvas): number {
-    const seen: number[] = [];
+  distinctForegrounds(self: Canvas): f64 {
+    const seen: f64[] = [];
     for (const c of self.fgs) {
       let known = false;
       for (const s of seen) {
@@ -84,7 +84,7 @@ class Canvas implements Surface {
     return seen.length;
   }
 
-  litCells(self: Canvas): number {
+  litCells(self: Canvas): f64 {
     let n = 0;
     for (const g of self.glyphs) {
       if (g !== " ") n++;
@@ -112,7 +112,7 @@ let carCells = 0;
 for (let p = 4; p < cells.length; p++) carCells = carCells + cells[p];
 assert(
   carCells > 120 && carCells < 900,
-  `the car covers a sensible number of cells, got ${carCells}`
+  `the car covers a sensible f64 of cells, got ${carCells}`
 );
 assert(
   canvas.distinctForegrounds() > 24,

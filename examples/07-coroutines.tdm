@@ -1,7 +1,7 @@
 // A coroutine is a function written with fn*. It suspends at each yield and
 // resumes when its caller asks for the next value.
 
-fn* counter(limit: number) {
+fn* counter(limit: f64) {
   let i = 0;
   while (i < limit) {
     yield i;
@@ -22,13 +22,13 @@ for (const v of counter(5)) {
 println("collected:", seen);
 
 // yield* delegates to another coroutine
-fn* evens(limit: number) {
+fn* evens(limit: f64) {
   for (const v of counter(limit)) {
     if (v % 2 === 0) yield v;
   }
 }
 
-fn* labelled(limit: number) {
+fn* labelled(limit: f64) {
   yield "start";
   yield * evens(limit);
   yield "end";
@@ -61,7 +61,7 @@ fn* naturals() {
   }
 }
 
-fn take(source: fn, count: number): number[] {
+fn take(source: fn, count: f64): f64[] {
   const out = [];
   for (const v of source()) {
     if (out.length === count) break;

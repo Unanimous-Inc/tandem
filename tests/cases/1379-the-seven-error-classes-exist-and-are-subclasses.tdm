@@ -68,11 +68,11 @@ assert(kind(fn (): void { throw new Error("x"); }) === "other");
   assert(kind + 1 === 6);
 }
 {
-  const kind = (v: number): number => v + 1;
+  const kind = (v: f64): f64 => v + 1;
   assert(kind(41) === 42, "a call after the name");
 }
 // The operator still reads where only an operand can follow.
-const kindValue: number = 42;
+const kindValue: f64 = 42;
 assert((kind kindValue) === "number", "a name operand");
 assert(kind 42 === "number", "a number operand");
 assert(kind "text" === "string", "a string operand");

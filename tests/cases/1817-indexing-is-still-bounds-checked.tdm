@@ -8,7 +8,7 @@
 // has already answered undefined in the same program: the two reads sit three
 // lines apart and answer differently on purpose.
 
-const xs: number[] = [1, 2];
+const xs: f64[] = [1, 2];
 const [first, second] = xs;
 assert(first === 1 && second === 2, "a slot inside the source stopped binding");
 

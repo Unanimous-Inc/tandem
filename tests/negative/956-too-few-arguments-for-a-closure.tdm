@@ -9,6 +9,6 @@
 // its type promises a number. The front end refuses the call instead, which is
 // also the reason a direct call cannot be reached with too few arguments.
 
-const two = (a: number, b: number): number => a + b;
+const two = (a: f64, b: f64): f64 => a + b;
 
 const total = two(1);

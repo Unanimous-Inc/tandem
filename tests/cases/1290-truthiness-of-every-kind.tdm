@@ -33,7 +33,7 @@ fn ternaryTruthy(v) {
 }
 
 class Holder {
-  v: number = 1;
+  v: f64 = 1;
 }
 
 fn check(v, expected, what) {

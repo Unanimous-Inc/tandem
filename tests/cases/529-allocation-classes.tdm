@@ -8,7 +8,7 @@
 
 // A string of a given length with a deterministic body, so a truncated block
 // shows up as a wrong length or a wrong character.
-fn fill(n: number): string {
+fn fill(n: f64): string {
   let out = "";
   for (let i = 0; i < n; i++) {
     out += String.fromCharCode(97 + (i % 26));
@@ -16,7 +16,7 @@ fn fill(n: number): string {
   return out;
 }
 
-fn check(s: string, n: number): void {
+fn check(s: string, n: f64): void {
   if (s.length !== n) {
     println("wrong length: " + s.length + " wanted " + n);
     throw new Error("length");
@@ -32,7 +32,7 @@ fn check(s: string, n: number): void {
 
 // Every size from 1 to 96 sits on or beside a class edge (16, 32, 64).
 const kept: string[] = [];
-const sizes: number[] = [];
+const sizes: f64[] = [];
 for (let n = 1; n <= 96; n++) {
   const s = fill(n);
   check(s, n);
@@ -54,9 +54,9 @@ for (let i = 0; i < kept.length; i++) {
 }
 
 // Arrays and objects take the same allocator with different sizes.
-const rows: number[][] = [];
+const rows: f64[][] = [];
 for (let n = 1; n <= 40; n++) {
-  const row: number[] = [];
+  const row: f64[] = [];
   for (let i = 0; i < n; i++) row.push(i * 3);
   rows.push(row);
 }

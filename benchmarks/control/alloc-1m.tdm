@@ -5,9 +5,9 @@
 const N = argv.length > 0 ? parseInt(argv[0], 10) : 1000000;
 
 class Node {
-  v: number;
+  v: f64;
   next: Node | null;
-  constructor(self: Node, v: number, next: Node | null) {
+  constructor(self: Node, v: f64, next: Node | null) {
     self.v = v;
     self.next = next;
   }

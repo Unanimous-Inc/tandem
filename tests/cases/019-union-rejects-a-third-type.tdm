@@ -1,2 +1,2 @@
-//! expect: 'v' expects number \| string but got boolean
-let v: number | string = 1; v = true;
+//! expect: Type error: 'v' expects f64 \| string but got boolean
+let v: f64 | string = 1; v = true;

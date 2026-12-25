@@ -9,13 +9,13 @@
 // The comparison is benchmarks/image-rank-card.mjs, the same card through
 // @napi-rs/canvas on the same box.
 
-fn round(a: number): number {
+fn round(a: f64): f64 {
   return Math.round(a * 100.0) / 100.0;
 }
 
 // Returns the card canvas, so the timed run and the saved artefact are the same
 // drawing code.
-fn makeCard(font: number): number {
+fn makeCard(font: f64): f64 {
   const W = 1200;
   const H = 630;
   const c = canvas.new(W, H);

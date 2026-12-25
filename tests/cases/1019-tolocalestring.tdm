@@ -20,7 +20,7 @@ assert(nested.toLocaleString() === "1,2,3");
 assert(nested.toLocaleString() === nested.toString());
 
 // ---- an empty array is the empty string ----
-const empty: number[] = [];
+const empty: f64[] = [];
 assert(empty.toLocaleString() === "");
 
 // ---- a string's toLocaleString is the string itself ----
@@ -45,7 +45,7 @@ assert([1234.5].toLocaleString() === "1234.5");
 // method_is_str in runtime/tandem.h: an id missing from that list compiles and
 // then fails at run time with "unknown method". 915 was missing until it was
 // named there, so this line is the check that it stays named.
-let union: number | string = "abc";
+let union: f64 | string = "abc";
 assert(union.toLocaleString() === "abc");
 
 // ---- the receiver is not modified ----
@@ -56,5 +56,5 @@ assert(copy.length === 3);
 
 println([1, 2, 3].toLocaleString());
 println([1, null, 4].toLocaleString());
-println("[" + ([] as number[]).toLocaleString() + "]");
+println("[" + ([] as i64[]).toLocaleString() + "]");
 println("abc".toLocaleString());

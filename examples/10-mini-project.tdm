@@ -20,7 +20,7 @@ fn findItem(name: string): any {
   return undefined;
 }
 
-fn orderTotal(items: string[]): number {
+fn orderTotal(items: string[]): f64 {
   let total = 0;
   for (const name of items) {
     const item = findItem(name);
@@ -61,7 +61,7 @@ println("by price:", catalogue.slice().sort((a, b) => a[1] - b[1]).map(item => i
 fn makeTally(): fn {
   let count = 0;
   let spent = 0;
-  return (amount: number): number => {
+  return (amount: f64): f64 => {
     count++;
     spent += amount;
     return spent;

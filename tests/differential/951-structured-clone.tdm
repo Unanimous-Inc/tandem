@@ -18,8 +18,8 @@ st.add(2);
 const cst: any = structuredClone(st);
 println("set=" + String(cst is Set) + " has2=" + String(cst.has(2)));
 class Point {
-  a: number = 1;
-  m(self: Point): number { return 7; }
+  a: f64 = 1;
+  m(self: Point): f64 { return 7; }
 }
 const p: any = new Point();
 const cp: any = structuredClone(p);
@@ -32,7 +32,7 @@ const u: any = { a: undefined, b: [1, undefined] };
 const cu: any = structuredClone(u);
 println("undef keys=" + String(Object.keys(cu).length) + " arr=" + String(cu.b.length));
 try {
-  const f: any = (): number => 1;
+  const f: any = (): f64 => 1;
   structuredClone({ f: f });
   println("fn=no throw");
 } catch (e) {

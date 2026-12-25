@@ -4,12 +4,12 @@
 //! stdout: ^3 db:5432 2$
 
 class Point {
-  x: number = 1;
-  y: number = 2;
-  sum(self: Point): number { return self.x + self.y; }
+  x: f64 = 1;
+  y: f64 = 2;
+  sum(self: Point): f64 { return self.x + self.y; }
 }
 
-interface Config { host: string; port: number; }
+interface Config { host: string; port: f64; }
 
 const boxed: any = new Point();
 const p = boxed as Point;            // narrow to a type with methods

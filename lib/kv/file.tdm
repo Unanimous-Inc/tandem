@@ -33,19 +33,19 @@ export interface OpenOptions {
   durable?: boolean;
   // Rewrite the log once it grows past this many bytes. 0 turns automatic
   // compaction off. One mebibyte by default.
-  compactEvery?: number;
+  compactEvery?: f64;
 }
 
 export class FileStore implements kv.Store {
   private filePath: string;
-  private fd: number = -1;
+  private fd: f64 = -1;
   private data: any = new Map();
   private shut: boolean = false;
   private durable: boolean = false;
-  private compactEvery: number = 1048576;
-  private logBytes: number = 0;
-  private cutTail: number = 0;
-  private compactionCount: number = 0;
+  private compactEvery: f64 = 1048576;
+  private logBytes: f64 = 0;
+  private cutTail: f64 = 0;
+  private compactionCount: f64 = 0;
 
   constructor(self: FileStore, path: string, options: OpenOptions = {}) {
     self.filePath = path;
@@ -53,7 +53,7 @@ export class FileStore implements kv.Store {
     self.compactEvery = options.compactEvery === undefined ? 1048576 : options.compactEvery;
 
     let had = false;
-    let existing: number[] = [];
+    let existing: f64[] = [];
     try {
       had = fs.exists(path);
       if (had) existing = fs.readFileBytes(path);
@@ -140,14 +140,14 @@ export class FileStore implements kv.Store {
     return true;
   }
 
-  keys(self: FileStore, prefix: string, limit: number): string[] {
+  keys(self: FileStore, prefix: string, limit: f64): string[] {
     self.refuseClosed("keys");
     const all = self.sortedKeys(prefix);
     if (limit > 0 && all.length > limit) return all.slice(0, limit);
     return all;
   }
 
-  entries(self: FileStore, prefix: string, limit: number): kv.Entry[] {
+  entries(self: FileStore, prefix: string, limit: f64): kv.Entry[] {
     self.refuseClosed("entries");
     const keys = self.sortedKeys(prefix);
     const out: kv.Entry[] = [];
@@ -170,7 +170,7 @@ export class FileStore implements kv.Store {
     }
   }
 
-  count(self: FileStore, prefix: string): number {
+  count(self: FileStore, prefix: string): f64 {
     self.refuseClosed("count");
     let n = 0;
     for (const key of self.data.keys()) {
@@ -220,16 +220,16 @@ export class FileStore implements kv.Store {
   path(self: FileStore): string { return self.filePath; }
 
   // Bytes cut from a torn tail when the store was opened. Zero on a clean log.
-  recovered(self: FileStore): number { return self.cutTail; }
+  recovered(self: FileStore): f64 { return self.cutTail; }
 
   // Compactions this store has performed, automatic or explicit.
-  compactions(self: FileStore): number { return self.compactionCount; }
+  compactions(self: FileStore): f64 { return self.compactionCount; }
 
   // Rewrite the file with only the live entries. A caller that deleted most
   // of a large store can ask for the space back now.
   compact(self: FileStore): void {
     self.refuseClosed("compact");
-    const out: number[] = [];
+    const out: f64[] = [];
     pushAll(out, MAGIC_BYTES);
     const keys = self.sortedKeys("");
     for (let i = 0; i < keys.length; i++) {
@@ -254,7 +254,7 @@ export class FileStore implements kv.Store {
 
   // ---- internals ---------------------------------------------------------
 
-  private append(self: FileStore, op: number, key: string, value: kv.KvValue): void {
+  private append(self: FileStore, op: f64, key: string, value: kv.KvValue): void {
     const rec = recordOf(op, key, value);
     try {
       const wrote = fs.write(self.fd, rec);
@@ -284,7 +284,7 @@ export class FileStore implements kv.Store {
     return out;
   }
 
-  private applyRecord(self: FileStore, b: number[], from: number, to: number): boolean {
+  private applyRecord(self: FileStore, b: f64[], from: f64, to: f64): boolean {
     if (to - from < 5) return false;
     const op = b[from];
     const klen = getU32(b, from + 1);
@@ -323,7 +323,7 @@ export class FileStore implements kv.Store {
 // ---- the file format ----------------------------------------------------
 
 const MAGIC = "TDMKV1\n";
-const MAGIC_BYTES: number[] = bytes.fromText(MAGIC);
+const MAGIC_BYTES: f64[] = bytes.fromText(MAGIC);
 const OP_PUT = 1;
 const OP_REMOVE = 2;
 const TAG_NULL = 0;
@@ -336,31 +336,31 @@ const TAG_BYTES = 5;
 // A value's bytes: one tag, then the payload that tag implies. Numbers are
 // written in their shortest round-tripping decimal form, which is exact for
 // every finite double; strings and keys are UTF-8; bytes are themselves.
-fn valueBytes(value: kv.KvValue): number[] {
+fn valueBytes(value: kv.KvValue): f64[] {
   if (value === null) return [TAG_NULL];
   const what = kind value;
   if (what === "boolean") return [value === true ? TAG_TRUE : TAG_FALSE];
   if (what === "number") {
     let text = String(value);
     if (value === 0 && 1 / value < 0) text = "-0";
-    const out: number[] = [TAG_NUMBER];
+    const out: f64[] = [TAG_NUMBER];
     pushAll(out, bytes.fromText(text));
     return out;
   }
   if (what === "string") {
-    const out: number[] = [TAG_STRING];
+    const out: f64[] = [TAG_STRING];
     pushAll(out, bytes.fromText(value as string));
     return out;
   }
-  const out: number[] = [TAG_BYTES];
-  const arr = value as number[];
+  const out: f64[] = [TAG_BYTES];
+  const arr = value as f64[];
   for (let i = 0; i < arr.length; i++) out.push(arr[i]);
   return out;
 }
 
 // Undefined means "not a value this store wrote": the caller refuses the
 // record rather than inventing a value for a corrupt payload.
-fn decodeValue(tag: number, b: number[], from: number, to: number): kv.KvValue {
+fn decodeValue(tag: f64, b: f64[], from: f64, to: f64): kv.KvValue {
   if (tag === TAG_NULL) return to === from ? null : undefined as any;
   if (tag === TAG_FALSE) return to === from ? false : undefined as any;
   if (tag === TAG_TRUE) return to === from ? true : undefined as any;
@@ -379,7 +379,7 @@ fn decodeValue(tag: number, b: number[], from: number, to: number): kv.KvValue {
     }
   }
   if (tag === TAG_BYTES) {
-    const out: number[] = [];
+    const out: f64[] = [];
     for (let i = from; i < to; i++) out.push(b[i]);
     return out;
   }
@@ -388,21 +388,21 @@ fn decodeValue(tag: number, b: number[], from: number, to: number): kv.KvValue {
 
 // One framed record: payload length, CRC32 of the payload, then the payload
 // itself (op byte, key length, key bytes, value bytes for a put).
-fn recordOf(op: number, key: string, value: kv.KvValue): number[] {
-  const payload: number[] = [];
+fn recordOf(op: f64, key: string, value: kv.KvValue): f64[] {
+  const payload: f64[] = [];
   payload.push(op);
   const kb = bytes.fromText(key);
   putU32(payload, kb.length);
   pushAll(payload, kb);
   if (op === OP_PUT) pushAll(payload, valueBytes(value));
-  const out: number[] = [];
+  const out: f64[] = [];
   putU32(out, payload.length);
   putU32(out, crc32(payload, 0, payload.length));
   pushAll(out, payload);
   return out;
 }
 
-fn putU32(out: number[], v: number): void {
+fn putU32(out: f64[], v: f64): void {
   const n = v < 0 ? v + 4294967296 : v;
   out.push(Math.floor(n / 16777216) % 256);
   out.push(Math.floor(n / 65536) % 256);
@@ -410,15 +410,15 @@ fn putU32(out: number[], v: number): void {
   out.push(n % 256);
 }
 
-fn getU32(b: number[], at: number): number {
+fn getU32(b: f64[], at: f64): f64 {
   return b[at] * 16777216 + b[at + 1] * 65536 + b[at + 2] * 256 + b[at + 3];
 }
 
-fn pushAll(out: number[], more: number[]): void {
+fn pushAll(out: f64[], more: f64[]): void {
   for (let i = 0; i < more.length; i++) out.push(more[i]);
 }
 
-fn sameBytes(a: number[], b: number[]): boolean {
+fn sameBytes(a: f64[], b: f64[]): boolean {
   if (a.length < b.length) return false;
   for (let i = 0; i < b.length; i++) {
     if (a[i] !== b[i]) return false;
@@ -429,7 +429,7 @@ fn sameBytes(a: number[], b: number[]): boolean {
 // The usual reflected CRC-32 (polynomial 0xEDB88320), computed a bit at a
 // time: a store's records are small and a table would be 256 constants of
 // no interest to the reader. The check value "123456789" answers 0xCBF43926.
-fn crc32(b: number[], from: number, to: number): number {
+fn crc32(b: f64[], from: f64, to: f64): f64 {
   let crc = 4294967295;
   for (let i = from; i < to; i++) {
     crc = (crc ^ b[i]) >>> 0;
@@ -460,7 +460,7 @@ fn corruptRefused(path: string, why: string): kv.KvError {
     true);
 }
 
-fn openFd(path: string): number {
+fn openFd(path: string): f64 {
   try {
     return fs.open(path, "a+");
   } catch (err) {
@@ -481,6 +481,6 @@ export fn openStore(path: string, options: OpenOptions = {}): FileStore {
 
 // The CRC this file uses, so a test can pin the check value without
 // duplicating the loop.
-export fn crc32Of(b: number[]): number {
+export fn crc32Of(b: f64[]): f64 {
   return crc32(b, 0, b.length);
 }

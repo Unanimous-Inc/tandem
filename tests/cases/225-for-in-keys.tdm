@@ -9,8 +9,8 @@ for (const key in record) {
 }
 
 class Point {
-  x: number = 0;
-  y: number = 0;
+  x: f64 = 0;
+  y: f64 = 0;
 }
 
 const fields: string[] = [];

@@ -11,7 +11,7 @@
 // and a count that is not a number -- NaN -- is no indent at all, as the
 // reference answers.
 
-fn indent(space: any): number {
+fn indent(space: any): f64 {
   const lines = JSON.stringify({ a: 1 }, null, space).split("\n");
   if (lines.length < 2) return 0;
   return lines[1].length - lines[1].trimStart().length;

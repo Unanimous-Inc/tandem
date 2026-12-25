@@ -17,30 +17,30 @@ println(greet("world"));
 println(greet("again"));
 
 // A constant, checked against the type the program expects it to have.
-const limit = dyn.value(greet_lib, "LIMIT", "number");
+const limit = dyn.value(greet_lib, "LIMIT", "f64");
 println("limit", limit);
 
 // ---- a plugin by name, from the vendor tree ----
 const mathx = dyn.open("mathx");
 println("loaded", mathx.name);
-const add = dyn.sym(mathx, "add", "(number, number) => number");
+const add = dyn.sym(mathx, "add", "(f64, f64) => f64");
 println("add", add(2, 40));
 
 // An array goes in and a new one comes back: the library allocates from the
 // same heap this program collects.
-const scale = dyn.sym(mathx, "scale", "(number[], number) => number[]");
+const scale = dyn.sym(mathx, "scale", "(f64[], f64) => f64[]");
 const scaled = scale([1, 2, 3], 2);
 println("scaled", scaled);
-const describe = dyn.sym(mathx, "describe", "(number[]) => Record<string, number>");
+const describe = dyn.sym(mathx, "describe", "(f64[]) => Record<string, f64>");
 const stats = describe(scaled);
 println("stats", stats.count, stats.total, stats.mean);
 
 // A closure crosses into the library and is called there.
-let seen: number[] = [];
-const each = dyn.sym(mathx, "each", "(number[], (value: number) => void) => number");
+let seen: f64[] = [];
+const each = dyn.sym(mathx, "each", "(f64[], (value: f64) => void) => f64");
 const count = each(
   scaled,
-  (v: number) => {
+  (v: f64) => {
     seen.push(v + 1);
   }
 );

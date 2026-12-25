@@ -43,13 +43,13 @@ const MAX_STATUS_TEXT = 64;
 // ---- limits -------------------------------------------------------------
 
 export class Limits {
-  requestLine: number = 8192;
-  head: number = 32768;
-  headers: number = 100;
-  body: number = 1024 * 1024;
-  requestsPerConnection: number = 100;
-  connections: number = 256;
-  uploadChunk: number = 65536;
+  requestLine: f64 = 8192;
+  head: f64 = 32768;
+  headers: f64 = 100;
+  body: f64 = 1024 * 1024;
+  requestsPerConnection: f64 = 100;
+  connections: f64 = 256;
+  uploadChunk: f64 = 65536;
 }
 
 // ---- header fields ------------------------------------------------------
@@ -68,7 +68,7 @@ export class Field {
 
 const TOKEN_EXTRA = "!#$%&'*+-.^_`|~";
 
-export fn isTokenChar(c: number): boolean {
+export fn isTokenChar(c: f64): boolean {
   if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) {
     return true;
   }
@@ -108,11 +108,11 @@ export class Request {
   // field except `cookie`, which is `; ` so that a second Cookie line keeps
   // reading as cookies rather than as one malformed value.
   headers: any = new Map();
-  body: number[] = [];
+  body: f64[] = [];
   peer: string = "";
   keepAlive: boolean = true;
   // The number of bytes the client claimed, before the body was read.
-  declaredLength: number = -1;
+  declaredLength: f64 = -1;
 
   header(self: Request, name: string): string | null {
     const got = self.headers.get(name.toLowerCase());
@@ -197,45 +197,45 @@ export fn urlDecodeComponent(s: string): string {
 // What a handler answers. `send` replaces the body and sets its type; `set`
 // replaces a field and `append` adds a second one of the same name.
 export class Response {
-  status: number = 200;
+  status: f64 = 200;
   fields: Field[] = [];
-  body: number[] = [];
+  body: f64[] = [];
   // A handler that streams sets this and the server writes chunked; the writer
   // it hands over is the only way to add bytes afterwards. When the length is
   // known before the first byte, `declaredLength` frames it instead: a 206 has
   // to carry the same `Content-Length` as the bytes it names.
   stream: fn | null = null;
-  declaredLength: number = -1;
+  declaredLength: f64 = -1;
 
-  constructor(self: Response, status: number = 200, body: string = "") {
+  constructor(self: Response, status: f64 = 200, body: string = "") {
     self.status = status;
     if (body.length > 0) self.send(body);
   }
 
-  static text(text: string, status: number = 200): Response {
+  static text(text: string, status: f64 = 200): Response {
     return new Response(status, text);
   }
 
-  static html(markup: string, status: number = 200): Response {
+  static html(markup: string, status: f64 = 200): Response {
     return new Response(status, markup).set("content-type", "text/html; charset=utf-8");
   }
 
-  static json(value: any, status: number = 200): Response {
+  static json(value: any, status: f64 = 200): Response {
     return new Response(status, JSON.stringify(value))
       .set("content-type", "application/json; charset=utf-8");
   }
 
-  static bytes(data: number[], type: string, status: number = 200): Response {
+  static bytes(data: f64[], type: string, status: f64 = 200): Response {
     const res = new Response(status);
     res.body = data;
     return res.set("content-type", type);
   }
 
-  static redirect(location: string, status: number = 302): Response {
+  static redirect(location: string, status: f64 = 302): Response {
     return new Response(status).set("location", location);
   }
 
-  static status(status: number, text: string = ""): Response {
+  static status(status: f64, text: string = ""): Response {
     return new Response(status, text);
   }
 
@@ -282,7 +282,7 @@ export class Response {
     return self;
   }
 
-  sendBytes(self: Response, data: number[]): Response {
+  sendBytes(self: Response, data: f64[]): Response {
     self.body = data;
     return self;
   }
@@ -300,12 +300,12 @@ export class Response {
 // packets is assembled here and a request that never completes ends the
 // connection rather than growing without bound.
 class Reader {
-  fd: number;
-  buf: number[] = [];
+  fd: f64;
+  buf: f64[] = [];
   eof: boolean = false;
-  scanned: number = 0;
+  scanned: f64 = 0;
 
-  constructor(self: Reader, fd: number) {
+  constructor(self: Reader, fd: f64) {
     self.fd = fd;
   }
 
@@ -323,7 +323,7 @@ class Reader {
   // The bytes before `marker`, consuming the marker too. `null` at end of
   // stream before the marker arrived. Answers `[head, ok]` where ok is false
   // when the limit was passed.
-  until(self: Reader, marker: number[], limit: number): number[] | null {
+  until(self: Reader, marker: f64[], limit: f64): f64[] | null {
     for (;;) {
       const at = bytes.indexOf(self.buf, marker, self.scanned > marker.length ? self.scanned - marker.length : 0);
       if (at >= 0) {
@@ -344,7 +344,7 @@ class Reader {
   }
 
   // Exactly n bytes, or as many as arrived before the stream ended.
-  exactly(self: Reader, n: number): number[] {
+  exactly(self: Reader, n: f64): f64[] {
     while (self.buf.length < n) {
       if (!self.fill()) break;
     }
@@ -360,9 +360,9 @@ class Reader {
 }
 
 export class HttpError extends Error {
-  status: number;
+  status: f64;
 
-  constructor(self: HttpError, status: number, message: string) {
+  constructor(self: HttpError, status: f64, message: string) {
     super(message);
     self.status = status;
   }
@@ -394,7 +394,7 @@ class Head {
 // throws is answered with its status and the connection closed: a request that
 // could not be parsed is not a request whose body can be trusted, and reading
 // on is how a smuggled second request gets through.
-export fn parseHead(raw: number[], limits: Limits): Head {
+export fn parseHead(raw: f64[], limits: Limits): Head {
   if (raw.length > limits.head) {
     throw new HttpError(431, "request head is larger than " + String(limits.head) + " bytes");
   }
@@ -456,7 +456,7 @@ export fn parseHead(raw: number[], limits: Limits): Head {
 // for chunked and 0 for none.
 export class Framing {
   chunked: boolean = false;
-  length: number = 0;
+  length: f64 = 0;
 }
 
 export fn framing(head: Head): Framing {
@@ -496,7 +496,7 @@ export fn framing(head: Head): Framing {
   return out;
 }
 
-export fn readBody(reader: Reader, frame: Framing, limits: Limits): number[] {
+export fn readBody(reader: Reader, frame: Framing, limits: Limits): f64[] {
   if (frame.chunked) return readChunked(reader, limits);
   if (frame.length === 0) return [];
   if (frame.length > limits.body) {
@@ -510,8 +510,8 @@ export fn readBody(reader: Reader, frame: Framing, limits: Limits): number[] {
 // Chunked, RFC 9112 7.1: a hex size line, the data, CRLF, until a zero chunk,
 // then trailer fields up to an empty line. The size line may carry chunk
 // extensions after `;`; they are ignored, as the grammar allows.
-fn readChunked(reader: Reader, limits: Limits): number[] {
-  const out: number[] = [];
+fn readChunked(reader: Reader, limits: Limits): f64[] {
+  const out: f64[] = [];
   for (;;) {
     const line = reader.until(bytes.CRLF, MAX_LINE);
     if (line === null) throw new HttpError(400, "chunked body ended mid-size");
@@ -548,17 +548,17 @@ fn readChunked(reader: Reader, limits: Limits): number[] {
 // ---- writing a connection ----------------------------------------------
 
 export class Writer {
-  fd: number;
+  fd: f64;
   chunked: boolean;
   ended: boolean = false;
-  failures: number = 0;
+  failures: f64 = 0;
 
-  constructor(self: Writer, fd: number, chunked: boolean) {
+  constructor(self: Writer, fd: f64, chunked: boolean) {
     self.fd = fd;
     self.chunked = chunked;
   }
 
-  send(self: Writer, data: number[]): void {
+  send(self: Writer, data: f64[]): void {
     if (self.ended) throw new Error("http: write after the response ended");
     if (!self.chunked) {
       if (data.length > 0) net.sendBytes(self.fd, data);
@@ -599,7 +599,7 @@ export class Writer {
   }
 }
 
-export fn statusText(status: number): string {
+export fn statusText(status: f64): string {
   const text = http.statusText(status);
   if (text === null || text === undefined) return "Unknown";
   return text;
@@ -617,12 +617,12 @@ export fn toResponse(answer: any): Response {
   if (kind answer === "string") return new Response(200, answer as string);
   if (kind answer === "object") {
     const bag: any = answer;
-    const status: number = kind bag.status === "number" ? bag.status as number : 200;
+    const status: f64 = kind bag.status === "number" ? bag.status as f64 : 200;
     const res = new Response(status);
     if (kind bag.body === "string") {
       res.send(bag.body as string);
     } else if (kind bag.body === "object" && bag.body !== null) {
-      res.sendBytes(bag.body as number[]);
+      res.sendBytes(bag.body as f64[]);
     }
     if (kind bag.headers === "object" && bag.headers !== null) {
       const headers: any = bag.headers;
@@ -639,7 +639,7 @@ export fn toResponse(answer: any): Response {
 // Writes one response and answers whether the connection stays open. A
 // streaming handler's producer is awaited before the last chunk, so no byte of
 // a response can arrive after its terminator.
-export async fn writeResponse(fd: number, req: Request, res: Response, limits: Limits): any {
+export async fn writeResponse(fd: f64, req: Request, res: Response, limits: Limits): any {
   const headOnly = req.method === "HEAD";
   const bodyless = res.status === 204 || res.status === 304 || (res.status >= 100 && res.status < 200);
   const streaming = res.stream !== null && !headOnly && !bodyless;
@@ -700,21 +700,21 @@ fn capitalise(name: string): string {
 // ---- the server ---------------------------------------------------------
 
 export class Server {
-  listenFd: number;
-  port: number;
+  listenFd: f64;
+  port: f64;
   host: string;
   handler: fn;
   limits: Limits;
   running: boolean = true;
-  live: number = 0;
-  served: number = 0;
-  failed: number = 0;
+  live: f64 = 0;
+  served: f64 = 0;
+  failed: f64 = 0;
   // The connection tasks in flight, keyed by descriptor: the loop keeps a
   // reference to each so the promise is not collected mid-connection, and the
   // task removes itself when it ends.
   tasks: any = new Map();
 
-  constructor(self: Server, handler: fn, limits: Limits, host: string, port: number) {
+  constructor(self: Server, handler: fn, limits: Limits, host: string, port: f64) {
     self.handler = handler;
     self.limits = limits;
     self.host = host;
@@ -750,14 +750,14 @@ export class Server {
     return self.port;
   }
 
-  private refuse(self: Server, fd: number): void {
+  private refuse(self: Server, fd: f64): void {
     const text = "service unavailable: too many connections\r\n";
     net.send(fd, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " +
              String(text.length) + "\r\nConnection: close\r\n\r\n" + text);
     net.close(fd);
   }
 
-  private async handle(self: Server, fd: number): any {
+  private async handle(self: Server, fd: f64): any {
     const reader = new Reader(fd);
     let count = 0;
     try {
@@ -792,7 +792,7 @@ export class Server {
     return self.served;
   }
 
-  private read(self: Server, fd: number, reader: Reader, raw: number[]): Request | null {
+  private read(self: Server, fd: f64, reader: Reader, raw: f64[]): Request | null {
     const head = parseHead(raw, self.limits);
     const frame = framing(head);
     const req = new Request();
@@ -838,7 +838,7 @@ export class Server {
     return req;
   }
 
-  private report(self: Server, fd: number, status: number, message: string): void {
+  private report(self: Server, fd: f64, status: f64, message: string): void {
     let text = message;
     if (text.length > 512) text = text.slice(0, 512);
     const body = bytes.fromText(text + "\n");
@@ -881,7 +881,7 @@ export fn create(handler: fn, options: any = {}): Server {
     if (kind given.uploadChunk === "number") limits.uploadChunk = given.uploadChunk;
   }
   const host: string = kind options.host === "string" ? options.host as string : "127.0.0.1";
-  const port: number = kind options.port === "number" ? options.port as number : 0;
+  const port: f64 = kind options.port === "number" ? options.port as f64 : 0;
   return new Server(handler, limits, host, port);
 }
 

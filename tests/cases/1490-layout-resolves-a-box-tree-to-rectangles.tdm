@@ -54,7 +54,7 @@ fn justifiedOne(mode: string): string {
   return rect(only);
 }
 
-fn justifiedPair(mode: string, width: number): string {
+fn justifiedPair(mode: string, width: f64): string {
   const row = child({ flexDirection: "row", width: width, height: 1, justifyContent: mode });
   const a = inside(row, { width: 2, height: 1 });
   const b = inside(row, { width: 2, height: 1 });
@@ -239,7 +239,7 @@ fn justifiedPair(mode: string, width: number): string {
 {
   let askedWidth = -1;
   const leaf = child({ width: 10 });
-  leaf.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+  leaf.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
     askedWidth = maxWidth;
     return { width: 10, height: Math.ceil(23 / Math.max(1, maxWidth)) };
   };

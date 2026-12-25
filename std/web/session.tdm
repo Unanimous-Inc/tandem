@@ -48,7 +48,7 @@ export class CookieOptions {
   httpOnly: boolean = true;
   sameSite: string = "Lax";
   // Seconds, or -1 for a session cookie that ends with the browser.
-  maxAge: number = -1;
+  maxAge: f64 = -1;
 
   describe(self: CookieOptions): string {
     return "path=" + self.path + ", secure=" + String(self.secure) +
@@ -85,10 +85,10 @@ export fn cookieHeader(name: string, value: string, options: CookieOptions): str
 export class Session {
   id: string = "";
   data: any = new Map();
-  createdAt: number = 0;
-  lastSeenAt: number = 0;
-  idleExpiresAt: number = 0;
-  absoluteExpiresAt: number = 0;
+  createdAt: f64 = 0;
+  lastSeenAt: f64 = 0;
+  idleExpiresAt: f64 = 0;
+  absoluteExpiresAt: f64 = 0;
   csrfToken: string = "";
   needsRotation: boolean = false;
   dirty: boolean = false;
@@ -140,7 +140,7 @@ export interface Store {
   load(id: string): Session | null;
   save(session: Session): void;
   destroy(id: string): void;
-  reap(now: number): number;
+  reap(now: f64): f64;
   describe(): string;
 }
 
@@ -160,7 +160,7 @@ export class MemoryStore implements Store {
     self.records.delete(id);
   }
 
-  reap(self: MemoryStore, now: number): number {
+  reap(self: MemoryStore, now: f64): f64 {
     let removed = 0;
     for (const id of self.records.keys()) {
       const record = self.records.get(id) as Session;
@@ -223,7 +223,7 @@ export class FileStore implements Store {
     }
   }
 
-  reap(self: FileStore, now: number): number {
+  reap(self: FileStore, now: f64): f64 {
     let removed = 0;
     for (const entry of fs.readdir(self.dir)) {
       if (!entry.endsWith(".json")) continue;
@@ -255,7 +255,7 @@ export class FileStore implements Store {
 // The store that survives a restart without a server: sqlite's own file. One
 // row per session, the data as JSON text, both clocks as integers.
 export class SqliteStore implements Store {
-  db: number;
+  db: f64;
   statements: any = new Map();
 
   constructor(self: SqliteStore, path: string) {
@@ -267,7 +267,7 @@ export class SqliteStore implements Store {
       "absolute_expires_at integer not null, csrf text not null)");
   }
 
-  private statement(self: SqliteStore, sql: string): number {
+  private statement(self: SqliteStore, sql: string): f64 {
     const got = self.statements.get(sql);
     if (got !== undefined) return got;
     const stmt = sqlite.prepare(self.db, sql);
@@ -337,7 +337,7 @@ export class SqliteStore implements Store {
     self.statements.delete("delete from sessions where id = ?1");
   }
 
-  reap(self: SqliteStore, now: number): number {
+  reap(self: SqliteStore, now: f64): f64 {
     const stmt = self.statement(
       "delete from sessions where idle_expires_at <= ?1 or absolute_expires_at <= ?1");
     sqlite.bind(stmt, 1, now);
@@ -387,11 +387,11 @@ fn fromDoc(doc: any): Session {
 export class Config {
   name: string = "sid";
   mode: string = "cookie";       // "cookie" or "server"
-  idleMs: number = 2 * 60 * 60 * 1000;
-  absoluteMs: number = 7 * 24 * 60 * 60 * 1000;
+  idleMs: f64 = 2 * 60 * 60 * 1000;
+  absoluteMs: f64 = 7 * 24 * 60 * 60 * 1000;
   // How much of the idle window may pass before the record is written again:
   // renewing on every request would write a session row per asset fetched.
-  renewAfterMs: number = 15 * 60 * 1000;
+  renewAfterMs: f64 = 15 * 60 * 1000;
   csrfField: string = "_csrf";
   csrfHeader: string = "x-csrf-token";
   cookie: CookieOptions = new CookieOptions();
@@ -412,26 +412,26 @@ export class Config {
   }
 }
 
-export fn randomId(bytesWanted: number = 32): string {
+export fn randomId(bytesWanted: f64 = 32): string {
   return oauthFreeBase64url(crypto.randomBytes(bytesWanted));
 }
 
 fn oauthFreeBase64url(raw: any[]): string {
   let out = "";
-  for (const b of raw) out += String.fromCharCode(b as number);
+  for (const b of raw) out += String.fromCharCode(b as f64);
   return base64.encode(out).replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
 }
 
-fn hexToBytes(hex: string): number[] {
+fn hexToBytes(hex: string): f64[] {
   if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
     throw new Error("session: the key is not an even-length hex string");
   }
-  const out: number[] = [];
+  const out: f64[] = [];
   for (let i = 0; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
   return out;
 }
 
-fn bytesToBinary(data: number[]): string {
+fn bytesToBinary(data: f64[]): string {
   let out = "";
   const chunks: string[] = [];
   for (const b of data) {
@@ -450,8 +450,8 @@ export class Sessions {
   key: string;
   store: Store | null;
   // How many sessions were refused, for a test or a metric to read.
-  refused: number = 0;
-  created: number = 0;
+  refused: f64 = 0;
+  created: f64 = 0;
 
   constructor(self: Sessions, config: any, key: string, store: Store | null = null) {
     const merged = new Config().merge(kind config === "object" ? config : {});
@@ -488,7 +488,7 @@ export class Sessions {
 
 fn bytesToHex(data: any[]): string {
   let out = "";
-  for (const b of data) out += (b as number).toString(16).padStart(2, "0");
+  for (const b of data) out += (b as f64).toString(16).padStart(2, "0");
   return out;
 }
 
@@ -589,7 +589,7 @@ fn newCsrf(): string {
   return randomId(32);
 }
 
-fn isAlive(session: Session, now: number): boolean {
+fn isAlive(session: Session, now: f64): boolean {
   if (session.absoluteExpiresAt <= now) return false;
   if (session.idleExpiresAt <= now) return false;
   return true;

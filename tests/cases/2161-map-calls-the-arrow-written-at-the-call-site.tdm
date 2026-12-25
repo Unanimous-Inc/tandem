@@ -17,7 +17,7 @@ assert(xs.map(x => x + 1).join(",") === "2,3,4,5,6");
 assert(xs.map(x => x % 2 === 0).join(",") === "false,true,false,true,false");
 
 // ---- an empty array produces an empty result ----
-const none: number[] = [];
+const none: f64[] = [];
 assert(none.map(x => x * 2).length === 0);
 
 // ---- a result of strings stays all strings, so the join reads it ----
@@ -35,7 +35,7 @@ const scaled = xs.map(x => x * factor);
 assert(scaled.join(",") === "10,20,30,40,50");
 
 // ---- a callback held in a variable keeps the boxed path ----
-const double = (x: number) => x * 2;
+const double = (x: f64) => x * 2;
 assert(xs.map(double).join(",") === "2,4,6,8,10");
 
 // ---- a callback that reads the index keeps the boxed path ----

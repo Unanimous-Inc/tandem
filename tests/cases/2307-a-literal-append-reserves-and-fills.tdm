@@ -7,7 +7,7 @@
 // values, the length, the all-strings join and the loop shapes that go with
 // it: an existing buffer, `<=`, a fractional bound and no iterations at all.
 const parts: string[] = [];
-const n: number = 257;
+const n: f64 = 257;
 for (let i = 0; i < n; i++) parts.push("abcd");
 let bad = 0;
 if (parts.length !== n) bad++;
@@ -31,7 +31,7 @@ if (none.length !== 0) bad++;
 if (none.join("") !== "") bad++;
 
 const wide: string[] = [];
-const big: number = 100000;
+const big: f64 = 100000;
 for (let i = 0; i < big; i++) wide.push("abcde");
 if (wide.length !== big) bad++;
 if (wide[big - 1] !== "abcde") bad++;

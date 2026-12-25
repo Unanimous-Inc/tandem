@@ -10,7 +10,7 @@
 // the case that notices if it ever stops being registered.
 os.sigprocmask("unblock", [os.SIGUSR1]);
 let got = 0;
-os.onSignal(os.SIGUSR1, (sig: number): void => {
+os.onSignal(os.SIGUSR1, (sig: f64): void => {
   got = sig;
 });
 for (let i = 0; i < 4; i++) memory.collect();

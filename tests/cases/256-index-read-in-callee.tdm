@@ -3,5 +3,5 @@
 // call below: the check sits at the access.
 import { firstInvalid } from "./lib/oob-reader.tdm";
 
-const xs: number[] = [1, 2, 3];
+const xs: f64[] = [1, 2, 3];
 println(firstInvalid(xs));

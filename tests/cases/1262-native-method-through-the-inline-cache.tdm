@@ -27,7 +27,7 @@ assert(get(a, "j") === undefined);
 // must not answer a site that now holds a different class, and a user method
 // must not answer one that holds a Map.
 class Box {
-  v: number = 0;
+  v: f64 = 0;
   get(self: Box, k) {
     return self.v;
   }

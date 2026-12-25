@@ -47,7 +47,7 @@ try {
 assert(t === "tdcf");
 
 // A defer may free a manual buffer; uses before the block ends are fine.
-fn useBuffer(): number {
+fn useBuffer(): f64 {
   const buf = memory.alloc(8);
   defer memory.free(buf);
   memory.write(buf, 0, 42);

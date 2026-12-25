@@ -1,7 +1,7 @@
-//! expect: argument 1 of 'get' expects string but got number
-//! names: argument 1 of 'get' expects string but got number
+//! expect: Type error: argument 1 of 'get' expects string but got i64
+//! names: Type error: argument 1 of 'get' expects string but got i64
 //! line: 7
 // `new Map<string, number>()` declared its key type; `get` never looked at it.
-const m = new Map<string, number>();
+const m = new Map<string, f64>();
 m.set("a", 1);
 m.get(1);

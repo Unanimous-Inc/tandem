@@ -1,9 +1,9 @@
 const __t0 = os.hrtime();
 
 class Particle {
-  x: number;
-  y: number;
-  constructor(self: Particle, x: number, y: number) {
+  x: f64;
+  y: f64;
+  constructor(self: Particle, x: f64, y: f64) {
     self.x = x;
     self.y = y;
   }

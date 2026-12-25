@@ -3,7 +3,7 @@
 // an array. Before this, one such member anywhere in the value made the whole
 // call answer `undefined` -- so a config with an unset optional field
 // stringified to nothing, and a request body built from it sent nothing.
-const fnv = (): number => 1;
+const fnv = (): f64 => 1;
 assert(
   JSON.stringify({ a: 1, b: undefined, c: 2 }) === '{"a":1,"c":2}',
   "object member: " + JSON.stringify({ a: 1, b: undefined, c: 2 }),

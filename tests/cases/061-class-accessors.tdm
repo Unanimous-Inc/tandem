@@ -1,10 +1,10 @@
 class Temp {
-  celsius: number = 0;
+  celsius: f64 = 0;
 
-  get fahrenheit(self: Temp): number { return self.celsius * 9 / 5 + 32; }
-  set fahrenheit(self: Temp, f: number) { self.celsius = (f - 32) * 5 / 9; }
+  get fahrenheit(self: Temp): f64 { return self.celsius * 9 / 5 + 32; }
+  set fahrenheit(self: Temp, f: f64) { self.celsius = (f - 32) * 5 / 9; }
 
-  get kelvin(self: Temp): number { return self.celsius + 273.15; }
+  get kelvin(self: Temp): f64 { return self.celsius + 273.15; }
 }
 
 const t = new Temp();
@@ -17,9 +17,9 @@ assert(t.celsius === 0);
 // A getter with no setter is read-only; a property with only a setter is
 // write-only.
 class Half {
-  private: number = 0;
-  get value(self: Half): number { return self.private * 2; }
-  set writeOnly(self: Half, v: number) { self.private = v; }
+  private: f64 = 0;
+  get value(self: Half): f64 { return self.private * 2; }
+  set writeOnly(self: Half, v: f64) { self.private = v; }
 }
 const h = new Half();
 h.writeOnly = 21;

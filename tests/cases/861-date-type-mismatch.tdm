@@ -1,6 +1,6 @@
 // A number is not a Date, and a getter's number does not pass for a string:
 // both are compile errors naming the annotation they disagree with.
-//! expect: 'stamp' expects Date but got number
+//! expect: Type error: 'stamp' expects Date but got i64
 
 const stamp: Date = 0;
 println(String(stamp.getTime()));

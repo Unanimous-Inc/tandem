@@ -95,7 +95,7 @@ fn press(name: string, sequence: string): any {
 
   let picked = "";
   let pickedIndex = -1;
-  list.onSelect = fn (index: number, item: string): void {
+  list.onSelect = fn (index: f64, item: string): void {
     pickedIndex = index;
     picked = item;
   };

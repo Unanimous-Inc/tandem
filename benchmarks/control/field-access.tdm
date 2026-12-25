@@ -5,10 +5,10 @@
 const N = argv.length > 0 ? parseInt(argv[0], 10) : 200000;
 
 class Particle {
-  x: number;
-  y: number;
-  id: number;
-  constructor(self: Particle, x: number, y: number, id: number) {
+  x: f64;
+  y: f64;
+  id: f64;
+  constructor(self: Particle, x: f64, y: f64, id: f64) {
     self.x = x;
     self.y = y;
     self.id = id;

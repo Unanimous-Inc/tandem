@@ -1,0 +1,4 @@
+//! expect: the literal 9007199254740993 cannot be held exactly
+//! names: 9007199254740993
+//! line: 4
+let n: i64 = 9007199254740993;

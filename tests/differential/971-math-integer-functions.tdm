@@ -2,7 +2,7 @@
 // The integer-valued Math functions, printed exactly: flooring, ceiling,
 // rounding and truncation on both signs and on the halves, the sign of a value,
 // and the four bit-level functions whose answers are integers by definition.
-const values: number[] = [-2.5, -1.5, -0.5, 0, 0.5, 1.5, 2.5, -1.2, 1.2, 3];
+const values: f64[] = [-2.5, -1.5, -0.5, 0, 0.5, 1.5, 2.5, -1.2, 1.2, 3];
 for (const v of values) {
   println(String(v) + " floor=" + String(Math.floor(v)) + " ceil=" + String(Math.ceil(v)) + " round=" + String(Math.round(v)) + " trunc=" + String(Math.trunc(v)) + " abs=" + String(Math.abs(v)) + " sign=" + String(Math.sign(v)));
 }

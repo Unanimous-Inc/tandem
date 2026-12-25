@@ -3,10 +3,10 @@
 // same private names; they are not the same binding.
 const menu = "two's own menu";
 
-fn helper(n: number): string {
+fn helper(n: f64): string {
   return "two:" + String(n);
 }
 
-export fn fromTwo(n: number): string {
+export fn fromTwo(n: f64): string {
   return helper(n) + " / " + menu;
 }

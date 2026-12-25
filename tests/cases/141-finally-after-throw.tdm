@@ -22,7 +22,7 @@ fn returnInTry(): string {
 }
 println(returnInTry());
 
-fn conditional(n: number): string {
+fn conditional(n: f64): string {
   try {
     if (n > 0) throw "positive";
     return "non-positive";

@@ -33,14 +33,14 @@ assert(numbers.some((v) => {
 assert(calls === 3);
 
 // ---- the vacuous answers ----
-const none: number[] = [];
+const none: f64[] = [];
 assert(none.every((v) => false) === true);
 assert(none.some((v) => true) === false);
 assert(none.every((v) => true) === true);
 assert(none.some((v) => false) === false);
 
 // ---- the callback's arguments ----
-const indices: number[] = [];
+const indices: f64[] = [];
 ["a", "b", "c"].forEach((v, i) => {
   indices.push(i);
 });

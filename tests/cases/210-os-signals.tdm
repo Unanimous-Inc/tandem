@@ -14,7 +14,7 @@ os.signal(os.SIGUSR2, "default");
 os.kill(os.pid, 0);
 
 let got = 0;
-os.onSignal(os.SIGUSR1, (sig: number): void => {
+os.onSignal(os.SIGUSR1, (sig: f64): void => {
   got = sig;
 });
 await delay(10);
@@ -39,7 +39,7 @@ os.offSignal(os.SIGUSR1);
 // below pins the same thing for a signal without a handler; this one also pins
 // that the handler runs afterwards.
 let blocked = 0;
-os.onSignal(os.SIGUSR1, (sig: number): void => {
+os.onSignal(os.SIGUSR1, (sig: f64): void => {
   blocked = sig;
 });
 os.sigprocmask("block", [os.SIGUSR1]);

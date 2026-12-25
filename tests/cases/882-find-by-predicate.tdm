@@ -2,23 +2,23 @@
 // findIndex, findLast and findLastIndex search with a predicate. The index
 // variants return -1 when nothing matches, findLast returns undefined, and the
 // callback sees the same (value, index, array) arguments find already gives it.
-const xs: number[] = [10, 20, 30, 40];
+const xs: f64[] = [10, 20, 30, 40];
 
-const firstOver = xs.findIndex((v: number): boolean => v > 15);
-const lastEven = xs.findLast((v: number): boolean => v % 20 === 0);
-const lastUnder = xs.findLastIndex((v: number): boolean => v < 35);
-const missing = xs.findIndex((v: number): boolean => v > 99);
-assert(xs.findLast((v: number): boolean => v > 99) === undefined);
-assert(xs.findLastIndex((v: number): boolean => v > 99) === -1);
+const firstOver = xs.findIndex((v: f64): boolean => v > 15);
+const lastEven = xs.findLast((v: f64): boolean => v % 20 === 0);
+const lastUnder = xs.findLastIndex((v: f64): boolean => v < 35);
+const missing = xs.findIndex((v: f64): boolean => v > 99);
+assert(xs.findLast((v: f64): boolean => v > 99) === undefined);
+assert(xs.findLastIndex((v: f64): boolean => v > 99) === -1);
 
 // The predicate's index is the element's own index, not its position in the
 // search direction.
-const byIndex = xs.findLastIndex((v: number, i: number): boolean => i === 0);
+const byIndex = xs.findLastIndex((v: f64, i: f64): boolean => i === 0);
 assert(byIndex === 0);
 
-const empty: number[] = [];
-assert(empty.findIndex((v: number): boolean => true) === -1);
-assert(empty.findLastIndex((v: number): boolean => true) === -1);
+const empty: f64[] = [];
+assert(empty.findIndex((v: f64): boolean => true) === -1);
+assert(empty.findLastIndex((v: f64): boolean => true) === -1);
 
 println("found: " + String(firstOver) + " " + String(lastEven) + " " +
         String(lastUnder) + " " + String(missing));

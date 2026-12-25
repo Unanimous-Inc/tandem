@@ -26,7 +26,7 @@ assert(Object.hasOwn([5, 6], 2) === false);
 
 class User {
   name: string = "ada";
-  age: number = 36;
+  age: f64 = 36;
 }
 const u = new User();
 assert(Object.keys(u).join(",") === "name,age");

@@ -1,4 +1,4 @@
-//! expect: property expects number but got string
+//! expect: property expects f64 but got string
 // A Record's index signature types writes, not just reads.
-const r: Record<string, number> = {};
+const r: Record<string, f64> = {};
 r["a"] = "x";

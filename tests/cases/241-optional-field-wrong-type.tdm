@@ -3,7 +3,7 @@
 //! expect: field 'score' of class 'Person' expects
 
 class Person {
-  score?: number;
+  score?: f64;
 }
 
 const p = new Person();

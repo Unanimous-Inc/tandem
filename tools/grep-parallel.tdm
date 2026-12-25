@@ -55,12 +55,12 @@ const found = await fs.scanFilesAsync(files, needle);
 const tScan = Date.now();
 
 const hits: string[] = found.matches.map((m: any): string => m.path);
-const hitLine: number[] = found.matches.map((m: any): number => m.line);
+const hitLine: f64[] = found.matches.map((m: any): f64 => m.line);
 const hitText: string[] = found.matches.map((m: any): string => m.text);
 
-const order: number[] = [];
+const order: f64[] = [];
 for (let i = 0; i < hits.length; i++) { order.push(i); }
-order.sort((x: number, y: number): number => {
+order.sort((x: f64, y: f64): f64 => {
   const a = hits[x];
   const b = hits[y];
   if (a === b) { return hitLine[x] - hitLine[y]; }

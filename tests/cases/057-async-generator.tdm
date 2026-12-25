@@ -1,7 +1,7 @@
 //! exit: 0
 // Async generators: `async fn*` bodies may both await and yield. next()
 // returns a promise, and `for await` drives them.
-async fn* ticker(n: number) {
+async fn* ticker(n: f64) {
   for (let i = 0; i < n; i++) {
     await delay(1);
     yield i;
@@ -15,7 +15,7 @@ assert(first.value === 0 && first.done === false);
 const second: any = await t.next();
 assert(second.value === 1 && second.done === false);
 
-const seen: number[] = [];
+const seen: f64[] = [];
 for await (const v of ticker(4)) {
   seen.push(v);
 }
@@ -23,7 +23,7 @@ assert(seen.length === 5);
 assert(seen[0] === 0 && seen[3] === 3 && seen[4] === "done");
 
 // for await over a plain array awaits each step too.
-const sum: number[] = [];
+const sum: f64[] = [];
 for await (const v of [10, 20, 30]) {
   sum.push(v);
 }
@@ -45,13 +45,13 @@ try {
 }
 
 // A generator that awaits inside a loop and yields after each await.
-async fn* squares(n: number) {
+async fn* squares(n: f64) {
   for (let i = 1; i <= n; i++) {
     await delay(0);
     yield i * i;
   }
 }
-const squaresSeen: number[] = [];
+const squaresSeen: f64[] = [];
 for await (const v of squares(3)) squaresSeen.push(v);
 assert(squaresSeen[0] === 1 && squaresSeen[2] === 9);
 println("async generators ok");

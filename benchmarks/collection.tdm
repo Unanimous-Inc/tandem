@@ -8,9 +8,9 @@
 // join are timed. The result is a length, a sum and a rolling hash of the
 // joined string, which the C and Python twins must reproduce exactly.
 
-fn makeInts(n: number): number[] {
+fn makeInts(n: f64): f64[] {
   let s = 12345;
-  const xs: number[] = [];
+  const xs: f64[] = [];
   for (let i = 0; i < n; i++) {
     s = (s * 16807) % 2147483647;
     xs.push(s % 1000003);
@@ -18,7 +18,7 @@ fn makeInts(n: number): number[] {
   return xs;
 }
 
-fn hashText(text: string): number {
+fn hashText(text: string): f64 {
   let h = 0;
   for (let i = 0; i < text.length; i++) {
     h = (h * 131 + text.charCodeAt(i)) % 4294967296;

@@ -1,0 +1,6 @@
+//! expect: Type error: return value of 'toChar' expects char but the text is 2 code points, not one
+fn toChar(v: any): char {
+  return v;
+}
+let s: string = "a" + "b";
+toChar(s);

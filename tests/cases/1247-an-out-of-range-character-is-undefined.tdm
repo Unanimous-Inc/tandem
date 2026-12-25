@@ -9,7 +9,7 @@
 const ascii: string = "AB";
 const wide: string = "héllo";
 
-fn is_undef(s: string, i: number): boolean {
+fn is_undef(s: string, i: f64): boolean {
   return s[i] === undefined;
 }
 

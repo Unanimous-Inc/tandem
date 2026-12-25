@@ -11,7 +11,7 @@ const port = Number(argv[0]);
 const srv = net.listen(port, "127.0.0.1");
 println("listening " + String(port));
 
-async fn handle(conn: number): void {
+async fn handle(conn: f64): void {
   while (true) {
     const data = net.recv(conn, 65536);
     if (data.length === 0) {

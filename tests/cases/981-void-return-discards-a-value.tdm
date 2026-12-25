@@ -7,16 +7,16 @@
 //
 // `undefined` spelled out is a different word and keeps the strict comparison:
 // that half is in tests/negative/953, because it has to fail to compile.
-const each = (cb: (n: number) => void): void => {
+const each = (cb: (n: f64) => void): void => {
   cb(1);
   cb(2);
 };
 
-const seen: number[] = [];
-const annotated: number[] = [];
-const through: number[] = [];
+const seen: f64[] = [];
+const annotated: f64[] = [];
+const through: f64[] = [];
 
-const double = (n: number): number => n * 2;
+const double = (n: f64): f64 => n * 2;
 
 each(
   (n) => {
@@ -25,13 +25,13 @@ each(
   }
 );
 each(
-  (n: number): number => {
+  (n: f64): f64 => {
     annotated.push(n * 2);
     return n * 2;
   }
 );
 each(double);
-each((n: number) => through.push(n * 2));
+each((n: f64) => through.push(n * 2));
 
 assert(seen.length === 2, "an expression-bodied callback returning a value did not run");
 assert(annotated.length === 2, "an annotated callback returning a value did not run");
@@ -51,7 +51,7 @@ assert(bumps === 2, "a value-returning function behind a void alias did not run"
 
 // A callback that returns nothing is still the plain case, and a named function
 // that returns something is now as assignable as an arrow.
-const quiet = (n: number): void => {
+const quiet = (n: f64): void => {
   through.push(n);
 };
 each(quiet);

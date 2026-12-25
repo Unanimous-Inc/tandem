@@ -1,18 +1,18 @@
 //! exit: 0
 class Account {
-  private balance: number = 0;
+  private balance: f64 = 0;
   protected owner: string = "tandem";
-  private static count: number = 0;
+  private static count: f64 = 0;
 
-  private secret(self: Account): number { return self.balance; }
+  private secret(self: Account): f64 { return self.balance; }
   protected whisper(self: Account): string { return self.owner; }
 
-  public deposit(self: Account, n: number): void {
+  public deposit(self: Account, n: f64): void {
     self.balance += n;
     Account.count++;
   }
-  public getBalance(self: Account): number { return self.secret(); } // private from inside
-  public static getCount(): number { return Account.count; }
+  public getBalance(self: Account): f64 { return self.secret(); } // private from inside
+  public static getCount(): f64 { return Account.count; }
   constructor(self: Account, owner: string) { self.owner = owner; }
 }
 
@@ -33,8 +33,8 @@ assert(s.peek() === "you:you");
 // private members are per class, not per instance: another instance of the
 // same class is fine.
 class Pair {
-  private v: number;
-  constructor(self: Pair, v: number) { self.v = v; }
-  sum(self: Pair, other: Pair): number { return self.v + other.v; }
+  private v: f64;
+  constructor(self: Pair, v: f64) { self.v = v; }
+  sum(self: Pair, other: Pair): f64 { return self.v + other.v; }
 }
 assert(new Pair(2).sum(new Pair(3)) === 5);

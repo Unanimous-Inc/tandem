@@ -8,32 +8,32 @@
 // typed parameter into an `any`: a program that gets `number` from
 // `{ count }` should be refused when it treats the name as a string.
 
-interface Counted { count: number; }
+interface Counted { count: f64; }
 interface Named { name: string; }
 
-fn annotated({ count }: Counted): number { return count; }
-const n: number = annotated({ count: 4 });
+fn annotated({ count }: Counted): f64 { return count; }
+const n: f64 = annotated({ count: 4 });
 assert(n === 4, "an annotated pattern did not type its binding");
 
 // No annotation at all: the parameter's type comes from the call site, and the
 // member read off it is typed from that, so this is a number and not `any`.
 fn inferred({ size }) { return size * 2; }
-const doubled: number = inferred({ size: 3 });
+const doubled: f64 = inferred({ size: 3 });
 assert(doubled === 6, "an inferred pattern did not type its binding");
 
 // A tuple position is typed on its own, so the second name is a number even
 // though the first is a string.
-fn second([, value]: [string, number]): number { return value * 3; }
-const tripled: number = second(["a", 2]);
+fn second([, value]: [string, f64]): f64 { return value * 3; }
+const tripled: f64 = second(["a", 2]);
 assert(tripled === 6, "a tuple pattern did not type its positions");
 
 // The element type of an array flows into an array pattern.
-fn lengths([a, b]: string[]): number { return a.length + b.length; }
+fn lengths([a, b]: string[]): f64 { return a.length + b.length; }
 assert(lengths(["ab", "c"]) === 3, "an array pattern did not use the element type");
 
 // A name bound by a pattern is a `let`: it can be reassigned, and the assignment
 // is checked against the type it was bound with.
-fn bumps({ count }: Counted): number {
+fn bumps({ count }: Counted): f64 {
   count = count + 1;
   return count;
 }

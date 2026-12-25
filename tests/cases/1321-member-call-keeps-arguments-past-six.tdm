@@ -7,12 +7,12 @@
 // on a typed receiver answered 28. Two answers to one question, and the wrong
 // one was silent.
 class Tally {
-  sum(self: Tally, ...xs: number[]): number {
+  sum(self: Tally, ...xs: f64[]): f64 {
     let total = 0;
     for (const x of xs) total = total + x;
     return total;
   }
-  count(self: Tally, ...xs: number[]): number {
+  count(self: Tally, ...xs: f64[]): f64 {
     return xs.length;
   }
 }

@@ -1,4 +1,4 @@
-//! expect: :12:11: Expected a property name but found number 5
+//! expect: Expected a property name but found number 5
 //! names: Expected a property name but found number 5
 //! line: 12
 //

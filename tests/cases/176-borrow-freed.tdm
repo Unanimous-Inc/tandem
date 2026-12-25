@@ -1,5 +1,5 @@
 //! expect: Use after free
-fn inspect(buf: any): number { return memory.read(buf, 0); }
+fn inspect(buf: any): f64 { return memory.read(buf, 0); }
 const a = memory.alloc(8);
 memory.free(a);
 inspect(&a);

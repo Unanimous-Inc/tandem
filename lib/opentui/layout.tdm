@@ -20,13 +20,13 @@
 // renderer never recomputes padding.
 
 export interface Size {
-  width: number;
-  height: number;
+  width: f64;
+  height: f64;
 }
 
-export type Dimension = number | string;
+export type Dimension = f64 | string;
 
-export type MeasureFn = (maxWidth: number, maxHeight: number) => Size;
+export type MeasureFn = (maxWidth: f64, maxHeight: f64) => Size;
 
 export interface LayoutStyle {
   flexDirection?: string;
@@ -34,8 +34,8 @@ export interface LayoutStyle {
   justifyContent?: string;
   alignItems?: string;
   alignSelf?: string;
-  flexGrow?: number;
-  flexShrink?: number;
+  flexGrow?: f64;
+  flexShrink?: f64;
   flexBasis?: Dimension;
   // A viewport whose content is allowed to be wider than it is: its children are
   // measured against their own content instead of the box's width, which is what
@@ -47,24 +47,24 @@ export interface LayoutStyle {
   maxWidth?: Dimension;
   minHeight?: Dimension;
   maxHeight?: Dimension;
-  padding?: number;
-  paddingTop?: number;
-  paddingRight?: number;
-  paddingBottom?: number;
-  paddingLeft?: number;
-  margin?: number;
-  marginTop?: number;
-  marginRight?: number;
-  marginBottom?: number;
-  marginLeft?: number;
-  border?: number;
-  borderTop?: number;
-  borderRight?: number;
-  borderBottom?: number;
-  borderLeft?: number;
-  gap?: number;
-  rowGap?: number;
-  columnGap?: number;
+  padding?: f64;
+  paddingTop?: f64;
+  paddingRight?: f64;
+  paddingBottom?: f64;
+  paddingLeft?: f64;
+  margin?: f64;
+  marginTop?: f64;
+  marginRight?: f64;
+  marginBottom?: f64;
+  marginLeft?: f64;
+  border?: f64;
+  borderTop?: f64;
+  borderRight?: f64;
+  borderBottom?: f64;
+  borderLeft?: f64;
+  gap?: i64;
+  rowGap?: i64;
+  columnGap?: i64;
   position?: string;
   left?: Dimension;
   top?: Dimension;
@@ -82,16 +82,16 @@ export class LayoutNode {
   measure: MeasureFn | null = null;
 
   // The border box, relative to the parent's border box.
-  x: number = 0;
-  y: number = 0;
-  width: number = 0;
-  height: number = 0;
+  x: f64 = 0;
+  y: f64 = 0;
+  width: f64 = 0;
+  height: f64 = 0;
 
   // The content box: border and padding removed.
-  cx: number = 0;
-  cy: number = 0;
-  cw: number = 0;
-  ch: number = 0;
+  cx: f64 = 0;
+  cy: f64 = 0;
+  cw: f64 = 0;
+  ch: f64 = 0;
 
   constructor(self: LayoutNode, style: LayoutStyle = {}) {
     self.style = style;
@@ -113,15 +113,15 @@ export class LayoutNode {
   }
 }
 
-const UNBOUNDED: number = 1e9;
+const UNBOUNDED: f64 = 1e9;
 
-fn auto(value: number): boolean {
+fn auto(value: f64): boolean {
   return value < 0;
 }
 
 // Side values with the shorthand as the default for the sides not named, the
 // way Yoga reads padding: 1, paddingTop: 0.
-fn edgesOf(base: number | undefined, top: number | undefined, right: number | undefined, bottom: number | undefined, left: number | undefined): number[] {
+fn edgesOf(base: f64 | undefined, top: f64 | undefined, right: f64 | undefined, bottom: f64 | undefined, left: f64 | undefined): f64[] {
   const all = base === undefined ? 0 : base;
   return [
     top === undefined ? all : top,
@@ -131,26 +131,26 @@ fn edgesOf(base: number | undefined, top: number | undefined, right: number | un
   ];
 }
 
-export fn paddingOf(node: LayoutNode): number[] {
+export fn paddingOf(node: LayoutNode): f64[] {
   const style = node.style;
   return edgesOf(style.padding, style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft);
 }
 
-export fn borderOf(node: LayoutNode): number[] {
+export fn borderOf(node: LayoutNode): f64[] {
   const style = node.style;
   return edgesOf(style.border, style.borderTop, style.borderRight, style.borderBottom, style.borderLeft);
 }
 
-fn marginOf(style: LayoutStyle): number[] {
+fn marginOf(style: LayoutStyle): f64[] {
   return edgesOf(style.margin, style.marginTop, style.marginRight, style.marginBottom, style.marginLeft);
 }
 
 // A dimension in cells, or -1 when it asks for the content size. `base` is the
 // content box a percentage resolves against.
-fn dimOf(value: Dimension | undefined, base: number): number {
+fn dimOf(value: Dimension | undefined, base: f64): f64 {
   if (value === undefined) return -1;
   if (kind value === "number") {
-    const n = value as number;
+    const n = value as i64;
     return n < 0 ? -1 : n;
   }
   const text = value as string;
@@ -166,12 +166,12 @@ fn dimOf(value: Dimension | undefined, base: number): number {
   return n;
 }
 
-fn limitOf(value: Dimension | undefined, base: number, fallback: number): number {
+fn limitOf(value: Dimension | undefined, base: f64, fallback: f64): f64 {
   const n = dimOf(value, base);
   return auto(n) ? fallback : n;
 }
 
-fn clampTo(value: number, low: number, high: number): number {
+fn clampTo(value: f64, low: f64, high: f64): f64 {
   let out = value;
   if (out < low) out = low;
   if (out > high) out = high;
@@ -190,13 +190,13 @@ fn wraps(style: LayoutStyle): boolean {
   return style.flexWrap === "wrap" || style.flexWrap === "wrap-reverse";
 }
 
-fn mainGap(style: LayoutStyle): number {
+fn mainGap(style: LayoutStyle): i64 {
   if (style.gap !== undefined) return style.gap;
   if (rowDirection(style)) return style.columnGap === undefined ? 0 : style.columnGap;
   return style.rowGap === undefined ? 0 : style.rowGap;
 }
 
-fn crossGap(style: LayoutStyle): number {
+fn crossGap(style: LayoutStyle): i64 {
   if (style.gap !== undefined) return style.gap;
   if (rowDirection(style)) return style.rowGap === undefined ? 0 : style.rowGap;
   return style.columnGap === undefined ? 0 : style.columnGap;
@@ -204,7 +204,7 @@ fn crossGap(style: LayoutStyle): number {
 
 // Border plus padding, as [top, right, bottom, left]: what the border box has
 // to give up before a child sees any of it.
-fn insetOf(node: LayoutNode): number[] {
+fn insetOf(node: LayoutNode): f64[] {
   const pad = paddingOf(node);
   const border = borderOf(node);
   return [border[0] + pad[0], border[1] + pad[1], border[2] + pad[2], border[3] + pad[3]];
@@ -225,7 +225,7 @@ fn flowChildren(node: LayoutNode): LayoutNode[] {
 // so a measured child answers with its own content and never with the box.
 const UNBOUND = 1000000;
 
-fn measureNode(node: LayoutNode, availWidth: number, availHeight: number): Size {
+fn measureNode(node: LayoutNode, availWidth: f64, availHeight: f64): Size {
   const style = node.style;
   if (style.display === "none") return { width: 0, height: 0 };
   const inset = insetOf(node);
@@ -295,7 +295,7 @@ fn measureNode(node: LayoutNode, availWidth: number, availHeight: number): Size 
   };
 }
 
-fn placeNode(node: LayoutNode, x: number, y: number, width: number, height: number): void {
+fn placeNode(node: LayoutNode, x: f64, y: f64, width: f64, height: f64): void {
   node.x = x;
   node.y = y;
   node.width = width;
@@ -332,7 +332,7 @@ fn placeNode(node: LayoutNode, x: number, y: number, width: number, height: numb
   for (const child of absolute) placeAbsolute(child, cx, cy, cw, ch);
 }
 
-fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: number, ch: number): void {
+fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: f64, cy: f64, cw: f64, ch: f64): void {
   const style = node.style;
   const row = rowDirection(style);
   const reverse = reversed(style);
@@ -342,16 +342,16 @@ fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: nu
   const lineGap = crossGap(style);
   const count = flow.length;
 
-  const basis: number[] = [];
-  const grow: number[] = [];
-  const shrink: number[] = [];
-  const mainBefore: number[] = [];
-  const mainAfter: number[] = [];
-  const crossBefore: number[] = [];
-  const crossAfter: number[] = [];
-  const mainLow: number[] = [];
-  const mainHigh: number[] = [];
-  const crossFixed: number[] = [];
+  const basis: f64[] = [];
+  const grow: f64[] = [];
+  const shrink: f64[] = [];
+  const mainBefore: f64[] = [];
+  const mainAfter: f64[] = [];
+  const crossBefore: f64[] = [];
+  const crossAfter: f64[] = [];
+  const mainLow: f64[] = [];
+  const mainHigh: f64[] = [];
+  const crossFixed: f64[] = [];
 
   for (let i = 0; i < count; i++) {
     const child = flow[i];
@@ -383,8 +383,8 @@ fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: nu
 
   // Greedy line packing: an item that does not fit the main axis as packed so
   // far starts a new line.
-  const lines: number[][] = [];
-  let packing: number[] = [];
+  const lines: f64[][] = [];
+  let packing: f64[] = [];
   let filled = 0;
   for (let i = 0; i < count; i++) {
     const outer = basis[i] + mainBefore[i] + mainAfter[i];
@@ -399,7 +399,7 @@ fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: nu
   }
   if (packing.length > 0) lines.push(packing);
 
-  const finalMain: number[] = [];
+  const finalMain: f64[] = [];
   for (let i = 0; i < count; i++) finalMain.push(basis[i]);
 
   let crossCursor = 0;
@@ -412,7 +412,7 @@ fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: nu
     const free = mainSize - usedMain;
 
     if (free !== 0) {
-      const factors: number[] = [];
+      const factors: f64[] = [];
       for (let i = 0; i < count; i++) factors.push(0);
       let factorTotal = 0;
       for (const i of line) {
@@ -466,7 +466,7 @@ fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: nu
     const align = style.alignItems === undefined ? "stretch" : style.alignItems;
     const unbound = style.unboundWidth === true;
     const crossAllowed = unbound ? UNBOUND : crossSize;
-    const crossSizes: number[] = [];
+    const crossSizes: f64[] = [];
     for (let i = 0; i < count; i++) crossSizes.push(0);
     let lineCross = 0;
     for (const i of line) {
@@ -532,7 +532,7 @@ fn flexFlow(node: LayoutNode, flow: LayoutNode[], cx: number, cy: number, cw: nu
   }
 }
 
-fn placeAbsolute(child: LayoutNode, cx: number, cy: number, cw: number, ch: number): void {
+fn placeAbsolute(child: LayoutNode, cx: f64, cy: f64, cw: f64, ch: f64): void {
   const style = child.style;
   const left = dimOf(style.left, cw);
   const right = dimOf(style.right, cw);
@@ -561,7 +561,7 @@ fn placeAbsolute(child: LayoutNode, cx: number, cy: number, cw: number, ch: numb
 // Lay a tree out into a viewport of width by height cells. The root keeps its
 // own width/height when its style names them, so a fixed-size screen inside a
 // larger viewport stays the size it asked for.
-export fn layout(root: LayoutNode, width: number, height: number): void {
+export fn layout(root: LayoutNode, width: f64, height: f64): void {
   const w = dimOf(root.style.width, width);
   const h = dimOf(root.style.height, height);
   placeNode(root, 0, 0, auto(w) ? Math.max(0, width) : w, auto(h) ? Math.max(0, height) : h);

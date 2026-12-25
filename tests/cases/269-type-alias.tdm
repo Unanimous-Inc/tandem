@@ -3,15 +3,15 @@
 // as parameters, as return types and as variable types.
 //! stdout: ^n=3 abc 12 x Point$
 
-class Point { x: number = 1; }
+class Point { x: f64 = 1; }
 
-type Id = string | number;
-type Handler = (n: number) => string;
+type Id = string | f64;
+type Handler = (n: f64) => string;
 type Pair<T> = [T, T];
 type Spot = Point;
 
-fn make(a: number, b: number): Pair<number> {
-  const out: Pair<number> = [a, b];
+fn make(a: f64, b: f64): Pair<f64> {
+  const out: Pair<f64> = [a, b];
   return out;
 }
 
@@ -19,7 +19,7 @@ fn describe(x: Id): Id { return x; }
 
 const id: Id = "abc";
 const h: Handler = n => "n=" + String(n);
-const p: Pair<number> = make(1, 2);
+const p: Pair<f64> = make(1, 2);
 const q: Spot = new Point();
 
 const parts: string[] = [

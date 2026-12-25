@@ -10,15 +10,15 @@
 // refused a missing slot on its own; a string already answered undefined past
 // its end and stays that way.
 
-const short: number[] = [1];
-const [fromParam] = ((src: number[]): number[] => {
+const short: f64[] = [1];
+const [fromParam] = ((src: f64[]): f64[] => {
   const [x, y] = src;
   assert(y === undefined, "a parameter's slot past the end did not bind undefined: " + String(y));
   return [x];
 })(short);
 assert(fromParam === 1, "the parameter's first slot did not bind: " + String(fromParam));
 
-const [[inner], second] = [[9]] as number[][];
+const [[inner], second] = [[9]] as i64[][];
 assert(inner === 9, "a nested slot did not bind: " + String(inner));
 assert(second === undefined, "a nested pattern past the end did not bind undefined");
 

@@ -69,7 +69,7 @@ runtime $version
 exports 4
 fn greet (string) => string
 fn salute (string, string) => string
-const LIMIT number
+const LIMIT f64
 fn refuse (string) => string"
 expect "tandem exports prints the manifest" "$surface" "$want_surface"
 
@@ -101,23 +101,23 @@ const greet = dyn.sym(greet_lib, "greet", "(string) => string");
 println(greet("world"));
 const salute = dyn.sym(greet_lib, "salute", "(string, string) => string");
 println(salute("hi", "there"));
-const limit = dyn.value(greet_lib, "LIMIT", "number");
+const limit = dyn.value(greet_lib, "LIMIT", "f64");
 println("limit", limit);
 
 const mathx = dyn.open("mathx");
 println("mathx", mathx.name);
-const add = dyn.sym(mathx, "add", "(number, number) => number");
+const add = dyn.sym(mathx, "add", "(f64, f64) => f64");
 println("add", add(2, 40));
-const scale = dyn.sym(mathx, "scale", "(number[], number) => number[]");
+const scale = dyn.sym(mathx, "scale", "(f64[], f64) => f64[]");
 const scaled = scale([1, 2, 3], 2);
 println("scaled", String(scaled));
-const describe = dyn.sym(mathx, "describe", "(number[]) => Record<string, number>");
+const describe = dyn.sym(mathx, "describe", "(f64[]) => Record<string, f64>");
 const stats = describe(scaled);
 println("stats", stats.count, stats.total, stats.mean);
 
-let seen: number[] = [];
-const each = dyn.sym(mathx, "each", "(number[], (value: number) => void) => number");
-const count = each(scaled, (v: number) => { seen.push(v + 1); });
+let seen: f64[] = [];
+const each = dyn.sym(mathx, "each", "(f64[], (value: f64) => void) => f64");
+const count = each(scaled, (v: f64) => { seen.push(v + 1); });
 println("each", count, String(seen));
 TDM
 
@@ -173,7 +173,7 @@ println("lies about its version", code_of(() => { dyn.open("plugins/liar.so"); }
 
 const lib = dyn.open("plugins/greet.so");
 println("no such symbol", code_of(() => { dyn.sym(lib, "absent", "(string) => string"); }));
-println("wrong signature", code_of(() => { dyn.sym(lib, "greet", "(number) => number"); }));
+println("wrong signature", code_of(() => { dyn.sym(lib, "greet", "(f64) => f64"); }));
 const greet = dyn.sym(lib, "greet", "(string) => string");
 println("wrong arity", code_of(() => { greet(); }));
 
@@ -202,14 +202,14 @@ expect "every failure is a catchable DynError with a code" "$out" "$want"
 
 cat >"$work/collect.tdm" <<'TDM'
 const mathx = dyn.open("mathx");
-const scale = dyn.sym(mathx, "scale", "(number[], number) => number[]");
-const describe = dyn.sym(mathx, "describe", "(number[]) => Record<string, number>");
+const scale = dyn.sym(mathx, "scale", "(f64[], f64) => f64[]");
+const describe = dyn.sym(mathx, "describe", "(f64[]) => Record<string, f64>");
 let from_lib = scale([1, 2, 3], 3);
 let stats = describe(from_lib);
 
 // A few megabytes of garbage after the library returned its array: a value
 // that lived in the library's own heap would not be found by this collector.
-let churn: number[][] = [];
+let churn: f64[][] = [];
 for (let i = 0; i < 2000; i++) {
   churn.push(Array.from({ length: 64 }, (_, j) => i * j));
   if (i % 500 === 0) {
@@ -259,7 +259,7 @@ else
 fi
 
 cat >"$work/async.tdm" <<'TDM'
-export async fn later(a: number) {
+export async fn later(a: f64) {
   return a;
 }
 TDM

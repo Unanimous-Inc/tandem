@@ -4,7 +4,7 @@
 import * as kinds from "./lib/kind-names.tdm";
 
 const n: kinds.Id = 3;
-const h: kinds.Handler = (v: number) => { println(v); };
+const h: kinds.Handler = (v: f64) => { println(v); };
 h(n);
 println(kinds.KIND);
 println("ok");

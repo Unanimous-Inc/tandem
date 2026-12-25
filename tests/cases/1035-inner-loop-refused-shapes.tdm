@@ -13,7 +13,7 @@
 //   * a float index is not the counter, so the slot is not the one proved.
 
 // 1. the counter is written in the body
-const b: number[] = [10, 20, 30, 40];
+const b: f64[] = [10, 20, 30, 40];
 let w = 0;
 for (let i = 0; i < b.length; i++) {
   w += b[i];
@@ -22,7 +22,7 @@ for (let i = 0; i < b.length; i++) {
 assert(w === 70, "10 + 20, then the body skips 30, then 40");
 
 // 2. the array is rebound while the loop walks it
-let xs: number[] = [1, 2, 3, 4];
+let xs: f64[] = [1, 2, 3, 4];
 let t = 0;
 for (let i = 0; i < xs.length; i++) {
   t += xs[i];
@@ -31,7 +31,7 @@ for (let i = 0; i < xs.length; i++) {
 assert(t === 3, "1 + 2, then the shorter array ends the loop before slot 2");
 
 // 3. the inner body writes the array the outer bound came from
-const d: number[] = [5, 6, 7, 8];
+const d: f64[] = [5, 6, 7, 8];
 let m = 0;
 for (let i = 0; i < d.length; i++) {
   for (let j = i + 1; j < d.length; j++) {
@@ -43,7 +43,7 @@ assert(m === 21, "6 + 7 + 8, then 7 + 8 + 0, then 8 + 0 + 0, then nothing");
 assert(d[3] === 0, "the body's writes are what the next pair of loops reads");
 
 // 4. the slot is indexed from a float, not from the counter
-const c: number[] = [1, 2, 3, 4, 5, 6];
+const c: f64[] = [1, 2, 3, 4, 5, 6];
 let f = 0;
 for (let i = 0; i < c.length; i++) f += c[(i / 2) | 0];
 assert(f === 12, "1+1+2+2+3+3, the halves truncated");
@@ -64,7 +64,7 @@ for (let i = 0; i < b.length; i++) {
 assert(down === 100, "0, then 10, then 20+10, then 30+20+10");
 
 // 7. the outer bound is written in the body, so the inner inherits nothing
-const e: number[] = [1, 2, 3];
+const e: f64[] = [1, 2, 3];
 let n = 0;
 let lim = e.length;
 for (let i = 0; i < lim; i++) {

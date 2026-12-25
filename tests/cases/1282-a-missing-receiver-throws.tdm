@@ -15,7 +15,7 @@ const ascii: string = "abc";
 assert(ascii.charCodeAt(0) === 97, "a character that is there");
 assert(ascii.charCodeAt(2) === 99, "the last character");
 
-fn read(s: string): number {
+fn read(s: string): f64 {
   return s.charCodeAt(0);
 }
 assert(read("z") === 122, "a receiver through a function");

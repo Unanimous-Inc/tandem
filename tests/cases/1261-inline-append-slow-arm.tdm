@@ -9,7 +9,7 @@
 // The assertion that matters is the alias. If the inlined append ever wrote into
 // a buffer that a second name also holds, `kept` below would change under it. A
 // wrong "in place" is heap corruption and a wrong answer, never a slow program.
-fn observe(t: string): number {
+fn observe(t: string): f64 {
   return t.length;
 }
 

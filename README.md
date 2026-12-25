@@ -14,14 +14,14 @@ tree, and fails naming the file, the line and what the compiler answers.
 ```tandem
 class Order {
   items: string[] = [];
-  total: number = 0;
+  total: f64 = 0;
 
-  add(self: Order, name: string, price: number): void {
+  add(self: Order, name: string, price: f64): void {
     self.items.push(name);
     self.total += price;
   }
 
-  get count(self: Order): number { return self.items.length; }
+  get count(self: Order): f64 { return self.items.length; }
 }
 
 const order = new Order();
@@ -169,7 +169,7 @@ gdb ./hello
 
 The limit is your own source: the whole program is one `tandem_entry` function
 with no debug metadata, so a backtrace shows it as `tandem_entry ()` with no
-line, and stepping into it reports no line number information. The tandem file
+line, and stepping into it reports no line f64 information. The tandem file
 and line come from the runtime's error messages — `prog.tdm:12:5: Type error:
 …` — not from gdb. A plain build carries no debug sections at all.
 
@@ -237,10 +237,13 @@ An annotation is one of these names, an array or tuple or union of them, the
 name of a class, an interface or an enum, or a `type` alias of any of them:
 
 ```
-any   bool     boolean  cstring  fn       null    number   ptr      string
-undefined  unknown  void
+any        bool      boolean    char    cstring   f64     fn
+i8         i16       i32        i64     null      ptr     string
+u8         u16       u32        u64     undefined unknown void
 ```
 
+The integers come in widths — `i8`, `i16`, `i32`, `i64` and `u8`, `u16`, `u32`,
+`u64` — and there is one float width, `f64`. `char` holds one Unicode scalar.
 `bool` is `boolean` under a second spelling, and both are accepted. `cstring`
 and `ptr` are the two types that cross into C — a NUL-terminated buffer and an
 opaque address — and they only meet the rest of the language through the
@@ -248,47 +251,84 @@ conversions in [`docs/ffi.md`](docs/ffi.md). `null` and
 `undefined` are annotations as well as values: a variable annotated with either
 holds that one nullish value. `fn` is any function.
 
+An integer annotation is checked against the value that crosses it:
+
+```tandem
+let n: i64 = 9007199254740992;   // an integer is exact to 2^53 in this tree
+let d: f64 = 7 / 2;              // division answers f64: 3.5
+```
+
 An annotation is enforced. The block below is fenced `tandem-refused`, which
 `make test-docs` compiles and requires to be refused — a `tandem` block must
 compile, and this fence says the opposite on purpose:
 
 ```tandem-refused
-let n: number = "twelve";   // Type error: 'n' expects number but got string
+let n: u8 = 256;   // Type error: 'n' expects u8 but got i64: 256 is out of range
+```
+
+```tandem-refused
+let x: i64 = 7 / 2;   // `/` answers f64, which does not narrow into an i64
+```
+
+Arithmetic on two widths answers their common width: the wider of two with the
+same signedness, the signed width that holds both otherwise, and `f64` when
+either side is already `f64` (or there is no wider integer, as for `u64` with a
+signed integer). Division always answers `f64`, so `7 / 2` is `3.5` and an
+integer assignment of it is refused. `Math` answers `f64`. An operator on a
+value the checker cannot name keeps the `f64` it always answered. An integer
+literal is `i64` unless it is written with a fraction or an exponent, and one
+past 2^53 is refused at compile time because a double cannot hold it exactly.
+
+Overflow is checked where a value crosses a typed boundary — a binding, an
+argument, a return, a field, an element — with a sentence naming the type and
+the value; the arithmetic instructions themselves do not change. `char` is one
+Unicode scalar, written as a one-code-point string literal; text with two code
+points is refused rather than truncated.
+
+```tandem
+let small: i8 = 127;
+let wide: i64 = small + 1;
+let half: f64 = 7 / 2;
+let letter: char = "é";
+```
+
+```tandem-refused
+let pair: char = "ab";   // char holds one Unicode scalar, not two
 ```
 
 ### Values and declarations
 
 ```tandem
-let count: number = 0;        // annotations are optional
+let count: f64 = 0;        // annotations are optional
 const label: string = "items";
-let id: number | string = 7;  // unions
-let xs: number[] = [1, 2, 3]; // arrays
-let pair: [string, number] = ["a", 1]; // tuples: a fixed shape per position
-let f: (a: number) => number = n => n + 1;
+let id: f64 | string = 7;  // unions
+let xs: f64[] = [1, 2, 3]; // arrays
+let pair: [string, f64] = ["a", 1]; // tuples: a fixed shape per position
+let f: (a: f64) => f64 = n => n + 1;
 let g: fn = n => n;           // any function
 let nothing: any = null;      // opt out of checking
 const { x, y: renamed, missing = 0 } = { x: 1, y: 2 }; // object destructuring
 const [first, , third, ...rest] = xs;         // array destructuring
 ```
 
-Types: `number`, `string`, `boolean` (or `bool`), `void`, `null`, `undefined`,
+Types: `f64`, `string`, `boolean` (or `bool`), `void`, `null`, `undefined`,
 `any`, `unknown`, `T[]`, tuples `[T, U]`, unions with `|`, function types
-(`fn`, or `(a: number) => string`), `Record<K, V>` (an index signature: any key
+(`fn`, or `(a: f64) => string`), `Record<K, V>` (an index signature: any key
 reads and writes `V`, and a missing key is `undefined`), the name of a class,
 an interface or an enum, and `type` aliases of any of them:
 
 ```tandem
-type Id = string | number;
+type Id = string | f64;
 enum Color { Red, Green = 5, Blue }   // 0, 5, 6; String(c) is "Blue"
 const c: Color = Color.Blue;          // a bare number is not a Color
 const cfg = JSON.parse(text) as Config;  // an assertion the checker trusts
 const budget = 1_000_000;             // `_` between digits, never in the value
 ```
 
-`enum` members number from zero and an explicit value moves the counter; the
+`enum` members f64 from zero and an explicit value moves the counter; the
 declaration also builds the reverse table, so `Color[5]` is `"Green"`. `as`
 asserts a type the checker cannot prove: trusted for a class or interface (a
-wrong one fails at its first use) and enforced for `number`, `string` and
+wrong one fails at its first use) and enforced for `f64`, `string` and
 `boolean`, whose representation has to change.
 
 An array pattern reads any iterable, the way `for..of` does: an array, a string
@@ -301,7 +341,7 @@ with nothing behind it binds `undefined`: `const [a, b] = [1]` gives `1` and
 `undefined`, `const [a, b = 10] = [1]` gives `1` and `10`, `const [a, , c] =
 [1, 2]` gives `1` and `undefined`, and `const [h, ...t] = [1]` leaves `t` empty.
 The same holds in a parameter's pattern and over any of the sources above. A
-value with no way to walk it — a number, an object with a `length` but no
+value with no way to walk it — a f64, an object with a `length` but no
 iterator, `null` — stops with `is not iterable`. This is the destructuring read
 only: indexing a value is still bounds-checked, so `xs[5]` on a three-element
 array stops with a range error. A pattern's slot is typed by the element type,
@@ -403,10 +443,10 @@ regexp in `replace`, `replaceAll`, `split`, `match` and `matchAll`.
 ### Functions
 
 ```tandem
-fn add(a: number, b: number): number { return a + b; }
-fn double(n: number): number { return n * 2; }        // single line
-const mul = (a: number, b: number): number => a * b;  // arrow, expression body
-const describe = (n: number): string => {             // arrow, block body
+fn add(a: f64, b: f64): f64 { return a + b; }
+fn double(n: f64): f64 { return n * 2; }        // single line
+const mul = (a: f64, b: f64): f64 => a * b;  // arrow, expression body
+const describe = (n: f64): string => {             // arrow, block body
   if (n < 0) { return "negative"; }
   return "not negative";
 };
@@ -418,7 +458,7 @@ fn greet(name: string, greeting: string = "Hello"): string {   // default
 fn tag(label: string, suffix?: string): string {                // optional
   return suffix === undefined ? label : label + suffix;
 }
-fn total(...values: number[]): number {                        // rest
+fn total(...values: f64[]): f64 {                        // rest
   let sum = 0;
   for (const v of values) { sum += v; }
   return sum;
@@ -426,9 +466,9 @@ fn total(...values: number[]): number {                        // rest
 total(...[1, 2, 3]);                                              // spread
 greet(greeting: "Hi", name: "Ada");                               // named arguments
 
-class Point { x: number = 0; y: number = 0; }
-fn dist({ x, y }: Point): number { return Math.abs(x) + Math.abs(y); }
-fn head([first, ...rest]: number[]): number { return first; }
+class Point { x: f64 = 0; y: f64 = 0; }
+fn dist({ x, y }: Point): f64 { return Math.abs(x) + Math.abs(y); }
+fn head([first, ...rest]: f64[]): f64 { return first; }
 rows.map(({ id }) => id);                          // and so can a callback
 ```
 
@@ -481,8 +521,8 @@ Something is walkable when it is an array, a string, a coroutine, a `Map`, a
 
 ```tandem
 class Countdown {
-  from: number;
-  constructor(self: Countdown, n: number) { self.from = n; }
+  from: f64;
+  constructor(self: Countdown, n: f64) { self.from = n; }
   iterate(self: Countdown): any { return [self.from, self.from - 1]; }
 }
 
@@ -509,7 +549,7 @@ function that lets one escape rejects its promise, and awaiting that promise
 re-raises it.
 
 ```tandem
-fn parse(text: string): number {
+fn parse(text: string): f64 {
   if (text.length === 0) { throw "empty input"; }
   return Number(text);
 }
@@ -640,7 +680,7 @@ same way `String(v)` and `"x" + v` do, including an object's own `toString`;
 `fn*` declares a generator. It suspends at `yield`, and the caller resumes it:
 
 ```tandem
-fn* counter(limit: number) {
+fn* counter(limit: f64) {
   let i = 0;
   while (i < limit) { yield i; i++; }
 }
@@ -660,13 +700,13 @@ fn* twice(): any { yield* counter(2); }  // delegates to another coroutine
 is allowed, in the entry file and in imported modules.
 
 ```tandem
-async fn fetchValue(id: number): string {
+async fn fetchValue(id: f64): string {
   await delay(10);
   return "value-" + id;
 }
 
 const both = await Promise.all([fetchValue(1), fetchValue(2)]);
-const tick = async (ms: number) => { await delay(ms); return "done"; };
+const tick = async (ms: f64) => { await delay(ms); return "done"; };
 ```
 
 Three more combinators take an array of promises and join concurrent work:
@@ -692,7 +732,7 @@ const data = await get("/users").finally(() => spinner.hide());
 string works there too, each step awaited):
 
 ```tandem
-async fn* ticker(n: number) {
+async fn* ticker(n: f64) {
   for (let i = 0; i < n; i++) { await delay(1); yield i; }
 }
 for await (const v of ticker(3)) { println(v); }
@@ -701,31 +741,31 @@ for await (const v of ticker(3)) { println(v); }
 ### Classes
 
 ```tandem
-interface Sized { area(): number; }   // the Interfaces section below
+interface Sized { area(): f64; }   // the Interfaces section below
 
 abstract class Shape {
   name: string = "shape";
   constructor(self: Shape, name: string) { self.name = name; }
 
-  abstract area(self: Shape): number;             // no body
+  abstract area(self: Shape): f64;             // no body
   describe(self: Shape): string { return self.name + ": " + self.area(); }
 
   get label(self: Shape): string { return "[" + self.name + "]"; }  // getter
   set label(self: Shape, v: string) { self.name = v; }              // setter
 
-  static count: number = 0;                       // static field
+  static count: f64 = 0;                       // static field
   static make(): Shape { return new Rect(1, 1); }  // static method
 }
 
 class Rect extends Shape implements Sized {
-  w: number;
-  h: number;
-  constructor(self: Rect, w: number, h: number) {
+  w: f64;
+  h: f64;
+  constructor(self: Rect, w: f64, h: f64) {
     super("rect");          // must be the first statement
     self.w = w;
     self.h = h;
   }
-  area(self: Rect): number { return self.w * self.h; }
+  area(self: Rect): f64 { return self.w * self.h; }
   describe(self: Rect): string { return super.describe() + "!"; }
 }
 
@@ -775,14 +815,14 @@ r is Shape;         // true
 
 ```tandem
 interface Sized {
-  size(): number;
+  size(): f64;
   name: string;
   label?: string;   // optional: an implementing class may omit it
 }
 
 class Team implements Sized {
   name: string = "team";
-  size(): number { return 1; }
+  size(): f64 { return 1; }
 }
 
 const s: Sized = new Team();   // any class that implements it
@@ -812,7 +852,7 @@ dynamic value.
 ```tandem
 fn id<T>(x: T): T { return x; }
 fn first<T>(xs: T[]): T { return xs[0]; }
-fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
+fn biggest<T extends f64>(a: T, b: T): T { return a > b ? a : b; }
 
 class Box<T> {
   value: T;
@@ -823,17 +863,17 @@ class Box<T> {
 
 interface Pair<A, B> { first: A; second: B; }
 
-const b: Box<number> = new Box<number>(1);  // explicit type argument
+const b: Box<f64> = new Box<f64>(1);  // explicit type argument
 const c = new Box("hi");                    // inferred from the constructor
-const n: number = b.get();                  // members are instantiated
+const n: f64 = b.get();                  // members are instantiated
 ```
 
 Type arguments are inferred from the arguments at call sites (and joined when
-a parameter appears more than once), or given explicitly (`id<number>(3)`,
-`new Box<number>(1)`); they are checked against `extends` constraints, and
+a parameter appears more than once), or given explicitly (`id<f64>(3)`,
+`new Box<f64>(1)`); they are checked against `extends` constraints, and
 members of a generic class are typed through the receiver's arguments.
 Generic arrow functions work too: `<T>(x: T): T => x`. Base clauses carry
-type arguments as well: `class Sub extends Base<number>` and
+type arguments as well: `class Sub extends Base<f64>` and
 `implements Has<string>` are instantiated along the hierarchy.
 
 ### Object literals
@@ -846,7 +886,7 @@ const withDefaults = { ...point, z: 3 };      // spread; later keys win
 point["x"];                  // string indexing
 ```
 
-An object literal has an exact structural type (`{x: number, y: number}`), so
+An object literal has an exact structural type (`{x: f64, y: f64}`), so
 property reads are typed and assigning a wrong type to a property is a
 compile error. Adding a property to a typed object is rejected; use `any` for
 a dynamic bag. An object literal also satisfies an interface structurally
@@ -917,7 +957,7 @@ function signatures; the remaining work is sketched in
 
 ### Networking
 
-TCP sockets and HTTP are built in. A socket is an ordinary number (a file
+TCP sockets and HTTP are built in. A socket is an ordinary f64 (a file
 descriptor): `net.listen(port, host?)` binds and listens, `net.connect(host,
 port)` opens a connection, `net.accept(fd)` takes one, and `net.send(fd, data)`
 / `net.recv(fd, maxBytes?)` move bytes. `net.close(fd)` releases it,
@@ -1157,11 +1197,11 @@ and imports name what they want:
 
 ```tandem
 // lib/geometry.tdm
-export const PI: number = 3.14159;
-export fn area(r: number): number { return PI * r * r; }
-export class Vec { x: number = 0; }
+export const PI: f64 = 3.14159;
+export fn area(r: f64): f64 { return PI * r * r; }
+export class Vec { x: f64 = 0; }
 export let made = 0;
-export type Id = number;
+export type Id = f64;
 export default fn version(): string { return "1.0"; }
 ```
 
@@ -1436,7 +1476,7 @@ written with, because there is no date value to hand back.
 #### `cbor`
 
 `cbor.encode(value)` writes the value model as one CBOR item (RFC 8949): a
-whole number in range is an integer, any other number a float64, strings are
+whole f64 in range is an integer, any other f64 a float64, strings are
 text strings, arrays are major 4 and objects are major 5 with text keys.
 `cbor.decode(bytes)` reads integers, both string kinds, maps, arrays, the
 simple values and half, single and double floats, and refuses a truncated item
@@ -1445,7 +1485,7 @@ or trailing bytes.
 #### `msgpack`
 
 `msgpack.encode(value)` writes the value model in MessagePack: the smallest
-integer form that holds a whole number, a float64 for the rest, strings as
+integer form that holds a whole f64, a float64 for the rest, strings as
 str, arrays and objects as array and map. `msgpack.decode(bytes)` reads every
 form the format defines for those kinds and refuses a truncated item or
 trailing bytes.
@@ -1458,7 +1498,7 @@ value` mappings nested by indentation, `- ` sequences (of scalars, of inline
 double-quoted scalars, `|` and `>` block scalars, the one-line `[...]` and
 `{...}` forms, and the plain words null, true and false and numbers. A date is
 returned as text. Tabs in indentation, anchors and aliases are refused with a
-line number rather than guessed at.
+line f64 rather than guessed at.
 
 #### `proto`
 
@@ -1467,7 +1507,7 @@ field names in field order: a type string (`int32`, `int64`, `uint32`,
 `uint64`, `sint32`, `sint64`, `bool`, `string`, `bytes`, `float`, `double`,
 `fixed32`, `fixed64`) is a scalar field, `repeated ` before it makes it
 repeatable, and a nested object is a nested message. A field the value does
-not carry is not written; a field number the schema does not name is skipped
+not carry is not written; a field f64 the schema does not name is skipped
 on reading.
 
 #### `md`
@@ -1482,7 +1522,7 @@ text they are.
 
 Every other read in the runtime is whole-buffer: `fs.readFile` allocates the
 whole file and an HTTP body arrives as one string. `stream` is the chunked
-alternative over a file descriptor. A handle is an opaque number, and the
+alternative over a file descriptor. A handle is an opaque f64, and the
 descriptor stays the caller's to close.
 
 ```tandem
@@ -1509,14 +1549,14 @@ fs.close(out);
   be shorter than the buffer. `null` is the only end-of-file signal; a failure
   is thrown, never reported as a short or empty chunk.
 - `write` buffers a string and returns how many bytes it accepted; it flushes
-  once the buffer is full. `flush` returns the number of bytes it wrote, and
+  once the buffer is full. `flush` returns the f64 of bytes it wrote, and
   `close` flushes before it releases the handle.
 - There is no piping, no backpressure protocol and no Node `Stream` class:
   a reader is a buffer size, a descriptor and a position.
 
 #### `Date`
 
-A `Date` is one number -- milliseconds since the epoch -- with the constructor
+A `Date` is one f64 -- milliseconds since the epoch -- with the constructor
 and getters to read it as a calendar. It is a built-in class, so it can be
 tested with `is` and subclassed like any other class.
 
@@ -1530,9 +1570,9 @@ println(local.getFullYear() + "-" + local.getMonth());  // 2026-11
 println(local.getUTCHours());             // the same instant in UTC
 ```
 
-- No argument is now; one number is milliseconds; one string is the same ISO
+- No argument is now; one f64 is milliseconds; one string is the same ISO
   8601 subset `Date.parse` reads (a text that names no date is the invalid
-  date, whose getters all answer `NaN`). One number is never a year.
+  date, whose getters all answer `NaN`). One f64 is never a year.
 - Two to six arguments are a calendar reading in **local** time: year, month
   (zero-based), day, hour, minute and second, with the rest defaulting to the
   start of the period. Years 0-99 mean 1900-1999, the platform's own rule.
@@ -1546,7 +1586,7 @@ println(local.getUTCHours());             // the same instant in UTC
   components: year, month, day, hour, minute, second"`. Pass an instant when you
   need millisecond precision.
 - The getters are `getTime`, `getTimezoneOffset` (minutes *behind* UTC, so a
-  zone east of Greenwich answers a negative number), `getFullYear`, `getMonth`,
+  zone east of Greenwich answers a negative f64), `getFullYear`, `getMonth`,
   `getDate`, `getDay`, `getHours`, `getMinutes`, `getSeconds`,
   `getMilliseconds`, the same eight with a `getUTC` prefix, and `toISOString`.
 - `String(d)`, `println(d)` and `d.toString()` give the ISO 8601 text, which is
@@ -1571,7 +1611,7 @@ matches, and `reduceRight` folds backwards with the same callback shape
 A call reaches the same methods when the checker cannot name the receiver's
 type. A value held as `any` binds the member by name at run time, so
 `const xs: any = [3, 1, 2]; xs.toSorted()` answers what the typed call answers,
-`valueOf` answers the number or the boolean itself, and `Array.from` and
+`valueOf` answers the f64 or the boolean itself, and `Array.from` and
 `Array.of` are reachable through a value typed as `Array`. A name the receiver
 does not carry is an error naming the call's line and column
 (`Type error: array has no method 'padStart'`), never a fault and never an
@@ -1657,7 +1697,7 @@ another module lives in a global cell, so every module sees the same variable.
 
 **What the compiler optimises**
 
-- *Unboxed numbers.* A value whose static type is `number` stays a raw `double`
+- *Unboxed numbers.* A value whose static type is `f64` stays a raw `double`
   in registers and is only boxed when it meets something dynamic. The analysis
   starts each variable from its declaration initialiser and re-analyses every
   function body on each pass, so a variable written by an expression that reads
@@ -1723,7 +1763,7 @@ interface-typed values, and method calls that a subclass overrides.
   are checked against it. A value that reaches an array as `any` can still
   change what it holds, so annotated arrays keep their run-time checks.
 - Setting a property on a value that is not an instance or an object literal
-  (`obj.x = 1` on a number) is an error.
+  (`obj.x = 1` on a f64) is an error.
 - Memory: automatic values are reclaimed by the conservative garbage
   collector; manual buffers (`memory.alloc` / `memory.free`) are released
   explicitly, with run-time double-free and use-after-free detection and
@@ -1765,8 +1805,8 @@ compared with `clang -O2` C at 1.00x.
 | Milestone | Target date | Work and measure |
 | --- | --- | --- |
 | M0 — Baseline and gates | 31 January 2027 | A fuzz corpus for the front end and binary readers, and a benchmark gate in CI that fails on a regression. Landed when CI fails on an injected regression. |
-| M1 — Numeric calling convention | 28 February 2027 | Specialised numeric entry points beside the boxed calling convention when every parameter and the return are statically `number`. Measure: `nbody` (1.39x) and a call-heavy probe, no row regressing. |
-| M2 — Unboxed locals and elements | 31 March 2027 | An unboxed `number[]` layout, unboxing for captured numeric locals and module-level numeric cells, and callback specialisation in the array builtins. Measure: `collection` (2.86x) to 1.50x or under. |
+| M1 — Numeric calling convention | 28 February 2027 | Specialised numeric entry points beside the boxed calling convention when every parameter and the return are statically `f64`. Measure: `nbody` (1.39x) and a call-heavy probe, no row regressing. |
+| M2 — Unboxed locals and elements | 31 March 2027 | An unboxed `f64[]` layout, unboxing for captured numeric locals and module-level numeric cells, and callback specialisation in the array builtins. Measure: `collection` (2.86x) to 1.50x or under. |
 | M3 — Strings | 31 May 2027 | A growable text buffer and a byte-index read path that does not pay the code-point guard. Measure: `string-parts` (12.94x) to 2.00x or under. |
 | M4 — Aggregate layout | 30 June 2027 | Escape analysis and unboxed layout for classes whose fields are all numbers. Measure: `nbody` (1.39x) to 1.10x or under; `map-set` re-priced. |
 | M5 — Collector stack maps | 31 August 2027 | Opt-in precise stack maps beside the conservative scan, stress-tested with `TANDEM_GC_STRESS=1`. Measure: live bytes and pause time; no row regressing. |

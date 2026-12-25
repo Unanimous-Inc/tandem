@@ -15,9 +15,9 @@
 // literal path: this is the runtime's tandem_str_append, the one that chose
 // between an eight-byte store and an exact copy.
 class Cell {
-  a: number[];
+  a: f64[];
   s: string;
-  constructor(self: Cell, i: number) {
+  constructor(self: Cell, i: f64) {
     self.a = [i, i + 1, i + 2];
     self.s = "v" + i;
   }

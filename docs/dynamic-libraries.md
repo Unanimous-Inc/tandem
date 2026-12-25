@@ -39,7 +39,7 @@ runtime 4.12.1
 exports 4
 fn greet (string) => string
 fn salute (string, string) => string
-const LIMIT number
+const LIMIT f64
 fn refuse (string) => string
 ```
 
@@ -66,7 +66,7 @@ re-exported namespace cannot be exported — export the functions themselves.
 `dyn.sym(lib, name, expected)` checks the signature the library declares
 against the one the caller states, character for character apart from
 whitespace and the names a caller gives its parameters, and answers `ESIG`
-naming both when they differ: `(number) => void` and `(value: number) => void`
+naming both when they differ: `(f64) => void` and `(value: f64) => void`
 are one signature, a record type's keys are not. The text is the same text the
 compiler prints in the manifest, so a signature can be copied out of
 `tandem exports` and an annotation written in source is spelled the same way.
@@ -86,7 +86,7 @@ state, and that decides what crosses:
 
 | value | how it crosses | who frees it |
 | --- | --- | --- |
-| number, boolean, null, undefined | by value, in a register | — |
+| f64, boolean, null, undefined | by value, in a register | — |
 | string | a pointer to the same heap object; nothing is copied | the host's collector, whenever it stops being reachable |
 | array, object literal, class instance | a pointer to the same heap object | the host's collector |
 | closure (either direction) | a pointer to a function value; the library may call the host's closure, and the host the library's | the host's collector |

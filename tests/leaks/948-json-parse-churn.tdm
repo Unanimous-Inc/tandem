@@ -35,7 +35,7 @@ const LIMIT = 64 * 1024;
 const doc = messageFrame();
 assert(doc.length === 4108, "the frame is the payload the crash was reported with, " + String(doc.length) + " bytes");
 
-fn work(k: number): number {
+fn work(k: f64): f64 {
   const parsed: any = JSON.parse(doc);
   return parsed.embeds[0].fields[k % 8].name.length + String(parsed.id).length;
 }

@@ -45,7 +45,7 @@ assert(outer === 0);
 
 // A throw from a called function reaches the caller's catch, and the caller
 // keeps running afterwards.
-fn deep(n: number): number {
+fn deep(n: f64): f64 {
   if (n > 1) {
     throw new Error("too big: " + String(n));
   }

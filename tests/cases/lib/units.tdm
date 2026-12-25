@@ -4,8 +4,8 @@ export interface Named { name: string; }
 
 export class Unit implements Named {
   name: string;
-  factor: number;
-  constructor(self: Unit, name: string, factor: number) {
+  factor: f64;
+  constructor(self: Unit, name: string, factor: f64) {
     self.name = name;
     self.factor = factor;
   }

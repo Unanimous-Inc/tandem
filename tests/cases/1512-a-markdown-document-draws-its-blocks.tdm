@@ -104,7 +104,7 @@ const ESC = "\x1b";
 // all three widths are asserted here, byte for byte.
 // The node is given the box's width, because a text node otherwise measures
 // itself to its widest line and would never be wrapping at the width under test.
-fn boxFrame(width: number, height: number): string {
+fn boxFrame(width: f64, height: f64): string {
   const screen = ui.createRenderer(width, height);
   screen.root.add(new ui.TextRenderable({ content: "abc defghi", width: width }));
   return screen.render();

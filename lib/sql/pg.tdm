@@ -34,25 +34,25 @@ export * from "./sql.tdm";
 
 export interface ConnectOptions {
   host?: string;
-  port?: number;
+  port?: f64;
   user?: string;
   password?: string;
   database?: string;
   applicationName?: string;
   // Milliseconds a read may wait. A read that expires is a SqlError, so a
   // server that stops answering cannot hang the program.
-  timeout?: number;
+  timeout?: f64;
   // Ask for binary format where the type is known; `false` asks for text for
   // every column, which is what a caller reading an exotic type may want.
   binary?: boolean;
   // Statements kept prepared by `exec`/`query`.
-  cache?: number;
+  cache?: f64;
   // Rows per Execute round trip on a streaming statement.
-  chunk?: number;
+  chunk?: f64;
 }
 
 export interface Notification {
-  pid: number;
+  pid: f64;
   channel: string;
   payload: string;
 }
@@ -75,8 +75,8 @@ const CLIENT = sql.CLIENT_ERROR;
 // ---- frames -------------------------------------------------------------
 
 // One message: its kind byte, the length that includes itself, and the body.
-fn frame(kind: string, body: number[]): number[] {
-  const out: number[] = [];
+fn frame(kind: string, body: f64[]): f64[] {
+  const out: f64[] = [];
   out.push(kind.charCodeAt(0));
   wire.putU32(out, body.length + 4);
   for (let i = 0; i < body.length; i++) out.push(body[i]);
@@ -84,8 +84,8 @@ fn frame(kind: string, body: number[]): number[] {
 }
 
 // The startup packet has no kind byte: length, protocol, then key/value pairs.
-fn startupFrame(params: string[], values: string[]): number[] {
-  const body: number[] = [];
+fn startupFrame(params: string[], values: string[]): f64[] {
+  const body: f64[] = [];
   wire.putU32(body, 196608); // 3.0
   for (let i = 0; i < params.length; i++) {
     const k = wire.utf8Encode(params[i]);
@@ -96,18 +96,18 @@ fn startupFrame(params: string[], values: string[]): number[] {
     body.push(0);
   }
   body.push(0);
-  const out: number[] = [];
+  const out: f64[] = [];
   wire.putU32(out, body.length + 4);
   for (let i = 0; i < body.length; i++) out.push(body[i]);
   return out;
 }
 
-fn pushText(out: number[], text: string): void {
+fn pushText(out: f64[], text: string): void {
   const b = wire.utf8Encode(text);
   for (let i = 0; i < b.length; i++) out.push(b[i]);
 }
 
-fn pushCString(out: number[], text: string): void {
+fn pushCString(out: f64[], text: string): void {
   pushText(out, text);
   out.push(0);
 }
@@ -115,17 +115,17 @@ fn pushCString(out: number[], text: string): void {
 // ---- reading ------------------------------------------------------------
 
 class Wire {
-  fd: number;
-  buf: number[] = [];
-  pos: number = 0;
+  fd: f64;
+  buf: f64[] = [];
+  pos: f64 = 0;
 
-  constructor(self: Wire, fd: number) { self.fd = fd; }
+  constructor(self: Wire, fd: f64) { self.fd = fd; }
 
   // At least `n` bytes are available from `pos`.
-  private fill(self: Wire, n: number): void {
+  private fill(self: Wire, n: f64): void {
     while (self.buf.length - self.pos < n) {
       const want = n - (self.buf.length - self.pos);
-      let chunk: number[] = [];
+      let chunk: f64[] = [];
       try {
         chunk = net.recvBytes(self.fd, want < 65536 ? 65536 : want);
       } catch (err) {
@@ -140,13 +140,13 @@ class Wire {
     }
   }
 
-  take(self: Wire, n: number): number[] {
+  take(self: Wire, n: f64): f64[] {
     self.fill(n);
-    const out: number[] = [];
+    const out: f64[] = [];
     for (let i = 0; i < n; i++) out.push(self.buf[self.pos + i]);
     self.pos += n;
     if (self.pos >= 65536) {
-      const rest: number[] = [];
+      const rest: f64[] = [];
       for (let i = self.pos; i < self.buf.length; i++) rest.push(self.buf[i]);
       self.buf = rest;
       self.pos = 0;
@@ -154,20 +154,20 @@ class Wire {
     return out;
   }
 
-  byte(self: Wire): number { return self.take(1)[0]; }
-  remaining(self: Wire): number { return self.buf.length - self.pos; }
+  byte(self: Wire): f64 { return self.take(1)[0]; }
+  remaining(self: Wire): f64 { return self.buf.length - self.pos; }
 }
 
 interface Message {
   kind: string;
-  body: number[];
+  body: f64[];
 }
 
 class Reader {
   w: Wire;
-  constructor(self: Reader, fd: number) { self.w = new Wire(fd); }
+  constructor(self: Reader, fd: f64) { self.w = new Wire(fd); }
 
-  waiting(self: Reader): number { return self.w.remaining(); }
+  waiting(self: Reader): f64 { return self.w.remaining(); }
 
   next(self: Reader): Message {
     const kind = String.fromCharCode(self.w.byte());
@@ -183,14 +183,14 @@ class Reader {
 
 // A cursor over one message body.
 class Cur {
-  b: number[];
-  at: number = 0;
-  constructor(self: Cur, b: number[]) { self.b = b; }
+  b: f64[];
+  at: f64 = 0;
+  constructor(self: Cur, b: f64[]) { self.b = b; }
 
-  u8(self: Cur): number { const v = self.b[self.at]; self.at += 1; return v; }
-  u16(self: Cur): number { const v = wire.u16be(self.b, self.at); self.at += 2; return v; }
-  i16(self: Cur): number { const v = self.u16(); return v >= 32768 ? v - 65536 : v; }
-  i32(self: Cur): number { const v = wire.i32be(self.b, self.at); self.at += 4; return v; }
+  u8(self: Cur): f64 { const v = self.b[self.at]; self.at += 1; return v; }
+  u16(self: Cur): f64 { const v = wire.u16be(self.b, self.at); self.at += 2; return v; }
+  i16(self: Cur): f64 { const v = self.u16(); return v >= 32768 ? v - 65536 : v; }
+  i32(self: Cur): f64 { const v = wire.i32be(self.b, self.at); self.at += 4; return v; }
   str(self: Cur): string {
     let end = self.at;
     while (end < self.b.length && self.b[end] !== 0) end++;
@@ -198,14 +198,14 @@ class Cur {
     self.at = end < self.b.length ? end + 1 : end;
     return s;
   }
-  bytes(self: Cur, n: number): number[] {
-    const out: number[] = [];
+  bytes(self: Cur, n: f64): f64[] {
+    const out: f64[] = [];
     for (let i = 0; i < n; i++) out.push(self.b[self.at + i]);
     self.at += n;
     return out;
   }
-  rest(self: Cur): number[] {
-    const out: number[] = [];
+  rest(self: Cur): f64[] {
+    const out: f64[] = [];
     for (let i = self.at; i < self.b.length; i++) out.push(self.b[i]);
     self.at = self.b.length;
     return out;
@@ -239,7 +239,7 @@ const OID_JSONB = 3802;
 
 const PG_EPOCH_MS = 946684800000; // 2000-01-01T00:00:00Z
 
-fn typeName(oid: number): string {
+fn typeName(oid: f64): string {
   if (oid === OID_BOOL) return "bool";
   if (oid === OID_BYTEA) return "bytea";
   if (oid === OID_CHAR) return "char";
@@ -266,7 +266,7 @@ fn typeName(oid: number): string {
 
 // Whether this file can decode the type in binary. Everything else is asked
 // for as text, so a type it has never heard of still reads as its text.
-fn canDecodeBinary(oid: number): boolean {
+fn canDecodeBinary(oid: f64): boolean {
   if (oid === OID_BOOL || oid === OID_BYTEA || oid === OID_INT8 || oid === OID_INT2) return true;
   if (oid === OID_INT4 || oid === OID_OID || oid === OID_FLOAT4 || oid === OID_FLOAT8) return true;
   if (oid === OID_TEXT || oid === OID_VARCHAR || oid === OID_BPCHAR || oid === OID_NAME) return true;
@@ -279,7 +279,7 @@ fn canDecodeBinary(oid: number): boolean {
 
 // ---- numeric (binary) ---------------------------------------------------
 
-fn numericValue(b: number[]): number {
+fn numericValue(b: f64[]): f64 {
   if (b.length < 8) return 0;
   const ndigits = wire.u16be(b, 0);
   const weight = wire.u16be(b, 2) >= 32768 ? wire.u16be(b, 2) - 65536 : wire.u16be(b, 2);
@@ -308,7 +308,7 @@ fn numericValue(b: number[]): number {
 
 // ---- row values ---------------------------------------------------------
 
-fn decodeBinary(oid: number, b: number[]): sql.SqlValue {
+fn decodeBinary(oid: f64, b: f64[]): sql.SqlValue {
   if (oid === OID_BOOL) return b.length > 0 && b[0] !== 0;
   if (oid === OID_INT2) return b.length >= 2 ? curInt2(b) : 0;
   if (oid === OID_INT4) return b.length >= 4 ? wire.i32be(b, 0) : 0;
@@ -343,12 +343,12 @@ fn decodeBinary(oid: number, b: number[]): sql.SqlValue {
   return wire.utf8Decode(b, 0, b.length);
 }
 
-fn curInt2(b: number[]): number {
+fn curInt2(b: f64[]): f64 {
   const v = wire.u16be(b, 0);
   return v >= 32768 ? v - 65536 : v;
 }
 
-fn decodeText(oid: number, b: number[]): sql.SqlValue {
+fn decodeText(oid: f64, b: f64[]): sql.SqlValue {
   const text = wire.utf8Decode(b, 0, b.length);
   if (oid === OID_BOOL) return text === "t" || text === "true";
   if (oid === OID_INT2 || oid === OID_INT4 || oid === OID_INT8 || oid === OID_OID) {
@@ -358,7 +358,7 @@ fn decodeText(oid: number, b: number[]): sql.SqlValue {
   if (oid === OID_NUMERIC) return Number(text);
   if (oid === OID_BYTEA) {
     // the hex form a server sends: "\x0102"
-    const out: number[] = [];
+    const out: f64[] = [];
     let i = 2;
     while (i + 1 < text.length) {
       out.push(hexDigit(text[i]) * 16 + hexDigit(text[i + 1]));
@@ -369,21 +369,21 @@ fn decodeText(oid: number, b: number[]): sql.SqlValue {
   return text;
 }
 
-fn hexDigit(ch: string): number {
+fn hexDigit(ch: string): f64 {
   const at = "0123456789abcdef".indexOf(ch.toLowerCase());
   return at < 0 ? 0 : at;
 }
 
 // A value on its way out, as the text the server parses. A blob is bytea's
 // hex form, which is the one the server accepts for any byte at all.
-fn encodeParam(v: sql.SqlValue): number[] {
+fn encodeParam(v: sql.SqlValue): f64[] {
   if (v === null) return [];
   const kindName = kind v;
   if (kindName === "string") return wire.utf8Encode(v as string);
   if (kindName === "number") return wire.utf8Encode(String(v));
   if (kindName === "boolean") return wire.utf8Encode(v === true ? "true" : "false");
   if (Array.isArray(v)) {
-    const bytes = v as number[];
+    const bytes = v as f64[];
     let text = "\\x";
     for (let i = 0; i < bytes.length; i++) {
       const h = bytes[i].toString(16);
@@ -397,14 +397,14 @@ fn encodeParam(v: sql.SqlValue): number[] {
 // ---- statement text -----------------------------------------------------
 
 // `$1, $2` placeholders for a count, in SQL's own spelling.
-export fn parameters(count: number): string {
+export fn parameters(count: f64): string {
   return sql.numberedPlaceholders(1, count);
 }
 
 // ---- hex and bytes for SCRAM --------------------------------------------
 
-fn hexBytes(hex: string): number[] {
-  const out: number[] = [];
+fn hexBytes(hex: string): f64[] {
+  const out: f64[] = [];
   let i = 0;
   while (i + 1 < hex.length) {
     out.push(hexDigit(hex[i]) * 16 + hexDigit(hex[i + 1]));
@@ -413,14 +413,14 @@ fn hexBytes(hex: string): number[] {
   return out;
 }
 
-fn xorBytes(a: number[], b: number[]): number[] {
-  const out: number[] = [];
+fn xorBytes(a: f64[], b: f64[]): f64[] {
+  const out: f64[] = [];
   const n = a.length < b.length ? a.length : b.length;
   for (let i = 0; i < n; i++) out.push(a[i] * 256 ^ b[i] * 256 >> 8);
   return out;
 }
 
-fn send(fd: number, bytes: number[]): void {
+fn send(fd: f64, bytes: f64[]): void {
   try {
     net.sendBytes(fd, bytes);
   } catch (err) {
@@ -429,7 +429,7 @@ fn send(fd: number, bytes: number[]): void {
   }
 }
 
-fn errorOf(body: number[], query: string): sql.SqlError {
+fn errorOf(body: f64[], query: string): sql.SqlError {
   const c = new Cur(body);
   let severity = "";
   let code = "";
@@ -455,7 +455,7 @@ fn errorOf(body: number[], query: string): sql.SqlError {
 
 // RowDescription: how many, then per column: name, table oid, attnum, type
 // oid, typlen, typmod, format.
-fn readRowDescription(body: number[]): sql.Column[] {
+fn readRowDescription(body: f64[]): sql.Column[] {
   const c = new Cur(body);
   const n = c.i16();
   const out: sql.Column[] = [];
@@ -473,10 +473,10 @@ fn readRowDescription(body: number[]): sql.Column[] {
   return out;
 }
 
-fn rowOids(body: number[]): number[] {
+fn rowOids(body: f64[]): f64[] {
   const c = new Cur(body);
   const n = c.i16();
-  const out: number[] = [];
+  const out: f64[] = [];
   for (let i = 0; i < n; i++) {
     c.str();
     c.i32();
@@ -490,7 +490,7 @@ fn rowOids(body: number[]): number[] {
 }
 
 // A DataRow: per column, -1 for NULL or a length and its bytes.
-fn readDataRow(body: number[], oids: number[], formats: number[]): sql.Row {
+fn readDataRow(body: f64[], oids: f64[], formats: f64[]): sql.Row {
   const c = new Cur(body);
   const n = c.i16();
   const out: sql.Row = [];
@@ -511,7 +511,7 @@ fn readDataRow(body: number[], oids: number[], formats: number[]): sql.Row {
 
 // The last integer of a CommandComplete tag ("INSERT 0 3", "UPDATE 2",
 // "SELECT 5"), which is the rows the statement touched.
-fn tagRows(tag: string): number {
+fn tagRows(tag: string): f64 {
   let end = tag.length;
   while (end > 0 && tag[end - 1] >= "0" && tag[end - 1] <= "9") end--;
   if (end === tag.length) return 0;
@@ -527,12 +527,12 @@ export class PgStatement implements sql.Statement {
   private describedFlag: boolean = false;
   private parsed: boolean = false;
   private cols: sql.Column[] = [];
-  private oids: number[] = [];
-  private formats: number[] = [];
-  private paramCount: number = 0;
+  private oids: f64[] = [];
+  private formats: f64[] = [];
+  private paramCount: f64 = 0;
   private params: sql.SqlValue[] = [];
   private rows: sql.Row[] = [];
-  private rowAt: number = -1;
+  private rowAt: f64 = -1;
   private done: boolean = false;
   private started: boolean = false;
   private portal: string = "";
@@ -587,37 +587,37 @@ export class PgStatement implements sql.Statement {
     self.started = false;
   }
 
-  int(self: PgStatement, index: number): number {
+  int(self: PgStatement, index: f64): f64 {
     const v = self.value(index);
-    if (kind v !== "number" || !Number.isInteger(v as number)) {
+    if (kind v !== "number" || !Number.isInteger(v as f64)) {
       throw self.mismatch(index, "an integer");
     }
-    return v as number;
+    return v as f64;
   }
 
-  float(self: PgStatement, index: number): number {
+  float(self: PgStatement, index: f64): f64 {
     const v = self.value(index);
     if (kind v !== "number") throw self.mismatch(index, "a number");
-    return v as number;
+    return v as f64;
   }
 
-  text(self: PgStatement, index: number): string {
+  text(self: PgStatement, index: f64): string {
     const v = self.value(index);
     if (kind v !== "string") throw self.mismatch(index, "text");
     return v as string;
   }
 
-  blob(self: PgStatement, index: number): number[] {
+  blob(self: PgStatement, index: f64): f64[] {
     const v = self.value(index);
     if (!Array.isArray(v)) throw self.mismatch(index, "a blob");
-    return v as number[];
+    return v as f64[];
   }
 
-  isNull(self: PgStatement, index: number): boolean {
+  isNull(self: PgStatement, index: f64): boolean {
     return self.value(index) === null;
   }
 
-  value(self: PgStatement, index: number): sql.SqlValue {
+  value(self: PgStatement, index: f64): sql.SqlValue {
     self.check();
     if (self.rowAt < 0 || self.rowAt >= self.rows.length) {
       throw refused("no row is current: call step() first", "24000", "", self.source);
@@ -646,7 +646,7 @@ export class PgStatement implements sql.Statement {
     return out;
   }
 
-  all(self: PgStatement, maxRows: number): sql.Row[] {
+  all(self: PgStatement, maxRows: f64): sql.Row[] {
     self.check();
     const out: sql.Row[] = [];
     while (self.step()) {
@@ -675,7 +675,7 @@ export class PgStatement implements sql.Statement {
     }
   }
 
-  private mismatch(self: PgStatement, index: number, wanted: string): sql.SqlError {
+  private mismatch(self: PgStatement, index: f64, wanted: string): sql.SqlError {
     let name = "column " + String(index);
     for (let i = 0; i < self.cols.length; i++) {
       if (i === index) name = "column '" + self.cols[i].name + "'";
@@ -692,20 +692,20 @@ export class PgStatement implements sql.Statement {
   isParsed(self: PgStatement): boolean { return self.parsed; }
   markParsed(self: PgStatement): void { self.parsed = true; }
   isDescribed(self: PgStatement): boolean { return self.describedFlag; }
-  setDescribed(self: PgStatement, cols: sql.Column[], oids: number[], paramCount: number): void {
+  setDescribed(self: PgStatement, cols: sql.Column[], oids: f64[], paramCount: f64): void {
     self.cols = cols;
     self.oids = oids;
     self.paramCount = paramCount;
     self.describedFlag = true;
-    const formats: number[] = [];
+    const formats: f64[] = [];
     for (let i = 0; i < oids.length; i++) {
       formats.push(canDecodeBinary(oids[i]) ? 1 : 0);
     }
     self.formats = formats;
   }
   boundParams(self: PgStatement): sql.SqlValue[] { return self.params; }
-  oidsOf(self: PgStatement): number[] { return self.oids; }
-  formatsOf(self: PgStatement): number[] {
+  oidsOf(self: PgStatement): f64[] { return self.oids; }
+  formatsOf(self: PgStatement): f64[] {
     if (!self.conn.binaryResults()) return [];
     return self.formats;
   }
@@ -735,7 +735,7 @@ export class PgCopyIn {
 
   // Finish the copy. The server answers with CommandComplete and the row
   // count, which is what this returns.
-  end(self: PgCopyIn): number {
+  end(self: PgCopyIn): f64 {
     if (!self.open) throw refused("copyIn: the copy already ended", "25000", "");
     self.open = false;
     return self.conn.finishCopyIn();
@@ -754,7 +754,7 @@ export class PgCopyIn {
 export class PgCopyOut {
   private conn: PgConnection;
   private lines: string[] = [];
-  private at: number = 0;
+  private at: f64 = 0;
   private done: boolean = false;
 
   constructor(self: PgCopyOut, conn: PgConnection) { self.conn = conn; }
@@ -799,24 +799,24 @@ export class PgCopyOut {
 // ---- connections --------------------------------------------------------
 
 export class PgConnection implements sql.Connection {
-  private fd: number;
+  private fd: f64;
   private r: Reader;
   private shut: boolean = false;
   private txStatus: string = "I";
   private params: Record<string, string> = {};
   private noticeQueue: string[] = [];
   private noteQueue: Notification[] = [];
-  private lastAffected: number = 0;
+  private lastAffected: f64 = 0;
   private binaryWanted: boolean = true;
   binaryResults(self: PgConnection): boolean { return self.binaryWanted; }
-  private chunkRows: number = 1000;
+  private chunkRows: f64 = 1000;
   private cacheRef: any = null;
-  private cacheLimit: number = 32;
-  private seq: number = 0;
+  private cacheLimit: f64 = 32;
+  private seq: f64 = 0;
   private options: ConnectOptions;
   private queryText: string = "";
 
-  constructor(self: PgConnection, fd: number, options: ConnectOptions) {
+  constructor(self: PgConnection, fd: f64, options: ConnectOptions) {
     self.fd = fd;
     self.r = new Reader(fd);
     self.options = options;
@@ -844,7 +844,7 @@ export class PgConnection implements sql.Connection {
         const code = c.i32();
         if (code === 0) continue;
         if (code === 3) {
-          const body: number[] = [];
+          const body: f64[] = [];
           pushCString(body, self.options.password === undefined ? "" : self.options.password);
           send(self.fd, frame("p", body));
           continue;
@@ -874,14 +874,14 @@ export class PgConnection implements sql.Connection {
     }
   }
 
-  private readParameterStatus(self: PgConnection, body: number[]): void {
+  private readParameterStatus(self: PgConnection, body: f64[]): void {
     const c = new Cur(body);
     const key = c.str();
     const value = c.str();
     self.params[key] = value;
   }
 
-  private note(self: PgConnection, body: number[]): void {
+  private note(self: PgConnection, body: f64[]): void {
     const c = new Cur(body);
     let message = "";
     while (c.more()) {
@@ -893,7 +893,7 @@ export class PgConnection implements sql.Connection {
     self.noticeQueue.push(message);
   }
 
-  private md5Response(self: PgConnection, user: string, salt: number[]): number[] {
+  private md5Response(self: PgConnection, user: string, salt: f64[]): f64[] {
     const password = self.options.password === undefined ? "" : self.options.password;
     const inner = crypto.md5(password + user);
     let salted = inner;
@@ -902,7 +902,7 @@ export class PgConnection implements sql.Connection {
       salted += h.length === 1 ? "0" + h : h;
     }
     const outer = "md5" + crypto.md5(salted);
-    const body: number[] = [];
+    const body: f64[] = [];
     pushCString(body, outer);
     return body;
   }
@@ -929,7 +929,7 @@ export class PgConnection implements sql.Connection {
     const nonce = wire.base64Of(crypto.randomBytes(18));
     const clientFirstBare = "n=*,r=" + nonce;
     const clientFirst = "n,," + clientFirstBare;
-    const first: number[] = [];
+    const first: f64[] = [];
     pushCString(first, chosen);
     const firstBytes = wire.utf8Encode(clientFirst);
     wire.putU32(first, firstBytes.length);
@@ -1064,7 +1064,7 @@ export class PgConnection implements sql.Connection {
     }
   }
 
-  private readNotification(self: PgConnection, body: number[]): void {
+  private readNotification(self: PgConnection, body: f64[]): void {
     const c = new Cur(body);
     const pid = c.i32();
     const channel = c.str();
@@ -1100,14 +1100,14 @@ export class PgConnection implements sql.Connection {
     if (stmt.isDescribed()) return;
     self.refuse(stmt.query());
     self.queryText = stmt.query();
-    const body: number[] = [];
+    const body: f64[] = [];
     pushCString(body, stmt.name());
     pushCString(body, stmt.query());
     wire.putU16(body, 0);
-    const desc: number[] = [];
+    const desc: f64[] = [];
     desc.push("S".charCodeAt(0));
     pushCString(desc, stmt.name());
-    const out: number[] = [];
+    const out: f64[] = [];
     const f1 = frame("P", body);
     for (let i = 0; i < f1.length; i++) out.push(f1[i]);
     const f2 = frame("D", desc);
@@ -1117,7 +1117,7 @@ export class PgConnection implements sql.Connection {
     send(self.fd, out);
     stmt.markParsed();
     let cols: sql.Column[] = [];
-    let oids: number[] = [];
+    let oids: f64[] = [];
     let paramCount = 0;
     let failed: sql.SqlError | null = null;
     for (;;) {
@@ -1154,12 +1154,12 @@ export class PgConnection implements sql.Connection {
     self.refuse(stmt.query());
     self.queryText = stmt.query();
     stmt.beginChunk();
-    const out: number[] = [];
+    const out: f64[] = [];
     if (!stmt.isStarted()) {
       self.seq += 1;
       const portal = "p" + String(self.seq);
       stmt.setPortal(portal);
-      const bind: number[] = [];
+      const bind: f64[] = [];
       pushCString(bind, portal);
       pushCString(bind, stmt.name());
       wire.putU16(bind, 0);
@@ -1181,7 +1181,7 @@ export class PgConnection implements sql.Connection {
       const f1 = frame("B", bind);
       for (let i = 0; i < f1.length; i++) out.push(f1[i]);
     }
-    const exec: number[] = [];
+    const exec: f64[] = [];
     pushCString(exec, stmt.portalName());
     wire.putU32(exec, self.chunkRows);
     const f2 = frame("E", exec);
@@ -1247,10 +1247,10 @@ export class PgConnection implements sql.Connection {
 
   closeStatement(self: PgConnection, name: string): void {
     if (self.shut) return;
-    const body: number[] = [];
+    const body: f64[] = [];
     body.push("S".charCodeAt(0));
     pushCString(body, name);
-    const out: number[] = [];
+    const out: f64[] = [];
     const f = frame("C", body);
     for (let i = 0; i < f.length; i++) out.push(f[i]);
     const sy = frame("S", []);
@@ -1262,17 +1262,17 @@ export class PgConnection implements sql.Connection {
   // ---- the interface ----------------------------------------------------
 
   // A simple query: one round trip, any number of statements, no parameters.
-  simple(self: PgConnection, text: string): number {
+  simple(self: PgConnection, text: string): f64 {
     self.refuse(text);
     self.queryText = text;
-    const body: number[] = [];
+    const body: f64[] = [];
     pushCString(body, text);
     send(self.fd, frame("Q", body));
     self.readUntilReady(null, null);
     return self.lastAffected;
   }
 
-  exec(self: PgConnection, text: string, params: sql.SqlValue[] = []): number {
+  exec(self: PgConnection, text: string, params: sql.SqlValue[] = []): f64 {
     self.refuse(text);
     if (params.length === 0) return self.simple(text);
     const stmt = self.cache().take(text);
@@ -1332,7 +1332,7 @@ export class PgConnection implements sql.Connection {
   copyIn(self: PgConnection, text: string): PgCopyIn {
     self.refuse(text);
     self.queryText = text;
-    const body: number[] = [];
+    const body: f64[] = [];
     pushCString(body, text);
     send(self.fd, frame("Q", body));
     for (;;) {
@@ -1354,14 +1354,14 @@ export class PgConnection implements sql.Connection {
     send(self.fd, frame("d", wire.utf8Encode(text)));
   }
 
-  finishCopyIn(self: PgConnection): number {
+  finishCopyIn(self: PgConnection): f64 {
     send(self.fd, frame("c", []));
     self.readUntilReady(null, null);
     return self.lastAffected;
   }
 
   abortCopyIn(self: PgConnection, message: string): void {
-    const body: number[] = [];
+    const body: f64[] = [];
     pushCString(body, message);
     send(self.fd, frame("f", body));
     try {
@@ -1375,7 +1375,7 @@ export class PgConnection implements sql.Connection {
     self.refuse(text);
     self.queryText = text;
     const out = new PgCopyOut(self);
-    const body: number[] = [];
+    const body: f64[] = [];
     pushCString(body, text);
     send(self.fd, frame("Q", body));
     for (;;) {
@@ -1435,7 +1435,7 @@ export class PgConnection implements sql.Connection {
   // wait is a poll on the socket, because a socket timeout in this runtime is
   // a panic rather than an error a program can catch; a quiet channel is an
   // empty list, and a server that dropped is still an error.
-  awaitNotifications(self: PgConnection, ms: number): Notification[] {
+  awaitNotifications(self: PgConnection, ms: f64): Notification[] {
     self.refuse("awaitNotifications");
     if (self.noteQueue.length > 0) return self.notifications();
     const until = Date.now() + ms;
@@ -1488,7 +1488,7 @@ export fn connect(options: ConnectOptions = {}): PgConnection {
   const host = options.host === undefined ? "127.0.0.1" : options.host;
   const port = options.port === undefined ? 5432 : options.port;
   const timeout = options.timeout === undefined ? 30000 : options.timeout;
-  let fd: number = 0;
+  let fd: f64 = 0;
   try {
     fd = net.connect(host, port);
   } catch (err) {
@@ -1524,17 +1524,17 @@ export type PoolBody = (conn: PgConnection) => void;
 // transaction open.
 export class PgPool {
   private options: ConnectOptions;
-  private max: number;
+  private max: f64;
   private idle: PgConnection[] = [];
-  private opened: number = 0;
+  private opened: f64 = 0;
 
-  constructor(self: PgPool, options: ConnectOptions = {}, max: number = 4) {
+  constructor(self: PgPool, options: ConnectOptions = {}, max: f64 = 4) {
     self.options = options;
     self.max = max;
   }
 
-  size(self: PgPool): number { return self.idle.length; }
-  openedCount(self: PgPool): number { return self.opened; }
+  size(self: PgPool): f64 { return self.idle.length; }
+  openedCount(self: PgPool): f64 { return self.opened; }
 
   acquire(self: PgPool): PgConnection {
     while (self.idle.length > 0) {

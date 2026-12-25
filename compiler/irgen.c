@@ -3285,7 +3285,7 @@ static void intern_union_members(AnnTable *t, TypeAnn *ann) {
 
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
     TypeAnn *ann = e->as.check.ann;
-    if (ann->kind == ANN_PRIM && ann->as.prim == PRIM_NUMBER) {
+    if (ann->kind == ANN_PRIM && ann->as.prim == PRIM_F64) {
         char *ok = label(f, "numok");
         char *bad = label(f, "numbad");
         char *hi = tmp(f);
@@ -3919,11 +3919,11 @@ static char *ffi_arg(IRGen *g, FnEmitter *f, Node *arg, CType *ct) {
             return str_fmt("ptr %s", r);
         }
         case CT_F64: {
-            char *d = unbox(g, f, v, T_number, arg->line, arg->col);
+            char *d = unbox(g, f, v, T_f64, arg->line, arg->col);
             return str_fmt("double %s", d);
         }
         case CT_F32: {
-            char *d = unbox(g, f, v, T_number, arg->line, arg->col);
+            char *d = unbox(g, f, v, T_f64, arg->line, arg->col);
             char *r = tmp(f);
             emit(f, "%s = fptrunc double %s to float", r, d);
             return str_fmt("float %s", r);
@@ -3935,7 +3935,7 @@ static char *ffi_arg(IRGen *g, FnEmitter *f, Node *arg, CType *ct) {
             // is where that shows: the conversion is one instruction, and it
             // saturates, so a value the type cannot hold clamps instead of
             // being undefined behaviour at the boundary.
-            char *d = unbox(g, f, v, T_number, arg->line, arg->col);
+            char *d = unbox(g, f, v, T_f64, arg->line, arg->col);
             const char *ty = ffi_llvm_type(ct->k);
             char *r = tmp(f);
             char *name = str_fmt("llvm.%s.sat.%s.f64",
@@ -7978,7 +7978,7 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             Val inner = emit_expr(g, f, e->as.asExpr.expr);
             Ty *want = e->as.asExpr.ann ? ann_to_ty(e->as.asExpr.ann) : T_unknown;
             if (want->k == TY_NUMBER)
-                return (Val){unbox(g, f, inner, T_number, e->line, e->col),
+                return (Val){unbox(g, f, inner, T_f64, e->line, e->col),
                              REP_DOUBLE};
             if (want->k == TY_STRING || want->k == TY_BOOLEAN) {
                 Val out = {box(f, inner), REP_I64};

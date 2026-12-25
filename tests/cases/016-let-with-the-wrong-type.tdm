@@ -1,2 +1,2 @@
-//! expect: 'x' expects number but got string
-let x: number = "a";
+//! expect: Type error: 'x' expects f64 but got string
+let x: f64 = "a";

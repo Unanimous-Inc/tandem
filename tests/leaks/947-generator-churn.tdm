@@ -20,11 +20,11 @@ const ITER = 500 / SCALE;
 const WARM = 200 / SCALE;
 const LIMIT = 32 * 1024;
 
-fn* count(n: number): any {
+fn* count(n: f64): any {
   for (let i = 0; i < n; i++) yield i;
 }
 
-fn work(n: number): number {
+fn work(n: f64): f64 {
   const g = count(100);
   let seen = 0;
   for (let i = 0; i < 5; i++) {

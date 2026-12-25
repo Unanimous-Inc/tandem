@@ -37,14 +37,14 @@ export interface OpenOptions {
   // Statement cache size for `exec`/`query`; `prepare` always answers a fresh
   // statement. Thirty-two plans is a program's whole query surface in almost
   // every case.
-  cache?: number;
+  cache?: f64;
 }
 
 // The result codes where the connection itself is what is wrong, so a caller
 // should stop rather than retry: the file is not a database, the disk is full,
 // the database is corrupt, the handle was misused. Everything else — a
 // constraint, a missing table — is the statement's problem.
-fn fatal(code: number): boolean {
+fn fatal(code: f64): boolean {
   const primary = code & 0xFF;
   return primary === 10 || primary === 11 || primary === 13 || primary === 14 ||
          primary === 21 || primary === 26;
@@ -53,8 +53,8 @@ fn fatal(code: number): boolean {
 // One refusal, in the interface's clothes. `message` is SQLite's own sentence;
 // the code is its extended symbol, unless nothing failed on the database (a
 // closed handle, a wrong-typed read) and the client is what refused.
-fn failure(db: number, err: any, query: string): sql.SqlError {
-  let code: number = 0;
+fn failure(db: f64, err: any, query: string): sql.SqlError {
+  let code: f64 = 0;
   let name: string = sql.CLIENT_ERROR;
   try {
     code = sqlite.errorCode(db);
@@ -84,8 +84,8 @@ fn refusedFatal(message: string, code: string): sql.SqlError {
 // ---- statements ---------------------------------------------------------
 
 export class BsqliteStatement implements sql.Statement {
-  private db: number;
-  private handle: number;
+  private db: f64;
+  private handle: f64;
   private source: string;
   private params: sql.SqlValue[] = [];
   private cols: sql.Column[] = [];
@@ -93,7 +93,7 @@ export class BsqliteStatement implements sql.Statement {
   private finished: boolean = false;
   private released: boolean = false;
 
-  constructor(self: BsqliteStatement, db: number, handle: number, text: string) {
+  constructor(self: BsqliteStatement, db: f64, handle: f64, text: string) {
     self.db = db;
     self.handle = handle;
     self.source = text;
@@ -103,7 +103,7 @@ export class BsqliteStatement implements sql.Statement {
   // prepared, so this costs nothing after the first call.
   columns(self: BsqliteStatement): sql.Column[] {
     if (self.described) return self.cols;
-    let count: number = 0;
+    let count: f64 = 0;
     try {
       count = sqlite.columnCount(self.handle);
     } catch (err) {
@@ -133,7 +133,7 @@ export class BsqliteStatement implements sql.Statement {
   bind(self: BsqliteStatement, values: sql.SqlValue[]): void {
     self.check();
     const checked = sql.bindValues(values);
-    let want: number = 0;
+    let want: f64 = 0;
     try {
       want = sqlite.bindCount(self.handle);
     } catch (err) {
@@ -183,40 +183,40 @@ export class BsqliteStatement implements sql.Statement {
     self.finished = false;
   }
 
-  int(self: BsqliteStatement, index: number): number {
+  int(self: BsqliteStatement, index: f64): f64 {
     const storage = self.storageOf(index);
     if (storage !== "integer") throw self.mismatch(index, storage, "an integer");
-    return sqlite.column(self.handle, index) as number;
+    return sqlite.column(self.handle, index) as f64;
   }
 
   // A widening read: an integer reads as a float, because every integer a
   // database holds is exactly a float up to 2^53 and a caller asking for a
   // float has said it knows that.
-  float(self: BsqliteStatement, index: number): number {
+  float(self: BsqliteStatement, index: f64): f64 {
     const storage = self.storageOf(index);
     if (storage === "integer" || storage === "float") {
-      return sqlite.column(self.handle, index) as number;
+      return sqlite.column(self.handle, index) as f64;
     }
     throw self.mismatch(index, storage, "a number");
   }
 
-  text(self: BsqliteStatement, index: number): string {
+  text(self: BsqliteStatement, index: f64): string {
     const storage = self.storageOf(index);
     if (storage !== "text") throw self.mismatch(index, storage, "text");
     return sqlite.column(self.handle, index) as string;
   }
 
-  blob(self: BsqliteStatement, index: number): number[] {
+  blob(self: BsqliteStatement, index: f64): f64[] {
     const storage = self.storageOf(index);
     if (storage !== "blob") throw self.mismatch(index, storage, "a blob");
     return sqlite.columnBlob(self.handle, index);
   }
 
-  isNull(self: BsqliteStatement, index: number): boolean {
+  isNull(self: BsqliteStatement, index: f64): boolean {
     return self.storageOf(index) === "null";
   }
 
-  value(self: BsqliteStatement, index: number): sql.SqlValue {
+  value(self: BsqliteStatement, index: f64): sql.SqlValue {
     const storage = self.storageOf(index);
     if (storage === "null") return null;
     if (storage === "blob") return sqlite.columnBlob(self.handle, index);
@@ -240,7 +240,7 @@ export class BsqliteStatement implements sql.Statement {
     return out;
   }
 
-  all(self: BsqliteStatement, maxRows: number): sql.Row[] {
+  all(self: BsqliteStatement, maxRows: f64): sql.Row[] {
     self.check();
     const out: sql.Row[] = [];
     while (self.step()) {
@@ -274,7 +274,7 @@ export class BsqliteStatement implements sql.Statement {
     if (self.finished && self.params.length === 0) return;
   }
 
-  private storageOf(self: BsqliteStatement, index: number): string {
+  private storageOf(self: BsqliteStatement, index: f64): string {
     self.check();
     let storage: string = "";
     try {
@@ -285,14 +285,14 @@ export class BsqliteStatement implements sql.Statement {
     return storage;
   }
 
-  private mismatch(self: BsqliteStatement, index: number, storage: string, wanted: string): sql.SqlError {
+  private mismatch(self: BsqliteStatement, index: f64, storage: string, wanted: string): sql.SqlError {
     return readMismatch(self.columns(), index, storage, wanted, self.source);
   }
 }
 
 // The wrong-kind read names the column, what it holds, and what was asked for,
 // so a caller can fix the call instead of guessing at the row.
-fn readMismatch(cols: sql.Column[], index: number, storage: string, wanted: string,
+fn readMismatch(cols: sql.Column[], index: f64, storage: string, wanted: string,
                 query: string): sql.SqlError {
   let name = "";
   for (let i = 0; i < cols.length; i++) {
@@ -306,19 +306,19 @@ fn readMismatch(cols: sql.Column[], index: number, storage: string, wanted: stri
 // ---- connections --------------------------------------------------------
 
 export class BsqliteConnection implements sql.Connection {
-  private db: number;
+  private db: f64;
   // Built on first use rather than in the constructor, for the same reason the
   // errors above are built by a function: a constructor's body is the one place
   // a class cannot name another module's export through its namespace.
   private plans: any = null;
-  private limit: number = 32;
-  private depth: number = 0;
+  private limit: f64 = 32;
+  private depth: f64 = 0;
   private shut: boolean = false;
   private source: string = "";
 
   constructor(self: BsqliteConnection, path: string, options: OpenOptions = {}) {
     self.source = path;
-    let handle: number = 0;
+    let handle: f64 = 0;
     try {
       handle = sqlite.openWith(path, {
         readOnly: options.readOnly === true,
@@ -351,7 +351,7 @@ export class BsqliteConnection implements sql.Connection {
   // for the next call with the same text.
   prepare(self: BsqliteConnection, text: string): sql.Statement {
     self.refuseWhenClosed(text);
-    let handle: number = 0;
+    let handle: f64 = 0;
     try {
       handle = sqlite.prepare(self.db, text);
     } catch (err) {
@@ -360,7 +360,7 @@ export class BsqliteConnection implements sql.Connection {
     return new BsqliteStatement(self.db, handle, text);
   }
 
-  exec(self: BsqliteConnection, text: string, params: sql.SqlValue[] = []): number {
+  exec(self: BsqliteConnection, text: string, params: sql.SqlValue[] = []): f64 {
     self.refuseWhenClosed(text);
     if (params.length === 0) {
       try {
@@ -441,9 +441,9 @@ export class BsqliteConnection implements sql.Connection {
   isClosed(self: BsqliteConnection): boolean { return self.shut; }
 
   // Diagnostics a caller may want and the interface does not require.
-  changes(self: BsqliteConnection): number { return sqlite.changes(self.db); }
-  lastInsertRowid(self: BsqliteConnection): number { return sqlite.lastInsertRowid(self.db); }
-  cached(self: BsqliteConnection): number { return self.cache().size(); }
+  changes(self: BsqliteConnection): f64 { return sqlite.changes(self.db); }
+  lastInsertRowid(self: BsqliteConnection): f64 { return sqlite.lastInsertRowid(self.db); }
+  cached(self: BsqliteConnection): f64 { return self.cache().size(); }
   path(self: BsqliteConnection): string { return self.source; }
 
   private refuseWhenClosed(self: BsqliteConnection, what: string): void {

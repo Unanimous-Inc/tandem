@@ -2,7 +2,7 @@
 // tolerance.
 
 // ---- tuple types ----
-const pair: [string, number] = ["hi", 5];
+const pair: [string, f64] = ["hi", 5];
 assert(pair[0].length === 2); // the position type is exact
 assert(pair[1] === 5);
 assert(pair.length === 2);
@@ -12,11 +12,11 @@ for (const v of pair) seen++;
 assert(seen === 2);
 
 // A tuple is usable as an array.
-const asArray: (string | number)[] = pair;
+const asArray: (string | f64)[] = pair;
 assert(asArray.length === 2);
 
 // ---- named arguments ----
-fn pair10(a: number, b: number): number { return a * 10 + b; }
+fn pair10(a: f64, b: f64): f64 { return a * 10 + b; }
 assert(pair10(b: 7, a: 3) === 37);
 assert(pair10(4, b: 2) === 42); // positional and named mix
 
@@ -28,8 +28,8 @@ assert(greet(name: "Ada", punct: "?") === "Hi Ada?");
 assert(greet("Bob", greeting: "Yo") === "Yo Bob!");
 
 class Box {
-  v: number;
-  constructor(self: Box, v: number) { self.v = v; }
+  v: f64;
+  constructor(self: Box, v: f64) { self.v = v; }
 }
 assert(new Box(v: 4).v === 4);
 
@@ -46,8 +46,8 @@ assert(arr.length === 3);
 assert(arr[1] === undefined);
 
 class WithFields {
-  f: number = 3;
-  static s: number = 4;
+  f: f64 = 3;
+  static s: f64 = 4;
 }
 const wf = new WithFields();
 assert(delete wf.f === true);
@@ -56,19 +56,19 @@ assert(delete WithFields.s === true);
 assert(WithFields.s === undefined);
 
 // ---- callback arity tolerance ----
-const cb: (a: number, b: number) => number = a => a + 1;
+const cb: (a: f64, b: f64) => f64 = a => a + 1;
 assert(cb(1, 2) === 2);
 
-fn apply(f: (value: number, index: number) => number): number {
+fn apply(f: (value: f64, index: f64) => f64): f64 {
   return f(10, 3);
 }
 assert(apply(v => v * 2) === 20);
 
 class Collection {
-  items: number[];
-  constructor(self: Collection, items: number[]) { self.items = items; }
-  filter(self: Collection, callback: (value: number, key: number) => boolean): number[] {
-    const out: number[] = [];
+  items: f64[];
+  constructor(self: Collection, items: f64[]) { self.items = items; }
+  filter(self: Collection, callback: (value: f64, key: f64) => boolean): f64[] {
+    const out: f64[] = [];
     for (let i = 0; i < self.items.length; i++) {
       if (callback(self.items[i], i)) out.push(self.items[i]);
     }

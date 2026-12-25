@@ -1,5 +1,5 @@
-export const A: number = 1;
-export fn twice(n: number): number { return n * 2; }
+export const A: f64 = 1;
+export fn twice(n: f64): f64 { return n * 2; }
 export default "a-default";
 export let counter = 0;
 export fn bump(): void { counter++; }

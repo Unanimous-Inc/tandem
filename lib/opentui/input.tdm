@@ -15,14 +15,14 @@ import * as ui from "./renderer.tdm";
 
 export class InputRenderable extends ui.Renderable {
   value: string = "";
-  cursor: number = 0;
+  cursor: f64 = 0;
   placeholder: string = "";
-  textFg: number = -1;
-  placeholderFg: number = 8;
+  textFg: f64 = -1;
+  placeholderFg: f64 = 8;
   cursorAttrs: string = "r";
   // The first character of the value that is on screen: a value wider than the
   // box scrolls rather than hiding the cursor.
-  offset: number = 0;
+  offset: f64 = 0;
 
   constructor(self: InputRenderable, options: ui.Options = {}) {
     super(options);
@@ -33,7 +33,7 @@ export class InputRenderable extends ui.Renderable {
     self.textFg = self.fg;
     self.placeholderFg = options.placeholderFg === undefined ? 8 : options.placeholderFg;
     const recv = self;
-    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       const width = Math.max(1, recv.plain().length);
       return { width: width, height: 1 };
     };
@@ -135,7 +135,7 @@ export class InputRenderable extends ui.Renderable {
   // past the right edge, and back once it comes inside again. This is what a
   // frame does before it draws, so a widget painted before it is laid out still
   // shows the cursor; `follow` is the same rule for a caller that wants it now.
-  window(self: InputRenderable, width: number): number {
+  window(self: InputRenderable, width: f64): f64 {
     if (width <= 0) return self.offset;
     const caret = self.column(self.cursor);
     let offset = self.offset;
@@ -146,13 +146,13 @@ export class InputRenderable extends ui.Renderable {
   }
 
   // The column the caret is drawn at: the width of everything before it.
-  column(self: InputRenderable, index: number): number {
+  column(self: InputRenderable, index: f64): f64 {
     return unicode.width(self.value.slice(0, index));
   }
 
   // The part of the value that fits in `width` columns from `from`, so a line of
   // wide characters never draws past the box it was given.
-  shownIn(self: InputRenderable, from: number, width: number): string {
+  shownIn(self: InputRenderable, from: f64, width: f64): string {
     let out = "";
     let col = 0;
     for (const cluster of ui.clustersOf(self.value.slice(from))) {
@@ -166,7 +166,7 @@ export class InputRenderable extends ui.Renderable {
 
   // The index of the cluster boundary at or before `column`, which is where a
   // click in a wide character puts the caret.
-  indexAt(self: InputRenderable, column: number): number {
+  indexAt(self: InputRenderable, column: f64): f64 {
     let at = 0;
     let col = 0;
     let upto = 0;
@@ -182,7 +182,7 @@ export class InputRenderable extends ui.Renderable {
 
   // The boundary before and after an index: a caret stands between clusters,
   // never between a base character and its mark or inside a wide glyph.
-  before(self: InputRenderable, index: number): number {
+  before(self: InputRenderable, index: f64): f64 {
     let at = 0;
     let upto = 0;
     for (const cluster of ui.clustersOf(self.value)) {
@@ -193,7 +193,7 @@ export class InputRenderable extends ui.Renderable {
     return at;
   }
 
-  after(self: InputRenderable, index: number): number {
+  after(self: InputRenderable, index: f64): f64 {
     let upto = 0;
     for (const cluster of ui.clustersOf(self.value)) {
       upto += cluster.length;

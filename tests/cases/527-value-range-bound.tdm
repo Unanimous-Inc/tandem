@@ -19,7 +19,7 @@ for (let i = 0; i < n; i++) {
 assert(sum === 15, "module-level bound");
 
 // The same shape inside a function, where the name is a local.
-fn total(xs: number[]): number {
+fn total(xs: f64[]): f64 {
   const m = xs.length;
   let s = 0;
   for (let i = 0; i < m; i++) {

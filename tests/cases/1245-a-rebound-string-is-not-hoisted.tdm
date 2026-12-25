@@ -8,7 +8,7 @@
 // Both strings are *parameters*, so the hoist is allowed to consider them at
 // all: a module-scope `let` is a global and refused for a different reason,
 // which would make this case pass without testing anything.
-fn matched(a: string, b: string): number {
+fn matched(a: string, b: string): f64 {
   let s = b;
   let n = 0;
   for (let i = 0; i < 8; i++) {
@@ -18,7 +18,7 @@ fn matched(a: string, b: string): number {
   return n;
 }
 
-fn other_side(a: string, b: string): number {
+fn other_side(a: string, b: string): f64 {
   let t = a;
   let n = 0;
   for (let i = 0; i < 8; i++) {
@@ -44,7 +44,7 @@ assert(other_side(first, second) === 5, "other " + String(other_side(first, seco
 // A rebinding between equal-length strings, so this is about the header and not
 // about an out-of-range index (an out-of-range `s[i] === "A"` segfaults on main
 // too, which is a separate defect reported on its own).
-fn narrowed(): number {
+fn narrowed(): f64 {
   let u = "AB";
   let n = 0;
   for (let i = 0; i < 2; i++) {

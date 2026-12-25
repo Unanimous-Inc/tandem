@@ -3,12 +3,12 @@
 // length and indices.
 //! stdout: ^1,2,3 a,é b,c true true$
 
-const nums: number[] = Array.from([1, 2, 3]);
+const nums: f64[] = Array.from([1, 2, 3]);
 const chars: string[] = Array.from("aé");
 const like: any = { length: 2, 0: "b", 1: "c" };
 const fromLike = Array.from(like);
 
-const source: number[] = [1, 2];
+const source: f64[] = [1, 2];
 const copy = Array.from(source);
 copy.push(3);
 const independent = source.length === 2 && copy.length === 3;

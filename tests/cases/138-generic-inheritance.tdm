@@ -6,11 +6,11 @@ class Base<T> {
 }
 
 // extends with a concrete instantiation: inherited members are instantiated.
-class Sub extends Base<number> {
-  doubled(self: Sub): number { return self.get() * 2; }
+class Sub extends Base<f64> {
+  doubled(self: Sub): f64 { return self.get() * 2; }
 }
 const s = new Sub(21);
-const n: number = s.get();
+const n: f64 = s.get();
 assert(n === 21);
 assert(s.doubled() === 42);
 
@@ -24,11 +24,11 @@ assert(first === "a");
 
 // implements with type arguments: the interface contract is instantiated.
 interface Has<T> { item: T; }
-class Impl implements Has<number> {
-  item: number = 5;
+class Impl implements Has<f64> {
+  item: f64 = 5;
 }
-const h: Has<number> = new Impl();
-const hn: number = h.item;
+const h: Has<f64> = new Impl();
+const hn: f64 = h.item;
 assert(hn === 5);
 
 // the inherited field keeps its instantiated type

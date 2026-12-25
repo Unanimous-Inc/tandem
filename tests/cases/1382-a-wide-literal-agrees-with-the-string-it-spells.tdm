@@ -23,13 +23,13 @@ const s = arr[0];
 
 // The same text, built at run time, so the two can be compared directly.
 let built: string = "";
-for (let i: number = 0; i < 1; i++) {
+for (let i: f64 = 0; i < 1; i++) {
   built = built + "héllo wörld";
 }
 
 assert(s.length === built.length, "the literal's count disagreed: " + s.length + " vs " + built.length);
 assert(s.length === 11, String(s.length));
-for (let i: number = 0; i < s.length; i++) {
+for (let i: f64 = 0; i < s.length; i++) {
   assert(s.charCodeAt(i) === built.charCodeAt(i), "character " + i + " disagreed");
   assert(s[i] === built[i], "the subscript at " + i + " disagreed");
 }

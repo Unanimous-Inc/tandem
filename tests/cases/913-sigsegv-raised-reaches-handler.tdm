@@ -5,7 +5,7 @@
 //! stdout: ^handler 11$
 
 let got = 0;
-os.onSignal(os.SIGSEGV, (sig: number): void => {
+os.onSignal(os.SIGSEGV, (sig: f64): void => {
   got = sig;
 });
 

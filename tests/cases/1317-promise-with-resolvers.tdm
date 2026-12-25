@@ -27,7 +27,7 @@ assert(caught === "nope", "rejection reason: " + String(caught));
 
 // The pair works from inside a callback, which is the shape it exists for.
 const q: any = Promise.withResolvers();
-const settleSoon = (v: number): void => {
+const settleSoon = (v: f64): void => {
   q.resolve(v * 2);
 };
 settleSoon(21);

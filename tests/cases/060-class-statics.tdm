@@ -1,21 +1,21 @@
 class Counter {
-  static count: number = 0;
+  static count: f64 = 0;
   static label: string = "counter";
-  id: number;
+  id: f64;
 
   constructor(self: Counter) {
     Counter.count++;
     self.id = Counter.count;
   }
 
-  static make(n: number): Counter[] {
+  static make(n: f64): Counter[] {
     const out = [];
     for (let i = 0; i < n; i++) out.push(new Counter());
     return out;
   }
 
   static reset(): void { Counter.count = 0; }
-  static get current(): number { return Counter.count; }
+  static get current(): f64 { return Counter.count; }
 }
 
 const a = new Counter();
@@ -38,7 +38,7 @@ assert(Sub.label === "sub" && Counter.label === "counter");
 
 // `this` in a static method is the class.
 class WithThis {
-  static v: number = 1;
-  static bump(): number { WithThis.v++; return WithThis.v; }
+  static v: f64 = 1;
+  static bump(): f64 { WithThis.v++; return WithThis.v; }
 }
 assert(WithThis.bump() === 2 && WithThis.v === 2);

@@ -7,7 +7,7 @@ class Node {
   next: any = null;
 }
 
-fn chain(depth: number): Node {
+fn chain(depth: f64): Node {
   let head = new Node();
   for (let i = 0; i < depth; i++) {
     const n = new Node();

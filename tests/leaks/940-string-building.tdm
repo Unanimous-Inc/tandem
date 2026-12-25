@@ -23,7 +23,7 @@ const ITER = 2000 / SCALE;
 const WARM = 200 / SCALE;
 const LIMIT = 16 * 1024;
 
-fn work(k: number): string {
+fn work(k: f64): string {
   let s = "row " + k + ":";
   for (let j = 0; j < 8; j++) s += j;
   return s;

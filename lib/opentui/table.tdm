@@ -11,7 +11,7 @@ import * as ui from "./renderer.tdm";
 export class TableRenderable extends ui.Renderable {
   columns: string[] = [];
   rows: string[][] = [];
-  headerFg: number = 15;
+  headerFg: f64 = 15;
   headerAttrs: string = "b";
   rule: string = "─";
   vertical: string = "│";
@@ -19,13 +19,13 @@ export class TableRenderable extends ui.Renderable {
   // The selected body row, or -1 when no key has selected one: a table nobody
   // has moved through is a plain grid, so its frame is the same frame as before
   // the keyboard existed.
-  selected: number = -1;
+  selected: f64 = -1;
   // The first body row drawn, which is derived from `selected` on every paint
   // and kept between frames so a selection that is already on screen does not
   // scroll it.
-  offset: number = 0;
-  selectedFg: number = 0;
-  selectedBg: number = 4;
+  offset: f64 = 0;
+  selectedFg: f64 = 0;
+  selectedBg: f64 = 4;
 
   constructor(self: TableRenderable, options: ui.Options = {}) {
     super(options);
@@ -36,7 +36,7 @@ export class TableRenderable extends ui.Renderable {
     self.selectedFg = options.selectedFg === undefined ? 0 : options.selectedFg;
     self.selectedBg = options.selectedBg === undefined ? 4 : options.selectedBg;
     const recv = self;
-    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       return { width: recv.width(), height: recv.height() };
     };
   }
@@ -46,7 +46,7 @@ export class TableRenderable extends ui.Renderable {
     self.rows = rows;
   }
 
-  columnCount(self: TableRenderable): number {
+  columnCount(self: TableRenderable): f64 {
     let count = self.columns.length;
     for (const row of self.rows) {
       if (row.length > count) count = row.length;
@@ -54,7 +54,7 @@ export class TableRenderable extends ui.Renderable {
     return count;
   }
 
-  columnWidth(self: TableRenderable, index: number): number {
+  columnWidth(self: TableRenderable, index: f64): f64 {
     let widest = 0;
     if (index < self.columns.length && self.columns[index].length > widest) widest = self.columns[index].length;
     for (const row of self.rows) {
@@ -65,7 +65,7 @@ export class TableRenderable extends ui.Renderable {
 
   // Every row is padded to the same number of cells: cells are one space wider
   // than the column either side, and the rules are one cell each.
-  width(self: TableRenderable): number {
+  width(self: TableRenderable): f64 {
     const count = self.columnCount();
     if (count === 0) return 0;
     let total = count - 1;
@@ -73,7 +73,7 @@ export class TableRenderable extends ui.Renderable {
     return total;
   }
 
-  height(self: TableRenderable): number {
+  height(self: TableRenderable): f64 {
     if (self.rows.length === 0) return 0;
     return self.rows.length + 2;
   }
@@ -86,7 +86,7 @@ export class TableRenderable extends ui.Renderable {
   // Move the selection by `by` body rows. The first move in a table nobody has
   // selected lands on the near end — the top going down, the bottom going up —
   // rather than one row in from a row that was never there.
-  move(self: TableRenderable, by: number): void {
+  move(self: TableRenderable, by: f64): void {
     if (self.rows.length === 0) {
       self.selected = -1;
       return;
@@ -98,7 +98,7 @@ export class TableRenderable extends ui.Renderable {
 
   // The rows the layout leaves for the body, which is what a page is: the
   // header and the rule each take one row.
-  bodyHeight(self: TableRenderable): number {
+  bodyHeight(self: TableRenderable): f64 {
     let rows = self.layout.ch;
     if (self.columns.length > 0) rows -= 1;
     rows -= 1;
@@ -108,7 +108,7 @@ export class TableRenderable extends ui.Renderable {
   // The first body row that is on screen: enough rows to hold the selection,
   // never past the end of the table, and unchanged while the selection is
   // already visible.
-  window(self: TableRenderable, height: number): number {
+  window(self: TableRenderable, height: f64): f64 {
     if (height <= 0) return 0;
     let offset = self.offset;
     if (self.selected - offset > height - 1) offset = self.selected - (height - 1);
@@ -150,13 +150,13 @@ export class TableRenderable extends ui.Renderable {
     return false;
   }
 
-  cell(self: TableRenderable, text: string, width: number): string {
+  cell(self: TableRenderable, text: string, width: f64): string {
     let out = " " + text;
     while (out.length < width + 1) out += " ";
     return out + " ";
   }
 
-  line(self: TableRenderable, row: string[], fg: number, attrs: string): string {
+  line(self: TableRenderable, row: string[], fg: f64, attrs: string): string {
     const count = self.columnCount();
     let out = "";
     for (let i = 0; i < count; i++) {

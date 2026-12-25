@@ -30,7 +30,7 @@ assert(ins.step() === false);
 ins.bind([null, -0.25, "", [0, 1, 254, 255]]);
 assert(ins.step() === false);
 
-let megabytes: number[] = [];
+let megabytes: f64[] = [];
 for (let i = 0; i < 1024 * 1024; i++) megabytes.push(i % 256);
 ins.bind([2, 7.25, "megabyte", megabytes]);
 assert(ins.step() === false);

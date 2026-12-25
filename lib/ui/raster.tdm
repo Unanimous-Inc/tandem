@@ -16,29 +16,29 @@ import { FONT_ALPHA, FONT_FIRST, FONT_HEIGHT, FONT_LAST, FONT_WIDTH } from "./fo
 import { X11 } from "./x11.tdm";
 
 export class Color {
-  red: number = 0;
-  green: number = 0;
-  blue: number = 0;
+  red: f64 = 0;
+  green: f64 = 0;
+  blue: f64 = 0;
 
-  constructor(self: Color, red: number = 0, green: number = 0, blue: number = 0) {
+  constructor(self: Color, red: f64 = 0, green: f64 = 0, blue: f64 = 0) {
     self.red = clampByte(red);
     self.green = clampByte(green);
     self.blue = clampByte(blue);
   }
 
-  static rgb(red: number, green: number, blue: number): Color {
+  static rgb(red: f64, green: f64, blue: f64): Color {
     return new Color(red, green, blue);
   }
 
-  static hex(value: number): Color {
+  static hex(value: f64): Color {
     return new Color((value >> 16) & 255, (value >> 8) & 255, value & 255);
   }
 
-  value(self: Color): number {
+  value(self: Color): f64 {
     return (self.red << 16) | (self.green << 8) | self.blue;
   }
 
-  mix(self: Color, other: Color, amount: number): Color {
+  mix(self: Color, other: Color, amount: f64): Color {
     const a = amount < 0 ? 0 : (amount > 1 ? 1 : amount);
     return new Color(
       Math.round(self.red + (other.red - self.red) * a),
@@ -48,7 +48,7 @@ export class Color {
   }
 }
 
-fn clampByte(value: number): number {
+fn clampByte(value: f64): f64 {
   const n = Math.round(value);
   if (n < 0) return 0;
   if (n > 255) return 255;
@@ -56,19 +56,19 @@ fn clampByte(value: number): number {
 }
 
 export class Canvas {
-  width: number = 0;
-  height: number = 0;
-  pixels: number[] = [];
-  clipLeft: number = 0;
-  clipTop: number = 0;
-  clipRight: number = 0;
-  clipBottom: number = 0;
+  width: f64 = 0;
+  height: f64 = 0;
+  pixels: f64[] = [];
+  clipLeft: f64 = 0;
+  clipTop: f64 = 0;
+  clipRight: f64 = 0;
+  clipBottom: f64 = 0;
   x11: X11 | null = null;
-  windowId: number = 0;
-  gc: number = 0;
-  frames: number = 0;
+  windowId: f64 = 0;
+  gc: f64 = 0;
+  frames: f64 = 0;
 
-  constructor(self: Canvas, width: number, height: number) {
+  constructor(self: Canvas, width: f64, height: f64) {
     self.width = width < 1 ? 1 : width;
     self.height = height < 1 ? 1 : height;
     self.resetClip();
@@ -77,7 +77,7 @@ export class Canvas {
 
   allocate(self: Canvas): void {
     const total = self.width * self.height;
-    const pixels: number[] = [];
+    const pixels: f64[] = [];
     for (let i = 0; i < total; i++) pixels.push(0);
     self.pixels = pixels;
   }
@@ -91,7 +91,7 @@ export class Canvas {
 
   // Binds the canvas to a window's drawable; until then it is a pixel surface
   // (which is what a test draws on).
-  attach(self: Canvas, x11: X11, window: number, gc: number): void {
+  attach(self: Canvas, x11: X11, window: f64, gc: f64): void {
     self.x11 = x11;
     self.windowId = window;
     self.gc = gc;
@@ -101,25 +101,25 @@ export class Canvas {
     self.x11 = null;
   }
 
-  resize(self: Canvas, width: number, height: number): void {
+  resize(self: Canvas, width: f64, height: f64): void {
     self.width = width < 1 ? 1 : width;
     self.height = height < 1 ? 1 : height;
     self.resetClip();
     self.allocate();
   }
 
-  setClip(self: Canvas, x: number, y: number, width: number, height: number): void {
+  setClip(self: Canvas, x: f64, y: f64, width: f64, height: f64): void {
     self.clipLeft = x < 0 ? 0 : x;
     self.clipTop = y < 0 ? 0 : y;
     self.clipRight = x + width > self.width ? self.width : x + width;
     self.clipBottom = y + height > self.height ? self.height : y + height;
   }
 
-  clear(self: Canvas, color: number): void {
+  clear(self: Canvas, color: f64): void {
     self.fillRect(0, 0, self.width, self.height, color);
   }
 
-  fillRect(self: Canvas, x: number, y: number, width: number, height: number, color: number): void {
+  fillRect(self: Canvas, x: f64, y: f64, width: f64, height: f64, color: f64): void {
     const x0 = x < self.clipLeft ? self.clipLeft : x;
     const y0 = y < self.clipTop ? self.clipTop : y;
     let x1 = x + width;
@@ -136,7 +136,7 @@ export class Canvas {
     if (self.x11 !== null) self.x11.fillRect(self.windowId, color, x0, y0, x1 - x0, y1 - y0);
   }
 
-  strokeRect(self: Canvas, x: number, y: number, width: number, height: number, color: number): void {
+  strokeRect(self: Canvas, x: f64, y: f64, width: f64, height: f64, color: f64): void {
     self.fillRect(x, y, width, 1, color);
     self.fillRect(x, y + height - 1, width, 1, color);
     self.fillRect(x, y, 1, height, color);
@@ -147,7 +147,7 @@ export class Canvas {
   // every pixel repeated `scale` times. The coverage value decides how much of
   // the colour lands, so text sits on a background instead of stamping a box
   // over it.
-  glyph(self: Canvas, x: number, y: number, code: number, color: number, scale: number): void {
+  glyph(self: Canvas, x: f64, y: f64, code: f64, color: f64, scale: f64): void {
     if (code < FONT_FIRST || code > FONT_LAST) return;
     const glyphIndex = code - FONT_FIRST;
     const base = glyphIndex * FONT_WIDTH * FONT_HEIGHT;
@@ -183,7 +183,7 @@ export class Canvas {
 
   // Draws a run of text and sends the run itself, not the window, to the
   // display.
-  text(self: Canvas, x: number, y: number, text: string, color: number, scale: number = 1): number {
+  text(self: Canvas, x: f64, y: f64, text: string, color: f64, scale: f64 = 1): f64 {
     let pen = x;
     for (let i = 0; i < text.length; i++) {
       const code = text.charCodeAt(i);
@@ -197,13 +197,13 @@ export class Canvas {
     return width;
   }
 
-  textWidth(self: Canvas, text: string, scale: number = 1): number {
+  textWidth(self: Canvas, text: string, scale: f64 = 1): f64 {
     return text.length * FONT_WIDTH * scale;
   }
 
   // Sends a rectangle of the pixel surface as one PutImage, clipped to the
   // window. Every text run goes through here.
-  sendRegion(self: Canvas, x: number, y: number, width: number, height: number): void {
+  sendRegion(self: Canvas, x: f64, y: f64, width: f64, height: f64): void {
     if (self.x11 === null) return;
     let x0 = x < 0 ? 0 : x;
     let y0 = y < 0 ? 0 : y;
@@ -217,8 +217,8 @@ export class Canvas {
 
   // The bytes PutImage carries: four bytes per pixel, blue first, because the
   // display's byte order is little-endian and a pixel is 0x00RRGGBB.
-  encode(self: Canvas, left: number, top: number, right: number, bottom: number): number[] {
-    const out: number[] = [];
+  encode(self: Canvas, left: f64, top: f64, right: f64, bottom: f64): f64[] {
+    const out: f64[] = [];
     const pixels = self.pixels;
     const stride = self.width;
     for (let row = top; row < bottom; row++) {
@@ -238,7 +238,7 @@ export class Canvas {
   }
 }
 
-fn blend(destination: number, source: number, coverage: number): number {
+fn blend(destination: f64, source: f64, coverage: f64): f64 {
   const a = coverage / 255;
   const b = 1 - a;
   const red = Math.floor(((source >> 16) & 255) * a + ((destination >> 16) & 255) * b);

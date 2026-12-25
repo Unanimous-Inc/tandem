@@ -31,7 +31,7 @@ if (-1) {
 }
 assert(hits === 4);
 
-const none: number[] = [];
+const none: f64[] = [];
 if (none) {
   hits = hits + 1;
 }
@@ -41,7 +41,7 @@ assert(!!none === true);
 
 // A condition computed at run time, so the rule is read by the interpreter and
 // not only folded by the compiler.
-fn pick(n: number): number {
+fn pick(n: f64): f64 {
   return n;
 }
 if (pick(0)) {

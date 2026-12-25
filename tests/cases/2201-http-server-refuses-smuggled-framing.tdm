@@ -8,7 +8,7 @@ const server = web.create((req) => "ok", { port: 0 });
 const port = server.port;
 const running = server.start();
 
-fn statusOf(request: string): number {
+fn statusOf(request: string): f64 {
   const fd = net.connect("127.0.0.1", port);
   net.send(fd, request);
   let head = "";

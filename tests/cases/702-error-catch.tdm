@@ -1,7 +1,7 @@
 //! stdout: ^error-catch ok$
 // A thrown Error is caught as a value: `.message` and `.name` work on the
 // binding, and `String(e)` is the same text as outside the handler.
-fn parse(text: string): number {
+fn parse(text: string): f64 {
   if (text === "") throw new Error("empty input");
   return 0;
 }

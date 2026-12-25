@@ -1,0 +1,41 @@
+//! stdout: ^widths ok$
+// The ten type names compile and bind their ranges, char holds one scalar and
+// widens to string, arithmetic answers the operands' common width, and
+// division always answers f64.
+let a: i8 = 127;
+let b: i8 = -128;
+let c: u8 = 255;
+let d: i16 = 32767;
+let e: u16 = 65535;
+let f: i32 = 2147483647;
+let g: u32 = 4294967295;
+let h: i64 = 9007199254740992;
+let k: u64 = 9007199254740992;
+let m: f64 = 1.5;
+let ch: char = "😀";
+assert(a === 127 && b === -128 && c === 255);
+assert(d === 32767 && e === 65535);
+assert(f === 2147483647 && g === 4294967295);
+assert(h === 9007199254740992 && k === 9007199254740992);
+assert(m === 1.5);
+
+let s: string = ch;
+assert(s === "😀");
+let lo: char = "a";
+let hi: char = "b";
+assert(lo < hi);
+
+let x: i8 = 9;
+let y: i8 = 4;
+let sum: i64 = x + y;
+assert(sum === 13);
+let q: f64 = x / y;
+assert(q === 2.25);
+let p: i64 = 7;
+let r: i64 = 2;
+let whole: f64 = 8 / 2;
+assert(whole === 4);
+assert(p / r === 3.5);
+let mixed: f64 = x + 1.5;
+assert(mixed === 10.5);
+println("widths ok");
