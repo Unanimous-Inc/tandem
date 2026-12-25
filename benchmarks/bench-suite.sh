@@ -184,15 +184,16 @@ workloads="levenshtein-matrix levenshtein-rows levenshtein-batch nbody bintree c
 # count as a multiplier on that argument instead of a BENCH_REPEAT loop, so the
 # measured program stays byte-for-byte the program the earlier tables timed.
 scale_args() { # scale_args <name> <args> <repeat> : echoes the argv to run
+    local rep=$3
     case $1 in
         levenshtein-matrix|levenshtein-rows)
             set -- $2
-            if [ $# -ge 2 ]; then echo "$1 $(( $2 * $3 ))"; else echo "$1 $(( 1 * $3 ))"; fi ;;
+            if [ $# -ge 2 ]; then echo "$1 $(( $2 * rep ))"; else echo "$1 $(( 1 * rep ))"; fi ;;
         levenshtein-batch)
-            echo "128 $(( 32 * $3 ))" ;;
+            echo "128 $(( 32 * rep ))" ;;
         bintree)
             set -- $2
-            if [ $# -ge 2 ]; then echo "$1 $(( $2 * $3 ))"; else echo "$1 $(( 8 * $3 ))"; fi ;;
+            if [ $# -ge 2 ]; then echo "$1 $(( $2 * rep ))"; else echo "$1 $(( 8 * rep ))"; fi ;;
         *) echo "$2" ;;
     esac
 }
