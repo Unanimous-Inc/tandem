@@ -584,4 +584,4 @@ tandem version                    print the version
 | `--shared` | `build` writes a loadable library instead of an executable |
 | `-h`, `--help` | this message |
 
-Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `reference-divergences.md`.
+Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `reference-divergences.md`.
