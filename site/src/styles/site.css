@@ -717,6 +717,7 @@ html.has-motion [data-reveal]:not(.is-in) { opacity: 0; transform: translateY(18
 .site-three.is-enter { animation: site-enter 520ms var(--cy-ease-out) both; }
 
 /* ---- Agent install -------------------------------------------------------- */
+.site-rolling-note { margin-top: calc(var(--cy-space-2) * -1); }
 .site-agent-install { display: grid; gap: var(--cy-space-3); width: min(100%, 58rem); }
 .site-agent-install .cy-code { width: 100%; }
 .site-agent-install .cy-hint a,
