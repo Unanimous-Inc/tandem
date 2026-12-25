@@ -1,0 +1,170 @@
+---
+import BaseLayout from '../layouts/Base.astro';
+import { benchmarkRows, benchmarkMeta, exceptionGroups } from '../data/benchmarks';
+
+const over = benchmarkRows.filter((row) => row.verdict === 'fail');
+const groups = exceptionGroups.map((group) => ({
+  ...group,
+  rows: benchmarkRows.filter((row) => row.workload === group.workload),
+}));
+const fmtMs = (value: number) => value.toFixed(3);
+const fmtRatio = (value: number) => `${value.toFixed(2)}x`;
+---
+
+<BaseLayout
+  title="Benchmarks"
+  description="Tandem against C on 22 rows: 2 rows at or under 1.00x C (bintree 14 x2 0.79x, bintree 16 x4 0.71x), geomean tandem/C 2.08x."
+>
+  <section class="cy-page-head">
+    <div class="cy-container">
+      <span class="cy-eyebrow">Benchmarks</span>
+      <h1 class="cy-display-2">The verdict is the timed table.</h1>
+      <p class="cy-page-lead">
+        One fresh pass at commit <code>{benchmarkMeta.commitShort}</code>: {benchmarkMeta.passing} of {benchmarkMeta.rows}
+        rows are at or under 1.00x on this pass. Geomean tandem/C over the {benchmarkMeta.rows} rows is
+        {benchmarkMeta.geomean.toFixed(3)}x ({benchmarkMeta.geomean.toFixed(2)}x). The other {over.length} rows are
+        above 1.00x and are named below with their reasons.
+      </p>
+      <div class="cy-stat-row">
+        <div class="cy-stat">
+          <span class="cy-stat__label">At or under 1.00x C</span>
+          <span class="cy-stat__value cy-stat__value--oxide">{benchmarkMeta.passing} / {benchmarkMeta.rows}</span>
+          <span class="cy-stat__meta">bintree 14 x2 · 0.79x · bintree 16 x4 · 0.71x</span>
+        </div>
+        <div class="cy-stat">
+          <span class="cy-stat__label">Geomean tandem/C</span>
+          <span class="cy-stat__value">{benchmarkMeta.geomean.toFixed(2)}x</span>
+          <span class="cy-stat__meta">over all {benchmarkMeta.rows} rows</span>
+        </div>
+        <div class="cy-stat">
+          <span class="cy-stat__label">Above 1.00x C</span>
+          <span class="cy-stat__value">{over.length}</span>
+          <span class="cy-stat__meta">named in the exception list</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule">
+    <div class="cy-container">
+      <div class="cy-section-head">
+        <span class="cy-eyebrow">All 22 rows</span>
+        <h2 class="cy-display-3">Wall-clock time, medians of {benchmarkMeta.reps} rounds.</h2>
+        <p class="cy-section-lead">
+          A row passes when Tandem's median wall time is at or under C's, never on its instruction ratio. A row below the
+          {benchmarkMeta.floorMs} ms floor is repeated inside the timed region until it clears the floor; the repeat
+          count is printed beside every row.
+        </p>
+      </div>
+      <div class="cy-table-wrap">
+        <table class="cy-table">
+          <caption>Tandem against C at pass {benchmarkMeta.commitShort}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Workload</th>
+              <th scope="col">Size</th>
+              <th scope="col" class="cy-num">Tandem ms</th>
+              <th scope="col" class="cy-num">C ms</th>
+              <th scope="col" class="cy-num">Tandem/C</th>
+              <th scope="col">Result</th>
+              <th scope="col" class="cy-num">Repeat</th>
+            </tr>
+          </thead>
+          <tbody>
+            {benchmarkRows.map((row) => (
+              <tr class={row.verdict === 'pass' ? 'is-selected' : undefined}>
+                <td class="cy-strong">{row.workload}</td>
+                <td>{row.size}</td>
+                <td class="cy-num">{fmtMs(row.tandemMs)}</td>
+                <td class="cy-num">{fmtMs(row.cMs)}</td>
+                <td class={`cy-num ${row.verdict === 'pass' ? 'cy-win' : ''}`}>{fmtRatio(row.ratio)}</td>
+                <td>
+                  <span class={`cy-badge ${row.verdict === 'pass' ? 'cy-badge--oxide' : 'cy-badge--muted'}`}>
+                    {row.verdict === 'pass' ? 'pass' : 'fail'}
+                  </span>
+                </td>
+                <td class="cy-num">{row.repeat}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p class="cy-hint site-table-note">
+        Pass rows are marked in Exception Oxide, the one mark the design system reserves for a held-out winner. Tandem's
+        timed total (<code>tandem ms × repeat</code>) clears 50 ms on every row.
+      </p>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule">
+    <div class="cy-container">
+      <div class="cy-section-head">
+        <span class="cy-eyebrow">The 20 rows over 1.00x</span>
+        <h2 class="cy-display-3">No spin.</h2>
+        <p class="cy-section-lead">
+          Every row over 1.00x is named here with the reason it is still over the line. The instruction table underneath
+          the timed verdict explains a row; it does not decide it.
+        </p>
+      </div>
+      <div class="site-exception-list">
+        {groups.map((group) => (
+          <article class="cy-callout site-exception">
+            <span class="cy-callout__icon" aria-hidden="true">!</span>
+            <div>
+              <span class="cy-callout__title">{group.workload}</span>
+              <p class="site-exception__rows">
+                {group.rows.map((row) => `${row.size} (${fmtRatio(row.ratio)})`).join(' · ')}
+              </p>
+              <p>{group.reason}</p>
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule">
+    <div class="cy-container">
+      <div class="cy-section-head">
+        <span class="cy-eyebrow">Method</span>
+        <h2 class="cy-display-3">How the numbers are taken.</h2>
+      </div>
+      <div class="site-grid-2">
+        <div class="site-stack">
+          <ul class="site-method-list">
+            <li><strong>Interleaved rounds.</strong> One process at a time; each row is the median of {benchmarkMeta.reps} measured interleaved rounds, with all 22 result lines matching across the languages.</li>
+            <li><strong>Two builds.</strong> Each C twin is built from <code>benchmarks/&lt;row&gt;.c</code> with <code>clang-23 -O2 -lm</code>. Tandem is built from this tree by its own compiler, emitted program at the default <code>-O3</code>, runtime at <code>-O2</code>.</li>
+            <li><strong>The 50 ms floor.</strong> A passing row must have at least 50 ms of Tandem work inside its timed region. A shorter row is repeated inside the region until the total clears 50 ms; the reported figure is the total divided by the repeat count.</li>
+            <li><strong>Clock.</strong> Timings are milliseconds from each program's own monotonic clock, wrapped around the workload and nothing else.</li>
+          </ul>
+        </div>
+        <div class="site-stack">
+          <div class="cy-callout">
+            <span class="cy-callout__icon" aria-hidden="true">i</span>
+            <div>
+              <span class="cy-callout__title">Pass</span>
+              <p>
+                {benchmarkMeta.machine}. Commit <code>{benchmarkMeta.commitShort}</code>, measured with{' '}
+                <code>benchmarks/bench-suite.sh --reps {benchmarkMeta.reps}</code>.
+              </p>
+            </div>
+          </div>
+          <div class="cy-callout cy-callout--note">
+            <span class="cy-callout__icon" aria-hidden="true">n</span>
+            <div>
+              <span class="cy-callout__title">Diagnostic, not verdict</span>
+              <p>
+                The retired-instruction table underneath the timed verdict was measured at <code>387c2a6f</code>: 3 of 22
+                rows are at or under 1.00x on instructions, geomean 1.613x. It explains a row; the timed table decides it.
+              </p>
+            </div>
+          </div>
+          <div class="cy-btn-group">
+            <a class="cy-btn cy-btn--secondary" href="https://github.com/Unanimous-Inc/tandem/blob/main/benchmarks/README-bench.md">README-bench.md</a>
+            <a class="cy-btn cy-btn--ghost" href="https://github.com/Unanimous-Inc/tandem/blob/main/docs/benchmark-results.md">benchmark-results.md</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

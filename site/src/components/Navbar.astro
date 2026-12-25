@@ -1,0 +1,62 @@
+---
+const path = Astro.url.pathname;
+const links = [
+  { href: '/', label: 'Overview' },
+  { href: '/language', label: 'Language' },
+  { href: '/benchmarks', label: 'Benchmarks' },
+  { href: '/docs', label: 'Docs' },
+  { href: '/install', label: 'Install' },
+];
+const isActive = (href: string) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
+---
+
+<header class="site-header">
+  <nav class="cy-navbar" aria-label="Primary">
+    <a class="cy-navbar__brand" href="/" aria-label="Tandem home">
+      <span class="cy-logo cy-logo--sm">
+        <svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true">
+          <rect width="38" height="28" fill="#1D46E6"></rect>
+          <rect x="7" y="6" width="24" height="5" fill="#E9EEF0"></rect>
+          <rect x="16" y="13" width="15" height="5" fill="#E9EEF0"></rect>
+          <rect x="7" y="21" width="5" height="3" fill="#9C1B2F"></rect>
+        </svg>
+        <span class="cy-logo__name">Tandem</span>
+      </span>
+    </a>
+    <div class="cy-navbar__links">
+      {links.map((link) => (
+        <a class="cy-navbar__link" href={link.href} aria-current={isActive(link.href) ? 'page' : undefined}>
+          {link.label}
+        </a>
+      ))}
+    </div>
+    <span class="cy-navbar__spacer"></span>
+    <span class="cy-navbar__version">v4.13.0</span>
+    <div class="cy-navbar__actions">
+      <a class="cy-btn cy-btn--ghost cy-btn--sm site-nav-github" href="https://github.com/Unanimous-Inc/tandem">GitHub</a>
+      <a class="cy-btn cy-btn--primary cy-btn--sm" href="/install">Install</a>
+      <button
+        class="cy-btn cy-btn--secondary cy-btn--sm cy-btn--icon cy-navbar__menu"
+        type="button"
+        aria-expanded="false"
+        aria-controls="site-mobile-nav"
+        aria-label="Open navigation"
+        data-nav-toggle
+      >
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" stroke-width="1.6"></path>
+        </svg>
+      </button>
+    </div>
+  </nav>
+  <div class="site-mobile-nav" id="site-mobile-nav" data-mobile-nav hidden>
+    <nav class="cy-container site-mobile-nav__inner" aria-label="Mobile">
+      {links.map((link) => (
+        <a class="site-mobile-nav__link" href={link.href} aria-current={isActive(link.href) ? 'page' : undefined}>
+          {link.label}
+        </a>
+      ))}
+      <a class="site-mobile-nav__link" href="https://github.com/Unanimous-Inc/tandem">GitHub</a>
+    </nav>
+  </div>
+</header>

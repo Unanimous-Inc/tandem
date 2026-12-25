@@ -1,0 +1,33 @@
+---
+import type { DocPage, DocSection } from '../lib/docs';
+import { docHref } from '../lib/docs';
+
+interface Props {
+  sections: DocSection[];
+  current?: DocPage;
+}
+
+const { sections, current } = Astro.props;
+---
+
+<nav class="docs-nav" aria-label="Docs">
+  {sections.map((section) => (
+    <div class="docs-nav__group">
+      <span class="docs-nav__heading">{section.name}</span>
+      <ul class="docs-nav__list">
+        {section.pages.map((page) => (
+          <li>
+            <a
+              class="docs-nav__link"
+              href={docHref(page)}
+              aria-current={current && page.slug === current.slug ? 'page' : undefined}
+            >
+              <span class="docs-nav__order">{String(page.order).padStart(2, '0')}</span>
+              <span>{page.title}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ))}
+</nav>

@@ -1,0 +1,21 @@
+---
+import BaseLayout from '../layouts/Base.astro';
+---
+
+<BaseLayout title="404" description="That page is not on the drafting table.">
+  <section class="site-404">
+    <div class="cy-container">
+      <span class="cy-eyebrow">404 / Not found</span>
+      <h1 class="cy-display-1">Off the sheet.</h1>
+      <p class="cy-page-lead">
+        That path does not exist. Try the overview, the language notes, the benchmark table or the docs.
+      </p>
+      <div class="cy-btn-group">
+        <a class="cy-btn cy-btn--primary cy-btn--lg" href="/">Overview</a>
+        <a class="cy-btn cy-btn--secondary cy-btn--lg" href="/docs">Docs</a>
+        <a class="cy-btn cy-btn--ghost cy-btn--lg" href="/install">Install</a>
+      </div>
+      <div class="site-404__rule cy-ruler" aria-hidden="true"></div>
+    </div>
+  </section>
+</BaseLayout>

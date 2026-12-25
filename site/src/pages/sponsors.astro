@@ -1,0 +1,59 @@
+---
+import BaseLayout from '../layouts/Base.astro';
+---
+
+<BaseLayout
+  title="Sponsors"
+  description="Tandem's supporters: Sentry supports Tandem with error and performance monitoring, and OSS Club · Winter ’27."
+>
+  <section class="cy-page-head">
+    <div class="cy-container">
+      <span class="cy-eyebrow">Supporters</span>
+      <h1 class="cy-display-2">Supported by.</h1>
+      <p class="cy-page-lead">
+        Tandem is a personal project published under the MIT licence. These are the organisations listed in the README's
+        Supporters block.
+      </p>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule">
+    <div class="cy-container">
+      <div class="site-sponsor-grid">
+        <article class="cy-card site-sponsor-card">
+          <span class="cy-card__kicker">Monitoring</span>
+          <div class="site-sponsor-card__logo">
+            <img src="/media/sentry-wordmark-light.png" width="200" height="44" alt="Sentry" />
+          </div>
+          <h2 class="cy-card__title">Sentry</h2>
+          <p class="cy-card__body">Sentry supports Tandem with error and performance monitoring.</p>
+          <div class="cy-card__footer">
+            <a class="cy-btn cy-btn--secondary cy-btn--sm" href="https://sentry.io">sentry.io</a>
+          </div>
+        </article>
+
+        <article class="cy-card site-sponsor-card">
+          <span class="cy-card__kicker">Community</span>
+          <div class="site-sponsor-card__logo">
+            <img src="/media/oss-club-dark.svg" width="159" height="24" alt="OSS Club · Winter ’27" />
+          </div>
+          <h2 class="cy-card__title">OSS Club</h2>
+          <p class="cy-card__body">OSS Club · Winter ’27.</p>
+          <div class="cy-card__footer">
+            <a class="cy-btn cy-btn--ghost cy-btn--sm" href="https://github.com/Unanimous-Inc/tandem/blob/main/README.md">README.md</a>
+          </div>
+        </article>
+      </div>
+      <div class="cy-callout cy-callout--note site-sponsor-note">
+        <span class="cy-callout__icon" aria-hidden="true">n</span>
+        <div>
+          <span class="cy-callout__title">About Tandem</span>
+          <p>
+            Tandem is a small, TypeScript-flavoured language that compiles to native code. It comes with no warranty and
+            no commitment to fix bugs, review pull requests or publish releases on any schedule.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

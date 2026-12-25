@@ -1,0 +1,24 @@
+---
+import { Code } from 'astro:components';
+import { cyanotypeTheme } from '../lib/shiki-theme.mjs';
+
+interface Props {
+  code: string;
+  label?: string;
+  lang?: string;
+  title?: string;
+}
+
+const { code, label = 'tandem', lang = 'ts', title } = Astro.props;
+---
+
+<div class="cy-code">
+  <div class="cy-code__bar">
+    <span class="cy-code__bar-title">
+      {title && <span class="cy-code__bar-name">{title}</span>}
+      <span class="cy-code__lang">{label}</span>
+    </span>
+    <button class="cy-copy" type="button" data-copy>Copy</button>
+  </div>
+  <Code code={code} lang={lang} theme={cyanotypeTheme} />
+</div>

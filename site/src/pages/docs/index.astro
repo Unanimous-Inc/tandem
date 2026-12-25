@@ -1,0 +1,64 @@
+---
+import BaseLayout from '../../layouts/Base.astro';
+import DocsSearch from '../../components/DocsSearch.astro';
+import { loadDocs, groupSections, docHref } from '../../lib/docs';
+
+const pages = await loadDocs();
+const sections = groupSections(pages);
+---
+
+<BaseLayout title="Docs" description="Tandem documentation: guides and reference pages grouped by section.">
+  <section class="cy-page-head">
+    <div class="cy-container">
+      <span class="cy-eyebrow">Docs</span>
+      <h1 class="cy-display-2">Tandem documentation.</h1>
+      <p class="cy-page-lead">
+        Guides and reference pages, grouped by section. Docs describe <code>main</code> — the tree after Tandem 4.13.0 —
+        and the numeric width names, <code>char</code>, <code>cstring</code> and <code>ptr</code> are unreleased.
+      </p>
+      <div class="site-docs-landing-search">
+        <DocsSearch />
+      </div>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule">
+    <div class="cy-container">
+      {sections.length === 0 ? (
+        <div class="cy-callout cy-callout--note">
+          <span class="cy-callout__icon" aria-hidden="true">n</span>
+          <div>
+            <span class="cy-callout__title">Docs are being authored</span>
+            <p>
+              Pages live as MDX files in <code>site/src/content/docs/</code>. While that collection is empty, read the{' '}
+              <a href="/language">language highlights</a> or{' '}
+              <a href="https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md">SPEC.md</a>.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div class="site-docs-sections">
+          {sections.map((section) => (
+            <section class="site-docs-section">
+              <div class="site-docs-section__head">
+                <span class="cy-eyebrow">{section.pages.length} {section.pages.length === 1 ? 'page' : 'pages'}</span>
+                <h2 class="cy-display-4">{section.name}</h2>
+              </div>
+              <ul class="site-docs-section__list">
+                {section.pages.map((page) => (
+                  <li>
+                    <a class="cy-card cy-card--interactive" href={docHref(page)}>
+                      <span class="cy-card__kicker">{String(page.order).padStart(2, '0')}</span>
+                      <span class="cy-card__title">{page.title}</span>
+                      <span class="cy-card__body">{page.description}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+    </div>
+  </section>
+</BaseLayout>

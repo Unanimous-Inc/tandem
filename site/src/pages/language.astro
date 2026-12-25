@@ -1,0 +1,272 @@
+---
+import BaseLayout from '../layouts/Base.astro';
+import CodeSample from '../components/CodeSample.astro';
+import {
+  numericWidths,
+  numericChecked,
+  strings,
+  builder,
+  arrays,
+  mapSet,
+  orderClass,
+  rectClass,
+  generics,
+  generator,
+  asyncValue,
+  deferBuffer,
+  memoryBuffer,
+  moduleLib,
+  moduleImport,
+} from '../lib/samples';
+
+const widths = [
+  ['i8', 'u8', '8-bit'],
+  ['i16', 'u16', '16-bit'],
+  ['i32', 'u32', '32-bit'],
+  ['i64', 'u64', '64-bit'],
+] as const;
+
+const stdlib = [
+  ['Math', 'floor ceil round trunc abs sqrt pow max min random sign log …; PI E LN2 SQRT2'],
+  ['JSON', 'stringify parse'],
+  ['Object', 'keys values entries hasOwn assign fromEntries groupBy is isFrozen …'],
+  ['Array', 'isArray from fromAsync of'],
+  ['Promise', 'all allSettled race any try withResolvers resolve reject'],
+  ['Date', 'now parse UTC toISOString format formatUtc; local and UTC getters/setters'],
+  ['Builder', 'append clear len toString take'],
+  ['Error', 'message name stack cause; TypeError RangeError SyntaxError and the rest'],
+  ['Map / Set', 'SameValueZero keys, insertion order, walkable; union / intersection on Set'],
+  ['RegExp', 'test exec match matchAll replace split; lookarounds and named groups'],
+  ['memory', 'alloc free read write readString writeString size collect liveBytes stats'],
+  ['crypto', 'md5 sha1 sha256 sha512 hmac pbkdf2 hkdfSync randomBytes uuid aesEncrypt timingSafeEqual'],
+  ['base64, gzip, zlib', 'encode decode; compress decompress; deflate inflate crc32'],
+  ['stream, tar, zip', 'reader writer read write flush close; read write count entry data'],
+  ['lz4, snappy, zstd, xz', 'compress decompress'],
+  ['csv, toml, cbor, msgpack, yaml, proto, md', 'csv.parse/stringify; yaml.parse; md.toHtml; encode/decode'],
+  ['fs', 'readFile writeFile appendFile stat mkdir readdir rm rename copyFile + descriptors, glob, watch'],
+  ['path, url', 'join resolve basename dirname extname normalize; parse format URLSearchParams pathToFileURL'],
+  ['net, dns', 'listen accept connect send recv udp* resolve lookup reverse getServers'],
+  ['http, ws, h2', 'request get post put patch delete head listen serve; ws.connect; h2.connect'],
+  ['os, process', 'getpid getuid uname hostname cwd getenv spawn execFile execSync wait …'],
+  ['log, unicode, terminal, tui', 'debug info warn error; normalize lower upper fold; size columns isTTY; ui surface'],
+  ['image, canvas', 'decode encode resize crop; paths, fills, text, gradients'],
+  ['sqlite, dyn', 'open prepare bind step column finalize; open sym value libs'],
+];
+
+const sampleNav = [
+  ['Numbers', '#numbers'],
+  ['Strings and Builder', '#strings'],
+  ['Arrays, Map, Set', '#collections'],
+  ['Classes and generics', '#classes'],
+  ['Coroutines and async', '#coroutines'],
+  ['Memory', '#memory'],
+  ['Modules', '#modules'],
+  ['Standard library index', '#stdlib'],
+];
+---
+
+<BaseLayout
+  title="Language"
+  description="Tandem language highlights: nine numeric widths (eight integers and f64), strings and Builder, arrays, Map and Set, classes, coroutines and async, memory, modules and the standard library index."
+>
+  <section class="cy-page-head">
+    <div class="cy-container">
+      <span class="cy-eyebrow">Language</span>
+      <h1 class="cy-display-2">TypeScript shapes, native code.</h1>
+      <p class="cy-page-lead">
+        Tandem is a TypeScript-flavoured language compiled ahead of time. One file is one module. Annotations are enforced
+        statically where provable and at run time where not. This page highlights the surface from SPEC.md and
+        README.md; every sample below is copied verbatim from those files.
+      </p>
+      <div class="cy-callout cy-callout--warn site-notice">
+        <span class="cy-callout__icon" aria-hidden="true">!</span>
+        <div>
+          <span class="cy-callout__title">Docs status</span>
+          <p>
+            These docs describe <code>main</code> — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag. The
+            numeric width names (<code>i8</code>..<code>u64</code>, <code>f64</code>), <code>char</code>,{' '}
+            <code>cstring</code> and <code>ptr</code> are <strong>unreleased</strong>: the 4.13.0 binary accepts only{' '}
+            <code>number</code>. A program using them needs a compiler built from this tree.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="cy-container site-language-layout">
+    <nav class="site-language-toc" aria-label="Sections">
+      <span class="cy-eyebrow">Sections</span>
+      <ul>
+        {sampleNav.map(([label, href]) => (
+          <li><a class="cy-footer__link" href={href}>{label}</a></li>
+        ))}
+      </ul>
+    </nav>
+
+    <div class="site-language-body">
+      <section class="site-lang-section" id="numbers">
+        <h2 class="cy-display-4">Nine numeric widths</h2>
+        <p>
+          Fixed-width numbers are <code>i8 u8 i16 u16 i32 u32 i64 u64</code> and one float, <code>f64</code>. There is
+          no <code>number</code> and no <code>f32</code>. Division always answers <code>f64</code>: <code>7 / 2</code>
+          is <code>3.5</code>. Binary arithmetic answers the wider width; narrowing is a compile error.
+        </p>
+        <div class="site-width-grid">
+          {widths.map(([signed, unsigned, bits]) => (
+            <div class="site-width-grid__cell"><strong>{signed}</strong><span>{unsigned}</span><em>{bits}</em></div>
+          ))}
+        </div>
+        <CodeSample code={numericWidths} title="numbers.tdm" />
+        <p>
+          Overflow is checked where a value crosses a typed boundary — binding, argument, return, field, element — with
+          an <code>out of range</code> error. Arithmetic itself neither checks nor wraps.
+        </p>
+        <CodeSample code={numericChecked} title="checked.tdm" />
+        <p class="cy-hint">
+          <code>char</code> is one Unicode scalar, written as a one-code-point string literal; <code>cstring</code> and{' '}
+          <code>ptr</code> cross into C. All three are on <code>main</code> and unreleased.
+        </p>
+      </section>
+
+      <section class="site-lang-section" id="strings">
+        <h2 class="cy-display-4">Strings and Builder</h2>
+        <p>
+          Strings are UTF-8, but <code>length</code>, indexing, iteration and position-taking methods count code points.{' '}
+          <code>byteLength()</code>, <code>codePoints()</code> and <code>graphemes()</code> are extra string calls.
+        </p>
+        <CodeSample code={strings} title="strings.tdm" />
+        <p>
+          <code>Builder</code> is the growable text buffer — use it to build text in a loop. <code>append(s)</code>
+          answers the builder; <code>take()</code> hands the text over and resets.
+        </p>
+        <CodeSample code={builder} title="builder.tdm" />
+      </section>
+
+      <section class="site-lang-section" id="collections">
+        <h2 class="cy-display-4">Arrays, Map, Set</h2>
+        <p>
+          Array index reads and writes are bounds-checked; a write beyond <code>length</code> is a range error, not an
+          append. Callbacks are Tandem functions.
+        </p>
+        <CodeSample code={arrays} title="arrays.tdm" />
+        <p>
+          <code>Map</code> and <code>Set</code> accept any value as a key under SameValueZero and preserve insertion
+          order. Both are walkable.
+        </p>
+        <CodeSample code={mapSet} title="map-set.tdm" />
+      </section>
+
+      <section class="site-lang-section" id="classes">
+        <h2 class="cy-display-4">Classes and generics</h2>
+        <p>
+          Classes have fields, constructors, getters and setters, static members, abstract classes and interfaces. The
+          receiver is an ordinary first parameter typed as the declaring class; the call site omits it. There is no{' '}
+          <code>this</code>.
+        </p>
+        <CodeSample code={orderClass} title="order.tdm" />
+        <CodeSample code={rectClass} title="shapes.tdm" />
+        <p>
+          Generics are erased at run time and inferred from arguments or written explicitly. Functions, methods, classes
+          and interfaces take type parameters.
+        </p>
+        <CodeSample code={generics} title="generics.tdm" />
+      </section>
+
+      <section class="site-lang-section" id="coroutines">
+        <h2 class="cy-display-4">Coroutines and async</h2>
+        <p>
+          <code>fn*</code> declares a generator; <code>yield</code> suspends and yields, <code>yield*</code> delegates.
+          Handles have <code>next()</code>, <code>send(v)</code>, <code>return(v)</code> and <code>done</code>.
+        </p>
+        <CodeSample code={generator} title="generator.tdm" />
+        <p>
+          <code>async fn</code> returns a promise; <code>await</code> waits, and top-level <code>await</code> is allowed
+          in any module. <code>async fn*</code> declares an async generator for <code>for await</code>.
+        </p>
+        <CodeSample code={asyncValue} title="async.tdm" />
+      </section>
+
+      <section class="site-lang-section" id="memory">
+        <h2 class="cy-display-4">Memory</h2>
+        <p>
+          Automatic values are collected by a conservative mark-and-sweep collector. Manual buffers are separate:
+          <code>memory.alloc</code>, <code>memory.free</code>, checked reads and writes, with double-free and
+          use-after-free detection.
+        </p>
+        <CodeSample code={deferBuffer} title="defer.tdm" />
+        <p>
+          A manual buffer has one owner: storing it elsewhere, passing it to a Tandem function or returning it moves it,
+          and the source cannot be used again. <code>&amp;buf</code> is a shared borrow, <code>&amp;mut buf</code> an
+          exclusive borrow.
+        </p>
+        <CodeSample code={memoryBuffer} title="memory.tdm" />
+      </section>
+
+      <section class="site-lang-section" id="modules">
+        <h2 class="cy-display-4">Modules</h2>
+        <p>
+          Every file is a module. Top-level declarations can be exported; paths are relative to the importing file and{' '}
+          <code>.tdm</code> is added when an extension is absent. Each module is initialised once, in dependency order.
+        </p>
+        <CodeSample code={moduleLib} title="lib/geometry.tdm" />
+        <CodeSample code={moduleImport} title="main.tdm" />
+      </section>
+
+      <section class="site-lang-section" id="stdlib">
+        <h2 class="cy-display-4">Standard library index</h2>
+        <p>
+          Built-ins and host objects ship with the runtime. The full surface is in SPEC.md §12; this is the index of
+          what is there.
+        </p>
+        <div class="cy-table-wrap">
+          <table class="cy-table site-stdlib-table">
+            <caption>Host objects and built-ins</caption>
+            <thead>
+              <tr>
+                <th scope="col">Object</th>
+                <th scope="col">Surface</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stdlib.map(([name, surface]) => (
+                <tr>
+                  <td class="cy-strong">{name}</td>
+                  <td>{surface}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div class="cy-btn-group site-section-actions">
+          <a class="cy-btn cy-btn--secondary" href="https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md">Full SPEC.md</a>
+          <a class="cy-btn cy-btn--ghost" href="/docs">Docs</a>
+        </div>
+      </section>
+
+      <section class="site-lang-section" id="divergences">
+        <h2 class="cy-display-4">Recorded divergences</h2>
+        <p>
+          Where the runtime deliberately answers differently from the JavaScript reference, the difference is recorded in{' '}
+          <a href="https://github.com/Unanimous-Inc/tandem/blob/main/docs/reference-divergences.md">docs/reference-divergences.md</a>
+          rather than smoothed over.
+        </p>
+        <ul class="site-divergence-list">
+          <li>
+            <strong>Bounds-checked indexing is deliberate, and fatal rather than catchable.</strong> <code>arr[5]</code>
+            on a three-element array stops the program with{' '}
+            <code>Range error: array index 5 is out of bounds for an array of length 3</code>, where the reference answers{' '}
+            <code>undefined</code> and carries on.
+          </li>
+          <li>
+            <strong>There is no coercion.</strong> A method's index is a number or it is not:
+            <code>"AB".charCodeAt("1")</code> answers the first character here and the second in the reference.
+          </li>
+          <li>
+            <strong>Array patterns read any iterable</strong> — array, string by code point, Set, Map, coroutine, or a
+            class that declares <code>iterate()</code>.
+          </li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</BaseLayout>

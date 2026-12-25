@@ -1,0 +1,114 @@
+---
+import { render } from 'astro:content';
+import BaseLayout from '../../layouts/Base.astro';
+import DocsNavigation from '../../components/DocsNavigation.astro';
+import DocsSearch from '../../components/DocsSearch.astro';
+import DocsToc from '../../components/DocsToc.astro';
+import {
+  loadDocs,
+  groupSections,
+  flattenSections,
+  headingsFromBody,
+  docHref,
+  type DocPage,
+} from '../../lib/docs';
+
+export async function getStaticPaths() {
+  const pages = await loadDocs();
+  return pages.map((page) => ({
+    params: { slug: page.slug },
+    props: { page, pages },
+  }));
+}
+
+interface Props {
+  page: DocPage;
+  pages: DocPage[];
+}
+
+const { page, pages } = Astro.props;
+const sections = groupSections(pages);
+const flat = flattenSections(sections);
+const index = flat.findIndex((item) => item.slug === page.slug);
+const prev = index > 0 ? flat[index - 1] : null;
+const next = index >= 0 && index < flat.length - 1 ? flat[index + 1] : null;
+
+const { Content, headings } = await render(page.entry);
+const tocHeadings = headings.some((heading) => heading.depth === 2 || heading.depth === 3)
+  ? headings
+  : headingsFromBody(page.body);
+---
+
+<BaseLayout
+  title={`${page.title} — Docs`}
+  description={page.description}
+  bodyClass="docs-page"
+>
+  <div class="cy-container cy-container--wide site-docs-shell">
+    <aside class="site-docs-sidebar">
+      <DocsSearch />
+      <details class="site-docs-mobile-nav">
+        <summary class="cy-btn cy-btn--secondary cy-btn--sm">Docs menu</summary>
+        <DocsNavigation sections={sections} current={page} />
+      </details>
+      <div class="site-docs-desktop-nav">
+        <DocsNavigation sections={sections} current={page} />
+      </div>
+    </aside>
+
+    <article class="site-docs-article">
+      <nav class="cy-breadcrumb" aria-label="Breadcrumb">
+        <ol class="cy-breadcrumb">
+          <li><a href="/docs">Docs</a></li>
+          <li><span>{page.section}</span></li>
+          <li><span aria-current="page">{page.title}</span></li>
+        </ol>
+      </nav>
+      <header class="site-docs-head">
+        <span class="cy-eyebrow">{page.section}</span>
+        <h1 class="cy-display-3">{page.title}</h1>
+        <p class="site-docs-lead">{page.description}</p>
+        {page.unreleased && (
+          <div class="cy-callout cy-callout--warn">
+            <span class="cy-callout__icon" aria-hidden="true">!</span>
+            <div>
+              <span class="cy-callout__title">Unreleased surface</span>
+              <p>
+                This page uses names on <code>main</code> after Tandem 4.13.0 — the numeric widths
+                (<code>i8</code>..<code>u64</code>, <code>f64</code>), <code>char</code>, <code>cstring</code> and{' '}
+                <code>ptr</code>. They are unreleased: the 4.13.0 binary accepts only <code>number</code>.
+              </p>
+            </div>
+          </div>
+        )}
+      </header>
+      <div class="cy-prose site-docs-prose">
+        <Content />
+      </div>
+      {(prev || next) && (
+        <nav class="site-docs-pager" aria-label="Previous and next pages">
+          {prev ? (
+            <a class="cy-card cy-card--interactive site-docs-pager__link" href={docHref(prev)} rel="prev">
+              <span class="cy-card__kicker">Previous</span>
+              <span class="cy-card__title">{prev.title}</span>
+            </a>
+          ) : (
+            <span></span>
+          )}
+          {next ? (
+            <a class="cy-card cy-card--interactive site-docs-pager__link site-docs-pager__link--next" href={docHref(next)} rel="next">
+              <span class="cy-card__kicker">Next</span>
+              <span class="cy-card__title">{next.title}</span>
+            </a>
+          ) : (
+            <span></span>
+          )}
+        </nav>
+      )}
+    </article>
+
+    <aside class="site-docs-toc">
+      <DocsToc headings={tocHeadings} />
+    </aside>
+  </div>
+</BaseLayout>

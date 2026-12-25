@@ -1,0 +1,155 @@
+---
+---
+
+<div class="docs-search" data-docs-search>
+  <div class="cy-search-wrap">
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"></circle>
+      <path d="M10.5 10.5 14 14" fill="none" stroke="currentColor" stroke-width="1.5"></path>
+    </svg>
+    <input
+      class="cy-field cy-search"
+      id="docs-search-input"
+      type="search"
+      name="q"
+      placeholder="Search docs"
+      aria-label="Search docs"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <kbd>/</kbd>
+  </div>
+  <div class="docs-search__results" id="docs-search-results" role="status" aria-live="polite" hidden></div>
+</div>
+
+<script>
+  type IndexEntry = {
+    title: string;
+    description: string;
+    section: string;
+    url: string;
+    body: string;
+  };
+
+  const root = document.querySelector<HTMLElement>('[data-docs-search]');
+  const input = document.querySelector<HTMLInputElement>('#docs-search-input');
+  const panel = document.querySelector<HTMLElement>('#docs-search-results');
+
+  if (root && input && panel) {
+    let index: IndexEntry[] | null = null;
+    let loading: Promise<IndexEntry[]> | null = null;
+
+    const loadIndex = () => {
+      if (index) return Promise.resolve(index);
+      if (!loading) {
+        loading = fetch('/docs/search.json')
+          .then((res) => (res.ok ? res.json() : []))
+          .catch(() => [])
+          .then((data: IndexEntry[]) => {
+            index = data;
+            return data;
+          });
+      }
+      return loading;
+    };
+
+    const snippet = (body: string, term: string) => {
+      const at = term ? body.toLowerCase().indexOf(term) : -1;
+      if (at < 0) return body.slice(0, 110) + (body.length > 110 ? '…' : '');
+      const start = Math.max(0, at - 44);
+      const end = Math.min(body.length, at + term.length + 76);
+      return (start > 0 ? '…' : '') + body.slice(start, end) + (end < body.length ? '…' : '');
+    };
+
+    const render = async () => {
+      const query = input.value.trim().toLowerCase();
+      if (!query) {
+        panel.hidden = true;
+        panel.innerHTML = '';
+        return;
+      }
+      panel.hidden = false;
+      panel.innerHTML = '<p class="docs-search__empty">Searching…</p>';
+      const data = await loadIndex();
+      const terms = query.split(/\s+/).filter(Boolean);
+      const hits = data
+        .map((entry) => {
+          const title = entry.title.toLowerCase();
+          const desc = entry.description.toLowerCase();
+          const body = entry.body.toLowerCase();
+          let score = 0;
+          for (const term of terms) {
+            if (!(title.includes(term) || desc.includes(term) || body.includes(term))) return null;
+            if (title.includes(term)) score += 4;
+            if (desc.includes(term)) score += 2;
+            if (body.includes(term)) score += 1;
+          }
+          return { entry, score };
+        })
+        .filter((hit): hit is { entry: IndexEntry; score: number } => hit !== null)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 10);
+
+      panel.innerHTML = '';
+      if (hits.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'docs-search__empty';
+        empty.textContent = `No results for “${input.value.trim()}”.`;
+        panel.appendChild(empty);
+        return;
+      }
+      const list = document.createElement('ul');
+      list.className = 'docs-search__list';
+      for (const { entry } of hits) {
+        const item = document.createElement('li');
+        const link = document.createElement('a');
+        link.className = 'docs-search__hit';
+        link.href = entry.url;
+        const meta = document.createElement('span');
+        meta.className = 'docs-search__meta';
+        meta.textContent = entry.section;
+        const title = document.createElement('span');
+        title.className = 'docs-search__title';
+        title.textContent = entry.title;
+        const text = document.createElement('span');
+        text.className = 'docs-search__snippet';
+        text.textContent = snippet(entry.body, terms[0]);
+        link.append(meta, title, text);
+        item.appendChild(link);
+        list.appendChild(item);
+      }
+      panel.appendChild(list);
+    };
+
+    let timer: number | undefined;
+    input.addEventListener('input', () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(render, 90);
+    });
+    input.addEventListener('focus', () => {
+      if (input.value.trim()) render();
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        input.value = '';
+        panel.hidden = true;
+      }
+      if (event.key === 'Enter') {
+        const first = panel.querySelector<HTMLAnchorElement>('.docs-search__hit');
+        if (first) {
+          event.preventDefault();
+          window.location.href = first.href;
+        }
+      }
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test((event.target as Element)?.tagName ?? '')) {
+        event.preventDefault();
+        input.focus();
+      }
+    });
+    document.addEventListener('click', (event) => {
+      if (!root.contains(event.target as Node)) panel.hidden = true;
+    });
+  }
+</script>
