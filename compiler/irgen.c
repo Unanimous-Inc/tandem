@@ -23,6 +23,11 @@
 #define TBAA_FIELDS 256
 #define TAG_IMM 0x7FF9000000000000ULL
 #define TAG_PTR 0x7FFA000000000000ULL
+// Array payload kinds; must match ARR_KIND_* in runtime/tandem.h.
+#define ARR_BOXED 0
+#define ARR_I32 1
+#define ARR_I64 2
+#define ARR_F64 3
 
 // Add this to a value's top 16 bits (v >> 48) and compare unsigned against 1:
 // the result is 0 for TAG_IMM, 1 for TAG_PTR and larger for anything else, so
@@ -673,6 +678,10 @@ static char *string_value(IRGen *g, FnEmitter *f, const char *text, size_t len) 
 
 static void emit_function(IRGen *g, FnNode *fn, const char *name);
 static Val emit_expr(IRGen *g, FnEmitter *f, Node *e);
+static bool elem_may_be_number(Ty *arr_ty);
+static char *emit_arr_load_word(IRGen *g, FnEmitter *f, char *arr, char *idx);
+static void emit_arr_store_elem(IRGen *g, FnEmitter *f, char *arrw, char *arr,
+                                char *idx, char *val, bool known_number);
 
 static char *box(FnEmitter *f, Val v);
 
@@ -1881,14 +1890,19 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
     if (ity->k == TY_ARRAY) {
         declare_storage(g, f, sym);
         char *arr = as_ptr(f, box(f, iter));
+        bool num_may = elem_may_be_number(ity);
         char *len_slot = tmp(f);
         emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
         char *len = tmp(f);
         emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-        char *data_slot = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
-        char *data = tmp(f);
-        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+        char *data = NULL;
+        if (!num_may) {
+            char *data_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
+                 OFF_ARR_DATA);
+            data = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+        }
         char *idx = alloca_(f, "i64", str_fmt("of%d", sym->id));
         emit(f, "store i64 0, ptr %s, align 8", idx);
         br(f, cond);
@@ -1901,10 +1915,15 @@ static void emit_for_of(IRGen *g, FnEmitter *f, Node *st) {
         emit(f, "%s = icmp ult i64 %s, %s", more, i, len64);
         cond_br(f, more, body, exit);
         label_line(f, body);
-        char *slot = tmp(f);
-        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
-        char *item = tmp(f);
-        emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+        char *item = NULL;
+        if (num_may) {
+            item = emit_arr_load_word(g, f, arr, i);
+        } else {
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+            item = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+        }
         Val item_val = {item, REP_I64};
 
         // bind the loop variable
@@ -2329,6 +2348,13 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     }
     if (npush == 0 || f->nreserved + npush > 8) return false;
     bool constant = npush == 1 && args[0]->kind == N_NUM;
+    // The reserved loop's fast arm writes boxed Value slots straight into the
+    // payload, which a numeric array's storage is not: a numeric receiver takes
+    // the ordinary push loop, where the runtime keeps its kind.
+    if (!constant) {
+        for (int i = 0; i < npush; i++)
+            if (elem_may_be_number(recvx[i]->t)) return false;
+    }
 
     declare_storage(g, f, sym);
     Val from = emit_expr(g, f, init->as.decl.init);
@@ -3344,6 +3370,22 @@ static bool array_may_be_numbers(Ty *t) {
     return false;
 }
 
+// True when an array value of this static type could hold numbers, and so
+// could be in one of the contiguous numeric storage kinds. A `string[]` or a
+// class array can never be numeric and keeps the plain boxed paths untouched.
+static bool elem_may_be_number(Ty *arr_ty) {
+    if (!arr_ty || arr_ty->k != TY_ARRAY || !arr_ty->elem) return true;
+    Ty *elem = arr_ty->elem;
+    if (elem->k == TY_NUMBER || elem->k == TY_UNKNOWN || elem->k == TY_PARAM)
+        return true;
+    if (elem->k == TY_UNION) {
+        for (int i = 0; i < elem->noptions; i++)
+            if (elem->options[i] && elem->options[i]->k == TY_NUMBER) return true;
+        return false;
+    }
+    return false;
+}
+
 static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     NodeVec *elements = &e->as.block.items;
     bool numbers = numbers_array(e->t) || numbers_array(f->arrayHint);
@@ -3392,6 +3434,18 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
         return out;
     }
 
+    if (numbers) {
+        // A numeric literal stores through the runtime so the array takes the
+        // contiguous kind its values select; the boxed direct-store path is for
+        // the arrays that stay boxed (strings, objects, mixed).
+        declare(g, "tandem_array_push", "void (i64, i64)");
+        for (int i = 0; i < elements->len; i++) {
+            Val v = emit_expr(g, f, elements->data[i]);
+            emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", arr, box(f, v));
+        }
+        Val out = {arr, REP_I64};
+        return out;
+    }
     char *obj = tmp(f);
     emit(f, "%s = inttoptr i64 %s to ptr", obj, ptr_of(f, arr));
     char *data_slot = tmp(f);
@@ -3647,6 +3701,8 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     }
     cb->info->alwaysInline = true;
     char *arr = as_ptr(f, recv);
+    Ty *recv_ty = e->as.call.callee->as.member.object->t;
+    bool num_may = elem_may_be_number(recv_ty);
     char *len_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
     char *len = tmp(f);
@@ -3702,10 +3758,15 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     cond_br(f, more, body, done);
 
     label_line(f, body);
-    char *slot = tmp(f);
-    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
-    char *item = tmp(f);
-    emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+    char *item = NULL;
+    if (num_may) {
+        item = emit_arr_load_word(g, f, arr, i);
+    } else {
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+        item = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+    }
     char *argvals[1] = {item};
     char *v = emit_call_values(g, f, cb, u64s(V_UNDEF), argvals, 1, false);
     emit_exception_check(g, f);
@@ -3768,6 +3829,8 @@ static Val emit_array_filter_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     }
     cb->info->alwaysInline = true;
     char *arr = as_ptr(f, recv);
+    Ty *recv_ty = e->as.call.callee->as.member.object->t;
+    bool num_may = elem_may_be_number(recv_ty);
     char *len_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
     char *len = tmp(f);
@@ -3819,10 +3882,15 @@ static Val emit_array_filter_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     cond_br(f, more, body, done);
 
     label_line(f, body);
-    char *slot = tmp(f);
-    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
-    char *item = tmp(f);
-    emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+    char *item = NULL;
+    if (num_may) {
+        item = emit_arr_load_word(g, f, arr, i);
+    } else {
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+        item = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+    }
     char *argvals[1] = {item};
     char *v = emit_call_values(g, f, cb, u64s(V_UNDEF), argvals, 1, false);
     emit_exception_check(g, f);
@@ -4388,6 +4456,22 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         if (e->as.call.methodId == CG_M_ARR_PUSH && !has_spread && args->len == 1 &&
             callee->as.member.object->t &&
             callee->as.member.object->t->k == TY_ARRAY) {
+            if (elem_may_be_number(callee->as.member.object->t)) {
+                Val pushed = emit_expr(g, f, args->data[0]);
+                char *value = box(f, pushed);
+                declare(g, "tandem_array_push", "void (i64, i64)");
+                emit(f, "call void @tandem_array_push(i64 %s, i64 %s)", recv, value);
+                char *arr = as_ptr(f, recv);
+                char *ls = tmp(f);
+                emit(f, "%s = getelementptr i8, ptr %s, i64 %d", ls, arr,
+                     OFF_ARR_LEN);
+                char *len = tmp(f);
+                emit(f, "%s = load i32, ptr %s, align 4", len, ls);
+                char *ld = tmp(f);
+                emit(f, "%s = uitofp i32 %s to double", ld, len);
+                Val out = {ld, REP_DOUBLE};
+                return out;
+            }
             Val pushed = emit_expr(g, f, args->data[0]);
             char *value = box(f, pushed);
             char *arr = as_ptr(f, recv);
@@ -6433,8 +6517,208 @@ static bool index_is_proven(FnEmitter *f, Node *e) {
     return false;
 }
 
+// True when the boxed word `w` holds a number (any tag but immediate/pointer).
+static char *emit_is_number_word(FnEmitter *f, char *w) {
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, w);
+    char *sub = tmp(f);
+    emit(f, "%s = add i64 %s, %s", sub, hi, u64s(TAG_BIAS));
+    char *out = tmp(f);
+    emit(f, "%s = icmp ugt i64 %s, 1", out, sub);
+    return out;
+}
+
+// Loads element `idx` of the array at `arr` as a Tandem Value word. A numeric
+// kind converts its slot to a raw double; boxed and f64 slots are already the
+// word. The kind and payload pointer are read fresh so a store that widens the
+// array between two accesses cannot be missed.
+static char *emit_arr_load_word(IRGen *g, FnEmitter *f, char *arr, char *idx) {
+    char *kp = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", kp, arr, OFF_ARR_KIND);
+    char *kind = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", kind, kp);
+    char *dp = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", dp, arr, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, dp);
+    char *is32 = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", is32, kind, ARR_I32);
+    char *is64 = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", is64, kind, ARR_I64);
+    char *t64 = label(f, "arrk64");
+    char *li32 = label(f, "arrli32");
+    char *li64 = label(f, "arrli64");
+    char *lbox = label(f, "arrlbox");
+    char *done = label(f, "arrldone");
+    cond_br(f, is32, li32, t64);
+    label_line(f, t64);
+    cond_br(f, is64, li64, lbox);
+    label_line(f, li32);
+    char *s32 = tmp(f);
+    emit(f, "%s = getelementptr i32, ptr %s, i64 %s", s32, data, idx);
+    char *n32 = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", n32, s32);
+    char *d32 = tmp(f);
+    emit(f, "%s = sitofp i32 %s to double", d32, n32);
+    char *w32 = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", w32, d32);
+    char *e32 = f->current;
+    br(f, done);
+    label_line(f, li64);
+    char *s64 = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", s64, data, idx);
+    char *n64 = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", n64, s64);
+    char *d64 = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", d64, n64);
+    char *w64 = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", w64, d64);
+    char *e64 = f->current;
+    br(f, done);
+    label_line(f, lbox);
+    char *sb = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", sb, data, idx);
+    char *wb = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", wb, sb);
+    char *eb = f->current;
+    br(f, done);
+    label_line(f, done);
+    char *phi = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ], [ %s, %%%s ]", phi,
+         w32, e32, w64, e64, wb, eb);
+    return phi;
+}
+
+// Stores the word `val` into element `idx` (already known to be inside the
+// length) of the array at `arrw`/`arr`. An integral kind converts the value
+// when it is a whole number that fits and calls the runtime to widen or fall
+// back to boxed storage otherwise; f64 and boxed slots store the word itself.
+static void emit_arr_store_elem(IRGen *g, FnEmitter *f, char *arrw, char *arr,
+                                char *idx, char *val, bool known_number) {
+    char *kp = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", kp, arr, OFF_ARR_KIND);
+    char *kind = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", kind, kp);
+    char *dp = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", dp, arr, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, dp);
+    char *is32 = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", is32, kind, ARR_I32);
+    char *is64 = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", is64, kind, ARR_I64);
+    char *isn = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, %d", isn, kind, ARR_F64);
+    char *t64 = label(f, "arrstt64");
+    char *tf = label(f, "arrsttf");
+    char *li32 = label(f, "arrsti32");
+    char *li64 = label(f, "arrsti64");
+    char *lf = label(f, "arrstf");
+    char *lbox = label(f, "arrstbox");
+    char *slow = label(f, "arrstslow");
+    char *done = label(f, "arrstdone");
+    cond_br(f, is32, li32, t64);
+    label_line(f, t64);
+    cond_br(f, is64, li64, tf);
+    label_line(f, tf);
+    cond_br(f, isn, lf, lbox);
+    // i32: exact and in range, else widen through the runtime
+    label_line(f, li32);
+    char *d_d = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", d_d, val);
+    if (!known_number) {
+        char *num = emit_is_number_word(f, val);
+        char *numok = label(f, "arrstnum32");
+        cond_br(f, num, numok, slow);
+        label_line(f, numok);
+    }
+    char *lo32 = tmp(f);
+    emit(f, "%s = fcmp oge double %s, %s", lo32, d_d, double_lit(-2147483648.0));
+    char *hi32 = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", hi32, d_d, double_lit(2147483648.0));
+    char *in32 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in32, lo32, hi32);
+    char *cvt32 = label(f, "arrstcv32");
+    cond_br(f, in32, cvt32, slow);
+    label_line(f, cvt32);
+    char *n32 = tmp(f);
+    emit(f, "%s = fptosi double %s to i32", n32, d_d);
+    char *back32 = tmp(f);
+    emit(f, "%s = sitofp i32 %s to double", back32, n32);
+    char *ex32 = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", ex32, back32, d_d);
+    char *st32 = label(f, "arrstst32");
+    cond_br(f, ex32, st32, slow);
+    label_line(f, st32);
+    char *s32 = tmp(f);
+    emit(f, "%s = getelementptr i32, ptr %s, i64 %s", s32, data, idx);
+    emit(f, "store i32 %s, ptr %s, align 4", n32, s32);
+    br(f, done);
+    // i64
+    label_line(f, li64);
+    char *d_d64 = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", d_d64, val);
+    if (!known_number) {
+        char *num = emit_is_number_word(f, val);
+        char *numok = label(f, "arrstnum64");
+        cond_br(f, num, numok, slow);
+        label_line(f, numok);
+    }
+    char *lo64 = tmp(f);
+    emit(f, "%s = fcmp oge double %s, %s", lo64, d_d64,
+         double_lit(-9223372036854775808.0));
+    char *hi64 = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", hi64, d_d64,
+         double_lit(9223372036854775808.0));
+    char *in64 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in64, lo64, hi64);
+    char *cvt64 = label(f, "arrstcv64");
+    cond_br(f, in64, cvt64, slow);
+    label_line(f, cvt64);
+    char *n64 = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", n64, d_d64);
+    char *back64 = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", back64, n64);
+    char *ex64 = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", ex64, back64, d_d64);
+    char *st64 = label(f, "arrstst64");
+    cond_br(f, ex64, st64, slow);
+    label_line(f, st64);
+    char *s64 = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", s64, data, idx);
+    emit(f, "store i64 %s, ptr %s, align 8", n64, s64);
+    br(f, done);
+    // f64: the word is the double's bits
+    label_line(f, lf);
+    if (!known_number) {
+        char *num = emit_is_number_word(f, val);
+        char *numok = label(f, "arrstnumf");
+        cond_br(f, num, numok, slow);
+        label_line(f, numok);
+    }
+    char *sf = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", sf, data, idx);
+    emit(f, "store i64 %s, ptr %s, align 8", val, sf);
+    br(f, done);
+    // boxed: keep the all-strings flag honest before the store
+    label_line(f, lbox);
+    declare(g, "tandem_array_forget_strings", "void (i64)");
+    emit(f, "call void @tandem_array_forget_strings(i64 %s)", arrw);
+    char *sb = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", sb, data, idx);
+    emit(f, "store i64 %s, ptr %s, align 8", val, sb);
+    br(f, done);
+    label_line(f, slow);
+    declare(g, "tandem_arr_store_at", "void (i64, i64, i64)");
+    emit(f, "call void @tandem_arr_store_at(i64 %s, i64 %s, i64 %s)", arrw, idx,
+         val);
+    br(f, done);
+    label_line(f, done);
+}
+
 static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *arr = as_ptr(f, boxed);
+    bool num_may = elem_may_be_number(e->as.index.object->t);
     // An enclosing loop already proved this index inside the array, so the
     // header's length is not needed and neither test is emitted.
     char *len = NULL, *len_d = NULL, *data = NULL;
@@ -6455,10 +6739,15 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
             i = tmp(f);
             emit(f, "%s = fptosi double %s to i64", i, index);
         }
-        char *slot = tmp(f);
-        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
-        char *value = tmp(f);
-        emit(f, "%s = load i64, ptr %s, align 8", value, slot);
+        char *value = NULL;
+        if (num_may) {
+            value = emit_arr_load_word(g, f, arr, i);
+        } else {
+            char *slot = tmp(f);
+            emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+            value = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", value, slot);
+        }
         Val out = {value, REP_I64};
         return out;
     }
@@ -6513,10 +6802,16 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
         cond_br(f, exact, inside, outside);
     }
     label_line(f, inside);
-    char *slot = tmp(f);
-    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
-    char *value = tmp(f);
-    emit(f, "%s = load i64, ptr %s, align 8", value, slot);
+    char *value = NULL;
+    if (num_may) {
+        value = emit_arr_load_word(g, f, arr, i);
+    } else {
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+        value = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", value, slot);
+    }
+    char *loadend = f->current;
     br(f, cont);
     // An index outside 0..length-1 is a range panic at this expression, so the
     // out-of-range edge never yields a value: no `undefined` can reach a slot
@@ -6529,7 +6824,7 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     emit(f, "unreachable");
     label_line(f, cont);
     char *phi = tmp(f);
-    emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, inside);
+    emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, loadend);
     Val out = {phi, REP_I64};
     return out;
 }
@@ -6552,6 +6847,8 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
     char *index = unbox(g, f, index_val, idx_ty, line, col);
 
     char *arr = as_ptr(f, boxed);
+    bool num_may = elem_may_be_number(target->as.index.object->t);
+    bool known_number = value.rep == REP_DOUBLE;
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, target, &len, &len_d, &data);
     if (index_is_guarded(f, target)) {
@@ -6561,6 +6858,10 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
             char *ix = unbox(g, f, index_val_, idx_ty, line, col);
             ii = tmp(f);
             emit(f, "%s = fptosi double %s to i64", ii, ix);
+        }
+        if (num_may) {
+            emit_arr_store_elem(g, f, boxed, arr, ii, box(f, value), known_number);
+            return;
         }
         if (!hoisted) {
             char *ds = tmp(f);
@@ -6611,17 +6912,22 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
     }
 
     label_line(f, inside);
-    if (!hoisted) {
-        char *data_slot = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
-             OFF_ARR_DATA);
-        data = tmp(f);
-        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    if (num_may) {
+        emit_arr_store_elem(g, f, boxed, arr, i, box(f, value), known_number);
+        br(f, done);
+    } else {
+        if (!hoisted) {
+            char *data_slot = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr,
+                 OFF_ARR_DATA);
+            data = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+        }
+        char *slot = tmp(f);
+        emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+        emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+        br(f, done);
     }
-    char *slot = tmp(f);
-    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
-    emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
-    br(f, done);
 
     label_line(f, slow);
     declare(g, "tandem_index_set", "void (i64, i64, i64, i32, i32)");

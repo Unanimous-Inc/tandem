@@ -1,0 +1,41 @@
+// A numeric array stores its elements contiguously: the narrowest integral
+// kind that holds them (32-bit while every value fits, 64-bit once one does
+// not) and double slots once a fraction, -0, NaN or an infinity arrives. The
+// values a program reads back are unchanged across every widening, and an f64
+// array taking an integral store stays exact without narrowing back.
+let a: f64[] = [];
+a.push(1); a.push(-5); a.push(2147483647); a.push(-2147483648);
+assert(a[0] === 1 && a[1] === -5);
+assert(a[2] === 2147483647 && a[3] === -2147483648);
+// widening i32 -> i64 keeps everything already stored
+a.push(2147483648); a.push(-2147483649);
+assert(a[4] === 2147483648 && a[5] === -2147483649);
+assert(a[0] === 1 && a[2] === 2147483647);
+// widening i64 -> f64 on a fraction keeps everything already stored
+a.push(0.5);
+assert(a[6] === 0.5 && a[4] === 2147483648 && a[1] === -5);
+// -0, NaN and infinities are numeric and stay in the double kind
+a.push(-0); a.push(0 / 0); a.push(1 / 0); a.push(-1 / 0);
+assert(Object.is(a[7], -0) === true);
+assert(Number.isNaN(a[8]) === true);
+assert(a[9] === Infinity && a[10] === -Infinity);
+assert(a[2] === 2147483647);
+
+// an f64 (fractional) array taking an integral store widens the store to a
+// double and stays fractional: the integer arrives exact and the element
+// before it is unchanged
+let b: f64[] = [];
+b.push(1.5); b.push(2); b.push(-3); b.push(9007199254740992);
+b.push(5);
+assert(b[0] === 1.5);
+assert(b[1] === 2 && b[2] === -3);
+assert(b[3] === 9007199254740992);
+assert(b[4] === 5);
+
+// a huge integer and a main-double put the array in f64 slots without losing
+// precision: both are exact doubles
+let c: f64[] = [];
+c.push(1e300); c.push(5); c.push(1e-300);
+assert(c[0] === 1e300 && c[1] === 5 && c[2] === 1e-300);
+
+println("numeric arrays take a narrow kind ok");

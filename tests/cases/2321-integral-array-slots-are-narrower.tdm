@@ -1,0 +1,25 @@
+// The storage a numeric array takes is observable through memory.stats(): a
+// thousand-element integral array grows in 32-bit slots and costs well under a
+// fractional array of the same length, which uses 8-byte double slots. An
+// implementation that keeps every element in a boxed 8-byte Value slot makes
+// the two byte counts equal and fails here; that is the proof this case is
+// about.
+const b0 = memory.stats();
+const ints: f64[] = [];
+for (let i = 0; i < 4096; i++) ints.push(i);
+const b1 = memory.stats();
+const fracs: f64[] = [];
+for (let i = 0; i < 4096; i++) fracs.push(i + 0.5);
+const b2 = memory.stats();
+const intBytes = (b1.bytes - b0.bytes) as f64;
+const fracBytes = (b2.bytes - b1.bytes) as f64;
+assert(intBytes > 0 && fracBytes > 0, "both arrays allocate");
+assert(intBytes * 4 < fracBytes * 3, "an integral array uses narrower slots than a fractional one");
+// and the values are unchanged after the narrow storage
+let si = 0;
+for (let i = 0; i < ints.length; i++) si += ints[i];
+let sf = 0;
+for (let i = 0; i < fracs.length; i++) sf += fracs[i];
+assert(si === 8386560, "the integral array sums as before");
+assert(sf === 8388608, "the fractional array sums as before");
+println("integral arrays use narrower slots ok");

@@ -40,6 +40,7 @@
 #define OFF_ARR_LEN 8
 #define OFF_ARR_CAP 12
 #define OFF_ARR_DATA 16
+#define OFF_ARR_KIND 24
 
 // ---- other objects --------------------------------------------------------
 #define OFF_CELL_VALUE 8

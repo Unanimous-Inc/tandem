@@ -1318,7 +1318,7 @@ Value tandem_str_from_value(Value v) {
                 char *buf = (char *)tandem_alloc(cap);
                 size_t at = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
-                    Value e = a->data[i];
+                    Value e = arr_get(a, i);
                     Str *part = as_str(is_str(e) ? e : tandem_join_item(e));
                     size_t need = at + (size_t)part->len + 2;
                     if (need > cap) {
@@ -2065,9 +2065,9 @@ static Block *block_before(void *payload) {
     return (Block *)((char *)payload - sizeof(Block));
 }
 
-// A write that can put a pointer into an array's payload. Called by every write
-// path that stores a caller's Value; V_UNDEF and numbers are safe, because
-// neither can be a pointer.
+// A write that can put a pointer into a boxed array's payload. Called by every
+// boxed write path that stores a caller's Value; V_UNDEF and numbers are safe,
+// because neither can be a pointer.
 //
 // The same call keeps BLOCK_KIND_STRINGS, which is the only fact here that is
 // read back: the buffer is all strings while every value written into it has
@@ -2090,6 +2090,113 @@ static void array_payload_write(Arr *a, Value v) {
     if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
 }
 
+// Which numeric kind stores `v`: the narrowest integral kind its value fits,
+// or f64 for a fraction, -0, NaN or an infinity.
+static uint32_t arr_kind_for_value(Value v) {
+    if (is_int(v)) {
+        int64_t x = to_int(v);
+        return (x >= INT32_MIN && x <= INT32_MAX) ? ARR_KIND_I32 : ARR_KIND_I64;
+    }
+    double d;
+    memcpy(&d, &v, 8);
+    if (d == d) {
+        if (d >= -2147483648.0 && d < 2147483648.0 && trunc(d) == d &&
+            !(d == 0.0 && signbit(d)))
+            return ARR_KIND_I32;
+        if (d >= -9223372036854775808.0 && d < 9223372036854775808.0 &&
+            trunc(d) == d && !(d == 0.0 && signbit(d)))
+            return ARR_KIND_I64;
+    }
+    return ARR_KIND_F64;
+}
+
+static int64_t arr_integral(Value v) {
+    if (is_int(v)) return to_int(v);
+    double d;
+    memcpy(&d, &v, 8);
+    return (int64_t)d;
+}
+
+static void arr_store_num(Arr *a, size_t i, Value v) {
+    switch (a->kind) {
+        case ARR_KIND_I32:
+            ((int32_t *)a->data)[i] = (int32_t)arr_integral(v);
+            break;
+        case ARR_KIND_I64:
+            ((int64_t *)a->data)[i] = arr_integral(v);
+            break;
+        default: {
+            double d;
+            if (is_int(v)) d = (double)to_int(v);
+            else memcpy(&d, &v, 8);
+            ((double *)a->data)[i] = d;
+            break;
+        }
+    }
+}
+
+// A numeric array widening to a wider numeric kind: i32 -> i64 on an integral
+// value outside 32 bits, any integral kind -> f64 on a fraction. Every value
+// already in the array round-trips exactly, because an integral array only
+// ever held values that came from doubles.
+static void arr_widen(Arr *a, uint32_t want) {
+    if (a->kind == want) return;
+    size_t cap = a->cap;
+    void *buf = tandem_alloc((size_t)cap * arr_elem_size(want));
+    for (uint32_t i = 0; i < a->len; i++) {
+        double d = arr_num_at(a, i);
+        if (want == ARR_KIND_F64) ((double *)buf)[i] = d;
+        else if (want == ARR_KIND_I64) ((int64_t *)buf)[i] = (int64_t)d;
+        else ((int32_t *)buf)[i] = (int32_t)d;
+    }
+    block_before(buf)->kind = BLOCK_KIND_NUMBERS;
+    a->data = buf;
+    a->kind = want;
+}
+
+// A numeric array that has to hold something that is not a number falls back
+// to boxed Value slots; every number already stored becomes a raw double.
+static void arr_to_boxed(Arr *a) {
+    if (a->kind == ARR_KIND_BOXED) return;
+    size_t cap = a->cap;
+    Value *buf = (Value *)tandem_alloc((size_t)cap * sizeof(Value));
+    for (uint32_t i = 0; i < a->len; i++)
+        buf[i] = from_double(arr_num_at(a, i));
+    block_before(buf)->kind = BLOCK_KIND_BYTES;
+    a->data = buf;
+    a->kind = ARR_KIND_BOXED;
+}
+
+// Store into an existing slot, keeping the array's kind when the value fits
+// and promoting when it does not. A boxed array stays boxed here; the empty
+// array that adopts a numeric kind does so in push/set/fill, where the array's
+// length says this is its first element.
+// Indexed store used by compiled code's slow arm: the index is inside the
+// length (the fast path checked it) and the value may need a widening or the
+// boxed fallback.
+void tandem_arr_store_at(Value arr, int64_t idx, Value v) {
+    Arr *a = as_arr(arr);
+    if (idx < 0 || (uint64_t)idx >= (uint64_t)a->len) return;
+    tandem_arr_store_slot(a, (size_t)idx, v);
+}
+
+void tandem_arr_store_slot(Arr *a, size_t i, Value v) {
+    if (a->kind == ARR_KIND_BOXED) {
+        array_payload_write(a, v);
+        ((Value *)a->data)[i] = v;
+        return;
+    }
+    if (!is_num(v)) {
+        arr_to_boxed(a);
+        array_payload_write(a, v);
+        ((Value *)a->data)[i] = v;
+        return;
+    }
+    uint32_t vk = arr_kind_for_value(v);
+    if (vk > a->kind) arr_widen(a, vk);
+    arr_store_num(a, i, v);
+}
+
 Value tandem_array_new(size_t cap) {
     tandem_census_add(SITE_ARRAY_NEW, cap * sizeof(Value));
     if (cap < 4) cap = 4;
@@ -2098,7 +2205,8 @@ Value tandem_array_new(size_t cap) {
     a->h.size = sizeof(Arr);
     a->len = 0;
     a->cap = (uint32_t)cap;
-    a->data = (Value *)tandem_alloc(cap * sizeof(Value));
+    a->kind = ARR_KIND_BOXED;
+    a->data = tandem_alloc(cap * sizeof(Value));
     // An empty buffer holds no value that is not a string, so it starts saying
     // every element is one -- which is what makes a builder's loop free: a push
     // of a string has nothing to say, and a push of anything else clears the flag
@@ -2116,19 +2224,17 @@ Value tandem_array_new_numbers(size_t cap) {
     return v;
 }
 
-// A write from another translation unit: the array may be one the compiler
-// flagged as numbers, and the value may be anything.
+// A write from another translation unit: the array may be boxed (with flags to
+// maintain) or numeric (where a non-number falls back to boxed).
 void tandem_array_note_write(Value arr, Value v) {
-    array_payload_write(as_arr(arr), v);
+    Arr *a = as_arr(arr);
+    if (a->kind == ARR_KIND_BOXED) array_payload_write(a, v);
 }
 
 // A checked build for the all-strings flag. With TANDEM_CHECK_STRINGS=1 in the
 // environment, every path that can leave the flag true recounts the payload and
 // aborts at the first element that is not a string, naming the site. A false
 // flag is always safe and is never checked: it costs a join the fast loop.
-//
-// The recount is only for finding the write that lies -- it makes every push and
-// every set walk its own elements -- so it is off unless asked for.
 static int check_strings_mode = -1;
 
 static bool check_strings_on(void) {
@@ -2140,11 +2246,12 @@ static bool check_strings_on(void) {
 }
 
 static void array_check_strings(Arr *a, const char *site) {
+    if (a->kind != ARR_KIND_BOXED) return;
     if (check_strings_mode == 0) return;
     if (!check_strings_on()) return;
     if (block_before(a->data)->kind != BLOCK_KIND_STRINGS) return;
     for (uint32_t i = 0; i < a->len; i++) {
-        if (!is_str(a->data[i])) {
+        if (!is_str(((Value *)a->data)[i])) {
             fprintf(stderr,
                     "Tandem: all-strings flag is stale after %s: element %u of "
                     "%u is not a string\n", site, i, a->len);
@@ -2159,13 +2266,10 @@ static void array_check_strings(Arr *a, const char *site) {
 // caller is about to write; false is always safe and costs a join the general
 // loop. See BLOCK_KIND_STRINGS.
 bool tandem_array_all_strings(Value arr) {
-    array_check_strings(as_arr(arr), "join");
-    // Trusted as of the literal fix in irgen: an array literal's elements are
-    // stored straight into the payload, so the build of the literal is the one
-    // place that had to say what it wrote, and now does. TANDEM_CHECK_STRINGS=1
-    // recounts the payload at every write and at this read; a stale true is a
-    // wrong answer, not a slow join, so it is checked rather than assumed.
-    return block_before(as_arr(arr)->data)->kind == BLOCK_KIND_STRINGS;
+    Arr *a = as_arr(arr);
+    if (a->kind != ARR_KIND_BOXED) return false;
+    array_check_strings(a, "join");
+    return block_before(a->data)->kind == BLOCK_KIND_STRINGS;
 }
 
 // What a reserved-append loop is about to write, said before it starts: 1 when
@@ -2173,20 +2277,18 @@ bool tandem_array_all_strings(Value arr) {
 // compiler cannot see. The loop's stores go straight into the payload and never
 // reach array_payload_write, so this is the only thing that tells the buffer
 // what it is about to hold -- tandem_array_reserve_loop presupposes the call.
-//
-// A non-empty buffer keeps what it already says: strings added to a buffer of
-// mixed values cannot make it all strings.
-// A write the compiler knows is not a string. It clears the flag rather than
-// asking again, because the store it is about to make bypasses the helper.
 void tandem_array_forget_strings(Value arr) {
-    Block *b = block_before(as_arr(arr)->data);
+    Arr *a = as_arr(arr);
+    if (a->kind != ARR_KIND_BOXED) return;
+    Block *b = block_before(a->data);
     if (b->kind != BLOCK_KIND_STRINGS) return;
     b->kind = BLOCK_KIND_BYTES;
-    array_check_strings(as_arr(arr), "forget-strings");
+    array_check_strings(a, "forget-strings");
 }
 
 void tandem_array_note_loop_strings(Value arr, int strings) {
     Arr *a = as_arr(arr);
+    if (a->kind != ARR_KIND_BOXED) return;
     array_check_strings(a, "loop-note");
     if (!strings) {
         tandem_array_set_all_strings(arr, false);
@@ -2196,7 +2298,9 @@ void tandem_array_note_loop_strings(Value arr, int strings) {
 }
 
 void tandem_array_set_all_strings(Value arr, bool all) {
-    Block *b = block_before(as_arr(arr)->data);
+    Arr *a = as_arr(arr);
+    if (a->kind != ARR_KIND_BOXED) return;
+    Block *b = block_before(a->data);
     if (all) {
         b->kind = BLOCK_KIND_STRINGS;
     } else if (b->kind == BLOCK_KIND_STRINGS) {
@@ -2209,27 +2313,29 @@ void tandem_array_set_all_strings(Value arr, bool all) {
 // is then scanned like any other.
 void tandem_array_forget_numbers(Value arr) {
     Arr *a = as_arr(arr);
+    if (a->kind != ARR_KIND_BOXED) return;
     block_before(a->data)->kind = BLOCK_KIND_BYTES;
 }
 
 static void array_reserve(Arr *a, size_t want) {
     if (want <= a->cap) return;
-    tandem_census_add(SITE_ARRAY_GROW, want * sizeof(Value));
+    size_t esz = arr_elem_size(a->kind);
+    tandem_census_add(SITE_ARRAY_GROW, want * esz);
     size_t cap = a->cap ? a->cap : 4;
     while (cap < want) cap *= 2;
     // A loop that fills one array allocates nothing else, so its buffer is the
     // most recent block and can be extended where it lies: the doubling copy
     // disappears for the array a program is building.
-    Value *grown = (Value *)tandem_alloc_extend_tail(
-        a->data, (size_t)a->cap * sizeof(Value), cap * sizeof(Value));
+    void *grown = tandem_alloc_extend_tail(a->data, (size_t)a->cap * esz,
+                                           cap * esz);
     if (grown) {
         a->data = grown;
         a->cap = (uint32_t)cap;
         return;
     }
     uint32_t kind = block_before(a->data)->kind;
-    Value *data = (Value *)tandem_alloc(cap * sizeof(Value));
-    memcpy(data, a->data, (size_t)a->len * sizeof(Value));
+    void *data = tandem_alloc(cap * esz);
+    memcpy(data, a->data, (size_t)a->len * esz);
     block_before(data)->kind = kind;
     a->data = data;
     a->cap = (uint32_t)cap;
@@ -2241,11 +2347,33 @@ void tandem_array_reserve(Value arr, size_t want) {
     array_reserve(as_arr(arr), want);
 }
 
+// The first numeric value in an empty array chooses its storage kind.
+static bool array_adopt_kind(Arr *a, Value v) {
+    if (a->kind != ARR_KIND_BOXED || a->len != 0 || !is_num(v)) return false;
+    a->kind = arr_kind_for_value(v);
+    block_before(a->data)->kind = BLOCK_KIND_NUMBERS;
+    return true;
+}
+
 void tandem_array_push(Value arr, Value v) {
     Arr *a = as_arr(arr);
     array_reserve(a, (size_t)a->len + 1);
-    array_payload_write(a, v);
-    a->data[a->len++] = v;
+    size_t at = a->len;
+    if (array_adopt_kind(a, v)) {
+        arr_store_num(a, at, v);
+    } else if (a->kind == ARR_KIND_BOXED) {
+        array_payload_write(a, v);
+        ((Value *)a->data)[at] = v;
+    } else if (!is_num(v)) {
+        arr_to_boxed(a);
+        array_payload_write(a, v);
+        ((Value *)a->data)[at] = v;
+    } else {
+        uint32_t vk = arr_kind_for_value(v);
+        if (vk > a->kind) arr_widen(a, vk);
+        arr_store_num(a, at, v);
+    }
+    a->len = (uint32_t)(at + 1);
     array_check_strings(a, "push");
 }
 
@@ -2269,14 +2397,33 @@ int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
     size_t n = (size_t)count;
     size_t start = a->len;
     array_reserve(a, start + n);
+    if (array_adopt_kind(a, v)) {
+        // adopted a numeric kind for the whole fill
+    }
+    if (a->kind != ARR_KIND_BOXED) {
+        if (!is_num(v)) {
+            arr_to_boxed(a);
+        } else {
+            uint32_t vk = arr_kind_for_value(v);
+            if (vk > a->kind) arr_widen(a, vk);
+            size_t esz = arr_elem_size(a->kind);
+            if (v == 0) {
+                memset((char *)a->data + start * esz, 0, n * esz);
+            } else {
+                for (size_t i = 0; i < n; i++) arr_store_num(a, start + i, v);
+            }
+            a->len = (uint32_t)(start + n);
+            return 1;
+        }
+    }
     if (v == 0) {
         // +0.0 is an all-zero word, so a row of zeroes is a memset -- which no
         // write helper sees, so an array that was all strings stops saying so.
         tandem_array_set_all_strings(arr, false);
-        memset(a->data + start, 0, n * sizeof(Value));
+        memset((Value *)a->data + start, 0, n * sizeof(Value));
     } else {
         array_payload_write(a, v);
-        for (size_t i = 0; i < n; i++) a->data[start + i] = v;
+        for (size_t i = 0; i < n; i++) ((Value *)a->data)[start + i] = v;
     }
     a->len = (uint32_t)(start + n);
     array_check_strings(a, "fill");
@@ -2300,14 +2447,12 @@ int tandem_array_reserve_loop(Value arr, Value from_v, Value to_v, int inclusive
     if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
     if (count > 16777216.0) return 0;
     Arr *a = as_arr(arr);
+    // The direct stores of the reserved loop write boxed Value slots; a
+    // numeric array (or one whose first push would make it numeric) takes the
+    // slow arm and the runtime's own push, which keeps its kind right.
+    if (a->kind != ARR_KIND_BOXED) return 0;
     size_t want = (size_t)a->len + (size_t)count;
     array_reserve(a, want);
-    // The loop's stores have no test left, so the room has to be verified here
-    // rather than assumed: if the capacity did not reach len + count, answering
-    // 0 sends the loop back to `push`, which grows as it goes. A short
-    // reservation is not a slow store on this runtime, it is a write past the
-    // buffer -- and arrays come out of a large arena, so the write lands in
-    // mapped memory and corrupts silently instead of faulting.
     if (a->cap < want) return 0;
     return 1;
 }
@@ -2318,7 +2463,7 @@ Value tandem_array_rest(Value arr, int from) {
     if (from < 0) from = 0;
     size_t n = (size_t)from < a->len ? a->len - (size_t)from : 0;
     Value out = tandem_array_new(n ? n : 4);
-    for (size_t i = 0; i < n; i++) tandem_array_push(out, a->data[from + i]);
+    for (size_t i = 0; i < n; i++) tandem_array_push(out, arr_get(a, from + i));
     return out;
 }
 
@@ -2332,7 +2477,7 @@ double tandem_array_length(Value arr) {
 Value tandem_array_get(Value arr, double index) {
     Arr *a = as_arr(arr);
     if (index < 0 || index >= (double)a->len) return V_UNDEF;
-    return a->data[(size_t)index];
+    return arr_get(a, (size_t)index);
 }
 
 void tandem_array_set(Value arr, double index, Value v) {
@@ -2340,14 +2485,56 @@ void tandem_array_set(Value arr, double index, Value v) {
     if (index < 0) return;
     size_t i = (size_t)index;
     array_reserve(a, i + 1);
-    // The holes below `i` are undefined rather than strings, and no write helper
-    // sees them, so an array that was all strings says it no longer is.
-    if (i > a->len) tandem_array_set_all_strings(arr, false);
-    for (size_t k = a->len; k < i; k++) a->data[k] = V_UNDEF;
-    array_payload_write(a, v);
-    a->data[i] = v;
-    if (i >= a->len) a->len = (uint32_t)(i + 1);
+    if (i > a->len) {
+        // The holes below `i` are undefined rather than strings, and no write
+        // helper sees them, so the array falls back to boxed storage and stops
+        // being all strings.
+        if (a->kind != ARR_KIND_BOXED) arr_to_boxed(a);
+        tandem_array_set_all_strings(arr, false);
+        for (size_t k = a->len; k < i; k++) ((Value *)a->data)[k] = V_UNDEF;
+        a->len = (uint32_t)i;
+    }
+    if (i == a->len) {
+        // appending at the end: the same rules as push
+        if (array_adopt_kind(a, v)) {
+            arr_store_num(a, i, v);
+        } else if (a->kind == ARR_KIND_BOXED) {
+            array_payload_write(a, v);
+            ((Value *)a->data)[i] = v;
+        } else if (!is_num(v)) {
+            arr_to_boxed(a);
+            array_payload_write(a, v);
+            ((Value *)a->data)[i] = v;
+        } else {
+            uint32_t vk = arr_kind_for_value(v);
+            if (vk > a->kind) arr_widen(a, vk);
+            arr_store_num(a, i, v);
+        }
+        a->len = (uint32_t)(i + 1);
+    } else {
+        tandem_arr_store_slot(a, i, v);
+    }
     array_check_strings(a, "set");
+}
+
+// Move `n` elements within one array, keeping its element width.
+void tandem_arr_move(Arr *a, size_t dst, size_t src, size_t n) {
+    if (n == 0) return;
+    size_t esz = arr_elem_size(a->kind);
+    memmove((char *)a->data + dst * esz, (char *)a->data + src * esz, n * esz);
+}
+
+// A numeric array forced back to boxed Value slots (for the runtime methods
+// whose in-place rearrangement is written against Value*).
+void tandem_array_to_boxed(Value arr) { arr_to_boxed(as_arr(arr)); }
+
+// A boxed Value copy of an array's elements, for the one runtime caller that
+// needs a plain Value* (Function#apply); the caller's array is unchanged.
+Value *tandem_array_values(Value arr) {
+    Arr *a = as_arr(arr);
+    Value *out = (Value *)tandem_alloc(((size_t)a->len ? (size_t)a->len : 1) * sizeof(Value));
+    for (uint32_t i = 0; i < a->len; i++) out[i] = arr_get(a, i);
+    return out;
 }
 
 // ---- errors -------------------------------------------------------------
@@ -2720,7 +2907,7 @@ bool tandem_is(Value v, int32_t index) {
             if (!is_arr(v)) return false;
             Arr *a = as_arr(v);
             for (uint32_t i = 0; i < a->len; i++) {
-                if (!tandem_is(a->data[i], n->a)) return false;
+                if (!tandem_is(arr_get(a, i), n->a)) return false;
             }
             return true;
         }
@@ -3035,7 +3222,7 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
     if (is_arr(obj)) {
         double i = to_double(index);
         check_array_index(as_arr(obj), i, line, col);
-        return as_arr(obj)->data[(size_t)i];
+        return arr_get(as_arr(obj), (size_t)i);
     }
     if (is_str(obj)) return tandem_str_char(obj, to_double(index));
     tandem_panic_value("Type error: cannot index ", obj, "", line, col);
@@ -3053,10 +3240,9 @@ Value tandem_delete_index(Value obj, Value index, int line, int col) {
         Arr *a = as_arr(obj);
         double d = to_double(index);
         if (d >= 0 && d < (double)a->len) {
-            // A hole is not a string, so the buffer stops being one.
-            if (block_before(a->data)->kind == BLOCK_KIND_STRINGS)
-                block_before(a->data)->kind = BLOCK_KIND_BYTES;
-            a->data[(size_t)d] = V_UNDEF;
+            // A hole is not a number or a string, so the array falls back to
+            // boxed slots and stops being all strings.
+            tandem_arr_store_slot(a, (size_t)d, V_UNDEF);
         }
         return V_TRUE;
     }
@@ -4025,7 +4211,7 @@ Value tandem_iter_step(Value iter) {
                 it->done = 1;
                 return V_UNDEF;
             }
-            return a->data[(size_t)(it->index++)];
+            return arr_get(a, (size_t)(it->index++));
         }
         case 1: {
             Str *s = as_str(it->src);
@@ -4058,7 +4244,7 @@ Value tandem_iter_step(Value iter) {
             }
             Value pair = tandem_array_new(2);
             tandem_array_push(pair, from_double(it->index));
-            tandem_array_push(pair, a->data[(size_t)it->index]);
+            tandem_array_push(pair, arr_get(a, (size_t)it->index));
             it->index += 1;
             return pair;
         }
@@ -4155,7 +4341,8 @@ Value tandem_fn_method(uint32_t method, Value recv, int argc, Value *argv, int l
         if (list == V_UNDEF || list == V_NULL) return tandem_call(recv, 0, argv, line, col);
         if (!is_arr(list))
             fail_here("Type error: apply expects an array of arguments", line, col);
-        return tandem_call(recv, (int)as_arr(list)->len, as_arr(list)->data, line, col);
+        return tandem_call(recv, (int)as_arr(list)->len, tandem_array_values(list), line,
+                           col);
     }
     fail_here("Type error: unknown method", line, col);
     return V_UNDEF;
@@ -4489,7 +4676,7 @@ static void format_value(Value v, char **out, size_t *len, size_t *cap,
             tandem_buf_str(out, len, cap, "[ ");
             for (uint32_t i = 0; i < a->len; i++) {
                 if (i) tandem_buf_str(out, len, cap, ", ");
-                tandem_format(a->data[i], out, len, cap, true);
+                tandem_format(arr_get(a, i), out, len, cap, true);
             }
             tandem_buf_str(out, len, cap, " ]");
             return;
@@ -4592,7 +4779,7 @@ Value tandem_array_from_range(Value *argv, int from, int argc) {
     // Written straight into the buffer, so the all-strings flag is not
     // maintained here and the buffer says it does not know.
     if (n > 0) block_before(a->data)->kind = BLOCK_KIND_BYTES;
-    for (int i = 0; i < n; i++) a->data[a->len++] = argv[from + i];
+    for (int i = 0; i < n; i++) ((Value *)a->data)[a->len++] = argv[from + i];
     return arr;
 }
 
@@ -4648,6 +4835,7 @@ static void check_layout(void) {
         offsetof(Str, cap) != OFF_STR_CAP || offsetof(Str, seek) != OFF_STR_SEEK ||
         offsetof(Str, cplen) != OFF_STR_CPLEN ||
         offsetof(Arr, len) != OFF_ARR_LEN || offsetof(Arr, data) != OFF_ARR_DATA ||
+        offsetof(Arr, kind) != OFF_ARR_KIND ||
         offsetof(Cell, v) != OFF_CELL_VALUE ||
         offsetof(Fn, cells) != OFF_FN_CELLS ||
         offsetof(Result, value) != OFF_RESULT_VALUE ||

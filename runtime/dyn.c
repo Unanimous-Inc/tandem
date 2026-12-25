@@ -572,7 +572,7 @@ static int export_at(Value exports, const char *name) {
     Arr *a = as_arr(exports);
     size_t n = strlen(name);
     for (uint32_t i = 0; i < a->len; i++) {
-        Str *row = as_str(a->data[i]);
+        Str *row = as_str(arr_get(a, i));
         if (row->len > n && row->data[n] == '\t' && memcmp(row->data, name, n) == 0)
             return (int)i;
     }
@@ -580,7 +580,7 @@ static int export_at(Value exports, const char *name) {
 }
 
 static const char *export_sig(Value exports, int at) {
-    Str *row = as_str(as_arr(exports)->data[at]);
+    Str *row = as_str(arr_get(as_arr(exports), (size_t)at));
     char *tab = memchr(row->data, '\t', row->len);
     return tab ? tab + 1 : "";
 }

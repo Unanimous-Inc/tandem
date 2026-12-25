@@ -121,7 +121,7 @@ static bool cbor_encode(CBuf *b, Value v) {
         Arr *a = as_arr(v);
         cbuf_head(b, 4, a->len);
         for (uint32_t i = 0; i < a->len; i++)
-            if (!cbor_encode(b, a->data[i])) return false;
+            if (!cbor_encode(b, arr_get(a, i))) return false;
         return true;
     }
     if (is_objmap(v)) {

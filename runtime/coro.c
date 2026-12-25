@@ -317,7 +317,7 @@ static void settle(Promise *p, int state, Value value) {
                         tandem_promise_reject(promise_value(st->promise), value);
                     } else {
                         tandem_array_note_write(ptr_value(st->results), value);
-st->results->data[k->index] = value;
+((Value *)st->results->data)[k->index] = value;
                         if (--st->remaining == 0) {
                             st->done = true;
                             tandem_promise_resolve(promise_value(st->promise),
@@ -326,7 +326,7 @@ st->results->data[k->index] = value;
                     }
                 } else if (st->mode == COMBINE_ALL_SETTLED) {
                     tandem_array_note_write(ptr_value(st->results), settled_entry(state, value));
-st->results->data[k->index] = settled_entry(state, value);
+((Value *)st->results->data)[k->index] = settled_entry(state, value);
                     if (--st->remaining == 0) {
                         st->done = true;
                         tandem_promise_resolve(promise_value(st->promise),
@@ -338,7 +338,7 @@ st->results->data[k->index] = settled_entry(state, value);
                         tandem_promise_resolve(promise_value(st->promise), value);
                     } else {
                         tandem_array_note_write(ptr_value(st->results), value);
-st->results->data[k->index] = value;
+((Value *)st->results->data)[k->index] = value;
                         if (--st->remaining == 0) {
                             st->done = true;
                             tandem_promise_reject(
@@ -530,18 +530,18 @@ Value tandem_promise_all(Value arr) {
     Value out = tandem_promise_new();
     AllState *st = all_state(out, a->len, COMBINE_ALL);
     for (uint32_t i = 0; i < a->len; i++) {
-        Value item = a->data[i];
+        Value item = arr_get(a, i);
         tandem_array_note_write(ptr_value(st->results), V_UNDEF);
-st->results->data[i] = V_UNDEF;
+((Value *)st->results->data)[i] = V_UNDEF;
         if (!is_promise(item)) {
             tandem_array_note_write(ptr_value(st->results), item);
-st->results->data[i] = item;
+((Value *)st->results->data)[i] = item;
             continue;
         }
         Promise *inner = (Promise *)to_ptr(item);
         if (inner->state == 1) {
             if (!st->done) tandem_array_note_write(ptr_value(st->results), inner->value);
-st->results->data[i] = inner->value;
+((Value *)st->results->data)[i] = inner->value;
         } else if (inner->state == 2) {
             inner->handled = 1;
             if (!st->done) {
@@ -562,22 +562,22 @@ Value tandem_promise_all_settled(Value arr) {
     Value out = tandem_promise_new();
     AllState *st = all_state(out, a->len, COMBINE_ALL_SETTLED);
     for (uint32_t i = 0; i < a->len; i++) {
-        Value item = a->data[i];
+        Value item = arr_get(a, i);
         tandem_array_note_write(ptr_value(st->results), V_UNDEF);
-st->results->data[i] = V_UNDEF;
+((Value *)st->results->data)[i] = V_UNDEF;
         if (!is_promise(item)) {
             tandem_array_note_write(ptr_value(st->results), settled_entry(1, item));
-st->results->data[i] = settled_entry(1, item);
+((Value *)st->results->data)[i] = settled_entry(1, item);
             continue;
         }
         Promise *inner = (Promise *)to_ptr(item);
         if (inner->state == 1) {
             tandem_array_note_write(ptr_value(st->results), settled_entry(1, inner->value));
-st->results->data[i] = settled_entry(1, inner->value);
+((Value *)st->results->data)[i] = settled_entry(1, inner->value);
         } else if (inner->state == 2) {
             inner->handled = 1;
             tandem_array_note_write(ptr_value(st->results), settled_entry(2, inner->value));
-st->results->data[i] = settled_entry(2, inner->value);
+((Value *)st->results->data)[i] = settled_entry(2, inner->value);
         } else {
             all_attach(st, inner, i);
         }
@@ -592,9 +592,9 @@ Value tandem_promise_any(Value arr) {
     Value out = tandem_promise_new();
     AllState *st = all_state(out, a->len, COMBINE_ANY);
     for (uint32_t i = 0; i < a->len; i++) {
-        Value item = a->data[i];
+        Value item = arr_get(a, i);
         tandem_array_note_write(ptr_value(st->results), V_UNDEF);
-st->results->data[i] = V_UNDEF;
+((Value *)st->results->data)[i] = V_UNDEF;
         if (!is_promise(item)) {
             if (!st->done) {
                 st->done = true;
@@ -611,7 +611,7 @@ st->results->data[i] = V_UNDEF;
         } else if (inner->state == 2) {
             inner->handled = 1;
             tandem_array_note_write(ptr_value(st->results), inner->value);
-st->results->data[i] = inner->value;
+((Value *)st->results->data)[i] = inner->value;
         } else {
             all_attach(st, inner, i);
         }
@@ -664,7 +664,7 @@ Value tandem_promise_race(Value arr) {
     RaceState *rs = (RaceState *)tandem_alloc(sizeof(RaceState));
     rs->promise = (Promise *)to_ptr(out);
     rs->done = 0;
-    for (uint32_t i = 0; i < a->len; i++) race_attach(rs, a->data[i]);
+    for (uint32_t i = 0; i < a->len; i++) race_attach(rs, arr_get(a, i));
     return out;
 }
 
@@ -821,7 +821,7 @@ static void timer_invoke(Value fn, Value args) {
     if (is_ptr(args)) {
         Arr *a = as_arr(args);
         argc = (int)a->len;
-        if (argc > 0) argv = a->data;
+        if (argc > 0) argv = tandem_array_values(args);
     }
     Coro *c = coro_alloc(fn, argc, argv, default_stack_size, self);
     runnable_push(c);
@@ -1225,7 +1225,7 @@ Value tandem_yield_star(Value inner, int line, int col) {
     }
     if (is_ptr(inner) && ((Obj *)to_ptr(inner))->tag == T_ARR) {
         Arr *a = as_arr(inner);
-        for (uint32_t i = 0; i < a->len; i++) tandem_yield(a->data[i]);
+        for (uint32_t i = 0; i < a->len; i++) tandem_yield(arr_get(a, i));
         return V_UNDEF;
     }
     tandem_panic_value(

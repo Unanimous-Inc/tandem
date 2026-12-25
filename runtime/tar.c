@@ -651,7 +651,7 @@ static Value tar_write(Value entries) {
     TarOut out = {NULL, 0, 0, true};
 
     for (uint32_t i = 0; i < list->len && out.ok; i++) {
-        Value e = list->data[i];
+        Value e = arr_get(list, i);
         if (!is_objmap(e)) {
             tandem_throw(tandem_error_new("Type error: tar.write: every entry is an object"));
             free(out.data);

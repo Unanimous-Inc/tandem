@@ -1543,7 +1543,7 @@ static void alpn_wire(Value protocols, Buf *out) {
     if (!is_arr(protocols)) return;
     Arr *a = as_arr(protocols);
     for (uint32_t i = 0; i < a->len; i++) {
-        Str *p = as_str(tandem_str_from_value(a->data[i]));
+        Str *p = as_str(tandem_str_from_value(arr_get(a, i)));
         unsigned char n = (unsigned char)(p->len > 255 ? 255 : p->len);
         buf_add(out, &n, 1);
         buf_add(out, p->data, n);

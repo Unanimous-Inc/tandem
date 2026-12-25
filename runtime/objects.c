@@ -1314,10 +1314,10 @@ NATIVE(map_ctor) {
     if (is_arr(a0)) {
         Arr *pairs = as_arr(a0);
         for (uint32_t i = 0; i < pairs->len; i++) {
-            Value pair = pairs->data[i];
+            Value pair = arr_get(pairs, i);
             if (!is_arr(pair)) continue;
             Arr *kv = as_arr(pair);
-            if (kv->len >= 2) tmap_put(m, kv->data[0], kv->data[1]);
+            if (kv->len >= 2) tmap_put(m, arr_get(kv, 0), arr_get(kv, 1));
         }
     } else if (is_objmap(a0)) {
         ObjMap *o = (ObjMap *)to_ptr(a0);
@@ -1435,7 +1435,7 @@ NATIVE(map_group_by) {
     if (is_arr(a0)) {
         Arr *items = as_arr(a0);
         for (uint32_t i = 0; i < items->len; i++)
-            map_group_add(dst, a1, items->data[i], index++);
+            map_group_add(dst, a1, arr_get(items, i), index++);
     } else if (a0 != V_UNDEF && a0 != V_NULL) {
         Value it = tandem_iter_begin(a0, 0, 0);
         while (!tandem_iter_done(it)) {
@@ -1469,7 +1469,7 @@ NATIVE(set_ctor) {
     as_inst(self)->fields[0] = ptr_value(m);
     if (is_arr(a0)) {
         Arr *a = as_arr(a0);
-        for (uint32_t i = 0; i < a->len; i++) tmap_put(m, a->data[i], a->data[i]);
+        for (uint32_t i = 0; i < a->len; i++) tmap_put(m, arr_get(a, i), arr_get(a, i));
     } else if (is_str(a0)) {
         Value it = tandem_iter_begin(a0, 0, 0);
         while (!tandem_iter_done(it)) {
@@ -1777,8 +1777,8 @@ NATIVE(params_get) {
     Value key = tandem_str_from_value(a0);
     Arr *pairs = params_pairs(self);
     for (uint32_t i = 0; i < pairs->len; i++) {
-        Arr *pair = as_arr(pairs->data[i]);
-        if (params_same_key(pair->data[0], key)) return pair->data[1];
+        Arr *pair = as_arr(arr_get(pairs, i));
+        if (params_same_key(arr_get(pair, 0), key)) return arr_get(pair, 1);
     }
     return V_UNDEF;
 }
@@ -1789,8 +1789,8 @@ NATIVE(params_get_all) {
     Arr *pairs = params_pairs(self);
     Value out = tandem_array_new(2);
     for (uint32_t i = 0; i < pairs->len; i++) {
-        Arr *pair = as_arr(pairs->data[i]);
-        if (params_same_key(pair->data[0], key)) tandem_array_push(out, pair->data[1]);
+        Arr *pair = as_arr(arr_get(pairs, i));
+        if (params_same_key(arr_get(pair, 0), key)) tandem_array_push(out, arr_get(pair, 1));
     }
     return out;
 }
@@ -1804,16 +1804,16 @@ NATIVE(params_set) {
     // later one with the same key goes.
     bool placed = false;
     for (uint32_t i = 0; i < pairs->len;) {
-        Arr *pair = as_arr(pairs->data[i]);
-        if (params_same_key(pair->data[0], key)) {
+        Arr *pair = as_arr(arr_get(pairs, i));
+        if (params_same_key(arr_get(pair, 0), key)) {
             if (!placed) {
-                pair->data[1] = val;
+                ((Value *)pair->data)[1] = val;
                 placed = true;
                 i++;
                 continue;
             }
             for (uint32_t j = i; j + 1 < pairs->len; j++)
-                pairs->data[j] = pairs->data[j + 1];
+                ((Value *)pairs->data)[j] = ((Value *)pairs->data)[j + 1];
             pairs->len--;
             continue;
         }
@@ -1828,10 +1828,10 @@ NATIVE(params_delete) {
     Value key = tandem_str_from_value(a0);
     Arr *pairs = params_pairs(self);
     for (uint32_t i = 0; i < pairs->len;) {
-        Arr *pair = as_arr(pairs->data[i]);
-        if (params_same_key(pair->data[0], key)) {
+        Arr *pair = as_arr(arr_get(pairs, i));
+        if (params_same_key(arr_get(pair, 0), key)) {
             for (uint32_t j = i; j + 1 < pairs->len; j++)
-                pairs->data[j] = pairs->data[j + 1];
+                ((Value *)pairs->data)[j] = ((Value *)pairs->data)[j + 1];
             pairs->len--;
             continue;
         }
@@ -1845,8 +1845,8 @@ NATIVE(params_has) {
     Value key = tandem_str_from_value(a0);
     Arr *pairs = params_pairs(self);
     for (uint32_t i = 0; i < pairs->len; i++) {
-        Arr *pair = as_arr(pairs->data[i]);
-        if (params_same_key(pair->data[0], key)) return V_TRUE;
+        Arr *pair = as_arr(arr_get(pairs, i));
+        if (params_same_key(arr_get(pair, 0), key)) return V_TRUE;
     }
     return V_FALSE;
 }
@@ -1861,7 +1861,7 @@ NATIVE(params_keys) {
     Arr *pairs = params_pairs(self);
     Value out = tandem_array_new(pairs->len ? pairs->len : 2);
     for (uint32_t i = 0; i < pairs->len; i++)
-        tandem_array_push(out, as_arr(pairs->data[i])->data[0]);
+        tandem_array_push(out, arr_get(as_arr(arr_get(pairs, i)), 0));
     return out;
 }
 
@@ -1870,7 +1870,7 @@ NATIVE(params_values) {
     Arr *pairs = params_pairs(self);
     Value out = tandem_array_new(pairs->len ? pairs->len : 2);
     for (uint32_t i = 0; i < pairs->len; i++)
-        tandem_array_push(out, as_arr(pairs->data[i])->data[1]);
+        tandem_array_push(out, arr_get(as_arr(arr_get(pairs, i)), 1));
     return out;
 }
 
@@ -1879,10 +1879,10 @@ NATIVE(params_entries) {
     Arr *pairs = params_pairs(self);
     Value out = tandem_array_new(pairs->len ? pairs->len : 2);
     for (uint32_t i = 0; i < pairs->len; i++) {
-        Arr *pair = as_arr(pairs->data[i]);
+        Arr *pair = as_arr(arr_get(pairs, i));
         Value copy = tandem_array_new(2);
-        tandem_array_push(copy, pair->data[0]);
-        tandem_array_push(copy, pair->data[1]);
+        tandem_array_push(copy, arr_get(pair, 0));
+        tandem_array_push(copy, arr_get(pair, 1));
         tandem_array_push(out, copy);
     }
     return out;
@@ -1892,8 +1892,8 @@ NATIVE(params_foreach) {
     (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     Arr *pairs = params_pairs(self);
     for (uint32_t i = 0; i < pairs->len; i++) {
-        Arr *pair = as_arr(pairs->data[i]);
-        Value args[2] = {pair->data[1], pair->data[0]};
+        Arr *pair = as_arr(arr_get(pairs, i));
+        Value args[2] = {arr_get(pair, 1), arr_get(pair, 0)};
         tandem_call(a0, 2, args, 0, 0);
     }
     return V_UNDEF;
@@ -1908,9 +1908,9 @@ NATIVE(params_to_string) {
     char **vals = (char **)malloc((pairs->len ? pairs->len : 1) * sizeof(char *));
     if (!keys || !vals) abort();
     for (uint32_t i = 0; i < pairs->len; i++) {
-        Arr *pair = as_arr(pairs->data[i]);
-        keys[i] = query_encode(as_str(pair->data[0])->data);
-        vals[i] = query_encode(as_str(pair->data[1])->data);
+        Arr *pair = as_arr(arr_get(pairs, i));
+        keys[i] = query_encode(as_str(arr_get(pair, 0))->data);
+        vals[i] = query_encode(as_str(arr_get(pair, 1))->data);
         total += strlen(keys[i]) + strlen(vals[i]) + (i ? 2 : 1);
     }
     char *out = (char *)malloc(total);
@@ -2382,7 +2382,7 @@ static Value clone_value(Value v, CloneTab *t) {
             Value out = tandem_array_new(a->len ? a->len : 4);
             clone_register(t, v, out);
             for (uint32_t i = 0; i < a->len; i++)
-                tandem_array_push(out, clone_value(a->data[i], t));
+                tandem_array_push(out, clone_value(arr_get(a, i), t));
             return out;
         }
         case T_OBJMAP: {

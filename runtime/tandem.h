@@ -358,12 +358,53 @@ typedef struct {
 // "not known to be ASCII". It costs the top capacity bits, which bounds a
 // single string at 1 GiB -- far past anything this runtime can allocate.
 
+// How an array's payload is stored. Numbers live in one of three contiguous
+// types (the narrowest integral kind whose values fit, or a double for a
+// fractional or non-finite value); anything else -- mixed values, strings,
+// objects, booleans, holes -- keeps the boxed Value slots.
+enum {
+    ARR_KIND_BOXED = 0,
+    ARR_KIND_I32 = 1,
+    ARR_KIND_I64 = 2,
+    ARR_KIND_F64 = 3,
+};
+
 typedef struct {
-    Obj h;         // 0
-    uint32_t len;  // 8
-    uint32_t cap;  // 12
-    Value *data;   // 16, separately allocated so the array can grow in place
+    Obj h;          // 0
+    uint32_t len;   // 8
+    uint32_t cap;   // 12
+    void *data;     // 16, separately allocated so the array can grow in place
+    uint32_t kind;  // 24: ARR_KIND_*; the payload's element type
+    uint32_t pad;   // 28
 } Arr;
+
+static inline size_t arr_elem_size(uint32_t kind) {
+    return kind == ARR_KIND_I32 ? 4 : 8;
+}
+
+// The numeric element at `i` as a double; only for a numeric kind.
+static inline double arr_num_at(const Arr *a, size_t i) {
+    switch (a->kind) {
+        case ARR_KIND_I32: return (double)((const int32_t *)a->data)[i];
+        case ARR_KIND_I64: return (double)((const int64_t *)a->data)[i];
+        case ARR_KIND_F64: return ((const double *)a->data)[i];
+        default: return to_double(((const Value *)a->data)[i]);
+    }
+}
+
+// Element `i` as a Tandem Value (a number comes back as its raw double bits).
+static inline Value arr_get(const Arr *a, size_t i) {
+    if (a->kind == ARR_KIND_BOXED) return ((const Value *)a->data)[i];
+    return from_double(arr_num_at(a, i));
+}
+
+// Store into an existing slot, widening the kind or falling back to boxed
+// storage when the value does not fit. Implemented in runtime/core.c.
+void tandem_arr_store_slot(Arr *a, size_t i, Value v);
+void tandem_arr_store_at(Value arr, int64_t idx, Value v);
+void tandem_arr_move(Arr *a, size_t dst, size_t src, size_t n);
+void tandem_array_to_boxed(Value arr);
+Value *tandem_array_values(Value arr);
 
 typedef struct {
     Obj h;   // 0

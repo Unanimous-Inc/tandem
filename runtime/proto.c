@@ -188,7 +188,7 @@ static bool pb_encode(PBuf *b, Value v, Value schema) {
             Arr *a = as_arr(fv);
             for (uint32_t k = 0; k < a->len; k++) {
                 pb_key(b, i + 1, wire);
-                if (!pb_scalar(b, schema, base, wire, a->data[k])) {
+                if (!pb_scalar(b, schema, base, wire, arr_get(a, k))) {
                     free(order);
                     return false;
                 }

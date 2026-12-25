@@ -97,7 +97,7 @@ static Value csv_stringify(Value rows, Value a1) {
     CsvOut out = {NULL, 0, 0, true};
     char **keys = NULL;
     uint32_t nkeys = 0;
-    Value first = list->len ? list->data[0] : V_UNDEF;
+    Value first = list->len ? arr_get(list, 0) : V_UNDEF;
     bool objects = is_objmap(first);
     if (objects) nkeys = csv_keys(first, &keys);
     if (objects && want_header) {
@@ -108,7 +108,7 @@ static Value csv_stringify(Value rows, Value a1) {
         csv_putc(&out, '\n');
     }
     for (uint32_t r = 0; r < list->len; r++) {
-        Value row = list->data[r];
+        Value row = arr_get(list, r);
         if (objects) {
             if (!is_objmap(row)) {
                 free(keys);
@@ -126,7 +126,7 @@ static Value csv_stringify(Value rows, Value a1) {
             Arr *fields = as_arr(row);
             for (uint32_t i = 0; i < fields->len; i++) {
                 if (i) csv_putc(&out, ',');
-                csv_value_out(&out, fields->data[i]);
+                csv_value_out(&out, arr_get(fields, i));
             }
             csv_putc(&out, '\n');
         } else {
@@ -256,7 +256,7 @@ static Value csv_parse(Value v, Value a1) {
             for (size_t c = 0; c < header_count; c++) {
                 const char *key;
                 if (names) {
-                    Value k = names->data[c];
+                    Value k = arr_get(names, c);
                     key = is_str(k) ? as_str(k)->data : "";
                 } else {
                     key = recs[0].fields[c];

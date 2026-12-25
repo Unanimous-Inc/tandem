@@ -98,7 +98,7 @@ static bool mp_encode(MBuf *b, Value v) {
         else if (a->len <= 0xFFFF) { mbuf_byte(b, 0xDC); mbuf_be(b, a->len, 2); }
         else { mbuf_byte(b, 0xDD); mbuf_be(b, a->len, 4); }
         for (uint32_t i = 0; i < a->len; i++)
-            if (!mp_encode(b, a->data[i])) return false;
+            if (!mp_encode(b, arr_get(a, i))) return false;
         return true;
     }
     if (is_objmap(v)) {

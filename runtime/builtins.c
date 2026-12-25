@@ -459,7 +459,7 @@ Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
         if (o->tag == T_ARR) {
             Arr *arr = (Arr *)o;
             if (arr->len == 0) return from_double(0);
-            if (arr->len == 1) return tandem_b_number(self, 1, arr->data[0],
+            if (arr->len == 1) return tandem_b_number(self, 1, arr_get(arr, 0),
                                                       V_UNDEF, V_UNDEF, V_UNDEF,
                                                       V_UNDEF, V_UNDEF);
         }
@@ -732,7 +732,7 @@ static Value string_raw(int argc, Value *argv) {
     Arr *chunks = as_arr(raw);
     Value out = tandem_str_new("", 0);
     for (size_t i = 0; i < chunks->len; i++) {
-        Value piece = tandem_str_from_value(chunks->data[i]);
+        Value piece = tandem_str_from_value(arr_get(chunks, i));
         out = tandem_str_append(&out, piece);
         // One substitution sits between each pair of chunks: a chunk with no
         // chunk after it has no gap, and a substitution past the last gap is
@@ -2294,7 +2294,7 @@ Value tandem_bool_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 // negative depth.
 static void flat_into(Value out, Arr *arr, long depth) {
     for (uint32_t i = 0; i < arr->len; i++) {
-        Value item = arr->data[i];
+        Value item = arr_get(arr, i);
         if (depth > 0 && is_ptr(item) && ((Obj *)to_ptr(item))->tag == T_ARR) {
             flat_into(out, as_arr(item), depth - 1);
         } else {
@@ -2353,12 +2353,12 @@ Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv) {
         case M_ARR_CONCAT: {
             long len = (long)arr->len;
             Value out = tandem_array_new((size_t)len + 8);
-            for (long i = 0; i < len; i++) tandem_array_push(out, arr->data[i]);
+            for (long i = 0; i < len; i++) tandem_array_push(out, arr_get(arr, i));
             for (int i = 0; i < argc; i++) {
                 if (is_ptr(argv[i]) && ((Obj *)to_ptr(argv[i]))->tag == T_ARR) {
                     Arr *other = as_arr(argv[i]);
                     for (uint32_t k = 0; k < other->len; k++)
-                        tandem_array_push(out, other->data[k]);
+                        tandem_array_push(out, arr_get(other, k));
                 } else {
                     tandem_array_push(out, argv[i]);
                 }
@@ -2369,7 +2369,7 @@ Value tandem_arr_method_many(uint32_t id, Value self, int argc, Value *argv) {
             if (argc > 0) {
                 long len = (long)arr->len;
                 for (long i = len - 1; i >= 0; i--)
-                    tandem_array_set(self, (double)(i + argc), arr->data[i]);
+                    tandem_array_set(self, (double)(i + argc), arr_get(arr, i));
                 for (int i = 0; i < argc; i++)
                     tandem_array_set(self, (double)i, argv[i]);
             }
@@ -2486,7 +2486,7 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     if (len > 0 && tandem_array_all_strings(self)) {
         if (sep_len == 0) {
             for (; i < len; i++) {
-                Str *piece = as_str(arr->data[i]);
+                Str *piece = as_str(((Value *)arr->data)[i]);
                 size_t n = piece->len;
                 if (at + n + 8 > cap)
                     buf = join_grow(&s, &buf, &cap, at, n + 8,
@@ -2503,7 +2503,7 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
             }
         } else {
             for (; i < len; i++) {
-                Str *piece = as_str(arr->data[i]);
+                Str *piece = as_str(((Value *)arr->data)[i]);
                 size_t n = piece->len;
                 size_t need = n + sep_len + 8;
                 if (at + need > cap)
@@ -2532,7 +2532,7 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
         }
     }
     for (; i < len; i++) {
-        Value e = arr->data[i];
+        Value e = arr_get(arr, i);
         Str *piece;
         if (is_str(e)) {
             piece = as_str(e);
@@ -2592,7 +2592,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             int n = argc < 6 ? argc : 6;
             if (n > 0) {
                 for (long i = len - 1; i >= 0; i--)
-                    tandem_array_set(self, (double)(i + n), arr->data[i]);
+                    tandem_array_set(self, (double)(i + n), arr_get(arr, i));
                 for (int i = 0; i < n; i++)
                     tandem_array_set(self, (double)i, a[i]);
             }
@@ -2600,53 +2600,37 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_POP: {
             if (len == 0) return V_UNDEF;
-            return arr->data[--arr->len];
+            return arr_get(arr, --arr->len);
         }
         case M_ARR_SHIFT: {
             if (len == 0) return V_UNDEF;
-            Value first = arr->data[0];
-            memmove(arr->data, arr->data + 1, (size_t)(len - 1) * sizeof(Value));
+            Value first = arr_get(arr, 0);
+            tandem_arr_move(arr, 0, 1, (size_t)(len - 1));
             arr->len--;
             return first;
         }
         case M_ARR_MAP: {
-            // The result has exactly `len` elements, so write them straight
-            // into the pre-sized buffer instead of pushing one at a time. The
-            // writes bypass the flag a join reads, so the buffer says it does
-            // not know what it holds -- unless the receiver was all strings and
-            // every result is one, which is the shape a map keeps.
+            // Push each result so a numeric result array takes a numeric kind
+            // and an all-string result keeps the all-strings flag.
             Value out = tandem_array_new((size_t)len);
-            Arr *o = as_arr(out);
-            bool strings = len > 0 &&
-                tandem_array_all_strings(self);
             for (long i = 0; i < len; i++) {
-                Value v = call3(a0, arr->data[i], from_double((double)i), self);
-                if (strings && !is_str(v)) strings = false;
-                o->data[i] = v;
+                Value v = call3(a0, arr_get(arr, i), from_double((double)i), self);
+                tandem_array_push(out, v);
             }
-            o->len = (uint32_t)len;
-            tandem_array_set_all_strings(out, strings);
             return out;
         }
         case M_ARR_FILTER: {
             Value out = tandem_array_new((size_t)len);
-            Arr *o = as_arr(out);
-            // A filter moves elements rather than writing new ones, so the
-            // result is all strings exactly when the receiver was.
-            bool strings = len > 0 && tandem_array_all_strings(self);
-            uint32_t kept = 0;
             for (long i = 0; i < len; i++) {
-                Value item = arr->data[i];
+                Value item = arr_get(arr, i);
                 Value keep = call3(a0, item, from_double((double)i), self);
-                if (tandem_truthy(keep)) o->data[kept++] = item;
+                if (tandem_truthy(keep)) tandem_array_push(out, item);
             }
-            o->len = kept;
-            tandem_array_set_all_strings(out, strings && kept > 0);
             return out;
         }
         case M_ARR_FOREACH: {
             for (long i = 0; i < len; i++)
-                call3(a0, arr->data[i], from_double((double)i), self);
+                call3(a0, arr_get(arr, i), from_double((double)i), self);
             return V_UNDEF;
         }
         case M_ARR_REDUCE: {
@@ -2658,16 +2642,16 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 if (len == 0)
                     tandem_panic("Reduce of empty array with no initial value", 0,
                                  0);
-                acc = arr->data[0];
+                acc = arr_get(arr, 0);
                 i = 1;
             }
             for (; i < len; i++)
-                acc = call3(a0, acc, arr->data[i], self);
+                acc = call3(a0, acc, arr_get(arr, i), self);
             return acc;
         }
         case M_ARR_FIND: {
             for (long i = 0; i < len; i++) {
-                Value item = arr->data[i];
+                Value item = arr_get(arr, i);
                 if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
                     return item;
             }
@@ -2675,7 +2659,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_FINDINDEX: {
             for (long i = 0; i < len; i++) {
-                Value item = arr->data[i];
+                Value item = arr_get(arr, i);
                 if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
                     return from_double((double)i);
             }
@@ -2683,7 +2667,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_FINDLAST: {
             for (long i = len - 1; i >= 0; i--) {
-                Value item = arr->data[i];
+                Value item = arr_get(arr, i);
                 if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
                     return item;
             }
@@ -2691,7 +2675,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_FINDLASTINDEX: {
             for (long i = len - 1; i >= 0; i--) {
-                Value item = arr->data[i];
+                Value item = arr_get(arr, i);
                 if (tandem_truthy(call3(a0, item, from_double((double)i), self)))
                     return from_double((double)i);
             }
@@ -2706,18 +2690,18 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 if (len == 0)
                     tandem_panic("Reduce of empty array with no initial value", 0,
                                  0);
-                acc = arr->data[i];
+                acc = arr_get(arr, i);
                 i--;
             }
             for (; i >= 0; i--)
-                acc = call3(a0, acc, arr->data[i], self);
+                acc = call3(a0, acc, arr_get(arr, i), self);
             return acc;
         }
         case M_ARR_SOME:
         case M_ARR_EVERY: {
             bool every = id == M_ARR_EVERY;
             for (long i = 0; i < len; i++) {
-                Value r = call3(a0, arr->data[i], from_double((double)i), self);
+                Value r = call3(a0, arr_get(arr, i), from_double((double)i), self);
                 bool t = tandem_truthy(r);
                 if (every && !t) return V_FALSE;
                 if (!every && t) return V_TRUE;
@@ -2728,13 +2712,13 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_ARR_INCLUDES: {
             long from = argc >= 2 ? array_search_start(a1, len) : 0;
             for (long i = from; i < len; i++)
-                if (same_value_zero(arr->data[i], a0)) return V_TRUE;
+                if (same_value_zero(arr_get(arr, i), a0)) return V_TRUE;
             return V_FALSE;
         }
         case M_ARR_INDEXOF: {
             long from = argc >= 2 ? array_search_start(a1, len) : 0;
             for (long i = from; i < len; i++)
-                if (tandem_strict_eq(arr->data[i], a0)) return from_double((double)i);
+                if (tandem_strict_eq(arr_get(arr, i), a0)) return from_double((double)i);
             return from_double(-1);
         }
         case M_ARR_SLICE: {
@@ -2743,17 +2727,17 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                                  : len;
             if (end < start) end = start;
             Value out = tandem_array_new((size_t)(end - start));
-            for (long i = start; i < end; i++) tandem_array_push(out, arr->data[i]);
+            for (long i = start; i < end; i++) tandem_array_push(out, arr_get(arr, i));
             return out;
         }
         case M_ARR_CONCAT: {
             Value out = tandem_array_new((size_t)len + 8);
-            for (long i = 0; i < len; i++) tandem_array_push(out, arr->data[i]);
+            for (long i = 0; i < len; i++) tandem_array_push(out, arr_get(arr, i));
             for (int i = 0; i < argc && i < 6; i++) {
                 if (is_ptr(a[i]) && ((Obj *)to_ptr(a[i]))->tag == T_ARR) {
                     Arr *other = as_arr(a[i]);
                     for (uint32_t k = 0; k < other->len; k++)
-                        tandem_array_push(out, other->data[k]);
+                        tandem_array_push(out, arr_get(other, k));
                 } else {
                     tandem_array_push(out, a[i]);
                 }
@@ -2762,18 +2746,20 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_SORT: {
             if (len < 2) return self;
+            tandem_array_to_boxed(self);
             Value *tmp = (Value *)tandem_alloc((size_t)len * sizeof(Value));
             bool use_cmp = argc >= 1 && a0 != V_UNDEF;
-            merge_sort(arr->data, tmp, (size_t)len, a0, use_cmp);
+            merge_sort((Value *)arr->data, tmp, (size_t)len, a0, use_cmp);
             return self;
         }
         // A sort and a reverse permute the slots, so the buffer keeps saying
         // whatever it said about its elements.
         case M_ARR_REVERSE: {
             for (long i = 0, j = len - 1; i < j; i++, j--) {
-                Value t = arr->data[i];
-                arr->data[i] = arr->data[j];
-                arr->data[j] = t;
+                Value t = arr_get(arr, (size_t)i);
+                Value u = arr_get(arr, (size_t)j);
+                tandem_arr_store_slot(arr, (size_t)i, u);
+                tandem_arr_store_slot(arr, (size_t)j, t);
             }
             return self;
         }
@@ -2787,7 +2773,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             double i = (d != d) ? 0 : trunc(d);
             if (i < 0) i += (double)len;
             if (i < 0 || i >= (double)len) return V_UNDEF;
-            return arr->data[(size_t)i];
+            return arr_get(arr, (size_t)i);
         }
         case M_ARR_FLAT: {
             // flat(depth): one level when no depth is given, every level for
@@ -2811,8 +2797,8 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             long start = argc >= 2 ? clamp_index(arg_number(a1, 0), len) : 0;
             long end =
                 argc >= 3 ? clamp_index(arg_number(a2, (double)len), len) : len;
-            tandem_array_note_write(self, a0);
-            for (long i = start; i < end; i++) arr->data[i] = a0;
+            for (long i = start; i < end; i++)
+                tandem_arr_store_slot(arr, (size_t)i, a0);
             return self;
         }
         case M_ARR_FLATMAP: {
@@ -2820,11 +2806,11 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             // any other result is a single element.
             Value out = tandem_array_new((size_t)len);
             for (long i = 0; i < len; i++) {
-                Value r = call3(a0, arr->data[i], from_double((double)i), self);
+                Value r = call3(a0, arr_get(arr, i), from_double((double)i), self);
                 if (is_ptr(r) && ((Obj *)to_ptr(r))->tag == T_ARR) {
                     Arr *inner = as_arr(r);
                     for (uint32_t k = 0; k < inner->len; k++)
-                        tandem_array_push(out, inner->data[k]);
+                        tandem_array_push(out, arr_get(inner, k));
                 } else {
                     tandem_array_push(out, r);
                 }
@@ -2851,25 +2837,22 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             long ins = argc > 2 ? (argc - 2 < 4 ? argc - 2 : 4) : 0;
 
             Value removed = tandem_array_new((size_t)del);
-            Arr *rm = as_arr(removed);
-            // The removed elements are a subset of the receiver's, so they are
-            // all strings exactly when it was.
-            bool removed_strings = del > 0 && tandem_array_all_strings(self);
-            for (long i = 0; i < del; i++) rm->data[i] = arr->data[start + i];
-            rm->len = (uint32_t)del;
-            tandem_array_set_all_strings(removed, removed_strings);
+            for (long i = 0; i < del; i++)
+                tandem_array_push(removed, arr_get(arr, start + i));
 
             // Grow to the final length first, then move slots and write the
             // inserted ones directly: nothing allocates after this point, so a
             // collection cannot land between the moves and lose an element.
             long tail = len - (start + del);
             long newlen = len - del + ins;
+            tandem_array_to_boxed(self);
             tandem_array_reserve(self, (size_t)newlen);
+            Value *av = (Value *)arr->data;
             if (ins != del)
-                memmove(arr->data + start + ins, arr->data + start + del,
+                memmove(av + start + ins, av + start + del,
                         (size_t)tail * sizeof(Value));
             for (long i = 0; i < ins; i++) tandem_array_note_write(self, a[i + 2]);
-            for (long i = 0; i < ins; i++) arr->data[start + i] = a[i + 2];
+            for (long i = 0; i < ins; i++) av[start + i] = a[i + 2];
             arr->len = (uint32_t)newlen;
             return removed;
         }
@@ -2890,7 +2873,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 }
             }
             for (long i = from; i >= 0; i--)
-                if (tandem_strict_eq(arr->data[i], a0))
+                if (tandem_strict_eq(arr_get(arr, i), a0))
                     return from_double((double)i);
             return from_double(-1);
         }
@@ -2902,17 +2885,18 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_TOREVERSED: {
             Value out = tandem_array_new((size_t)len);
-            for (long i = len - 1; i >= 0; i--) tandem_array_push(out, arr->data[i]);
+            for (long i = len - 1; i >= 0; i--) tandem_array_push(out, arr_get(arr, i));
             return out;
         }
         case M_ARR_TOSORTED: {
             Value out = tandem_array_new((size_t)len);
-            for (long i = 0; i < len; i++) tandem_array_push(out, arr->data[i]);
+            for (long i = 0; i < len; i++) tandem_array_push(out, arr_get(arr, i));
             Arr *o = as_arr(out);
             if (o->len >= 2) {
+                tandem_array_to_boxed(out);
                 Value *tmp =
                     (Value *)tandem_alloc((size_t)o->len * sizeof(Value));
-                merge_sort(o->data, tmp, (size_t)o->len, a0,
+                merge_sort((Value *)o->data, tmp, (size_t)o->len, a0,
                            argc >= 1 && a0 != V_UNDEF);
             }
             return out;
@@ -2944,10 +2928,10 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             long ins = argc > 2 ? (argc - 2 < 4 ? argc - 2 : 4) : 0;
 
             Value out = tandem_array_new((size_t)(len - del + ins));
-            for (long i = 0; i < start; i++) tandem_array_push(out, arr->data[i]);
+            for (long i = 0; i < start; i++) tandem_array_push(out, arr_get(arr, i));
             for (long i = 0; i < ins; i++) tandem_array_push(out, a[i + 2]);
             for (long i = start + del; i < len; i++)
-                tandem_array_push(out, arr->data[i]);
+                tandem_array_push(out, arr_get(arr, i));
             return out;
         }
         case M_ARR_WITH: {
@@ -2970,7 +2954,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             }
             Value out = tandem_array_new((size_t)len);
             for (long k = 0; k < len; k++)
-                tandem_array_push(out, k == i ? a1 : arr->data[k]);
+                tandem_array_push(out, k == i ? a1 : arr_get(arr, k));
             return out;
         }
         case M_ARR_COPYWITHIN: {
@@ -2986,8 +2970,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (to > len) to = len;
             long count = end - from;
             if (count > len - to) count = len - to;
-            if (count > 0) memmove(arr->data + to, arr->data + from,
-                                   (size_t)count * sizeof(Value));
+            if (count > 0) tandem_arr_move(arr, (size_t)to, (size_t)from, (size_t)count);
             return self;
         }
         default:
@@ -3110,8 +3093,9 @@ static uint32_t json_object_members(ObjMap *m, const JsonReplacer *rep,
     Arr *list = as_arr(rep->keys);
     uint32_t count = 0;
     for (uint32_t j = 0; j < list->len && count < cap; j++) {
-        if (!is_str(list->data[j])) continue;
-        const char *name = as_str(list->data[j])->data;
+        Value kv = arr_get(list, j);
+        if (!is_str(kv)) continue;
+        const char *name = as_str(kv)->data;
         if (json_name_taken(out, count, name)) continue;
         if (!tandem_objmap_has(obj, name)) continue;
         out[count].name = name;
@@ -3135,8 +3119,9 @@ static uint32_t json_instance_members(Inst *inst, Class *c, const JsonReplacer *
     Arr *list = as_arr(rep->keys);
     uint32_t count = 0;
     for (uint32_t j = 0; j < list->len && count < cap; j++) {
-        if (!is_str(list->data[j])) continue;
-        const char *name = as_str(list->data[j])->data;
+        Value kv = arr_get(list, j);
+        if (!is_str(kv)) continue;
+        const char *name = as_str(kv)->data;
         if (json_name_taken(out, count, name)) continue;
         for (uint32_t i = 0; i < c->nfields; i++) {
             if (strcmp(c->fields[i], name)) continue;
@@ -3211,7 +3196,7 @@ static Value json_revive_children(Value v, Value fn, uint32_t depth) {
         for (uint32_t i = 0; i < a->len; i++) {
             char index[16];
             snprintf(index, sizeof index, "%u", i);
-            Value item = json_revive_value(a->data[i], tandem_str_new(index, strlen(index)),
+            Value item = json_revive_value(arr_get(a, i), tandem_str_new(index, strlen(index)),
                                            fn, depth + 1);
             tandem_array_push(out, item);
         }
@@ -3327,7 +3312,7 @@ static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
             snprintf(index, sizeof index, "%u", i);
             if (i) json_buf(out, len, cap, ",", 1);
             json_break(out, len, cap, sp, depth + 1);
-            Value item = json_replaced(rep, index, arr->data[i]);
+            Value item = json_replaced(rep, index, arr_get(arr, i));
             if (tandem_exception_flag) {
                 *ok = false;
                 return;
@@ -3784,11 +3769,11 @@ static Value object_enumerate(Value v, int mode) {
             int n = snprintf(buf, sizeof buf, "%u", i);
             Value k = tandem_str_new(buf, (size_t)n);
             if (mode == 0) tandem_array_push(out, k);
-            else if (mode == 1) tandem_array_push(out, a->data[i]);
+            else if (mode == 1) tandem_array_push(out, arr_get(a, i));
             else {
                 Value pair = tandem_array_new(2);
                 tandem_array_push(pair, k);
-                tandem_array_push(pair, a->data[i]);
+                tandem_array_push(pair, arr_get(a, i));
                 tandem_array_push(out, pair);
             }
         }
@@ -3839,7 +3824,7 @@ static bool obj_own_descriptor(Value target, Value name, Value *out) {
             enumerable = false;
             configurable = false;
         } else if (idx >= 0 && idx < len) {
-            val = as_arr(target)->data[idx];
+            val = arr_get(as_arr(target), (size_t)idx);
         } else {
             return false;
         }
@@ -5752,12 +5737,12 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (is_arr(a0)) {
                 Arr *pairs = as_arr(a0);
                 for (uint32_t i = 0; i < pairs->len; i++) {
-                    Value pair = pairs->data[i];
+                    Value pair = arr_get(pairs, i);
                     if (!is_arr(pair)) continue;
                     Arr *kv = as_arr(pair);
                     if (kv->len < 2) continue;
-                    Value key = tandem_str_from_value(kv->data[0]);
-                    tandem_objmap_set(out, as_str(key)->data, kv->data[1]);
+                    Value key = tandem_str_from_value(arr_get(kv, 0));
+                    tandem_objmap_set(out, as_str(key)->data, arr_get(kv, 1));
                 }
             }
             return out;
@@ -5771,7 +5756,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             if (!is_arr(a0)) return out;
             Arr *items = as_arr(a0);
             for (uint32_t i = 0; i < items->len; i++) {
-                Value item = items->data[i];
+                Value item = arr_get(items, i);
                 // The reference calls the callback with the element and its
                 // index only: a third argument here would be a difference, not
                 // a kindness.
@@ -5832,7 +5817,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 Value keys = object_enumerate(a0, 0);
                 Arr *ka = as_arr(keys);
                 for (uint32_t i = 0; i < ka->len; i++) {
-                    Value k = ka->data[i];
+                    Value k = arr_get(ka, i);
                     Value d;
                     if (obj_own_descriptor(a0, k, &d))
                         tandem_objmap_set(out, as_str(k)->data, d);

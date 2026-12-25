@@ -1452,7 +1452,7 @@ static Value os_sigprocmask_value(Value howv, Value setv) {
     if (is_arr(setv)) {
         Arr *a = as_arr(setv);
         for (uint32_t i = 0; i < a->len; i++)
-            sigaddset(&set, os_signal_from_value(a->data[i], "os.sigprocmask signal", false));
+            sigaddset(&set, os_signal_from_value(arr_get(a, i), "os.sigprocmask signal", false));
     } else if (is_num(setv)) {
         sigaddset(&set, os_signal_from_value(setv, "os.sigprocmask signal", false));
     } else if (setv != V_UNDEF && setv != V_NULL) {
@@ -1609,7 +1609,7 @@ static void os_job_args(OsJob *j, const char *prog, Value args) {
     if (is_arr(args)) {
         Arr *a = as_arr(args);
         for (uint32_t i = 0; i < a->len; i++)
-            sv_push(&sv, os_arg_string(a->data[i], "argument"));
+            sv_push(&sv, os_arg_string(arr_get(a, i), "argument"));
     } else if (args != V_UNDEF && args != V_NULL) {
         sv_push(&sv, os_arg_string(args, "argument"));
     }
@@ -1653,7 +1653,7 @@ static char *os_shell_command(const char *prog, Value args) {
         Arr *a = as_arr(args);
         for (uint32_t i = 0; i < a->len; i++)
             os_shell_quote_append(&out, &len, &cap,
-                                  os_arg_string(a->data[i], "argument"));
+                                  os_arg_string(arr_get(a, i), "argument"));
     } else if (args != V_UNDEF && args != V_NULL) {
         os_shell_quote_append(&out, &len, &cap,
                               os_arg_string(args, "argument"));
@@ -1691,7 +1691,7 @@ static void os_job_input(OsJob *j, Value v) {
         if (!j->input) os_raise_msg("Error: ENOMEM: out of memory");
         for (uint32_t i = 0; i < a->len; i++)
             j->input[i] =
-                (unsigned char)os_arg_int(a->data[i], "input byte", 0, 255);
+                (unsigned char)os_arg_int(arr_get(a, i), "input byte", 0, 255);
         j->input_len = a->len;
     } else {
         os_raise_msg(
@@ -2466,7 +2466,7 @@ static char **os_argv_from_value(Value args, const char *fallback0) {
     if (is_arr(args)) {
         Arr *a = as_arr(args);
         for (uint32_t i = 0; i < a->len; i++)
-            sv_push(&sv, os_arg_string(a->data[i], "argument"));
+            sv_push(&sv, os_arg_string(arr_get(a, i), "argument"));
     } else if (args != V_UNDEF && args != V_NULL) {
         os_raise_msg("Type error: arguments expect an array of strings");
     }
@@ -2606,7 +2606,7 @@ static Value os_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
                                          sizeof *list);
             if (!list) os_raise_msg("Error: ENOMEM: out of memory");
             for (uint32_t i = 0; i < arr->len; i++)
-                list[i] = (gid_t)os_arg_int(arr->data[i], "group id", 0,
+                list[i] = (gid_t)os_arg_int(arr_get(arr, i), "group id", 0,
                                            INT_MAX);
             int rc = setgroups(arr->len, list);
             int err = errno;

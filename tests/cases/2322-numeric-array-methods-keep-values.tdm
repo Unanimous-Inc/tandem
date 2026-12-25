@@ -1,0 +1,40 @@
+// Every array method and loop shape reads and writes a numeric array through
+// its kind: map, filter, concat, slice, splice, sort, reverse, fill, pop,
+// shift, unshift, find, reduce, join, `for..of` and destructuring all see the
+// same numbers.
+let f: f64[] = [];
+for (let i = 0; i < 10; i++) f.push(i);
+assert(f.join(",") === "0,1,2,3,4,5,6,7,8,9");
+assert(f.slice(2, 4).join(",") === "2,3");
+assert(f.indexOf(7) === 7 && f.includes(9) && !f.includes(10));
+assert(f.find(x => x > 5) === 6 && f.findIndex(x => x === 4) === 4);
+assert(f.reduce((s: f64, x: f64): f64 => s + x, 0) === 45);
+assert(f.some(x => x > 8) && f.every(x => x >= 0));
+f.reverse();
+assert(f[0] === 9 && f[9] === 0);
+assert(f.pop() === 0 && f.shift() === 9);
+f.unshift(5);
+assert(f[0] === 5 && f.length === 9);
+let g: f64[] = [3, 1, 2];
+g.sort((x: f64, y: f64): f64 => x - y);
+assert(g.join(",") === "1,2,3");
+let h: f64[] = [1, 2, 3, 4, 5];
+assert(h.map(x => x * 2).join(",") === "2,4,6,8,10");
+assert(h.filter(x => x % 2 === 0).join(",") === "2,4");
+h.fill(7, 1, 3);
+assert(h.join(",") === "1,7,7,4,5");
+assert(h.at(-1) === 5);
+h.splice(1, 1);
+assert(h.join(",") === "1,7,4,5");
+let t = [1, 2, 3].concat([4, 5]);
+assert(t.join(",") === "1,2,3,4,5");
+let sum = 0;
+for (const v of t) sum += v;
+assert(sum === 15);
+const [p, q] = t;
+assert(p === 1 && q === 2);
+let frac: f64[] = [0.5, 1.25, 2];
+let total = 0;
+for (let i = 0; i < frac.length; i++) total += frac[i];
+assert(total === 3.75);
+println("numeric array methods keep values ok");

@@ -375,7 +375,7 @@ static Value toml_parse(Value v) {
                     if (is_arr(next)) {
                         // A table under an array of tables is the last element.
                         Arr *a = as_arr(next);
-                        next = a->len ? a->data[a->len - 1] : tandem_objmap_new();
+                        next = a->len ? arr_get(a, a->len - 1) : tandem_objmap_new();
                     }
                     if (!is_objmap(next)) {
                         next = tandem_objmap_new();

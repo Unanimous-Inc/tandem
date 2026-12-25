@@ -1,0 +1,41 @@
+// An array that receives anything that is not a number falls back to boxed
+// Value slots and keeps the numbers already stored; the boxed path is also
+// what a never-numeric array uses from the start. A string written into a
+// numeric array through a value the checker cannot narrow is the case that
+// forces the fallback; a hole produced by `delete` is another.
+let n: f64[] = [];
+n.push(10); n.push(20); n.push(30);
+const alias: any = n;
+alias.push("x");
+assert(n.length === 4);
+assert(n[0] === 10 && n[1] === 20 && n[2] === 30);
+assert(n[3] === "x");
+// after falling back the array stays boxed and still takes numbers
+alias.push(40);
+assert(n[4] === 40 && n[0] === 10);
+// strings, booleans and objects keep boxed storage and round-trip
+let mixed: any[] = [];
+mixed.push(1); mixed.push("two"); mixed.push(true); mixed.push(null);
+mixed.push(undefined); mixed.push({ v: 6 });
+assert(mixed.length === 6);
+assert(mixed[0] === 1 && mixed[1] === "two" && mixed[2] === true);
+assert(mixed[3] === null && mixed[4] === undefined);
+assert((mixed[5] as any).v === 6);
+// a hole is undefined, not a number, and falls back
+let h: any[] = [];
+h.push(7); h.push(8);
+delete h[0];
+assert(h[0] === undefined && h[1] === 8);
+h.push(9);
+assert(h[2] === 9 && h[1] === 8);
+// an array that starts as a string array is boxed and stays usable
+let s: string[] = [];
+s.push("a"); s.push("b");
+s.push("c");
+assert(s.join("") === "abc");
+// an array literal with a non-number element is boxed from its first store
+let lit: any[] = [1, "two", 3];
+assert(lit[0] === 1 && lit[1] === "two" && lit[2] === 3);
+lit.push(4);
+assert(lit[3] === 4);
+println("mixed array falls back to boxed ok");

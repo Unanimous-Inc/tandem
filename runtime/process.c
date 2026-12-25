@@ -786,7 +786,7 @@ static Value proc_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
                         proc_raise("Type error: process.spawn arguments must be an array");
                     Arr *list = as_arr(a1);
                     for (size_t i = 0; i < list->len; i++) {
-                        Str *text = proc_str(list->data[i], "process.spawn argument");
+                        Str *text = proc_str(arr_get(list, i), "process.spawn argument");
                         sv_push_copy(&argv, text->data, text->len);
                     }
                 }
