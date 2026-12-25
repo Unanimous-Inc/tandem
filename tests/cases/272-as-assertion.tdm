@@ -6,7 +6,7 @@
 class Point {
   x: f64 = 1;
   y: f64 = 2;
-  sum(): f64 { return this.x + this.y; }
+  sum(self: Point): f64 { return self.x + self.y; }
 }
 
 interface Config { host: string; port: f64; }

@@ -1,0 +1,59 @@
+// SCRAM-SHA-256 against a mongod started with --auth. Driven by
+// tests/live/mongo.sh after the unauthenticated stage.
+//
+// The first connection uses MongoDB's localhost exception to create the user,
+// which is the ordinary way a fresh server gets its first account. The second
+// proves that the user can authenticate and work. The third proves a wrong
+// password is refused by the server rather than accepted by a client that
+// skipped the proof.
+
+import * as mongo from "../../lib/mongo/mongo.tdm";
+
+fn envOr(name: string, fallback: string): string {
+  const v = process.env[name];
+  return v === undefined ? fallback : String(v);
+}
+
+const host = envOr("MONGO_HOST", "127.0.0.1");
+const port = Number(envOr("MONGO_PORT", "47018"));
+const database = envOr("MONGO_DB", "tdm_auth");
+
+const admin = mongo.connect({ host: host, port: port, database: "admin", timeout: 30000 });
+const roles: any[] = [{ "role": "root", "db": "admin" }];
+const created = admin.command("admin", {
+  createUser: "app",
+  pwd: "secret",
+  roles: roles,
+  mechanisms: ["SCRAM-SHA-256"],
+});
+assert(created["ok"] === 1);
+admin.close();
+
+const c = mongo.connect({
+  host: host, port: port, database: database, timeout: 30000,
+  user: "app", password: "secret", authSource: "admin",
+});
+assert(c.ping() === true);
+c.deleteMany("auth_items", {});
+assert(c.insertOne("auth_items", { _id: 1, note: "authenticated" }) === 1);
+const back = c.findOne("auth_items", { _id: 1 });
+assert(back !== null && back["note"] === "authenticated");
+c.close();
+
+try {
+  const wrong = mongo.connect({
+    host: host, port: port, database: database, timeout: 30000,
+    user: "app", password: "not-the-password", authSource: "admin",
+  });
+  wrong.ping();
+  assert(false, "a wrong password was accepted");
+} catch (err) {
+  assert(err is mongo.MongoError);
+  if (err is mongo.MongoError) {
+    const e = err as mongo.MongoError;
+    assert(e.code === "18");
+    assert(e.fatal === true);
+  }
+}
+
+println("mongo auth ok");

@@ -8,15 +8,15 @@
 
 class Box {
   n: f64 = 3;
-  get label(): string {
+  get label(self: Box): string {
     assert(false, "a getter after a `?.` link was evaluated");
     return "unreachable";
   }
-  get inner(): Box {
+  get inner(self: Box): Box {
     assert(false, "a getter after a `?.` link was evaluated");
-    return this;
+    return self;
   }
-  m(): f64 { return this.n + 8; }
+  m(self: Box): f64 { return self.n + 8; }
 }
 
 const held: Box = new Box();

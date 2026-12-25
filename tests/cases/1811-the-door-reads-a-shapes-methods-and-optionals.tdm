@@ -25,13 +25,13 @@ interface By {
 }
 
 class Reader {
-  label(p: Opt): string {
+  label(self: Reader, p: Opt): string {
     return p.name;
   }
-  go(p: HasRun): string {
+  go(self: Reader, p: HasRun): string {
     return p.run();
   }
-  count(p: By): f64 {
+  count(self: Reader, p: By): f64 {
     return p.by;
   }
 }

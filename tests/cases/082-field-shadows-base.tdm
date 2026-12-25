@@ -4,12 +4,12 @@
 // lookup by name finds the most derived.
 class A {
   x: f64 = 0;
-  getBaseX(): f64 { return this.x; }
-  setBaseX(v: f64): void { this.x = v; }
+  getBaseX(self: A): f64 { return self.x; }
+  setBaseX(self: A, v: f64): void { self.x = v; }
 }
 class B extends A {
   x: f64 = 1;
-  getDerivedX(): f64 { return this.x; }
+  getDerivedX(self: B): f64 { return self.x; }
 }
 
 const b = new B();

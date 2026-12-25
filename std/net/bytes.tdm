@@ -1,0 +1,197 @@
+// Bytes: the one place the net layer turns between the shape a socket hands
+// back and the shape a program reads.
+//
+// `net.recvBytes` answers an array of numbers 0-255, and that is the only shape
+// an HTTP body may be handled in. A Tandem string counts code points, so
+// framing a body in a string means slicing at code-point offsets that do not
+// correspond to byte offsets the moment the body is not UTF-8: a 206 answer
+// sliced out of a PNG corrupts at the first 0x80, and every later offset is
+// wrong. Headers are ASCII and are read as text; a body is bytes until the
+// handler asks for text, and then it is decoded here, once, with the invalid
+// sequences named rather than silently replaced.
+//
+// These are deliberately small: a `number[]` is a Tandem array of values, so a
+// body is only ever as large as the caller agreed to hold. The HTTP server
+// streams anything larger through 64 KiB windows instead of building the whole
+// thing.
+
+export const CR = 13;
+export const LF = 10;
+export const SPACE = 32;
+export const TAB = 9;
+export const COLON = 58;
+
+export const CRLF: number[] = [13, 10];
+export const CRLFCRLF: number[] = [13, 10, 13, 10];
+
+// ---- sequences ----------------------------------------------------------
+
+export fn equals(a: number[], b: number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export fn startsWith(hay: number[], needle: number[], at: number = 0): boolean {
+  if (at + needle.length > hay.length) return false;
+  for (let i = 0; i < needle.length; i++) {
+    if (hay[at + i] !== needle[i]) return false;
+  }
+  return true;
+}
+
+// The first index at or after `from` where `needle` sits, or -1. A needle
+// longer than what is left answers -1 rather than searching past the end.
+export fn indexOf(hay: number[], needle: number[], from: number = 0): number {
+  const n = needle.length;
+  if (n === 0) return from <= hay.length ? from : -1;
+  const last = hay.length - n;
+  let i = from < 0 ? 0 : from;
+  while (i <= last) {
+    if (hay[i] === needle[0]) {
+      let hit = true;
+      for (let k = 1; k < n; k++) {
+        if (hay[i + k] !== needle[k]) {
+          hit = false;
+          break;
+        }
+      }
+      if (hit) return i;
+    }
+    i++;
+  }
+  return -1;
+}
+
+export fn sliceOf(b: number[], start: number, end: number = -1): number[] {
+  const stop = end < 0 || end > b.length ? b.length : end;
+  const out: number[] = [];
+  for (let i = start; i < stop; i++) out.push(b[i]);
+  return out;
+}
+
+export fn concat(a: number[], b: number[]): number[] {
+  const out: number[] = [];
+  for (const x of a) out.push(x);
+  for (const x of b) out.push(x);
+  return out;
+}
+
+// ---- ASCII and text -----------------------------------------------------
+
+// One byte wider than 0x7f is not ASCII, and a caller reading a header needs to
+// say so rather than have it quietly become a character.
+export fn isAscii(b: number[]): boolean {
+  for (const x of b) {
+    if (x > 0x7f) return false;
+  }
+  return true;
+}
+
+// Bytes to text, ASCII only. Nothing above 0x7f is accepted: a header that
+// carries one is refused by its parser, not mojibake'd into the program.
+export fn asciiText(b: number[], start: number = 0, end: number = -1): string {
+  const stop = end < 0 || end > b.length ? b.length : end;
+  let out = "";
+  let i = start;
+  while (i < stop) {
+    const c = b[i];
+    if (c > 0x7f) {
+      throw new Error("bytes: byte " + String(c) + " at " + String(i) + " is not ASCII");
+    }
+    out += String.fromCharCode(c);
+    i++;
+  }
+  return out;
+}
+
+export fn fromText(s: string): number[] {
+  const out: number[] = [];
+  let i = 0;
+  while (i < s.length) {
+    const cp = s.codePointAt(i);
+    i += cp > 0xffff ? 2 : 1;
+    if (cp < 0x80) {
+      out.push(cp);
+    } else if (cp < 0x800) {
+      out.push(0xc0 | (cp >> 6));
+      out.push(0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      out.push(0xe0 | (cp >> 12));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    } else {
+      out.push(0xf0 | (cp >> 18));
+      out.push(0x80 | ((cp >> 12) & 0x3f));
+      out.push(0x80 | ((cp >> 6) & 0x3f));
+      out.push(0x80 | (cp & 0x3f));
+    }
+  }
+  return out;
+}
+
+// UTF-8 to text. A byte sequence that is not valid UTF-8 throws, naming the
+// offset: a body a program asked to read as text is either text or a mistake
+// worth hearing about, and a replacement character would hide it.
+export fn text(b: number[], start: number = 0, end: number = -1): string {
+  const stop = end < 0 || end > b.length ? b.length : end;
+  const chunks: string[] = [];
+  let out = "";
+  let i = start;
+  while (i < stop) {
+    const c = b[i];
+    if (c < 0x80) {
+      out += String.fromCharCode(c);
+      i++;
+    } else {
+      let need = 0;
+      let cp = 0;
+      if (c >= 0xc2 && c <= 0xdf) {
+        need = 1;
+        cp = c & 0x1f;
+      } else if (c >= 0xe0 && c <= 0xef) {
+        need = 2;
+        cp = c & 0x0f;
+      } else if (c >= 0xf0 && c <= 0xf4) {
+        need = 3;
+        cp = c & 0x07;
+      } else {
+        throw new Error("bytes: byte 0x" + c.toString(16) + " at " + String(i) +
+                        " does not start a UTF-8 sequence");
+      }
+      if (i + need >= stop) {
+        throw new Error("bytes: truncated UTF-8 sequence at " + String(i));
+      }
+      for (let k = 1; k <= need; k++) {
+        const cc = b[i + k];
+        if ((cc & 0xc0) !== 0x80) {
+          throw new Error("bytes: bad continuation byte at " + String(i + k));
+        }
+        cp = (cp << 6) | (cc & 0x3f);
+      }
+      // Overlong, surrogate and out-of-range forms are not text.
+      if ((need === 1 && cp < 0x80) || (need === 2 && cp < 0x800) ||
+          (need === 3 && cp < 0x10000) || cp > 0x10ffff ||
+          (cp >= 0xd800 && cp <= 0xdfff)) {
+        throw new Error("bytes: invalid UTF-8 code point at " + String(i));
+      }
+      out += String.fromCodePoint(cp);
+      i += need + 1;
+    }
+    if (out.length >= 4096) {
+      chunks.push(out);
+      out = "";
+    }
+  }
+  if (out.length > 0) chunks.push(out);
+  return chunks.join("");
+}
+
+export fn hex(b: number[], start: number = 0, end: number = -1): string {
+  const stop = end < 0 || end > b.length ? b.length : end;
+  let out = "";
+  for (let i = start; i < stop; i++) out += b[i].toString(16).padStart(2, "0");
+  return out;
+}

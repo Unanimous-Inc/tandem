@@ -19,7 +19,7 @@ const cst: any = structuredClone(st);
 println("set=" + String(cst is Set) + " has2=" + String(cst.has(2)));
 class Point {
   a: f64 = 1;
-  m(): f64 { return 7; }
+  m(self: Point): f64 { return 7; }
 }
 const p: any = new Point();
 const cp: any = structuredClone(p);

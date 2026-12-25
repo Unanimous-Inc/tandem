@@ -1,0 +1,80 @@
+// msgpack: the value model written in the wire's type-byte form.
+//
+// The fixture is {"a": 1, "b": [2, 3]} in MessagePack's smallest forms: a map
+// of two entries (0x82), fixstr keys, a positive fixint and a fixarray of two
+// positive fixints. Encoding the same value has to give those bytes back.
+
+const sample = fs.readFileSync("tests/cases/lib/msgpack/sample.msgpack");
+
+// ---- decoding the wire's own bytes ----
+{
+  const v = msgpack.decode(sample);
+  assert(v.a === 1, "a: " + v.a);
+  assert(v.b.length === 2 && v.b[0] === 2 && v.b[1] === 3, "b differs");
+}
+
+// ---- encoding the same value gives the same bytes ----
+{
+  const again = msgpack.encode({ a: 1, b: [2, 3] });
+  assert(again === sample, "the encoding differs from the sample");
+}
+
+// ---- the scalars, each in the form the format fixes ----
+{
+  const hex = (v) => {
+    const b = msgpack.encode(v);
+    let s = "";
+    for (let i = 0; i < b.length; i++) {
+      const h = b.charCodeAt(i).toString(16);
+      s += h.length === 1 ? "0" + h : h;
+    }
+    return s;
+  };
+  assert(hex(true) === "c3", "true: " + hex(true));
+  assert(hex(false) === "c2", "false: " + hex(false));
+  assert(hex(null) === "c0", "null: " + hex(null));
+  assert(hex(0) === "00", "0: " + hex(0));
+  assert(hex(127) === "7f", "127: " + hex(127));
+  // 0xCC 0x80 is also the UTF-8 pair for U+0300, so a Tandem string folds
+  // those two bytes into one code point; the value still round-trips.
+  assert(hex(128) === "300", "128: " + hex(128));
+  assert(msgpack.decode(msgpack.encode(128)) === 128, "128 round trip");
+  assert(hex(1000) === "cd03e8", "1000: " + hex(1000));
+  assert(hex(-1) === "ff", "-1: " + hex(-1));
+  assert(hex(-33) === "d0df", "-33: " + hex(-33));
+  assert(hex(1.5) === "cb3ff8000000000000", "1.5: " + hex(1.5));
+  assert(hex("hi") === "a26869", "hi: " + hex("hi"));
+  assert(hex([1, 2]) === "920102", "[1,2]: " + hex([1, 2]));
+}
+
+// ---- round trips, including the wider length forms ----
+{
+  const long = "x".repeat(300);
+  assert(msgpack.decode(msgpack.encode(long)) === long, "a 300-byte string differs");
+  const doc = {
+    name: "tandem",
+    counts: [1, 2.5, -3, -70000],
+    flags: { on: true, off: false, none: null },
+  };
+  const back = msgpack.decode(msgpack.encode(doc));
+  assert(back.name === "tandem", back.name);
+  assert(back.counts[1] === 2.5 && back.counts[2] === -3 && back.counts[3] === -70000, "counts differ");
+  assert(back.flags.on === true && back.flags.off === false && back.flags.none === null, "flags differ");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  msgpack.decode("");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("msgpack.decode"), caught);
+
+caught = "";
+try {
+  msgpack.decode(sample + "x");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("trailing bytes"), caught);

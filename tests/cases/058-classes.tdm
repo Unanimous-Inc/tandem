@@ -2,14 +2,14 @@ class Point {
   x: f64 = 0;
   y: f64 = 0;
 
-  constructor(x: f64, y: f64) {
-    this.x = x;
-    this.y = y;
+  constructor(self: Point, x: f64, y: f64) {
+    self.x = x;
+    self.y = y;
   }
 
-  length(): f64 { return Math.sqrt(this.x * this.x + this.y * this.y); }
-  scaled(k: f64): Point { return new Point(this.x * k, this.y * k); }
-  toString(): string { return "(" + this.x + ", " + this.y + ")"; }
+  length(self: Point): f64 { return Math.sqrt(self.x * self.x + self.y * self.y); }
+  scaled(self: Point, k: f64): Point { return new Point(self.x * k, self.y * k); }
+  toString(self: Point): string { return "(" + self.x + ", " + self.y + ")"; }
 }
 
 const p = new Point(3, 4);
@@ -24,9 +24,9 @@ assert(kind p === "object");
 // Fields are initialised in declaration order, before the constructor body.
 class Defaults {
   a: f64 = 1;
-  b: f64 = this.a + 1;
+  b: f64 = 0;
   c: string;
-  constructor() { this.c = "c" + this.b; }
+  constructor(self: Defaults) { self.b = self.a + 1; self.c = "c" + self.b; }
 }
 const d = new Defaults();
 assert(d.a === 1 && d.b === 2 && d.c === "c2");

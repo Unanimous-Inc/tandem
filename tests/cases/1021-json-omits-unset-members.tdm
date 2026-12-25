@@ -34,9 +34,9 @@ assert(
 class Box {
   x: any;
   y: any;
-  constructor(x: any, y: any) {
-    this.x = x;
-    this.y = y;
+  constructor(self: Box, x: any, y: any) {
+    self.x = x;
+    self.y = y;
   }
 }
 assert(JSON.stringify(new Box(1, undefined)) === '{"x":1}', "instance: " + JSON.stringify(new Box(1, undefined)));

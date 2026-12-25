@@ -29,7 +29,7 @@ assert(greet("Bob", greeting: "Yo") === "Yo Bob!");
 
 class Box {
   v: f64;
-  constructor(v: f64) { this.v = v; }
+  constructor(self: Box, v: f64) { self.v = v; }
 }
 assert(new Box(v: 4).v === 4);
 
@@ -66,11 +66,11 @@ assert(apply(v => v * 2) === 20);
 
 class Collection {
   items: f64[];
-  constructor(items: f64[]) { this.items = items; }
-  filter(callback: (value: f64, key: f64) => boolean): f64[] {
+  constructor(self: Collection, items: f64[]) { self.items = items; }
+  filter(self: Collection, callback: (value: f64, key: f64) => boolean): f64[] {
     const out: f64[] = [];
-    for (let i = 0; i < this.items.length; i++) {
-      if (callback(this.items[i], i)) out.push(this.items[i]);
+    for (let i = 0; i < self.items.length; i++) {
+      if (callback(self.items[i], i)) out.push(self.items[i]);
     }
     return out;
   }

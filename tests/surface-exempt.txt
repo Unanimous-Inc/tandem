@@ -24,3 +24,7 @@ Math.* README names Math as a namespace and lists its constants (`Math.PI // als
 process.on docs/os.md names Node's spelling in the sentence that says this tree calls it `os.onExit`
 Object.getPrototypeOf docs/reference-divergences.md lists it among the names this language has no prototype chain for
 Object.defineProperty docs/reference-divergences.md lists it among the names whose property-definition surface this language does not have
+canvas.clear docs/ui.md documents the native ui library's pixel canvas, a different surface that this tree does not have; this canvas is the 2D drawing layer over runtime/canvas.c
+canvas.text docs/ui.md documents the native ui library's pixel canvas, a different surface that this tree does not have; this canvas draws text with fillText and strokeText
+canvas.textWidth docs/ui.md documents the native ui library's pixel canvas, a different surface that this tree does not have; this canvas measures text with measureText
+canvas.setClip docs/ui.md documents the native ui library's pixel canvas, a different surface that this tree does not have; this canvas clips with clip

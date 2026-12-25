@@ -1,0 +1,97 @@
+// A little-endian byte writer and the matching readers.
+//
+// X11 is a binary protocol carried over a stream: a request is a header of
+// four bytes and then its fields, every field on a four-byte boundary. This
+// file is that arithmetic in one place, so the protocol code above it reads
+// like the specification and not like shifts.
+
+export class Bytes {
+  data: number[] = [];
+
+  // Starts a request in place: the opcode, the request's own data byte and a
+  // length to be filled in by finish(). Building it here rather than copying a
+  // payload into a header is what keeps a frame's pixels to one pass.
+  begin(self: Bytes, opcode: number, dataByte: number = 0): Bytes {
+    self.data.push(opcode, dataByte, 0, 0);
+    return self;
+  }
+
+  finish(self: Bytes): number[] {
+    const words = self.data.length / 4;
+    self.data[2] = words & 255;
+    self.data[3] = (words >> 8) & 255;
+    return self.data;
+  }
+
+  u8(self: Bytes, value: number): Bytes {
+    self.data.push(value & 255);
+    return self;
+  }
+
+  u16(self: Bytes, value: number): Bytes {
+    const n = value & 65535;
+    self.data.push(n & 255, (n >> 8) & 255);
+    return self;
+  }
+
+  i16(self: Bytes, value: number): Bytes {
+    return self.u16(value < 0 ? value + 65536 : value);
+  }
+
+  u32(self: Bytes, value: number): Bytes {
+    self.data.push(value & 255, (value >> 8) & 255, (value >> 16) & 255, (value >> 24) & 255);
+    return self;
+  }
+
+  bytes(self: Bytes, values: number[]): Bytes {
+    for (const value of values) self.data.push(value & 255);
+    return self;
+  }
+
+  ascii(self: Bytes, text: string): Bytes {
+    for (let i = 0; i < text.length; i++) self.data.push(text.charCodeAt(i) & 255);
+    return self;
+  }
+
+  pad(self: Bytes, count: number): Bytes {
+    for (let i = 0; i < count; i++) self.data.push(0);
+    return self;
+  }
+
+  // Pads to the next four-byte boundary the way every X11 string field is.
+  align(self: Bytes): Bytes {
+    return self.pad(self.padding());
+  }
+
+  padding(self: Bytes): number {
+    return (4 - (self.data.length % 4)) % 4;
+  }
+
+  length(self: Bytes): number {
+    return self.data.length;
+  }
+}
+
+export fn u8At(bytes: number[], offset: number): number {
+  return bytes[offset];
+}
+
+// The X authority file writes its fields in network order while the X
+// protocol on this connection is little-endian; the reader names which one it
+// wants instead of guessing.
+export fn u16BeAt(bytes: number[], offset: number): number {
+  return (bytes[offset] << 8) | bytes[offset + 1];
+}
+
+export fn u16At(bytes: number[], offset: number): number {
+  return bytes[offset] | (bytes[offset + 1] << 8);
+}
+
+export fn i16At(bytes: number[], offset: number): number {
+  const value = u16At(bytes, offset);
+  return value >= 32768 ? value - 65536 : value;
+}
+
+export fn u32At(bytes: number[], offset: number): number {
+  return bytes[offset] | (bytes[offset + 1] << 8) | (bytes[offset + 2] << 16) | (bytes[offset + 3] << 24);
+}

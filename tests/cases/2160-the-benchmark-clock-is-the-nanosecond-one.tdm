@@ -1,0 +1,39 @@
+// The clock the benchmarks time with.
+//
+// `Date.now()` steps in whole milliseconds, so a benchmark that runs in under
+// two of them printed `elapsed: 1 ms` or `2 ms` while the C twin printed three
+// decimals -- a row could not resolve a 5% change because the clock could not.
+// `os.hrtime()` is already in the runtime and reads CLOCK_MONOTONIC in
+// nanoseconds; the benchmarks now subtract that and print three decimals, the
+// same shape as the C twin. This case holds the two facts the table depends on:
+// the reading is a `[seconds, nanoseconds]` pair that moves, and a millisecond
+// figure derived from it carries a fractional part.
+
+const a = os.hrtime();
+assert(a.length === 2);
+assert(a[0] > 0);
+assert(a[1] >= 0 && a[1] < 1000000000);
+
+let x = 0;
+for (let i = 0; i < 20000; i++) {
+  x += i % 7;
+}
+assert(x > 0);
+
+const b = os.hrtime();
+const ns = (b[0] - a[0]) * 1000000000 + (b[1] - a[1]);
+// The loop takes some nanoseconds and not a whole second: the reading is finer
+// than the date clock and agrees with the wall clock's direction.
+assert(ns > 0);
+assert(ns < 1000000000);
+
+// The shape the benchmark prints. `toFixed(3)` is what makes `1.284 ms`
+// possible where `1 ms` was the whole answer before.
+const ms = ns / 1000000;
+const text = ms.toFixed(3);
+assert(text.indexOf(".") === text.length - 4);
+assert(text.length >= 5);
+
+// A second reading after a delay never goes backwards.
+const c = os.hrtime();
+assert(c[0] > b[0] || (c[0] === b[0] && c[1] >= b[1]));

@@ -6,15 +6,15 @@
 class ShardProcess {
   id: f64 = 0;
   manager: ShardingManager | null = null;
-  toString(): string { return "ShardProcess(" + String(this.id) + ")"; }
+  toString(self: ShardProcess): string { return "ShardProcess(" + String(self.id) + ")"; }
 }
 
 class ShardingManager {
   shards: ShardProcess[] = [];
-  get ids(): f64[] {
-    return this.shards.map((shard: ShardProcess, index: f64) => shard.id);
+  get ids(self: ShardingManager): f64[] {
+    return self.shards.map((shard: ShardProcess, index: f64) => shard.id);
   }
-  toString(): string { return "ShardingManager(" + String(this.shards.length) + " shards)"; }
+  toString(self: ShardingManager): string { return "ShardingManager(" + String(self.shards.length) + " shards)"; }
 }
 
 const manager = new ShardingManager();
@@ -33,8 +33,8 @@ class Item {
 
 class Box {
   items: Item[] = [];
-  get ids(): f64[] {
-    return this.items.map((item: Item, index: f64) => item.id);
+  get ids(self: Box): f64[] {
+    return self.items.map((item: Item, index: f64) => item.id);
   }
 }
 

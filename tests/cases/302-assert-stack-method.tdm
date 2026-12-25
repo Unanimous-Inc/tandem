@@ -2,12 +2,12 @@
 // A method is a function on the path like any other, and reports its name.
 class Parser {
   depth: f64 = 0;
-  speak(n: f64): f64 {
+  speak(self: Parser, n: f64): f64 {
     assert(n > 0, "depth must be positive");
     return n;
   }
-  parse(n: f64): f64 {
-    return this.speak(n - 2);
+  parse(self: Parser, n: f64): f64 {
+    return self.speak(n - 2);
   }
 }
 

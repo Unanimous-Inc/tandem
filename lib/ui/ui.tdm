@@ -1,0 +1,406 @@
+// The `ui` surface: an application, its windows, the events it dispatches and
+// the frame loop that paces them.
+//
+// This is the file a tandem program imports. It is deliberately small: a
+// window, a canvas to draw on, input events, a frame callback and a timer. The
+// widget set, the layout engine and the style tokens are built on top of it in
+// later units; see docs/ui.md for the contract they are written against.
+
+import {
+  EVENT_BUTTON_PRESS,
+  EVENT_BUTTON_RELEASE,
+  EVENT_CLIENT_MESSAGE,
+  EVENT_CONFIGURE,
+  EVENT_DESTROY,
+  EVENT_EXPOSE,
+  EVENT_KEY_PRESS,
+  EVENT_KEY_RELEASE,
+  EVENT_MOTION,
+  STATE_CONTROL,
+  STATE_MOD1,
+  STATE_MOD4,
+  STATE_SHIFT,
+  WireEvent,
+  X11 }
+from "./x11.tdm";
+import { Canvas, Color } from "./raster.tdm";
+
+export { Canvas, Color } from "./raster.tdm";
+export { X11 } from "./x11.tdm";
+
+// The frame budget a frame callback is paced to.
+const FRAME_MS = 16;
+
+// How long the loop sleeps before it looks for input again while nothing is
+// animating. Small enough that a click lands within a frame, large enough that
+// an idle window costs a fraction of a core.
+const IDLE_POLL_MS = 4;
+
+export class Theme {
+  background: Color = Color.hex(0x14171c);
+  surface: Color = Color.hex(0x1c2027);
+  raised: Color = Color.hex(0x262b34);
+  text: Color = Color.hex(0xe8ecf2);
+  muted: Color = Color.hex(0x8b94a3);
+  accent: Color = Color.hex(0x6aa7ff);
+  border: Color = Color.hex(0x2f353f);
+  radius: number = 6;
+  spacing: number = 8;
+}
+
+export class KeyEvent {
+  key: string = "";
+  text: string = "";
+  ctrl: boolean = false;
+  shift: boolean = false;
+  alt: boolean = false;
+  superKey: boolean = false;
+  repeat: boolean = false;
+}
+
+export class PointerEvent {
+  kind: string = "";
+  x: number = 0;
+  y: number = 0;
+  button: number = -1;
+  wheel: number = 0;
+  ctrl: boolean = false;
+  shift: boolean = false;
+  alt: boolean = false;
+}
+
+export class ResizeEvent {
+  width: number = 0;
+  height: number = 0;
+}
+
+export class FrameEvent {
+  time: number = 0;
+  delta: number = 0;
+  frames: number = 0;
+}
+
+export class Window {
+  app: App;
+  id: number = 0;
+  gc: number = 0;
+  canvas: Canvas;
+  title: string = "";
+  closed: boolean = false;
+  paintHandler: any = null;
+  keyHandler: any = null;
+  pointerHandler: any = null;
+  resizeHandler: any = null;
+  closeHandler: any = null;
+  frameHandler: any = null;
+  frames: number = 0;
+  startedAt: number = 0;
+  requested: boolean = false;
+
+  constructor(self: Window, app: App, title: string, width: number, height: number) {
+    self.app = app;
+    self.title = title;
+    self.canvas = new Canvas(width, height);
+  }
+
+  // Called whenever the window needs pixels: an expose, a resize, or a
+  // requestFrame from anything else.
+  onPaint(self: Window, handler: (canvas: Canvas) => void): Window {
+    self.paintHandler = handler;
+    return self;
+  }
+
+  onKey(self: Window, handler: (event: KeyEvent) => boolean): Window {
+    self.keyHandler = handler;
+    return self;
+  }
+
+  onPointer(self: Window, handler: (event: PointerEvent) => void): Window {
+    self.pointerHandler = handler;
+    return self;
+  }
+
+  onResize(self: Window, handler: (event: ResizeEvent) => void): Window {
+    self.resizeHandler = handler;
+    return self;
+  }
+
+  onClose(self: Window, handler: () => void): Window {
+    self.closeHandler = handler;
+    return self;
+  }
+
+  // A frame callback asks for continuous frames. It runs once per frame
+  // budget and draws only what changed, while onPaint draws the whole window
+  // when the display has lost it (an expose, a resize, or requestFrame). Both
+  // draw through the same canvas, so a program may paint everything in either.
+  onFrame(self: Window, handler: (event: FrameEvent) => void): Window {
+    self.frameHandler = handler;
+    self.startedAt = Date.now();
+    return self;
+  }
+
+  width(self: Window): number {
+    return self.canvas.width;
+  }
+
+  height(self: Window): number {
+    return self.canvas.height;
+  }
+
+  // Repaints once at the next frame without asking for a continuous stream.
+  requestFrame(self: Window): void {
+    self.requested = true;
+    self.app.wake();
+  }
+
+  setTitle(self: Window, title: string): void {
+    self.title = title;
+    self.app.x11.setTitle(self.id, title);
+  }
+
+  paint(self: Window): void {
+    self.requested = false;
+    self.frames = self.frames + 1;
+    if (self.paintHandler === null) return;
+    self.paintHandler(self.canvas);
+    self.canvas.present();
+  }
+}
+
+export class App {
+  x11: X11;
+  theme: Theme;
+  windows: Window[] = [];
+  running: boolean = false;
+  woken: boolean = false;
+  frameHolder: Window | null = null;
+
+  constructor(self: App, display: string = "") {
+    self.x11 = new X11(display);
+    self.theme = new Theme();
+  }
+
+  // Opens a window on the display and paints it black until the first paint
+  // handler runs.
+  window(self: App, title: string, width: number, height: number, background: number = 0): Window {
+    const window = new Window(self, title, width, height);
+    window.id = self.x11.createWindow(64, 64, width, height, title, background);
+    window.gc = self.x11.createGc(window.id);
+    window.canvas.attach(self.x11, window.id, window.gc);
+    self.windows.push(window);
+    return window;
+  }
+
+  wake(self: App): void {
+    self.woken = true;
+  }
+
+  quit(self: App): void {
+    self.running = false;
+    self.woken = true;
+  }
+
+  // A one-shot timer on the application's own clock. The callback runs on the
+  // loop's thread, so it may draw.
+  after(self: App, milliseconds: number, callback: () => void): number {
+    const app = self;
+    return setTimeout(
+      (): void => {
+        callback();
+        app.wake();
+      },
+      milliseconds
+    );
+  }
+
+  cancel(self: App, timer: number): void {
+    clearTimeout(timer);
+  }
+
+  async run(self: App): void {
+    self.running = true;
+    for (const window of self.windows) window.paint();
+    let nextFrame = Date.now();
+    let previous = Date.now();
+    while (self.running) {
+      self.drain();
+      if (!self.running) break;
+      const now = Date.now();
+      let animating = false;
+      for (const window of self.windows) {
+        if (window.frameHandler !== null) animating = true;
+      }
+      if (animating && now >= nextFrame) {
+        for (const window of self.windows) {
+          if (window.frameHandler === null) continue;
+          const event = new FrameEvent();
+          event.time = now;
+          event.delta = now - previous;
+          event.frames = window.frames;
+          window.frameHandler(event);
+          window.canvas.present();
+        }
+        previous = now;
+        nextFrame = now + FRAME_MS;
+      }
+      for (const window of self.windows) {
+        if (window.requested) window.paint();
+      }
+      if (!self.running) break;
+      if (animating) {
+        const wait = nextFrame - Date.now();
+        await delay(wait > 0 ? wait : 1);
+      } else {
+        await self.idle();
+      }
+    }
+    self.shutdown();
+  }
+
+  async idle(self: App): void {
+    const until = Date.now() + IDLE_POLL_MS;
+    while (!self.woken && net.available(self.x11.fd) === 0 && Date.now() < until) {
+      await delay(1);
+    }
+    self.woken = false;
+  }
+
+  // Reads every packet the socket already holds and dispatches it. One event
+  // at a time, in the order the server sent them.
+  drain(self: App): void {
+    if (self.x11.fd < 0) return;
+    for (;;) {
+      const packet = self.x11.pollEvent();
+      if (packet === null) return;
+      self.dispatch(self.x11.decode(packet));
+      if (!self.running) return;
+    }
+  }
+
+  dispatch(self: App, event: WireEvent): void {
+    const window = self.find(event.window);
+    if (window === null) return;
+    if (event.code === EVENT_EXPOSE) {
+      if (event.count > 0) return;
+      window.paint();
+    } else if (event.code === EVENT_CONFIGURE) {
+      if (event.width === window.canvas.width && event.height === window.canvas.height) return;
+      window.canvas.resize(event.width, event.height);
+      const resized = new ResizeEvent();
+      resized.width = event.width;
+      resized.height = event.height;
+      if (window.resizeHandler !== null) window.resizeHandler(resized);
+      window.paint();
+    } else if (event.code === EVENT_KEY_PRESS || event.code === EVENT_KEY_RELEASE) {
+      const key = self.keyEvent(event);
+      if (event.code === EVENT_KEY_RELEASE) return;
+      let handled = false;
+      if (window.keyHandler !== null) handled = window.keyHandler(key) === true;
+      if (!handled && key.key === "Escape") self.quit();
+    } else if (event.code === EVENT_BUTTON_PRESS || event.code === EVENT_BUTTON_RELEASE || event.code === EVENT_MOTION) {
+      if (window.pointerHandler === null) return;
+      window.pointerHandler(self.pointerEvent(event));
+    } else if (event.code === EVENT_CLIENT_MESSAGE) {
+      if (event.data0 === self.x11.deleteWindowAtom) self.closeWindow(window);
+    } else if (event.code === EVENT_DESTROY) {
+      window.closed = true;
+    }
+  }
+
+  find(self: App, id: number): Window | null {
+    for (const window of self.windows) {
+      if (window.id === id) return window;
+    }
+    return null;
+  }
+
+  closeWindow(self: App, window: Window): void {
+    window.closed = true;
+    if (window.closeHandler !== null) window.closeHandler();
+    self.x11.destroyWindow(window.id);
+    const kept: Window[] = [];
+    for (const other of self.windows) {
+      if (other !== window) kept.push(other);
+    }
+    self.windows = kept;
+    if (self.windows.length === 0) self.quit();
+  }
+
+  keyEvent(self: App, event: WireEvent): KeyEvent {
+    const key = new KeyEvent();
+    const shift = (event.state & STATE_SHIFT) !== 0;
+    const keysym = self.x11.keysym(event.detail, shift ? 1 : 0);
+    key.key = keyName(keysym);
+    key.text = keyText(keysym);
+    key.shift = shift;
+    key.ctrl = (event.state & STATE_CONTROL) !== 0;
+    key.alt = (event.state & STATE_MOD1) !== 0;
+    key.superKey = (event.state & STATE_MOD4) !== 0;
+    return key;
+  }
+
+  pointerEvent(self: App, event: WireEvent): PointerEvent {
+    const pointer = new PointerEvent();
+    pointer.x = event.x;
+    pointer.y = event.y;
+    pointer.ctrl = (event.state & STATE_CONTROL) !== 0;
+    pointer.shift = (event.state & STATE_SHIFT) !== 0;
+    pointer.alt = (event.state & STATE_MOD1) !== 0;
+    if (event.code === EVENT_MOTION) {
+      pointer.kind = "move";
+    } else if (event.code === EVENT_BUTTON_RELEASE) {
+      pointer.kind = "up";
+      pointer.button = event.detail - 1;
+    } else if (event.detail === 4) {
+      pointer.kind = "wheel";
+      pointer.wheel = 1;
+    } else if (event.detail === 5) {
+      pointer.kind = "wheel";
+      pointer.wheel = -1;
+    } else {
+      pointer.kind = "down";
+      pointer.button = event.detail - 1;
+    }
+    return pointer;
+  }
+
+  shutdown(self: App): void {
+    for (const window of self.windows) self.x11.destroyWindow(window.id);
+    self.windows = [];
+    self.x11.close();
+
+  }
+}
+
+fn keyName(keysym: number): string {
+  if (keysym === 0xff1b) return "Escape";
+  if (keysym === 0xff0d || keysym === 0xff8d) return "Enter";
+  if (keysym === 0xff09) return "Tab";
+  if (keysym === 0xff08) return "Backspace";
+  if (keysym === 0xffff) return "Delete";
+  if (keysym === 0xff51) return "ArrowLeft";
+  if (keysym === 0xff52) return "ArrowUp";
+  if (keysym === 0xff53) return "ArrowRight";
+  if (keysym === 0xff54) return "ArrowDown";
+  if (keysym === 0xff50) return "Home";
+  if (keysym === 0xff57) return "End";
+  if (keysym === 0xff55) return "PageUp";
+  if (keysym === 0xff56) return "PageDown";
+  if (keysym === 0xff63) return "Insert";
+  if (keysym >= 0xffbe && keysym <= 0xffc9) return "F" + String(keysym - 0xffbe + 1);
+  if (keysym === 0x20) return "Space";
+  if (keysym === 0xffe1) return "Shift";
+  if (keysym === 0xffe3) return "Control";
+  if (keysym === 0xffe9) return "Alt";
+  if (keysym === 0xffeb) return "Super";
+  if (keysym === 0xffe5) return "CapsLock";
+  const text = keyText(keysym);
+  return text.length > 0 ? text : "keysym-" + String(keysym);
+}
+
+fn keyText(keysym: number): string {
+  if (keysym >= 0x20 && keysym <= 0x7e) return String.fromCharCode(keysym);
+  if (keysym >= 0xa0 && keysym <= 0xff) return String.fromCharCode(keysym);
+  return "";
+}

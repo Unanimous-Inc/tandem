@@ -12,9 +12,13 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "stream.c",
-    "guard.c", "unicode.c", "sqlite.c", "tui.c", NULL,
+    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c",
+    "image.c", "png.c", "jpeg.c", "gif.c", "resize.c", "canvas.c", "font.c",
+    "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", "builder.c", NULL,
 };
+// One slot per runtime file: the source list, object paths, IR paths, and
+// the linker argv built from them all live in arrays of this length.
+#define RUNTIME_MAX_FILES 96
 // `version.h` is generated from VERSION by the Makefile and carries the version
 // string os.c reports, so it belongs in the content hash: a version bump has to
 // recompile the runtime rather than reuse objects that answer the old one.
@@ -23,7 +27,7 @@ static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmetho
                                                "numfmt.h",
                                                "unicode_tables.h",
                                                "unicode_norm_tables.h",
-                                               "hpack_tables.h", NULL};
+                                               "hpack_tables.h", "img.h", "font.h", "canvas.h", NULL};
 
 static char *g_runtime_dir = NULL;
 
@@ -291,6 +295,54 @@ static bool have_sqlite(void) {
     return cached == 1;
 }
 
+static bool have_zstd(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached == 1;
+    cached = 0;
+    char *root = cache_root();
+    mkdir_p(root);
+    char *src = str_fmt("%s/zstd-probe-%d.c", root, (int)getpid());
+    char *bin = str_fmt("%s/zstd-probe-%d", root, (int)getpid());
+    static const char probe[] =
+        "#include <zstd.h>\n"
+        "int main(void) { return ZSTD_versionNumber() > 0 ? 0 : 1; }\n";
+    FILE *f = fopen(src, "wb");
+    if (f) {
+        fwrite(probe, 1, sizeof probe - 1, f);
+        fclose(f);
+        char *argv[] = {(char *)cc_name(), src, (char *)"-lzstd", (char *)"-o",
+                        bin, NULL};
+        if (run_quiet(argv) == 0) cached = 1;
+        unlink(src);
+        unlink(bin);
+    }
+    return cached == 1;
+}
+
+static bool have_lzma(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached == 1;
+    cached = 0;
+    char *root = cache_root();
+    mkdir_p(root);
+    char *src = str_fmt("%s/lzma-probe-%d.c", root, (int)getpid());
+    char *bin = str_fmt("%s/lzma-probe-%d", root, (int)getpid());
+    static const char probe[] =
+        "#include <lzma.h>\n"
+        "int main(void) { return lzma_version_number() > 0 ? 0 : 1; }\n";
+    FILE *f = fopen(src, "wb");
+    if (f) {
+        fwrite(probe, 1, sizeof probe - 1, f);
+        fclose(f);
+        char *argv[] = {(char *)cc_name(), src, (char *)"-llzma", (char *)"-o",
+                        bin, NULL};
+        if (run_quiet(argv) == 0) cached = 1;
+        unlink(src);
+        unlink(bin);
+    }
+    return cached == 1;
+}
+
 // Compile the runtime once per source hash; returns the object paths joined
 // by spaces, ready to be spliced into a clang command line.
 //
@@ -322,7 +374,7 @@ static char *runtime_objects(bool debug) {
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
-    const char *files[32];
+    const char *files[RUNTIME_MAX_FILES];
     int nfiles = 0;
     for (int i = 0; RUNTIME_SOURCES[i]; i++) files[nfiles++] = RUNTIME_SOURCES[i];
     for (int i = 0; RUNTIME_HEADERS[i]; i++) files[nfiles++] = RUNTIME_HEADERS[i];
@@ -364,6 +416,8 @@ static char *runtime_objects(bool debug) {
         argv[n++] = (char *)"-fno-strict-aliasing";
         argv[n++] = (char *)"-pthread";
         if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
+        if (!have_zstd()) argv[n++] = (char *)"-DTANDEM_NO_ZSTD";
+        if (!have_lzma()) argv[n++] = (char *)"-DTANDEM_NO_LZMA";
         argv[n++] = (char *)"-I";
         argv[n++] = (char *)dir;
         argv[n++] = src;
@@ -396,7 +450,7 @@ static const char *runtime_ir(bool debug) {
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
-    const char *files[32];
+    const char *files[RUNTIME_MAX_FILES];
     int nfiles = 0;
     for (int i = 0; RUNTIME_SOURCES[i]; i++) files[nfiles++] = RUNTIME_SOURCES[i];
     for (int i = 0; RUNTIME_HEADERS[i]; i++) files[nfiles++] = RUNTIME_HEADERS[i];
@@ -443,6 +497,8 @@ static const char *runtime_ir(bool debug) {
         if (debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-fno-strict-aliasing";
         if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
+        if (!have_zstd()) argv[n++] = (char *)"-DTANDEM_NO_ZSTD";
+        if (!have_lzma()) argv[n++] = (char *)"-DTANDEM_NO_LZMA";
         argv[n++] = (char *)"-pthread";
         argv[n++] = (char *)"-I";
         argv[n++] = (char *)dir;
@@ -544,6 +600,15 @@ static int backend_jobs(void) {
     return (int)n;
 }
 
+// Libraries and search directories named on the command line, before the
+// program is read. `--lib` takes a library name or the path of an archive;
+// `--lib-path` adds a directory and records it in the binary's rpath.
+static StrVec cli_libs;
+static StrVec cli_lib_dirs;
+
+void build_add_lib(const char *item) { vec_push(cli_libs, arena_strdup(item)); }
+void build_add_lib_dir(const char *dir) { vec_push(cli_lib_dirs, arena_strdup(dir)); }
+
 static void write_file(const char *path, const char *data, size_t len) {
     FILE *f = fopen(path, "wb");
     if (!f) fatal_error("cannot write %s: %s", path, strerror(errno));
@@ -552,6 +617,62 @@ static void write_file(const char *path, const char *data, size_t len) {
         fatal_error("cannot write %s: %s", path, strerror(errno));
     }
     fclose(f);
+}
+
+// Build `path` into the shared object `out_path`: the entry module's exports
+// with a manifest, and the runtime left to the host that loads it. Returns the
+// clang status.
+int build_library(const char *path, const char *out_path, const char *opt, bool keep) {
+    build_set_level(opt);
+    Program prog;
+    memset(&prog, 0, sizeof prog);
+    g_err_file = path;
+    Module *main_module = module_load(&prog, path, NULL, 0, 0);
+    prog.mainModule = main_module;
+    if (g_parse_errors > 0) exit(1);
+    Analyzed analyzed;
+    memset(&analyzed, 0, sizeof analyzed);
+    analyze(&prog, &analyzed);
+
+    DynSurface *surface = dyn_surface(&analyzed);
+    Buf ir;
+    buf_init(&ir);
+    generate_library_ir(&analyzed, surface, &ir);
+    char *ir_path = str_fmt("%s.ll", out_path);
+    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    free(ir.data);
+
+    char *argv[24];
+    int n = 0;
+    argv[n++] = (char *)cc_name();
+    argv[n++] = (char *)opt;
+    // Position independent, because this object is mapped into another
+    // program's address space rather than started.
+    argv[n++] = (char *)"-fPIC";
+    argv[n++] = (char *)"-shared";
+    argv[n++] = (char *)ir_path;
+    argv[n++] = (char *)"-o";
+    argv[n++] = (char *)out_path;
+#ifdef __APPLE__
+    // The runtime's symbols are not in this image and are expected to come from
+    // the host at load time.
+    argv[n++] = (char *)"-undefined";
+    argv[n++] = (char *)"dynamic_lookup";
+#else
+    // The loader never unloads a library whose code may still be reachable
+    // through a callback or a returned closure; nodelete makes that decision
+    // hold even if something else calls dlclose on the handle.
+    argv[n++] = (char *)"-Wl,-z,nodelete";
+#endif
+    argv[n++] = (char *)"-pthread";
+    argv[n++] = (char *)"-lm";
+#ifndef __APPLE__
+    argv[n++] = (char *)"-ldl";
+#endif
+    argv[n] = NULL;
+    int status = run(argv);
+    if (!keep) unlink(ir_path);
+    return status;
 }
 
 // Build `path` into the native binary `out_path`. Returns the clang status.
@@ -578,15 +699,15 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     if (parts < 1) parts = 1;
 
     char *objects = arena_strdup(runtime_objects(debug));
-    char *objs[32];
-    split_paths(objects, objs, 31);
+    char *objs[RUNTIME_MAX_FILES];
+    split_paths(objects, objs, RUNTIME_MAX_FILES - 1);
 
     // The runtime's IR is linked into the program as one module when the
     // linker can do it, so clang inlines the runtime's hot paths into the
     // user's code. The runtime objects are then not needed.
     const char *rt_ir = runtime_ir(debug);
-    char *irs_path[32];
-    split_paths(arena_strdup(rt_ir ? rt_ir : ""), irs_path, 31);
+    char *irs_path[RUNTIME_MAX_FILES];
+    split_paths(arena_strdup(rt_ir ? rt_ir : ""), irs_path, RUNTIME_MAX_FILES - 1);
 
     // One object per partition, compiled concurrently.
     char **obj_paths = (char **)calloc((size_t)parts, sizeof(char *));
@@ -604,7 +725,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         const char *linker = linker_name();
         if (linker) {
             char *merged = str_fmt("%s.merged.bc", out_path);
-            char *argv[32];
+            char *argv[RUNTIME_MAX_FILES + 8];
             int n = 0;
             argv[n++] = (char *)linker;
             argv[n++] = ir_paths[0];
@@ -646,7 +767,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
 
     if (status == 0) {
         // Room for the driver, the objects, the link flag and the libraries.
-        char *argv[96];
+        char *argv[160];
         int n = 0;
         argv[n++] = (char *)cc_name();
         const char *ld = ld_flag();
@@ -665,8 +786,36 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         argv[n++] = (char *)"-lm";
 #ifndef __APPLE__
         argv[n++] = (char *)"-ldl";
+        // A dynamically loaded library takes its allocator, its collector and
+        // every runtime call from the program that loaded it (see
+        // docs/dynamic-libraries.md), so the program has to export them. On
+        // Darwin an executable's symbols are visible to a plugin by default.
+        argv[n++] = (char *)"-Wl,--export-dynamic";
 #endif
         if (have_sqlite()) argv[n++] = (char *)"-lsqlite3";
+        // `extern "name"` declarations become -l<name>, one per library, and
+        // every --lib-path a -L plus an rpath entry, so a binary that links
+        // against a library outside the default search path still runs where
+        // it was built instead of depending on LD_LIBRARY_PATH.
+        const Program *prog = analyzed.prog;
+        for (int i = 0; i < cli_lib_dirs.len && n < 144; i++) {
+            argv[n++] = str_fmt("-L%s", cli_lib_dirs.data[i]);
+            argv[n++] = str_fmt("-Wl,-rpath,%s", cli_lib_dirs.data[i]);
+        }
+        for (int i = 0; i < prog->libDirs.len && n < 148; i++) {
+            argv[n++] = str_fmt("-L%s", prog->libDirs.data[i]);
+            argv[n++] = str_fmt("-Wl,-rpath,%s", prog->libDirs.data[i]);
+        }
+        for (int i = 0; i < prog->externLibs.len && n < 152; i++)
+            argv[n++] = str_fmt("-l%s", prog->externLibs.data[i]);
+        // `--lib`: a bare name is -l<name>, a path is the archive or shared
+        // object itself, so a static library is named by its file.
+        for (int i = 0; i < cli_libs.len && n < 157; i++) {
+            const char *item = cli_libs.data[i];
+            argv[n++] = strchr(item, '/') ? (char *)item : str_fmt("-l%s", item);
+        }
+        if (have_zstd()) argv[n++] = (char *)"-lzstd";
+        if (have_lzma()) argv[n++] = (char *)"-llzma";
         argv[n] = NULL;
         status = run(argv);
     }

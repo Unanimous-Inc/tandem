@@ -1,0 +1,5 @@
+//! expect: Package 'noentry' does not declare `entry` in .*lib/noentry/package.tdm; add `entry = ".*"` so `import ... from "noentry"` can resolve
+//! names: does not declare `entry`
+//! env: LOKI_PREFIX=$ROOT/tests/cases/lib/loki
+//! line: 5
+import { x } from "noentry";

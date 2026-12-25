@@ -126,7 +126,9 @@ run_case() {
     PROG_ENVS=${PROG_ENVS//\$ROOT/$root}
     status=ok
     detail=""
-    if "$tandem" build "$file" -o "$work/prog" -O1 >"$work/build.out" 2>"$work/build.err"; then
+    # The same environment reaches the compiler as reaches the program: a
+    # module loader reads variables like LOKI_PREFIX while it compiles.
+    if env $PROG_ENVS "$tandem" build "$file" -o "$work/prog" -O1 >"$work/build.out" 2>"$work/build.err"; then
         built=1
     else
         built=0

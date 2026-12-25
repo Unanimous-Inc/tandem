@@ -1,0 +1,45 @@
+// zstd: the system libzstd's frame format through two calls.
+//
+// The fixture was written by the `zstd` command: an 864-byte repetitive text
+// that compresses to 88 bytes. The frame states its content size, so the
+// reader allocates it and decodes the block; a frame that does not state one
+// takes the streaming path.
+
+const dir = "tests/cases/lib/zstd/";
+const line = "zstd fixture: the same line over and over, which zstd should make short\n";
+const big = line.repeat(12);
+
+// ---- decoding what the real tool wrote ----
+{
+  const got = zstd.decompress(fs.readFileSync(dir + "greedy.zst"));
+  assert(got === big, "the zstd frame decoded differently");
+  assert(got.length === 864, "length: " + got.length);
+}
+
+// ---- compressing, and reading our own frame back ----
+{
+  const frame = zstd.compress(big);
+  assert(frame.length < 200, "frame length: " + frame.length);
+  assert(zstd.decompress(frame) === big, "the round trip differs");
+  assert(zstd.decompress(zstd.compress("")) === "", "an empty frame did not come back");
+  const short = "a short member\n";
+  assert(zstd.decompress(zstd.compress(short, 1)) === short, "level 1 differs");
+  assert(zstd.decompress(zstd.compress(short, 19)) === short, "level 19 differs");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  zstd.decompress("not a zstd frame");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not a zstd frame"), caught);
+
+caught = "";
+try {
+  zstd.compress("x", 99);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("level out of range"), caught);

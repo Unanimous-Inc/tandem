@@ -35,9 +35,9 @@ assert(sum.call(null, 1, 2, 3, 4, 5, 6, 7) === 28,
 // receiver argument here is not a second binding.
 class Counter {
   n: f64 = 0;
-  bump(): f64 {
-    this.n = this.n + 1;
-    return this.n;
+  bump(self: Counter): f64 {
+    self.n = self.n + 1;
+    return self.n;
   }
 }
 const counter = new Counter();

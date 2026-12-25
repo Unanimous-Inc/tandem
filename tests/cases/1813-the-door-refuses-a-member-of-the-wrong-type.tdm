@@ -12,7 +12,7 @@ interface By {
 }
 
 class Reader {
-  count(p: By): f64 {
+  count(self: Reader, p: By): f64 {
     return p.by + 1;
   }
 }

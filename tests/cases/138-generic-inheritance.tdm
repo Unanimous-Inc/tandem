@@ -1,13 +1,13 @@
 //! exit: 0
 class Base<T> {
   value: T;
-  constructor(v: T) { this.value = v; }
-  get(): T { return this.value; }
+  constructor(self: Base<T>, v: T) { self.value = v; }
+  get(self: Base<T>): T { return self.value; }
 }
 
 // extends with a concrete instantiation: inherited members are instantiated.
 class Sub extends Base<f64> {
-  doubled(): f64 { return this.get() * 2; }
+  doubled(self: Sub): f64 { return self.get() * 2; }
 }
 const s = new Sub(21);
 const n: f64 = s.get();
@@ -16,7 +16,7 @@ assert(s.doubled() === 42);
 
 // extends with the subclass's own parameter, substituted through.
 class Wrapper<T> extends Base<T[]> {
-  firstItem(): T { return this.get()[0]; }
+  firstItem(self: Wrapper<T>): T { return self.get()[0]; }
 }
 const w: Wrapper<string> = new Wrapper(["a", "b"]);
 const first: string = w.firstItem();

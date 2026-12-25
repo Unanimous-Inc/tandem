@@ -43,18 +43,18 @@ assert(numeric + "" === "42", "concatenation of a non-string toString result dif
 // A class method behaves the same way, so the two spellings agree.
 class Color {
   hex: string;
-  constructor(hex: string) {
-    this.hex = hex;
+  constructor(self: Color, hex: string) {
+    self.hex = hex;
   }
-  toString(): string {
-    return "color:" + this.hex;
+  toString(self: Color): string {
+    return "color:" + self.hex;
   }
 }
 
 class Blank {
   tag: string;
-  constructor(tag: string) {
-    this.tag = tag;
+  constructor(self: Blank, tag: string) {
+    self.tag = tag;
   }
 }
 

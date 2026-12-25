@@ -1,6 +1,6 @@
 //! expect: 's' expects string but got number
 class C {
-  m(): f64 {
+  m(self: C): f64 {
     return 1;
   }
 }

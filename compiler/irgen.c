@@ -19,15 +19,22 @@
 #include "../runtime/layout.h"
 
 #define MASK48 0x0000FFFFFFFFFFFFULL
+// Field slots named to the optimiser as non-overlapping (see MK_FIELD).
+#define TBAA_FIELDS 256
 #define TAG_IMM 0x7FF9000000000000ULL
 #define TAG_PTR 0x7FFA000000000000ULL
+#define TAG_INT 0x7FFB000000000000ULL
+#define CANON_NAN 0x7FF8000000000000ULL
+#define INT_PAYLOAD_MIN (-((int64_t)1 << 47))
+#define INT_PAYLOAD_MAX (((int64_t)1 << 47) - 1)
 
-// Add this to a value's top 16 bits (v >> 48) and compare unsigned against 1:
-// the result is 0 for TAG_IMM, 1 for TAG_PTR and larger for anything else, so
-// `ugt 1` is exactly "this is a number". The bias is the negation of the
-// *shifted-down* tag, because what is being added to is the 16-bit field, not
-// the whole word.
+// Add this to a value's top 16 bits (v >> 48) and compare unsigned against 2:
+// the result is 0 for TAG_IMM, 1 for TAG_PTR, 2 for TAG_INT and larger for
+// anything else, so `ugt 2` is exactly "this is a double". The bias is the
+// negation of the *shifted-down* tag, because what is being added to is the
+// 16-bit field, not the whole word.
 #define TAG_BIAS (0 - (TAG_IMM >> 48))
+#define TAG_INT_BIAS (0 - (TAG_INT >> 48))
 
 #define V_FALSE (TAG_IMM | 0ULL)
 #define V_TRUE (TAG_IMM | 1ULL)
@@ -49,11 +56,14 @@
 #define OFF_FN_FLAGS 12
 #define OFF_FN_CODE 16
 
-enum { REP_I64, REP_DOUBLE };
+enum { REP_I64, REP_DOUBLE, REP_INT };
 
 typedef struct {
     char *reg;
     int rep;
+    // For REP_INT: the proved inclusive range of the (untagged) integer.
+    long long lo, hi;
+    bool range;
 } Val;
 
 enum { ST_ALLOCA, ST_CELL, ST_GLOBAL };
@@ -140,6 +150,7 @@ typedef struct {
     struct {
         Sym *sym;
         char *len_d;
+        char *len_num;
     } strlens[4];
     int nstrlens;
     // A string the loop subscripts and cannot change: its untagged pointer, its
@@ -181,6 +192,7 @@ typedef struct {
         Sym *sym;
         long off;
         bool shaped;
+        bool invariant;
     } strsubs[8];
     int nstrsubs;
     // The string subscripts this loop's guard proved in range, so the fast copy
@@ -188,6 +200,26 @@ typedef struct {
     // with the guard, so the slow copy keeps every check.
     Node *strunchecked[4];
     int nstrunchecked;
+    // Strings this loop's guard has proved ASCII, so the fast copy reads bytes
+    // directly. Popped with the guard, so the slow copy keeps the flag test.
+    Sym *strascii[4];
+    int nstrascii;
+    // String bytes this loop's guard proved readable and that do not change
+    // across the loop, loaded once in the fast copy's entry and reused by every
+    // comparison in the body.
+    struct {
+        Node *index;
+        char *byte;
+    } strbytes[4];
+    int nstrbytes;
+    // Subscripts the guard has proved in range and whole, whose byte the fast
+    // copy loads when it begins. Consumed by the caller right after the guard.
+    struct {
+        Node *index;
+        char *data;
+        char *idx_double;
+    } pendbytes[4];
+    int npendbytes;
     // Arrays whose every subscript this loop proved in range outside the body,
     // so the body reads them unchecked. See loop_guard.
     Sym *unchecked[4];
@@ -206,9 +238,33 @@ typedef struct {
         long lo;
     } wholes[8];
     int nwholes;
-    // The array a counted loop's preheader reserved room for: every `push` into
-    // it in the body stores straight past the capacity test. See try_push_loop.
-    Sym *reserved_sym;
+    // A whole loop counter's integer mirror, stepped with the double counter
+    // and used for every array subscript built from it. Two conversions per
+    // cell and the double offset arithmetic disappear; the double remains the
+    // language's value and the loop's own condition still tests it.
+    struct {
+        Sym *sym;
+        char *slot;
+        long step;
+        int used;
+    } shadows[8];
+    int nshadows;
+    int shadowCount;
+    // The arrays a counted loop's preheader reserved room for: every `push`
+    // into them in the body stores straight past the capacity test. See
+    // try_push_loop.
+    Sym *reserved_syms[8];
+    int nreserved;
+    // The reserved loop's body is one push of a value already in hand: it
+    // cannot call or panic, so its span store and its pending-exception test
+    // are dead weight on every iteration.
+    bool quiet_body;
+    // The builder a counted append loop reserved text for: each iteration
+    // stores its literal at the cursor and advances it (see try_builder_loop).
+    Sym *builder_sym;
+    char *builder_slot;
+    int builder_lit_len;
+    uint64_t builder_lit_bits;
 } FnEmitter;
 
 typedef struct {
@@ -267,6 +323,11 @@ typedef struct {
     int capGdefs;
     bool hasExceptions; // the program can raise: emit a check after each call
     FnEmitter *entry;   // the tandem_entry emitter, for late root registration
+    // A shared build: every emitted symbol is hidden so that two libraries in
+    // one process cannot interpose on each other's `t_fn_7`, and the surface
+    // below is what is visible instead.
+    bool shared;
+    DynSurface *surface;
 } IRGen;
 
 // ---- small helpers -------------------------------------------------------
@@ -640,7 +701,8 @@ static Val emit_builtin_call(IRGen *g, FnEmitter *f, Node *e, int builtinId,
                                         "encodeuri", "encodeuricomponent",
                                         "decodeuri", "decodeuricomponent",
                                         "structuredclone", "stringraw", "regexp",
-                                        "regexpescape"};
+                                        "regexpescape", "cstr", "cstrfree",
+                                        "cstrtext"};
     // Indexed by builtin id, so a new id in compiler/builtins.h needs its
     // name here or the call names a symbol that does not exist.
     const char *fn_name = str_fmt("tandem_b_%s", NAMES[builtinId - 1]);
@@ -669,19 +731,37 @@ static Val emit_builtin_call(IRGen *g, FnEmitter *f, Node *e, int builtinId,
 static void emit_chain_check(FnEmitter *f, const char *boxed);
 static void emit_stmt(IRGen *g, FnEmitter *f, Node *st);
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body);
+enum {
+    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
+    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
+    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
+};
+
+
 // Defined with the index analysis below; the loop emitter needs it.
 static void index_fact_push(IRGen *g, FnEmitter *f, Node *loop);
 static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var);
 static void hoist_string_lengths(IRGen *g, FnEmitter *f, Node *loop);
+static bool str_head_lookup(FnEmitter *f, Sym *sym, int *at);
 static bool array_unchecked(FnEmitter *f, Sym *sym);
 static void scan_fact(Node *n, Sym *var, Sym *arr, unsigned *flags);
 static void whole_var_push(FnEmitter *f, Node *loop);
+static void shadow_var_push(IRGen *g, FnEmitter *f, Node *loop);
+static bool shadow_index(FnEmitter *f, Node *e, char **out);
+static void shadow_step(IRGen *g, FnEmitter *f, Sym *sym);
 static bool index_offset(Node *index, Sym *var, long *off);
-static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from);
+static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
+                        int strsubs_from);
 static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym, char *exit);
 static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st);
+static bool str_lit_lookup(FnEmitter *f, Node *lit, char **len_d, char **data,
+                           char **ascii, long *known);
 static bool is_string_index(Node *e);
 static bool index_is_whole(FnEmitter *f, Node *e);
+static char *index_i64(FnEmitter *f, Val v);
+static bool range_fits(long long lo, long long hi);
+static bool expr_int_range(Node *n, long long *lo, long long *hi);
+static void mark_int_loop(Node *loop);
 static void emit_try(IRGen *g, FnEmitter *f, Node *st);
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed);
 static char *emit_cond(IRGen *g, FnEmitter *f, Node *e);
@@ -721,9 +801,16 @@ static void declare_storage(IRGen *g, FnEmitter *f, Sym *sym) {
         st->ty = REP_I64;
     } else {
         st->kind = ST_ALLOCA;
-        st->ty = sym->ty && sym->ty->k == TY_NUMBER ? REP_DOUBLE : REP_I64;
-        st->ptr = alloca_(f, st->ty == REP_DOUBLE ? "double" : "i64",
-                          str_fmt("v%d", sym->id));
+        if (sym->knownInt) {
+            st->ty = REP_INT;
+            st->ptr = alloca_(f, "i64", str_fmt("v%d", sym->id));
+        } else if (sym->ty && sym->ty->k == TY_NUMBER) {
+            st->ty = REP_DOUBLE;
+            st->ptr = alloca_(f, "double", str_fmt("v%d", sym->id));
+        } else {
+            st->ty = REP_I64;
+            st->ptr = alloca_(f, "i64", str_fmt("v%d", sym->id));
+        }
     }
     imap_put(&f->storages, sym->id, st);
 }
@@ -1125,10 +1212,19 @@ static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
     }
     if (st->kind == ST_ALLOCA) {
         char *v = tmp(f);
-        emit(f, "%s = load %s, ptr %s, align 8", v,
-             st->ty == REP_DOUBLE ? "double" : "i64", st->ptr);
+        if (st->ty == REP_INT) {
+            emit(f, "%s = load i64, ptr %s, align 8", v, st->ptr);
+            Val out = {v, REP_INT, sym->intLo, sym->intHi, true};
+            return out;
+        }
+        if (st->ty == REP_DOUBLE) {
+            emit(f, "%s = load double, ptr %s, align 8", v, st->ptr);
+            Val out = {v, REP_DOUBLE};
+            return out;
+        }
+        emit(f, "%s = load i64, ptr %s, align 8", v, st->ptr);
         if (sym->strAppend && may_capture) freeze_owned_string(f, v);
-        Val out = {v, st->ty};
+        Val out = {v, REP_I64};
         return out;
     }
     char *cp = cell_ptr(f, st);
@@ -1184,10 +1280,23 @@ static void store_sym(IRGen *g, FnEmitter *f, Sym *sym, Val value, int line, int
         st = (Storage *)imap_get(&f->storages, sym->id);
     }
     if (st->kind == ST_ALLOCA) {
-        char *v = st->ty == REP_DOUBLE ? unbox(g, f, value, sym->ty, line, col)
-                                       : box(f, value);
-        emit(f, "store %s %s, ptr %s, align 8",
-             st->ty == REP_DOUBLE ? "double" : "i64", v, st->ptr);
+        if (st->ty == REP_INT) {
+            char *i = value.reg;
+            if (value.rep != REP_INT) {
+                char *d = unbox(g, f, value, sym->ty, line, col);
+                i = tmp(f);
+                emit(f, "%s = fptosi double %s to i64", i, d);
+            }
+            emit(f, "store i64 %s, ptr %s, align 8", i, st->ptr);
+            return;
+        }
+        if (st->ty == REP_DOUBLE) {
+            char *v = unbox(g, f, value, sym->ty, line, col);
+            emit(f, "store double %s, ptr %s, align 8", v, st->ptr);
+            return;
+        }
+        char *v = box(f, value);
+        emit(f, "store i64 %s, ptr %s, align 8", v, st->ptr);
         return;
     }
     char *cp = cell_ptr(f, st);
@@ -1208,8 +1317,78 @@ static void new_cell(IRGen *g, FnEmitter *f, Sym *sym, Val value) {
 
 // ---- boxing --------------------------------------------------------------
 
+// A tagged number word is either a small integer (TAG_INT, 48-bit two's
+// complement payload) or the raw IEEE bits of a double. These helpers are the
+// compiler's readers: every conversion between a Value word and a machine
+// double or integer test lives here.
+static char *is_int_word(FnEmitter *f, const char *word) {
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, word);
+    char *out = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %llu", out, hi, (unsigned long long)(TAG_INT >> 48));
+    return out;
+}
+
+static char *untag_int(FnEmitter *f, const char *word) {
+    char *sh = tmp(f);
+    emit(f, "%s = shl i64 %s, 16", sh, word);
+    char *out = tmp(f);
+    emit(f, "%s = ashr i64 %s, 16", out, sh);
+    return out;
+}
+
+// A double entering a Value word is canonicalised: one quiet NaN pattern for
+// every NaN, clear of the tag space.
+static char *double_to_num(FnEmitter *f, const char *d) {
+    char *bits = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", bits, d);
+    char *isnan = tmp(f);
+    emit(f, "%s = fcmp uno double %s, %s", isnan, d, d);
+    char *out = tmp(f);
+    emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, isnan, u64s(CANON_NAN), bits);
+    return out;
+}
+
+// A boxed number word read as a double. The double arm is the common one and
+// is a bitcast; only a tagged int pays the extraction.
+static char *word_to_double(FnEmitter *f, const char *word) {
+    char *isint = is_int_word(f, word);
+    char *intblk = label(f, "w2dint");
+    char *dblblk = label(f, "w2ddbl");
+    char *join = label(f, "w2djoin");
+    cond_br(f, isint, intblk, dblblk);
+    label_line(f, intblk);
+    char *ival = untag_int(f, word);
+    char *di = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", di, ival);
+    br(f, join);
+    label_line(f, dblblk);
+    char *dd = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", dd, word);
+    br(f, join);
+    label_line(f, join);
+    char *out = tmp(f);
+    emit(f, "%s = phi double [ %s, %%%s ], [ %s, %%%s ]", out, di, intblk, dd,
+         dblblk);
+    return out;
+}
+
 static char *box(FnEmitter *f, Val v) {
     if (v.rep == REP_I64) return v.reg;
+    if (v.rep == REP_INT) {
+        // A compiled number crossing into a Value keeps the double form: the
+        // static language has one number type, and a number-typed slot is read
+        // as a raw double with no tag test. Tagged ints are the runtime's
+        // dynamic representation and are handled by word_to_double.
+        char *d = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", d, v.reg);
+        char *out = tmp(f);
+        emit(f, "%s = bitcast double %s to i64", out, d);
+        return out;
+    }
+    // A double in a number-typed slot is raw IEEE bits. NaN from hardware
+    // arithmetic is canonicalised at the boundaries that construct values
+    // (runtime from_double, literal emission, division);
     char *out = tmp(f);
     emit(f, "%s = bitcast double %s to i64", out, v.reg);
     return out;
@@ -1217,8 +1396,18 @@ static char *box(FnEmitter *f, Val v) {
 
 static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
     if (v.rep == REP_DOUBLE) return v.reg;
+    if (v.rep == REP_INT) {
+        char *out = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", out, v.reg);
+        return out;
+    }
     bool trusted = ty && ty->k == TY_NUMBER;
     char *boxed = v.reg;
+    if (trusted) {
+        char *out = tmp(f);
+        emit(f, "%s = bitcast i64 %s to double", out, boxed);
+        return out;
+    }
     if (!trusted) {
         char *bad = label(f, "notnum");
         char *ok = label(f, "isnum");
@@ -1238,9 +1427,7 @@ static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
         unreachable_(f);
         label_line(f, ok);
     }
-    char *out = tmp(f);
-    emit(f, "%s = bitcast i64 %s to double", out, boxed);
-    return out;
+    return word_to_double(f, boxed);
 }
 
 // ---- functions -----------------------------------------------------------
@@ -1472,18 +1659,13 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
 
     bind_params(g, f, fn);
 
-    if (fn->thisSym) {
-        // A closure inside this member function captures `this`.
-        char *holder = alloca_(f, "i64", "cellthis");
-        declare(g, "tandem_cell_new", "i64 (i64)");
-        char *cell = tmp(f);
-        emit(f, "%s = call i64 @tandem_cell_new(i64 %%self)", cell);
-        emit(f, "store i64 %s, ptr %s, align 8", cell, holder);
-        Storage *st = (Storage *)arena_alloc(sizeof(Storage));
-        st->kind = ST_CELL;
-        st->ptr = holder;
-        st->ty = REP_I64;
-        imap_put(&f->storages, fn->thisSym->id, st);
+    if (fn->recvParam) {
+        // The instance the call handed over, under the name the first
+        // parameter gave it.
+        Param *p = fn->recvParam;
+        declare_storage(g, f, p->sym);
+        Val self = {arena_strdup("%self"), REP_I64};
+        store_sym(g, f, p->sym, self, p->line, p->col);
     }
 
     // A named function expression can call itself through its own name.
@@ -1717,12 +1899,213 @@ static void emit_stmts_range(IRGen *g, FnEmitter *f, NodeVec *body, int start) {
     }
 }
 
+static void mark_int_decl(Node *st) {
+    if (!st || st->kind != N_DECL) return;
+    Sym *sym = st->as.decl.sym;
+    if (!sym || sym->mutable_ || sym->captured || sym->needsGlobal) return;
+    if (!sym->ty || sym->ty->k != TY_NUMBER || !st->as.decl.init) return;
+    long long lo, hi;
+    if (!expr_int_range(st->as.decl.init, &lo, &hi)) return;
+    sym->knownInt = true;
+    sym->intLo = lo;
+    sym->intHi = hi;
+}
+
+// A local accumulator a counted loop adds to: `let total = 0;` and
+// `total += i` where `i` is the loop's own integer counter. The closed form
+// bounds every intermediate value, so the slot can be a plain i64 for the
+// whole loop with no check and the add needs no conversion to double.
+static bool writes_sym(Node *n, Sym *sym, Node *allowed, bool inside_loop,
+                       Node *loop) {
+    if (!n) return false;
+    if (n == allowed) return false;
+    switch (n->kind) {
+        case N_ASSIGN: {
+            Node *t = n->as.assign.target;
+            if (t && t->kind == N_NAME && t->as.name.sym == sym) return true;
+            return writes_sym(t, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.assign.value, sym, allowed, inside_loop, loop);
+        }
+        case N_POSTFIX:
+        case N_UNARY: {
+            Node *arg = n->kind == N_POSTFIX ? n->as.postfix.arg : n->as.unary.arg;
+            if (arg && arg->kind == N_NAME && arg->as.name.sym == sym) {
+                if (n->kind == N_POSTFIX || n->as.unary.op == OP_INC ||
+                    n->as.unary.op == OP_DEC)
+                    return true;
+            }
+            return writes_sym(arg, sym, allowed, inside_loop, loop);
+        }
+        case N_BLOCK:
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                if (writes_sym(n->as.block.items.data[i], sym, allowed,
+                               inside_loop, loop))
+                    return true;
+            return false;
+        case N_EXPR_STMT:
+            return writes_sym(n->as.exprStmt.expr, sym, allowed, inside_loop, loop);
+        case N_DECL:
+            return writes_sym(n->as.decl.init, sym, allowed, inside_loop, loop);
+        case N_IF:
+            return writes_sym(n->as.ifs.cond, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.ifs.then, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.ifs.els, sym, allowed, inside_loop, loop);
+        case N_WHILE:
+            return writes_sym(n->as.whileLoop.cond, sym, allowed, inside_loop,
+                              loop) ||
+                   writes_sym(n->as.whileLoop.body, sym, allowed, inside_loop,
+                              loop);
+        case N_DO_WHILE:
+            return writes_sym(n->as.doWhile.body, sym, allowed, inside_loop,
+                              loop) ||
+                   writes_sym(n->as.doWhile.cond, sym, allowed, inside_loop,
+                              loop);
+        case N_FOR:
+            if (n == loop) return false;
+            return writes_sym(n->as.forLoop.init, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.forLoop.cond, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.forLoop.update, sym, allowed, inside_loop,
+                              loop) ||
+                   writes_sym(n->as.forLoop.body, sym, allowed, inside_loop, loop);
+        case N_FOR_OF:
+            return writes_sym(n->as.forOf.iter, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.forOf.body, sym, allowed, inside_loop, loop);
+        case N_SWITCH:
+            if (writes_sym(n->as.switchStmt.disc, sym, allowed, inside_loop, loop))
+                return true;
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                if (writes_sym(clause->as.caseClause.test, sym, allowed,
+                               inside_loop, loop))
+                    return true;
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    if (writes_sym(clause->as.caseClause.body.data[k], sym,
+                                   allowed, inside_loop, loop))
+                        return true;
+            }
+            return false;
+        case N_RETURN: return writes_sym(n->as.ret.arg, sym, allowed, inside_loop, loop);
+        case N_THROW: return writes_sym(n->as.throwStmt.arg, sym, allowed, inside_loop, loop);
+        case N_TRY:
+            return writes_sym(n->as.tryStmt.body, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.tryStmt.handler, sym, allowed, inside_loop,
+                              loop) ||
+                   writes_sym(n->as.tryStmt.finalizer, sym, allowed, inside_loop,
+                              loop);
+        case N_BINARY:
+            return writes_sym(n->as.binary.left, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.binary.right, sym, allowed, inside_loop, loop);
+        case N_LOGICAL:
+            return writes_sym(n->as.logical.left, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.logical.right, sym, allowed, inside_loop, loop);
+        case N_TERNARY:
+            return writes_sym(n->as.ternary.cond, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.ternary.then, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.ternary.els, sym, allowed, inside_loop, loop);
+        case N_MEMBER: return writes_sym(n->as.member.object, sym, allowed, inside_loop, loop);
+        case N_INDEX:
+            return writes_sym(n->as.index.object, sym, allowed, inside_loop, loop) ||
+                   writes_sym(n->as.index.index, sym, allowed, inside_loop, loop);
+        case N_SPREAD: return writes_sym(n->as.spread.arg, sym, allowed, inside_loop, loop);
+        case N_BORROW: return writes_sym(n->as.borrow.expr, sym, allowed, inside_loop, loop);
+        case N_CALL:
+            if (writes_sym(n->as.call.callee, sym, allowed, inside_loop, loop))
+                return true;
+            for (int i = 0; i < n->as.call.args.len; i++)
+                if (writes_sym(n->as.call.args.data[i], sym, allowed
+                                   ? allowed : NULL,
+                               inside_loop, loop))
+                    return true;
+            return false;
+        case N_NEW:
+            for (int i = 0; i < n->as.newExpr.args.len; i++)
+                if (writes_sym(n->as.newExpr.args.data[i], sym, allowed,
+                               inside_loop, loop))
+                    return true;
+            return false;
+        case N_AWAIT: return writes_sym(n->as.awaitExpr.arg, sym, allowed, inside_loop, loop);
+        case N_YIELD: return writes_sym(n->as.yieldExpr.arg, sym, allowed, inside_loop, loop);
+        default: return false;
+    }
+}
+
+static void mark_int_loop_acc(NodeVec *body, Node *loop) {
+    if (!loop || loop->kind != N_FOR) return;
+    Node *init = loop->as.forLoop.init;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
+    Sym *loop_sym = init->as.decl.sym;
+    if (!loop_sym->knownInt) return;
+    Node *lbody = loop->as.forLoop.body;
+    if (!lbody) return;
+    NodeVec *items = lbody->kind == N_BLOCK ? &lbody->as.block.items : NULL;
+    if (!items || items->len != 1) return;
+    Node *st = items->data[0];
+    if (st->kind != N_EXPR_STMT || !st->as.exprStmt.expr) return;
+    Node *as = st->as.exprStmt.expr;
+    if (as->kind != N_ASSIGN) return;
+    Node *target = as->as.assign.target;
+    Node *value = as->as.assign.value;
+    if (!target || target->kind != N_NAME || !target->as.name.sym) return;
+    Sym *acc = target->as.name.sym;
+    if (!acc->mutable_ || acc->captured || acc->needsGlobal || acc->knownInt) return;
+    if (!acc->ty || acc->ty->k != TY_NUMBER) return;
+    if (!value || value->kind != N_BINARY) return;
+    BinOp op = value->as.binary.op;
+    if (op != OP_ADD && op != OP_SUB) return;
+    Node *left = value->as.binary.left, *right = value->as.binary.right;
+    if (!left || left->kind != N_NAME || left->as.name.sym != acc) return;
+    long long elo, ehi;
+    if (!expr_int_range(right, &elo, &ehi)) return;
+    // The accumulator must be declared in this same block, with an integer
+    // initial value, and nothing else in the block may write it.
+    Node *decl = NULL;
+    for (int i = 0; i < body->len; i++) {
+        Node *b = body->data[i];
+        if (b == loop) break;
+        if (b->kind == N_DECL && b->as.decl.sym == acc) decl = b;
+    }
+    if (!decl || !decl->as.decl.init) return;
+    long long ilo, ihi;
+    if (!expr_int_range(decl->as.decl.init, &ilo, &ihi)) return;
+    for (int i = 0; i < body->len; i++) {
+        Node *b = body->data[i];
+        if (b == loop) continue;
+        if (writes_sym(b, acc, NULL, false, loop)) return;
+    }
+    if (writes_sym(lbody, acc, as, true, loop)) return;
+    long long n = loop_sym->intHi - loop_sym->intLo;
+    if (n < 0) return;
+    __int128 l = ilo, h = ihi;
+    if (op == OP_ADD) {
+        l += (__int128)n * (elo < 0 ? elo : 0);
+        h += (__int128)n * (ehi > 0 ? ehi : 0);
+    } else {
+        l += (__int128)n * (ehi > 0 ? -ehi : 0);
+        h += (__int128)n * (elo < 0 ? -elo : 0);
+    }
+    if (l < (__int128)INT_PAYLOAD_MIN || h > (__int128)INT_PAYLOAD_MAX) return;
+    acc->knownInt = true;
+    acc->intLo = (long long)l;
+    acc->intHi = (long long)h;
+}
+
 static void emit_stmts(IRGen *g, FnEmitter *f, NodeVec *body) {
     // Storage for declarations, then hoisted closures and classes, then the
     // statements.
     for (int i = 0; i < body->len; i++) {
         Node *st = body->data[i];
-        if (st->kind == N_DECL && st->as.decl.sym) declare_storage(g, f, st->as.decl.sym);
+        if (st->kind == N_DECL && st->as.decl.sym) mark_int_decl(st);
+        if (st->kind == N_FOR) {
+            mark_int_loop(st);
+            mark_int_loop_acc(body, st);
+        }
+    }
+    for (int i = 0; i < body->len; i++) {
+        Node *st = body->data[i];
+        if (st->kind == N_DECL && st->as.decl.sym) {
+            declare_storage(g, f, st->as.decl.sym);
+        }
         if (st->kind == N_FN_DECL && st->as.fnDecl.fn->sym)
             declare_storage(g, f, st->as.fnDecl.fn->sym);
         if (st->kind == N_CLASS_DECL && st->as.classDecl.cls->sym)
@@ -2203,6 +2586,8 @@ static bool append_value_ok(Node *n) {
         case N_NAME:
         case N_MEMBER:
             return no_side_effects(n);
+        case N_STR:
+            return true;
         case N_BINARY:
             return append_value_ok(n->as.binary.left) &&
                    append_value_ok(n->as.binary.right);
@@ -2216,7 +2601,294 @@ static bool append_value_ok(Node *n) {
     }
 }
 
+static bool push_stmt_parts(Node *st, Node **recv_expr, Node **arg) {
+    if (st->kind != N_EXPR_STMT) return false;
+    Node *call = st->as.exprStmt.expr;
+    if (!call || call->kind != N_CALL) return false;
+    if (call->as.call.methodId != CG_M_ARR_PUSH ||
+        call->as.call.args.len != 1)
+        return false;
+    Node *callee = call->as.call.callee;
+    if (!callee || callee->kind != N_MEMBER) return false;
+    Node *recv = callee->as.member.object;
+    if (!recv || recv->kind != N_NAME || !recv->as.name.sym) return false;
+    Node *a = call->as.call.args.data[0];
+    if (!append_value_ok(a)) return false;
+    *recv_expr = recv;
+    *arg = a;
+    return true;
+}
+
 static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
+    Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
+    Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;
+    if (!init || !cond || !upd || !body) return false;
+    if (init->kind != N_DECL || !init->as.decl.sym || !init->as.decl.init)
+        return false;
+    if (init->as.decl.init->kind != N_NUM) return false;
+    Sym *sym = init->as.decl.sym;
+    if (sym->captured) return false;
+    if (cond->kind != N_BINARY) return false;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LT && op != OP_LE) return false;
+    if (!is_loop_var_name(cond->as.binary.left, sym)) return false;
+    if (!no_side_effects(cond->as.binary.right)) return false;
+    if (upd->kind != N_POSTFIX || upd->as.postfix.op != OP_INC) return false;
+    if (!is_loop_var_name(upd->as.postfix.arg, sym)) return false;
+
+    Node *recvx[8], *args[8];
+    Sym *recvs[8];
+    int npush = 0;
+    if (body->kind == N_BLOCK) {
+        for (int i = 0; i < body->as.block.items.len; i++) {
+            if (npush >= 8) return false;
+            if (!push_stmt_parts(body->as.block.items.data[i], &recvx[npush],
+                                 &args[npush]))
+                return false;
+            recvs[npush] = recvx[npush]->as.name.sym;
+            for (int j = 0; j < npush; j++)
+                if (recvs[j] == recvs[npush]) return false;
+            npush++;
+        }
+    } else {
+        if (!push_stmt_parts(body, &recvx[0], &args[0])) return false;
+        recvs[0] = recvx[0]->as.name.sym;
+        npush = 1;
+    }
+    if (npush == 0 || f->nreserved + npush > 8) return false;
+    bool constant = npush == 1 && args[0]->kind == N_NUM;
+
+    declare_storage(g, f, sym);
+    Val from = emit_expr(g, f, init->as.decl.init);
+    emit_stmt(g, f, init);
+    Val arrs[8];
+    for (int i = 0; i < npush; i++) arrs[i] = emit_expr(g, f, recvx[i]);
+    Val bound = emit_expr(g, f, cond->as.binary.right);
+    int headers_before = f->nheaders, wholes_before = f->nwholes;
+    int unchecked_before = f->nunchecked;
+    int nres_before = f->nreserved;
+    Sym *res_before[8];
+    for (int i = 0; i < nres_before; i++) res_before[i] = f->reserved_syms[i];
+    int inclusive = op == OP_LE ? 1 : 0;
+
+    if (constant) {
+        Val value = emit_expr(g, f, args[0]);
+        declare(g, "tandem_array_fill_loop",
+                "i32 (i64, i64, i64, i64, i32)");
+        char *res = tmp(f);
+        char *slow = label(f, "fillslow");
+        char *done = label(f, "filldone");
+        emit(f,
+             "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
+             "i64 %s, i32 %d)",
+             res, box(f, arrs[0]), box(f, value), box(f, from), box(f, bound),
+             inclusive);
+        char *fell_back = tmp(f);
+        emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
+        cond_br(f, fell_back, slow, done);
+        label_line(f, slow);
+        char *exit = label(f, "forexit");
+        emit_for_body(g, f, st, sym, exit);
+        label_line(f, exit);
+        br(f, done);
+        label_line(f, done);
+        f->nheaders = headers_before;
+        f->nwholes = wholes_before;
+        f->nunchecked = unchecked_before;
+        return true;
+    }
+
+    // The loop's stores go straight into the payload, so each buffer has to
+    // be told what they are before the loop starts: every one of them a
+    // string, or not. A body of more than one push reserves every receiver,
+    // and the fast arm stores into all of them with no capacity test.
+    declare(g, "tandem_array_note_loop_strings", "void (i64, i32)");
+    for (int i = 0; i < npush; i++)
+        emit(f, "call void @tandem_array_note_loop_strings(i64 %s, i32 %d)",
+             box(f, arrs[i]), is_string_expr(args[i]) ? 1 : 0);
+    declare(g, "tandem_array_reserve_loop", "i32 (i64, i64, i64, i32)");
+    char *all_ok = NULL;
+    for (int i = 0; i < npush; i++) {
+        char *res = tmp(f);
+        emit(f,
+             "%s = call i32 @tandem_array_reserve_loop(i64 %s, i64 %s, i64 %s, "
+             "i32 %d)",
+             res, box(f, arrs[i]), box(f, from), box(f, bound), inclusive);
+        char *ok = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", ok, res);
+        if (!all_ok) {
+            all_ok = ok;
+        } else {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, all_ok, ok);
+            all_ok = both;
+        }
+    }
+    char *slow = label(f, "resslow");
+    char *fast = label(f, "resfast");
+    char *done = label(f, "resdone");
+    cond_br(f, all_ok, fast, slow);
+
+    label_line(f, fast);
+    for (int i = 0; i < npush; i++)
+        f->reserved_syms[f->nreserved++] = recvs[i];
+    // A pushed literal or a name already holds its value: nothing in this
+    // loop can call, so nothing can raise the exception flag or read the
+    // span. The store and the test are dropped on the fast arm only.
+    bool quiet_before = f->quiet_body;
+    bool quiet_args = true;
+    for (int i = 0; i < npush; i++)
+        if (!(args[i]->kind == N_STR || args[i]->kind == N_NUM ||
+              args[i]->kind == N_NAME))
+            quiet_args = false;
+    f->quiet_body = quiet_before || quiet_args;
+    char *exit_fast = label(f, "forexit");
+    emit_for_body(g, f, st, sym, exit_fast);
+    label_line(f, exit_fast);
+    f->quiet_body = quiet_before;
+    f->nreserved = nres_before;
+    for (int i = 0; i < nres_before; i++) f->reserved_syms[i] = res_before[i];
+    br(f, done);
+
+    label_line(f, slow);
+    char *exit_slow = label(f, "forexit");
+    emit_for_body(g, f, st, sym, exit_slow);
+    label_line(f, exit_slow);
+    br(f, done);
+
+    label_line(f, done);
+    f->nheaders = headers_before;
+    f->nwholes = wholes_before;
+    f->nunchecked = unchecked_before;
+    return true;
+}
+
+static bool const_int_value(Node *n, long long *out) {
+    if (!n) return false;
+    if (n->kind == N_NUM) {
+        double d = n->as.num.value;
+        bool negzero = (d == 0.0 && (1.0 / d) < 0.0);
+        if (d == floor(d) && !negzero && d >= (double)INT_PAYLOAD_MIN &&
+            d <= (double)INT_PAYLOAD_MAX) {
+            *out = (long long)d;
+            return true;
+        }
+    }
+    if (n->kind == N_UNARY && n->as.unary.op == OP_NEG) {
+        long long v;
+        if (const_int_value(n->as.unary.arg, &v) &&
+            v != (long long)INT_PAYLOAD_MIN) {
+            *out = -v;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool expr_int_range(Node *n, long long *lo, long long *hi) {
+    if (!n) return false;
+    long long v;
+    if (const_int_value(n, &v)) {
+        *lo = *hi = v;
+        return true;
+    }
+    if (n->kind == N_NAME && n->as.name.sym && n->as.name.sym->knownInt) {
+        *lo = n->as.name.sym->intLo;
+        *hi = n->as.name.sym->intHi;
+        return true;
+    }
+    if (n->kind == N_MEMBER && n->as.member.memberKind == MK_LENGTH &&
+        (n->as.member.lengthOf == 1 || n->as.member.lengthOf == 2)) {
+        *lo = 0;
+        *hi = 4294967295LL;
+        return true;
+    }
+    if (n->kind == N_BINARY) {
+        long long alo, ahi, blo, bhi;
+        if (!expr_int_range(n->as.binary.left, &alo, &ahi) ||
+            !expr_int_range(n->as.binary.right, &blo, &bhi))
+            return false;
+        BinOp op = n->as.binary.op;
+        __int128 l, h;
+        if (op == OP_ADD) {
+            l = (__int128)alo + blo;
+            h = (__int128)ahi + bhi;
+        } else if (op == OP_SUB) {
+            l = (__int128)alo - bhi;
+            h = (__int128)ahi - blo;
+        } else if (op == OP_MUL) {
+            __int128 p[4] = {(__int128)alo * blo, (__int128)alo * bhi,
+                             (__int128)ahi * blo, (__int128)ahi * bhi};
+            l = h = p[0];
+            for (int i = 1; i < 4; i++) {
+                if (p[i] < l) l = p[i];
+                if (p[i] > h) h = p[i];
+            }
+        } else {
+            return false;
+        }
+        if (l < (__int128)INT_PAYLOAD_MIN || h > (__int128)INT_PAYLOAD_MAX)
+            return false;
+        *lo = (long long)l;
+        *hi = (long long)h;
+        return true;
+    }
+    return false;
+}
+
+// A counted loop whose counter starts at an integer literal in the payload and
+// is only stepped upward has a proved integer range: its slot can hold the
+// untagged i64, and the condition, step and subscripts need no conversion or
+// tag test. Anything the proof cannot see keeps the generic double path.
+static void mark_int_loop(Node *loop) {
+    if (!loop || loop->kind != N_FOR) return;
+    Node *init = loop->as.forLoop.init;
+    Node *cond = loop->as.forLoop.cond;
+    Node *update = loop->as.forLoop.update;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
+    Sym *sym = init->as.decl.sym;
+    if (sym->captured || sym->needsGlobal) return;
+    if (!sym->ty || sym->ty->k != TY_NUMBER) return;
+    long long start;
+    if (!const_int_value(init->as.decl.init, &start)) return;
+    if (!cond || cond->kind != N_BINARY) return;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LT && op != OP_LE) return;
+    Node *left = cond->as.binary.left;
+    Node *right = cond->as.binary.right;
+    if (!left || left->kind != N_NAME || left->as.name.sym != sym) return;
+    long long blo, bhi;
+    if (!expr_int_range(right, &blo, &bhi)) return;
+    if (!update) return;
+    bool inc = false;
+    if (update->kind == N_POSTFIX) {
+        Node *arg = update->as.postfix.arg;
+        if (arg && arg->kind == N_NAME && arg->as.name.sym == sym &&
+            update->as.postfix.op == OP_INC)
+            inc = true;
+    }
+    if (!inc) return;
+    unsigned flags = 0;
+    scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
+    if (flags & FACT_BAD_VAR) return;
+    long long hi = bhi + (op == OP_LE ? 1 : 0);
+    if (hi < start) hi = start;
+    if (start < (long long)INT_PAYLOAD_MIN || hi > (long long)INT_PAYLOAD_MAX)
+        return;
+    sym->knownInt = true;
+    sym->intLo = start;
+    sym->intHi = hi;
+}
+
+
+// A counted loop whose body is one `b.append("literal")` on a Builder: the
+// room for every iteration is reserved before the loop (tandem_builder_lit_begin),
+// and each iteration stores the literal's bytes at the cursor and advances it.
+// The body cannot call or panic, so its span store and exception test are
+// dropped like the reserved push loop's. Anything else -- a non-literal
+// argument, a literal wider than a machine word, a non-ASCII literal, a
+// receiver that is not a plain name -- takes the ordinary call.
+static bool try_builder_loop(IRGen *g, FnEmitter *f, Node *st) {
     Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
     Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;
     if (!init || !cond || !upd || !body) return false;
@@ -2239,79 +2911,78 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     }
     if (only->kind != N_EXPR_STMT) return false;
     Node *call = only->as.exprStmt.expr;
-    if (!call || call->kind != N_CALL) return false;
-    if (call->as.call.methodId != CG_M_ARR_PUSH ||
-        call->as.call.args.len != 1)
-        return false;
-    Node *arg = call->as.call.args.data[0];
-    bool constant = arg->kind == N_NUM;
-    if (!constant && !append_value_ok(arg)) return false;
+    if (!call || call->kind != N_CALL || call->as.call.optional) return false;
+    if (call->as.call.methodId != 0) return false;
     Node *callee = call->as.call.callee;
-    if (!callee || callee->kind != N_MEMBER) return false;
+    if (!callee || callee->kind != N_MEMBER || !callee->as.member.prop) return false;
+    if (strcmp(callee->as.member.prop, "append") != 0) return false;
+    if (call->as.call.args.len != 1) return false;
     Node *recv = callee->as.member.object;
     if (!recv || recv->kind != N_NAME || !recv->as.name.sym) return false;
+    if (!recv->t || recv->t->k != TY_CLASS || !recv->t->cls ||
+        !recv->t->cls->isNative || strcmp(recv->t->cls->name, "Builder") != 0)
+        return false;
+    Node *arg = call->as.call.args.data[0];
+    if (!arg || arg->kind != N_STR || !arg->as.str.value) return false;
+    size_t k = arg->as.str.len;
+    if (k != 1 && k != 2 && k != 4 && k != 8) return false;
+    int ascii = 1;
+    uint64_t bits = 0;
+    for (size_t j = 0; j < k; j++) {
+        unsigned char ch = (unsigned char)arg->as.str.value[j];
+        if (ch >= 0x80) ascii = 0;
+        bits |= (uint64_t)ch << (8 * j);
+    }
 
     declare_storage(g, f, sym);
     Val from = emit_expr(g, f, init->as.decl.init);
     emit_stmt(g, f, init);
-    Val arr = emit_expr(g, f, recv);
+    Val bval = emit_expr(g, f, recv);
     Val bound = emit_expr(g, f, cond->as.binary.right);
-    int headers_before = f->nheaders, wholes_before = f->nwholes;
-    int unchecked_before = f->nunchecked;
-    Sym *reserved_before = f->reserved_sym;
     int inclusive = op == OP_LE ? 1 : 0;
-
-    if (constant) {
-        Val value = emit_expr(g, f, arg);
-        declare(g, "tandem_array_fill_loop",
-                "i32 (i64, i64, i64, i64, i32)");
-        char *res = tmp(f);
-        char *slow = label(f, "fillslow");
-        char *done = label(f, "filldone");
-        emit(f,
-             "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
-             "i64 %s, i32 %d)",
-             res, box(f, arr), box(f, value), box(f, from), box(f, bound),
-             inclusive);
-        char *fell_back = tmp(f);
-        emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
-        cond_br(f, fell_back, slow, done);
-        label_line(f, slow);
-        char *exit = label(f, "forexit");
-        emit_for_body(g, f, st, sym, exit);
-        label_line(f, exit);
-        br(f, done);
-        label_line(f, done);
-        f->nheaders = headers_before;
-        f->nwholes = wholes_before;
-        f->nunchecked = unchecked_before;
-        return true;
-    }
-
-    // The loop's stores go straight into the payload, so the buffer has to be
-    // told what they are before it starts: every one of them a string, or not.
-    declare(g, "tandem_array_note_loop_strings", "void (i64, i32)");
-    emit(f, "call void @tandem_array_note_loop_strings(i64 %s, i32 %d)",
-         box(f, arr), is_string_expr(arg) ? 1 : 0);
-    declare(g, "tandem_array_reserve_loop", "i32 (i64, i64, i64, i32)");
+    declare(g, "tandem_builder_lit_begin",
+            "i64 (i64, i64, i64, i32, i32, i32)");
     char *res = tmp(f);
-    char *slow = label(f, "resslow");
-    char *fast = label(f, "resfast");
-    char *done = label(f, "resdone");
     emit(f,
-         "%s = call i32 @tandem_array_reserve_loop(i64 %s, i64 %s, i64 %s, "
-         "i32 %d)",
-         res, box(f, arr), box(f, from), box(f, bound), inclusive);
-    char *fell_back = tmp(f);
-    emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
-    cond_br(f, fell_back, slow, fast);
+         "%s = call i64 @tandem_builder_lit_begin(i64 %s, i64 %s, i64 %s, "
+         "i32 %d, i32 %d, i32 %d)",
+         res, box(f, bval), box(f, from), box(f, bound), inclusive, (int)k,
+         ascii);
+    char *fell = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, 0", fell, res);
+    char *slow = label(f, "bbldslow");
+    char *fast = label(f, "bbldfast");
+    char *done = label(f, "bblddone");
+    cond_br(f, fell, slow, fast);
 
     label_line(f, fast);
-    f->reserved_sym = recv->as.name.sym;
+    declare(g, "tandem_builder_lit_cursor", "i64 (i64)");
+    char *cur = tmp(f);
+    emit(f, "%s = call i64 @tandem_builder_lit_cursor(i64 %s)", cur,
+         box(f, bval));
+    char *slot = alloca_(f, "i64", str_fmt("bldcur%d", f->scratchCount++));
+    emit(f, "store i64 %s, ptr %s, align 8", cur, slot);
+    Sym *bsym_before = f->builder_sym;
+    char *slot_before = f->builder_slot;
+    int blen_before = f->builder_lit_len;
+    uint64_t bbits_before = f->builder_lit_bits;
+    bool quiet_before = f->quiet_body;
+    f->builder_sym = recv->as.name.sym;
+    f->builder_slot = slot;
+    f->builder_lit_len = (int)k;
+    f->builder_lit_bits = bits;
+    f->quiet_body = true;
     char *exit_fast = label(f, "forexit");
     emit_for_body(g, f, st, sym, exit_fast);
     label_line(f, exit_fast);
-    f->reserved_sym = reserved_before;
+    f->builder_sym = bsym_before;
+    f->builder_slot = slot_before;
+    f->builder_lit_len = blen_before;
+    f->builder_lit_bits = bbits_before;
+    f->quiet_body = quiet_before;
+    declare(g, "tandem_builder_lit_end", "void (i64, i64, i32)");
+    emit(f, "call void @tandem_builder_lit_end(i64 %s, i64 %s, i32 %d)",
+         box(f, bval), res, ascii);
     br(f, done);
 
     label_line(f, slow);
@@ -2319,11 +2990,7 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     emit_for_body(g, f, st, sym, exit_slow);
     label_line(f, exit_slow);
     br(f, done);
-
     label_line(f, done);
-    f->nheaders = headers_before;
-    f->nwholes = wholes_before;
-    f->nunchecked = unchecked_before;
     return true;
 }
 
@@ -2337,6 +3004,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             return;
         case N_DECL: {
             Sym *sym = st->as.decl.sym;
+            mark_int_decl(st);
             declare_storage(g, f, sym);
             if (st->as.decl.init) {
                 Ty *hintBefore = f->arrayHint;
@@ -2423,12 +3091,14 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
         }
         case N_FOR: {
             if (try_push_loop(g, f, st)) return;
+            if (try_builder_loop(g, f, st)) return;
             char *exit = label(f, "forexit");
             Sym *loop_sym = NULL;
             if (st->as.forLoop.init) {
                 Node *init = st->as.forLoop.init;
                 if (init->kind == N_DECL && init->as.decl.sym) {
                     loop_sym = init->as.decl.sym;
+                    mark_int_loop(st);
                     declare_storage(g, f, loop_sym);
                 }
                 emit_stmt(g, f, init);
@@ -2447,22 +3117,48 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             int strsubs_before = f->nstrsubs;
             int strlits_before = f->nstrlits;
             int strunchecked_before = f->nstrunchecked;
+            int strascii_before = f->nstrascii;
+            int strbytes_before = f->nstrbytes;
+            int pendbytes_before = f->npendbytes;
+            int shadows_before = f->nshadows;
             hoist_string_headers(g, f, st);
             whole_var_push(f, st);
+            shadow_var_push(g, f, st);
             // One test of the whole loop's range in place of one per element,
             // with the untested body behind it and the original body on the
             // other branch. See loop_guard.
-            char *guard = f->versionDepth ? NULL : loop_guard(g, f, st, headers_before);
+            char *guard = f->versionDepth ? NULL
+                                      : loop_guard(g, f, st, headers_before,
+                                                    strsubs_before);
             char *fast = guard ? label(f, "forfast") : NULL;
             char *slow = guard ? label(f, "forslow") : NULL;
             if (guard) cond_br(f, guard, fast, slow);
             if (guard) {
                 label_line(f, fast);
                 f->versionDepth++;
+                for (int i = pendbytes_before; i < f->npendbytes; i++) {
+                    char *ii = tmp(f);
+                    emit(f, "%s = fptosi double %s to i64", ii,
+                         f->pendbytes[i].idx_double);
+                    char *pa = tmp(f);
+                    emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa,
+                         f->pendbytes[i].data, ii);
+                    char *b = tmp(f);
+                    emit(f, "%s = load i8, ptr %s, align 1", b, pa);
+                    if (f->nstrbytes <
+                        (int)(sizeof f->strbytes / sizeof f->strbytes[0])) {
+                        f->strbytes[f->nstrbytes].index = f->pendbytes[i].index;
+                        f->strbytes[f->nstrbytes].byte = b;
+                        f->nstrbytes++;
+                    }
+                }
             }
+            f->npendbytes = pendbytes_before;
             emit_for_body(g, f, st, loop_sym, exit);
             f->nunchecked = unchecked_before;
             f->nstrunchecked = strunchecked_before;
+            f->nstrascii = strascii_before;
+            f->nstrbytes = strbytes_before;
             if (guard) {
                 f->versionDepth--;
                 label_line(f, slow);
@@ -2474,6 +3170,8 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             f->nstrheads = strheads_before;
             f->nstrsubs = strsubs_before;
             f->nstrlits = strlits_before;
+            f->nshadows = shadows_before;
+            f->npendbytes = pendbytes_before;
             return;
         }
         case N_FOR_OF:
@@ -2984,6 +3682,7 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
         new_cell(g, f, loop_sym, current);
     }
     if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
+    if (loop_sym) shadow_step(g, f, loop_sym);
     f->nstrlens = strlens_before;
     br(f, cond);
 }
@@ -3004,7 +3703,8 @@ static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
     // it. So: anything that starts panicking *without* a call and without an
     // explicit span has to widen `expr_cannot_panic` back, or it will report
     // the previous statement's line.
-    if (!f->terminated && !stmt_cannot_panic(st)) emit_here(f, st->line, st->col);
+    if (!f->terminated && !f->quiet_body && !stmt_cannot_panic(st))
+        emit_here(f, st->line, st->col);
     emit_stmt_inner(g, f, st);
     DEPTH_LEAVE();
 }
@@ -3290,6 +3990,542 @@ static char *emit_call_values(IRGen *g, FnEmitter *f, FnNode *fn, const char *se
     return v;
 }
 
+// The truthiness test a filter's arrow result is judged by, emitted inline so
+// a loop over a million elements does not call into the runtime per element.
+// The rules are the runtime's: a number is true when non-zero and not NaN, an
+// immediate when it is true or a host tag, a string when non-empty, and any
+// other object is true.
+static char *emit_truthy_value(IRGen *g, FnEmitter *f, char *v) {
+    char *num = label(f, "trnum");
+    char *imm = label(f, "trimm");
+    char *ptr = label(f, "trptr");
+    char *str = label(f, "trstr");
+    char *ptrtrue = label(f, "trptrtrue");
+    char *done = label(f, "trdone");
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, v);
+    char *isimm = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isimm, hi, u64s(0x7FF9ULL));
+    char *checkptr = label(f, "trcheckptr");
+    cond_br(f, isimm, imm, checkptr);
+
+    label_line(f, checkptr);
+    char *isptr = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isptr, hi, u64s(0x7FFAULL));
+    cond_br(f, isptr, ptr, num);
+
+    label_line(f, num);
+    char *d = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", d, v);
+    char *nz = tmp(f);
+    emit(f, "%s = fcmp une double %s, %s", nz, d, double_lit(0.0));
+    char *ord = tmp(f);
+    emit(f, "%s = fcmp ord double %s, %s", ord, d, d);
+    char *tn = tmp(f);
+    emit(f, "%s = and i1 %s, %s", tn, nz, ord);
+    char *num_block = f->current;
+    br(f, done);
+
+    label_line(f, imm);
+    char *code = tmp(f);
+    emit(f, "%s = and i64 %s, %s", code, v, u64s(MASK48));
+    char *c1 = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, 1", c1, code);
+    char *c16 = tmp(f);
+    emit(f, "%s = icmp uge i64 %s, 16", c16, code);
+    char *ti = tmp(f);
+    emit(f, "%s = or i1 %s, %s", ti, c1, c16);
+    char *imm_block = f->current;
+    br(f, done);
+
+    label_line(f, ptr);
+    char *pp = tmp(f);
+    emit(f, "%s = and i64 %s, %s", pp, v, u64s(MASK48));
+    char *objp = tmp(f);
+    emit(f, "%s = inttoptr i64 %s to ptr", objp, pp);
+    char *tag = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", tag, objp);
+    char *isstr = tmp(f);
+    emit(f, "%s = icmp eq i32 %s, 1", isstr, tag);
+    char *strlabel = str;
+    cond_br(f, isstr, strlabel, ptrtrue);
+
+    label_line(f, ptrtrue);
+    char *pb = f->current;
+    br(f, done);
+
+    label_line(f, str);
+    char *lenslot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", lenslot, objp, OFF_STR_LEN);
+    char *slen = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", slen, lenslot);
+    char *ts = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", ts, slen);
+    char *str_block = f->current;
+    br(f, done);
+
+    label_line(f, done);
+    char *phi = tmp(f);
+    emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ], [ true, %%%s ], [ %s, %%%s ]",
+         phi, tn, num_block, ti, imm_block, pb, ts, str_block);
+    return phi;
+}
+
+// `xs.map(x => ...)`: the arrow is written at the call site, captures nothing
+// and takes the element alone, so the loop `M_ARR_MAP` runs in the runtime is
+// emitted here and each element goes straight into the function the arrow
+// compiles to, instead of through a closure value and the method switch on
+// every element. Everything else -- a callback held in a variable, a closure
+// that captures, a non-function, a callback that reads the index -- keeps the
+// arm below, because `call3` is what carries a captured environment and what
+// raises the type error for a value that cannot be called.
+//
+// The all-strings flag the join reads is maintained the way `M_ARR_MAP`
+// maintains it: the result says every element is a string only when the
+// receiver did and every element produced one.
+static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
+                                FnNode *cb) {
+    // The arrow is called by name here and no closure value is built for it,
+    // so the body is queued for emission the way make_closure queues it.
+    if (!cb->info->emitted) {
+        cb->info->emitted = true;
+        emit_function(g, cb, str_fmt("t_fn_%d", cb->info->id));
+    }
+    cb->info->alwaysInline = true;
+    char *arr = as_ptr(f, recv);
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+    char *data_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+
+    declare(g, "tandem_array_new", "i64 (i64)");
+    declare(g, "tandem_array_all_strings", "i1 (i64)");
+    declare(g, "tandem_array_set_all_strings", "void (i64, i1)");
+    char *len64 = tmp(f);
+    emit(f, "%s = zext i32 %s to i64", len64, len);
+    char *out = tmp(f);
+    emit(f, "%s = call i64 @tandem_array_new(i64 %s)", out, len64);
+    char *o = as_ptr(f, out);
+    char *odata_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", odata_slot, o, OFF_ARR_DATA);
+    char *odata = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", odata, odata_slot);
+
+    char *src_all = tmp(f);
+    emit(f, "%s = call i1 @tandem_array_all_strings(i64 %s)", src_all, recv);
+    char *nonempty = tmp(f);
+    emit(f, "%s = icmp sgt i32 %s, 0", nonempty, len);
+    char *strings0 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", strings0, src_all, nonempty);
+
+    // The counter and the flag live in the frame: a loop with a phi for each
+    // would need both incoming labels named, and neither is known here.
+    char *slots = scratch(f, 2);
+    char *islot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 0", islot, slots);
+    emit(f, "store i64 0, ptr %s, align 8", islot);
+    char *fslot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 1", fslot, slots);
+    char *f0 = tmp(f);
+    emit(f, "%s = zext i1 %s to i64", f0, strings0);
+    emit(f, "store i64 %s, ptr %s, align 8", f0, fslot);
+
+    char *pre = label(f, "maparrow");
+    char *body = label(f, "maparrowbody");
+    char *done = label(f, "maparrowdone");
+    emit_call_here(f, e->line, e->col);
+    br(f, pre);
+
+    label_line(f, pre);
+    char *i = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", i, islot);
+    char *more = tmp(f);
+    emit(f, "%s = icmp slt i64 %s, %s", more, i, len64);
+    cond_br(f, more, body, done);
+
+    label_line(f, body);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+    char *item = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+    char *argvals[1] = {item};
+    char *v = emit_call_values(g, f, cb, u64s(V_UNDEF), argvals, 1, false);
+    emit_exception_check(g, f);
+    char *oslot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", oslot, odata, i);
+    emit(f, "store i64 %s, ptr %s, align 8", v, oslot);
+    char *flaglbl = label(f, "maparrowflag");
+    char *skipflag = label(f, "maparrowskip");
+    cond_br(f, strings0, flaglbl, skipflag);
+
+    label_line(f, flaglbl);
+    char *shift = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", shift, v);
+    char *isstr = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isstr, shift, u64s(0x7FFAULL));
+    char *fold = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", fold, fslot);
+    char *fare = tmp(f);
+    emit(f, "%s = and i64 %s, 1", fare, fold);
+    char *fok = tmp(f);
+    emit(f, "%s = icmp ne i64 %s, 0", fok, fare);
+    char *fnew = tmp(f);
+    emit(f, "%s = and i1 %s, %s", fnew, fok, isstr);
+    char *fnew64 = tmp(f);
+    emit(f, "%s = zext i1 %s to i64", fnew64, fnew);
+    emit(f, "store i64 %s, ptr %s, align 8", fnew64, fslot);
+    br(f, skipflag);
+
+    label_line(f, skipflag);
+    char *inext = tmp(f);
+    emit(f, "%s = add i64 %s, 1", inext, i);
+    emit(f, "store i64 %s, ptr %s, align 8", inext, islot);
+    br(f, pre);
+
+    label_line(f, done);
+    char *olen_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", olen_slot, o, OFF_ARR_LEN);
+    emit(f, "store i32 %s, ptr %s, align 4", len, olen_slot);
+    char *ffin = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", ffin, fslot);
+    char *ffinb = tmp(f);
+    emit(f, "%s = icmp ne i64 %s, 0", ffinb, ffin);
+    emit_call_here(f, e->line, e->col);
+    emit(f, "call void @tandem_array_set_all_strings(i64 %s, i1 %s)", out, ffinb);
+    Val result = {out, REP_I64};
+    return result;
+}
+
+// `xs.filter(x => ...)`: the same call-site arrow arm as map, emitted so the
+// element goes straight into the function the arrow compiles to instead of
+// through a closure value and the method switch on every element. A filter
+// moves the receiver's elements rather than producing new ones, so the result
+// is all strings exactly when the receiver was and at least one element was
+// kept -- the rule `M_ARR_FILTER` states.
+static Val emit_array_filter_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
+                                   FnNode *cb) {
+    if (!cb->info->emitted) {
+        cb->info->emitted = true;
+        emit_function(g, cb, str_fmt("t_fn_%d", cb->info->id));
+    }
+    cb->info->alwaysInline = true;
+    char *arr = as_ptr(f, recv);
+    char *len_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
+    char *len = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+    char *data_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, arr, OFF_ARR_DATA);
+    char *data = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+
+    declare(g, "tandem_array_new", "i64 (i64)");
+    char *len64 = tmp(f);
+    emit(f, "%s = zext i32 %s to i64", len64, len);
+    char *out = tmp(f);
+    emit(f, "%s = call i64 @tandem_array_new(i64 %s)", out, len64);
+    char *o = as_ptr(f, out);
+    char *odata_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", odata_slot, o, OFF_ARR_DATA);
+    char *odata = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", odata, odata_slot);
+    declare(g, "tandem_array_all_strings", "i1 (i64)");
+    char *src_all = tmp(f);
+    emit(f, "%s = call i1 @tandem_array_all_strings(i64 %s)", src_all, recv);
+    char *nonempty = tmp(f);
+    emit(f, "%s = icmp sgt i32 %s, 0", nonempty, len);
+    char *strings0 = tmp(f);
+    emit(f, "%s = and i1 %s, %s", strings0, src_all, nonempty);
+
+    char *slots = scratch(f, 2);
+    char *islot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 0", islot, slots);
+    emit(f, "store i64 0, ptr %s, align 8", islot);
+    char *kslot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 1", kslot, slots);
+    emit(f, "store i64 0, ptr %s, align 8", kslot);
+
+    char *pre = label(f, "filtarrow");
+    char *body = label(f, "filtarrowbody");
+    char *keep = label(f, "filtarrowkeep");
+    char *next = label(f, "filtarrownext");
+    char *done = label(f, "filtarrowdone");
+    emit_call_here(f, e->line, e->col);
+    br(f, pre);
+
+    label_line(f, pre);
+    char *i = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", i, islot);
+    char *more = tmp(f);
+    emit(f, "%s = icmp slt i64 %s, %s", more, i, len64);
+    cond_br(f, more, body, done);
+
+    label_line(f, body);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
+    char *item = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", item, slot);
+    char *argvals[1] = {item};
+    char *v = emit_call_values(g, f, cb, u64s(V_UNDEF), argvals, 1, false);
+    emit_exception_check(g, f);
+    char *tr = emit_truthy_value(g, f, v);
+    cond_br(f, tr, keep, next);
+
+    label_line(f, keep);
+    char *k = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", k, kslot);
+    char *oslot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", oslot, odata, k);
+    emit(f, "store i64 %s, ptr %s, align 8", item, oslot);
+    char *knext = tmp(f);
+    emit(f, "%s = add i64 %s, 1", knext, k);
+    emit(f, "store i64 %s, ptr %s, align 8", knext, kslot);
+    br(f, next);
+
+    label_line(f, next);
+    char *inext = tmp(f);
+    emit(f, "%s = add i64 %s, 1", inext, i);
+    emit(f, "store i64 %s, ptr %s, align 8", inext, islot);
+    br(f, pre);
+
+    label_line(f, done);
+    char *kfin = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", kfin, kslot);
+    char *kfin32 = tmp(f);
+    emit(f, "%s = trunc i64 %s to i32", kfin32, kfin);
+    char *olen_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", olen_slot, o, OFF_ARR_LEN);
+    emit(f, "store i32 %s, ptr %s, align 4", kfin32, olen_slot);
+    char *kept = tmp(f);
+    emit(f, "%s = icmp sgt i64 %s, 0", kept, kfin);
+    char *ffin = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ffin, strings0, kept);
+    declare(g, "tandem_array_set_all_strings", "void (i64, i1)");
+    emit_call_here(f, e->line, e->col);
+    emit(f, "call void @tandem_array_set_all_strings(i64 %s, i1 %s)", out, ffin);
+    Val result = {out, REP_I64};
+    return result;
+}
+// ---- the extern surface --------------------------------------------------
+//
+// A call into C is emitted as a real C ABI call: the arguments are converted
+// from Tandem values into the machine types the declaration names, and the
+// result is converted back. Nothing here is boxed on the C side, so a call in
+// a loop costs its conversions and the call itself, nothing else.
+
+static const char *ffi_llvm_type(CTypeKind k) {
+    switch (k) {
+        case CT_VOID: return "void";
+        case CT_BOOL:
+        case CT_I8:
+        case CT_U8: return "i8";
+        case CT_I16:
+        case CT_U16: return "i16";
+        case CT_I32:
+        case CT_U32: return "i32";
+        case CT_I64:
+        case CT_U64: return "i64";
+        case CT_F32: return "float";
+        case CT_F64: return "double";
+        case CT_CSTRING:
+        case CT_PTR: return "ptr";
+    }
+    return "void";
+}
+
+static bool ffi_is_signed_int(CTypeKind k) {
+    return k == CT_I8 || k == CT_I16 || k == CT_I32 || k == CT_I64;
+}
+
+// One argument, converted to the machine value its parameter type names, as
+// the "<type> <reg>" text a call instruction takes.
+static char *ffi_arg(IRGen *g, FnEmitter *f, Node *arg, CType *ct) {
+    Val v = emit_expr(g, f, arg);
+    switch (ct->k) {
+        case CT_BOOL: {
+            char *c = to_cond(g, f, arg, v);
+            char *r = tmp(f);
+            emit(f, "%s = zext i1 %s to i8", r, c);
+            return str_fmt("i8 %s", r);
+        }
+        case CT_CSTRING: {
+            declare(g, "tandem_ffi_cstring_ptr", "ptr (i64)");
+            char *r = tmp(f);
+            emit(f, "%s = call ptr @tandem_ffi_cstring_ptr(i64 %s)", r, box(f, v));
+            return str_fmt("ptr %s", r);
+        }
+        case CT_PTR: {
+            declare(g, "tandem_ffi_ptr_value", "ptr (i64)");
+            char *r = tmp(f);
+            emit(f, "%s = call ptr @tandem_ffi_ptr_value(i64 %s)", r, box(f, v));
+            return str_fmt("ptr %s", r);
+        }
+        case CT_F64: {
+            char *d = unbox(g, f, v, T_f64, arg->line, arg->col);
+            return str_fmt("double %s", d);
+        }
+        case CT_F32: {
+            char *d = unbox(g, f, v, T_f64, arg->line, arg->col);
+            char *r = tmp(f);
+            emit(f, "%s = fptrunc double %s to float", r, d);
+            return str_fmt("float %s", r);
+        }
+        case CT_VOID:
+            break;
+        default: {
+            // A Tandem number is a double, and a C integer of a narrower width
+            // is where that shows: the conversion is one instruction, and it
+            // saturates, so a value the type cannot hold clamps instead of
+            // being undefined behaviour at the boundary.
+            char *d = unbox(g, f, v, T_f64, arg->line, arg->col);
+            const char *ty = ffi_llvm_type(ct->k);
+            char *r = tmp(f);
+            char *name = str_fmt("llvm.%s.sat.%s.f64",
+                                 ffi_is_signed_int(ct->k) ? "fptosi" : "fptoui", ty);
+            declare(g, name, str_fmt("%s (double)", ty));
+            emit(f, "%s = call %s @%s(double %s)", r, ty, name, d);
+            return str_fmt("%s %s", ty, r);
+        }
+    }
+    return arena_strdup("i8 0");
+}
+
+// The machine result converted back into a Tandem value.
+static Val ffi_result(IRGen *g, FnEmitter *f, CType *ct, const char *reg) {
+    Val out;
+    switch (ct->k) {
+        case CT_VOID:
+            out.reg = u64s(V_UNDEF);
+            out.rep = REP_I64;
+            return out;
+        case CT_BOOL: {
+            char *b = tmp(f);
+            emit(f, "%s = icmp ne i8 %s, 0", b, reg);
+            char *sel = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 %s", sel, b, u64s(V_TRUE),
+                 u64s(V_FALSE));
+            out.reg = sel;
+            out.rep = REP_I64;
+            return out;
+        }
+        case CT_CSTRING: {
+            declare(g, "tandem_ffi_cstring_view", "i64 (ptr)");
+            char *r = tmp(f);
+            emit(f, "%s = call i64 @tandem_ffi_cstring_view(ptr %s)", r, reg);
+            out.reg = r;
+            out.rep = REP_I64;
+            return out;
+        }
+        case CT_PTR: {
+            declare(g, "tandem_ffi_ptr_view", "i64 (ptr)");
+            char *r = tmp(f);
+            emit(f, "%s = call i64 @tandem_ffi_ptr_view(ptr %s)", r, reg);
+            out.reg = r;
+            out.rep = REP_I64;
+            return out;
+        }
+        case CT_F64:
+            out.reg = (char *)reg;
+            out.rep = REP_DOUBLE;
+            return out;
+        case CT_F32: {
+            char *r = tmp(f);
+            emit(f, "%s = fpext float %s to double", r, reg);
+            out.reg = r;
+            out.rep = REP_DOUBLE;
+            return out;
+        }
+        default: {
+            char *r = tmp(f);
+            emit(f, "%s = %s %s %s to double", r,
+                 ffi_is_signed_int(ct->k) ? "sitofp" : "uitofp", ffi_llvm_type(ct->k),
+                 reg);
+            out.reg = r;
+            out.rep = REP_DOUBLE;
+            return out;
+        }
+    }
+}
+
+// Defines a module-level global once, however many call sites need it.
+static void add_global_once(IRGen *g, const char *name, const char *type,
+                            const char *linkage, const char *body) {
+    for (int i = 0; i < g->ngdefs; i++)
+        if (strcmp(g->gdefs[i].name, name) == 0) return;
+    add_global(g, name, type, linkage, body);
+}
+
+static Val emit_ffi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args,
+                         int line, int col) {
+    Buf sig;
+    buf_init(&sig);
+    buf_str(&sig, ffi_llvm_type(fn->cRet->k));
+    buf_str(&sig, " (");
+    for (int i = 0; i < fn->cParams.len; i++) {
+        if (i) buf_str(&sig, ", ");
+        buf_str(&sig, ffi_llvm_type(fn->cParams.data[i]->k));
+    }
+    buf_char(&sig, ')');
+    declare(g, fn->name, sig.data);
+    free(sig.data);
+
+    Buf argv;
+    buf_init(&argv);
+    for (int i = 0; i < args->len; i++) {
+        if (i) buf_str(&argv, ", ");
+        buf_str(&argv, ffi_arg(g, f, args->data[i], fn->cParams.data[i]));
+    }
+    // A call with no arguments carries an empty list, not an unset buffer.
+    const char *argstr = argv.data ? argv.data : "";
+
+    char *reg = NULL;
+    if (fn->cRet->k == CT_VOID) {
+        emit_call_here(f, line, col);
+        emit(f, "call void @%s(%s)", fn->name, argstr);
+    } else {
+        // A lazily loaded symbol is read through a slot the first call fills:
+        // a program that never calls it never needs the library, and a missing
+        // one is named rather than an unresolved symbol at link time.
+        char *callee = str_fmt("@%s", fn->name);
+        if (fn->externLazy) {
+            char *slot = str_fmt("@ffi_fn_%s", fn->name);
+            add_global_once(g, slot, "ptr", "global", "null");
+            char *first = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", first, slot);
+            char *missing = tmp(f);
+            emit(f, "%s = icmp eq ptr %s, null", missing, first);
+            char *bindl = label(f, "ffibind");
+            char *calll = label(f, "fficall");
+            cond_br(f, missing, bindl, calll);
+            label_line(f, bindl);
+            declare(g, "tandem_ffi_bind", "void (ptr, ptr, ptr, i32, i32)");
+            emit_call_here(f, line, col);
+            emit(f, "call void @tandem_ffi_bind(ptr @%s, ptr @%s, ptr %s, i32 %d, i32 %d)",
+                 msg_const(g, fn->externLib), msg_const(g, fn->name), slot, line, col);
+            br(f, calll);
+            label_line(f, calll);
+            callee = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", callee, slot);
+            char *r = tmp(f);
+            emit_call_here(f, line, col);
+            emit(f, "%s = call %s %s(%s)", r, ffi_llvm_type(fn->cRet->k), callee,
+                 argstr);
+            reg = r;
+        } else {
+            reg = tmp(f);
+            emit_call_here(f, line, col);
+            emit(f, "%s = call %s @%s(%s)", reg, ffi_llvm_type(fn->cRet->k), fn->name,
+                 argstr);
+        }
+    }
+    free(argv.data);
+    return ffi_result(g, f, fn->cRet, reg);
+}
+
 static char *emit_direct_call(IRGen *g, FnEmitter *f, FnNode *fn, const char *self,
                               NodeVec *args, bool method_self) {
     if (fn->info->isMem) {
@@ -3333,43 +4569,62 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
     char *slow = label(f, "ccacall");
     char *done = label(f, "ccadone");
 
-    char *hi = tmp(f);
-    emit(f, "%s = lshr i64 %s, 48", hi, recv);
-    char *isptr = tmp(f);
-    emit(f, "%s = icmp eq i64 %s, %llu", isptr, hi, kPtrTag);
-    char *tagged = label(f, "ccatag");
-    cond_br(f, isptr, tagged, slow);
+    Node *recv_node = e->as.call.callee->kind == N_MEMBER
+                          ? e->as.call.callee->as.member.object
+                          : NULL;
+    Sym *recv_sym = recv_node && recv_node->kind == N_NAME
+                        ? recv_node->as.name.sym
+                        : NULL;
+    int hat = -1;
+    bool hoisted = recv_sym && recv_node->t && recv_node->t->k == TY_STRING &&
+                   str_head_lookup(f, recv_sym, &hat);
+    char *p, *isascii, *len_d;
+    if (hoisted) {
+        p = f->strheads[hat].ptr;
+        isascii = f->strheads[hat].ascii;
+        len_d = f->strheads[hat].len_d;
+    } else {
+        char *hi = tmp(f);
+        emit(f, "%s = lshr i64 %s, 48", hi, recv);
+        char *isptr = tmp(f);
+        emit(f, "%s = icmp eq i64 %s, %llu", isptr, hi, kPtrTag);
+        char *tagged = label(f, "ccatag");
+        cond_br(f, isptr, tagged, slow);
 
-    label_line(f, tagged);
-    char *p = as_ptr(f, recv);
-    char *tag = tmp(f);
-    emit(f, "%s = load i32, ptr %s, align 4", tag, p);
-    char *isstr = tmp(f);
-    emit(f, "%s = icmp eq i32 %s, %d", isstr, tag, kStrTag);
-    char *str = label(f, "ccastr");
-    cond_br(f, isstr, str, slow);
+        label_line(f, tagged);
+        p = as_ptr(f, recv);
+        char *tag = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", tag, p);
+        char *isstr = tmp(f);
+        emit(f, "%s = icmp eq i32 %s, %d", isstr, tag, kStrTag);
+        char *str = label(f, "ccastr");
+        cond_br(f, isstr, str, slow);
 
-    label_line(f, str);
-    char *cap_slot = tmp(f);
-    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, p, OFF_STR_CAP);
-    char *cap = tmp(f);
-    emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
-    char *ascii_bits = tmp(f);
-    emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
-    char *isascii = tmp(f);
-    emit(f, "%s = icmp ne i32 %s, 0", isascii, ascii_bits);
-    char *len_slot = tmp(f);
-    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, p, OFF_STR_LEN);
-    char *len = tmp(f);
-    emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-    char *len_d = tmp(f);
-    emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        label_line(f, str);
+        char *cap_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, p, OFF_STR_CAP);
+        char *cap = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
+        char *ascii_bits = tmp(f);
+        emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
+        isascii = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", isascii, ascii_bits);
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, p, OFF_STR_LEN);
+        char *len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+    }
 
     // The index doubles as the guard's subject, so a boxed one has to be proved
     // to be a number before it is read as one.
     char *idx = av.reg;
     char *numeric = NULL;
-    if (av.rep != REP_DOUBLE) {
+    if (av.rep == REP_INT) {
+        idx = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", idx, av.reg);
+    } else if (av.rep != REP_DOUBLE) {
         char *a_hi = tmp(f);
         emit(f, "%s = lshr i64 %s, 48", a_hi, argbox);
         char *biased = tmp(f);
@@ -3377,8 +4632,7 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
         char *isnum = tmp(f);
         emit(f, "%s = icmp ugt i64 %s, 1", isnum, biased);
         numeric = isnum;
-        idx = tmp(f);
-        emit(f, "%s = bitcast i64 %s to double", idx, argbox);
+        idx = word_to_double(f, argbox);
     }
     // ToIntegerOrInfinity truncates toward zero, so the whole domain this path
     // may take is `-1 < i < len`: below zero truncates out of range, at or above
@@ -3422,7 +4676,7 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
     // An index the emitter already holds as a double needs no number test: it
     // is a number by construction, so the same arm serves it with the range
     // tests alone.
-    bool idx_is_number = numeric != NULL || av.rep == REP_DOUBLE;
+    bool idx_is_number = numeric != NULL || av.rep == REP_DOUBLE || av.rep == REP_INT;
     char *widerecv = label(f, "ccawide");
     char *widedo = NULL;
     char *outwide = NULL;
@@ -3492,6 +4746,37 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
 
 static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     NodeVec *args = &e->as.call.args;
+    // The body of a reserved builder loop: the literal's bytes go straight at
+    // the cursor and the cursor advances. See try_builder_loop.
+    if (f->builder_slot && e->as.call.callee &&
+        e->as.call.callee->kind == N_MEMBER && e->as.call.callee->as.member.prop &&
+        strcmp(e->as.call.callee->as.member.prop, "append") == 0 &&
+        e->as.call.callee->as.member.object &&
+        e->as.call.callee->as.member.object->kind == N_NAME &&
+        e->as.call.callee->as.member.object->as.name.sym == f->builder_sym) {
+        char *cur = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", cur, f->builder_slot);
+        char *dst = tmp(f);
+        emit(f, "%s = inttoptr i64 %s to ptr", dst, cur);
+        int n = f->builder_lit_len;
+        if (n == 1)
+            emit(f, "store i8 %d, ptr %s, align 1",
+                 (int)(f->builder_lit_bits & 0xffu), dst);
+        else if (n == 2)
+            emit(f, "store i16 %d, ptr %s, align 1",
+                 (int)(f->builder_lit_bits & 0xffffu), dst);
+        else if (n == 4)
+            emit(f, "store i32 %u, ptr %s, align 1",
+                 (unsigned)(f->builder_lit_bits & 0xffffffffu), dst);
+        else
+            emit(f, "store i64 %llu, ptr %s, align 1",
+                 (unsigned long long)f->builder_lit_bits, dst);
+        char *next = tmp(f);
+        emit(f, "%s = add i64 %s, %d", next, cur, n);
+        emit(f, "store i64 %s, ptr %s, align 8", next, f->builder_slot);
+        Val out = {u64s(V_UNDEF), REP_I64};
+        return out;
+    }
     bool has_spread = false;
     for (int i = 0; i < args->len; i++) {
         if (args->data[i]->kind == N_SPREAD) has_spread = true;
@@ -3506,6 +4791,27 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             emit_chain_check(f, recv);
         const MethodInfo *info = method_by_id(e->as.call.methodId);
         MethodFamily family = info ? info->family : FAM_HOST;
+
+        // `xs.map(x => ...)` with the arrow written at the call site and
+        // capturing nothing: see emit_array_map_arrow.
+        if (family == FAM_ARR && !has_spread && args->len == 1 &&
+            e->as.call.methodId == 28 /* M_ARR_MAP */ &&
+            args->data[0]->kind == N_FN && args->data[0]->as.fnExpr.fn) {
+            FnNode *cb = args->data[0]->as.fnExpr.fn;
+            if (!cb->isAsync && !cb->isGenerator && cb->captures.len == 0 &&
+                cb->info && !cb->info->isMem && cb->params.len <= 1)
+                return emit_array_map_arrow(g, f, e, recv, cb);
+        }
+
+        // `xs.filter(x => ...)` with a call-site arrow: see emit_array_filter_arrow.
+        if (family == FAM_ARR && !has_spread && args->len == 1 &&
+            e->as.call.methodId == 29 /* M_ARR_FILTER */ &&
+            args->data[0]->kind == N_FN && args->data[0]->as.fnExpr.fn) {
+            FnNode *cb = args->data[0]->as.fnExpr.fn;
+            if (!cb->isAsync && !cb->isGenerator && cb->captures.len == 0 &&
+                cb->info && !cb->info->isMem && cb->params.len <= 1)
+                return emit_array_filter_arrow(g, f, e, recv, cb);
+        }
 
         // `Math.sqrt(n)` on a number the checker has already proved is a
         // number: the intrinsic, not a call into the runtime. The call costs
@@ -3551,9 +4857,12 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             // A counted loop reserved room for every append in its preheader
             // (try_push_loop), so nothing in this body can find the buffer
             // full: the store is the whole of `push`, with no test and no call.
-            bool reserved = f->reserved_sym &&
-                            callee->as.member.object->kind == N_NAME &&
-                            callee->as.member.object->as.name.sym == f->reserved_sym;
+            bool reserved = false;
+            if (callee->as.member.object->kind == N_NAME) {
+                Sym *rs = callee->as.member.object->as.name.sym;
+                for (int ri = 0; ri < f->nreserved; ri++)
+                    if (f->reserved_syms[ri] == rs) reserved = true;
+            }
             if (reserved) {
                 char *data = tmp(f);
                 emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
@@ -3563,9 +4872,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
                 char *len1 = tmp(f);
                 emit(f, "%s = add i32 %s, 1", len1, len);
                 emit(f, "store i32 %s, ptr %s, align 4", len1, len_slot);
-                char *asdouble = tmp(f);
-                emit(f, "%s = uitofp i32 %s to double", asdouble, len1);
-                Val out = {asdouble, REP_DOUBLE};
+                char *zi = tmp(f);
+                emit(f, "%s = zext i32 %s to i64", zi, len1);
+                Val out = {zi, REP_INT, 0, 4294967295LL, true};
                 return out;
             }
             char *cap_slot = tmp(f);
@@ -3590,7 +4899,8 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             // all-strings flag, because this store never reaches the helper that
             // maintains it. A push of a string says nothing: an empty buffer
             // starts out all strings and stays one.
-            if (!is_string_expr(e->as.call.args.data[0])) {
+            if (!numbers_array(callee->as.member.object->t) &&
+                !is_string_expr(e->as.call.args.data[0])) {
                 declare(g, "tandem_array_forget_strings", "void (i64)");
                 emit(f, "call void @tandem_array_forget_strings(i64 %s)", recv);
             }
@@ -3608,9 +4918,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             label_line(f, done);
             char *result = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", result, len_slot);
-            char *asdouble = tmp(f);
-            emit(f, "%s = uitofp i32 %s to double", asdouble, result);
-            Val out = {asdouble, REP_DOUBLE};
+            char *zi = tmp(f);
+            emit(f, "%s = zext i32 %s to i64", zi, result);
+            Val out = {zi, REP_INT, 0, 4294967295LL, true};
             return out;
         }
 
@@ -3662,6 +4972,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 
     if (e->as.call.builtinId && !has_spread && args->len <= 6)
         return emit_builtin_call(g, f, e, e->as.call.builtinId, args);
+
+    if (e->as.call.target && e->as.call.target->isExtern && !has_spread)
+        return emit_ffi_call(g, f, e->as.call.target, args, e->line, e->col);
 
     bool virtual_call = false;
     if (e->as.call.target && e->as.call.methodSelf &&
@@ -3759,12 +5072,6 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 // the array (which can grow its length), any call that is not a known-pure
 // Math function, and any `new`, `await` or `yield` refuses the fact and leaves
 // the ordinary checked path in place. A refusal costs nothing but the check.
-
-enum {
-    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
-    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
-    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
-};
 
 // ---- a loop's array headers ----------------------------------------------
 //
@@ -4068,6 +5375,9 @@ static void hoist_string_lengths(IRGen *g, FnEmitter *f, Node *loop) {
     int at = f->nstrlens++;
     f->strlens[at].sym = str;
     f->strlens[at].len_d = len_d;
+    char *len_i = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", len_i, len_d);
+    f->strlens[at].len_num = len_i;
 }
 
 // The header a loop hoisted for this string, or NULL.
@@ -4187,6 +5497,20 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
             collect_str_subscripts(n->as.member.object, sc);
             return;
         case N_CALL:
+            if (n->as.call.methodId == 11 /* M_STR_CHARCODE */ &&
+                n->as.call.callee && n->as.call.callee->kind == N_MEMBER) {
+                Node *obj = n->as.call.callee->as.member.object;
+                if (obj && obj->kind == N_NAME && obj->as.name.sym) {
+                    Sym *sym = obj->as.name.sym;
+                    if (!strs_has(sc->subs, sc->nsubs, sym)) {
+                        if (sc->nsubs == (int)(sizeof sc->subs / sizeof sc->subs[0])) {
+                            sc->ok = false;
+                            return;
+                        }
+                        sc->subs[sc->nsubs++] = sym;
+                    }
+                }
+            }
             collect_str_subscripts(n->as.call.callee, sc);
             for (int i = 0; i < n->as.call.args.len; i++)
                 collect_str_subscripts(n->as.call.args.data[i], sc);
@@ -4222,6 +5546,70 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
             collect_str_subscripts(n->as.ternary.then, sc);
             collect_str_subscripts(n->as.ternary.els, sc);
             return;
+        case N_LOGICAL:
+            collect_str_subscripts(n->as.logical.left, sc);
+            collect_str_subscripts(n->as.logical.right, sc);
+            return;
+        case N_WHILE:
+            collect_str_subscripts(n->as.whileLoop.cond, sc);
+            collect_str_subscripts(n->as.whileLoop.body, sc);
+            return;
+        case N_DO_WHILE:
+            collect_str_subscripts(n->as.doWhile.body, sc);
+            collect_str_subscripts(n->as.doWhile.cond, sc);
+            return;
+        case N_FOR:
+            collect_str_subscripts(n->as.forLoop.init, sc);
+            collect_str_subscripts(n->as.forLoop.cond, sc);
+            collect_str_subscripts(n->as.forLoop.update, sc);
+            collect_str_subscripts(n->as.forLoop.body, sc);
+            return;
+        case N_FOR_OF:
+            collect_str_subscripts(n->as.forOf.iter, sc);
+            collect_str_subscripts(n->as.forOf.body, sc);
+            return;
+        case N_SWITCH:
+            collect_str_subscripts(n->as.switchStmt.disc, sc);
+            for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+                Node *clause = n->as.switchStmt.cases.data[i];
+                collect_str_subscripts(clause->as.caseClause.test, sc);
+                for (int k = 0; k < clause->as.caseClause.body.len; k++)
+                    collect_str_subscripts(clause->as.caseClause.body.data[k], sc);
+            }
+            return;
+        case N_RETURN:
+            collect_str_subscripts(n->as.ret.arg, sc);
+            return;
+        case N_THROW:
+            collect_str_subscripts(n->as.throwStmt.arg, sc);
+            return;
+        case N_TRY:
+            collect_str_subscripts(n->as.tryStmt.body, sc);
+            collect_str_subscripts(n->as.tryStmt.handler, sc);
+            collect_str_subscripts(n->as.tryStmt.finalizer, sc);
+            return;
+        case N_LABEL:
+            collect_str_subscripts(n->as.label.stmt, sc);
+            return;
+        case N_DEFER:
+            collect_str_subscripts(n->as.deferStmt.body, sc);
+            return;
+        case N_BOOL:
+        case N_NULL:
+        case N_UNDEF:
+        case N_BREAK:
+        case N_CONTINUE:
+            return;
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                collect_str_subscripts(n->as.block.items.data[i], sc);
+            return;
+        case N_AS:
+            collect_str_subscripts(n->as.asExpr.expr, sc);
+            return;
+        case N_CHECK:
+            collect_str_subscripts(n->as.check.expr, sc);
+            return;
         default:
             sc->ok = false;
             return;
@@ -4234,6 +5622,31 @@ static void collect_str_subscripts(Node *n, StrScan *sc) {
 // meaning the same string is a rebinding, which `scan_fact` answers for the
 // body, the update and the condition alike, or a declaration inside the body,
 // which the scan above refuses because the symbol does not exist yet here.
+// Whether a string subscript does not depend on the loop counter at all: its
+// index is a name or that name plus a literal, the name is not written by the
+// loop, and the value is stable across the loop. Such an index can be tested
+// once in the loop's guard instead of on every iteration.
+static bool index_loop_invariant(FnEmitter *f, Node *idx, Sym *counter,
+                                 Node *body, Node *update) {
+    if (!idx) return false;
+    Sym *sym = NULL;
+    if (idx->kind == N_NAME) {
+        sym = idx->as.name.sym;
+    } else if (idx->kind == N_BINARY &&
+               (idx->as.binary.op == OP_ADD || idx->as.binary.op == OP_SUB) &&
+               idx->as.binary.left && idx->as.binary.left->kind == N_NAME &&
+               idx->as.binary.right && idx->as.binary.right->kind == N_NUM) {
+        sym = idx->as.binary.left->as.name.sym;
+    }
+    if (!sym || sym == counter) return false;
+    if (sym->captured || sym->needsGlobal) return false;
+    unsigned flags = 0;
+    scan_fact(body, sym, NULL, &flags);
+    if (update) scan_fact(update, sym, NULL, &flags);
+    if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return false;
+    return true;
+}
+
 static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
     // A closure in the body is what the scan cannot see through, so that is what
     // is refused -- not module scope. A loop at the top of a file is emitted into
@@ -4263,6 +5676,8 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
         if (sym->needsGlobal && !(sym->isConst && !sym->mutable_)) continue;
         if (sym->captured) continue;
         if (strs_has(sc.declared, sc.ndeclared, sym)) continue;
+        int already = -1;
+        if (str_head_lookup(f, sym, &already)) continue;
         if (f->nstrheads == (int)(sizeof f->strheads / sizeof f->strheads[0])) return;
         unsigned flags = 0;
         scan_fact(body, sym, NULL, &flags);
@@ -4319,10 +5734,17 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
         f->strsubs[slot].off = 0;
         f->strsubs[slot].shaped = index_offset_from(sc.idxs[i], counter,
                                                     &f->strsubs[slot].off);
+        f->strsubs[slot].invariant =
+            !f->strsubs[slot].shaped &&
+            index_loop_invariant(f, sc.idxs[i], counter, body,
+                                 st->as.forLoop.update);
     }
     // A literal cannot be rebound and its bytes are the program's, so its header
     // needs no proof at all -- only somewhere to live that the loop cannot see.
     for (int i = 0; i < sc.nlits; i++) {
+        char *have_len = NULL, *have_data = NULL, *have_ascii = NULL;
+        if (str_lit_lookup(f, sc.lits[i], &have_len, &have_data, &have_ascii, NULL))
+            continue;
         if (f->nstrlits == (int)(sizeof f->strlits / sizeof f->strlits[0])) return;
         int slot = f->nstrlits++;
         f->strlits[slot].lit = sc.lits[i];
@@ -4514,6 +5936,168 @@ static void whole_var_push(FnEmitter *f, Node *loop) {
     f->nwholes++;
 }
 
+// How many subscripts in a body read `sym + offset`. The integer mirror costs
+// an increment of its own, so it is only worth making for a loop that converts
+// the counter in several places; a body that reads one array once was already
+// paying one conversion.
+static int count_whole_subscripts(Node *n, Sym *sym) {
+    if (!n) return 0;
+    int count = 0;
+    switch (n->kind) {
+        case N_INDEX: {
+            long off = 0;
+            if (n->as.index.index && index_offset(n->as.index.index, sym, &off))
+                count++;
+            count += count_whole_subscripts(n->as.index.object, sym);
+            count += count_whole_subscripts(n->as.index.index, sym);
+            return count;
+        }
+        case N_BINARY:
+            return count_whole_subscripts(n->as.binary.left, sym) +
+                   count_whole_subscripts(n->as.binary.right, sym);
+        case N_LOGICAL:
+            return count_whole_subscripts(n->as.logical.left, sym) +
+                   count_whole_subscripts(n->as.logical.right, sym);
+        case N_UNARY:
+            return count_whole_subscripts(n->as.unary.arg, sym);
+        case N_POSTFIX:
+            return count_whole_subscripts(n->as.postfix.arg, sym);
+        case N_TERNARY:
+            return count_whole_subscripts(n->as.ternary.cond, sym) +
+                   count_whole_subscripts(n->as.ternary.then, sym) +
+                   count_whole_subscripts(n->as.ternary.els, sym);
+        case N_ASSIGN:
+            return count_whole_subscripts(n->as.assign.target, sym) +
+                   count_whole_subscripts(n->as.assign.value, sym);
+        case N_CALL: {
+            count = count_whole_subscripts(n->as.call.callee, sym);
+            for (int i = 0; i < n->as.call.args.len; i++)
+                count += count_whole_subscripts(n->as.call.args.data[i], sym);
+            return count;
+        }
+        case N_MEMBER:
+            return count_whole_subscripts(n->as.member.object, sym);
+        case N_DECL:
+            return count_whole_subscripts(n->as.decl.init, sym);
+        case N_EXPR_STMT:
+            return count_whole_subscripts(n->as.exprStmt.expr, sym);
+        case N_RETURN:
+            return count_whole_subscripts(n->as.ret.arg, sym);
+        case N_BLOCK:
+        case N_ARRAY:
+            for (int i = 0; i < n->as.block.items.len; i++)
+                count += count_whole_subscripts(n->as.block.items.data[i], sym);
+            return count;
+        case N_IF:
+            return count_whole_subscripts(n->as.ifs.cond, sym) +
+                   count_whole_subscripts(n->as.ifs.then, sym) +
+                   count_whole_subscripts(n->as.ifs.els, sym);
+        default:
+            return 0;
+    }
+}
+
+// Create the integer mirror for a whole counter when the loop steps it by a
+// whole literal, and emit its initial store in the loop's preheader.
+static void shadow_var_push(IRGen *g, FnEmitter *f, Node *loop) {
+    if (f->nshadows == (int)(sizeof f->shadows / sizeof f->shadows[0])) return;
+    Node *init = loop->as.forLoop.init;
+    Node *update = loop->as.forLoop.update;
+    if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
+    Sym *sym = init->as.decl.sym;
+    if (sym->captured || sym->needsGlobal) return;
+    Node *start = init->as.decl.init;
+    if (!start) return;
+    bool whole_start = start->kind == N_NUM
+                           ? start->as.num.value ==
+                                 (double)(long long)start->as.num.value
+                           : index_is_whole(f, start);
+    if (!whole_start) return;
+    long step = 0;
+    if (update && update->kind == N_POSTFIX && update->as.postfix.op == OP_INC &&
+        update->as.postfix.arg && update->as.postfix.arg->kind == N_NAME &&
+        update->as.postfix.arg->as.name.sym == sym) {
+        step = 1;
+    } else if (update && update->kind == N_POSTFIX &&
+               update->as.postfix.op == OP_DEC &&
+               update->as.postfix.arg && update->as.postfix.arg->kind == N_NAME &&
+               update->as.postfix.arg->as.name.sym == sym) {
+        step = -1;
+    } else if (update && update->kind == N_UNARY &&
+               (update->as.unary.op == OP_INC || update->as.unary.op == OP_DEC) &&
+               update->as.unary.arg && update->as.unary.arg->kind == N_NAME &&
+               update->as.unary.arg->as.name.sym == sym) {
+        step = update->as.unary.op == OP_INC ? 1 : -1;
+    } else {
+        return;
+    }
+    unsigned flags = 0;
+    scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
+    if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return;
+    if (count_whole_subscripts(loop->as.forLoop.body, sym) < 2) return;
+    char *slot = alloca_(f, "i64", str_fmt("is%d", f->shadowCount++));
+    if (start->kind == N_NUM) {
+        emit(f, "store i64 %lld, ptr %s, align 8", (long long)start->as.num.value,
+             slot);
+    } else {
+        Val sv = emit_expr(g, f, start);
+        char *sd = unbox(g, f, sv, start->t, start->line, start->col);
+        char *si = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", si, sd);
+        emit(f, "store i64 %s, ptr %s, align 8", si, slot);
+    }
+    f->shadows[f->nshadows].sym = sym;
+    f->shadows[f->nshadows].slot = slot;
+    f->shadows[f->nshadows].step = step;
+    f->shadows[f->nshadows].used = 0;
+    f->nshadows++;
+}
+
+static bool shadow_index(FnEmitter *f, Node *e, char **out) {
+    if (!e) return false;
+    Node *base = e;
+    long off = 0;
+    if (e->kind == N_BINARY &&
+        (e->as.binary.op == OP_ADD || e->as.binary.op == OP_SUB) &&
+        e->as.binary.left && e->as.binary.right &&
+        e->as.binary.right->kind == N_NUM) {
+        double v = e->as.binary.right->as.num.value;
+        if (v != (double)(long)v) return false;
+        base = e->as.binary.left;
+        off = e->as.binary.op == OP_SUB ? -(long)v : (long)v;
+    }
+    if (!base || base->kind != N_NAME || !base->as.name.sym) return false;
+    Sym *sym = base->as.name.sym;
+    for (int i = f->nshadows - 1; i >= 0; i--) {
+        if (f->shadows[i].sym != sym) continue;
+        f->shadows[i].used = 1;
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->shadows[i].slot);
+        if (off) {
+            char *w = tmp(f);
+            emit(f, "%s = add i64 %s, %ld", w, v, off);
+            v = w;
+        }
+        *out = v;
+        return true;
+    }
+    return false;
+}
+
+static void shadow_step(IRGen *g, FnEmitter *f, Sym *sym) {
+    (void)g;
+    for (int i = f->nshadows - 1; i >= 0; i--) {
+        if (f->shadows[i].sym != sym) continue;
+        if (!f->shadows[i].used) return;
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->shadows[i].slot);
+        char *w = tmp(f);
+        emit(f, "%s = add i64 %s, %ld", w, v, f->shadows[i].step);
+        emit(f, "store i64 %s, ptr %s, align 8", w, f->shadows[i].slot);
+        return;
+    }
+}
+
 
 // Whether a statement contains a loop of its own. A guard on the outer loop of
 // a nest is refused for that reason: the inner loop is the one whose body runs
@@ -4572,7 +6156,8 @@ static bool body_has_loop(Node *n) {
 // The slow copy is what makes this safe -- an array that turns out to be
 // shorter runs the original code and panics on the same element, at the same
 // line, as it always did.
-static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
+static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
+                        int strsubs_from) {
     Node *cond = st->as.forLoop.cond;
     Node *init = st->as.forLoop.init;
     if (!cond || cond->kind != N_BINARY || !init || init->kind != N_DECL ||
@@ -4609,6 +6194,8 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
         eligible++;
         hits += f->headers[i].hits;
     }
+    for (int i = strsubs_from; i < f->nstrsubs; i++)
+        if (f->strsubs[i].shaped || f->strsubs[i].invariant) eligible++;
     if (!eligible || hits < 4) return NULL;
 
     Val lv = emit_expr(g, f, limit);
@@ -4646,7 +6233,7 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
     // inside it, and the fast copy then reads the byte without testing a domain
     // that cannot fail. The slow copy keeps every test -- `strunchecked` is
     // popped before it is emitted.
-    for (int i = 0; i < f->nstrsubs; i++) {
+    for (int i = strsubs_from; i < f->nstrsubs; i++) {
         if (!f->strsubs[i].shaped) continue;
         if (lo + f->strsubs[i].off < 0) continue;
         int at = -1;
@@ -4670,6 +6257,63 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
             (int)(sizeof f->strunchecked / sizeof f->strunchecked[0]))
             f->strunchecked[f->nstrunchecked++] = f->strsubs[i].index;
     }
+    // A string subscript that does not depend on the loop counter at all
+    // (`a[i - 1]` inside a j-loop) has one domain for the whole loop, and it
+    // can be tested where the loop's guard is emitted. Its index is emitted
+    // once here; the fast copy then reads the byte with no test at all.
+    for (int i = strsubs_from; i < f->nstrsubs; i++) {
+        if (!f->strsubs[i].invariant) continue;
+        int at = -1;
+        if (!str_head_lookup(f, f->strsubs[i].sym, &at)) continue;
+        Val iv = emit_expr(g, f, f->strsubs[i].index);
+        char *idx = unbox(g, f, iv, f->strsubs[i].index->t,
+                          f->strsubs[i].index->line, f->strsubs[i].index->col);
+        char *non_negative = tmp(f);
+        emit(f, "%s = fcmp oge double %s, %s", non_negative, idx, double_lit(0));
+        char *below = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", below, idx,
+             f->strheads[at].len_d);
+        char *ok = tmp(f);
+        emit(f, "%s = and i1 %s, %s", ok, non_negative, below);
+        if (!acc) {
+            acc = ok;
+        } else {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, acc, ok);
+            acc = both;
+        }
+        if (f->nstrunchecked <
+            (int)(sizeof f->strunchecked / sizeof f->strunchecked[0]))
+            f->strunchecked[f->nstrunchecked++] = f->strsubs[i].index;
+        if (index_is_whole(f, f->strsubs[i].index) &&
+            f->npendbytes < (int)(sizeof f->pendbytes / sizeof f->pendbytes[0])) {
+            int k = f->npendbytes++;
+            f->pendbytes[k].index = f->strsubs[i].index;
+            f->pendbytes[k].data = f->strheads[at].data;
+            f->pendbytes[k].idx_double = idx;
+        }
+    }
+    // A string's ASCII flag is as fixed as its length. Prove it here, for every
+    // string this loop subscripts, so the fast copy reads bytes without asking
+    // each iteration; a non-ASCII string takes the slow copy with its tests.
+    for (int i = strsubs_from; i < f->nstrsubs; i++) {
+        int at = -1;
+        if (!str_head_lookup(f, f->strsubs[i].sym, &at)) continue;
+        int seen = 0;
+        for (int k = 0; k < f->nstrascii; k++)
+            if (f->strascii[k] == f->strsubs[i].sym) seen = 1;
+        if (seen) continue;
+        char *ok = f->strheads[at].ascii;
+        if (!acc) {
+            acc = ok;
+        } else {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, acc, ok);
+            acc = both;
+        }
+        if (f->nstrascii < (int)(sizeof f->strascii / sizeof f->strascii[0]))
+            f->strascii[f->nstrascii++] = f->strsubs[i].sym;
+    }
     return acc;
 }
 
@@ -4677,6 +6321,13 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from) {
 static bool str_index_unchecked(FnEmitter *f, Node *index) {
     for (int i = f->nstrunchecked - 1; i >= 0; i--)
         if (f->strunchecked[i] == index) return true;
+    return false;
+}
+
+// Whether this loop's guard already proved this string's ASCII flag.
+static bool str_ascii_proven(FnEmitter *f, Sym *sym) {
+    for (int i = f->nstrascii - 1; i >= 0; i--)
+        if (f->strascii[i] == sym) return true;
     return false;
 }
 
@@ -5229,8 +6880,6 @@ static bool index_is_proven(FnEmitter *f, Node *e) {
 
 static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *arr = as_ptr(f, boxed);
-    // An enclosing loop already proved this index inside the array, so the
-    // header's length is not needed and neither test is emitted.
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, e, &len, &len_d, &data);
     if (index_is_proven(f, e) || index_is_guarded(f, e)) {
@@ -5241,10 +6890,11 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
             data = tmp(f);
             emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
         }
-        Val index_val = emit_expr(g, f, e->as.index.index);
-        char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
-        char *i = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", i, index);
+        char *i = NULL;
+        if (!shadow_index(f, e->as.index.index, &i)) {
+            Val index_val = emit_expr(g, f, e->as.index.index);
+            i = index_i64(f, index_val);
+        }
         char *slot = tmp(f);
         emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, data, i);
         char *value = tmp(f);
@@ -5266,40 +6916,62 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     }
 
     Val index_val = emit_expr(g, f, e->as.index.index);
-    char *index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
-    // The domain test is on the doubles: `0 <= index < length` needs no integer
-    // conversion and is false for NaN and infinity. Only a value that passes it
-    // is converted, because fptosi of a double outside the integer range is
-    // poison; the second test rejects fractional indices, which would
-    // otherwise read a neighbouring slot.
-    char *non_negative = tmp(f);
-    emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
-    char *below = tmp(f);
-    emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
-    char *in_domain = tmp(f);
-    emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
-    char *i = tmp(f);
-    char *as_double = tmp(f);
-    char *exact = tmp(f);
-
-    char *whole = label(f, "inbounds");
     char *inside = label(f, "inboundsload");
     char *outside = label(f, "outofbounds");
     char *cont = label(f, "inboundscont");
-    if (index_is_whole(f, e->as.index.index)) {
-        // A whole index is exact, so the conversion cannot round and there is
-        // nothing for the second test to catch.
+    char *i = NULL;
+    char *index = NULL;
+    if (index_val.rep == REP_INT) {
+        i = index_val.reg;
+        char *non_negative = tmp(f);
+        emit(f, "%s = icmp sge i64 %s, 0", non_negative, i);
+        char *len64 = tmp(f);
+        emit(f, "%s = zext i32 %s to i64", len64, len);
+        char *below = tmp(f);
+        emit(f, "%s = icmp slt i64 %s, %s", below, i, len64);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        char *whole = label(f, "inbounds");
         cond_br(f, in_domain, whole, outside);
         label_line(f, whole);
-        emit(f, "%s = fptosi double %s to i64", i, index);
+
         br(f, inside);
+        label_line(f, outside);
+        index = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", index, i);
+        declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
+        emit(f,
+             "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
+             index, len_d, e->line, e->col);
+        emit(f, "unreachable");
     } else {
+        index = unbox(g, f, index_val, e->as.index.index->t, e->line, e->col);
+        char *non_negative = tmp(f);
+        emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
+        char *below = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        char *whole = label(f, "inbounds");
+        i = tmp(f);
         cond_br(f, in_domain, whole, outside);
         label_line(f, whole);
         emit(f, "%s = fptosi double %s to i64", i, index);
-        emit(f, "%s = sitofp i64 %s to double", as_double, i);
-        emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
-        cond_br(f, exact, inside, outside);
+        if (index_is_whole(f, e->as.index.index)) {
+            br(f, inside);
+        } else {
+            char *as_double = tmp(f);
+            emit(f, "%s = sitofp i64 %s to double", as_double, i);
+            char *ex = tmp(f);
+            emit(f, "%s = fcmp oeq double %s, %s", ex, index, as_double);
+            cond_br(f, ex, inside, outside);
+        }
+        label_line(f, outside);
+        declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
+        emit(f,
+             "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
+             index, len_d, e->line, e->col);
+        emit(f, "unreachable");
     }
     label_line(f, inside);
     char *slot = tmp(f);
@@ -5307,15 +6979,6 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *value = tmp(f);
     emit(f, "%s = load i64, ptr %s, align 8", value, slot);
     br(f, cont);
-    // An index outside 0..length-1 is a range panic at this expression, so the
-    // out-of-range edge never yields a value: no `undefined` can reach a slot
-    // the checker calls `number`. A destructuring slot is not this read -- it
-    // steps the pattern's iterator, which answers undefined instead.
-    label_line(f, outside);
-    declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
-    emit(f, "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
-         index, len_d, e->line, e->col);
-    emit(f, "unreachable");
     label_line(f, cont);
     char *phi = tmp(f);
     emit(f, "%s = phi i64 [ %s, %%%s ]", phi, value, inside);
@@ -5323,31 +6986,17 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     return out;
 }
 
-// `a[i] = v` where `a` is a known array: the same domain guard the read uses,
-// with the general entry point kept as the slow path for a negative index, a
-// fractional index, an index past the end (which panics, as #39 made it) or a
-// receiver whose static type lies. A store used to go through the general
-// index-assign entry point on every iteration, which is the other half of a
-// table-filling loop's cost.
-//
-// The domain test runs on the doubles and the conversion comes after it. That
-// order is not a detail: fptosi of a double outside the integer range is poison,
-// so an edit that converts first turns `a[1e300] = v` into a latent wrong-memory
-// write instead of a range panic. `0 <= index < length` needs no conversion, is
-// false for NaN and infinity, and only a value that passed it is converted.
 static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *boxed,
                              Val index_val, Val value, Ty *idx_ty, int line,
                              int col) {
-    char *index = unbox(g, f, index_val, idx_ty, line, col);
-
     char *arr = as_ptr(f, boxed);
     char *len = NULL, *len_d = NULL, *data = NULL;
     bool hoisted = hoisted_header(f, target, &len, &len_d, &data);
     if (index_is_guarded(f, target)) {
-        Val index_val_ = index_val;
-        char *ix = unbox(g, f, index_val_, idx_ty, line, col);
-        char *ii = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", ii, ix);
+        char *ii = NULL;
+        if (!shadow_index(f, target->as.index.index, &ii)) {
+            ii = index_i64(f, index_val);
+        }
         if (!hoisted) {
             char *ds = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", ds, arr, OFF_ARR_DATA);
@@ -5367,32 +7016,44 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
         len_d = tmp(f);
         emit(f, "%s = uitofp i32 %s to double", len_d, len);
     }
-    char *non_negative = tmp(f);
-    emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
-    char *below = tmp(f);
-    emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
-    char *in_domain = tmp(f);
-    emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
-
-    char *whole = label(f, "storewhole");
     char *inside = label(f, "storeinbounds");
     char *slow = label(f, "storeslow");
     char *done = label(f, "storedone");
-    cond_br(f, in_domain, whole, slow);
-
-    label_line(f, whole);
-    char *i = tmp(f);
-    emit(f, "%s = fptosi double %s to i64", i, index);
-    if (index_is_whole(f, target->as.index.index)) {
-        br(f, inside);
+    char *i = NULL;
+    if (index_val.rep == REP_INT) {
+        i = index_val.reg;
+        char *non_negative = tmp(f);
+        emit(f, "%s = icmp sge i64 %s, 0", non_negative, i);
+        char *len64 = tmp(f);
+        emit(f, "%s = zext i32 %s to i64", len64, len);
+        char *below = tmp(f);
+        emit(f, "%s = icmp slt i64 %s, %s", below, i, len64);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        cond_br(f, in_domain, inside, slow);
     } else {
-        char *as_double = tmp(f);
-        emit(f, "%s = sitofp i64 %s to double", as_double, i);
-        char *exact = tmp(f);
-        emit(f, "%s = fcmp oeq double %s, %s", exact, index, as_double);
-        cond_br(f, exact, inside, slow);
+        char *index = unbox(g, f, index_val, idx_ty, line, col);
+        char *non_negative = tmp(f);
+        emit(f, "%s = fcmp oge double %s, %s", non_negative, index, double_lit(0));
+        char *below = tmp(f);
+        emit(f, "%s = fcmp olt double %s, %s", below, index, len_d);
+        char *in_domain = tmp(f);
+        emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+        char *whole = label(f, "storewhole");
+        cond_br(f, in_domain, whole, slow);
+        label_line(f, whole);
+        i = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", i, index);
+        if (index_is_whole(f, target->as.index.index)) {
+            br(f, inside);
+        } else {
+            char *as_double = tmp(f);
+            emit(f, "%s = sitofp i64 %s to double", as_double, i);
+            char *ex = tmp(f);
+            emit(f, "%s = fcmp oeq double %s, %s", ex, index, as_double);
+            cond_br(f, ex, inside, slow);
+        }
     }
-
     label_line(f, inside);
     if (!hoisted) {
         char *data_slot = tmp(f);
@@ -5495,8 +7156,8 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
         e->as.member.object && e->as.member.object->kind == N_STR) {
         const char *lit = e->as.member.object->as.str.value;
         size_t n = e->as.member.object->as.str.len;
-        double cps = (double)str_const_cp_len(lit, n);
-        Val v = {double_lit(cps), REP_DOUBLE};
+        long long cps = (long long)str_const_cp_len(lit, n);
+        Val v = {u64s((uint64_t)cps), REP_INT, cps, cps, true};
         return v;
     }
     bool borrowed_len = e->as.member.memberKind == MK_LENGTH &&
@@ -5516,7 +7177,7 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
                 Sym *hoisted = e->as.member.object->as.name.sym;
                 for (int i = f->nstrlens - 1; i >= 0; i--) {
                     if (f->strlens[i].sym != hoisted) continue;
-                    Val v = {f->strlens[i].len_d, REP_DOUBLE};
+                    Val v = {f->strlens[i].len_num, REP_INT, 0, 4294967295LL, true};
                     return v;
                 }
             }
@@ -5528,7 +7189,9 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
                 char *out = tmp(f);
                 emit(f, "%s = call double @tandem_str_cp_length_at(i64 %s, i32 %d, i32 %d)",
                      out, obj, e->line, e->col);
-                Val v = {out, REP_DOUBLE};
+                char *out_i = tmp(f);
+                emit(f, "%s = fptosi double %s to i64", out_i, out);
+                Val v = {out_i, REP_INT, 0, 4294967295LL, true};
                 return v;
             }
             char *ptr = tmp(f);
@@ -5538,8 +7201,8 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
             char *len = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", len, slot);
             char *out = tmp(f);
-            emit(f, "%s = uitofp i32 %s to double", out, len);
-            Val v = {out, REP_DOUBLE};
+            emit(f, "%s = zext i32 %s to i64", out, len);
+            Val v = {out, REP_INT, 0, 4294967295LL, true};
             return v;
         }
         case MK_FIELD: {
@@ -5549,7 +7212,12 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr,
                  OFF_INST_FIELDS + 8 * e->as.member.fieldIndex);
             char *v = tmp(f);
-            emit(f, "%s = load i64, ptr %s, align 8", v, slot);
+            // A field's slot index is its offset, so two different field
+            // indices never share bytes in one instance. Saying that to the
+            // optimiser lets it keep the fields in registers and pack the
+            // independent x/y ones into SSE pairs: measured at -56M on nbody.
+            emit(f, "%s = load i64, ptr %s, align 8, !tbaa !%d", v, slot,
+                 1000 + 2 * (e->as.member.fieldIndex % TBAA_FIELDS));
             Val out = {v, REP_I64};
             return out;
         }
@@ -5650,7 +7318,8 @@ static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line
             char *slot = tmp(f);
             emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr,
                  OFF_INST_FIELDS + 8 * target->as.member.fieldIndex);
-            emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+            emit(f, "store i64 %s, ptr %s, align 8, !tbaa !%d", box(f, value), slot,
+                 1000 + 2 * (target->as.member.fieldIndex % TBAA_FIELDS));
             return;
         }
         case MK_STATIC_FIELD: {
@@ -5736,6 +7405,13 @@ static Val emit_unary(IRGen *g, FnEmitter *f, Node *e) {
         return v;
     }
     Val arg = emit_expr(g, f, e->as.unary.arg);
+    if (arg.rep == REP_INT && arg.range &&
+        range_fits(-arg.hi, -arg.lo) && !(arg.lo <= 0 && arg.hi >= 0)) {
+        char *out = tmp(f);
+        emit(f, "%s = sub i64 0, %s", out, arg.reg);
+        Val v = {out, REP_INT, -arg.hi, -arg.lo, true};
+        return v;
+    }
     char *d = unbox(g, f, arg, e->as.unary.arg->t, e->line, e->col);
     char *out = tmp(f);
     emit(f, "%s = fneg double %s", out, d);
@@ -5746,6 +7422,19 @@ static Val emit_unary(IRGen *g, FnEmitter *f, Node *e) {
 static Val emit_update(IRGen *g, FnEmitter *f, Node *target, UnOp op, bool postfix,
                        int line, int col) {
     Val current = emit_expr(g, f, target);
+    if (current.rep == REP_INT && target->kind == N_NAME &&
+        target->as.name.sym && target->as.name.sym->knownInt) {
+        char *next = tmp(f);
+        emit(f, "%s = %s i64 %s, 1", next, op == OP_INC ? "add" : "sub",
+             current.reg);
+        long long lo = current.lo, hi = current.hi;
+        if (op == OP_INC) hi += 1;
+        else lo -= 1;
+        Val next_val = {next, REP_INT, lo, hi, true};
+        emit_store(g, f, target, next_val, line, col);
+        Val out = postfix ? current : next_val;
+        return out;
+    }
     char *d = unbox(g, f, current, target->t, line, col);
     char *next = tmp(f);
     emit(f, "%s = %s double %s, %s", next, op == OP_INC ? "fadd" : "fsub", d,
@@ -5858,6 +7547,18 @@ static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {    Val left = emit_ex
 }
 
 static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
+    if (e->t && e->t->k == TY_NUMBER && e->as.ternary.then &&
+        e->as.ternary.els && e->as.ternary.then->kind == N_NUM &&
+        e->as.ternary.els->kind == N_NUM) {
+        Val cv = emit_expr(g, f, e->as.ternary.cond);
+        char *cnd = to_cond(g, f, e->as.ternary.cond, cv);
+        char *out = tmp(f);
+        emit(f, "%s = select i1 %s, double %s, double %s", out, cnd,
+             double_lit(e->as.ternary.then->as.num.value),
+             double_lit(e->as.ternary.els->as.num.value));
+        Val v = {out, REP_DOUBLE};
+        return v;
+    }
     char *cond = emit_cond(g, f, e->as.ternary.cond);
     char *then = label(f, "ternthen");
     char *els = label(f, "ternelse");
@@ -5983,11 +7684,24 @@ static char *emit_mod(IRGen *g, FnEmitter *f, char *a, char *b, char **def_label
 // workload this is meant to be fast at, is a load and an integer compare with
 // no call at all. A call in the loop body also stops the optimiser hoisting the
 // array headers, which is what keeps this out of C's league otherwise.
-static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b,
-                              char *bi, Sym *sym_a, Sym *sym_b, Node *node_a,
+static char *strbyte_lookup(FnEmitter *f, Node *index) {
+    if (!index) return NULL;
+    for (int i = f->nstrbytes - 1; i >= 0; i--)
+        if (f->strbytes[i].index == index) return f->strbytes[i].byte;
+    return NULL;
+}
+
+static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, Val aiv, char *b,
+                              Val biv, Sym *sym_a, Sym *sym_b, Node *node_a,
                               Node *node_b, Node *obj_a, Node *obj_b) {
     char *sa = as_ptr(f, a);
     char *sb = as_ptr(f, b);
+    bool a_int = aiv.rep == REP_INT;
+    bool b_int = biv.rep == REP_INT;
+    char *ai = a_int ? NULL : unbox(g, f, aiv, T_f64, node_a ? node_a->line : 0,
+                                    node_a ? node_a->col : 0);
+    char *bi = b_int ? NULL : unbox(g, f, biv, T_f64, node_b ? node_b->line : 0,
+                                    node_b ? node_b->col : 0);
     // The code point index has to be an integer inside the string, and both
     // strings have to be known ASCII: then the code-point index is the byte
     // offset. Anything else takes the runtime call.
@@ -6007,11 +7721,14 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     char *idx[2];
     char *str[2];
     char *len_d[2];
+    char *len_i[2];
     char *data[2];
     char *ascii[2];
     Sym *syms[2];
     idx[0] = ai;
     idx[1] = bi;
+    len_i[0] = NULL;
+    len_i[1] = NULL;
     str[0] = sa;
     str[1] = sb;
     syms[0] = sym_a;
@@ -6027,10 +7744,13 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         if (hoisted) {
             str[k] = f->strheads[at].ptr;
             len_d[k] = f->strheads[at].len_d;
+            len_i[k] = tmp(f);
+            emit(f, "%s = zext i32 %s to i64", len_i[k], f->strheads[at].len);
             data[k] = f->strheads[at].data;
             ascii[k] = f->strheads[at].ascii;
         } else if (str_lit_lookup(f, objs[k], &len_d[k], &data[k], &ascii[k],
                                   &known_len[k])) {
+            if (known_len[k] >= 0) len_i[k] = u64s((uint64_t)known_len[k]);
             // A literal's header, loaded once in the preheader: a literal cannot
             // be rebound, so there is nothing to prove and nothing to guard.
         } else {
@@ -6039,6 +7759,8 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
                  OFF_STR_LEN);
             char *len = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+            len_i[k] = tmp(f);
+            emit(f, "%s = zext i32 %s to i64", len_i[k], len);
             len_d[k] = tmp(f);
             emit(f, "%s = uitofp i32 %s to double", len_d[k], len);
             char *cap_slot = tmp(f);
@@ -6060,23 +7782,52 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         // guard's proof is popped, so it always tests.
         char *in_domain = NULL;
         Node *idxn = k == 0 ? node_a : node_b;
+        bool ascii_proven = syms[k] && str_ascii_proven(f, syms[k]);
         if (idxn && str_index_unchecked(f, idxn)) {
-            ok[nok++] = ascii[k];
+            if (!ascii_proven) ok[nok++] = ascii[k];
             continue;
         }
+        bool k_int = k == 0 ? a_int : b_int;
         char *non_negative = tmp(f);
-        emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k], double_lit(0));
-        char *bound = known_len[k] >= 0 ? double_lit((double)known_len[k]) : len_d[k];
         char *below = tmp(f);
-        emit(f, "%s = fcmp olt double %s, %s", below, idx[k], bound);
+        if (k_int) {
+            char *word = k == 0 ? aiv.reg : biv.reg;
+            emit(f, "%s = icmp sge i64 %s, 0", non_negative, word);
+            char *bound_i = known_len[k] >= 0 ? u64s((uint64_t)known_len[k])
+                                              : len_i[k];
+            if (!bound_i) {
+                bound_i = tmp(f);
+                emit(f, "%s = fptosi double %s to i64", bound_i, len_d[k]);
+            }
+            emit(f, "%s = icmp slt i64 %s, %s", below, word, bound_i);
+        } else {
+            emit(f, "%s = fcmp oge double %s, %s", non_negative, idx[k],
+                 double_lit(0));
+            char *bound =
+                known_len[k] >= 0 ? double_lit((double)known_len[k]) : len_d[k];
+            emit(f, "%s = fcmp olt double %s, %s", below, idx[k], bound);
+        }
         in_domain = tmp(f);
         emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
-        char *ok1 = tmp(f);
-        emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii[k]);
-        ok[nok++] = ok1;
+        if (ascii_proven) {
+            ok[nok++] = in_domain;
+        } else {
+            char *ok1 = tmp(f);
+            emit(f, "%s = and i1 %s, %s", ok1, in_domain, ascii[k]);
+            ok[nok++] = ok1;
+        }
     }
-    char *guard = tmp(f);
-    emit(f, "%s = and i1 %s, %s", guard, ok[0], ok[1]);
+    char *guard;
+    if (nok == 0) {
+        guard = arena_strdup("true");
+    } else {
+        guard = ok[0];
+        for (int i = 1; i < nok; i++) {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, guard, ok[i]);
+            guard = both;
+        }
+    }
 
     char *fast = label(f, "chareqascii");
     char *slow = label(f, "chareqcall");
@@ -6093,20 +7844,32 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         // answer. A subscript the loop proved whole needs no test at all -- an
         // edit distance reads its own counter with an offset -- so the row does
         // not pay for this.
-        bool need_a = !index_is_whole(f, node_a);
-        bool need_b = !index_is_whole(f, node_b);
-        char *ia = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", ia, ai);
-        char *ib = tmp(f);
-        emit(f, "%s = fptosi double %s to i64", ib, bi);
-        char *pa = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
-        char *pb = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, data[1], ib);
-        char *ca = tmp(f);
-        emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
-        char *cb = tmp(f);
-        emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
+        bool need_a = !a_int && !index_is_whole(f, node_a);
+        bool need_b = !b_int && !index_is_whole(f, node_b);
+        char *ia = a_int ? aiv.reg : NULL;
+        if (!a_int && !shadow_index(f, node_a, &ia)) {
+            ia = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", ia, ai);
+        }
+        char *ib = b_int ? biv.reg : NULL;
+        if (!b_int && !shadow_index(f, node_b, &ib)) {
+            ib = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", ib, bi);
+        }
+        char *ca = strbyte_lookup(f, node_a);
+        if (!ca) {
+            char *pa = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
+            ca = tmp(f);
+            emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
+        }
+        char *cb = strbyte_lookup(f, node_b);
+        if (!cb) {
+            char *pb = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, data[1], ib);
+            cb = tmp(f);
+            emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
+        }
         char *bytes = tmp(f);
         emit(f, "%s = icmp eq i8 %s, %s", bytes, ca, cb);
         char *whole[2] = {NULL, NULL};
@@ -6145,16 +7908,89 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     br(f, done);
 
     label_line(f, slow);
+    char *ad = ai;
+    char *bd = bi;
+    if (a_int) {
+        ad = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", ad, aiv.reg);
+    }
+    if (b_int) {
+        bd = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", bd, biv.reg);
+    }
     declare(g, "tandem_str_char_eq", "i1 (i64, double, i64, double)");
     char *eqslow = tmp(f);
     emit(f, "%s = call i1 @tandem_str_char_eq(i64 %s, double %s, i64 %s, double %s)",
-         eqslow, a, ai, b, bi);
+         eqslow, a, ad, b, bd);
     br(f, done);
 
     label_line(f, done);
     char *eq = tmp(f);
     emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ]", eq, eqfast, fast, eqslow, slow);
     return eq;
+}
+
+// A range that stays inside the 48-bit payload can be computed as an integer:
+// the exact integer result and the double result are the same value.
+static bool range_fits(long long lo, long long hi) {
+    return lo >= (long long)INT_PAYLOAD_MIN && hi <= (long long)INT_PAYLOAD_MAX;
+}
+
+static bool int_binop_range(BinOp op, Val a, Val b, long long *lo,
+                            long long *hi) {
+    if (!a.range || !b.range) return false;
+    __int128 l, h;
+    if (op == OP_ADD) {
+        l = (__int128)a.lo + b.lo;
+        h = (__int128)a.hi + b.hi;
+    } else if (op == OP_SUB) {
+        l = (__int128)a.lo - b.hi;
+        h = (__int128)a.hi - b.lo;
+    } else if (op == OP_MUL) {
+        __int128 p[4] = {( __int128)a.lo * b.lo, (__int128)a.lo * b.hi,
+                         (__int128)a.hi * b.lo, (__int128)a.hi * b.hi};
+        l = h = p[0];
+        for (int i = 1; i < 4; i++) {
+            if (p[i] < l) l = p[i];
+            if (p[i] > h) h = p[i];
+        }
+    } else {
+        return false;
+    }
+    if (l < (__int128)INT_PAYLOAD_MIN || h > (__int128)INT_PAYLOAD_MAX)
+        return false;
+    *lo = (long long)l;
+    *hi = (long long)h;
+    return true;
+}
+
+// The index of an array subscript as an i64. A statically int index needs no
+// conversion at all; a double is truncated after its domain check.
+static char *index_i64(FnEmitter *f, Val v) {
+    if (v.rep == REP_INT) return v.reg;
+    if (v.rep == REP_DOUBLE) {
+        char *i = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", i, v.reg);
+        return i;
+    }
+    char *isint = is_int_word(f, v.reg);
+    char *intblk = label(f, "idxint");
+    char *dblblk = label(f, "idxdbl");
+    char *join = label(f, "idxjoin");
+    cond_br(f, isint, intblk, dblblk);
+    label_line(f, intblk);
+    char *ii = untag_int(f, v.reg);
+    br(f, join);
+    label_line(f, dblblk);
+    char *d = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", d, v.reg);
+    char *di = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", di, d);
+    br(f, join);
+    label_line(f, join);
+    char *out = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", out, ii, intblk, di, dblblk);
+    return out;
 }
 
 static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right,
@@ -6165,11 +8001,9 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     if ((op == OP_EQ || op == OP_SEQ || op == OP_NE || op == OP_SNE) &&
         is_string_index(left) && is_string_index(right)) {
         char *a = box(f, emit_expr(g, f, left->as.index.object));
-        char *ai = unbox(g, f, emit_expr(g, f, left->as.index.index),
-                         left->as.index.index->t, left->line, left->col);
+        Val ai = emit_expr(g, f, left->as.index.index);
         char *b = box(f, emit_expr(g, f, right->as.index.object));
-        char *bi = unbox(g, f, emit_expr(g, f, right->as.index.index),
-                         right->as.index.index->t, right->line, right->col);
+        Val bi = emit_expr(g, f, right->as.index.index);
         Sym *la = left->as.index.object->kind == N_NAME
                       ? left->as.index.object->as.name.sym
                       : NULL;
@@ -6224,10 +8058,15 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         bool strict = op == OP_SEQ || op == OP_SNE;
         char *eq;
         if (lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
-            char *a = unbox(g, f, lv, lt, line, col);
-            char *b = unbox(g, f, rv, rt, line, col);
-            eq = tmp(f);
-            emit(f, "%s = fcmp oeq double %s, %s", eq, a, b);
+            if (lv.rep == REP_INT && rv.rep == REP_INT) {
+                eq = tmp(f);
+                emit(f, "%s = icmp eq i64 %s, %s", eq, lv.reg, rv.reg);
+            } else {
+                char *a = unbox(g, f, lv, lt, line, col);
+                char *b = unbox(g, f, rv, rt, line, col);
+                eq = tmp(f);
+                emit(f, "%s = fcmp oeq double %s, %s", eq, a, b);
+            }
         } else if (lt->k == TY_STRING && rt->k == TY_STRING) {
             declare(g, "tandem_str_eq", "i1 (i64, i64)");
             eq = tmp(f);
@@ -6258,29 +8097,48 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     bool comparison = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE;
 
     if ((arithmetic || comparison) && lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
-        char *a = unbox(g, f, lv, lt, line, col);
-        char *b = unbox(g, f, rv, rt, line, col);
         if (arithmetic) {
+            if (op != OP_DIV && op != OP_MOD && lv.rep == REP_INT &&
+                rv.rep == REP_INT) {
+                long long lo, hi;
+                if (int_binop_range(op, lv, rv, &lo, &hi)) {
+                    char *out = tmp(f);
+                    const char *inst = op == OP_ADD ? "add" : op == OP_SUB ? "sub" : "mul";
+                    emit(f, "%s = %s i64 %s, %s", out, inst, lv.reg, rv.reg);
+                    Val v = {out, REP_INT, lo, hi, true};
+                    return v;
+                }
+            }
+            char *a = unbox(g, f, lv, lt, line, col);
+            char *b = unbox(g, f, rv, rt, line, col);
             if (op == OP_MOD) {
                 char *out = emit_mod(g, f, a, b, NULL);
                 Val v = {out, REP_DOUBLE};
                 return v;
             }
-            char *out = tmp(f);
             const char *inst = op == OP_ADD   ? "fadd"
                                : op == OP_SUB ? "fsub"
                                : op == OP_MUL ? "fmul"
                                               : "fdiv";
+            char *out = tmp(f);
             emit(f, "%s = %s double %s, %s", out, inst, a, b);
             Val v = {out, REP_DOUBLE};
             return v;
         }
-        char *out = tmp(f);
-        const char *pred = op == OP_LT   ? "olt"
-                           : op == OP_GT ? "ogt"
-                           : op == OP_LE ? "ole"
-                                         : "oge";
-        emit(f, "%s = fcmp %s double %s, %s", out, pred, a, b);
+        char *out;
+        if (lv.rep == REP_INT && rv.rep == REP_INT) {
+            const char *pred = op == OP_LT ? "slt" : op == OP_GT ? "sgt"
+                               : op == OP_LE ? "sle" : "sge";
+            out = tmp(f);
+            emit(f, "%s = icmp %s i64 %s, %s", out, pred, lv.reg, rv.reg);
+        } else {
+            char *a = unbox(g, f, lv, lt, line, col);
+            char *b = unbox(g, f, rv, rt, line, col);
+            const char *pred = op == OP_LT ? "olt" : op == OP_GT ? "ogt"
+                               : op == OP_LE ? "ole" : "oge";
+            out = tmp(f);
+            emit(f, "%s = fcmp %s double %s, %s", out, pred, a, b);
+        }
         char *boxed = tmp(f);
         emit(f, "%s = select i1 %s, i64 %s, i64 %s", boxed, out, u64s(V_TRUE),
              u64s(V_FALSE));
@@ -6347,67 +8205,33 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     char *b_num = is_number(f, b);
     char *both = tmp(f);
     emit(f, "%s = and i1 %s, %s", both, a_num, b_num);
-    if (arithmetic && op == OP_MOD) {
-        // The remainder needs its own blocks: the fast path branches inside,
-        // so it cannot be folded into the shared fast/slow pair.
-        char *mfast = label(f, "modfast");
-        char *mslow = label(f, "modslow");
-        char *mend = label(f, "modend");
-        cond_br(f, both, mfast, mslow);
-
-        label_line(f, mfast);
-        char *ad = tmp(f);
-        emit(f, "%s = bitcast i64 %s to double", ad, a);
-        char *bd = tmp(f);
-        emit(f, "%s = bitcast i64 %s to double", bd, b);
-        char *def_label = NULL;
-        char *vfast = emit_mod(g, f, ad, bd, &def_label);
-        char *fast_boxed = tmp(f);
-        emit(f, "%s = bitcast double %s to i64", fast_boxed, vfast);
-        br(f, mend);
-
-        // Not a number, or not whole numbers: the runtime handles both.
-        label_line(f, mslow);
-        char *slow_boxed = tmp(f);
-        emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, i32 %d)", slow_boxed, slow,
-             a, b, line, col);
-        br(f, mend);
-
-        label_line(f, mend);
-        char *phi = tmp(f);
-        emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, fast_boxed, def_label,
-             slow_boxed, mslow);
-        Val v = {phi, REP_I64};
-        return v;
-    }
     cond_br(f, both, fast, slow_label);
 
     label_line(f, fast);
-    char *ad = tmp(f);
-    emit(f, "%s = bitcast i64 %s to double", ad, a);
-    char *bd = tmp(f);
-    emit(f, "%s = bitcast i64 %s to double", bd, b);
     char *fast_boxed;
+    char *ad = word_to_double(f, a);
+    char *bd = word_to_double(f, b);
     if (arithmetic) {
-        const char *inst = op == OP_ADD   ? "fadd"
-                           : op == OP_SUB ? "fsub"
-                           : op == OP_MUL ? "fmul"
-                                          : "fdiv";
-        char *out = tmp(f);
-        emit(f, "%s = %s double %s, %s", out, inst, ad, bd);
-        fast_boxed = tmp(f);
-        emit(f, "%s = bitcast double %s to i64", fast_boxed, out);
+        if (op == OP_MOD) {
+            char *dm = emit_mod(g, f, ad, bd, NULL);
+            fast_boxed = double_to_num(f, dm);
+        } else {
+            const char *inst = op == OP_ADD ? "fadd" : op == OP_SUB ? "fsub"
+                               : op == OP_MUL ? "fmul" : "fdiv";
+            char *out = tmp(f);
+            emit(f, "%s = %s double %s, %s", out, inst, ad, bd);
+            fast_boxed = double_to_num(f, out);
+        }
     } else {
-        const char *pred = op == OP_LT   ? "olt"
-                           : op == OP_GT ? "ogt"
-                           : op == OP_LE ? "ole"
-                                         : "oge";
+        const char *pred = op == OP_LT ? "olt" : op == OP_GT ? "ogt"
+                           : op == OP_LE ? "ole" : "oge";
         char *cmp = tmp(f);
         emit(f, "%s = fcmp %s double %s, %s", cmp, pred, ad, bd);
         fast_boxed = tmp(f);
         emit(f, "%s = select i1 %s, i64 %s, i64 %s", fast_boxed, cmp, u64s(V_TRUE),
              u64s(V_FALSE));
     }
+    char *fast_end = f->current;
     br(f, end);
 
     label_line(f, slow_label);
@@ -6418,8 +8242,8 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
 
     label_line(f, end);
     char *phi = tmp(f);
-    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, fast_boxed, fast, slow_val,
-         slow_label);
+    emit(f, "%s = phi i64 [ %s, %%%s ], [ %s, %%%s ]", phi, fast_boxed, fast_end,
+         slow_val, slow_label);
     Val v = {phi, REP_I64};
     return v;
 }
@@ -6435,6 +8259,11 @@ static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v) {
             return out;
         }
         case TY_NUMBER: {
+            if (v.rep == REP_INT) {
+                char *out = tmp(f);
+                emit(f, "%s = icmp ne i64 %s, 0", out, v.reg);
+                return out;
+            }
             char *d = unbox(g, f, v, t, e->line, e->col);
             char *out = tmp(f);
             emit(f, "%s = fcmp une double %s, %s", out, d, double_lit(0));
@@ -6513,7 +8342,15 @@ static char *emit_cond(IRGen *g, FnEmitter *f, Node *e) {
 static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
     switch (e->kind) {
         case N_NUM: {
-            Val v = {double_lit(e->as.num.value), REP_DOUBLE};
+            double d = e->as.num.value;
+            bool negzero = (d == 0.0 && (1.0 / d) < 0.0);
+            if (d == floor(d) && !negzero && d >= (double)INT_PAYLOAD_MIN &&
+                d <= (double)INT_PAYLOAD_MAX) {
+                long long iv = (long long)d;
+                Val v = {u64s((uint64_t)iv), REP_INT, iv, iv, true};
+                return v;
+            }
+            Val v = {double_lit(d), REP_DOUBLE};
             return v;
         }
         case N_STR: {
@@ -6663,7 +8500,7 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         }
         case N_CALL: {
             Val v = emit_call(g, f, e);
-            emit_exception_check(g, f);
+            if (!f->quiet_body) emit_exception_check(g, f);
             return v;
         }
         case N_MEMBER:
@@ -6709,9 +8546,10 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         case N_AS: {
             Val inner = emit_expr(g, f, e->as.asExpr.expr);
             Ty *want = e->as.asExpr.ann ? ann_to_ty(e->as.asExpr.ann) : T_unknown;
-            if (want->k == TY_NUMBER)
-                return (Val){unbox(g, f, inner, T_f64, e->line, e->col),
-                             REP_DOUBLE};
+            if (want->k == TY_NUMBER) {
+                if (inner.rep == REP_INT || inner.rep == REP_DOUBLE) return inner;
+                return (Val){box(f, inner), REP_I64};
+            }
             if (want->k == TY_STRING || want->k == TY_BOOLEAN) {
                 Val out = {box(f, inner), REP_I64};
                 return out;
@@ -6844,7 +8682,6 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             // Compile-time only: the value is passed as-is.
             return emit_expr(g, f, e->as.borrow.expr);
         case N_THIS: {
-            if (e->as.thisExpr.sym) return read_sym(g, f, e->as.thisExpr.sym);
             Val out = {arena_strdup("%self"), REP_I64};
             return out;
         }
@@ -7041,6 +8878,92 @@ static void emit_ns_function(IRGen *g, Module *m) {
     ret(f, cached);
 }
 
+// One wrapper per export, under the stable name the loader looks up. The body
+// is the call the library would make itself: same argument slots, same boxed
+// convention, so a wrapper adds one call and changes no answer. `self` is the
+// caller's (the loader passes undefined) and ignored: an exported function
+// reads its module's variables through its own closure, so the wrapper builds
+// that closure here rather than trusting a receiver that came across the
+// boundary.
+static void emit_export_wrapper(IRGen *g, DynExport *e) {
+    FnNode *target = dyn_export_fn(e);
+    if (dyn_export_is_fn(e)) {
+        if (!target) return;
+        if (!target->info->emitted) {
+            target->info->emitted = true;
+            emit_function(g, target, str_fmt("t_fn_%d", target->info->id));
+        }
+    }
+    FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
+    memset(fn, 0, sizeof *fn);
+    fn->name = str_fmt("tdm_export_%s", dyn_export_name(e));
+    fn->line = target ? target->line : 0;
+    fn->col = target ? target->col : 0;
+    fn->mod = target ? target->mod : NULL;
+    FnInfo *info = (FnInfo *)arena_alloc(sizeof(FnInfo));
+    memset(info, 0, sizeof *info);
+    info->retTy = T_unknown;
+    fn->info = info;
+
+    FnEmitter *f = (FnEmitter *)arena_alloc(sizeof(FnEmitter));
+    memset(f, 0, sizeof *f);
+    buf_init(&f->lines);
+    buf_init(&f->allocas);
+    f->fn = fn;
+    f->name = fn->name;
+    f->current = arena_strdup("entry");
+    f->entryBlock = arena_strdup("entry");
+    if (g->nfns == g->capFns) {
+        g->capFns = g->capFns ? g->capFns * 2 : 32;
+        g->fns = (FnEmitter **)realloc(g->fns, (size_t)g->capFns * sizeof(FnEmitter *));
+    }
+    g->fns[g->nfns++] = f;
+
+    // A constant's wrapper ignores its arguments and answers the value the
+    // library's module slot holds; a function's forwards all six, behind a
+    // closure built over the library's own module cell.
+    if (dyn_export_is_fn(e)) {
+        Val self = make_closure(g, f, target);
+        char *r = tmp(f);
+        emit(f, "%s = call i64 @t_fn_%d(i64 %s, i32 %%argc, i64 %%a0, i64 %%a1, "
+                "i64 %%a2, i64 %%a3, i64 %%a4, i64 %%a5)",
+             r, target->info->id, self.reg);
+        ret(f, r);
+    } else {
+        declare_storage(g, f, dyn_export_sym(e));
+        Val v = read_sym(g, f, dyn_export_sym(e));
+        ret(f, box(f, v));
+    }
+}
+
+// What a shared build makes visible: the manifest, the loader's entry point,
+// and the wrappers. Everything else the module emits is hidden.
+static void emit_shared_surface(IRGen *g, Buf *out) {
+    Buf man;
+    buf_init(&man);
+    dyn_surface_manifest(g->surface, &man);
+    buf_printf(out, "@tdm_manifest = global [%zu x i8] c\"", man.len + 1);
+    escape_bytes(out, man.data ? man.data : "", man.len);
+    buf_str(out, "\\00\"\n\n");
+    free(man.data);
+
+    // The module's own initialiser, run once, on the first load. The flag is
+    // what makes a second `dyn.open` of the same library a no-op rather than a
+    // second round of top-level statements.
+    buf_str(out, "@tdm_loaded = hidden global i64 0\n\n");
+    buf_str(out, "define i64 @tdm_lib_load() {\nentry:\n");
+    buf_str(out, "  %was = load i64, ptr @tdm_loaded, align 8\n");
+    buf_str(out, "  %seen = icmp ne i64 %was, 0\n");
+    buf_str(out, "  br i1 %seen, label %done, label %run\n");
+    buf_str(out, "run:\n");
+    buf_str(out, "  store i64 1, ptr @tdm_loaded, align 8\n");
+    buf_printf(out, "  %%e = call i64 @tandem_entry(i64 %s, i32 0, i64 %s, i64 %s, "
+                    "i64 %s, i64 %s, i64 %s, i64 %s)\n",
+               u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF),
+               u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF));
+    buf_str(out, "  br label %done\ndone:\n  ret i64 0\n}\n\n");
+}
+
 static const char *signature(FnNode *fn) {
     if (fn->info->isMem) return "i64 %self, i32 %argc, ptr %argv";
     return "i64 %self, i32 %argc, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5";
@@ -7072,6 +8995,13 @@ static void build_module(IRGen *g, Analyzed *a) {
     }
 
     for (int i = 0; i < prog->modules.len; i++) emit_ns_function(g, prog->modules.data[i]);
+
+    // A shared build's visible surface, made last: every function it forwards
+    // to is already emitted by now.
+    if (g->shared) {
+        for (int i = 0; i < dyn_surface_len(g->surface); i++)
+            emit_export_wrapper(g, dyn_surface_at(g->surface, i));
+    }
 
     // Tables used by `import(expr)` when the path is only known at run time.
     {
@@ -7325,6 +9255,27 @@ static void build_module(IRGen *g, Analyzed *a) {
     }
 }
 
+// `hidden ` for a shared build, nothing for a program. A library's internal
+// symbols must not be interposable: two plugins in one process both define
+// `t_fn_7` and `cell_62`, and with default visibility the second one's
+// references would bind to the first one's storage.
+static const char *visibility(IRGen *g) { return g->shared ? "hidden " : ""; }
+
+// The state a process has one of: which statement is in flight, whether an
+// exception is pending, and the shadow stack's head. A program defines them; a
+// library declares them, so its `throw` is the host's exception and a host's
+// `catch` sees it.
+static bool shared_state_global(const char *name) {
+    static const char *const names[] = {
+        "@tandem_exception_flag", "@tandem_exception_value", "@tandem_here_line",
+        "@tandem_here_col", "@tandem_here_file", "@tandem_frame_top",
+        "@tandem_exc_line", "@tandem_exc_col", "@tandem_exc_file", NULL,
+    };
+    for (int i = 0; names[i]; i++)
+        if (strcmp(name, names[i]) == 0) return true;
+    return false;
+}
+
 // Writes one partition of the module: partition 0 defines every global and the
 // others declare them, and each partition defines only its own functions.
 //
@@ -7350,11 +9301,17 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
 
     for (int i = 0; i < g->ngdefs; i++) {
         GlobalDef *d = &g->gdefs[i];
-        if (strncmp(d->linkage, "external", 8) == 0) {
+        if (g->shared && shared_state_global(d->name)) {
+            // A library declares the host's state rather than defining its own:
+            // the exception in flight, the statement being run and the shadow
+            // stack are one thing across the boundary, not one per module.
+            buf_printf(out, "%s = external global %s\n", d->name, d->type);
+        } else if (strncmp(d->linkage, "external", 8) == 0) {
             // Defined by the runtime: every partition just declares it.
             buf_printf(out, "%s = %s %s\n", d->name, d->linkage, d->type);
         } else if (partition == 0) {
-            buf_printf(out, "%s = %s %s %s\n", d->name, d->linkage, d->type, d->body);
+            buf_printf(out, "%s = %s%s %s %s\n", d->name, visibility(g), d->linkage,
+                       d->type, d->body);
         } else {
             buf_printf(out, "%s = external %s %s\n", d->name, d->linkage, d->type);
         }
@@ -7388,7 +9345,7 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         if (g->fns[i] == g->entry) entry_part = assign[i];
     }
     if (partition == entry_part) {
-        buf_str(out, "define i64 @tandem_str_lits(i64 %self) {\nentry:\n");
+        buf_printf(out, "define %si64 @tandem_str_lits(i64 %%self) {\nentry:\n", visibility(g));
         for (int i = 0; i < g->nstrings; i++) {
             StrConst *s = &g->strings[i];
             if (!s->wide) continue;
@@ -7401,17 +9358,46 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         buf_printf(out, "  ret i64 %s\n}\n\n", u64s(V_UNDEF));
     }
 
+    bool any_alwaysinline = false;
     for (int i = 0; i < g->nfns; i++) {
         if (assign[i] != partition) continue;
         FnEmitter *f = g->fns[i];
-        buf_printf(out, "define i64 @%s(%s) {\n", f->name, signature(f->fn));
+        // The export wrappers are the surface a loader calls, so they are the
+        // one thing a shared build leaves visible.
+        const char *vis = strncmp(f->name, "tdm_export_", 11) == 0 ? "" : visibility(g);
+        // A leaf user function is the one case where the inliner's size
+        // heuristic costs a call boundary, which is also a shadow frame on
+        // every call. Nothing in it can recurse (it names no @t_fn_), so
+        // forcing the inline is safe; a body past the cap is left alone so
+        // code size stays bounded.
+        bool ai = f->fn->info && f->fn->info->alwaysInline;
+        if (!ai && strcmp(f->name, "tandem_entry") != 0 &&
+            strncmp(f->name, "tdm_export_", 11) != 0 && f->lines.data &&
+            !strstr(f->lines.data, "@t_fn_")) {
+            int nl = 0;
+            for (const char *q = f->lines.data; *q; q++)
+                if (*q == '\n') nl++;
+            if (nl <= 800) ai = true;
+        }
+        if (ai) any_alwaysinline = true;
+        buf_printf(out, "define %si64 @%s(%s)%s {\n", vis, f->name,
+                   signature(f->fn), ai ? " #0" : "");
         buf_str(out, "entry:\n");
         buf_add(out, f->allocas.data ? f->allocas.data : "", f->allocas.len);
         buf_add(out, f->lines.data ? f->lines.data : "", f->lines.len);
         if (!f->terminated) buf_printf(out, "  ret i64 %s\n", u64s(V_UNDEF));
         buf_str(out, "}\n\n");
     }
-
+    if (any_alwaysinline) buf_str(out, "attributes #0 = { alwaysinline }\n\n");
+    for (int k = 0; k < TBAA_FIELDS; k++) {
+        buf_printf(out, "!%d = !{!\"tandem_field_%d\", !%d, i64 0}\n",
+                   1000 + 2 * k, k, 1001 + 2 * k);
+        buf_printf(out, "!%d = !{!\"tandem_field_type\", !2000, i64 0}\n",
+                   1001 + 2 * k);
+    }
+    buf_printf(out, "!2000 = !{!\"omnipotent char\", !2001, i64 0}\n");
+    buf_printf(out, "!2001 = !{!\"Simple C/C++ TBAA\"}\n");
+    if (g->shared && partition == 0) emit_shared_surface(g, out);
 }
 
 static int compare_by_size_desc(const void *pa, const void *pb) {
@@ -7473,6 +9459,21 @@ static void check_all_functions_emitted(IRGen *g) {
 void generate_ir(Analyzed *a, Buf *out) {
     IRGen g;
     memset(&g, 0, sizeof g);
+    build_module(&g, a);
+    check_all_functions_emitted(&g);
+    int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));
+    write_module(&g, out, assign, 0);
+    free(assign);
+}
+
+// The whole library surface in one module. A library is small (it is an entry
+// module and whatever it imports) and its symbols are hidden, so splitting it
+// would buy nothing and cost a merge of the manifest and the entry point.
+void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out) {
+    IRGen g;
+    memset(&g, 0, sizeof g);
+    g.shared = true;
+    g.surface = d;
     build_module(&g, a);
     check_all_functions_emitted(&g);
     int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));

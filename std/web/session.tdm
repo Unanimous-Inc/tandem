@@ -1,0 +1,727 @@
+// Sessions: who a request belongs to, kept either in a signed cookie or on the
+// server behind an id, with fixation defence, both timeouts and the CSRF token
+// every form needs.
+//
+// Two modes, one API:
+//
+//   * `cookie` (the default) puts the session in the cookie and signs it with
+//     HMAC-SHA256. No store, nothing to reap, and a forged or edited payload is
+//     refused before it is parsed. The cost is that the data travels on every
+//     request, so it is for ids, roles and flash messages, not for a cart.
+//   * `server` keeps a random 256-bit id in the cookie and the record in a
+//     store, so the cookie carries nothing but an identifier. `MemoryStore` is
+//     the development one; `FileStore` and `SqliteStore` survive a restart;
+//     `redis` and `pg` implement the same three methods when those packages
+//     land, and nothing above the `Store` interface changes.
+//
+// What is defended and where:
+//
+//   * the id is 32 bytes from the kernel's CSPRNG, so it cannot be guessed and
+//     cannot be walked;
+//   * the cookie names the id and its MAC, so a client cannot ask the server to
+//     load an id it did not issue — that is what makes a store lookup safe;
+//   * `rotate()` re-issues the id on a privilege change and at every renewal
+//     interval, which is the session-fixation defence: an attacker's pre-set id
+//     is not the id the person ends up with;
+//   * idle and absolute timeouts are both enforced on load, and an expired
+//     record is destroyed rather than returned;
+//   * the cookie is `HttpOnly`, `Secure` and `SameSite=Lax` by default, and a
+//     `__Host-` prefix is applied when the cookie is host-only and secure;
+//   * the CSRF token is random per session, compared in constant time, and
+//     checked from either a form field or the `x-csrf-token` header.
+//
+// The key comes from the environment: `Sessions.fromEnv("SESSIONS_KEY")` reads
+// a hex string of at least 32 bytes and refuses anything shorter. A program
+// that has no key yet can ask for an ephemeral one, which is for development
+// and says so in its name.
+
+import * as http from "../net/http.tdm";
+
+const VERSION = "v1";
+
+// ---- cookie attributes --------------------------------------------------
+
+export class CookieOptions {
+  path: string = "/";
+  domain: string = "";
+  secure: boolean = true;
+  httpOnly: boolean = true;
+  sameSite: string = "Lax";
+  // Seconds, or -1 for a session cookie that ends with the browser.
+  maxAge: number = -1;
+
+  describe(self: CookieOptions): string {
+    return "path=" + self.path + ", secure=" + String(self.secure) +
+      ", httpOnly=" + String(self.httpOnly) + ", sameSite=" + self.sameSite;
+  }
+
+  merge(self: CookieOptions, given: any): CookieOptions {
+    const out = new CookieOptions();
+    out.path = kind given.path === "string" ? given.path as string : out.path;
+    out.domain = kind given.domain === "string" ? given.domain as string : out.domain;
+    if (kind given.secure === "boolean") out.secure = given.secure;
+    if (kind given.httpOnly === "boolean") out.httpOnly = given.httpOnly;
+    out.sameSite = kind given.sameSite === "string" ? given.sameSite as string : out.sameSite;
+    if (kind given.maxAge === "number") out.maxAge = given.maxAge;
+    return out;
+  }
+}
+
+// One Set-Cookie value, assembled by hand: the runtime's formatter exists, but
+// a session cookie's attributes are a decision this module owns and reads.
+export fn cookieHeader(name: string, value: string, options: CookieOptions): string {
+  let out = name + "=" + value;
+  if (options.path.length > 0) out += "; Path=" + options.path;
+  if (options.domain.length > 0) out += "; Domain=" + options.domain;
+  if (options.maxAge >= 0) out += "; Max-Age=" + String(options.maxAge);
+  if (options.httpOnly) out += "; HttpOnly";
+  if (options.secure) out += "; Secure";
+  if (options.sameSite.length > 0) out += "; SameSite=" + options.sameSite;
+  return out;
+}
+
+// ---- what a session is --------------------------------------------------
+
+export class Session {
+  id: string = "";
+  data: any = new Map();
+  createdAt: number = 0;
+  lastSeenAt: number = 0;
+  idleExpiresAt: number = 0;
+  absoluteExpiresAt: number = 0;
+  csrfToken: string = "";
+  needsRotation: boolean = false;
+  dirty: boolean = false;
+
+  get(self: Session, name: string): string | null {
+    const value = self.data.get(name);
+    return value === undefined ? null : value;
+  }
+
+  has(self: Session, name: string): boolean {
+    return self.data.has(name);
+  }
+
+  set(self: Session, name: string, value: string): Session {
+    self.data.set(name, value);
+    self.dirty = true;
+    return self;
+  }
+
+  unset(self: Session, name: string): Session {
+    self.data.delete(name);
+    self.dirty = true;
+    return self;
+  }
+
+  json(self: Session, name: string): any {
+    const raw = self.get(name);
+    if (raw === null) return null;
+    return JSON.parse(raw);
+  }
+
+  setJson(self: Session, name: string, value: any): Session {
+    return self.set(name, JSON.stringify(value));
+  }
+
+  describe(self: Session): string {
+    return "session " + (self.id.length > 8 ? self.id.slice(0, 4) + "…" : "") +
+      " (" + String(self.data.size) + " fields)";
+  }
+
+  toString(self: Session): string {
+    return self.describe();
+  }
+}
+
+// A store's record is the Session's own fields, so a store knows nothing about
+// cookies, HMACs or CSRF: it holds an id and a bag of strings with two clocks.
+export interface Store {
+  load(id: string): Session | null;
+  save(session: Session): void;
+  destroy(id: string): void;
+  reap(now: number): number;
+  describe(): string;
+}
+
+export class MemoryStore implements Store {
+  records: any = new Map();
+
+  load(self: MemoryStore, id: string): Session | null {
+    const got = self.records.get(id);
+    return got === undefined ? null : got;
+  }
+
+  save(self: MemoryStore, session: Session): void {
+    self.records.set(session.id, session);
+  }
+
+  destroy(self: MemoryStore, id: string): void {
+    self.records.delete(id);
+  }
+
+  reap(self: MemoryStore, now: number): number {
+    let removed = 0;
+    for (const id of self.records.keys()) {
+      const record = self.records.get(id) as Session;
+      if (record.idleExpiresAt <= now || record.absoluteExpiresAt <= now) {
+        self.records.delete(id);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  describe(self: MemoryStore): string {
+    return "memory store (" + String(self.records.size) + " sessions)";
+  }
+}
+
+// One file per session, rewritten whole through a temporary file and a rename,
+// so a crash mid-write leaves the old record rather than half a new one.
+export class FileStore implements Store {
+  dir: string;
+
+  constructor(self: FileStore, dir: string) {
+    self.dir = dir;
+    fs.mkdir(dir, { recursive: true });
+  }
+
+  private pathFor(self: FileStore, id: string): string {
+    // The id is base64url, so it is already a safe file name; refusing
+    // anything else keeps a store from being walked out of its directory.
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("session: bad id in store");
+    return path.join(self.dir, id + ".json");
+  }
+
+  load(self: FileStore, id: string): Session | null {
+    const file = self.pathFor(id);
+    if (!fs.exists(file)) return null;
+    let doc: any = null;
+    try {
+      doc = JSON.parse(fs.readFile(file));
+    } catch (e) {
+      // A file that is not a session is a file this store did not write.
+      return null;
+    }
+    return fromDoc(doc);
+  }
+
+  save(self: FileStore, session: Session): void {
+    const file = self.pathFor(session.id);
+    const temp = file + "." + randomId(6) + ".tmp";
+    fs.writeFile(temp, JSON.stringify(toDoc(session)));
+    fs.rename(temp, file);
+  }
+
+  destroy(self: FileStore, id: string): void {
+    const file = self.pathFor(id);
+    try {
+      fs.unlink(file);
+    } catch (e) {
+      // Destroying a session that is already gone is not a failure.
+    }
+  }
+
+  reap(self: FileStore, now: number): number {
+    let removed = 0;
+    for (const entry of fs.readdir(self.dir)) {
+      if (!entry.endsWith(".json")) continue;
+      const file = path.join(self.dir, entry);
+      let doc: any = null;
+      try {
+        doc = JSON.parse(fs.readFile(file));
+      } catch (e) {
+        continue;
+      }
+      if (kind doc.idleExpiresAt === "number" &&
+          (doc.idleExpiresAt <= now || doc.absoluteExpiresAt <= now)) {
+        try {
+          fs.unlink(file);
+          removed++;
+        } catch (e) {
+          // Raced with another reaper: the outcome is the same.
+        }
+      }
+    }
+    return removed;
+  }
+
+  describe(self: FileStore): string {
+    return "file store at " + self.dir;
+  }
+}
+
+// The store that survives a restart without a server: sqlite's own file. One
+// row per session, the data as JSON text, both clocks as integers.
+export class SqliteStore implements Store {
+  db: number;
+  statements: any = new Map();
+
+  constructor(self: SqliteStore, path: string) {
+    self.db = sqlite.open(path);
+    sqlite.exec(self.db,
+      "create table if not exists sessions (" +
+      "id text primary key, data text not null, created_at integer not null, " +
+      "last_seen_at integer not null, idle_expires_at integer not null, " +
+      "absolute_expires_at integer not null, csrf text not null)");
+  }
+
+  private statement(self: SqliteStore, sql: string): number {
+    const got = self.statements.get(sql);
+    if (got !== undefined) return got;
+    const stmt = sqlite.prepare(self.db, sql);
+    self.statements.set(sql, stmt);
+    return stmt;
+  }
+
+  load(self: SqliteStore, id: string): Session | null {
+    const stmt = self.statement(
+      "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
+      "from sessions where id = ?1");
+    sqlite.bind(stmt, 1, id);
+    const got = sqlite.step(stmt);
+    if (!got) {
+      sqlite.finalize(stmt);
+      self.statements.delete(
+        "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
+        "from sessions where id = ?1");
+      return null;
+    }
+    const session = new Session();
+    session.id = sqlite.column(stmt, 0);
+    const raw = sqlite.column(stmt, 1);
+    const doc = JSON.parse(raw);
+    for (const key of Object.keys(doc)) session.data.set(key, String(doc[key]));
+    session.createdAt = sqlite.column(stmt, 2);
+    session.lastSeenAt = sqlite.column(stmt, 3);
+    session.idleExpiresAt = sqlite.column(stmt, 4);
+    session.absoluteExpiresAt = sqlite.column(stmt, 5);
+    session.csrfToken = sqlite.column(stmt, 6);
+    sqlite.finalize(stmt);
+    self.statements.delete(
+      "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
+      "from sessions where id = ?1");
+    return session;
+  }
+
+  save(self: SqliteStore, session: Session): void {
+    const bag: any = {};
+    for (const key of session.data.keys()) bag[key] = session.data.get(key) as string;
+    const stmt = self.statement(
+      "insert into sessions (id, data, created_at, last_seen_at, idle_expires_at, " +
+      "absolute_expires_at, csrf) values (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
+      "on conflict(id) do update set data = ?2, last_seen_at = ?4, " +
+      "idle_expires_at = ?5, absolute_expires_at = ?6, csrf = ?7");
+    sqlite.bind(stmt, 1, session.id);
+    sqlite.bind(stmt, 2, JSON.stringify(bag));
+    sqlite.bind(stmt, 3, session.createdAt);
+    sqlite.bind(stmt, 4, session.lastSeenAt);
+    sqlite.bind(stmt, 5, session.idleExpiresAt);
+    sqlite.bind(stmt, 6, session.absoluteExpiresAt);
+    sqlite.bind(stmt, 7, session.csrfToken);
+    sqlite.step(stmt);
+    sqlite.finalize(stmt);
+    self.statements.delete(
+      "insert into sessions (id, data, created_at, last_seen_at, idle_expires_at, " +
+      "absolute_expires_at, csrf) values (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
+      "on conflict(id) do update set data = ?2, last_seen_at = ?4, " +
+      "idle_expires_at = ?5, absolute_expires_at = ?6, csrf = ?7");
+  }
+
+  destroy(self: SqliteStore, id: string): void {
+    const stmt = self.statement("delete from sessions where id = ?1");
+    sqlite.bind(stmt, 1, id);
+    sqlite.step(stmt);
+    sqlite.finalize(stmt);
+    self.statements.delete("delete from sessions where id = ?1");
+  }
+
+  reap(self: SqliteStore, now: number): number {
+    const stmt = self.statement(
+      "delete from sessions where idle_expires_at <= ?1 or absolute_expires_at <= ?1");
+    sqlite.bind(stmt, 1, now);
+    sqlite.step(stmt);
+    const removed = sqlite.changes(self.db);
+    sqlite.finalize(stmt);
+    self.statements.delete(
+      "delete from sessions where idle_expires_at <= ?1 or absolute_expires_at <= ?1");
+    return removed;
+  }
+
+  describe(self: SqliteStore): string {
+    return "sqlite store";
+  }
+}
+
+fn toDoc(session: Session): any {
+  const bag: any = {};
+  for (const key of session.data.keys()) bag[key] = session.data.get(key) as string;
+  return {
+    id: session.id,
+    data: bag,
+    createdAt: session.createdAt,
+    lastSeenAt: session.lastSeenAt,
+    idleExpiresAt: session.idleExpiresAt,
+    absoluteExpiresAt: session.absoluteExpiresAt,
+    csrf: session.csrfToken,
+  };
+}
+
+fn fromDoc(doc: any): Session {
+  const session = new Session();
+  session.id = String(doc.id);
+  if (kind doc.data === "object" && doc.data !== null) {
+    for (const key of Object.keys(doc.data)) session.data.set(key, String(doc.data[key]));
+  }
+  session.createdAt = Number(doc.createdAt);
+  session.lastSeenAt = Number(doc.lastSeenAt);
+  session.idleExpiresAt = Number(doc.idleExpiresAt);
+  session.absoluteExpiresAt = Number(doc.absoluteExpiresAt);
+  session.csrfToken = String(doc.csrf);
+  return session;
+}
+
+// ---- the manager --------------------------------------------------------
+
+export class Config {
+  name: string = "sid";
+  mode: string = "cookie";       // "cookie" or "server"
+  idleMs: number = 2 * 60 * 60 * 1000;
+  absoluteMs: number = 7 * 24 * 60 * 60 * 1000;
+  // How much of the idle window may pass before the record is written again:
+  // renewing on every request would write a session row per asset fetched.
+  renewAfterMs: number = 15 * 60 * 1000;
+  csrfField: string = "_csrf";
+  csrfHeader: string = "x-csrf-token";
+  cookie: CookieOptions = new CookieOptions();
+
+  merge(self: Config, given: any): Config {
+    const out = new Config();
+    out.name = kind given.name === "string" ? given.name as string : out.name;
+    out.mode = kind given.mode === "string" ? given.mode as string : out.mode;
+    if (kind given.idleMs === "number") out.idleMs = given.idleMs;
+    if (kind given.absoluteMs === "number") out.absoluteMs = given.absoluteMs;
+    if (kind given.renewAfterMs === "number") out.renewAfterMs = given.renewAfterMs;
+    out.csrfField = kind given.csrfField === "string" ? given.csrfField as string : out.csrfField;
+    out.csrfHeader = kind given.csrfHeader === "string" ? given.csrfHeader as string : out.csrfHeader;
+    if (kind given.cookie === "object" && given.cookie !== null) {
+      out.cookie = out.cookie.merge(given.cookie);
+    }
+    return out;
+  }
+}
+
+export fn randomId(bytesWanted: number = 32): string {
+  return oauthFreeBase64url(crypto.randomBytes(bytesWanted));
+}
+
+fn oauthFreeBase64url(raw: any[]): string {
+  let out = "";
+  for (const b of raw) out += String.fromCharCode(b as number);
+  return base64.encode(out).replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
+}
+
+fn hexToBytes(hex: string): number[] {
+  if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(hex)) {
+    throw new Error("session: the key is not an even-length hex string");
+  }
+  const out: number[] = [];
+  for (let i = 0; i < hex.length; i += 2) out.push(parseInt(hex.slice(i, i + 2), 16));
+  return out;
+}
+
+fn bytesToBinary(data: number[]): string {
+  let out = "";
+  const chunks: string[] = [];
+  for (const b of data) {
+    out += String.fromCharCode(b);
+    if (out.length >= 4096) {
+      chunks.push(out);
+      out = "";
+    }
+  }
+  chunks.push(out);
+  return chunks.join("");
+}
+
+export class Sessions {
+  config: Config;
+  key: string;
+  store: Store | null;
+  // How many sessions were refused, for a test or a metric to read.
+  refused: number = 0;
+  created: number = 0;
+
+  constructor(self: Sessions, config: any, key: string, store: Store | null = null) {
+    const merged = new Config().merge(kind config === "object" ? config : {});
+    self.config = merged;
+    const config2 = merged;
+    self.key = key;
+    self.store = store;
+    if (config2.mode === "server" && store === null) {
+      throw new Error("session: server mode needs a store");
+    }
+  }
+
+  // The key a real deployment uses: 32 bytes or more of hex from the
+  // environment. A shorter one is refused here rather than used weakly.
+  static fromEnv(variable: string = "SESSIONS_KEY", config: any = {},
+                 store: Store | null = null): Sessions {
+    const raw = os.getenv(variable);
+    if (raw === undefined || raw.length === 0) {
+      throw new Error("session: " + variable + " is not set; a session key is not optional");
+    }
+    const bytes = hexToBytes(raw);
+    if (bytes.length < 32) {
+      throw new Error("session: " + variable + " must be at least 32 bytes of hex (64 characters)");
+    }
+    return new Sessions(config, raw.toLowerCase(), store);
+  }
+
+  // Development only: a key that dies with the process, so a restart logs
+  // everyone out. The name says so.
+  static ephemeral(config: any = {}, store: Store | null = null): Sessions {
+    return new Sessions(config, bytesToHex(crypto.randomBytes(32)), store);
+  }
+}
+
+fn bytesToHex(data: any[]): string {
+  let out = "";
+  for (const b of data) out += (b as number).toString(16).padStart(2, "0");
+  return out;
+}
+
+// ---- the signing --------------------------------------------------------
+
+fn mac(key: string, payload: string): string {
+  return crypto.hmac("sha256", key, payload);
+}
+
+fn cookieName(config: Config): string {
+  if (config.cookie.secure && config.cookie.domain.length === 0 &&
+      config.cookie.path === "/" && !config.name.startsWith("__Host-")) {
+    // The `__Host-` prefix is the browser's own guarantee that a cookie is
+    // host-only, secure and rooted at `/`, so it cannot be set from a
+    // subdomain. It is only legal when all three hold.
+    return "__Host-" + config.name;
+  }
+  return config.name;
+}
+
+// The cookie value: version, the id, and the MAC over both. The MAC is what
+// makes a client's cookie a statement the server can believe.
+fn seal(config: Config, key: string, id: string, extra: string): string {
+  const payload = VERSION + "|" + id + (extra.length > 0 ? "|" + extra : "");
+  const tag = mac(key, payload);
+  const encoded = base64.encode(payload).replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
+  return encoded + "." + tag.slice(0, 43);
+}
+
+// Answers `[id, extra]` or `null` when the value was not written by this key.
+fn unseal(config: Config, key: string, value: string): string[] | null {
+  const dot = value.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const encoded = value.slice(0, dot);
+  const tag = value.slice(dot + 1);
+  const padded = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  let payload = "";
+  try {
+    payload = base64.decode(padded + "=".repeat((4 - (padded.length % 4)) % 4));
+  } catch (e) {
+    return null;
+  }
+  const expected = mac(key, payload).slice(0, 43);
+  if (!crypto.equal(tag, expected)) return null;
+  const parts = payload.split("|");
+  if (parts.length < 2 || parts[0] !== VERSION) return null;
+  return parts.slice(1);
+}
+
+// ---- the flow -----------------------------------------------------------
+
+// The session behind a request, creating one when there is nothing to load.
+// `extra` is the request's own data when the session lives in the cookie: the
+// payload is the session, not an id pointing at it.
+export fn open(sessions: Sessions, req: http.Request): Session {
+  const config = sessions.config;
+  const name = cookieName(config);
+  const raw = req.cookie(name);
+  const now = Date.now();
+  if (raw !== null) {
+    const parts = unseal(config, sessions.key, raw);
+    if (parts === null) {
+      sessions.refused++;
+    } else if (config.mode === "cookie") {
+      const loaded = sessionFromCookie(parts[0]);
+      if (loaded !== null) {
+        if (isAlive(loaded, now)) {
+          loaded.lastSeenAt = now;
+          loaded.idleExpiresAt = now + config.idleMs;
+          loaded.csrfToken = parts.length > 1 && parts[1].length > 0 ? parts[1] : newCsrf();
+          return loaded;
+        }
+        sessions.refused++;
+      }
+    } else {
+      const loaded = sessions.store as Store;
+      const record = loaded.load(parts[0]);
+      if (record !== null) {
+        if (isAlive(record, now)) {
+          const renew = now - record.lastSeenAt >= config.renewAfterMs;
+          record.lastSeenAt = now;
+          record.idleExpiresAt = now + config.idleMs;
+          if (renew) record.needsRotation = true;
+          if (record.csrfToken.length === 0) record.csrfToken = newCsrf();
+          return record;
+        }
+        // An expired record is destroyed, not handed back: a dead session is
+        // dead on both sides of the cookie.
+        loaded.destroy(record.id);
+        sessions.refused++;
+      }
+    }
+  }
+  return fresh(sessions);
+}
+
+fn newCsrf(): string {
+  return randomId(32);
+}
+
+fn isAlive(session: Session, now: number): boolean {
+  if (session.absoluteExpiresAt <= now) return false;
+  if (session.idleExpiresAt <= now) return false;
+  return true;
+}
+
+fn sessionFromCookie(payload: string): Session | null {
+  let doc: any = null;
+  try {
+    doc = JSON.parse(payload);
+  } catch (e) {
+    return null;
+  }
+  const session = new Session();
+  session.id = kind doc.id === "string" ? doc.id : randomId();
+  if (kind doc.data === "object" && doc.data !== null) {
+    for (const key of Object.keys(doc.data)) session.data.set(key, String(doc.data[key]));
+  }
+  session.createdAt = kind doc.createdAt === "number" ? doc.createdAt : Date.now();
+  session.lastSeenAt = Date.now();
+  session.idleExpiresAt = kind doc.idleExpiresAt === "number" ? doc.idleExpiresAt : 0;
+  session.absoluteExpiresAt = kind doc.absoluteExpiresAt === "number" ? doc.absoluteExpiresAt : 0;
+  session.csrfToken = kind doc.csrf === "string" ? doc.csrf : "";
+  return session;
+}
+
+fn newSession(sessions: Sessions): Session {
+  const now = Date.now();
+  const session = new Session();
+  session.id = randomId(32);
+  session.createdAt = now;
+  session.lastSeenAt = now;
+  session.idleExpiresAt = now + sessions.config.idleMs;
+  session.absoluteExpiresAt = now + sessions.config.absoluteMs;
+  session.csrfToken = newCsrf();
+  session.dirty = true;
+  sessions.created++;
+  return session;
+}
+
+export fn fresh(sessions: Sessions): Session {
+  return newSession(sessions);
+}
+
+// Writes the session back: the store row in server mode, and the cookie in
+// both modes. Called once per response, after the handler.
+export fn commit(sessions: Sessions, session: Session, res: http.Response): void {
+  const config = sessions.config;
+  const name = cookieName(config);
+  if (config.mode === "server") {
+    (sessions.store as Store).save(session);
+  }
+  let value = "";
+  if (config.mode === "cookie") {
+    const doc: any = {};
+    for (const key of session.data.keys()) doc[key] = session.data.get(key) as string;
+    const payload = JSON.stringify({
+      id: session.id,
+      data: doc,
+      createdAt: session.createdAt,
+      idleExpiresAt: session.idleExpiresAt,
+      absoluteExpiresAt: session.absoluteExpiresAt,
+      csrf: session.csrfToken,
+    });
+    value = seal(config, sessions.key, payload, session.csrfToken);
+  } else {
+    value = seal(config, sessions.key, session.id, session.csrfToken);
+  }
+  const options = config.cookie;
+  if (options.maxAge >= 0) options.maxAge = Math.round(config.idleMs / 1000);
+  res.append("set-cookie", cookieHeader(name, value, options));
+  session.dirty = false;
+}
+
+// A new id with the same data. This is the fixation defence and the privilege
+// change: an id that existed before the person proved who they are is not an id
+// they may keep.
+export fn rotate(sessions: Sessions, session: Session): void {
+  const previous = session.id;
+  session.id = randomId(32);
+  session.needsRotation = false;
+  session.dirty = true;
+  if (sessions.config.mode === "server") {
+    (sessions.store as Store).destroy(previous);
+  }
+}
+
+export fn destroy(sessions: Sessions, session: Session, res: http.Response): void {
+  if (sessions.config.mode === "server") {
+    (sessions.store as Store).destroy(session.id);
+  }
+  res.append("set-cookie", cookieHeader(cookieName(sessions.config), "",
+    expiredOptions(sessions.config.cookie)));
+}
+
+fn expiredOptions(base: CookieOptions): CookieOptions {
+  const out = new CookieOptions();
+  out.path = base.path;
+  out.domain = base.domain;
+  out.secure = base.secure;
+  out.httpOnly = base.httpOnly;
+  out.sameSite = base.sameSite;
+  out.maxAge = 0;
+  return out;
+}
+
+// ---- CSRF ---------------------------------------------------------------
+
+export fn csrfToken(session: Session): string {
+  if (session.csrfToken.length === 0) session.csrfToken = newCsrf();
+  return session.csrfToken;
+}
+
+// The token a form carries, or the one a script sends in the header.
+export fn csrfFromRequest(sessions: Sessions, req: http.Request): string {
+  const field = sessions.config.csrfField;
+  const header = req.header(sessions.config.csrfHeader);
+  if (header !== null) return header;
+  const body = req.form();
+  const got = body.get(field);
+  return got === undefined ? "" : got;
+}
+
+// Constant time, so that a token cannot be discovered a byte at a time.
+export fn verifyCsrf(session: Session, token: string): boolean {
+  if (token === null || token === undefined || token.length === 0) return false;
+  if (session.csrfToken.length === 0) return false;
+  return crypto.equal(token, session.csrfToken);
+}
+
+export fn requireCsrf(sessions: Sessions, session: Session, req: http.Request): void {
+  const got = csrfFromRequest(sessions, req);
+  if (!verifyCsrf(session, got)) {
+    throw new http.HttpError(403, "the request's CSRF token does not match this session's");
+  }
+}

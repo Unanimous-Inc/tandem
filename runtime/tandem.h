@@ -2,12 +2,14 @@
 //
 // Values are 64-bit NaN-boxed words:
 //
-//   double    any bit pattern whose top 16 bits are not 0x7FF9 or 0x7FFA
+//   double    any bit pattern whose top 16 bits are not 0x7FF9, 0x7FFA or
+//             0x7FFB; NaN is canonicalised to one quiet-NaN pattern
 //   immediate top 16 bits 0x7FF9, low 48 bits: 0 false, 1 true, 2 null,
 //             3 undefined, 16 Math, 17 JSON, 18 Promise, 19 Date,
 //             20 terminal, 21 base64, 22 crypto, 23 memory, 24 net, 25 http,
 //             26 ws, 27 h2, 28 fs, 29 os, 30 gzip, 47 zlib
 //   pointer   top 16 bits 0x7FFA, low 48 bits: heap address
+//   integer   top 16 bits 0x7FFB, low 48 bits: two's-complement -2^47..2^47-1
 //
 // Tandem functions use one calling convention:
 //
@@ -40,7 +42,12 @@ typedef uint64_t Value;
 
 #define TAG_IMM ((uint64_t)0x7FF9ULL << 48)
 #define TAG_PTR ((uint64_t)0x7FFAULL << 48)
+#define TAG_INT ((uint64_t)0x7FFBULL << 48)
 #define MASK48  0x0000FFFFFFFFFFFFULL
+// One quiet NaN for every double NaN in a Value, clear of the tag space.
+#define CANON_NAN ((uint64_t)0x7FF8000000000000ULL)
+#define INT_PAYLOAD_MIN (-((int64_t)1 << 47))
+#define INT_PAYLOAD_MAX (((int64_t)1 << 47) - 1)
 
 #define V_FALSE (TAG_IMM | 0ULL)
 #define V_TRUE  (TAG_IMM | 1ULL)
@@ -54,7 +61,7 @@ typedef uint64_t Value;
 // numbers below are asserted against these macros and walked for duplicates by
 // tests/hostids.c.
 //
-// Taken: 16-30, 32-36, 39-43, 45, 47-49. Free: 19 (was Date, retired when
+// Taken: 16-30, 32-36, 39-43, 45-50. Free: 19 (was Date, retired when
 // Date became a class), 31, 37, 38, 44, 46, 50-63. A new object takes a number from
 // the free list and adds its row here in the same commit.
 #define TANDEM_HOST_TAG_LIST(X) \
@@ -86,7 +93,23 @@ typedef uint64_t Value;
     X(HOST_SQLITE, 46) \
     X(HOST_ZLIB, 47) \
     X(HOST_STREAM, 48) \
-    X(HOST_TUI, 49)
+    X(HOST_TUI, 49) \
+    X(HOST_TAR, 50) \
+    X(HOST_ZIP, 51) \
+    X(HOST_DYN, 52) \
+    X(HOST_LZ4, 53) \
+    X(HOST_SNAPPY, 54) \
+    X(HOST_ZSTD, 55) \
+    X(HOST_XZ, 56) \
+    X(HOST_CSV, 57) \
+    X(HOST_TOML, 58) \
+    X(HOST_CBOR, 59) \
+    X(HOST_MSGPACK, 60) \
+    X(HOST_YAML, 61) \
+    X(HOST_PROTO, 62) \
+    X(HOST_MD, 63) \
+    X(HOST_IMAGE, 64) \
+    X(HOST_CANVAS, 65)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -120,7 +143,22 @@ typedef uint64_t Value;
 #define HOST_ZLIB     (TAG_IMM | 47ULL)
 #define HOST_STREAM   (TAG_IMM | 48ULL)
 #define HOST_TUI      (TAG_IMM | 49ULL)
-
+#define HOST_TAR      (TAG_IMM | 50ULL)
+#define HOST_ZIP      (TAG_IMM | 51ULL)
+#define HOST_DYN  (TAG_IMM | 52ULL)
+#define HOST_LZ4  (TAG_IMM | 53ULL)
+#define HOST_SNAPPY   (TAG_IMM | 54ULL)
+#define HOST_ZSTD   (TAG_IMM | 55ULL)
+#define HOST_XZ   (TAG_IMM | 56ULL)
+#define HOST_CSV   (TAG_IMM | 57ULL)
+#define HOST_TOML   (TAG_IMM | 58ULL)
+#define HOST_CBOR   (TAG_IMM | 59ULL)
+#define HOST_MSGPACK   (TAG_IMM | 60ULL)
+#define HOST_YAML   (TAG_IMM | 61ULL)
+#define HOST_PROTO   (TAG_IMM | 62ULL)
+#define HOST_MD   (TAG_IMM | 63ULL)
+#define HOST_IMAGE   (TAG_IMM | 64ULL)
+#define HOST_CANVAS  (TAG_IMM | 65ULL)
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
 #define TANDEM_HOST_TAG_ASSERT(name, num) \
@@ -144,16 +182,40 @@ enum { TANDEM_HOST_TAGS_COUNT = (int)(sizeof TANDEM_HOST_TAGS / sizeof TANDEM_HO
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
-static inline bool is_num(Value v) {
+static inline bool is_int(Value v) { return (v >> 48) == 0x7FFB; }
+// A raw double is any pattern outside the tag space; 0x7FFC..0x7FFF are NaN
+// patterns and answer as the canonical NaN when a double is read.
+static inline bool is_double(Value v) {
     uint64_t t = v >> 48;
-    return t != 0x7FF9 && t != 0x7FFA;
+    return t != 0x7FF9 && t != 0x7FFA && t != 0x7FFB;
+}
+// A number for readers that do not care which side of the tag an int lives on.
+static inline bool is_num(Value v) { return is_int(v) || is_double(v); }
+static inline int64_t to_int(Value v) {
+    return (int64_t)(v << 16) >> 16;
+}
+static inline Value from_int(int64_t i) {
+    return TAG_INT | ((uint64_t)i & MASK48);
+}
+static inline bool int_fits(int64_t i) {
+    return i >= INT_PAYLOAD_MIN && i <= INT_PAYLOAD_MAX;
 }
 static inline Value from_double(double d) {
+    if (d != d) return CANON_NAN;
     Value v;
     memcpy(&v, &d, 8);
     return v;
 }
 static inline double to_double(Value v) {
+    if (is_int(v)) return (double)to_int(v);
+    // An unknown tag inside the NaN range reads as the one canonical NaN.
+    uint64_t t = v >> 48;
+    if (t >= 0x7FF8 && t <= 0x7FFF) {
+        double d;
+        uint64_t c = CANON_NAN;
+        memcpy(&d, &c, 8);
+        return d;
+    }
     double d;
     memcpy(&d, &v, 8);
     return d;
@@ -187,6 +249,9 @@ enum {
     T_REGEX = 16,
     T_MAP = 17, // the storage behind a Map or Set instance
     T_PARTIAL = 18, // a function bound to leading arguments: `f.bind(receiver, a)`
+    T_FOREIGN = 19, // a C address: a `cstring` or a `ptr` (runtime/ffi.c)
+    T_LIB = 20, // a dynamically loaded library: `dyn.open`'s handle
+    T_BUILDER = 21, // the storage behind a Builder instance (runtime/builder.c)
 };
 
 typedef struct {
@@ -308,6 +373,17 @@ typedef struct {
     Obj h;   // 0
     Value v; // 8
 } Cell;
+
+// A C address in a Tandem value. `owned` says whether `cstr` allocated the
+// bytes, which is the only case `cstrFree` releases: a buffer a library
+// returned belongs to the library.
+typedef struct {
+    Obj h;         // 0
+    char *p;       // 8
+    size_t len;    // 16, the byte count of an owned cstring
+    uint32_t owned; // 24
+    uint32_t pad;  // 28
+} Foreign;
 
 // Closure flags
 #define FN_GEN     1u
@@ -471,6 +547,36 @@ Value tandem_manual_read_string(Value buf, double offset, double len, int line, 
 void tandem_manual_write_string(Value buf, double offset, Value text, int line, int col);
 bool is_manual(Value v);
 
+// ---- dynamically loaded libraries ---------------------------------------
+//
+// A handle is a heap object so the collector traces the strings it carries;
+// the dlopen handle and the parsed manifest are plain pointers beside them.
+// The handle is immortal for the life of the process: see runtime/dyn.c for why
+// unloading cannot be made safe when the library may have installed a callback
+// the host still holds, or returned a closure whose code lives in its image.
+typedef struct {
+    Obj h;         // 0
+    Value path;    // string, the file that was loaded
+    Value name;    // string, the library's name from its manifest
+    Value version; // string, the tandem version it was built against
+    Value exports; // array of strings, each "<name>\t<signature>"
+    void *handle;  // dlopen handle
+    int32_t abi;   // the ABI number the manifest declared
+    int32_t pad;
+} DynLib;
+
+// A library failure: an Error subclass carrying a `code` from the closed set
+// the loader documents. Declared beside the loader because every path in it
+// reports this way.
+void tandem_dyn_error(const char *code, const char *message);
+Value tandem_dyn_open(Value spec, int line, int col);
+Value tandem_dyn_sym(Value lib, Value name, Value expect, int line, int col);
+Value tandem_dyn_value(Value lib, Value name, Value expect, int line, int col);
+Value tandem_dyn_libs(void);
+// The manifest a compiled library carries, read out of the file without
+// running any of its code. malloc'd and NUL-terminated, or NULL.
+char *tandem_dyn_manifest_in_file(const char *path);
+
 // Offsets the compiler relies on, in runtime/layout.h so that the literal
 // encoding in compiler/irgen.c reads the same numbers.
 
@@ -612,12 +718,24 @@ void tandem_gc_add_root(void *slot);
 void tandem_gc_add_root_range(void *base, size_t words);
 void tandem_gc_add_root_fn(void (*fn)(void));
 void tandem_gc_mark(Value v);
+void tandem_gc_block_is_atom(void *payload);
 void tandem_gc_start(void *stack_top);
 void tandem_gc_clear_caches(void);
 void tandem_gc_collect(void);
 double tandem_gc_live_bytes(void);
 Value tandem_mem_stats(void);
 Value tandem_str_new(const char *data, size_t len);
+
+// ---- the extern surface (runtime/ffi.c) ---------------------------------
+
+Value tandem_ffi_cstring_new(Value s);
+void tandem_ffi_cstring_free(Value c);
+Value tandem_ffi_cstring_text(Value c);
+char *tandem_ffi_cstring_ptr(Value c);
+Value tandem_ffi_cstring_view(void *p);
+Value tandem_ffi_ptr_view(void *p);
+void *tandem_ffi_ptr_value(Value v);
+void tandem_ffi_bind(const char *lib, const char *sym, void **slot, int line, int col);
 // A string block with room for `len` bytes and nothing written yet: the caller
 // fills data[], then sets len, the terminator and STR_ASCII itself.
 Str *tandem_str_alloc(size_t len);
@@ -653,15 +771,21 @@ int tandem_cp_width(uint32_t cp);
 Value tandem_typeof(Value v);
 Value tandem_array_from_range(Value *argv, int from, int argc);
 
-// gzip / DEFLATE decompression (runtime/gzip.c). The output is malloc'd and
-// belongs to the caller; the gzip trailer's CRC and length are verified.
+// gzip / DEFLATE decompression (runtime/gzip.c). A gzip file may hold several
+// members -- `cat a.gz b.gz` is one file, not a corruption -- and the answer is
+// their concatenation. Every member's CRC and length are verified.
 bool tandem_gzip_inflate(const unsigned char *in, size_t len,
                          unsigned char **out, size_t *out_len);
 
 // gzip / DEFLATE compression (runtime/gzip.c). The output is malloc'd and
 // belongs to the caller; false means the input could not be compressed.
+// `level` is 0 (stored blocks) to 9 (longest hash-chain search); 6 is the
+// default the two-argument form keeps, and it is the level whose bytes this
+// has always written.
 bool tandem_gzip_deflate(const unsigned char *in, size_t len,
                          unsigned char **out, size_t *out_len);
+bool tandem_gzip_deflate_level(const unsigned char *in, size_t len, int level,
+                               unsigned char **out, size_t *out_len);
 
 // Raw DEFLATE (RFC 1951), with no header and no checksum, and the zlib
 // container (RFC 1950) around the same stream. `level` is 0 (stored blocks) to
@@ -689,6 +813,55 @@ bool tandem_zlib_inflate(const unsigned char *in, size_t len,
 Value tandem_stream_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                            Value a3, Value a4, Value a5);
 
+// tar: one archive, read or written as a whole, behind a handle (runtime/tar.c).
+Value tandem_tar_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// zip: one archive, read through its central directory, behind a handle
+// (runtime/zip.c).
+Value tandem_zip_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// lz4: the frame format around the block format (runtime/lz4.c).
+Value tandem_lz4_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// snappy: the raw block format libsnappy's C API reads and writes
+// (runtime/snappy.c).
+Value tandem_snappy_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// zstd: the system libzstd's frame format (runtime/zstd.c).
+Value tandem_zstd_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// xz: the system liblzma's .xz stream (runtime/xz.c).
+Value tandem_xz_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// csv: records of fields, read into rows and written back out (runtime/csv.c).
+Value tandem_csv_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// toml: a TOML document read into objects, arrays and scalars (runtime/toml.c).
+Value tandem_toml_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// cbor: the value model written as one binary item (runtime/cbor.c).
+Value tandem_cbor_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// msgpack: the value model written in the wire's type-byte form
+// (runtime/msgpack.c).
+Value tandem_msgpack_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// yaml: the block subset documents are written in (runtime/yaml.c).
+Value tandem_yaml_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// proto: the protocol buffers wire format, driven by a schema object
+// (runtime/proto.c).
+Value tandem_proto_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// md: Markdown rendered to HTML (runtime/md.c).
+Value tandem_md_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
+// image and canvas: codecs, resampling and the 2D drawing layer
+// (runtime/image.c). Both take opaque handles, the same shape as stream's.
+Value tandem_image_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                          Value a3, Value a4, Value a5);
+Value tandem_canvas_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
+                           Value a3, Value a4, Value a5);
 Value tandem_array_new(size_t cap);
 Value tandem_array_rest(Value arr, int from);
 void tandem_array_reserve(Value arr, size_t want);
@@ -925,6 +1098,13 @@ enum {
     B_DECODEURICOMPONENT,
     B_STRUCTUREDCLONE,
     B_STRINGRAW,
+    // The ids below must match compiler/builtins.h's enum exactly: a builtin's
+    // closure is looked up by this number.
+    B_REGEXP = 26,
+    B_REGEXP_ESCAPE = 27,
+    B_CSTR = 28,
+    B_CSTR_FREE = 29,
+    B_CSTR_TEXT = 30,
 };
 
 // The ids themselves live in one file both sides include.
@@ -997,6 +1177,8 @@ static inline bool method_is_host(int id) {
            (id >= M_GZIP_MIN && id <= M_GZIP_MAX) ||
            (id >= M_ZLIB_MIN && id <= M_ZLIB_MAX) ||
            (id >= M_STREAM_MIN && id <= M_STREAM_MAX) ||
+           (id >= M_IMAGE_MIN && id <= M_IMAGE_MAX) ||
+           (id >= M_CANVAS_MIN && id <= M_CANVAS_MAX) ||
 
            (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX) ||
            (id >= M_DNS_MIN && id <= M_DNS_MAX) ||
@@ -1007,6 +1189,19 @@ static inline bool method_is_host(int id) {
            (id >= M_FS_JOB_MIN && id <= M_FS_JOB_MAX) ||
            (id >= M_CRYPTO2_MIN && id <= M_CRYPTO2_MAX) ||
            (id >= M_ZLIB2_MIN && id <= M_ZLIB2_MAX) ||
+           (id >= M_TAR_MIN && id <= M_TAR_MAX) ||
+           (id >= M_ZIP_MIN && id <= M_ZIP_MAX) ||
+           (id >= M_LZ4_MIN && id <= M_LZ4_MAX) ||
+           (id >= M_SNAPPY_MIN && id <= M_SNAPPY_MAX) ||
+           (id >= M_ZSTD_MIN && id <= M_ZSTD_MAX) ||
+           (id >= M_XZ_MIN && id <= M_XZ_MAX) ||
+           (id >= M_CSV_MIN && id <= M_CSV_MAX) ||
+           (id >= M_TOML_MIN && id <= M_TOML_MAX) ||
+           (id >= M_CBOR_MIN && id <= M_CBOR_MAX) ||
+           (id >= M_MSGPACK_MIN && id <= M_MSGPACK_MAX) ||
+           (id >= M_YAML_MIN && id <= M_YAML_MAX) ||
+           (id >= M_PROTO_MIN && id <= M_PROTO_MAX) ||
+           (id >= M_MD_MIN && id <= M_MD_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
            // The Object statics numbered one by one after the ranges were
@@ -1097,7 +1292,19 @@ void tandem_errors_init(void);
 // constructor that takes no argument, milliseconds, an ISO string or calendar
 // components, and the getters. Built at start-up with the host objects.
 extern Value tandem_Date_class;
+extern Value tandem_Builder_class;
 void tandem_date_init(void);
+void tandem_builder_init(void);
+Value tandem_builder_new(void);
+void tandem_builder_append_value(Value bv, Value piece);
+void tandem_builder_append_cp(Value bv, uint32_t cp);
+void tandem_builder_clear(Value bv);
+double tandem_builder_len(Value bv);
+Value tandem_builder_to_string(Value bv);
+Value tandem_builder_take(Value bv);
+size_t tandem_builder_lit_begin(Value bv, Value from_v, Value to_v, int inclusive, int lit_bytes, int ascii);
+size_t tandem_builder_lit_cursor(Value bv);
+void tandem_builder_lit_end(Value bv, size_t total, int ascii);
 bool tandem_is_error(Value v);
 Value tandem_error_new(const char *message);
 Value tandem_error_to_string(Value v);
@@ -1304,6 +1511,12 @@ Value tandem_b_delay(Value self, int argc, Value a0, Value a1, Value a2,
                      Value a3, Value a4, Value a5);
 Value tandem_b_assert(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5);
+Value tandem_b_cstr(Value self, int argc, Value a0, Value a1, Value a2,
+                    Value a3, Value a4, Value a5);
+Value tandem_b_cstrfree(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
+Value tandem_b_cstrtext(Value self, int argc, Value a0, Value a1, Value a2,
+                        Value a3, Value a4, Value a5);
 Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5);
 Value tandem_b_string(Value self, int argc, Value a0, Value a1, Value a2,

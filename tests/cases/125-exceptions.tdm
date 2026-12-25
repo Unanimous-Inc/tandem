@@ -103,8 +103,8 @@ try { throw { code: 1 }; } catch { println("bare catch"); }
 // ---- exceptions and classes ---------------------------------------------
 class Box {
   private value: f64;
-  constructor(v: f64) { this.value = v; }
-  checked(): f64 { return this.value; }
+  constructor(self: Box, v: f64) { self.value = v; }
+  checked(self: Box): f64 { return self.value; }
 }
 try {
   const b = new Box(5);

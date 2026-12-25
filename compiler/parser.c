@@ -24,6 +24,7 @@ static Node *parse_unary(Parser *p);
 static Node *parse_postfix(Parser *p);
 static Node *parse_primary(Parser *p);
 static TypeAnn *parse_type(Parser *p);
+static TypeAnn *ann_node(Parser *p, AnnKind kind, const Token *t);
 static Node *parse_block(Parser *p);
 static Node *parse_import_expr(Parser *p);
 static Node *parse_statement(Parser *p);
@@ -46,7 +47,8 @@ static const struct {
     {"char", PRIM_CHAR},   {"string", PRIM_STRING}, {"boolean", PRIM_BOOLEAN},
     {"bool", PRIM_BOOLEAN}, {"any", PRIM_ANY},    {"void", PRIM_VOID},
     {"null", PRIM_NULL},   {"undefined", PRIM_UNDEFINED},
-    {"unknown", PRIM_UNKNOWN}, {NULL, PRIM_ANY},
+    {"unknown", PRIM_UNKNOWN}, {"cstring", PRIM_CSTRING}, {"ptr", PRIM_PTR},
+    {NULL, PRIM_ANY},
 };
 
 // ---- token helpers -------------------------------------------------------
@@ -817,6 +819,153 @@ static void bind_param_patterns(Parser *p, FnNode *fn, PendingPatVec *pending) {
     }
 }
 
+// ---- the extern surface --------------------------------------------------
+//
+// `extern "m" fn cos(x: f64): f64;` declares a C function this program calls.
+// The string is the library the linker is given as `-l<name>`; "c" is the C
+// library itself and is already linked. `extern load "libdave.so.1"` instead
+// binds the symbol on the first call through dlopen, so a machine that never
+// calls it never needs the library.
+//
+// The signature is written in C types, not Tandem ones: i8..u64, f32, f64,
+// bool, cstring, ptr and void. They describe the machine representation, and
+// the call site converts a Tandem value into it (see docs/ffi.md).
+
+static bool at_c_type_keyword(Parser *p) {
+    const Token *t = cur(p, 0);
+    if (t->type != TOK_NAME && t->type != TOK_KW) return false;
+    static const char *const NAMES[] = {
+        "void", "bool", "i8", "u8", "i16", "u16", "i32", "u32",
+        "i64", "u64", "f32", "f64", "cstring", "ptr", NULL,
+    };
+    for (int i = 0; NAMES[i]; i++)
+        if (strcmp(t->text, NAMES[i]) == 0) return true;
+    return false;
+}
+
+static CType *parse_c_type(Parser *p) {
+    const Token *t = cur(p, 0);
+    if (!at_c_type_keyword(p))
+        parse_error(t,
+                    "Expected a C type but found %s; an extern signature is "
+                    "written in C types: void, bool, i8 u8 i16 u16 i32 u32 i64 "
+                    "u64, f32 f64, cstring, ptr",
+                    tok_desc(t));
+    CTypeKind k = CT_VOID;
+    if (strcmp(t->text, "void") == 0) k = CT_VOID;
+    else if (strcmp(t->text, "bool") == 0) k = CT_BOOL;
+    else if (strcmp(t->text, "i8") == 0) k = CT_I8;
+    else if (strcmp(t->text, "u8") == 0) k = CT_U8;
+    else if (strcmp(t->text, "i16") == 0) k = CT_I16;
+    else if (strcmp(t->text, "u16") == 0) k = CT_U16;
+    else if (strcmp(t->text, "i32") == 0) k = CT_I32;
+    else if (strcmp(t->text, "u32") == 0) k = CT_U32;
+    else if (strcmp(t->text, "i64") == 0) k = CT_I64;
+    else if (strcmp(t->text, "u64") == 0) k = CT_U64;
+    else if (strcmp(t->text, "f32") == 0) k = CT_F32;
+    else if (strcmp(t->text, "f64") == 0) k = CT_F64;
+    else if (strcmp(t->text, "cstring") == 0) k = CT_CSTRING;
+    else if (strcmp(t->text, "ptr") == 0) k = CT_PTR;
+    p->i++;
+    CType *ct = (CType *)arena_alloc(sizeof(CType));
+    ct->k = k;
+    return ct;
+}
+
+// The Tandem annotation a call site checks against, for one C type.
+static TypeAnn *c_type_ann(Parser *p, CType *ct, const Token *t) {
+    TypeAnn *ann = ann_node(p, ANN_PRIM, t);
+    switch (ct->k) {
+        case CT_VOID: ann->as.prim = PRIM_VOID; break;
+        case CT_BOOL: ann->as.prim = PRIM_BOOLEAN; break;
+        case CT_CSTRING: ann->as.prim = PRIM_CSTRING; break;
+        case CT_PTR: ann->as.prim = PRIM_PTR; break;
+        case CT_I8: ann->as.prim = PRIM_I8; break;
+        case CT_U8: ann->as.prim = PRIM_U8; break;
+        case CT_I16: ann->as.prim = PRIM_I16; break;
+        case CT_U16: ann->as.prim = PRIM_U16; break;
+        case CT_I32: ann->as.prim = PRIM_I32; break;
+        case CT_U32: ann->as.prim = PRIM_U32; break;
+        case CT_I64: ann->as.prim = PRIM_I64; break;
+        case CT_U64: ann->as.prim = PRIM_U64; break;
+        default: ann->as.prim = PRIM_F64; break;
+    }
+    return ann;
+}
+
+static bool is_extern_decl_start(Parser *p) {
+    if (!at_name(p, "extern")) return false;
+    if (is_at(p, 1, TOK_STR, NULL)) return true;
+    return is_at(p, 1, TOK_NAME, "load") && is_at(p, 2, TOK_STR, NULL);
+}
+
+static Node *parse_extern_decl(Parser *p, bool exported) {
+    const Token *t = cur(p, 0);
+    p->i++; // `extern`
+    bool lazy = false;
+    if (at_name(p, "load")) {
+        lazy = true;
+        p->i++;
+    }
+    const Token *lib = expect(p, TOK_STR, NULL, "a library name string");
+    expect(p, TOK_KW, "fn", "'fn' after the library name");
+    const Token *name_tok = expect(p, TOK_NAME, NULL, "a function name");
+    FnNode *fn = fn_node(p, t, name_tok->text, false, false, true, false);
+    fn->isExtern = true;
+    fn->externLazy = lazy;
+    fn->externLib = arena_strdup(lib->text);
+    fn->ret = NULL;
+    expect(p, TOK_PUNC, "(", "'('");
+    while (!at_punc(p, ")")) {
+        const Token *pname = expect(p, TOK_NAME, NULL, "a parameter name");
+        expect(p, TOK_PUNC, ":", "':' after the parameter name");
+        CType *ct = parse_c_type(p);
+        Param *param = (Param *)arena_alloc(sizeof(Param));
+        memset(param, 0, sizeof *param);
+        param->name = arena_strdup(pname->text);
+        param->ann = c_type_ann(p, ct, pname);
+        param->line = pname->line;
+        param->col = pname->col;
+        if (ct->k == CT_VOID)
+            parse_error(pname, "'void' is not a parameter type: leave the parameter off");
+        vec_push(fn->params, param);
+        vec_push(fn->cParams, ct);
+        if (at_punc(p, ",")) {
+            p->i++;
+            continue;
+        }
+        break;
+    }
+    expect(p, TOK_PUNC, ")", "')'");
+    if (at_punc(p, ":")) {
+        p->i++;
+        fn->cRet = parse_c_type(p);
+        fn->ret = c_type_ann(p, fn->cRet, t);
+    } else {
+        CType *voidret = (CType *)arena_alloc(sizeof(CType));
+        voidret->k = CT_VOID;
+        fn->cRet = voidret;
+        fn->ret = c_type_ann(p, voidret, t);
+    }
+    expect_semi(p, "an extern declaration");
+    Node *n = node(p, N_EXTERN_DECL, t);
+    n->as.externDecl.fn = fn;
+    n->as.externDecl.exported = exported;
+    return n;
+}
+
+// `unsafe { ... }`: the only place a C function may be called. The block is an
+// ordinary block at run time; the analyser refuses an extern call outside one.
+static Node *parse_unsafe(Parser *p) {
+    p->i++; // `unsafe`
+    if (!at_punc(p, "{"))
+        parse_error(cur(p, 0), "Expected '{' after 'unsafe' but found %s",
+                    tok_desc(cur(p, 0)));
+    Node *b = parse_block(p);
+    b->unsafeBlock = true;
+    return b;
+}
+
 static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
     const Token *t = cur(p, 0);
     bool is_async = accept(p, TOK_KW, "async") != NULL;
@@ -975,17 +1124,15 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
             p->i++;
             continue;
         }
-        // `get name()` is a getter and `set name(v)` a setter; `get(k)` and
-        // `set(k)` are ordinary methods with that name.
+        // `get name(...)` is a getter and `set name(...)` a setter; `get(k)`
+        // and `set(k)` are ordinary methods with that name. An accessor's
+        // parameter list is an ordinary one: a receiver first, then for a
+        // setter the value.
         if (kind == 0 && !is_gen && (at_name(p, "get") || at_name(p, "set")) &&
             cur(p, 1)->type == TOK_NAME && is_at(p, 2, TOK_PUNC, "(")) {
-            bool is_get = at_name(p, "get");
-            bool no_params = is_at(p, 3, TOK_PUNC, ")");
-            if (is_get == no_params) {
-                kind = is_get ? 1 : 2;
-                p->i++;
-                continue;
-            }
+            kind = at_name(p, "get") ? 1 : 2;
+            p->i++;
+            continue;
         }
         break;
     }
@@ -1008,36 +1155,16 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
         fn->isGetter = kind == 1;
         fn->isSetter = kind == 2;
         fn->access = access;
-        if (kind == 1 || kind == 2) {
-            // Accessors take no arguments (a setter takes exactly one).
-            expect(p, TOK_PUNC, "(", "'('");
-            if (kind == 2) {
-                const Token *pt = cur(p, 0);
-                Param *param = (Param *)arena_alloc(sizeof(Param));
-                memset(param, 0, sizeof *param);
-                param->name =
-                    arena_strdup(expect(p, TOK_NAME, NULL, "a parameter name")->text);
-                if (at_punc(p, ":")) {
-                    p->i++;
-                    param->ann = parse_type(p);
-                }
-                param->line = pt->line;
-                param->col = pt->col;
-                vec_push(fn->params, param);
+        expect(p, TOK_PUNC, "(", "'('");
+        while (!at_punc(p, ")")) {
+            parse_param(p, fn, &pending);
+            if (at_punc(p, ",")) {
+                p->i++;
+                continue;
             }
-            expect(p, TOK_PUNC, ")", "')'");
-        } else {
-            expect(p, TOK_PUNC, "(", "'('");
-            while (!at_punc(p, ")")) {
-                parse_param(p, fn, &pending);
-                if (at_punc(p, ",")) {
-                    p->i++;
-                    continue;
-                }
-                break;
-            }
-            expect(p, TOK_PUNC, ")", "')'");
+            break;
         }
+        expect(p, TOK_PUNC, ")", "')'");
         if (at_punc(p, ":")) {
             p->i++;
             fn->ret = parse_type(p);
@@ -1241,6 +1368,7 @@ static Node *parse_type_alias(Parser *p, bool exported) {
     alias->col = t->col;
     alias->mod = p->mod;
     alias->scope = p->mod->scope;
+    alias->exported = exported;
     parse_generic_params(p, &alias->tparams);
     expect(p, TOK_OP, "=", "'=' in a type alias");
     alias->ann = parse_type(p);
@@ -2226,10 +2354,6 @@ static Node *parse_primary(Parser *p) {
         p->i++;
         return node(p, N_UNDEF, t);
     }
-    if (at_kw(p, "this")) {
-        p->i++;
-        return node(p, N_THIS, t);
-    }
     if (at_kw(p, "new")) return parse_new(p);
     if (at_kw(p, "import") && is_at(p, 1, TOK_PUNC, "(")) return parse_import_expr(p);
 
@@ -2478,6 +2602,8 @@ static Node *parse_statement_inner(Parser *p) {
         n->as.jump.label = label ? arena_strdup(label) : NULL;
         return n;
     }
+    if (is_extern_decl_start(p)) return parse_extern_decl(p, false);
+    if (at_name(p, "unsafe") && is_at(p, 1, TOK_PUNC, "{")) return parse_unsafe(p);
     if (is_fn_decl_start(p)) return parse_fn_decl(p, false, false);
     if (is_class_decl_start(p)) return parse_class_decl(p, false, false);
     if (is_iface_decl_start(p)) return parse_iface_decl(p, false);

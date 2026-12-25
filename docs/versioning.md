@@ -3,7 +3,7 @@
 `VERSION` at the repository root holds the one version string in this tree:
 
 ```
-4.12.1
+4.13.0
 ```
 
 The Makefile turns it into `compiler/version.h` and `runtime/version.h`, both

@@ -1,0 +1,3 @@
+name  = "spinning-car"
+entry = "main.tdm"
+deps  = []

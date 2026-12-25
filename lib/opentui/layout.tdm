@@ -93,20 +93,20 @@ export class LayoutNode {
   cw: f64 = 0;
   ch: f64 = 0;
 
-  constructor(style: LayoutStyle = {}) {
-    this.style = style;
+  constructor(self: LayoutNode, style: LayoutStyle = {}) {
+    self.style = style;
   }
 
   // add() answers nothing on purpose: `const a = parent.add(child)` reads as
   // though it named the child, and it does not.
-  add(...children: LayoutNode[]): void {
-    for (const child of children) this.children.push(child);
+  add(self: LayoutNode, ...children: LayoutNode[]): void {
+    for (const child of children) self.children.push(child);
   }
 
-  remove(child: LayoutNode): void {
-    for (let i = 0; i < this.children.length; i++) {
-      if (this.children[i] === child) {
-        this.children.splice(i, 1);
+  remove(self: LayoutNode, child: LayoutNode): void {
+    for (let i = 0; i < self.children.length; i++) {
+      if (self.children[i] === child) {
+        self.children.splice(i, 1);
         return;
       }
     }

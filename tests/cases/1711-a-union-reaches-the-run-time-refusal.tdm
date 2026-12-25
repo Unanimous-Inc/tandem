@@ -11,12 +11,12 @@
 
 class Countdown {
   from: f64;
-  constructor(n: f64) {
-    this.from = n;
+  constructor(self: Countdown, n: f64) {
+    self.from = n;
   }
-  iterate(): any {
+  iterate(self: Countdown): any {
     const out: f64[] = [];
-    for (let i = this.from; i > 0; i--) out.push(i);
+    for (let i = self.from; i > 0; i--) out.push(i);
     return out;
   }
 }

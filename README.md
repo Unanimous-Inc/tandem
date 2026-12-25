@@ -6,7 +6,7 @@ IR, which `clang -O3` turns into an executable, and the runtime — values,
 strings, arrays, closures, classes, coroutines, promises and the event loop —
 is linked into every program.
 
-**Docs status:** documents Tandem 4.12.1, checked against the compiler built at
+**Docs status:** documents Tandem 4.13.0, checked against the compiler built at
 `40ac774`. `make test-docs` settles the keyword list, the primitive type names,
 the flag table and every Tandem block in this file against the compiler in the
 tree, and fails naming the file, the line and what the compiler answers.
@@ -14,14 +14,14 @@ tree, and fails naming the file, the line and what the compiler answers.
 ```tandem
 class Order {
   items: string[] = [];
-  total: number = 0;
+  total: f64 = 0;
 
-  add(name: string, price: number): void {
-    this.items.push(name);
-    this.total += price;
+  add(self: Order, name: string, price: f64): void {
+    self.items.push(name);
+    self.total += price;
   }
 
-  get count(): number { return this.items.length; }
+  get count(self: Order): f64 { return self.items.length; }
 }
 
 const order = new Order();
@@ -32,24 +32,28 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 
 ## Install
 
-`install.sh` fetches the release archive for this machine, checks it against the
-release's `SHA256SUMS`, and puts the compiler in `/usr/local` (or `~/.local`
-when that is not writable):
-
-```sh
-curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh
-```
-
-| Machine | Archive in the release |
+| Machine | Install |
 | --- | --- |
-| Linux x86-64 | `tandem-<version>-linux-x86_64.tar.gz` |
-| macOS, Apple silicon | `tandem-<version>-macos-arm64.tar.gz` |
-| macOS, Intel | `tandem-<version>-macos-x86_64.tar.gz` |
+| Linux x86-64 | `curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh \| sh` |
+| macOS, Apple silicon | `brew install unanimous-inc/tandem/tandem` |
+| macOS, Intel | `brew install unanimous-inc/tandem/tandem` |
+
+`install.sh` fetches the release archive for the machine, checks it against the
+release's `SHA256SUMS`, and puts the compiler in `/usr/local` (or `~/.local`
+when that is not writable). The macOS line reads the tap
+[`Unanimous-Inc/homebrew-tandem`](https://github.com/Unanimous-Inc/homebrew-tandem):
+one formula with an arm64 branch and an x86-64 branch, so the same line installs
+the slice that Mac is.
 
 Downloading the tarball by hand is the same install — `install.sh` untars it,
 writes `lib/tandem/tandem` beside `lib/tandem/runtime`, and leaves a launcher in
-`bin/tandem`. `./install.sh --version 4.12.1` pins a release and `--prefix`
+`bin/tandem`. `./install.sh --version 4.13.0` pins a release and `--prefix`
 picks the directory; `--dry-run` prints what would happen and writes nothing.
+
+An install from a release updates itself: `tandem update` fetches the latest
+release, checks it against its `SHA256SUMS` and swaps it in, keeping the
+previous compiler at `lib/tandem/tandem.old`; `tandem update --check` reports
+both versions for a script. Homebrew installs update with `brew upgrade tandem`.
 
 ## Requirements
 
@@ -72,7 +76,7 @@ that `https://` and `wss://` load.
 
 ```sh
 make            # builds bin/tandem
-make -j         # the same, with the ten translation units built in parallel
+make -j         # the same, with the eleven translation units built in parallel
 ```
 
 ## Use it
@@ -97,6 +101,7 @@ make test        # the case suite, then the tooling checks
 make examples    # all thirteen example programs
 make bench       # native against hand-written C
 bin/tandem run demos/spinning-car.tdm             # a spinning F1 car in colour
+bin/tandem run demos/ui-window.tdm                # a native window drawn by tandem (needs an X display)
 ```
 
 The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
@@ -117,6 +122,9 @@ a row here fails the build.
 | `-O3` | the default |
 | `-g` | the runtime's debug information in the binary, for gdb |
 | `--keep` | leave the generated `.ll` next to the binary |
+| `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
+| `--lib-path <d>` | add a library search directory, recorded in the rpath |
+| `--shared` | `build` writes a loadable library instead of an executable; see [docs/dynamic-libraries.md](docs/dynamic-libraries.md) |
 | `-h`, `--help` | this message |
 
 `fmt`, `lint`, `pkg` and `test` have flags of their own: `tandem fmt -h` and so
@@ -161,7 +169,7 @@ gdb ./hello
 
 The limit is your own source: the whole program is one `tandem_entry` function
 with no debug metadata, so a backtrace shows it as `tandem_entry ()` with no
-line, and stepping into it reports no line number information. The tandem file
+line, and stepping into it reports no line f64 information. The tandem file
 and line come from the runtime's error messages — `prog.tdm:12:5: Type error:
 …` — not from gdb. A plain build carries no debug sections at all.
 
@@ -194,11 +202,22 @@ artwork — edit `SPONSORS`, `TEAM` and `NUMBER` at the top of the file.
 bin/tandem run demos/spinning-car.tdm
 ```
 
+`demos/ui-window.tdm` opens a native X11 window through `lib/ui` — the
+first-party UI library in [`docs/ui.md`](docs/ui.md): a background, a header
+bar, text in the bundled 8x16 bitmap font, and a box that moves once per frame
+at 60 Hz. It closes on Escape or on the window's close button, space pauses the
+animation, and `--seconds N --animate` or `--seconds N --idle` makes it report
+its own frame pacing before it exits.
+
+```sh
+bin/tandem run demos/ui-window.tdm
+```
+
 ## The language
 
 ### Keywords
 
-Thirty-two words are reserved. Everything else is a name: the modifiers
+Thirty-one words are reserved. Everything else is a name: the modifiers
 (`abstract`, `interface`, `enum`, `type`, `defer`, `delete`, `mut`, `as`,
 `from`, `default`, `static`, `get`, `set`, `private`, `protected`, `public`,
 `extends`, `implements`) and the operator words (`kind`, `is`) are decided by
@@ -209,7 +228,7 @@ position, so a program may use them as names — see
 async  await    break    case     catch    class    const    continue
 do     else     export   false    finally  fn       for      if
 import in       let      new      null     of       return   super
-switch this     throw    true     try      undefined while   yield
+switch          throw    true     try      undefined while   yield
 ```
 
 ### Primitive types
@@ -218,14 +237,17 @@ An annotation is one of these names, an array or tuple or union of them, the
 name of a class, an interface or an enum, or a `type` alias of any of them:
 
 ```
-any      bool      boolean    char    f64     fn
-i8       i16       i32        i64     null    string
-u8       u16       u32        u64     undefined  unknown  void
+any        bool      boolean    char    cstring   f64     fn
+i8         i16       i32        i64     null      ptr     string
+u8         u16       u32        u64     undefined unknown void
 ```
 
 The integers come in widths — `i8`, `i16`, `i32`, `i64` and `u8`, `u16`, `u32`,
 `u64` — and there is one float width, `f64`. `char` holds one Unicode scalar.
-`bool` is `boolean` under a second spelling, and both are accepted. `null` and
+`bool` is `boolean` under a second spelling, and both are accepted. `cstring`
+and `ptr` are the two types that cross into C — a NUL-terminated buffer and an
+opaque address — and they only meet the rest of the language through the
+conversions in [`docs/ffi.md`](docs/ffi.md). `null` and
 `undefined` are annotations as well as values: a variable annotated with either
 holds that one nullish value. `fn` is any function.
 
@@ -236,43 +258,50 @@ let n: i64 = 9007199254740992;   // an integer is exact to 2^53 in this tree
 let d: f64 = 7 / 2;              // division answers f64: 3.5
 ```
 
-`let a: u8 = 256` does not compile: `a` expects `u8` and the value is out of
-range. Neither does `let x: i64 = 7 / 2`, because `/` answers `f64` and
+An annotation is enforced. The block below is fenced `tandem-refused`, which
+`make test-docs` compiles and requires to be refused — a `tandem` block must
+compile, and this fence says the opposite on purpose:
+
+```tandem-refused
+let n: u8 = 256;   // Type error: 'n' expects u8 but got i64: 256 is out of range
+```
+
+`let x: i64 = 7 / 2` does not compile either, because `/` answers `f64` and
 assignment does not narrow an `f64` to an integer.
 
 ### Values and declarations
 
 ```tandem
-let count: number = 0;        // annotations are optional
+let count: f64 = 0;        // annotations are optional
 const label: string = "items";
-let id: number | string = 7;  // unions
-let xs: number[] = [1, 2, 3]; // arrays
-let pair: [string, number] = ["a", 1]; // tuples: a fixed shape per position
-let f: (a: number) => number = n => n + 1;
+let id: f64 | string = 7;  // unions
+let xs: f64[] = [1, 2, 3]; // arrays
+let pair: [string, f64] = ["a", 1]; // tuples: a fixed shape per position
+let f: (a: f64) => f64 = n => n + 1;
 let g: fn = n => n;           // any function
 let nothing: any = null;      // opt out of checking
 const { x, y: renamed, missing = 0 } = { x: 1, y: 2 }; // object destructuring
 const [first, , third, ...rest] = xs;         // array destructuring
 ```
 
-Types: `number`, `string`, `boolean` (or `bool`), `void`, `null`, `undefined`,
+Types: `f64`, `string`, `boolean` (or `bool`), `void`, `null`, `undefined`,
 `any`, `unknown`, `T[]`, tuples `[T, U]`, unions with `|`, function types
-(`fn`, or `(a: number) => string`), `Record<K, V>` (an index signature: any key
+(`fn`, or `(a: f64) => string`), `Record<K, V>` (an index signature: any key
 reads and writes `V`, and a missing key is `undefined`), the name of a class,
 an interface or an enum, and `type` aliases of any of them:
 
 ```tandem
-type Id = string | number;
+type Id = string | f64;
 enum Color { Red, Green = 5, Blue }   // 0, 5, 6; String(c) is "Blue"
 const c: Color = Color.Blue;          // a bare number is not a Color
 const cfg = JSON.parse(text) as Config;  // an assertion the checker trusts
 const budget = 1_000_000;             // `_` between digits, never in the value
 ```
 
-`enum` members number from zero and an explicit value moves the counter; the
+`enum` members f64 from zero and an explicit value moves the counter; the
 declaration also builds the reverse table, so `Color[5]` is `"Green"`. `as`
 asserts a type the checker cannot prove: trusted for a class or interface (a
-wrong one fails at its first use) and enforced for `number`, `string` and
+wrong one fails at its first use) and enforced for `f64`, `string` and
 `boolean`, whose representation has to change.
 
 An array pattern reads any iterable, the way `for..of` does: an array, a string
@@ -285,7 +314,7 @@ with nothing behind it binds `undefined`: `const [a, b] = [1]` gives `1` and
 `undefined`, `const [a, b = 10] = [1]` gives `1` and `10`, `const [a, , c] =
 [1, 2]` gives `1` and `undefined`, and `const [h, ...t] = [1]` leaves `t` empty.
 The same holds in a parameter's pattern and over any of the sources above. A
-value with no way to walk it — a number, an object with a `length` but no
+value with no way to walk it — a f64, an object with a `length` but no
 iterator, `null` — stops with `is not iterable`. This is the destructuring read
 only: indexing a value is still bounds-checked, so `xs[5]` on a three-element
 array stops with a range error. A pattern's slot is typed by the element type,
@@ -339,7 +368,7 @@ println(String(box.is) + "/" + String(kind box === "object"));  // "true/true"
 The parser decides by what follows the word. `kind` is the operator only when
 the next token can only be its operand — a literal, a name, a keyword that
 cannot end a value (`new`, `fn`, `async`, `true`, `false`, `null`,
-`undefined`, `this`, `super`, `await`, `yield`, `class`, `import`), or `{`.
+`undefined`, `super`, `await`, `yield`, `class`, `import`), or `{`.
 A `(`, a `[` or any operator after it is the program's own name: `kind(x)` is a
 call, `kind[0]` an index, `kind - 1` a subtraction. `is` is the operator
 wherever a binary operator can sit, between two operands, and a name everywhere
@@ -387,10 +416,10 @@ regexp in `replace`, `replaceAll`, `split`, `match` and `matchAll`.
 ### Functions
 
 ```tandem
-fn add(a: number, b: number): number { return a + b; }
-fn double(n: number): number { return n * 2; }        // single line
-const mul = (a: number, b: number): number => a * b;  // arrow, expression body
-const describe = (n: number): string => {             // arrow, block body
+fn add(a: f64, b: f64): f64 { return a + b; }
+fn double(n: f64): f64 { return n * 2; }        // single line
+const mul = (a: f64, b: f64): f64 => a * b;  // arrow, expression body
+const describe = (n: f64): string => {             // arrow, block body
   if (n < 0) { return "negative"; }
   return "not negative";
 };
@@ -402,7 +431,7 @@ fn greet(name: string, greeting: string = "Hello"): string {   // default
 fn tag(label: string, suffix?: string): string {                // optional
   return suffix === undefined ? label : label + suffix;
 }
-fn total(...values: number[]): number {                        // rest
+fn total(...values: f64[]): f64 {                        // rest
   let sum = 0;
   for (const v of values) { sum += v; }
   return sum;
@@ -410,9 +439,9 @@ fn total(...values: number[]): number {                        // rest
 total(...[1, 2, 3]);                                              // spread
 greet(greeting: "Hi", name: "Ada");                               // named arguments
 
-class Point { x: number = 0; y: number = 0; }
-fn dist({ x, y }: Point): number { return Math.abs(x) + Math.abs(y); }
-fn head([first, ...rest]: number[]): number { return first; }
+class Point { x: f64 = 0; y: f64 = 0; }
+fn dist({ x, y }: Point): f64 { return Math.abs(x) + Math.abs(y); }
+fn head([first, ...rest]: f64[]): f64 { return first; }
 rows.map(({ id }) => id);                          // and so can a callback
 ```
 
@@ -465,9 +494,9 @@ Something is walkable when it is an array, a string, a coroutine, a `Map`, a
 
 ```tandem
 class Countdown {
-  from: number;
-  constructor(n: number) { this.from = n; }
-  iterate(): any { return [this.from, this.from - 1]; }
+  from: f64;
+  constructor(self: Countdown, n: f64) { self.from = n; }
+  iterate(self: Countdown): any { return [self.from, self.from - 1]; }
 }
 
 const countdown = new Countdown(2);
@@ -493,7 +522,7 @@ function that lets one escape rejects its promise, and awaiting that promise
 re-raises it.
 
 ```tandem
-fn parse(text: string): number {
+fn parse(text: string): f64 {
   if (text.length === 0) { throw "empty input"; }
   return Number(text);
 }
@@ -528,7 +557,7 @@ with three fields, and it can be subclassed like any other class:
 ```tandem
 class NotFound extends Error {
   path: string;
-  constructor(path: string) { super("no such file: " + path); this.path = path; }
+  constructor(self: NotFound, path: string) { super("no such file: " + path); self.path = path; }
 }
 
 const e = new Error("disk full");
@@ -624,7 +653,7 @@ same way `String(v)` and `"x" + v` do, including an object's own `toString`;
 `fn*` declares a generator. It suspends at `yield`, and the caller resumes it:
 
 ```tandem
-fn* counter(limit: number) {
+fn* counter(limit: f64) {
   let i = 0;
   while (i < limit) { yield i; i++; }
 }
@@ -644,13 +673,13 @@ fn* twice(): any { yield* counter(2); }  // delegates to another coroutine
 is allowed, in the entry file and in imported modules.
 
 ```tandem
-async fn fetchValue(id: number): string {
+async fn fetchValue(id: f64): string {
   await delay(10);
   return "value-" + id;
 }
 
 const both = await Promise.all([fetchValue(1), fetchValue(2)]);
-const tick = async (ms: number) => { await delay(ms); return "done"; };
+const tick = async (ms: f64) => { await delay(ms); return "done"; };
 ```
 
 Three more combinators take an array of promises and join concurrent work:
@@ -676,7 +705,7 @@ const data = await get("/users").finally(() => spinner.hide());
 string works there too, each step awaited):
 
 ```tandem
-async fn* ticker(n: number) {
+async fn* ticker(n: f64) {
   for (let i = 0; i < n; i++) { await delay(1); yield i; }
 }
 for await (const v of ticker(3)) { println(v); }
@@ -685,32 +714,32 @@ for await (const v of ticker(3)) { println(v); }
 ### Classes
 
 ```tandem
-interface Sized { area(): number; }   // the Interfaces section below
+interface Sized { area(): f64; }   // the Interfaces section below
 
 abstract class Shape {
   name: string = "shape";
-  constructor(name: string) { this.name = name; }
+  constructor(self: Shape, name: string) { self.name = name; }
 
-  abstract area(): number;                        // no body
-  describe(): string { return this.name + ": " + this.area(); }
+  abstract area(self: Shape): f64;             // no body
+  describe(self: Shape): string { return self.name + ": " + self.area(); }
 
-  get label(): string { return "[" + this.name + "]"; }   // getter
-  set label(v: string) { this.name = v; }                 // setter
+  get label(self: Shape): string { return "[" + self.name + "]"; }  // getter
+  set label(self: Shape, v: string) { self.name = v; }              // setter
 
-  static count: number = 0;                       // static field
+  static count: f64 = 0;                       // static field
   static make(): Shape { return new Rect(1, 1); }  // static method
 }
 
 class Rect extends Shape implements Sized {
-  w: number;
-  h: number;
-  constructor(w: number, h: number) {
+  w: f64;
+  h: f64;
+  constructor(self: Rect, w: f64, h: f64) {
     super("rect");          // must be the first statement
-    this.w = w;
-    this.h = h;
+    self.w = w;
+    self.h = h;
   }
-  area(): number { return this.w * this.h; }
-  describe(): string { return super.describe() + "!"; }
+  area(self: Rect): f64 { return self.w * self.h; }
+  describe(self: Rect): string { return super.describe() + "!"; }
 }
 
 const r = new Rect(2, 3);
@@ -744,20 +773,29 @@ r is Shape;         // true
 - `String(instance)` calls a user-defined `toString()` when there is one, and
   `JSON.stringify` writes the fields as an object.
 - Methods may be `async`, generators (`*name()`), or take a method as a value
-  (`const f = r.area;`), and closures inside methods keep `this`.
+  (`const f = r.area;`).
+- A method's receiver is an **ordinary first parameter whose type is the
+  declaring class**, written like any other parameter. The instance arrives as
+  the call's receiver — `shape.area()` binds `shape` to that parameter — so a
+  call site passes only the arguments after it, and the body reaches fields and
+  other members through the name the author gave it, `self` here by
+  convention. There is no keyword for the receiver. A member whose first
+  parameter is not the declaring class binds no instance, and calling it on one
+  is a compile error; a nested function inside a method does not see the
+  receiver unless it takes it as a parameter of its own.
 
 ### Interfaces
 
 ```tandem
 interface Sized {
-  size(): number;
+  size(): f64;
   name: string;
   label?: string;   // optional: an implementing class may omit it
 }
 
 class Team implements Sized {
   name: string = "team";
-  size(): number { return 1; }
+  size(): f64 { return 1; }
 }
 
 const s: Sized = new Team();   // any class that implements it
@@ -787,28 +825,28 @@ dynamic value.
 ```tandem
 fn id<T>(x: T): T { return x; }
 fn first<T>(xs: T[]): T { return xs[0]; }
-fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
+fn biggest<T extends f64>(a: T, b: T): T { return a > b ? a : b; }
 
 class Box<T> {
   value: T;
-  constructor(v: T) { this.value = v; }
-  get(): T { return this.value; }
-  map<U>(f: (v: T) => U): Box<U> { return new Box<U>(f(this.value)); }
+  constructor(self: Box<T>, v: T) { self.value = v; }
+  get(self: Box<T>): T { return self.value; }
+  map<U>(self: Box<T>, f: (v: T) => U): Box<U> { return new Box<U>(f(self.value)); }
 }
 
 interface Pair<A, B> { first: A; second: B; }
 
-const b: Box<number> = new Box<number>(1);  // explicit type argument
+const b: Box<f64> = new Box<f64>(1);  // explicit type argument
 const c = new Box("hi");                    // inferred from the constructor
-const n: number = b.get();                  // members are instantiated
+const n: f64 = b.get();                  // members are instantiated
 ```
 
 Type arguments are inferred from the arguments at call sites (and joined when
-a parameter appears more than once), or given explicitly (`id<number>(3)`,
-`new Box<number>(1)`); they are checked against `extends` constraints, and
+a parameter appears more than once), or given explicitly (`id<f64>(3)`,
+`new Box<f64>(1)`); they are checked against `extends` constraints, and
 members of a generic class are typed through the receiver's arguments.
 Generic arrow functions work too: `<T>(x: T): T => x`. Base clauses carry
-type arguments as well: `class Sub extends Base<number>` and
+type arguments as well: `class Sub extends Base<f64>` and
 `implements Has<string>` are instantiated along the hierarchy.
 
 ### Object literals
@@ -821,7 +859,7 @@ const withDefaults = { ...point, z: 3 };      // spread; later keys win
 point["x"];                  // string indexing
 ```
 
-An object literal has an exact structural type (`{x: number, y: number}`), so
+An object literal has an exact structural type (`{x: f64, y: f64}`), so
 property reads are typed and assigning a wrong type to a property is a
 compile error. Adding a property to a typed object is rejected; use `any` for
 a dynamic bag. An object literal also satisfies an interface structurally
@@ -892,7 +930,7 @@ function signatures; the remaining work is sketched in
 
 ### Networking
 
-TCP sockets and HTTP are built in. A socket is an ordinary number (a file
+TCP sockets and HTTP are built in. A socket is an ordinary f64 (a file
 descriptor): `net.listen(port, host?)` binds and listens, `net.connect(host,
 port)` opens a connection, `net.accept(fd)` takes one, and `net.send(fd, data)`
 / `net.recv(fd, maxBytes?)` move bytes. `net.close(fd)` releases it,
@@ -1132,10 +1170,11 @@ and imports name what they want:
 
 ```tandem
 // lib/geometry.tdm
-export const PI: number = 3.14159;
-export fn area(r: number): number { return PI * r * r; }
-export class Vec { x: number = 0; }
+export const PI: f64 = 3.14159;
+export fn area(r: f64): f64 { return PI * r * r; }
+export class Vec { x: f64 = 0; }
 export let made = 0;
+export type Id = f64;
 export default fn version(): string { return "1.0"; }
 ```
 
@@ -1168,6 +1207,10 @@ const same = await import(name);                   // specifier from a value
   the promise with `Cannot find module '…'`.
 - A namespace object is created once per module and its exported `let`
   bindings stay live: writing an exported variable updates it.
+- An exported type alias is a name, not a value: `import { Id }` and `geo.Id`
+  both work in an annotation, and asking for it as a value is refused, because
+  a type is erased and there is nothing behind the name to read. It is the one
+  export a namespace object does not carry.
 - `export * from` forwards every named export except `default`; an explicit
   export of the same name wins. `export * as name from` exports one
   namespace object under `name`.
@@ -1185,6 +1228,11 @@ const same = await import(name);                   // specifier from a value
   program that compiles cannot call a name it neither imported nor declared.
 - A module's top-level code may use `await`.
 
+The first-party library that ships in the tree is imported the same way:
+`lib/ui/` is the native window and canvas library
+([`docs/ui.md`](docs/ui.md), demo `demos/ui-window.tdm`), written in tandem and
+talking the X11 wire protocol over the display socket.
+
 ### Built-ins
 
 `print`, `println`, `delay(ms)` (a promise), `assert(cond, message?)`,
@@ -1193,11 +1241,22 @@ const same = await import(name);                   // specifier from a value
 `parseInt(text, radix?)`, `structuredClone`, `encodeURI`, `encodeURIComponent`, `decodeURI`
 and `decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
 `Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
-`gzip`, `zlib`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
+`gzip`, `zlib`, `tar`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
 addresses ([`docs/dns.md`](docs/dns.md)), the `env` object and the `argv` array. `process` is the program seen from the inside: its arguments, its
-streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error` and `Date` are built-in classes (the key rule both
-collections share is in [`docs/collections.md`](docs/collections.md)).
+streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error`, `Date` and `Builder` are built-in classes (the key rule
+both collections share is in [`docs/collections.md`](docs/collections.md);
+`Builder` is the growable text buffer, documented in
+[`docs/string-semantics.md`](docs/string-semantics.md#builder)).
+
+```tandem
+const b = new Builder();
+b.append("ab");
+b.append("cd");
+b.len();          // 4
+b.toString();     // "abcd"; the builder stays usable
+b.take();         // "abcd"; hands the text over and resets the builder
+```
 
 ```tandem
 Object.keys({ b: 2, a: 1 });   // ["b", "a"]; also values, entries, hasOwn,
@@ -1235,12 +1294,38 @@ tui.text(1, 1, "hi", 2);  // a cell grid: fg, bg, "bdiur" attributes
 tui.present();            // writes the cells that changed, returns those bytes
 tui.key();                // {name, ctrl, shift, meta, ...}: "up", "escape", "q"
 base64.encode("foobar");  // "Zm9vYmFy"; also decode, encodeUrl, decodeUrl
-gzip.compress(text);      // gzip bytes; gzip.decompress reverses it
+gzip.compress(text, 6);        // gzip bytes at level 6; gzip.decompress reverses it
 zlib.deflate(text, 9);         // RFC 1950 bytes; zlib.inflate reverses it
 zlib.deflateRaw(text, 9);      // RFC 1951 bytes, no header; zlib.inflateRaw reverses it
 zlib.deflateSync(text);        // and inflateSync, deflateRawSync, inflateRawSync: same bytes
 zlib.gzipSync(text);      // the same container gzip.compress writes; gunzipSync reverses it
 zlib.crc32(data);         // the standard CRC-32; crc32c is Castagnoli; a second argument carries a running sum
+const t = tar.read(bytes);     // a handle on an archive: ustar, pax or GNU
+tar.count(t);                  // how many entries it holds
+tar.entry(t, 0);               // {name, type, size, mode, mtime, uid, gid, link}
+tar.data(t, 0);                // the entry's bytes; "" for anything but a file
+tar.find(t, "dir/a.txt");      // its index, or -1; a directory answers with or without "/"
+tar.write([{ name: "a.txt", data: "hi" }]);  // an archive: pax when a name overflows
+tar.close(t);                  // release the handle
+const z = zip.read(bytes);     // a handle on an archive: stored and deflated members
+zip.count(z);                  // how many entries it holds
+zip.entry(z, 0);               // {name, method, size, packed, crc, dir}
+zip.data(z, 0);                // the member's bytes, inflated and checked
+zip.find(z, "dir/a.txt");      // its index, or -1
+zip.write([{ name: "a.txt", data: "hi" }]);  // an archive; deflate unless "store"
+zip.close(z);                  // release the handle
+lz4.compress(text);            // an LZ4 frame; lz4.decompress reverses it
+snappy.compress(text);         // a snappy block; snappy.decompress reverses it
+zstd.compress(text, 6);        // a zstd frame at level 6; zstd.decompress reverses it
+xz.compress(text, 6);          // an .xz stream at level 6; xz.decompress reverses it
+csv.parse(text, true);         // records as arrays, or objects keyed by the first row
+csv.stringify(rows, true);     // text; objects write their keys as the header row
+toml.parse(text);              // tables, arrays and scalars into objects
+cbor.encode(value);           // one CBOR item; cbor.decode(bytes) reverses it
+msgpack.encode(value);        // one MessagePack item; msgpack.decode reverses it
+yaml.parse(text);              // block mappings, sequences and scalars into objects
+proto.encode(value, schema);   // protocol buffers bytes; proto.decode reverses it
+md.toHtml(text);              // Markdown rendered to HTML
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
@@ -1264,15 +1349,153 @@ builds on its own as a self-test against the published vectors.
 `zlib.deflate` writes a zlib stream (RFC 1950: two header bytes, DEFLATE, an
 Adler-32 trailer) and `zlib.deflateRaw` writes the DEFLATE stream alone, with
 no header at all; `gzip.compress` keeps writing exactly the gzip bytes it
-always has. `level` is 0 (stored blocks) through 9 (the longest search), and 6
-by default. Both `inflate` forms verify the trailer they have and throw on a
-corrupt or truncated stream rather than handing back a prefix of the plaintext.
+always has at its default level. `level` is 0 (stored blocks) through 9 (the
+longest search), and 6 by default; gzip's header records it as RFC 1952's XFL
+byte, and the header carries no modification time, so the same input always
+gives the same bytes. Both `inflate` forms verify the trailer they have and
+throw on a corrupt or truncated stream rather than handing back a prefix of the
+plaintext.
+
+`gzip.decompress` reads a gzip file, not a gzip member: `cat a.gz b.gz` is one
+valid file whose answer is both plaintexts in order, and every member's CRC and
+length must agree. `gzip -9` files, names in the header (FNAME), extra fields
+(FEXTRA), the header checksum (FHCRC) and FTEXT all decode, and trailing zero
+padding after the last member is accepted the way `gzip -d` accepts it.
+
+#### `tar`
+
+A tar archive is read whole and answered from a handle: `tar.read(bytes)` parses
+every member and `entry`/`data`/`find` address them. All three ways the format
+carries something the 512-byte header cannot hold are read — the ustar prefix
+field, the pax `x` record (`path`, `linkpath`, `size`, `mtime`), and the older
+GNU `L`/`K` records — because real archives use all three and a reader that skips
+one loses the members behind it. Names, link targets, modes, owners, sizes and
+timestamps come back as they were written.
+
+`tar.write(entries)` builds one. An entry is `{name, type?, data?, link?, mode?,
+mtime?, uid?, gid?}` with `type` one of `file` (the default), `dir`, `symlink`,
+`hardlink`, `fifo`, `char` or `block`; a directory's trailing slash is added. A
+name, link target or timestamp the ustar header cannot hold is written into a
+pax record, which is the form GNU tar, bsdtar and every other reader accepts, so
+the archive `tar xf` unpacks is the archive this wrote.
+
+#### `zip`
+
+A zip archive is read through its central directory, which is the file's own
+index: `zip.read(bytes)` answers a handle, and `entry`/`data`/`find` address
+the members it lists. Both methods every tool writes are read — stored (0) and
+deflated (8) — and a member's bytes are checked against the CRC-32 its record
+carries, so a corrupt member throws rather than answering bytes.
+
+`zip.write(entries)` builds one. An entry is `{name, data?, method?, level?,
+mtime?}`, where `method` is `"deflate"` (the default) or `"store"`, and a
+member deflate cannot shrink is stored instead. The deflate stream is the same
+raw RFC 1951 `zlib.deflateRaw` writes.
+
+#### `lz4`
+
+`lz4.compress` writes an LZ4 frame (magic 0x184D2204): independent blocks of
+up to 4 MiB, the header's XXH32 checksum, a block stored raw when compressing
+it would not shrink it, and the frame's content checksum. `lz4.decompress`
+reads a frame back and verifies both checksums, so a corrupted frame throws
+rather than answering the wrong bytes. Frames written by the `lz4` command are
+read, and the `lz4 -d` command reads the frames this writes.
+
+#### `snappy`
+
+`snappy.compress` writes the raw snappy block format: the uncompressed length
+as a varint, then literals and copies tagged as the format says. There is no
+framing or checksum in this format, so the two methods are the whole surface.
+A block written here is one libsnappy's `snappy_uncompress` reads, and the
+blocks libsnappy writes are read here.
+
+#### `zstd`
+
+`zstd.compress(text, level?)` and `zstd.decompress(bytes)` are the system
+libzstd: the frame format `zstd -d` reads and the command writes. `level` is
+3 by default and may be 1 to 22 (0 and negatives, which zstd reads as its own
+fast levels, are accepted down to -131072). A frame that states its content
+size is decoded into one allocation; one that does not is decoded by streaming.
+The build links libzstd when the machine has it, and without it the calls
+throw at the call instead of failing to link.
+
+#### `xz`
+
+`xz.compress(text, level?)` and `xz.decompress(bytes)` are the system
+liblzma: the .xz stream `xz -d` reads and the `xz` command writes. `level` is
+0 to 9, 6 by default, and the check is CRC64. Reading grows the output buffer
+until the stream decoder reports the footer, so a stream of any size decodes.
+The build links liblzma when the machine has it, with the same stub when it
+does not.
+
+#### `csv`
+
+`csv.parse(text, header?)` reads RFC 4180: records separated by a newline
+(CRLF or LF), fields by commas, a quoted field may hold a comma, a newline and
+a doubled quote, and a trailing newline is not a record. With `header` true
+(or an array of names) each record is an object keyed by the first record.
+`csv.stringify(rows, header?)` writes arrays of fields, or objects (whose keys
+make the header row unless the second argument is false), quoting only the
+fields that need it.
+
+#### `toml`
+
+`toml.parse(text)` reads a TOML document into the objects, arrays and scalars
+a program already walks: `[table]` headers, nested headers, `[[array of
+tables]]`, dotted keys, inline tables, arrays, basic and literal strings,
+integers, floats and booleans. A date or time is returned as the text it was
+written with, because there is no date value to hand back.
+
+#### `cbor`
+
+`cbor.encode(value)` writes the value model as one CBOR item (RFC 8949): a
+whole f64 in range is an integer, any other f64 a float64, strings are
+text strings, arrays are major 4 and objects are major 5 with text keys.
+`cbor.decode(bytes)` reads integers, both string kinds, maps, arrays, the
+simple values and half, single and double floats, and refuses a truncated item
+or trailing bytes.
+
+#### `msgpack`
+
+`msgpack.encode(value)` writes the value model in MessagePack: the smallest
+integer form that holds a whole f64, a float64 for the rest, strings as
+str, arrays and objects as array and map. `msgpack.decode(bytes)` reads every
+form the format defines for those kinds and refuses a truncated item or
+trailing bytes.
+
+#### `yaml`
+
+`yaml.parse(text)` reads the block subset a configuration file uses: `key:
+value` mappings nested by indentation, `- ` sequences (of scalars, of inline
+`key: value` mappings, or of nested blocks), plain, single-quoted and
+double-quoted scalars, `|` and `>` block scalars, the one-line `[...]` and
+`{...}` forms, and the plain words null, true and false and numbers. A date is
+returned as text. Tabs in indentation, anchors and aliases are refused with a
+line f64 rather than guessed at.
+
+#### `proto`
+
+`proto.encode(value, schema)` and `proto.decode(bytes, schema)` are theprotocol buffers wire format. The schema is an object whose keys are the
+field names in field order: a type string (`int32`, `int64`, `uint32`,
+`uint64`, `sint32`, `sint64`, `bool`, `string`, `bytes`, `float`, `double`,
+`fixed32`, `fixed64`) is a scalar field, `repeated ` before it makes it
+repeatable, and a nested object is a nested message. A field the value does
+not carry is not written; a field f64 the schema does not name is skipped
+on reading.
+
+#### `md`
+
+`md.toHtml(text)` renders Markdown to HTML: ATX headings, fenced code blocks
+(``` or ~~~), bullet lists, block quotes, horizontal rules and paragraphs,
+with `**strong**`, `*em*`, code spans and `[text](url)` inline. Everything
+that is not markup is escaped, so `<`, `&` and `"` in the text arrive as the
+text they are.
 
 #### `stream`
 
 Every other read in the runtime is whole-buffer: `fs.readFile` allocates the
 whole file and an HTTP body arrives as one string. `stream` is the chunked
-alternative over a file descriptor. A handle is an opaque number, and the
+alternative over a file descriptor. A handle is an opaque f64, and the
 descriptor stays the caller's to close.
 
 ```tandem
@@ -1299,14 +1522,14 @@ fs.close(out);
   be shorter than the buffer. `null` is the only end-of-file signal; a failure
   is thrown, never reported as a short or empty chunk.
 - `write` buffers a string and returns how many bytes it accepted; it flushes
-  once the buffer is full. `flush` returns the number of bytes it wrote, and
+  once the buffer is full. `flush` returns the f64 of bytes it wrote, and
   `close` flushes before it releases the handle.
 - There is no piping, no backpressure protocol and no Node `Stream` class:
   a reader is a buffer size, a descriptor and a position.
 
 #### `Date`
 
-A `Date` is one number -- milliseconds since the epoch -- with the constructor
+A `Date` is one f64 -- milliseconds since the epoch -- with the constructor
 and getters to read it as a calendar. It is a built-in class, so it can be
 tested with `is` and subclassed like any other class.
 
@@ -1320,9 +1543,9 @@ println(local.getFullYear() + "-" + local.getMonth());  // 2026-11
 println(local.getUTCHours());             // the same instant in UTC
 ```
 
-- No argument is now; one number is milliseconds; one string is the same ISO
+- No argument is now; one f64 is milliseconds; one string is the same ISO
   8601 subset `Date.parse` reads (a text that names no date is the invalid
-  date, whose getters all answer `NaN`). One number is never a year.
+  date, whose getters all answer `NaN`). One f64 is never a year.
 - Two to six arguments are a calendar reading in **local** time: year, month
   (zero-based), day, hour, minute and second, with the rest defaulting to the
   start of the period. Years 0-99 mean 1900-1999, the platform's own rule.
@@ -1336,7 +1559,7 @@ println(local.getUTCHours());             // the same instant in UTC
   components: year, month, day, hour, minute, second"`. Pass an instant when you
   need millisecond precision.
 - The getters are `getTime`, `getTimezoneOffset` (minutes *behind* UTC, so a
-  zone east of Greenwich answers a negative number), `getFullYear`, `getMonth`,
+  zone east of Greenwich answers a negative f64), `getFullYear`, `getMonth`,
   `getDate`, `getDay`, `getHours`, `getMinutes`, `getSeconds`,
   `getMilliseconds`, the same eight with a `getUTC` prefix, and `toISOString`.
 - `String(d)`, `println(d)` and `d.toString()` give the ISO 8601 text, which is
@@ -1361,7 +1584,7 @@ matches, and `reduceRight` folds backwards with the same callback shape
 A call reaches the same methods when the checker cannot name the receiver's
 type. A value held as `any` binds the member by name at run time, so
 `const xs: any = [3, 1, 2]; xs.toSorted()` answers what the typed call answers,
-`valueOf` answers the number or the boolean itself, and `Array.from` and
+`valueOf` answers the f64 or the boolean itself, and `Array.from` and
 `Array.of` are reachable through a value typed as `Array`. A name the receiver
 does not carry is an error naming the call's line and column
 (`Type error: array has no method 'padStart'`), never a fault and never an
@@ -1447,7 +1670,7 @@ another module lives in a global cell, so every module sees the same variable.
 
 **What the compiler optimises**
 
-- *Unboxed numbers.* A value whose static type is `number` stays a raw `double`
+- *Unboxed numbers.* A value whose static type is `f64` stays a raw `double`
   in registers and is only boxed when it meets something dynamic. The analysis
   starts each variable from its declaration initialiser and re-analyses every
   function body on each pass, so a variable written by an expression that reads
@@ -1513,7 +1736,7 @@ interface-typed values, and method calls that a subclass overrides.
   are checked against it. A value that reaches an array as `any` can still
   change what it holds, so annotated arrays keep their run-time checks.
 - Setting a property on a value that is not an instance or an object literal
-  (`obj.x = 1` on a number) is an error.
+  (`obj.x = 1` on a f64) is an error.
 - Memory: automatic values are reclaimed by the conservative garbage
   collector; manual buffers (`memory.alloc` / `memory.free`) are released
   explicitly, with run-time double-free and use-after-free detection and
@@ -1542,9 +1765,27 @@ removed.
 
 Tandem is a personal project, published as it is. It comes with no warranty and
 no commitment to fix bugs, review pull requests or publish releases on any
-schedule, and it has no roadmap. Forks are welcome and are expected to stand on
-their own. This paragraph is a statement of intent, not part of the licence
-terms.
+schedule. Forks are welcome and are expected to stand on their own. This
+paragraph is a statement of intent, not part of the licence terms.
+
+## Roadmap
+
+The work planned for 2027 is below. Dates are targets, not commitments, and
+each milestone names the measure that says it landed. The performance measures
+are the 22 rows in [docs/benchmark-results.md](docs/benchmark-results.md),
+compared with `clang -O2` C at 1.00x.
+
+| Milestone | Target date | Work and measure |
+| --- | --- | --- |
+| M0 — Baseline and gates | 31 January 2027 | A fuzz corpus for the front end and binary readers, and a benchmark gate in CI that fails on a regression. Landed when CI fails on an injected regression. |
+| M1 — Numeric calling convention | 28 February 2027 | Specialised numeric entry points beside the boxed calling convention when every parameter and the return are statically `f64`. Measure: `nbody` (1.39x) and a call-heavy probe, no row regressing. |
+| M2 — Unboxed locals and elements | 31 March 2027 | An unboxed `f64[]` layout, unboxing for captured numeric locals and module-level numeric cells, and callback specialisation in the array builtins. Measure: `collection` (2.86x) to 1.50x or under. |
+| M3 — Strings | 31 May 2027 | A growable text buffer and a byte-index read path that does not pay the code-point guard. Measure: `string-parts` (12.94x) to 2.00x or under. |
+| M4 — Aggregate layout | 30 June 2027 | Escape analysis and unboxed layout for classes whose fields are all numbers. Measure: `nbody` (1.39x) to 1.10x or under; `map-set` re-priced. |
+| M5 — Collector stack maps | 31 August 2027 | Opt-in precise stack maps beside the conservative scan, stress-tested with `TANDEM_GC_STRESS=1`. Measure: live bytes and pause time; no row regressing. |
+| M6 — Release hardening | 30 September 2027 | Reproducible-release check, signed releases, and macOS release checks on a Mac the project can run. Landed when checksums verify on all three platforms. |
+| M7 — Specification | 30 November 2027 | A language specification, a grown conformance corpus, and a draft compatibility contract. Landed when the specification and the tree agree. |
+| M8 — Project shape | 31 December 2027 | Contributing guide, code of conduct, security policy, a package format with one worked external package, and two or more external contributors. |
 
 ## Licence
 

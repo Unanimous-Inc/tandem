@@ -8,14 +8,14 @@ class Particle {
   x: f64;
   y: f64;
   id: f64;
-  constructor(x: f64, y: f64, id: f64) {
-    this.x = x;
-    this.y = y;
-    this.id = id;
+  constructor(self: Particle, x: f64, y: f64, id: f64) {
+    self.x = x;
+    self.y = y;
+    self.id = id;
   }
-  step(): void {
-    this.x += this.y;
-    this.y *= 0.99;
+  step(self: Particle): void {
+    self.x += self.y;
+    self.y *= 0.99;
   }
 }
 

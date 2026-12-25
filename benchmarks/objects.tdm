@@ -1,15 +1,15 @@
-const __t0 = Date.now();
+const __t0 = os.hrtime();
 
 class Particle {
   x: f64;
   y: f64;
-  constructor(x: f64, y: f64) {
-    this.x = x;
-    this.y = y;
+  constructor(self: Particle, x: f64, y: f64) {
+    self.x = x;
+    self.y = y;
   }
-  step(): void {
-    this.x += this.y;
-    this.y *= 0.99;
+  step(self: Particle): void {
+    self.x += self.y;
+    self.y *= 0.99;
   }
 }
 
@@ -27,4 +27,6 @@ for (const p of ps) {
   total += p.x;
 }
 println(total);
-println("elapsed: " + (Date.now() - __t0) + " ms");
+const __t1 = os.hrtime();
+const __ms = (__t1[0] - __t0[0]) * 1000 + (__t1[1] - __t0[1]) / 1000000;
+println("elapsed: " + __ms.toFixed(3) + " ms");

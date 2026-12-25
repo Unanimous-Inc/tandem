@@ -757,13 +757,24 @@ static Timer timer_pop(void) {
 // clearTimeout and clearInterval take the id back out. Ids are handed out once
 // and never reused, so a stale id clears nothing.
 static void timer_cancel(long id) {
-    size_t j = 0;
-    for (size_t i = 0; i < timer_count; i++)
-        if (timers[i].id != id) timers[j++] = timers[i];
-    if (j == timer_count) return;
-    for (size_t i = j; i < timer_count; i++)
-        if (timers[i].keepalive) timer_keepalive--;
+    size_t j = 0, keepalive = 0;
+    bool removed = false;
+    for (size_t i = 0; i < timer_count; i++) {
+        if (timers[i].id == id) {
+            removed = true;
+            continue;
+        }
+        if (timers[i].keepalive) keepalive++;
+        timers[j++] = timers[i];
+    }
+    if (!removed) return;
+    // The slots past j still hold copies of timers that were moved forward, so
+    // counting keepalive over them counted some timers twice and missed the
+    // one that was dropped: `clearTimeout` could leave the count above zero and
+    // hold the program open, or decrement it past zero and hold it open for
+    // ever. The kept timers are counted as they are copied instead.
     timer_count = j;
+    timer_keepalive = keepalive;
     for (size_t i = timer_count / 2; i-- > 0;) timer_sift_down(i);
 }
 

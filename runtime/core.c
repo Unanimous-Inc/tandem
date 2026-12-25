@@ -75,6 +75,14 @@ typedef struct Block {
 // that is `BLOCK_KIND_STRINGS` at the moment of the read is trusted, and every
 // element of it was written through `array_payload_write`.
 #define BLOCK_KIND_STRINGS 3
+// A payload the collector does not scan because it holds no pointer: a string's
+// header and bytes, and a Map's index slots. Every live key in a million-entry
+// Map is a string block of its own, and walking the words of those blocks was
+// most of what a collection cost on the map-set row; the index slots hold two
+// 32-bit fields and nothing else. A block is named this only where the payload
+// is known pointer-free for its whole life, and marking still marks the block
+// itself -- it is the walk of the words that is skipped.
+#define BLOCK_KIND_ATOM 4
 
 typedef struct FreeBlock {
     struct FreeBlock *next;
@@ -325,6 +333,14 @@ static void mark_word(uintptr_t w) {
     if (p != w && p - arena_low < arena_span) mark_raw(p);
 }
 
+// Names a block whose payload holds no pointer, so the mark walk skips its
+// words. The marking still marks the block; only the walk of its payload is
+// what is saved, so a block named here may be a string or a table of numbers,
+// and nothing else.
+void tandem_gc_block_is_atom(void *payload) {
+    ((Block *)payload - 1)->kind = BLOCK_KIND_ATOM;
+}
+
 void tandem_gc_mark(Value v) {
     if (is_ptr(v)) mark_raw((uintptr_t)to_ptr(v));
 }
@@ -353,7 +369,7 @@ static void drain_marks(void) {
         }
         // A payload of numbers holds no pointer, so there is nothing here to
         // mark and the walk of it is the whole cost.
-        if (b->kind == BLOCK_KIND_NUMBERS) continue;
+        if (b->kind == BLOCK_KIND_NUMBERS || b->kind == BLOCK_KIND_ATOM) continue;
         // Every word is offered, and `mark_word` resolves it only when it lands
         // inside the arena span, where `block_of` can name the block that holds
         // it. That resolution assumes the address is a block's start: an
@@ -834,6 +850,7 @@ static Str *str_alloc(size_t len, size_t cap) {
     size_t size = sizeof(Str) + cap + 1;
     size = (size + 7u) & ~(size_t)7u;
     Str *s = (Str *)tandem_alloc(size);
+    tandem_gc_block_is_atom(s);
     s->h.tag = T_STR;
     s->h.size = (uint32_t)size;
     s->len = (uint32_t)len;
@@ -958,12 +975,17 @@ Value tandem_str_append(Value *slot, Value add) {
 
     if ((x->cap & STR_OWNED) && need <= STR_CAP(x->cap)) {
         char *dst = x->data + xlen;
-        if (ylen <= 8) {
+        // The eight-byte store is only allowed to run past the text it copied
+        // into the block's own padding. A capacity whose rounded block leaves
+        // fewer than eight bytes after `cap` would spill into the next block's
+        // header and corrupt its size, so fall back to an exact copy there.
+        size_t avail = ((Block *)x - 1)->size - sizeof(Str);
+        if (ylen <= 8 && xlen + 8 <= avail) {
             uint64_t word;
             memcpy(&word, ydata, 8);
             memcpy(dst, &word, 8);
         } else {
-            memcpy(dst, ydata, ylen);
+            tandem_copy_short(dst, ydata, ylen);
         }
         x->len = (uint32_t)need;
         x->data[need] = 0;
@@ -2157,7 +2179,9 @@ bool tandem_array_all_strings(Value arr) {
 // A write the compiler knows is not a string. It clears the flag rather than
 // asking again, because the store it is about to make bypasses the helper.
 void tandem_array_forget_strings(Value arr) {
-    tandem_array_set_all_strings(arr, false);
+    Block *b = block_before(as_arr(arr)->data);
+    if (b->kind != BLOCK_KIND_STRINGS) return;
+    b->kind = BLOCK_KIND_BYTES;
     array_check_strings(as_arr(arr), "forget-strings");
 }
 
@@ -2788,6 +2812,11 @@ double tandem_to_number(Value v, const char *what, int line, int col) {
     }
 
 Value tandem_add(Value a, Value b, int line, int col) {
+    if (is_int(a) && is_int(b)) {
+        int64_t x = to_int(a), y = to_int(b), r;
+        if (!__builtin_add_overflow(x, y, &r) && int_fits(r)) return from_int(r);
+        return from_double((double)x + (double)y);
+    }
     if (is_num(a) && is_num(b)) return from_double(to_double(a) + to_double(b));
     if (is_str(a) || is_str(b)) return tandem_str_concat(a, b);
     NEED_NUM("+", a, b)
@@ -2795,11 +2824,26 @@ Value tandem_add(Value a, Value b, int line, int col) {
 }
 
 Value tandem_sub(Value a, Value b, int line, int col) {
+    if (is_int(a) && is_int(b)) {
+        int64_t x = to_int(a), y = to_int(b), r;
+        if (!__builtin_sub_overflow(x, y, &r) && int_fits(r)) return from_int(r);
+        return from_double((double)x - (double)y);
+    }
     NEED_NUM("-", a, b)
     return from_double(to_double(a) - to_double(b));
 }
 
 Value tandem_mul(Value a, Value b, int line, int col) {
+    if (is_int(a) && is_int(b)) {
+        int64_t x = to_int(a), y = to_int(b), r;
+        if (!__builtin_mul_overflow(x, y, &r) && int_fits(r)) {
+            // An integer product that is zero carries the sign of the double
+            // product, which can be -0.0 when exactly one operand is negative.
+            if (r == 0 && (x < 0) != (y < 0)) return from_double(-0.0);
+            return from_int(r);
+        }
+        return from_double((double)x * (double)y);
+    }
     NEED_NUM("*", a, b)
     return from_double(to_double(a) * to_double(b));
 }
@@ -3209,6 +3253,48 @@ static const MethodName stream_methods[] = {
     {"flush", M_STREAM_FLUSH}, {"close", M_STREAM_CLOSE}, {NULL, 0},
 };
 
+static const MethodName image_methods[] = {
+    {"decode", M_IMAGE_DECODE}, {"decodeFile", M_IMAGE_DECODE_FILE},
+    {"format", M_IMAGE_FORMAT}, {"info", M_IMAGE_INFO}, {"size", M_IMAGE_SIZE},
+    {"width", M_IMAGE_WIDTH}, {"height", M_IMAGE_HEIGHT}, {"create", M_IMAGE_CREATE},
+    {"fromRGBA", M_IMAGE_FROM_RGBA}, {"toRGBA", M_IMAGE_TO_RGBA},
+    {"getPixel", M_IMAGE_GET_PIXEL}, {"setPixel", M_IMAGE_SET_PIXEL},
+    {"fill", M_IMAGE_FILL}, {"resize", M_IMAGE_RESIZE}, {"crop", M_IMAGE_CROP},
+    {"encode", M_IMAGE_ENCODE}, {"save", M_IMAGE_SAVE},
+    {NULL, 0},
+};
+
+static const MethodName canvas_methods[] = {
+    {"new", M_CANVAS_NEW}, {"width", M_CANVAS_WIDTH}, {"height", M_CANVAS_HEIGHT},
+    {"toImage", M_CANVAS_TO_IMAGE}, {"encode", M_CANVAS_ENCODE},
+    {"getPixel", M_CANVAS_GET_PIXEL}, {"setPixel", M_CANVAS_SET_PIXEL},
+    {"save", M_CANVAS_SAVE}, {"restore", M_CANVAS_RESTORE},
+    {"translate", M_CANVAS_TRANSLATE}, {"scale", M_CANVAS_SCALE},
+    {"rotate", M_CANVAS_ROTATE}, {"transform", M_CANVAS_TRANSFORM},
+    {"setTransform", M_CANVAS_SET_TRANSFORM}, {"setFill", M_CANVAS_SET_FILL},
+    {"setStroke", M_CANVAS_SET_STROKE}, {"linearGradient", M_CANVAS_LINEAR_GRADIENT},
+    {"radialGradient", M_CANVAS_RADIAL_GRADIENT},
+    {"setLineWidth", M_CANVAS_SET_LINE_WIDTH},
+    {"setLineJoin", M_CANVAS_SET_LINE_JOIN}, {"setLineCap", M_CANVAS_SET_LINE_CAP},
+    {"setMiterLimit", M_CANVAS_SET_MITER_LIMIT},
+    {"setGlobalAlpha", M_CANVAS_SET_GLOBAL_ALPHA},
+    {"beginPath", M_CANVAS_BEGIN_PATH}, {"moveTo", M_CANVAS_MOVE_TO},
+    {"lineTo", M_CANVAS_LINE_TO}, {"quadTo", M_CANVAS_QUAD_TO},
+    {"cubicTo", M_CANVAS_CUBIC_TO}, {"arc", M_CANVAS_ARC},
+    {"ellipse", M_CANVAS_ELLIPSE}, {"closePath", M_CANVAS_CLOSE_PATH},
+    {"rect", M_CANVAS_RECT}, {"roundRect", M_CANVAS_ROUND_RECT},
+    {"fill", M_CANVAS_FILL}, {"stroke", M_CANVAS_STROKE}, {"clip", M_CANVAS_CLIP},
+    {"fillRect", M_CANVAS_FILL_RECT}, {"strokeRect", M_CANVAS_STROKE_RECT},
+    {"clearRect", M_CANVAS_CLEAR_RECT}, {"drawImage", M_CANVAS_DRAW_IMAGE},
+    {"loadFont", M_CANVAS_LOAD_FONT}, {"fontInfo", M_CANVAS_FONT_INFO},
+    {"fonts", M_CANVAS_FONTS}, {"setFont", M_CANVAS_SET_FONT},
+    {"setTextAlign", M_CANVAS_SET_TEXT_ALIGN},
+    {"setTextBaseline", M_CANVAS_SET_TEXT_BASELINE},
+    {"measureText", M_CANVAS_MEASURE_TEXT}, {"fillText", M_CANVAS_FILL_TEXT},
+    {"strokeText", M_CANVAS_STROKE_TEXT},
+    {NULL, 0},
+};
+
 static const MethodName zlib_methods[] = {
     {"deflate", M_ZLIB_DEFLATE}, {"inflate", M_ZLIB_INFLATE},
     {"deflateRaw", M_ZLIB_DEFLATE_RAW}, {"inflateRaw", M_ZLIB_INFLATE_RAW},
@@ -3280,6 +3366,11 @@ static const MethodName sqlite_methods[] = {
     {"lastInsertRowid", M_SQLITE_LAST_INSERT_ROWID},
     {"changes", M_SQLITE_CHANGES}, {"errmsg", M_SQLITE_ERRMSG},
     {"available", M_SQLITE_AVAILABLE}, {"version", M_SQLITE_VERSION},
+    {"openWith", M_SQLITE_OPEN_WITH}, {"columnBlob", M_SQLITE_COLUMN_BLOB},
+    {"columnCount", M_SQLITE_COLUMN_COUNT}, {"columnName", M_SQLITE_COLUMN_NAME},
+    {"errorCode", M_SQLITE_ERROR_CODE}, {"errorName", M_SQLITE_ERROR_NAME},
+    {"bindCount", M_SQLITE_BIND_COUNT},
+    {"columnDeclType", M_SQLITE_COLUMN_DECLTYPE}, {"reset", M_SQLITE_RESET},
     {NULL, 0},
 };
 
@@ -3515,6 +3606,11 @@ static const MethodName path_methods[] = {
     {"sep", M_PATH_SEP}, {"delimiter", M_PATH_DELIMITER}, {NULL, 0},
 };
 
+static const MethodName dyn_methods[] = {
+    {"open", M_DYN_OPEN}, {"sym", M_DYN_SYM}, {"value", M_DYN_VALUE},
+    {"libs", M_DYN_LIBS}, {NULL, 0},
+};
+
 static const MethodName url_methods[] = {
     {"parse", M_URL_PARSE}, {"format", M_URL_FORMAT},
     {"encode", M_URL_ENCODE}, {"decode", M_URL_DECODE},
@@ -3570,6 +3666,8 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_BASE64) return lookup(base64_methods, name);
     if (recv == HOST_GZIP) return lookup(gzip_methods, name);
     if (recv == HOST_STREAM) return lookup(stream_methods, name);
+    if (recv == HOST_IMAGE) return lookup(image_methods, name);
+    if (recv == HOST_CANVAS) return lookup(canvas_methods, name);
     if (recv == HOST_ZLIB) return lookup(zlib_methods, name);
     if (recv == HOST_CRYPTO) return lookup(crypto_methods, name);
     if (recv == HOST_LOG) return lookup(log_methods, name);
@@ -3584,6 +3682,7 @@ int tandem_method_id(Value recv, const char *name) {
     if (recv == HOST_H2) return lookup(h2_methods, name);
     if (recv == HOST_FS) return lookup(fs_methods, name);
     if (recv == HOST_PATH) return lookup(path_methods, name);
+    if (recv == HOST_DYN) return lookup(dyn_methods, name);
     if (recv == HOST_URL) return lookup(url_methods, name);
     if (recv == HOST_OS) return lookup(os_methods, name);
     if (recv == HOST_PROCESS) return lookup(process_methods, name);
@@ -3716,6 +3815,16 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     }
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
+        // A loaded library answers the four things a program asks about it. The
+        // handle is otherwise opaque: there is no unload to expose.
+        if (o->tag == T_LIB) {
+            DynLib *lib = (DynLib *)o;
+            if (strcmp(name, "name") == 0) return lib->name;
+            if (strcmp(name, "path") == 0) return lib->path;
+            if (strcmp(name, "version") == 0) return lib->version;
+            if (strcmp(name, "exports") == 0) return lib->exports;
+            if (strcmp(name, "abi") == 0) return from_double((double)lib->abi);
+        }
         // The same answer the typed path gives: the number of code points, not
         // of bytes. A member read on a dynamic value used to report the byte
         // count, so "héllo".length was 5 when the compiler knew the type and 6
@@ -4256,6 +4365,21 @@ Value tandem_builtin(int id) {
             code = (void *)tandem_b_println_mem;
             flags = FN_BUILTIN | FN_MEM;
             break;
+        case B_CSTR:
+            code = (void *)tandem_b_cstr;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_CSTR_FREE:
+            code = (void *)tandem_b_cstrfree;
+            min_args = 1;
+            max_args = 1;
+            break;
+        case B_CSTR_TEXT:
+            code = (void *)tandem_b_cstrtext;
+            min_args = 1;
+            max_args = 1;
+            break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
         case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;
         case B_NUMBER: code = (void *)tandem_b_number; min_args = 1; max_args = 1; break;
@@ -4553,6 +4677,7 @@ void tandem_init(void) {
     tandem_maps_init();
     tandem_errors_init();
     tandem_date_init();
+    tandem_builder_init();
     // Roots the collector cannot discover from the stack: cached Values in
     // static state. Generated module globals register themselves.
     tandem_gc_add_root_range(char_cache, 128);
@@ -4572,6 +4697,7 @@ void tandem_init(void) {
     tandem_gc_add_root(&tandem_URIError_class);
     tandem_gc_add_root(&tandem_AggregateError_class);
     tandem_gc_add_root(&tandem_Date_class);
+    tandem_gc_add_root(&tandem_Builder_class);
 }
 
 // ---- exceptions ----------------------------------------------------------

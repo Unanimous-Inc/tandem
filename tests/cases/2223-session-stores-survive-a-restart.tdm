@@ -1,0 +1,68 @@
+//! exit: 0
+// The stores behind the same interface: memory, a directory of files, and a
+// sqlite file. A new store object — what a restarted process builds — loads
+// the sessions the old one wrote, and reaping drops the expired ones.
+import * as web from "../../std/net/http.tdm";
+import * as session from "../../std/web/session.tdm";
+
+const key = crypto.randomHex(32);
+const config = { mode: "server", cookie: { secure: false } };
+
+fn writeOne(sessions: session.Sessions, value: string): string {
+  const res = new web.Response(200);
+  const s = session.open(sessions, new web.Request());
+  s.set("who", value);
+  session.commit(sessions, s, res);
+  return res.get("set-cookie").split(";")[0];
+}
+
+fn readOne(sessions: session.Sessions, cookie: string): any {
+  const req = new web.Request();
+  req.headers.set("cookie", cookie);
+  return session.open(sessions, req);
+}
+
+// ---- files
+const dir = "/tmp/tandem-case-2223";
+fs.rm(dir, { recursive: true, force: true });
+const fileA = new session.Sessions(config, key, new session.FileStore(dir));
+const fileCookie = writeOne(fileA, "from-files");
+const fileB = new session.Sessions(config, key, new session.FileStore(dir));
+assert(readOne(fileB, fileCookie).get("who") === "from-files");
+// One file per session, and nothing else in the directory.
+let jsonFiles = 0;
+for (const entry of fs.readdir(dir)) {
+  if (entry.endsWith(".json")) jsonFiles++;
+}
+assert(jsonFiles === 1);
+assert(new session.FileStore(dir).reap(Date.now() + 100000000) === 1);
+
+// ---- sqlite
+if (sqlite.available()) {
+  const path = "/tmp/tandem-case-2223.db";
+  try {
+    fs.unlink(path);
+  } catch (e) {
+  }
+  const sqliteA = new session.Sessions(config, key, new session.SqliteStore(path));
+  const sqliteCookie = writeOne(sqliteA, "from-sqlite");
+  const sqliteB = new session.Sessions(config, key, new session.SqliteStore(path));
+  const loaded = readOne(sqliteB, sqliteCookie);
+  assert(loaded.get("who") === "from-sqlite");
+  // Updating a session updates its row rather than adding one.
+  loaded.set("who", "updated");
+  (sqliteB.store as session.Store).save(loaded);
+  const again = new session.Sessions(config, key, new session.SqliteStore(path));
+  assert(readOne(again, sqliteCookie).get("who") === "updated");
+  const store = new session.SqliteStore(path);
+  assert(store.reap(Date.now() + 100000000) === 1);
+  assert(store.load(loaded.id) === null);
+}
+
+// ---- memory
+const memory = new session.MemoryStore();
+const memA = new session.Sessions(config, key, memory);
+const memCookie = writeOne(memA, "from-memory");
+assert(readOne(memA, memCookie).get("who") === "from-memory");
+assert(memory.reap(Date.now() + 100000000) === 1);
+assert(readOne(memA, memCookie).get("who") === null);

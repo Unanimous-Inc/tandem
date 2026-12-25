@@ -1,0 +1,339 @@
+// A spinning 2026 F1 car in the terminal, drawn sixty frames a second and
+// written to the terminal only where it changed.
+//
+//   tandem run demos/spinning-car            (bell cloned beside tandem)
+//   tandem run demos/spinning-car --bench    headless: ms and bytes per frame
+//
+// Space pauses, left and right change the spin, up and down change the tilt,
+// `c` cycles the liveries and `q` leaves. Resizing the window is free: the frame
+// is rebuilt at the new size.
+//
+// The file is two halves and this is the second: `scene.tdm` is the model and
+// `render.tdm` is the software renderer, both with no terminal in them at all.
+// This half is the host — bell's loop, bell's diffing cell buffer, bell's keys,
+// and the one place a palette becomes a terminal colour. The demo carries no
+// terminal code of its own, which is the point of moving it here.
+//
+// Beyond the renderer, the file is a tour of the language: an abstract class
+// with protected state and subclasses in the model, a generic framebuffer, a
+// generic function with a constraint, static members, accessors, generator
+// methods, an async function driving an async generator with `for await`,
+// exceptions with `finally`, template literals, rest parameters with spread, a
+// union, `any`/`unknown`, a nested class with `toString`, an interface and a
+// class that implements it by hand — and the checked manual-memory API. It is a
+// demo and a specification in motion at the same time.
+
+import { App, Buffer, Screen, ColorMode, nowMs, rgb } from "../../../bell/src/main.tdm";
+import { Mesh, Part, RED_BULL, SPONSORS, Team, buildScene } from "./scene.tdm";
+import { Hud, HudState, LIVERIES, Livery, Palette, Renderer, Surface, pack } from "./render.tdm";
+
+// ---- the tour's smaller exhibits -----------------------------------------
+
+// A generic function with a constraint: any numeric type in, the same out.
+fn clamp<T extends number>(value: T, lo: T, hi: T): T {
+  if (value < lo) return lo;
+  if (value > hi) return hi;
+  return value;
+}
+
+// A small manually managed buffer. The runtime checks every access: reading a
+// freed buffer, freeing twice or stepping outside the block is a hard error,
+// and the compiler rejects uses it can prove are wrong.
+class ManualCell {
+  private buf: any;
+
+  constructor(self: ManualCell, size: number) {
+    self.buf = memory.alloc(size);
+  }
+
+  get size(self: ManualCell): number {
+    return memory.size(self.buf);
+  }
+
+  put(self: ManualCell, offset: number, byte: number): void {
+    memory.write(self.buf, offset, byte);
+  }
+
+  get(self: ManualCell, offset: number): number {
+    return memory.read(self.buf, offset);
+  }
+
+  release(self: ManualCell): void {
+    memory.free(self.buf);
+  }
+}
+
+fn describeError(err: unknown): string {
+  if (kind err === "string") {
+    return err;
+  }
+  return JSON.stringify(err);
+}
+
+// Touch the corners of the runtime a renderer never needs on screen. Silent on
+// success; anything wrong unwinds to the try/catch around the whole demo.
+fn preflight(): void {
+  const cell = new ManualCell(16);
+  try {
+    cell.put(0, 0x54);
+    cell.put(1, 0x32);
+    assert(cell.size === 16, "manual memory: wrong size");
+    assert(cell.get(0) === 0x54 && cell.get(1) === 0x32, "manual memory: read back");
+  } finally {
+    cell.release();
+  }
+
+  assert(crypto.sha256("tandem").length === 64, "crypto: unexpected digest");
+  assert(base64.decode(base64.encode("F1")) === "F1", "base64: round trip");
+  const probe: any = JSON.parse(JSON.stringify({ team: RED_BULL.car }));
+  assert(probe.team === RED_BULL.car, "json: round trip");
+
+  // The renderer packs its own colours so the model compiles without bell. The
+  // packing has to be bell's, or a palette would be a different picture on a
+  // terminal than it is in a case.
+  assert(pack(1, 2, 3) === rgb(1, 2, 3), "colour packing: bell and the renderer agree");
+}
+
+// The renderer's boundary with bell: one method, one cell. bell's `Buffer.put`
+// is the fast single-cell writer, and this class is how the model reaches it
+// without knowing bell exists.
+class ScreenSurface implements Surface {
+  private buf: Buffer;
+
+  constructor(self: ScreenSurface, buf: Buffer) {
+    self.buf = buf;
+  }
+
+  put(self: ScreenSurface, x: number, y: number, glyph: string, fg: number, bg: number): void {
+    self.buf.put(x, y, glyph, fg, bg);
+  }
+}
+
+// ---- headless measurement -------------------------------------------------
+
+// The same frame the loop draws, through the same diffing writer, with no
+// terminal: what a benchmark report is, and what the case suite hashes.
+fn measure(renderer: Renderer, hud: Hud, cols: number, rows: number, frames: number): void {
+  const screen = new Screen(cols, rows, ColorMode.True);
+  const surface = new ScreenSurface(screen.buf);
+  const ms: number[] = [];
+  let bytes = 0;
+  for (let f = 0; f < frames; f++) {
+    const started = nowMs();
+    screen.buf.clear();
+    renderer.draw(surface, f);
+    const state: HudState = { speed: speedAt(f), gear: gearAt(f), fps: 0, ms: 0, bytes: screen.lastBytes, paused: false };
+    hud.draw(surface, state, cols, rows);
+    bytes = bytes + screen.render().length;
+    ms.push(nowMs() - started);
+  }
+  let sum = 0;
+  let worst = 0;
+  for (const one of ms) {
+    sum = sum + one;
+    if (one > worst) worst = one;
+  }
+  ms.sort((a: number, b: number): number => a - b);
+  const median = ms[Math.floor(ms.length / 2)];
+  const mean = sum / ms.length;
+  println(
+    JSON.stringify(
+      {
+        demo: "spinning-car",
+        cols: cols,
+        rows: rows,
+        frames: frames,
+        meanMs: mean,
+        medianMs: median,
+        worstMs: worst,
+        fps: 1000 / mean,
+        bytesPerFrame: bytes / frames,
+        lastCells: screen.lastCells,
+        lastBytes: screen.lastBytes }
+    )
+  );
+}
+
+// ---- the animation --------------------------------------------------------
+
+const SPIN_DEFAULT = 0.055;
+const SPIN_MIN = 0.0;
+const SPIN_MAX = 1.6;
+
+fn speedAt(frame: number): number {
+  return Math.floor(316 + 34 * Math.sin(frame * 0.11) + 8 * Math.sin(frame * 0.37));
+}
+
+fn gearAt(frame: number): number {
+  const s = speedAt(frame);
+  if (s > 340) return 8;
+  if (s > 320) return 7;
+  return 6;
+}
+
+class Director {
+  renderer: Renderer;
+  hud: Hud;
+  palette: Palette;
+  frame: number = 0;
+  spin: number = SPIN_DEFAULT;
+  paused: boolean = false;
+  ms: number = 0;
+  fps: number = 60;
+
+  constructor(self: Director, renderer: Renderer, hud: Hud, palette: Palette) {
+    self.renderer = renderer;
+    self.hud = hud;
+    self.palette = palette;
+  }
+
+  // One frame, with its own clock: the number in the corner is measured here
+  // rather than guessed from the frame budget.
+  paint(self: Director, surface: Surface, cols: number, rows: number, bytes: number): void {
+    const started = nowMs();
+    self.renderer.draw(surface, self.frame);
+    const state: HudState = {
+      speed: speedAt(self.frame),
+      gear: gearAt(self.frame),
+      fps: self.fps,
+      ms: self.ms,
+      bytes: bytes,
+      paused: self.paused };
+    self.hud.draw(surface, state, cols, rows);
+    const spent = nowMs() - started;
+    // A rolling average, not the last frame: one scheduler hiccup should not
+    // convince anyone the renderer got slower.
+    self.ms = self.ms === 0 ? spent : self.ms * 0.85 + spent * 0.15;
+    self.fps = self.ms > 0 ? 1000 / self.ms : 60;
+    if (!self.paused) {
+      self.frame++;
+    }
+  }
+
+  cyclePalette(self: Director): void {
+    let next = 0;
+    for (let i = 0; i < LIVERIES.length; i++) {
+      if (LIVERIES[i].name === self.palette.label) {
+        next = (i + 1) % LIVERIES.length;
+      }
+    }
+    const livery: Livery = LIVERIES[next];
+    const palette = new Palette(livery);
+    self.palette = palette;
+    self.renderer.setPalette(palette);
+    self.hud.setPalette(palette);
+  }
+}
+
+// ---- the run --------------------------------------------------------------
+
+async fn main() {
+  preflight();
+
+  const bench = argv.includes("--bench");
+  let frames = 600;
+  let cols = 80;
+  let rows = 24;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--frames" && i + 1 < argv.length) frames = Number(argv[i + 1]);
+    if (argv[i] === "--cols" && i + 1 < argv.length) cols = Number(argv[i + 1]);
+    if (argv[i] === "--rows" && i + 1 < argv.length) rows = Number(argv[i + 1]);
+  }
+
+  const mesh: Mesh = await buildScene(RED_BULL, SPONSORS);
+  let palette = new Palette(LIVERIES[0]);
+  if (argv.includes("--dump")) {
+    const dcols = clamp(cols, 20, 400);
+    const drows = clamp(rows, 8, 200);
+    const screen = new Screen(dcols, drows, ColorMode.True);
+    const renderer = new Renderer(mesh, palette, dcols, drows);
+    const hud = new Hud(RED_BULL, palette);
+    const surface = new ScreenSurface(screen.buf);
+    screen.buf.clear();
+    renderer.draw(surface, 0);
+    const state: HudState = { speed: speedAt(0), gear: gearAt(0), fps: 60, ms: 16.7, bytes: 0, paused: false };
+    hud.draw(surface, state, dcols, drows);
+    println(screen.text());
+    println(`points=${mesh.pointCount} quads=${mesh.quadCount}`);
+    return;
+  }
+  if (bench) {
+    const cols2 = clamp(cols, 20, 400);
+    const rows2 = clamp(rows, 8, 200);
+    const renderer = new Renderer(mesh, palette, cols2, rows2);
+    const hud = new Hud(RED_BULL, palette);
+    measure(renderer, hud, cols2, rows2, clamp(frames, 1, 20000));
+    return;
+  }
+
+  const app = new App({ fps: 60 });
+  const renderer = new Renderer(mesh, palette, app.cols, app.rows);
+  const hud = new Hud(RED_BULL, palette);
+  const director = new Director(renderer, hud, palette);
+  const surface = new ScreenSurface(app.screen.buf);
+
+  app.onResize = (a: App, width: number, height: number): void => {
+    renderer.resize(width, height);
+    a.requestFrame();
+  };
+
+  app.onKey = (a: App, event: any): boolean => {
+    if (event.name === "q") {
+      a.quit();
+      return true;
+    }
+    if (event.name === "space") {
+      director.paused = !director.paused;
+      return true;
+    }
+    if (event.name === "left") {
+      director.spin = clamp(director.spin - 0.015, SPIN_MIN, SPIN_MAX);
+      return true;
+    }
+    if (event.name === "right") {
+      director.spin = clamp(director.spin + 0.015, SPIN_MIN, SPIN_MAX);
+      return true;
+    }
+    if (event.name === "up") {
+      renderer.setTilt(renderer.tilt + 0.04);
+      return true;
+    }
+    if (event.name === "down") {
+      renderer.setTilt(renderer.tilt - 0.04);
+      return true;
+    }
+    if (event.name === "c") {
+      director.cyclePalette();
+      return true;
+    }
+    if (event.name === "r") {
+      director.spin = SPIN_DEFAULT;
+      renderer.setTilt(0.62);
+      return true;
+    }
+    return false;
+  };
+
+  app.onFrame = (a: App): void => {
+    director.paint(surface, a.cols, a.rows, a.stats().lastBytes);
+  };
+
+  // The loop clears its dirty flag after a frame, so an animation asks for the
+  // next one on a timer rather than from inside the frame it is drawing.
+  app.setInterval(
+    (): void => {
+      app.requestFrame();
+    },
+    16
+  );
+
+  app.run();
+  println(`tandem F1: ${director.frame} frames, ${director.ms.toFixed(1)}ms each`);
+}
+
+try {
+  await main();
+} catch (err) {
+  println(`tandem F1: ${describeError(err)}`);
+  println(JSON.stringify({ demo: "spinning-car", error: describeError(err) }));
+}

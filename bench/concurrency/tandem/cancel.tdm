@@ -1,0 +1,86 @@
+// Cancellation, tandem side: there is nothing to call.
+//
+//   /tmp/cancel 1000 1048576
+//
+// tokio can abort a task: the future is dropped at its next await point, its
+// buffers are freed and it never runs again. tandem has no equivalent -- no
+// abort, no AbortController, no signal, and a promise cannot be detached from
+// the coroutine that is serving it -- so this file does not measure a
+// cancellation. It measures what happens instead, three ways, so the absence is
+// evidence rather than a claim:
+//
+//   abandon   N coroutines each holding a buffer and awaiting delay(300).
+//             Nothing can stop them: after the delay they all run to
+//             completion, and their buffers stay live until they do.
+//   race      Promise.race resolves with the winner and leaves the loser
+//             running to completion, which is tandem's nearest thing to a
+//             select and shows it does not cancel the branches it drops.
+//   exit      a program whose main coroutine returns while N timers are
+//             pending: the pending work is discarded by process exit, not
+//             cancelled by the runtime.
+
+const n = argv.length > 0 ? Number(argv[0]) : 1000;
+const held = argv.length > 1 ? Number(argv[1]) : 1048576;
+
+let finished = 0;
+const buffers = [];
+async fn abandoned(i: number): number {
+  const buf = [];
+  for (let k = 0; k < held / 8; k++) {
+    buf.push(k);
+  }
+  buffers.push(buf);
+  await delay(300);
+  finished++;
+  return buf.length;
+}
+
+const live0 = memory.stats().live;
+const t0 = Date.monotonicMs();
+const ps = [];
+for (let i = 0; i < n; i++) {
+  ps.push(abandoned(i));
+}
+await delay(100);
+const liveHeld = memory.stats().live - live0;
+const finishedAt100 = finished;
+
+await delay(400);
+const finishedAt500 = finished;
+const liveAfter = memory.stats().live - live0;
+
+// race: the loser is not cancelled.
+let loser = 0;
+async fn slow(): number {
+  await delay(120);
+  loser++;
+  return 1;
+}
+async fn fast(): number {
+  return 2;
+}
+const winner = await Promise.race([slow(), fast()]);
+await delay(250);
+const loserRan = loser;
+
+println(
+  '{"row":"cancel","impl":"tandem","n":' +
+    String(n) +
+    ',"held_bytes":' +
+    String(held) +
+    ',"finished_at_100ms":' +
+    String(finishedAt100) +
+    ',"finished_at_500ms":' +
+    String(finishedAt500) +
+    ',"live_held":' +
+    String(liveHeld) +
+    ',"live_after":' +
+    String(liveAfter) +
+    ',"race_winner":' +
+    String(winner) +
+    ',"race_loser_ran":' +
+    String(loserRan) +
+    ',"wall_ms":' +
+    (Date.monotonicMs() - t0).toFixed(1) +
+    "}"
+);

@@ -12,155 +12,155 @@ export class ScrollBoxRenderable extends ui.Renderable {
   scrollX: f64 = 0;
   scrollY: f64 = 0;
   scrollbar: boolean = true;
-  scrollbarFg: i64 = 8;
-  scrollbarBg: i64 = -1;
+  scrollbarFg: f64 = 8;
+  scrollbarBg: f64 = -1;
   thumb: string = "█";
   track: string = "│";
   // The size of the content, measured after the last layout pass.
   contentWidth: f64 = 0;
   contentHeight: f64 = 0;
 
-  constructor(options: ui.Options = {}) {
+  constructor(self: ScrollBoxRenderable, options: ui.Options = {}) {
     super(options);
-    this.clipChildren = true;
+    self.clipChildren = true;
     // The box is a window and its content is whatever it is: a child that wants
     // to be wider than the window is measured against its own content, which is
     // what gives `scrollX` something to move over.
-    this.layout.style.unboundWidth = true;
-    this.scrollbar = options.scrollbar === undefined ? true : options.scrollbar;
-    this.scrollbarFg = options.scrollbarFg === undefined ? 8 : options.scrollbarFg;
-    this.scrollbarBg = options.scrollbarBg === undefined ? this.bg : options.scrollbarBg;
+    self.layout.style.unboundWidth = true;
+    self.scrollbar = options.scrollbar === undefined ? true : options.scrollbar;
+    self.scrollbarFg = options.scrollbarFg === undefined ? 8 : options.scrollbarFg;
+    self.scrollbarBg = options.scrollbarBg === undefined ? self.bg : options.scrollbarBg;
   }
 
   // How far the content runs past the window, which is what a scroll is
   // clamped to.
-  bounds(): f64[] {
+  bounds(self: ScrollBoxRenderable): f64[] {
     let height = 0;
-    for (const child of this.children) {
-      const bottom = child.layout.y + child.layout.height - this.layout.cy;
+    for (const child of self.children) {
+      const bottom = child.layout.y + child.layout.height - self.layout.cy;
       if (bottom > height) height = bottom;
     }
     let width = 0;
-    for (const child of this.children) {
-      const right = child.layout.x + child.layout.width - this.layout.cx;
+    for (const child of self.children) {
+      const right = child.layout.x + child.layout.width - self.layout.cx;
       if (right > width) width = right;
     }
     return [height, width];
   }
 
-  clampScroll(): void {
+  clampScroll(self: ScrollBoxRenderable): void {
     // Before the first layout pass the box has no window to clamp against, so a
     // program that sets an offset early keeps it and the paint pass decides.
-    if (this.layout.ch <= 0) return;
-    const bounds = this.bounds();
-    this.contentHeight = bounds[0];
-    this.contentWidth = bounds[1];
-    const mostY = Math.max(0, this.contentHeight - this.layout.ch);
-    const mostX = Math.max(0, this.contentWidth - this.layout.cw);
-    if (this.scrollY > mostY) this.scrollY = mostY;
-    if (this.scrollY < 0) this.scrollY = 0;
-    if (this.scrollX > mostX) this.scrollX = mostX;
-    if (this.scrollX < 0) this.scrollX = 0;
+    if (self.layout.ch <= 0) return;
+    const bounds = self.bounds();
+    self.contentHeight = bounds[0];
+    self.contentWidth = bounds[1];
+    const mostY = Math.max(0, self.contentHeight - self.layout.ch);
+    const mostX = Math.max(0, self.contentWidth - self.layout.cw);
+    if (self.scrollY > mostY) self.scrollY = mostY;
+    if (self.scrollY < 0) self.scrollY = 0;
+    if (self.scrollX > mostX) self.scrollX = mostX;
+    if (self.scrollX < 0) self.scrollX = 0;
   }
 
-  scrollTo(y: f64): void {
-    this.scrollY = y;
-    this.clampScroll();
+  scrollTo(self: ScrollBoxRenderable, y: f64): void {
+    self.scrollY = y;
+    self.clampScroll();
   }
 
-  scrollBy(by: f64): void {
-    this.scrollTo(this.scrollY + by);
+  scrollBy(self: ScrollBoxRenderable, by: f64): void {
+    self.scrollTo(self.scrollY + by);
   }
 
   // A click lands on the row that is drawn at that cell, so the content is
   // searched with the scroll applied — the same shift `paint` makes, in the
   // other direction. Without it a click on a scrolled list would answer with
   // whichever child happens to sit at those unwindowed coordinates.
-  hitTest(x: f64, y: f64): ui.Renderable | null {
-    if (!this.visible) return null;
-    if (x < this.layout.cx || x >= this.layout.cx + this.layout.cw) return null;
-    if (y < this.layout.cy || y >= this.layout.cy + this.layout.ch) return null;
-    for (let i = this.children.length - 1; i >= 0; i--) {
-      const hit = this.children[i].hitTest(x + this.scrollX, y + this.scrollY);
+  hitTest(self: ScrollBoxRenderable, x: f64, y: f64): ui.Renderable | null {
+    if (!self.visible) return null;
+    if (x < self.layout.cx || x >= self.layout.cx + self.layout.cw) return null;
+    if (y < self.layout.cy || y >= self.layout.cy + self.layout.ch) return null;
+    for (let i = self.children.length - 1; i >= 0; i--) {
+      const hit = self.children[i].hitTest(x + self.scrollX, y + self.scrollY);
       if (hit !== null) return hit;
     }
-    return this;
+    return self;
   }
 
   // The wheel moves the window by a row, which is the only pointer gesture a
   // viewport needs: where the pointer is inside the box does not matter.
-  handleMouse(event: any): boolean {
+  handleMouse(self: ScrollBoxRenderable, event: any): boolean {
     if (event.pressed !== true) return false;
     if (event.button === 64) {
-      this.scrollBy(-1);
+      self.scrollBy(-1);
       return true;
     }
     if (event.button === 65) {
-      this.scrollBy(1);
+      self.scrollBy(1);
       return true;
     }
     return false;
   }
 
-  handleKey(key: any): boolean {
+  handleKey(self: ScrollBoxRenderable, key: any): boolean {
     const name = key.name;
-    const page = Math.max(1, this.layout.ch - 1);
+    const page = Math.max(1, self.layout.ch - 1);
     if (name === "down" || name === "j") {
-      this.scrollBy(1);
+      self.scrollBy(1);
       return true;
     }
     if (name === "up" || name === "k") {
-      this.scrollBy(-1);
+      self.scrollBy(-1);
       return true;
     }
     if (name === "pagedown") {
-      this.scrollBy(page);
+      self.scrollBy(page);
       return true;
     }
     if (name === "pageup") {
-      this.scrollBy(-page);
+      self.scrollBy(-page);
       return true;
     }
     if (name === "home") {
-      this.scrollTo(0);
+      self.scrollTo(0);
       return true;
     }
     if (name === "end") {
-      this.scrollTo(this.bounds()[0]);
+      self.scrollTo(self.bounds()[0]);
       return true;
     }
     if (name === "right") {
-      this.scrollX = this.scrollX + 1;
-      this.clampScroll();
+      self.scrollX = self.scrollX + 1;
+      self.clampScroll();
       return true;
     }
     if (name === "left") {
-      this.scrollX = this.scrollX - 1;
-      this.clampScroll();
+      self.scrollX = self.scrollX - 1;
+      self.clampScroll();
       return true;
     }
     return false;
   }
 
-  paint(canvas: ui.Canvas): void {
-    if (!this.visible) return;
-    if (this.bg >= 0) {
-      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+  paint(self: ScrollBoxRenderable, canvas: ui.Canvas): void {
+    if (!self.visible) return;
+    if (self.bg >= 0) {
+      canvas.fill(self.layout.x, self.layout.y, self.layout.width, self.layout.height, " ", self.fg, self.bg, "");
     }
-    this.clampScroll();
+    self.clampScroll();
     canvas.save();
-    canvas.clip(this.layout.cx, this.layout.cy, this.layout.cw, this.layout.ch);
+    canvas.clip(self.layout.cx, self.layout.cy, self.layout.cw, self.layout.ch);
     // The offset is applied to where the children paint rather than to their
     // layout: the tree keeps the arithmetic the engine gave it.
-    for (const child of this.children) {
+    for (const child of self.children) {
       const x = child.layout.x;
       const y = child.layout.y;
       const cx = child.layout.cx;
       const cy = child.layout.cy;
-      child.layout.x = x - this.scrollX;
-      child.layout.y = y - this.scrollY;
-      child.layout.cx = cx - this.scrollX;
-      child.layout.cy = cy - this.scrollY;
+      child.layout.x = x - self.scrollX;
+      child.layout.y = y - self.scrollY;
+      child.layout.cx = cx - self.scrollX;
+      child.layout.cy = cy - self.scrollY;
       child.paint(canvas);
       child.layout.x = x;
       child.layout.y = y;
@@ -168,26 +168,26 @@ export class ScrollBoxRenderable extends ui.Renderable {
       child.layout.cy = cy;
     }
     canvas.restore();
-    if (this.scrollbar) this.paintScrollbar(canvas);
+    if (self.scrollbar) self.paintScrollbar(canvas);
   }
 
   // A track down the last column with a thumb sized by the fraction of the
   // content that is on screen.
-  paintScrollbar(canvas: ui.Canvas): void {
-    const height = this.layout.ch;
-    if (height <= 0 || this.contentHeight <= height) return;
-    const x = this.layout.cx + this.layout.cw - 1;
-    if (x < this.layout.cx) return;
-    const y = this.layout.cy;
-    let size = Math.round(height * height / this.contentHeight);
+  paintScrollbar(self: ScrollBoxRenderable, canvas: ui.Canvas): void {
+    const height = self.layout.ch;
+    if (height <= 0 || self.contentHeight <= height) return;
+    const x = self.layout.cx + self.layout.cw - 1;
+    if (x < self.layout.cx) return;
+    const y = self.layout.cy;
+    let size = Math.round(height * height / self.contentHeight);
     if (size < 1) size = 1;
     const room = height - size;
-    const most = this.contentHeight - height;
-    let top = most === 0 ? 0 : Math.round(this.scrollY * room / most);
+    const most = self.contentHeight - height;
+    let top = most === 0 ? 0 : Math.round(self.scrollY * room / most);
     if (top < 0) top = 0;
     for (let i = 0; i < height; i++) {
       const isThumb = i >= top && i < top + size;
-      canvas.put(x, y + i, isThumb ? this.thumb : this.track, this.scrollbarFg, this.scrollbarBg, "");
+      canvas.put(x, y + i, isThumb ? self.thumb : self.track, self.scrollbarFg, self.scrollbarBg, "");
     }
   }
 }

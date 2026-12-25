@@ -28,12 +28,12 @@ class Order {
   items: string[] = [];
   total: number = 0;
 
-  add(name: string, price: number): void {
-    this.items.push(name);
-    this.total += price;
+  add(self: Order, name: string, price: number): void {
+    self.items.push(name);
+    self.total += price;
   }
 
-  get count(): number { return this.items.length; }
+  get count(self: Order): number { return self.items.length; }
 }
 
 const order = new Order();
@@ -569,13 +569,13 @@ for await (const v of ticker(3)) { println(v); }
 ```tandem
 abstract class Shape {
   name: string = "shape";
-  constructor(name: string) { this.name = name; }
+  constructor(self: Shape, name: string) { self.name = name; }
 
-  abstract area(): number;
-  describe(): string { return this.name + ": " + this.area(); }
+  abstract area(self: Shape): number;
+  describe(self: Shape): string { return self.name + ": " + self.area(); }
 
-  get label(): string { return "[" + this.name + "]"; }
-  set label(v: string) { this.name = v; }
+  get label(self: Shape): string { return "[" + self.name + "]"; }
+  set label(self: Shape, v: string) { self.name = v; }
 
   static count: number = 0;
   static of(name: string): Shape { … }
@@ -584,13 +584,13 @@ abstract class Shape {
 class Rect extends Shape implements Sized {
   w: number;
   h: number;
-  constructor(w: number, h: number) {
+  constructor(self: Rect, w: number, h: number) {
     super("rect");          // must be the first statement
-    this.w = w;
-    this.h = h;
+    self.w = w;
+    self.h = h;
   }
-  area(): number { return this.w * this.h; }
-  describe(): string { return super.describe() + "!"; }
+  area(self: Rect): number { return self.w * self.h; }
+  describe(self: Rect): string { return super.describe() + "!"; }
 }
 
 const r = new Rect(2, 3);
@@ -626,7 +626,8 @@ The class rules are part of the language, not implementation trivia:
 - `String(instance)` calls a user-defined `toString()` when there is one, and
   `JSON.stringify` writes the fields as an object.
 - Methods may be `async`, generators (`*name()`), or take a method as a value
-  (`const f = r.area;`), and closures inside methods keep `this`.
+  (`const f = r.area;`). A method names its receiver as its first parameter,
+  whose type is the declaring class, and the body writes that name.
 
 ### 4.9 Interfaces
 
@@ -661,9 +662,9 @@ fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
 
 class Box<T> {
   value: T;
-  constructor(v: T) { this.value = v; }
-  get(): T { return this.value; }
-  map<U>(f: (v: T) => U): Box<U> { return new Box<U>(f(this.value)); }
+  constructor(self: Box<T>, v: T) { self.value = v; }
+  get(self: Box<T>): T { return self.value; }
+  map<U>(self: Box<T>, f: (v: T) => U): Box<U> { return new Box<U>(f(self.value)); }
 }
 
 interface Pair<A, B> { first: A; second: B; }
@@ -1030,7 +1031,7 @@ of guessing at the shape of a bare value:
 ```tandem
 class NotFound extends Error {
   path: string;
-  constructor(path: string) { super("no such file: " + path); this.path = path; }
+  constructor(self: NotFound, path: string) { super("no such file: " + path); self.path = path; }
 }
 
 try {

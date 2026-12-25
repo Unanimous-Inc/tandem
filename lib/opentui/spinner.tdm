@@ -11,37 +11,37 @@ export class SpinnerRenderable extends ui.Renderable {
   frames: string[] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
   frame: f64 = 0;
   label: string = "";
-  labelFg: i64 = -1;
+  labelFg: f64 = -1;
 
-  constructor(options: ui.Options = {}) {
+  constructor(self: SpinnerRenderable, options: ui.Options = {}) {
     super(options);
-    if (options.frames !== undefined && options.frames.length > 0) this.frames = options.frames;
-    this.frame = options.frame === undefined ? 0 : options.frame;
-    this.label = options.label === undefined ? "" : options.label;
-    this.labelFg = options.labelFg === undefined ? this.fg : options.labelFg;
-    const self = this;
-    this.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
-      return { width: self.glyph().length + 1 + self.label.length, height: 1 };
+    if (options.frames !== undefined && options.frames.length > 0) self.frames = options.frames;
+    self.frame = options.frame === undefined ? 0 : options.frame;
+    self.label = options.label === undefined ? "" : options.label;
+    self.labelFg = options.labelFg === undefined ? self.fg : options.labelFg;
+    const recv = self;
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
+      return { width: recv.glyph().length + 1 + recv.label.length, height: 1 };
     };
   }
 
-  glyph(): string {
-    if (this.frames.length === 0) return " ";
-    let at = this.frame % this.frames.length;
-    if (at < 0) at = at + this.frames.length;
-    return this.frames[at];
+  glyph(self: SpinnerRenderable): string {
+    if (self.frames.length === 0) return " ";
+    let at = self.frame % self.frames.length;
+    if (at < 0) at = at + self.frames.length;
+    return self.frames[at];
   }
 
-  tick(): void {
-    if (this.frames.length === 0) return;
-    this.frame = (this.frame + 1) % this.frames.length;
+  tick(self: SpinnerRenderable): void {
+    if (self.frames.length === 0) return;
+    self.frame = (self.frame + 1) % self.frames.length;
   }
 
-  paint(canvas: ui.Canvas): void {
-    if (!this.visible) return;
-    const x = this.layout.cx;
-    const y = this.layout.cy;
-    canvas.text(x, y, this.glyph(), this.fg, this.bg, "");
-    if (this.label.length > 0) canvas.text(x + 2, y, this.label, this.labelFg, this.bg, "");
+  paint(self: SpinnerRenderable, canvas: ui.Canvas): void {
+    if (!self.visible) return;
+    const x = self.layout.cx;
+    const y = self.layout.cy;
+    canvas.text(x, y, self.glyph(), self.fg, self.bg, "");
+    if (self.label.length > 0) canvas.text(x + 2, y, self.label, self.labelFg, self.bg, "");
   }
 }

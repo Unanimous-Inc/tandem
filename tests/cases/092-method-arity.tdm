@@ -1,4 +1,4 @@
 //! expect: 'C.m' expects at most 0 arguments but got 1
-class C { m(): f64 { return 1; } }
+class C { m(self: C): f64 { return 1; } }
 const c = new C();
 c.m(1);

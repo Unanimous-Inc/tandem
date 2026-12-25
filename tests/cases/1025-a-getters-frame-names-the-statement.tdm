@@ -5,9 +5,9 @@
 // statements that cannot call -- an observation of the span happens at a call.
 class Box {
   n: f64 = 2;
-  get twice(): f64 {
+  get twice(self: Box): f64 {
     const xs: f64[] = [1];
-    return xs[this.n];
+    return xs[self.n];
   }
 }
 const b = new Box();

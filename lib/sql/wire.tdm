@@ -1,0 +1,237 @@
+// Bytes on a wire: the small codec a protocol needs and this language does not
+// ship.
+//
+// Everything here works on a `number[]` where each entry is one byte from 0 to
+// 255 — the shape `net.recvBytes` answers and `net.sendBytes` takes. Two doors
+// are deliberately missing from tandem, and both are here as a consequence:
+//
+//   - there is no bytes-to-string conversion, so a raw string of bytes is
+//     reached through base64: `base64.decode(ourBase64(bytes))` answers a
+//     string whose own bytes are those bytes, which is the only shape
+//     `crypto.hmac`, `crypto.pbkdf2` and `crypto.sha256` accept.
+//   - there is no `typeof`, and no `Uint8Array`, so the integer readers are
+//     plain arithmetic on the array.
+//
+// Nothing here assumes ASCII except the base64 text itself, which is ASCII by
+// construction.
+
+const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+// Base64 of a byte array. The padding is written, because a server's base64 is
+// compared as text in some protocols and the padded form is the one they send.
+export fn base64Of(bytes: number[]): string {
+  let out = "";
+  let i = 0;
+  while (i + 2 < bytes.length) {
+    const n = bytes[i] * 65536 + bytes[i + 1] * 256 + bytes[i + 2];
+    out += B64[Math.floor(n / 262144) % 64];
+    out += B64[Math.floor(n / 4096) % 64];
+    out += B64[Math.floor(n / 64) % 64];
+    out += B64[n % 64];
+    i += 3;
+  }
+  const left = bytes.length - i;
+  if (left === 1) {
+    const n = bytes[i] * 65536;
+    out += B64[Math.floor(n / 262144) % 64];
+    out += B64[Math.floor(n / 4096) % 64];
+    out += "==";
+  } else if (left === 2) {
+    const n = bytes[i] * 65536 + bytes[i + 1] * 256;
+    out += B64[Math.floor(n / 262144) % 64];
+    out += B64[Math.floor(n / 4096) % 64];
+    out += B64[Math.floor(n / 64) % 64];
+    out += "=";
+  }
+  return out;
+}
+
+// The bytes a base64 text names. Whitespace is skipped, which is what a
+// server's folded base64 needs, and an invalid character is refused rather
+// than silently decoding to something else.
+export fn base64Bytes(text: string): number[] {
+  const out: number[] = [];
+  let acc = 0;
+  let bits = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "=") break;
+    const at = B64.indexOf(ch);
+    if (at < 0) {
+      if (ch === "\n" || ch === "\r" || ch === " ") continue;
+      throw new Error("base64: unexpected character '" + ch + "'");
+    }
+    acc = acc * 64 + at;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      const shift = Math.pow(2, bits);
+      out.push(Math.floor(acc / shift) % 256);
+      acc = acc % shift;
+    }
+  }
+  return out;
+}
+
+// A string whose bytes are exactly `bytes`. The language has no direct door,
+// and `base64.decode` is one: it answers a string of the bytes it decoded.
+export fn rawString(bytes: number[]): string {
+  return base64.decode(base64Of(bytes));
+}
+
+// The bytes of a string, whatever they are. `base64.encode` reads a string's
+// own bytes, so the inverse holds for a string that is not valid UTF-8 too.
+export fn rawBytes(text: string): number[] {
+  return base64Bytes(base64.encode(text));
+}
+
+// ---- UTF-8 --------------------------------------------------------------
+
+export fn utf8Encode(text: string): number[] {
+  const out: number[] = [];
+  const cps = text.codePoints();
+  for (let i = 0; i < cps.length; i++) {
+    const cp = cps[i];
+    if (cp < 128) {
+      out.push(cp);
+    } else if (cp < 2048) {
+      out.push(192 + Math.floor(cp / 64));
+      out.push(128 + (cp % 64));
+    } else if (cp < 65536) {
+      out.push(224 + Math.floor(cp / 4096));
+      out.push(128 + (Math.floor(cp / 64) % 64));
+      out.push(128 + (cp % 64));
+    } else {
+      out.push(240 + Math.floor(cp / 262144));
+      out.push(128 + (Math.floor(cp / 4096) % 64));
+      out.push(128 + (Math.floor(cp / 64) % 64));
+      out.push(128 + (cp % 64));
+    }
+  }
+  return out;
+}
+
+// The text the bytes from `from` up to `to` hold. A malformed sequence is
+// replaced by U+FFFD rather than consuming the rest of the buffer: a server
+// can send a broken string, and a driver should answer something printable.
+export fn utf8Decode(bytes: number[], from: number, to: number): string {
+  let out = "";
+  let i = from;
+  while (i < to) {
+    const b0 = bytes[i];
+    let cp = 0;
+    let need = 0;
+    let lo = 0;
+    if (b0 < 128) { cp = b0; need = 0; }
+    else if (b0 >= 194 && b0 < 224) { cp = b0 - 192; need = 1; lo = 128; }
+    else if (b0 >= 224 && b0 < 240) { cp = b0 - 224; need = 2; lo = 800; }
+    else if (b0 >= 240 && b0 < 245) { cp = b0 - 240; need = 3; lo = 65536; }
+    else { out += String.fromCodePoint(65533); i += 1; continue; }
+    i += 1;
+    let ok = i + need <= to;
+    for (let k = 0; ok && k < need; k++) {
+      const b = bytes[i + k];
+      if (b < 128 || b > 191) ok = false;
+      else cp = cp * 64 + (b - 128);
+    }
+    if (!ok || (need > 0 && cp < lo) || cp > 1114111 || (cp >= 55296 && cp <= 57343)) {
+      out += String.fromCodePoint(65533);
+      continue;
+    }
+    i += need;
+    out += String.fromCodePoint(cp);
+  }
+  return out;
+}
+
+// ---- integer readers and writers (big endian) ---------------------------
+
+export fn u16be(b: number[], at: number): number {
+  return b[at] * 256 + b[at + 1];
+}
+
+export fn u32be(b: number[], at: number): number {
+  return b[at] * 16777216 + b[at + 1] * 65536 + b[at + 2] * 256 + b[at + 3];
+}
+
+export fn i32be(b: number[], at: number): number {
+  const v = u32be(b, at);
+  return v >= 2147483648 ? v - 4294967296 : v;
+}
+
+// A signed 64-bit count as the number a double can hold exactly: every value
+// up to 2^53 is exact, and a count past that is a protocol error rather than a
+// value (a megabyte, a row count, a timestamp's microseconds are all under it).
+export fn i64be(b: number[], at: number): number {
+  const hi = i32be(b, at);
+  const lo = u32be(b, at + 4);
+  return hi * 4294967296 + lo;
+}
+
+export fn putU16(out: number[], v: number): void {
+  out.push(Math.floor(v / 256) % 256);
+  out.push(v % 256);
+}
+
+export fn putU32(out: number[], v: number): void {
+  const n = v < 0 ? v + 4294967296 : v;
+  out.push(Math.floor(n / 16777216) % 256);
+  out.push(Math.floor(n / 65536) % 256);
+  out.push(Math.floor(n / 256) % 256);
+  out.push(n % 256);
+}
+
+export fn putI64(out: number[], v: number): void {
+  let n = v;
+  let neg = false;
+  if (n < 0) { neg = true; n = -n; }
+  const lo = n % 4294967296;
+  const hi = Math.floor(n / 4294967296);
+  if (neg) {
+    // two's complement over 64 bits, without a bitwise operator on a double
+    const hiComp = 4294967295 - (hi === 0 ? 0 : hi - 1);
+    const loComp = 4294967296 - Math.floor(lo);
+    putU32(out, hiComp);
+    putU32(out, loComp % 4294967296);
+  } else {
+    putU32(out, hi);
+    putU32(out, Math.floor(lo));
+  }
+}
+
+// ---- IEEE 754 -----------------------------------------------------------
+
+export fn f64be(b: number[], at: number): number {
+  const hi = u32be(b, at);
+  const lo = u32be(b, at + 4);
+  const sign = hi >= 2147483648 ? -1 : 1;
+  const rest = hi % 2147483648;
+  const exp = Math.floor(rest / 1048576);
+  const mant = rest % 1048576;
+  if (exp === 2047) {
+    if (mant === 0 && lo === 0) return sign * (1 / 0);
+    return 0 / 0;
+  }
+  if (exp === 0) {
+    if (mant === 0 && lo === 0) return 0 * sign;
+    return sign * (mant * 4294967296 + lo) * Math.pow(2, -1074);
+  }
+  return sign * (1 + (mant * 4294967296 + lo) / 4503599627370496) * Math.pow(2, exp - 1023);
+}
+
+export fn f32be(b: number[], at: number): number {
+  const v = u32be(b, at);
+  const sign = v >= 2147483648 ? -1 : 1;
+  const rest = v % 2147483648;
+  const exp = Math.floor(rest / 8388608);
+  const mant = rest % 8388608;
+  if (exp === 255) {
+    if (mant === 0) return sign * (1 / 0);
+    return 0 / 0;
+  }
+  if (exp === 0) {
+    if (mant === 0) return 0 * sign;
+    return sign * mant * Math.pow(2, -149);
+  }
+  return sign * (1 + mant / 8388608) * Math.pow(2, exp - 127);
+}

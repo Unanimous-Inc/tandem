@@ -1,0 +1,20 @@
+// Integer payload arithmetic stays exact while the result fits the 48-bit
+// immediate, and crosses into a double at the boundary without changing the
+// number the program sees. Division is always a double, so a whole quotient
+// and the integer it equals are the same number.
+const maxSmall = 140737488355327; // 2^47 - 1
+assert(maxSmall === Number.parseInt("140737488355327", 10));
+const over = maxSmall + 1;
+assert(over === 140737488355328);
+assert(over - 1 === maxSmall);
+assert(Number.isSafeInteger(over) === true);
+assert(Number.parseInt("140737488355327", 10) + 1 === 140737488355328);
+assert(-maxSmall - 1 === -140737488355328);
+assert((-maxSmall - 1) + 1 === -maxSmall);
+assert(7 / 2 === 3.5);
+assert(8 / 2 === 4);
+assert(4 === 8 / 2);
+assert(Number.isInteger(8 / 2) === true);
+assert(Number.isInteger(7 / 2) === false);
+
+println("immediate int boundary and promotion ok");

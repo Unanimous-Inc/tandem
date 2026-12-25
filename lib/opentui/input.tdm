@@ -17,115 +17,115 @@ export class InputRenderable extends ui.Renderable {
   value: string = "";
   cursor: f64 = 0;
   placeholder: string = "";
-  textFg: i64 = -1;
-  placeholderFg: i64 = 8;
+  textFg: f64 = -1;
+  placeholderFg: f64 = 8;
   cursorAttrs: string = "r";
   // The first character of the value that is on screen: a value wider than the
   // box scrolls rather than hiding the cursor.
   offset: f64 = 0;
 
-  constructor(options: ui.Options = {}) {
+  constructor(self: InputRenderable, options: ui.Options = {}) {
     super(options);
     const given = options.value;
-    this.value = kind given === "string" ? given as string : "";
-    this.placeholder = options.placeholder === undefined ? "" : options.placeholder;
-    this.cursor = this.value.length;
-    this.textFg = this.fg;
-    this.placeholderFg = options.placeholderFg === undefined ? 8 : options.placeholderFg;
-    const self = this;
-    this.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
-      const width = Math.max(1, self.plain().length);
+    self.value = kind given === "string" ? given as string : "";
+    self.placeholder = options.placeholder === undefined ? "" : options.placeholder;
+    self.cursor = self.value.length;
+    self.textFg = self.fg;
+    self.placeholderFg = options.placeholderFg === undefined ? 8 : options.placeholderFg;
+    const recv = self;
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
+      const width = Math.max(1, recv.plain().length);
       return { width: width, height: 1 };
     };
   }
 
-  plain(): string {
-    if (this.value.length > 0) return this.value;
-    return this.placeholder;
+  plain(self: InputRenderable): string {
+    if (self.value.length > 0) return self.value;
+    return self.placeholder;
   }
 
-  setValue(value: string): void {
-    this.value = value;
-    this.cursor = value.length;
-    this.follow();
+  setValue(self: InputRenderable, value: string): void {
+    self.value = value;
+    self.cursor = value.length;
+    self.follow();
   }
 
   // A click moves the cursor to the cell it landed on, inside the window the
   // value is drawn through.
-  handleMouse(event: any): boolean {
+  handleMouse(self: InputRenderable, event: any): boolean {
     if (event.pressed !== true || event.button !== 0) return false;
     // Cells are counted from 1 and columns from 0, so the cell a click landed
     // on is the column it edits — and the caret goes to the cluster boundary at
     // or before it, because a wide character is not two places to stand.
-    let column = event.x - 1 - this.layout.cx + this.offset;
+    let column = event.x - 1 - self.layout.cx + self.offset;
     if (column < 0) column = 0;
-    this.cursor = this.indexAt(column);
-    this.follow();
+    self.cursor = self.indexAt(column);
+    self.follow();
     return true;
   }
 
   // Editing. Every branch leaves the cursor somewhere that can be drawn.
-  handleKey(key: any): boolean {
+  handleKey(self: InputRenderable, key: any): boolean {
     const name = key.name;
     // ctrl with an arrow moves by a word, over the same rule the renderer states
     // for both widgets. Every other ctrl key and every meta key is not the
     // field's, so it answers false and the caller keeps it.
     if (key.ctrl === true) {
       if (name === "left") {
-        this.cursor = ui.wordBefore(this.value, this.cursor);
-        this.follow();
+        self.cursor = ui.wordBefore(self.value, self.cursor);
+        self.follow();
         return true;
       }
       if (name === "right") {
-        this.cursor = ui.wordAfter(this.value, this.cursor);
-        this.follow();
+        self.cursor = ui.wordAfter(self.value, self.cursor);
+        self.follow();
         return true;
       }
       return false;
     }
     if (key.meta === true) return false;
     if (name === "left") {
-      this.cursor = this.before(this.cursor);
-      this.follow();
+      self.cursor = self.before(self.cursor);
+      self.follow();
       return true;
     }
     if (name === "right") {
-      this.cursor = this.after(this.cursor);
-      this.follow();
+      self.cursor = self.after(self.cursor);
+      self.follow();
       return true;
     }
     if (name === "home") {
-      this.cursor = 0;
-      this.follow();
+      self.cursor = 0;
+      self.follow();
       return true;
     }
     if (name === "end") {
-      this.cursor = this.value.length;
-      this.follow();
+      self.cursor = self.value.length;
+      self.follow();
       return true;
     }
     if (name === "backspace") {
-      const from = this.before(this.cursor);
-      if (from < this.cursor) {
-        this.value = this.value.slice(0, from) + this.value.slice(this.cursor);
-        this.cursor = from;
+      const from = self.before(self.cursor);
+      if (from < self.cursor) {
+        self.value = self.value.slice(0, from) + self.value.slice(self.cursor);
+        self.cursor = from;
       }
-      this.follow();
+      self.follow();
       return true;
     }
     if (name === "delete") {
-      const to = this.after(this.cursor);
-      if (to > this.cursor) {
-        this.value = this.value.slice(0, this.cursor) + this.value.slice(to);
+      const to = self.after(self.cursor);
+      if (to > self.cursor) {
+        self.value = self.value.slice(0, self.cursor) + self.value.slice(to);
       }
-      this.follow();
+      self.follow();
       return true;
     }
     const sequence = key.sequence;
     if (sequence !== undefined && kind sequence === "string" && sequence.length === 1 && sequence >= " ") {
-      this.value = this.value.slice(0, this.cursor) + sequence + this.value.slice(this.cursor);
-      this.cursor++;
-      this.follow();
+      self.value = self.value.slice(0, self.cursor) + sequence + self.value.slice(self.cursor);
+      self.cursor++;
+      self.follow();
       return true;
     }
     return false;
@@ -135,10 +135,10 @@ export class InputRenderable extends ui.Renderable {
   // past the right edge, and back once it comes inside again. This is what a
   // frame does before it draws, so a widget painted before it is laid out still
   // shows the cursor; `follow` is the same rule for a caller that wants it now.
-  window(width: f64): f64 {
-    if (width <= 0) return this.offset;
-    const caret = this.column(this.cursor);
-    let offset = this.offset;
+  window(self: InputRenderable, width: f64): f64 {
+    if (width <= 0) return self.offset;
+    const caret = self.column(self.cursor);
+    let offset = self.offset;
     if (caret - offset > width - 1) offset = caret - (width - 1);
     if (offset > caret) offset = caret;
     if (offset < 0) offset = 0;
@@ -146,16 +146,16 @@ export class InputRenderable extends ui.Renderable {
   }
 
   // The column the caret is drawn at: the width of everything before it.
-  column(index: f64): f64 {
-    return unicode.width(this.value.slice(0, index));
+  column(self: InputRenderable, index: f64): f64 {
+    return unicode.width(self.value.slice(0, index));
   }
 
   // The part of the value that fits in `width` columns from `from`, so a line of
   // wide characters never draws past the box it was given.
-  shownIn(from: f64, width: f64): string {
+  shownIn(self: InputRenderable, from: f64, width: f64): string {
     let out = "";
     let col = 0;
-    for (const cluster of ui.clustersOf(this.value.slice(from))) {
+    for (const cluster of ui.clustersOf(self.value.slice(from))) {
       const w = unicode.width(cluster);
       if (col + w > width) break;
       out = out + cluster;
@@ -166,11 +166,11 @@ export class InputRenderable extends ui.Renderable {
 
   // The index of the cluster boundary at or before `column`, which is where a
   // click in a wide character puts the caret.
-  indexAt(column: f64): f64 {
+  indexAt(self: InputRenderable, column: f64): f64 {
     let at = 0;
     let col = 0;
     let upto = 0;
-    for (const cluster of ui.clustersOf(this.value)) {
+    for (const cluster of ui.clustersOf(self.value)) {
       if (col > column) break;
       at = upto;
       upto += cluster.length;
@@ -182,10 +182,10 @@ export class InputRenderable extends ui.Renderable {
 
   // The boundary before and after an index: a caret stands between clusters,
   // never between a base character and its mark or inside a wide glyph.
-  before(index: f64): f64 {
+  before(self: InputRenderable, index: f64): f64 {
     let at = 0;
     let upto = 0;
-    for (const cluster of ui.clustersOf(this.value)) {
+    for (const cluster of ui.clustersOf(self.value)) {
       upto += cluster.length;
       if (upto >= index) break;
       at = upto;
@@ -193,42 +193,42 @@ export class InputRenderable extends ui.Renderable {
     return at;
   }
 
-  after(index: f64): f64 {
+  after(self: InputRenderable, index: f64): f64 {
     let upto = 0;
-    for (const cluster of ui.clustersOf(this.value)) {
+    for (const cluster of ui.clustersOf(self.value)) {
       upto += cluster.length;
       if (upto > index) return upto;
     }
-    return this.value.length;
+    return self.value.length;
   }
 
-  follow(): void {
-    this.offset = this.window(this.layout.cw);
+  follow(self: InputRenderable): void {
+    self.offset = self.window(self.layout.cw);
   }
 
-  paint(canvas: ui.Canvas): void {
-    if (!this.visible) return;
-    if (this.bg >= 0) {
-      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+  paint(self: InputRenderable, canvas: ui.Canvas): void {
+    if (!self.visible) return;
+    if (self.bg >= 0) {
+      canvas.fill(self.layout.x, self.layout.y, self.layout.width, self.layout.height, " ", self.fg, self.bg, "");
     }
-    const x = this.layout.cx;
-    const y = this.layout.cy;
-    const width = this.layout.cw;
-    if (this.value.length === 0) {
-      if (this.placeholder.length > 0 && !this.focused) {
-        canvas.text(x, y, this.placeholder.slice(0, width), this.placeholderFg, this.bg, "d");
+    const x = self.layout.cx;
+    const y = self.layout.cy;
+    const width = self.layout.cw;
+    if (self.value.length === 0) {
+      if (self.placeholder.length > 0 && !self.focused) {
+        canvas.text(x, y, self.placeholder.slice(0, width), self.placeholderFg, self.bg, "d");
         return;
       }
     }
-    const offset = this.window(width);
-    this.offset = offset;
-    const from = this.indexAt(offset);
-    const shown = this.shownIn(from, width);
-    if (shown.length > 0) canvas.text(x, y, shown, this.textFg, this.bg, "");
-    if (!this.focused) return;
+    const offset = self.window(width);
+    self.offset = offset;
+    const from = self.indexAt(offset);
+    const shown = self.shownIn(from, width);
+    if (shown.length > 0) canvas.text(x, y, shown, self.textFg, self.bg, "");
+    if (!self.focused) return;
     // The cursor is the cell it sits on, or the blank after the last character,
     // counted in display columns so a wide character moved it two cells.
-    const at = this.column(this.cursor) - offset;
+    const at = self.column(self.cursor) - offset;
     if (at < 0 || at >= width) return;
     // The cluster drawn at the caret's column, or the blank after the last one.
     let under = " ";
@@ -240,6 +240,6 @@ export class InputRenderable extends ui.Renderable {
       }
       col += unicode.width(cluster);
     }
-    canvas.put(x + at, y, under, this.textFg, this.bg, this.cursorAttrs);
+    canvas.put(x + at, y, under, self.textFg, self.bg, self.cursorAttrs);
   }
 }

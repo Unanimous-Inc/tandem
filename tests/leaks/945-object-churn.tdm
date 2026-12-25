@@ -27,8 +27,8 @@ class Box {
   c: boolean = false;
   d: f64[] = [];
   e: any = null;
-  constructor(i: f64) { this.a = i; this.b = "b" + i; this.d = [i, i + 1]; }
-  sum(): f64 { return this.a + this.d.length + this.b.length; }
+  constructor(self: Box, i: f64) { self.a = i; self.b = "b" + i; self.d = [i, i + 1]; }
+  sum(self: Box): f64 { return self.a + self.d.length + self.b.length; }
 }
 
 fn work(i: f64): f64 {

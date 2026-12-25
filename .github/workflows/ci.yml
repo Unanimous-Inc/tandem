@@ -29,8 +29,9 @@ jobs:
     name: cases (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     # A shard is a quarter of the case suite plus a cached build: ~6 minutes
-    # measured against 21 for the whole thing. The ceiling is for a hang.
-    timeout-minutes: 15
+    # measured against 21 for the whole thing. The ceiling is for a hang, and a
+    # slow runner reached 15m17s on a quarter in December 2026, so it is 20.
+    timeout-minutes: 20
     strategy:
       # One shard's failure must not cancel the other three: the log that names
       # the red quarter is the point of numbering them.
@@ -143,6 +144,37 @@ jobs:
       - name: Documented facts
         run: make test-docs
 
+  plugins:
+    name: plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache compiler objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            compiler/*.o
+            compiler/*.d
+            bin/
+          key: ${{ runner.os }}-objects-${{ hashFiles('Makefile', 'compiler/*.c', 'compiler/*.h') }}
+          restore-keys: |
+            ${{ runner.os }}-objects-
+
+      - name: Cache runtime build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tandem
+          key: ${{ runner.os }}-runtime-${{ hashFiles('runtime/*.c', 'runtime/*.h', 'compiler/build.c') }}
+          restore-keys: |
+            ${{ runner.os }}-runtime-
+
+      - name: Build
+        run: make -j2
+
+      - name: Dynamic library tests
+        run: make test-plugins
+
   negative:
     name: negative
     runs-on: ubuntu-latest
@@ -177,7 +209,8 @@ jobs:
   differential:
     name: differential
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 15, because a congested runner cancelled this job at 10m03s in December 2026.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache compiler objects
@@ -246,7 +279,7 @@ jobs:
   # disagree with. `!cancelled()` so a superseded run skips instead of failing.
   build-and-test:
     name: build + test
-    needs: [cases, tooling, docs, negative, differential, gc-and-guard]
+    needs: [cases, tooling, docs, plugins, negative, differential, gc-and-guard]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

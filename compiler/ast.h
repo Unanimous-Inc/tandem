@@ -75,6 +75,11 @@ typedef enum {
     TY_INTERFACE,
     TY_ENUM,
     TY_PARAM,
+    // A null-terminated byte buffer an FFI call reads or writes, and an opaque
+    // machine pointer. Both are their own kind so a string cannot be passed
+    // where a `cstring` is expected without saying so.
+    TY_CSTRING,
+    TY_PTR,
 } TyKind;
 
 struct Ty {
@@ -141,6 +146,8 @@ extern Ty *T_null;
 extern Ty *T_undefined;
 extern Ty *T_coroutine;
 extern Ty *T_object;
+extern Ty *T_cstring;
+extern Ty *T_ptr;
 
 void types_init(void);
 Ty *ty_array(Ty *elem);
@@ -163,6 +170,33 @@ bool ty_same(Ty *a, Ty *b);
 bool ty_is_subtype(Ty *a, Ty *b);
 void ty_unify(Ty *want, Ty *have, TypeParamVec *tps, Ty **solved);
 const char *ty_name(Ty *t);
+
+// ---- C types (the extern surface) ---------------------------------------
+//
+// The type a C function's parameter or return has, as written in an `extern`
+// declaration. Separate from TypeAnn because it is not a Tandem type: it
+// describes a machine representation, and the mapper turns it into the Tandem
+// value a call site has.
+typedef enum {
+    CT_VOID,
+    CT_BOOL, // C `_Bool`: one byte, 0 or 1
+    CT_I8, CT_U8, CT_I16, CT_U16, CT_I32, CT_U32, CT_I64, CT_U64,
+    CT_F32,
+    CT_F64,
+    CT_CSTRING, // char *
+    CT_PTR,     // void *: an address with no type
+} CTypeKind;
+
+typedef struct {
+    CTypeKind k;
+} CType;
+
+VEC_DECL(CTypeVec, CType *);
+
+// The C name of a type, for diagnostics and the IR.
+const char *ctype_name(CType *t);
+// The Tandem static type a call site sees for a value of this C type.
+Ty *ctype_tandem_ty(CType *t);
 
 // ---- type annotations ----------------------------------------------------
 
@@ -197,6 +231,8 @@ typedef enum {
     PRIM_NULL,
     PRIM_UNDEFINED,
     PRIM_UNKNOWN,
+    PRIM_CSTRING,
+    PRIM_PTR,
 } PrimName;
 
 struct TypeAnn {
@@ -298,6 +334,8 @@ enum {
     A_I64,
     A_U64,
     A_CHAR,
+    A_CSTRING,
+    A_PTR,
 };
 
 // ---- constants -----------------------------------------------------------
@@ -327,7 +365,6 @@ typedef enum {
     SYM_INTERFACE,
     SYM_MODULE,
     SYM_ALIAS, // a `type` declaration: a compile-time name, no run-time value
-    SYM_THIS, // the receiver of a class member function, when a closure captures it
 } SymKind;
 
 struct Sym {
@@ -369,6 +406,12 @@ struct Sym {
     // compared against it is in range for `a`. Set by mark_program_length_bounds
     // in irgen.c; NULL when the proof does not hold.
     Sym *lenOfArray;
+    // A local the compiler proved holds an integer inside the 48-bit payload
+    // for its whole life: its slot holds the untagged i64, and arithmetic on
+    // it needs no tag test. See mark_program_int_loops in irgen.c.
+    bool knownInt;
+    long long intLo;
+    long long intHi;
     // The type of a symbol's declaration initialiser, kept so the first
     // analysis pass can start from it. See seed_symbol_types in analyze.c.
     Ty *seedTy;
@@ -424,6 +467,10 @@ struct Param {
     int line;
     int col;
     Sym *sym;
+    // The first parameter of a class member (or an interface method) whose type
+    // is the declaring class: it names the receiver. It is not an argument: the
+    // instance arrives as the call's receiver, and no call site passes it.
+    bool isReceiver;
 };
 
 static inline const char *param_label(const Param *p) {
@@ -445,6 +492,7 @@ typedef struct {
     bool arityCheck;
     bool hasReturn;
     bool emitted; // set by the code generator once the function has been emitted
+    bool alwaysInline; // a call-site arrow the emitter inlined into its loop
     int analyzedPass; // the analysis round this body was last analysed in, -1 if none
     ParamVec entryChecks;
 } FnInfo;
@@ -467,6 +515,17 @@ struct FnNode {
     Sym *boundSym;   // the symbol a function expression is bound to, when assigned once
     Ty *t;
     Module *mod;
+    // `extern "lib" fn name(...): T;`: a C function this program calls. It has
+    // no body, its parameters carry C types in `cParams`, and a call to it is
+    // emitted as a C ABI call. `externLib` is the name the linker is given as
+    // `-l<name>`; "c" means the C library and needs no flag.
+    bool isExtern;
+    // `extern load "..."`: the symbol is bound on its first call through
+    // dlopen rather than at link time.
+    bool externLazy;
+    char *externLib;
+    CType *cRet;
+    CTypeVec cParams;
     // class members
     ClassDecl *owner;
     bool isStatic;
@@ -476,8 +535,12 @@ struct FnNode {
     bool isSetter;
     bool isFieldInit;
     bool isStaticInit;
+    bool isSynthetic; // a constructor the compiler wrote, not one the author did
     bool overridden; // a subclass declares a member with the same name
-    Sym *thisSym;   // set when a nested closure captures `this`
+    // The parameter that names the receiver, when the first parameter's type is
+    // the class that declares this member. The body reaches its state through
+    // that name; there is no keyword for it.
+    Param *recvParam;
     Access access;  // member visibility, for class members
 };
 
@@ -561,6 +624,7 @@ struct TypeAlias {
     Ty *ty;          // the resolved annotation, without type arguments
     bool resolving;  // guards a recursive alias
     bool resolved;
+    bool exported;   // `export type X = ...`: an importing module may name it
 };
 
 struct IfaceMember {
@@ -568,6 +632,7 @@ struct IfaceMember {
     bool isMethod;
     bool optional;
     ParamVec params;
+    Param *recvParam; // the receiver parameter, when the first one names the interface
     TypeAnn *ret; // method return type
     TypeAnn *ann; // property type
     int line;
@@ -597,6 +662,7 @@ typedef enum {
     N_CLASS_DECL,
     N_IFACE_DECL,
     N_TYPE_ALIAS,
+    N_EXTERN_DECL,
     N_IF,
     N_WHILE,
     N_DO_WHILE,
@@ -707,6 +773,9 @@ struct Node {
     int col;
     Ty *t;
     Module *mod;
+    // `unsafe { ... }`: a block whose calls into C are allowed. Everything
+    // outside one is ordinary Tandem code, which cannot reach the boundary.
+    bool unsafeBlock;
     union {
         struct {
             NodeVec items;
@@ -742,6 +811,10 @@ struct Node {
             TypeAlias *alias;
             bool exported;
         } typeAlias;
+        struct {
+            FnNode *fn;
+            bool exported;
+        } externDecl;
         struct {
             Node *cond;
             Node *then;
@@ -943,7 +1016,6 @@ struct Node {
         } newExpr;
         struct {
             ClassDecl *cls;
-            Sym *sym; // the captured `this` cell, for closures inside methods
             bool isStatic;
             bool isSuper;
         } thisExpr;
@@ -1031,6 +1103,8 @@ struct ExportSpec {
 struct ExportEntry {
     char *name;
     Sym *sym;
+    int line; // where the export names it, for a shared build's diagnostics
+    int col;
 };
 
 VEC_DECL(ExportEntryVec, ExportEntry);
@@ -1061,6 +1135,10 @@ struct Program {
     ClassVec classes; // every class declaration, nested ones included
     int nextClassId;
     int nextIfaceId;
+    // The `extern "lib"` names this program declares, deduplicated: the linker
+    // gets one -l<name> each, and `-L` for every directory on `libDirs`.
+    StrVec externLibs;
+    StrVec libDirs;
 };
 
 const char *module_basename(const Module *m);
@@ -1135,8 +1213,38 @@ typedef struct {
     bool hasDynamicNew;
 } Analyzed;
 
+// ---- shared library surfaces --------------------------------------------
+
+// One loadable symbol a `tandem build --shared` exports: its name, whether it
+// is a function or a constant, the function when it is one, and the signature
+// text a caller states when it loads it.
+typedef struct DynExport DynExport;
+typedef struct DynSurface DynSurface;
+
+// The entry module's export list, validated: every exported function fully
+// annotated, no coroutine and no class. Refuses at compile time what cannot
+// cross safely.
+DynSurface *dyn_surface(Analyzed *a);
+// The text the library carries: magic, ABI, runtime version, and one line per
+// export. This is what a loader reads out of the file before it loads it.
+void dyn_surface_manifest(DynSurface *s, Buf *out);
+int dyn_surface_len(DynSurface *s);
+DynExport *dyn_surface_at(DynSurface *s, int i);
+const char *dyn_export_name(DynExport *e);
+const char *dyn_export_sig(DynExport *e);
+FnNode *dyn_export_fn(DynExport *e);
+Sym *dyn_export_sym(DynExport *e);
+bool dyn_export_is_fn(DynExport *e);
+// The manifest a compiled library carries, read from the file; NULL when the
+// file is not a Tandem library. `tandem exports` prints it.
+char *dyn_manifest_in_file(const char *path);
+int exports_command(const char *path);
+
 void analyze(Program *prog, Analyzed *out);
 void generate_ir(Analyzed *a, Buf *out);
+// The same code generation for `tandem build --shared`: every internal symbol
+// hidden, the export wrappers and the manifest visible.
+void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out);
 // Splits the program into up to `max_parts` modules that can be compiled in
 // parallel and linked together. `outs` must have room for `max_parts` Bufs,
 // each initialised. Returns how many were written. Emits the program once, so

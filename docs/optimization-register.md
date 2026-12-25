@@ -64,6 +64,56 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **A counted loop that fills two arrays reserves both before it starts** —
+  after 4.13.0. `for (let j = 0; j <= n; j++) { prev.push(j); cur.push(0); }`
+  is the Levenshtein row fill, and the reservation that already covered a
+  single-receiver loop only recognized a body of one `push`. A body of up to
+  eight side-effect-free pushes now reserves every receiver once, checks
+  `tandem_array_reserve_loop` for all of them in one test, and the fast arm
+  emits every store with no capacity test; a slow arm keeps the original push
+  loop for the one case a count above 16M refuses. Numeric receivers also skip
+  the all-strings clear on the generic push path, since their payload was
+  flagged numbers at creation and the clear is a no-op. **Measured** on beasted
+  against the branch's parent `69dc64a` (clang 23.1.7, both sides `-O2`, three
+  interleaved reps): `levenshtein-rows 8 x4000` 14,281,315 -> 12,126,234
+  (**-15.1%**, 2.40x -> 2.04x C), `rows 32 x300` 8,512,616 -> 7,914,374
+  (-7.0%), `rows 128 x20` 7,672,337 -> 7,547,229 (-1.6%), `rows 512`
+  6,448,830 -> 6,419,087 (-0.5%), `rows 2048` 80,411,290 -> 80,333,919
+  (-0.1%); `batch` 11,803,790 -> 11,626,367 (-1.5%). The matrix rows use a
+  single `push` and change by under 0.2% (the numeric clear skip). The large
+  rows read 80.41M at the parent (they were 67.47M at `85fdd57`, before the
+  main merges in between); this change leaves them alone. The remaining
+  small-row overhead is the two array allocations, the per-outer-iteration
+  inner guard, and the two `length` calls, each measured and left for its own
+  change. Case 2311 pins an existing buffer, `<=`, a fractional bound, no
+  iterations, three receivers, the same receiver twice, and the all-strings
+  join.
+
+- **The Levenshtein cell stops paying a guard test and two conversions per
+  character** — after 4.13.0. The emitted cell reads `a[i - 1] === b[j - 1]`.
+  The loop guard that proved array subscripts never saw either string, because
+  the scan that collects them stopped at a nested loop; it now walks into them.
+  The outer index (`a[i - 1]`) does not depend on the inner counter, so it is
+  tested once when the inner loop starts and its byte is loaded there; the
+  inner index (`b[j - 1]`) is proved by the inner loop's range, and both ASCII
+  flags are proved with it. The cell therefore pays one compare and one byte
+  load, not a domain test and an ASCII-flag test on every character. A whole
+  loop counter used in at least two array subscripts also carries an i64 mirror,
+  stepped with the double counter, so subscripts use it and both `fptosi`
+  conversions per cell disappear. **Measured** at `80bc3e8` on beasted
+  (clang 23.1.7, both sides `-O2`, three interleaved reps, load 1.31-1.37):
+  `levenshtein-matrix 2048` 118,027,000 -> 68,614,000 (**-41.9%**, 1.86x ->
+  1.08x C), `levenshtein-rows 2048` 116,870,000 -> 67,475,000 (**-42.3%**,
+  1.73x -> 1.00x C), `levenshtein-batch` 18,130,000 -> 11,892,000
+  (**-34.4%**, 2.05x -> 1.34x C); the smaller Levenshtein sizes move -13% to
+  -37% in instructions. Controls are unchanged (`nbody` 147.72M -> 147.72M;
+  `string-parts`, `bintree`, `collection`, `map-set` within 0.05%). Case 2310
+  pins non-ASCII code-point comparison, unequal lengths, a fractional counter
+  and a counter the body assigns. The remaining cell cost is the double
+  induction counter itself: the loop adds and compares a double beside the
+  integer mirror where C increments one int. An integer loop counter is a
+  language-representation decision and is proposed separately.
+
 Changes that landed with a number behind them, so the register says what each one
 was worth rather than only that it happened. Each entry names the version it
 first appears in; the release note follows the tag.
@@ -363,6 +413,22 @@ rediscover them.
   or a union trick with no room for the payload. Its entire worth on this row is
   0.16x for a re-derivation of the value representation.
 
+  **The inline string, re-priced against the key lengths map-set actually has**
+  (24 December 2026). The keys are `"k" + (s % 1000003)`: over the benchmark's
+  own LCG, 90.0% of the million keys are seven bytes and 10.0% are six or shorter
+  (13 of two, 87 of three, 843 of four, 9,021 of five, 89,990 of six, 900,042 of
+  seven). A `Value` is a tagged 64-bit word for which the tag is the top sixteen
+  bits, so the payload is 48 bits: six bytes with no room left for a length, or
+  five bytes beside a length in the tag. Six tags are free there -- `0x7FF8` and
+  `0x7FFB` to `0x7FFF`, beside `0x7FF9` for immediates and `0x7FFA` for pointers
+  -- so the length can be the tag and the payload can hold six bytes. That
+  inlines at most 10% of map-set's keys, so the ceiling is not -113.9 a key but
+  about -11, while every reader -- the compiler's own header loads in
+  `compiler/irgen.c` and the runtime's `tandem_str_*` entries -- takes a tag test
+  on every access to the 90% that stay heap strings. Stopped before a line was
+  written: to reach -113.9 a key the value has to be sixteen bytes, and that is a
+  re-derivation of the value representation, not a small-string change.
+
   **Nothing**, and this is the third answer rather than a shrug: a Tandem string
   is a value, every concatenation produces a new one, and the Map retains the key
   it is given. C's `snprintf` into a reused stack buffer is a lifetime its
@@ -412,16 +478,19 @@ rediscover them.
   digits, while the runtime already has `tandem_str_from_double`, written for
   exactly this case, whose integrality test is a cast and a compare.
 
-  **Prototype measured, not shipped:** an integral fast path (`(int64_t)d`
-  compared back, digits written straight into the destination after the prefix,
-  one allocation and one pass) took the same loop from 561.39M to **464.31M**, a
-  **97-instruction saving per key (-21% of the build)**, with identical output at
-  N=1000 and N=200000. Two caveats before it could ship: the prototype set
-  `STR_ASCII` unconditionally where the production path decides it from the
-  prefix, and it must fall back to `format_double_len` for a fractional, NaN,
-  infinite or 2^53-and-above value. On the row, 97 a key over two million keys is
-  194M of 2,318.8M, which would take `map-set` from 1.67x to about **1.53x** --
-  and no further, because C still does not allocate a key at all.
+  **Shipped** (`runtime/core.c`, `concat_text_number`): the integral fast path
+  with both conditions the prototype lacked. The result's flags go through
+  `concat_text_number_flags`, so `STR_ASCII` is decided from the text half as the
+  slow path decides it, and only an integer below 2^53 takes the fast arm: a
+  fractional value, NaN, an infinity and 2^53 or above fall through to
+  `format_double_len`. Re-measured at main `07ce2ec` on the million-key row with
+  `icount`, three interleaved reps against a build with that one branch disabled,
+  load 4.68 to 4.70 beside each rep: 2,156,666,838 -> 1,998,093,325 instructions,
+  **-158.6M, -7.35%** (79 instructions a key over the two million keys the row
+  builds). Against the C twin's 1,426,559,612 the row reads **1.51x -> 1.40x**.
+  Case 2162 holds the four fall-throughs, the ASCII flag on a non-ASCII text half
+  and a map round-trip. What is left on the row is allocation and collection (121
+  plus 37 a key), and a key that is not built at all is the language's answer.
 - **A power-of-two modulo as a mask** (December 2026). `x % 2^k` where `x` is
   proven integral and non-negative is `and x, 2^k - 1`, and the division it
   replaces is the most expensive single operation in the `string-parts` hash loop.

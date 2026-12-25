@@ -29,9 +29,9 @@ assert(addFifteen() === 15);
 // A method used as a value keeps the receiver it was taken from, across bind.
 class Counter {
   n: f64 = 0;
-  bump(): f64 {
-    this.n = this.n + 1;
-    return this.n;
+  bump(self: Counter): f64 {
+    self.n = self.n + 1;
+    return self.n;
   }
 }
 const counter = new Counter();

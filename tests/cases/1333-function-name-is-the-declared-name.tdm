@@ -14,7 +14,7 @@ assert(alias.name === "named", "an alias keeps the name: [" + alias.name + "]");
 
 // A method used as a value carries its method name.
 class Counter {
-  bump(by: f64): f64 {
+  bump(self: Counter, by: f64): f64 {
     return by;
   }
 }

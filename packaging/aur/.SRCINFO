@@ -1,0 +1,15 @@
+pkgbase = tandem-bin
+	pkgdesc = A small TypeScript-flavoured language that compiles to native code
+	pkgver = 4.13.0
+	pkgrel = 1
+	url = https://github.com/Unanimous-Inc/tandem
+	arch = x86_64
+	license = MIT
+	depends = clang
+	optdepends = openssl: https:// and wss:// in the programs you compile
+	provides = tandem
+	conflicts = tandem
+	source = https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/tandem-4.13.0-linux-x86_64.tar.gz
+	sha256sums = a4e7bb4e8bf786d9e9ea2e4ee3d8393164d535814c616f926947664c27891b8e
+
+pkgname = tandem-bin

@@ -7,8 +7,11 @@
 #                                a name that matches no group is an error
 #
 # Groups:
-#   version   the "Docs status" line names the version in VERSION, and the
-#             commit it was checked at is one this tree's history contains
+#   version   the "Docs status" line names the version in VERSION, the commit
+#             it was checked at is one this tree's history contains, and every
+#             three-part version number in README.md is that same version --
+#             docs/*.md are not scanned, because they quote old versions by
+#             design (docs/versioning.md, docs/benchmark-results.md)
 #   keywords  the keyword list in README.md is exactly the compiler's, both
 #             directions
 #   types     the primitive type names in README.md are exactly the names the
@@ -17,7 +20,15 @@
 #             --help` prints, both directions
 #   blocks    every ```tandem block in README.md and docs/*.md either compiles,
 #             or fails only with `Undefined variable` (a fragment whose names
-#             come from the prose around it)
+#             come from the prose around it), and every ```tandem-refused block
+#             is refused
+#
+# A ```tandem-refused fence is how a document shows what the compiler refuses:
+# a language reference that can only show what compiles cannot explain a type
+# system at all. It is not a looser `tandem` block -- it asserts the opposite
+# thing, and a block marked refused that the compiler accepts fails here with
+# the sentence the reader would otherwise have been told wrong: that the doc
+# claims a refusal the compiler does not perform. `tandem` fences are unchanged.
 #
 # The expected set is never a list in this file. The candidate pool is every
 # quoted lowercase word in `compiler/*.c` and `compiler/*.h` -- a keyword and a
@@ -39,7 +50,7 @@
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
-tandem=$root/bin/tandem
+tandem=${TANDEM:-$root/bin/tandem}
 readme=$root/README.md
 
 if [ ! -x "$tandem" ]; then
@@ -235,6 +246,22 @@ group_version() {
         ok "$name: the status line names Tandem $actual_version"
     fi
 
+    # The status line is where the version is stated; the install example is
+    # where it was also written down, and a guard that reads only one of them
+    # admits the other. `127.0.0.1` is not a version, so a number followed by a
+    # dot is not counted.
+    stray=0
+    while IFS=: read -r at rest; do
+        [ -n "$at" ] || continue
+        v=$(printf '%s' "$rest" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+        [ -n "$v" ] || continue
+        [ "$v" = "$actual_version" ] && continue
+        stray=$((stray + 1))
+        bad "$name: README.md:$at names $v, and VERSION says $actual_version" \
+            "README.md:$at ($(sed -n "${at}p" "$readme" | sed 's/^[[:space:]]*//' | cut -c1-72)) -- this tree's version is $actual_version"
+    done < <(grep -nEo '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$readme")
+    [ "$stray" -eq 0 ] && ok "$name: every version number in README.md is $actual_version"
+
     claimed_commit=$(printf '%s\n' "$status_text" | grep -oE '`[0-9a-f]{7,40}`' | tr -d '`' | head -1)
     if [ -z "$claimed_commit" ]; then
         bad "$name: the status line names no commit" \
@@ -256,6 +283,7 @@ group_version() {
         return
     fi
     ok "$name: checked at $claimed_commit, which this branch contains"
+
 }
 
 # compare <group> <kind> <what> <documented-file> <documented-lines> <truth-file>
@@ -389,8 +417,9 @@ group_flags() {
 # Every ```tandem fence in a file: "<file>\t<first line>\t<block number>".
 blocks_in() {
     awk -v f="$1" '
-        /^```tandem/ { inb = 1; start = NR + 1; n++; next }
-        inb && /^```[ \t]*$/ { inb = 0; printf "%s\t%d\t%d\n", f, start, n; next }
+        /^```tandem-refused/ { inb = 1; kind = "refused"; start = NR + 1; n++; next }
+        /^```tandem/ { inb = 1; kind = "compile"; start = NR + 1; n++; next }
+        inb && /^```[ \t]*$/ { inb = 0; printf "%s\t%d\t%d\t%s\n", f, start, n, kind; next }
     ' "$1"
 }
 
@@ -399,15 +428,24 @@ group_blocks() {
     if ! wanted "$name"; then return; fi
 
     files=$(printf '%s\n' "$readme"; ls "$root"/docs/*.md 2>/dev/null)
-    total=0; compiled=0; fragments=0; schematic=0
+    total=0; compiled=0; fragments=0; schematic=0; refused=0
     for f in $files; do
         [ -f "$f" ] || continue
         rel=${f#"$root"/}
-        while IFS=$'\t' read -r file start n; do
+        while IFS=$'\t' read -r file start n kind; do
             [ -n "$file" ] || continue
             total=$((total + 1))
             awk -v s="$start" 'NR >= s { if (/^```/) exit; print }' "$file" > "$work/block.tdm"
             out=$("$tandem" check "$work/block.tdm" 2>&1)
+            if [ "$kind" = refused ]; then
+                if [ -n "$out" ]; then
+                    refused=$((refused + 1))
+                else
+                    bad "$name: $rel:$start is marked refused and compiles" \
+                        "$rel:$start carries a \`\`\`tandem-refused fence, and \`tandem check\` accepted it with no diagnostic -- the document claims a refusal the compiler does not perform"
+                fi
+                continue
+            fi
             if [ -z "$out" ]; then
                 compiled=$((compiled + 1))
                 continue
@@ -439,7 +477,7 @@ $(blocks_in "$f")
 EOF
     done
 
-    ok "$name: $total blocks in the documents -- $compiled whole programs compile, $fragments fragments fail only on names the prose supplies, $schematic import a module the reader supplies"
+    ok "$name: $total blocks in the documents -- $compiled whole programs compile, $fragments fragments fail only on names the prose supplies, $schematic import a module the reader supplies, $refused are refused as shown"
 }
 
 for g in $known_groups; do

@@ -442,11 +442,11 @@ class Glyph {
   bg: f64 = -1;
   attrs: string = "";
 
-  constructor(ch: string, fg: f64, bg: f64, attrs: string) {
-    this.ch = ch;
-    this.fg = fg;
-    this.bg = bg;
-    this.attrs = attrs;
+  constructor(self: Glyph, ch: string, fg: f64, bg: f64, attrs: string) {
+    self.ch = ch;
+    self.fg = fg;
+    self.bg = bg;
+    self.attrs = attrs;
   }
 }
 
@@ -619,13 +619,13 @@ export class MarkdownRenderable extends ui.Renderable {
   source: string = "";
   highlight: boolean = true;
 
-  constructor(options: ui.Options = {}) {
+  constructor(self: MarkdownRenderable, options: ui.Options = {}) {
     super(options);
-    this.source = options.content === undefined ? "" : options.content;
-    this.highlight = options.highlight === undefined ? true : options.highlight;
-    const self = this;
-    this.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
-      const lines = markdownLines(self.source, maxWidth, self.highlight);
+    self.source = options.content === undefined ? "" : options.content;
+    self.highlight = options.highlight === undefined ? true : options.highlight;
+    const recv = self;
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
+      const lines = markdownLines(recv.source, maxWidth, recv.highlight);
       let widest = 0;
       for (const line of lines) {
         const width = line.plain().length;
@@ -636,32 +636,32 @@ export class MarkdownRenderable extends ui.Renderable {
     };
   }
 
-  setSource(source: string): void {
-    this.source = source;
+  setSource(self: MarkdownRenderable, source: string): void {
+    self.source = source;
   }
 
-  plain(): string {
-    return renderMarkdown(this.source, Math.max(1, this.layout.cw), this.highlight);
+  plain(self: MarkdownRenderable): string {
+    return renderMarkdown(self.source, Math.max(1, self.layout.cw), self.highlight);
   }
 
-  paint(canvas: ui.Canvas): void {
-    if (!this.visible) return;
-    if (this.bg >= 0) {
-      canvas.fill(this.layout.x, this.layout.y, this.layout.width, this.layout.height, " ", this.fg, this.bg, "");
+  paint(self: MarkdownRenderable, canvas: ui.Canvas): void {
+    if (!self.visible) return;
+    if (self.bg >= 0) {
+      canvas.fill(self.layout.x, self.layout.y, self.layout.width, self.layout.height, " ", self.fg, self.bg, "");
     }
-    const lines = markdownLines(this.source, this.layout.cw, this.highlight);
-    const rows = Math.min(lines.length, this.layout.ch);
+    const lines = markdownLines(self.source, self.layout.cw, self.highlight);
+    const rows = Math.min(lines.length, self.layout.ch);
     for (let i = 0; i < rows; i++) {
-      let x = this.layout.cx;
+      let x = self.layout.cx;
       let j = 0;
       const chunks = lines[i].chunks;
       while (j < chunks.length) {
         const chunk = chunks[j];
-        canvas.text(x, this.layout.cy + i, chunk.text, chunk.fg, chunk.bg, chunk.attrs);
+        canvas.text(x, self.layout.cy + i, chunk.text, chunk.fg, chunk.bg, chunk.attrs);
         x += chunk.text.length;
         j++;
       }
     }
-    this.paintChildren(canvas);
+    self.paintChildren(canvas);
   }
 }

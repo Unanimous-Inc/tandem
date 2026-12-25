@@ -16,11 +16,11 @@
 
 class Box {
   n: f64;
-  constructor(n: f64) { this.n = n; }
-  toString(): string {
+  constructor(self: Box, n: f64) { self.n = n; }
+  toString(self: Box): string {
     let pad = "";
     for (let i = 0; i < 3; i++) pad = pad + "x";
-    return String(this.n) + pad;
+    return String(self.n) + pad;
   }
 }
 

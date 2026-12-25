@@ -38,11 +38,11 @@ assert(rows.map(({ id }) => id).join(",") === "10,11", "map with a destructuring
 
 class Box {
   w: f64;
-  constructor({ w }: any) {
-    this.w = w;
+  constructor(self: Box, { w }: any) {
+    self.w = w;
   }
-  scale({ by }: any): f64 {
-    return this.w * by;
+  scale(self: Box, { by }: any): f64 {
+    return self.w * by;
   }
 }
 const box = new Box({ w: 2 });
@@ -51,15 +51,15 @@ assert(box.scale({ by: 3 }) === 6, "a method did not bind the pattern");
 
 class Base {
   label: string = "";
-  constructor(label: string) {
-    this.label = label;
+  constructor(self: Base, label: string) {
+    self.label = label;
   }
 }
 class Derived extends Base {
   extra: f64 = 0;
-  constructor({ id }: any) {
+  constructor(self: Derived, { id }: any) {
     super("derived");
-    this.extra = id;
+    self.extra = id;
   }
 }
 const derived = new Derived({ id: 7 });

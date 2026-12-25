@@ -8,10 +8,10 @@ class Box {
   item: f64;
   left: Box | null;
   right: Box | null;
-  constructor(item: f64, left: Box | null, right: Box | null) {
-    this.item = item;
-    this.left = left;
-    this.right = right;
+  constructor(self: Box, item: f64, left: Box | null, right: Box | null) {
+    self.item = item;
+    self.left = left;
+    self.right = right;
   }
 }
 

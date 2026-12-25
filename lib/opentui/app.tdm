@@ -40,92 +40,92 @@ export class App {
   onKey: fn | null = null;
   onMouse: fn | null = null;
 
-  constructor(width: f64, height: f64) {
-    this.screen = makeScreen(width, height);
+  constructor(self: App, width: f64, height: f64) {
+    self.screen = makeScreen(width, height);
   }
 
   // Put a node in the tree. A focus stop is a node with `focusable` set, so a
   // widget mounted focusable joins the ring whether or not `stop` was used.
-  mount(child: ui.Renderable): void {
-    this.screen.root.add(child);
-    this.refresh();
+  mount(self: App, child: ui.Renderable): void {
+    self.screen.root.add(child);
+    self.refresh();
   }
 
   // Register a focus stop and answer it, so a caller can mount and register in
   // one line. The first stop registered takes the focus.
-  stop(widget: ui.Renderable): ui.Renderable {
+  stop(self: App, widget: ui.Renderable): ui.Renderable {
     widget.focusable = true;
-    this.refresh();
-    if (this.focusedIndex < 0) this.setFocus(0);
+    self.refresh();
+    if (self.focusedIndex < 0) self.setFocus(0);
     return widget;
   }
 
   // Re-read the ring from the tree. The stop that had the focus keeps it, which
   // is what makes a tree that grows under a running app not steal the cursor.
-  refresh(): void {
-    const was = this.focused();
+  refresh(self: App): void {
+    const was = self.focused();
     const found: ui.Renderable[] = [];
-    collectStops(this.screen.root, found);
-    this.stops = found;
+    collectStops(self.screen.root, found);
+    self.stops = found;
     if (was !== null) {
       for (let i = 0; i < found.length; i++) {
         if (found[i] === was) {
-          this.focusedIndex = i;
+          self.focusedIndex = i;
           return;
         }
       }
     }
-    if (this.focusedIndex > found.length - 1) this.focusedIndex = found.length - 1;
+    if (self.focusedIndex > found.length - 1) self.focusedIndex = found.length - 1;
   }
 
-  focus(index: f64): void {
-    this.refresh();
-    this.setFocus(index);
+  focus(self: App, index: f64): void {
+    self.refresh();
+    self.setFocus(index);
   }
 
-  setFocus(index: f64): void {
-    if (this.stops.length === 0) {
-      this.focusedIndex = -1;
+  setFocus(self: App, index: f64): void {
+    if (self.stops.length === 0) {
+      self.focusedIndex = -1;
       return;
     }
     let at = index;
-    if (at < 0) at = this.stops.length - 1;
-    if (at >= this.stops.length) at = 0;
-    this.focusedIndex = at;
-    for (let k = 0; k < this.stops.length; k++) this.stops[k].focused = k === at;
+    if (at < 0) at = self.stops.length - 1;
+    if (at >= self.stops.length) at = 0;
+    self.focusedIndex = at;
+    for (let k = 0; k < self.stops.length; k++) self.stops[k].focused = k === at;
   }
 
-  focusNext(): void {
-    this.setFocus(this.focusedIndex + 1);
+  focusNext(self: App): void {
+    self.setFocus(self.focusedIndex + 1);
   }
 
-  focusPrev(): void {
-    this.setFocus(this.focusedIndex - 1);
+  focusPrev(self: App): void {
+    self.setFocus(self.focusedIndex - 1);
   }
 
-  focused(): ui.Renderable | null {
-    if (this.focusedIndex < 0 || this.focusedIndex >= this.stops.length) return null;
-    return this.stops[this.focusedIndex];
+  focused(self: App): ui.Renderable | null {
+    if (self.focusedIndex < 0 || self.focusedIndex >= self.stops.length) return null;
+    return self.stops[self.focusedIndex];
   }
 
   // Tab moves the ring. Everything else is the focused node's first, the app's
   // own handler second, and nobody's third — except escape, whose last resort is
   // to leave the field it was pressed in rather than to be swallowed.
-  handleKey(key: any): boolean {
+  handleKey(self: App, key: any): boolean {
     // A pointer event is routed by where it happened, not by the focus ring:
     // the node under the pointer is the one the click is about.
-    if (key.name === "mouse") return this.handleMouse(key);
+    if (key.name === "mouse") return self.handleMouse(key);
     if (key.name === "tab") {
-      this.refresh();
-      if (key.shift === true) this.focusPrev();
-      else this.focusNext();
+      self.refresh();
+      if (key.shift === true) self.focusPrev();
+      else self.focusNext();
       return true;
     }
-    const node = this.focused();
+    const node = self.focused();
     if (node !== null) {
       if (node.handleKey(key)) return true;
     }
-    const handler = this.onKey;
+    const handler = self.onKey;
     if (handler !== null) {
       handler(key);
       return true;
@@ -133,8 +133,8 @@ export class App {
     // Nobody claimed the escape, so it does the one thing it is always expected
     // to do in a form: it gets the person out of the field.
     if (key.name === "escape") {
-      this.refresh();
-      this.focusNext();
+      self.refresh();
+      self.focusNext();
       return true;
     }
     return false;
@@ -143,26 +143,26 @@ export class App {
   // A click or a wheel report: find the node under the pointer, move the ring
   // to the nearest focus stop at or above it, then let the node and its
   // ancestors take the event; what nobody uses goes to the app's own handler.
-  handleMouse(event: any): boolean {
+  handleMouse(self: App, event: any): boolean {
     // The terminal counts cells from 1 and the layout counts from 0, so the one
     // place the two meet is here; a node's own handler converts the same way.
-    const target = this.screen.root.hitTest(event.x - 1, event.y - 1);
+    const target = self.screen.root.hitTest(event.x - 1, event.y - 1);
     if (target === null) return false;
-    this.refresh();
+    self.refresh();
     let node: ui.Renderable | null = target;
     while (node !== null) {
       let at = -1;
-      for (let i = 0; i < this.stops.length; i++) {
-        if (this.stops[i] === node) at = i;
+      for (let i = 0; i < self.stops.length; i++) {
+        if (self.stops[i] === node) at = i;
       }
       if (at >= 0) {
-        this.focus(at);
+        self.focus(at);
         break;
       }
       node = node.parent;
     }
     if (target.dispatchMouse(event)) return true;
-    const handler = this.onMouse;
+    const handler = self.onMouse;
     if (handler !== null) {
       handler(event);
       return true;
@@ -170,36 +170,36 @@ export class App {
     return false;
   }
 
-  draw(): string {
-    return this.screen.render();
+  draw(self: App): string {
+    return self.screen.render();
   }
 
-  resize(width: f64, height: f64): void {
-    this.screen.resize(width, height);
+  resize(self: App, width: f64, height: f64): void {
+    self.screen.resize(width, height);
   }
 
   // One pass of the loop: take a key if one is waiting, then draw. Answers the
   // frame, which is "" when nothing changed.
-  step(): string {
+  step(self: App): string {
     const key = tui.key(0);
-    if (key !== null) this.handleKey(key);
-    return this.draw();
+    if (key !== null) self.handleKey(key);
+    return self.draw();
   }
 
   // The loop itself: one key, one frame, until quit(). A key that changes
   // nothing still draws, and the renderer answers "" for it.
-  run(): void {
-    this.draw();
-    while (this.running) {
+  run(self: App): void {
+    self.draw();
+    while (self.running) {
       const key = tui.key();
       if (key === null) continue;
-      this.handleKey(key);
-      this.draw();
+      self.handleKey(key);
+      self.draw();
     }
   }
 
-  quit(): void {
-    this.running = false;
+  quit(self: App): void {
+    self.running = false;
   }
 }
 

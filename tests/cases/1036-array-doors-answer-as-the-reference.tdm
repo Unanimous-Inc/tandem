@@ -47,9 +47,9 @@ assert([3, 1].toSorted().join(",") === "1,3");
 class Ranked {
   k: f64;
   v: string;
-  constructor(k: f64, v: string) {
-    this.k = k;
-    this.v = v;
+  constructor(self: Ranked, k: f64, v: string) {
+    self.k = k;
+    self.v = v;
   }
 }
 const ties = [new Ranked(1, "a"), new Ranked(1, "b"), new Ranked(0, "c")];

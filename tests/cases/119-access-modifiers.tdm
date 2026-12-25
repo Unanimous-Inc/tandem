@@ -4,22 +4,22 @@ class Account {
   protected owner: string = "tandem";
   private static count: f64 = 0;
 
-  private secret(): f64 { return this.balance; }
-  protected whisper(): string { return this.owner; }
+  private secret(self: Account): f64 { return self.balance; }
+  protected whisper(self: Account): string { return self.owner; }
 
-  public deposit(n: f64): void {
-    this.balance += n;
+  public deposit(self: Account, n: f64): void {
+    self.balance += n;
     Account.count++;
   }
-  public getBalance(): f64 { return this.secret(); } // private from inside
+  public getBalance(self: Account): f64 { return self.secret(); } // private from inside
   public static getCount(): f64 { return Account.count; }
-  constructor(owner: string) { this.owner = owner; }
+  constructor(self: Account, owner: string) { self.owner = owner; }
 }
 
 class Savings extends Account {
-  constructor(o: string) { super(o); }
+  constructor(self: Savings, o: string) { super(o); }
   // protected is reachable from a subclass ...
-  peek(): string { return this.whisper() + ":" + this.owner; }
+  peek(self: Savings): string { return self.whisper() + ":" + self.owner; }
 }
 
 const a = new Account("me");
@@ -34,7 +34,7 @@ assert(s.peek() === "you:you");
 // same class is fine.
 class Pair {
   private v: f64;
-  constructor(v: f64) { this.v = v; }
-  sum(other: Pair): f64 { return this.v + other.v; }
+  constructor(self: Pair, v: f64) { self.v = v; }
+  sum(self: Pair, other: Pair): f64 { return self.v + other.v; }
 }
 assert(new Pair(2).sum(new Pair(3)) === 5);

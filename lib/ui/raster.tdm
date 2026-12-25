@@ -1,0 +1,248 @@
+// The canvas: what a window draws on.
+//
+// Two things happen on every call. The pixels are written into `pixels`, so a
+// later text run can blend over what is already there, and the same drawing is
+// sent to the display as the cheapest request that draws it: a filled
+// rectangle is a sixteen-byte PolyFillRectangle the server rasterises, and a
+// run of text is one PutImage of that run's own pixels. A frame therefore costs
+// its primitives, not the window's area, which is what keeps a repaint off the
+// frame budget.
+//
+// The text here is the bundled bitmap in font.tdm: an 8x16 cell of coverage
+// values per glyph, blended over the pixels underneath. A font stack with
+// hinting and fallbacks is a later unit.
+
+import { FONT_ALPHA, FONT_FIRST, FONT_HEIGHT, FONT_LAST, FONT_WIDTH } from "./font.tdm";
+import { X11 } from "./x11.tdm";
+
+export class Color {
+  red: number = 0;
+  green: number = 0;
+  blue: number = 0;
+
+  constructor(self: Color, red: number = 0, green: number = 0, blue: number = 0) {
+    self.red = clampByte(red);
+    self.green = clampByte(green);
+    self.blue = clampByte(blue);
+  }
+
+  static rgb(red: number, green: number, blue: number): Color {
+    return new Color(red, green, blue);
+  }
+
+  static hex(value: number): Color {
+    return new Color((value >> 16) & 255, (value >> 8) & 255, value & 255);
+  }
+
+  value(self: Color): number {
+    return (self.red << 16) | (self.green << 8) | self.blue;
+  }
+
+  mix(self: Color, other: Color, amount: number): Color {
+    const a = amount < 0 ? 0 : (amount > 1 ? 1 : amount);
+    return new Color(
+      Math.round(self.red + (other.red - self.red) * a),
+      Math.round(self.green + (other.green - self.green) * a),
+      Math.round(self.blue + (other.blue - self.blue) * a),
+    );
+  }
+}
+
+fn clampByte(value: number): number {
+  const n = Math.round(value);
+  if (n < 0) return 0;
+  if (n > 255) return 255;
+  return n;
+}
+
+export class Canvas {
+  width: number = 0;
+  height: number = 0;
+  pixels: number[] = [];
+  clipLeft: number = 0;
+  clipTop: number = 0;
+  clipRight: number = 0;
+  clipBottom: number = 0;
+  x11: X11 | null = null;
+  windowId: number = 0;
+  gc: number = 0;
+  frames: number = 0;
+
+  constructor(self: Canvas, width: number, height: number) {
+    self.width = width < 1 ? 1 : width;
+    self.height = height < 1 ? 1 : height;
+    self.resetClip();
+    self.allocate();
+  }
+
+  allocate(self: Canvas): void {
+    const total = self.width * self.height;
+    const pixels: number[] = [];
+    for (let i = 0; i < total; i++) pixels.push(0);
+    self.pixels = pixels;
+  }
+
+  resetClip(self: Canvas): void {
+    self.clipLeft = 0;
+    self.clipTop = 0;
+    self.clipRight = self.width;
+    self.clipBottom = self.height;
+  }
+
+  // Binds the canvas to a window's drawable; until then it is a pixel surface
+  // (which is what a test draws on).
+  attach(self: Canvas, x11: X11, window: number, gc: number): void {
+    self.x11 = x11;
+    self.windowId = window;
+    self.gc = gc;
+  }
+
+  detach(self: Canvas): void {
+    self.x11 = null;
+  }
+
+  resize(self: Canvas, width: number, height: number): void {
+    self.width = width < 1 ? 1 : width;
+    self.height = height < 1 ? 1 : height;
+    self.resetClip();
+    self.allocate();
+  }
+
+  setClip(self: Canvas, x: number, y: number, width: number, height: number): void {
+    self.clipLeft = x < 0 ? 0 : x;
+    self.clipTop = y < 0 ? 0 : y;
+    self.clipRight = x + width > self.width ? self.width : x + width;
+    self.clipBottom = y + height > self.height ? self.height : y + height;
+  }
+
+  clear(self: Canvas, color: number): void {
+    self.fillRect(0, 0, self.width, self.height, color);
+  }
+
+  fillRect(self: Canvas, x: number, y: number, width: number, height: number, color: number): void {
+    const x0 = x < self.clipLeft ? self.clipLeft : x;
+    const y0 = y < self.clipTop ? self.clipTop : y;
+    let x1 = x + width;
+    let y1 = y + height;
+    if (x1 > self.clipRight) x1 = self.clipRight;
+    if (y1 > self.clipBottom) y1 = self.clipBottom;
+    if (x1 <= x0 || y1 <= y0) return;
+    const pixels = self.pixels;
+    const stride = self.width;
+    for (let row = y0; row < y1; row++) {
+      const base = row * stride;
+      for (let column = x0; column < x1; column++) pixels[base + column] = color;
+    }
+    if (self.x11 !== null) self.x11.fillRect(self.windowId, color, x0, y0, x1 - x0, y1 - y0);
+  }
+
+  strokeRect(self: Canvas, x: number, y: number, width: number, height: number, color: number): void {
+    self.fillRect(x, y, width, 1, color);
+    self.fillRect(x, y + height - 1, width, 1, color);
+    self.fillRect(x, y, 1, height, color);
+    self.fillRect(x + width - 1, y, 1, height, color);
+  }
+
+  // Draws one glyph into the pixel surface, the top-left corner at (x, y),
+  // every pixel repeated `scale` times. The coverage value decides how much of
+  // the colour lands, so text sits on a background instead of stamping a box
+  // over it.
+  glyph(self: Canvas, x: number, y: number, code: number, color: number, scale: number): void {
+    if (code < FONT_FIRST || code > FONT_LAST) return;
+    const glyphIndex = code - FONT_FIRST;
+    const base = glyphIndex * FONT_WIDTH * FONT_HEIGHT;
+    const pixels = self.pixels;
+    const stride = self.width;
+    const alpha = FONT_ALPHA;
+    for (let row = 0; row < FONT_HEIGHT; row++) {
+      const rowBase = base + row * FONT_WIDTH;
+      for (let column = 0; column < FONT_WIDTH; column++) {
+        const coverage = alpha[rowBase + column];
+        if (coverage === 0) continue;
+        const left = x + column * scale;
+        const top = y + row * scale;
+        if (left + scale <= self.clipLeft || left >= self.clipRight) continue;
+        if (top + scale <= self.clipTop || top >= self.clipBottom) continue;
+        if (coverage === 255) {
+          for (let sy = 0; sy < scale; sy++) {
+            const line = (top + sy) * stride;
+            for (let sx = 0; sx < scale; sx++) pixels[line + left + sx] = color;
+          }
+          continue;
+        }
+        for (let sy = 0; sy < scale; sy++) {
+          const line = (top + sy) * stride;
+          for (let sx = 0; sx < scale; sx++) {
+            const at = line + left + sx;
+            pixels[at] = blend(pixels[at], color, coverage);
+          }
+        }
+      }
+    }
+  }
+
+  // Draws a run of text and sends the run itself, not the window, to the
+  // display.
+  text(self: Canvas, x: number, y: number, text: string, color: number, scale: number = 1): number {
+    let pen = x;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      if (code === 10) continue;
+      self.glyph(pen, y, code, color, scale);
+      pen = pen + FONT_WIDTH * scale;
+    }
+    const width = pen - x;
+    if (width <= 0) return 0;
+    self.sendRegion(x, y, width, FONT_HEIGHT * scale);
+    return width;
+  }
+
+  textWidth(self: Canvas, text: string, scale: number = 1): number {
+    return text.length * FONT_WIDTH * scale;
+  }
+
+  // Sends a rectangle of the pixel surface as one PutImage, clipped to the
+  // window. Every text run goes through here.
+  sendRegion(self: Canvas, x: number, y: number, width: number, height: number): void {
+    if (self.x11 === null) return;
+    let x0 = x < 0 ? 0 : x;
+    let y0 = y < 0 ? 0 : y;
+    let x1 = x + width;
+    let y1 = y + height;
+    if (x1 > self.width) x1 = self.width;
+    if (y1 > self.height) y1 = self.height;
+    if (x1 <= x0 || y1 <= y0) return;
+    self.x11.putImage(self.windowId, self.gc, x0, y0, x1 - x0, y1 - y0, self.pixels, x0, y0, self.width);
+  }
+
+  // The bytes PutImage carries: four bytes per pixel, blue first, because the
+  // display's byte order is little-endian and a pixel is 0x00RRGGBB.
+  encode(self: Canvas, left: number, top: number, right: number, bottom: number): number[] {
+    const out: number[] = [];
+    const pixels = self.pixels;
+    const stride = self.width;
+    for (let row = top; row < bottom; row++) {
+      const base = row * stride;
+      for (let column = left; column < right; column++) {
+        const pixel = pixels[base + column];
+        out.push(pixel & 255, (pixel >> 8) & 255, (pixel >> 16) & 255, 0);
+      }
+    }
+    return out;
+  }
+
+  // A frame is over: the requests are already on the socket.
+  present(self: Canvas): boolean {
+    self.frames = self.frames + 1;
+    return true;
+  }
+}
+
+fn blend(destination: number, source: number, coverage: number): number {
+  const a = coverage / 255;
+  const b = 1 - a;
+  const red = Math.floor(((source >> 16) & 255) * a + ((destination >> 16) & 255) * b);
+  const green = Math.floor(((source >> 8) & 255) * a + ((destination >> 8) & 255) * b);
+  const blue = Math.floor((source & 255) * a + (destination & 255) * b);
+  return (red << 16) | (green << 8) | blue;
+}

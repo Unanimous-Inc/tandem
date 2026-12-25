@@ -156,6 +156,7 @@ static Ty *b_undefined(void) { return T_undefined; }
 static Ty *b_boolean(void) { return T_boolean; }
 static Ty *b_number(void) { return T_f64; }
 static Ty *b_string(void) { return T_string; }
+static Ty *b_cstring(void) { return T_cstring; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
 static Ty *b_any(void) { return T_unknown; }
 static Ty *b_object(void) { return T_object; }
@@ -193,6 +194,11 @@ const BuiltinInfo BUILTINS[] = {
     {"RegExp", B_REGEXP, 0, 2, b_object},
     // RegExp.escape: the text a pattern reads as the string it came from.
     {"RegExp.escape", B_REGEXP_ESCAPE, 1, 1, b_string},
+    // `cstr(s)` allocates a NUL-terminated copy the caller owns until
+    // `cstrFree`; `cstrText(c)` copies the bytes back as a Tandem string.
+    {"cstr", B_CSTR, 1, 1, b_cstring},
+    {"cstrFree", B_CSTR_FREE, 1, 1, b_undefined},
+    {"cstrText", B_CSTR_TEXT, 1, 1, b_string},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
     {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},
@@ -582,6 +588,107 @@ static const MethodInfo ZLIB_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// tar: an archive read into entries behind a handle, and written back out.
+// `entry` answers the metadata and `data` the file's bytes, so listing a large
+// archive does not copy every member's contents.
+static const MethodInfo TAR_METHODS[] = {
+    {"read", M_TAR_READ, FAM_HOST, ret_number, false},
+    {"count", M_TAR_COUNT, FAM_HOST, ret_number, false},
+    {"entry", M_TAR_ENTRY, FAM_HOST, ret_object, false},
+    {"data", M_TAR_DATA, FAM_HOST, ret_string, false},
+    {"find", M_TAR_FIND, FAM_HOST, ret_number, false},
+    {"close", M_TAR_CLOSE, FAM_HOST, ret_undefined, false},
+    {"write", M_TAR_WRITE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// zip: an archive read through its central directory, behind a handle, and
+// written back out with stored or deflated members.
+static const MethodInfo ZIP_METHODS[] = {
+    {"read", M_ZIP_READ, FAM_HOST, ret_number, false},
+    {"count", M_ZIP_COUNT, FAM_HOST, ret_number, false},
+    {"entry", M_ZIP_ENTRY, FAM_HOST, ret_object, false},
+    {"data", M_ZIP_DATA, FAM_HOST, ret_string, false},
+    {"find", M_ZIP_FIND, FAM_HOST, ret_number, false},
+    {"close", M_ZIP_CLOSE, FAM_HOST, ret_undefined, false},
+    {"write", M_ZIP_WRITE, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// lz4: the frame format around the block format.
+static const MethodInfo LZ4_METHODS[] = {
+    {"compress", M_LZ4_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_LZ4_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// snappy: the raw block format.
+static const MethodInfo SNAPPY_METHODS[] = {
+    {"compress", M_SNAPPY_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_SNAPPY_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// zstd: the system libzstd's frame format.
+static const MethodInfo ZSTD_METHODS[] = {
+    {"compress", M_ZSTD_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_ZSTD_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// xz: the system liblzma's .xz stream.
+static const MethodInfo XZ_METHODS[] = {
+    {"compress", M_XZ_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_XZ_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// csv: records of fields, read into rows and written back out.
+static const MethodInfo CSV_METHODS[] = {
+    {"parse", M_CSV_PARSE, FAM_HOST, ret_unknown, false},
+    {"stringify", M_CSV_STRINGIFY, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// toml: a document read into the objects a program already walks.
+static const MethodInfo TOML_METHODS[] = {
+    {"parse", M_TOML_PARSE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// cbor: the value model written as one binary item.
+static const MethodInfo CBOR_METHODS[] = {
+    {"encode", M_CBOR_ENCODE, FAM_HOST, ret_string, false},
+    {"decode", M_CBOR_DECODE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// msgpack: the value model written in the wire's type-byte form.
+static const MethodInfo MSGPACK_METHODS[] = {
+    {"encode", M_MSGPACK_ENCODE, FAM_HOST, ret_string, false},
+    {"decode", M_MSGPACK_DECODE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// yaml: the block subset documents are written in.
+static const MethodInfo YAML_METHODS[] = {
+    {"parse", M_YAML_PARSE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// proto: the protocol buffers wire format, driven by a schema object.
+static const MethodInfo PROTO_METHODS[] = {
+    {"encode", M_PROTO_ENCODE, FAM_HOST, ret_string, false},
+    {"decode", M_PROTO_DECODE, FAM_HOST, ret_unknown, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// md: Markdown rendered to HTML.
+static const MethodInfo MD_METHODS[] = {
+    {"toHtml", M_MD_TOHTML, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -682,6 +789,15 @@ static const MethodInfo SQLITE_METHODS[] = {
     {"errmsg", M_SQLITE_ERRMSG, FAM_HOST, ret_string, false},
     {"available", M_SQLITE_AVAILABLE, FAM_HOST, ret_boolean, false},
     {"version", M_SQLITE_VERSION, FAM_HOST, ret_string, false},
+    {"openWith", M_SQLITE_OPEN_WITH, FAM_HOST, ret_number, false},
+    {"columnBlob", M_SQLITE_COLUMN_BLOB, FAM_HOST, ret_number_array, false},
+    {"columnCount", M_SQLITE_COLUMN_COUNT, FAM_HOST, ret_number, false},
+    {"columnName", M_SQLITE_COLUMN_NAME, FAM_HOST, ret_string, false},
+    {"errorCode", M_SQLITE_ERROR_CODE, FAM_HOST, ret_number, false},
+    {"errorName", M_SQLITE_ERROR_NAME, FAM_HOST, ret_string, false},
+    {"bindCount", M_SQLITE_BIND_COUNT, FAM_HOST, ret_number, false},
+    {"columnDeclType", M_SQLITE_COLUMN_DECLTYPE, FAM_HOST, ret_string, false},
+    {"reset", M_SQLITE_RESET, FAM_HOST, ret_undefined, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -713,6 +829,18 @@ static const MethodInfo PATH_METHODS[] = {
     {"isAbsolute", M_PATH_ISABSOLUTE, FAM_HOST, ret_boolean, false},
     {"sep", M_PATH_SEP, FAM_HOST, ret_string, false},
     {"delimiter", M_PATH_DELIMITER, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// The namespace a running program loads compiled libraries through. `open`
+// answers a handle; `sym` and `value` answer a callable or a constant after the
+// signature in the library's manifest has been checked against the one the
+// caller states; `libs` answers what is loaded. See docs/dynamic-libraries.md.
+static const MethodInfo DYN_METHODS[] = {
+    {"open", M_DYN_OPEN, FAM_HOST, ret_object, false},
+    {"sym", M_DYN_SYM, FAM_HOST, ret_object, false},
+    {"value", M_DYN_VALUE, FAM_HOST, ret_object, false},
+    {"libs", M_DYN_LIBS, FAM_HOST, ret_object, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -1186,16 +1314,107 @@ static const MethodInfo TUI_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// image: the codecs, the resampler and pixel access. An image is a handle.
+static const MethodInfo IMAGE_METHODS[] = {
+    {"decode", M_IMAGE_DECODE, FAM_HOST, ret_number, false},
+    {"decodeFile", M_IMAGE_DECODE_FILE, FAM_HOST, ret_number, false},
+    {"format", M_IMAGE_FORMAT, FAM_HOST, ret_string, false},
+    {"info", M_IMAGE_INFO, FAM_HOST, ret_object, false},
+    {"size", M_IMAGE_SIZE, FAM_HOST, ret_number_array, false},
+    {"width", M_IMAGE_WIDTH, FAM_HOST, ret_number, false},
+    {"height", M_IMAGE_HEIGHT, FAM_HOST, ret_number, false},
+    {"create", M_IMAGE_CREATE, FAM_HOST, ret_number, false},
+    {"fromRGBA", M_IMAGE_FROM_RGBA, FAM_HOST, ret_number, false},
+    {"toRGBA", M_IMAGE_TO_RGBA, FAM_HOST, ret_string, false},
+    {"getPixel", M_IMAGE_GET_PIXEL, FAM_HOST, ret_number_array, false},
+    {"setPixel", M_IMAGE_SET_PIXEL, FAM_HOST, ret_undefined, false},
+    {"fill", M_IMAGE_FILL, FAM_HOST, ret_undefined, false},
+    {"resize", M_IMAGE_RESIZE, FAM_HOST, ret_number, false},
+    {"crop", M_IMAGE_CROP, FAM_HOST, ret_number, false},
+    {"encode", M_IMAGE_ENCODE, FAM_HOST, ret_string, false},
+    {"save", M_IMAGE_SAVE, FAM_HOST, ret_number, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// canvas: the 2D drawing surface and text, behind its own handle.
+static const MethodInfo CANVAS_METHODS[] = {
+    {"new", M_CANVAS_NEW, FAM_HOST, ret_number, false},
+    {"width", M_CANVAS_WIDTH, FAM_HOST, ret_number, false},
+    {"height", M_CANVAS_HEIGHT, FAM_HOST, ret_number, false},
+    {"toImage", M_CANVAS_TO_IMAGE, FAM_HOST, ret_number, false},
+    {"encode", M_CANVAS_ENCODE, FAM_HOST, ret_string, false},
+    {"getPixel", M_CANVAS_GET_PIXEL, FAM_HOST, ret_number_array, false},
+    {"setPixel", M_CANVAS_SET_PIXEL, FAM_HOST, ret_undefined, false},
+    {"save", M_CANVAS_SAVE, FAM_HOST, ret_undefined, false},
+    {"restore", M_CANVAS_RESTORE, FAM_HOST, ret_undefined, false},
+    {"translate", M_CANVAS_TRANSLATE, FAM_HOST, ret_undefined, false},
+    {"scale", M_CANVAS_SCALE, FAM_HOST, ret_undefined, false},
+    {"rotate", M_CANVAS_ROTATE, FAM_HOST, ret_undefined, false},
+    {"transform", M_CANVAS_TRANSFORM, FAM_HOST, ret_undefined, false},
+    {"setTransform", M_CANVAS_SET_TRANSFORM, FAM_HOST, ret_undefined, false},
+    {"setFill", M_CANVAS_SET_FILL, FAM_HOST, ret_undefined, false},
+    {"setStroke", M_CANVAS_SET_STROKE, FAM_HOST, ret_undefined, false},
+    {"linearGradient", M_CANVAS_LINEAR_GRADIENT, FAM_HOST, ret_undefined, false},
+    {"radialGradient", M_CANVAS_RADIAL_GRADIENT, FAM_HOST, ret_undefined, false},
+    {"setLineWidth", M_CANVAS_SET_LINE_WIDTH, FAM_HOST, ret_undefined, false},
+    {"setLineJoin", M_CANVAS_SET_LINE_JOIN, FAM_HOST, ret_undefined, false},
+    {"setLineCap", M_CANVAS_SET_LINE_CAP, FAM_HOST, ret_undefined, false},
+    {"setMiterLimit", M_CANVAS_SET_MITER_LIMIT, FAM_HOST, ret_undefined, false},
+    {"setGlobalAlpha", M_CANVAS_SET_GLOBAL_ALPHA, FAM_HOST, ret_undefined, false},
+    {"beginPath", M_CANVAS_BEGIN_PATH, FAM_HOST, ret_undefined, false},
+    {"moveTo", M_CANVAS_MOVE_TO, FAM_HOST, ret_undefined, false},
+    {"lineTo", M_CANVAS_LINE_TO, FAM_HOST, ret_undefined, false},
+    {"quadTo", M_CANVAS_QUAD_TO, FAM_HOST, ret_undefined, false},
+    {"cubicTo", M_CANVAS_CUBIC_TO, FAM_HOST, ret_undefined, false},
+    {"arc", M_CANVAS_ARC, FAM_HOST, ret_undefined, false},
+    {"ellipse", M_CANVAS_ELLIPSE, FAM_HOST, ret_undefined, false},
+    {"closePath", M_CANVAS_CLOSE_PATH, FAM_HOST, ret_undefined, false},
+    {"rect", M_CANVAS_RECT, FAM_HOST, ret_undefined, false},
+    {"roundRect", M_CANVAS_ROUND_RECT, FAM_HOST, ret_undefined, false},
+    {"fill", M_CANVAS_FILL, FAM_HOST, ret_undefined, false},
+    {"stroke", M_CANVAS_STROKE, FAM_HOST, ret_undefined, false},
+    {"clip", M_CANVAS_CLIP, FAM_HOST, ret_undefined, false},
+    {"fillRect", M_CANVAS_FILL_RECT, FAM_HOST, ret_undefined, false},
+    {"strokeRect", M_CANVAS_STROKE_RECT, FAM_HOST, ret_undefined, false},
+    {"clearRect", M_CANVAS_CLEAR_RECT, FAM_HOST, ret_undefined, false},
+    {"drawImage", M_CANVAS_DRAW_IMAGE, FAM_HOST, ret_undefined, false},
+    {"loadFont", M_CANVAS_LOAD_FONT, FAM_HOST, ret_number, false},
+    {"fontInfo", M_CANVAS_FONT_INFO, FAM_HOST, ret_object, false},
+    {"fonts", M_CANVAS_FONTS, FAM_HOST, ret_string_array, false},
+    {"setFont", M_CANVAS_SET_FONT, FAM_HOST, ret_undefined, false},
+    {"setTextAlign", M_CANVAS_SET_TEXT_ALIGN, FAM_HOST, ret_undefined, false},
+    {"setTextBaseline", M_CANVAS_SET_TEXT_BASELINE, FAM_HOST, ret_undefined, false},
+    {"measureText", M_CANVAS_MEASURE_TEXT, FAM_HOST, ret_object, false},
+    {"fillText", M_CANVAS_FILL_TEXT, FAM_HOST, ret_undefined, false},
+    {"strokeText", M_CANVAS_STROKE_TEXT, FAM_HOST, ret_undefined, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const HostInfo HOSTS[] = {
     {"Math", HOST_MATH, MATH_METHODS, MATH_PROPS, false},
     {"JSON", HOST_JSON, JSON_METHODS, NULL, false},
     {"Promise", HOST_PROMISE, PROMISE_METHODS, NULL, false},
     {"tui", HOST_TUI, TUI_METHODS, NULL, false},
+    {"image", HOST_IMAGE, IMAGE_METHODS, NULL, false},
+    {"canvas", HOST_CANVAS, CANVAS_METHODS, NULL, false},
     {"terminal", HOST_TERMINAL, NULL, TERMINAL_PROPS, false},
     {"base64", HOST_BASE64, BASE64_METHODS, NULL, false},
     {"gzip", HOST_GZIP, GZIP_METHODS, NULL, false},
     {"stream", HOST_STREAM, STREAM_METHODS, NULL, false},
     {"zlib", HOST_ZLIB, ZLIB_METHODS, NULL, false},
+    {"tar", HOST_TAR, TAR_METHODS, NULL, false},
+    {"zip", HOST_ZIP, ZIP_METHODS, NULL, false},
+    {"lz4", HOST_LZ4, LZ4_METHODS, NULL, false},
+    {"snappy", HOST_SNAPPY, SNAPPY_METHODS, NULL, false},
+    {"zstd", HOST_ZSTD, ZSTD_METHODS, NULL, false},
+    {"xz", HOST_XZ, XZ_METHODS, NULL, false},
+    {"csv", HOST_CSV, CSV_METHODS, NULL, false},
+    {"toml", HOST_TOML, TOML_METHODS, NULL, false},
+    {"cbor", HOST_CBOR, CBOR_METHODS, NULL, false},
+    {"msgpack", HOST_MSGPACK, MSGPACK_METHODS, NULL, false},
+    {"yaml", HOST_YAML, YAML_METHODS, NULL, false},
+    {"proto", HOST_PROTO, PROTO_METHODS, NULL, false},
+    {"md", HOST_MD, MD_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1207,6 +1426,7 @@ static const HostInfo HOSTS[] = {
     {"h2", HOST_H2, H2_METHODS, NULL, false},
     {"fs", HOST_FS, FS_METHODS, FS_PROPS, false},
     {"path", HOST_PATH, PATH_METHODS, NULL, false},
+    {"dyn", HOST_DYN, DYN_METHODS, NULL, false},
     {"url", HOST_URL, URL_METHODS, NULL, false},
     {"os", HOST_OS, OS_METHODS, OS_PROPS, false},
     {"process", HOST_PROCESS, PROCESS_METHODS, PROCESS_PROPS, false},
@@ -1225,9 +1445,23 @@ static const MethodInfo *const ALL_TABLES[] = {
     STR_METHODS, ARR_METHODS, NUM_METHODS, BOOL_METHODS, CORO_METHODS,
     PROMISE_INSTANCE_METHODS, MATH_METHODS, JSON_METHODS,
     PROMISE_METHODS, BASE64_METHODS, GZIP_METHODS, ZLIB_METHODS, STREAM_METHODS,
+    TAR_METHODS,
+    ZIP_METHODS,
+    LZ4_METHODS,
+    SNAPPY_METHODS,
+    ZSTD_METHODS,
+    XZ_METHODS,
+    CSV_METHODS,
+    TOML_METHODS,
+    CBOR_METHODS,
+    MSGPACK_METHODS,
+    YAML_METHODS,
+    PROTO_METHODS,
+    MD_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
-    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
-    URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS,
+    IMAGE_METHODS, CANVAS_METHODS,
+    CRYPTO_METHODS, MEMORY_METHODS,    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
+    URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,
     STDERR_METHODS, DNS_METHODS, OBJECT_METHODS, ARRAY_STATIC_METHODS,
     ENV_METHODS, UNICODE_METHODS, SQLITE_METHODS, NULL,
 };

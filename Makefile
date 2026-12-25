@@ -45,7 +45,7 @@ bin/tandem: $(COMPILER_OBJS) runtime/version.h
 	@mkdir -p bin
 	$(CC) $(CFLAGS) $(LLD) -o $@ $(COMPILER_OBJS) -lm
 
-compiler/main.o: compiler/version.h
+compiler/main.o compiler/dynlib.o: compiler/version.h
 
 compiler/%.o: compiler/%.c
 	$(CC) $(CFLAGS) -DTANDEM_RUNTIME_DIR=\"$(RUNTIME_DIR)\" -MMD -MP -c -o $@ $<
@@ -85,6 +85,11 @@ test-leaks: bin/tandem
 # as a leak rather than as a wrong answer.
 test-leaks-stress: bin/tandem
 	TANDEM_LEAK_STRESS=1 ./tests/leaks.sh
+
+# Dynamic libraries: a host loading compiled plugins at run time. Builds its own
+# libraries with `--shared`, so it runs clang several times.
+test-plugins: bin/tandem
+	./tests/plugins.sh
 
 # The worker-pool unit tests drive the pool directly from a C main thread.
 test-pool:

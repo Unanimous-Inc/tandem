@@ -12,9 +12,9 @@
 class Link {
   label: string;
   next: Link | null;
-  constructor(label: string) {
-    this.label = label;
-    this.next = null;
+  constructor(self: Link, label: string) {
+    self.label = label;
+    self.next = null;
   }
 }
 

@@ -1105,6 +1105,7 @@ static void tmap_index_reserve(TMap *m, uint32_t want) {
     while ((uint64_t)want * 3 > (uint64_t)cap * 2) cap *= 2;
     if (cap == m->slot_cap) return;
     m->slots = (TMapSlot *)tandem_alloc(sizeof(TMapSlot) * cap);
+    tandem_gc_block_is_atom(m->slots);
     memset(m->slots, 0xff, sizeof(TMapSlot) * cap);
     m->slot_cap = cap;
     tmap_index_refill(m);
@@ -2222,6 +2223,51 @@ NATIVE(error_is_error_static) {
 NATIVE(error_to_string_method) {
     (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     return tandem_error_to_string(self);
+}
+
+// ---- DynError ------------------------------------------------------------
+//
+// A dynamic-library failure is an `Error` subclass carrying a `code` from a
+// closed set (docs/dynamic-libraries.md), so `catch (e)` can tell a missing
+// library from a library built for another ABI without reading the message.
+// It is made here rather than by generated code because the loader is runtime
+// code and has no Tandem class declaration to build from; the field order is
+// the parent's four and then `code`.
+
+#define ERROR_FIELD_CODE 4u
+#define DYN_ERROR_CLASS     (tandem_DynError_class)
+Value tandem_DynError_class;
+
+// `new DynError(message, code)`: the four fields the parent's constructor
+// fills, plus the code. Nothing here reads an options object, because the
+// loader is the only thing that makes one and it always has both strings.
+NATIVE(dyn_error_ctor) {
+    (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
+    Inst *inst = as_inst(self);
+    inst->fields[ERROR_FIELD_MESSAGE] = tandem_str_from_value(a0);
+    inst->fields[ERROR_FIELD_NAME] = tandem_str_new("DynError", 8);
+    inst->fields[ERROR_FIELD_CAUSE] = V_UNDEF;
+    inst->fields[ERROR_FIELD_STACK] = error_stack(self);
+    inst->fields[ERROR_FIELD_CODE] = tandem_str_from_value(a1);
+    return V_UNDEF;
+}
+
+static Value dyn_error_class(void) {
+    if (is_class(DYN_ERROR_CLASS)) return DYN_ERROR_CLASS;
+    static const char *fields[] = {"code"};
+    Value cls = tandem_class_new("DynError", tandem_Error_class, 1, fields, 0, NULL);
+    tandem_class_set_ctor(cls, native_fn((void *)dyn_error_ctor, 1, 2));
+    tandem_class_add_method(cls, "toString",
+                            native_fn((void *)error_to_string_method, 0, 0),
+                            METHOD_INSTANCE);
+    DYN_ERROR_CLASS = cls;
+    tandem_gc_add_root(&DYN_ERROR_CLASS);
+    return cls;
+}
+
+void tandem_dyn_error(const char *code, const char *message) {
+    Value argv[2] = {tandem_str_new(message, strlen(message)), tandem_str_new(code, strlen(code))};
+    tandem_throw(tandem_new(dyn_error_class(), 2, argv, 0, 0));
 }
 
 void tandem_errors_init(void) {

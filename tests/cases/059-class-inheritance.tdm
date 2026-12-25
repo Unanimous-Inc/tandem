@@ -1,24 +1,24 @@
 class Shape {
   name: string = "shape";
-  area(): f64 { return 0; }
-  describe(): string { return this.name + " with area " + this.area(); }
+  area(self: Shape): f64 { return 0; }
+  describe(self: Shape): string { return self.name + " with area " + self.area(); }
 }
 
 class Rect extends Shape {
   w: f64;
   h: f64;
-  constructor(w: f64, h: f64) {
+  constructor(self: Rect, w: f64, h: f64) {
     super();
-    this.name = "rect";
-    this.w = w;
-    this.h = h;
+    self.name = "rect";
+    self.w = w;
+    self.h = h;
   }
-  area(): f64 { return this.w * this.h; }
+  area(self: Rect): f64 { return self.w * self.h; }
 }
 
 class Square extends Rect {
-  constructor(side: f64) { super(side, side); }
-  describe(): string { return "square: " + super.describe(); }
+  constructor(self: Square, side: f64) { super(side, side); }
+  describe(self: Square): string { return "square: " + super.describe(); }
 }
 
 const r = new Rect(2, 3);

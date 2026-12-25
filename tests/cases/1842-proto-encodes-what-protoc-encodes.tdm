@@ -1,0 +1,87 @@
+// proto: the protocol buffers wire format, driven by a schema object.
+//
+// The fixture is the encoding `protoc --encode` produced for
+//   message Person { string name = 1; int32 age = 2; bool active = 3;
+//                    repeated string tags = 4; }
+// over { name: "Ada", age: 36, active: true, tags: ["x", "y"] }. The field
+// numbers are the schema's keys in order, so encoding the same value through
+// the schema has to give exactly those bytes.
+
+const schema = {
+  name: "string",
+  age: "int32",
+  active: "bool",
+  tags: "repeated string",
+};
+const fixture = fs.readFileSync("tests/cases/lib/proto/ada.pb");
+
+// ---- decoding protoc's bytes ----
+{
+  const v = proto.decode(fixture, schema);
+  assert(v.name === "Ada", v.name);
+  assert(v.age === 36, "age: " + v.age);
+  assert(v.active === true, "active: " + v.active);
+  assert(v.tags.length === 2 && v.tags[0] === "x" && v.tags[1] === "y", "tags differ");
+}
+
+// ---- encoding the same value gives protoc's bytes ----
+{
+  const again = proto.encode({ name: "Ada", age: 36, active: true, tags: ["x", "y"] }, schema);
+  assert(again === fixture, "the encoding differs from protoc's bytes");
+}
+
+// ---- the other wire types ----
+{
+  const s = {
+    f1: "double",
+    f2: "float",
+    f3: "sint32",
+    f4: "uint64",
+    f5: "fixed32",
+    f6: "bytes",
+  };
+  const v = { f1: 1.5, f2: 0.25, f3: -7, f4: 300, f5: 42, f6: "raw" };
+  const back = proto.decode(proto.encode(v, s), s);
+  assert(back.f1 === 1.5, "double: " + back.f1);
+  assert(back.f2 === 0.25, "float: " + back.f2);
+  assert(back.f3 === -7, "sint32: " + back.f3);
+  assert(back.f4 === 300, "uint64: " + back.f4);
+  assert(back.f5 === 42, "fixed32: " + back.f5);
+  assert(back.f6 === "raw", "bytes: " + back.f6);
+}
+
+// ---- a nested message ----
+{
+  const s = {
+    id: "int32",
+    owner: { name: "string", age: "int32" },
+  };
+  const v = { id: 7, owner: { name: "Grace", age: 85 } };
+  const back = proto.decode(proto.encode(v, s), s);
+  assert(back.id === 7 && back.owner.name === "Grace" && back.owner.age === 85, "nested message differs");
+}
+
+// ---- an absent field is not written, and an unknown field is skipped ----
+{
+  const s = { a: "int32", b: "int32" };
+  assert(proto.encode({ a: 1 }, s).length === 2, "an absent field was written");
+  const back = proto.decode(fixture, { name: "string" });
+  assert(back.name === "Ada" && back.age === undefined, "unknown fields were not skipped");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  proto.decode("\x0a\x7f", { name: "string" });
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("truncated"), caught);
+
+caught = "";
+try {
+  proto.encode({ a: 1 }, { a: "nonsense" });
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("does not match the schema"), caught);

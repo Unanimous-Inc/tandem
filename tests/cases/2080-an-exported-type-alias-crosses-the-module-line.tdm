@@ -1,0 +1,63 @@
+//! stdout: ^ok$
+// An exported type alias is a name a neighbour can write an annotation with.
+//
+// `export type` parsed and its own module could use it, but no other module
+// could: the alias never reached the module's export list, so `import { Id }`
+// said the module does not export it and `kinds.Id` said the type was unknown.
+// A shared interface whose members are spelled in aliases — which is what a
+// database core is — could therefore not be written at all. This pins the four
+// positions a borrowed alias has to work in, and that a borrowed name is still
+// only a type.
+
+import { Id, Pair, Handler } from "./lib/kind-names.tdm";
+import * as kinds from "./lib/kind-names.tdm";
+
+// A variable, a parameter, a return type and a field.
+const id: Id = 7;
+fn twice(n: Id): Id { return n * 2; }
+fn pick(p: Pair<number, string>): string {
+  if (kind p === "number") return String(p);
+  return p;
+}
+
+interface Holder {
+  id: Id;
+  handler: Handler;
+}
+
+const holder: Holder = {
+  id: id,
+  handler: (n: number) => { println("handled " + String(n)); },
+};
+
+// A generic alias keeps its arguments across the module boundary, and an
+// annotated function value is checked the way the alias says.
+const pairA: Pair<number, string> = twice(id);
+const pairB: kinds.Pair<number, string> = "text";
+assert(pairA === 14);
+assert(pairB === "text");
+assert(pick(1) === "1");
+assert(pick("s") === "s");
+
+// An alias through the namespace is the same type as through a named import:
+// a value annotated with one is accepted where the other is expected.
+const viaNs: kinds.Id = id;
+fn wantsId(n: Id): string { return "id " + String(n); }
+assert(wantsId(viaNs) === "id 7");
+
+holder.handler(holder.id);
+
+// A borrowed alias is a type, not a value: the namespace object carries the
+// module's values and nothing else, so a class's `Object.keys` over it cannot
+// pick up a name that has no value behind it.
+assert(Object.keys(kinds).join(",") === "KIND");
+assert(kinds.KIND === "kinds");
+
+// The refusal the other side of this: assigned a value of the wrong type, the
+// alias is enforced exactly as the union it names.
+let bad: Pair<number, string> = 1;
+assert(bad === 1);
+bad = "one";
+assert(bad === "one");
+
+println("ok");
