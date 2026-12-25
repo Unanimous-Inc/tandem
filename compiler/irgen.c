@@ -3802,6 +3802,7 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     }
     char *arr = tmp(f);
     int cap = elements->len > 4 ? elements->len : 4;
+    if (elements->len == 0 && numbers) cap = 16;
     emit(f, "%s = call i64 @%s(i64 %d)", arr,
          numbers ? "tandem_array_new_numbers" : "tandem_array_new", cap);
 

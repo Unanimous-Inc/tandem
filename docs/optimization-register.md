@@ -64,6 +64,21 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **An empty `number[]` starts with room for sixteen elements** — after
+  4.13.0. `let prev: number[] = []` asked `tandem_array_new_numbers` for four
+  slots, and the Levenshtein row fill immediately needed `n + 1`: for n = 8
+  that meant growing one rolling row from 4 to 16, and because the second
+  array's blocks sat between the first one's payload and the arena tail, the
+  growth moved and copied the payload instead of extending it in place. An
+  empty literal the checker proved holds numbers now asks for 16 slots, which
+  covers that fill with no growth; larger sizes grow as before.
+  **Measured** on beasted at `1b9831a` vs this change (clang 23.1.7, both sides
+  `-O2`, three interleaved reps): `levenshtein-rows 8 x4000` 12,127,321 ->
+  11,045,609 (**-8.9%**, 2.04x -> 1.86x C); the larger rows are unchanged
+  (the fill is fixed per call and both sides grow anyway). The memory cost is
+  96 bytes per live empty numeric array; the collector's number flag still
+  skips its payload.
+
 - **A counted loop that fills two arrays reserves both before it starts** —
   after 4.13.0. `for (let j = 0; j <= n; j++) { prev.push(j); cur.push(0); }`
   is the Levenshtein row fill, and the reservation that already covered a
