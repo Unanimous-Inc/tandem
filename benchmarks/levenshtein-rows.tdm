@@ -63,11 +63,16 @@ const n = argv.length > 0 ? parseInt(argv[0], 10) : 1024;
 const rounds = argv.length > 1 ? parseInt(argv[1], 10) : 1;
 const a = makeString(n, SEED_A);
 const b = makeString(n, SEED_B);
+const repeatEnv = os.getenv("BENCH_REPEAT");
+const benchRepeats = repeatEnv === undefined ? 1 : parseInt(repeatEnv, 10);
 
 const __t0 = os.hrtime();
 let total = 0;
-for (let r = 0; r < rounds; r++) {
-  total += distanceRows(a, b);
+for (let rep = 0; rep < benchRepeats; rep++) {
+  total = 0;
+  for (let r = 0; r < rounds; r++) {
+    total += distanceRows(a, b);
+  }
 }
 const __t1 = os.hrtime();
 const __ms = (__t1[0] - __t0[0]) * 1000 + (__t1[1] - __t0[1]) / 1000000;

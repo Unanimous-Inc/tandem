@@ -8,6 +8,7 @@ benchmark; the arithmetic order matches the other two.
 """
 
 import math
+import os
 import sys
 import time
 
@@ -97,11 +98,17 @@ def main():
     steps = int(sys.argv[1]) if len(sys.argv) > 1 else 2000000
 
     bodies = solar_system()
+    initial = [row[:] for row in bodies]
     assert scale_energy(energy(bodies)) == -169075164
 
+    reps = int(os.environ.get("BENCH_REPEAT", "1"))
     t0 = time.perf_counter()
-    for _ in range(steps):
-        advance(bodies, 0.01)
+    for rep in range(reps):
+        if rep > 0:
+            for i in range(len(bodies)):
+                bodies[i][:] = initial[i]
+        for _ in range(steps):
+            advance(bodies, 0.01)
     ms = (time.perf_counter() - t0) * 1000.0
 
     print(f"nbody steps={steps} energy1e9={scale_energy(energy(bodies))}")

@@ -5,6 +5,7 @@ The Python twin of benchmarks/levenshtein-batch.tdm and .c.
     python3 benchmarks/levenshtein-batch.py [length] [pairs]
 """
 
+import os
 import sys
 import time
 
@@ -50,10 +51,13 @@ def main():
     strings = [(make_string(length, SEED_A + i * 7919),
                 make_string(length, SEED_B + i * 104729)) for i in range(pairs)]
 
+    reps = int(os.environ.get("BENCH_REPEAT", "1"))
     t0 = time.perf_counter()
     total = 0
-    for a, b in strings:
-        total += distance_rows(a, b)
+    for _rep in range(reps):
+        total = 0
+        for a, b in strings:
+            total += distance_rows(a, b)
     ms = (time.perf_counter() - t0) * 1000.0
 
     print(f"levenshtein-batch len={length} pairs={pairs} total={total}")

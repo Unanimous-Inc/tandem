@@ -6,6 +6,7 @@ the idiomatic form of map and filter here; str.join is the idiomatic join.
     python3 benchmarks/collection.py
 """
 
+import os
 import sys
 import time
 
@@ -34,11 +35,13 @@ def main():
 
     xs = make_ints(N)
 
+    reps = int(os.environ.get("BENCH_REPEAT", "1"))
     t0 = time.perf_counter()
-    mapped = [x * 3 + 1 for x in xs]
-    kept = [x for x in mapped if x % 7 == 0]
-    parts = [str(x) for x in kept]
-    joined = ",".join(parts)
+    for _rep in range(reps):
+        mapped = [x * 3 + 1 for x in xs]
+        kept = [x for x in mapped if x % 7 == 0]
+        parts = [str(x) for x in kept]
+        joined = ",".join(parts)
     ms = (time.perf_counter() - t0) * 1000.0
 
     print(f"collection n={N} kept={len(kept)} sum={sum(kept)} "

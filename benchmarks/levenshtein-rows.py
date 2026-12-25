@@ -5,6 +5,7 @@ The Python twin of benchmarks/levenshtein-rows.tdm and .c.
     python3 benchmarks/levenshtein-rows.py [length] [rounds]
 """
 
+import os
 import sys
 import time
 
@@ -56,10 +57,13 @@ def main():
     a = make_string(n, SEED_A)
     b = make_string(n, SEED_B)
 
+    reps = int(os.environ.get("BENCH_REPEAT", "1"))
     t0 = time.perf_counter()
     total = 0
-    for _ in range(rounds):
-        total += distance_rows(a, b)
+    for _rep in range(reps):
+        total = 0
+        for _ in range(rounds):
+            total += distance_rows(a, b)
     ms = (time.perf_counter() - t0) * 1000.0
 
     print(f"levenshtein-rows n={n} rounds={rounds} distance={total // rounds} "

@@ -6,6 +6,7 @@ strings, same asserts, same rounds, same output line.
     python3 benchmarks/levenshtein-matrix.py [length] [rounds]
 """
 
+import os
 import sys
 import time
 
@@ -58,10 +59,13 @@ def main():
     a = make_string(n, SEED_A)
     b = make_string(n, SEED_B)
 
+    reps = int(os.environ.get("BENCH_REPEAT", "1"))
     t0 = time.perf_counter()
     total = 0
-    for _ in range(rounds):
-        total += distance(a, b)
+    for _rep in range(reps):
+        total = 0
+        for _ in range(rounds):
+            total += distance(a, b)
     ms = (time.perf_counter() - t0) * 1000.0
 
     print(f"levenshtein-matrix n={n} rounds={rounds} distance={total // rounds} "

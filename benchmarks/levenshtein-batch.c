@@ -54,6 +54,18 @@ static double now_ms(void) {
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
+static long bench_repeat(void) {
+    const char *s = getenv("BENCH_REPEAT");
+    long r = s ? atol(s) : 1;
+    return r > 0 ? r : 1;
+}
+
+static void bench_barrier(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" ::: "memory");
+#endif
+}
+
 int main(int argc, char **argv) {
     int len = argc > 1 ? atoi(argv[1]) : 128;
     int pairs = argc > 2 ? atoi(argv[2]) : 32;
@@ -73,9 +85,14 @@ int main(int argc, char **argv) {
         make_string(bs[i], len, SEED_B + (unsigned long)i * 104729UL);
     }
 
+    long reps = bench_repeat();
     double t0 = now_ms();
     long long total = 0;
-    for (int i = 0; i < pairs; i++) total += distance_rows(as[i], bs[i], len, len);
+    for (long rep = 0; rep < reps; rep++) {
+        total = 0;
+        for (int i = 0; i < pairs; i++) total += distance_rows(as[i], bs[i], len, len);
+        bench_barrier();
+    }
     double ms = now_ms() - t0;
 
     printf("levenshtein-batch len=%d pairs=%d total=%lld\n", len, pairs, total);

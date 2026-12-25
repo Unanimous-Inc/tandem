@@ -40,11 +40,18 @@ assert(hashText("abc") === 1677554, "the rolling hash of \"abc\"");
 const N = argv.length > 0 ? parseInt(argv[0], 10) : 1000000;
 const xs = makeInts(N);
 
+const repeatEnv = os.getenv("BENCH_REPEAT");
+const benchRepeats = repeatEnv === undefined ? 1 : parseInt(repeatEnv, 10);
+
+let kept: f64[] = [];
+let joined = "";
 const __t0 = os.hrtime();
-const mapped = xs.map(x => x * 3 + 1);
-const kept = mapped.filter(x => x % 7 === 0);
-const parts = kept.map(x => String(x));
-let joined = parts.join(",");
+for (let rep = 0; rep < benchRepeats; rep++) {
+  const mapped = xs.map(x => x * 3 + 1);
+  kept = mapped.filter(x => x % 7 === 0);
+  const parts = kept.map(x => String(x));
+  joined = parts.join(",");
+}
 const __t1 = os.hrtime();
 const __ms = (__t1[0] - __t0[0]) * 1000 + (__t1[1] - __t0[1]) / 1000000;
 
