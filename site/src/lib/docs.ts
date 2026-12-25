@@ -51,11 +51,22 @@ export function groupSections(pages: DocPage[]): DocSection[] {
     const ordered = [...list].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
     return { name, order: ordered[0]?.order ?? 0, pages: ordered };
   });
-  return sections.sort((a, b) => {
-    const aStart = a.name.toLowerCase() === 'start here' ? 0 : 1;
-    const bStart = b.name.toLowerCase() === 'start here' ? 0 : 1;
-    return aStart - bStart || a.order - b.order || a.name.localeCompare(b.name);
-  });
+  const canonical = [
+    'start here',
+    'the language',
+    'language',
+    'tooling and internals',
+    'tooling',
+    'library guides',
+    'guides',
+  ];
+  const rank = (name: string) => {
+    const index = canonical.indexOf(name.toLowerCase());
+    return index === -1 ? canonical.length : index;
+  };
+  return sections.sort(
+    (a, b) => rank(a.name) - rank(b.name) || a.order - b.order || a.name.localeCompare(b.name),
+  );
 }
 
 export function flattenSections(sections: DocSection[]): DocPage[] {
