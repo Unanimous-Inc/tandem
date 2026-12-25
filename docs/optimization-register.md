@@ -78,6 +78,19 @@ verified and what happened. "Done" means code + test + docs in this tree.
   (the fill is fixed per call and both sides grow anyway). The memory cost is
   96 bytes per live empty numeric array; the collector's number flag still
   skips its payload.
+- **Forced inlining is limited to single-call-site leaf functions** — after
+  4.13.0. #624 gave every leaf user function under 800 IR lines
+  `alwaysinline`. The Levenshtein DP function has seven call sites (the assert
+  probes and the timed loop), so it was copied into the entry function and
+  clang spilled two loop invariants to the stack -- `movsd 0x20(%rsp)` and
+  `mov 0x38(%rsp)` inside the inner loop, two extra loads per cell. That raised
+  `levenshtein-rows 2048` from 67,413,998 to 80,407,669 instructions (+19.3%,
+  1.00x -> 1.19x C). The rule now forces the inline only when the function has
+  a single call site; `nbody`'s `advance` (one call site) still inlines and
+  keeps its 15,980,181 -> 14,065,357 (-12.0%) at 20,000 steps. **Measured** on
+  beasted (clang 23.1.7, both sides `-O2`, three interleaved reps) against
+  `025476d`, the last main before #626: `levenshtein-rows 2048` 67.35M (1.00x
+  C's 67.53M). The TBAA half of #624 is neutral on this row at 67,414,354.
 
 - **A counted loop that fills two arrays reserves both before it starts** —
   after 4.13.0. `for (let j = 0; j <= n; j++) { prev.push(j); cur.push(0); }`

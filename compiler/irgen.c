@@ -9369,8 +9369,14 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         // A leaf user function is the one case where the inliner's size
         // heuristic costs a call boundary, which is also a shadow frame on
         // every call. Nothing in it can recurse (it names no @t_fn_), so
-        // forcing the inline is safe; a body past the cap is left alone so
-        // code size stays bounded.
+        // forcing the inline is safe, with two limits:
+        //
+        //  - a body past 800 lines is left alone so code size stays bounded;
+        //  - only a single call site is forced. Duplicating a loop-heavy body
+        //    at several sites puts every copy beside the caller's live values,
+        //    and clang then spills the loop's invariants: the Levenshtein DP
+        //    function raised rows 2048 from 67.4M to 80.4M instructions that
+        //    way. A function with several call sites keeps its own body.
         bool ai = f->fn->info && f->fn->info->alwaysInline;
         if (!ai && strcmp(f->name, "tandem_entry") != 0 &&
             strncmp(f->name, "tdm_export_", 11) != 0 && f->lines.data &&
@@ -9378,7 +9384,18 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
             int nl = 0;
             for (const char *q = f->lines.data; *q; q++)
                 if (*q == '\n') nl++;
-            if (nl <= 800) ai = true;
+            char call[80];
+            snprintf(call, sizeof call, "@%s(", f->name);
+            int sites = 0;
+            for (int j = 0; j < g->nfns; j++) {
+                if (j == i || !g->fns[j]->lines.data) continue;
+                const char *q = g->fns[j]->lines.data;
+                while ((q = strstr(q, call)) != NULL) {
+                    sites++;
+                    q += strlen(call);
+                }
+            }
+            if (nl <= 800 && sites == 1) ai = true;
         }
         if (ai) any_alwaysinline = true;
         buf_printf(out, "define %si64 @%s(%s)%s {\n", vis, f->name,
