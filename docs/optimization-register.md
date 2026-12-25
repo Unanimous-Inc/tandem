@@ -405,6 +405,39 @@ Work that was built, measured, and left out because the number did not earn its
 place. Each entry keeps the numbers so the next attempt does not have to
 rediscover them.
 
+- **Contiguous numeric array storage with a run-time kind, and why it did not
+  ship** (25 December 2026). The arrays were given a kind in the header
+  (`boxed`, `i32`, `i64`, `f64`), numeric payloads became contiguous slots of 4
+  or 8 bytes, an empty boxed array adopted a numeric kind on its first numeric
+  store, i32 widened to i64 on an out-of-i32 integral, every integral kind
+  widened on a fractional, `-0`, NaN or Inf store, and anything non-numeric fell
+  back to boxed. Every access dispatched on the kind at run time. Cases 2319-2322
+  prove the behaviour and **the memory win is real**: an integral array of
+  10000 elements holds **17272 bytes against 33528 for a fractional one**, and
+  33520 on clean main (case 2321).
+
+  It is not shippable, because the boxed baseline already reads an element as one
+  8-byte Value word and a run-time kind test costs more than the slot saves.
+  Measured on beasted, full twenty-two-row pass at `--reps 3`,
+  `TANDEM_CC=/usr/bin/clang-23`, branch `79418be` against clean main `36e78c25`:
+  **11 array-heavy rows regressed** -- `levenshtein-matrix 2048x1` 15.1 -> 54.4
+  ms (**+259%**), `levenshtein-rows 2048x1` 16.3 -> 46.5 ms (**+186%**),
+  `levenshtein-batch` +302%, the small levenshtein rows +45% to +386%, the
+  `collection` rows +9% to +16% -- while the two passing rows were untouched
+  (bintree 14x2 -0.5%, 16x4 +0.8%) and `nbody`, `map-set`, `string-parts` stayed
+  in their bands (+1.7%, +0.7%, -6.8%). Retired instructions
+  (`perf stat -e instructions:u`): `levenshtein-matrix 2048x1` 68.6M -> 251.9M
+  (**3.7x**), `levenshtein-rows 2048x1` 67.4M -> 250.8M (**3.7x**), `collection
+  1M` 244.0M -> 351.5M (1.4x).
+
+  Per access the emitter paid a kind load, two comparisons, a pointer reload and
+  the conversion -- 9 instructions against the baseline's 1 -- taking the
+  Levenshtein DP loop from **16 to about 60 instructions a cell**. A branchless
+  select form of the accessor was worse still (309.5M against 250.8M on
+  `levenshtein-rows 2048`) and was dropped as well. Hoisting the test out of the
+  loop leaves about 2x, so narrowing an element cannot pay for a run-time kind;
+  it needs the kind known statically before the access.
+
 - **Three ways to stop allocating a key string, and why none of them shipped**
   (December 2026). After #360 the key build was 426 instructions, of which 6 was
   the copies, and the remaining allocation was measured by swapping the allocator
