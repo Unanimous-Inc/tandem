@@ -1,11 +1,11 @@
 # Benchmark results: Tandem against C and Python
 
-## The verdict: wall-clock time, the twenty-two rows at `b214e85` (25 December 2026)
+## The verdict: wall-clock time, the twenty-two rows at `9a51f9a` (25 December 2026)
 
-**2 of 22 rows are at or under 1.00x on this pass: `bintree` 14 x2 (0.74x), `bintree` 16 x4 (0.70x). The other 20
+**2 of 22 rows are at or under 1.00x on this pass: `bintree` 14 x2 (0.79x), `bintree` 16 x4 (0.71x). The other 20
 are above 1.00x** and named with their reasons under "The 20 rows over 1.00x
 (the exception list)" below. Geomean tandem/C over the twenty-two rows is
-2.075x.
+2.079x.
 
 **The timed table is the verdict; the retired-instruction table underneath is
 the diagnostic that explains a row.** A row passes when Tandem's median wall
@@ -20,51 +20,50 @@ total (`tandem ms x repeat`) is printed beside it; every row clears 50 ms on
 the Tandem side. Rows already at or over the floor run once with their sizes
 and numbers unchanged.
 
-One fresh pass at **`b214e85806fda0a97fe9bd265fa158b14d6dab84d2752ff0ac7823107063ad70`**
-(25 December 2026, 06:26-06:41Z), measured with `benchmarks/bench-suite.sh --reps 5`
-under `flock /tmp/capy-heavy.lock`: Tandem built from this tree by its own
-compiler (`TANDEM_CC=/usr/bin/clang-23`, emitted program at the default `-O3`,
-runtime at `-O2`), each C twin from `benchmarks/<row>.c` by `clang-23 -O2 -lm`,
-Python CPython 3.14.10. Every row is the **median** of 5 measured interleaved
-rounds, one process at a time, timings in milliseconds from each program's own
-monotonic clock. All twenty-two result lines matched across the three languages.
-Machine: `beasted`, x86-64, Intel Core i7-7600U (2 cores / 4 threads), 15 GiB,
-Linux 7.3.9, powersave, no_turbo=0, package 73.0 °C at start; 1-minute load
-1.37-2.28 through the pass, recorded beside each arm below. Source CSV:
-`benchmarks/results/20261225T062642Z.csv`.
+One fresh pass at **`9a51f9a9be2c12af06c644aaea1ea8c326942b471cd82fcd0c94b78bac3f8153`**
+(the harness commit rebased onto main `f4f08773`, 25 December 2026),
+measured with `benchmarks/bench-suite.sh --reps 5` under `flock /tmp/capy-heavy.lock`:
+Tandem built from this tree by its own compiler (`TANDEM_CC=/usr/bin/clang-23`,
+emitted program at the default `-O3`, runtime at `-O2`), each C twin from
+`benchmarks/<row>.c` by `clang-23 -O2 -lm`, Python CPython 3.14.10. Every row
+is the **median** of 5 measured interleaved rounds, one process at a time,
+timings in milliseconds from each program's own monotonic clock. All twenty-two
+result lines matched across the three languages. Machine: `beasted`, x86-64,
+Intel Core i7-7600U (2 cores / 4 threads), 15 GiB, Linux 7.3.9, powersave,
+no_turbo=0, package 59.0 °C at start; 1-minute load 1.24-2.74
+through the pass, recorded beside each arm below. Source CSV:
+`benchmarks/results/20261225T071719Z.csv`.
 
 | workload | size | tandem ms | C ms | tandem/C | at 1.00x | reps | repeat | Tandem timed total ms | load t / c / py | CPU share t / c / py |
 |---|---|---:|---:|---:|:--:|---:|---:|---:|---|:--|
-| levenshtein-matrix | 8 x4000 | 2.941 | 0.403 | 7.30x | fail | 5 | 20 | 58.8 | 1.91-1.91 / 1.91-1.91 / 1.91-1.84 | 0.97 / 1.00 / 1.00 |
-| levenshtein-matrix | 32 x300 | 3.074 | 0.405 | 7.59x | fail | 5 | 42 | 129.1 | 1.85-2.02 / 1.85-2.02 / 1.85-2.02 | 0.98 / 1.00 / 0.99 |
-| levenshtein-matrix | 128 x20 | 1.518 | 0.443 | 3.43x | fail | 5 | 47 | 71.3 | 1.94-1.80 / 1.94-1.80 / 1.94-1.73 | 0.99 / 0.95 / 0.99 |
-| levenshtein-matrix | 512 | 1.161 | 0.346 | 3.36x | fail | 5 | 45 | 52.2 | 1.67-2.28 / 1.67-2.28 / 1.67-2.28 | 0.98 / 0.94 / 0.99 |
-| levenshtein-matrix | 2048 | 20.528 | 6.252 | 3.28x | fail | 5 | 3 | 61.6 | 2.24-2.13 / 2.24-2.13 / 2.24-2.04 | 0.98 / 0.95 / 0.99 |
-| levenshtein-rows | 8 x4000 | 1.173 | 0.556 | 2.11x | fail | 5 | 69 | 80.9 | 1.95-2.03 / 1.95-2.03 / 1.95-2.03 | 0.98 / 0.97 / 0.99 |
-| levenshtein-rows | 32 x300 | 0.692 | 0.401 | 1.73x | fail | 5 | 74 | 51.2 | 1.90-1.70 / 1.90-1.70 / 1.90-1.81 | 0.98 / 1.00 / 0.99 |
-| levenshtein-rows | 128 x20 | 0.833 | 0.465 | 1.79x | fail | 5 | 64 | 53.3 | 1.74-1.72 / 1.74-1.72 / 1.74-1.66 | 1.00 / 1.00 / 0.99 |
-| levenshtein-rows | 512 | 0.610 | 0.330 | 1.85x | fail | 5 | 87 | 53.1 | 1.61-1.51 / 1.56-1.51 / 1.56-1.47 | 0.98 / 1.00 / 0.99 |
-| levenshtein-rows | 2048 | 11.463 | 5.475 | 2.09x | fail | 5 | 5 | 57.3 | 1.39-1.51 / 1.39-1.51 / 1.39-1.55 | 1.00 / 0.96 / 0.99 |
-| levenshtein-batch | one run | 1.580 | 0.693 | 2.28x | fail | 5 | 38 | 60.0 | 1.51-1.54 / 1.51-1.54 / 1.51-1.54 | 1.00 / 1.00 / 0.99 |
-| nbody | 200000 | 19.246 | 15.111 | 1.27x | fail | 5 | 3 | 57.7 | 1.46-1.56 / 1.46-1.56 / 1.46-1.52 | 1.00 / 0.95 / 0.99 |
-| nbody | 1000000 | 90.761 | 72.398 | 1.25x | fail | 5 | 1 | 90.8 | 1.47-1.43 / 1.47-1.43 / 1.47-1.52 | 1.00 / 0.99 / 0.99 |
-| bintree | 14 x2 | 2.527 | 3.435 | 0.74x | pass | 5 | 25 | 63.2 | 1.52-1.48 / 1.52-1.48 / 1.52-1.48 | 0.98 / 0.95 / 0.99 |
-| bintree | 16 x4 | 21.499 | 30.584 | 0.70x | pass | 5 | 3 | 64.5 | 1.48-1.44 / 1.48-1.44 / 1.48-1.44 | 0.97 / 0.99 / 0.99 |
-| collection | 20000 | 0.315 | 0.219 | 1.44x | fail | 5 | 200 | 63.0 | 1.44-1.41 / 1.44-1.41 / 1.44-1.41 | 0.98 / 0.98 / 0.99 |
-| collection | 50000 | 0.850 | 0.596 | 1.43x | fail | 5 | 68 | 57.8 | 1.41-1.37 / 1.41-1.37 / 1.41-1.37 | 0.98 / 1.00 / 0.99 |
-| collection | 100000 | 1.711 | 1.145 | 1.49x | fail | 5 | 36 | 61.6 | 1.37-1.42 / 1.37-1.42 / 1.37-1.42 | 0.98 / 0.95 / 0.99 |
-| collection | 200000 | 3.375 | 2.500 | 1.35x | fail | 5 | 17 | 57.4 | 1.42-1.47 / 1.42-1.47 / 1.42-1.47 | 0.98 / 1.00 / 0.99 |
-| collection | 1000000 | 19.614 | 11.694 | 1.68x | fail | 5 | 4 | 78.5 | 1.43-1.40 / 1.43-1.40 / 1.43-1.40 | 0.98 / 0.98 / 0.99 |
-| string-parts | one run | 0.240 | 0.026 | 9.23x | fail | 5 | 227 | 54.5 | 1.37-1.60 / 1.37-1.60 / 1.37-1.55 | 1.00 / 1.00 / 0.99 |
-| map-set | one run | 638.423 | 431.897 | 1.48x | fail | 5 | 1 | 638.4 | 1.61-1.62 / 1.61-1.62 / 1.61-1.73 | 0.99 / 1.00 / 0.99 |
+| levenshtein-matrix | 8 x4000 | 3.169 | 0.435 | 7.29x | fail | 5 | 22 | 69.7 | 1.24-1.43 / 1.24-1.43 / 1.24-1.43 | 0.97 / 1.00 / 0.99 |
+| levenshtein-matrix | 32 x300 | 3.057 | 0.406 | 7.53x | fail | 5 | 37 | 113.1 | 1.40-1.49 / 1.40-1.49 / 1.40-1.49 | 0.99 / 0.94 / 1.00 |
+| levenshtein-matrix | 128 x20 | 1.446 | 0.403 | 3.59x | fail | 5 | 48 | 69.4 | 1.45-1.45 / 1.45-1.45 / 1.45-1.42 | 0.99 / 1.00 / 0.99 |
+| levenshtein-matrix | 512 | 1.141 | 0.387 | 2.95x | fail | 5 | 46 | 52.5 | 1.62-1.61 / 1.62-1.61 / 1.62-2.28 | 0.98 / 1.00 / 0.99 |
+| levenshtein-matrix | 2048 | 21.221 | 6.393 | 3.32x | fail | 5 | 3 | 63.7 | 2.74-2.51 / 2.74-2.51 / 2.74-2.47 | 0.98 / 0.95 / 0.99 |
+| levenshtein-rows | 8 x4000 | 1.236 | 0.763 | 1.62x | fail | 5 | 67 | 82.8 | 2.35-2.27 / 2.35-2.27 / 2.35-2.33 | 0.99 / 0.97 / 0.99 |
+| levenshtein-rows | 32 x300 | 0.751 | 0.429 | 1.75x | fail | 5 | 76 | 57.1 | 2.13-2.17 / 2.13-2.17 / 2.13-2.16 | 0.98 / 0.97 / 0.99 |
+| levenshtein-rows | 128 x20 | 0.766 | 0.418 | 1.83x | fail | 5 | 73 | 55.9 | 1.93-2.27 / 1.93-2.27 / 1.93-2.24 | 1.00 / 0.97 / 0.99 |
+| levenshtein-rows | 512 | 0.871 | 0.338 | 2.58x | fail | 5 | 59 | 51.4 | 1.94-1.87 / 1.94-1.87 / 1.94-1.80 | 1.00 / 0.95 / 0.99 |
+| levenshtein-rows | 2048 | 16.449 | 5.652 | 2.91x | fail | 5 | 4 | 65.8 | 1.90-1.84 / 1.90-1.84 / 1.90-1.77 | 0.98 / 1.00 / 0.99 |
+| levenshtein-batch | one run | 1.561 | 0.702 | 2.22x | fail | 5 | 33 | 51.5 | 1.71-1.60 / 1.71-1.60 / 1.71-1.55 | 1.00 / 1.00 / 0.99 |
+| nbody | 200000 | 19.316 | 15.790 | 1.22x | fail | 5 | 3 | 57.9 | 1.70-1.74 / 1.70-1.74 / 1.70-1.74 | 0.98 / 1.00 / 0.99 |
+| nbody | 1000000 | 95.888 | 79.866 | 1.20x | fail | 5 | 1 | 95.9 | 1.93-1.71 / 1.93-1.65 / 1.93-1.68 | 1.00 / 0.99 / 0.99 |
+| bintree | 14 x2 | 2.762 | 3.493 | 0.79x | pass | 5 | 26 | 71.8 | 1.68-1.63 / 1.68-1.63 / 1.68-1.63 | 0.97 / 0.99 / 0.99 |
+| bintree | 16 x4 | 22.053 | 30.874 | 0.71x | pass | 5 | 3 | 66.2 | 1.66-1.61 / 1.66-1.61 / 1.66-1.61 | 0.98 / 0.98 / 1.00 |
+| collection | 20000 | 0.307 | 0.210 | 1.46x | fail | 5 | 215 | 66.0 | 1.61-1.61 / 1.61-1.61 / 1.61-1.56 | 0.98 / 0.98 / 0.98 |
+| collection | 50000 | 0.767 | 0.568 | 1.35x | fail | 5 | 79 | 60.6 | 1.56-1.59 / 1.56-1.59 / 1.56-1.59 | 1.00 / 0.98 / 0.99 |
+| collection | 100000 | 1.557 | 1.112 | 1.40x | fail | 5 | 34 | 52.9 | 1.59-1.59 / 1.59-1.54 / 1.59-1.54 | 0.98 / 0.97 / 1.00 |
+| collection | 200000 | 3.171 | 2.430 | 1.30x | fail | 5 | 20 | 63.4 | 1.54-1.82 / 1.54-1.82 / 1.54-1.82 | 0.97 / 0.98 / 0.99 |
+| collection | 1000000 | 17.959 | 13.338 | 1.35x | fail | 5 | 3 | 53.9 | 1.82-2.00 / 1.82-2.00 / 1.82-2.00 | 0.97 / 0.98 / 0.99 |
+| string-parts | one run | 0.258 | 0.027 | 9.56x | fail | 5 | 212 | 54.7 | 1.77-2.06 / 1.77-2.06 / 1.77-2.13 | 1.00 / 1.00 / 0.99 |
+| map-set | one run | 639.002 | 417.607 | 1.53x | fail | 5 | 1 | 639.0 | 2.11-1.87 / 2.11-1.87 / 2.11-1.87 | 0.99 / 0.99 / 0.99 |
 
 The C column is each row's C baseline built in this pass: `clang-23 -O2 -lm` on
-`benchmarks/<row>.c`. Every measured arm held at least 0.89 of a CPU (the C
-side of `string-parts` at 0.89; every other arm 0.94-1.00), and every load in
-the table was below 2.3. `collection` and `string-parts` repeated their
-workload inside the timer; their per-rep figures include the cost of the
-heap garbage that accumulates across the repetitions, which is why the 1M
-`collection` row reads 1.68x under 4 repetitions.
+`benchmarks/<row>.c`. Every measured arm held at least 0.93 of a CPU,
+and no load in the table exceeded 2.74. `collection` and `string-parts`
+repeated their workload inside the timer; their per-rep figures include the cost
+of the heap garbage that accumulates across the repetitions.
 
 ### The 20 rows over 1.00x (the exception list)
 
@@ -72,31 +71,31 @@ Every row over 1.00x is named here with the reason it is still over the line.
 The instruction table below is the diagnostic that explains the emitter-side
 gap; it is not the pass mark.
 
-- **`levenshtein-matrix` 8 x4000 (7.30x), 32 x300 (7.59x), 128 x20 (3.43x),
-  512 (3.36x), 2048 (3.28x); `levenshtein-rows` 8 x4000 (2.11x), 32 x300
-  (1.73x), 128 x20 (1.79x), 512 (1.85x), 2048 (2.09x); `levenshtein-batch`
-  (2.28x).** The per-cell loop still pays the checked character read (two
+- **`levenshtein-matrix` 8 x4000 (7.29x), 32 x300 (7.53x), 128 x20 (3.59x),
+  512 (2.95x), 2048 (3.32x); `levenshtein-rows` 8 x4000 (1.62x), 32 x300
+  (1.75x), 128 x20 (1.83x), 512 (2.58x), 2048 (2.91x); `levenshtein-batch`
+  (2.22x).** The per-cell loop still pays the checked character read (two
   range tests plus the ASCII flag), the double induction counter conversions
   and a boxed call boundary; the diagnostic instruction table shows the same
   gap on every row (0.997x to 3.87x). `levenshtein-rows` 2048 is the outlier on
   the wall clock: its retired-instruction ratio is 0.997x (parity) yet it takes
-  2.09x the C wall time, so its remaining gap is time per instruction (cache /
+  2.91x the C wall time, so its remaining gap is time per instruction (cache /
   code layout), not an instruction-count gap; it stays excepted until that is
   explained.
-- **`nbody` 200000 (1.27x), 1000000 (1.25x).** The five-body kernel is still
-  ~1.25x slower on wall time (1.10x on retired instructions): the boxed numeric
-  ABI keeps the inner body from inlining the way clang inlines the C twin.
-- **`collection` 20000 (1.44x), 50000 (1.43x), 100000 (1.49x), 200000 (1.35x),
-  1000000 (1.68x).** Three closure callbacks per element through
+- **`nbody` 200000 (1.22x), 1000000 (1.20x).** The five-body kernel is ~1.2x
+  slower on wall time (1.10x on retired instructions): the boxed numeric ABI
+  keeps the inner body from inlining the way clang inlines the C twin.
+- **`collection` 20000 (1.46x), 50000 (1.35x), 100000 (1.40x), 200000 (1.30x),
+  1000000 (1.35x).** Three closure callbacks per element through
   `tandem_arr_method` plus one heap `Str` per element make the pipeline a flat
-  ~1.4-1.5x; the 1M row is 1.68x under four repetitions because the repeated
-  run carries the GC of its own garbage.
-- **`string-parts` (9.23x).** Under the 50 ms floor this row no longer passes:
-  the C twin writes its 800 KB buffer cache-hot in 0.026 ms a repetition,
-  against Tandem's `Builder` at 0.240 ms a repetition. The earlier 0.86x
+  ~1.3-1.5x at every size; the repeated timed region also carries the GC of its
+  own garbage.
+- **`string-parts` (9.56x).** Under the 50 ms floor this row no longer passes:
+  the C twin writes its 800 KB buffer cache-hot in 0.027 ms a repetition,
+  against Tandem's `Builder` at 0.258 ms a repetition. The earlier 0.86x
   reading came from a single sub-millisecond timed region dominated by cold
   allocation and page faults; the floor removed it.
-- **`map-set` (1.48x).** The row builds a million map keys as `"k" + n` and
+- **`map-set` (1.53x).** The row builds a million map keys as `"k" + n` and
   looks each one up. To reach 1.00x the language would have to stop
   materializing a fresh string per key: a map keyed by a composite (text,
   number) value, or a string type whose short values live inside the value
