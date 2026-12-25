@@ -1,0 +1,202 @@
+---
+title: "SQL and databases: sql, sqlite, pg, mongo, kv and the kv file"
+description: "The shared sql Connection interface, its SQLite and PostgreSQL drivers, the MongoDB wire client, and the key-value interface with its log-backed file store."
+section: "Library guides"
+order: 3
+---
+
+## `sql` — one interface, several drivers
+
+`lib/sql/sql.tdm` is the shape a program talks to a database through. `bsqlite`
+(system SQLite), `pg` (PostgreSQL), `redis` and whatever is written next
+implement it, and a function taking a `Connection` does not know which it holds.
+
+```tandem
+import * as sql from "../lib/sql/sql.tdm";
+import { open } from "../lib/sql/bsqlite.tdm";
+
+const db: sql.Connection = open("app.db");
+db.exec("create table if not exists users(id integer primary key, name text)", []);
+
+const insert = db.prepare("insert into users(name) values(?)");
+insert.bind(["Ada"]);
+insert.step();
+insert.finalize();
+
+db.transaction(() => {
+  const read = db.prepare("select id, name from users where id > ?");
+  read.bind([0]);
+  while (read.step()) println(read.int(0), read.text(1));
+  read.finalize();
+});
+db.close();
+```
+
+Three rules the interface keeps:
+
+- **A value is bound, never pasted.** Parameters are an array, one entry per
+  placeholder; `bindValue` is the only door a value goes through and refuses
+  anything that is not a scalar or an array of bytes.
+- **Rows stream.** `step` advances one row and every read describes the row it
+  last moved to; `all(maxRows)` and `each(body)` are built on `step`.
+- **A refusal carries its code.** `SqlError` holds the driver's code
+  (`SQLITE_CONSTRAINT_UNIQUE`, PostgreSQL's `23505`), the SQLSTATE when there is
+  one, the driver's name, the refused statement, and whether the connection is
+  still usable.
+
+| Door | Answers |
+| --- | --- |
+| `conn.driver()`, `prepare(sql)`, `exec(sql, params)`, `query(sql, params)` | driver name, statement, rows touched, every row |
+| `begin()`/`commit()`/`rollback()`, `transaction(body)`, `inTransaction()`, `close()`, `isClosed()` | transactions and the connection's life |
+| `stmt.columns()`, `bind(values)`, `step()`, `reset()`, `finalize()`, `int/float/text/blob/isNull/value(i)`, `row()`, `rowObject()`, `all(maxRows)`, `each(body)` | statement metadata and typed or untyped reads |
+
+A typed read refuses a value of the wrong kind rather than converting it;
+`value(i)` answers `number`, `string`, `boolean`, `null` or `number[]`.
+`params` is always an array. `sql.StatementCache` holds the most recently used
+`limit` statements and finalizes the least recently used. A driver exports
+`Connection` and `Statement` classes and `open(...)`/`connect(...)`; helpers are
+`bindValues`, `runTransaction`, `placeholders`, `numberedPlaceholders`.
+
+## SQLite
+
+`sqlite` exposes the system SQLite behind handle numbers. The build links
+`libsqlite3` when the machine has it; without it every call answers one Error.
+`sqlite.available()` and `sqlite.version()` report on the library.
+
+| Door | Answers |
+| --- | --- |
+| `sqlite.open(path)` / `openWith(path, options)` / `close(db)` | handle number (`":memory:"` is private) |
+| `sqlite.exec(db, sql)` / `changes(db)` / `lastInsertRowid(db)` / `errmsg(db)` | `exec` throws on refusal and answers nothing; the count is in `changes` |
+| `sqlite.prepare`, `bind(stmt, index, value)`, `step(stmt)`, `reset`, `finalize` | 1-based parameters; `step` is `true` while a row is available |
+| `sqlite.column`, `columnType`, `columnBlob`, `columnCount`, `columnName`, `columnDeclType`, `bindCount` | row and statement reads |
+| `sqlite.errorCode(db)` / `errorName(db)` | extended result code (2067 unique) and its symbol |
+
+Blob bytes are an array of 0..255 numbers. Refusals record the extended code on
+the database and a successful call does not clear it. `lib/sql/bsqlite.tdm` is
+the same engine behind the `sql` interface, which most programs should use.
+
+## PostgreSQL (`pg`)
+
+`lib/sql/pg.tdm` speaks protocol 3.0 directly on a TCP socket in tandem — no
+libpq, no C binding — and implements the same `Connection`/`Statement`
+interface as `bsqlite`.
+
+```tandem
+import * as pg from "../lib/sql/pg.tdm";
+
+const db = pg.connect({
+  host: "127.0.0.1", port: 5432, user: "app", password: "…", database: "app",
+});
+db.exec("create table if not exists users(id serial primary key, name text)", []);
+db.exec("insert into users(name) values($1)", ["Ada"]);
+
+const rows = db.query("select id, name from users where id > $1", [0]);
+for (let i = 0; i < rows.length; i++) println(rows[i][0], rows[i][1]);
+db.close();
+```
+
+| Part of the protocol | What the driver does |
+| --- | --- |
+| Startup, authentication | protocol 3.0; trust, cleartext, MD5 and SCRAM-SHA-256 with the server signature verified |
+| Queries | simple `Q` for parameterless statements, `LISTEN`/`NOTIFY`, `COPY`; extended `Parse`/`Describe`, `Bind`, `Execute`, `Sync`, `Close` |
+| Parameters, results | parameters bound in text format; results binary for every oid it can decode, text otherwise (`binary: false` forces text) |
+| Notices, errors | `db.notices()`, `db.parameter("server_version")`; `SqlError` carries the SQLSTATE in `code` and `sqlState`, the server's message, `query`, and `fatal` for `FATAL`/`PANIC` |
+
+Binary types: `bool`, `int2`, `int4`, `int8`, `oid`, `float4`, `float8`,
+`numeric`, `text`, `varchar`, `bpchar`, `name`, `char`, `bytea`, `date`, `time`,
+`timestamp`, `timestamptz`, `uuid`, `json`, `jsonb`. Timestamps are epoch
+milliseconds, dates midnight UTC, times milliseconds past midnight, bytea the
+0..255 array, uuid hyphenated hex. `Execute` asks for at most `chunk` rows per
+round trip (1000 by default), so `step` streams a table larger than memory.
+
+Transactions: `begin()`, `commit()`, `rollback()`, `inTransaction()`,
+`transaction(body)`, `beginWith({ isolation, readOnly, deferrable })`.
+`copyIn(sql)` gives `write`/`end`/`fail`, `copyOut(sql)` gives `read`/`rest`/
+`close`; `listen`/`unlisten`/`notify`/`notifications`/`awaitNotifications`
+cover LISTEN/NOTIFY. `PgPool(options, max)` checks each connection with
+`select 1`, rolls back a left-open transaction and borrows via
+`withConnection(body)`. Every read is bounded by `timeout` (30 s); an empty
+read is a fatal `SqlError` with SQLSTATE `08006`.
+
+## MongoDB (`mongo`)
+
+`lib/mongo/mongo.tdm` speaks the MongoDB wire protocol directly on a TCP socket
+with `bson` as the value layer, sending `OP_MSG` commands and reading `OP_MSG`
+replies: `mongo.connect({ host, port: 27017, database })` answers a client with
+`ping()`, `insertOne(collection, doc)`, `updateOne(collection, filter, update)`,
+`find(collection, filter, { sort, limit })` and `deleteOne`.
+
+`connect(options)` takes `host`, `port` (27017), `database` (`"test"`),
+`timeout` (30000 ms), `user`, `password` and `authSource` (`"admin"`); with a
+`user` it runs SCRAM-SHA-256 and verifies the server signature. The surface:
+`command(db, spec)`, `ping()`, `hello()`, `serverInfo()`, `databaseName()`,
+`find`, `findOne`, `aggregate`, `count`, `insertOne`, `insertMany`,
+`updateOne`, `updateMany`, `replaceOne`, `deleteOne`, `deleteMany`, `close()`
+and `isClosed()`. `find` options are `projection`, `sort`, `limit`, `skip` and
+`batchSize`; a `MongoCursor` has `next()`, `toArray(max?)`, `id()`, `exhausted()`
+and `close()`. A reply whose `ok` is not 1 raises `MongoError` with the server's
+`code` and `codeName`; other codes are `NETWORK`, `PROTOCOL`, `UNSUPPORTED`,
+`CLOSED`, `CLIENT_ERROR`. Not implemented: sessions/transactions, replica-set
+discovery, compression, kind-1 body sections and TLS.
+
+## `kv` — one interface, several stores
+
+`lib/kv/kv.tdm` is the shape a program talks to a key-value store through;
+`lib/kv/file.tdm` is its file driver.
+
+```tandem
+import * as kv from "../lib/kv/kv.tdm";
+import { open } from "../lib/kv/file.tdm";
+
+const store: kv.Store = open("app.kv");
+store.put("user:1", "Ada");
+store.put("blob", [0, 1, 254, 255]);
+
+println(store.get("user:1"));
+println(store.has("missing"));
+store.remove("user:1");
+store.close();
+```
+
+Three rules: **a value comes back as itself** (`put` and `get` copy across the
+boundary); **a missing key is not a stored null** (`get` answers null for both,
+`has` tells them apart); **a refusal carries its code** (`KvError` holds
+`INVALID_KEY`, `INVALID_VALUE`, `KV_CLOSED`, `KV_IO_ERROR` or `KV_CORRUPT`, the
+operation and the key).
+
+| Door | Answers |
+| --- | --- |
+| `store.driver()`, `store.get(key)`, `store.has(key)` | driver name, the value or null, whether an entry exists |
+| `store.put(key, value)`, `store.remove(key)` | store or remove a value |
+| `store.keys(prefix, limit)`, `store.entries(prefix, limit)`, `store.scan(prefix, body)`, `store.count(prefix)`, `store.clear()`, `store.sync()` | key and value reads, count, clear, flush |
+| `store.close()`, `isClosed()` | the store's life |
+
+`prefix` is a string prefix, not a glob; an empty prefix selects every key and a
+`limit` of 0 or less means no limit. `put` accepts finite numbers, strings,
+booleans, null and byte arrays; helpers are `checkKey`, `checkValue`,
+`copyValue`, `hasPrefix`.
+
+## `kv` file — a log-backed store
+
+`lib/kv/file.tdm` keeps entries in one append-only file, written with `fs` and
+no database library behind it.
+
+```tandem
+import * as kv from "../lib/kv/file.tdm";
+
+const store = kv.open("notes.kv", { durable: true });
+store.put("hello", "world");
+assert(store.get("hello") === "world");
+store.sync();
+store.close();
+```
+
+The file starts with `TDMKV1\n`. Every `put` and `remove` appends
+one frame: 4-byte payload length, 4-byte CRC-32, 1-byte operation, a 4-byte key
+length, the key, and the value as a one-byte tag plus payload (0 null, 1 false,
+2 true, 3 number, 4 string, 5 raw bytes). A torn tail is cut, not fatal: opening
+replays records until one fails and cuts the file back to the last whole record;
+a file without the header is `KV_CORRUPT`. `durable: true` calls `fsync` after
+every record. The log is rewritten past `compactEvery` (one mebibyte by default;
+0 turns it off) or on demand with `compact()`. `path()`, `recovered()` and
+`compactions()` report on the file.

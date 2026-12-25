@@ -1,0 +1,186 @@
+---
+title: "Images, BSON and data formats"
+description: "The image and canvas codecs, BSON for MongoDB, static web assets, and the built-in encoders and parsers."
+section: "Library guides"
+order: 5
+---
+
+## `image`, `canvas` and text
+
+The `image` and `canvas` namespaces are first-party code in the runtime
+(`runtime/png.c`, `jpeg.c`, `gif.c`, `resize.c`, `canvas.c`, `font.c`). Pixels
+are 8-bit RGBA with straight alpha. An image, a canvas and a loaded font are
+opaque positive-number handles.
+
+### `image` — codecs and resampling
+
+| Call | Does |
+| --- | --- |
+| `image.decode(bytes)` / `image.decodeFile(path)` | sniffs PNG, JPEG or GIF and decodes it; WebP and BMP are recognised and refused |
+| `image.format(bytes)` | `png`, `jpeg`, `gif`, `webp`, `bmp` or `unknown` from magic bytes |
+| `image.info(bytes)` | `{ format, width, height }` without decoding pixels |
+| `image.size(img)`, `image.width(img)`, `image.height(img)` | dimensions |
+| `image.create(width, height)` | a transparent image |
+| `image.fromRGBA(width, height, bytes)` / `image.toRGBA(img)` | wrap / read `width * height * 4` RGBA bytes |
+| `image.getPixel(img, x, y)` / `image.setPixel(img, x, y, [r, g, b, a])` | one pixel |
+| `image.fill(img, r, g, b, a)` | fills every pixel |
+| `image.resize(img, width, height, filter?)` | `box`, `bilinear` or `lanczos` (default); downscaling averages over source pixels on premultiplied colour |
+| `image.crop(img, x, y, width, height)` | a rectangle |
+| `image.encode(img, format, quality?, subsample?, orientation?)` | `png` (zlib level 0-9, default 6), `jpeg` (quality 1-100 default 85; subsample 1 = 4:4:4, 2 = 4:2:0; orientation 1-8 as EXIF) or `gif` (median-cut palette, at most 256 colours) |
+| `image.save(img, path, format?, quality?)` | encodes and writes the file; returns the byte count |
+
+Decoders: PNG colour types 0, 2, 3, 4 and 6, bit depths 1-16, `tRNS`, Adam7,
+all five scanline filters and every chunk CRC verified; JPEG baseline, extended
+sequential and progressive with restart intervals, grey/YCbCr/RGB/CMYK/YCCK,
+sampling 4:4:4 through 4:4:0, and EXIF orientation applied; GIF 89a with LZW,
+interlacing and transparency (first frame of a multi-frame file).
+
+### `canvas` — the 2D drawing layer
+
+A canvas is premultiplied RGBA while being drawn and converts to straight RGBA
+when it becomes an image. Paths are flattened into device space as they are
+built.
+
+| Area | Calls |
+| --- | --- |
+| Life and pixels | `canvas.new(width, height)`, `canvas.width`, `canvas.height`, `canvas.toImage`, `canvas.encode`, `canvas.getPixel`, `canvas.setPixel` |
+| State and transforms | `canvas.save`, `canvas.restore`, `canvas.translate`, `canvas.scale`, `canvas.rotate`, `canvas.transform`, `canvas.setTransform` |
+| Style | `canvas.setFill`, `canvas.setStroke`, `canvas.linearGradient`, `canvas.radialGradient`, `canvas.setLineWidth`, `canvas.setLineJoin`, `canvas.setLineCap`, `canvas.setMiterLimit`, `canvas.setGlobalAlpha` |
+| Paths and drawing | `canvas.beginPath`, `moveTo`, `lineTo`, `quadTo`, `cubicTo`, `arc`, `ellipse`, `closePath`, `rect`, `roundRect`, `fill`, `stroke`, `clip`, `fillRect`, `strokeRect`, `clearRect`, `drawImage` |
+| Text | `canvas.loadFont(name?)`, `canvas.fontInfo(font)`, `canvas.fonts()`, `canvas.setFont(c, font, size)`, `canvas.setTextAlign`, `canvas.setTextBaseline`, `canvas.measureText`, `canvas.fillText`, `canvas.strokeText` |
+
+Fonts are TrueType (`glyf` outlines) and OpenType CFF (Type 2 charstrings),
+unhinted, laid out left to right with `hmtx` advances and `kern` pairs. Complex
+shaping, ligatures and bidi are not implemented. Font discovery reads
+`/usr/share/fonts`, `/usr/local/share/fonts` and `~/.local/share/fonts` on
+Linux, and the system and library font folders on macOS.
+
+## `bson` — the binary document format MongoDB speaks
+
+`lib/mongo/bson.tdm` encodes a Tandem document into BSON bytes and decodes them
+back. It is the value layer under `mongo` and has no C dependency.
+
+```tandem
+import * as bson from "../lib/mongo/bson.tdm";
+
+const bytes = bson.encode({ hello: "world" });
+const doc = bson.decode(bytes);
+println(doc["hello"]);
+
+const id = new bson.ObjectId("507f1f77bcf86cd799439011");
+const born = new bson.DateTime(1577934245006);
+const back = bson.decode(bson.encode({ "_id": id, "born": born }));
+println(String(back["_id"]));
+```
+
+| Door | Answers |
+| --- | --- |
+| `encode(doc)` | the BSON bytes of a document |
+| `decode(bytes)` | the document, requiring exactly one document |
+| `decodeFrom(bytes, at)` | `{ doc, next }` for one document starting at `at` |
+| `tagOf(value)` | the BSON type tag a value is written as |
+
+| Tandem value | BSON type (tag) |
+| --- | --- |
+| double (`1.5`, `-0.0`, `NaN`, `Infinity`) | double (`0x01`) |
+| string | UTF-8 string (`0x02`) |
+| plain object / array | document (`0x03`) / array (`0x04`) |
+| `bson.Binary(bytes, subtype?)` | binary (`0x05`) |
+| `bson.Undefined()`, `null` | undefined (`0x06`), null (`0x0A`) |
+| `bson.ObjectId(hex?)` | 12-byte ObjectId (`0x07`) |
+| boolean | boolean (`0x08`) |
+| `bson.DateTime(millis)` | UTC datetime (`0x09`) |
+| `bson.Regex(pattern, options?)` | regular expression (`0x0B`) |
+| `bson.Code(text)` / `bson.Code(text, scope)` | code (`0x0D`) / code with scope (`0x0F`) |
+| whole number in int32 range | int32 (`0x10`) |
+| whole number outside int32 range, within 2^53 | int64 (`0x12`) |
+| `bson.Long(hi, lo)` | int64 (`0x12`) |
+| `bson.Timestamp(increment, time)` | timestamp (`0x11`) |
+| `bson.Decimal128(raw16)` | decimal128 (`0x13`) |
+| `bson.MinKey()` / `bson.MaxKey()` | min / max key (`0xFF` / `0x7F`) |
+
+A number chooses its BSON type by value. `-0` keeps its sign, and an int64 past
+2^53 decodes to a `bson.Long` carrying the signed high word and unsigned low
+word (`toNumber()` gives the nearest double) and re-encodes to the same eight
+bytes. `Decimal128` round-trips its sixteen raw bytes and does not render a
+decimal string. Every malformed shape raises `BsonError` with
+`code = "BSON_ERROR"`: a bad length, a missing terminator, an unknown tag, a
+truncated payload, trailing bytes, a non-hex ObjectId.
+
+## Static files and uploads (`std/web/assets`)
+
+`std/web/assets.tdm` serves files with the right type, a cache policy that
+follows the name, ranges and compression, and an upload path that does not trust
+what the client says its file is.
+
+```text
+import * as assets from "../../std/web/assets.tdm";
+
+const statics = new assets.Assets({ root: "public" });
+const server = web.create((req) => statics.handle(req), { port: 8080 });
+server.start();
+```
+
+`Assets.handle(req)` answers `GET` or `HEAD`, and a 405 with `Allow` for
+anything else. The path is percent-decoded once, refused on `..` or a backslash
+(403) or a NUL (400), and the file's canonical path is checked against the root
+again. A directory without its trailing slash is a 301; with it, `index.html`
+or the named index. Types come from the extension; an `ETag` of size and mtime
+answers `If-None-Match` with 304; a single `Range` is a 206; `gzip` is applied
+when accepted and a `.gz` file is preferred; a content-hashed name is
+`public, max-age=31536000, immutable`, anything else `public, max-age=3600`.
+The body streams in 64 KiB windows.
+
+`assets.Uploads` generates the name (16 random bytes, base64url, plus the
+extension of the sniffed type), recognises PNG, JPEG, GIF, WebP, WAV, PDF, OGG,
+ZIP, gzip, MP4 and FLAC by magic bytes and refuses anything else with a 415,
+writes temp-then-rename, and serves the file back as an attachment with
+`X-Content-Type-Options: nosniff`. Multipart is not accepted; the handler wants
+the raw file.
+
+## Built-in encoders and formats
+
+These host objects live in the runtime; each keeps the vocabulary of the README
+section that documents it.
+
+| Host object | What it does |
+| --- | --- |
+| `tar` | reads ustar, pax and GNU archives through a handle (`read`, `count`, `entry`, `data`, `find`, `close`); writes with `tar.write(entries)`, pax when a name, link or timestamp overflows the header |
+| `zip` | reads stored and deflated members through the central directory, checking each CRC-32; writes with `zip.write(entries)` (`"deflate"` default, `"store"`), storing a member deflate cannot shrink |
+| `lz4` | LZ4 frame compression; verifies the header XXH32 and content checksums |
+| `snappy` | the raw snappy block format: uncompressed length, literals and copies; no framing or checksum |
+| `zstd` | the system libzstd frame format; level 3 by default (1 to 22; negatives down to -131072), linked when present |
+| `xz` | the system liblzma `.xz` stream; level 0 to 9, 6 by default, CRC64 check |
+| `csv` | RFC 4180 parse and stringify; header row as arrays or objects |
+| `toml` | TOML tables, arrays, dotted keys, inline tables, strings, numbers, booleans; dates as text |
+| `cbor` | one CBOR item (RFC 8949) encode/decode: numbers, strings, arrays, maps, simple values, half/single/double floats |
+| `msgpack` | MessagePack encode/decode: smallest integer form, float64, str, array, map |
+| `yaml` | the block subset: indented mappings, `- ` sequences, quoted and block scalars, one-line `[...]` and `{...}`; anchors and tabs refused |
+| `proto` | protocol buffers wire format with a schema object of field names in field order and scalar or nested types |
+| `md` | Markdown to HTML: ATX headings, fenced code blocks, bullet lists, block quotes, rules, paragraphs, and `**strong**`, `*em*`, code spans, links |
+| `stream` | chunked reads and buffered writes over a file descriptor (`reader`, `read`, `writer`, `write`, `flush`, `close`) |
+
+`gzip` and `zlib` sit beside these: `gzip.compress(text, 6)` and
+`gzip.decompress`, `zlib.deflate` (RFC 1950), `zlib.deflateRaw` (RFC 1951),
+`zlib.inflate`/`inflateRaw`, `zlib.deflateSync`/`inflateSync`,
+`zlib.gzipSync`/`gunzipSync`, and `zlib.crc32`/`crc32c`.
+
+```text
+const fd = fs.open("large.bin", fs.O_RDONLY);
+const reader = stream.reader(fd, 65536);   // chunk size; 64 KiB by default
+let chunk = stream.read(reader);           // one chunk per read(2), null at EOF
+while (chunk !== null) {
+  consume(chunk);
+  chunk = stream.read(reader);
+}
+stream.close(reader);
+fs.close(fd);
+
+const out = fs.open("copy.bin", fs.O_WRONLY + fs.O_CREAT + fs.O_TRUNC, 0o644);
+const writer = stream.writer(out, 8192);   // bytes held before a flush
+stream.write(writer, "hello ");
+stream.write(writer, "world");             // still buffered
+assert(stream.flush(writer) === 11);       // written out; returns the count
+stream.close(writer);                      // flushes whatever is left
+fs.close(out);
+```

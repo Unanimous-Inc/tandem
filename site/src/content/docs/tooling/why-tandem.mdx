@@ -1,0 +1,99 @@
+---
+title: "Why Tandem: the ten convictions"
+description: "The ten positions behind Tandem, condensed from the project's manifesto."
+section: "Tooling and internals"
+order: 7
+---
+
+The manifesto is the position behind the manual, written for whoever comes
+next — contributor, user, skeptic, or agent. Its own rule: if a claim in it
+cannot be traced to code, a test, or a benchmark in the repository, treat it as
+a bug in the document. What follows is that document's ten convictions,
+condensed.
+
+## 1. Read like TypeScript; run like C.
+
+Familiarity is a feature: `let` and `const`, `fn` and arrows, classes,
+interfaces, generics, `async`/`await`, template literals, exceptions. But
+familiarity is only the entrance; the exit is a real executable. The compiler
+emits LLVM IR, `clang` optimises it, and the runtime is ordinary C linked into
+the result. The language's comfort is a property of the front end, not a tax on
+the back end.
+
+## 2. Annotations are a contract, and contracts are enforced at the earliest point that can.
+
+Types are optional to write and impossible to ignore when written. The compiler
+proves what it can and reports those errors at compile time; whatever it cannot
+prove is checked at run time, at the boundary where a value is bound. `any` is
+an explicit opt-out, never the default, and `unknown` is the honest "we don't
+know yet". The checker's word and the runtime's check must never disagree about
+what a program means.
+
+## 3. Compile the whole program, so the optimiser can know.
+
+The analyser sees every module, class, override and call site. Direct calls,
+devirtualised methods, inline caches where an override prevents it, unboxed
+numbers, eliminated checks, closures that capture only what they use, in-place
+string append, inline array push, direct generator resumes, and a parallel
+backend are all consequences of compiling the whole program at once.
+
+## 4. The runtime is part of the language.
+
+Coroutines, promises, the event loop, the garbage collector, strings, arrays,
+classes, crypto, gzip, sockets, HTTP, WebSockets, HTTP/2 and Unicode are what
+the language is, not an implementation detail. The runtime is written in C next
+to the compiler, compiled once and cached by a hash of its sources, and its ABI
+is documented in `runtime/tandem.h` as a contract. SHA-256, SHA-1, SHA-512,
+MD5, HMAC, PBKDF2 and AES-256-GCM have no external library; TLS is the one
+place the machine's OpenSSL is loaded, at runtime.
+
+## 5. Concurrency is the default; threads are a quarantine.
+
+Programs run on stackful coroutines: generators, async functions and the main
+program all run on coroutine stacks, which is why `yield` and `await` are
+single calls into the runtime. Sockets are non-blocking and integrated with the
+same scheduler, so a server and a client can run in one program while timers
+fire. Threads exist only in the native worker pool, where a pool thread never
+runs Tandem code and never touches the heap, `Value`s or coroutines.
+
+## 6. Memory is automatic; control is explicit when you ask for it.
+
+By default memory is managed by a conservative mark-and-sweep collector over an
+arena; it never frees a live object and may retain a dead one a stale word still
+points to. For cases where the program knows better there is a manual API with
+checked reads and writes: use after free, double free and out-of-bounds are
+errors, and affine ownership plus `&expr`/`&mut expr` borrows are checked at
+compile time where provable. Memory safety and manual control are a dial, not a
+fork.
+
+## 7. Depend on the machine, not on a movement.
+
+A C compiler and `make` build the compiler; `clang` turns IR into a binary.
+No Bun, no Node, no package manager, no lockfile. The runtime caches itself
+under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`). HTTPS uses the system
+OpenSSL when installed; plain HTTP and TCP sockets need nothing. The Unicode
+and HPACK tables are checked in, so a build does not need Python either.
+
+## 8. The toolchain must fit in one hand.
+
+One binary with `run`, `build`, `ir` and `asm`; `-O0` through `-O3` with `-O3`
+the default, `--keep` to leave the generated `.ll`, and `TANDEM_CC`,
+`TANDEM_RUNTIME`, `TANDEM_JOBS` for the build. The `ir` and `asm` commands are
+part of the contract: a language that optimises aggressively owes its users a
+way to see what it did.
+
+## 9. A language should be fun enough to draw with.
+
+`demos/spinning-car.tdm` renders a spinning 2026 F1 car in colour in the
+terminal, and `examples/11-web.tdm` runs an HTTP server and client in one
+program on one thread. The demo is a test: the language must be expressive
+enough to write a small renderer, a web server, a coroutine pipeline and a text
+adventure without dropping into C.
+
+## 10. No claim without evidence.
+
+Every feature is expected to arrive with a test that proves it works and, where
+it can fail, a test that proves it fails for the right reason. The suite is
+several hundred cases, each judged by directives at the top of the file.
+Benchmarks are paired: the same program in Tandem and hand-written C, each
+printing its own elapsed time. A claim that is not tested is a wish.

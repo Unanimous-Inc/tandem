@@ -1,0 +1,68 @@
+---
+title: "Debugging a Tandem program"
+description: "What tandem build -g puts in a binary, a gdb walkthrough, the limits of the debug information and how stack overflows are reported."
+section: "Tooling and internals"
+order: 3
+---
+
+`tandem build -g` puts the runtime's debug information in the binary, so gdb
+can name and show the runtime code around your program:
+
+```sh
+bin/tandem build -g examples/01-hello.tdm -o hello
+gdb ./hello
+(gdb) break main
+(gdb) run
+(gdb) next        # steps through the runtime's own lines
+(gdb) list
+(gdb) backtrace   # runtime frames carry file:line
+```
+
+## What `-g` does and does not cover
+
+`-g` covers the **runtime**. The limit is your own source: the whole program is
+one `tandem_entry` function with no debug metadata, so a backtrace shows it as
+`tandem_entry ()` with no line. A plain build carries no debug sections at all.
+
+The tandem file and line come from the runtime's error messages —
+`prog.tdm:12:5: Type error: …` — not from gdb.
+
+On macOS the system linker keeps the DWARF in the object files and leaves a
+debug map in the executable, so `-g` also runs `dsymutil` and the debugging
+information lives in `hello.dSYM` next to the binary, where lldb reads it.
+
+## When a program recurses without bound
+
+A run that recurses without bound is reported as
+`prog.tdm:12:5: Stack overflow`, and exits with status 1. The report is the end
+of the run rather than a recovery — the stack it overflowed is not rewound — so
+a program that must survive one has to bound the recursion itself.
+
+The runtime handles `SIGSEGV` and `SIGBUS` itself to report a stack overflow,
+and that action stays installed for the whole life of the program. `os.onSignal`
+on either one chains your handler behind the guard rather than replacing it:
+
+- a recursion that runs off the stack still reports
+  `Stack overflow: file:line:col` and exits 1, whether or not you installed a
+  handler;
+- a signal a process sends (`os.raise(SIGSEGV)`, `os.kill(os.pid, SIGSEGV)`) is
+  not a fault, so it reaches your handler and the program carries on;
+- a genuine fault the runtime cannot explain still ends the process.
+
+`os.offSignal(SIGSEGV)` (or `os.signal(SIGSEGV, "default")`, same for `SIGBUS`)
+detaches your handler. `os.signal(SIGSEGV, "ignore")` is refused with an error,
+because ignoring the signal would silently retire the overflow report.
+
+## Reading a crash without a debugger
+
+Three heuristics that follow from how the program is built:
+
+- A type or runtime error names `file:line:column` and the message a `check` or
+  `build` would print; the message comes from the same code.
+- `bin/tandem ir` prints the module's LLVM IR and `bin/tandem asm` the
+  assembly, which the manifest calls part of the contract: a language that
+  optimises aggressively owes its users a way to see what it did.
+- `--keep` leaves the generated `.ll` next to the binary, so the IR the crash
+  came from can be read beside the source.
+- `TANDEM_GC_OFF=1` disables collection and `TANDEM_GC_STRESS=1` collects on
+  every allocation to shake out root bugs.

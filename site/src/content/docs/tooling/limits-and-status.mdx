@@ -1,0 +1,86 @@
+---
+title: "Limits, status and roadmap"
+description: "What the compiler refuses, what it leaves to run-time checks, where Tandem came from and what the 2027 roadmap targets."
+section: "Tooling and internals"
+order: 6
+---
+
+## Type names on main
+
+The primitive type names on `main` — `i8`, `u8`, `i16`, `u16`, `i32`, `u32`,
+`i64`, `u64`, `f64`, `char`, `cstring`, `ptr` — are unreleased. The installed
+Tandem 4.13.0 release accepts only `number` for a numeric annotation; a program
+written against the names below needs a compiler built from this tree.
+
+## Limits
+
+- Undefined variables, redeclarations, use before declaration, assignment to
+  `const`, `yield`/`await`/`break`/`continue`/`return` out of context, wrong
+  argument counts and provably wrong types are **compile errors**.
+- Array element types are tracked: reads, iteration and the element-preserving
+  methods keep the element type, and `push`/`unshift`/`fill`/index assignment
+  are checked against it. A value that reaches an array as `any` can still
+  change what it holds, so annotated arrays keep their run-time checks.
+- Setting a property on a value that is not an instance or an object literal
+  (`obj.x = 1` on a number) is an error.
+- Memory: automatic values are reclaimed by the conservative garbage
+  collector; manual buffers (`memory.alloc` / `memory.free`) are released
+  explicitly, with run-time double-free and use-after-free detection and
+  compile-time ownership checks where provable. The collector may retain a
+  dead object that a stale word still points to; it never frees a live one.
+- Expressions and blocks may nest 32768 levels deep (`-DTANDEM_MAX_DEPTH` at
+  build time changes it); the front end is recursive, and the limit keeps a
+  pathological input from overflowing the C stack.
+
+Not included: nothing on the generics surface that is documented; the remaining
+limits are the ones listed in the Memory section. Parameter types are inferred
+from call sites when every call is direct, local types through their writes, and
+return types from the returned expressions; annotations remain the contract.
+
+## Project status
+
+Tandem is a personal project, published as it is. It comes with no warranty and
+no commitment to fix bugs, review pull requests or publish releases on any
+schedule. Forks are welcome and are expected to stand on their own. That
+paragraph is a statement of intent, not part of the licence terms.
+
+## Where it came from
+
+Tandem started as the λanguage from Mihai Bazon's tutorial
+[How to implement a programming language in JavaScript](http://lisperator.net/pltut/).
+The first Tandem implementation was a tree-walk interpreter in JavaScript; it
+was replaced by a compiler written in TypeScript that ran on Bun, and that in
+turn by the C compiler described here. The earlier implementations have been
+removed.
+
+## Roadmap
+
+The work planned for 2027 is below. Dates are targets, not commitments, and
+each milestone names the measure that says it landed. The performance measures
+are the 22 rows in `docs/benchmark-results.md`, compared with `clang -O2` C at
+1.00x.
+
+| Milestone | Target date | Work and measure |
+| --- | --- | --- |
+| M0 — Baseline and gates | 31 January 2027 | A fuzz corpus for the front end and binary readers, and a benchmark gate in CI that fails on a regression. Landed when CI fails on an injected regression. |
+| M1 — Numeric calling convention | 28 February 2027 | Specialised numeric entry points beside the boxed calling convention when every parameter and the return are statically `f64`. Measure: `nbody` (1.39x) and a call-heavy probe, no row regressing. |
+| M2 — Unboxed locals and elements | 31 March 2027 | An unboxed `f64[]` layout, unboxing for captured numeric locals and module-level numeric cells, and callback specialisation in the array builtins. Measure: `collection` (2.86x) to 1.50x or under. |
+| M3 — Strings | 31 May 2027 | A growable text buffer and a byte-index read path that does not pay the code-point guard. Measure: `string-parts` (12.94x) to 2.00x or under. |
+| M4 — Aggregate layout | 30 June 2027 | Escape analysis and unboxed layout for classes whose fields are all numbers. Measure: `nbody` (1.39x) to 1.10x or under; `map-set` re-priced. |
+| M5 — Collector stack maps | 31 August 2027 | Opt-in precise stack maps beside the conservative scan, stress-tested with `TANDEM_GC_STRESS=1`. Measure: live bytes and pause time; no row regressing. |
+| M6 — Release hardening | 30 September 2027 | Reproducible-release check, signed releases, and macOS release checks on a Mac the project can run. Landed when checksums verify on all three platforms. |
+| M7 — Specification | 30 November 2027 | A language specification, a grown conformance corpus, and a draft compatibility contract. Landed when the specification and the tree agree. |
+| M8 — Project shape | 31 December 2027 | Contributing guide, code of conduct, security policy, a package format with one worked external package, and two or more external contributors. |
+
+## Recorded divergences
+
+The reference divergences the tree records are stated where they are pinned.
+One example: there is no coercion, so `"AB".charCodeAt("1")` answers the
+**first** character here and the second in the reference, because the index is a
+number or it is not. `docs/reference-divergences.md` holds the register; its
+cases sit in `tests/cases/`.
+
+## Licence and support
+
+MIT. Supporters are listed in README.md. Install assets exist for Linux
+x86-64, macOS arm64 and macOS x86_64; Windows users are pointed to WSL.
