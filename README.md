@@ -14,10 +14,13 @@ IR, which `clang -O3` turns into an executable, and the runtime — values,
 strings, arrays, closures, classes, coroutines, promises and the event loop —
 is linked into every program.
 
-**Docs status:** documents Tandem 4.13.0, checked against the compiler built at
-`40ac774`. `make test-docs` settles the keyword list, the primitive type names,
-the flag table and every Tandem block in this file against the compiler in the
-tree, and fails naming the file, the line and what the compiler answers.
+**Docs status:** documents `main` — the tree after the Tandem 4.13.0 release,
+not the 4.13.0 tag — checked against the compiler built at `f0b211a`. The
+numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are
+unreleased: the 4.13.0 binary accepts only `number`. `make test-docs` settles
+the keyword list, the primitive type names, the flag table and every Tandem
+block in this file against the compiler in the tree, and fails naming the file,
+the line and what the compiler answers.
 
 ```tandem
 class Order {
@@ -84,7 +87,7 @@ that `https://` and `wss://` load.
 
 ```sh
 make            # builds bin/tandem
-make -j         # the same, with the eleven translation units built in parallel
+make -j         # the same, with the seventeen translation units built in parallel
 ```
 
 ## Use it
@@ -177,7 +180,7 @@ gdb ./hello
 
 The limit is your own source: the whole program is one `tandem_entry` function
 with no debug metadata, so a backtrace shows it as `tandem_entry ()` with no
-line, and stepping into it reports no line f64 information. The tandem file
+line, and stepping into it reports no line number information. The tandem file
 and line come from the runtime's error messages — `prog.tdm:12:5: Type error:
 …` — not from gdb. A plain build carries no debug sections at all.
 
@@ -259,6 +262,11 @@ conversions in [`docs/ffi.md`](docs/ffi.md). `null` and
 `undefined` are annotations as well as values: a variable annotated with either
 holds that one nullish value. `fn` is any function.
 
+The width names, `char`, `cstring` and `ptr` are unreleased: they are on `main`,
+and the Tandem 4.13.0 release predates them. The 4.13.0 binary accepts only
+`number` for a numeric annotation, so a program written against the types below
+needs a compiler built from this tree.
+
 An integer annotation is checked against the value that crosses it:
 
 ```tandem
@@ -319,8 +327,9 @@ const { x, y: renamed, missing = 0 } = { x: 1, y: 2 }; // object destructuring
 const [first, , third, ...rest] = xs;         // array destructuring
 ```
 
-Types: `f64`, `string`, `boolean` (or `bool`), `void`, `null`, `undefined`,
-`any`, `unknown`, `T[]`, tuples `[T, U]`, unions with `|`, function types
+Types: the primitive names above — the integer widths and `f64`, `char`,
+`string`, `boolean` (or `bool`), `void`, `null`, `undefined`, `any`, `unknown`,
+`cstring`, `ptr` — `T[]`, tuples `[T, U]`, unions with `|`, function types
 (`fn`, or `(a: f64) => string`), `Record<K, V>` (an index signature: any key
 reads and writes `V`, and a missing key is `undefined`), the name of a class,
 an interface or an enum, and `type` aliases of any of them:
@@ -333,11 +342,11 @@ const cfg = JSON.parse(text) as Config;  // an assertion the checker trusts
 const budget = 1_000_000;             // `_` between digits, never in the value
 ```
 
-`enum` members f64 from zero and an explicit value moves the counter; the
+`enum` members count from zero and an explicit value moves the counter; the
 declaration also builds the reverse table, so `Color[5]` is `"Green"`. `as`
 asserts a type the checker cannot prove: trusted for a class or interface (a
-wrong one fails at its first use) and enforced for `f64`, `string` and
-`boolean`, whose representation has to change.
+wrong one fails at its first use) and enforced for the numeric types, `string`
+and `boolean`, whose representation has to change.
 
 An array pattern reads any iterable, the way `for..of` does: an array, a string
 (by code point), a generator, a `Set` or `Map`, or a class that declares
@@ -349,7 +358,7 @@ with nothing behind it binds `undefined`: `const [a, b] = [1]` gives `1` and
 `undefined`, `const [a, b = 10] = [1]` gives `1` and `10`, `const [a, , c] =
 [1, 2]` gives `1` and `undefined`, and `const [h, ...t] = [1]` leaves `t` empty.
 The same holds in a parameter's pattern and over any of the sources above. A
-value with no way to walk it — a f64, an object with a `length` but no
+value with no way to walk it — a number, an object with a `length` but no
 iterator, `null` — stops with `is not iterable`. This is the destructuring read
 only: indexing a value is still bounds-checked, so `xs[5]` on a three-element
 array stops with a range error. A pattern's slot is typed by the element type,
@@ -586,7 +595,7 @@ than an append.
 
 #### `Error`
 
-`Error` is the one built-in class. `new Error(message)` is an ordinary value
+`Error` is a built-in class. `new Error(message)` is an ordinary value
 with three fields, and it can be subclassed like any other class:
 
 ```tandem
@@ -965,7 +974,7 @@ function signatures; the remaining work is sketched in
 
 ### Networking
 
-TCP sockets and HTTP are built in. A socket is an ordinary f64 (a file
+TCP sockets and HTTP are built in. A socket is an ordinary number (a file
 descriptor): `net.listen(port, host?)` binds and listens, `net.connect(host,
 port)` opens a connection, `net.accept(fd)` takes one, and `net.send(fd, data)`
 / `net.recv(fd, maxBytes?)` move bytes. `net.close(fd)` releases it,
@@ -1275,14 +1284,16 @@ talking the X11 wire protocol over the display socket.
 `clearTimeout`/`clearInterval`, `Number`, `String`, `Boolean`,
 `parseInt(text, radix?)`, `structuredClone`, `encodeURI`, `encodeURIComponent`, `decodeURI`
 and `decodeURIComponent` ([`docs/uri-encoding.md`](docs/uri-encoding.md)), and the host objects
-`Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`,
-`gzip`, `zlib`, `tar`, `stream`, `crypto`, `memory`, `tui`, `net`, `http`, `fs`, `os` and `process` -- with `ws`
+`Math`, `JSON`, `Promise`, `Object`, `Array`, `terminal`, `base64`, `url`,
+`log`, `unicode`, `gzip`, `zlib`, `tar`, `zip`, `lz4`, `snappy`, `zstd`, `xz`,
+`csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md`, `stream`, `crypto`,
+`memory`, `tui`, `net`, `http`, `fs`, `os`, `path` and `process` -- with `ws`
 and `h2` joining them in the networking surface -- plus `dns` for names and
 addresses ([`docs/dns.md`](docs/dns.md)), the `env` object and the `argv` array. `process` is the program seen from the inside: its arguments, its
 streams and the children it starts ([`docs/process.md`](docs/process.md)). `Map`, `Set`, `Error`, `Date` and `Builder` are built-in classes (the key rule
 both collections share is in [`docs/collections.md`](docs/collections.md);
 `Builder` is the growable text buffer, documented in
-[`docs/string-semantics.md`](docs/string-semantics.md#builder)).
+[`docs/string-semantics.md`](docs/string-semantics.md#builder-the-growable-text-buffer)).
 
 ```tandem
 const b = new Builder();
@@ -1364,7 +1375,7 @@ md.toHtml(text);              // Markdown rendered to HTML
 crypto.sha256("abc");     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data);                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength);   // hex
-crypto.randomBytes(16);   // number[]; also randomHex(n), randomInt(min, max), uuid()
+crypto.randomBytes(16);   // f64[]; also randomHex(n), randomInt(min, max), uuid()
 crypto.aesEncrypt(key, iv, plaintext);              // base64 of ciphertext + tag; a fourth argument is the AAD
 crypto.aesDecrypt(key, iv, data);                    // plaintext; fails if tampered
 crypto.equal(a, b);      // constant-time comparison
@@ -1484,7 +1495,7 @@ written with, because there is no date value to hand back.
 #### `cbor`
 
 `cbor.encode(value)` writes the value model as one CBOR item (RFC 8949): a
-whole f64 in range is an integer, any other f64 a float64, strings are
+whole number in range is an integer, any other number a float64, strings are
 text strings, arrays are major 4 and objects are major 5 with text keys.
 `cbor.decode(bytes)` reads integers, both string kinds, maps, arrays, the
 simple values and half, single and double floats, and refuses a truncated item
@@ -1493,7 +1504,7 @@ or trailing bytes.
 #### `msgpack`
 
 `msgpack.encode(value)` writes the value model in MessagePack: the smallest
-integer form that holds a whole f64, a float64 for the rest, strings as
+integer form that holds a whole number, a float64 for the rest, strings as
 str, arrays and objects as array and map. `msgpack.decode(bytes)` reads every
 form the format defines for those kinds and refuses a truncated item or
 trailing bytes.
@@ -1506,16 +1517,17 @@ value` mappings nested by indentation, `- ` sequences (of scalars, of inline
 double-quoted scalars, `|` and `>` block scalars, the one-line `[...]` and
 `{...}` forms, and the plain words null, true and false and numbers. A date is
 returned as text. Tabs in indentation, anchors and aliases are refused with a
-line f64 rather than guessed at.
+line number rather than guessed at.
 
 #### `proto`
 
-`proto.encode(value, schema)` and `proto.decode(bytes, schema)` are theprotocol buffers wire format. The schema is an object whose keys are the
+`proto.encode(value, schema)` and `proto.decode(bytes, schema)` are the
+protocol buffers wire format. The schema is an object whose keys are the
 field names in field order: a type string (`int32`, `int64`, `uint32`,
 `uint64`, `sint32`, `sint64`, `bool`, `string`, `bytes`, `float`, `double`,
 `fixed32`, `fixed64`) is a scalar field, `repeated ` before it makes it
 repeatable, and a nested object is a nested message. A field the value does
-not carry is not written; a field f64 the schema does not name is skipped
+not carry is not written; a field number the schema does not name is skipped
 on reading.
 
 #### `md`
@@ -1530,7 +1542,7 @@ text they are.
 
 Every other read in the runtime is whole-buffer: `fs.readFile` allocates the
 whole file and an HTTP body arrives as one string. `stream` is the chunked
-alternative over a file descriptor. A handle is an opaque f64, and the
+alternative over a file descriptor. A handle is an opaque number, and the
 descriptor stays the caller's to close.
 
 ```tandem
@@ -1557,14 +1569,14 @@ fs.close(out);
   be shorter than the buffer. `null` is the only end-of-file signal; a failure
   is thrown, never reported as a short or empty chunk.
 - `write` buffers a string and returns how many bytes it accepted; it flushes
-  once the buffer is full. `flush` returns the f64 of bytes it wrote, and
+  once the buffer is full. `flush` returns the number of bytes it wrote, and
   `close` flushes before it releases the handle.
 - There is no piping, no backpressure protocol and no Node `Stream` class:
   a reader is a buffer size, a descriptor and a position.
 
 #### `Date`
 
-A `Date` is one f64 -- milliseconds since the epoch -- with the constructor
+A `Date` is one number -- milliseconds since the epoch -- with the constructor
 and getters to read it as a calendar. It is a built-in class, so it can be
 tested with `is` and subclassed like any other class.
 
@@ -1578,9 +1590,9 @@ println(local.getFullYear() + "-" + local.getMonth());  // 2026-11
 println(local.getUTCHours());             // the same instant in UTC
 ```
 
-- No argument is now; one f64 is milliseconds; one string is the same ISO
+- No argument is now; one number is milliseconds; one string is the same ISO
   8601 subset `Date.parse` reads (a text that names no date is the invalid
-  date, whose getters all answer `NaN`). One f64 is never a year.
+  date, whose getters all answer `NaN`). One number is never a year.
 - Two to six arguments are a calendar reading in **local** time: year, month
   (zero-based), day, hour, minute and second, with the rest defaulting to the
   start of the period. Years 0-99 mean 1900-1999, the platform's own rule.
@@ -1594,7 +1606,7 @@ println(local.getUTCHours());             // the same instant in UTC
   components: year, month, day, hour, minute, second"`. Pass an instant when you
   need millisecond precision.
 - The getters are `getTime`, `getTimezoneOffset` (minutes *behind* UTC, so a
-  zone east of Greenwich answers a negative f64), `getFullYear`, `getMonth`,
+  zone east of Greenwich answers a negative number), `getFullYear`, `getMonth`,
   `getDate`, `getDay`, `getHours`, `getMinutes`, `getSeconds`,
   `getMilliseconds`, the same eight with a `getUTC` prefix, and `toISOString`.
 - `String(d)`, `println(d)` and `d.toString()` give the ISO 8601 text, which is
@@ -1619,7 +1631,7 @@ matches, and `reduceRight` folds backwards with the same callback shape
 A call reaches the same methods when the checker cannot name the receiver's
 type. A value held as `any` binds the member by name at run time, so
 `const xs: any = [3, 1, 2]; xs.toSorted()` answers what the typed call answers,
-`valueOf` answers the f64 or the boolean itself, and `Array.from` and
+`valueOf` answers the number or the boolean itself, and `Array.from` and
 `Array.of` are reachable through a value typed as `Array`. A name the receiver
 does not carry is an error naming the call's line and column
 (`Type error: array has no method 'padStart'`), never a fault and never an
@@ -1690,8 +1702,9 @@ source → tokens → AST → analysis → LLVM IR → clang -O3 → executable
 - `runtime/*.c` — the runtime, compiled once and cached by a hash of its
   sources.
 
-**Values** are 64-bit NaN-boxed words: a double, an immediate (`false`, `true`,
-`null`, `undefined`, the host objects), or a heap pointer.
+**Values** are 64-bit NaN-boxed words: a double, an integer immediate
+(two's-complement -2^47..2^47-1), an immediate (`false`, `true`, `null`,
+`undefined`, the host objects), or a heap pointer.
 
 **Calling convention.** Every Tandem function is
 `Value f(Value self, int argc, Value a0 … a5)`; functions with more than six
@@ -1771,7 +1784,7 @@ interface-typed values, and method calls that a subclass overrides.
   are checked against it. A value that reaches an array as `any` can still
   change what it holds, so annotated arrays keep their run-time checks.
 - Setting a property on a value that is not an instance or an object literal
-  (`obj.x = 1` on a f64) is an error.
+  (`obj.x = 1` on a number) is an error.
 - Memory: automatic values are reclaimed by the conservative garbage
   collector; manual buffers (`memory.alloc` / `memory.free`) are released
   explicitly, with run-time double-free and use-after-free detection and

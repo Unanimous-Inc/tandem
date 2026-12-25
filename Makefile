@@ -1,7 +1,7 @@
 # Tandem: build the compiler. The runtime is compiled on demand by the
 # compiler itself and cached by a hash of its sources.
 #
-# Object files are built separately so that `make -j` compiles the ten
+# Object files are built separately so that `make -j` compiles the seventeen
 # translation units in parallel; a serial build of the same sources takes about
 # three times as long.
 

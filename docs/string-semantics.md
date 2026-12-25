@@ -110,9 +110,9 @@ counted loop of literal appends reserves once and writes at a cursor.
 
 | method | what it does |
 |---|---|
-| `append(part: string): Builder` | appends the text; returns the builder (`append(char)` joins the method table when the `char` type lands) |
+| `append(part: string): Builder` | appends the text; returns the builder (a `char` converts to its one code point like any value `String` takes) |
 | `clear(): void` | empties the text; keeps the buffer for reuse unless it was handed out |
-| `len(): number` | the code-point count, the same number `toString().length` answers |
+| `len(): f64` | the code-point count, the same number `toString().length` answers |
 | `toString(): string` | the text, with the builder left usable; the first call hands the backing string out without a copy and the next append copies it, so a held string never changes |
 | `take(): string` | the text, handed over without a copy when it is in the backing block, and the builder reset to empty |
 
