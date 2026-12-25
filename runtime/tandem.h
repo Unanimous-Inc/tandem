@@ -207,8 +207,11 @@ static inline Value from_double(double d) {
     memcpy(&v, &d, 8);
     return v;
 }
+__attribute__((noinline)) static double int_to_double_slow(Value v) {
+    return (double)to_int(v);
+}
 static inline double to_double(Value v) {
-    if (is_int(v)) return (double)to_int(v);
+    if (is_int(v)) return int_to_double_slow(v);
     double d;
     memcpy(&d, &v, 8);
     return d;
