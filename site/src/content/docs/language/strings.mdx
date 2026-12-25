@@ -1,0 +1,119 @@
+---
+title: "Strings"
+description: "UTF-8 text counted in code points: the string surface, template literals, value conversion, and the Builder buffer."
+section: "The language"
+order: 3
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+Strings are UTF-8. `length`, indexing, iteration and position-taking methods
+count **code points**, while `byteLength()`, `codePoints()`, `codePointAt(i)`
+and `graphemes()` expose the byte, code-point and grapheme views.
+
+```tandem
+const s = "héllo";
+println(s.length, s.byteLength(), s.toUpperCase());   // 5 6 HÉLLO
+println(s.codePointAt(1), s.at(-1), s.slice(0, 2));
+println(`hi ${s}`.length, "abc".padStart(5, "."));
+```
+
+## The string surface
+
+| Group | Members |
+| --- | --- |
+| Case and trim | `toUpperCase toLowerCase trim trimStart trimEnd` |
+| Search | `includes startsWith endsWith indexOf lastIndexOf search` |
+| Slicing | `slice substring substr at` |
+| Split and join | `split concat repeat` |
+| Characters and codes | `charAt charCodeAt codePointAt codePoints graphemes byteLength` |
+| Replacement | `replace replaceAll` |
+| Padding | `padStart padEnd` |
+| Matching | `match matchAll` |
+| Unicode hygiene | `normalize isWellFormed toWellFormed` |
+| Conversion | `toString valueOf` |
+
+Case conversion covers ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic.
+`char` is a subtype of `string`, written as a one-code-point string literal.
+
+Recorded divergence: there is no coercion, so `charCodeAt` does not coerce a
+non-number index. `"AB".charCodeAt("1")` answers the **first** character here
+(the reference answers the second), because a non-number index is answered the
+way `NaN` is rather than converted from a string.
+
+## Template literals
+
+Template literals are backtick strings: `${expr}` interpolates any value by
+`String`, newlines are kept, and escapes are `\n \t \r \0 \e \xNN \uNNNN
+\u{NNNNNN} \\ \` \$`.
+
+```tandem
+const name = "world";
+const n = 2;
+println(`hello ${name}, ${n + 1} lines
+in one template`);
+```
+
+## Converting a value to text
+
+`String(v)`, an interpolation, `"x" + v`, the join an array does over its
+elements, and a message built by concatenating into an `Error` all go through
+one conversion, so they cannot disagree with each other.
+
+- A value that carries a `toString` answers for itself: a class method, or a
+  function-valued `toString` property on a plain object.
+- A `toString` result that is not a string is converted again, the way
+  JavaScript coerces one.
+- No `toString` is not an error: the value keeps its representation.
+- A `toString` that comes back to the value it is converting stops at the cycle
+  and prints `[Circular]` instead of looping.
+- A join treats a nullish element as an empty field: `[1, null, 2].join(",")`
+  is `"1,,2"` and `String([null])` is `""`, while `String(null)` is `"null"`.
+  `String(array)` is the join, at every depth.
+
+`println` is not part of this: it is the inspection printer and shows the
+representation, so `println(obj)` displays the object's fields even when the
+object has a `toString`.
+
+## Building text in a loop
+
+`Builder` is the growable text buffer — use it to build text from many pieces
+without an array in between.
+
+| Method | Does |
+| --- | --- |
+| `append(part: string): Builder` | appends the text; returns the builder, so appends chain |
+| `clear(): void` | empties the text; keeps the buffer for reuse unless it was handed out |
+| `len(): f64` | the code-point count, the same number `toString().length` answers |
+| `toString(): string` | the text, leaving the builder usable; a held string never changes |
+| `take(): string` | hands the text over without a copy and resets the builder to empty |
+
+```tandem
+const b = new Builder();
+b.append("ab").append("cd");
+println(b.len(), b.toString());
+const text = b.take();
+println(text, b.len());
+```
+
+```tandem
+const parts = new Builder();
+for (let i = 0; i < 3; i++) parts.append("abcd");
+const joined = parts.take();   // "abcdabcdabcd", length 12
+parts.len();                   // 0
+```
+
+A builder has an inline 32-byte first block; when the text outgrows it, the
+bytes move to a normal string block whose capacity doubles (64, 128, …), so
+appends are amortised constant. `length` and indexing are O(1) for ASCII text;
+otherwise a forward walk is O(1) per step and a backward jump rescans.
+Concatenation allocates a new buffer; only the narrow `s += e` shape appends in
+place.
+
+## Details from the notes
+
+`docs/string-semantics.md` records the design: string headers carry an ASCII
+flag and a (code-point index, byte offset) pair, neither of which changes
+semantics — the flag is only a fast path and the pair is only a starting point
+for a forward decode. `docs/uri-encoding.md` covers `encodeURI`,
+`encodeURIComponent`, `decodeURI` and `decodeURIComponent`.

@@ -1,0 +1,111 @@
+---
+title: "Your first program"
+description: "A short tour of Tandem: an Order class, a walkable class, and an array pipeline, compiled with run, build, ir and asm."
+section: "Start here"
+order: 3
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+Write a file named `order.tdm`. A method's receiver is an ordinary first
+parameter typed as its class — `self: Order` here — and the call site omits it.
+
+```tandem
+class Order {
+  items: string[] = [];
+  total: f64 = 0;
+
+  add(self: Order, name: string, price: f64): void {
+    self.items.push(name);
+    self.total += price;
+  }
+
+  get count(self: Order): f64 { return self.items.length; }
+}
+
+const order = new Order();
+order.add("book", 30);
+order.add("lamp", 62);
+println(order.count + " items, total " + order.total);   // 2 items, total 92
+```
+
+Run it:
+
+```sh
+tandem run order.tdm
+```
+
+```
+2 items, total 92
+```
+
+## Run, build, inspect
+
+`tandem run` compiles the file to a native binary and runs it. The same compile
+can be stopped at each stage:
+
+| Command | What it does |
+| --- | --- |
+| `tandem run file.tdm [-- args]` | compile to a native binary and run it |
+| `tandem build file.tdm [-o out]` | write a native binary (default name: the input without `.tdm`) |
+| `tandem ir file.tdm` | print the LLVM IR |
+| `tandem asm file.tdm` | print the assembly |
+| `tandem check file.tdm` | typecheck only; write and link nothing |
+
+```sh
+tandem build order.tdm -o order
+./order
+tandem ir order.tdm | head
+tandem asm order.tdm | head
+```
+
+The runtime is compiled once and cached, so the first `run` or `build` is
+slower than the ones after it.
+
+## A class is walkable when it says `iterate()`
+
+`for..of`, spread and array destructuring all use one protocol: a method named
+`iterate(): any` that returns anything already walkable.
+
+```tandem
+class Countdown {
+  from: f64;
+  constructor(self: Countdown, n: f64) { self.from = n; }
+  iterate(self: Countdown): any { return [self.from, self.from - 1]; }
+}
+for (const n of new Countdown(2)) { println(n); }   // 2, then 1
+```
+
+## Arrays are checked, and method-rich
+
+Annotated arrays keep their element type through reads, iteration and the
+element-preserving methods. `push` and `unshift` grow the array; indexing past
+`length` is a range error, never an append. `at(-1)` reads from the end.
+
+```tandem
+const xs = [3, 1, 2];
+xs.push(4);
+xs.unshift(0);
+println(xs.length, xs.at(-1), xs.slice(1, 3).join(","));
+println(xs.map((n: f64): f64 => n * 2).filter((n: f64): boolean => n > 2).join(","));
+println(xs.toSorted().join(","), xs.toSorted().includes(2));
+```
+
+## Where the compiler answers
+
+When a value crosses a typed boundary, the compiler checks it. This block is
+refused — an integer annotation does not take the `f64` that `/` answers:
+
+```tandem-refused
+let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of range
+```
+
+`tandem check` reports compile-time diagnostics without writing or linking;
+runtime faults carry a `file:line:col:` location. For the exact sentences the
+compiler prints, see [Diagnostics](/docs/language/diagnostics).
+
+## Next
+
+- [The command line](/docs/start-here/cli) — every command, flag and source tool.
+- [Differences from TypeScript](/docs/language/differences-from-typescript) — start here if you already know TypeScript.
+- [Types and numbers](/docs/language/types-and-numbers) — the ten widths and when they are checked.

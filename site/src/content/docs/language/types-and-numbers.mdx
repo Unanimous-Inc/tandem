@@ -1,0 +1,141 @@
+---
+title: "Types and numbers"
+description: "The ten numeric widths, how arithmetic promotes them, when narrowing is refused, and where overflow is checked."
+section: "The language"
+order: 2
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+An annotation is one of the primitive types, an array or tuple or union of
+them, the name of a class, an interface or an enum, or a `type` alias of any of
+them.
+
+## Primitive types
+
+```
+any        bool      boolean    char    cstring   f64     fn
+i8         i16       i32        i64     null      ptr     string
+u8         u16       u32        u64     undefined unknown void
+```
+
+| Type | Meaning |
+| --- | --- |
+| `i8 u8 i16 u16 i32 u32 i64 u64 f64` | fixed-width numbers; `f64` is the only float. |
+| `char` | one Unicode scalar; a subtype of `string`. |
+| `string` | UTF-8 text counted in code points. |
+| `bool`, `boolean` | the same type, two spellings. |
+| `void`, `null`, `undefined` | no value; `null` and `undefined` are values and annotations. |
+| `any`, `unknown` | opt out of checking; narrow `unknown` before use. |
+| `T[]`, `[A, B]` | array of `T`; fixed tuple (a tuple is an array). |
+| `A \| B` | union. |
+| `fn`, `(a: T) => R` | any function, or that signature. |
+| `Record<K, V>` | index signature: any key reads/writes `V`; a missing key reads `undefined`. |
+| class, interface, enum, `type` alias | nominal class, structural contract, enum, alias. |
+| `cstring`, `ptr` | C interop: NUL-terminated buffer, opaque address. |
+
+The width names, `char`, `cstring` and `ptr` are unreleased (on `main`, after
+the 4.13.0 tag): a program using them needs a compiler built from this tree. The
+4.13.0 binary accepts only `number` for a numeric annotation.
+
+## How numbers promote
+
+An arithmetic operator on two widths answers:
+
+1. `f64` if either side is `f64` (or not a named numeric type).
+2. The wider width when both have the same signedness.
+3. Otherwise the signed width that holds both: `u8`+`i8` gives `i16`,
+   `u16`+`i16` gives `i32`, `u32`+`i32` gives `i64`.
+4. `u64` with a signed integer has no wider integer, so it answers `f64`.
+
+`/` answers `f64` for every operand. `Math` takes and answers `f64`.
+Comparisons answer `boolean`. There is no `f32`, and `number` is not a type
+name.
+
+```tandem
+let a: i8 = 127;
+let b: i64 = a + 1;            // i8 + i64 -> i64, 128
+let half: f64 = 7 / 2;         // 3.5
+let letter: char = "é";
+let small: u8 = 255;
+let wide: i64 = small + 100;   // u8 + i64 -> i64, 355 (arithmetic does not wrap)
+let ratio: f64 = wide + 0.5;   // i64 + f64 -> f64
+println(b, half, letter, wide, ratio);
+```
+
+## Literals and boundaries
+
+An integer literal is `i64` and is exact up to 2^53; one past that is a compile
+error because a double cannot hold it exactly. A fraction or exponent makes a
+literal `f64`. `_` may separate digits and never changes the value.
+
+Legal, because the values that cross a typed boundary fit:
+
+```tandem
+let n: u8 = 255;
+let x: i64 = 9007199254740992;
+let pair: u8 = 3;
+let sum: i64 = pair + 4;
+```
+
+Overflow is checked where a value crosses a typed boundary — a binding, an
+argument, a return, a field, an element — and nowhere else. The three refusals
+below are the ones `SPEC.md` states verbatim:
+
+```tandem-refused
+let n: u8 = 256;   // Type error: 'n' expects u8 but the value 256 is out of range
+```
+
+```tandem-refused
+let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of range
+```
+
+```tandem-refused
+let c: char = "ab";   // Type error: 'c' expects char but the text is 2 code points
+```
+
+`char` is one Unicode scalar, written as a one-code-point string literal;
+text with two code points is refused rather than truncated.
+
+## Annotations are enforced everywhere
+
+Annotations are checked at every boundary: `let`/`const`, parameters, returns,
+assignments, typed array elements, fields, and calls through a function-typed
+variable. The compiler proves what it can at compile time and checks the rest
+at run time. `Math.*` answers `f64`; an operator on a value the checker cannot
+name keeps the `f64` it always answered.
+
+`as T` asserts a type: trusted for a class or interface, enforced for the
+numeric types, `string` and `boolean`. Narrowing follows conditions:
+`if (kind x === "string")` gives `x: string`, `x is C` gives `C`, `"k" in x`
+gives key `k`, `x !== null` removes nullish members, `&&` narrows its right
+operand, and a branch that never falls through (`if (!x) return;`) narrows the
+rest of the block.
+
+## Unions, enums, aliases
+
+```tandem
+type Id = string | f64;
+enum Color { Red, Green = 5, Blue }   // 0, 5, 6
+const c: Color = Color.Blue;           // a bare number is not a Color
+const cfg = JSON.parse('{"n":1}') as Record<string, any>;
+println(c, Color[5], String(c), cfg["n"]);   // 6 Green Blue 1
+```
+
+`enum` members count from zero, an explicit value moves the counter, and the
+declaration builds the reverse table, so `Color[5]` is `"Green"`. A bare number
+is not a `Color`; `String(c)` is `"Blue"`.
+
+## Numbers have methods
+
+Numbers have `toFixed digits`, `toString(radix?)`, `toPrecision`,
+`toExponential` and `valueOf`; booleans have `toString` and `valueOf`.
+
+```tandem
+println((255).toString(16), (3.14159).toFixed(2));
+```
+
+## Next
+
+- [Strings](/docs/language/strings) — UTF-8 and code-point counting.
+- [Diagnostics](/docs/language/diagnostics) — the exact messages for each refusal above.

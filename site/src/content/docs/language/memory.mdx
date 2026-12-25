@@ -1,0 +1,114 @@
+---
+title: "Memory"
+description: "Automatic collection, the manual buffer API, single-owner moves, and borrows — with the checks that back each rule."
+section: "The language"
+order: 9
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+## Automatic memory
+
+Values are collected automatically by a conservative mark-and-sweep garbage
+collector. Allocations come from an arena, and a collection reclaims what is no
+longer reachable from the program's globals, the C stacks of the program and of
+every coroutine, and the runtime's own state. It never frees a live object; it
+may keep a dead one. Freed blocks are reused, so a program that allocates in a
+long loop stays flat instead of growing.
+
+- `memory.collect()` forces a collection.
+- `memory.liveBytes()` reports the live set after the last one.
+- `memory.stats()` reports `allocs bytes gcRuns gcFreed live peak blockLookups
+  blockLookupScan`, cumulative for the process. `blockLookups` and
+  `blockLookupScan` are populated only under `TANDEM_GC_STRESS=1`; outside it
+  they read zero, which means *not measured*, never *no interior pointers*.
+- `TANDEM_GC_OFF=1` disables collection; `TANDEM_GC_STRESS=1` collects on every
+  allocation.
+
+## Manual buffers
+
+Manual buffers are separate from managed values: they come from
+`memory.alloc(size)`, are released with `memory.free(buf)`, and are never
+collected by the GC. Managed values and manual buffers are ordinary Tandem
+values and mix freely.
+
+| Call | Does |
+| --- | --- |
+| `memory.alloc(size)` | allocate a manual buffer |
+| `memory.free(buf)` | return it to the allocator |
+| `memory.read(buf, offset)` | read a value at an offset |
+| `memory.write(buf, offset, value)` | write a value at an offset |
+| `memory.readString(buf, offset, length)` | read text |
+| `memory.writeString(buf, offset, text)` | write text |
+| `memory.size(buf)` | the buffer's size |
+| `memory.collect liveBytes stats` | collection and statistics, as above |
+
+```tandem
+const buf = memory.alloc(1024);   // from the system allocator
+memory.write(buf, 0, 65);
+memory.read(buf, 0);              // 65
+memory.writeString(buf, 4, "hello");
+memory.readString(buf, 4, 5);     // "hello"
+memory.size(buf);                // 1024
+memory.free(buf);                // returned to the allocator
+```
+
+Manual buffer accesses are checked: reading or writing a freed buffer is a
+`Use after free` error, freeing twice is a `Double free`, and an offset outside
+the block is out-of-bounds. The header of a freed block is kept for these
+diagnostics (24 bytes per freed block).
+
+## One owner: moves
+
+A manual buffer has a single owner. Storing it in another variable, passing it
+to a Tandem function, or returning it **moves** it, and the source cannot be
+used or freed afterwards:
+
+```
+Use after move: 'buf' has already been moved
+```
+
+Builtins and host methods such as `memory.read` and `println` only borrow. The
+compiler's flow-sensitive pass tracks moves: a conditional move is only certain
+when every path moved it, and re-assignment re-owns. Move checking is
+compile-time and conservative; the run-time checks still guard actual frees.
+
+## Borrows
+
+`&buf` is an explicit shared borrow: `inspect(&buf)` passes the buffer without
+moving it, so the caller keeps ownership. `&mut buf` is an exclusive borrow.
+Shared borrows may coexist; an exclusive one requires no other borrow, and
+moving or freeing an owner while it is borrowed is an error. The `memory`
+builtins borrow implicitly (`read`, `readString` and `size` shared; `write`
+and `writeString` exclusive; `free` is an owning operation).
+
+Borrows are lexical: a temporary borrow ends with its statement, a borrow
+stored in a variable (`const b = &buf;`) lives to the end of the block, branches
+join their states, loops are conservative, and `defer` bodies are replayed at
+block exit. Borrowing a moved or freed buffer is an error. Lifetimes are not yet
+part of function signatures; the remaining work is sketched in
+[`docs/borrow-checking.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/borrow-checking.md).
+
+## A checked write and read
+
+```tandem
+const buf = memory.alloc(64);
+memory.writeString(buf, 0, "hello");
+println(memory.readString(buf, 0, 5), memory.size(buf));   // hello 64
+memory.free(buf);
+```
+
+## The rules in one place
+
+| Rule | Enforced |
+| --- | --- |
+| Storing, passing or returning a manual buffer moves it | compile time, conservatively; `Use after move` |
+| A moved or freed buffer cannot be used or freed again | compile time where proved, run time otherwise |
+| Freeing twice | compile-time where paths prove it; run time `Double free` |
+| Reading or writing a freed buffer | run time `Use after free` |
+| Offsets outside the block | run time, out-of-bounds error |
+| Moving or freeing while borrowed | compile time, lexical regions |
+| An exclusive borrow with any other borrow | compile time |
+| A `defer` frees the buffer at block exit | ownership pass understands it |
+
+See [Diagnostics](/docs/language/diagnostics) for the exact runtime messages.

@@ -1,0 +1,121 @@
+---
+title: "Control flow and operators"
+description: "Statements, operators, the contextual operator words `kind` and `is`, labels, switch, and for...in."
+section: "The language"
+order: 6
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+## Statements
+
+```tandem
+let x = 3;
+if (x > 0) { println("pos"); } else if (x < 0) { println("neg"); } else { println("zero"); }
+const sign = x > 0 ? "pos" : "neg";
+while (x > 0) { x--; }
+do { x++; } while (x < 2);
+for (let i = 0; i < 3; i++) { println(i); }
+const items = [1, 2, 3];
+for (const item of items) { println(item); }
+const obj = { a: 1, b: 2 };
+for (const key in obj) { println(key); }          // own keys; instance fields included
+switch (x) {
+  case 0: println("none"); break;
+  case 1:
+  case 2: println("one or two"); break;
+  default: println("many");
+}
+outer: for (const row of [[1, 2], [3, 4]]) {
+  for (const cell of row) { if (cell === 2) { break outer; } println(cell); }
+}
+```
+
+- `break`/`continue` leave or resume the innermost loop or `switch`; with a
+  label they name the enclosing loop, and a label must name one.
+- `for..in` walks the own keys of an object or instance; `for..of` walks any
+  walkable value: array, string (by code point), `Map` (entries), `Set`,
+  coroutine, iterator, or an instance of a class declaring `iterate(): any`.
+  A value that cannot be walked stops with `is not iterable`.
+- `switch` cases fall through until `break`.
+- `try { } catch (e) { } finally { }` is covered in [Exceptions](/docs/language/exceptions).
+
+## Operator words: `kind` and `is`
+
+`kind` and `is` are operators, not keywords. `kind x` is the name of a value's
+type as a string, and `x is C` asks whether a value is a `C`; both are ordinary
+identifiers too, and a program may use either as a name.
+
+```tandem
+class Flagged { kind: string = "flagged"; is: boolean = false; }
+
+const kind: string = "local";                  // a variable
+const is: boolean = false;                     // and a second one
+const box = { kind: "prop", is: true };        // an object key ...
+const take = (s: string, b: boolean): string => s + "/" + String(b);
+const flagged = new Flagged();
+
+println(kind);                                 // "local": the variable
+println(box.kind);                             // "prop": the property it names
+println(take(kind, is));                       // "local/false": an argument
+println(kind kind);                            // "string": the operator, on the name
+println(String(flagged is Flagged));           // "true"
+println(String(box.is) + "/" + String(kind box === "object"));  // "true/true"
+```
+
+The parser decides by what follows the word. `kind` is the operator only when
+the next token can only be its operand — a literal, a name, a keyword that
+cannot end a value (`new`, `fn`, `async`, `true`, `false`, `null`,
+`undefined`, `super`, `await`, `yield`, `class`, `import`), or `{`. A `(`, a
+`[` or any operator after it is the program's own name: `kind(x)` is a call,
+`kind[0]` an index, `kind - 1` a subtraction. `is` is the operator wherever a
+binary operator can sit, between two operands, and a name everywhere else —
+after a `.`, as a key, or where a declaration or a parameter binds it. Two
+names in a row are not valid, so `kind x` and `x is C` have one reading each.
+
+## Operators
+
+Operators follow standard JavaScript precedence: `+ - * / %`,
+`< <= > >= == != === !==`, `&& || !`, `??`, `? :`, `?.`, `?.[]`, `?.()`,
+`= += -= *= /= %=`, `++ --`, `in`, `delete`, `...`. Bitwise `& | ^ ~ << >> >>>`
+are 32-bit. `+` with a string concatenates using the `String(v)` rules (a
+class's own `toString()` wins); `/` always answers `f64`.
+
+Conditions narrow: `if (kind x === "string")` gives `x: string`, `x is C` gives
+`C`, `"k" in x` gives key `k`, `x !== null` and `x != null` remove nullish
+members, `&&` narrows its right operand, and a branch that never falls through
+(`if (!x) return;`) narrows the rest of the block.
+
+## A walkable class
+
+```tandem
+class Countdown {
+  from: f64;
+  constructor(self: Countdown, n: f64) { self.from = n; }
+  iterate(self: Countdown): any { return [self.from, self.from - 1]; }
+}
+for (const n of new Countdown(2)) { println(n); }   // 2, then 1
+```
+
+`iterate()` answers anything already walkable, so `for..of`, spread and
+`Array.from` cannot disagree about what it means to be walkable.
+
+## Regular expression literals
+
+`/pattern/flags` accepts flags `g i m s u y` and supports character classes,
+groups (capturing and named), alternation, anchors, word boundaries,
+greedy/lazy quantifiers, numbered and `\k<name>` backreferences,
+lookahead/lookbehind and Unicode property escapes (`\p{L}`, `\p{gc=Lu}`). A
+regexp has `source flags lastIndex global ignoreCase multiline dotAll sticky
+unicode` and methods `test exec match matchAll replace split toString`; string
+methods accept one in `replace`, `replaceAll`, `split`, `match`, `matchAll`.
+
+```tandem
+const date = /^(\d{4})-(\d{2})-(\d{2})$/;
+if (date.test("2026-12-11")) {
+  const m = date.exec("2026-12-11");
+  println(m[0], m[1], m[2], m[3]);
+}
+println("a1 b2".replace(/(\w)(\d)/g, "$2$1"));   // 1a 2b
+println("a-b-c".split(/-/).join(","));
+```

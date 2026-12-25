@@ -1,0 +1,110 @@
+---
+title: "Arrays and collections"
+description: "Arrays, Map and Set: their surfaces, bounds checks, callback shapes, and the SameValueZero key rule both collections share."
+section: "The language"
+order: 4
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+## Arrays
+
+An array is `T[]`, or a fixed tuple `[A, B]`; a tuple is an array. Index reads
+and writes are bounds-checked. A write beyond `length` is a range error, not an
+append — `push` and `unshift` grow the array, and `at(-1)` reads from the end.
+
+| Surface | Members |
+| --- | --- |
+| Grow and shrink | `push pop shift unshift splice fill` |
+| Transform | `map filter flatMap flat concat slice` |
+| Fold | `reduce reduceRight forEach` |
+| Search | `includes indexOf lastIndexOf find findIndex findLast findLastIndex some every` |
+| Order | `sort reverse toSorted toReversed toSpliced` |
+| Text and copies | `join toString toLocaleString with copyWithin` |
+| Statics | `Array.isArray`, `Array.from`, `Array.fromAsync`, `Array.of` |
+
+`sort` sorts in place, with an optional `(a, b) => f64` comparator.
+`toSorted`, `toReversed`, `toSpliced` and `with` return new arrays. Callbacks
+are Tandem functions.
+
+```tandem
+const xs = [3, 1, 2];
+xs.push(4);
+xs.unshift(0);
+println(xs.length, xs.at(-1), xs.slice(1, 3).join(","));
+println(xs.map((n: f64): f64 => n * 2).filter((n: f64): boolean => n > 2).join(","));
+println(xs.toSorted().join(","), xs.toSorted().includes(2));
+```
+
+### Callback shapes
+
+| Method | Callback arguments |
+| --- | --- |
+| `map`, `filter`, `forEach`, `some`, `every`, `find`, `findIndex`, `findLast`, `findLastIndex`, `sort`, `flatMap` | `(value, index, array)` |
+| `reduce`, `reduceRight` | `(accumulator, value, array)` |
+
+The folds do not receive an index. This is a deliberate deviation from
+JavaScript, recorded in [`docs/arrays.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/arrays.md).
+An empty array reduced with no initial value is a panic, not a throwable:
+`Reduce of empty array with no initial value`. An initial value of a different
+type from the elements is allowed. `flat()` unfolds one level; `flat(n)`
+unfolds `n` levels, with `flat(0)` and negative depths copying without
+unfolding and `flat(Infinity)` unfolding every level.
+
+## Map and Set
+
+`Map<K, V>` and `Set` accept any value as a key under SameValueZero — two
+numbers are the same key when they are equal, with NaN equal to itself and -0
+equal to 0; a string key compares by bytes; everything else by identity. The
+order is insertion order, an overwrite keeps a key's place, and a delete closes
+the gap.
+
+```tandem
+const m = new Map();
+m.set(0 / 0, "a");
+m.get(0 / 0);   // "a"
+m.set(-0, 1);
+m.get(0);       // 1 -- one key, not two
+```
+
+| Collection | Surface |
+| --- | --- |
+| `Map` | `get set has delete clear keys values entries forEach size`; static `Map.groupBy` |
+| `Set` | `add has delete clear values keys entries forEach size union intersection difference symmetricDifference isSubsetOf isSupersetOf isDisjointFrom` |
+
+Both are walkable: a `Map` walks its entries as `[k, v]`, and a `Set` walks its
+values. The key rule is in
+[`docs/collections.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/collections.md).
+
+```tandem
+const m = new Map<string, f64>();
+m.set("a", 1);
+m.set("b", 2);
+for (const [k, v] of m) { println(k, v); }
+const set = new Set([1, 2, 2]);
+set.add(3);
+println(m.get("a"), m.size, set.size, set.has(2), [...set.union(new Set([4]))].join(","));
+```
+
+## Walking
+
+A value is walkable for `for..of`, spread and array patterns when it is an
+array, a string (by code point), a `Map` (entries), a `Set`, a coroutine, an
+iterator, or an instance of a class declaring `iterate(): any` that returns
+anything walkable. A value that cannot be walked stops with `is not iterable`.
+See [Control flow](/docs/language/control-flow) for the loop forms.
+
+## What arrays do and do not do
+
+- Array element types are tracked: reads, iteration and the element-preserving
+  methods keep the element type, and `push`/`unshift`/`fill`/index assignment
+  are checked against it. A value that reaches an array as `any` can still
+  change what it holds, so annotated arrays keep their run-time checks.
+- Destructuring reads any iterable — array, string by code point, `Map`, `Set`,
+  generator, `iterate()` — pulls only the slots it names, binds `undefined` for
+  missing slots, and applies defaults (`const [a, b = 10] = [1]` gives `1` and
+  `10`). Rest binds an array (or object) of the rest. Indexing is separate:
+  `xs[5]` on a three-element array is a range error, not a destructuring read.
+- `delete obj[key]` clears an array slot; `key in arr` tests an index.
+- `Object.groupBy` answers an object, whose keys are strings and follow the
+  property rules instead.
