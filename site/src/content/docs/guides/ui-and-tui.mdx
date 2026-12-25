@@ -60,7 +60,7 @@ A program imports the library by path, as with any module in the tree.
 | `app.window(title, width, height, background?)` | `Window` | opens a window at 64,64 |
 | `await app.run()` | `undefined` | runs until the last window closes or `quit()` is called |
 | `app.quit()` | `undefined` | ends the loop after the current frame |
-| `app.after(ms, callback)` / `app.cancel(id)` | `number` / `undefined` | one-shot timer |
+| `app.after(ms, callback)` / `app.cancel(id)` | a timer id / `undefined` | one-shot timer |
 | `app.theme` | `Theme` | the style tokens |
 | `window.onPaint(handler)` | `Window` | full repaint on first frame, expose, resize, `requestFrame()` |
 | `window.onFrame(handler)` | `Window` | continuous frame callback at 60 Hz, `{time, delta, frames}` |
@@ -79,10 +79,10 @@ into `canvas.pixels` and sends the cheapest X11 request that draws it.
 | `canvas.clear(color)` | `undefined` | fills the window; `color` is `0xRRGGBB` |
 | `canvas.fillRect(x, y, w, h, color)` | `undefined` | clipped to the canvas and `setClip` |
 | `canvas.strokeRect(x, y, w, h, color)` | `undefined` | a one-pixel outline |
-| `canvas.text(x, y, text, color, scale?)` | `number` | returns the advance in pixels |
-| `canvas.textWidth(text, scale?)` | `number` | advance without drawing |
+| `canvas.text(x, y, text, color, scale?)` | pixels | returns the advance in pixels |
+| `canvas.textWidth(text, scale?)` | pixels | advance without drawing |
 | `canvas.setClip(x, y, w, h)` | `undefined` | restricts drawing |
-| `canvas.pixels` | `number[]` | one packed `0xRRGGBB` per pixel |
+| `canvas.pixels` | an array of numbers | one packed `0xRRGGBB` per pixel |
 
 The font is the bundled 8x16 bitmap; `textWidth` is `8 * scale` per character.
 `Theme` defaults: `background #14171c`, `surface #1c2027`, `raised #262b34`,
@@ -145,7 +145,7 @@ cell framebuffer and the parsing of key bytes into named events.
 | `tui.start()` | `boolean` | raw mode and alternate screen; `false` without a tty |
 | `tui.stop()` | `undefined` | restores the terminal; also runs at exit |
 | `tui.attached()` | `boolean` | whether `start()` found a terminal |
-| `tui.size()` | `number[]` | `[columns, rows]` |
+| `tui.size()` | `[columns, rows]` | two numbers |
 | `tui.resize(cols, rows)` | `undefined` | 1..1000 columns, 1..500 rows |
 | `tui.clear()` | `undefined` | every cell blank, default colours |
 | `tui.text(x, y, text, fg?, bg?, attrs?)` | `undefined` | writes from cell `(x, y)` |

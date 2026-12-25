@@ -51,7 +51,7 @@ Three rules the interface keeps:
 | `stmt.columns()`, `bind(values)`, `step()`, `reset()`, `finalize()`, `int/float/text/blob/isNull/value(i)`, `row()`, `rowObject()`, `all(maxRows)`, `each(body)` | statement metadata and typed or untyped reads |
 
 A typed read refuses a value of the wrong kind rather than converting it;
-`value(i)` answers `number`, `string`, `boolean`, `null` or `number[]`.
+`value(i)` answers a number, a string, a boolean, null or a byte array.
 `params` is always an array. `sql.StatementCache` holds the most recently used
 `limit` statements and finalizes the least recently used. A driver exports
 `Connection` and `Statement` classes and `open(...)`/`connect(...)`; helpers are

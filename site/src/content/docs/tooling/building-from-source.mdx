@@ -37,7 +37,7 @@ compiled once and cached by a hash of its sources.
 ```sh
 make test             # the case suite, then the tooling checks
 make test-tools       # the tooling checks alone
-make test-docs        # the claims in README.md and docs/*.md
+make test-docs        # the claims in README.md, SPEC.md and docs/*.md
 make test-negative    # negative cases
 make test-differential
 make test-leaks
@@ -64,7 +64,7 @@ and `--check-case-count` holds the documents to the floor they claim; see
 
 With no directive, the program must compile and exit zero. `tests/docs.sh`
 checks the documented keywords, types and flags against the compiler, and
-compiles every `tandem` block in README.md and `docs/*.md`.
+compiles every `tandem` block in README.md, SPEC.md and `docs/*.md`.
 
 `benchmarks/bench-fast.sh` repeats each benchmark and reports the fastest run,
 which is steadier than `make bench` when the machine is busy.

@@ -37,12 +37,12 @@ fs.rm(dir, { recursive: true, force: true });
 
 | Call | Returns | Notes |
 |---|---|---|
-| `fs.readFile(path)` / `fs.readFileBytes(path)` | `string` / `number[]` | raw bytes, or one number (0-255) per byte |
+| `fs.readFile(path)` / `fs.readFileBytes(path)` | a string / byte array | raw bytes, or one number (0-255) per byte |
 | `fs.writeFile(path, data, modeOrOptions?)` / `fs.appendFile` | `undefined` | string or byte array; default mode `0666` |
 | `fs.exists(path)` / `fs.access(path, mode?)` | `boolean` | `false` for any error / `F_OK`, `R_OK`, `W_OK`, `X_OK` |
 | `fs.stat(path)` / `fs.lstat(path)` | object | follows / does not follow the final symlink |
 | `fs.truncate`, `fs.statfs(path)` | `undefined` / object | filesystem statistics: `type`, `bsize`, `blocks`, `bfree`, `bavail`, `files`, `ffree`, `namelen` |
-| `fs.mkdir(path, options?)`, `fs.mkdtemp(prefix)`, `fs.opendir(path)` | `string` / `number` | directory creation and descriptors |
+| `fs.mkdir(path, options?)`, `fs.mkdtemp(prefix)`, `fs.opendir(path)` | a string / a descriptor | directory creation and descriptors |
 | `fs.readdir(pathOrFd, options?)` | `string[]` or object[] | `withFileTypes` gives `{ name, type, isFile, isDirectory, isSymbolicLink }` |
 | `fs.rmdir` / `fs.rm(path, options?)` | `undefined` | `{ recursive, force, maxRetries, retryDelay }`; recursive `rm` never follows a symlink |
 | `fs.rename`, `fs.unlink`, `fs.copyFile`, `fs.cp`, `fs.realpath`, `fs.readlink`, `fs.symlink`, `fs.link` | | renames, removes, copies and links |
@@ -58,10 +58,10 @@ booleans `isFile`, `isDirectory`, `isSymbolicLink`, `isFIFO`, `isSocket`,
 
 | Call | Returns | Notes |
 |---|---|---|
-| `fs.open(path, flags?, mode?)` | `number` | Node string flags or an `O_*` bit set |
+| `fs.open(path, flags?, mode?)` | a descriptor | Node string flags or an `O_*` bit set |
 | `fs.close(fd)` | `undefined` | |
-| `fs.read(fd, length?, position?)` / `fs.readBytes` | `string` / `number[]` | `pread` when `position` is given; `""` at EOF |
-| `fs.write(fd, data, position?)` | `number` | accepts a string or byte array |
+| `fs.read(fd, length?, position?)` / `fs.readBytes` | a string / byte array | `pread` when `position` is given; `""` at EOF |
+| `fs.write(fd, data, position?)` | bytes written | accepts a string or byte array |
 | `fs.fstat`, `fs.fsync`, `fs.fdatasync`, `fs.ftruncate`, `fs.fchmod`, `fs.fchown`, `fs.futimes`, `fs.lseek`, `fs.readv`, `fs.writev`, `fs.fallocate`, `fs.syncfs` | | other descriptor forms, scatter/gather, reserve space |
 | `fs.cwd()` / `fs.chdir(path)` / `fs.umask(mask?)` / `fs.sync()` / `fs.mkfifo` / `fs.getxattr` / `fs.setxattr` / `fs.listxattr` / `fs.removexattr` | | process state, FIFOs and extended attributes |
 
@@ -142,7 +142,7 @@ either chains behind it and `os.signal(SIGSEGV, "ignore")` is refused.
 
 | Call | Returns | Notes |
 |---|---|---|
-| `os.system(command)`, `os.popen(command, mode?)`, `os.pclose(fd)` | `number` | raw wait status, or a `FILE*` descriptor |
+| `os.system(command)`, `os.popen(command, mode?)`, `os.pclose(fd)` | a number | raw wait status, or a `FILE*` descriptor |
 | `os.execSync`, `os.execFileSync`, `os.spawnSync`, `os.spawnAttached` | `string` / object | stdout; `spawnSync` never throws for a failed command |
 | `os.exec`, `os.execFile`, `os.spawn` | promise of the result object | children run on the worker pool |
 

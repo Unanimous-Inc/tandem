@@ -34,13 +34,16 @@ HTTP, crypto.
 1. **A language.** A TypeScript-flavoured surface with classes, interfaces,
    generics, coroutines, async/await, exceptions, modules, closures and a
    handful of carefully chosen host objects.
-2. **A compiler.** Ten C translation units — lexer, parser, type system,
+2. **A compiler.** Seventeen C translation units — lexer, parser, type system,
    analyser, IR generator, module loader, builtin tables, build driver,
-   utilities and CLI — that turn source into LLVM IR.
-3. **A runtime.** Eleven C sources that implement the dynamic half of the
+   utilities, CLI, the source tools (formatter, linter, package loader, REPL),
+   the test runner, the self-updater and the shared-library loader — that turn
+   source into LLVM IR.
+3. **A runtime.** Forty-two C sources that implement the dynamic half of the
    language: values and the heap, strings, arrays, classes, coroutines and the
-   scheduler, crypto, gzip, the network stack, the file system, the process and
-   its signals, regular expressions, and the worker pool.
+   scheduler, crypto, compression, the network stack, the file system, the
+   process and its signals, regular expressions, the worker pool, SQLite, the
+   image codecs and canvas, the terminal grid, and the built-in encoders.
 4. **A tool.** One binary, `bin/tandem`, with `run`, `build`, `ir`, `asm` and
    the source tools, and a Makefile that builds it.
 5. **A body of evidence.** Several hundred test cases, 13 example programs,
