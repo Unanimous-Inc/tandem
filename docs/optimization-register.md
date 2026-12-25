@@ -64,6 +64,28 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **A counted loop that fills two arrays reserves both before it starts** —
+  after 4.13.0. `for (let j = 0; j <= n; j++) { prev.push(j); cur.push(0); }`
+  is the Levenshtein row fill, and the reservation that already covered a
+  single-receiver loop only recognized a body of one `push`. A body of up to
+  eight side-effect-free pushes now reserves every receiver once, checks
+  `tandem_array_reserve_loop` for all of them in one test, and the fast arm
+  emits every store with no capacity test; a slow arm keeps the original push
+  loop for the one case a count above 16M refuses. Numeric receivers also skip
+  the all-strings clear on the generic push path, since their payload was
+  flagged numbers at creation and the clear is a no-op. **Measured** on beasted
+  at this branch's head (clang 23.1.7, both sides `-O2`, three interleaved
+  reps, load 12.2-12.7): `levenshtein-rows 8 x4000` 13,858,618 -> 10,993,835
+  (**-20.7%**, 2.33x -> 1.85x C), `rows 32 x300` 7,678,653 -> 6,859,925
+  (-10.7%), `rows 128 x20` 6,670,018 -> 6,482,323 (-2.8%), `rows 512`
+  5,544,233 -> 5,501,744 (-0.8%), `rows 2048` 67,474,759 -> 67,346,440
+  (-0.2%); `matrix 8 x4000` 23,366,849 -> 22,953,295 (-1.8%) and `batch`
+  11,894,139 -> 11,601,180 (-2.5%). The remaining small-row overhead is the
+  two array allocations, the per-outer-iteration inner guard, and the two
+  `length` calls, each measured and left for its own change. Case 2311 pins
+  an existing buffer, `<=`, a fractional bound, no iterations, three
+  receivers, the same receiver twice, and the all-strings join.
+
 - **The Levenshtein cell stops paying a guard test and two conversions per
   character** — after 4.13.0. The emitted cell reads `a[i - 1] === b[j - 1]`.
   The loop guard that proved array subscripts never saw either string, because

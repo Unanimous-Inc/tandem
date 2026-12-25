@@ -250,9 +250,11 @@ typedef struct {
     } shadows[8];
     int nshadows;
     int shadowCount;
-    // The array a counted loop's preheader reserved room for: every `push` into
-    // it in the body stores straight past the capacity test. See try_push_loop.
-    Sym *reserved_sym;
+    // The arrays a counted loop's preheader reserved room for: every `push`
+    // into them in the body stores straight past the capacity test. See
+    // try_push_loop.
+    Sym *reserved_syms[8];
+    int nreserved;
     // The reserved loop's body is one push of a value already in hand: it
     // cannot call or panic, so its span store and its pending-exception test
     // are dead weight on every iteration.
@@ -2599,6 +2601,24 @@ static bool append_value_ok(Node *n) {
     }
 }
 
+static bool push_stmt_parts(Node *st, Node **recv_expr, Node **arg) {
+    if (st->kind != N_EXPR_STMT) return false;
+    Node *call = st->as.exprStmt.expr;
+    if (!call || call->kind != N_CALL) return false;
+    if (call->as.call.methodId != CG_M_ARR_PUSH ||
+        call->as.call.args.len != 1)
+        return false;
+    Node *callee = call->as.call.callee;
+    if (!callee || callee->kind != N_MEMBER) return false;
+    Node *recv = callee->as.member.object;
+    if (!recv || recv->kind != N_NAME || !recv->as.name.sym) return false;
+    Node *a = call->as.call.args.data[0];
+    if (!append_value_ok(a)) return false;
+    *recv_expr = recv;
+    *arg = a;
+    return true;
+}
+
 static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
     Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;
@@ -2615,37 +2635,44 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     if (!no_side_effects(cond->as.binary.right)) return false;
     if (upd->kind != N_POSTFIX || upd->as.postfix.op != OP_INC) return false;
     if (!is_loop_var_name(upd->as.postfix.arg, sym)) return false;
-    Node *only = body;
-    if (only->kind == N_BLOCK) {
-        if (only->as.block.items.len != 1) return false;
-        only = only->as.block.items.data[0];
+
+    Node *recvx[8], *args[8];
+    Sym *recvs[8];
+    int npush = 0;
+    if (body->kind == N_BLOCK) {
+        for (int i = 0; i < body->as.block.items.len; i++) {
+            if (npush >= 8) return false;
+            if (!push_stmt_parts(body->as.block.items.data[i], &recvx[npush],
+                                 &args[npush]))
+                return false;
+            recvs[npush] = recvx[npush]->as.name.sym;
+            for (int j = 0; j < npush; j++)
+                if (recvs[j] == recvs[npush]) return false;
+            npush++;
+        }
+    } else {
+        if (!push_stmt_parts(body, &recvx[0], &args[0])) return false;
+        recvs[0] = recvx[0]->as.name.sym;
+        npush = 1;
     }
-    if (only->kind != N_EXPR_STMT) return false;
-    Node *call = only->as.exprStmt.expr;
-    if (!call || call->kind != N_CALL) return false;
-    if (call->as.call.methodId != CG_M_ARR_PUSH ||
-        call->as.call.args.len != 1)
-        return false;
-    Node *arg = call->as.call.args.data[0];
-    bool constant = arg->kind == N_NUM;
-    if (!constant && !append_value_ok(arg)) return false;
-    Node *callee = call->as.call.callee;
-    if (!callee || callee->kind != N_MEMBER) return false;
-    Node *recv = callee->as.member.object;
-    if (!recv || recv->kind != N_NAME || !recv->as.name.sym) return false;
+    if (npush == 0 || f->nreserved + npush > 8) return false;
+    bool constant = npush == 1 && args[0]->kind == N_NUM;
 
     declare_storage(g, f, sym);
     Val from = emit_expr(g, f, init->as.decl.init);
     emit_stmt(g, f, init);
-    Val arr = emit_expr(g, f, recv);
+    Val arrs[8];
+    for (int i = 0; i < npush; i++) arrs[i] = emit_expr(g, f, recvx[i]);
     Val bound = emit_expr(g, f, cond->as.binary.right);
     int headers_before = f->nheaders, wholes_before = f->nwholes;
     int unchecked_before = f->nunchecked;
-    Sym *reserved_before = f->reserved_sym;
+    int nres_before = f->nreserved;
+    Sym *res_before[8];
+    for (int i = 0; i < nres_before; i++) res_before[i] = f->reserved_syms[i];
     int inclusive = op == OP_LE ? 1 : 0;
 
     if (constant) {
-        Val value = emit_expr(g, f, arg);
+        Val value = emit_expr(g, f, args[0]);
         declare(g, "tandem_array_fill_loop",
                 "i32 (i64, i64, i64, i64, i32)");
         char *res = tmp(f);
@@ -2654,7 +2681,7 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
         emit(f,
              "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
              "i64 %s, i32 %d)",
-             res, box(f, arr), box(f, value), box(f, from), box(f, bound),
+             res, box(f, arrs[0]), box(f, value), box(f, from), box(f, bound),
              inclusive);
         char *fell_back = tmp(f);
         emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
@@ -2671,37 +2698,56 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
         return true;
     }
 
-    // The loop's stores go straight into the payload, so the buffer has to be
-    // told what they are before it starts: every one of them a string, or not.
+    // The loop's stores go straight into the payload, so each buffer has to
+    // be told what they are before the loop starts: every one of them a
+    // string, or not. A body of more than one push reserves every receiver,
+    // and the fast arm stores into all of them with no capacity test.
     declare(g, "tandem_array_note_loop_strings", "void (i64, i32)");
-    emit(f, "call void @tandem_array_note_loop_strings(i64 %s, i32 %d)",
-         box(f, arr), is_string_expr(arg) ? 1 : 0);
+    for (int i = 0; i < npush; i++)
+        emit(f, "call void @tandem_array_note_loop_strings(i64 %s, i32 %d)",
+             box(f, arrs[i]), is_string_expr(args[i]) ? 1 : 0);
     declare(g, "tandem_array_reserve_loop", "i32 (i64, i64, i64, i32)");
-    char *res = tmp(f);
+    char *all_ok = NULL;
+    for (int i = 0; i < npush; i++) {
+        char *res = tmp(f);
+        emit(f,
+             "%s = call i32 @tandem_array_reserve_loop(i64 %s, i64 %s, i64 %s, "
+             "i32 %d)",
+             res, box(f, arrs[i]), box(f, from), box(f, bound), inclusive);
+        char *ok = tmp(f);
+        emit(f, "%s = icmp ne i32 %s, 0", ok, res);
+        if (!all_ok) {
+            all_ok = ok;
+        } else {
+            char *both = tmp(f);
+            emit(f, "%s = and i1 %s, %s", both, all_ok, ok);
+            all_ok = both;
+        }
+    }
     char *slow = label(f, "resslow");
     char *fast = label(f, "resfast");
     char *done = label(f, "resdone");
-    emit(f,
-         "%s = call i32 @tandem_array_reserve_loop(i64 %s, i64 %s, i64 %s, "
-         "i32 %d)",
-         res, box(f, arr), box(f, from), box(f, bound), inclusive);
-    char *fell_back = tmp(f);
-    emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
-    cond_br(f, fell_back, slow, fast);
+    cond_br(f, all_ok, fast, slow);
 
     label_line(f, fast);
-    f->reserved_sym = recv->as.name.sym;
+    for (int i = 0; i < npush; i++)
+        f->reserved_syms[f->nreserved++] = recvs[i];
     // A pushed literal or a name already holds its value: nothing in this
     // loop can call, so nothing can raise the exception flag or read the
     // span. The store and the test are dropped on the fast arm only.
     bool quiet_before = f->quiet_body;
-    f->quiet_body = quiet_before || arg->kind == N_STR || arg->kind == N_NUM ||
-                    arg->kind == N_NAME;
+    bool quiet_args = true;
+    for (int i = 0; i < npush; i++)
+        if (!(args[i]->kind == N_STR || args[i]->kind == N_NUM ||
+              args[i]->kind == N_NAME))
+            quiet_args = false;
+    f->quiet_body = quiet_before || quiet_args;
     char *exit_fast = label(f, "forexit");
     emit_for_body(g, f, st, sym, exit_fast);
     label_line(f, exit_fast);
     f->quiet_body = quiet_before;
-    f->reserved_sym = reserved_before;
+    f->nreserved = nres_before;
+    for (int i = 0; i < nres_before; i++) f->reserved_syms[i] = res_before[i];
     br(f, done);
 
     label_line(f, slow);
@@ -4811,9 +4857,12 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             // A counted loop reserved room for every append in its preheader
             // (try_push_loop), so nothing in this body can find the buffer
             // full: the store is the whole of `push`, with no test and no call.
-            bool reserved = f->reserved_sym &&
-                            callee->as.member.object->kind == N_NAME &&
-                            callee->as.member.object->as.name.sym == f->reserved_sym;
+            bool reserved = false;
+            if (callee->as.member.object->kind == N_NAME) {
+                Sym *rs = callee->as.member.object->as.name.sym;
+                for (int ri = 0; ri < f->nreserved; ri++)
+                    if (f->reserved_syms[ri] == rs) reserved = true;
+            }
             if (reserved) {
                 char *data = tmp(f);
                 emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
@@ -4850,7 +4899,8 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
             // all-strings flag, because this store never reaches the helper that
             // maintains it. A push of a string says nothing: an empty buffer
             // starts out all strings and stays one.
-            if (!is_string_expr(e->as.call.args.data[0])) {
+            if (!numbers_array(callee->as.member.object->t) &&
+                !is_string_expr(e->as.call.args.data[0])) {
                 declare(g, "tandem_array_forget_strings", "void (i64)");
                 emit(f, "call void @tandem_array_forget_strings(i64 %s)", recv);
             }
