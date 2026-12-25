@@ -1,2 +1,2 @@
-//! expect: parameter 'a' of 'f' expects number but got string
+//! expect: Type error: parameter 'a' of 'f' expects f64 but got string
 fn f(a: f64) { return a; } f("x");

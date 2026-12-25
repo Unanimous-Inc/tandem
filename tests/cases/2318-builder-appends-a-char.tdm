@@ -1,0 +1,8 @@
+//! stdout: ^builder char ok$
+const b = new Builder();
+const e: char = "é";
+b.append(e);
+b.append("x");
+assert(b.toString() === "éx");
+assert(b.len() === 2);
+println("builder char ok");

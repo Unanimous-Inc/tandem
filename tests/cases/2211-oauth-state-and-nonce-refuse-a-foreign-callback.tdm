@@ -55,8 +55,8 @@ fn b64(value: string): string {
   return oauth.base64url(bytesOfLocal(value));
 }
 
-fn bytesOfLocal(text: string): number[] {
-  const out: number[] = [];
+fn bytesOfLocal(text: string): f64[] {
+  const out: f64[] = [];
   let i = 0;
   while (i < text.length) {
     const cp = text.codePointAt(i);

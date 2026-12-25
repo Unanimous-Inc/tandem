@@ -12,7 +12,7 @@ const n = argv.length > 0 ? Number(argv[0]) : 10000;
 const target = argv.length > 1 ? Number(argv[1]) : 1000;
 
 const late = [];
-async fn sleeper(i: number, deadline: number): void {
+async fn sleeper(i: f64, deadline: f64): void {
   await delay(deadline - Date.monotonicMs());
   late[i] = Date.monotonicMs() - deadline;
 }

@@ -1,2 +1,2 @@
-//! expect: cannot compare number with string
+//! expect: Type error: cannot compare i64 with string
 1 < "a";

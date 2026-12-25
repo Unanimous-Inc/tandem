@@ -9,14 +9,14 @@ const dir = "/tmp/tandem-case-2234";
 fs.rm(dir, { recursive: true, force: true });
 const uploads = new assets.Uploads({ dir: dir, maxBytes: 1024 });
 
-fn store(entity: any, bytes: number[], declared: string): any {
+fn store(entity: any, bytes: f64[], declared: string): any {
   const req = new web.Request();
   req.headers.set("content-type", declared);
   req.body = bytes;
   return uploads.put(req);
 }
 
-const png: number[] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1];
+const png: f64[] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 1];
 const stored = store(null, png, "text/html");
 assert(stored.type === "image/png");
 assert(stored.name.endsWith(".png"));
@@ -37,7 +37,7 @@ assert(pdf.type === "application/pdf");
 
 // HTML, SVG and a plain script are not formats this stores, whatever the
 // header claims.
-fn refused(bytes: number[], declared: string): boolean {
+fn refused(bytes: f64[], declared: string): boolean {
   try {
     store(null, bytes, declared);
   } catch (e) {
@@ -45,7 +45,7 @@ fn refused(bytes: number[], declared: string): boolean {
   }
   return false;
 }
-const html: number[] = [];
+const html: f64[] = [];
 for (const ch of "<html><script>alert(1)</script>") html.push(ch.charCodeAt(0));
 assert(refused(html, "image/png"));
 assert(refused([0x3c, 0x73, 0x76, 0x67], "image/svg+xml"));
@@ -54,7 +54,7 @@ assert(refused([], "image/png"));
 
 // Over the cap is a 413.
 let tooBig = false;
-const over: number[] = [];
+const over: f64[] = [];
 for (let i = 0; i < 2000; i++) over.push(0x89);
 try {
   store(null, over, "image/png");

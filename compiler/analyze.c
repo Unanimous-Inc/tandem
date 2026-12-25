@@ -3093,15 +3093,38 @@ static Node *fold_unary(Analyzer *A, UnOp op, Node *arg, int line, int col) {
     }
 }
 
+// The numeric type an operation on two widths answers. The double absorbs
+// every integer; two integers answer the smallest width both fit: the wider
+// one when they share signedness, and the signed type that holds the unsigned
+// one when they do not. `u64` with a signed integer has no wider integer, so
+// the answer is the double.
+static Ty *num_widen(Ty *l, Ty *r) {
+    if (l->bits == 0 || r->bits == 0) return T_f64;
+    if (l->signedInt == r->signedInt)
+        return l->bits >= r->bits ? l : r;
+    Ty *uns = l->signedInt ? r : l;
+    Ty *sig = l->signedInt ? l : r;
+    if (uns->bits < sig->bits) return sig;
+    if (sig->bits == 64) return T_f64;
+    if (uns->bits == 8 && sig->bits == 8) return T_i16;
+    if (uns->bits == 16 && sig->bits == 16) return T_i32;
+    return T_i64;
+}
+
+// The result type of a binary operator on two operand types. An operator on
+// two named widths answers their common width; a scalar that is not a named
+// numeric type (any, unknown, a union) keeps the answer the language always
+// gave, the double. Division always answers the double.
 static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
     switch (op) {
         case OP_ADD:
             if (l->k == TY_STRING || r->k == TY_STRING) return T_string;
-            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return T_f64;
+            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return num_widen(l, r);
             return T_unknown;
+        case OP_DIV:
+            return T_f64;
         case OP_SUB:
         case OP_MUL:
-        case OP_DIV:
         case OP_MOD:
         case OP_BAND:
         case OP_BOR:
@@ -3109,6 +3132,7 @@ static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
         case OP_SHL:
         case OP_SHR:
         case OP_USHR:
+            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return num_widen(l, r);
             return T_f64;
         case OP_IN:
             return T_boolean;
@@ -3205,7 +3229,7 @@ static bool int_literal_within_window(Node *v) {
     buf[j] = 0;
     errno = 0;
     char *end = NULL;
-    long long iv = strtoll(buf, &end, 10);
+    long long iv = strtoll(buf, &end, 0);
     if (errno != 0 || !end || *end) return false;
     return iv >= -9007199254740992LL && iv <= 9007199254740992LL;
 }
@@ -3297,6 +3321,7 @@ static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int
 static void check_operands(BinOp op, Node *left, Node *right, int line, int col) {
     Ty *lt = left->t ? left->t : T_unknown;
     Ty *rt = right->t ? right->t : T_unknown;
+    TypeAnn *number_ann = ann_prim(PRIM_F64);
     TypeAnn *string_ann = ann_prim(PRIM_STRING);
     if (op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
         op == OP_BAND || op == OP_BOR || op == OP_BXOR || op == OP_SHL ||
@@ -3304,7 +3329,7 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
         Node *nodes[2] = {left, right};
         Ty *types[2] = {lt, rt};
         for (int i = 0; i < 2; i++) {
-            if (!ty_is_numeric(types[i]))
+            if (ann_is_disjoint(types[i], number_ann))
                 compile_error(nodes[i]->line, nodes[i]->col,
                               "Type error: expected a number for '%s' but got %s",
                               op_text(op), ty_name(types[i]));
@@ -3312,8 +3337,10 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
         return;
     }
     if (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE) {
-        bool numbers = ty_is_numeric(lt) && ty_is_numeric(rt);
-        bool strings = !ann_is_disjoint(lt, string_ann) && !ann_is_disjoint(rt, string_ann);
+        bool numbers = !ann_is_disjoint(lt, number_ann) &&
+                       !ann_is_disjoint(rt, number_ann);
+        bool strings = (!ann_is_disjoint(lt, string_ann) && !ann_is_disjoint(rt, string_ann)) ||
+                       (lt->k == TY_CHAR && rt->k == TY_CHAR);
         if (!numbers && !strings)
             compile_error(line, col, "Type error: cannot compare %s with %s",
                           ty_name(lt), ty_name(rt));
@@ -5232,22 +5259,51 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             Node *folded = fold_unary(A, e->as.unary.op, arg, e->line, e->col);
             if (folded) return folded;
             e->as.unary.arg = arg;
-            e->t = e->as.unary.op == OP_NOT      ? T_boolean
-                   : e->as.unary.op == OP_TYPEOF ? T_string
-                                                 : T_f64;
+            Ty *at = arg->t ? arg->t : T_unknown;
+            if (e->as.unary.op == OP_NOT) {
+                e->t = T_boolean;
+            } else if (e->as.unary.op == OP_TYPEOF) {
+                e->t = T_string;
+            } else if (e->as.unary.op == OP_NEG && at->k == TY_NUMBER &&
+                       at->bits != 0) {
+                if (at->signedInt) e->t = at;
+                else if (at->bits == 8) e->t = T_i16;
+                else if (at->bits == 16) e->t = T_i32;
+                else if (at->bits == 32) e->t = T_i64;
+                else e->t = T_f64;
+            } else if (e->as.unary.op == OP_BNOT && at->k == TY_NUMBER &&
+                       at->bits != 0) {
+                e->t = T_i64;
+            } else if ((e->as.unary.op == OP_INC || e->as.unary.op == OP_DEC) &&
+                       at->k == TY_NUMBER) {
+                e->t = at;
+            } else {
+                e->t = T_f64;
+            }
             return e;
         }
 
-        case N_POSTFIX:
+        case N_POSTFIX: {
             e->as.postfix.arg = analyze_expr(A, e->as.postfix.arg);
-            e->t = T_f64;
+            Ty *pt = e->as.postfix.arg->t ? e->as.postfix.arg->t : T_unknown;
+            e->t = pt->k == TY_NUMBER ? pt : T_f64;
             return e;
+        }
 
         case N_BINARY: {
             Node *left = analyze_expr(A, e->as.binary.left);
             Node *right = analyze_expr(A, e->as.binary.right);
             Node *folded = fold_binary(A, e->as.binary.op, left, right, e->line, e->col);
-            if (folded) return folded;
+            if (folded) {
+                // Division answers the double even when the folded value is
+                // whole: `let x: i64 = 8 / 2` is still a double in an integer
+                // slot, which is part of what `/` means.
+                if (e->as.binary.op == OP_DIV && folded->kind == N_NUM) {
+                    folded->as.num.frac = true;
+                    folded->t = T_f64;
+                }
+                return folded;
+            }
             check_operands(e->as.binary.op, left, right, e->line, e->col);
             e->as.binary.left = left;
             e->as.binary.right = right;

@@ -36,5 +36,5 @@ assert(numberFirst(1 / 0) === "Infinityk");
 
 // ---- 2^53 is the first value past the fast path, and stays exact ----
 assert(key(9007199254740992) === "k9007199254740992");
-assert(key(9007199254740993) === "k9007199254740992"); // not representable, rounds to 2^53
-assert(key(18014398509481984) === "k18014398509481984");
+assert(key(9007199254740993.0) === "k9007199254740992"); // not representable, rounds to 2^53
+assert(key(18014398509481984.0) === "k18014398509481984");

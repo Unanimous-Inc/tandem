@@ -28,7 +28,7 @@ const resp =
 const srv = net.listen(port, "127.0.0.1");
 println("listening " + String(port));
 
-async fn handle(conn: number): void {
+async fn handle(conn: f64): void {
   let carry = "";
   while (true) {
     const data = net.recv(conn, 65536);

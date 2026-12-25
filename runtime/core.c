@@ -2767,8 +2767,20 @@ void tandem_type_error(const char *what, Value v, int32_t ann, int line,
     char type[512];
     type_to_string(ann, type, sizeof type);
     char buf[1024];
-    snprintf(buf, sizeof buf, "Type error: %s expects %s but got %s", what, type,
-             tandem_value_type_name(v));
+    if (ann >= 0 && tandem_anns[ann].kind >= A_I8 &&
+        tandem_anns[ann].kind <= A_U64 && is_num(v)) {
+        double d = to_double(v);
+        Str *text = as_str(tandem_str_from_double(d));
+        snprintf(buf, sizeof buf, "Type error: %s expects %s but the value %.*s is out of range",
+                 what, type, (int)text->len, text->data);
+    } else if (ann >= 0 && tandem_anns[ann].kind == A_CHAR && is_str(v)) {
+        snprintf(buf, sizeof buf,
+                 "Type error: %s expects char but the text is %d code points, not one",
+                 what, (int)tandem_str_cp_length(v));
+    } else {
+        snprintf(buf, sizeof buf, "Type error: %s expects %s but got %s", what, type,
+                 tandem_value_type_name(v));
+    }
     fail_here(buf, line, col);
 }
 

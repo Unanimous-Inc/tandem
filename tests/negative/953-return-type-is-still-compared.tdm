@@ -1,4 +1,4 @@
-//! expect: expects \(number\) => string but got function
+//! expect: Type error: 'show' expects \(f64\) => string but got function
 //! names: expects (number) => string but got function
 //! line: 9
 // The other half of the `void` rule: a `void` return discards a value, but a

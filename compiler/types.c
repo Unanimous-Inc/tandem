@@ -536,6 +536,7 @@ bool ty_is_subtype(Ty *a, Ty *b) {
         return a->bits < b->bits;
     }
     if (a->k == TY_ENUM && b->k == TY_NUMBER) return true;
+    if (a->k == TY_CHAR && b->k == TY_STRING) return true;
     if (a->k == TY_PARAM || b->k == TY_PARAM) return true; // unresolvable, accept
     // A tuple is a fixed-length array: each position must fit the element.
     if (a->k == TY_TUPLE && b->k == TY_ARRAY) {
@@ -970,7 +971,16 @@ static int prim_matches(Ty *ty, PrimName name) {
         return all_yes ? MATCH_NO : MATCH_MAYBE;
     }
     Ty *named = prim_numeric_ty(name);
-    if (named) return ty == named ? MATCH_YES : MATCH_NO;
+    if (named) {
+        if (ty->k != TY_NUMBER && ty->k != TY_CHAR) return MATCH_NO;
+        if (ty == named) return MATCH_YES;
+        if (ty->k == TY_NUMBER && ty_is_subtype(ty, named)) return MATCH_YES;
+        // Two numeric types overlap in value, so a narrowing is a runtime range
+        // check at the boundary rather than a compile-time refusal.
+        if (ty->k == TY_NUMBER && named->k == TY_NUMBER) return MATCH_MAYBE;
+        return MATCH_NO;
+    }
+    if (name == PRIM_STRING && ty->k == TY_CHAR) return MATCH_YES;
     TyKind want;
     switch (name) {
         case PRIM_STRING: want = TY_STRING; break;

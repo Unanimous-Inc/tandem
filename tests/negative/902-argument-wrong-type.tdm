@@ -1,4 +1,4 @@
-//! expect: Type error: parameter 'a' of 'f' expects number but got string
+//! expect: Type error: parameter 'a' of 'f' expects f64 but got string
 //! names: parameter 'a' of 'f'
 //! line: 5
 fn f(a: f64) { return a; }

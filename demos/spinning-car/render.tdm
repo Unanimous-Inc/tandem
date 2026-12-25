@@ -18,7 +18,7 @@ import { Mesh, Part, PART_COUNT, Team, Vec3 } from "./scene.tdm";
 
 export const RGB_TAG = 33554432;
 
-export fn pack(r: number, g: number, b: number): number {
+export fn pack(r: f64, g: f64, b: f64): f64 {
   let ri = Math.floor(r);
   let gi = Math.floor(g);
   let bi = Math.floor(b);
@@ -31,20 +31,20 @@ export fn pack(r: number, g: number, b: number): number {
   return RGB_TAG + ri * 65536 + gi * 256 + bi;
 }
 
-fn redOf(c: number): number {
+fn redOf(c: f64): f64 {
   return Math.floor((c - RGB_TAG) / 65536) % 256;
 }
 
-fn greenOf(c: number): number {
+fn greenOf(c: f64): f64 {
   return Math.floor((c - RGB_TAG) / 256) % 256;
 }
 
-fn blueOf(c: number): number {
+fn blueOf(c: f64): f64 {
   return (c - RGB_TAG) % 256;
 }
 
 // A colour scaled towards black (`k` below one) or towards white (above one).
-fn shade(c: number, k: number): number {
+fn shade(c: f64, k: f64): f64 {
   const r = redOf(c);
   const g = greenOf(c);
   const b = blueOf(c);
@@ -55,7 +55,7 @@ fn shade(c: number, k: number): number {
   return pack(r + (255 - r) * t, g + (255 - g) * t, b + (255 - b) * t);
 }
 
-fn mix(a: number, b: number, t: number): number {
+fn mix(a: f64, b: f64, t: f64): f64 {
   const r = redOf(a) + (redOf(b) - redOf(a)) * t;
   const g = greenOf(a) + (greenOf(b) - greenOf(a)) * t;
   const bl = blueOf(a) + (blueOf(b) - blueOf(a)) * t;
@@ -68,7 +68,7 @@ fn mix(a: number, b: number, t: number): number {
 // glyph and its two colours, with none of the width or clipping work a general
 // `set` has to do, because a renderer already knows its cell is one column.
 export interface Surface {
-  put(x: number, y: number, glyph: string, fg: number, bg: number): void;
+  put(x: f64, y: f64, glyph: string, fg: f64, bg: f64): void;
 }
 
 // ---- liveries -------------------------------------------------------------
@@ -77,19 +77,19 @@ export interface Surface {
 
 export interface Livery {
   name: string;
-  body: number;
-  bodyDark: number;
-  accent: number;
-  tyre: number;
-  rim: number;
-  halo: number;
-  wing: number;
-  helmet: number;
-  metal: number;
-  light: number;
-  floorTop: number;
-  floorBottom: number;
-  shadow: number;
+  body: f64;
+  bodyDark: f64;
+  accent: f64;
+  tyre: f64;
+  rim: f64;
+  halo: f64;
+  wing: f64;
+  helmet: f64;
+  metal: f64;
+  light: f64;
+  floorTop: f64;
+  floorBottom: f64;
+  shadow: f64;
 }
 
 export const LIVERIES: Livery[] = [
@@ -149,10 +149,10 @@ export const SHADES = 3;
 
 export class Palette {
   private name: string;
-  private fgLut: number[] = [];
-  private bgLut: number[] = [];
+  private fgLut: f64[] = [];
+  private bgLut: f64[] = [];
   private glyphs: string[] = [];
-  shadowOf: number;
+  shadowOf: f64;
 
   constructor(self: Palette, livery: Livery) {
     self.name = livery.name;
@@ -181,24 +181,24 @@ export class Palette {
   }
 
   // The colour of one surface class, which is what a legend or a test wants.
-  colourOf(self: Palette, part: Part): number {
+  colourOf(self: Palette, part: Part): f64 {
     return self.fgLut[part * SHADES + (SHADES - 1)];
   }
 
-  fg(self: Palette, part: number, level: number): number {
+  fg(self: Palette, part: f64, level: f64): f64 {
     return self.fgLut[part * SHADES + level];
   }
 
-  bg(self: Palette, part: number, level: number): number {
+  bg(self: Palette, part: f64, level: f64): f64 {
     return self.bgLut[part * SHADES + level];
   }
 
-  glyph(self: Palette, level: number): string {
+  glyph(self: Palette, level: f64): string {
     return self.glyphs[level];
   }
 
-  private partColours(self: Palette, livery: Livery): number[] {
-    const out: number[] = [];
+  private partColours(self: Palette, livery: Livery): f64[] {
+    const out: f64[] = [];
     for (let p = 0; p < PART_COUNT; p++) {
       out.push(livery.floorBottom);
     }
@@ -223,11 +223,11 @@ export class Palette {
 // ---- the generic framebuffer ---------------------------------------------
 
 export class Grid<T> {
-  width: number;
-  height: number;
+  width: f64;
+  height: f64;
   data: T[];
 
-  constructor(self: Grid<T>, width: number, height: number, fill: T) {
+  constructor(self: Grid<T>, width: f64, height: f64, fill: T) {
     self.width = width;
     self.height = height;
     self.data = [];
@@ -267,52 +267,52 @@ const RIM = 0.30;
 
 export class Renderer {
   mesh: Mesh;
-  width: number = 0;
-  height: number = 0;
+  width: f64 = 0;
+  height: f64 = 0;
   palette: Palette;
   // per-vertex frame state
-  private sx: number[] = [];
-  private sy: number[] = [];
-  private invd: number[] = [];
-  private lum: number[] = [];
+  private sx: f64[] = [];
+  private sy: f64[] = [];
+  private invd: f64[] = [];
+  private lum: f64[] = [];
   // per-cell state
-  private depth: Grid<number>;
-  private tri: Grid<number>;
-  private cellLum: Grid<number>;
-  private edge: Grid<number>;
-  private floorBg: Grid<number>;
-  private shadowBg: number[][];
+  private depth: Grid<f64>;
+  private tri: Grid<f64>;
+  private cellLum: Grid<f64>;
+  private edge: Grid<f64>;
+  private floorBg: Grid<f64>;
+  private shadowBg: f64[][];
   // triangle records, one per rasterised triangle, preallocated to the mesh
-  private tax: number[] = [];
-  private tay: number[] = [];
-  private tbx: number[] = [];
-  private tby: number[] = [];
-  private tcx: number[] = [];
-  private tcy: number[] = [];
-  private tla: number[] = [];
-  private tlb: number[] = [];
-  private tlc: number[] = [];
-  private tia: number[] = [];
-  private tib: number[] = [];
-  private tic: number[] = [];
-  private tpart: number[] = [];
-  private triCount: number = 0;
-  posArea: number = 0;
-  negArea: number = 0;
-  tilt: number = TILT_DEFAULT;
-  private scaleX: number = 0;
-  private scaleY: number = 0;
-  private cull: number = 0;
-  private rasterised: number = 0;
+  private tax: f64[] = [];
+  private tay: f64[] = [];
+  private tbx: f64[] = [];
+  private tby: f64[] = [];
+  private tcx: f64[] = [];
+  private tcy: f64[] = [];
+  private tla: f64[] = [];
+  private tlb: f64[] = [];
+  private tlc: f64[] = [];
+  private tia: f64[] = [];
+  private tib: f64[] = [];
+  private tic: f64[] = [];
+  private tpart: f64[] = [];
+  private triCount: f64 = 0;
+  posArea: f64 = 0;
+  negArea: f64 = 0;
+  tilt: f64 = TILT_DEFAULT;
+  private scaleX: f64 = 0;
+  private scaleY: f64 = 0;
+  private cull: f64 = 0;
+  private rasterised: f64 = 0;
 
-  constructor(self: Renderer, mesh: Mesh, palette: Palette, width: number, height: number) {
+  constructor(self: Renderer, mesh: Mesh, palette: Palette, width: f64, height: f64) {
     self.mesh = mesh;
     self.palette = palette;
-    self.depth = new Grid<number>(0, 0, 0);
-    self.tri = new Grid<number>(0, 0, -1);
-    self.cellLum = new Grid<number>(0, 0, 0);
-    self.edge = new Grid<number>(0, 0, 0);
-    self.floorBg = new Grid<number>(0, 0, 0);
+    self.depth = new Grid<f64>(0, 0, 0);
+    self.tri = new Grid<f64>(0, 0, -1);
+    self.cellLum = new Grid<f64>(0, 0, 0);
+    self.edge = new Grid<f64>(0, 0, 0);
+    self.floorBg = new Grid<f64>(0, 0, 0);
     self.shadowBg = [[], [], []];
     for (let i = 0; i < mesh.pointCount; i++) {
       self.sx.push(0);
@@ -339,19 +339,19 @@ export class Renderer {
     self.resize(width, height);
   }
 
-  get triangles(self: Renderer): number {
+  get triangles(self: Renderer): f64 {
     return self.rasterised;
   }
 
   // The camera's angle above the floor, which the arrow keys move.
-  setTilt(self: Renderer, t: number): void {
+  setTilt(self: Renderer, t: f64): void {
     if (t < TILT_MIN) t = TILT_MIN;
     if (t > TILT_MAX) t = TILT_MAX;
     self.tilt = t;
   }
 
   // The surface class that owns a cell of the last frame, or -1 for the floor.
-  partAt(self: Renderer, x: number, y: number): number {
+  partAt(self: Renderer, x: f64, y: f64): f64 {
     if (x < 0 || y < 0 || x >= self.width || y >= self.height) return -1;
     const id = self.tri.data[y * self.width + x];
     if (id < 0) return -1;
@@ -360,8 +360,8 @@ export class Renderer {
 
   // What the last frame was made of: how many cells each surface class owns.
   // A case uses it to assert the picture is a car and not a blank frame.
-  survey(self: Renderer): number[] {
-    const out: number[] = [];
+  survey(self: Renderer): f64[] {
+    const out: f64[] = [];
     for (let p = 0; p < PART_COUNT; p++) out.push(0);
     const tri = self.tri.data;
     const tpart = self.tpart;
@@ -381,18 +381,18 @@ export class Renderer {
 
   // Every buffer is rebuilt here and only here, so a resize is the one place a
   // frame is allowed to allocate.
-  resize(self: Renderer, width: number, height: number): void {
+  resize(self: Renderer, width: f64, height: f64): void {
     const w = Math.max(20, Math.floor(width));
     const h = Math.max(8, Math.floor(height));
     self.width = w;
     self.height = h;
     self.scaleX = w * 0.66;
     self.scaleY = h * 1.75;
-    self.depth = new Grid<number>(w, h, 0);
-    self.tri = new Grid<number>(w, h, -1);
-    self.cellLum = new Grid<number>(w, h, 0);
-    self.edge = new Grid<number>(w, h, 0);
-    self.floorBg = new Grid<number>(w, h, 0);
+    self.depth = new Grid<f64>(w, h, 0);
+    self.tri = new Grid<f64>(w, h, -1);
+    self.cellLum = new Grid<f64>(w, h, 0);
+    self.edge = new Grid<f64>(w, h, 0);
+    self.floorBg = new Grid<f64>(w, h, 0);
     self.paintFloor();
   }
 
@@ -426,7 +426,7 @@ export class Renderer {
     // The shadow's three strengths, blended per cell from the cell it covers.
     for (let s = 0; s < 3; s++) {
       const strength = [0.62, 0.40, 0.18][s];
-      const row: number[] = [];
+      const row: f64[] = [];
       for (let i = 0; i < w * h; i++) {
         row.push(mix(data[i], livery.shadowOf, strength));
       }
@@ -435,7 +435,7 @@ export class Renderer {
   }
 
   // One frame. `angle` is turntable radians, `spin` the wheel angle.
-  draw(self: Renderer, surface: Surface, frame: number): void {
+  draw(self: Renderer, surface: Surface, frame: f64): void {
     const angle = 0.6 + frame * 0.055;
     self.depth.fillWith(0);
     self.tri.fillWith(-1);
@@ -448,7 +448,7 @@ export class Renderer {
     self.compose(surface);
   }
 
-  private transform(self: Renderer, angle: number, spin: number): void {
+  private transform(self: Renderer, angle: f64, spin: f64): void {
     const mesh = self.mesh;
     const n = mesh.pointCount;
     const ca = Math.cos(angle);
@@ -537,7 +537,7 @@ export class Renderer {
     }
   }
 
-  private triangle(self: Renderer, a: number, b: number, c: number, part: number): void {
+  private triangle(self: Renderer, a: f64, b: f64, c: f64, part: f64): void {
     const sx = self.sx;
     const sy = self.sy;
     const ax = sx[a];
@@ -739,7 +739,7 @@ export class Renderer {
 
   // How much of one cell a triangle covers, at 2x2. `candidate` is the triangle
   // whose cell the sub-sample falls in, so at most four tests per edge cell.
-  private coverage(self: Renderer, x: number, y: number): number {
+  private coverage(self: Renderer, x: f64, y: f64): f64 {
     const w = self.width;
     const h = self.height;
     const tri = self.tri.data;
@@ -766,7 +766,7 @@ export class Renderer {
     return covered;
   }
 
-  private inside(self: Renderer, id: number, px: number, py: number): boolean {
+  private inside(self: Renderer, id: f64, px: f64, py: f64): boolean {
     const ax = self.tax[id];
     const ay = self.tay[id];
     const bx = self.tbx[id];
@@ -854,7 +854,7 @@ export class Renderer {
 
 // Concatenate any mix of text and numbers; the first piece is always text, so
 // the running value is a string.
-export fn joined(...pieces: (string | number)[]): string {
+export fn joined(...pieces: (string | f64)[]): string {
   let out = "";
   for (const piece of pieces) {
     out = out + piece;
@@ -863,11 +863,11 @@ export fn joined(...pieces: (string | number)[]): string {
 }
 
 export interface HudState {
-  speed: number;
-  gear: number;
-  fps: number;
-  ms: number;
-  bytes: number;
+  speed: f64;
+  gear: f64;
+  fps: f64;
+  ms: f64;
+  bytes: f64;
   paused: boolean;
 }
 
@@ -884,7 +884,7 @@ export class Hud {
     self.palette = palette;
   }
 
-  private pad(self: Hud, n: number, width: number): string {
+  private pad(self: Hud, n: f64, width: f64): string {
     let s = `${Math.floor(n)}`;
     while (s.length < width) {
       s = `0${s}`;
@@ -892,7 +892,7 @@ export class Hud {
     return s;
   }
 
-  private bar(self: Hud, speed: number): string {
+  private bar(self: Hud, speed: f64): string {
     // A nested class: it exists only while this method runs, captures the
     // method's scope, and turns itself into text through toString.
     class Bar {
@@ -915,18 +915,18 @@ export class Hud {
   private text(
     self: Hud,
     surface: Surface,
-    x: number,
-    y: number,
+    x: f64,
+    y: f64,
     text: string,
-    fg: number,
-    bg: number
+    fg: f64,
+    bg: f64
   ): void {
     for (let i = 0; i < text.length; i++) {
       surface.put(x + i, y, text[i], fg, bg);
     }
   }
 
-  draw(self: Hud, surface: Surface, state: HudState, width: number, height: number): void {
+  draw(self: Hud, surface: Surface, state: HudState, width: f64, height: f64): void {
     const team = self.team;
     // The HUD sits on its own dark band so the car never collides with it.
     for (let x = 0; x < width; x++) {

@@ -1,2 +1,2 @@
-//! expect: 'n' expects number but got string
+//! expect: Type error: 'n' expects f64 but got string
 let n: f64 = 1; n = "s";

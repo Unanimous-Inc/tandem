@@ -1,4 +1,4 @@
-//! expect: argument 1 of 'cb' expects number but got string
+//! expect: Type error: argument 1 of 'cb' expects f64 but got string
 //! names: argument 1 of 'cb' expects number but got string
 //! line: 7
 // A callback parameter is a function value too: the annotation on its type

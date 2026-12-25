@@ -1,4 +1,4 @@
-//! expect: return value of 'f' expects \[number, number\] but got 3 elements
+//! expect: Type error: return value of 'f' expects \[f64, f64\] but got 3 elements
 //! names: expects [number, number] but got 3 elements
 //! line: 6
 // A function that promises a pair and returns a triple compiled silently: the

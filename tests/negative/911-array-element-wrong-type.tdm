@@ -1,4 +1,4 @@
-//! expect: array element expects number but got string
+//! expect: array element expects f64 but got string
 //! names: array element expects number
 //! line: 5
 const a: f64[] = [1, 2];

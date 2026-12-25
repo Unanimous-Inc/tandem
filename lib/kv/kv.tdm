@@ -24,7 +24,7 @@
 
 // A value a store can hold. A byte array is one number per byte, 0 to 255 --
 // the shape `net.recvBytes` and `fs.readFileBytes` already answer.
-export type KvValue = number | string | boolean | null | number[];
+export type KvValue = f64 | string | boolean | null | f64[];
 
 // One key and its value, as `entries` and `scan` hand them back.
 export interface Entry {
@@ -81,17 +81,17 @@ export interface Store {
 
   // The keys that start with `prefix`, sorted, at most `limit` of them. A
   // limit of 0 or less means all of them; an empty prefix means every key.
-  keys(prefix: string, limit: number): string[];
+  keys(prefix: string, limit: f64): string[];
 
   // The same selection with the values attached, in key order.
-  entries(prefix: string, limit: number): Entry[];
+  entries(prefix: string, limit: f64): Entry[];
 
   // Every entry under `prefix`, one at a time, in key order. The body gets a
   // copy, so mutating it cannot change the store.
   scan(prefix: string, body: EntryFn): void;
 
   // How many keys start with `prefix`; pass "" for the whole store.
-  count(prefix: string): number;
+  count(prefix: string): f64;
 
   // Remove every entry.
   clear(): void;
@@ -145,7 +145,7 @@ export fn checkValue(value: KvValue, key: string, driver: string = "kv"): KvValu
 // A copy a caller may hold without being able to write through it.
 export fn copyValue(value: KvValue): KvValue {
   if (Array.isArray(value)) {
-    const out: number[] = [];
+    const out: f64[] = [];
     for (let i = 0; i < value.length; i++) out.push(value[i]);
     return out;
   }

@@ -20,16 +20,16 @@
 import { App, Canvas, Color, FrameEvent, KeyEvent, PointerEvent } from "../lib/ui/ui.tdm";
 
 class Options {
-  seconds: number = 0;
+  seconds: f64 = 0;
   animate: boolean = true;
 }
 
 class Stats {
-  painted: number = 0;
-  windowFrames: number = 0;
-  rate: number = 0;
-  sampledAt: number = 0;
-  started: number = 0;
+  painted: f64 = 0;
+  windowFrames: f64 = 0;
+  rate: f64 = 0;
+  sampledAt: f64 = 0;
+  started: f64 = 0;
 
   constructor(self: Stats) {
     self.started = Date.now();
@@ -42,7 +42,7 @@ class Stats {
   }
 
   // Frames painted per second over the time since the last sample.
-  sample(self: Stats): number {
+  sample(self: Stats): f64 {
     const now = Date.now();
     const elapsed = now - self.sampledAt;
     if (elapsed <= 0) return self.rate;
@@ -52,7 +52,7 @@ class Stats {
     return self.rate;
   }
 
-  seconds(self: Stats): number {
+  seconds(self: Stats): f64 {
     return (Date.now() - self.started) / 1000;
   }
 }
@@ -92,7 +92,7 @@ let clicks = 0;
 let shownKey = "";
 let shownCounter = "";
 
-fn boxFloor(): number {
+fn boxFloor(): f64 {
   return window.height() - 96;
 }
 

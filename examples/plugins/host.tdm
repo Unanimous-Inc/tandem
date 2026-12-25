@@ -36,11 +36,11 @@ const stats = describe(scaled);
 println("stats", stats.count, stats.total, stats.mean);
 
 // A closure crosses into the library and is called there.
-let seen: number[] = [];
+let seen: f64[] = [];
 const each = dyn.sym(mathx, "each", "(number[], (value: number) => void) => number");
 const count = each(
   scaled,
-  (v: number) => {
+  (v: f64) => {
     seen.push(v + 1);
   }
 );

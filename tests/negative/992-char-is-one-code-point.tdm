@@ -1,0 +1,4 @@
+//! expect: Type error: 'c' expects char but the text is 2 code points
+//! names: 2 code points
+//! line: 4
+let c: char = "ab";

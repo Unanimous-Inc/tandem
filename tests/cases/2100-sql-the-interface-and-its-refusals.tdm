@@ -57,17 +57,17 @@ assert(sql.bindValue(false, 1) === false);
 assert(sql.bindValue(null, 1) === null);
 
 // A blob is its bytes, and they are the same array back.
-const bytes: number[] = [0, 1, 254, 255];
+const bytes: f64[] = [0, 1, 254, 255];
 const kept = sql.bindValue(bytes, 1);
 assert(Array.isArray(kept) && kept.length === 4);
-const wide: number[] = [];
+const wide: f64[] = [];
 for (let i = 0; i < 1024 * 1024; i++) wide.push(i % 256);
 const big = sql.bindValue(wide, 1);
 assert(Array.isArray(big) && big.length === 1024 * 1024);
 
 // What a database has no value for is refused, with the position it came
 // from: a value pasted into SQL is what this is here to make impossible.
-fn refusal(value: any, position: number): string {
+fn refusal(value: any, position: f64): string {
   try {
     sql.bindValue(value, position);
   } catch (err) {
@@ -103,7 +103,7 @@ assert(sql.numberedPlaceholders(4, 2) === "$4, $5");
 
 class FakeStatement implements sql.Statement {
   rows: sql.Row[] = [];
-  at: number = -1;
+  at: f64 = -1;
   bound: sql.SqlValue[] = [];
   released: boolean = false;
 
@@ -115,24 +115,24 @@ class FakeStatement implements sql.Statement {
     return true;
   }
   reset(self: FakeStatement): void { self.at = -1; }
-  int(self: FakeStatement, index: number): number {
+  int(self: FakeStatement, index: f64): f64 {
     const v = self.value(index);
     if (kind v !== "number") throw new sql.SqlError("column " + String(index) + " is not an integer", "MISMATCH", "fake");
     return v;
   }
-  float(self: FakeStatement, index: number): number { return self.int(index); }
-  text(self: FakeStatement, index: number): string {
+  float(self: FakeStatement, index: f64): f64 { return self.int(index); }
+  text(self: FakeStatement, index: f64): string {
     const v = self.value(index);
     if (kind v !== "string") throw new sql.SqlError("column " + String(index) + " is not text", "MISMATCH", "fake");
     return v;
   }
-  blob(self: FakeStatement, index: number): number[] {
+  blob(self: FakeStatement, index: f64): f64[] {
     const v = self.value(index);
     if (!Array.isArray(v)) throw new sql.SqlError("column " + String(index) + " is not a blob", "MISMATCH", "fake");
     return v;
   }
-  isNull(self: FakeStatement, index: number): boolean { return self.value(index) === null; }
-  value(self: FakeStatement, index: number): sql.SqlValue { return self.rows[self.at][index]; }
+  isNull(self: FakeStatement, index: f64): boolean { return self.value(index) === null; }
+  value(self: FakeStatement, index: f64): sql.SqlValue { return self.rows[self.at][index]; }
   row(self: FakeStatement): sql.Row { return self.rows[self.at]; }
   rowObject(self: FakeStatement): Record<string, sql.SqlValue> {
     const out: Record<string, sql.SqlValue> = {};
@@ -140,7 +140,7 @@ class FakeStatement implements sql.Statement {
     for (let i = 0; i < cols.length; i++) out[cols[i].name] = self.value(i);
     return out;
   }
-  all(self: FakeStatement, maxRows: number): sql.Row[] {
+  all(self: FakeStatement, maxRows: f64): sql.Row[] {
     const out: sql.Row[] = [];
     while (self.step()) {
       out.push(self.row());
@@ -168,7 +168,7 @@ class FakeConnection implements sql.Connection {
     self.prepared.push(stmt);
     return stmt;
   }
-  exec(self: FakeConnection, text: string, params: sql.SqlValue[] = []): number {
+  exec(self: FakeConnection, text: string, params: sql.SqlValue[] = []): f64 {
     self.log.push(params.length === 0 ? "exec " + text : "exec " + text + " with " + String(params.length));
     return 1;
   }

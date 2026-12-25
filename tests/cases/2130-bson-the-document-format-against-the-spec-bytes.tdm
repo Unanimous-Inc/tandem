@@ -9,7 +9,7 @@
 
 import * as bson from "../../lib/mongo/bson.tdm";
 
-fn hexOf(b: number[]): string {
+fn hexOf(b: f64[]): string {
   const digits = "0123456789abcdef";
   let out = "";
   for (let i = 0; i < b.length; i++) {
@@ -19,16 +19,16 @@ fn hexOf(b: number[]): string {
   return out;
 }
 
-fn bytesOfHex(hex: string): number[] {
+fn bytesOfHex(hex: string): f64[] {
   const digits = "0123456789abcdef";
-  const out: number[] = [];
+  const out: f64[] = [];
   for (let i = 0; i < hex.length; i += 2) {
     out.push(digits.indexOf(hex[i]) * 16 + digits.indexOf(hex[i + 1]));
   }
   return out;
 }
 
-fn sameBytes(a: number[], b: number[]): boolean {
+fn sameBytes(a: f64[], b: f64[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false;
@@ -61,7 +61,7 @@ assert(hexOf(bson.encode(ints)) ===
   "2100000010610000000000106200ffffffff106300ffffff7f1064000000008000");
 const ts: any = { v: new bson.Timestamp(7, 1700000000) };
 assert(hexOf(bson.encode(ts)) === "100000001176000700000000f1536500");
-const decRaw: number[] = [15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 62, 48];
+const decRaw: f64[] = [15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 62, 48];
 const dec: any = { v: new bson.Decimal128(decRaw) };
 assert(hexOf(bson.encode(dec)) === "180000001376000f000000000000000000000000003e3000");
 const re: any = { v: new bson.Regex("^a.*z$", "im") };
@@ -228,7 +228,7 @@ if (scopedBack["v"] is bson.Code) {
 
 // ---- decodeFrom in the middle of a wire buffer ---------------------------
 
-const padded: number[] = [170, 187];
+const padded: f64[] = [170, 187];
 for (let i = 0; i < encoded.length; i++) padded.push(encoded[i]);
 const from = bson.decodeFrom(padded, 2);
 assert(from.next === 2 + encoded.length);
@@ -236,7 +236,7 @@ assert(from.doc["s"] === "héllo ☃");
 
 // ---- malformed documents are refused -------------------------------------
 
-fn refuses(bytes: number[]): string {
+fn refuses(bytes: f64[]): string {
   try {
     bson.decode(bytes);
   } catch (err) {

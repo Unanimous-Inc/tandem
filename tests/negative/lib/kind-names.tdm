@@ -1,9 +1,9 @@
 // The names another module may borrow for its annotations. Three of the five
 // are exported: a plain alias, a generic one, and one that names a function
 // type. `Hidden` is not, and neither is it reachable through the namespace.
-export type Id = number;
+export type Id = f64;
 export type Pair<A, B> = A | B;
-export type Handler = (n: number) => void;
+export type Handler = (n: f64) => void;
 type Hidden = string;
 
 export const KIND = "kinds";

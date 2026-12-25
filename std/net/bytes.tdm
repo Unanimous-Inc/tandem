@@ -21,12 +21,12 @@ export const SPACE = 32;
 export const TAB = 9;
 export const COLON = 58;
 
-export const CRLF: number[] = [13, 10];
-export const CRLFCRLF: number[] = [13, 10, 13, 10];
+export const CRLF: f64[] = [13, 10];
+export const CRLFCRLF: f64[] = [13, 10, 13, 10];
 
 // ---- sequences ----------------------------------------------------------
 
-export fn equals(a: number[], b: number[]): boolean {
+export fn equals(a: f64[], b: f64[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false;
@@ -34,7 +34,7 @@ export fn equals(a: number[], b: number[]): boolean {
   return true;
 }
 
-export fn startsWith(hay: number[], needle: number[], at: number = 0): boolean {
+export fn startsWith(hay: f64[], needle: f64[], at: f64 = 0): boolean {
   if (at + needle.length > hay.length) return false;
   for (let i = 0; i < needle.length; i++) {
     if (hay[at + i] !== needle[i]) return false;
@@ -44,7 +44,7 @@ export fn startsWith(hay: number[], needle: number[], at: number = 0): boolean {
 
 // The first index at or after `from` where `needle` sits, or -1. A needle
 // longer than what is left answers -1 rather than searching past the end.
-export fn indexOf(hay: number[], needle: number[], from: number = 0): number {
+export fn indexOf(hay: f64[], needle: f64[], from: f64 = 0): f64 {
   const n = needle.length;
   if (n === 0) return from <= hay.length ? from : -1;
   const last = hay.length - n;
@@ -65,15 +65,15 @@ export fn indexOf(hay: number[], needle: number[], from: number = 0): number {
   return -1;
 }
 
-export fn sliceOf(b: number[], start: number, end: number = -1): number[] {
+export fn sliceOf(b: f64[], start: f64, end: f64 = -1): f64[] {
   const stop = end < 0 || end > b.length ? b.length : end;
-  const out: number[] = [];
+  const out: f64[] = [];
   for (let i = start; i < stop; i++) out.push(b[i]);
   return out;
 }
 
-export fn concat(a: number[], b: number[]): number[] {
-  const out: number[] = [];
+export fn concat(a: f64[], b: f64[]): f64[] {
+  const out: f64[] = [];
   for (const x of a) out.push(x);
   for (const x of b) out.push(x);
   return out;
@@ -83,7 +83,7 @@ export fn concat(a: number[], b: number[]): number[] {
 
 // One byte wider than 0x7f is not ASCII, and a caller reading a header needs to
 // say so rather than have it quietly become a character.
-export fn isAscii(b: number[]): boolean {
+export fn isAscii(b: f64[]): boolean {
   for (const x of b) {
     if (x > 0x7f) return false;
   }
@@ -92,7 +92,7 @@ export fn isAscii(b: number[]): boolean {
 
 // Bytes to text, ASCII only. Nothing above 0x7f is accepted: a header that
 // carries one is refused by its parser, not mojibake'd into the program.
-export fn asciiText(b: number[], start: number = 0, end: number = -1): string {
+export fn asciiText(b: f64[], start: f64 = 0, end: f64 = -1): string {
   const stop = end < 0 || end > b.length ? b.length : end;
   let out = "";
   let i = start;
@@ -107,8 +107,8 @@ export fn asciiText(b: number[], start: number = 0, end: number = -1): string {
   return out;
 }
 
-export fn fromText(s: string): number[] {
-  const out: number[] = [];
+export fn fromText(s: string): f64[] {
+  const out: f64[] = [];
   let i = 0;
   while (i < s.length) {
     const cp = s.codePointAt(i);
@@ -135,7 +135,7 @@ export fn fromText(s: string): number[] {
 // UTF-8 to text. A byte sequence that is not valid UTF-8 throws, naming the
 // offset: a body a program asked to read as text is either text or a mistake
 // worth hearing about, and a replacement character would hide it.
-export fn text(b: number[], start: number = 0, end: number = -1): string {
+export fn text(b: f64[], start: f64 = 0, end: f64 = -1): string {
   const stop = end < 0 || end > b.length ? b.length : end;
   const chunks: string[] = [];
   let out = "";
@@ -189,7 +189,7 @@ export fn text(b: number[], start: number = 0, end: number = -1): string {
   return chunks.join("");
 }
 
-export fn hex(b: number[], start: number = 0, end: number = -1): string {
+export fn hex(b: f64[], start: f64 = 0, end: f64 = -1): string {
   const stop = end < 0 || end > b.length ? b.length : end;
   let out = "";
   for (let i = start; i < stop; i++) out += b[i].toString(16).padStart(2, "0");

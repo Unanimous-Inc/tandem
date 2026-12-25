@@ -76,25 +76,25 @@ assert(Color.hex(0x0a0b0c).mix(Color.rgb(0, 0, 0), 1).value() === 0);
 
 // ---- the event decoder -----------------------------------------------------
 
-fn blank(): number[] {
-  const bytes: number[] = [];
+fn blank(): f64[] {
+  const bytes: f64[] = [];
   for (let i = 0; i < 32; i++) bytes.push(0);
   return bytes;
 }
 
-fn put16(bytes: number[], at: number, value: number): void {
+fn put16(bytes: f64[], at: f64, value: f64): void {
   bytes[at] = value & 255;
   bytes[at + 1] = (value >> 8) & 255;
 }
 
-fn put32(bytes: number[], at: number, value: number): void {
+fn put32(bytes: f64[], at: f64, value: f64): void {
   bytes[at] = value & 255;
   bytes[at + 1] = (value >> 8) & 255;
   bytes[at + 2] = (value >> 16) & 255;
   bytes[at + 3] = (value >> 24) & 255;
 }
 
-fn keyPacket(code: number, keycode: number, window: number, state: number): number[] {
+fn keyPacket(code: f64, keycode: f64, window: f64, state: f64): f64[] {
   const bytes = blank();
   bytes[0] = code;
   bytes[1] = keycode;

@@ -1,4 +1,4 @@
-//! expect: Type error: 'v' expects number \| string but got boolean
+//! expect: Type error: 'v' expects f64 \| string but got boolean
 //! names: number | string
 //! line: 5
 let v: f64 | string = 1;

@@ -266,8 +266,35 @@ compile, and this fence says the opposite on purpose:
 let n: u8 = 256;   // Type error: 'n' expects u8 but got i64: 256 is out of range
 ```
 
-`let x: i64 = 7 / 2` does not compile either, because `/` answers `f64` and
-assignment does not narrow an `f64` to an integer.
+```tandem-refused
+let x: i64 = 7 / 2;   // `/` answers f64, which does not narrow into an i64
+```
+
+Arithmetic on two widths answers their common width: the wider of two with the
+same signedness, the signed width that holds both otherwise, and `f64` when
+either side is already `f64` (or there is no wider integer, as for `u64` with a
+signed integer). Division always answers `f64`, so `7 / 2` is `3.5` and an
+integer assignment of it is refused. `Math` answers `f64`. An operator on a
+value the checker cannot name keeps the `f64` it always answered. An integer
+literal is `i64` unless it is written with a fraction or an exponent, and one
+past 2^53 is refused at compile time because a double cannot hold it exactly.
+
+Overflow is checked where a value crosses a typed boundary — a binding, an
+argument, a return, a field, an element — with a sentence naming the type and
+the value; the arithmetic instructions themselves do not change. `char` is one
+Unicode scalar, written as a one-code-point string literal; text with two code
+points is refused rather than truncated.
+
+```tandem
+let small: i8 = 127;
+let wide: i64 = small + 1;
+let half: f64 = 7 / 2;
+let letter: char = "é";
+```
+
+```tandem-refused
+let pair: char = "ab";   // char holds one Unicode scalar, not two
+```
 
 ### Values and declarations
 

@@ -4,6 +4,6 @@
 // A class member names its receiver as its first parameter. The keyword is
 // gone, and writing it is refused once, at the keyword, with what to write.
 class Point {
-  x: number;
-  constructor(x: number) { this.x = x; }
+  x: f64;
+  constructor(x: f64) { this.x = x; }
 }

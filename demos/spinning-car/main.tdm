@@ -30,7 +30,7 @@ import { Hud, HudState, LIVERIES, Livery, Palette, Renderer, Surface, pack } fro
 // ---- the tour's smaller exhibits -----------------------------------------
 
 // A generic function with a constraint: any numeric type in, the same out.
-fn clamp<T extends number>(value: T, lo: T, hi: T): T {
+fn clamp<T extends f64>(value: T, lo: T, hi: T): T {
   if (value < lo) return lo;
   if (value > hi) return hi;
   return value;
@@ -42,19 +42,19 @@ fn clamp<T extends number>(value: T, lo: T, hi: T): T {
 class ManualCell {
   private buf: any;
 
-  constructor(self: ManualCell, size: number) {
+  constructor(self: ManualCell, size: f64) {
     self.buf = memory.alloc(size);
   }
 
-  get size(self: ManualCell): number {
+  get size(self: ManualCell): f64 {
     return memory.size(self.buf);
   }
 
-  put(self: ManualCell, offset: number, byte: number): void {
+  put(self: ManualCell, offset: f64, byte: f64): void {
     memory.write(self.buf, offset, byte);
   }
 
-  get(self: ManualCell, offset: number): number {
+  get(self: ManualCell, offset: f64): f64 {
     return memory.read(self.buf, offset);
   }
 
@@ -104,7 +104,7 @@ class ScreenSurface implements Surface {
     self.buf = buf;
   }
 
-  put(self: ScreenSurface, x: number, y: number, glyph: string, fg: number, bg: number): void {
+  put(self: ScreenSurface, x: f64, y: f64, glyph: string, fg: f64, bg: f64): void {
     self.buf.put(x, y, glyph, fg, bg);
   }
 }
@@ -113,10 +113,10 @@ class ScreenSurface implements Surface {
 
 // The same frame the loop draws, through the same diffing writer, with no
 // terminal: what a benchmark report is, and what the case suite hashes.
-fn measure(renderer: Renderer, hud: Hud, cols: number, rows: number, frames: number): void {
+fn measure(renderer: Renderer, hud: Hud, cols: f64, rows: f64, frames: f64): void {
   const screen = new Screen(cols, rows, ColorMode.True);
   const surface = new ScreenSurface(screen.buf);
-  const ms: number[] = [];
+  const ms: f64[] = [];
   let bytes = 0;
   for (let f = 0; f < frames; f++) {
     const started = nowMs();
@@ -133,7 +133,7 @@ fn measure(renderer: Renderer, hud: Hud, cols: number, rows: number, frames: num
     sum = sum + one;
     if (one > worst) worst = one;
   }
-  ms.sort((a: number, b: number): number => a - b);
+  ms.sort((a: f64, b: f64): f64 => a - b);
   const median = ms[Math.floor(ms.length / 2)];
   const mean = sum / ms.length;
   println(
@@ -160,11 +160,11 @@ const SPIN_DEFAULT = 0.055;
 const SPIN_MIN = 0.0;
 const SPIN_MAX = 1.6;
 
-fn speedAt(frame: number): number {
+fn speedAt(frame: f64): f64 {
   return Math.floor(316 + 34 * Math.sin(frame * 0.11) + 8 * Math.sin(frame * 0.37));
 }
 
-fn gearAt(frame: number): number {
+fn gearAt(frame: f64): f64 {
   const s = speedAt(frame);
   if (s > 340) return 8;
   if (s > 320) return 7;
@@ -175,11 +175,11 @@ class Director {
   renderer: Renderer;
   hud: Hud;
   palette: Palette;
-  frame: number = 0;
-  spin: number = SPIN_DEFAULT;
+  frame: f64 = 0;
+  spin: f64 = SPIN_DEFAULT;
   paused: boolean = false;
-  ms: number = 0;
-  fps: number = 60;
+  ms: f64 = 0;
+  fps: f64 = 60;
 
   constructor(self: Director, renderer: Renderer, hud: Hud, palette: Palette) {
     self.renderer = renderer;
@@ -189,7 +189,7 @@ class Director {
 
   // One frame, with its own clock: the number in the corner is measured here
   // rather than guessed from the frame budget.
-  paint(self: Director, surface: Surface, cols: number, rows: number, bytes: number): void {
+  paint(self: Director, surface: Surface, cols: f64, rows: f64, bytes: f64): void {
     const started = nowMs();
     self.renderer.draw(surface, self.frame);
     const state: HudState = {
@@ -272,7 +272,7 @@ async fn main() {
   const director = new Director(renderer, hud, palette);
   const surface = new ScreenSurface(app.screen.buf);
 
-  app.onResize = (a: App, width: number, height: number): void => {
+  app.onResize = (a: App, width: f64, height: f64): void => {
     renderer.resize(width, height);
     a.requestFrame();
   };

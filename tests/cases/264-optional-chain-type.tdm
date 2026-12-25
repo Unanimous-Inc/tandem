@@ -1,4 +1,4 @@
-//! expect: 264-optional-chain-type\.tdm:8:1: Type error: 'n' expects number but got undefined
+//! expect: Type error: 'n' expects f64 but got undefined
 // A `?.` access is typed `T | undefined`, so its result cannot be bound to a
 // `T` without handling the nullish case first.
 

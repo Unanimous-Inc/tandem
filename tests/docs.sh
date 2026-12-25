@@ -196,7 +196,11 @@ truth_sentence() {
 pool_file() {
     if [ ! -s "$work/pool.txt" ]; then
         grep -ohE '"[a-z][a-z0-9]{0,11}"' "$root"/compiler/*.c "$root"/compiler/*.h 2>/dev/null |
-            tr -d '"' | grep -vxE 'i[0-9]+|u[0-9]+' | sort -u > "$work/pool.txt"
+            tr -d '"' | sort -u > "$work/pool.txt"
+        # The ten numeric type names are known up front; the quoted-word pool
+        # alone would miss a name that only appears through the table's data.
+        printf '%s\n' i8 u8 i16 u16 i32 u32 i64 u64 f64 char >> "$work/pool.txt"
+        sort -u "$work/pool.txt" -o "$work/pool.txt"
     fi
     printf '%s\n' "$work/pool.txt"
 }
@@ -347,6 +351,27 @@ group_types() {
     fi
     truth=$(truth_set type)
     compare "$name" type "type name" "$readme" "$work/doc-type-lines.txt" "$truth"
+    # The ten numeric type names and `char` are the language's contract; each
+    # must be a type the checker accepts, named here rather than left to the
+    # pool, so a table edit that drops one cannot slip through unprobed.
+    for want_ty in i8 u8 i16 u16 i32 u32 i64 u64 f64 char; do
+        if [ "$(probe type "$want_ty")" != yes ]; then
+            bad "$name: \`$want_ty\` is not accepted as a type" \
+                "the compiler answered: $(truth_sentence type "$want_ty")"
+        else
+            ok "$name: \`$want_ty\` is accepted as a type"
+        fi
+    done
+    # There is no f32, and `number` is no longer an alias for a width: a type
+    # the compiler accepted here would violate the width table silently.
+    for wrong_ty in f32 number; do
+        if [ "$(probe type "$wrong_ty")" = yes ]; then
+            bad "$name: \`$wrong_ty\` is accepted as a type" \
+                "the compiler answered: $(truth_sentence type "$wrong_ty"); this tree names widths and f64, never $wrong_ty"
+        else
+            ok "$name: \`$wrong_ty\` is not a type"
+        fi
+    done
 }
 
 group_flags() {
@@ -450,6 +475,17 @@ group_blocks() {
                 compiled=$((compiled + 1))
                 continue
             fi
+            label="$rel:$start (tandem block $n)"
+            # A block that reaches for `this` or `super` is a document that
+            # shows a receiver form this compiler does not have. It is never a
+            # fragment: the prose around it cannot supply a name the language
+            # removed, so this fails even when it is the only diagnostic.
+            if printf '%s\n' "$out" | grep -qiE "undefined variable '(this|super)'|'this' is not a keyword"; then
+                first=$(printf '%s\n' "$out" | grep -iE "undefined variable '(this|super)'|'this' is not a keyword" | head -1 | sed "s#$work/block.tdm#$rel:$start#")
+                bad "$name: $label uses a name this compiler does not have" \
+                    "$first -- a method reaches its receiver through its declared parameter, not \`this\`"
+                continue
+            fi
             # Two shapes of block cannot be a whole program by nature: a
             # fragment whose names the prose supplies, and a block that imports
             # a file the reader is expected to have. Both are counted, and
@@ -465,13 +501,7 @@ group_blocks() {
                 continue
             fi
             first=$(printf '%s\n' "$other" | head -1 | sed "s#$work/block.tdm#$rel:$start#")
-            label="$rel:$start (tandem block $n)"
-            if printf '%s\n' "$other" | grep -qE "Undefined variable '(this|super)'"; then
-                bad "$name: $label uses a name this compiler does not have" \
-                    "$first -- \`this\` is not a keyword in this tree's compiler, so a method reaches its receiver some other way; see \`### Primitive types\` and the class examples in README.md"
-            else
-                bad "$name: $label does not compile" "$first"
-            fi
+            bad "$name: $label does not compile" "$first"
         done <<EOF
 $(blocks_in "$f")
 EOF

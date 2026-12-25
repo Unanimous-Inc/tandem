@@ -21,16 +21,16 @@
 const kind = argv.length > 0 ? argv[0] : "nop";
 const n = argv.length > 1 ? Number(argv[1]) : 10000;
 
-async fn nop(): number {
+async fn nop(): f64 {
   return 1;
 }
 
-async fn nap(): number {
+async fn nap(): f64 {
   await delay(0);
   return 1;
 }
 
-async fn joinAll(ps): number {
+async fn joinAll(ps): f64 {
   const done = await Promise.all(ps);
   let sum = 0;
   for (let i = 0; i < done.length; i++) {

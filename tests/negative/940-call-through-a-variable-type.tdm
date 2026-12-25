@@ -1,4 +1,4 @@
-//! expect: argument 1 of 'g' expects number but got string
+//! expect: Type error: argument 1 of 'g' expects f64 but got string
 //! names: argument 1 of 'g' expects number but got string
 //! line: 6
 // The right number of arguments with the wrong type in it, through a value.

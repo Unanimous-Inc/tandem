@@ -15,7 +15,7 @@ import * as kinds from "./lib/kind-names.tdm";
 // A variable, a parameter, a return type and a field.
 const id: Id = 7;
 fn twice(n: Id): Id { return n * 2; }
-fn pick(p: Pair<number, string>): string {
+fn pick(p: Pair<f64, string>): string {
   if (kind p === "number") return String(p);
   return p;
 }
@@ -27,13 +27,13 @@ interface Holder {
 
 const holder: Holder = {
   id: id,
-  handler: (n: number) => { println("handled " + String(n)); },
+  handler: (n: f64) => { println("handled " + String(n)); },
 };
 
 // A generic alias keeps its arguments across the module boundary, and an
 // annotated function value is checked the way the alias says.
-const pairA: Pair<number, string> = twice(id);
-const pairB: kinds.Pair<number, string> = "text";
+const pairA: Pair<f64, string> = twice(id);
+const pairB: kinds.Pair<f64, string> = "text";
 assert(pairA === 14);
 assert(pairB === "text");
 assert(pick(1) === "1");
@@ -55,7 +55,7 @@ assert(kinds.KIND === "kinds");
 
 // The refusal the other side of this: assigned a value of the wrong type, the
 // alias is enforced exactly as the union it names.
-let bad: Pair<number, string> = 1;
+let bad: Pair<f64, string> = 1;
 assert(bad === 1);
 bad = "one";
 assert(bad === "one");

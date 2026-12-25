@@ -37,9 +37,9 @@ const JSON_TYPE = "application/json";
 // description, so a caller can branch on `code` without reading text.
 export class OAuthError extends Error {
   code: string;
-  status: number;
+  status: f64;
 
-  constructor(self: OAuthError, code: string, message: string, status: number = 0) {
+  constructor(self: OAuthError, code: string, message: string, status: f64 = 0) {
     super(message);
     self.code = code;
     self.status = status;
@@ -68,7 +68,7 @@ export fn scrub(text: string): string {
   return out;
 }
 
-fn fail(code: string, message: string, status: number = 0): OAuthError {
+fn fail(code: string, message: string, status: f64 = 0): OAuthError {
   return new OAuthError(code, scrub(message), status);
 }
 
@@ -224,13 +224,13 @@ fn mask(value: string): string {
 
 // ---- PKCE, state, nonce -------------------------------------------------
 
-export fn base64url(data: number[]): string {
+export fn base64url(data: f64[]): string {
   const raw = base64.encode(bytesToText(data));
   // A base64url value carries no padding and no `+` or `/`.
   return raw.replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
 }
 
-fn bytesToText(data: number[]): string {
+fn bytesToText(data: f64[]): string {
   let out = "";
   const chunks: string[] = [];
   for (const b of data) {
@@ -244,9 +244,9 @@ fn bytesToText(data: number[]): string {
   return chunks.join("");
 }
 
-export fn randomToken(bytesWanted: number = 32): string {
-  const raw: number[] = [];
-  for (const b of crypto.randomBytes(bytesWanted)) raw.push(b as number);
+export fn randomToken(bytesWanted: f64 = 32): string {
+  const raw: f64[] = [];
+  for (const b of crypto.randomBytes(bytesWanted)) raw.push(b as f64);
   return base64url(raw);
 }
 
@@ -254,7 +254,7 @@ export fn randomToken(bytesWanted: number = 32): string {
 // is 43), and the challenge is the SHA-256 of its ASCII, base64url-encoded.
 export fn codeChallenge(verifier: string): string {
   const digest = crypto.sha256(verifier);
-  const raw: number[] = [];
+  const raw: f64[] = [];
   for (let i = 0; i < digest.length; i += 2) {
     raw.push(parseInt(digest.slice(i, i + 2), 16));
   }
@@ -271,7 +271,7 @@ export class Authorization {
   redirectUri: string = "";
   scopes: string[] = [];
   codeChallenge: string = "";
-  createdAt: number = 0;
+  createdAt: f64 = 0;
 
   describe(self: Authorization): string {
     return "authorization for " + self.redirectUri + " (state " + self.state.length + " chars)";
@@ -364,11 +364,11 @@ export class TokenSet {
   refreshToken: string = "";
   scope: string = "";
   // Milliseconds since the epoch, 0 when the provider did not say.
-  expiresAt: number = 0;
+  expiresAt: f64 = 0;
   idToken: string = "";
   raw: any = new Map();
 
-  expired(self: TokenSet, skewMs: number = 30000): boolean {
+  expired(self: TokenSet, skewMs: f64 = 30000): boolean {
     if (self.expiresAt === 0) return false;
     return Date.now() + skewMs >= self.expiresAt;
   }
@@ -643,8 +643,8 @@ export class DeviceAuthorization {
   userCode: string = "";
   verificationUri: string = "";
   verificationUriComplete: string = "";
-  expiresAt: number = 0;
-  intervalMs: number = 5000;
+  expiresAt: f64 = 0;
+  intervalMs: f64 = 5000;
 
   describe(self: DeviceAuthorization): string {
     return "enter " + self.userCode + " at " + self.verificationUri +
@@ -753,7 +753,7 @@ export async fn deviceWait(provider: Provider, device: DeviceAuthorization,
   throw fail("expired_token", provider.name + ": the device code expired");
 }
 
-fn defaultSleep(ms: number): any {
+fn defaultSleep(ms: f64): any {
   return delay(ms);
 }
 

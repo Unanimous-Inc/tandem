@@ -132,7 +132,7 @@ try {
 
 c.deleteMany("tdm_rich", {});
 const oid = new bson.ObjectId("507f1f77bcf86cd799439011");
-const decRaw: number[] = [15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 62, 48];
+const decRaw: f64[] = [15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 62, 48];
 const id = c.insertOne("tdm_rich", {
   "_id": oid,
   "when": new bson.DateTime(1577934245006),

@@ -1,4 +1,4 @@
-//! expect: element 2 of 't' expects string but got number
+//! expect: Type error: element 2 of 't' expects string but got i64
 //! names: element 2 of 't' expects string but got number
 //! line: 6
 // The right number of elements with the wrong type in one of them: the

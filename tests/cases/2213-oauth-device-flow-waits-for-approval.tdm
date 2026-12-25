@@ -48,7 +48,7 @@ assert(device.deviceCode === "dc-1");
 assert(device.verificationUri === "https://example.test/device");
 assert(device.intervalMs === 1000);
 
-const waits: number[] = [];
+const waits: f64[] = [];
 const tokens = await oauth.deviceWait(provider, device, (ms) => {
   waits.push(ms);
   if (waits.length >= 3) approved = true;

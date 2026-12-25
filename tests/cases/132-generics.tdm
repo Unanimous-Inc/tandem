@@ -15,7 +15,7 @@ const bs = both(1, 2);
 assert(bs.length === 2);
 
 // ---- constraints ---------------------------------------------------------
-fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
+fn biggest<T extends f64>(a: T, b: T): T { return a > b ? a : b; }
 assert(biggest(3, 7) === 7);
 
 // ---- generic classes -----------------------------------------------------

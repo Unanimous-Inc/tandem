@@ -1,8 +1,8 @@
 //! stdout: ^a large integer spells the shortest decimal$
 // `String(n)` prints the shortest decimal that reads back as the same double.
 // Past 2^53 a double is no longer an exact integer, so the exact value and the
-// shortest decimal are different numbers: `12345678901234567890` is really
-// 12345678901234567168, and the reference prints 12345678901234567000 because
+// shortest decimal are different numbers: `12345678901234567890.0` is really
+// 12345678901234567168.0, and the reference prints 12345678901234567000.0 because
 // that is the decimal a reader would write for it. Tandem printed the exact
 // binary value, which is a number nobody typed and no reader recognises.
 //
@@ -14,13 +14,13 @@
 // Below 2^53 nothing changes: those integers are exact and print as themselves.
 
 const cases: [f64, string][] = [
-  [12345678901234567890, "12345678901234567000"],
-  [-12345678901234567890, "-12345678901234567000"],
-  [9007199254740993, "9007199254740992"],
-  [18446744073709551616, "18446744073709552000"],
-  [123456789012345678, "123456789012345680"],
-  [100000000000000000000, "100000000000000000000"],
-  [10000000000000000000, "10000000000000000000"],
+  [12345678901234567890.0, "12345678901234567000"],
+  [-12345678901234567890.0, "-12345678901234567000"],
+  [9007199254740993.0, "9007199254740992"],
+  [18446744073709551616.0, "18446744073709552000"],
+  [123456789012345678.0, "123456789012345680"],
+  [100000000000000000000.0, "100000000000000000000"],
+  [10000000000000000000.0, "10000000000000000000"],
   [1e21, "1e+21"],
   [4503599627370497, "4503599627370497"],
 ];
