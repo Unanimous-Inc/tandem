@@ -46,6 +46,17 @@ the C side for every row.
 | string-parts | one run | 44.3M | 3.3M | 13.36x | fail |
 | map-set | one run | 1.84B | 1.40B | 1.31x | fail |
 
+**Value-representation note (#626):** while the immediate-integer Value work
+lands, three of the five target rows get slower against main `69dc64a5`:
+`nbody` 1000000 +1.7% (645,928,757 -> 656,930,322), `collection` 1000000 +3.7%
+(251,202,938 -> 260,618,153) and `map-set` +6.2% (1,834,815,735 ->
+1,947,946,725). `levenshtein-rows` 2048 is +0.2% against this main (80,412,077
+-> 80,534,580); its earlier -23.9% was against `8725270`, before #625 landed.
+The non-target rows are flat (`bintree` 16 x4 +0.00002%, `fib` -0.008%) and
+`sum` falls 92.9% (12,923,040 -> 918,889) because its integer accumulation loop
+now stays in i64 and folds. The residual tax is the price of landing the value
+representation; the known-typed-slot work owns closing it.
+
 Tandem's numbers here are retired instructions for the whole process, so the C
 column is the baseline that matters: **it is clang 23 -O2**, not the gcc of the
 older tables. The two `nbody` rows are main as it stands at `69f8ba3` (#624 is
