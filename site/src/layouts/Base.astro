@@ -1,0 +1,85 @@
+---
+import '../../../brand/design-system/tokens.css';
+import '../../../brand/design-system/components.css';
+import '../styles/site.css';
+import Navbar from '../components/Navbar.astro';
+import Footer from '../components/Footer.astro';
+
+interface Props {
+  title: string;
+  description: string;
+  bodyClass?: string;
+}
+
+const { title, description, bodyClass = '' } = Astro.props;
+const fullTitle = title === 'Tandem' ? title : `${title} — Tandem`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#070A0F" />
+    <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>{fullTitle}</title>
+  </head>
+  <body class={bodyClass}>
+    <a class="cy-skip-link" href="#main">Skip to content</a>
+    <Navbar />
+    <main id="main">
+      <slot />
+    </main>
+    <Footer />
+    <script>
+      const toggle = document.querySelector<HTMLButtonElement>('[data-nav-toggle]');
+      const panel = document.querySelector<HTMLElement>('[data-mobile-nav]');
+      if (toggle && panel) {
+        toggle.addEventListener('click', () => {
+          const open = toggle.getAttribute('aria-expanded') === 'true';
+          toggle.setAttribute('aria-expanded', String(!open));
+          panel.hidden = open;
+        });
+      }
+
+      const copyText = async (text: string) => {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch {
+          const area = document.createElement('textarea');
+          area.value = text;
+          area.setAttribute('readonly', '');
+          area.style.position = 'fixed';
+          area.style.opacity = '0';
+          document.body.appendChild(area);
+          area.select();
+          const ok = document.execCommand('copy');
+          area.remove();
+          return ok;
+        }
+      };
+
+      document.addEventListener('click', async (event) => {
+        const target = event.target as Element | null;
+        const button = target?.closest<HTMLButtonElement>('.cy-copy');
+        if (!button) return;
+        const block = button.closest('.cy-code, .cy-term');
+        const source = block?.querySelector('pre code, .cy-term__body');
+        if (!source) return;
+        const text = source.textContent ?? '';
+        const ok = await copyText(text);
+        if (!ok) return;
+        const original = button.textContent;
+        button.textContent = 'Copied';
+        button.classList.add('is-copied');
+        window.setTimeout(() => {
+          button.textContent = original;
+          button.classList.remove('is-copied');
+        }, 1600);
+      });
+    </script>
+  </body>
+</html>

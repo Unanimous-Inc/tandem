@@ -1,0 +1,181 @@
+---
+import BaseLayout from '../layouts/Base.astro';
+import CodeSample from '../components/CodeSample.astro';
+
+const installSh =
+  'curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh';
+const brew = 'brew install unanimous-inc/tandem/tandem';
+const release = 'https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0';
+const assets = [
+  { name: 'tandem-4.13.0-linux-x86_64.tar.gz', note: 'Linux x86-64 archive' },
+  { name: 'install.sh', note: 'installer script' },
+  { name: 'SHA256SUMS', note: 'checksums for the release assets' },
+];
+---
+
+<BaseLayout
+  title="Install"
+  description="Install Tandem on Linux x86-64, macOS arm64 or macOS x86_64, build it from source, and update it with tandem update. Windows users: WSL."
+>
+  <section class="cy-page-head">
+    <div class="cy-container">
+      <span class="cy-eyebrow">Install</span>
+      <h1 class="cy-display-2">Install Tandem v4.13.0.</h1>
+      <p class="cy-page-lead">
+        One release archive per supported machine: Linux x86-64, macOS arm64 and macOS x86_64. On Windows, use WSL.
+        The installer verifies the archive against the release's <code>SHA256SUMS</code> before it installs.
+      </p>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule">
+    <div class="cy-container">
+      <div class="site-install-grid">
+        <article class="cy-card site-install-card" id="linux">
+          <div class="cy-card__top">
+            <span class="cy-card__kicker">Linux</span>
+            <span class="cy-badge cy-badge--cobalt">x86-64</span>
+          </div>
+          <h2 class="cy-card__title">Linux x86-64</h2>
+          <p class="cy-card__body">
+            The one-liner fetches the release archive for the machine, checks it against the release's{' '}
+            <code>SHA256SUMS</code>, and puts the compiler in <code>/usr/local</code> (or <code>~/.local</code> when
+            that is not writable).
+          </p>
+          <CodeSample code={installSh} lang="bash" label="shell" />
+          <div class="cy-card__rule"></div>
+          <span class="cy-card__kicker">Or by hand</span>
+          <ul class="site-asset-list">
+            {assets.map((asset) => (
+              <li>
+                <a href={`${release}/${asset.name}`}>{asset.name}</a>
+                <span class="cy-muted">{asset.note}</span>
+              </li>
+            ))}
+          </ul>
+          <p class="cy-hint">
+            Downloading the tarball by hand is the same install — <code>install.sh</code> untars it, writes{' '}
+            <code>lib/tandem/tandem</code> beside <code>lib/tandem/runtime</code>, and leaves a launcher in{' '}
+            <code>bin/tandem</code>.
+          </p>
+        </article>
+
+        <article class="cy-card site-install-card" id="macos">
+          <div class="cy-card__top">
+            <span class="cy-card__kicker">macOS</span>
+            <span class="cy-badge">arm64 · x86_64</span>
+          </div>
+          <h2 class="cy-card__title">macOS, Apple silicon and Intel</h2>
+          <p class="cy-card__body">
+            The Homebrew line reads the tap{' '}
+            <a href="https://github.com/Unanimous-Inc/homebrew-tandem">Unanimous-Inc/homebrew-tandem</a>: one formula with
+            an arm64 branch and an x86-64 branch, so the same line installs the slice that Mac is.
+          </p>
+          <CodeSample code={brew} lang="bash" label="shell" />
+          <p class="cy-card__body">
+            The runtime build on macOS uses the Xcode command-line tools (<code>make</code>, <code>clang</code>,{' '}
+            <code>dsymutil</code>). Homebrew installs update with <code>brew upgrade tandem</code>.
+          </p>
+          <div class="cy-card__rule"></div>
+          <ul class="site-asset-list">
+            <li>
+              <a href={`${release}/tandem-4.13.0-macos-arm64.tar.gz`}>tandem-4.13.0-macos-arm64.tar.gz</a>
+              <span class="cy-muted">macOS arm64 archive</span>
+            </li>
+            <li>
+              <a href={`${release}/tandem-4.13.0-macos-x86_64.tar.gz`}>tandem-4.13.0-macos-x86_64.tar.gz</a>
+              <span class="cy-muted">macOS x86_64 archive</span>
+            </li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule">
+    <div class="cy-container">
+      <div class="site-grid-2">
+        <article class="cy-card site-install-card" id="windows">
+          <div class="cy-card__top">
+            <span class="cy-card__kicker">Windows</span>
+            <span class="cy-badge cy-badge--muted">WSL only</span>
+          </div>
+          <h2 class="cy-card__title">Use WSL.</h2>
+          <p class="cy-card__body">
+            There is no native Windows build. Install Tandem inside WSL with the Linux x86-64 one-liner:
+          </p>
+          <CodeSample code={installSh} lang="bash" label="shell" />
+          <p class="cy-hint">
+            Open a WSL shell first (for example <code>wsl</code> from a terminal), then run the command there.
+          </p>
+        </article>
+
+        <article class="cy-card site-install-card" id="requirements">
+          <div class="cy-card__top">
+            <span class="cy-card__kicker">Requirements</span>
+            <span class="cy-badge cy-badge--muted">clang · LLVM</span>
+          </div>
+          <h2 class="cy-card__title">What a machine needs</h2>
+          <ul class="site-req-list">
+            <li>
+              <strong>A C compiler and make</strong> to build the compiler (<code>cc</code>, <code>gcc</code> or{' '}
+              <code>clang</code>).
+            </li>
+            <li>
+              <strong><code>clang</code> (LLVM)</strong> to turn generated IR into a binary — on Arch:
+              <code>sudo pacman -S --needed llvm clang</code>.
+            </li>
+            <li>
+              <strong><code>lld</code></strong> (<code>ld.lld</code> on Linux, <code>ld64.lld</code> on macOS) if you
+              want the faster link. Tandem asks clang for it whenever it is installed and falls back to the system
+              linker otherwise; <code>TANDEM_LD</code> overrides the choice.
+            </li>
+            <li>
+              <strong>Nothing else:</strong> no Bun, no Node, no package manager. HTTPS requests use the system OpenSSL
+              when it is installed; plain HTTP and TCP sockets need nothing. On macOS, <code>brew install openssl@3</code>
+              provides the OpenSSL that <code>https://</code> and <code>wss://</code> load.
+            </li>
+          </ul>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule">
+    <div class="cy-container">
+      <div class="site-grid-2">
+        <div class="site-stack" id="source">
+          <span class="cy-eyebrow">From source</span>
+          <h2 class="cy-display-4">Build the compiler.</h2>
+          <p>
+            The runtime builds on Linux (x86-64) and on Apple-silicon macOS. The compiler itself is C; <code>make</code>
+            builds <code>bin/tandem</code>.
+          </p>
+          <CodeSample code={'make            # builds bin/tandem\nmake -j         # the same, with the seventeen translation units built in parallel'} lang="bash" label="shell" />
+          <CodeSample code={'bin/tandem run examples/01-hello.tdm\nbin/tandem build examples/01-hello.tdm -o hello\n./hello'} lang="bash" label="shell" />
+        </div>
+        <div class="site-stack" id="update">
+          <span class="cy-eyebrow">Update</span>
+          <h2 class="cy-display-4">Keep the compiler current.</h2>
+          <p>
+            An install from a release updates itself: <code>tandem update</code> fetches the latest release, checks it
+            against its <code>SHA256SUMS</code> and swaps it in, keeping the previous compiler at{' '}
+            <code>lib/tandem/tandem.old</code>.
+          </p>
+          <CodeSample code={'tandem update\ntandem update --check    # reports both versions for a script'} lang="bash" label="shell" />
+          <p>
+            <code>install.sh</code> also takes <code>--version 4.13.0</code> to pin a release, <code>--prefix</code> to
+            pick the directory, and <code>--dry-run</code> to print what would happen and write nothing.
+          </p>
+          <div class="cy-callout cy-callout--note">
+            <span class="cy-callout__icon" aria-hidden="true">n</span>
+            <div>
+              <span class="cy-callout__title">Homebrew</span>
+              <p>Homebrew installs update with <code>brew upgrade tandem</code>.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>
