@@ -29,8 +29,9 @@
 #     workload only -- not process start-up, input generation or printing;
 #   * a passing row must time at least 50 ms of Tandem work inside its timed
 #     region. A row below that floor is repeated inside the timed region until
-#     it clears 50 ms (the harness passes BENCH_REPEAT, the programs run that
-#     many copies inside their own timer), and the reported figure is the total
+#     it clears 50 ms (the harness multiplies the workload's own rounds/pairs
+#     argument, or passes BENCH_REPEAT to the program, which runs that many
+#     copies inside its own timer), and the reported figure is the total
 #     divided by the repeat count. Rows already at or over the floor run once,
 #     with their sizes unchanged. The repeat count is printed with every row;
 #   * the load average is recorded before and after every workload;
@@ -178,6 +179,24 @@ sizes_for() {
 
 workloads="levenshtein-matrix levenshtein-rows levenshtein-batch nbody bintree collection string-parts map-set"
 
+# Workloads whose timed region already loops a repeat argument (rounds for the
+# Levenshtein pairs and bintree, pairs for the batch) take the harness's repeat
+# count as a multiplier on that argument instead of a BENCH_REPEAT loop, so the
+# measured program stays byte-for-byte the program the earlier tables timed.
+scale_args() { # scale_args <name> <args> <repeat> : echoes the argv to run
+    case $1 in
+        levenshtein-matrix|levenshtein-rows)
+            set -- $2
+            if [ $# -ge 2 ]; then echo "$1 $(( $2 * $3 ))"; else echo "$1 $(( 1 * $3 ))"; fi ;;
+        levenshtein-batch)
+            echo "128 $(( 32 * $3 ))" ;;
+        bintree)
+            set -- $2
+            if [ $# -ge 2 ]; then echo "$1 $(( $2 * $3 ))"; else echo "$1 $(( 8 * $3 ))"; fi ;;
+        *) echo "$2" ;;
+    esac
+}
+
 parse_elapsed() { sed -n 's/^elapsed: \([0-9][0-9.]*\) ms$/\1/p' | tail -n 1; }
 parse_result()  { grep -v '^elapsed:' ; }
 
@@ -239,6 +258,7 @@ for name in $workloads; do
         reps=$default_reps
         args=""
         [ "$spec" = "default" ] || args=$spec
+        run_args=$args
 
         langs="tdm c py"
         [ -f "$here/$name-push.c" ] && langs="tdm c cpush py"
@@ -253,10 +273,10 @@ for name in $workloads; do
         }
         invoke() { # invoke <lang> <stdout> <stderr>
             case $1 in
-                py)    run_timeout "$py" "$here/$name.py" $args >"$2" 2>"$3" ;;
-                tdm)   run_timeout "$work/$name-tdm" $args >"$2" 2>"$3" ;;
-                c)     run_timeout "$work/$name-c" $args >"$2" 2>"$3" ;;
-                cpush) run_timeout "$work/$name-cpush" $args >"$2" 2>"$3" ;;
+                py)    run_timeout "$py" "$here/$name.py" $run_args >"$2" 2>"$3" ;;
+                tdm)   run_timeout "$work/$name-tdm" $run_args >"$2" 2>"$3" ;;
+                c)     run_timeout "$work/$name-c" $run_args >"$2" 2>"$3" ;;
+                cpush) run_timeout "$work/$name-cpush" $run_args >"$2" 2>"$3" ;;
             esac
         }
 
@@ -278,6 +298,7 @@ for name in $workloads; do
         done
         repeat=$(awk -v f="$floor_ms" -v p="$pilot_min" 'BEGIN { if (p + 0 > 0 && p + 0 < f) { r = int((f + p - 0.000000001) / p); if (r < 1) r = 1; print r } else print 1 }')
         [ -n "$repeat" ] || repeat=1
+        run_args=$(scale_args "$name" "$args" "$repeat")
         attempt=1
 
         while :; do
@@ -351,6 +372,7 @@ for name in $workloads; do
                     break 2
                 fi
                 repeat=$(awk -v f="$floor_ms" -v m="${tdm_median:-0}" -v r="$repeat" 'BEGIN { r2 = int((f * 1.05) / m); if (r2 <= r) r2 = r + 1; print r2 }')
+                run_args=$(scale_args "$name" "$args" "$repeat")
                 attempt=$((attempt + 1))
                 continue
             fi

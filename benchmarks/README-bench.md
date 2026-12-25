@@ -56,10 +56,12 @@ as a sanity check on that claim.
   number. Every run is capped, so one workload cannot hold the machine.
 - **a passing row must time at least 50 ms of Tandem work inside its timed
   region.** A row whose timed region is shorter is repeated inside that region
-  until the total clears 50 ms: the harness reads `BENCH_REPEAT` into each
-  program (default 1), the program runs its workload that many times inside
-  its own monotonic timer, and the reported figure is the total divided by the
-  repeat count. The repeat count is chosen from a pilot of the Tandem binary
+  until the total clears 50 ms: for a workload whose timed region already
+  loops a `rounds` or `pairs` argument the harness multiplies that argument by
+  the repeat count, and for the others it passes `BENCH_REPEAT` (default 1) and
+  the program runs its workload that many times inside its own monotonic
+  timer. The reported figure is the total divided by the repeat count either
+  way. The repeat count is chosen from a pilot of the Tandem binary
   alone (the fastest of three warm runs) and is printed beside every row. A row
   already at or over 50 ms runs once with its size and numbers unchanged. A
   pass built on a sub-2 ms region is not a pass.

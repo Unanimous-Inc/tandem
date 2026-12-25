@@ -6,7 +6,6 @@ The Python twin of benchmarks/bintree.tdm and .c. Nodes are tuples of
     python3 benchmarks/bintree.py [depth] [rounds]
 """
 
-import os
 import sys
 import time
 
@@ -34,13 +33,10 @@ def main():
     assert check(bottom_up(4, 1)) == 186
     assert check(None) == 0
 
-    reps = int(os.environ.get("BENCH_REPEAT", "1"))
     t0 = time.perf_counter()
     total = 0
-    for _rep in range(reps):
-        total = 0
-        for r in range(rounds):
-            total += check(bottom_up(depth, r))
+    for r in range(rounds):
+        total += check(bottom_up(depth, r))
     ms = (time.perf_counter() - t0) * 1000.0
 
     print(f"bintree depth={depth} rounds={rounds} checksum={total}")

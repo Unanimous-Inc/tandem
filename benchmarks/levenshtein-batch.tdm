@@ -66,16 +66,10 @@ for (let i = 0; i < pairs; i++) {
   bs.push(makeString(len, SEED_B + i * 104729));
 }
 
-const repeatEnv = os.getenv("BENCH_REPEAT");
-const benchRepeats = repeatEnv === undefined ? 1 : parseInt(repeatEnv, 10);
-
 const __t0 = os.hrtime();
 let total = 0;
-for (let rep = 0; rep < benchRepeats; rep++) {
-  total = 0;
-  for (let i = 0; i < pairs; i++) {
-    total += distanceRows(as[i], bs[i]);
-  }
+for (let i = 0; i < pairs; i++) {
+  total += distanceRows(as[i], bs[i]);
 }
 const __t1 = os.hrtime();
 const __ms = (__t1[0] - __t0[0]) * 1000 + (__t1[1] - __t0[1]) / 1000000;
