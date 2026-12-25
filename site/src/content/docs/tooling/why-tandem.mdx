@@ -1,8 +1,8 @@
 ---
 title: "Why Tandem: the ten convictions"
 description: "The ten positions behind Tandem, condensed from the project's manifesto."
-section: "Tooling and internals"
-order: 7
+section: "Internals"
+order: 3
 ---
 
 The manifesto is the position behind the manual, written for whoever comes
@@ -16,9 +16,9 @@ condensed.
 Familiarity is a feature: `let` and `const`, `fn` and arrows, classes,
 interfaces, generics, `async`/`await`, template literals, exceptions. But
 familiarity is only the entrance; the exit is a real executable. The compiler
-emits LLVM IR, `clang` optimises it, and the runtime is ordinary C linked into
-the result. The language's comfort is a property of the front end, not a tax on
-the back end.
+compiles to native code and the runtime is ordinary C linked into the result —
+one binary, no VM. The language's comfort is a property of the front end, not a
+tax on the back end.
 
 ## 2. Annotations are a contract, and contracts are enforced at the earliest point that can.
 
@@ -68,8 +68,8 @@ fork.
 
 ## 7. Depend on the machine, not on a movement.
 
-A C compiler and `make` build the compiler; `clang` turns IR into a binary.
-No Bun, no Node, no package manager, no lockfile. The runtime caches itself
+A C compiler and `make` build the compiler; the compiler builds one native
+binary per program. No Bun, no Node, no package manager, no lockfile. The runtime caches itself
 under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`). HTTPS uses the system
 OpenSSL when installed; plain HTTP and TCP sockets need nothing. The Unicode
 and HPACK tables are checked in, so a build does not need Python either.

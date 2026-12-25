@@ -1,0 +1,13 @@
+---
+import CodeSample from './CodeSample.astro';
+
+const prompt = 'Read https://tandem.artificialx.dev/Tandem.md and install Tandem on this machine.';
+---
+
+<div class="site-agent-install" data-reveal>
+  <CodeSample code={prompt} lang="text" label="prompt" title="agent.prompt" />
+  <p class="cy-hint">
+    Paste it into your agent. The agent reads <a href="/Tandem.md">/Tandem.md</a>, the agent-readable install guide, and
+    installs Tandem on this machine.
+  </p>
+</div>

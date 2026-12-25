@@ -5,6 +5,7 @@ import { rehypeCy } from './src/lib/rehype-cy.mjs';
 import { cyanotypeTheme, tandemLangs } from './src/lib/shiki-theme.mjs';
 
 export default defineConfig({
+  site: 'https://tandem.artificialx.dev',
   output: 'static',
   integrations: [mdx()],
   markdown: {

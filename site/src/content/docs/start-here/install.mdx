@@ -1,7 +1,7 @@
 ---
 title: "Install"
 description: "Install Tandem with one command on Linux x86-64, macOS arm64 or macOS x86_64, update it in place, or build the compiler from source."
-section: "Start here"
+section: "Getting started"
 order: 2
 ---
 
@@ -63,23 +63,22 @@ tandem update --check    # report both versions for a script
 
 ## Requirements
 
-To compile a program, Tandem needs:
+To compile a program to a native binary, Tandem needs:
 
-- `clang` (LLVM) to turn generated IR into a binary. On Arch:
+- A C compiler toolchain: `clang` on Linux and macOS. On Arch:
   `sudo pacman -S --needed llvm clang`.
 - `lld` (`ld.lld` on Linux, `ld64.lld` on macOS) if you want the faster link.
-  Tandem asks clang for it whenever it is installed and falls back to the
-  system linker otherwise; `TANDEM_LD` overrides the choice.
+  Tandem uses it whenever it is installed and falls back to the system linker
+  otherwise; `TANDEM_LD` overrides the choice.
 
 Nothing else: no Bun, no Node, no package manager. HTTPS requests use the
 system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP
 sockets need nothing. On macOS, `brew install openssl@3` provides the OpenSSL
 that `https://` and `wss://` load.
 
-To build the compiler itself you also need a C compiler (`cc`, `gcc` or
-`clang`) and `make`. The runtime builds on Linux (x86-64) and on Apple-silicon
-macOS; the macOS build uses the Xcode command-line tools (`make`, `clang`,
-`dsymutil`).
+To build the compiler itself you also need `make` and a C compiler (`cc`,
+`gcc` or `clang`); see [Building from source](/docs/tooling/building-from-source)
+for the macOS build and the environment variables.
 
 ## Build from source
 

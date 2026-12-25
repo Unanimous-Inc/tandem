@@ -1,7 +1,7 @@
 ---
 title: "Debugging a Tandem program"
 description: "What tandem build -g puts in a binary, a gdb walkthrough, the limits of the debug information and how stack overflows are reported."
-section: "Tooling and internals"
+section: "Tooling"
 order: 3
 ---
 
@@ -59,7 +59,7 @@ Three heuristics that follow from how the program is built:
 
 - A type or runtime error names `file:line:column` and the message a `check` or
   `build` would print; the message comes from the same code.
-- `bin/tandem ir` prints the module's LLVM IR and `bin/tandem asm` the
+- `bin/tandem ir` prints the module's intermediate representation and `bin/tandem asm` the
   assembly, which the manifest calls part of the contract: a language that
   optimises aggressively owes its users a way to see what it did.
 - `--keep` leaves the generated `.ll` next to the binary, so the IR the crash
