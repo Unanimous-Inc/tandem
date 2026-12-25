@@ -2,20 +2,20 @@ abstract class Animal {
   name: string;
   constructor(self: Animal, name: string) { self.name = name; }
   abstract speak(self: Animal): string;
-  abstract legs(self: Animal): number;
+  abstract legs(self: Animal): f64;
   describe(self: Animal): string { return self.name + " says " + self.speak(); }
 }
 
 class Dog extends Animal {
   constructor(self: Dog) { super("dog"); }
   speak(self: Dog): string { return "woof"; }
-  legs(self: Dog): number { return 4; }
+  legs(self: Dog): f64 { return 4; }
 }
 
 class Bird extends Animal {
   constructor(self: Bird) { super("bird"); }
   speak(self: Bird): string { return "tweet"; }
-  legs(self: Bird): number { return 2; }
+  legs(self: Bird): f64 { return 2; }
   describe(self: Bird): string { return "a " + super.describe(); }
 }
 
@@ -34,6 +34,6 @@ abstract class Partial extends Animal {
 }
 class Final extends Partial {
   constructor(self: Final) { super("final"); }
-  legs(self: Final): number { return 0; }
+  legs(self: Final): f64 { return 0; }
 }
 assert(new Final().describe() === "final says ...");

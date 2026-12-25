@@ -1,4 +1,4 @@
 //! expect: Class 'C' does not implement method 'm' of interface 'I'
-interface I { m(): number; }
+interface I { m(): f64; }
 class C implements I { }
 new C();

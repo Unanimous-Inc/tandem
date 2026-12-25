@@ -3,7 +3,7 @@
 // call is not a tail call the optimizer can turn into a loop.
 //! expect: Stack overflow$
 
-fn down(n: number): number {
+fn down(n: f64): f64 {
   return down(n + 1) + n;
 }
 

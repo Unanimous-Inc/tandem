@@ -35,7 +35,7 @@ assert(("" ?? 5) === "");
 
 // ---- optional chaining ----
 class C {
-  b: number = 2;
+  b: f64 = 2;
 }
 const c: C | null = new C();
 assert(c?.b === 2);
@@ -43,13 +43,13 @@ const n: C | null = null;
 assert(n?.b === undefined);
 assert(n?.b?.toString() === undefined);
 assert(n?.b.toString() === undefined);
-const list: number[] | null = null;
+const list: f64[] | null = null;
 assert(list?.[0] === undefined);
-const f: (() => number) | null = null;
+const f: (() => f64) | null = null;
 assert(f?.() === undefined);
 
 // ---- switch ----
-fn label(k: number): string {
+fn label(k: f64): string {
   let out = "";
   switch (k) {
     case 0:
@@ -70,7 +70,7 @@ assert(label(1) === "small");
 assert(label(2) === "small");
 assert(label(9) === "other");
 
-fn fall(k: number): number {
+fn fall(k: f64): f64 {
   let total = 0;
   switch (k) {
     case 1:
@@ -89,12 +89,12 @@ assert(fall(7) === 10);
 
 // ---- optional interface members ----
 interface Opt {
-  a: number;
+  a: f64;
   b?: string;
-  m?(): number;
+  m?(): f64;
 }
 class Impl implements Opt {
-  a: number = 1;
+  a: f64 = 1;
 }
 const iface: Opt = new Impl();
 assert(iface.b === undefined);
@@ -112,10 +112,10 @@ assert(empty.b === undefined);
 
 // ---- private async methods ----
 class Async {
-  private async value(self: Async): number {
+  private async value(self: Async): f64 {
     return await Promise.resolve(42);
   }
-  async run(self: Async): number {
+  async run(self: Async): f64 {
     return await self.value();
   }
 }

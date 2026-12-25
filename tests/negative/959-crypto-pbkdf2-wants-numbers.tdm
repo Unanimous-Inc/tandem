@@ -1,5 +1,5 @@
 //! expect: argument 4 of 'pbkdf2' expects a number but got string; write Number\(x\) to convert it
-//! names: argument 4 of 'pbkdf2' expects a number but got string
+//! names: argument 4 of 'pbkdf2' expects a number but got string; write Number(x) to convert it
 //! line: 12
 //
 // `crypto.pbkdf2(algo, password, salt, iterations, keyLength)` converts its last

@@ -10,7 +10,7 @@ println("len=" + ["bb", "a", "ccc"].sort((a, b) => a.length - b.length).join(","
 println("alpha=" + ["b", "a", "c"].sort().join(""));
 println("case=" + ["B", "a", "C", "b"].sort().join(""));
 println("single=" + [7].sort().join(","));
-const none: number[] = [];
+const none: f64[] = [];
 println("empty=[" + none.sort().join(",") + "]");
 
 // sort answers with the array it sorted, so the push lands in xs.

@@ -22,11 +22,11 @@ const ITER = 1000 / SCALE;
 const WARM = 200 / SCALE;
 const LIMIT = 32 * 1024;
 
-fn work(): number {
-  const m = new Map<string, number>();
+fn work(): f64 {
+  const m = new Map<string, f64>();
   for (let j = 0; j < 100; j++) m.set("k" + j, j);
   for (let j = 0; j < 50; j++) m.delete("k" + j);
-  const s = new Set<number>();
+  const s = new Set<f64>();
   for (let j = 0; j < 100; j++) s.add(j);
   return m.size + s.size;
 }

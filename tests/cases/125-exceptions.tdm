@@ -1,10 +1,10 @@
 //! exit: 0
 // ---- propagation across calls -------------------------------------------
-fn inner(n: number): number {
+fn inner(n: f64): f64 {
   if (n > 2) { throw "too big: " + n; }
   return n;
 }
-fn middle(n: number): number { return inner(n) * 10; }
+fn middle(n: f64): f64 { return inner(n) * 10; }
 
 try {
   middle(3);
@@ -26,7 +26,7 @@ try {
 }
 
 // ---- finally -------------------------------------------------------------
-fn f1(): number {
+fn f1(): f64 {
   try {
     return 1;
   } finally {
@@ -79,7 +79,7 @@ fn overrideReturn(): string {
 }
 println(overrideReturn());
 
-fn overrideThrow(): number {
+fn overrideThrow(): f64 {
   try {
     return 1;
   } finally {
@@ -102,9 +102,9 @@ try { throw { code: 1 }; } catch { println("bare catch"); }
 
 // ---- exceptions and classes ---------------------------------------------
 class Box {
-  private value: number;
-  constructor(self: Box, v: number) { self.value = v; }
-  checked(self: Box): number { return self.value; }
+  private value: f64;
+  constructor(self: Box, v: f64) { self.value = v; }
+  checked(self: Box): f64 { return self.value; }
 }
 try {
   const b = new Box(5);

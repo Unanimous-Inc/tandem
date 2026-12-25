@@ -1,5 +1,5 @@
 //! expect: 'f' expects at least 2 arguments but got 1
 //! names: at least 2 arguments
 //! line: 5
-fn f(a: number, b: number) { return a + b; }
+fn f(a: f64, b: f64) { return a + b; }
 f(1);

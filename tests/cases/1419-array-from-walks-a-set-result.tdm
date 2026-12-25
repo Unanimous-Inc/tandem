@@ -26,16 +26,16 @@ assert(Array.from(a.union(b).values()).join(",") === "1,2,3,4",
        "[" + Array.from(a.union(b).values()).join(",") + "]");
 
 // A mapper applies to a Set as it does to an array: the value and its index.
-assert(Array.from(a.union(b), (v: number, i: number): number => v * 10 + i).join(",") ===
+assert(Array.from(a.union(b), (v: f64, i: f64): f64 => v * 10 + i).join(",") ===
            "10,21,32,43",
-       "[" + Array.from(a.union(b), (v: number, i: number): number => v * 10 + i).join(",") + "]");
+       "[" + Array.from(a.union(b), (v: f64, i: f64): f64 => v * 10 + i).join(",") + "]");
 
 // An empty Set is an empty array, not an error.
 const empty = new Set([1]).difference(new Set([1]));
 assert(Array.from(empty).length === 0);
 
 // The control: for-of walks the same result, in the same order.
-const walked: number[] = [];
+const walked: f64[] = [];
 for (const v of a.union(b)) {
   walked.push(v);
 }

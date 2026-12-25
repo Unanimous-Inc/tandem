@@ -2,7 +2,7 @@
 // is analyzed before the method bodies (regression test for a segfault in
 // check_call_args when ctorFn->info was still NULL).
 class C {
-  value: number = 7;
+  value: f64 = 7;
   make(self: C): C {
     return new C();
   }
@@ -29,7 +29,7 @@ class D {
 }
 
 class SelfCtor {
-  n: number;
+  n: f64;
   constructor(self: SelfCtor) {
     self.n = 1;
     new SelfCtor(); // never called, but must analyze

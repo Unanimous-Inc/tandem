@@ -2,11 +2,11 @@
 // the coroutine's own stack rather than the main thread's.
 //! expect: Stack overflow$
 
-fn down(n: number): number {
+fn down(n: f64): f64 {
   return down(n + 1) + n;
 }
 
-fn* walk(): number {
+fn* walk(): f64 {
   yield down(0);
 }
 

@@ -7,11 +7,11 @@
 // program never reports and never exits, which is what the run's timeout is for.
 //! expect: Stack overflow$
 
-os.onSignal(os.SIGSEGV, (sig: number): void => {
+os.onSignal(os.SIGSEGV, (sig: f64): void => {
   println("handler " + String(sig));
 });
 
-fn down(n: number): number {
+fn down(n: f64): f64 {
   return n > 5000000 ? 0 : down(n + 1) + n;
 }
 

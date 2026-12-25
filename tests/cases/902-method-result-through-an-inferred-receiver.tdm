@@ -1,6 +1,6 @@
-//! expect: 's' expects string but got number
+//! expect: Type error: 's' expects string but got f64
 class C {
-  m(self: C): number {
+  m(self: C): f64 {
     return 1;
   }
 }

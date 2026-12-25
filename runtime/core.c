@@ -2531,7 +2531,16 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
     }
     const AnnNode *n = &tandem_anns[index];
     switch (n->kind) {
-        case A_NUMBER: snprintf(buf, cap, "number"); break;
+        case A_NUMBER: snprintf(buf, cap, "f64"); break;
+        case A_I8: snprintf(buf, cap, "i8"); break;
+        case A_U8: snprintf(buf, cap, "u8"); break;
+        case A_I16: snprintf(buf, cap, "i16"); break;
+        case A_U16: snprintf(buf, cap, "u16"); break;
+        case A_I32: snprintf(buf, cap, "i32"); break;
+        case A_U32: snprintf(buf, cap, "u32"); break;
+        case A_I64: snprintf(buf, cap, "i64"); break;
+        case A_U64: snprintf(buf, cap, "u64"); break;
+        case A_CHAR: snprintf(buf, cap, "char"); break;
         case A_STRING: snprintf(buf, cap, "string"); break;
         case A_BOOLEAN: snprintf(buf, cap, "boolean"); break;
         case A_VOID: snprintf(buf, cap, "void"); break;
@@ -2594,6 +2603,38 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
     }
 }
 
+// Whether a value fits an integer annotation: whole, finite and inside the
+// type's range. The value is a double, which holds every integer up to 2^53
+// exactly, so the widest widths are enforced in that window and no further --
+// an i64 slot cannot tell 2^60 from its neighbour, and pretending otherwise
+// would be a silent wrong answer rather than a limit. See the docs for why.
+static bool int_in_range(double d, int bits, bool is_signed) {
+    if (!isfinite(d) || d != floor(d)) return false;
+    double exact = ldexp(1.0, 53);
+    if (is_signed) {
+        if (d < -exact || d > exact) return false;
+        if (bits >= 64) return true;
+        double lim = ldexp(1.0, bits - 1);
+        return d >= -lim && d <= lim - 1;
+    }
+    if (d < 0 || d > exact) return false;
+    if (bits >= 64) return true;
+    double lim = ldexp(1.0, bits);
+    return d <= lim - 1;
+}
+
+static bool is_integer_ann(Value v, int bits, bool is_signed) {
+    return is_num(v) && int_in_range(to_double(v), bits, is_signed);
+}
+
+// `char` is one Unicode scalar, which this tree stores as the string holding it.
+// A value of another length is not a char, and neither is a byte pretending to
+// be one: the check is on code points, not bytes.
+static bool is_char_value(Value v) {
+    if (!is_str(v)) return false;
+    return tandem_str_cp_length(v) == 1;
+}
+
 static bool is_callable(Value v) {
     if (!is_ptr(v)) return false;
     uint32_t tag = ((Obj *)to_ptr(v))->tag;
@@ -2648,6 +2689,24 @@ bool tandem_is(Value v, int32_t index) {
             return true;
         case A_NUMBER:
             return is_num(v);
+        case A_I8:
+            return is_integer_ann(v, 8, true);
+        case A_U8:
+            return is_integer_ann(v, 8, false);
+        case A_I16:
+            return is_integer_ann(v, 16, true);
+        case A_U16:
+            return is_integer_ann(v, 16, false);
+        case A_I32:
+            return is_integer_ann(v, 32, true);
+        case A_U32:
+            return is_integer_ann(v, 32, false);
+        case A_I64:
+            return is_integer_ann(v, 64, true);
+        case A_U64:
+            return is_integer_ann(v, 64, false);
+        case A_CHAR:
+            return is_char_value(v);
         case A_STRING:
             return is_str(v);
         case A_BOOLEAN:
@@ -2708,8 +2767,20 @@ void tandem_type_error(const char *what, Value v, int32_t ann, int line,
     char type[512];
     type_to_string(ann, type, sizeof type);
     char buf[1024];
-    snprintf(buf, sizeof buf, "Type error: %s expects %s but got %s", what, type,
-             tandem_value_type_name(v));
+    if (ann >= 0 && tandem_anns[ann].kind >= A_I8 &&
+        tandem_anns[ann].kind <= A_U64 && is_num(v)) {
+        double d = to_double(v);
+        Str *text = as_str(tandem_str_from_double(d));
+        snprintf(buf, sizeof buf, "Type error: %s expects %s but the value %.*s is out of range",
+                 what, type, (int)text->len, text->data);
+    } else if (ann >= 0 && tandem_anns[ann].kind == A_CHAR && is_str(v)) {
+        snprintf(buf, sizeof buf,
+                 "Type error: %s expects char but the text is %d code points, not one",
+                 what, (int)tandem_str_cp_length(v));
+    } else {
+        snprintf(buf, sizeof buf, "Type error: %s expects %s but got %s", what, type,
+                 tandem_value_type_name(v));
+    }
     fail_here(buf, line, col);
 }
 

@@ -113,7 +113,7 @@ const previous = os.signal(os.SIGUSR2, "default"); // 1
 A **function** installs an event-loop handler instead:
 
 ```tandem
-os.onSignal(os.SIGINT, (sig: number): void => { println("caught " + sig); });
+os.onSignal(os.SIGINT, (sig: f64): void => { println("caught " + sig); });
 os.offSignal(os.SIGINT);
 ```
 

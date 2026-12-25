@@ -146,10 +146,10 @@ export class Options {
   // The file a directory answers with. An empty name refuses directories rather
   // than listing them.
   index: string = "index.html";
-  immutableMaxAge: number = 31536000;
-  maxAge: number = 3600;
+  immutableMaxAge: f64 = 31536000;
+  maxAge: f64 = 3600;
   // Bodies at least this large are worth a gzip frame.
-  gzipMinBytes: number = 1024;
+  gzipMinBytes: f64 = 1024;
   // Whether a `.gz` or `.br` beside a file may be served instead of it.
   precompressed: boolean = true;
   notFound: string = "not found";
@@ -329,7 +329,7 @@ export class Assets {
   // Which representation to send, and the file that holds it. A precompressed
   // sibling wins when it exists and the client accepts it; otherwise gzip is
   // made on the fly for text that is big enough to gain from it.
-  private negotiate(self: Assets, req: http.Request, filePath: string, type: string, size: number): Encoding {
+  private negotiate(self: Assets, req: http.Request, filePath: string, type: string, size: f64): Encoding {
     const out = new Encoding();
     out.path = filePath;
     out.length = size;
@@ -366,7 +366,7 @@ export class Assets {
     return out;
   }
 
-  private notModified(self: Assets, req: http.Request, etag: string, mtimeMs: number): boolean {
+  private notModified(self: Assets, req: http.Request, etag: string, mtimeMs: f64): boolean {
     const ifNoneMatch = req.header("if-none-match");
     if (ifNoneMatch !== null) {
       for (const raw of ifNoneMatch.split(",")) {
@@ -392,7 +392,7 @@ export class Assets {
 
 class Encoding {
   path: string = "";
-  length: number = 0;
+  length: f64 = 0;
   encoding: string = "";
   // A gzip made on the fly, which has no file behind it.
   memory: string = "";
@@ -418,15 +418,15 @@ export fn acceptAllows(header: string, coding: string): boolean {
 }
 
 export class Range {
-  start: number = 0;
-  end: number = 0;
+  start: f64 = 0;
+  end: f64 = 0;
   partial: boolean = false;
 }
 
 // A single byte range, or the whole file. Multi-range is answered with the
 // whole file: a multipart/byteranges body that gets one boundary wrong is worse
 // than a 200, and every browser that sends one accepts the whole file.
-export fn parseRange(req: http.Request, size: number, etag: string = ""): Range | null {
+export fn parseRange(req: http.Request, size: f64, etag: string = ""): Range | null {
   const out = new Range();
   out.start = 0;
   out.end = size - 1;
@@ -488,23 +488,23 @@ class Sniffed {
   extension: string = "";
 }
 
-export fn sniff(data: number[]): Sniffed {
+export fn sniff(data: f64[]): Sniffed {
   const out = new Sniffed();
-  const at = fn (offset: number, seq: number[]): boolean {
+  const at = fn (offset: f64, seq: f64[]): boolean {
     if (offset + seq.length > data.length) return false;
     for (let i = 0; i < seq.length; i++) {
       if (data[offset + i] !== seq[i]) return false;
     }
     return true;
   };
-  const png: number[] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-  const jpeg: number[] = [0xff, 0xd8, 0xff];
-  const gif: number[] = [0x47, 0x49, 0x46, 0x38];
-  const pdf: number[] = [0x25, 0x50, 0x44, 0x46, 0x2d];
-  const zip: number[] = [0x50, 0x4b, 0x03, 0x04];
-  const gz: number[] = [0x1f, 0x8b];
-  const wav: number[] = [0x52, 0x49, 0x46, 0x46];
-  const ogg: number[] = [0x4f, 0x67, 0x67, 0x53];
+  const png: f64[] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+  const jpeg: f64[] = [0xff, 0xd8, 0xff];
+  const gif: f64[] = [0x47, 0x49, 0x46, 0x38];
+  const pdf: f64[] = [0x25, 0x50, 0x44, 0x46, 0x2d];
+  const zip: f64[] = [0x50, 0x4b, 0x03, 0x04];
+  const gz: f64[] = [0x1f, 0x8b];
+  const wav: f64[] = [0x52, 0x49, 0x46, 0x46];
+  const ogg: f64[] = [0x4f, 0x67, 0x67, 0x53];
   if (at(0, png)) {
     out.type = "image/png";
     out.extension = "png";
@@ -568,10 +568,10 @@ export fn sniff(data: number[]): Sniffed {
 
 export class UploadOptions {
   dir: string = "uploads";
-  maxBytes: number = 8 * 1024 * 1024;
+  maxBytes: f64 = 8 * 1024 * 1024;
   // Names are random so that two uploads of `photo.png` cannot replace each
   // other, and so a stored name says nothing about the uploader.
-  nameBytes: number = 16;
+  nameBytes: f64 = 16;
 
   merge(self: UploadOptions, given: any): UploadOptions {
     const out = new UploadOptions();
@@ -635,8 +635,8 @@ export class Uploads {
 }
 
 // A name that cannot collide and cannot be guessed.
-export fn randomName(bytesWanted: number): string {
+export fn randomName(bytesWanted: f64): string {
   let raw = "";
-  for (const b of crypto.randomBytes(bytesWanted)) raw += String.fromCharCode(b as number);
+  for (const b of crypto.randomBytes(bytesWanted)) raw += String.fromCharCode(b as f64);
   return base64.encode(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
 }

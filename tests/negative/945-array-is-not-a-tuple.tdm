@@ -4,6 +4,6 @@
 // A `number[]` satisfied `[number, number]` with no check at all: the element
 // types agree, and nothing looked at how many elements there were. A variable
 // of array type is now refused; a tuple literal is counted, not assumed.
-const a: number[] = [1, 2];
-const t: [number, number] = a;
+const a: f64[] = [1, 2];
+const t: [f64, f64] = a;
 println(t[0]);

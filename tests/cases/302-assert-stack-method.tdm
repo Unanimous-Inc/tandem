@@ -1,12 +1,12 @@
 //! expect: at speak \(
 // A method is a function on the path like any other, and reports its name.
 class Parser {
-  depth: number = 0;
-  speak(self: Parser, n: number): number {
+  depth: f64 = 0;
+  speak(self: Parser, n: f64): f64 {
     assert(n > 0, "depth must be positive");
     return n;
   }
-  parse(self: Parser, n: number): number {
+  parse(self: Parser, n: f64): f64 {
     return self.speak(n - 2);
   }
 }

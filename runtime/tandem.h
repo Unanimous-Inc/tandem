@@ -611,6 +611,18 @@ enum {
     A_CLASS = 11,
     A_INTERFACE = 12,
     A_OBJECT = 13,
+    // The integer widths and `char`. Each integer kind asks whether the value is
+    // whole and inside that type's range; `char` asks whether it is one Unicode
+    // scalar, which is the whole of that type's guarantee.
+    A_I8 = 14,
+    A_U8,
+    A_I16,
+    A_U16,
+    A_I32,
+    A_U32,
+    A_I64,
+    A_U64,
+    A_CHAR,
 };
 
 typedef struct {

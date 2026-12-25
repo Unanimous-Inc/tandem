@@ -1,6 +1,6 @@
-//! expect: Type error: field 'n' of class 'P' expects number but got string
+//! expect: Type error: field 'n' of class 'P' expects f64 but got string
 //! names: field 'n'
 //! line: 6
-class P { n: number = 0; }
+class P { n: f64 = 0; }
 const p = new P();
 p.n = "x";

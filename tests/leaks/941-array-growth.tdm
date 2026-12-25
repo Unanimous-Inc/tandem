@@ -22,8 +22,8 @@ const ITER = 1000 / SCALE;
 const WARM = 200 / SCALE;
 const LIMIT = 16 * 1024;
 
-fn work(): number {
-  const a: number[] = [];
+fn work(): f64 {
+  const a: f64[] = [];
   for (let j = 0; j < 64; j++) a.push(j * 2);
   let sum = 0;
   for (const v of a) sum += v;

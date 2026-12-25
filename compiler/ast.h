@@ -59,6 +59,7 @@ typedef enum {
     TY_UNKNOWN,
     TY_NEVER,
     TY_NUMBER,
+    TY_CHAR,
     TY_STRING,
     TY_BOOLEAN,
     TY_NULL,
@@ -83,6 +84,12 @@ typedef enum {
 
 struct Ty {
     TyKind k;
+    // TY_NUMBER: which numeric type this is. `bits` is 8, 16, 32 or 64 for an
+    // integer width and 0 for the double; `signedInt` says whether an integer
+    // type is signed. TY_CHAR is its own kind and holds no width: a char is one
+    // Unicode scalar, which is not a machine width in any sense.
+    int8_t bits;
+    bool signedInt;
     Ty *elem;                    // array element type, promise value type
     Ty **options;                // union members
     int noptions;
@@ -129,7 +136,10 @@ struct Ty {
 
 extern Ty *T_unknown;
 extern Ty *T_never;
-extern Ty *T_number;
+// The numeric types the language names: `i8`..`u64`, `f64`, and `char`.
+extern Ty *T_i8, *T_u8, *T_i16, *T_u16, *T_i32, *T_u32, *T_i64, *T_u64;
+extern Ty *T_f64;
+extern Ty *T_char;
 extern Ty *T_string;
 extern Ty *T_boolean;
 extern Ty *T_null;
@@ -201,7 +211,19 @@ typedef enum {
 } AnnKind;
 
 typedef enum {
-    PRIM_NUMBER,
+    // The numeric types. The integer widths carry their size and signedness;
+    // `PRIM_F64` is the double, the one numeric type that is not an integer.
+    PRIM_I8,
+    PRIM_U8,
+    PRIM_I16,
+    PRIM_U16,
+    PRIM_I32,
+    PRIM_U32,
+    PRIM_I64,
+    PRIM_U64,
+    PRIM_F64,
+    // One Unicode scalar: a letter, stored whole rather than as a byte.
+    PRIM_CHAR,
     PRIM_STRING,
     PRIM_BOOLEAN,
     PRIM_ANY,
@@ -265,6 +287,7 @@ Ty *ann_to_ty(TypeAnn *ann);
 char *ann_to_string(TypeAnn *ann);
 bool ann_is_subtype(Ty *ty, TypeAnn *ann);
 bool ann_is_disjoint(Ty *ty, TypeAnn *ann);
+bool ty_is_numeric(Ty *ty);
 bool ann_is_voidish(TypeAnn *ann);
 
 // The annotation table the runtime checks against. Indices into `nodes` are
@@ -302,8 +325,17 @@ enum {
     A_CLASS = 11,
     A_INTERFACE = 12,
     A_OBJECT = 13,
-    A_CSTRING = 14,
-    A_PTR = 15,
+    A_I8 = 14,
+    A_U8,
+    A_I16,
+    A_U16,
+    A_I32,
+    A_U32,
+    A_I64,
+    A_U64,
+    A_CHAR,
+    A_CSTRING,
+    A_PTR,
 };
 
 // ---- constants -----------------------------------------------------------
@@ -836,6 +868,12 @@ struct Node {
         } deferStmt;
         struct {
             double value;
+            // Written with a `.` or an exponent: the literal is the double's.
+            // An integral literal is the default integer width (`i64`).
+            bool frac;
+            // The literal as it was written, so a refusal can print the text
+            // rather than a rounded double.
+            char *text;
         } num;
         struct {
             char *value;

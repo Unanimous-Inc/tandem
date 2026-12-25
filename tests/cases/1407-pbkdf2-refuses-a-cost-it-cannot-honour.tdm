@@ -25,7 +25,7 @@ const messageOf = (f: () => string): string => {
   }
 };
 
-const derives = (iterations: number, keyLength: number): string =>
+const derives = (iterations: f64, keyLength: f64): string =>
   crypto.pbkdf2("sha256", "password", "salt", iterations, keyLength);
 
 // The derivation itself is unchanged: three published-shaped vectors, one at

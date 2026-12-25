@@ -19,6 +19,8 @@
 // mutated through `push`, so the compiler never trusts an element's type for
 // unboxing or for skipping a check.
 
+#include <errno.h>
+#include <stdlib.h>
 #include "ast.h"
 #include "builtins.h"
 
@@ -270,7 +272,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     // UTC set reads `gmtime_r`). The statics are the four entry points that
     // used to hang off the host object, plus the two clocks and the duration
     // formatter that turn a measurement into text.
-    static const NativeFieldSpec DATE_FIELDS[] = {{"time", PRIM_NUMBER}};
+    static const NativeFieldSpec DATE_FIELDS[] = {{"time", PRIM_F64}};
     static const char *const DATE_CTOR[] = {"args"};
     static const char *const PARSE[] = {"text"};
     static const char *const MS[] = {"ms"};
@@ -278,59 +280,59 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     static const char *const UTC[] = {"year", "month", "day", "hour", "minute",
                                       "second", "millisecond"};
     static const NativeMethodSpec DATE_METHODS[] = {
-        {"now", PRIM_NUMBER, true, {NULL, 0, 0, false}},
-        {"parse", PRIM_NUMBER, true, {PARSE, 1, 1, false}},
-        {"UTC", PRIM_NUMBER, true, {UTC, 7, 1, false}},
+        {"now", PRIM_F64, true, {NULL, 0, 0, false}},
+        {"parse", PRIM_F64, true, {PARSE, 1, 1, false}},
+        {"UTC", PRIM_F64, true, {UTC, 7, 1, false}},
         {"toISOString", PRIM_STRING, true, {MS, 1, 0, false}},
         {"iso", PRIM_STRING, true, {MS, 1, 0, false}},
-        {"monotonicMs", PRIM_NUMBER, true, {NULL, 0, 0, false}},
+        {"monotonicMs", PRIM_F64, true, {NULL, 0, 0, false}},
         {"duration", PRIM_STRING, true, {MS, 1, 1, false}},
-        {"since", PRIM_NUMBER, true, {MS, 1, 1, false}},
-        {"getTime", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"valueOf", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getTimezoneOffset", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"since", PRIM_F64, true, {MS, 1, 1, false}},
+        {"getTime", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"valueOf", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getTimezoneOffset", PRIM_F64, false, {NULL, 0, 0, false}},
         // The deprecated pair: `getYear` reads the year as an offset from 1900
         // inside the twentieth century and as the year itself outside it, and
         // `setYear` is its inverse. Kept because reference code calls them.
-        {"getYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getMonth", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getDate", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getDay", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getHours", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getMinutes", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getSeconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getMilliseconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCFullYear", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCMonth", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCDate", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCDay", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCHours", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCMinutes", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCSeconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
-        {"getUTCMilliseconds", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"getYear", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getFullYear", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getMonth", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getDate", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getDay", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getHours", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getMinutes", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getSeconds", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getMilliseconds", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCFullYear", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCMonth", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCDate", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCDay", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCHours", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCMinutes", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCSeconds", PRIM_F64, false, {NULL, 0, 0, false}},
+        {"getUTCMilliseconds", PRIM_F64, false, {NULL, 0, 0, false}},
         {"toISOString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toJSON", PRIM_UNKNOWN, false, {NULL, 0, 0, false}},
         {"toUTCString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toGMTString", PRIM_STRING, false, {NULL, 0, 0, false}},
-        {"setTime", PRIM_NUMBER, false, {MS, 1, 1, false}},
+        {"setTime", PRIM_F64, false, {MS, 1, 1, false}},
 
-        {"setMilliseconds", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setUTCSeconds", PRIM_NUMBER, false, {MS, 2, 1, false}},
-        {"setUTCMilliseconds", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setUTCMinutes", PRIM_NUMBER, false, {MS, 3, 1, false}},
-        {"setUTCHours", PRIM_NUMBER, false, {MS, 4, 1, false}},
-        {"setUTCDate", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setUTCMonth", PRIM_NUMBER, false, {MS, 2, 1, false}},
-        {"setUTCFullYear", PRIM_NUMBER, false, {MS, 3, 1, false}},
-        {"setFullYear", PRIM_NUMBER, false, {MS, 3, 1, false}},
-        {"setYear", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setMonth", PRIM_NUMBER, false, {MS, 2, 1, false}},
-        {"setHours", PRIM_NUMBER, false, {MS, 4, 1, false}},
-        {"setSeconds", PRIM_NUMBER, false, {MS, 2, 1, false}},
-        {"setDate", PRIM_NUMBER, false, {MS, 1, 1, false}},
-        {"setMinutes", PRIM_NUMBER, false, {MS, 3, 1, false}},
+        {"setMilliseconds", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setUTCSeconds", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setUTCMilliseconds", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setUTCMinutes", PRIM_F64, false, {MS, 3, 1, false}},
+        {"setUTCHours", PRIM_F64, false, {MS, 4, 1, false}},
+        {"setUTCDate", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setUTCMonth", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setUTCFullYear", PRIM_F64, false, {MS, 3, 1, false}},
+        {"setFullYear", PRIM_F64, false, {MS, 3, 1, false}},
+        {"setYear", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setMonth", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setHours", PRIM_F64, false, {MS, 4, 1, false}},
+        {"setSeconds", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setDate", PRIM_F64, false, {MS, 1, 1, false}},
+        {"setMinutes", PRIM_F64, false, {MS, 3, 1, false}},
         {"toDateString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toTimeString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"format", PRIM_STRING, false, {PATTERN, 1, 1, false}},
@@ -347,7 +349,7 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     static const NativeMethodSpec BUILDER_METHODS[] = {
         {"append", PRIM_UNKNOWN, false, {BLD_PART, 1, 1, false}},
         {"clear", PRIM_VOID, false, {NULL, 0, 0, false}},
-        {"len", PRIM_NUMBER, false, {NULL, 0, 0, false}},
+        {"len", PRIM_F64, false, {NULL, 0, 0, false}},
         {"toString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"take", PRIM_STRING, false, {NULL, 0, 0, false}},
     };
@@ -2816,7 +2818,8 @@ static Node *literal_node(Analyzer *A, ConstValue *c, int line, int col) {
         case CV_NUM:
             n->kind = N_NUM;
             n->as.num.value = c->num;
-            n->t = T_number;
+            n->as.num.frac = c->num != (double)(long long)c->num;
+            n->t = n->as.num.frac ? T_f64 : T_i64;
             break;
         case CV_STR:
             n->kind = N_STR;
@@ -3090,15 +3093,38 @@ static Node *fold_unary(Analyzer *A, UnOp op, Node *arg, int line, int col) {
     }
 }
 
+// The numeric type an operation on two widths answers. The double absorbs
+// every integer; two integers answer the smallest width both fit: the wider
+// one when they share signedness, and the signed type that holds the unsigned
+// one when they do not. `u64` with a signed integer has no wider integer, so
+// the answer is the double.
+static Ty *num_widen(Ty *l, Ty *r) {
+    if (l->bits == 0 || r->bits == 0) return T_f64;
+    if (l->signedInt == r->signedInt)
+        return l->bits >= r->bits ? l : r;
+    Ty *uns = l->signedInt ? r : l;
+    Ty *sig = l->signedInt ? l : r;
+    if (uns->bits < sig->bits) return sig;
+    if (sig->bits == 64) return T_f64;
+    if (uns->bits == 8 && sig->bits == 8) return T_i16;
+    if (uns->bits == 16 && sig->bits == 16) return T_i32;
+    return T_i64;
+}
+
+// The result type of a binary operator on two operand types. An operator on
+// two named widths answers their common width; a scalar that is not a named
+// numeric type (any, unknown, a union) keeps the answer the language always
+// gave, the double. Division always answers the double.
 static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
     switch (op) {
         case OP_ADD:
             if (l->k == TY_STRING || r->k == TY_STRING) return T_string;
-            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return T_number;
+            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return num_widen(l, r);
             return T_unknown;
+        case OP_DIV:
+            return T_f64;
         case OP_SUB:
         case OP_MUL:
-        case OP_DIV:
         case OP_MOD:
         case OP_BAND:
         case OP_BOR:
@@ -3106,7 +3132,8 @@ static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
         case OP_SHL:
         case OP_SHR:
         case OP_USHR:
-            return T_number;
+            if (l->k == TY_NUMBER && r->k == TY_NUMBER) return num_widen(l, r);
+            return T_f64;
         case OP_IN:
             return T_boolean;
         default:
@@ -3161,10 +3188,103 @@ static bool check_array_literal(Analyzer *A, Node *value, TypeAnn *ann,
     return false;
 }
 
+// Whether a known value fits an integer width: whole and inside the range the
+// type names. The widest widths are checked in the window a double holds
+// exactly, the same limit the run-time check has.
+static bool int_value_fits(double d, int bits, bool is_signed) {
+    double exact = 9007199254740992.0; // 2^53
+    if (d != d || d < -exact || d > exact) return false;
+    if (d != (double)(long long)d) return false;
+    if (is_signed) {
+        if (bits >= 64) return true;
+        double lim = bits == 8 ? 128.0 : bits == 16 ? 32768.0 : 2147483648.0;
+        return d >= -lim && d <= lim - 1;
+    }
+    if (d < 0) return false;
+    if (bits >= 64) return true;
+    double lim = bits == 8 ? 256.0 : bits == 16 ? 65536.0 : 4294967296.0;
+    return d <= lim - 1;
+}
+
+// How many code points a literal holds: a continuation byte starts none, so the
+// count is the bytes that are not one.
+static int utf8_cp_count(const char *s, size_t len) {
+    int n = 0;
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c & 0xC0) != 0x80) n++;
+    }
+    return n;
+}
+
+// Whether an integer literal's own text is a value a double holds exactly.
+// The parsed double cannot answer: 9007199254740993 has already rounded to its
+// neighbour by the time it is here, so the digits are what decide.
+static bool int_literal_within_window(Node *v) {
+    const char *s = v->as.num.text ? v->as.num.text : "";
+    char buf[64];
+    size_t j = 0;
+    for (size_t i = 0; s[i] && j + 1 < sizeof buf; i++)
+        if (s[i] != '_') buf[j++] = s[i];
+    buf[j] = 0;
+    errno = 0;
+    char *end = NULL;
+    long long iv = strtoll(buf, &end, 0);
+    if (errno != 0 || !end || *end) return false;
+    return iv >= -9007199254740992LL && iv <= 9007199254740992LL;
+}
+
+// A literal carries its value, so it is checked against the annotation's range
+// rather than against its own type: `let a: u8 = 255` fits and `256` does not.
+// Returns true when the literal was checked here, whether it fitted or was
+// refused; anything else falls through to the general test.
+static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line,
+                               int col) {
+    if (ann->kind != ANN_PRIM) return false;
+    Ty *want = ann_to_ty(ann);
+    if (want->k == TY_NUMBER && v->kind == N_NUM) {
+        // An integer literal widens into an f64 slot when a double holds it
+        // exactly; past 2^53 it is refused, and so is any width it does not fit.
+        if (!v->as.num.frac && !int_literal_within_window(v))
+            compile_error(line, col,
+                          "Type error: the literal %s cannot be held exactly by %s: an "
+                          "integer is exact to 2^53 in this tree",
+                          v->as.num.text ? v->as.num.text : "?", ty_name(want));
+        if (want->bits == 0) return true;
+        // A value the representation cannot hold exactly never gets a slot: an
+        // integer here is a double, exact to 2^53, so a literal past that would
+        // be stored as a neighbour of itself with full confidence. Arithmetic
+        // beyond the window is a documented limit; an unrepresentable literal is
+        // a refusal.
+        double d = v->as.num.value;
+        if (d != d || d > 9007199254740992.0 || d < -9007199254740992.0)
+            compile_error(line, col,
+                          "Type error: the literal %s cannot be held exactly by %s: an "
+                          "integer is exact to 2^53 in this tree",
+                          v->as.num.text ? v->as.num.text : "?", ty_name(want));
+        if (!int_value_fits(d, want->bits, want->signedInt))
+            compile_error(line, col,
+                          "Type error: %s expects %s but the value %g is out of range",
+                          what, ty_name(want), d);
+        return true;
+    }
+    if (want->k == TY_CHAR) {
+        if (v->kind != N_STR) return false;
+        int cps = utf8_cp_count(v->as.str.value, v->as.str.len);
+        if (cps != 1)
+            compile_error(line, col,
+                          "Type error: %s expects char but the text is %d code points",
+                          what, cps);
+        return true;
+    }
+    return false;
+}
+
 static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int line,
                    int col) {
     if (!ann) return value;
     Ty *t = value->t ? value->t : T_unknown;
+    if (check_literal_fits(value, ann, what, line, col)) return value;
     // A literal is checked before the general test, not after it: its own type
     // is the union of its elements, which the tuple rule below reads as an
     // array that might have the right number of them, so `[1, 2, 3]` returns
@@ -3201,7 +3321,7 @@ static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int
 static void check_operands(BinOp op, Node *left, Node *right, int line, int col) {
     Ty *lt = left->t ? left->t : T_unknown;
     Ty *rt = right->t ? right->t : T_unknown;
-    TypeAnn *number_ann = ann_prim(PRIM_NUMBER);
+    TypeAnn *number_ann = ann_prim(PRIM_F64);
     TypeAnn *string_ann = ann_prim(PRIM_STRING);
     if (op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
         op == OP_BAND || op == OP_BOR || op == OP_BXOR || op == OP_SHL ||
@@ -3217,8 +3337,10 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
         return;
     }
     if (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE) {
-        bool numbers = !ann_is_disjoint(lt, number_ann) && !ann_is_disjoint(rt, number_ann);
-        bool strings = !ann_is_disjoint(lt, string_ann) && !ann_is_disjoint(rt, string_ann);
+        bool numbers = !ann_is_disjoint(lt, number_ann) &&
+                       !ann_is_disjoint(rt, number_ann);
+        bool strings = (!ann_is_disjoint(lt, string_ann) && !ann_is_disjoint(rt, string_ann)) ||
+                       (lt->k == TY_CHAR && rt->k == TY_CHAR);
         if (!numbers && !strings)
             compile_error(line, col, "Type error: cannot compare %s with %s",
                           ty_name(lt), ty_name(rt));
@@ -3502,7 +3624,7 @@ static void narrow_name(Analyzer *A, Node *target, Ty *want, bool positive) {
 
 static Ty *typeof_type(const char *name) {
     if (strcmp(name, "string") == 0) return T_string;
-    if (strcmp(name, "number") == 0) return T_number;
+    if (strcmp(name, "number") == 0) return T_f64;
     if (strcmp(name, "boolean") == 0) return T_boolean;
     if (strcmp(name, "undefined") == 0) return T_undefined;
     if (strcmp(name, "object") == 0) return T_object;
@@ -3709,7 +3831,8 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         if (number_constant(prop, &value)) {
             Node *lit = synth_node(A, N_NUM, e->line, e->col);
             lit->as.num.value = value;
-            lit->t = T_number;
+            lit->as.num.frac = true; // `Number.MAX_VALUE` and kin are doubles
+            lit->t = T_f64;
             return lit;
         }
     }
@@ -3718,7 +3841,7 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         (ot->k == TY_STRING || ot->k == TY_ARRAY || ot->k == TY_TUPLE)) {
         e->as.member.memberKind = MK_LENGTH;
         e->as.member.lengthOf = ot->k == TY_STRING ? 1 : 2;
-        e->t = T_number;
+        e->t = T_f64;
         return e;
     }
     if (ot->k == TY_ENUM) {
@@ -4889,7 +5012,9 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
 static Node *analyze_expr_inner(Analyzer *A, Node *e) {
     switch (e->kind) {
         case N_NUM:
-            e->t = T_number;
+            // An integral literal is the default integer width; one written
+            // with a fraction or an exponent is the double.
+            e->t = e->as.num.frac ? T_f64 : T_i64;
             return e;
         case N_STR:
             e->t = T_string;
@@ -5078,7 +5203,7 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             if (ot->k == TY_ENUM) {
                 Ty *it = index->t ? index->t : T_unknown;
                 // By name reads the number, by number reads the name back.
-                e->t = it->k == TY_STRING ? T_number
+                e->t = it->k == TY_STRING ? T_f64
                       : it->k == TY_NUMBER || it->k == TY_ENUM ? T_string
                                                                : T_unknown;
                 return e;
@@ -5134,22 +5259,51 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             Node *folded = fold_unary(A, e->as.unary.op, arg, e->line, e->col);
             if (folded) return folded;
             e->as.unary.arg = arg;
-            e->t = e->as.unary.op == OP_NOT      ? T_boolean
-                   : e->as.unary.op == OP_TYPEOF ? T_string
-                                                 : T_number;
+            Ty *at = arg->t ? arg->t : T_unknown;
+            if (e->as.unary.op == OP_NOT) {
+                e->t = T_boolean;
+            } else if (e->as.unary.op == OP_TYPEOF) {
+                e->t = T_string;
+            } else if (e->as.unary.op == OP_NEG && at->k == TY_NUMBER &&
+                       at->bits != 0) {
+                if (at->signedInt) e->t = at;
+                else if (at->bits == 8) e->t = T_i16;
+                else if (at->bits == 16) e->t = T_i32;
+                else if (at->bits == 32) e->t = T_i64;
+                else e->t = T_f64;
+            } else if (e->as.unary.op == OP_BNOT && at->k == TY_NUMBER &&
+                       at->bits != 0) {
+                e->t = T_i64;
+            } else if ((e->as.unary.op == OP_INC || e->as.unary.op == OP_DEC) &&
+                       at->k == TY_NUMBER) {
+                e->t = at;
+            } else {
+                e->t = T_f64;
+            }
             return e;
         }
 
-        case N_POSTFIX:
+        case N_POSTFIX: {
             e->as.postfix.arg = analyze_expr(A, e->as.postfix.arg);
-            e->t = T_number;
+            Ty *pt = e->as.postfix.arg->t ? e->as.postfix.arg->t : T_unknown;
+            e->t = pt->k == TY_NUMBER ? pt : T_f64;
             return e;
+        }
 
         case N_BINARY: {
             Node *left = analyze_expr(A, e->as.binary.left);
             Node *right = analyze_expr(A, e->as.binary.right);
             Node *folded = fold_binary(A, e->as.binary.op, left, right, e->line, e->col);
-            if (folded) return folded;
+            if (folded) {
+                // Division answers the double even when the folded value is
+                // whole: `let x: i64 = 8 / 2` is still a double in an integer
+                // slot, which is part of what `/` means.
+                if (e->as.binary.op == OP_DIV && folded->kind == N_NUM) {
+                    folded->as.num.frac = true;
+                    folded->t = T_f64;
+                }
+                return folded;
+            }
             check_operands(e->as.binary.op, left, right, e->line, e->col);
             e->as.binary.left = left;
             e->as.binary.right = right;

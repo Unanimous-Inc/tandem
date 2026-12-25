@@ -3,10 +3,10 @@
 // Neither name is exported, so neither is visible to an importer.
 const menu = "one's own menu";
 
-fn helper(n: number): string {
+fn helper(n: f64): string {
   return "one:" + String(n);
 }
 
-export fn fromOne(n: number): string {
+export fn fromOne(n: f64): string {
   return helper(n) + " / " + menu;
 }

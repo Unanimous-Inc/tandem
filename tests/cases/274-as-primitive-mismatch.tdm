@@ -1,8 +1,8 @@
-//! expect: 274-as-primitive-mismatch\.tdm:7:13: Type error: an assertion expects number but got string
+//! expect: Type error: an assertion expects i64 but got string
 // A primitive assertion has to change the value's representation, so that one
 // is enforced where it is written: a string is not a number, and the program
 // is told so at the assertion.
 
 const s: any = "text";
-const n = s as number;
+const n = s as i64;
 println(String(n));

@@ -4,7 +4,7 @@
 //! stdout: ^handler 7$
 
 let got = 0;
-os.onSignal(os.SIGBUS, (sig: number): void => {
+os.onSignal(os.SIGBUS, (sig: f64): void => {
   got = sig;
 });
 

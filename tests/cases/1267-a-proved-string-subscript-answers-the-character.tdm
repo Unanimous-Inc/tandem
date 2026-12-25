@@ -5,7 +5,7 @@
 // the same character is, and a character outside ASCII (where a code-point index
 // is not a byte offset) still leaves for the runtime rather than being read as a
 // byte.
-fn count(a: string, b: string): number {
+fn count(a: string, b: string): f64 {
     let hits = 0;
     for (let j = 1; j <= b.length; j++) {
         if (a[j - 1] === b[j - 1]) hits++;

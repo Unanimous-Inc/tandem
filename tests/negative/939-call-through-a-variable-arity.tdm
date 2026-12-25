@@ -4,5 +4,5 @@
 // A function held in a variable was called with nothing: the arity was only
 // checked where the callee was a declared function, so this compiled and died
 // with "parameter 'a' of anonymous function expects number but got undefined".
-const g = (a: number) => a;
+const g = (a: f64) => a;
 g();

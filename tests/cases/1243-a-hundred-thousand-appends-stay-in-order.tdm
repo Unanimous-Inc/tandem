@@ -9,9 +9,9 @@
 // and one reservation for this path, and the second loop appends onto an array
 // the first has already filled -- so the count it reserves is added to a
 // nonzero length rather than standing in for it.
-const n: number = 100000;
+const n: f64 = 100000;
 
-const xs: number[] = [];
+const xs: f64[] = [];
 for (let i = 0; i < n; i++) xs.push(i * 2 + 1);
 
 let bad = 0;
@@ -29,14 +29,14 @@ if (xs[n] !== 0 || xs[2 * n - 1] !== -(n - 1)) bad++;
 // `<=` at a hundred thousand: `i <= 99999` runs 100,000 times, so a reservation
 // that counts floor(to - from) instead of one more is a slot short here and
 // nowhere in a row of three.
-const inclusive: number[] = [];
+const inclusive: f64[] = [];
 for (let i = 0; i <= 99999; i++) inclusive.push(i);
 if (inclusive.length !== n) bad++;
 if (inclusive[0] !== 0 || inclusive[n - 1] !== n - 1) bad++;
 
 // Onto an array that was already holding two values, so the first two slots
 // must survive the reservation.
-const ys: number[] = [7, 8];
+const ys: f64[] = [7, 8];
 for (let i = 0; i < n; i++) ys.push(i % 5);
 if (ys.length !== n + 2) bad++;
 if (ys[0] !== 7 || ys[1] !== 8) bad++;

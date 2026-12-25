@@ -1,10 +1,10 @@
 // A tiny unit conversion package: the leaf of the example package graph.
-export const MM_PER_INCH: number = 25.4;
+export const MM_PER_INCH: f64 = 25.4;
 
-export fn mmToInches(mm: number): number {
+export fn mmToInches(mm: f64): f64 {
   return mm / MM_PER_INCH;
 }
 
-export fn inchesToMm(inches: number): number {
+export fn inchesToMm(inches: f64): f64 {
   return inches * MM_PER_INCH;
 }

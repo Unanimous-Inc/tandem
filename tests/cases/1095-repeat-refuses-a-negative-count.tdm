@@ -2,7 +2,7 @@
 // empty string: answering "" made a caller's mistake look like a successful
 // repeat of nothing. The count is truncated first, so a fraction between -1 and
 // zero is zero and repeats nothing, exactly as the reference answers it.
-fn caught(n: number): string {
+fn caught(n: f64): string {
   try {
     const s = "ab".repeat(n);
     return "value " + String(s.length);

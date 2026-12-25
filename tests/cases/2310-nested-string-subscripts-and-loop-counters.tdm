@@ -8,11 +8,11 @@
 // array subscripts can use the integer mirror; a counter that is not whole, or
 // one the body assigns, must keep the double conversion and still be right.
 
-fn distance(a: string, b: string): number {
+fn distance(a: string, b: string): f64 {
   const m = a.length;
   const n = b.length;
-  let prev: number[] = [];
-  let cur: number[] = [];
+  let prev: f64[] = [];
+  let cur: f64[] = [];
   for (let j = 0; j <= n; j++) {
     prev.push(j);
     cur.push(0);
@@ -20,7 +20,7 @@ fn distance(a: string, b: string): number {
   for (let i = 1; i <= m; i++) {
     cur[0] = i;
     for (let j = 1; j <= n; j++) {
-      let best: number = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      let best: f64 = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
       if (prev[j] + 1 < best) {
         best = prev[j] + 1;
       }
@@ -43,7 +43,7 @@ assert(distance("abc", "xyzabc") === 3, "unequal lengths give the right distance
 assert(distance("éé", "ée") === 1, "non-ASCII characters compare by code point");
 assert(distance("naïve", "native") === 2, "a diacritic is one character");
 
-fn innerMatches(a: string, b: string, m: number, n: number): number {
+fn innerMatches(a: string, b: string, m: f64, n: f64): f64 {
   let count = 0;
   for (let i = 1; i <= m; i++) {
     for (let j = 1; j <= n; j++) {
@@ -59,7 +59,7 @@ assert(innerMatches("ab", "abcdef", 2, 6) === 2, "a shorter than b still compare
 assert(innerMatches("abcdef", "ab", 6, 2) === 2, "b shorter than a still compares");
 assert(innerMatches("é", "éx", 1, 2) === 1, "a non-ASCII prefix matches itself");
 
-fn collect(xs: number[], n: number): number {
+fn collect(xs: f64[], n: f64): f64 {
   let total = 0;
   for (let i = 0; i < n; i++) {
     total += xs[i];
@@ -69,7 +69,7 @@ fn collect(xs: number[], n: number): number {
 
 assert(collect([10, 20, 30, 40], 4) === 100, "a whole counter reads its array in order");
 
-fn fractionalStart(xs: number[]): number {
+fn fractionalStart(xs: f64[]): f64 {
   let total = 0;
   for (let i = 0.5; i < 3; i += 1) {
     total += xs[i - i];
@@ -79,7 +79,7 @@ fn fractionalStart(xs: number[]): number {
 
 assert(fractionalStart([7, 1, 1]) === 21, "a fractional counter does not mirror as an integer");
 
-fn rebounds(xs: number[]): number {
+fn rebounds(xs: f64[]): f64 {
   let total = 0;
   for (let i = 0; i < 3; i++) {
     total += xs[i];

@@ -1,7 +1,7 @@
-fn add(a: number, b: number): number { return a + b; }
-const f: (a: number, b: number) => number = add;
+fn add(a: f64, b: f64): f64 { return a + b; }
+const f: (a: f64, b: f64) => f64 = add;
 assert(f(1, 2) === 3);
 const g: fn = add;
 assert(g(2, 2) === 4);
-const h: (a: number) => number = n => n + 1;
+const h: (a: f64) => f64 = n => n + 1;
 assert(h(1) === 2);

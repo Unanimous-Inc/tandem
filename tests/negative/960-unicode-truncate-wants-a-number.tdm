@@ -1,5 +1,5 @@
 //! expect: argument 2 of 'truncate' expects a number but got string; write Number\(x\) to convert it
-//! names: argument 2 of 'truncate' expects a number but got string
+//! names: argument 2 of 'truncate' expects a number but got string; write Number(x) to convert it
 //! line: 10
 //
 // `unicode.truncate(text, columns)` converts the column count with

@@ -1,4 +1,4 @@
 //! stdout: ^1$
-const m = new Map<string, number>();
+const m = new Map<string, f64>();
 m.set("a", 1);
 println(m.get("a"));

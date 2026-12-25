@@ -23,7 +23,7 @@
 // A value SQL can hold. A blob is its bytes, one number each from 0 to 255 --
 // the shape `net.recvBytes` already answers -- so a values array is plain data
 // with nothing to decode.
-export type SqlValue = number | string | boolean | null | number[];
+export type SqlValue = f64 | string | boolean | null | f64[];
 
 // One row, in column order.
 export type Row = SqlValue[];
@@ -92,12 +92,12 @@ export interface Statement {
   // wrong one instead of converting it, so `text` on an integer is a
   // mistake with a name rather than a surprise string. `null` reads through
   // `isNull` and answers null from `value`.
-  int(index: number): number;
-  float(index: number): number;
-  text(index: number): string;
-  blob(index: number): number[];
-  isNull(index: number): boolean;
-  value(index: number): SqlValue;
+  int(index: f64): f64;
+  float(index: f64): f64;
+  text(index: f64): string;
+  blob(index: f64): f64[];
+  isNull(index: f64): boolean;
+  value(index: f64): SqlValue;
 
   // The current row, by position and by column name.
   row(): Row;
@@ -106,7 +106,7 @@ export interface Statement {
   // Every remaining row. `maxRows` bounds it: 0 means all of them, and a
   // positive count stops after that many. A driver's cost for a large result
   // is the caller's choice between this and `step`.
-  all(maxRows: number): Row[];
+  all(maxRows: f64): Row[];
 
   // The streaming form: every remaining row, one at a time, with the
   // statement left at its end.
@@ -126,7 +126,7 @@ export interface Connection {
 
   // Run a statement that answers no rows worth reading -- DDL, or a write --
   // and answer the rows it touched.
-  exec(sql: string, params: SqlValue[]): number;
+  exec(sql: string, params: SqlValue[]): f64;
 
   // Run a statement and answer every row. Built on prepare/bind/step, so it
   // is a convenience over the same path rather than a second one.
@@ -165,7 +165,7 @@ export fn runTransaction(conn: Connection, body: VoidFn): void {
 // an array that is not bytes, a function -- is refused with its position in
 // the list. This is the one place a parameter list is validated, so every
 // driver refuses the same things with the same sentence.
-export fn bindValue(value: SqlValue, position: number): SqlValue {
+export fn bindValue(value: SqlValue, position: f64): SqlValue {
   if (value === null) return null;
   const what = kind value;
   if (what === "number") {
@@ -203,7 +203,7 @@ export fn bindValues(values: SqlValue[]): SqlValue[] {
 // ---- the SQL text -------------------------------------------------------
 
 // `count` placeholders in the `?` spelling SQLite uses, as one comma list.
-export fn placeholders(count: number): string {
+export fn placeholders(count: f64): string {
   let out = "";
   for (let i = 0; i < count; i++) {
     if (i > 0) out += ", ";
@@ -214,7 +214,7 @@ export fn placeholders(count: number): string {
 
 // `count` placeholders in the `$n` spelling PostgreSQL uses, numbered from
 // `first`.
-export fn numberedPlaceholders(first: number, count: number): string {
+export fn numberedPlaceholders(first: f64, count: f64): string {
   let out = "";
   for (let i = 0; i < count; i++) {
     if (i > 0) out += ", ";
@@ -239,12 +239,12 @@ export fn numberedPlaceholders(first: number, count: number): string {
 export class StatementCache {
   private items = new Map();
   private order: string[] = [];
-  private limit: number;
+  private limit: f64;
   private prepareFn: PrepareFn;
-  private hits: number = 0;
-  private misses: number = 0;
+  private hits: f64 = 0;
+  private misses: f64 = 0;
 
-  constructor(self: StatementCache, prepare: PrepareFn, limit: number = 32) {
+  constructor(self: StatementCache, prepare: PrepareFn, limit: f64 = 32) {
     self.prepareFn = prepare;
     self.limit = limit < 1 ? 1 : limit;
   }
@@ -291,9 +291,9 @@ export class StatementCache {
     self.order = [];
   }
 
-  size(self: StatementCache): number { return self.order.length; }
-  prepared(self: StatementCache): number { return self.misses; }
-  reused(self: StatementCache): number { return self.hits; }
+  size(self: StatementCache): f64 { return self.order.length; }
+  prepared(self: StatementCache): f64 { return self.misses; }
+  reused(self: StatementCache): f64 { return self.hits; }
 
   private touch(self: StatementCache, sql: string): void {
     self.order = self.order.filter((k: string) => k !== sql);

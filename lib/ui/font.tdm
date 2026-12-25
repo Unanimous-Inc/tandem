@@ -13,7 +13,7 @@ export const FONT_FIRST = 32;
 export const FONT_LAST = 126;
 
 // One row of 8 coverage values per line, one glyph after another.
-export const FONT_ALPHA: number[] = [
+export const FONT_ALPHA: f64[] = [
   0,
   0,
   0,

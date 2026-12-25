@@ -5,7 +5,7 @@
 // says what a missing argument means, so this refusal points at it instead of
 // inventing an answer.
 
-fn take({ x }?: any): number {
+fn take({ x }?: any): f64 {
   return x;
 }
 

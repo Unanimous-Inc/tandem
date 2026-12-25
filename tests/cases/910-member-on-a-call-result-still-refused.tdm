@@ -1,6 +1,6 @@
-//! expect: Property 'toUpperCase' does not exist on number
+//! expect: Property 'toUpperCase' does not exist on f64
 class C {
-  m(self: C): number {
+  m(self: C): f64 {
     return 1;
   }
 }

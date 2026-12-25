@@ -34,9 +34,21 @@ static void parse_generic_params(Parser *p, TypeParamVec *out);
 static void parse_type_args(Parser *p, TypeAnnVec *out);
 static bool type_args_ahead(Parser *p);
 
-static const char *const PRIMITIVE_TYPES[] = {
-    "number", "string", "boolean", "bool", "any", "void", "null", "undefined",
-    "unknown", "cstring", "ptr", NULL,
+// The words that name a primitive type, and the primitive each names. `number`
+// is not one of them any more: the numeric types are the integer widths, the
+// double and `char`.
+static const struct {
+    const char *word;
+    PrimName prim;
+} PRIMITIVE_TYPES[] = {
+    {"i8", PRIM_I8},       {"u8", PRIM_U8},       {"i16", PRIM_I16},
+    {"u16", PRIM_U16},     {"i32", PRIM_I32},     {"u32", PRIM_U32},
+    {"i64", PRIM_I64},     {"u64", PRIM_U64},     {"f64", PRIM_F64},
+    {"char", PRIM_CHAR},   {"string", PRIM_STRING}, {"boolean", PRIM_BOOLEAN},
+    {"bool", PRIM_BOOLEAN}, {"any", PRIM_ANY},    {"void", PRIM_VOID},
+    {"null", PRIM_NULL},   {"undefined", PRIM_UNDEFINED},
+    {"unknown", PRIM_UNKNOWN}, {"cstring", PRIM_CSTRING}, {"ptr", PRIM_PTR},
+    {NULL, PRIM_ANY},
 };
 
 // ---- token helpers -------------------------------------------------------
@@ -868,7 +880,15 @@ static TypeAnn *c_type_ann(Parser *p, CType *ct, const Token *t) {
         case CT_BOOL: ann->as.prim = PRIM_BOOLEAN; break;
         case CT_CSTRING: ann->as.prim = PRIM_CSTRING; break;
         case CT_PTR: ann->as.prim = PRIM_PTR; break;
-        default: ann->as.prim = PRIM_NUMBER; break;
+        case CT_I8: ann->as.prim = PRIM_I8; break;
+        case CT_U8: ann->as.prim = PRIM_U8; break;
+        case CT_I16: ann->as.prim = PRIM_I16; break;
+        case CT_U16: ann->as.prim = PRIM_U16; break;
+        case CT_I32: ann->as.prim = PRIM_I32; break;
+        case CT_U32: ann->as.prim = PRIM_U32; break;
+        case CT_I64: ann->as.prim = PRIM_I64; break;
+        case CT_U64: ann->as.prim = PRIM_U64; break;
+        default: ann->as.prim = PRIM_F64; break;
     }
     return ann;
 }
@@ -1300,7 +1320,7 @@ static Node *parse_enum_decl(Parser *p, bool exported) {
     for (int i = 0; i < decl->members.len; i++) {
         Node *v = node(p, N_NUM, t);
         v->as.num.value = (double)decl->values.data[i];
-        v->t = T_number;
+        v->t = T_f64;
         vec_push(table->as.objectLit.keys, decl->members.data[i]);
         vec_push(table->as.objectLit.values, v);
     }
@@ -1544,21 +1564,11 @@ static TypeAnn *parse_base_type(Parser *p) {
             p->i++;
             return parse_fn_type(p, t);
         }
-        for (int i = 0; PRIMITIVE_TYPES[i]; i++) {
-            if (strcmp(word, PRIMITIVE_TYPES[i]) == 0) {
+        for (int i = 0; PRIMITIVE_TYPES[i].word; i++) {
+            if (strcmp(word, PRIMITIVE_TYPES[i].word) == 0) {
                 p->i++;
                 TypeAnn *ann = ann_node(p, ANN_PRIM, t);
-                if (strcmp(word, "number") == 0) ann->as.prim = PRIM_NUMBER;
-                else if (strcmp(word, "string") == 0) ann->as.prim = PRIM_STRING;
-                else if (strcmp(word, "boolean") == 0 || strcmp(word, "bool") == 0)
-                    ann->as.prim = PRIM_BOOLEAN;
-                else if (strcmp(word, "any") == 0) ann->as.prim = PRIM_ANY;
-                else if (strcmp(word, "void") == 0) ann->as.prim = PRIM_VOID;
-                else if (strcmp(word, "cstring") == 0) ann->as.prim = PRIM_CSTRING;
-                else if (strcmp(word, "ptr") == 0) ann->as.prim = PRIM_PTR;
-                else if (strcmp(word, "null") == 0) ann->as.prim = PRIM_NULL;
-                else if (strcmp(word, "undefined") == 0) ann->as.prim = PRIM_UNDEFINED;
-                else ann->as.prim = PRIM_UNKNOWN;
+                ann->as.prim = PRIMITIVE_TYPES[i].prim;
                 return ann;
             }
         }
@@ -2290,6 +2300,10 @@ static Node *parse_primary(Parser *p) {
         p->i++;
         Node *n = node(p, N_NUM, t);
         n->as.num.value = t->num;
+        n->as.num.frac = memchr(t->text, '.', t->len) != NULL ||
+                         memchr(t->text, 'e', t->len) != NULL ||
+                         memchr(t->text, 'E', t->len) != NULL;
+        n->as.num.text = arena_strndup(t->text, t->len);
         return n;
     }
     if (t->type == TOK_STR) {

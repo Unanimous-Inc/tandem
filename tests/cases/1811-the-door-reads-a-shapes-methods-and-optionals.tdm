@@ -13,7 +13,7 @@
 
 interface Opt {
   name: string;
-  age?: number;
+  age?: f64;
 }
 
 interface HasRun {
@@ -21,7 +21,7 @@ interface HasRun {
 }
 
 interface By {
-  by: number;
+  by: f64;
 }
 
 class Reader {
@@ -31,13 +31,13 @@ class Reader {
   go(self: Reader, p: HasRun): string {
     return p.run();
   }
-  count(self: Reader, p: By): number {
+  count(self: Reader, p: By): f64 {
     return p.by;
   }
 }
 
 class Named implements By {
-  by: number = 11;
+  by: f64 = 11;
 }
 
 const r = new Reader();

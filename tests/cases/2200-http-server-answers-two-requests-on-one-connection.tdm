@@ -7,7 +7,7 @@ const server = web.create((req) => "hello " + req.queryParam("name"), { port: 0 
 const port = server.port;
 const running = server.start();
 
-fn readResponse(fd: number): any {
+fn readResponse(fd: f64): any {
   let head = "";
   while (true) {
     const chunk = net.recv(fd, 4096);

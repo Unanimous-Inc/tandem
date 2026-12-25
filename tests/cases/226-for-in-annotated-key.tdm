@@ -1,8 +1,8 @@
 // A `for...in` key is a string: an annotation on the loop variable is checked
 // against the key the loop binds, the same way a for-of variable is.
-//! expect: Type error: 'n' expects number but got string
+//! expect: Type error: 'n' expects f64 but got string
 
 const record = { a: 1 };
-for (const n: number in record) {
+for (const n: f64 in record) {
   println(n + 1);
 }

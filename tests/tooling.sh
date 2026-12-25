@@ -196,7 +196,7 @@ if wanted fmt; then
         mkdir -p "$work/clean"
         cat >"$work/clean/a.tdm" <<'TDM'
 // Adds two numbers.
-fn add(a: number, b: number): number {
+fn add(a: f64, b: f64): f64 {
   return a + b;
 }
 
@@ -216,7 +216,7 @@ TDM
         # A misformatted file is reported, not rewritten, and the exit status
         # is non-zero.
         mkdir -p "$work/dirty"
-        printf 'fn f( a:number,b:number ):number{return a+b;}\n' >"$work/dirty/a.tdm"
+        printf 'fn f( a:f64,b:f64 ):f64{return a+b;}\n' >"$work/dirty/a.tdm"
         cp "$work/dirty/a.tdm" "$work/dirty/before.tdm"
         if "$tandem" fmt --check "$work/dirty" >"$work/dirty.out" 2>"$work/dirty.err"; then
             bad fmt-check-exit "check exited 0 on a misformatted file"
@@ -231,7 +231,7 @@ TDM
         # The same file, formatted for real, comes out canonically.
         "$tandem" fmt "$work/dirty/a.tdm" 2>"$work/fmt.err"
         cat >"$work/dirty/want.tdm" <<'TDM'
-fn f(a: number, b: number): number {
+fn f(a: f64, b: f64): f64 {
   return a + b;
 }
 TDM
@@ -253,7 +253,7 @@ TDM
 const a = 1; // trailing
 /* block */
 const b = 2;
-fn g(): number {
+fn g(): f64 {
   // inner
   return a + b;
 }
@@ -397,8 +397,8 @@ TDM
 const small = short(1, 2);
 const wide = nbodyStep(solarSystem(), 0.01, 100, true, "label", 42, 3.5, false, "another", 7, 8, 9);
 const nested = outer(inner(1, 2), inner(3, 4), inner(5, 6), inner(7, 8), inner(9, 10), inner(11, 12), inner(13, 14), 15);
-fn many(a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number): void {
-  println(a);
+fn many(alpha: f64, beta: f64, gamma: f64, delta: f64, epsilon: f64, zeta: f64, eta: f64, theta: f64, iota: f64): void {
+  println(alpha);
 }
 TDM
         "$tandem" fmt "$work/calls.tdm" 2>/dev/null
@@ -408,7 +408,7 @@ TDM
             grep -q '^  inner(1, 2),$' "$work/calls.tdm" &&
             grep -q '^);$' "$work/calls.tdm" &&
             grep -q '^fn many($' "$work/calls.tdm" &&
-            grep -q '^  a: number,$' "$work/calls.tdm" &&
+            grep -q '^  alpha: f64,$' "$work/calls.tdm" &&
             grep -q '^): void {$' "$work/calls.tdm"; then
             ok fmt-width-calls
         else
@@ -431,35 +431,35 @@ TDM
         # that already worked; they are here so a change in the brace rule has
         # to keep them working.
         cat >"$work/retarr.tdm" <<'TDM'
-fn f(): number[] { return [1]; }
-fn g(): number[][] {
+fn f(): f64[] { return [1]; }
+fn g(): f64[][] {
   return [[1]];
 }
-fn h(x: number): string[] {
+fn h(x: f64): string[] {
   return [String(x)];
 }
 fn p(): Point { return { x: 1, y: 2 }; }
-fn q(box: { x: number }): number { return box.x; }
-const arrow = (): { n: number } => ({ n: 1 });
+fn q(box: { x: f64 }): f64 { return box.x; }
+const arrow = (): { n: f64 } => ({ n: 1 });
 TDM
         "$tandem" fmt "$work/retarr.tdm" 2>/dev/null
         cat >"$work/retarr.want.tdm" <<'TDM'
-fn f(): number[] {
+fn f(): f64[] {
   return [1];
 }
-fn g(): number[][] {
+fn g(): f64[][] {
   return [[1]];
 }
-fn h(x: number): string[] {
+fn h(x: f64): string[] {
   return [String(x)];
 }
 fn p(): Point {
   return { x: 1, y: 2 };
 }
-fn q(box: { x: number }): number {
+fn q(box: { x: f64 }): f64 {
   return box.x;
 }
-const arrow = (): { n: number } => ({ n: 1 });
+const arrow = (): { n: f64 } => ({ n: 1 });
 TDM
         if cmp -s "$work/retarr.tdm" "$work/retarr.want.tdm"; then
             ok fmt-array-return-type
@@ -469,7 +469,7 @@ TDM
 
         # A constrained type parameter is three words in a row inside `<...>`,
         # and every word in a type-argument list hugs its predecessor. That is
-        # right for `Box<number>` and wrong for `T extends number`: hugging both
+        # right for `Box<f64>` and wrong for `T extends f64`: hugging both
         # produced `Textendsnumber`, which no longer parses. A whole-tree pass
         # of that shape left two demos that could not compile, and the fixed
         # point could not see it, because the broken text was its own output.
@@ -477,14 +477,14 @@ TDM
         # text that is canonically formatted and does not parse is the failure
         # that got through, so the bytes alone are not enough.
         cat >"$work/generic.tdm" <<'TDM'
-fn clamp<T extends number>(value: T, lo: T, hi: T): T {
+fn clamp<T extends f64>(value: T, lo: T, hi: T): T {
   return value;
 }
 
 println(String(clamp(5, 1, 10)));
 TDM
         "$tandem" fmt "$work/generic.tdm" 2>/dev/null
-        if grep -q '^fn clamp<T extends number>(value: T, lo: T, hi: T): T {$' "$work/generic.tdm" &&
+        if grep -q '^fn clamp<T extends f64>(value: T, lo: T, hi: T): T {$' "$work/generic.tdm" &&
             grep -q '^  return value;$' "$work/generic.tdm" &&
             "$tandem" check "$work/generic.tdm" >/dev/null 2>&1; then
             ok fmt-generic-constraint
@@ -617,7 +617,7 @@ if wanted check; then
         # A clean file: no output, status 0, and nothing written.
         mkdir -p "$work/chk"
         cat >"$work/chk/ok.tdm" <<'TDM'
-fn add(a: number, b: number): number {
+fn add(a: f64, b: f64): f64 {
   return a + b;
 }
 const total = add(2, 3);
@@ -666,11 +666,11 @@ if wanted lint; then
     else
         mkdir -p "$work/lint"
         cat >"$work/lint/issues.tdm" <<'TDM'
-fn unused_helper(): number {
+fn unused_helper(): f64 {
   return 1;
 }
 
-fn work(scale: number): number {
+fn work(scale: f64): f64 {
   const doubled = scale * 2;
   let neverRead = 3;
   let target = 1;
@@ -683,7 +683,7 @@ fn work(scale: number): number {
   println("after return");
 }
 
-fn shadow(scale: number): number {
+fn shadow(scale: f64): f64 {
   const scale2 = 1;
   for (let i = 0; i < 1; i++) {
     const scale = 2;
@@ -723,7 +723,7 @@ TDM
 
         # A file with none of these problems stays quiet.
         cat >"$work/lint/clean.tdm" <<'TDM'
-fn scale(x: number, k: number): number {
+fn scale(x: f64, k: f64): f64 {
   const out = x * k;
   return out;
 }
@@ -891,7 +891,7 @@ if wanted cache; then
     # directory must therefore produce two entries, each of which runs.
     mkdir -p "$work/level"
     cat >"$work/level/p.tdm" <<'TDM'
-const xs: number[] = [];
+const xs: f64[] = [];
 for (let i = 0; i < 1000; i++) { xs.push(i * 2); }
 let s = 0;
 for (let i = 0; i < xs.length; i++) { s += xs[i]; }
@@ -1086,7 +1086,7 @@ fi
 # ---------------------------------------------------------------- receivers
 #
 # The receiver register: the language's own values -- a string, an array, a
-# number, a boolean and the Array object -- described once by the compiler's
+# f64, a boolean and the Array object -- described once by the compiler's
 # tables and once by the runtime's, asserted to describe the same surface. A
 # typed call never consults these tables; a call on a value whose type the
 # checker cannot name is bound by name at run time, and needs the name table, the
@@ -1118,7 +1118,7 @@ fi
 
 # ---------------------------------------------------------------------- ids
 #
-# The host and method ids, and the host tags: no two names may share a number,
+# The host and method ids, and the host tags: no two names may share a f64,
 # or a call dispatches to whatever else holds it. This is the check that would
 # have caught a nineteen-entry run walking onto an id another family had
 # already claimed, and it walks the tag list in runtime/tandem.h the same way.

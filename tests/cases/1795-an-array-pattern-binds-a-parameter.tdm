@@ -7,13 +7,13 @@
 // inside an object pattern -- `{ xs: [first] }` -- which is how a caller hands a
 // row and its list together.
 
-interface Bag { xs: number[]; }
+interface Bag { xs: f64[]; }
 interface Labels { labels: string[]; }
 
-fn sumFirstAndThird([a, , c]: number[]): number { return a + c; }
+fn sumFirstAndThird([a, , c]: f64[]): f64 { return a + c; }
 assert(sumFirstAndThird([1, 2, 3]) === 4, "an elided slot shifted the later bindings");
 
-fn headAndTail([head, ...tail]: number[]): string {
+fn headAndTail([head, ...tail]: f64[]): string {
   return String(head) + "/" + String(tail.length);
 }
 assert(headAndTail([1, 2, 3]) === "1/2", "the rest element did not collect the tail");
@@ -22,19 +22,19 @@ assert(headAndTail([1, 2, 3]) === "1/2", "the rest element did not collect the t
 // missing too -- `const [a, b = 10] = [1]` binds 10 since case 1815. The element
 // is pinned here as well because a default that only covered a missing slot
 // would leave this one unbound.
-const optional: (number | undefined)[] = [1, undefined];
-fn defaulted([a, b = 10]: (number | undefined)[]): number {
-  return (a as number) + (b as number);
+const optional: (f64 | undefined)[] = [1, undefined];
+fn defaulted([a, b = 10]: (f64 | undefined)[]): f64 {
+  return (a as i64) + (b as i64);
 }
 assert(defaulted(optional) === 11, "a slot default did not cover an undefined element");
 assert(defaulted([1, 2]) === 3, "a slot default overrode an element that was there");
 
 // A tuple annotation types each position on its own, so the second name is a
 // number and the first is a string.
-fn pair([label, n]: [string, number]): string { return label + String(n + 1); }
+fn pair([label, n]: [string, f64]): string { return label + String(n + 1); }
 assert(pair(["a", 1]) === "a2", "a tuple annotation did not type the positions");
 
-fn firstOf({ xs: [first] }: Bag): number { return first; }
+fn firstOf({ xs: [first] }: Bag): f64 { return first; }
 assert(firstOf({ xs: [7, 8] }) === 7, "an array pattern inside an object pattern did not bind");
 
 fn labelOf({ labels: [label] }: Labels): string { return label; }

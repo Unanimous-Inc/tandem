@@ -14,7 +14,7 @@ assert(Number.NEGATIVE_INFINITY === -1 / 0);
 assert(Infinity === Number.POSITIVE_INFINITY);
 
 // A declaration of either name in the user's own scope wins over the global.
-fn shadowed(): number {
+fn shadowed(): f64 {
   let NaN = 5;
   return NaN;
 }

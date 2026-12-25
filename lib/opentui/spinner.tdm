@@ -9,9 +9,9 @@ import * as ui from "./renderer.tdm";
 
 export class SpinnerRenderable extends ui.Renderable {
   frames: string[] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-  frame: number = 0;
+  frame: f64 = 0;
   label: string = "";
-  labelFg: number = -1;
+  labelFg: f64 = -1;
 
   constructor(self: SpinnerRenderable, options: ui.Options = {}) {
     super(options);
@@ -20,7 +20,7 @@ export class SpinnerRenderable extends ui.Renderable {
     self.label = options.label === undefined ? "" : options.label;
     self.labelFg = options.labelFg === undefined ? self.fg : options.labelFg;
     const recv = self;
-    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       return { width: recv.glyph().length + 1 + recv.label.length, height: 1 };
     };
   }

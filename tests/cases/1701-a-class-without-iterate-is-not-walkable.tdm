@@ -10,7 +10,7 @@
 // hold -- one wording in both places, by design.
 
 class Plain {
-  n: number = 1;
+  n: f64 = 1;
 }
 
 const p = new Plain();

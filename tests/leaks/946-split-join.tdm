@@ -31,7 +31,7 @@ const LIMIT = 64 * 1024;
 let subject = "";
 for (let i = 0; i < 2000; i++) subject += "p" + i + ",";
 
-fn work(s: string): number {
+fn work(s: string): f64 {
   const parts = s.split(",");
   const joined = parts.join(",");
   return parts.length + joined.length;

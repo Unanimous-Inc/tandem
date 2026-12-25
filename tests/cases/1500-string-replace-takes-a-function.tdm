@@ -15,18 +15,18 @@ assert("abc".replace("b", (m: string) => m.toUpperCase()) === "aBc");
 assert("abc".replace("b", (m: string) => "[" + m + "]") === "a[b]c");
 
 // ---- the offset is argument two, counted in characters ----
-assert("a-b-c".replace("-", (m: string, at: number) => "(" + at + ")") === "a(1)b-c");
+assert("a-b-c".replace("-", (m: string, at: f64) => "(" + at + ")") === "a(1)b-c");
 // Not bytes: a two-byte character before the match still counts as one, so the
 // offset of the match here is 1 and not 2.
-assert("é-x".replace("-", (m: string, at: number) => "(" + at + ")") === "é(1)x");
+assert("é-x".replace("-", (m: string, at: f64) => "(" + at + ")") === "é(1)x");
 // Nor code points beyond the match: the search may match later in the subject.
-assert("abcdef".replace("cd", (m: string, at: number) => "(" + at + ")") === "ab(2)ef");
+assert("abcdef".replace("cd", (m: string, at: f64) => "(" + at + ")") === "ab(2)ef");
 
 // ---- the subject is argument three ----
 // The subject is the whole string, so answering with it puts the subject
 // where the match was: "a" + "abc" + "c".
-assert("abc".replace("b", (m: string, at: number, s: string) => s) === "aabcc");
-assert("abc".replace("b", (m: string, at: number, s: string) => s.length) === "a3c");
+assert("abc".replace("b", (m: string, at: f64, s: string) => s) === "aabcc");
+assert("abc".replace("b", (m: string, at: f64, s: string) => s.length) === "a3c");
 
 // ---- the answer is stringified, whatever its type ----
 assert("abc".replace("b", (m: string) => 42) === "a42c");

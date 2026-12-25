@@ -11,7 +11,7 @@
 
 // A parameter is the least avoidable way to hold a value as a dynamic one: an
 // annotation on a literal can be folded away, an argument cannot.
-fn count(v: any): number {
+fn count(v: any): f64 {
   return v.length;
 }
 

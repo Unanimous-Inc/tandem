@@ -15,14 +15,14 @@ const custom: any = { a: 1, toJSON: fn (): string { return "custom"; } };
 assert(JSON.stringify(custom) === "\"custom\"", JSON.stringify(custom));
 
 // The hook is asked wherever the value stands, at any depth.
-const nested: any = { x: { toJSON: fn (): number[] { return [1, 2]; } } };
+const nested: any = { x: { toJSON: fn (): f64[] { return [1, 2]; } } };
 assert(JSON.stringify(nested) === '{"x":[1,2]}', JSON.stringify(nested));
 
 const deep: any = { x: { y: { toJSON: fn (): string { return "z"; } } } };
 assert(JSON.stringify(deep) === '{"x":{"y":"z"}}', JSON.stringify(deep));
 
 // Inside an array as well, which is where a list of records stands.
-const list: any = [{ toJSON: fn (): number { return 7; } }];
+const list: any = [{ toJSON: fn (): f64 { return 7; } }];
 assert(JSON.stringify(list) === "[7]", JSON.stringify(list));
 
 // A member called toJSON that is not callable is written like any other field.

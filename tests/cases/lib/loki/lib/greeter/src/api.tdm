@@ -3,6 +3,6 @@ export fn greet(name: string): string {
   return "hello " + name;
 }
 
-export fn twice(n: number): number {
+export fn twice(n: f64): f64 {
   return n * 2;
 }

@@ -10,22 +10,22 @@
 // checker learned to refuse the nameable case.
 
 class Countdown {
-  from: number;
-  constructor(self: Countdown, n: number) {
+  from: f64;
+  constructor(self: Countdown, n: f64) {
     self.from = n;
   }
   iterate(self: Countdown): any {
-    const out: number[] = [];
+    const out: f64[] = [];
     for (let i = self.from; i > 0; i--) out.push(i);
     return out;
   }
 }
 
 class Plain {
-  n: number = 1;
+  n: f64 = 1;
 }
 
-fn total(x: Countdown | Plain): number {
+fn total(x: Countdown | Plain): f64 {
   let sum = 0;
   for (const v of x) sum += v;
   return sum;

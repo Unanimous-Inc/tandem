@@ -1,5 +1,5 @@
 //! stdout: ^n=7$
-class P { n: number = 0; }
+class P { n: f64 = 0; }
 const p = new P();
 p.n = 7;
 println("n=" + p.n);

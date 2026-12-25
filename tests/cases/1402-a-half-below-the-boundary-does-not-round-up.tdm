@@ -12,7 +12,7 @@
 // negative zero are all pinned, because a fix for one of those is how the other
 // one broke.
 
-const minusZero = (v: number): boolean => 1 / v === -Infinity;
+const minusZero = (v: f64): boolean => 1 / v === -Infinity;
 
 // The boundary that the addition used to cross.
 assert(Math.round(0.49999999999999994) === 0, "a value below the half rounded up");

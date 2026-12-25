@@ -1,0 +1,4 @@
+//! expect: Type error: 'x' expects i64 but the value 3.5 is out of range
+//! names: 3.5
+//! line: 4
+let x: i64 = 7 / 2;

@@ -1,14 +1,14 @@
 class Point {
-  x: number = 0;
-  y: number = 0;
+  x: f64 = 0;
+  y: f64 = 0;
 
-  constructor(self: Point, x: number, y: number) {
+  constructor(self: Point, x: f64, y: f64) {
     self.x = x;
     self.y = y;
   }
 
-  length(self: Point): number { return Math.sqrt(self.x * self.x + self.y * self.y); }
-  scaled(self: Point, k: number): Point { return new Point(self.x * k, self.y * k); }
+  length(self: Point): f64 { return Math.sqrt(self.x * self.x + self.y * self.y); }
+  scaled(self: Point, k: f64): Point { return new Point(self.x * k, self.y * k); }
   toString(self: Point): string { return "(" + self.x + ", " + self.y + ")"; }
 }
 
@@ -23,8 +23,8 @@ assert(kind p === "object");
 
 // Fields are initialised in declaration order, before the constructor body.
 class Defaults {
-  a: number = 1;
-  b: number = 0;
+  a: f64 = 1;
+  b: f64 = 0;
   c: string;
   constructor(self: Defaults) { self.b = self.a + 1; self.c = "c" + self.b; }
 }
@@ -32,7 +32,7 @@ const d = new Defaults();
 assert(d.a === 1 && d.b === 2 && d.c === "c2");
 
 // A class without a constructor takes no arguments.
-class Empty { v: number = 7; }
+class Empty { v: f64 = 7; }
 const e = new Empty();
 assert(e.v === 7);
 

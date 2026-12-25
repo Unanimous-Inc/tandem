@@ -8,7 +8,7 @@
 // lines agree with the reference; until the argv route existed they stopped
 // reading after the sixth.
 const codes = (s: string): string => {
-  const out: number[] = [];
+  const out: f64[] = [];
   for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
   return out.join(",");
 };

@@ -45,7 +45,7 @@ fn press(name: string, sequence: string): any {
   assert(strip.handleKey(press("tab", "\t")) === false, "tab belongs to the focus ring");
 
   let picked = "";
-  strip.onSelect = fn (index: number, tab: string): void {
+  strip.onSelect = fn (index: f64, tab: string): void {
     picked = tab;
   };
   assert(strip.handleKey(press("return", "\r")) === true, "return is the strip's");

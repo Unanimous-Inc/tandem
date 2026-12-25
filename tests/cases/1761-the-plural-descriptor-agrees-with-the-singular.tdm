@@ -36,8 +36,8 @@ assert(JSON.stringify(strDesc[0]) ===
 
 // ---- an instance answers its fields ----
 class Point {
-  x: number = 5;
-  y: number = 6;
+  x: f64 = 5;
+  y: f64 = 6;
 }
 const pointDesc: any = Object.getOwnPropertyDescriptors(new Point());
 assert(Object.keys(pointDesc).join(",") === "x,y");
@@ -51,7 +51,7 @@ assert(JSON.stringify(Object.getOwnPropertyDescriptors({})) === "{}");
 // The loop is the assertion: one descriptor written by hand could match while
 // the rest disagree, and a program that reads the plural and the singular for
 // the same key has to get the same answer.
-fn agrees(target: any): number {
+fn agrees(target: any): f64 {
   const many: any = Object.getOwnPropertyDescriptors(target);
   const keys: string[] = Object.keys(many);
   for (const k of keys) {

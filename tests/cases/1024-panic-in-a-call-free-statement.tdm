@@ -4,7 +4,7 @@
 // write), so the line has to arrive with the panic itself, not from
 // `tandem_here_line`; if that ever stops being true this case reports the
 // previous statement's line and fails.
-const xs: number[] = [10, 20, 30];
+const xs: f64[] = [10, 20, 30];
 const i = xs.length + 1;
 xs[i] = 99;
 println("unreachable");

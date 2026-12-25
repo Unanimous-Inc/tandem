@@ -24,7 +24,7 @@ const held = argv.length > 1 ? Number(argv[1]) : 1048576;
 
 let finished = 0;
 const buffers = [];
-async fn abandoned(i: number): number {
+async fn abandoned(i: f64): f64 {
   const buf = [];
   for (let k = 0; k < held / 8; k++) {
     buf.push(k);
@@ -51,12 +51,12 @@ const liveAfter = memory.stats().live - live0;
 
 // race: the loser is not cancelled.
 let loser = 0;
-async fn slow(): number {
+async fn slow(): f64 {
   await delay(120);
   loser++;
   return 1;
 }
-async fn fast(): number {
+async fn fast(): f64 {
   return 2;
 }
 const winner = await Promise.race([slow(), fast()]);

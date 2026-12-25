@@ -1,4 +1,4 @@
 //! stdout: ^2$
-const t: [number, number] = [1, 2];
-const a: number[] = t;
+const t: [f64, f64] = [1, 2];
+const a: f64[] = t;
 println(a.length);

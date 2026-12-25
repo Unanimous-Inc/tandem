@@ -45,8 +45,8 @@ assert(refused(stolen));
 assert(session.csrfToken(other) !== token);
 assert(token.indexOf(s.id) < 0);
 
-fn bytesOf(text: string): number[] {
-  const out: number[] = [];
+fn bytesOf(text: string): f64[] {
+  const out: f64[] = [];
   for (let i = 0; i < text.length; i++) out.push(text.charCodeAt(i));
   return out;
 }

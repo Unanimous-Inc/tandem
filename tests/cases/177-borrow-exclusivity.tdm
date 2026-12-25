@@ -1,5 +1,5 @@
 // &mut is an exclusive borrow; borrows end with their block.
-fn readAt(buf: any, at: number): number { return memory.read(buf, at); }
+fn readAt(buf: any, at: f64): f64 { return memory.read(buf, at); }
 
 const a = memory.alloc(8);
 memory.write(&mut a, 0, 3);

@@ -11,7 +11,7 @@ assert(v === undefined, "an adopted timer promise settles with its value");
 
 // A promise an async function answers is the shape a person writes most often,
 // and it has to survive adoption with its value intact.
-const f = async (): number => {
+const f = async (): f64 => {
   await delay(1);
   return 4;
 };
@@ -20,7 +20,7 @@ assert(got === 4, "adopted async value: " + String(got));
 
 // A rejection is passed through as a rejection, not swallowed and not thrown
 // out of the await as a different kind of failure.
-const failed = async (): number => {
+const failed = async (): f64 => {
   await delay(1);
   throw "inner";
 };

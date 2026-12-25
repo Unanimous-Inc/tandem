@@ -9,12 +9,12 @@
 // whether or not it runs.
 
 class Entries {
-  n: number = 1;
+  n: f64 = 1;
 }
 
 class Ledger {
   entries: Entries = new Entries();
-  total(self: Ledger): number {
+  total(self: Ledger): f64 {
     let sum = 0;
     for (const v of self.entries) sum += v;
     return sum;

@@ -72,23 +72,23 @@ export const ATOM_ATOM = 4;
 // class carries the fields of all of them and the caller reads the ones its
 // event code defines.
 export class WireEvent {
-  code: number = 0;
-  detail: number = 0;
-  window: number = 0;
-  time: number = 0;
-  x: number = 0;
-  y: number = 0;
-  width: number = 0;
-  height: number = 0;
-  state: number = 0;
-  count: number = 0;
-  messageType: number = 0;
-  data0: number = 0;
-  data1: number = 0;
-  eventClass: number = 0;
+  code: f64 = 0;
+  detail: f64 = 0;
+  window: f64 = 0;
+  time: f64 = 0;
+  x: f64 = 0;
+  y: f64 = 0;
+  width: f64 = 0;
+  height: f64 = 0;
+  state: f64 = 0;
+  count: f64 = 0;
+  messageType: f64 = 0;
+  data0: f64 = 0;
+  data1: f64 = 0;
+  eventClass: f64 = 0;
 }
 
-fn asciiOf(bytes: number[]): string {
+fn asciiOf(bytes: f64[]): string {
   let out = "";
   for (const byte of bytes) out = out + String.fromCharCode(byte);
   return out;
@@ -100,8 +100,8 @@ fn envOr(name: string, fallback: string): string {
 }
 
 class AuthFile {
-  bytes: number[] = [];
-  index: number = 0;
+  bytes: f64[] = [];
+  index: f64 = 0;
 
   constructor(self: AuthFile, path: string) {
     self.bytes = fs.readFileBytes(path);
@@ -111,13 +111,13 @@ class AuthFile {
     return self.index + 2 > self.bytes.length;
   }
 
-  nextU16(self: AuthFile): number {
+  nextU16(self: AuthFile): f64 {
     const value = u16BeAt(self.bytes, self.index);
     self.index += 2;
     return value;
   }
 
-  nextField(self: AuthFile): number[] {
+  nextField(self: AuthFile): f64[] {
     const length = self.nextU16();
     const field = self.bytes.slice(self.index, self.index + length);
     self.index += length;
@@ -126,29 +126,29 @@ class AuthFile {
 }
 
 export class X11 {
-  fd: number = -1;
-  displayNumber: number = 0;
-  screenNumber: number = 0;
-  root: number = 0;
-  rootVisual: number = 0;
-  rootDepth: number = 24;
-  screenWidth: number = 0;
-  screenHeight: number = 0;
-  resourceBase: number = 0;
-  resourceMask: number = 0;
-  minKeycode: number = 8;
-  maxKeycode: number = 255;
-  keysymsPerKeycode: number = 0;
-  keysymBytes: number[] = [];
-  nextResource: number = 1;
-  stash: number[] = [];
-  pending: number[][] = [];
-  atoms: Record<string, number> = {};
-  colourGcs: Record<string, number> = {};
-  deleteWindowAtom: number = 0;
-  wmProtocolsAtom: number = 0;
-  netWmNameAtom: number = 0;
-  utf8StringAtom: number = 0;
+  fd: f64 = -1;
+  displayNumber: f64 = 0;
+  screenNumber: f64 = 0;
+  root: f64 = 0;
+  rootVisual: f64 = 0;
+  rootDepth: f64 = 24;
+  screenWidth: f64 = 0;
+  screenHeight: f64 = 0;
+  resourceBase: f64 = 0;
+  resourceMask: f64 = 0;
+  minKeycode: f64 = 8;
+  maxKeycode: f64 = 255;
+  keysymsPerKeycode: f64 = 0;
+  keysymBytes: f64[] = [];
+  nextResource: f64 = 1;
+  stash: f64[] = [];
+  pending: f64[][] = [];
+  atoms: Record<string, f64> = {};
+  colourGcs: Record<string, f64> = {};
+  deleteWindowAtom: f64 = 0;
+  wmProtocolsAtom: f64 = 0;
+  netWmNameAtom: f64 = 0;
+  utf8StringAtom: f64 = 0;
 
   constructor(self: X11, display: string = "") {
     const spec = display.length > 0 ? display : envOr("DISPLAY", "");
@@ -178,7 +178,7 @@ export class X11 {
 
   // ---- the connection -----------------------------------------------------
 
-  findCookie(self: X11): number[] | null {
+  findCookie(self: X11): f64[] | null {
     const path = envOr("XAUTHORITY", envOr("HOME", "") + "/.Xauthority");
     let file = new AuthFile("/dev/null");
     try {
@@ -190,10 +190,10 @@ export class X11 {
     while (!file.atEnd()) {
       file.nextU16();
       file.nextField();
-      const number = asciiOf(file.nextField());
+      const f64 = asciiOf(file.nextField());
       const name = asciiOf(file.nextField());
       const data = file.nextField();
-      if (number === wanted && name === "MIT-MAGIC-COOKIE-1") return data;
+      if (f64 === wanted && name === "MIT-MAGIC-COOKIE-1") return data;
     }
     return null;
   }
@@ -253,7 +253,7 @@ export class X11 {
     self.keysymBytes = reply.slice(32);
   }
 
-  keysym(self: X11, keycode: number, column: number): number {
+  keysym(self: X11, keycode: f64, column: f64): f64 {
     if (self.keysymsPerKeycode <= 0) return 0;
     const index = (keycode - self.minKeycode) * self.keysymsPerKeycode + column;
     if (index < 0) return 0;
@@ -270,7 +270,7 @@ export class X11 {
 
   // ---- reading ------------------------------------------------------------
 
-  fill(self: X11, count: number): void {
+  fill(self: X11, count: f64): void {
     while (self.stash.length < count) {
       const chunk = net.recvBytes(self.fd, 65536);
       if (chunk.length === 0) {
@@ -280,7 +280,7 @@ export class X11 {
     }
   }
 
-  take(self: X11, count: number): number[] {
+  take(self: X11, count: f64): f64[] {
     self.fill(count);
     const out = self.stash.slice(0, count);
     self.stash = self.stash.slice(count);
@@ -290,7 +290,7 @@ export class X11 {
   // A reply is read where the request expects one; anything that arrives first
   // and is not a reply is an event, and it waits in `pending` for the frame
   // loop so the protocol order is never mistaken for the event order.
-  readReply(self: X11): number[] {
+  readReply(self: X11): f64[] {
     for (;;) {
       const header = self.take(32);
       if ((header[0] & 127) === EVENT_REPLY) {
@@ -303,7 +303,7 @@ export class X11 {
     return [];
   }
 
-  pendingEvent(self: X11): number[] | null {
+  pendingEvent(self: X11): f64[] | null {
     if (self.pending.length > 0) {
       const next = self.pending[0];
       self.pending = self.pending.slice(1);
@@ -314,7 +314,7 @@ export class X11 {
 
   // Reads one event if the socket already has one; never blocks waiting for
   // input, because the frame loop owns the waiting.
-  pollEvent(self: X11): number[] | null {
+  pollEvent(self: X11): f64[] | null {
     const waiting = self.pendingEvent();
     if (waiting !== null) return waiting;
     if (net.available(self.fd) < 32) return null;
@@ -323,21 +323,21 @@ export class X11 {
 
   // ---- writing ------------------------------------------------------------
 
-  nextId(self: X11): number {
+  nextId(self: X11): f64 {
     const id = self.resourceBase | (self.nextResource << 12);
     self.nextResource = self.nextResource + 1;
     if (self.nextResource > 4095) self.nextResource = 1;
     return id;
   }
 
-  sendRequest(self: X11, opcode: number, body: Bytes, dataByte: number = 0): void {
+  sendRequest(self: X11, opcode: f64, body: Bytes, dataByte: f64 = 0): void {
     const request = new Bytes();
     request.begin(opcode, dataByte);
     for (const byte of body.data) request.data.push(byte);
     net.sendBytes(self.fd, request.finish());
   }
 
-  internAtom(self: X11, name: string): number {
+  internAtom(self: X11, name: string): f64 {
     const known = self.atoms[name];
     if (known !== undefined) return known;
     const body = new Bytes();
@@ -352,13 +352,13 @@ export class X11 {
   // ---- windows ------------------------------------------------------------
 
   createWindow(self: X11, 
-    x: number,
-    y: number,
-    width: number,
-    height: number,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
     title: string,
-    background: number = 0
-  ): number {
+    background: f64 = 0
+  ): f64 {
     const id = self.nextId();
     const body = new Bytes();
     body.u32(id).u32(self.root).i16(x).i16(y).u16(width).u16(height);
@@ -375,7 +375,7 @@ export class X11 {
   // A rectangle's colour lives in its graphics context, not in the request, so
   // a fill needs a context holding that colour. One per colour is created and
   // kept; a palette is a handful of them, and a fill stays one request.
-  gcForColour(self: X11, colour: number): number {
+  gcForColour(self: X11, colour: f64): f64 {
     const key = String(colour);
     const known = self.colourGcs[key];
     if (known !== undefined) return known;
@@ -387,7 +387,7 @@ export class X11 {
     return id;
   }
 
-  createGc(self: X11, window: number): number {
+  createGc(self: X11, window: f64): f64 {
     const id = self.nextId();
     const body = new Bytes();
     body.u32(id).u32(window).u32(0);
@@ -395,12 +395,12 @@ export class X11 {
     return id;
   }
 
-  setTitle(self: X11, window: number, title: string): void {
+  setTitle(self: X11, window: f64, title: string): void {
     self.changeProperty(window, ATOM_WM_NAME, ATOM_STRING, 8, textBytes(title));
     self.changeProperty(window, self.netWmNameAtom, self.utf8StringAtom, 8, textBytes(title));
   }
 
-  setDeleteProtocol(self: X11, window: number): void {
+  setDeleteProtocol(self: X11, window: f64): void {
     const body = new Bytes();
     body.u32(window).u32(self.wmProtocolsAtom).u32(ATOM_ATOM);
     body.u8(32).pad(3).u32(1).u32(self.deleteWindowAtom);
@@ -409,7 +409,7 @@ export class X11 {
 
   // A property is replaced whole: mode 0, one format, and the data's length in
   // the format's units.
-  changeProperty(self: X11, window: number, property: number, type: number, format: number, data: number[]): void {
+  changeProperty(self: X11, window: f64, property: f64, type: f64, format: f64, data: f64[]): void {
     const body = new Bytes();
     body.u32(window).u32(property).u32(type);
     body.u8(format).pad(3);
@@ -418,13 +418,13 @@ export class X11 {
     self.sendRequest(OP_CHANGE_PROPERTY, body);
   }
 
-  destroyWindow(self: X11, window: number): void {
+  destroyWindow(self: X11, window: f64): void {
     self.sendRequest(OP_DESTROY_WINDOW, new Bytes().u32(window));
   }
 
   // An axis-aligned rectangle filled by the server: sixteen bytes instead of a
   // frame's worth of pixels.
-  fillRect(self: X11, window: number, colour: number, x: number, y: number, width: number, height: number): void {
+  fillRect(self: X11, window: f64, colour: f64, x: f64, y: f64, width: f64, height: f64): void {
     const body = new Bytes();
     body.u32(window).u32(self.gcForColour(colour)).i16(x).i16(y).u16(width).u16(height);
     self.sendRequest(OP_POLY_FILL_RECTANGLE, body);
@@ -436,16 +436,16 @@ export class X11 {
   // the canvas's buffer, `left`/`top` the region's corner in it and `stride`
   // its row length.
   putImage(self: X11, 
-    window: number,
-    gc: number,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    pixels: number[],
-    left: number,
-    top: number,
-    stride: number
+    window: f64,
+    gc: f64,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    pixels: f64[],
+    left: f64,
+    top: f64,
+    stride: f64
   ): void {
     let band = Math.floor(65535 / (width + 6));
     if (band < 1) band = 1;
@@ -473,14 +473,14 @@ export class X11 {
 
   // ---- events -------------------------------------------------------------
 
-  decode(self: X11, packet: number[]): WireEvent {
+  decode(self: X11, packet: f64[]): WireEvent {
     return decodeEvent(packet);
   }
 }
 
 // A packet is thirty-two bytes; this reads the fields each event code
 // defines, and nothing else. Pure, so a test can check it without a display.
-export fn decodeEvent(packet: number[]): WireEvent {
+export fn decodeEvent(packet: f64[]): WireEvent {
   const event = new WireEvent();
   event.code = packet[0] & 127;
   const code = event.code;
@@ -527,8 +527,8 @@ export fn decodeEvent(packet: number[]): WireEvent {
   return event;
 }
 
-fn textBytes(text: string): number[] {
-  const out: number[] = [];
+fn textBytes(text: string): f64[] {
+  const out: f64[] = [];
   for (let i = 0; i < text.length; i++) out.push(text.charCodeAt(i) & 255);
   return out;
 }

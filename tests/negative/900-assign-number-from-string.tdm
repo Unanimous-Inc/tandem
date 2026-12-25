@@ -1,7 +1,7 @@
-//! expect: Type error: 'x' expects number but got string
+//! expect: Type error: 'x' expects f64 but got string
 //! names: 'x'
 //! line: 7
 // Assignment position: the declared type of an existing binding, not its
 // initializer's type, decides what reassignment may store.
-let x: number = 1;
+let x: f64 = 1;
 x = "a";

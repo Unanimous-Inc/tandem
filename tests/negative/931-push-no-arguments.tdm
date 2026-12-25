@@ -3,5 +3,5 @@
 //! line: 7
 // An array `push` appends the values it is given. With none it returned the
 // length and changed nothing, hiding a call whose argument went missing.
-const a: number[] = [];
+const a: f64[] = [];
 a.push();

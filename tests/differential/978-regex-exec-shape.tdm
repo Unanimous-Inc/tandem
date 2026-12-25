@@ -1,7 +1,7 @@
 //! ref: 978-regex-exec-shape.js
 // exec's answer, through both runtimes: the whole match at 0, the captures
 // after it, the index it started at, and null when nothing matched.
-fn g(m, i: number): string {
+fn g(m, i: f64): string {
   if (m === null) return "null";
   return String(m[i]);
 }

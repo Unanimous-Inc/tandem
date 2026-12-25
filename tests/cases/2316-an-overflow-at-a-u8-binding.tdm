@@ -1,0 +1,4 @@
+//! expect: Type error: 'b' expects u8 but the value 256 is out of range
+let a: u8 = 255;
+let b: u8 = a + 1;
+println(b);

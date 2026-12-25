@@ -25,7 +25,7 @@ const FAN_OUT = 10000;
 const FAN_ROUNDS = 10;
 const N_TIMER = 2000;
 
-fn bump(x: number): number {
+fn bump(x: f64): f64 {
   return x + 1;
 }
 
@@ -37,7 +37,7 @@ fn shadowPop(): void {
   shadow--;
 }
 
-fn* tally(n: number) {
+fn* tally(n: f64) {
   let i = 0;
   while (i < n) {
     yield i;
@@ -45,16 +45,16 @@ fn* tally(n: number) {
   }
 }
 
-async fn instant(x: number): number {
+async fn instant(x: f64): f64 {
   return x;
 }
 
-async fn afterDelay(ms: number): number {
+async fn afterDelay(ms: f64): f64 {
   await delay(ms);
   return ms;
 }
 
-async fn callBaseline(n: number): number {
+async fn callBaseline(n: f64): f64 {
   let acc = 0;
   for (let i = 0; i < n; i++) {
     acc = bump(acc);
@@ -62,7 +62,7 @@ async fn callBaseline(n: number): number {
   return acc;
 }
 
-async fn yieldRoundTrips(n: number): number {
+async fn yieldRoundTrips(n: f64): f64 {
   let seen = 0;
   for (const v of tally(n)) {
     seen += v;
@@ -70,7 +70,7 @@ async fn yieldRoundTrips(n: number): number {
   return seen;
 }
 
-async fn spawnAndAwait(n: number): number {
+async fn spawnAndAwait(n: f64): f64 {
   let total = 0;
   for (let i = 0; i < n; i++) {
     total += await instant(i);
@@ -78,7 +78,7 @@ async fn spawnAndAwait(n: number): number {
   return total;
 }
 
-async fn suspendAndResume(n: number): number {
+async fn suspendAndResume(n: f64): f64 {
   let total = 0;
   for (let i = 0; i < n; i++) {
     total += await afterDelay(0);
@@ -86,7 +86,7 @@ async fn suspendAndResume(n: number): number {
   return total;
 }
 
-async fn fanOut(rounds: number, each: number): number {
+async fn fanOut(rounds: f64, each: f64): f64 {
   let total = 0;
   for (let r = 0; r < rounds; r++) {
     const ps = [];
@@ -99,7 +99,7 @@ async fn fanOut(rounds: number, each: number): number {
   return total;
 }
 
-fn report(name: string, iters: number, ms: number, baseUs: number): void {
+fn report(name: string, iters: f64, ms: f64, baseUs: f64): void {
   const us = (ms * 1000) / iters;
   let ratio = 0;
   if (baseUs > 0) ratio = us / baseUs;
@@ -109,7 +109,7 @@ fn report(name: string, iters: number, ms: number, baseUs: number): void {
 }
 
 // The baseline every other row is divided by, measured in the same process.
-async fn callMicros(): number {
+async fn callMicros(): f64 {
   const t = Date.monotonicMs();
   await callBaseline(N_CALL);
   return ((Date.monotonicMs() - t) * 1000) / N_CALL;

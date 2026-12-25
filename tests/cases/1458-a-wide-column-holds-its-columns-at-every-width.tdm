@@ -11,7 +11,7 @@
 const rows: string[][] = [["\u8868", "12"], ["\u8a9e", "34"], ["\u610f", "56"]];
 assert(unicode.width("\u8868") === 2, "the width rule moved: a wide glyph is two cells");
 
-fn table(cols: number): string {
+fn table(cols: f64): string {
   tui.resize(cols, 6);
   tui.clear();
   tui.present(); // the first frame draws every cell; the ones after it are a diff

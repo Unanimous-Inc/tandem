@@ -17,7 +17,7 @@ const server = web.create((req) => statics.handle(req), { port: 0 });
 const port = server.port;
 const running = server.start();
 
-fn statusOf(path: string): number {
+fn statusOf(path: string): f64 {
   const fd = net.connect("127.0.0.1", port);
   net.send(fd, "GET " + path + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
   let head = "";

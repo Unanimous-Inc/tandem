@@ -13,12 +13,12 @@
 // destructured parameter binds like `let` rather than `const`, because a
 // parameter can be reassigned.
 
-interface Point { x: number; y: number; }
-interface Row { name: string; count?: number; }
+interface Point { x: f64; y: f64; }
+interface Row { name: string; count?: f64; }
 interface Inner { deep: string; }
 interface Rest { a: string; b: string; c: string; }
 
-fn dist({ x, y }: Point): number { return x + y; }
+fn dist({ x, y }: Point): f64 { return x + y; }
 assert(dist({ x: 1, y: 2 }) === 3, "the shorthand binding did not arrive");
 
 fn renamed({ id: key }: any): string { return key; }
@@ -40,7 +40,7 @@ assert(spread({ a: "a", b: "b", c: "c" }) === "a/bc", "the rest element did not 
 
 // A pattern parameter binds like `let`: a parameter is writable, and so is what
 // is destructured out of one.
-fn mutate({ value }: any): number {
+fn mutate({ value }: any): f64 {
   value = value + 1;
   return value;
 }

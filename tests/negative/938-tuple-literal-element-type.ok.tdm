@@ -1,3 +1,3 @@
 //! stdout: ^1 b$
-const t: [number, string] = [1, "b"];
+const t: [f64, string] = [1, "b"];
 println(String(t[0]) + " " + t[1]);

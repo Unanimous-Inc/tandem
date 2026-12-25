@@ -10,10 +10,10 @@
 // The values arrive through a function parameter again, so nothing is folded at
 // compile time.
 
-const viaString = (n: number): string => String(n);
-const viaTemplate = (n: number): string => `${n}`;
-const viaEmpty = (n: number): string => "" + n;
-const viaKey = (n: number): string => "k" + n;
+const viaString = (n: f64): string => String(n);
+const viaTemplate = (n: f64): string => `${n}`;
+const viaEmpty = (n: f64): string => "" + n;
+const viaKey = (n: f64): string => "k" + n;
 
 // ---- the four doors agree with each other at every length ----
 let p = 1;
@@ -54,7 +54,7 @@ assert(viaEmpty(100).length === 3);
 assert(viaEmpty(100).charCodeAt(0) === 49); // '1'
 
 // ---- a template with text on both sides of the number ----
-const framed = (n: number): string => `[${n}]`;
+const framed = (n: f64): string => `[${n}]`;
 assert(framed(7) === "[7]");
 assert(framed(1234567) === "[1234567]");
 assert(framed(1234567).length === 9);

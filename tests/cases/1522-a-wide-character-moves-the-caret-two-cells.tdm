@@ -19,7 +19,7 @@ fn press(name: string, sequence: string): any {
   return { name: name, sequence: sequence, raw: sequence, ctrl: false, shift: false, meta: false, eventType: "press" };
 }
 
-fn click(x: number, y: number): any {
+fn click(x: f64, y: f64): any {
   return { name: "mouse", x: x, y: y, button: 0, pressed: true, eventType: "press", ctrl: false, shift: false, meta: false };
 }
 

@@ -1,5 +1,5 @@
 //! expect: argument 2 of 'write' expects a number but got string; write Number\(x\) to convert it
-//! names: argument 2 of 'write' expects a number but got string
+//! names: argument 2 of 'write' expects a number but got string; write Number(x) to convert it
 //! line: 16
 //
 // `memory.write(buffer, offset, value)` converts its offset and value with

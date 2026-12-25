@@ -13,13 +13,13 @@ import * as select from "../../lib/opentui/select.tdm";
 
 const ESC = "\x1b";
 
-fn items(prefix: string, count: number): string[] {
+fn items(prefix: string, count: f64): string[] {
   const out: string[] = [];
   for (let i = 0; i < count; i++) out.push(prefix + i);
   return out;
 }
 
-fn list(prefix: string, height: number): select.SelectRenderable {
+fn list(prefix: string, height: f64): select.SelectRenderable {
   return new select.SelectRenderable({ items: items(prefix, 6), width: 2, height: height });
 }
 

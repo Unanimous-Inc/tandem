@@ -22,7 +22,7 @@ export fn salute(greeting: string, name: string): string {
 }
 
 // A constant crosses as a value read once from the library's own module slot.
-export const LIMIT: number = 3;
+export const LIMIT: f64 = 3;
 
 // A function that fails the way a plugin fails: with an exception the host's
 // `catch` can see, because both sides are one process with one exception state.

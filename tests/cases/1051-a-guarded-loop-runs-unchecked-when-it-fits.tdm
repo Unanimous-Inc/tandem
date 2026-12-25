@@ -1,7 +1,7 @@
 //! stdout: summed 15
 // The same loop with a bound the array satisfies takes the untested copy, and
 // still answers what the checked one would.
-fn total(xs: number[], n: number): number {
+fn total(xs: f64[], n: f64): f64 {
     let sum = 0;
     for (let i = 0; i < n; i++) {
         sum += xs[i];

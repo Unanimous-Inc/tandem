@@ -28,7 +28,7 @@ assert(wide.length === 5, "wide length");
 
 // An index the loop proved whole needs no whole test, and one it did not is the
 // same answer either way.
-fn read(s: string, i: number): number {
+fn read(s: string, i: f64): f64 {
   return s.charCodeAt(i);
 }
 assert(read(ascii, 0) === 65, "through a function");
@@ -41,7 +41,7 @@ assert(parts.charCodeAt(2) === 99, "a concatenated string");
 
 // The read does not disturb the string: a loop that reads every character and
 // then asks for the length gets the length it started with.
-let total: number = 0;
+let total: f64 = 0;
 for (let i = 0; i < long.length; i++) {
   total = total + long.charCodeAt(i);
 }

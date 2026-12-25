@@ -44,8 +44,8 @@ export class Theme {
   muted: Color = Color.hex(0x8b94a3);
   accent: Color = Color.hex(0x6aa7ff);
   border: Color = Color.hex(0x2f353f);
-  radius: number = 6;
-  spacing: number = 8;
+  radius: f64 = 6;
+  spacing: f64 = 8;
 }
 
 export class KeyEvent {
@@ -60,30 +60,30 @@ export class KeyEvent {
 
 export class PointerEvent {
   kind: string = "";
-  x: number = 0;
-  y: number = 0;
-  button: number = -1;
-  wheel: number = 0;
+  x: f64 = 0;
+  y: f64 = 0;
+  button: f64 = -1;
+  wheel: f64 = 0;
   ctrl: boolean = false;
   shift: boolean = false;
   alt: boolean = false;
 }
 
 export class ResizeEvent {
-  width: number = 0;
-  height: number = 0;
+  width: f64 = 0;
+  height: f64 = 0;
 }
 
 export class FrameEvent {
-  time: number = 0;
-  delta: number = 0;
-  frames: number = 0;
+  time: f64 = 0;
+  delta: f64 = 0;
+  frames: f64 = 0;
 }
 
 export class Window {
   app: App;
-  id: number = 0;
-  gc: number = 0;
+  id: f64 = 0;
+  gc: f64 = 0;
   canvas: Canvas;
   title: string = "";
   closed: boolean = false;
@@ -93,11 +93,11 @@ export class Window {
   resizeHandler: any = null;
   closeHandler: any = null;
   frameHandler: any = null;
-  frames: number = 0;
-  startedAt: number = 0;
+  frames: f64 = 0;
+  startedAt: f64 = 0;
   requested: boolean = false;
 
-  constructor(self: Window, app: App, title: string, width: number, height: number) {
+  constructor(self: Window, app: App, title: string, width: f64, height: f64) {
     self.app = app;
     self.title = title;
     self.canvas = new Canvas(width, height);
@@ -140,11 +140,11 @@ export class Window {
     return self;
   }
 
-  width(self: Window): number {
+  width(self: Window): f64 {
     return self.canvas.width;
   }
 
-  height(self: Window): number {
+  height(self: Window): f64 {
     return self.canvas.height;
   }
 
@@ -183,7 +183,7 @@ export class App {
 
   // Opens a window on the display and paints it black until the first paint
   // handler runs.
-  window(self: App, title: string, width: number, height: number, background: number = 0): Window {
+  window(self: App, title: string, width: f64, height: f64, background: f64 = 0): Window {
     const window = new Window(self, title, width, height);
     window.id = self.x11.createWindow(64, 64, width, height, title, background);
     window.gc = self.x11.createGc(window.id);
@@ -203,7 +203,7 @@ export class App {
 
   // A one-shot timer on the application's own clock. The callback runs on the
   // loop's thread, so it may draw.
-  after(self: App, milliseconds: number, callback: () => void): number {
+  after(self: App, milliseconds: f64, callback: () => void): f64 {
     const app = self;
     return setTimeout(
       (): void => {
@@ -214,7 +214,7 @@ export class App {
     );
   }
 
-  cancel(self: App, timer: number): void {
+  cancel(self: App, timer: f64): void {
     clearTimeout(timer);
   }
 
@@ -308,7 +308,7 @@ export class App {
     }
   }
 
-  find(self: App, id: number): Window | null {
+  find(self: App, id: f64): Window | null {
     for (const window of self.windows) {
       if (window.id === id) return window;
     }
@@ -373,7 +373,7 @@ export class App {
   }
 }
 
-fn keyName(keysym: number): string {
+fn keyName(keysym: f64): string {
   if (keysym === 0xff1b) return "Escape";
   if (keysym === 0xff0d || keysym === 0xff8d) return "Enter";
   if (keysym === 0xff09) return "Tab";
@@ -399,7 +399,7 @@ fn keyName(keysym: number): string {
   return text.length > 0 ? text : "keysym-" + String(keysym);
 }
 
-fn keyText(keysym: number): string {
+fn keyText(keysym: f64): string {
   if (keysym >= 0x20 && keysym <= 0x7e) return String.fromCharCode(keysym);
   if (keysym >= 0xa0 && keysym <= 0xff) return String.fromCharCode(keysym);
   return "";

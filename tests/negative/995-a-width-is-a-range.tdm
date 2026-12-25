@@ -1,0 +1,4 @@
+//! expect: Type error: 'n' expects u8 but the value 256 is out of range
+//! names: 256
+//! line: 4
+let n: u8 = 256;

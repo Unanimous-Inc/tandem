@@ -38,7 +38,7 @@ export class BsonError extends Error {
 // ---- marker types -------------------------------------------------------
 
 export class ObjectId {
-  bytes: number[] = [];
+  bytes: f64[] = [];
   constructor(self: ObjectId, hex: string = "") {
     if (hex === "") {
       const rnd = crypto.randomBytes(12);
@@ -51,22 +51,22 @@ export class ObjectId {
   toString(self: ObjectId): string { return hexOf(self.bytes); }
 }
 
-export fn objectIdOf(b: number[]): ObjectId {
+export fn objectIdOf(b: f64[]): ObjectId {
   return new ObjectId(hexOf(b));
 }
 
 export class Binary {
-  subtype: number;
-  bytes: number[];
-  constructor(self: Binary, data: number[], subtype: number = 0) {
+  subtype: f64;
+  bytes: f64[];
+  constructor(self: Binary, data: f64[], subtype: f64 = 0) {
     self.subtype = subtype;
     self.bytes = data;
   }
 }
 
 export class DateTime {
-  millis: number;
-  constructor(self: DateTime, millis: number) { self.millis = millis; }
+  millis: f64;
+  constructor(self: DateTime, millis: f64) { self.millis = millis; }
 }
 
 export class Regex {
@@ -81,27 +81,27 @@ export class Regex {
 // The exact form of a 64-bit integer a double cannot hold. `hi` is the signed
 // high word and `lo` the unsigned low word; `toNumber` is the nearest double.
 export class Long {
-  hi: number;
-  lo: number;
-  constructor(self: Long, hi: number, lo: number) {
+  hi: f64;
+  lo: f64;
+  constructor(self: Long, hi: f64, lo: f64) {
     self.hi = hi;
     self.lo = lo;
   }
-  toNumber(self: Long): number { return self.hi * 4294967296 + self.lo; }
+  toNumber(self: Long): f64 { return self.hi * 4294967296 + self.lo; }
 }
 
 export class Timestamp {
-  increment: number;
-  time: number;
-  constructor(self: Timestamp, increment: number, time: number) {
+  increment: f64;
+  time: f64;
+  constructor(self: Timestamp, increment: f64, time: f64) {
     self.increment = increment;
     self.time = time;
   }
 }
 
 export class Decimal128 {
-  bytes: number[];
-  constructor(self: Decimal128, raw: number[]) {
+  bytes: f64[];
+  constructor(self: Decimal128, raw: f64[]) {
     if (raw.length !== 16) {
       throw new BsonError("Decimal128 needs 16 bytes, got " + String(raw.length));
     }
@@ -134,20 +134,20 @@ export class Undefined {
 // wire message carries more than one BSON value after the header.
 export interface Decoded {
   doc: Record<string, any>;
-  next: number;
+  next: f64;
 }
 
 // ---- encoding -----------------------------------------------------------
 
-export fn encode(doc: Record<string, any>): number[] {
-  const out: number[] = [];
+export fn encode(doc: Record<string, any>): f64[] {
+  const out: f64[] = [];
   putDocument(doc, out);
   return out;
 }
 
 // The BSON type tag a Tandem value is written as. A number's tag depends on
 // its value, which is why every caller asks this once and encodes by tag.
-export fn tagOf(value: any): number {
+export fn tagOf(value: any): f64 {
   if (value === null || value === undefined) return 0x0A;
   if (value is Long) return 0x12;
   if (value is ObjectId) return 0x07;
@@ -178,7 +178,7 @@ export fn tagOf(value: any): number {
   throw new BsonError("BSON cannot encode a " + what);
 }
 
-fn putDocument(doc: Record<string, any>, out: number[]): void {
+fn putDocument(doc: Record<string, any>, out: f64[]): void {
   const start = out.length;
   putI32le(out, 0);
   const keys = Object.keys(doc);
@@ -195,8 +195,8 @@ fn putDocument(doc: Record<string, any>, out: number[]): void {
   patchI32le(out, start, length);
 }
 
-fn putValue(tag: number, value: any, out: number[]): void {
-  if (tag === 0x01) { putDouble(out, value as number); return; }
+fn putValue(tag: f64, value: any, out: f64[]): void {
+  if (tag === 0x01) { putDouble(out, value as f64); return; }
   if (tag === 0x02) { putString(out, value as string); return; }
   if (tag === 0x03) { putDocument(value as Record<string, any>, out); return; }
   if (tag === 0x04) {
@@ -238,7 +238,7 @@ fn putValue(tag: number, value: any, out: number[]): void {
     patchI32le(out, start, out.length - start);
     return;
   }
-  if (tag === 0x10) { putI32le(out, value as number); return; }
+  if (tag === 0x10) { putI32le(out, value as f64); return; }
   if (tag === 0x11) {
     const ts = value as Timestamp;
     putU32le(out, ts.increment);
@@ -250,7 +250,7 @@ fn putValue(tag: number, value: any, out: number[]): void {
       const lg = value as Long;
       putLong(out, lg.hi, lg.lo);
     } else {
-      putI64le(out, value as number);
+      putI64le(out, value as f64);
     }
     return;
   }
@@ -263,13 +263,13 @@ fn putValue(tag: number, value: any, out: number[]): void {
   throw new BsonError("BSON cannot encode type tag 0x" + tag.toString(16));
 }
 
-fn putCString(out: number[], text: string): void {
+fn putCString(out: f64[], text: string): void {
   const b = bytes.fromText(text);
   for (let i = 0; i < b.length; i++) out.push(b[i]);
   out.push(0);
 }
 
-fn putString(out: number[], text: string): void {
+fn putString(out: f64[], text: string): void {
   const b = bytes.fromText(text);
   putI32le(out, b.length + 1);
   for (let i = 0; i < b.length; i++) out.push(b[i]);
@@ -278,7 +278,7 @@ fn putString(out: number[], text: string): void {
 
 // ---- decoding -----------------------------------------------------------
 
-export fn decode(b: number[]): Record<string, any> {
+export fn decode(b: f64[]): Record<string, any> {
   const r = decodeFrom(b, 0);
   if (r.next !== b.length) {
     throw new BsonError("BSON: document ends at " + String(r.next) + " but the buffer has " +
@@ -287,7 +287,7 @@ export fn decode(b: number[]): Record<string, any> {
   return r.doc;
 }
 
-export fn decodeFrom(b: number[], at: number): Decoded {
+export fn decodeFrom(b: f64[], at: f64): Decoded {
   if (at + 5 > b.length) throw new BsonError("BSON: truncated document at " + String(at));
   const length = getI32le(b, at);
   if (length < 5) throw new BsonError("BSON: document length " + String(length) + " is too short");
@@ -325,14 +325,14 @@ export fn decodeFrom(b: number[], at: number): Decoded {
 
 class Read {
   value: any;
-  next: number;
-  constructor(self: Read, value: any, next: number) {
+  next: f64;
+  constructor(self: Read, value: any, next: f64) {
     self.value = value;
     self.next = next;
   }
 }
 
-fn readValue(tag: number, b: number[], at: number, end: number): Read {
+fn readValue(tag: f64, b: f64[], at: f64, end: f64): Read {
   if (tag === 0x01) {
     need(at, 8, end, "double");
     return new Read(getDouble(b, at), at + 8);
@@ -368,14 +368,14 @@ fn readValue(tag: number, b: number[], at: number, end: number): Read {
     if (len < 0) throw new BsonError("BSON: negative binary length");
     need(at + 5, len, end, "binary payload");
     const subtype = b[at + 4];
-    const raw: number[] = [];
+    const raw: f64[] = [];
     for (let i = 0; i < len; i++) raw.push(b[at + 5 + i]);
     return new Read(new Binary(raw, subtype), at + 5 + len);
   }
   if (tag === 0x06) return new Read(new Undefined(), at);
   if (tag === 0x07) {
     need(at, 12, end, "ObjectId");
-    const raw: number[] = [];
+    const raw: f64[] = [];
     for (let i = 0; i < 12; i++) raw.push(b[at + i]);
     return new Read(objectIdOf(raw), at + 12);
   }
@@ -428,7 +428,7 @@ fn readValue(tag: number, b: number[], at: number, end: number): Read {
   }
   if (tag === 0x13) {
     need(at, 16, end, "decimal128");
-    const raw: number[] = [];
+    const raw: f64[] = [];
     for (let i = 0; i < 16; i++) raw.push(b[at + i]);
     return new Read(new Decimal128(raw), at + 16);
   }
@@ -437,11 +437,11 @@ fn readValue(tag: number, b: number[], at: number, end: number): Read {
   throw new BsonError("BSON: unknown type tag 0x" + tag.toString(16) + " at " + String(at));
 }
 
-fn need(at: number, count: number, end: number, what: string): void {
+fn need(at: f64, count: f64, end: f64, what: string): void {
   if (at + count > end) throw new BsonError("BSON: truncated " + what + " at " + String(at));
 }
 
-fn getCString(b: number[], at: number, end: number): Read {
+fn getCString(b: f64[], at: f64, end: f64): Read {
   let pos = at;
   while (pos < end && b[pos] !== 0) pos += 1;
   if (pos >= end) throw new BsonError("BSON: unterminated string at " + String(at));
@@ -454,7 +454,7 @@ fn getCString(b: number[], at: number, end: number): Read {
   return new Read(text, pos + 1);
 }
 
-fn getString(b: number[], at: number, end: number): Read {
+fn getString(b: f64[], at: f64, end: f64): Read {
   need(at, 4, end, "string length");
   const len = getI32le(b, at);
   if (len < 1) throw new BsonError("BSON: string length " + String(len) + " is invalid");
@@ -473,7 +473,7 @@ fn getString(b: number[], at: number, end: number): Read {
 
 // ---- little-endian primitives -------------------------------------------
 
-fn putU32le(out: number[], v: number): void {
+fn putU32le(out: f64[], v: f64): void {
   let n = v < 0 ? v + 4294967296 : v;
   out.push(n % 256);
   out.push(Math.floor(n / 256) % 256);
@@ -481,11 +481,11 @@ fn putU32le(out: number[], v: number): void {
   out.push(Math.floor(n / 16777216) % 256);
 }
 
-fn putI32le(out: number[], v: number): void {
+fn putI32le(out: f64[], v: f64): void {
   putU32le(out, v);
 }
 
-fn putI64le(out: number[], v: number): void {
+fn putI64le(out: f64[], v: f64): void {
   let n = v;
   let neg = false;
   if (n < 0) { neg = true; n = -n; }
@@ -508,7 +508,7 @@ fn putI64le(out: number[], v: number): void {
   out.push(Math.floor(hi / 16777216) % 256);
 }
 
-fn putLong(out: number[], hi: number, lo: number): void {
+fn putLong(out: f64[], hi: f64, lo: f64): void {
   out.push(lo % 256);
   out.push(Math.floor(lo / 256) % 256);
   out.push(Math.floor(lo / 65536) % 256);
@@ -520,7 +520,7 @@ fn putLong(out: number[], hi: number, lo: number): void {
   out.push(Math.floor(h / 16777216) % 256);
 }
 
-fn patchI32le(out: number[], at: number, v: number): void {
+fn patchI32le(out: f64[], at: f64, v: f64): void {
   let n = v < 0 ? v + 4294967296 : v;
   out[at] = n % 256;
   out[at + 1] = Math.floor(n / 256) % 256;
@@ -528,23 +528,23 @@ fn patchI32le(out: number[], at: number, v: number): void {
   out[at + 3] = Math.floor(n / 16777216) % 256;
 }
 
-fn getU32le(b: number[], at: number): number {
+fn getU32le(b: f64[], at: f64): f64 {
   return b[at] + b[at + 1] * 256 + b[at + 2] * 65536 + b[at + 3] * 16777216;
 }
 
-fn getI32le(b: number[], at: number): number {
+fn getI32le(b: f64[], at: f64): f64 {
   const v = getU32le(b, at);
   return v >= 2147483648 ? v - 4294967296 : v;
 }
 
-fn getI64le(b: number[], at: number): number {
+fn getI64le(b: f64[], at: f64): f64 {
   const lo = getU32le(b, at);
   const hi = getU32le(b, at + 4);
   const signedHi = hi >= 2147483648 ? hi - 4294967296 : hi;
   return signedHi * 4294967296 + lo;
 }
 
-fn putDouble(out: number[], v: number): void {
+fn putDouble(out: f64[], v: f64): void {
   const neg = v < 0 || (v === 0 && 1 / v < 0);
   const sign = neg ? 2147483648 : 0;
   if (Number.isNaN(v)) {
@@ -595,7 +595,7 @@ fn putDouble(out: number[], v: number): void {
   out.push(Math.floor(hi / 16777216) % 256);
 }
 
-fn getDouble(b: number[], at: number): number {
+fn getDouble(b: f64[], at: f64): f64 {
   const lo = getU32le(b, at);
   const hi = getU32le(b, at + 4);
   const sign = hi >= 2147483648 ? -1 : 1;
@@ -615,7 +615,7 @@ fn getDouble(b: number[], at: number): number {
 
 // ---- hex ----------------------------------------------------------------
 
-fn hexOf(b: number[]): string {
+fn hexOf(b: f64[]): string {
   const digits = "0123456789abcdef";
   let out = "";
   for (let i = 0; i < b.length; i++) {
@@ -626,11 +626,11 @@ fn hexOf(b: number[]): string {
   return out;
 }
 
-fn hexBytes(hex: string): number[] {
+fn hexBytes(hex: string): f64[] {
   if (hex.length !== 24) {
     throw new BsonError("ObjectId needs 24 hex characters, got " + String(hex.length));
   }
-  const out: number[] = [];
+  const out: f64[] = [];
   for (let i = 0; i < 24; i += 2) {
     const hi = nibble(hex[i]);
     const lo = nibble(hex[i + 1]);
@@ -639,7 +639,7 @@ fn hexBytes(hex: string): number[] {
   return out;
 }
 
-fn nibble(ch: string): number {
+fn nibble(ch: string): f64 {
   const at = "0123456789abcdef".indexOf(ch);
   if (at >= 0) return at;
   const up = "0123456789ABCDEF".indexOf(ch);

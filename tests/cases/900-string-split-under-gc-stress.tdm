@@ -15,8 +15,8 @@
 // The iteration below is the shape that always passed and must keep passing.
 
 class Box {
-  n: number;
-  constructor(self: Box, n: number) { self.n = n; }
+  n: f64;
+  constructor(self: Box, n: f64) { self.n = n; }
   toString(self: Box): string {
     let pad = "";
     for (let i = 0; i < 3; i++) pad = pad + "x";

@@ -8,19 +8,19 @@ import * as flex from "./layout.tdm";
 import * as ui from "./renderer.tdm";
 
 export class ProgressRenderable extends ui.Renderable {
-  value: number = 0;
-  max: number = 100;
-  barFg: number = 2;
-  barBg: number = -1;
-  trackFg: number = 8;
-  trackBg: number = -1;
+  value: f64 = 0;
+  max: f64 = 100;
+  barFg: f64 = 2;
+  barBg: f64 = -1;
+  trackFg: f64 = 8;
+  trackBg: f64 = -1;
   full: string = "█";
   empty: string = "░";
 
   constructor(self: ProgressRenderable, options: ui.Options = {}) {
     super(options);
     const given = options.value;
-    self.value = kind given === "number" ? given as number : 0;
+    self.value = kind given === "number" ? given as f64 : 0;
     self.max = options.max === undefined ? 100 : options.max;
     self.barFg = options.barFg === undefined ? 2 : options.barFg;
     self.barBg = options.barBg === undefined ? self.bg : options.barBg;
@@ -29,18 +29,18 @@ export class ProgressRenderable extends ui.Renderable {
     self.full = options.full === undefined ? "█" : options.full;
     self.empty = options.empty === undefined ? "░" : options.empty;
     const recv = self;
-    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       return { width: 10, height: 1 };
     };
   }
 
-  setValue(self: ProgressRenderable, value: number): void {
+  setValue(self: ProgressRenderable, value: f64): void {
     self.value = value;
   }
 
   // The fraction of the bar that is filled, clamped and rounded to cells so the
   // last cell is only filled when the value has reached it.
-  filled(self: ProgressRenderable, width: number): number {
+  filled(self: ProgressRenderable, width: f64): f64 {
     if (self.max <= 0) return 0;
     let fraction = self.value / self.max;
     if (fraction < 0) fraction = 0;

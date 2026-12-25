@@ -6,8 +6,8 @@
 class Person {
   name: string = "n";
   nick?: string;
-  score?: number;
-  rank?: number = 5;
+  score?: f64;
+  rank?: f64 = 5;
 }
 
 const p = new Person();

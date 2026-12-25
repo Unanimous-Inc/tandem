@@ -17,7 +17,7 @@ words.reduceRight((acc: string, w: string): string => {
 assert(seen.join(",") === "c,b,a");
 
 // An accumulator of a different type from the elements is allowed, as in reduce.
-const lengths = words.reduceRight((acc: number, w: string): number => acc + w.length, 0);
+const lengths = words.reduceRight((acc: f64, w: string): f64 => acc + w.length, 0);
 assert(lengths === 3);
 
 // With an initial value an empty array folds to it; without one, the panic is

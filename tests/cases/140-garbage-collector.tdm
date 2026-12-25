@@ -18,9 +18,9 @@ memory.collect();
 assert(boxes.length === 100 && boxes[99].index === 99);
 
 // Closures, coroutines and promises keep their captured values alive.
-fn makeCounter(start: number): fn {
+fn makeCounter(start: f64): fn {
   let n = start;
-  return (): number => { n++; return n; };
+  return (): f64 => { n++; return n; };
 }
 const counters: fn[] = [];
 for (let i = 0; i < 50; i++) counters.push(makeCounter(i * 10));

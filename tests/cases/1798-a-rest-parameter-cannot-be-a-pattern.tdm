@@ -5,7 +5,7 @@
 // is. Refusing it at the parameter keeps the two ideas apart and names the
 // call's span, rather than accepting the syntax and binding something surprising.
 
-fn collect(...{ x }: any): number {
+fn collect(...{ x }: any): f64 {
   return 1;
 }
 

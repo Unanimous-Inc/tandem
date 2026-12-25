@@ -44,9 +44,9 @@ export class MongoError extends Error {
 
 export interface ConnectOptions {
   host?: string;
-  port?: number;
+  port?: f64;
   database?: string;
-  timeout?: number;
+  timeout?: f64;
   appName?: string;
   // Credentials for SCRAM-SHA-256. `authSource` is the database the user is
   // defined in; "admin" when omitted, as a MongoDB server defaults to.
@@ -58,24 +58,24 @@ export interface ConnectOptions {
 export interface FindOptions {
   projection?: Document;
   sort?: Document;
-  limit?: number;
-  skip?: number;
-  batchSize?: number;
+  limit?: f64;
+  skip?: f64;
+  batchSize?: f64;
 }
 
 export interface InsertResult {
-  insertedCount: number;
+  insertedCount: f64;
   ids: any[];
 }
 
 export interface UpdateResult {
-  matchedCount: number;
-  modifiedCount: number;
+  matchedCount: f64;
+  modifiedCount: f64;
   upsertedId: any;
 }
 
 export interface DeleteResult {
-  deletedCount: number;
+  deletedCount: f64;
 }
 
 fn refused(message: string, code: string, op: string = "", fatal: boolean = false): MongoError {
@@ -93,9 +93,9 @@ fn saslName(name: string): string {
   return out;
 }
 
-fn hexBytes(hex: string): number[] {
+fn hexBytes(hex: string): f64[] {
   const digits = "0123456789abcdef";
-  const out: number[] = [];
+  const out: f64[] = [];
   for (let i = 0; i < hex.length; i += 2) {
     const hi = digits.indexOf(hex[i]);
     const lo = digits.indexOf(hex[i + 1]);
@@ -104,8 +104,8 @@ fn hexBytes(hex: string): number[] {
   return out;
 }
 
-fn xorBytes(a: number[], b: number[]): number[] {
-  const out: number[] = [];
+fn xorBytes(a: f64[], b: f64[]): f64[] {
+  const out: f64[] = [];
   for (let i = 0; i < a.length; i++) out.push(a[i] ^ b[i]);
   return out;
 }
@@ -126,7 +126,7 @@ fn serverRefused(reply: Document, op: string): MongoError {
 
 // ---- little-endian wire primitives --------------------------------------
 
-fn putI32le(out: number[], v: number): void {
+fn putI32le(out: f64[], v: f64): void {
   let n = v < 0 ? v + 4294967296 : v;
   out.push(n % 256);
   out.push(Math.floor(n / 256) % 256);
@@ -134,31 +134,31 @@ fn putI32le(out: number[], v: number): void {
   out.push(Math.floor(n / 16777216) % 256);
 }
 
-fn putU32le(out: number[], v: number): void {
+fn putU32le(out: f64[], v: f64): void {
   putI32le(out, v);
 }
 
-fn getI32le(b: number[], at: number): number {
+fn getI32le(b: f64[], at: f64): f64 {
   const v = b[at] + b[at + 1] * 256 + b[at + 2] * 65536 + b[at + 3] * 16777216;
   return v >= 2147483648 ? v - 4294967296 : v;
 }
 
-fn getU32le(b: number[], at: number): number {
+fn getU32le(b: f64[], at: f64): f64 {
   return b[at] + b[at + 1] * 256 + b[at + 2] * 65536 + b[at + 3] * 16777216;
 }
 
 // ---- reading a reply ----------------------------------------------------
 
 class SocketReader {
-  fd: number;
-  buf: number[] = [];
-  pos: number = 0;
+  fd: f64;
+  buf: f64[] = [];
+  pos: f64 = 0;
 
-  constructor(self: SocketReader, fd: number) { self.fd = fd; }
+  constructor(self: SocketReader, fd: f64) { self.fd = fd; }
 
-  private fill(self: SocketReader, n: number, op: string): void {
+  private fill(self: SocketReader, n: f64, op: string): void {
     while (self.buf.length - self.pos < n) {
-      let chunk: number[] = [];
+      let chunk: f64[] = [];
       try {
         chunk = net.recvBytes(self.fd, 65536);
       } catch (err) {
@@ -171,13 +171,13 @@ class SocketReader {
     }
   }
 
-  take(self: SocketReader, n: number, op: string): number[] {
+  take(self: SocketReader, n: f64, op: string): f64[] {
     self.fill(n, op);
-    const out: number[] = [];
+    const out: f64[] = [];
     for (let i = 0; i < n; i++) out.push(self.buf[self.pos + i]);
     self.pos += n;
     if (self.pos >= 65536) {
-      const rest: number[] = [];
+      const rest: f64[] = [];
       for (let i = self.pos; i < self.buf.length; i++) rest.push(self.buf[i]);
       self.buf = rest;
       self.pos = 0;
@@ -194,15 +194,15 @@ class SocketReader {
 // ---- the client ---------------------------------------------------------
 
 export class MongoClient {
-  private fd: number;
+  private fd: f64;
   private r: SocketReader;
   private options: ConnectOptions;
   private database: string = "test";
-  private seq: number = 0;
+  private seq: f64 = 0;
   private shut: boolean = false;
   private helloDoc: Document = {};
 
-  constructor(self: MongoClient, fd: number, options: ConnectOptions) {
+  constructor(self: MongoClient, fd: f64, options: ConnectOptions) {
     self.fd = fd;
     self.r = new SocketReader(fd);
     self.options = options;
@@ -298,7 +298,7 @@ export class MongoClient {
     }
     const finalPayload: any = reply["payload"];
     if (finalPayload is bson.Binary) {
-      const finalBytes: number[] = (finalPayload as bson.Binary).bytes;
+      const finalBytes: f64[] = (finalPayload as bson.Binary).bytes;
       const serverFinal = wire.utf8Decode(finalBytes, 0, finalBytes.length);
       const at = serverFinal.indexOf("v=");
       if (at >= 0) {
@@ -341,7 +341,7 @@ export class MongoClient {
     const body = bson.encode(cmd);
     self.seq += 1;
     const requestId = self.seq;
-    const message: number[] = [];
+    const message: f64[] = [];
     putI32le(message, 16 + 4 + 1 + body.length);
     putI32le(message, requestId);
     putI32le(message, 0);
@@ -370,7 +370,7 @@ export class MongoClient {
     return reply;
   }
 
-  private readReply(self: MongoClient, expect: number, op: string): Document {
+  private readReply(self: MongoClient, expect: f64, op: string): Document {
     const header = self.r.take(16, op);
     const total = getI32le(header, 0);
     const responseTo = getI32le(header, 8);
@@ -393,7 +393,7 @@ export class MongoClient {
 
   // ---- reads ------------------------------------------------------------
 
-  private cursorOf(self: MongoClient, collection: string, batchSize: number,
+  private cursorOf(self: MongoClient, collection: string, batchSize: f64,
                    reply: Document): MongoCursor {
     const cur: any = reply["cursor"];
     if (cur === undefined) {
@@ -433,7 +433,7 @@ export class MongoClient {
   }
 
   aggregate(self: MongoClient, collection: string, pipeline: Document[],
-            batchSize: number = 0): MongoCursor {
+            batchSize: f64 = 0): MongoCursor {
     const cursorSpec: Document = {};
     if (batchSize > 0) cursorSpec["batchSize"] = batchSize;
     const spec: Document = { aggregate: collection, pipeline: pipeline, cursor: cursorSpec };
@@ -441,10 +441,10 @@ export class MongoClient {
     return self.cursorOf(collection, batchSize, reply);
   }
 
-  count(self: MongoClient, collection: string, filter: Document = {}): number {
+  count(self: MongoClient, collection: string, filter: Document = {}): f64 {
     const reply = self.command(self.database, { count: collection, query: filter });
     const n: any = reply["n"];
-    return n === undefined ? 0 : n as number;
+    return n === undefined ? 0 : n as f64;
   }
 
   // ---- writes -----------------------------------------------------------
@@ -467,7 +467,7 @@ export class MongoClient {
       { insert: collection, documents: docs, ordered: true });
     checkWrites(reply, "insert");
     const count: any = reply["n"];
-    const out: InsertResult = { insertedCount: count === undefined ? 0 : count as number, ids: ids };
+    const out: InsertResult = { insertedCount: count === undefined ? 0 : count as f64, ids: ids };
     return out;
   }
 
@@ -501,8 +501,8 @@ export class MongoClient {
       upserted = first["_id"];
     }
     const out: UpdateResult = {
-      matchedCount: matched === undefined ? 0 : matched as number,
-      modifiedCount: modified === undefined ? 0 : modified as number,
+      matchedCount: matched === undefined ? 0 : matched as f64,
+      modifiedCount: modified === undefined ? 0 : modified as f64,
       upsertedId: upserted,
     };
     return out;
@@ -517,12 +517,12 @@ export class MongoClient {
   }
 
   private deleteWith(self: MongoClient, collection: string, filter: Document,
-                     limit: number): DeleteResult {
+                     limit: f64): DeleteResult {
     const reply = self.command(self.database,
       { delete: collection, deletes: [{ q: filter, limit: limit }], ordered: true });
     checkWrites(reply, "delete");
     const n: any = reply["n"];
-    const out: DeleteResult = { deletedCount: n === undefined ? 0 : n as number };
+    const out: DeleteResult = { deletedCount: n === undefined ? 0 : n as f64 };
     return out;
   }
 
@@ -568,13 +568,13 @@ export class MongoCursor {
   private collection: string;
   private cursorId: any;
   private batch: Document[] = [];
-  private at: number = 0;
-  private batchSize: number = 0;
+  private at: f64 = 0;
+  private batchSize: f64 = 0;
   private done: boolean = false;
   private closed: boolean = false;
 
   constructor(self: MongoCursor, client: MongoClient, collection: string, cursorId: any,
-              batch: any[], batchSize: number) {
+              batch: any[], batchSize: f64) {
     self.client = client;
     self.collection = collection;
     self.cursorId = cursorId;
@@ -613,7 +613,7 @@ export class MongoCursor {
     }
   }
 
-  toArray(self: MongoCursor, max: number = 0): Document[] {
+  toArray(self: MongoCursor, max: f64 = 0): Document[] {
     const out: Document[] = [];
     for (;;) {
       const doc = self.next();
@@ -652,7 +652,7 @@ fn isZeroId(id: any): boolean {
 
 // ---- OP_MSG parsing -----------------------------------------------------
 
-fn parseOpMsg(body: number[], op: string): Document {
+fn parseOpMsg(body: f64[], op: string): Document {
   if (body.length < 4) throw refused("mongo: OP_MSG has no flag bits", "PROTOCOL", op);
   let pos = 4;
   let result: any = null;
@@ -687,7 +687,7 @@ fn parseOpMsg(body: number[], op: string): Document {
   return result as Document;
 }
 
-fn parseOpReply(body: number[], op: string): Document {
+fn parseOpReply(body: f64[], op: string): Document {
   if (body.length < 20) throw refused("mongo: OP_REPLY is too short", "PROTOCOL", op);
   const docs = getI32le(body, 16);
   if (docs < 1) throw refused("mongo: OP_REPLY carried no document", "PROTOCOL", op);
@@ -702,7 +702,7 @@ export fn connect(options: ConnectOptions = {}): MongoClient {
   const host = options.host === undefined ? "127.0.0.1" : options.host;
   const port = options.port === undefined ? 27017 : options.port;
   const timeout = options.timeout === undefined ? 30000 : options.timeout;
-  let fd: number = 0;
+  let fd: f64 = 0;
   try {
     fd = net.connect(host, port);
   } catch (err) {

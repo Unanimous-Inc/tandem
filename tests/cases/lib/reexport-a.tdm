@@ -1,5 +1,5 @@
 export fn hello(): string { return "hello"; }
-export const N: number = 5;
-export class K { v: number = 1; }
+export const N: f64 = 5;
+export class K { v: f64 = 1; }
 export let touched = 0;
 touched++;

@@ -8,7 +8,7 @@
 // So every string here is reachable **only** through the array: built by a
 // function, pushed straight in, and never held in a local. A local would root it
 // and the case would pass with the flag-clearing removed.
-fn label(n: number): string {
+fn label(n: f64): string {
   return "pointer " + n;
 }
 
@@ -17,11 +17,11 @@ fn label(n: number): string {
 // The push happens inside a call, so no local and no argument slot of the
 // caller holds the string afterwards: after the churn below, the array is the
 // only thing that can keep it alive.
-fn append(arr: any, n: number): void {
+fn append(arr: any, n: f64): void {
   arr.push(label(n));
 }
 
-fn churn(n: number): number {
+fn churn(n: f64): f64 {
   const keep: string[] = [];
   for (let i = 0; i < n; i++) {
     keep.push(label(i));
@@ -29,7 +29,7 @@ fn churn(n: number): number {
   return keep.length;
 }
 
-const nums: number[] = [];
+const nums: f64[] = [];
 for (let i = 0; i < 64; i++) {
   nums.push(i);
 }

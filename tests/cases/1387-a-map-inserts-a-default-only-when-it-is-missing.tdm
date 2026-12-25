@@ -39,7 +39,7 @@ assert(undef.size === 1, String(undef.size));
 
 // The computed form makes the default once, and hands the callback the key it
 // was asked about.
-let calls: number = 0;
+let calls: f64 = 0;
 const c = new Map();
 const first = c.getOrInsertComputed("k", (k: string): string => {
   calls = calls + 1;
@@ -63,7 +63,7 @@ assert(c.size === 1, String(c.size));
 // whichever way it was seeded.
 const both = new Map();
 assert(both.getOrInsert("x", 1) === 1);
-assert(both.getOrInsertComputed("x", (k: string): number => 2) === 1, "a seeded key");
+assert(both.getOrInsertComputed("x", (k: string): f64 => 2) === 1, "a seeded key");
 assert(both.size === 1, String(both.size));
 
 // A number key is found by value, the way `get` finds it.

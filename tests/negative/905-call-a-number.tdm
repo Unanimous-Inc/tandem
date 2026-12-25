@@ -1,4 +1,4 @@
-//! expect: Type error: number is not a function
+//! expect: Type error: i64 is not a function
 //! names: not a function
 //! line: 5
 const n = 1;

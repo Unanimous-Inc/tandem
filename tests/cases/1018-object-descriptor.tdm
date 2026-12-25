@@ -30,7 +30,7 @@ assert(JSON.stringify(Object.getOwnPropertyDescriptor("ab", "length")) ===
 
 // ---- an instance field is a data property like any other ----
 class Point {
-  x: number = 5;
+  x: f64 = 5;
   constructor(self: Point) {}
 }
 assert(JSON.stringify(Object.getOwnPropertyDescriptor(new Point(), "x")) ===

@@ -44,7 +44,7 @@ assert(!/[À-Þ]/i.test("ß"));
 // Every consumer sees the folded member.
 assert("aÀb".replace(/[à-ÿ]/i, "-") === "a-b");
 assert(("ÀÉÎÕ".match(/[à-ÿ]/gi) || []).length === 4);
-const seen: number[] = [];
+const seen: f64[] = [];
 for (const hit of "aÀb".matchAll(/[à-ÿ]/gi)) seen.push(hit.index);
 assert(seen.length === 1);
 assert(seen[0] === 1);

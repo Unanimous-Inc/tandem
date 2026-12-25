@@ -55,13 +55,13 @@ assert(m5.indices[2][1] === 1);
 assert(/(a)/.exec("a").indices === undefined);
 
 // matchAll reports the same spans per hit, named ones included.
-const spans: number[] = [];
+const spans: f64[] = [];
 for (const hit of "aXbXc".matchAll(/X/dg)) spans.push(hit.indices[0][0]);
 assert(spans.length === 2);
 assert(spans[0] === 1);
 assert(spans[1] === 3);
 
-const named: number[] = [];
+const named: f64[] = [];
 for (const hit of "ab".matchAll(/(?<z>[ab])/dg)) named.push(hit.indices.groups.z[0]);
 assert(named.length === 2);
 assert(named[0] === 0);

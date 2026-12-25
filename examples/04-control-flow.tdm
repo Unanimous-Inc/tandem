@@ -1,5 +1,5 @@
 // if / else if / else
-fn classify(n: number): string {
+fn classify(n: f64): string {
   if (n < 0) {
     return "negative";
   } else if (n === 0) {
@@ -11,7 +11,7 @@ fn classify(n: number): string {
 println(classify(-5), classify(0), classify(5));
 
 // The ternary operator is an expression
-const parity = (n: number): string => n % 2 === 0 ? "even" : "odd";
+const parity = (n: f64): string => n % 2 === 0 ? "even" : "odd";
 println(parity(4), parity(7));
 
 // while

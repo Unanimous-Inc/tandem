@@ -10,7 +10,7 @@
 // leaves the number to the instrument.
 
 // repeat refuses what the reference refuses, with the reference's message.
-fn refuse(count: number): string {
+fn refuse(count: f64): string {
   try {
     "ab".repeat(count);
   } catch (e) {

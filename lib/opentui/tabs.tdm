@@ -11,7 +11,7 @@ import * as ui from "./renderer.tdm";
 
 export class TabSelectRenderable extends ui.Renderable {
   tabs: string[] = [];
-  selected: number = 0;
+  selected: f64 = 0;
   selectedAttrs: string = "bu";
   onSelect: fn | null = null;
 
@@ -21,12 +21,12 @@ export class TabSelectRenderable extends ui.Renderable {
     self.selected = options.selected === undefined ? 0 : options.selected;
     self.clampSelected();
     const recv = self;
-    recv.layout.measure = fn (maxWidth: number, maxHeight: number): flex.Size {
+    recv.layout.measure = fn (maxWidth: f64, maxHeight: f64): flex.Size {
       return { width: recv.width(), height: 1 };
     };
   }
 
-  setTabs(self: TabSelectRenderable, tabs: string[], selected: number = 0): void {
+  setTabs(self: TabSelectRenderable, tabs: string[], selected: f64 = 0): void {
     self.tabs = tabs;
     self.selected = selected;
     self.clampSelected();
@@ -37,14 +37,14 @@ export class TabSelectRenderable extends ui.Renderable {
     if (self.selected > self.tabs.length - 1) self.selected = Math.max(0, self.tabs.length - 1);
   }
 
-  width(self: TabSelectRenderable): number {
+  width(self: TabSelectRenderable): f64 {
     if (self.tabs.length === 0) return 0;
     let total = self.tabs.length - 1;
     for (const tab of self.tabs) total += tab.length + 2;
     return total;
   }
 
-  move(self: TabSelectRenderable, by: number): void {
+  move(self: TabSelectRenderable, by: f64): void {
     self.selected = self.selected + by;
     self.clampSelected();
   }
@@ -78,7 +78,7 @@ export class TabSelectRenderable extends ui.Renderable {
 
   // The tab a column belongs to, or -1 for the rule between two. The strip is
   // painted one label at a time, so the same walk answers the click.
-  tabAt(self: TabSelectRenderable, column: number): number {
+  tabAt(self: TabSelectRenderable, column: f64): f64 {
     let at = 0;
     for (let i = 0; i < self.tabs.length; i++) {
       const width = self.tabs[i].length + 2;

@@ -29,8 +29,8 @@ assert(JSON.stringify(/a/g) === "{}");
 
 // A class of the program's own keeps writing its fields.
 class Point {
-  x: number = 1;
-  y: number = 2;
+  x: f64 = 1;
+  y: f64 = 2;
 }
 assert(JSON.stringify(new Point()) === '{"x":1,"y":2}', JSON.stringify(new Point()));
 
