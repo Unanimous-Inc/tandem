@@ -912,15 +912,7 @@ export class Hud {
     return String(out);
   }
 
-  private text(
-    self: Hud,
-    surface: Surface,
-    x: f64,
-    y: f64,
-    text: string,
-    fg: f64,
-    bg: f64
-  ): void {
+  private text(self: Hud, surface: Surface, x: f64, y: f64, text: string, fg: f64, bg: f64): void {
     for (let i = 0; i < text.length; i++) {
       surface.put(x + i, y, text[i], fg, bg);
     }

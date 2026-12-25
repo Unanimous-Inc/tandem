@@ -277,16 +277,7 @@ class Mesh {
     self.qpart.push(part);
   }
 
-  box(
-    self: Mesh,
-    cx: f64,
-    cy: f64,
-    cz: f64,
-    hx: f64,
-    hy: f64,
-    hz: f64,
-    part: f64
-  ): void {
+  box(self: Mesh, cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, part: f64): void {
     const x0 = cx - hx;
     const x1 = cx + hx;
     const y0 = cy - hy;
@@ -310,16 +301,7 @@ class Mesh {
   }
 
   // A vertical cylinder: masts, posts, the crow's nest.
-  cylinderY(
-    self: Mesh,
-    x: f64,
-    y0: f64,
-    y1: f64,
-    z: f64,
-    r: f64,
-    n: f64,
-    part: f64
-  ): void {
+  cylinderY(self: Mesh, x: f64, y0: f64, y1: f64, z: f64, r: f64, n: f64, part: f64): void {
     const low: f64[] = [];
     const high: f64[] = [];
     for (let i = 0; i < n; i++) {
@@ -336,16 +318,7 @@ class Mesh {
   }
 
   // A horizontal cylinder along x: cannon barrels.
-  cylinderX(
-    self: Mesh,
-    x0: f64,
-    x1: f64,
-    y: f64,
-    z: f64,
-    r: f64,
-    n: f64,
-    part: f64
-  ): void {
+  cylinderX(self: Mesh, x0: f64, x1: f64, y: f64, z: f64, r: f64, n: f64, part: f64): void {
     const back: f64[] = [];
     const front: f64[] = [];
     for (let i = 0; i < n; i++) {
@@ -415,16 +388,7 @@ class Mesh {
   }
 
   // A latitude/longitude sphere: the lion's head, the mikan fruit.
-  sphere(
-    self: Mesh,
-    cx: f64,
-    cy: f64,
-    cz: f64,
-    r: f64,
-    lat: f64,
-    lon: f64,
-    part: f64
-  ): void {
+  sphere(self: Mesh, cx: f64, cy: f64, cz: f64, r: f64, lat: f64, lon: f64, part: f64): void {
     const rows: f64[][] = [];
     for (let i = 0; i <= lat; i++) {
       const phi = (i / lat) * PI;

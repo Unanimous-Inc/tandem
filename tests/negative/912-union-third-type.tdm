@@ -1,5 +1,5 @@
 //! expect: Type error: 'v' expects f64 \| string but got boolean
-//! names: number | string
+//! names: Type error: 'v' expects f64 | string but got boolean
 //! line: 5
 let v: f64 | string = 1;
 v = true;

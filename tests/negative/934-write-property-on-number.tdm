@@ -1,5 +1,5 @@
 //! expect: Property 'foo' does not exist on i64
-//! names: Property 'foo' does not exist on number
+//! names: Property 'foo' does not exist on i64
 //! line: 6
 // The same store on a number, which boxes to no object at all.
 const n = 1;

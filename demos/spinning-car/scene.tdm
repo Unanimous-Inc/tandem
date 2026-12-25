@@ -244,16 +244,7 @@ export class Mesh {
     );
   }
 
-  box(
-    self: Mesh,
-    cx: f64,
-    cy: f64,
-    cz: f64,
-    hx: f64,
-    hy: f64,
-    hz: f64,
-    part: Part
-  ): void {
+  box(self: Mesh, cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64, part: Part): void {
     self.taper(cx, cy, cz, hx, hx, hy, hy, hz, part);
   }
 

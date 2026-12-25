@@ -1,5 +1,5 @@
 //! expect: array element expects f64 but got string
-//! names: array element expects number
+//! names: array element expects f64 but got string
 //! line: 5
 const a: f64[] = [1, 2];
 a.push("x");

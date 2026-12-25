@@ -1,5 +1,5 @@
 //! expect: argument 1 of 'listen' expects a number but got string; write Number\(x\) to convert it
-//! names: argument 1 of 'listen' expects a number but got string
+//! names: argument 1 of 'listen' expects a number but got string; write Number(x) to convert it
 //! line: 7
 // `resolve_port` reads the port with `num_arg`, which does not convert, so a
 // numeric string panics at run time with "port must be an integer".

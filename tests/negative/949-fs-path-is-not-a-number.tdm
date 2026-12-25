@@ -1,5 +1,5 @@
 //! expect: argument 1 of 'readFileSync' expects a string but got i64
-//! names: argument 1 of 'readFileSync' expects a string but got number
+//! names: argument 1 of 'readFileSync' expects a string but got i64
 //! line: 6
 // A number where a path belongs: the runtime calls this a type error, and it
 // is provable from the argument's type alone.

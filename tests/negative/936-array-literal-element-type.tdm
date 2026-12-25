@@ -1,5 +1,5 @@
 //! expect: Type error: element 2 of 'a' expects f64 but got string
-//! names: element 2 of 'a' expects number but got string
+//! names: Type error: element 2 of 'a' expects f64 but got string
 //! line: 6
 // The literal's own type is the union of its elements, so the annotation
 // could only be checked at run time; every element is in front of us here.

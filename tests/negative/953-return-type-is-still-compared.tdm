@@ -1,5 +1,5 @@
 //! expect: Type error: 'show' expects \(f64\) => string but got function
-//! names: expects (number) => string but got function
+//! names: Type error: 'show' expects (f64) => string but got function
 //! line: 9
 // The other half of the `void` rule: a `void` return discards a value, but a
 // return the caller *does* use is still compared exactly. Accepting a

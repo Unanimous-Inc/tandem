@@ -1,5 +1,5 @@
 //! expect: Type error: return value of 'f' expects \[f64, f64\] but got 3 elements
-//! names: expects [number, number] but got 3 elements
+//! names: Type error: return value of 'f' expects [f64, f64] but got 3 elements
 //! line: 6
 // A function that promises a pair and returns a triple compiled silently: the
 // literal was accepted by its element union and nothing counted the elements.
