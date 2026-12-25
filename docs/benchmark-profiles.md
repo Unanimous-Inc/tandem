@@ -79,7 +79,13 @@ the untimed generator).
   both ASCII flags, and a whole counter carries an integer mirror for its
   subscripts (see the register's shipped entry at `80bc3e8`): `levenshtein-rows
   2048` reads 67.48M against the C twin's 67.53M. What remains is the double
-  induction counter itself.
+  induction counter itself. The row fill that pushes into both rolling rows now
+  reserves both arrays once and stores without a capacity test (register entry
+  after 4.13.0): `levenshtein-rows 8 x4000` 13.86M -> 10.99M (-20.7%, 2.33x ->
+  1.85x C), and the smaller sizes take -2.8% to -10.7%; the large rows are
+  unchanged because the fill is fixed per call. The small-row remaining cost is
+  the two `number[]` allocations, the two `length` calls and the per-outer
+  inner-loop guard.
 - **collection (flat 2.86x at every size).** Three callbacks per element
   through `tandem_arr_method`, each a boxed `i64 f(i64, i32, i64...)` call,
   plus `String(x)` allocating a `Str` per element. The fast `call3` direct arm
