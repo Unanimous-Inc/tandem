@@ -45,11 +45,10 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 It reads like TypeScript. It runs like C.
 
 Tandem is a small, TypeScript-flavoured language that compiles to **native
-code**. The compiler and the runtime are both written in C. The compiler
-emits LLVM IR, `clang -O3` turns that IR into an executable, and the runtime --
-values, strings, arrays, closures, classes, coroutines, promises, the event
-loop, the garbage collector, sockets, HTTP, crypto -- is linked into every
-program.
+code**: one binary, no VM. The compiler and the runtime are both written in C,
+and the runtime -- values, strings, arrays, closures, classes, coroutines,
+promises, the event loop, the garbage collector, sockets, HTTP, crypto -- is
+linked into every program.
 
 That sentence contains a bet: that a language can be **pleasant at the
 surface** and **honest at the bottom** at the same time. Tandem does not
@@ -70,7 +69,7 @@ The rest of this document says what that bet commits us to.
    handful of carefully chosen host objects.
 2. **A compiler.** Ten C translation units -- lexer, parser, type system,
    analyser, IR generator, module loader, builtin tables, build driver,
-   utilities and CLI -- that turn source into LLVM IR.
+   utilities and CLI -- that turn source into a native binary.
 3. **A runtime.** Eleven C sources that implement the dynamic half of the
    language: values and the heap, strings, arrays, classes, coroutines and the
    scheduler, crypto, gzip, the network stack, the file system, the process and
@@ -94,11 +93,11 @@ knowing TypeScript and be productive before reading a manual: `let` and
 `const`, `fn` and arrows, `if`/`while`/`for`, classes with constructors and
 getters, interfaces, generics, `async`/`await`, template literals, exceptions.
 
-But familiarity is only the entrance. The exit is a real executable. The
-compiler emits LLVM IR; `clang` optimises it; the runtime is ordinary C linked
-into the result. Nothing about the friendly surface is allowed to become an
-interpreter in the final artifact. The language's comfort is a property of the
-front end, not a tax on the back end.
+But familiarity is only the entrance. The exit is a real executable: one
+binary, no VM, with the runtime ordinary C linked into the result. Nothing
+about the friendly surface is allowed to become an interpreter in the final
+artifact. The language's comfort is a property of the front end, not a tax on
+the back end.
 
 ### 2. Annotations are a contract, and contracts are enforced at the earliest point that can.
 
@@ -143,14 +142,14 @@ class, every override, every call site. That knowledge is not wasted:
 - Type checks are deleted when the static type proves the annotation, and
   turned into compile errors when it proves the opposite.
 - Closures capture only what they use; everything else stays a stack slot that
-  LLVM promotes to a register.
+  the backend promotes to a register.
 - `s += e` on a local string appends in place when nothing else refers to the
   buffer, so building a string in a loop is linear, not quadratic.
 - `arr.push(v)` on a known array stores into spare capacity inline and only
   calls out to grow.
 - `for ... of` over a generator the compiler can see resumes it directly,
   without an iterator object or a result allocation per step.
-- A large program is split into modules that `clang` compiles concurrently.
+- A large program is split into modules that compile concurrently.
 
 Optimisation here is not a plugin added later. It is what you get when the
 compiler is allowed to know everything at once, and when the runtime is
@@ -252,10 +251,10 @@ The escape hatch is still checked.
 
 ### 7. Depend on the machine, not on a movement.
 
-Tandem needs a C compiler and `make` to build the compiler, and `clang`
-(LLVM) to turn generated IR into a binary. That is the entire dependency
-story. No Bun. No Node. No package manager. No lockfile. No transitive
-ecosystem to audit before saying hello.
+Tandem needs a C compiler and `make` to build the compiler, and `clang` to
+turn generated code into a binary. That is the entire dependency story. No
+Bun. No Node. No package manager. No lockfile. No transitive ecosystem to
+audit before saying hello.
 
 The runtime caches itself under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`)
 by a hash of its sources. HTTPS uses the system OpenSSL when it is installed,
