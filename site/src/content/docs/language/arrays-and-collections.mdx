@@ -23,7 +23,7 @@ append — `push` and `unshift` grow the array, and `at(-1)` reads from the end.
 | Text and copies | `join toString toLocaleString with copyWithin` |
 | Statics | `Array.isArray`, `Array.from`, `Array.fromAsync`, `Array.of` |
 
-`sort` sorts in place, with an optional `a, b => number` comparator.
+`sort` sorts in place, with an optional `(a, b) => f64` comparator.
 `toSorted`, `toReversed`, `toSpliced` and `with` return new arrays. Callbacks
 are Tandem functions.
 
