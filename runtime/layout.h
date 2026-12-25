@@ -41,10 +41,13 @@
 // instead of on the heap. Five bytes fit beside a 3-bit length and an ASCII
 // flag (tag SSTR_TAG); the sixth byte needs the whole payload, so a six-byte
 // string has its own tag (SSTR_TAG6). Every byte count from zero to six is
-// therefore representable, and the two tags sit beside the integer tag in the
-// one contiguous run of NaN patterns the value model reserves.
-#define SSTR_TAG 0x7FFCULL
-#define SSTR_TAG6 0x7FFDULL
+// therefore representable, and the four non-double tags sit in the one
+// contiguous run of NaN patterns the value model reserves: 0x7FF9 immediate,
+// 0x7FFA pointer, 0x7FFB/0x7FFC short strings, 0x7FFD integer. The integer tag
+// at the top of that run makes "is a number" one unsigned compare in the
+// emitted code and in the runtime.
+#define SSTR_TAG 0x7FFBULL
+#define SSTR_TAG6 0x7FFCULL
 #define SSTR_MAX 6
 #define SSTR_LEN_SHIFT 45
 #define SSTR_FIVE_MASK 0xFFFFFFFFFFULL

@@ -2,14 +2,16 @@
 //
 // Values are 64-bit NaN-boxed words:
 //
-//   double    any bit pattern whose top 16 bits are not 0x7FF9, 0x7FFA or
-//             0x7FFB; NaN is canonicalised to one quiet-NaN pattern
+//   double    any bit pattern whose top 16 bits are not 0x7FF9..0x7FFD;
+//             NaN is canonicalised to one quiet-NaN pattern
 //   immediate top 16 bits 0x7FF9, low 48 bits: 0 false, 1 true, 2 null,
 //             3 undefined, 16 Math, 17 JSON, 18 Promise, 19 Date,
 //             20 terminal, 21 base64, 22 crypto, 23 memory, 24 net, 25 http,
 //             26 ws, 27 h2, 28 fs, 29 os, 30 gzip, 47 zlib
 //   pointer   top 16 bits 0x7FFA, low 48 bits: heap address
-//   integer   top 16 bits 0x7FFB, low 48 bits: two's-complement -2^47..2^47-1
+//   short str top 16 bits 0x7FFB (up to five bytes + length/ASCII) or 0x7FFC
+//             (six bytes); see runtime/layout.h
+//   integer   top 16 bits 0x7FFD, low 48 bits: two's-complement -2^47..2^47-1
 //
 // Tandem functions use one calling convention:
 //
@@ -42,7 +44,7 @@ typedef uint64_t Value;
 
 #define TAG_IMM ((uint64_t)0x7FF9ULL << 48)
 #define TAG_PTR ((uint64_t)0x7FFAULL << 48)
-#define TAG_INT ((uint64_t)0x7FFBULL << 48)
+#define TAG_INT ((uint64_t)0x7FFDULL << 48)
 #define TAG_SSTR ((uint64_t)SSTR_TAG << 48)
 #define TAG_SSTR6 ((uint64_t)SSTR_TAG6 << 48)
 #define MASK48  0x0000FFFFFFFFFFFFULL
@@ -184,19 +186,19 @@ enum { TANDEM_HOST_TAGS_COUNT = (int)(sizeof TANDEM_HOST_TAGS / sizeof TANDEM_HO
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
-static inline bool is_int(Value v) { return (v >> 48) == 0x7FFB; }
+static inline bool is_int(Value v) { return (v >> 48) == 0x7FFD; }
 static inline bool is_sstr(Value v) {
-    uint64_t t = v >> 48;
-    return t == SSTR_TAG || t == SSTR_TAG6;
+    return (v >> 48) - SSTR_TAG <= 1;
 }
 static inline bool is_double(Value v) {
     uint64_t t = v >> 48;
     return t < 0x7FF9 || t > 0x7FFD;
 }
 // A number for readers that do not care which side of the tag an int lives on.
+// With the integer tag at the top of the tag run, both integers and doubles
+// are exactly `tag - 0x7FF9 > 3` (the wrapped low tags land far above 3).
 static inline bool is_num(Value v) {
-    uint64_t t = v >> 48;
-    return t == 0x7FFB || t < 0x7FF9 || t > 0x7FFD;
+    return (v >> 48) - 0x7FF9 > 3;
 }
 static inline int64_t to_int(Value v) {
     return (int64_t)(v << 16) >> 16;
@@ -392,8 +394,7 @@ typedef struct {
 
 _Static_assert(offsetof(StrScratch, data) == STR_HEADER_BYTES, "StrScratch layout");
 
-static inline Str *str_scratch(Value v, StrScratch *t) {
-    if (!is_sstr(v)) return (Str *)to_ptr(v);
+static inline Str *str_scratch_sstr(Value v, StrScratch *t) {
     uint32_t n = sstr_put_bytes(v, t->data);
     bool ascii = sstr_is_ascii(v);
     t->h.tag = T_STR;
@@ -406,6 +407,11 @@ static inline Str *str_scratch(Value v, StrScratch *t) {
     return (Str *)t;
 }
 
+static inline Str *str_scratch(Value v, StrScratch *t) {
+    if (!is_sstr(v)) return (Str *)to_ptr(v);
+    return str_scratch_sstr(v, t);
+}
+
 // For the cold runtime readers that were written against a heap Str pointer:
 // a short string is presented through a rotating per-thread scratch, a heap
 // string is its own pointer. Hot paths use str_scratch, sstr_put_bytes or the
@@ -415,7 +421,7 @@ static __thread uint32_t tandem_str_ring_at;
 static inline Str *str_view(Value v) {
     if (!is_sstr(v)) return (Str *)to_ptr(v);
     uint32_t at = tandem_str_ring_at++ & 31;
-    return str_scratch(v, &tandem_str_ring[at]);
+    return str_scratch_sstr(v, &tandem_str_ring[at]);
 }
 
 static inline uint32_t str_val_len(Value v) {

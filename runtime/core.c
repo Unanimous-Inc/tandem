@@ -1443,23 +1443,18 @@ Value tandem_str_from_value(Value v) {
     return tandem_str_new("undefined", 9);
 }
 
-// The result's flags, given the text half and the byte length the number
-// contributes: a number is ASCII by construction, so the result is ASCII exactly
-// when the string half is, and the counts add up when both are known.
-static void concat_text_number_flags(Str *s, const Str *x, size_t nlen) {
-    size_t len = (size_t)x->len + nlen;
-    // The same rule as the append path: a flag where the string has one, and
-    // the bytes where it does not. `x->cplen == x->len` is not evidence of
-    // ASCII -- an invalid byte is a code point of its own, so it counts one and
-    // makes the counts equal -- and the flag minted from it here was trusted by
-    // every read that saw the result.
-    bool text_ascii = (x->cap & STR_ASCII) != 0 ||
-                      (x->cap == 0 && str_bytes_are_ascii(x->data, x->len));
-    if (text_ascii) {
+// The result's flags, given whether the text half was ASCII and, when it was
+// known, its code-point count: a number is ASCII by construction, so the result
+// is ASCII exactly when the string half is, and the counts add up when both are
+// known.
+static void concat_text_number_flags(Str *s, bool xascii, uint32_t xcplen,
+                                     size_t xlen, size_t nlen) {
+    size_t len = xlen + nlen;
+    if (xascii) {
         s->cap |= STR_ASCII;
         s->cplen = (uint32_t)len;
-    } else if (x->cplen != STR_CPLEN_UNKNOWN) {
-        s->cplen = x->cplen + (uint32_t)nlen;
+    } else if (xcplen != STR_CPLEN_UNKNOWN) {
+        s->cplen = xcplen + (uint32_t)nlen;
     }
 }
 
@@ -1470,15 +1465,14 @@ static void concat_text_number_flags(Str *s, const Str *x, size_t nlen) {
 // longer than that keeps the `memcpy`, which is where the call earns its keep.
 // Writing over the bytes behind the text is what the append path already does --
 // they are rewritten by whatever follows and are never read past the terminator.
-static void copy_text_first(char *dst, const Str *x) {
-    size_t n = (size_t)x->len;
+static void copy_text_first(char *dst, const char *data, size_t n) {
     if (n <= 8) {
         uint64_t word;
-        memcpy(&word, x->data, sizeof word);
+        memcpy(&word, data, sizeof word);
         memcpy(dst, &word, sizeof word);
         return;
     }
-    memcpy(dst, x->data, n);
+    memcpy(dst, data, n);
 }
 
 // A string and a number is how a key is built: `"k" + n` writes the number into
@@ -1486,14 +1480,18 @@ static void copy_text_first(char *dst, const Str *x) {
 // One allocation and one copy of the digits go away, and the text is the same
 // because the formatter is the one the conversion falls back to.
 //
+// The text arrives as bytes rather than a Str so an inline short string never
+// has to be presented through a scratch header: its bytes are copied out once
+// into a small stack buffer, and its ASCII flag is the one the value carries.
+//
 // The commoner case is an integral value below 2^53, and there the digits are
 // written straight into the destination behind the text half -- no scratch
 // buffer, no second copy, and the sign goes in before the first digit. The
 // general formatter stays underneath for everything it is needed for: a
 // fractional value, NaN, an infinity, and 2^53 and above, where the double is
-// not exactly an integer and its digits are its own question. Measured on the
-// million-key `map-set` loop: 97 instructions a key, a fifth of the build.
-static Value concat_text_number(Str *x, double d, bool number_first) {
+// not exactly an integer and its digits are their own question.
+static Value concat_text_number_parts(const char *xdata, uint32_t xlen, bool xascii,
+                                      uint32_t xcplen, double d, bool number_first) {
     if (fabs(d) < 9007199254740992.0) {
         int64_t n = (int64_t)d;
         if ((double)n == d) {
@@ -1501,17 +1499,17 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
             uint64_t u = negative ? (uint64_t)(-n) : (uint64_t)n;
             int ndigits = u64_digits(u);
             size_t nlen = (size_t)ndigits + (negative ? 1u : 0u);
-            size_t len = (size_t)x->len + nlen;
+            size_t len = (size_t)xlen + nlen;
             if (len <= SSTR_MAX) {
                 char sbuf[8];
                 char *w = sbuf;
                 if (number_first) {
                     if (negative) *w++ = '-';
                     u64_write_digits(w, u, ndigits);
-                    memcpy(w + ndigits, x->data, x->len);
+                    memcpy(w + ndigits, xdata, xlen);
                 } else {
-                    memcpy(w, x->data, x->len);
-                    w += x->len;
+                    memcpy(w, xdata, xlen);
+                    w += xlen;
                     if (negative) *w++ = '-';
                     u64_write_digits(w, u, ndigits);
                 }
@@ -1526,30 +1524,30 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
                 // The digits are in front of the text here, so the wide copy has
                 // no eight bytes of its own to write over and the piece goes in
                 // by length.
-                memcpy(w + ndigits, x->data, x->len);
+                memcpy(w + ndigits, xdata, xlen);
             } else {
-                copy_text_first(w, x);
-                w += x->len;
+                copy_text_first(w, xdata, xlen);
+                w += xlen;
                 if (negative) *w++ = '-';
                 u64_write_digits(w, u, ndigits);
             }
             s->data[len] = 0;
-            concat_text_number_flags(s, x, nlen);
+            concat_text_number_flags(s, xascii, xcplen, xlen, nlen);
             tandem_census_add(SITE_STRING_CONCAT, len);
             return ptr_value(s);
         }
     }
     char num[64];
     size_t nlen = format_double_len(d, num, sizeof num);
-    size_t len = (size_t)x->len + nlen;
+    size_t len = (size_t)xlen + nlen;
     if (len <= SSTR_MAX) {
         char sbuf[8];
         if (number_first) {
             memcpy(sbuf, num, nlen);
-            memcpy(sbuf + nlen, x->data, x->len);
+            memcpy(sbuf + nlen, xdata, xlen);
         } else {
-            memcpy(sbuf, x->data, x->len);
-            memcpy(sbuf + x->len, num, nlen);
+            memcpy(sbuf, xdata, xlen);
+            memcpy(sbuf + xlen, num, nlen);
         }
         tandem_census_add(SITE_STRING_CONCAT, len);
         return sstr_value(sbuf, len);
@@ -1557,15 +1555,21 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
     Str *s = str_alloc(len, len);
     if (number_first) {
         memcpy(s->data, num, nlen);
-        memcpy(s->data + nlen, x->data, x->len);
+        memcpy(s->data + nlen, xdata, xlen);
     } else {
-        memcpy(s->data, x->data, x->len);
-        memcpy(s->data + x->len, num, nlen);
+        memcpy(s->data, xdata, xlen);
+        memcpy(s->data + xlen, num, nlen);
     }
     s->data[len] = 0;
-    concat_text_number_flags(s, x, nlen);
+    concat_text_number_flags(s, xascii, xcplen, xlen, nlen);
     tandem_census_add(SITE_STRING_CONCAT, len);
     return ptr_value(s);
+}
+
+static Value concat_text_number(Str *x, double d, bool number_first) {
+    bool xascii = (x->cap & STR_ASCII) != 0 ||
+                  (x->cap == 0 && str_bytes_are_ascii(x->data, x->len));
+    return concat_text_number_parts(x->data, x->len, xascii, x->cplen, d, number_first);
 }
 
 // A string and a number with both static types known: `"k" + n` is how a key is
@@ -1575,12 +1579,26 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
 // string and answers `undefined` -- but the dispatch between the two orders and
 // the general path happens once rather than twice.
 Value tandem_str_concat_text_num(Value text, Value num) {
+    if (is_sstr(text) && is_num(num)) {
+        char xbuf[8];
+        uint32_t xlen = sstr_put_bytes(text, xbuf);
+        bool xascii = sstr_is_ascii(text);
+        uint32_t xcplen = xascii ? xlen : STR_CPLEN_UNKNOWN;
+        return concat_text_number_parts(xbuf, xlen, xascii, xcplen, to_double(num), false);
+    }
     if (is_str(text) && is_num(num))
         return concat_text_number(str_view(text), to_double(num), false);
     return tandem_str_concat(text, num);
 }
 
 Value tandem_str_concat_num_text(Value num, Value text) {
+    if (is_sstr(text) && is_num(num)) {
+        char xbuf[8];
+        uint32_t xlen = sstr_put_bytes(text, xbuf);
+        bool xascii = sstr_is_ascii(text);
+        uint32_t xcplen = xascii ? xlen : STR_CPLEN_UNKNOWN;
+        return concat_text_number_parts(xbuf, xlen, xascii, xcplen, to_double(num), true);
+    }
     if (is_num(num) && is_str(text))
         return concat_text_number(str_view(text), to_double(num), true);
     return tandem_str_concat(num, text);

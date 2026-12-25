@@ -1043,8 +1043,18 @@ static TMap *tmap_new(void) {
 // hash by value (-0 and 0 are one key, and every NaN is one key whatever its
 // payload) and strings by their bytes; everything else hashes by identity, which
 // is what the comparison does.
+static uint64_t tmap_hash_bytes(const char *data, uint32_t len) {
+    uint64_t h = 1469598103934665603ULL;
+    for (uint32_t i = 0; i < len; i++) {
+        h ^= (uint64_t)(unsigned char)data[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
 static uint64_t tmap_hash(Value v) {
-    if (is_num(v)) {
+    uint64_t t = v >> 48;
+    if (t - 0x7FF9 > 3) {
         double d = to_double(v);
         if (d == 0) d = 0.0;
         // A NaN key has to hash the same on the way in and on the way out, and
@@ -1062,14 +1072,14 @@ static uint64_t tmap_hash(Value v) {
         bits ^= bits >> 33;
         return bits;
     }
-    if (is_str(v)) {
-        Str *s = str_view(v);
-        uint64_t h = 1469598103934665603ULL;
-        for (uint32_t i = 0; i < s->len; i++) {
-            h ^= (uint64_t)(unsigned char)s->data[i];
-            h *= 1099511628211ULL;
-        }
-        return h;
+    if (t == SSTR_TAG || t == SSTR_TAG6) {
+        char buf[8];
+        uint32_t n = sstr_put_bytes(v, buf);
+        return tmap_hash_bytes(buf, n);
+    }
+    if (t == 0x7FFA && ((Obj *)to_ptr(v))->tag == T_STR) {
+        Str *s = (Str *)to_ptr(v);
+        return tmap_hash_bytes(s->data, s->len);
     }
     uint64_t h = (uint64_t)v;
     h ^= h >> 33;
@@ -1134,9 +1144,12 @@ static bool tmap_key_eq(Value a, Value b) {
 static inline bool tmap_same_key(Value stored, Value key) {
     if (stored == key) return true;
     if (is_str(stored) && is_str(key)) {
-        Str *x = str_view(stored);
-        Str *y = str_view(key);
-        return x->len == y->len && memcmp(x->data, y->data, x->len) == 0;
+        char xb[8], yb[8];
+        uint32_t xn = str_val_len(stored), yn = str_val_len(key);
+        if (xn != yn) return false;
+        const char *xd = str_val_bytes(stored, xb);
+        const char *yd = str_val_bytes(key, yb);
+        return memcmp(xd, yd, xn) == 0;
     }
     return tmap_key_eq(stored, key);
 }
