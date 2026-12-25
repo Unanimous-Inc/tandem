@@ -232,7 +232,7 @@ static Value lz4_compress(Value v) {
         tandem_throw(tandem_error_new("Type error: lz4.compress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     const unsigned char *in = (const unsigned char *)s->data;
     size_t n = s->len;
     Buf out = {NULL, 0, 0, true};
@@ -286,7 +286,7 @@ static Value lz4_decompress(Value v) {
         tandem_throw(tandem_error_new("Type error: lz4.decompress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     const unsigned char *in = (const unsigned char *)s->data;
     size_t n = s->len;
     if (n < 7 || xxh_read32(in) != LZ4_MAGIC) {

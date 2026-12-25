@@ -112,7 +112,7 @@ static bool cbor_encode(CBuf *b, Value v) {
         return true;
     }
     if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         cbuf_head(b, 3, s->len);
         cbuf_put(b, s->data, s->len);
         return true;
@@ -242,7 +242,7 @@ static Value cbor_decode(const unsigned char *in, size_t n, size_t *pos, int dep
             char key[64];
             const char *ks;
             if (is_str(k)) {
-                Str *s = as_str(k);
+                Str *s = str_view(k);
                 char *tmp = (char *)malloc(s->len + 1);
                 if (!tmp) {
                     tandem_throw(tandem_error_new("cbor: out of memory decoding"));
@@ -288,7 +288,7 @@ Value tandem_cbor_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
             tandem_throw(tandem_error_new("Type error: cbor.decode expects bytes"));
             return V_UNDEF;
         }
-        Str *s = as_str(a0);
+        Str *s = str_view(a0);
         size_t pos = 0;
         Value v = cbor_decode((const unsigned char *)s->data, s->len, &pos, 0);
         if (pos != s->len) {

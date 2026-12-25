@@ -238,7 +238,7 @@ enum { UNI_NFC, UNI_NFD, UNI_NFKC, UNI_NFKD };
 
 static Value uni_normalize(Value text, int form) {
     CpBuf buf = {0};
-    cp_decode(as_str(text)->data, as_str(text)->len, &buf);
+    cp_decode(str_view(text)->data, str_view(text)->len, &buf);
     bool compat = form == UNI_NFKC || form == UNI_NFKD;
     bool compose = form == UNI_NFC || form == UNI_NFKC;
     CpBuf out = {0};
@@ -260,7 +260,7 @@ static Value uni_normalize(Value text, int form) {
 static Value uni_map_case(Value text, const UniMapping *table, size_t n,
                           const uint32_t *pool) {
     CpBuf in = {0};
-    cp_decode(as_str(text)->data, as_str(text)->len, &in);
+    cp_decode(str_view(text)->data, str_view(text)->len, &in);
     CpBuf out = {0};
     for (size_t i = 0; i < in.len; i++) {
         const UniMapping *m = uni_find_mapping(table, n, in.cp[i]);
@@ -291,8 +291,8 @@ static int uni_cp_width(uint32_t cp) {
 int tandem_cp_width(uint32_t cp) { return uni_cp_width(cp); }
 
 static double uni_width(Value text) {
-    const char *s = as_str(text)->data;
-    size_t len = as_str(text)->len, i = 0;
+    const char *s = str_view(text)->data;
+    size_t len = str_view(text)->len, i = 0;
     double total = 0;
     while (i < len) total += uni_cp_width(tandem_utf8_next(s, len, &i));
     return total;
@@ -301,8 +301,8 @@ static double uni_width(Value text) {
 // The longest prefix that fits in `cols` columns, cut on a grapheme cluster so
 // a base character never loses its marks or a joined emoji its sequence.
 static Value uni_truncate(Value text, double cols) {
-    const char *s = as_str(text)->data;
-    size_t len = as_str(text)->len, at = 0;
+    const char *s = str_view(text)->data;
+    size_t len = str_view(text)->len, at = 0;
     double used = 0;
     while (at < len) {
         size_t next = at + tandem_grapheme_next(s, len, at);
@@ -326,7 +326,7 @@ Value tandem_str_normalize(Value text, Value form_arg) {
                 "RangeError: The normalization form should be one of NFC, NFD, "
                 "NFKC, NFKD."));
         else {
-            const char *f = as_str(form_arg)->data;
+            const char *f = str_view(form_arg)->data;
             if (strcmp(f, "NFC") == 0) form = UNI_NFC;
             else if (strcmp(f, "NFD") == 0) form = UNI_NFD;
             else if (strcmp(f, "NFKC") == 0) form = UNI_NFKC;

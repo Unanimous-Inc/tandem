@@ -406,7 +406,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
                 tandem_throw(tandem_error_new("sqlite.open expects a file path or \":memory:\""));
                 return V_UNDEF;
             }
-            const char *path = as_str(a0)->data;
+            const char *path = str_view(a0)->data;
             return sqlite_open_handle(path, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
                                       "sqlite.open");
         }
@@ -419,7 +419,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
                 tandem_throw(tandem_error_new("sqlite.openWith expects a file path"));
                 return V_UNDEF;
             }
-            const char *path = as_str(a0)->data;
+            const char *path = str_view(a0)->data;
             Value opts = argc > 1 ? a1 : V_UNDEF;
             int flags = 0;
             if (is_num(opts)) {
@@ -463,7 +463,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
             }
             if (refuse_sql_keyword_case("sqlite.exec", as_str(a1)->data)) return V_UNDEF;
             char *err = NULL;
-            int rc = sqlite3_exec(db, as_str(a1)->data, NULL, NULL, &err);
+            int rc = sqlite3_exec(db, str_view(a1)->data, NULL, NULL, &err);
             if (rc != SQLITE_OK) {
                 note_failure((int)tandem_to_number(a0, "sqlite.exec", 0, 0),
                              sqlite3_extended_errcode(db));
@@ -489,7 +489,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
             }
             if (refuse_sql_keyword_case("sqlite.prepare", as_str(a1)->data)) return V_UNDEF;
             sqlite3_stmt *stmt = NULL;
-            int rc = sqlite3_prepare_v2(db, as_str(a1)->data, -1, &stmt, NULL);
+            int rc = sqlite3_prepare_v2(db, str_view(a1)->data, -1, &stmt, NULL);
             if (rc != SQLITE_OK) {
                 note_failure((int)tandem_to_number(a0, "sqlite.prepare", 0, 0),
                              sqlite3_extended_errcode(db));
@@ -556,7 +556,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
                     rc = sqlite3_bind_int64(stmt, (int)index, (long long)d);
                 else rc = sqlite3_bind_double(stmt, (int)index, d);
             } else if (is_str(v)) {
-                Str *s = as_str(v);
+                Str *s = str_view(v);
                 rc = sqlite3_bind_text(stmt, (int)index, s->data, (int)s->len,
                                        SQLITE_TRANSIENT);
             } else if (v == V_NULL || v == V_UNDEF) {

@@ -112,7 +112,7 @@ static Str *proc_str(Value v, const char *what) {
         snprintf(buf, sizeof buf, "Type error: %s expects a string", what);
         proc_raise(buf);
     }
-    return as_str(v);
+    return str_view(v);
 }
 
 static long proc_int(Value v, const char *what) {
@@ -270,7 +270,7 @@ static StrVec proc_envp_from_value(Value env) {
         Value v = o->vals[i];
         if (v == V_UNDEF || v == V_NULL) continue;
         Value text = is_str(v) ? v : tandem_str_from_value(v);
-        Str *t = as_str(text);
+        Str *t = str_view(text);
         size_t klen = strlen(o->keys[i]);
         char *entry = (char *)malloc(klen + 1 + t->len + 1);
         if (!entry) tandem_panic("process: out of memory", 0, 0);
@@ -642,7 +642,7 @@ static int proc_signal(Value v, const char *what) {
                  what);
         proc_raise(buf);
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     char name[64];
     proc_signal_key(s, name);
     Value table = tandem_os_signal_constants();
@@ -758,7 +758,7 @@ static Value proc_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
             if (!is_str(a0))
                 proc_raise("Type error: process.signalNumber expects a signal name");
             char name[64];
-            proc_signal_key(as_str(a0), name);
+            proc_signal_key(str_view(a0), name);
             Value table = tandem_os_signal_constants();
             if (!tandem_objmap_has(table, name)) return V_UNDEF;
             return tandem_objmap_get(table, name, 0, 0);

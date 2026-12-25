@@ -87,7 +87,7 @@ static bool mp_encode(MBuf *b, Value v) {
         return true;
     }
     if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         mp_str_head(b, s->len);
         mbuf_put(b, s->data, s->len);
         return true;
@@ -148,7 +148,7 @@ static Value mp_decode(const unsigned char *in, size_t n, size_t *pos, int depth
             Value v = mp_decode(in, n, pos, depth + 1);
             char key[64];
             if (is_str(k)) {
-                Str *s = as_str(k);
+                Str *s = str_view(k);
                 char *tmp = (char *)malloc(s->len + 1);
                 if (!tmp) {
                     tandem_throw(tandem_error_new("msgpack: out of memory decoding"));
@@ -284,7 +284,7 @@ Value tandem_msgpack_method(uint32_t id, int argc, Value a0, Value a1, Value a2)
             tandem_throw(tandem_error_new("Type error: msgpack.decode expects bytes"));
             return V_UNDEF;
         }
-        Str *s = as_str(a0);
+        Str *s = str_view(a0);
         size_t pos = 0;
         Value v = mp_decode((const unsigned char *)s->data, s->len, &pos, 0);
         if (pos != s->len) {

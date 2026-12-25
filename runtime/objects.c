@@ -99,8 +99,8 @@ static const ResEntry *resolve(Value cls, const char *name) {
 }
 
 const char *tandem_class_name_of(Value v) {
-    if (is_inst(v)) return as_str(as_class(as_inst(v)->klass)->name)->data;
-    if (is_class(v)) return as_str(as_class(v)->name)->data;
+    if (is_inst(v)) return str_view(as_class(as_inst(v)->klass)->name)->data;
+    if (is_class(v)) return str_view(as_class(v)->name)->data;
     return "object";
 }
 
@@ -378,7 +378,7 @@ static Value own_bound(Value recv, void *code) {
 // A string key against an object map or an instance's declared fields, and an
 // index or `length` against an array or a string.
 static bool own_holds(Value v, Value key) {
-    const char *k = as_str(tandem_str_from_value(key))->data;
+    const char *k = str_view(tandem_str_from_value(key))->data;
     if (is_objmap(v)) return tandem_objmap_has(v, k);
     if (is_inst(v)) return resolve(as_inst(v)->klass, k)->field >= 0;
     if (is_arr(v) || is_str(v)) {
@@ -397,7 +397,7 @@ static bool own_holds(Value v, Value key) {
 // string's `length` is not, which is the one false answer the runtime already
 // gives -- the same one Object.getOwnPropertyDescriptor reports for it.
 static bool own_is_enumerable(Value v, Value key) {
-    const char *k = as_str(tandem_str_from_value(key))->data;
+    const char *k = str_view(tandem_str_from_value(key))->data;
     if ((is_arr(v) || is_str(v)) && strcmp(k, "length") == 0) return false;
     return own_holds(v, key);
 }
@@ -672,7 +672,7 @@ void tandem_format_instance(Value v, char **out, size_t *len, size_t *cap,
                             bool quoted_strings) {
     Inst *inst = as_inst(v);
     Class *c = as_class(inst->klass);
-    tandem_buf_str(out, len, cap, as_str(c->name)->data);
+    tandem_buf_str(out, len, cap, str_view(c->name)->data);
     tandem_buf_str(out, len, cap, " {");
     for (uint32_t i = 0; i < c->nfields; i++) {
         tandem_buf_str(out, len, cap, i ? ", " : " ");
@@ -685,7 +685,7 @@ void tandem_format_instance(Value v, char **out, size_t *len, size_t *cap,
 
 void tandem_format_class(Value v, char **out, size_t *len, size_t *cap) {
     tandem_buf_str(out, len, cap, "[class ");
-    tandem_buf_str(out, len, cap, as_str(as_class(v)->name)->data);
+    tandem_buf_str(out, len, cap, str_view(as_class(v)->name)->data);
     tandem_buf_str(out, len, cap, "]");
 }
 
@@ -1063,7 +1063,7 @@ static uint64_t tmap_hash(Value v) {
         return bits;
     }
     if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         uint64_t h = 1469598103934665603ULL;
         for (uint32_t i = 0; i < s->len; i++) {
             h ^= (uint64_t)(unsigned char)s->data[i];
@@ -1134,8 +1134,8 @@ static bool tmap_key_eq(Value a, Value b) {
 static inline bool tmap_same_key(Value stored, Value key) {
     if (stored == key) return true;
     if (is_str(stored) && is_str(key)) {
-        Str *x = as_str(stored);
-        Str *y = as_str(key);
+        Str *x = str_view(stored);
+        Str *y = str_view(key);
         return x->len == y->len && memcmp(x->data, y->data, x->len) == 0;
     }
     return tmap_key_eq(stored, key);
@@ -1760,7 +1760,7 @@ static void params_parse_into(Value self, const char *text) {
 NATIVE(params_ctor) {
     (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     as_inst(self)->fields[0] = tandem_array_new(4);
-    if (is_str(a0)) params_parse_into(self, as_str(a0)->data);
+    if (is_str(a0)) params_parse_into(self, str_view(a0)->data);
     return V_UNDEF;
 }
 
@@ -1768,7 +1768,7 @@ NATIVE(params_append) {
     (void)argc; (void)a2; (void)a3; (void)a4; (void)a5;
     Value k = tandem_str_from_value(a0);
     Value v = tandem_str_from_value(a1);
-    params_add(self, as_str(k)->data, as_str(v)->data);
+    params_add(self, str_view(k)->data, str_view(v)->data);
     return V_UNDEF;
 }
 
@@ -1819,7 +1819,7 @@ NATIVE(params_set) {
         }
         i++;
     }
-    if (!placed) params_add(self, as_str(key)->data, as_str(val)->data);
+    if (!placed) params_add(self, str_view(key)->data, str_view(val)->data);
     return V_UNDEF;
 }
 
@@ -1909,8 +1909,8 @@ NATIVE(params_to_string) {
     if (!keys || !vals) abort();
     for (uint32_t i = 0; i < pairs->len; i++) {
         Arr *pair = as_arr(pairs->data[i]);
-        keys[i] = query_encode(as_str(pair->data[0])->data);
-        vals[i] = query_encode(as_str(pair->data[1])->data);
+        keys[i] = query_encode(str_view(pair->data[0])->data);
+        vals[i] = query_encode(str_view(pair->data[1])->data);
         total += strlen(keys[i]) + strlen(vals[i]) + (i ? 2 : 1);
     }
     char *out = (char *)malloc(total);
@@ -2087,12 +2087,12 @@ Value tandem_error_to_string(Value v) {
     Value msg = tandem_str_from_value(inst->fields[ERROR_FIELD_MESSAGE]);
     char *buf = NULL;
     size_t len = 0, cap = 0;
-    tandem_buf_str(&buf, &len, &cap, as_str(name)->data);
+    tandem_buf_str(&buf, &len, &cap, str_view(name)->data);
     // An error with no message reads as its name alone: `String(new Error())` is
     // "Error", not "Error: " with the separator hanging.
-    if (as_str(msg)->len > 0) {
+    if (str_view(msg)->len > 0) {
         tandem_buf_str(&buf, &len, &cap, ": ");
-        tandem_buf_str(&buf, &len, &cap, as_str(msg)->data);
+        tandem_buf_str(&buf, &len, &cap, str_view(msg)->data);
     }
     Value out = tandem_str_new(buf ? buf : "", len);
     free(buf);
@@ -2166,7 +2166,7 @@ static Value error_stack(Value self) {
     Value head = tandem_error_to_string(self);
     char *buf = NULL;
     size_t len = 0, cap = 0;
-    tandem_buf_str(&buf, &len, &cap, as_str(head)->data);
+    tandem_buf_str(&buf, &len, &cap, str_view(head)->data);
     const char *file = tandem_here_file;
     int line = 0, col = 0;
     if (g_ctor_depth > 0) {

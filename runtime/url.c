@@ -207,7 +207,7 @@ static char *field_dup(Value obj, const char *key, const char *fallback) {
     if (!tandem_objmap_has(obj, key)) return strdup(fallback);
     Value v = tandem_objmap_get(obj, key, 0, 0);
     if (!is_str(v)) return strdup(fallback);
-    return strdup(as_str(v)->data);
+    return strdup(str_view(v)->data);
 }
 
 // url.parse(text): the components as an object. The two separators that are

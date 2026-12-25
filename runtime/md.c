@@ -135,7 +135,7 @@ static Value md_to_html(Value v) {
         tandem_throw(tandem_error_new("Type error: md.toHtml expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     const char *p = s->data;
     size_t n = s->len;
     MOut out = {NULL, 0, 0, true};

@@ -43,6 +43,8 @@ typedef uint64_t Value;
 #define TAG_IMM ((uint64_t)0x7FF9ULL << 48)
 #define TAG_PTR ((uint64_t)0x7FFAULL << 48)
 #define TAG_INT ((uint64_t)0x7FFBULL << 48)
+#define TAG_SSTR ((uint64_t)SSTR_TAG << 48)
+#define TAG_SSTR6 ((uint64_t)SSTR_TAG6 << 48)
 #define MASK48  0x0000FFFFFFFFFFFFULL
 // One quiet NaN for every double NaN in a Value, clear of the tag space.
 #define CANON_NAN ((uint64_t)0x7FF8000000000000ULL)
@@ -183,14 +185,18 @@ enum { TANDEM_HOST_TAGS_COUNT = (int)(sizeof TANDEM_HOST_TAGS / sizeof TANDEM_HO
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
 static inline bool is_int(Value v) { return (v >> 48) == 0x7FFB; }
+static inline bool is_sstr(Value v) {
+    uint64_t t = v >> 48;
+    return t == SSTR_TAG || t == SSTR_TAG6;
+}
 static inline bool is_double(Value v) {
     uint64_t t = v >> 48;
-    return t < 0x7FF9 || t > 0x7FFB;
+    return t < 0x7FF9 || t > 0x7FFD;
 }
 // A number for readers that do not care which side of the tag an int lives on.
 static inline bool is_num(Value v) {
     uint64_t t = v >> 48;
-    return t != 0x7FF9 && t != 0x7FFA;
+    return t == 0x7FFB || t < 0x7FF9 || t > 0x7FFD;
 }
 static inline int64_t to_int(Value v) {
     return (int64_t)(v << 16) >> 16;
@@ -318,6 +324,116 @@ _Static_assert(OFF_STR_SEEK == offsetof(Str, seek), "Str.seek moved");
 _Static_assert(OFF_STR_CPLEN == offsetof(Str, cplen), "Str.cplen moved");
 _Static_assert(STR_HEADER_BYTES == offsetof(Str, data), "Str.data moved");
 _Static_assert(OFF_STR_DATA == offsetof(Str, data), "Str.data moved");
+
+bool tandem_str_bytes_are_ascii(const char *data, size_t len);
+
+// ---- inline short strings -------------------------------------------------
+// The value encoding is documented in runtime/layout.h. These are the readers
+// and the one constructor the runtime uses.
+static inline uint32_t sstr_byte_len(Value v) {
+    if ((v >> 48) == SSTR_TAG6) return 6;
+    return (uint32_t)(((v & MASK48) >> SSTR_LEN_SHIFT) & 7);
+}
+
+// Copy a short string's bytes into `buf` (at least eight bytes) with a NUL
+// after them, and return the byte count.
+static inline uint32_t sstr_put_bytes(Value v, char *buf) {
+    uint32_t n;
+    uint64_t w;
+    if ((v >> 48) == SSTR_TAG6) {
+        n = 6;
+        w = v & MASK48;
+    } else {
+        n = (uint32_t)(((v & MASK48) >> SSTR_LEN_SHIFT) & 7);
+        w = v & SSTR_FIVE_MASK;
+    }
+    memcpy(buf, &w, 8);
+    buf[n] = 0;
+    return n;
+}
+
+static inline bool sstr_is_ascii(Value v) {
+    if ((v >> 48) == SSTR_TAG) return (v & SSTR_ASCII_BIT) != 0;
+    char buf[8];
+    uint32_t n = sstr_put_bytes(v, buf);
+    for (uint32_t i = 0; i < n; i++)
+        if ((unsigned char)buf[i] & 0x80) return false;
+    return true;
+}
+
+// Build the value for a string of at most SSTR_MAX bytes.
+static inline Value sstr_value(const char *bytes, size_t len) {
+    uint64_t w = 0;
+    if (len <= 5) {
+        if (len) memcpy(&w, bytes, len);
+        bool ascii = true;
+        for (size_t i = 0; i < len; i++)
+            if ((unsigned char)bytes[i] & 0x80) ascii = false;
+        return TAG_SSTR | (w & SSTR_FIVE_MASK) |
+               ((uint64_t)len << SSTR_LEN_SHIFT) |
+               (ascii ? SSTR_ASCII_BIT : 0);
+    }
+    memcpy(&w, bytes, 6);
+    return TAG_SSTR6 | (w & MASK48);
+}
+
+// A stack-resident Str whose header and bytes have the exact offsets of a heap
+// Str, so a reader that only reads can treat a short string as one without
+// allocating. The bytes are at offset 32, the header is 32 bytes.
+typedef struct {
+    Obj h;
+    uint32_t len;
+    uint32_t cap;
+    _Atomic uint64_t seek;
+    uint32_t cplen;
+    uint32_t pad0;
+    char data[16];
+} StrScratch;
+
+_Static_assert(offsetof(StrScratch, data) == STR_HEADER_BYTES, "StrScratch layout");
+
+static inline Str *str_scratch(Value v, StrScratch *t) {
+    if (!is_sstr(v)) return (Str *)to_ptr(v);
+    uint32_t n = sstr_put_bytes(v, t->data);
+    bool ascii = sstr_is_ascii(v);
+    t->h.tag = T_STR;
+    t->h.size = (uint32_t)sizeof(StrScratch);
+    t->len = n;
+    t->cap = ascii ? STR_ASCII : 0;
+    t->seek = 0;
+    t->cplen = ascii ? n : STR_CPLEN_UNKNOWN;
+    t->pad0 = 0;
+    return (Str *)t;
+}
+
+// For the cold runtime readers that were written against a heap Str pointer:
+// a short string is presented through a rotating per-thread scratch, a heap
+// string is its own pointer. Hot paths use str_scratch, sstr_put_bytes or the
+// byte accessors directly.
+static __thread StrScratch tandem_str_ring[32];
+static __thread uint32_t tandem_str_ring_at;
+static inline Str *str_view(Value v) {
+    if (!is_sstr(v)) return (Str *)to_ptr(v);
+    uint32_t at = tandem_str_ring_at++ & 31;
+    return str_scratch(v, &tandem_str_ring[at]);
+}
+
+static inline uint32_t str_val_len(Value v) {
+    return is_sstr(v) ? sstr_byte_len(v) : ((Str *)to_ptr(v))->len;
+}
+
+static inline const char *str_val_bytes(Value v, char *buf) {
+    if (!is_sstr(v)) return ((Str *)to_ptr(v))->data;
+    sstr_put_bytes(v, buf);
+    return buf;
+}
+
+static inline bool str_val_ascii(Value v) {
+    if (is_sstr(v)) return sstr_is_ascii(v);
+    Str *s = (Str *)to_ptr(v);
+    return (s->cap & STR_ASCII) != 0 ||
+           (s->cap == 0 && tandem_str_bytes_are_ascii(s->data, s->len));
+}
 
 // The captures one pattern may name. The matcher's own limit is the same
 // number: a name has to have a capture to point at.
@@ -597,6 +713,7 @@ static inline Inst *as_inst(Value v) { return (Inst *)to_ptr(v); }
 static inline TMap *as_tmap(Value v) { return (TMap *)to_ptr(v); }
 
 static inline bool is_str(Value v) {
+    if (is_sstr(v)) return true;
     return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_STR;
 }
 static inline bool is_arr(Value v) {
@@ -750,6 +867,7 @@ void tandem_copy_short(char *dst, const char *src, size_t len);
 void tandem_copy_piece(char *dst, const char *src, size_t len);
 Value tandem_str_concat(Value a, Value b);
 Value tandem_str_append(Value *slot, Value add);
+Value tandem_str_materialize(Value v);
 void tandem_str_freeze(Value v);
 Value tandem_str_from_double(double d);
 Value tandem_str_from_value(Value v);
