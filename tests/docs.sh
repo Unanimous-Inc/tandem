@@ -7,22 +7,22 @@
 #                                a name that matches no group is an error
 #
 # Groups:
-#   version   the "Docs status" line names the version in VERSION and which
-#             tree it describes (the release itself, or main after it), the
-#             commit it was checked at is one this tree's history contains,
-#             and every three-part version number in README.md is that same
+#   version   the "Docs status" line in SPEC.md names the version in VERSION and
+#             which tree it describes (the release itself, or main after it),
+#             the commit it was checked at is one this tree's history contains,
+#             and every three-part version number in SPEC.md is that same
 #             version -- docs/*.md are not scanned, because they quote old
 #             versions by design (docs/versioning.md, docs/benchmark-results.md).
-#             When the README's primitive types differ from the tag
-#             v<VERSION>'s README, the line must say the newer names are
-#             unreleased and that the document is main, not the release.
-#   keywords  the keyword list in README.md is exactly the compiler's, both
+#             When SPEC.md's primitive types differ from the tag v<VERSION>'s
+#             README, the line must say the newer names are unreleased and that
+#             the document is main, not the release.
+#   keywords  the keyword list in SPEC.md is exactly the compiler's, both
 #             directions
-#   types     the primitive type names in README.md are exactly the names the
+#   types     the primitive type names in SPEC.md are exactly the names the
 #             checker accepts as an annotation, both directions
-#   flags     the flags README.md documents are exactly the flags `tandem
+#   flags     the flags SPEC.md documents are exactly the flags `tandem
 #             --help` prints, both directions
-#   blocks    every ```tandem block in README.md and docs/*.md either compiles,
+#   blocks    every ```tandem block in SPEC.md, README.md and docs/*.md either compiles,
 #             or fails only with `Undefined variable` (a fragment whose names
 #             come from the prose around it), and every ```tandem-refused block
 #             is refused
@@ -56,6 +56,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 tandem=${TANDEM:-$root/bin/tandem}
 readme=$root/README.md
+spec=$root/SPEC.md
 
 if [ ! -x "$tandem" ]; then
     echo "tests/docs.sh: build the compiler first (make)" >&2
@@ -234,14 +235,14 @@ group_version() {
     name=version
     if ! wanted "$name"; then return; fi
 
-    line=$(grep -n '^\*\*Docs status:\*\*' "$readme" | head -1 | cut -d: -f1)
+    line=$(grep -n '^\*\*Docs status:\*\*' "$spec" | head -1 | cut -d: -f1)
     if [ -z "$line" ]; then
         bad "$name: no Docs status line" \
-            "README.md has no line starting \`**Docs status:**\`; a document with no stated version cannot be wrong on the record"
+            "SPEC.md has no line starting \`**Docs status:**\`; a document with no stated version cannot be wrong on the record"
         return
     fi
 
-    status_text=$(sed -n "${line},$((line + 4))p" "$readme" | tr '\n' ' ')
+    status_text=$(sed -n "${line},$((line + 4))p" "$spec" | tr '\n' ' ')
     actual_version=$(tr -d '[:space:]' < "$root/VERSION")
     documented_tree=""
     if printf '%s\n' "$status_text" | grep -q "documents Tandem $actual_version\b"; then
@@ -253,7 +254,7 @@ group_version() {
         ok "$name: the status line names main after Tandem $actual_version"
     else
         bad "$name: the status line names no version" \
-            "README.md:$line does not read like \`**Docs status:** documents Tandem <version>, checked against <commit>\`, or \`documents \\\`main\\\`\` after <version>"
+            "SPEC.md:$line does not read like \`**Docs status:** documents Tandem <version>, checked against <commit>\`, or \`documents \\`main\\`\` after <version>"
     fi
 
     # The status line is where the version is stated; the install example is
@@ -267,33 +268,33 @@ group_version() {
         [ -n "$v" ] || continue
         [ "$v" = "$actual_version" ] && continue
         stray=$((stray + 1))
-        bad "$name: README.md:$at names $v, and VERSION says $actual_version" \
-            "README.md:$at ($(sed -n "${at}p" "$readme" | sed 's/^[[:space:]]*//' | cut -c1-72)) -- this tree's version is $actual_version"
-    done < <(grep -nEo '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$readme")
-    [ "$stray" -eq 0 ] && ok "$name: every version number in README.md is $actual_version"
+        bad "$name: SPEC.md:$at names $v, and VERSION says $actual_version" \
+            "SPEC.md:$at ($(sed -n "${at}p" "$spec" | sed 's/^[[:space:]]*//' | cut -c1-72)) -- this tree's version is $actual_version"
+    done < <(grep -nEo '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$spec")
+    [ "$stray" -eq 0 ] && ok "$name: every version number in SPEC.md is $actual_version"
 
     # The tag's README is the list the released binary answers for. When this
-    # README's primitive types differ from it, this document describes main
-    # and has to say so and call the newer names unreleased -- the pairing
-    # that broke was main's types presented under the release's version, and
-    # a cold author's 4.13.0 binary refusing `f64`.
+    # document's primitive types differ from it, it describes main and has to
+    # say so and call the newer names unreleased -- the pairing that broke was
+    # main's types presented under the release's version, and a cold author's
+    # 4.13.0 binary refusing `f64`.
     if [ -n "$documented_tree" ] &&
        git -C "$root" rev-parse -q --verify "refs/tags/v$actual_version" >/dev/null 2>&1; then
         git -C "$root" show "v$actual_version:README.md" > "$work/tag-readme.md" 2>/dev/null || : > "$work/tag-readme.md"
         if [ -s "$work/tag-readme.md" ]; then
-            fenced_after "$readme" '### Primitive types' | cut -f2 |
+            fenced_after "$spec" '### Primitive types' | cut -f2 |
                 tr -s ' \t' '\n' | grep -v '^$' | tr -d '`,;' | sort -u > "$work/doc-types-here.txt"
             fenced_after "$work/tag-readme.md" '### Primitive types' | cut -f2 |
                 tr -s ' \t' '\n' | grep -v '^$' | tr -d '`,;' | sort -u > "$work/doc-types-tag.txt"
             if ! cmp -s "$work/doc-types-here.txt" "$work/doc-types-tag.txt"; then
                 if [ "$documented_tree" = release ]; then
-                    bad "$name: README claims the Tandem $actual_version release but its primitive types are not the tag's" \
-                        "README.md's primitive types differ from v$actual_version:README.md, which is what the released binary accepts"
+                    bad "$name: SPEC.md claims the Tandem $actual_version release but its primitive types are not the tag's" \
+                        "SPEC.md's primitive types differ from v$actual_version:README.md, which is what the released binary accepts"
                 elif printf '%s\n' "$status_text" | grep -q 'unreleased'; then
                     ok "$name: the primitive types are ahead of v$actual_version and the status line calls them unreleased"
                 else
                     bad "$name: the primitive types are ahead of v$actual_version and the status line does not say so" \
-                        "README.md's primitive types differ from v$actual_version:README.md; the status line must call the newer names unreleased"
+                        "SPEC.md's primitive types differ from v$actual_version:README.md; the status line must call the newer names unreleased"
                 fi
             fi
         fi
@@ -302,7 +303,7 @@ group_version() {
     claimed_commit=$(printf '%s\n' "$status_text" | grep -oE '`[0-9a-f]{7,40}`' | tr -d '`' | head -1)
     if [ -z "$claimed_commit" ]; then
         bad "$name: the status line names no commit" \
-            "README.md:$line has no commit hash, so no reader can say which tree was checked"
+            "SPEC.md:$line has no commit hash, so no reader can say which tree was checked"
         return
     fi
     if [ "$(git -C "$root" rev-list --count HEAD 2>/dev/null || echo 1)" -le 1 ]; then
@@ -311,12 +312,12 @@ group_version() {
     fi
     if ! git -C "$root" cat-file -e "$claimed_commit^{commit}" 2>/dev/null; then
         bad "$name: the status line names a commit this tree does not hold" \
-            "README.md:$line says $claimed_commit, and \`git cat-file -e\` cannot find it"
+            "SPEC.md:$line says $claimed_commit, and \`git cat-file -e\` cannot find it"
         return
     fi
     if ! git -C "$root" merge-base --is-ancestor "$claimed_commit" HEAD 2>/dev/null; then
         bad "$name: the status line names a commit that is not in this branch" \
-            "README.md:$line says $claimed_commit, which is not an ancestor of HEAD"
+            "SPEC.md:$line says $claimed_commit, which is not an ancestor of HEAD"
         return
     fi
     ok "$name: checked at $claimed_commit, which this branch contains"
@@ -357,7 +358,7 @@ compare() {
 
 prepare_doc_set() {
     kind=$1; heading=$2
-    fenced_after "$readme" "$heading" > "$work/doc-$kind-lines.txt"
+    fenced_after "$spec" "$heading" > "$work/doc-$kind-lines.txt"
     cut -f2 "$work/doc-$kind-lines.txt" | tr -s ' \t' '\n' | grep -v '^$' | tr -d '`,;' |
         sort -u > "$work/doc-$kind.txt"
 }
@@ -367,11 +368,11 @@ group_keywords() {
     if ! wanted "$name"; then return; fi
     prepare_doc_set keyword "### Keywords"
     if [ ! -s "$work/doc-keyword-lines.txt" ]; then
-        bad "$name: no keyword list" "README.md has no fenced block after the exact line \`### Keywords\`"
+        bad "$name: no keyword list" "SPEC.md has no fenced block after the exact line \`### Keywords\`"
         return
     fi
     truth=$(truth_set keyword)
-    compare "$name" keyword keyword "$readme" "$work/doc-keyword-lines.txt" "$truth"
+    compare "$name" keyword keyword "$spec" "$work/doc-keyword-lines.txt" "$truth"
 }
 
 group_types() {
@@ -379,11 +380,11 @@ group_types() {
     if ! wanted "$name"; then return; fi
     prepare_doc_set type "### Primitive types"
     if [ ! -s "$work/doc-type-lines.txt" ]; then
-        bad "$name: no type list" "README.md has no fenced block after the exact line \`### Primitive types\`"
+        bad "$name: no type list" "SPEC.md has no fenced block after the exact line \`### Primitive types\`"
         return
     fi
     truth=$(truth_set type)
-    compare "$name" type "type name" "$readme" "$work/doc-type-lines.txt" "$truth"
+    compare "$name" type "type name" "$spec" "$work/doc-type-lines.txt" "$truth"
     # The ten numeric type names and `char` are the language's contract; each
     # must be a type the checker accepts, named here rather than left to the
     # pool, so a table edit that drops one cannot slip through unprobed.
@@ -410,9 +411,9 @@ group_types() {
 group_flags() {
     name=flags
     if ! wanted "$name"; then return; fi
-    table_after "$readme" "### Flags" > "$work/doc-flags.txt"
+    table_after "$spec" "### Flags" > "$work/doc-flags.txt"
     if [ ! -s "$work/doc-flags.txt" ]; then
-        bad "$name: no flag table" "README.md has no table after the exact line \`### Flags\`"
+        bad "$name: no flag table" "SPEC.md has no table after the exact line \`### Flags\`"
         return
     fi
     cut -f2 "$work/doc-flags.txt" | tr -d '`' |
@@ -453,12 +454,12 @@ group_flags() {
 
     while IFS= read -r f; do
         [ -n "$f" ] || continue
-        at=$(grep -n -F -- "\`$f" "$readme" | head -1 | cut -d: -f1)
+        at=$(grep -n -F -- "\`$f" "$spec" | head -1 | cut -d: -f1)
         if grep -qxF -- "$f" "$work/help-flags-set.txt"; then
-            ok "flags: $f is in --help and in README.md:$at"
+            ok "flags: $f is in --help and in SPEC.md:$at"
         else
             bad "flags: \`$f\` is documented and \`tandem --help\` does not print it" \
-                "README.md:$at names $f; the help text lists: $(tr '\n' ' ' < "$work/help-flags-set.txt")"
+                "SPEC.md:$at names $f; the help text lists: $(tr '\n' ' ' < "$work/help-flags-set.txt")"
         fi
     done < "$work/doc-flags-set.txt"
 
@@ -485,7 +486,7 @@ group_blocks() {
     name=blocks
     if ! wanted "$name"; then return; fi
 
-    files=$(printf '%s\n' "$readme"; ls "$root"/docs/*.md 2>/dev/null)
+    files=$(printf '%s\n' "$spec" "$readme"; ls "$root"/docs/*.md 2>/dev/null)
     total=0; compiled=0; fragments=0; schematic=0; refused=0
     for f in $files; do
         [ -f "$f" ] || continue

@@ -1029,7 +1029,7 @@ if wanted surface; then
            "$root/tests/hostids.c" "$surf/tests/"
         cp "$root/compiler/builtins.c" "$surf/compiler/"
         cp "$root/runtime/builtins.c" "$root/runtime/tandem.h" "$root/runtime/hostmethods.h" "$surf/runtime/"
-        cp "$root/README.md" "$surf/"
+        cp "$root/SPEC.md" "$root/README.md" "$surf/"
         cp "$root"/docs/*.md "$surf/docs/"
 
         # The control: the copy as it stands must pass, or every mutation below

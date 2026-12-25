@@ -148,7 +148,7 @@ const routerRanges = new Set(router.flatMap((r) => r.ranges.map(([a, b]) => `${a
 
 // ------------------------------------------------------------------- the docs
 
-const docFiles = ['README.md', ...fs
+const docFiles = ['SPEC.md', 'README.md', ...fs
   .readdirSync(path.join(root, 'docs'))
   .filter((f) => f.endsWith('.md'))
   .sort()

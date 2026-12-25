@@ -62,8 +62,9 @@ test: bin/tandem
 test-tools: bin/tandem
 	./tests/tooling.sh
 
-# The documents' machine-checkable claims against this compiler: the keyword
-# list, the primitive type names, the flag table, and every Tandem block.
+# The documents' machine-checkable claims against this compiler: SPEC.md's
+# keyword list, primitive type names and flag table, and every Tandem block in
+# SPEC.md, README.md and docs/*.md.
 test-docs: bin/tandem
 	./tests/docs.sh
 
