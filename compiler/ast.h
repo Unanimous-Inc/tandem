@@ -406,12 +406,6 @@ struct Sym {
     // compared against it is in range for `a`. Set by mark_program_length_bounds
     // in irgen.c; NULL when the proof does not hold.
     Sym *lenOfArray;
-    // A local the compiler proved holds an integer inside the 48-bit payload
-    // for its whole life: its slot holds the untagged i64, and arithmetic on
-    // it needs no tag test. See mark_program_int_loops in irgen.c.
-    bool knownInt;
-    long long intLo;
-    long long intHi;
     // The type of a symbol's declaration initialiser, kept so the first
     // analysis pass can start from it. See seed_symbol_types in analyze.c.
     Ty *seedTy;
