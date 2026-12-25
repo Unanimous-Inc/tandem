@@ -1,5 +1,13 @@
 # Tandem
 
+![OSS Club · Winter ’27](./oss-club-dark.svg)
+
+## Supporters
+
+<a href="https://sentry.io"><img src="docs/assets/sentry-wordmark-light.png" width="200" alt="Sentry"></a>
+
+Sentry supports Tandem with error and performance monitoring.
+
 A small, TypeScript-flavoured language that compiles to **native code**.
 The compiler and the runtime are both written in C: the compiler emits LLVM
 IR, which `clang -O3` turns into an executable, and the runtime — values,
@@ -1817,9 +1825,3 @@ compared with `clang -O2` C at 1.00x.
 ## Licence
 
 MIT. See [`LICENSE`](LICENSE).
-
-## Supporters
-
-<a href="https://sentry.io"><img src="docs/assets/sentry-wordmark-light.png" width="200" alt="Sentry"></a>
-
-Sentry supports Tandem with error and performance monitoring.
