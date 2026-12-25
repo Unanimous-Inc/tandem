@@ -1213,7 +1213,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
 // text is not escaped on the way in: this is the one place the reference's own
 // answer is markup, and a wrapper that escaped it would not be this function.
 static Value html_wrap(uint32_t id, Value self, int argc, Value a0) {
-    Str *s = str_view(self);
+    StrScratch sst;
+    Str *s = str_scratch(self, &sst);
     const char *open = NULL;
     const char *close = NULL;
     bool attribute = false;
@@ -1233,8 +1234,9 @@ static Value html_wrap(uint32_t id, Value self, int argc, Value a0) {
     case M_STR_SUP: open = "<sup>"; close = "</sup>"; break;
     default: return self;
     }
+    StrScratch ast;
     Str *attr = NULL;
-    if (attribute) attr = str_view(tandem_str_from_value(argc >= 1 ? a0 : V_UNDEF));
+    if (attribute) attr = str_scratch(tandem_str_from_value(argc >= 1 ? a0 : V_UNDEF), &ast);
     size_t open_len = strlen(open);
     size_t attr_len = attr ? attr->len : 0;
     size_t close_len = strlen(close);
@@ -1272,7 +1274,8 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         tandem_panic_value(why, self, "", tandem_here_line, tandem_here_col);
     }
     if (id == M_STR_CHARCODE) {
-        Str *s = str_view(self);
+        StrScratch sst;
+        Str *s = str_scratch(self, &sst);
         // ToIntegerOrInfinity, the same rule the compiler's inline path and
         // `str_method_other`'s arm follow: a fraction truncates toward zero and
         // NaN is zero. Without it a string that is not ASCII answers NaN for
@@ -1303,7 +1306,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                                                        int argc, Value a0, Value a1,
                                                        Value a2, Value a3, Value a4,
                                                        Value a5) {
-    Str *s = str_view(self);
+    StrScratch sst;
+    Str *s = str_scratch(self, &sst);
     long len = (long)s->len;
     Value a[6] = {a0, a1, a2, a3, a4, a5};
 
@@ -1397,7 +1401,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
         case M_STR_STARTS:
         case M_STR_ENDS: {
             Value needle = tandem_str_from_value(a0);
-            Str *n = str_view(needle);
+            StrScratch ntmp;
+            Str *n = str_scratch(needle, &ntmp);
             if (n->len == 0) return V_TRUE;
             double cplen = cp_length(s);
             if (id == M_STR_ENDS) {
@@ -1427,7 +1432,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
         }
         case M_STR_INDEXOF: {
             Value needle = tandem_str_from_value(a0);
-            Str *n = str_view(needle);
+            StrScratch ntmp;
+            Str *n = str_scratch(needle, &ntmp);
             double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, 0) : 0;
             long from = clamp_end_index(p, (long)cp_length(s));
             if (n->len == 0) return from_double((double)from);
@@ -1454,7 +1460,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                 return out;
             }
             Value sep = tandem_str_from_value(a0);
-            Str *n = str_view(sep);
+            StrScratch ntmp;
+            Str *n = str_scratch(sep, &ntmp);
             if (n->len == 0) {
                 size_t i = 0;
                 while (i < s->len && o->len < limit) {
@@ -1503,7 +1510,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                 return tandem_regex_method(M_REGEX_REPLACE, a0, argc, self, a1,
                                            V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
             Value from = tandem_str_from_value(a0);
-            Str *f = str_view(from);
+            StrScratch ftmp;
+            Str *f = str_scratch(from, &ftmp);
             if (f->len > s->len) return self;
             const char *first = tandem_find_bytes(s->data, s->len, f->data, f->len);
             if (!first) return self;
@@ -1621,7 +1629,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             if (target <= cplen) return self;
             Value fill_value = (argc >= 2 && a1 != V_UNDEF) ? tandem_str_from_value(a1)
                                                             : tandem_str_new(" ", 1);
-            Str *fill = str_view(fill_value);
+            StrScratch ftmp;
+            Str *fill = str_scratch(fill_value, &ftmp);
             if (fill->len == 0) return self;
             long pad = target - cplen;
             char *padbuf = (char *)tandem_alloc((size_t)pad * 4 + 1);
@@ -1656,7 +1665,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
         }
         case M_STR_LASTINDEXOF: {
             Value needle = tandem_str_from_value(a0);
-            Str *n = str_view(needle);
+            StrScratch ntmp;
+            Str *n = str_scratch(needle, &ntmp);
             double cplen = cp_length(s);
             double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, cplen) : cplen;
             long from = clamp_end_index(p, (long)cplen);
@@ -1697,7 +1707,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                                            V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
             }
             Value from = tandem_str_from_value(a0);
-            Str *f = str_view(from);
+            StrScratch ftmp;
+            Str *f = str_scratch(from, &ftmp);
             if (f->len > s->len) return self;
             size_t slen = (size_t)len;
             if (is_callable(a1)) {
@@ -1739,7 +1750,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                 return out ? tandem_str_new(out, olen) : tandem_str_new("", 0);
             }
             Value to = tandem_str_from_value(a1);
-            Str *t = str_view(to);
+            StrScratch ttmp;
+            Str *t = str_scratch(to, &ttmp);
             size_t total = 0, i = 0;
             if (f->len == 0) {
                 // An empty search matches at every code-point boundary,
@@ -2466,9 +2478,10 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     // separator that is not one used to answer a string claiming to be ASCII,
     // and then `.length` counted four bytes for "aéb" and `charCodeAt(1)`
     // answered 195 instead of 233.
+    StrScratch sepst;
     Str *sep_str = NULL;
     if (argc >= 1 && sep_arg != V_UNDEF) {
-        sep_str = str_view(tandem_str_from_value(sep_arg));
+        sep_str = str_scratch(tandem_str_from_value(sep_arg), &sepst);
         sep = sep_str->data;
         sep_len = sep_str->len;
     }
