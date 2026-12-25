@@ -10,6 +10,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #define PI 3.141592653589793
@@ -104,15 +105,34 @@ static double now_ms(void) {
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
+static long bench_repeat(void) {
+    const char *s = getenv("BENCH_REPEAT");
+    long r = s ? atol(s) : 1;
+    return r > 0 ? r : 1;
+}
+
+static void bench_barrier(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" ::: "memory");
+#endif
+}
+
 int main(int argc, char **argv) {
     int steps = argc > 1 ? atoi(argv[1]) : 2000000;
 
     Body b[5];
+    Body initial[5];
     solar_system(b);
+    memcpy(initial, b, sizeof b);
     assert(scale_energy(energy(b, 5)) == -169075164);
 
+    long reps = bench_repeat();
     double t0 = now_ms();
-    for (int i = 0; i < steps; i++) advance(b, 5, 0.01);
+    for (long rep = 0; rep < reps; rep++) {
+        if (rep > 0) memcpy(b, initial, sizeof b);
+        for (int i = 0; i < steps; i++) advance(b, 5, 0.01);
+        bench_barrier();
+    }
     double ms = now_ms() - t0;
 
     printf("nbody steps=%d energy1e9=%lld\n", steps, scale_energy(energy(b, 5)));

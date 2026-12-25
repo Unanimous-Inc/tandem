@@ -141,6 +141,7 @@ fn energy(bodies: Body[]): f64 {
   return e;
 }
 
+const initialBodies = solarSystem();
 const bodies = solarSystem();
 assert(
   Math.round(energy(bodies) * 1000000000) === -169075164,
@@ -148,10 +149,25 @@ assert(
 );
 
 const steps = argv.length > 0 ? parseInt(argv[0], 10) : 2000000;
+const repeatEnv = os.getenv("BENCH_REPEAT");
+const benchRepeats = repeatEnv === undefined ? 1 : parseInt(repeatEnv, 10);
 
 const __t0 = os.hrtime();
-for (let i = 0; i < steps; i++) {
-  advance(bodies, 0.01);
+for (let rep = 0; rep < benchRepeats; rep++) {
+  if (rep > 0) {
+    for (let i = 0; i < 5; i++) {
+      bodies[i].x = initialBodies[i].x;
+      bodies[i].y = initialBodies[i].y;
+      bodies[i].z = initialBodies[i].z;
+      bodies[i].vx = initialBodies[i].vx;
+      bodies[i].vy = initialBodies[i].vy;
+      bodies[i].vz = initialBodies[i].vz;
+      bodies[i].mass = initialBodies[i].mass;
+    }
+  }
+  for (let i = 0; i < steps; i++) {
+    advance(bodies, 0.01);
+  }
 }
 const __t1 = os.hrtime();
 const __ms = (__t1[0] - __t0[0]) * 1000 + (__t1[1] - __t0[1]) / 1000000;

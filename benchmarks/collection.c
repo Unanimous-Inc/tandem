@@ -36,6 +36,18 @@ static double now_ms(void) {
     return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
+static long bench_repeat(void) {
+    const char *s = getenv("BENCH_REPEAT");
+    long r = s ? atol(s) : 1;
+    return r > 0 ? r : 1;
+}
+
+static void bench_barrier(void) {
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" ::: "memory");
+#endif
+}
+
 int main(int argc, char **argv) {
     int N = argc > 1 ? atoi(argv[1]) : 50000;
     assert(hash_text("abc") == 1677554UL);
@@ -45,28 +57,35 @@ int main(int argc, char **argv) {
     long long *kept = malloc(sizeof(long long) * N);
     make_ints(xs, N);
 
+    long reps = bench_repeat();
+    int nk = 0;
+    char *joined = NULL;
     double t0 = now_ms();
 
-    for (int i = 0; i < N; i++) mapped[i] = xs[i] * 3 + 1;
-    int nk = 0;
-    for (int i = 0; i < N; i++) {
-        if (mapped[i] % 7 == 0) kept[nk++] = mapped[i];
-    }
-    size_t cap = (size_t)nk * 8;
-    char *joined = malloc(cap);
-    size_t len = 0;
-    for (int i = 0; i < nk; i++) {
-        char buf[24];
-        int w = snprintf(buf, sizeof buf, "%lld", kept[i]);
-        if (len + (size_t)w + 2 > cap) {
-            while (len + (size_t)w + 2 > cap) cap *= 2;
-            joined = realloc(joined, cap);
+    for (long rep = 0; rep < reps; rep++) {
+        free(joined);
+        for (int i = 0; i < N; i++) mapped[i] = xs[i] * 3 + 1;
+        nk = 0;
+        for (int i = 0; i < N; i++) {
+            if (mapped[i] % 7 == 0) kept[nk++] = mapped[i];
         }
-        if (i > 0) joined[len++] = ',';
-        memcpy(joined + len, buf, (size_t)w);
-        len += (size_t)w;
+        size_t cap = (size_t)nk * 8;
+        joined = malloc(cap);
+        size_t len = 0;
+        for (int i = 0; i < nk; i++) {
+            char buf[24];
+            int w = snprintf(buf, sizeof buf, "%lld", kept[i]);
+            if (len + (size_t)w + 2 > cap) {
+                while (len + (size_t)w + 2 > cap) cap *= 2;
+                joined = realloc(joined, cap);
+            }
+            if (i > 0) joined[len++] = ',';
+            memcpy(joined + len, buf, (size_t)w);
+            len += (size_t)w;
+        }
+        joined[len] = '\0';
+        bench_barrier();
     }
-    joined[len] = '\0';
     double ms = now_ms() - t0;
 
     long long sum = 0;

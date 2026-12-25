@@ -54,6 +54,17 @@ as a sanity check on that claim.
   was given: `collection` in Tandem does not complete at 60,000 elements within
   30 seconds, and the table says that instead of a timeout dressed up as a
   number. Every run is capped, so one workload cannot hold the machine.
+- **a passing row must time at least 50 ms of Tandem work inside its timed
+  region.** A row whose timed region is shorter is repeated inside that region
+  until the total clears 50 ms: for a workload whose timed region already
+  loops a `rounds` or `pairs` argument the harness multiplies that argument by
+  the repeat count, and for the others it passes `BENCH_REPEAT` (default 1) and
+  the program runs its workload that many times inside its own monotonic
+  timer. The reported figure is the total divided by the repeat count either
+  way. The repeat count is chosen from a pilot of the Tandem binary
+  alone (the fastest of three warm runs) and is printed beside every row. A row
+  already at or over 50 ms runs once with its size and numbers unchanged. A
+  pass built on a sub-2 ms region is not a pass.
 - **the headline number is the minimum** of that language's measured rounds.
   On a box that other work shares, the minimum is the round least disturbed by
   something else, so it is the closest thing to the workload's own cost. The
