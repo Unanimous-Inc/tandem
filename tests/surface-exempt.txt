@@ -16,7 +16,6 @@
 # measure of how much is hidden.
 
 fs.* the thirty-four are the *Sync spellings of calls docs/filesystem.md lists one row each (fs.readFile, fs.stat, fs.mkdir, ...); the document names the call once and the register matches names, not spellings
-Math.* README names Math as a namespace and lists its constants (`Math.PI // also Math.E, Math.LN2, Math.SQRT2`); the arithmetic functions are the C library's own names and no document enumerates them
 
 # Named as absent, or named to say what this tree calls the same thing. Each of
 # these is deliberate prose rather than a missing row.

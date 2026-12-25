@@ -280,7 +280,7 @@ for (const line of read('tests/hostids.txt').split('\n')) {
 
 // ----------------------------------------------------------------- the docs
 
-const docFiles = ['README.md', ...fs
+const docFiles = ['SPEC.md', 'README.md', ...fs
   .readdirSync(path.join(root, 'docs'))
   .filter((f) => f.endsWith('.md'))
   .sort()

@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 
 const root = path.resolve(process.argv[2] || '.');
 const copyFiles = [
+  'SPEC.md',
   'README.md',
   'tests/hostids.txt',
   'tests/family-exempt.txt',
@@ -136,12 +137,13 @@ control(
   'families-catches-undocumented',
   /docs: no document calls a method of M_STREAM's host object \(stream\)/,
   () => {
-    for (const f of ['README.md', ...fs.readdirSync(path.join(work, 'docs')).map((n) => `docs/${n}`)]) {
+    for (const f of ['SPEC.md', 'README.md', ...fs.readdirSync(path.join(work, 'docs')).map((n) => `docs/${n}`)]) {
       const p = path.join(work, f);
       fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/(^|[^A-Za-z0-9_])stream\.[A-Za-z_][A-Za-z0-9_]*\(/g, '$1aStreamCall('));
     }
   },
   () => {
+    restore('SPEC.md');
     restore('README.md');
     for (const f of fs.readdirSync(path.join(root, 'docs')).filter((n) => n.endsWith('.md'))) restore(`docs/${f}`);
   },
