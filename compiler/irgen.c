@@ -1325,8 +1325,9 @@ static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
         emit(f, "%s = icmp eq i64 %s, 2", is_num, sub);
         char *big_is_num = tmp(f);
         emit(f, "%s = icmp ugt i64 %s, 4", big_is_num, sub);
-        is_num = tmp(f);
-        emit(f, "%s = or i1 %s, %s", is_num, is_num, big_is_num);
+        char *num_or = tmp(f);
+        emit(f, "%s = or i1 %s, %s", num_or, is_num, big_is_num);
+        is_num = num_or;
         cond_br(f, is_num, ok, bad);
         label_line(f, bad);
         declare(g, "tandem_panic_value", "void (ptr, i64, ptr, i32, i32)");
@@ -3335,8 +3336,9 @@ static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
         emit(f, "%s = icmp eq i64 %s, 2", is_num, sub);
         char *big_is_num = tmp(f);
         emit(f, "%s = icmp ugt i64 %s, 4", big_is_num, sub);
-        is_num = tmp(f);
-        emit(f, "%s = or i1 %s, %s", is_num, is_num, big_is_num);
+        char *num_or = tmp(f);
+        emit(f, "%s = or i1 %s, %s", num_or, is_num, big_is_num);
+        is_num = num_or;
         cond_br(f, is_num, ok, bad);
         label_line(f, bad);
         type_error(g, f, e, boxed);
@@ -3655,21 +3657,14 @@ static char *emit_truthy_value(IRGen *g, FnEmitter *f, char *v) {
     emit(f, "%s = load i32, ptr %s, align 4", tag, objp);
     char *isstr = tmp(f);
     emit(f, "%s = icmp eq i32 %s, 1", isstr, tag);
-    char *strlabel = str;
+    char *strlabel = label(f, "trheapstr");
     cond_br(f, isstr, strlabel, ptrtrue);
 
     label_line(f, ptrtrue);
     char *pb = f->current;
     br(f, done);
 
-    label_line(f, str);
-    char *shortlen = label(f, "trshortlen");
-    char *heaplen = label(f, "trheaplen");
-    char *is6 = tmp(f);
-    emit(f, "%s = icmp eq i64 %s, %s", is6, hi, u64s(0x7FFDULL));
-    cond_br(f, is6, shortlen, heaplen);
-
-    label_line(f, heaplen);
+    label_line(f, strlabel);
     char *lenslot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", lenslot, objp, OFF_STR_LEN);
     char *slen = tmp(f);
@@ -3679,7 +3674,7 @@ static char *emit_truthy_value(IRGen *g, FnEmitter *f, char *v) {
     char *heap_block = f->current;
     br(f, done);
 
-    label_line(f, shortlen);
+    label_line(f, str);
     char *nib = tmp(f);
     emit(f, "%s = lshr i64 %s, 45", nib, v);
     char *nlen = tmp(f);
@@ -3802,8 +3797,9 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     emit(f, "%s = icmp eq i64 %s, %s", issh2, shift, u64s(0x7FFDULL));
     char *sany = tmp(f);
     emit(f, "%s = or i1 %s, %s", sany, issh1, issh2);
-    isstr = tmp(f);
-    emit(f, "%s = or i1 %s, %s", isstr, isstr, sany);
+    char *allstr = tmp(f);
+    emit(f, "%s = or i1 %s, %s", allstr, isstr, sany);
+    isstr = allstr;
     char *fold = tmp(f);
     emit(f, "%s = load i64, ptr %s, align 8", fold, fslot);
     char *fare = tmp(f);
@@ -4271,8 +4267,9 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
         emit(f, "%s = icmp eq i64 %s, 2", isnum, biased);
         char *big_isnum = tmp(f);
         emit(f, "%s = icmp ugt i64 %s, 4", big_isnum, biased);
-        isnum = tmp(f);
-        emit(f, "%s = or i1 %s, %s", isnum, isnum, big_isnum);
+        char *num_or = tmp(f);
+        emit(f, "%s = or i1 %s, %s", num_or, isnum, big_isnum);
+        isnum = num_or;
         numeric = isnum;
         idx = tmp(f);
         emit(f, "%s = bitcast i64 %s to double", idx, argbox);
@@ -7224,9 +7221,9 @@ static char *is_number(FnEmitter *f, const char *boxed) {
     emit(f, "%s = icmp eq i64 %s, 2", out, sub);
     char *big_out = tmp(f);
     emit(f, "%s = icmp ugt i64 %s, 4", big_out, sub);
-    out = tmp(f);
-    emit(f, "%s = or i1 %s, %s", out, out, big_out);
-    return out;
+    char *any_out = tmp(f);
+    emit(f, "%s = or i1 %s, %s", any_out, out, big_out);
+    return any_out;
 }
 
 
