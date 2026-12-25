@@ -10,11 +10,10 @@ Sentry supports Tandem with error and performance monitoring.
 
 ---
 
-A small, TypeScript-flavoured language that compiles to **native code**.
-The compiler and the runtime are both written in C: the compiler emits LLVM
-IR, which `clang -O3` turns into an executable, and the runtime — values,
-strings, arrays, closures, classes, coroutines, promises and the event loop —
-is linked into every program.
+A small, TypeScript-flavoured language that compiles to **native code**: one
+binary, no VM. The compiler and the runtime are both written in C, and the
+runtime — values, strings, arrays, closures, classes, coroutines, promises and
+the event loop — is linked into every program.
 
 ```tandem
 class Order {
