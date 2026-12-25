@@ -209,7 +209,7 @@ static Value stream_write(Value hv, Value data) {
     if (!st->writer)
         return stream_type_error("stream.write needs a writer handle, not a reader");
 
-    Str *s = as_str(tandem_str_from_value(data));
+    Str *s = str_view(tandem_str_from_value(data));
     size_t off = 0;
     while (off < s->len) {
         if (st->len == st->size && !flush_pending(st, "stream.write")) return V_UNDEF;

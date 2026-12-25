@@ -37,7 +37,7 @@
 
 // ---- argument helpers ----------------------------------------------------
 
-static Str *str_arg(Value v) { return as_str(tandem_str_from_value(v)); }
+static Str *str_arg(Value v) { return str_view(tandem_str_from_value(v)); }
 
 static double num_arg(Value v, double dflt) {
     return is_num(v) ? to_double(v) : dflt;
@@ -1507,7 +1507,7 @@ typedef struct {
 
 static const char *option_string(Value v, const char *key) {
     if (!is_objmap(v) || !tandem_objmap_has(v, key)) return NULL;
-    return as_str(tandem_str_from_value(tandem_objmap_get(v, key, 0, 0)))->data;
+    return str_view(tandem_str_from_value(tandem_objmap_get(v, key, 0, 0)))->data;
 }
 
 static HttpOptions http_options(Value v) {
@@ -1543,7 +1543,7 @@ static void alpn_wire(Value protocols, Buf *out) {
     if (!is_arr(protocols)) return;
     Arr *a = as_arr(protocols);
     for (uint32_t i = 0; i < a->len; i++) {
-        Str *p = as_str(tandem_str_from_value(a->data[i]));
+        Str *p = str_view(tandem_str_from_value(a->data[i]));
         unsigned char n = (unsigned char)(p->len > 255 ? 255 : p->len);
         buf_add(out, &n, 1);
         buf_add(out, p->data, n);
@@ -2054,7 +2054,7 @@ static void check_header_name(Str *name) {
 static bool header_value_is_valid(Value value) {
     if (is_num(value)) return true;
     if (!is_str(value)) return false;
-    Str *s = as_str(value);
+    Str *s = str_view(value);
     for (size_t i = 0; i < s->len; i++) {
         unsigned char c = (unsigned char)s->data[i];
         if (c == '\t' || (c >= 0x20 && c != 0x7f)) continue;
@@ -2266,7 +2266,7 @@ static bool header_has(Value headers, const char *name) {
 static const char *objmap_string(Value obj, const char *key) {
     if (!tandem_objmap_has(obj, key)) return NULL;
     Value v = tandem_objmap_get(obj, key, 0, 0);
-    return is_str(v) ? as_str(v)->data : NULL;
+    return is_str(v) ? str_view(v)->data : NULL;
 }
 
 static void write_headers(Buf *out, Value headers, bool keep_framing) {
@@ -2278,7 +2278,7 @@ static void write_headers(Buf *out, Value headers, bool keep_framing) {
                               strcasecmp(m->keys[i], "transfer-encoding") == 0))
             continue;
         Value hv = tandem_str_from_value(m->vals[i]);
-        buf_printf(out, "%s: %s\r\n", m->keys[i], as_str(hv)->data);
+        buf_printf(out, "%s: %s\r\n", m->keys[i], str_view(hv)->data);
     }
 }
 
@@ -2830,7 +2830,7 @@ static void decode_gzip(Value response) {
     Value headers_map = tandem_objmap_get(response, "headers", 0, 0);
     const char *encoding = objmap_string(headers_map, "content-encoding");
     if (!encoding || !strcasestr(encoding, "gzip")) return;
-    Str *body = as_str(tandem_objmap_get(response, "body", 0, 0));
+    Str *body = str_view(tandem_objmap_get(response, "body", 0, 0));
     unsigned char *plain = NULL;
     size_t plain_len = 0;
     if (!tandem_gzip_inflate((const unsigned char *)body->data, body->len, &plain,
@@ -2922,12 +2922,12 @@ static Value http_exchange(const char *method, const char *url, Value headers,
     bool sends_body = strcmp(method, "GET") != 0 && strcmp(method, "HEAD") != 0 &&
                       strcmp(method, "DELETE") != 0 && strcmp(method, "OPTIONS") != 0;
     if (text != V_UNDEF && !header_has(headers, "content-length"))
-        buf_printf(&req, "Content-Length: %u\r\n", as_str(text)->len);
+        buf_printf(&req, "Content-Length: %u\r\n", str_view(text)->len);
     else if (text == V_UNDEF && sends_body &&
              !header_has(headers, "content-length"))
         buf_str(&req, "Content-Length: 0\r\n");
     buf_str(&req, "\r\n");
-    if (text != V_UNDEF) buf_add(&req, as_str(text)->data, as_str(text)->len);
+    if (text != V_UNDEF) buf_add(&req, str_view(text)->data, str_view(text)->len);
 
     conn_write_all(&conn, req.data ? req.data : "", req.len);
     Value response = read_response(&conn, method, pooled);
@@ -3135,7 +3135,7 @@ static Value write_response(Conn *conn, Value res, Value req) {
     }
     if (body == V_UNDEF) body = tandem_str_new("", 0);
     Value text = tandem_str_from_value(body);
-    Str *s = as_str(text);
+    Str *s = str_view(text);
 
     // Compress a large body for a client that accepts gzip, unless the handler
     // already named an encoding and asked for its own bytes. A body that does
@@ -3497,7 +3497,7 @@ static int ws_read_frame(WsConn *w, int *opcode, bool *fin, Buf *payload) {
 
 // Sec-WebSocket-Accept: base64(SHA1(key + GUID)).
 static Value ws_accept_for(Value key) {
-    Str *k = as_str(tandem_str_from_value(key));
+    Str *k = str_view(tandem_str_from_value(key));
     size_t guid_len = strlen(WS_GUID);
     size_t n = k->len + guid_len;
     char *joined = (char *)malloc(n);
@@ -3565,7 +3565,7 @@ static Value ws_connect(Value urlv, Value headers, Value options) {
     if (!upgrade || strcasecmp(upgrade, "websocket") != 0)
         tandem_panic("ws.connect: the response is not a WebSocket upgrade", 0, 0);
     const char *got = objmap_string(resp_headers, "sec-websocket-accept");
-    const char *want = as_str(ws_accept_for(key))->data;
+    const char *want = str_view(ws_accept_for(key))->data;
     if (!got || strcmp(got, want) != 0)
         tandem_panic("ws.connect: invalid Sec-WebSocket-Accept", 0, 0);
 
@@ -3628,7 +3628,7 @@ static Value ws_accept(Value fdv, Value certv, Value keyv, Value options) {
     buf_init(&resp);
     buf_str(&resp, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n");
     buf_printf(&resp, "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
-               as_str(accept)->data);
+               str_view(accept)->data);
     conn_write_all(&w->conn, resp.data ? resp.data : "", resp.len);
     buf_free(&resp);
 
@@ -4062,12 +4062,12 @@ static void hpack_decode(Hpack *hp, const unsigned char *data, size_t len,
                 namev = hpack_string(data, &pos, len);
             }
             valuev = hpack_string(data, &pos, len);
-            used += strlen(as_str(namev)->data) + strlen(as_str(valuev)->data);
+            used += strlen(str_view(namev)->data) + strlen(str_view(valuev)->data);
             if (used > H2_MAX_HEADER_LIST)
                 tandem_panic("http2: header list too large", 0, 0);
-            add_header(out, as_str(namev)->data, as_str(valuev)->data);
+            add_header(out, str_view(namev)->data, str_view(valuev)->data);
             if (incremental)
-                hpack_add(hp, as_str(namev)->data, as_str(valuev)->data);
+                hpack_add(hp, str_view(namev)->data, str_view(valuev)->data);
         }
     }
 }
@@ -4539,7 +4539,7 @@ static H2Stream *h2_start_request(H2Session *h, const char *method,
                 strcasecmp(k, "content-length") == 0 ||
                 strcasecmp(k, "proxy-connection") == 0)
                 continue;
-            hpack_put(&block, k, as_str(tandem_str_from_value(m->vals[i]))->data);
+            hpack_put(&block, k, str_view(tandem_str_from_value(m->vals[i]))->data);
         }
     }
     Buf cookies;
@@ -4551,13 +4551,13 @@ static H2Stream *h2_start_request(H2Session *h, const char *method,
     if (body != V_UNDEF && body != V_NULL) text = tandem_str_from_value(body);
     if (text != V_UNDEF) {
         char lenbuf[32];
-        snprintf(lenbuf, sizeof lenbuf, "%u", as_str(text)->len);
+        snprintf(lenbuf, sizeof lenbuf, "%u", str_view(text)->len);
         hpack_put(&block, "content-length", lenbuf);
     }
     h2_send_headers(h, st, &block, text == V_UNDEF);
     buf_free(&block);
     if (text != V_UNDEF)
-        h2_send_data(h, st, as_str(text)->data, as_str(text)->len, true);
+        h2_send_data(h, st, str_view(text)->data, str_view(text)->len, true);
     return st;
 }
 
@@ -4626,7 +4626,7 @@ static Value h2_respond(H2Session *h, H2Stream *st, const char *method, Value re
     }
     if (res_body == V_UNDEF) res_body = tandem_str_new("", 0);
     Value text = tandem_str_from_value(res_body);
-    Str *s = as_str(text);
+    Str *s = str_view(text);
 
     char status_buf[8];
     snprintf(status_buf, sizeof status_buf, "%d", status);
@@ -4643,7 +4643,7 @@ static Value h2_respond(H2Session *h, H2Stream *st, const char *method, Value re
                 strcasecmp(m->keys[i], "content-length") == 0)
                 continue;
             hpack_put(&block, m->keys[i],
-                      as_str(tandem_str_from_value(m->vals[i]))->data);
+                      str_view(tandem_str_from_value(m->vals[i]))->data);
         }
     }
     char lenbuf[32];
@@ -4694,7 +4694,7 @@ static Value h2_serve_connection(Conn *conn, Value handler) {
                 h2_free(&h);
                 return V_UNDEF;
             }
-            last = h2_respond(&h, st, as_str(tandem_objmap_get(req, "method", 0, 0))->data,
+            last = h2_respond(&h, st, str_view(tandem_objmap_get(req, "method", 0, 0))->data,
                               res);
         }
         if (h.closed || !h2_pump(&h)) break;
@@ -4841,7 +4841,7 @@ static Value format_set_cookie_header(Str *name, Value value, Value opts) {
     buf_init(&out);
     buf_add(&out, name->data, name->len);
     buf_str(&out, "=");
-    Str *text = as_str(tandem_str_from_value(value));
+    Str *text = str_view(tandem_str_from_value(value));
     buf_add(&out, text->data, text->len);
     if (is_objmap(opts)) {
         const char *domain = objmap_string(opts, "domain");
@@ -4876,7 +4876,7 @@ static const unsigned char *net_bytes(Value v, unsigned char **owned, size_t *le
                                      const char *what) {
     *owned = NULL;
     if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         *len = s->len;
         return (const unsigned char *)s->data;
     }
@@ -5081,7 +5081,7 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             int fd = (int)num_arg(a0, -1);
             int how = SHUT_RDWR;
             if (argc >= 2 && is_str(a1)) {
-                const char *mode = as_str(a1)->data;
+                const char *mode = str_view(a1)->data;
                 if (strcmp(mode, "read") == 0) how = SHUT_RD;
                 else if (strcmp(mode, "write") == 0) how = SHUT_WR;
             }

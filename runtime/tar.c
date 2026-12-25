@@ -384,7 +384,7 @@ Value tandem_tar_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
             tandem_throw(tandem_error_new("Type error: tar.read expects the archive's bytes"));
             return V_UNDEF;
         }
-        Str *s = as_str(a0);
+        Str *s = str_view(a0);
         int slot = -1;
         for (int i = 0; i < TAR_MAX; i++)
             if (!g_tars[i].open) {
@@ -473,7 +473,7 @@ Value tandem_tar_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
         TarArchive *a = tar_of(a0, "tar.find");
         if (!a) return V_UNDEF;
         Value name = tandem_str_from_value(a1);
-        Str *want = as_str(name);
+        Str *want = str_view(name);
         for (size_t i = 0; i < a->count; i++) {
             TarEntry *e = &a->entries[i];
             const char *got = tar_slice(a, e->name_at);
@@ -631,8 +631,8 @@ static const char *opt_string(Value o, const char *key, size_t *len) {
         *len = 0;
         return NULL;
     }
-    *len = as_str(v)->len;
-    return as_str(v)->data;
+    *len = str_view(v)->len;
+    return str_view(v)->data;
 }
 
 static double opt_number(Value o, const char *key, double fallback) {

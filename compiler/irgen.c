@@ -653,7 +653,23 @@ static void declare(IRGen *g, const char *name, const char *sig) {
     g->ndeclares++;
 }
 
+// The immediate encoding of a short string, matching runtime/layout.h.
+static uint64_t sstr_bits(const char *text, size_t len) {
+    uint64_t w = 0;
+    if (len <= 5) {
+        if (len) memcpy(&w, text, len);
+        bool ascii = true;
+        for (size_t i = 0; i < len; i++)
+            if ((unsigned char)text[i] & 0x80) ascii = false;
+        return ((uint64_t)SSTR_TAG << 48) | (w & SSTR_FIVE_MASK) |
+               ((uint64_t)len << SSTR_LEN_SHIFT) | (ascii ? SSTR_ASCII_BIT : 0);
+    }
+    memcpy(&w, text, 6);
+    return ((uint64_t)SSTR_TAG6 << 48) | (w & MASK48);
+}
+
 static char *string_value(IRGen *g, FnEmitter *f, const char *text, size_t len) {
+    if (len <= SSTR_MAX) return u64s(sstr_bits(text, len));
     // str_const may move the table, so index it only after it has run.
     int index = str_const(g, text, len);
     char *name = g->strings[index].name;
@@ -1145,6 +1161,16 @@ static void mark_program_string_appends(Analyzed *a) {
 }
 
 static void freeze_owned_string(FnEmitter *f, const char *boxed) {
+    // A short string lives in the value and has no capacity word; the tag test
+    // keeps the header load off its payload.
+    char *hi = tmp(f);
+    emit(f, "%s = lshr i64 %s, 48", hi, boxed);
+    char *isptr = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", isptr, hi, u64s(0x7FFAULL));
+    char *done0 = label(f, "nofreeze");
+    char *heap = label(f, "freezeptr");
+    cond_br(f, isptr, heap, done0);
+    label_line(f, heap);
     char *p = as_ptr(f, boxed);
     char *capPtr = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 12", capPtr, p);
@@ -1165,6 +1191,11 @@ static void freeze_owned_string(FnEmitter *f, const char *boxed) {
     emit(f, "store i32 %s, ptr %s, align 4", frozen, capPtr);
     br(f, done);
     label_line(f, done);
+    char *merged = label(f, "nofreezeend");
+    br(f, merged);
+    label_line(f, done0);
+    br(f, merged);
+    label_line(f, merged);
 }
 
 // `may_capture` is false only where the caller has proved that the value never
@@ -1291,7 +1322,11 @@ static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
         char *sub = tmp(f);
         emit(f, "%s = add i64 %s, %s", sub, hi, u64s(TAG_BIAS));
         char *is_num = tmp(f);
-        emit(f, "%s = icmp ugt i64 %s, 1", is_num, sub);
+        emit(f, "%s = icmp eq i64 %s, 2", is_num, sub);
+        char *big_is_num = tmp(f);
+        emit(f, "%s = icmp ugt i64 %s, 4", big_is_num, sub);
+        is_num = tmp(f);
+        emit(f, "%s = or i1 %s, %s", is_num, is_num, big_is_num);
         cond_br(f, is_num, ok, bad);
         label_line(f, bad);
         declare(g, "tandem_panic_value", "void (ptr, i64, ptr, i32, i32)");
@@ -3297,7 +3332,11 @@ static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
         char *sub = tmp(f);
         emit(f, "%s = add i64 %s, %s", sub, hi, u64s(TAG_BIAS));
         char *is_num = tmp(f);
-        emit(f, "%s = icmp ugt i64 %s, 1", is_num, sub);
+        emit(f, "%s = icmp eq i64 %s, 2", is_num, sub);
+        char *big_is_num = tmp(f);
+        emit(f, "%s = icmp ugt i64 %s, 4", big_is_num, sub);
+        is_num = tmp(f);
+        emit(f, "%s = or i1 %s, %s", is_num, is_num, big_is_num);
         cond_br(f, is_num, ok, bad);
         label_line(f, bad);
         type_error(g, f, e, boxed);
@@ -3571,7 +3610,17 @@ static char *emit_truthy_value(IRGen *g, FnEmitter *f, char *v) {
     label_line(f, checkptr);
     char *isptr = tmp(f);
     emit(f, "%s = icmp eq i64 %s, %s", isptr, hi, u64s(0x7FFAULL));
-    cond_br(f, isptr, ptr, num);
+    char *checkshort = label(f, "trcheckshort");
+    cond_br(f, isptr, ptr, checkshort);
+
+    label_line(f, checkshort);
+    char *issh1 = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", issh1, hi, u64s(0x7FFCULL));
+    char *issh2 = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", issh2, hi, u64s(0x7FFDULL));
+    char *isshort = tmp(f);
+    emit(f, "%s = or i1 %s, %s", isshort, issh1, issh2);
+    cond_br(f, isshort, str, num);
 
     label_line(f, num);
     char *d = tmp(f);
@@ -3614,19 +3663,36 @@ static char *emit_truthy_value(IRGen *g, FnEmitter *f, char *v) {
     br(f, done);
 
     label_line(f, str);
+    char *shortlen = label(f, "trshortlen");
+    char *heaplen = label(f, "trheaplen");
+    char *is6 = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", is6, hi, u64s(0x7FFDULL));
+    cond_br(f, is6, shortlen, heaplen);
+
+    label_line(f, heaplen);
     char *lenslot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", lenslot, objp, OFF_STR_LEN);
     char *slen = tmp(f);
     emit(f, "%s = load i32, ptr %s, align 4", slen, lenslot);
-    char *ts = tmp(f);
-    emit(f, "%s = icmp ne i32 %s, 0", ts, slen);
-    char *str_block = f->current;
+    char *hts = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", hts, slen);
+    char *heap_block = f->current;
+    br(f, done);
+
+    label_line(f, shortlen);
+    char *nib = tmp(f);
+    emit(f, "%s = lshr i64 %s, 45", nib, v);
+    char *nlen = tmp(f);
+    emit(f, "%s = and i64 %s, 7", nlen, nib);
+    char *sts = tmp(f);
+    emit(f, "%s = icmp ne i64 %s, 0", sts, nlen);
+    char *short_block = f->current;
     br(f, done);
 
     label_line(f, done);
     char *phi = tmp(f);
-    emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ], [ true, %%%s ], [ %s, %%%s ]",
-         phi, tn, num_block, ti, imm_block, pb, ts, str_block);
+    emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ], [ true, %%%s ], [ %s, %%%s ], [ %s, %%%s ]",
+         phi, tn, num_block, ti, imm_block, pb, hts, heap_block, sts, short_block);
     return phi;
 }
 
@@ -3730,6 +3796,14 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     emit(f, "%s = lshr i64 %s, 48", shift, v);
     char *isstr = tmp(f);
     emit(f, "%s = icmp eq i64 %s, %s", isstr, shift, u64s(0x7FFAULL));
+    char *issh1 = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", issh1, shift, u64s(0x7FFCULL));
+    char *issh2 = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, %s", issh2, shift, u64s(0x7FFDULL));
+    char *sany = tmp(f);
+    emit(f, "%s = or i1 %s, %s", sany, issh1, issh2);
+    isstr = tmp(f);
+    emit(f, "%s = or i1 %s, %s", isstr, isstr, sany);
     char *fold = tmp(f);
     emit(f, "%s = load i64, ptr %s, align 8", fold, fslot);
     char *fare = tmp(f);
@@ -4194,7 +4268,11 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
         char *biased = tmp(f);
         emit(f, "%s = add i64 %s, %s", biased, a_hi, u64s(TAG_BIAS));
         char *isnum = tmp(f);
-        emit(f, "%s = icmp ugt i64 %s, 1", isnum, biased);
+        emit(f, "%s = icmp eq i64 %s, 2", isnum, biased);
+        char *big_isnum = tmp(f);
+        emit(f, "%s = icmp ugt i64 %s, 4", big_isnum, biased);
+        isnum = tmp(f);
+        emit(f, "%s = or i1 %s, %s", isnum, isnum, big_isnum);
         numeric = isnum;
         idx = tmp(f);
         emit(f, "%s = bitcast i64 %s to double", idx, argbox);
@@ -5263,7 +5341,14 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
         int at = f->nstrheads++;
         f->strheads[at].sym = sym;
         Val value = read_sym(g, f, sym);
-        char *ptr = as_ptr(f, box(f, value));
+        // A short string lives in the value and has no header to load, so the
+        // preheader boxes it into a heap copy once and the loop's reads use
+        // that copy's bytes; a heap string comes back unchanged.
+        declare(g, "tandem_str_materialize", "i64 (i64)");
+        char *hv = tmp(f);
+        emit(f, "%s = call i64 @tandem_str_materialize(i64 %s)", hv,
+             box(f, value));
+        char *ptr = as_ptr(f, hv);
         f->strheads[at].ptr = ptr;
         char *len_slot = tmp(f);
         emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, ptr, OFF_STR_LEN);
@@ -5310,6 +5395,7 @@ static void hoist_string_headers(IRGen *g, FnEmitter *f, Node *st) {
     // A literal cannot be rebound and its bytes are the program's, so its header
     // needs no proof at all -- only somewhere to live that the loop cannot see.
     for (int i = 0; i < sc.nlits; i++) {
+        if (sc.lits[i]->as.str.len <= SSTR_MAX) continue;
         char *have_len = NULL, *have_data = NULL, *have_ascii = NULL;
         if (str_lit_lookup(f, sc.lits[i], &have_len, &have_data, &have_ascii, NULL))
             continue;
@@ -7135,7 +7221,11 @@ static char *is_number(FnEmitter *f, const char *boxed) {
     char *sub = tmp(f);
     emit(f, "%s = add i64 %s, %s", sub, hi, u64s(TAG_BIAS));
     char *out = tmp(f);
-    emit(f, "%s = icmp ugt i64 %s, 1", out, sub);
+    emit(f, "%s = icmp eq i64 %s, 2", out, sub);
+    char *big_out = tmp(f);
+    emit(f, "%s = icmp ugt i64 %s, 4", big_out, sub);
+    out = tmp(f);
+    emit(f, "%s = or i1 %s, %s", out, out, big_out);
     return out;
 }
 
@@ -7241,8 +7331,6 @@ static char *strbyte_lookup(FnEmitter *f, Node *index) {
 static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b,
                               char *bi, Sym *sym_a, Sym *sym_b, Node *node_a,
                               Node *node_b, Node *obj_a, Node *obj_b) {
-    char *sa = as_ptr(f, a);
-    char *sb = as_ptr(f, b);
     // The code point index has to be an integer inside the string, and both
     // strings have to be known ASCII: then the code-point index is the byte
     // offset. Anything else takes the runtime call.
@@ -7260,15 +7348,12 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     char *ok[8];
     int nok = 0;
     char *idx[2];
-    char *str[2];
     char *len_d[2];
     char *data[2];
     char *ascii[2];
     Sym *syms[2];
     idx[0] = ai;
     idx[1] = bi;
-    str[0] = sa;
-    str[1] = sb;
     syms[0] = sym_a;
     syms[1] = sym_b;
     Node *objs[2] = {obj_a, obj_b};
@@ -7280,7 +7365,6 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         int at = -1;
         bool hoisted = syms[k] && str_head_lookup(f, syms[k], &at);
         if (hoisted) {
-            str[k] = f->strheads[at].ptr;
             len_d[k] = f->strheads[at].len_d;
             data[k] = f->strheads[at].data;
             ascii[k] = f->strheads[at].ascii;
@@ -7289,25 +7373,62 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
             // A literal's header, loaded once in the preheader: a literal cannot
             // be rebound, so there is nothing to prove and nothing to guard.
         } else {
+            // The fast path dereferences a header, so both sides have to be a
+            // heap string: a short string (or anything else) takes the runtime
+            // call below through the guard's false arm.
+            const char *boxed = k == 0 ? a : b;
+            char *hiv = tmp(f);
+            emit(f, "%s = lshr i64 %s, 48", hiv, boxed);
+            char *isptr = tmp(f);
+            emit(f, "%s = icmp eq i64 %s, %s", isptr, hiv, u64s(0x7FFAULL));
+            char *intake = f->current;
+            char *hd = label(f, "cheaphead");
+            char *cont = label(f, "cheapcont");
+            cond_br(f, isptr, hd, cont);
+            label_line(f, hd);
+            char *pp = tmp(f);
+            emit(f, "%s = and i64 %s, %s", pp, boxed, u64s(MASK48));
+            char *objp = tmp(f);
+            emit(f, "%s = inttoptr i64 %s to ptr", objp, pp);
+            char *otag = tmp(f);
+            emit(f, "%s = load i32, ptr %s, align 4", otag, objp);
+            char *isstrh = tmp(f);
+            emit(f, "%s = icmp eq i32 %s, 1", isstrh, otag);
             char *len_slot = tmp(f);
-            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, str[k],
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, objp,
                  OFF_STR_LEN);
             char *len = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
-            len_d[k] = tmp(f);
-            emit(f, "%s = uitofp i32 %s to double", len_d[k], len);
+            char *len_d_h = tmp(f);
+            emit(f, "%s = uitofp i32 %s to double", len_d_h, len);
             char *cap_slot = tmp(f);
-            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, str[k],
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", cap_slot, objp,
                  OFF_STR_CAP);
             char *cap = tmp(f);
             emit(f, "%s = load i32, ptr %s, align 4", cap, cap_slot);
             char *ascii_bits = tmp(f);
             emit(f, "%s = and i32 %s, %u", ascii_bits, cap, (unsigned)STR_ASCII);
-            ascii[k] = tmp(f);
-            emit(f, "%s = icmp ne i32 %s, 0", ascii[k], ascii_bits);
-            data[k] = tmp(f);
-            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data[k], str[k],
+            char *ascii_h = tmp(f);
+            emit(f, "%s = icmp ne i32 %s, 0", ascii_h, ascii_bits);
+            char *data_h = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_h, objp,
                  STR_HEADER_BYTES);
+            char *hdb = f->current;
+            br(f, cont);
+            label_line(f, cont);
+            len_d[k] = tmp(f);
+            emit(f, "%s = phi double [ 0.0, %%%s ], [ %s, %%%s ]", len_d[k],
+                 intake, len_d_h, hdb);
+            ascii[k] = tmp(f);
+            emit(f, "%s = phi i1 [ false, %%%s ], [ %s, %%%s ]", ascii[k], intake,
+                 ascii_h, hdb);
+            data[k] = tmp(f);
+            emit(f, "%s = phi ptr [ null, %%%s ], [ %s, %%%s ]", data[k], intake,
+                 data_h, hdb);
+            char *hok = tmp(f);
+            emit(f, "%s = phi i1 [ false, %%%s ], [ %s, %%%s ]", hok, intake,
+                 isstrh, hdb);
+            ok[nok++] = hok;
         }
         // The loop's guard may already have proved this subscript's whole
         // domain for every iteration, in which case the fast copy reads the
@@ -7722,14 +7843,9 @@ static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v) {
             return out;
         }
         case TY_STRING: {
-            char *ptr = tmp(f);
-            emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, box(f, v)));
-            char *slot = tmp(f);
-            emit(f, "%s = getelementptr i8, ptr %s, i64 %d", slot, ptr, OFF_STR_LEN);
-            char *len = tmp(f);
-            emit(f, "%s = load i32, ptr %s, align 4", len, slot);
+            declare(g, "tandem_truthy", "i1 (i64)");
             char *out = tmp(f);
-            emit(f, "%s = icmp ne i32 %s, 0", out, len);
+            emit(f, "%s = call i1 @tandem_truthy(i64 %s)", out, box(f, v));
             return out;
         }
         case TY_ARRAY:
