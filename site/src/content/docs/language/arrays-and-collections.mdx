@@ -100,12 +100,11 @@ See [Control flow](/docs/language/control-flow) for the loop forms.
   methods keep the element type, and `push`/`unshift`/`fill`/index assignment
   are checked against it. A value that reaches an array as `any` can still
   change what it holds, so annotated arrays keep their run-time checks.
-- Destructuring reads any iterable, pulling only the slots it names and binding
-  `undefined` for missing slots (`const [a, b = 10] = [1]` gives `1` and `10`).
-  Indexing is separate: `xs[5]` on a three-element array is a range error, not a
-  destructuring read.
+- Destructuring reads any iterable — array, string by code point, `Map`, `Set`,
+  generator, `iterate()` — pulls only the slots it names, binds `undefined` for
+  missing slots, and applies defaults (`const [a, b = 10] = [1]` gives `1` and
+  `10`). Rest binds an array (or object) of the rest. Indexing is separate:
+  `xs[5]` on a three-element array is a range error, not a destructuring read.
 - `delete obj[key]` clears an array slot; `key in arr` tests an index.
-- Recorded divergence: a `Set` used as the source of an array pattern answers
-  `Type error: cannot index Set`.
 - `Object.groupBy` answers an object, whose keys are strings and follow the
   property rules instead.
