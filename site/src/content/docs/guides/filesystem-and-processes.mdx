@@ -1,0 +1,199 @@
+---
+title: "Filesystem and processes: fs, os and process"
+description: "Whole-file and descriptor I/O, directory walking, globbing and watching, the POSIX-shaped os surface and the Node-shaped process object."
+section: "Library guides"
+order: 2
+---
+
+## Filesystem (`fs`)
+
+`fs` is a host object backed by POSIX calls. The Node-shaped names (`readFile`,
+`rm`, ...) and their `*Sync` aliases are synchronous and the same function; the
+`*Async` variants (also `fs.promises`) run on the worker pool, so timers,
+sockets and coroutines keep running. Failures are Tandem exceptions with a
+Node-style message (`Error: ENOENT: No such file or directory, open '/x'`).
+
+```tandem
+const dir = fs.mkdtemp("/tmp/app-");
+fs.mkdir(dir + "/logs", { recursive: true, mode: 0o750 });
+fs.writeFile(dir + "/logs/a.log", "hello\n", 0o600);
+fs.appendFile(dir + "/logs/a.log", "world\n");
+println(fs.readFile(dir + "/logs/a.log"));
+
+const temp = fs.mkstemp("/tmp/app-");  // { path, fd }: the file is already open
+fs.fchmodSync(temp.fd, 0o600);        // also futimesSync(fd, at, mt)
+fs.lutimesSync(dir + "/link", 0, 0);  // does not follow the link
+
+const fd = fs.open(dir + "/raw.bin", fs.O_RDWR + fs.O_CREAT, 0o600);
+fs.write(fd, [0, 1, 2, 255]);
+fs.lseek(fd, 0, "set");
+println(fs.readBytes(fd, 4));
+fs.close(fd);
+
+fs.rm(dir, { recursive: true, force: true });
+```
+
+### Whole files, directories and metadata
+
+| Call | Returns | Notes |
+|---|---|---|
+| `fs.readFile(path)` / `fs.readFileBytes(path)` | a string / byte array | raw bytes, or one number (0-255) per byte |
+| `fs.writeFile(path, data, modeOrOptions?)` / `fs.appendFile` | `undefined` | string or byte array; default mode `0666` |
+| `fs.exists(path)` / `fs.access(path, mode?)` | `boolean` | `false` for any error / `F_OK`, `R_OK`, `W_OK`, `X_OK` |
+| `fs.stat(path)` / `fs.lstat(path)` | object | follows / does not follow the final symlink |
+| `fs.truncate`, `fs.statfs(path)` | `undefined` / object | filesystem statistics: `type`, `bsize`, `blocks`, `bfree`, `bavail`, `files`, `ffree`, `namelen` |
+| `fs.mkdir(path, options?)`, `fs.mkdtemp(prefix)`, `fs.opendir(path)` | a string / a descriptor | directory creation and descriptors |
+| `fs.readdir(pathOrFd, options?)` | `string[]` or object[] | `withFileTypes` gives `{ name, type, isFile, isDirectory, isSymbolicLink }` |
+| `fs.rmdir` / `fs.rm(path, options?)` | `undefined` | `{ recursive, force, maxRetries, retryDelay }`; recursive `rm` never follows a symlink |
+| `fs.rename`, `fs.unlink`, `fs.copyFile`, `fs.cp`, `fs.realpath`, `fs.readlink`, `fs.symlink`, `fs.link` | | renames, removes, copies and links |
+| `fs.chmod`, `fs.chown`, `fs.lchown`, `fs.utimes`, `fs.lutimes` | | metadata; times in seconds |
+
+The `stat` object has `dev`, `ino`, `mode`, `nlink`, `uid`, `gid`, `size`,
+`blksize`, `blocks`, `atimeMs`, `mtimeMs`, `ctimeMs`, `type` (`"file"`, `"dir"`,
+`"symlink"`, `"fifo"`, `"socket"`, `"block"`, `"char"`, `"unknown"`) and the
+booleans `isFile`, `isDirectory`, `isSymbolicLink`, `isFIFO`, `isSocket`,
+`isBlockDevice`, `isCharacterDevice`. Timestamps are numbers.
+
+### Descriptors and process state
+
+| Call | Returns | Notes |
+|---|---|---|
+| `fs.open(path, flags?, mode?)` | a descriptor | Node string flags or an `O_*` bit set |
+| `fs.close(fd)` | `undefined` | |
+| `fs.read(fd, length?, position?)` / `fs.readBytes` | a string / byte array | `pread` when `position` is given; `""` at EOF |
+| `fs.write(fd, data, position?)` | bytes written | accepts a string or byte array |
+| `fs.fstat`, `fs.fsync`, `fs.fdatasync`, `fs.ftruncate`, `fs.fchmod`, `fs.fchown`, `fs.futimes`, `fs.lseek`, `fs.readv`, `fs.writev`, `fs.fallocate`, `fs.syncfs` | | other descriptor forms, scatter/gather, reserve space |
+| `fs.cwd()` / `fs.chdir(path)` / `fs.umask(mask?)` / `fs.sync()` / `fs.mkfifo` / `fs.getxattr` / `fs.setxattr` / `fs.listxattr` / `fs.removexattr` | | process state, FIFOs and extended attributes |
+
+Constants include `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_CREAT`, `O_EXCL`,
+`O_TRUNC`, `O_APPEND`, `O_NOFOLLOW`, `O_CLOEXEC`, `O_SYNC`, `O_DIRECTORY`,
+`S_IRWXU`, `S_IRUSR`, `S_IWUSR`, `S_IXUSR`, `F_OK`, `R_OK`, `W_OK`, `X_OK` and
+`COPYFILE_EXCL`; combine bits with `|`, and call `fs.constants()` for all of them.
+
+### Scanning, globbing and watching
+
+`fs.scanLoad(path)` reads a file's bytes with a reusable buffer and
+`fs.scanRelease()` gives it back. `await fs.scanFilesAsync(paths, needle)` opens,
+reads and searches each file in C on the worker pool's CPU class, returning
+`{ files, matches }` with `{ path, line, text }` matches ordered by path and line.
+
+```tandem
+const hits = await fs.scanFilesAsync(fs.glob("src/**/*.ts"), "TODO");
+for (const m of hits.matches) println(m.path + ":" + m.line + ":" + m.text);
+```
+
+`fs.glob(pattern, options?)` returns matching paths, sorted. The pattern
+supports `*`, `?`, `**` and `[...]` classes; options are `cwd`, `dot` and
+`exclude`; symlinks are not followed while walking and braces or extglob are
+not supported. `fs.watch(path, recursive?)` returns an inotify descriptor,
+`fs.watchRead(fd)` returns `{ eventType, filename, mask, cookie }` events and
+`fs.watchClose(fd)` closes it; on macOS the same calls diff a snapshot.
+
+`fs.watchFile(path, callback, interval?)` re-stats the path every `interval`
+milliseconds (1000 by default) and calls back only when something changed. It is
+a timer on the coroutine scheduler, cannot `await`, and is not a reason for the
+program to keep running. `fs.unwatchFile(path)` stops it.
+
+The callback receives the stat object, or `undefined` when the file is gone.
+### Async calls
+
+`fs.promises` and the `*Async` names (`readFileAsync`, `writeFileAsync`,
+`statAsync`, `readdirAsync`, `mkdirAsync`, `openAsync`, `readAsync`,
+`writeAsync`, `rmAsync`, `copyFileAsync`, and the rest of the synchronous
+surface) resolve to the same types as the synchronous forms, and reject with
+the same Error. `fs.promises.opendir` answers a directory descriptor.
+
+`fs.promises` carries the same functions under Node's names, so
+`const { readFile, writeFile } = fs.promises;` works.
+## Process and system (`os`)
+
+`os` covers two lineages: the C/POSIX process surface (`getpid`, `fork`,
+`execv`, `waitpid`, `kill`, `setrlimit`, `pipe`, ...) and the Node shapes from
+`process`, `os` and `child_process`; where they collide the property follows
+Node (`os.platform`, `os.release`, `os.version`).
+
+| Area | Calls |
+| --- | --- |
+| Identity, credentials | `os.getpid()`, `getppid()`, `getuid()`, `geteuid()`, `getgid()`, `getegid()`, `getgroups()`, `setuid`/`setgid`/`seteuid`/`setegid`, `getsid`, `setsid`, `getpgrp`, `getpgid`, `setpgid` |
+| Environment, directory, limits | `os.getenv`, `setenv`, `unsetenv`, `clearenv`, `environ()`, `env`, `loadEnvFile(path?)`, `os.cwd()`, `chdir`, `umask`, `nice`, `getpriority`/`setpriority`, `getrlimit`/`setrlimit`, `sysconf` |
+| System information | `os.uname()`, `hostname()`, `type()`, `machine()`, `kernelRelease()`, `uptime()`, `loadavg()`, `totalmem()`, `freemem()`, `cpus()`, `availableParallelism()`, `memoryUsage()`, `resourceUsage()`, `times()`, `userInfo()`, `networkInterfaces()`, `hrtime()`, `endianness()`, `homedir()`, `tmpdir()` |
+| Terminal, warnings | `os.isatty(fd)`, `os.ttyname(fd)`, `os.setTitle(text)`, `os.emitWarning`, `os.nextTick(fn)` |
+
+### Signals and exit
+
+```tandem
+os.signal(os.SIGUSR2, "ignore");   // or "default", 0 (SIG_DFL), 1 (SIG_IGN)
+const previous = os.signal(os.SIGUSR2, "default"); // 1
+```
+
+```tandem
+os.onSignal(os.SIGINT, (sig): void => { println("caught " + sig); });
+os.offSignal(os.SIGINT);
+```
+
+A function installs an event-loop handler. `os.kill(pid, sig)`, `os.raise(sig)`,
+`os.pendingSignals()`, `os.sigprocmask(how, set)`, `os.alarm(seconds)` and
+`os.pause()` complete the C-shaped surface. `os.exit(code?)`, `os.abort()`,
+`os.onExit(fn)` and `os.setExitCode(n)` control exit. The runtime keeps its own
+`SIGSEGV`/`SIGBUS` handler for stack-overflow reporting; `os.onSignal` on
+either chains behind it and `os.signal(SIGSEGV, "ignore")` is refused.
+
+### Commands
+
+| Call | Returns | Notes |
+|---|---|---|
+| `os.system(command)`, `os.popen(command, mode?)`, `os.pclose(fd)` | a number | raw wait status, or a `FILE*` descriptor |
+| `os.execSync`, `os.execFileSync`, `os.spawnSync`, `os.spawnAttached` | `string` / object | stdout; `spawnSync` never throws for a failed command |
+| `os.exec`, `os.execFile`, `os.spawn` | promise of the result object | children run on the worker pool |
+
+The result object is Node's `spawnSync` shape: `{ pid, status, signal, stdout,
+stderr, output, timedOut, truncated }`. Options: `cwd`, `env` (replaces the
+inherited one), `input`, `shell`, `timeout`, `maxBuffer` (default 1 MiB),
+`truncate`, `inherit`, `detached`, `uid`, `gid`. The C layer exposes `os.fork()`,
+`os.execv`/`execve`/`execvp`/`execvpe`, `os.execl`/`os.execlp`, `os.wait()`,
+`os.waitpid(pid, options?)`, `os.pipe()`, `os.dup`/`os.dup2`/`os.close` and
+`os.decodeStatus(status)`.
+
+## The program itself (`process`)
+
+`process` is the same process in Node's shape: `process.pid` and `os.pid` are
+one number, and `process.argv` is `os.argv`. Properties: `process.argv`,
+`argv0`, `execPath`, `execArgv`, `pid`, `ppid`, `platform`, `arch`, `env`,
+`release`, `version`, `versions`, `devNull`, `EOL`, `exitCode`. Calls:
+`process.cwd()`, `process.chdir(path)`, `process.exit(code?)`,
+`process.stdout.write(text)` and `process.stderr.write(text)`.
+
+`process` splits starting a child from collecting it:
+
+```tandem
+process.stdout.write("scanning\n");
+const pid = process.spawn("sh", ["-c", "find . -name '*.tdm' | sort"]);
+// ... the child runs while this program keeps going ...
+const r = process.wait(pid);
+if (r.code === 0) print(r.stdout);
+```
+
+`process.spawn(cmd, args?, options?)` returns the child's pid; options are `cwd`
+and `env` (the child's complete environment; `{}` gives it an empty one), and
+the program is looked up on the `PATH` in that environment.
+`process.poll(pid, maxBytes?)` takes whatever a running child has written so far
+without blocking:
+
+```tandem
+const pid = process.spawn("grep", ["-rn", "TODO", "src"]);
+for (;;) {
+  const p = process.poll(pid);
+  process.stdout.write(p.stdout);
+  process.stderr.write(p.stderr);
+  if (p.done) { println("exit " + String(p.code)); break; }
+  await delay(10);
+}
+```
+
+`process.wait(pid)` blocks until the child exits, draining both streams, and
+returns `{ code, signal, stdout, stderr }`. `process.exec(command)` runs
+`/bin/sh -c` and returns the same shape. Signals: `process.kill(pid, signal?)`,
+`process.signalName(number)`, `process.signalNumber(name)` and `process.signals`.
+
+Every failure is a Tandem exception: a failed `spawn` reaps the child before it
+raises, and a `poll` after `wait` raises `no child with pid N`.

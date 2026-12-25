@@ -1,0 +1,129 @@
+---
+title: "How Tandem works"
+description: "The pipeline from source to native binary, the five things the project is, and how the C compiler and runtime fit together."
+section: "Tooling and internals"
+order: 5
+---
+
+## The pipeline
+
+```text
+source → tokens → AST → analysis → LLVM IR → clang -O3 → executable
+         lexer.c  parser.c  analyze.c   irgen.c    build.c
+```
+
+- `compiler/lexer.c`, `compiler/parser.c` — front end.
+- `compiler/types.c` — the static type lattice, subtyping, and the annotation
+  tables the runtime uses.
+- `compiler/analyze.c` — modules, scopes and symbols, name resolution, class
+  hierarchies, static types, constant folding, dead-code removal, and check
+  elimination. It runs to a fixpoint, because a variable's type depends on
+  every write to it.
+- `compiler/irgen.c` — LLVM IR.
+- `compiler/build.c`, `compiler/main.c` — the driver: runtime caching, clang,
+  and the command line.
+- `runtime/*.c` — the runtime, compiled once and cached by a hash of its
+  sources.
+
+The runtime is linked into every program: values, strings, arrays, closures,
+classes, coroutines, promises, the event loop, the garbage collector, sockets,
+HTTP, crypto.
+
+## The project is five things
+
+1. **A language.** A TypeScript-flavoured surface with classes, interfaces,
+   generics, coroutines, async/await, exceptions, modules, closures and a
+   handful of carefully chosen host objects.
+2. **A compiler.** Seventeen C translation units — lexer, parser, type system,
+   analyser, IR generator, module loader, builtin tables, build driver,
+   utilities, CLI, the source tools (formatter, linter, package loader, REPL),
+   the test runner, the self-updater and the shared-library loader — that turn
+   source into LLVM IR.
+3. **A runtime.** Forty-two C sources that implement the dynamic half of the
+   language: values and the heap, strings, arrays, classes, coroutines and the
+   scheduler, crypto, compression, the network stack, the file system, the
+   process and its signals, regular expressions, the worker pool, SQLite, the
+   image codecs and canvas, the terminal grid, and the built-in encoders.
+4. **A tool.** One binary, `bin/tandem`, with `run`, `build`, `ir`, `asm` and
+   the source tools, and a Makefile that builds it.
+5. **A body of evidence.** Several hundred test cases, 13 example programs,
+   paired benchmarks against hand-written C, two demos, and two table
+   generators. Without these, the first four are only intentions.
+
+The primitive type names used below (`f64`, `i64`, ...) are on `main` and
+unreleased: the installed 4.13.0 release accepts only `number` for a numeric
+annotation.
+
+## Values
+
+Values are 64-bit NaN-boxed words: a double, an integer immediate
+(two's-complement -2^47..2^47-1), an immediate (`false`, `true`, `null`,
+`undefined`, the host objects), or a heap pointer.
+
+## Calling convention
+
+Every Tandem function is `Value f(Value self, int argc, Value a0 … a5)`;
+functions with more than six parameters or a rest parameter take an `argv`
+pointer instead. `self` is the closure for Tandem functions and the receiver for
+method calls.
+
+## Modules
+
+Each module's top-level code becomes one function; `tandem_entry` calls the
+imported modules' initialisers in dependency order and then runs the entry
+file. A module-level variable that is used from another function or another
+module lives in a global cell, so every module sees the same variable.
+
+## What the compiler optimises
+
+- *Unboxed numbers.* A value whose static type is `f64` stays a raw `double`
+  in registers and is boxed only when it meets something dynamic.
+- *Check elimination.* A type check is dropped when the value's type provably
+  satisfies the annotation, and turned into a compile error when it provably
+  cannot.
+- *Direct calls.* A call to a function the compiler can see is a direct call
+  with arguments in registers.
+- *Devirtualisation.* A method call is direct unless some class in the program
+  overrides the method.
+- *Inline caches.* A method call that cannot be devirtualised caches the class
+  and resolved method per call site.
+- *Constant folding and propagation* through `const` bindings, and *dead-code
+  removal*.
+- *Closures* capture only what they use; a captured variable lives in a heap
+  cell.
+- *Amortised string building.* `s = s + e` and `s += e` on a local string
+  append in place when nothing else refers to the buffer.
+- *In-place array append.* `arr.push(v)` on a known array stores into spare
+  capacity inline.
+- *Coroutines and async* run on their own stacks; `yield` and `await` are single
+  calls into the runtime.
+- *Parallel backend.* A program with enough functions is split into modules
+  that `clang` compiles concurrently.
+
+What is still dynamic: calls through values the compiler cannot see, arithmetic
+on unknown types, indexing, member access on `any` or interface-typed values,
+and method calls that a subclass overrides.
+
+## Threads and the worker pool
+
+A running Tandem program has one event-loop thread and never runs Tandem code
+on another: the allocator and collector are not thread-safe, and coroutines are
+cooperative. Blocking native calls — `getaddrinfo` and `res_query` behind name
+resolution — run on a small adaptive pthread pool instead. The pool starts
+lazily with one worker, grows while the queue is non-empty and every worker is
+busy, and idle workers retire after 30 seconds down to one. Its queue is
+bounded, so submission applies backpressure. Workers exchange only plain C
+data; completion callbacks run back on the event-loop thread where `Value`s are
+safe.
+
+## The runtime is part of the language
+
+Coroutines, promises, the event loop, the garbage collector, strings, arrays,
+classes, crypto, gzip, sockets, HTTP, WebSockets, HTTP/2 and Unicode are part of
+what the language is. SHA-256, SHA-1, SHA-512, MD5, HMAC, PBKDF2 and
+AES-256-GCM live in `runtime/crypto.c` with no external library;
+gzip/DEFLATE lives in `runtime/gzip.c`; Unicode and HPACK tables are generated
+and checked in. TLS is the one place where the machine's OpenSSL is used,
+loaded with `dlopen` at first `https://` request. The runtime's ABI is
+documented in `runtime/tandem.h` as a contract, and `tandem_layout_check`
+verifies at start-up the offsets the compiler relies on.

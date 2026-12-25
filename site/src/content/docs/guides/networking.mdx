@@ -1,0 +1,200 @@
+---
+title: "Networking: sockets, HTTP, TLS, WebSockets, DNS and OAuth"
+description: "TCP and UDP sockets, the HTTP client and server, TLS, HTTP/2, WebSockets, DNS, OAuth 2.0 and sessions."
+section: "Library guides"
+order: 1
+---
+
+## TCP and UDP sockets
+
+TCP sockets and HTTP are built in; a socket is an ordinary number (a file
+descriptor).
+
+| Call | Does |
+| --- | --- |
+| `net.listen(port, host?)` / `net.accept(fd)`, `net.connect(host, port)` | bind, listen, accept, connect |
+| `net.send`/`net.recv`, `net.sendBytes`/`net.recvBytes`, `net.close`, `net.setTimeout(fd, ms)` | move bytes, close, bound an operation |
+| `net.localPort`, `net.localAddress`, `net.peerAddress` | bound port and `{ host, port }` |
+| `net.resolve`, `net.resolveMx`/`Txt`/`Srv` | addresses and MX, TXT, SRV records |
+
+UDP uses the same descriptors: `net.udpBind`, `net.udpConnect`, `net.udpSend`,
+`net.udpRecv` (`{ data, host, port }`) and their byte forms. Unix sockets:
+`net.listenUnix`, `net.connectUnix`; `net.shutdown(fd, "read" | "write")`
+half-closes.
+
+Sockets are non-blocking and integrated with the coroutine scheduler: a server
+and a client run in one program while timers keep working. Connections default
+to a 30-second timeout per operation; a failed connection closes only itself.
+
+## HTTP client and server
+
+`http.get(url, headers?)`, `http.post(url, body, headers?)`, `http.put` /
+`http.patch`, `http.delete`, `http.head` and `http.request(method, url, headers?,
+body?)` return an object with `status`, `statusText`, `headers` (lower-cased
+names), `body`, `url` and, for TLS, `alpn`.
+
+```tandem
+// Serve two requests, in a coroutine, while the client runs below.
+const srv = http.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(): void {
+  http.serveOnce(srv, (req) => ({ status: 200, body: "hello " + req.path }));
+  http.serveOnce(srv, (req) => "you sent: " + req.body);
+}
+
+const task = serve();
+const res = http.get("http://127.0.0.1:" + port + "/world", { "x-client": "tandem" });
+println(res.status, res.headers["content-type"], res.body);
+const echo = http.post("http://127.0.0.1:" + port + "/echo", "payload");
+println(echo.body);
+await task;
+```
+
+`http.listen(port, host?)` is `net.listen` with an HTTP default.
+`http.serve(fd, handler, cert?, key?)` / `http.serveOnce(fd, handler, cert?,
+key?)` read a request, call the handler and write the response. The handler
+receives `{ method, path, query, headers, body, version, alpn }` and returns a
+string (a `200` text body) or an object with `status`, `headers` and `body`.
+Servers bind to `127.0.0.1` by default; pass `"0.0.0.0"` to accept from the
+network. Bodies of 1 KiB or more are gzipped when `Accept-Encoding: gzip` is
+present and the handler set no `content-encoding`.
+
+The last argument of every request is an options object; every field is
+optional:
+
+```tandem
+const jar = {};
+const page = http.get("https://example.com/", undefined, {
+  redirect: 10,             // follow up to N redirects (default 5, 0 disables)
+  jar,                      // cookies: Set-Cookie fills it, requests send from it
+  gzip: true,               // send Accept-Encoding and inflate gzip bodies
+  http2: true,              // use HTTP/2 when ALPN negotiates "h2"
+  alpn: ["h2", "http/1.1"],
+  cert: "client.pem", key: "client-key.pem",  // client certificate
+  ciphers: "ECDHE-ECDSA-AES128-GCM-SHA256",    // TLS 1.2 and below
+  ciphersuites: "TLS_AES_256_GCM_SHA384",      // TLS 1.3
+});
+```
+
+HTTP/2 is negotiated with ALPN `"h2"`; plain-HTTP requests reuse a pooled
+keep-alive connection and HTTPS opens one connection per request. The `h2`
+object offers explicit multiplexed sessions: `h2.connect(url)`,
+`h2.request(session, method, path, headers?, body?)`, `h2.read(session,
+streamId?)` and `h2.close(session)`. Server push is not implemented.
+
+## TLS and WebSockets
+
+`https://` URLs are verified against the system trust store and checked against
+the host name. The server side takes a certificate and private key as PEM paths
+passed to `http.serve`, `http.serveOnce` or `ws.accept`; TLS is the system
+OpenSSL, loaded on first use with `dlopen`.
+
+WebSockets (RFC 6455) sit on the same descriptors, over `ws://` or `wss://`:
+
+```tandem
+const c = ws.connect("wss://example.com/socket", { "x-client": "tandem" });
+ws.send(c, "hello");
+const message = ws.recv(c);   // fragmented messages are reassembled,
+ws.close(c);                 // pings are answered while reading
+```
+
+`ws.accept(fd, cert?, key?)` upgrades a server connection; also `ws.send`,
+`ws.sendBinary`, `ws.recv`, `ws.ping`, `ws.close` and `ws.isOpen`.
+
+## DNS
+
+`dns` runs both queries on the worker pool, so a slow resolver does not stall
+the event loop.
+
+```tandem
+const addresses = dns.lookup("localhost");     // ["127.0.0.1", "::1"]
+const names = dns.reverse("127.0.0.1");        // ["localhost"]
+```
+
+`dns.lookupAsync`/`dns.reverseAsync` are the promise forms;
+`dns.lookupService(address, port)` returns `{ hostname, service }`;
+`dns.getServers()` reads `/etc/resolv.conf`; `dns.getDefaultResultOrder()` and
+`dns.setDefaultResultOrder(order)` pick `"verbatim"`, `"ipv4first"`, `"ipv6first"`.
+
+A question the resolver cannot answer is an error, not an empty list; the
+message leads with the resolver's code (`EAI_NONAME`, `EAI_AGAIN`, `EAI_FAIL`)
+and the blocking form raises where the promise form rejects. There is no
+`dns.resolve` for arbitrary record types: MX, TXT and SRV are `net.resolveMx`,
+`net.resolveTxt` and `net.resolveSrv`.
+
+## An HTTP/1.1 connection loop (`std/net/http`)
+
+The runtime's `http.serveOnce` answers one request and says `Connection: close`.
+A page needs more, so `std/net/http` is the connection loop written in Tandem on
+the same sockets: keep-alive, limits, and deliberate framing refusals for
+request smuggling.
+
+```text
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => {
+  if (req.path === "/hello") return "hello " + req.queryParam("name");
+  if (req.path === "/api") return web.Response.json({ ok: true });
+  return new web.Response(404, "no route");
+}, { port: 8080 });
+
+server.start();          // runs until stop(); drop the promise to keep going
+println(server.port);    // 8080, or the port the kernel chose when asked for 0
+```
+
+A handler `(req: Request) => Response` may also be a promise, a string, null, or
+`{ status, headers, body }`. Limits: request line 8192 bytes (414), head 32768
+bytes (431), 100 header fields (431), body 1 MiB (413), 256 connections (503),
+100 requests per connection. Plain HTTP/1.1 only: no HTTP/2, TLS or upgrade.
+
+## OAuth 2.0 (`std/net/oauth`)
+
+An OAuth 2.0 client and OpenID Connect relying party: authorization code with
+PKCE, the device grant, refresh with rotation, revocation, introspection and
+the call made with the token. `Provider.github`, `.discord`, `.google` and
+`Provider.discover` supply the endpoints.
+
+```text
+import * as oauth from "../../std/net/oauth.tdm";
+
+const github = oauth.Provider.github(clientId, clientSecret, "https://app.example/cb");
+
+// 1. start: keep `auth` in the person's session, send them to auth.url
+const auth = oauth.begin(github, { scopes: ["read:user"] });
+
+// 2. callback: the query arrives as code, state (and maybe error)
+const tokens = oauth.finish(github, auth, oauth.queryMap(req.query));
+
+// 3. act as the person
+const client = new oauth.Client(github, tokens);
+const me = await client.api("GET", "https://api.github.com/user");
+```
+
+`finish` checks state, a provider `error`, the code, the `code_verifier`
+exchange and an ID token's `exp`, `iat`, `aud` and `nonce`. The signature is not
+checked (no RS256, no JWKS fetch); tokens arrive over TLS. Grants: `refresh`
+(rotating), `revoke`, `introspect`, `deviceBegin`, `devicePoll`, `deviceWait`.
+`provider.useSecretFrom(name)` reads the secret from the environment.
+
+## Sessions (`std/web/session`)
+
+Who a request belongs to, in a signed cookie or on the server behind an id,
+with fixation defence, idle and absolute timeouts, and a CSRF token.
+
+```text
+import * as session from "../../std/web/session.tdm";
+
+const store = new session.SqliteStore("sessions.db");            // or MemoryStore / FileStore
+const sessions = session.Sessions.fromEnv("SESSIONS_KEY", { mode: "server" }, store);
+
+// per request
+const s = session.open(sessions, req);          // loads or creates
+s.set("user", "42");
+session.commit(sessions, s, res);               // stores it and sets the cookie
+```
+
+Modes: `cookie` (default; signed session in the cookie, no store) and `server`
+(random id and MAC, needs a store). Stores: `MemoryStore`, `FileStore(dir)`,
+`SqliteStore(path)`; defaults 2 h idle, 7 d absolute, 15 min renewal. CSRF:
+`csrfToken`, `csrfFromRequest`, `verifyCsrf`, `requireCsrf`.

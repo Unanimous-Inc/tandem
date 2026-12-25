@@ -1,0 +1,199 @@
+---
+title: "User interfaces: lib/ui and the tui grid"
+description: "The native X11 window and canvas library in lib/ui, and the terminal cell-grid host object tui."
+section: "Library guides"
+order: 4
+---
+
+## `lib/ui` — native windows and canvas
+
+`ui` is the library a native application is written with: a window, a canvas of
+pixels to draw on, input, timers and a frame loop. It lives in the tandem tree
+at `lib/ui/` and it is written in tandem. Nothing wraps GTK, Qt, SDL, Skia or
+Cairo: the X11 requests are built in `lib/ui/x11.tdm` and written to the
+display's socket.
+
+```tandem
+import { App, Canvas, Color } from "../lib/ui/ui.tdm";
+
+const app = new App();
+const window = app.window("Hello", 640, 400, 0x14171c);
+
+window.onPaint((canvas: Canvas): void => {
+  canvas.clear(0x14171c);
+  canvas.text(24, 24, "hello from tandem", 0xe8ecf2, 2);
+});
+
+window.onKey((event): boolean => {
+  println("key " + event.key);
+  return true;
+});
+
+await app.run();
+```
+
+`demos/ui-window.tdm` is the demo that ships with this slice: it paints, draws
+text, animates, reports its own pace and closes on Escape or the close button.
+A program imports the library by path, as with any module in the tree.
+
+### Status of this slice
+
+| Piece | State |
+|---|---|
+| X11 connection, auth, setup, keyboard map | implemented (`lib/ui/x11.tdm`) |
+| Window: create, title, `WM_DELETE_WINDOW`, map, destroy | implemented |
+| Canvas: clear, fill, stroke, text, clip, pixel surface | implemented (`lib/ui/raster.tdm`) |
+| Bundled bitmap font, 8x16, ASCII 32..126 | implemented (`lib/ui/font.tdm`) |
+| Events: expose, resize, key, pointer, wheel, close | implemented (`lib/ui/ui.tdm`) |
+| Frame loop, frame callback, idle wait, timers | implemented |
+| Widgets: button, label, input, checkbox, scroll list, menu, dialog | contract only — units 2..n |
+| Layout: stack, row, padding, alignment, flex weights | contract only |
+| Style tokens beyond the default theme | contract only |
+| Font stack: sizes, weights, proportional, fallbacks | contract only |
+| Wayland (`xdg-shell`) backend | not started |
+
+### The application and a window
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `new App(display?)` | `App` | connects to `$DISPLAY`; throws when there is no X server |
+| `app.window(title, width, height, background?)` | `Window` | opens a window at 64,64 |
+| `await app.run()` | `undefined` | runs until the last window closes or `quit()` is called |
+| `app.quit()` | `undefined` | ends the loop after the current frame |
+| `app.after(ms, callback)` / `app.cancel(id)` | a timer id / `undefined` | one-shot timer |
+| `app.theme` | `Theme` | the style tokens |
+| `window.onPaint(handler)` | `Window` | full repaint on first frame, expose, resize, `requestFrame()` |
+| `window.onFrame(handler)` | `Window` | continuous frame callback at 60 Hz, `{time, delta, frames}` |
+| `window.onKey(handler)` | `Window` | `KeyEvent`; return `true` when the key was used |
+| `window.onPointer(handler)` | `Window` | `PointerEvent` for down, up, move and wheel |
+| `window.onResize(handler)` / `onClose(handler)` | `Window` | `ResizeEvent` / before destroy |
+| `window.requestFrame()`, `setTitle(title)`, `width()`, `height()`, `canvas` | | repaint, title, size, surface |
+
+### The canvas
+
+The canvas is a pixel surface and a drawing device at once: every call writes
+into `canvas.pixels` and sends the cheapest X11 request that draws it.
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `canvas.clear(color)` | `undefined` | fills the window; `color` is `0xRRGGBB` |
+| `canvas.fillRect(x, y, w, h, color)` | `undefined` | clipped to the canvas and `setClip` |
+| `canvas.strokeRect(x, y, w, h, color)` | `undefined` | a one-pixel outline |
+| `canvas.text(x, y, text, color, scale?)` | pixels | returns the advance in pixels |
+| `canvas.textWidth(text, scale?)` | pixels | advance without drawing |
+| `canvas.setClip(x, y, w, h)` | `undefined` | restricts drawing |
+| `canvas.pixels` | an array of numbers | one packed `0xRRGGBB` per pixel |
+
+The font is the bundled 8x16 bitmap; `textWidth` is `8 * scale` per character.
+`Theme` defaults: `background #14171c`, `surface #1c2027`, `raised #262b34`,
+`text #e8ecf2`, `muted #8b94a3`, `accent #6aa7ff`, `border #2f353f`, `radius 6`,
+`spacing 8`. `Color` is `new Color(r, g, b)`, `Color.hex(0xRRGGBB)`,
+`color.value()` and `color.mix(other, amount)`.
+
+### Events and the frame loop
+
+| Event | Fields |
+| --- | --- |
+| `KeyEvent` | `key`, `text`, `ctrl`, `shift`, `alt`, `superKey` |
+| `PointerEvent` | `kind`, `x`, `y`, `button`, `wheel`, `ctrl`, `shift`, `alt` |
+| `ResizeEvent` | `width`, `height` |
+| `FrameEvent` | `time`, `delta`, `frames` |
+| `CloseEvent` | none |
+
+A window with an `onFrame` handler is paced to 60 Hz; a window without one
+waits for input, polling every 4 ms and drawing nothing while idle.
+
+### The widget and layout contract
+
+The widget set is built on the canvas, not beside it. That surface is the
+contract the later units implement; it is not in this slice:
+
+```text
+// The shape the widget units implement; not in this slice.
+const root = ui.column({ gap: 12, padding: 16 }, [
+  ui.label("Settings", { scale: 2 }),
+  ui.row({ gap: 8 }, [
+    ui.input({ id: "name", weight: 1, value: "tandem" }),
+    ui.button("Save", { onPress: save }),
+  ]),
+  ui.checkbox({ id: "wrap", label: "Wrap long lines", checked: true }),
+  ui.scroll({ height: 240 }, [
+    ui.list(options, { onSelect: choose, rowHeight: 28 }),
+  ]),
+]);
+window.show(root);
+```
+
+`ui.column(options, children)` and `ui.row(options, children)` are the layout
+calls; `padding`, `gap`, `align` (`"start"`, `"center"`, `"end"`, `"stretch"`)
+and `weight` are the options. The widget contract names `label`, `button`,
+`input`, `checkbox`, `list`, `menu` and `dialog`.
+
+Failures are tandem errors: `ui: DISPLAY is not set, so there is no X server to
+open a window on`, `ui: no X server at /tmp/.X11-unix/X1; the display :1 is not
+reachable`. A program that cannot reach a display fails at `new App()`. There is
+no Wayland backend; the client speaks X11, through Xwayland where the session is
+Wayland.
+
+## `tui` — the terminal as a grid
+
+`tui` is the terminal UI host object. It owns raw mode, the alternate screen, a
+cell framebuffer and the parsing of key bytes into named events.
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `tui.start()` | `boolean` | raw mode and alternate screen; `false` without a tty |
+| `tui.stop()` | `undefined` | restores the terminal; also runs at exit |
+| `tui.attached()` | `boolean` | whether `start()` found a terminal |
+| `tui.size()` | `[columns, rows]` | two numbers |
+| `tui.resize(cols, rows)` | `undefined` | 1..1000 columns, 1..500 rows |
+| `tui.clear()` | `undefined` | every cell blank, default colours |
+| `tui.text(x, y, text, fg?, bg?, attrs?)` | `undefined` | writes from cell `(x, y)` |
+| `tui.box(x, y, w, h, fg?, bg?)` | `undefined` | a single-line border |
+| `tui.cursor(x, y)` | `undefined` | places the cursor; negative hides it |
+| `tui.present()` | `string` | writes changed cells and returns those bytes |
+| `tui.feed(bytes)` | `undefined` | pushes input bytes as if from the terminal |
+| `tui.key(timeoutMs?)` | object or `null` | next key event, or `null` on timeout |
+| `tui.mouse(on)` | `boolean` | asks for SGR mouse reporting |
+
+Colours are 256-colour indexes (`0`..`255`), or `-1` for the terminal default.
+Attributes are the letters `b`, `d`, `i`, `u` and `r`.
+
+```tandem
+if (!tui.start()) {
+  println("this demo wants a terminal");
+  process.exit(1);
+}
+tui.resize(40, 8);
+tui.box(0, 0, 40, 8, 4);
+tui.text(2, 1, "press q to leave", 15, -1, "b");
+tui.present();
+
+for (;;) {
+  const key = tui.key();
+  if (key === null) continue;
+  if (key.name === "q") break;
+  tui.text(2, 3, key.name + (key.ctrl ? " with ctrl" : ""), 11);
+  tui.present();
+}
+tui.stop();
+```
+
+A frame is a diff: `tui.present()` writes only what changed, and a frame where
+nothing moved returns `""`. A key event has `name`, `sequence`, `raw`, `ctrl`,
+`shift`, `meta` and `eventType`. The sequence table covers arrows in both forms,
+home, end, insert, delete, page up/down, `F1`..`F12`, shift-tab, return, tab,
+backspace, escape, the control letters and UTF-8 text; a lone escape byte is
+decided by a 30 ms grace period.
+
+With `tui.mouse(true)`, pointer events come through `tui.key()` too: `name` is
+`"mouse"`, `button` (`0` left, `1` middle, `2` right, `64`/`65` wheel), `x`/`y`
+counted from 1, `pressed`, `eventType` and the modifiers. Reporting is SGR only
+(`1006`, on top of `1000` and `1002`). `tui.mouse` answers `true` only when the
+mode was installed; `tui.stop()` turns it off again.
+
+The framebuffer counts display columns, not code points: East Asian Wide and
+Fullwidth characters take two cells, combining marks take none. A wide glyph
+owns both cells, one column left is blank rather than half a glyph, and
+overwriting either half clears the other. There is no layout, no hit-testing
+and no drag state of its own: positions are cells the caller names.
