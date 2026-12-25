@@ -1,0 +1,25 @@
+// Every NaN that enters a Value is the same quiet NaN, and a negative zero
+// keeps its sign through arithmetic and comparisons rather than becoming the
+// immediate integer zero. Object.is is the observable check for both.
+const nan1 = 0 / 0;
+const nan2 = Number.parseInt("not a number", 10);
+assert(Number.isNaN(nan1) === true);
+assert(Number.isNaN(nan2) === true);
+assert(nan1 !== nan1);
+assert(Object.is(nan1, nan2) === true);
+assert(Object.is(Number.NaN, 0 / 0) === true);
+assert(Number.isNaN(Math.sqrt(-1)) === true);
+
+const z = 0;
+const nz = -0;
+assert(1 / z === Infinity);
+assert(1 / nz === -Infinity);
+assert(Object.is(z, nz) === false);
+assert(Object.is(nz, -0) === true);
+assert(Object.is(0 * -1, -0) === true);
+assert(Object.is(-1 * 0, -0) === true);
+assert(Object.is(-1 / Infinity, -0) === true);
+assert(Object.is(Number.parseInt("0", 10), 0) === true);
+assert(Object.is(Number.parseInt("-0", 10), -0) === true);
+
+println("canonical NaN and signed zero ok");

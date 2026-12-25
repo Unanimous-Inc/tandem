@@ -2,12 +2,14 @@
 //
 // Values are 64-bit NaN-boxed words:
 //
-//   double    any bit pattern whose top 16 bits are not 0x7FF9 or 0x7FFA
+//   double    any bit pattern whose top 16 bits are not 0x7FF9, 0x7FFA or
+//             0x7FFB; NaN is canonicalised to one quiet-NaN pattern
 //   immediate top 16 bits 0x7FF9, low 48 bits: 0 false, 1 true, 2 null,
 //             3 undefined, 16 Math, 17 JSON, 18 Promise, 19 Date,
 //             20 terminal, 21 base64, 22 crypto, 23 memory, 24 net, 25 http,
 //             26 ws, 27 h2, 28 fs, 29 os, 30 gzip, 47 zlib
 //   pointer   top 16 bits 0x7FFA, low 48 bits: heap address
+//   integer   top 16 bits 0x7FFB, low 48 bits: two's-complement -2^47..2^47-1
 //
 // Tandem functions use one calling convention:
 //
@@ -40,7 +42,12 @@ typedef uint64_t Value;
 
 #define TAG_IMM ((uint64_t)0x7FF9ULL << 48)
 #define TAG_PTR ((uint64_t)0x7FFAULL << 48)
+#define TAG_INT ((uint64_t)0x7FFBULL << 48)
 #define MASK48  0x0000FFFFFFFFFFFFULL
+// One quiet NaN for every double NaN in a Value, clear of the tag space.
+#define CANON_NAN ((uint64_t)0x7FF8000000000000ULL)
+#define INT_PAYLOAD_MIN (-((int64_t)1 << 47))
+#define INT_PAYLOAD_MAX (((int64_t)1 << 47) - 1)
 
 #define V_FALSE (TAG_IMM | 0ULL)
 #define V_TRUE  (TAG_IMM | 1ULL)
@@ -175,16 +182,36 @@ enum { TANDEM_HOST_TAGS_COUNT = (int)(sizeof TANDEM_HOST_TAGS / sizeof TANDEM_HO
 
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
+static inline bool is_int(Value v) { return (v >> 48) == 0x7FFB; }
+static inline bool is_double(Value v) {
+    uint64_t t = v >> 48;
+    return t < 0x7FF9 || t > 0x7FFB;
+}
+// A number for readers that do not care which side of the tag an int lives on.
 static inline bool is_num(Value v) {
     uint64_t t = v >> 48;
     return t != 0x7FF9 && t != 0x7FFA;
 }
+static inline int64_t to_int(Value v) {
+    return (int64_t)(v << 16) >> 16;
+}
+static inline Value from_int(int64_t i) {
+    return TAG_INT | ((uint64_t)i & MASK48);
+}
+static inline bool int_fits(int64_t i) {
+    return i >= INT_PAYLOAD_MIN && i <= INT_PAYLOAD_MAX;
+}
 static inline Value from_double(double d) {
+    if (d != d) return CANON_NAN;
     Value v;
     memcpy(&v, &d, 8);
     return v;
 }
+__attribute__((noinline)) static double int_to_double_slow(Value v) {
+    return (double)to_int(v);
+}
 static inline double to_double(Value v) {
+    if (is_int(v)) return int_to_double_slow(v);
     double d;
     memcpy(&d, &v, 8);
     return d;
